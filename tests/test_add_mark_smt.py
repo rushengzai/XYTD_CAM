@@ -1,0 +1,305 @@
+import unittest
+from dataclasses import replace
+from unittest.mock import Mock, call, patch
+
+from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules.add_mark_smt import AddMarkSmtService, calculate_corners, calculate_labels, resolve_targets
+from xytd_cam.ui.contracts import AddMarkSmtRequest, LayerMeta
+
+
+_NAMES = ("F01", "T", "b", "ct", "CB", "YM-1", "ym-2", "gko", "MK")
+_STANDARDS = (
+    ("drill", "r2000", "", False),
+    ("copper", "donut_r3200x2900", "donut_r2000x1000", True),
+    ("copper", "donut_r3200x2900", "donut_r2000x1000", True),
+    ("solder_mask", "r2500", "r1500", False),
+    ("solder_mask", "r2500", "r1500", False),
+    ("emi", "r2500", "r2500", False),
+    ("emi", "r2500", "r2500", False),
+    ("outline", "r2000", "r1000", False),
+    ("outline", "r2000", "r1000", False),
+)
+_BOUNDS = (0, 0, 240, 635)
+
+
+def profile(bounds=_BOUNDS):
+    return {f"gPROF_LIMITS{key}": str(value)
+            for key, value in zip(("xmin", "ymin", "xmax", "ymax"), bounds)}
+
+
+class TargetTests(unittest.TestCase):
+    def test_matches_all_standard_names_with_matrix_case_and_f01_priority(self):
+        layers = [LayerMeta("pth", layer_type="drill"), *(LayerMeta(name) for name in reversed(_NAMES))]
+        targets = resolve_targets(layers)
+        self.assertEqual(tuple(target.layer_name for target in targets), _NAMES)
+        self.assertTrue(all(target.exists for target in targets))
+        self.assertEqual(tuple((t.role, t.smt_symbol, t.mark_symbol, t.add_labels) for t in targets), _STANDARDS)
+
+    def test_falls_back_to_first_drill_type_only(self):
+        targets = resolve_targets((
+            LayerMeta("drl"), LayerMeta("PTH", layer_type=" Drill "), LayerMeta("npth", layer_type="drill"),
+        ))
+        self.assertEqual((targets[0].layer_name, targets[0].exists), ("PTH", True))
+        self.assertFalse(any(target.exists for target in resolve_targets((LayerMeta("drl"),))))
+
+    def test_never_falls_back_to_gtl_or_gbl_for_copper(self):
+        targets = resolve_targets((LayerMeta("gtl", layer_type="signal"), LayerMeta("gbl", layer_type="signal")))
+        self.assertEqual(tuple((t.layer_name, t.exists) for t in targets[1:3]), (("t", False), ("b", False)))
+        self.assertNotIn("gtl", {t.layer_name for t in targets})
+        self.assertNotIn("gbl", {t.layer_name for t in targets})
+
+
+class GeometryTests(unittest.TestCase):
+    def test_default_left_right_corners(self):
+        corners = calculate_corners(*_BOUNDS)
+        self.assertEqual([c.corner for c in corners], ["BL", "TL", "TR", "BR"])
+        self.assertEqual([c.label for c in corners], ["左下", "左上", "右上", "右下（防呆）"])
+        self.assertEqual([(c.smt_x, c.smt_y, c.mark_x, c.mark_y) for c in corners], [
+            (2.5, 2.5, 2.5, 7.5), (2.5, 632.5, 2.5, 627.5),
+            (237.5, 632.5, 237.5, 627.5), (237.5, 2.5, 237.5, 12.5),
+        ])
+        self.assertEqual([c.is_asymmetric for c in corners], [False, False, False, True])
+
+    def test_top_bottom_corners_and_nonzero_profile_origin(self):
+        for xmin, ymin in ((0, 0), (-15.1234567, 106.0000016)):
+            with self.subTest(origin=(xmin, ymin)):
+                corners = calculate_corners(xmin, ymin, xmin + 240, ymin + 635, edge_side="top_bottom")
+                expected = ((2.5, 2.5, 7.5, 2.5), (2.5, 632.5, 7.5, 632.5),
+                            (237.5, 632.5, 232.5, 632.5), (237.5, 2.5, 227.5, 2.5))
+                self.assertEqual([(c.smt_x, c.smt_y, c.mark_x, c.mark_y) for c in corners], [
+                    (round(xmin + sx, 6), round(ymin + sy, 6), round(xmin + mx, 6), round(ymin + my, 6))
+                    for sx, sy, mx, my in expected
+                ])
+
+    def test_zero_offset_is_symmetric_in_both_directions(self):
+        for edge_side, mark in (("left_right", (237.5, 7.5)), ("top_bottom", (232.5, 2.5))):
+            with self.subTest(edge_side=edge_side):
+                bottom_right = calculate_corners(*_BOUNDS, edge_side=edge_side, asymmetric_offset_mm=0)[-1]
+                self.assertEqual((bottom_right.mark_x, bottom_right.mark_y), mark)
+                self.assertEqual(bottom_right.label, "右下")
+                self.assertFalse(bottom_right.is_asymmetric)
+
+    def test_invalid_parameters_and_exact_fit_are_rejected(self):
+        for options, error in (
+            ({"edge_side": "diagonal"}, "工艺边"),
+            ({"edge_x_mm": 0}, "边距"),
+            ({"edge_y_mm": -1}, "边距"),
+            ({"mark_spacing_mm": 0}, "间距"),
+            ({"asymmetric_offset_mm": -1}, "防呆偏移"),
+            ({"edge_x_mm": 120}, "板宽"),
+            ({"edge_y_mm": 318}, "板高"),
+            ({"mark_spacing_mm": 312.5}, "板高"),
+            ({"edge_side": "top_bottom", "mark_spacing_mm": 115}, "板宽"),
+            ({"edge_x_mm": float("nan")}, "有限"),
+            ({"asymmetric_offset_mm": float("inf")}, "有限"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, error):
+                calculate_corners(*_BOUNDS, **options)
+
+    def test_exact_label_locations_sizes_and_angles(self):
+        for edge_side, smt_angle, points in (
+            ("left_right", 0, ((1.4, 4.65), (2, 9.01), (1.4, 629.55), (2, 624.99),
+                               (236.4, 629.55), (237, 624.99), (236.4, 4.65), (237, 14.01))),
+            ("top_bottom", 90, ((4.9, 3.6), (9.01, 2), (4.9, 633.6), (9.01, 632),
+                                 (234.3, 633.6), (229.99, 632), (234.3, 3.6), (224.99, 2))),
+        ):
+            with self.subTest(edge_side=edge_side):
+                labels = calculate_labels(calculate_corners(*_BOUNDS, edge_side=edge_side), edge_side)
+                self.assertEqual(tuple((label.x, label.y) for label in labels), points)
+                self.assertEqual(tuple((label.text, *label[3:]) for label in labels), (
+                    ("SMT", 0.8, 0.8, 0.42651, smt_angle), ("M", 1.0, 1.0, 0.49213, 0),
+                ) * 4)
+
+
+class AddMarkSmtTests(unittest.TestCase):
+    def setUp(self):
+        self.client = GenesisClient(Mock())
+        self.service = AddMarkSmtService(self.client)
+        self.request = AddMarkSmtRequest("board", "set")
+        self.names = _NAMES
+        self.profile = profile()
+        self.calls = Mock()
+        self.calls.resolve_context.return_value = ("board", "set")
+        self.calls.do_info.side_effect = self.read_info
+        self.calls.com.side_effect = self.com_reply
+        self.calls.aux.return_value = ("0", "")
+        self.calls.list_steps.return_value = ("edit", "set")
+        patches = patch.multiple(self.client, resolve_context=self.calls.resolve_context, do_info=self.calls.do_info,
+                                 com=self.calls.com, aux=self.calls.aux, list_steps=self.calls.list_steps)
+        patches.start()
+        self.addCleanup(patches.stop)
+
+    def read_info(self, args, *, units):
+        self.assertEqual(units, "mm")
+        if args == "-t matrix -e board/matrix -d ROW":
+            return {"gROWname": list(self.names)}
+        if args in ("-t step -e board/set -d PROF_LIMITS", "-t step -e board/pnl -d PROF_LIMITS"):
+            return self.profile
+        self.fail(f"意外的 INFO 查询：{args}")
+
+    @staticmethod
+    def com_reply(command, **params):
+        return "0", {"get_units": "inch", "open_entity": "12"}.get(command, "")
+
+    def test_load_context_fills_steps_and_switches_step(self):
+        context = self.service.load_context()
+        self.assertEqual((context.job, context.step), ("board", "set"))
+        self.assertEqual(context.steps, ("edit", "set"))
+        switched = self.service.load_context("pnl")
+        self.assertEqual((switched.job, switched.step), ("board", "pnl"))
+        self.assertEqual(switched.steps, ("edit", "set"))
+
+    def test_set_context_and_non_set_warning_use_current_step(self):
+        context = self.service.load_context()
+        self.assertTrue(context.ready)
+        self.assertEqual((context.job, context.step, context.profile_width, context.profile_height), ("board", "set", 240, 635))
+        self.assertEqual(context.warning_message, "")
+        self.calls.resolve_context.return_value = ("board", "pnl")
+        alternate = self.service.load_context()
+        self.assertTrue(alternate.ready)
+        self.assertIn("pnl（非 set）", alternate.warning_message)
+        self.calls.com.assert_not_called()
+
+    def test_rejects_absent_non_finite_and_degenerate_profile(self):
+        for invalid in ({}, profile((0, 0, 0, 635)), profile((0, 1, 240, 0)), profile((0, 0, "nan", 635))):
+            with self.subTest(invalid=invalid):
+                self.profile = invalid
+                context = self.service.load_context()
+                result = self.service.run(self.request)
+                self.assertFalse(context.ready)
+                self.assertFalse(result.ok)
+                self.assertIn("未定义有效的板框外形", context.error_message)
+                self.assertEqual(result.message, context.error_message)
+        self.calls.com.assert_not_called()
+
+    def test_no_matching_layers_produces_clear_error(self):
+        self.names = ("gtl", "gbl")
+        context = self.service.load_context()
+        self.assertFalse(context.ready)
+        self.assertIn("未命中任何目标图层", context.error_message)
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.skipped_layers, ("f01", "t", "b", "ct", "cb", "ym-1", "ym-2", "gko", "mk"))
+        self.calls.com.assert_not_called()
+
+    def test_resolve_context_and_info_errors_return_context(self):
+        self.calls.resolve_context.side_effect = RuntimeError("当前没有打开 Step")
+        with self.assertLogs("xytd_cam.modules.add_mark_smt", "ERROR"):
+            context = self.service.load_context()
+        self.assertEqual((context.job, context.step, context.ready, context.error_message),
+                         ("", "", False, "当前没有打开 Step"))
+        self.calls.resolve_context.side_effect = None
+        self.calls.do_info.side_effect = OSError("INFO 读取失败")
+        with self.assertLogs("xytd_cam.modules.add_mark_smt", "ERROR"):
+            context = self.service.load_context()
+        self.assertEqual((context.job, context.step, context.ready, context.error_message),
+                         ("board", "set", False, "INFO 读取失败"))
+
+    def test_full_workflow_writes_expected_commands_symbols_and_labels(self):
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok)
+        self.assertEqual((result.written_layers, result.skipped_layers, result.total_features), (_NAMES, (), 84))
+        pad_symbols = {item.kwargs["symbol"] for item in self.calls.com.call_args_list if item.args[0] == "add_pad"}
+        self.assertEqual(pad_symbols, {"r1000", "r1500", "r2000", "r2500", "donut_r2000x1000", "donut_r3200x2900"})
+        self.calls.aux.assert_called_once_with("set_group", group="12")
+        expected = [
+            call("open_entity", name="set", type="step", iconic="no", job="board"),
+            call("get_units"),
+            call("units", type="mm"),
+        ]
+        for name, (_, smt, mark, labels) in zip(_NAMES, _STANDARDS):
+            expected.extend((
+                call("affected_layer", mode="all", affected="no"), call("clear_layers"),
+                call("display_layer", number=1, name=name, display="yes"), call("work_layer", name=name),
+                call("affected_layer", mode="single", name=name, affected="yes"), call("cur_atr_reset"),
+            ))
+            for symbol, points in (
+                (smt, (("2.5", "2.5"), ("2.5", "632.5"), ("237.5", "632.5"), ("237.5", "2.5"))),
+                (mark, (("2.5", "7.5"), ("2.5", "627.5"), ("237.5", "627.5"), ("237.5", "12.5"))),
+            ):
+                if symbol:
+                    expected.extend(call("add_pad", attributes="no", x=x, y=y, symbol=symbol, polarity="positive",
+                                         angle=0, mirror="no", nx=1, ny=1, dx=0, dy=0, xscale=1, yscale=1)
+                                    for x, y in points)
+            if labels:
+                for text, x, y in (("SMT", "1.4", "4.65"), ("M", "2", "9.01"),
+                                   ("SMT", "1.4", "629.55"), ("M", "2", "624.99"),
+                                   ("SMT", "236.4", "629.55"), ("M", "237", "624.99"),
+                                   ("SMT", "236.4", "4.65"), ("M", "237", "14.01")):
+                    size, factor = ("0.8", "0.42651") if text == "SMT" else ("1", "0.49213")
+                    expected.append(call(
+                        "add_text", attributes="no", type="string", x=x, y=y, text=text, x_size=size, y_size=size,
+                        w_factor=factor, polarity="positive", angle=0, mirror="no", fontname="simple", ver=1,
+                    ))
+        expected.extend((call("cur_atr_reset"), call("affected_layer", mode="all", affected="no"),
+                         call("units", type="inch")))
+        self.assertEqual(self.calls.com.call_args_list, expected)
+
+    def test_disabling_labels_writes_68_pads_only(self):
+        result = self.service.run(replace(self.request, include_labels=False))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.total_features, 68)
+        self.assertNotIn("add_text", [item.args[0] for item in self.calls.com.call_args_list])
+
+    def test_single_sided_board_skips_missing_and_refreshes_profile_at_execution(self):
+        context = self.service.load_context()
+        self.assertTrue(context.ready)
+        self.names = ("F01", "T", "ct", "YM-1", "MK", "gbl")
+        self.profile = profile((-10, 20, 230, 655))
+        result = self.service.run(replace(self.request, edge_side="top_bottom"))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.written_layers, self.names[:-1])
+        self.assertEqual(result.skipped_layers, ("b", "cb", "ym-2", "gko"))
+        self.assertEqual(result.total_features, 44)
+        self.assertEqual((result.corners[0].smt_x, result.corners[0].smt_y), (-7.5, 22.5))
+        self.assertEqual(self.calls.do_info.call_count, 4)
+        texts = [item.kwargs for item in self.calls.com.call_args_list if item.args[0] == "add_text"]
+        self.assertEqual([text["angle"] for text in texts], [90, 0] * 4)
+
+    def test_invalid_request_returns_error_before_opening_step(self):
+        for request, expected in ((replace(self.request, job=" "), "有效的工单"),
+                                  (replace(self.request, edge_y_mm=0), "边距必须大于")):
+            with self.subTest(request=request):
+                result = self.service.run(request)
+                self.assertFalse(result.ok)
+                self.assertIn(expected, result.message)
+                self.assertEqual(result.total_features, 0)
+        self.calls.com.assert_not_called()
+
+    def test_partial_layer_failure_counts_confirmed_features_and_performs_cleanup(self):
+        def fail_seventh_pad(command, **params):
+            if command == "add_pad" and params["symbol"] == _STANDARDS[1][1] and params["x"] == "237.5":
+                return "9", "测试写入失败"
+            return self.com_reply(command, **params)
+
+        self.calls.com.side_effect = fail_seventh_pad
+        with self.assertLogs("xytd_cam.modules.add_mark_smt", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual((result.written_layers, result.total_features), (("F01", "T"), 6))
+        self.assertIn("测试写入失败", result.message)
+        self.assertIn("F01、T，共 6 个图元，请核对", result.message)
+        self.assertNotIn(call("work_layer", name="b"), self.calls.com.call_args_list)
+        self.assertEqual(self.calls.com.call_args_list[-3:], [
+            call("cur_atr_reset"), call("affected_layer", mode="all", affected="no"), call("units", type="inch"),
+        ])
+
+    def test_cleanup_failures_keep_counts_and_attempt_remaining_cleanup(self):
+        def fail_cleanup(command, **params):
+            if command == "cur_atr_reset" and self.calls.com.call_args_list.count(call("cur_atr_reset")) == 10:
+                return "9", "无法重置属性"
+            if command == "units" and params["type"] == "inch":
+                return "12", "无法恢复单位"
+            return self.com_reply(command, **params)
+
+        self.calls.com.side_effect = fail_cleanup
+        with self.assertLogs("xytd_cam.modules.add_mark_smt", "ERROR"), self.assertLogs(
+            "xytd_cam.core.genesis_client", "ERROR",
+        ):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
+        for message in ("收尾失败", "无法重置属性", "无法恢复单位", "共 84 个图元"):
+            self.assertIn(message, result.message)
+        self.assertEqual(self.calls.com.call_args_list[-2:],
+                         [call("affected_layer", mode="all", affected="no"), call("units", type="inch")])

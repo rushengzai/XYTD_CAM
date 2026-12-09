@@ -1,0 +1,533 @@
+"""Genesis e105 逐行协议及 INFO 文件读取。"""
+
+from __future__ import annotations
+
+import locale
+import logging
+import os
+import re
+import shlex
+import socket
+import sys
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import BinaryIO, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
+
+from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
+from xytd_cam.ui.contracts import LayerMeta
+
+logger = logging.getLogger(__name__)
+ENCODING = getattr(locale, "getencoding", lambda: locale.getpreferredencoding(False))() or "mbcs"
+Info = Dict[str, Union[str, List[str]]]
+_NO_ACTIVE_EDITOR = "未检测到当前打开的编辑器窗口，请先在 Genesis 中打开工单的 Step（如 edit）后再运行。"
+
+_GENESIS_LOG_PREFIX_RE = re.compile(r"^(log-genflex[^.]+\.\d+)(?:\.\d{8}\.\d{4})?$")
+_NON_INTERACTIVE_COMMANDS = frozenset({
+    "display_get_conf", "info", "get_units", "units", "script_run", "open_entity",
+    "set_group", "editor_page_close", "close_job", "get_select_count", "delete_unused_sym", "vof", "von",
+})
+
+
+def _default_genesis_log_dir() -> Path:
+    return Path(os.environ.get("XYTD_GENESIS_LOG_DIR") or "C:/tmp")
+
+
+def _genesis_log_prefix(name: str) -> Optional[str]:
+    match = _GENESIS_LOG_PREFIX_RE.match(name)
+    return match.group(1) if match else None
+
+
+def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str:
+    """发现最新活跃 Genesis 日志，取其同进程前缀至多 2 个文件截尾拼接。"""
+    if log_dir is None or not log_dir.is_dir():
+        return ""
+    entries: List[Tuple[Path, float, int]] = []
+    try:
+        for path in log_dir.iterdir():
+            if not path.is_file() or not path.name.startswith("log-genflex"):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            entries.append((path, stat.st_mtime, stat.st_size))
+    except OSError:
+        return ""
+    if not entries:
+        return ""
+    latest = max(entries, key=lambda item: item[1])
+    if time.time() - latest[1] > max_age_sec or latest[2] == 0:
+        return ""
+    prefix = _genesis_log_prefix(latest[0].name)
+    if prefix is None:
+        return ""
+    same_prefix = sorted(
+        (item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
+        key=lambda item: item[1],
+    )
+    chunks: List[str] = []
+    for path, _, size in same_prefix[-2:]:
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(max(0, size - 262144))
+                data = handle.read(262144)
+        except OSError:
+            continue
+        try:
+            chunks.append(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            chunks.append(data.decode("latin1"))
+    return "".join(chunks)
+
+
+def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
+    match = re.search(r"\((-?\d+)\)\s*$", body)
+    group_id = int(match.group(1)) if match else -1
+    head = body[:match.start()] if match else body
+    head = head.strip()
+    if not head:
+        return None
+    name = re.split(r"[,\s]", head, maxsplit=1)[0]
+    if not name:
+        return None
+    params: Dict[str, str] = {}
+    for part in head.split(",")[1:]:
+        key, separator, value = part.partition("=")
+        if separator:
+            params[key.strip().lower()] = value.strip()
+    return name, group_id, params
+
+
+def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
+    """从 Genesis 活跃日志重建最近未关闭的 (job, step)。"""
+    open_groups: Dict[int, Tuple[str, str]] = {}
+    pending_opened: Optional[Tuple[str, str]] = None
+    last_active: Optional[Tuple[str, str]] = None
+
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if not line.startswith("***********COMMAND"):
+            continue
+        body = ""
+        for candidate in lines[index + 1:]:
+            candidate = candidate.strip()
+            if candidate:
+                body = candidate
+                break
+        if not body:
+            continue
+        parsed = _parse_command_body(body)
+        if parsed is None:
+            continue
+        name, group_id, params = parsed
+
+        if name == "open_entity":
+            if params.get("type", "").lower() != "step":
+                continue
+            job = params.get("job", "")
+            step_name = params.get("name", "")
+            if not job or not step_name:
+                continue
+            pair = (job, step_name)
+            if group_id > 0:
+                open_groups.pop(group_id, None)
+                open_groups[group_id] = pair
+                pending_opened = None
+                last_active = pair
+            else:
+                pending_opened = pair
+                last_active = pair
+        elif name == "set_group":
+            try:
+                group = int(params.get("group", ""))
+            except ValueError:
+                continue
+            if group > 0:
+                if pending_opened is not None:
+                    open_groups.pop(group, None)
+                    open_groups[group] = pending_opened
+                    last_active = pending_opened
+                    pending_opened = None
+                elif group in open_groups:
+                    pair = open_groups.pop(group)
+                    open_groups[group] = pair
+                    last_active = pair
+        elif name == "editor_page_close":
+            if group_id > 0:
+                closed_pair = open_groups.pop(group_id, None)
+                if pending_opened is None and closed_pair is not None and last_active == closed_pair:
+                    if open_groups:
+                        last_active = next(reversed(open_groups.values()))
+                    else:
+                        last_active = None
+        elif name == "close_job":
+            job = params.get("job", "")
+            if job:
+                target = job.lower()
+                open_groups = {
+                    group: pair for group, pair in open_groups.items() if pair[0].lower() != target
+                }
+                if pending_opened is not None and pending_opened[0].lower() == target:
+                    pending_opened = None
+                if last_active is not None and last_active[0].lower() == target:
+                    last_active = next(reversed(open_groups.values())) if open_groups else None
+        elif group_id > 0 and name not in _NON_INTERACTIVE_COMMANDS:
+            if pending_opened is not None and group_id not in open_groups:
+                open_groups[group_id] = pending_opened
+                pending_opened = None
+            if group_id in open_groups:
+                pair = open_groups.pop(group_id)
+                open_groups[group_id] = pair
+                last_active = pair
+
+    return last_active if last_active is not None else pending_opened
+
+
+def parse_csh_info(text: str) -> Info:
+    result: Info = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r"\s*set\s+(\S+?)\s*=\s*(.*?)\s*", line)
+        if not match:
+            continue
+        key, value = match.groups()
+        if value.startswith("(") and value.endswith(")"):
+            result[key] = shlex.split(value[1:-1])
+        elif len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+            result[key] = value[1:-1]
+        else:
+            result[key] = value
+    return result
+
+
+class GenesisTransport(Protocol):
+    def send_line(self, line: str) -> None: ...
+    def recv_line(self) -> str: ...
+    def close(self) -> None: ...
+
+
+def _read_line(stream: BinaryIO) -> str:
+    line = stream.readline()
+    if not line:
+        raise EOFError("Genesis 通信中断，未收到完整回复。")
+    return line.rstrip(b"\r\n").decode(ENCODING, errors="replace")
+
+
+def _temp_path(filename: str) -> Path:
+    root = Path(os.environ.get("GENESIS_DIR") or configured_genesis_dir() or DEFAULT_ROOT)
+    directory = root / "share" / "tmp"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / filename
+
+
+def _read_genesis_text(path: Path) -> str:
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode(ENCODING)
+
+
+def _windows_pipe(read: bool) -> BinaryIO:
+    # PyInstaller --windowed 下 sys.stdin/stdout 可能为空，复制父进程传入的句柄。
+    import _winapi
+    import msvcrt
+
+    handle = _winapi.GetStdHandle(
+        _winapi.STD_INPUT_HANDLE if read else _winapi.STD_OUTPUT_HANDLE
+    )
+    if not handle:
+        raise RuntimeError("未检测到 Genesis 通信管道，请从 Genesis 启动。")
+    process = _winapi.GetCurrentProcess()
+    copy = _winapi.DuplicateHandle(process, handle, process, 0, False,
+                                   _winapi.DUPLICATE_SAME_ACCESS)
+    try:
+        fd = msvcrt.open_osfhandle(copy, os.O_BINARY | (os.O_RDONLY if read else os.O_WRONLY))
+    except OSError:
+        _winapi.CloseHandle(copy)
+        raise
+    return os.fdopen(fd, "rb" if read else "wb")
+
+
+class PipeTransport:
+    def __init__(self) -> None:
+        self._owned = ExitStack()
+        self._reader = getattr(sys.stdin, "buffer", None)
+        self._writer = getattr(sys.stdout, "buffer", None)
+
+    def send_line(self, line: str) -> None:
+        if self._writer is None:
+            self._writer = self._owned.enter_context(_windows_pipe(False))
+        self._writer.write((line + "\n").encode(ENCODING))
+        self._writer.flush()
+
+    def recv_line(self) -> str:
+        if self._reader is None:
+            self._reader = self._owned.enter_context(_windows_pipe(True))
+        return _read_line(self._reader)
+
+    def close(self) -> None:
+        self._owned.close()
+
+
+class SocketTransport:
+    def __init__(self, host: str = "localhost", port: int = 56753) -> None:
+        self._socket = socket.create_connection((host, port))
+        self._reader = self._socket.makefile("rb")
+        try:
+            self.send_line("@%#%@GETENVIRONMENT ")
+            while (line := self.recv_line()) != "END":
+                key, sep, value = line.partition("=")
+                if sep and key:
+                    os.environ[key] = value
+            for key in ("LC_MESSAGES", "LC__FASTMSG"):
+                os.environ.pop(key, None)
+        except Exception:
+            self._reader.close()
+            self._socket.close()
+            raise
+
+    def send_line(self, line: str) -> None:
+        self._socket.sendall((line + "\n").encode(ENCODING))
+
+    def recv_line(self) -> str:
+        return _read_line(self._reader)
+
+    def close(self) -> None:
+        if not self._reader.closed:
+            try:
+                self.send_line("@%#%@CLOSEDOWN ")
+            finally:
+                self._reader.close()
+                self._socket.close()
+
+
+class GenesisClient:
+    def __init__(self, transport: GenesisTransport | None = None, *,
+                 host: str | None = None, port: int = 56753, allow_remote: bool = False,
+                 log_dir: str | Path | None = None):
+        if transport is not None:
+            self._transport = transport
+        elif host is not None or (allow_remote and sys.stdin and sys.stdin.isatty()):
+            self._transport = SocketTransport(host or "localhost", port)
+        else:
+            self._transport = PipeTransport()
+        self._log_dir = Path(log_dir) if log_dir is not None else (
+            None if transport is not None else _default_genesis_log_dir()
+        )
+
+    def close(self) -> None:
+        self._transport.close()
+
+    def _send(self, kind: str, payload: str = "") -> None:
+        payload = re.sub(r"[\r\n]+\s*", " ", payload)
+        self._transport.send_line(f"@%#%@{kind} {payload}")
+
+    def vof(self) -> None:
+        self._send("VOF")
+
+    def von(self) -> None:
+        self._send("VON")
+
+    def su_on(self) -> None:
+        self._send("SU_ON")
+
+    def su_off(self) -> None:
+        self._send("SU_OFF")
+
+    def com(self, command: str, **params: object) -> Tuple[str, str]:
+        return self._command("COM", command, **params)
+
+    def aux(self, command: str, **params: object) -> Tuple[str, str]:
+        return self._command("AUX", command, **params)
+
+    def checked_com(self, command: str, **params: object) -> str:
+        status, answer = self.com(command, **params)
+        if status != "0":
+            raise RuntimeError(f"Genesis 命令 {command} 失败，状态码 {status}：{answer}")
+        return answer
+
+    def get_units(self) -> str:
+        status, answer = self.com("get_units")
+        units = answer.strip().lower()
+        return units if status == "0" and units in ("mm", "inch") else ""
+
+    @contextmanager
+    def metric_units(self, errors: Optional[List[str]] = None) -> Iterator[None]:
+        original = self.get_units()
+        try:
+            if original != "mm":
+                self.checked_com("units", type="mm")
+            yield
+        finally:
+            if original == "inch":
+                try:
+                    self.checked_com("units", type="inch")
+                except RuntimeError as exc:
+                    logger.exception("恢复英寸单位失败")
+                    if errors is not None:
+                        errors.append(f"恢复英寸单位：{exc}")
+
+    def resolve_context(self, job: Optional[str] = None, step: Optional[str] = None, *,
+                        error_message: str = "") -> Tuple[str, str]:
+        if any(value is not None and not value.strip() for value in (job, step)):
+            raise RuntimeError(error_message or _NO_ACTIVE_EDITOR)
+        job = (job or os.getenv("JOB") or os.getenv("job") or "").strip()
+        step = (step or os.getenv("STEP") or os.getenv("step") or "").strip()
+        if not job or not step:
+            active_job, active_step = self.get_active_context()
+            job, step = job or active_job.strip(), step or active_step.strip()
+        if not job or not step:
+            raise RuntimeError(error_message or _NO_ACTIVE_EDITOR)
+        return job, step
+
+    def open_step(self, job: str, step: str) -> None:
+        group = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job).strip()
+        if group:
+            status, answer = self.aux("set_group", group=group)
+            if status != "0":
+                raise RuntimeError(f"Genesis AUX set_group 失败，状态码 {status}：{answer}")
+
+    def exists(self, entity_type: str, entity: str) -> bool:
+        return self.do_info(f"-t {entity_type} -e {entity} -d EXISTS", units="mm").get("gEXISTS") == "yes"
+
+    def list_steps(self, job: str) -> Tuple[str, ...]:
+        values = self.do_info(f"-t job -e {job} -d STEPS_LIST", units="mm").get("gSTEPS_LIST")
+        if isinstance(values, str):
+            values = [values]
+        return tuple(name.strip() for name in values if name.strip()) if isinstance(values, list) else ()
+
+    def list_layers(self, job: str) -> Tuple[LayerMeta, ...]:
+        matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW", units="mm")
+        names = matrix.get("gROWname")
+        if not isinstance(names, list):
+            raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
+
+        def field(key: str, index: int, default: str) -> str:
+            values = matrix.get(key)
+            if isinstance(values, list) and index < len(values):
+                return values[index].strip().lower() or default
+            return default
+
+        return tuple(
+            LayerMeta(name.strip(), field("gROWcontext", i, "misc"),
+                      field("gROWlayer_type", i, "document"), field("gROWside", i, "none"))
+            for i, name in enumerate(names) if name.strip()
+        )
+
+    def delete_layers_quietly(self, layers: Iterable[str], *,
+                              known_existing: Optional[Iterable[str]] = None) -> List[str]:
+        names = dict.fromkeys(layer for layer in layers if layer)
+        if known_existing is not None:
+            existing = set(known_existing)
+            names = dict.fromkeys(layer for layer in names if layer in existing)
+        errors: List[str] = []
+        if not names:
+            return errors
+        try:
+            self.vof()
+            for layer in names:
+                try:
+                    self.checked_com("delete_layer", layer=layer)
+                except RuntimeError as exc:
+                    logger.exception("删除图层 %s 失败", layer)
+                    errors.append(f"删除图层 {layer}：{exc}")
+        except RuntimeError as exc:
+            errors.append(f"VOF：{exc}")
+        finally:
+            try:
+                self.von()
+            except RuntimeError as exc:
+                errors.append(f"VON：{exc}")
+        return errors
+
+    def _command(self, kind: str, command: str, /, **params: object) -> Tuple[str, str]:
+        payload = command + "".join(f",{k}={v}" for k, v in params.items())
+        try:
+            self._send(kind, payload)
+            status = self._transport.recv_line()
+            answer = self._transport.recv_line()
+        except Exception as exc:
+            logger.exception("%s %s 通信失败", kind, payload)
+            raise RuntimeError(f"Genesis 命令 {command} 通信失败：{exc}") from exc
+        logger.info("%s %s status=%s", kind, payload, status)
+        return status, answer
+
+    def _interactive(self, kind: str, text: str) -> tuple[str, str, str]:
+        self._send(kind, text)
+        read = self._transport.recv_line
+        return read(), read(), read()
+
+    def pause(self, text: str) -> tuple[str, str, str]:
+        return self._interactive("PAUSE", text)
+
+    def mouse(self, text: str) -> tuple[str, str, str]:
+        return self._interactive("MOUSE", text)
+
+    def get_active_context(self) -> Tuple[str, str]:
+        """获取当前工单和 Step：环境变量优先，其次 display_get_conf，再用活跃日志纠偏。"""
+        job = (os.getenv("JOB") or os.getenv("job") or "").strip()
+        step = (os.getenv("STEP") or os.getenv("step") or "").strip()
+        if job and step:
+            return job, step
+
+        path = _temp_path(f"disp_conf.{os.getpid()}")
+        path.unlink(missing_ok=True)
+        try:
+            status, _ = self.com("display_get_conf", file=path.as_posix())
+            text = _read_genesis_text(path) if status == "0" else ""
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise RuntimeError(_NO_ACTIVE_EDITOR) from exc
+        finally:
+            path.unlink(missing_ok=True)
+
+        settings = {}
+        for line in text.splitlines():
+            key, separator, value = line.partition("=")
+            if separator:
+                settings[key.strip().lower()] = value.strip()
+        conf_job = settings.get("job", "")
+        conf_step = settings.get("step", "")
+
+        if self._log_dir is not None:
+            log_pair = self._detect_active_step_from_logs()
+            if log_pair is not None and log_pair != (conf_job, conf_step):
+                log_job, log_step = log_pair
+                try:
+                    if self.exists("step", f"{log_job}/{log_step}"):
+                        logger.info("通过 Genesis 活跃日志纠正活动上下文：%s/%s -> %s/%s",
+                                    conf_job, conf_step, log_job, log_step)
+                        return log_pair
+                except (OSError, RuntimeError, ValueError):
+                    logger.warning("校验日志活动 Step %s/%s 失败，回退 display_get_conf",
+                                   log_job, log_step, exc_info=True)
+
+        job = job or conf_job
+        step = step or conf_step
+        if not job or not step:
+            raise RuntimeError(_NO_ACTIVE_EDITOR)
+        return job, step
+
+    def _detect_active_step_from_logs(self) -> Optional[Tuple[str, str]]:
+        if self._log_dir is None:
+            return None
+        text = _read_recent_genesis_log(self._log_dir)
+        if not text:
+            return None
+        return parse_active_step_from_log(text)
+
+    def do_info(self, args: str, units: str | None = "mm") -> Info:
+        return parse_csh_info(self.do_info_text(args, units=units))
+
+    def do_info_text(self, args: str, units: str | None = "mm") -> str:
+        path = _temp_path(f"info_csh.{os.getpid()}")
+        params = {"out_file": path.as_posix(), "write_mode": "replace"}
+        if units is not None:
+            params["units"] = units
+        try:
+            status, answer = self.com("info", **params, args=" " + args)
+            if status != "0":
+                raise RuntimeError(f"Genesis 命令 info {args} 失败，状态码 {status}：{answer}")
+            return _read_genesis_text(path)
+        finally:
+            path.unlink(missing_ok=True)

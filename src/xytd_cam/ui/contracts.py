@@ -1,0 +1,576 @@
+"""前后端共享数据契约与服务协议（零 GUI 依赖，兼容 Python 3.8+）。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional, Protocol, Tuple
+
+
+@dataclass(frozen=True)
+class LayerMeta:
+    name: str
+    context: str = "misc"
+    layer_type: str = "document"
+    side: str = "none"
+
+
+@dataclass(frozen=True)
+class MakeDwgContext:
+    job: str
+    step: str
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class MakeDwgRequest:
+    job: str
+    step: str
+    selected_layers: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MakeDwgResult:
+    ok: bool
+    output_layer: str = ""
+    processed_layers: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+    rotated_90: bool = False
+
+
+class MakeDwgServiceProtocol(Protocol):
+    def load_context(self) -> MakeDwgContext: ...
+
+    def run(self, request: MakeDwgRequest) -> MakeDwgResult: ...
+
+
+@dataclass(frozen=True)
+class DockToolItem:
+    tool_id: str
+    name: str
+    group: str
+    keywords: Tuple[str, ...] = field(default_factory=tuple)
+    description: str = ""
+    enabled: bool = True
+    badge: str = ""
+
+
+@dataclass(frozen=True)
+class GenesisConnectionStatus:
+    connected: bool
+    session_id: str = ""
+    message: str = ""
+
+
+@dataclass(frozen=True)
+class DockLaunchResult:
+    ok: bool
+    tool_id: str
+    message: str = ""
+
+
+class DockServiceProtocol(Protocol):
+    def list_tools(self) -> Tuple[DockToolItem, ...]: ...
+
+    def check_connection(self) -> GenesisConnectionStatus: ...
+
+    def launch_tool(self, tool_id: str) -> DockLaunchResult: ...
+
+
+@dataclass(frozen=True)
+class FengbianLayerStatus:
+    source_layer: str
+    temp_layer: str
+    target_layer: str
+    source_exists: bool = True
+    target_exists: bool = True
+
+
+@dataclass(frozen=True)
+class FengbianContext:
+    job: str
+    step: str
+    mode: str  # "2l" | "4l"
+    title: str
+    pairs: Tuple[FengbianLayerStatus, ...] = field(default_factory=tuple)
+
+    @property
+    def missing_layers(self) -> Tuple[str, ...]:
+        missing = []
+        for pair in self.pairs:
+            if not pair.source_exists and pair.source_layer not in missing:
+                missing.append(pair.source_layer)
+            if not pair.target_exists and pair.target_layer not in missing:
+                missing.append(pair.target_layer)
+        return tuple(missing)
+
+
+@dataclass(frozen=True)
+class FengbianRequest:
+    job: str
+    step: str
+    mode: str
+
+
+@dataclass(frozen=True)
+class FengbianResult:
+    ok: bool
+    mode: str
+    processed_targets: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class FengbianServiceProtocol(Protocol):
+    def load_context(self) -> FengbianContext: ...
+
+    def run(self, request: FengbianRequest) -> FengbianResult: ...
+
+
+@dataclass(frozen=True)
+class OutputTgzContext:
+    job: str
+    step: str
+    default_output_dir: str
+    archive_filename: str
+
+
+@dataclass(frozen=True)
+class OutputTgzRequest:
+    job: str
+    output_dir: str
+    overwrite: bool = True
+    save_before_export: bool = False
+
+
+@dataclass(frozen=True)
+class OutputTgzResult:
+    ok: bool
+    output_dir: str = ""
+    output_file: str = ""
+    file_size_bytes: int = 0
+    message: str = ""
+
+
+class OutputTgzServiceProtocol(Protocol):
+    def load_context(self) -> OutputTgzContext: ...
+
+    def run(self, request: OutputTgzRequest) -> OutputTgzResult: ...
+
+
+@dataclass(frozen=True)
+class DxfLayerOption:
+    name: str
+    mirror: bool = False
+
+
+@dataclass(frozen=True)
+class OutputDxfContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    default_output_dir: str = ""
+    default_prefix: str = ""
+
+
+@dataclass(frozen=True)
+class OutputDxfRequest:
+    job: str
+    step: str
+    output_dir: str
+    layers: Tuple[DxfLayerOption, ...]
+    prefix: str = ""
+    output_files: str = "multiple"  # "multiple" | "single"
+    x_scale: float = 1.0
+    y_scale: float = 1.0
+    outline_preprocess: bool = True
+
+
+@dataclass(frozen=True)
+class OutputDxfResult:
+    ok: bool
+    output_dir: str = ""
+    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class OutputDxfServiceProtocol(Protocol):
+    def load_context(self) -> OutputDxfContext: ...
+
+    def run(self, request: OutputDxfRequest) -> OutputDxfResult: ...
+
+
+@dataclass(frozen=True)
+class GerberLayerOption:
+    name: str
+    mirror: bool = False
+    polarity: str = "positive"  # "positive" | "negative"
+    x_scale: float = 1.0
+    y_scale: float = 1.0
+    angle: int = 0
+
+
+@dataclass(frozen=True)
+class OutputGerberContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    default_output_dir: str = ""
+    default_prefix: str = ""
+
+
+@dataclass(frozen=True)
+class OutputGerberRequest:
+    job: str
+    step: str
+    output_dir: str
+    layers: Tuple[GerberLayerOption, ...]
+    prefix: str = ""
+    suffix: str = ".gbr"
+
+
+@dataclass(frozen=True)
+class OutputGerberResult:
+    ok: bool
+    output_dir: str = ""
+    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class OutputGerberServiceProtocol(Protocol):
+    def load_context(self) -> OutputGerberContext: ...
+
+    def run(self, request: OutputGerberRequest) -> OutputGerberResult: ...
+
+
+@dataclass(frozen=True)
+class OutputDrlContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    default_output_dir: str = ""
+    default_machine: str = "lt_excellon"
+
+
+@dataclass(frozen=True)
+class OutputDrlRequest:
+    job: str
+    step: str
+    output_dir: str
+    layers: Tuple[str, ...]
+    machine: str = "lt_excellon"
+    x_scale: float = 1.0
+    y_scale: float = 1.0
+    mirror: bool = False
+    angle: int = 0
+
+
+@dataclass(frozen=True)
+class OutputDrlResult:
+    ok: bool
+    output_dir: str = ""
+    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class OutputDrlServiceProtocol(Protocol):
+    def load_context(self) -> OutputDrlContext: ...
+
+    def run(self, request: OutputDrlRequest) -> OutputDrlResult: ...
+
+
+@dataclass(frozen=True)
+class EndholePlacement:
+    symbol: str
+    diameter_um: float
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class EndholeContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    default_drill_layer: str = ""
+    tool_sizes_um: Tuple[float, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class EndholeRequest:
+    job: str
+    step: str
+    drill_layer: str
+    start_x: float = 20.0
+    start_y: float = -10.0
+    gap_mm: float = 1.0
+    direction: str = "horizontal"  # "horizontal" | "vertical"
+
+
+@dataclass(frozen=True)
+class EndholeResult:
+    ok: bool
+    drill_layer: str = ""
+    placements: Tuple[EndholePlacement, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class EndholeServiceProtocol(Protocol):
+    def load_context(self) -> EndholeContext: ...
+
+    def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]: ...
+
+    def apply(self, request: EndholeRequest) -> EndholeResult: ...
+
+
+@dataclass(frozen=True)
+class InstallerContext:
+    app_name: str
+    version: str
+    default_install_dir: str
+    detected_genesis_dir: str = ""
+    detected_genesis_dirs: Tuple[str, ...] = field(default_factory=tuple)
+    hotkey: str = "F10"
+    existing_f10_script: str = ""
+    already_installed: bool = False
+
+
+@dataclass(frozen=True)
+class InstallRequest:
+    install_dir: str
+    genesis_dir: str
+    hotkey: str = "F10"
+
+
+@dataclass(frozen=True)
+class InstallResult:
+    ok: bool
+    install_dir: str = ""
+    genesis_dir: str = ""
+    csh_path: str = ""
+    bindings_path: str = ""
+    backup_path: str = ""
+    message: str = ""
+
+
+class InstallerServiceProtocol(Protocol):
+    def load_context(self) -> InstallerContext: ...
+
+    def inspect_genesis_dir(self, genesis_dir: str) -> Tuple[bool, str]: ...
+
+    def install(self, request: InstallRequest, on_progress=None) -> InstallResult: ...
+
+    def uninstall(self, request: InstallRequest, on_progress=None) -> InstallResult: ...
+
+
+@dataclass(frozen=True)
+class RecorderContext:
+    default_log_dir: str
+    default_output_dir: str
+    detected_log_count: int = 0
+    log_dir_valid: bool = True
+    status_message: str = ""
+
+
+@dataclass(frozen=True)
+class RecorderNote:
+    timestamp: str
+    elapsed_seconds: int
+    text: str
+
+
+@dataclass(frozen=True)
+class RecorderSnapshot:
+    recording: bool
+    elapsed_seconds: int = 0
+    command_count: int = 0
+    clean_command_count: int = 0
+    note_count: int = 0
+    active_jobs: Tuple[str, ...] = field(default_factory=tuple)
+    recent_commands: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class RecorderExportRequest:
+    feature_name: str
+    description: str
+    output_dir: str
+    log_dir: str
+
+
+@dataclass(frozen=True)
+class RecorderExportResult:
+    ok: bool
+    zip_path: str = ""
+    output_dir: str = ""
+    command_count: int = 0
+    clean_command_count: int = 0
+    note_count: int = 0
+    jobs: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class RecorderServiceProtocol(Protocol):
+    def load_context(self) -> RecorderContext: ...
+
+    def inspect_log_dir(self, log_dir: str) -> Tuple[bool, str]: ...
+
+    def start_recording(self, log_dir: str) -> None: ...
+
+    def poll_snapshot(self) -> RecorderSnapshot: ...
+
+    def add_note(self, text: str) -> RecorderNote: ...
+
+    def stop_and_export(self, request: RecorderExportRequest) -> RecorderExportResult: ...
+
+    def cancel_recording(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class AlignFrameLine:
+    index: int
+    x: float
+    y_bottom: float
+    y_top: float
+    start_at_top: bool
+
+
+@dataclass(frozen=True)
+class AlignFrameContext:
+    job: str
+    step: str
+    frame_layer: str = "mk"
+    frame_layer_exists: bool = False
+    profile_width: float = 0.0
+    profile_height: float = 0.0
+    profile_ymin: float = 0.0
+    profile_ymax: float = 0.0
+    template_height: float = 0.0
+    template_ymax: float = 0.0
+    delta_y: float = 0.0
+    board_layer_count: int = 0
+    vertical_lines: Tuple[AlignFrameLine, ...] = field(default_factory=tuple)
+    ready: bool = False
+    already_aligned: bool = False
+    warning_message: str = ""
+    error_message: str = ""
+    detected_pcs: int = 0
+    spec_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    break_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    current_spec_sample: str = ""
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class AlignFrameRequest:
+    job: str
+    step: str
+    frame_layer: str = "mk"
+    update_spec_text: bool = True
+    pcs_count: Optional[int] = None
+    break_top_text: bool = True
+
+
+@dataclass(frozen=True)
+class AlignFrameResult:
+    ok: bool
+    delta_y: float = 0.0
+    stretched_lines: int = 0
+    message: str = ""
+    updated_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    broken_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    spec_text: str = ""
+
+
+class AlignFrameServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> AlignFrameContext: ...
+
+    def run(self, request: AlignFrameRequest) -> AlignFrameResult: ...
+
+
+@dataclass(frozen=True)
+class MarkSmtCorner:
+    corner: str  # "BL" | "TL" | "TR" | "BR"
+    label: str
+    smt_x: float
+    smt_y: float
+    mark_x: float
+    mark_y: float
+    is_asymmetric: bool = False
+
+
+@dataclass(frozen=True)
+class MarkSmtLayerTarget:
+    role: str  # "drill" | "copper" | "solder_mask" | "emi" | "outline"
+    layer_name: str
+    exists: bool
+    smt_symbol: str
+    mark_symbol: str = ""
+    add_labels: bool = False
+
+
+@dataclass(frozen=True)
+class AddMarkSmtContext:
+    job: str
+    step: str
+    profile_xmin: float = 0.0
+    profile_ymin: float = 0.0
+    profile_xmax: float = 0.0
+    profile_ymax: float = 0.0
+    targets: Tuple[MarkSmtLayerTarget, ...] = field(default_factory=tuple)
+    ready: bool = False
+    warning_message: str = ""
+    error_message: str = ""
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def profile_width(self) -> float:
+        return max(0.0, round(self.profile_xmax - self.profile_xmin, 6))
+
+    @property
+    def profile_height(self) -> float:
+        return max(0.0, round(self.profile_ymax - self.profile_ymin, 6))
+
+    @property
+    def is_set_step(self) -> bool:
+        return self.step.strip().lower() == "set"
+
+    @property
+    def matched_layers(self) -> Tuple[str, ...]:
+        return tuple(item.layer_name for item in self.targets if item.exists)
+
+    @property
+    def missing_layers(self) -> Tuple[str, ...]:
+        return tuple(item.layer_name for item in self.targets if not item.exists)
+
+
+@dataclass(frozen=True)
+class AddMarkSmtRequest:
+    job: str
+    step: str
+    edge_side: str = "left_right"  # "left_right" | "top_bottom"
+    edge_x_mm: float = 2.5
+    edge_y_mm: float = 2.5
+    mark_spacing_mm: float = 5.0
+    asymmetric_offset_mm: float = 5.0
+    include_labels: bool = True
+
+
+@dataclass(frozen=True)
+class AddMarkSmtResult:
+    ok: bool
+    written_layers: Tuple[str, ...] = field(default_factory=tuple)
+    skipped_layers: Tuple[str, ...] = field(default_factory=tuple)
+    corners: Tuple[MarkSmtCorner, ...] = field(default_factory=tuple)
+    total_features: int = 0
+    message: str = ""
+
+
+class AddMarkSmtServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext: ...
+
+    def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult: ...

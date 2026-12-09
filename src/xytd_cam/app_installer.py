@@ -1,0 +1,82 @@
+"""图形安装向导和静默安装入口。"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+import zipfile
+from contextlib import ExitStack
+from pathlib import Path, PurePosixPath
+from typing import Optional, Sequence
+
+if not __package__ and not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from xytd_cam.modules.installer import InstallerService
+from xytd_cam.ui.contracts import InstallRequest
+
+
+class _InstallerArguments(argparse.ArgumentParser):
+    def _print_message(self, message, file=None):
+        if file is None and sys.stderr is None:
+            return
+        super()._print_message(message, file)
+
+
+def _prepare_gui_runtime():
+    """从内嵌套件取 Qt 桌面库，安装包内只保存一份。"""
+    unpacked = getattr(sys, "_MEIPASS", None)
+    if not unpacked:
+        return None
+    root = Path(unpacked).resolve()
+    with zipfile.ZipFile(root / "payload/XYTD_CAM_Suite.zip") as payload:
+        for entry in payload.infolist():
+            parts = PurePosixPath(entry.filename).parts
+            if parts[:3] != ("_internal", "PyQt5", "Qt5") or entry.is_dir():
+                continue
+            target = root.joinpath(*parts[1:]).resolve()
+            if root not in target.parents or ".." in parts or "\\" in entry.filename:
+                raise ValueError("安装包内的 Qt 运行库路径无效。")
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with payload.open(entry) as source, target.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
+    return os.add_dll_directory(str(root / "PyQt5/Qt5/bin")) if os.name == "nt" else None
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = _InstallerArguments(description="鑫盈通达 CAM 安装程序")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true")
+    mode.add_argument("--silent", action="store_true")
+    parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--install-dir")
+    parser.add_argument("--genesis-dir")
+    args = parser.parse_args(argv)
+    if args.silent:
+        if not args.install_dir or not args.genesis_dir:
+            parser.error("--silent 需要 --install-dir 和 --genesis-dir")
+        service = InstallerService()
+        request = InstallRequest(args.install_dir, args.genesis_dir)
+        result = service.uninstall(request) if args.uninstall else service.install(request)
+        output = sys.stdout if result.ok else sys.stderr
+        if output is not None:
+            print(result.message, file=output)
+        return 0 if result.ok else 1
+    if args.uninstall or args.install_dir is not None or args.genesis_dir is not None:
+        parser.error("--uninstall、--install-dir 和 --genesis-dir 需要 --silent")
+
+    with ExitStack() as scope:
+        directory = _prepare_gui_runtime()
+        if directory is not None:
+            scope.enter_context(directory)
+        from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
+
+        InstallerWindow(_PreviewInstallerService() if args.preview else InstallerService()).show()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

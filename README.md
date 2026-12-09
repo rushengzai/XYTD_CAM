@@ -1,0 +1,211 @@
+# 鑫盈通达工程自动化（XYTD_CAM）
+
+面向 **Genesis 2000** 的自主可控 CAM 自动化工具套件，提供常驻贴边工作台、10 个核心工艺模块、单文件图形化一键安装包与独立免安装需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
+
+---
+
+## 1. 当前状态与交付总览（V1.7）
+
+| 维度 | 当前状态 |
+| :--- | :--- |
+| **当前版本** | 套件总版本 **`V1.7`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.1`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
+| **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏，GUI `Subsystem=2`） + `XYTD_Runner.exe`（统一子模块执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库（约 90.6 MB） |
+| **核心功能模块** | **10 个核心模块**（跑单体图、输出 TGZ、DXF 输出、输出 GBR、钻带输出、2 层封边、4 层封边、模板框对齐、加 MARK/SMT、加尾孔） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.7.exe`（约 43.7 MB，带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.1.exe`（约 35.2 MB，免 UAC 提权，独立计版；默认折叠防误改目录、识别误选安装目录琥珀色警告、同毫秒指令保序，导出三件套 `.zip`） |
+| **技术栈** | **Python 3.8 64-bit**（`py -3.8`） + **PyQt5 5.15** + **PyInstaller 6** |
+| **自动化测试** | `tests/` 共 **188 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、10 大模块、一键安装器与需求采集器防呆/滚动/保序测试） |
+
+### 版本变更记录
+
+| 版本 | 日期 | 主要变更 |
+| :--- | :--- | :--- |
+| **V1.7** | 2026-12-09 | 1. **底座上下文识别根治（`core/genesis_client.py`）**：修复在 Genesis 关闭旧 Step 窗口（如 `pnl`）再打开新 Step（如 `edit`）后，因外部脚本默认窗口组残留旧组导致 `COM display_get_conf` 反复误认旧 Step 的问题；新增 Genesis 活跃日志状态机交叉校验，精准锁定最新未关闭的活动 `(job, step)`；<br>2. **顶栏 STEP 下拉兜底（`makedwg` → `V1.2`、`align_frame` → `V1.3`、`add_mark_smt` → `V1.2`）**：为此前仅展示只读 STEP 徽章的 3 个窗体补齐可实时切换的顶栏 `STEP` 下拉框，切换时自动刷新目标 Step 数据。 |
+| **V1.6** | 2026-12-08 | **模板框对齐（`align_frame` → `V1.2`）**：在高度对齐后联动支持自动填入当前板宽/板高与递归 SR 自动统计的 PCS 数量（支持手动微调，覆盖全部含 `PCS/PNL` 规格文字的板层并保留正/反镜像属性），并自动对 `ct`/`cb`/`ym-1`/`ym-2`/`f01` 顶边 `-FK` 文字执行 `sel_break` + `sel_line2pad`；高度已对齐时亦支持单独执行填数字与打散。 |
+| **V1.5** | 2026-12-08 | **加 MARK/SMT（`add_mark_smt` → `V1.1`）**：修复在公制模式（`units=mm`）下误传英制 mil 符号名导致 SMT 孔与 MARK 点缩小 25.4 倍的问题，全部统一改为公制微米符号（`r2000`/`r2500`/`r1500`/`r1000`/`donut_r3200x2900`/`donut_r2000x1000`）。 |
+| **V1.4** | 2026-12-08 | 1. 新增第 10 个核心模块 **加 MARK/SMT（`add_mark_smt` `V1.0`）**：直接读取当前 `set` 的 `PROF_LIMITS` 四角精确生成标准 MARK 点与 SMT 定位孔（含右下角固定 `+5 mm` 防呆偏移与 `t`/`b` 层 `SMT`/`M` 字符标注）；<br>2. 支持**左右工艺边 / 上下工艺边**切换、统一距边 `X/Y`（默认 `2.5 / 2.5 mm`）可调并联动四角、四角坐标实时预览与非 `set` 确认防护；全部采用 Genesis 标准内置 `r`/`donut_r` 符号，严格匹配 `t`/`b`（不回退 `gtl`/`gbl`），缺失层自动跳过。 |
+| **V1.3** | 2026-12-08 | 1. **钻带输出（`output_drl` → `V1.1`）**：列表改为仅显示 `drill` 钻孔属性图层，隐藏其他无关属性层；<br>2. **DXF 输出（`output_dxf` → `V1.1`）**：`cb`、`ym-2` 等底层默认开启镜像，支持逐层手动切换；<br>3. **全仓层名纠错（`makedwg`/`output_dxf`/`output_gerber` → `V1.1`）**：统一在 `base_dialog.py` 纠正厂内层名徽章（`ct`/`cb`→**阻焊**、`gts`/`gbs`→**阻焊油墨**、`ly1`/`ly2`→**绿油**、`ym-1`/`ym-2`→**电磁膜**），彻底清除“防焊”误称并修正“阻焊”快捷筛选。 |
+| **V1.2** | 2026-12-08 | 1. **模板框对齐（`align_frame` → `V1.1`）**：修复 `feat_index`（1-based）与 `stretch_feat`（0-based）错位导致顶/底横线消失与缩矮竖线未截断问题，改用零索引窄框删旧竖线 + `add_line` 原线宽极性重绘；<br>2. 引入**双层版本体系**：套件总版本（`APP_VERSION`）+ 各模块独立版本（`MODULE_VERSIONS`）+ 采集器独立版本（`RECORDER_VERSION`，未改动保持 `V1.1`）。 |
+| **V1.1** | 2026-12-08 | 1. 新增第 9 个核心模块 **模板框对齐（`align_frame`）**：自动识别 `mk` 层左右贯穿竖线与 `PROF_LIMITS`，支持拉高/缩矮/二次微调；<br>2. 优化 **Genesis 需求采集器**：默认折叠日志目录行、识别误选 `C:/genesis` 安装目录并琥珀色拦截预警、修复同毫秒指令排序与跨归档精准去重；<br>3. 统一前后端与构建脚本版本号至单一真源 `tokens.py::APP_VERSION`。 |
+| **V1.0** | 2026-12-07 | 完成贴边侧栏、首批 8 大 CAM 核心模块、共享运行库单文件一键安装包（`F10` 绑定）与独立免安装需求采集器初版。 |
+
+---
+
+## 2. 已落地功能清单（10 大模块）
+
+| 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| 出图与输出 | **跑单体图** | `makedwg` | **`V1.2`** | 默认 0 选中、顶栏支持手动切换 STEP；精准展示厂内层名徽章；自动按 `高 > 宽` 旋 90°、`bottom` 镜像、`solder_mask` 转轮廓，3 列 20 mm 排版生成 `<STEP>-dwg` | [makedwg.md](specs/makedwg.md) |
+| 出图与输出 | **输出 TGZ** | `output_tgz` | `V1.0` | 全量 `tar_gzip` ODB++ 归档至 `D:/job/<JOB>/<JOB>_CAM/`，支持覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
+| 出图与输出 | **DXF 输出** | `output_dxf` | **`V1.1`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，轮廓预处理仅遍历目标 Step 及其 SR 引用子 Step | [output_dxf.md](specs/output_dxf.md) |
+| 出图与输出 | **输出 GBR** | `output_gerber` | **`V1.1`** | 默认 0 选中；精准展示阻焊/阻焊油墨/绿油/电磁膜徽章；输出 Gerber 274X (3.5 mm)，支持逐层镜像/正负片与所见即所得涨缩 | [output_gerber.md](specs/output_gerber.md) |
+| 出图与输出 | **钻带输出** | `output_drl` | **`V1.1`** | 默认 0 选中、**仅显示钻孔属性图层**；调用 `lt_excellon` 输出 Excellon `.DRL`，支持万分比涨缩自动命名 | [output_drl.md](specs/output_drl.md) |
+| 拼板与封边 | **2 层封边** | `fengbian_2l` | `V1.0` | **就绪一键直跑**（跳过 Qt 启动秒执行）；平铺 `t/b` 反向合并至 `gtl/gbl`；缺层时弹出状态诊断窗 | [fengbian.md](specs/fengbian.md) |
+| 拼板与封边 | **4 层封边** | `fengbian_4l` | `V1.0` | **就绪一键直跑**；平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出完整诊断窗 | [fengbian.md](specs/fengbian.md) |
+| 拼板与封边 | **模板框对齐** | `align_frame` | **`V1.3`** | 弹出轻量确认窗、顶栏支持手动切换 STEP；自动对齐 `mk` 模板框高度，联动填入全部板层 `宽*高*PCS/PNL` 规格文字（SR 自动统计可改）并打散 `ct`/`cb`/`ym-1`/`ym-2`/`f01` 顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
+| 拼板与封边 | **加 MARK/SMT** | `add_mark_smt` | **`V1.2`** | 顶栏支持手动切换 STEP；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔（支持左右/上下工艺边、右下防呆与 `t`/`b` 字符标注，严格只写 `t`/`b`） | [add_mark_smt.md](specs/add_mark_smt.md) |
+| 钻孔与外形 | **加尾孔** | `endhole` | `V1.0` | 默认不预选层；选钻孔层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔 | [endhole.md](specs/endhole.md) |
+
+---
+
+## 3. 核心架构与通信机制
+
+```text
+用户按 F10 (C:\genesis\sys\bindings -> sys/scripts/xytd_dock.csh)
+  └─▶ 后台拉起 XYTD_Dock.exe（Windows Named Mutex 单实例唤醒）
+        └─▶ 点击功能按钮
+              └─▶ GatewayClient 调用 <GENESIS_DIR>/e*/misc/gateway.exe
+                    └─▶ COM script_run,name=<dir>/XYTD_Runner.exe,params=<tool_id>
+                          └─▶ Genesis 通过 @%#%@ stdin/stdout 管道连接 XYTD_Runner.exe
+                                ├─▶ 2/4 层封边就绪：零 Qt 直接执行并退出
+                                └─▶ 其余模块 / 缺层诊断：按需懒加载 PyQt5 窗体并回写 Genesis
+```
+
+关键设计点：
+- **上下文兜底**：通过 `gateway.exe` 触发脚本时 Genesis 不注入 `JOB`/`STEP` 环境变量，[genesis_client.py](src/xytd_cam/core/genesis_client.py) 的 `get_active_context()` 自动调用 `COM display_get_conf` 获取当前活动工单与 Step。
+- **单次矩阵查层与原始特征读取**：`GenesisClient.list_layers(job)` 严格 1 次 `DO_INFO -t matrix -e <job>/matrix -d ROW` 获取全层元数据；`GenesisClient.do_info_text()` 直接返回 `-d FEATURES -o feat_index` 等原始纯文本输出。
+- **跨机器路径自适应**：安装器会在程序目录写入 `install_config.json`（记录目标机器的 `genesis_dir`），[gateway_client.py](src/xytd_cam/core/gateway_client.py) 与 [genesis_client.py](src/xytd_cam/core/genesis_client.py) 自动兼容非 `C:\genesis` 路径及不同 `e*` 版本号。
+- **统一浅色工作台 UI**：所有窗体遵循 [design.md](design.md) 与 [tokens.py](src/xytd_cam/ui/tokens.py)，继承 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)（内容型弹窗自适应撑开防压扁、开启 `PassThrough` 兼容 125% 高分屏缩放、平滑滚轮、Win32 64 位显式 `HWND` 前台置顶唤醒）。
+
+---
+
+## 4. 项目目录结构
+
+```text
+D:\XYTD_CAM/
+├── README.md                          # 本项目说明与交接维护文档
+├── design.md                          # 浅色工业工作台视觉与交互规范
+├── assets/
+│   ├── xytd_logo.png                  # 品牌 Logo
+│   └── xytd_logo.ico                  # 窗体与 EXE 图标
+├── specs/                             # 各工艺模块行为规格卡（9 份）
+├── genesis_kb/                        # 本地 Genesis 官方参数与 COM 指令速查库
+├── scripts/
+│   ├── build_installer.py             # 一键构建共享套件 + 载荷 + 单文件安装包（主入口，读取 APP_VERSION）
+│   ├── build_recorder_exe.py          # 构建独立免安装需求采集器（读取 APP_VERSION）
+│   ├── build_dock_exe.py              # 单独构建 XYTD_Dock.exe
+│   ├── build_runner_exe.py            # 单独构建 XYTD_Runner.exe（含 Subsystem=3 校验）
+│   ├── build_makedwg_exe.py           # 独立跑单体图构建脚本（历史兼容）
+│   └── build_genesis_kb.mjs           # 刷新本地 Genesis 参数速查库
+├── src/xytd_cam/
+│   ├── app_dock.py                    # 贴边侧栏入口（单实例互斥锁）
+│   ├── app_runner.py                  # 统一执行器入口（延迟加载 PyQt5 + 封边直跑）
+│   ├── app_installer.py               # 安装向导入口（GUI / --preview / --silent）
+│   ├── app_recorder.py                # 独立需求采集器入口（单实例 / --preview）
+│   ├── app_makedwg.py                 # 跑单体图独立入口
+│   ├── core/
+│   │   ├── genesis_client.py          # Genesis 协议、DO_INFO / do_info_text 与公共会话原语
+│   │   ├── gateway_client.py          # Gateway 会话探测与脚本调度
+│   │   └── logging_utils.py           # 按日落盘日志（logs/xytd_cam_YYYYMMDD.log）
+│   ├── modules/
+│   │   ├── dock.py                    # 侧栏工具目录与启动调度（10 项核心工具）
+│   │   ├── installer.py               # 安装/升级/卸载、纯 LF 脚本与 bindings 事务补丁
+│   │   ├── recorder.py                # Genesis 实时日志只读采集、防呆预警、同毫秒保序与 ZIP 导出
+│   │   ├── makedwg.py                 # 跑单体图业务逻辑
+│   │   ├── fengbian.py                # 2/4 层封边业务逻辑
+│   │   ├── align_frame.py             # 模板框对齐业务逻辑（竖线识别、上半区平移、精确拉伸）
+│   │   ├── add_mark_smt.py            # 加 MARK/SMT 业务逻辑（四角计算、9 层内置符号直写与防呆）
+│   │   ├── output_tgz.py              # TGZ 导出业务逻辑
+│   │   ├── output_dxf.py              # DXF 导出与 SR 子 Step 预处理逻辑
+│   │   ├── output_gerber.py           # Gerber 274X 导出业务逻辑
+│   │   ├── output_drl.py              # Excellon 钻带导出业务逻辑
+│   │   └── endhole.py                 # 加尾孔排布与直写业务逻辑
+│   └── ui/
+│       ├── contracts.py               # 前后端共享数据契约与服务协议（零 GUI 依赖）
+│       ├── tokens.py                  # 全局版本真源（APP_VERSION）、色彩、圆角、间距、字体与 QSS
+│       ├── window_utils.py            # 高分屏适配、Win32 前台置顶唤醒、平滑滚轮
+│       ├── base_dialog.py             # 统一弹窗基座、开关行与层类型徽章工厂
+│       ├── export_widgets.py          # 通用目录选择卡片与资源管理器定位
+│       ├── dock_window.py             # 贴边侧栏主窗体
+│       ├── installer_window.py        # 一键安装向导窗体
+│       ├── recorder_window.py         # 需求采集器窗体（目录防呆折叠 + 时间轴备注 + 实时监控）
+│       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
+│       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
+│       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
+├── tests/                             # 14 组单元测试（共 188 个用例）
+└── dist/
+    ├── XYTD_CAM_Setup_V1.7.exe        # 最终单文件分发安装包（直接发给他人使用）
+    ├── XYTD_Recorder_V1.1.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
+    └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
+```
+
+---
+
+## 5. 开发、测试与打包命令（均在 `D:\XYTD_CAM` 运行）
+
+**务必统一使用 `py -3.8`（64 位 Python 3.8）**，不要使用系统默认的 32 位 Python 3.11（不兼容 Win7）：
+
+```powershell
+# 1. 运行全量单元测试（188 项）
+$env:PYTHONPATH = "src"
+py -3.8 -m unittest discover -s tests -v
+
+# 2. 一键构建单文件分发安装包（产出 dist\XYTD_CAM_Setup_<APP_VERSION>.exe）
+py -3.8 scripts/build_installer.py
+
+# 3. 构建独立免安装需求采集器（产出 dist\XYTD_Recorder_<APP_VERSION>.exe）
+py -3.8 scripts/build_recorder_exe.py
+
+# 4. 离线预览界面（无需启动 Genesis）
+$env:PYTHONPATH = "src"
+py -3.8 -m xytd_cam.ui.dock_window --preview
+py -3.8 -m xytd_cam.ui.installer_window --preview
+py -3.8 -m xytd_cam.ui.recorder_window --preview
+py -3.8 -m xytd_cam.ui.align_frame_window --preview
+py -3.8 -m xytd_cam.ui.add_mark_smt_window --preview
+py -3.8 -m xytd_cam.ui.fengbian_window --preview --4l --missing
+
+# 5. 单独打包侧栏或执行器（本地快速调试用）
+py -3.8 scripts/build_runner_exe.py
+py -3.8 scripts/build_dock_exe.py
+```
+
+---
+
+## 6. 分发安装与排障说明
+
+### 给其他工程师安装
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.7.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
+3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
+4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
+5. 静默部署命令（可选）：
+   ```powershell
+   XYTD_CAM_Setup_V1.7.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   ```
+
+### 日志与故障排查路径
+- **程序运行日志**：`<安装目录>\logs\xytd_cam_YYYYMMDD.log`（或开发环境 `D:\XYTD_CAM\dist\XYTD_Runner\logs\`）
+- **Genesis 实时指令日志**：`C:\tmp\log-genflex*`、`C:\genesis\logs\GFX.*`
+- **安装记录**：`<安装目录>\install_config.json`
+
+---
+
+## 7. 维护红线与踩坑备忘（接手必读）
+
+1. **禁止中文/空格路径**：项目开发目录与用户安装目录必须为纯英文无空格路径（否则 Genesis `csh` 脚本与 PyInstaller 运行时会异常）。
+2. **严禁修改 `C:\genesis\e105\`**：Genesis 程序目录仅作只读参考；所有全局绑定仅操作 `<GENESIS_DIR>\sys\scripts\xytd_dock.csh` 与 `<GENESIS_DIR>\sys\bindings`。
+3. **PE 子系统绝对不能搞反**：
+   - Genesis 通过 `COM script_run` 管道拉起的执行器（`XYTD_Runner.exe`）**必须使用 `--console`（PE `Subsystem == 3`）**；若误用 `--windowed`（`Subsystem == 2`），Genesis 的 Windows `tcsh` 不等待子进程退出会直接导致管道死锁。
+   - 常驻贴边侧栏（`XYTD_Dock.exe`）使用 `--windowed`（`Subsystem == 2`），且 `xytd_dock.csh` 必须带 `&` 后台启动后 `exit` 以免阻塞 Genesis。
+4. **`.csh` 必须纯 LF 换行**：`xytd_dock.csh` 禁止含 `\r\n`，否则 Genesis `tcsh` 解析失败。
+5. **Win7 64 位兼容红线**：保持 Python 3.8 64-bit + PyQt5 5.15，不使用 `WA_TranslucentBackground` 无边框透明窗体（Win7 关闭 Aero 时会不可见），Win32 `ctypes` 调用必须显式声明 `wintypes.HWND` 防止 64 位句柄截断。
+6. **`app_runner.py` 延迟导入同步**：新增子窗体模块时，需同步将其加入 `scripts/build_installer.py` 的 `ui` / `modules` `hiddenimports` 列表，防止打包后运行时缺失模块。
+7. **版本变更与文档同步红线**：采用双层版本管理——凡有功能新增、行为变更、缺陷修复或重新打包，在 `src/xytd_cam/ui/tokens.py` 中仅递增**改动模块的 `MODULE_VERSIONS`** 与**套件总版本 `APP_VERSION`**（未改动模块与未改动独立工具 `RECORDER_VERSION` 保持原版不变），同步重打受影响安装包并更新本 `README.md`。
+
+---
+
+## 8. 后续扩展新模块标准流程
+
+1. **需求采集**：同事使用 `XYTD_Recorder_<APP_VERSION>.exe`（保持默认 `C:/tmp` 日志目录）录制演示操作并回传 `.zip`。
+2. **行为定义**：在 `specs/<module>.md` 记录工艺参数、指令顺序与边界条件（可参考 `genesis_kb/` 查参数）。
+3. **锁定契约**：在 `src/xytd_cam/ui/contracts.py` 新增 `*Context` / `*Request` / `*Result` / `*ServiceProtocol`。
+4. **前端实现**：继承 `src/xytd_cam/ui/base_dialog.py` 编写 `src/xytd_cam/ui/<module>_window.py`（遵守默认 0 选中、自适应高度、支持 `--preview`）。
+5. **后端与路由**：在 `src/xytd_cam/modules/<module>.py` 复用 `GenesisClient` 公共会话原语实现业务逻辑，并注册进 `modules/dock.py`、`app_runner.py` 与 `scripts/build_installer.py` 的 `hiddenimports`。
+6. **升版发布与文档同步**：递增 `tokens.py::APP_VERSION` → 补充 `tests/test_<module>.py` 并跑通全量单测 → 执行 `py -3.8 scripts/build_installer.py` 产出新版安装包 → 同步更新本 `README.md` → Genesis 实机复核。
+
+### 已知待实机留意项
+- 在真实 Genesis `pnl` 料号上完成 **模板框对齐（`align_frame`）** 的拉高、缩矮与二次微调实机复核。
+- 在未安装 Python 的真实 64 位 Windows 7 机器上做一次双击安装与运行复测。
+- 钻带输出默认机台为 `lt_excellon`，若目标机器未配置该机台，工程师可在界面「钻孔机台」输入框直接改填本机已有机台名。
+- 加尾孔当前校验目标层矩阵类型为 `drill`，如遇副钻孔层被设为 `document` 的特殊料号，可在 [endhole.py](src/xytd_cam/modules/endhole.py) 中放宽为校验层存在。

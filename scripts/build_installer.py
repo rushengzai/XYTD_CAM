@@ -1,0 +1,167 @@
+"""用 Python 3.8 x64 构建共享套件、ZIP 载荷和单文件安装包。"""
+
+from __future__ import annotations
+
+import os
+import re
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from xytd_cam.ui.tokens import APP_VERSION
+
+BUILD = ROOT / "build"
+DIST = ROOT / "dist"
+SUITE = DIST / "XYTD_CAM_Suite"
+PAYLOAD = BUILD / "payload/XYTD_CAM_Suite.zip"
+SETUP = f"XYTD_CAM_Setup_{APP_VERSION}"
+
+_SHARED = """
+from pathlib import Path
+
+root = Path(SPECPATH).resolve().parent
+src = root / 'src'
+assets = [(str(root / 'assets' / name), 'assets') for name in ('xytd_logo.png', 'xytd_logo.ico')]
+icon = str(root / 'assets/xytd_logo.ico')
+excludes = ['tkinter', 'numpy', 'matplotlib']
+"""
+
+_SUITE_SPEC = _SHARED + """
+entry_points = ('app_dock', 'app_runner')
+ui = (
+    'dock_window', 'makedwg_window', 'fengbian_window', 'endhole_window',
+    'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
+    'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
+    'base_dialog', 'export_widgets', 'window_utils', 'tokens',
+)
+modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
+           'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt')
+a = Analysis(
+    [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],
+    datas=assets, excludes=excludes,
+    hiddenimports=['xytd_cam.ui.' + name for name in ui] + ['xytd_cam.modules.' + name for name in modules],
+)
+pyz = PYZ(a.pure)
+
+def make_exe(name, entry_point, console):
+    scripts = [script for script in a.scripts if script[0] not in entry_points or script[0] == entry_point]
+    assert sum(script[0] == entry_point for script in scripts) == 1
+    return EXE(pyz, scripts, [], name=name, console=console, icon=icon, exclude_binaries=True, upx=False)
+
+dock = make_exe('XYTD_Dock', 'app_dock', False)
+runner = make_exe('XYTD_Runner', 'app_runner', True)
+suite = COLLECT(dock, runner, a.binaries, a.datas, name='XYTD_CAM_Suite', upx=False)
+"""
+
+_SETUP_SPEC = _SHARED + f"""
+from filecmp import cmp
+
+a = Analysis([str(src / 'xytd_cam/app_installer.py')], pathex=[str(src)],
+             datas=[*assets, (str(root / 'build/payload/XYTD_CAM_Suite.zip'), 'payload')], excludes=excludes)
+shared_runtime = root / 'dist/XYTD_CAM_Suite/_internal'
+
+def in_payload(entry):
+    name, path, _ = entry
+    name = name.replace(chr(92), '/')
+    shared = shared_runtime / name
+    return name.startswith('PyQt5/Qt5/') and shared.is_file() and cmp(path, shared, shallow=False)
+
+# Qt 文件已经在完整载荷中，由安装入口在显示向导前释放。
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [entry for entry in a.binaries if not in_payload(entry)],
+          [entry for entry in a.datas if not in_payload(entry)], [],
+          name={SETUP!r}, console=False, uac_admin=True, icon=icon, upx=False)
+"""
+
+
+def _build(spec_name: str, spec_text: str) -> None:
+    spec = BUILD / f"{spec_name}.spec"
+    if spec.resolve() != spec:
+        raise RuntimeError(f"打包配置路径被重定向：{spec}")
+    spec.write_text(spec_text, encoding="utf-8")
+    subprocess.run(
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+         "--workpath", str(BUILD), "--distpath", str(DIST), str(spec)],
+        cwd=ROOT, check=True, env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(BUILD)},
+    )
+
+
+def _check_pe(path: Path, subsystem: int) -> bytes:
+    data = path.read_bytes()
+    if data[:2] != b"MZ":
+        raise RuntimeError(f"无效的 EXE 文件：{path}")
+    offset, = struct.unpack_from("<I", data, 0x3C)
+    if data[offset:offset + 4] != b"PE\0\0":
+        raise RuntimeError(f"无效的 PE 签名：{path}")
+    machine, = struct.unpack_from("<H", data, offset + 4)
+    optional_header, = struct.unpack_from("<H", data, offset + 24)
+    actual, = struct.unpack_from("<H", data, offset + 24 + 68)
+    if (machine, optional_header, actual) != (0x8664, 0x20B, subsystem):
+        raise RuntimeError(f"{path.name} 应为 x64 PE、子系统 {subsystem}，实际子系统为 {actual}。")
+    print(f"{path.name}：x64，PE 子系统 {actual}", flush=True)
+    return data
+
+
+def _smoke_runner(runner: Path) -> None:
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    with subprocess.Popen([str(runner), "endhole", "--preview"], cwd=SUITE, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
+        try:
+            _, errors = process.communicate(timeout=4)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            _, errors = process.communicate(timeout=5)
+            if b"Traceback" not in errors and b"ModuleNotFoundError" not in errors:
+                return
+        raise RuntimeError(f"共享套件 Runner 冒烟失败：{errors.decode(errors='replace')}")
+
+
+def _zip_suite() -> None:
+    PAYLOAD.parent.mkdir(parents=True, exist_ok=True)
+    pending = PAYLOAD.with_suffix(".zip.tmp")
+    if pending.resolve() != pending:
+        raise RuntimeError(f"载荷路径被重定向：{pending}")
+    if not (SUITE / "_internal").is_dir():
+        raise RuntimeError("共享套件缺少 _internal。")
+    total_size = 0
+    try:
+        with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for item in sorted(SUITE.rglob("*")):
+                if item.is_file():
+                    archive.write(item, item.relative_to(SUITE).as_posix())
+                    total_size += item.stat().st_size
+        pending.replace(PAYLOAD)
+    finally:
+        pending.unlink(missing_ok=True)
+    print(f"共享套件 {total_size / 2**20:.2f} MiB，ZIP 载荷 {PAYLOAD.stat().st_size / 2**20:.2f} MiB", flush=True)
+
+
+def main() -> None:
+    if os.name != "nt" or sys.version_info[:2] != (3, 8) or struct.calcsize("P") != 8:
+        raise RuntimeError("请在 Windows 上使用 Python 3.8 64 位构建。")
+    setup = DIST / f"{SETUP}.exe"
+    for path in (BUILD, DIST, SUITE, setup, PAYLOAD):
+        if path.resolve() != path:
+            raise RuntimeError(f"构建输出路径被重定向：{path}")
+    BUILD.mkdir(exist_ok=True)
+    _build("XYTD_CAM_Suite", _SUITE_SPEC)
+    runner = SUITE / "XYTD_Runner.exe"
+    _check_pe(SUITE / "XYTD_Dock.exe", 2)
+    _check_pe(runner, 3)
+    _smoke_runner(runner)
+    _zip_suite()
+    _build(SETUP, _SETUP_SPEC)
+    data = _check_pe(setup, 2)
+    if not re.search(rb'requestedExecutionLevel\s+level=["\']requireAdministrator["\']', data):
+        raise RuntimeError("安装包缺少管理员权限清单。")
+    print(f"已生成 {setup}，{len(data) / 2**20:.2f} MiB", flush=True)
+
+
+if __name__ == "__main__":
+    main()

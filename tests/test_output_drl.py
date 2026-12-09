@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+
+from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
+from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+
+
+class FakeGenesis(GenesisClient):
+    def __init__(self):
+        self.layers = {"f01", "f02"}
+        self.steps = {"pnl", "edit"}
+        self.units = "inch"
+        self.calls = Mock()
+        self.failure = ""
+
+    def get_active_context(self):
+        self.calls.get_active_context()
+        return "JobX", "pnl"
+
+    def do_info(self, args, units="mm"):
+        self.calls.do_info(args, units=units)
+        field = args.split()[-1]
+        if field == "STEPS_LIST":
+            return {"gSTEPS_LIST": sorted(self.steps)}
+        if field == "ROW":
+            return {"gROWname": sorted(self.layers), "gROWcontext": ["board", "misc"],
+                    "gROWlayer_type": ["drill", "drill"], "gROWside": ["none"]}
+        raise AssertionError(args)
+
+    def com(self, command, **params):
+        self.calls.com(command, **params)
+        if command == self.failure:
+            return "19", "test error"
+        if command == "get_units":
+            return "0", self.units
+        if command == "open_entity":
+            return "0", " 0 "
+        if command == "units":
+            self.units = params["type"]
+        elif command == "create_layer":
+            self.layers.add(params["layer"])
+        elif command == "delete_layer":
+            self.layers.remove(params["layer"])
+        elif command == "ncd_ncf_export":
+            path = Path(params["dir"])
+            (path / params["name"]).write_bytes(b"M48\nM30\n")
+            (path / "output.log").touch()
+        return "0", ""
+
+    def aux(self, command, **params):
+        self.calls.aux(command, **params)
+        return "0", ""
+
+    def vof(self):
+        self.calls.vof()
+
+    def von(self):
+        self.calls.von()
+
+
+class OutputDrlTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.target = Path(scratch.name).resolve() / "output"
+        self.genesis = FakeGenesis()
+        self.service = OutputDrlService(self.genesis)
+        self.request = OutputDrlRequest("JobX", "pnl", str(self.target), ("f01",))
+
+    def test_default_directory_and_filename_formats(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(default_job_drill_dir(" 2s43456a0 "), "D:/job/2S43456A0/2S43456A0_DRILL/")
+        with patch.dict(os.environ, {"XYTD_JOB_EXPORT_ROOT": "D:/test"}):
+            self.assertEqual(default_job_drill_dir("JobX"), "D:/test/JOBX/JOBX_DRILL/")
+            self.assertEqual(default_job_drill_dir("JobX", "E:/explicit"), "E:/explicit/JOBX/JOBX_DRILL/")
+        self.assertEqual(build_drill_filename(" 2s43456a0 ", " f01 ", 1, 1), "2S43456A0 F01_.DRL")
+        self.assertEqual(build_drill_filename("2s43456a0", "f01", 1.0001, 1.0003), "2S43456A0 F01_X+1.0Y+3.0.DRL")
+        self.assertEqual(build_drill_filename("2s43456a0", "f01", 0.9998, 1), "2S43456A0 F01_X-2.0Y+0.0.DRL")
+
+    def test_context_defaults_matrix_without_unit_changes(self):
+        with patch.dict(os.environ, {}, clear=True):
+            context = self.service.load_context()
+        self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
+        self.assertEqual(context.layers, (LayerMeta("f01", "board", "drill", "none"),
+                                          LayerMeta("f02", "misc", "drill", "none")))
+        self.assertEqual((context.default_output_dir, context.default_machine), ("D:/job/JOBX/JOBX_DRILL/", "lt_excellon"))
+        self.genesis.calls.com.assert_not_called()
+
+    def test_context_prefers_explicit_and_environment_parameters(self):
+        self.genesis.units = "mm"
+        with patch.dict(os.environ, {"job": "Ignore", "step": " edit "}, clear=True):
+            result = OutputDrlService(self.genesis, job=" JobX ").load_context()
+        self.assertEqual((result.job, result.step), ("JobX", "edit"))
+        self.genesis.calls.get_active_context.assert_not_called()
+        self.assertNotIn(call("units", type="inch"), self.genesis.calls.com.call_args_list)
+
+    def test_single_layer_command_order(self):
+        target = self.target.as_posix()
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.output_dir, result.exported_files), (target + "/", ("JOBX F01_.DRL",)))
+        self.assertEqual(self.genesis.calls.mock_calls, [
+            call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
+            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
+            call.aux("set_group", group="0"), call.com("get_units"),
+            call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
+            call.com("create_layer", ins_layer="", layer="f01_", context="misc", polarity="positive", type="signal"),
+            call.com("matrix_layer_type", layer="f01_", type="drill", matrix="matrix", job="JobX"),
+            call.com("flatten_layer", target_layer="f01_", source_layer="f01"),
+            call.com("display_layer", number=1, name="f01_", display="yes"), call.com("work_layer", name="f01_"),
+            call.com("ncset_cur", ncset="", layer="f01_", step="pnl", job="JobX"),
+            call.com("ncset_cur", ncset="f01_", layer="f01_", step="pnl", job="JobX"),
+            call.com("ncd_set_machine", thickness=0, machine="lt_excellon"), call.com("ncset_units", units="mm"),
+            call.com("ncd_auto_all", create_drill="no"),
+            call.com("ncd_register", xscale="1.0000", yorigin=0, yoff=0, yscale_o=0, xorigin=0, xoff=0,
+                     yscale="1.0000", version=1, mirror="no", angle=0, xscale_o=0),
+            call.com("ncd_cre_drill"),
+            call.com("ncd_ncf_export", stage=1, name="JOBX F01_.DRL", dir=target, split=1),
+            call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
+            call.vof(), call.com("delete_layer", layer="f01_"), call.von(),
+        ])
+
+    def test_multilayer_scale_mirror_angle_stale_temp_and_snapshot(self):
+        self.genesis.units = "mm"
+        self.genesis.layers.add("f01_")
+        self.target.mkdir()
+        (self.target / "unchanged.drl").touch()
+        request = replace(self.request, layers=("f01", "f02"), x_scale=1.0001, y_scale=1.0003, angle=270, mirror=True)
+        result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.exported_files, ("JOBX F01_X+1.0Y+3.0.DRL", "JOBX F02_X+1.0Y+3.0.DRL"))
+        commands = self.genesis.calls.com.call_args_list
+        regs = [item.kwargs for item in commands if item.args[0] == "ncd_register"]
+        self.assertEqual([(p["xscale"], p["yscale"], p["mirror"], p["angle"]) for p in regs],
+                         [("1.0001", "1.0003", "yes", 270)] * 2)
+        self.assertEqual([item.kwargs["layer"] for item in commands if item.args[0] == "delete_layer"],
+                         ["f01_", "f01_", "f02_"])
+        self.assertEqual([item for item in commands if item.args[0] == "units"],
+                         [call("units", type="inch"), call("units", type="mm")])
+        self.assertEqual(self.genesis.layers, {"f01", "f02"})
+        self.assertEqual(self.genesis.units, "mm")
+
+    def test_validation_blocks_missing_step_layer_and_conflicting_names(self):
+        for request in (replace(self.request, step="no-step"), replace(self.request, layers=("f03",)),
+                        replace(self.request, layers=("f01", "F01_")), replace(self.request, angle=45),
+                        replace(self.request, machine=" "), replace(self.request, layers=()),
+                        replace(self.request, x_scale=float("inf")), replace(self.request, y_scale=0)):
+            with self.subTest(request=request):
+                self.assertFalse(self.service.run(request).ok)
+        self.genesis.calls.com.assert_not_called()
+        self.assertFalse(self.target.exists())
+
+    def test_create_drill_failure_still_cleans_temp_and_restores_units(self):
+        self.genesis.units = "mm"
+        self.genesis.failure = "ncd_cre_drill"
+        with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, "ncd_cre_drill.*19")
+        self.assertNotIn("f01_", self.genesis.layers)
+        self.assertEqual(self.genesis.units, "mm")
+        self.assertEqual(self.genesis.calls.com.call_args_list[-4:], [
+            call("display_layer", number=1, name="f01", display="yes"), call("work_layer", name="f01"),
+            call("delete_layer", layer="f01_"), call("units", type="mm"),
+        ])

@@ -1,0 +1,1891 @@
+{
+  "generated_at": "2026-12-07T00:54:41.731Z",
+  "source_root": "c:\\Users\\Administrator\\Desktop\\脚本\\脚本",
+  "scanned_scripts": 247,
+  "commands": {
+    "SKIP_CURRENT_COMMAND": {
+      "command": "SKIP_CURRENT_COMMAND",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM SKIP_CURRENT_COMMAND",
+          "source": "sys/hooks/line_hooks/_delete_entity.pre:25"
+        }
+      ]
+    },
+    "affected_filter": {
+      "command": "affected_filter",
+      "count": 9,
+      "params": {
+        "filter": [
+          "(type=drill&context=board&side=top|bottom|inner|none&pol=positive)",
+          "(type=signal|drill&context=board&side=top|bottom|inner|none&pol=positive)",
+          "(type=signal&context=board&side=top|bottom|inner&pol=positive)"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM affected_filter,filter=(type=drill&context=board&side=top|bottom|inner|none&pol=positive)",
+          "source": "sys/hooks/ffilters/script:161"
+        },
+        {
+          "line": "COM affected_filter,filter=(type=signal|drill&context=board&side=top|bottom|inner|none&pol=positive)",
+          "source": "sys/hooks/ffilters/script:174"
+        },
+        {
+          "line": "COM affected_filter,filter=(type=signal&context=board&side=top|bottom|inner&pol=positive)",
+          "source": "sys/hooks/ffilters/script:185"
+        }
+      ]
+    },
+    "affected_layer": {
+      "command": "affected_layer",
+      "count": 3,
+      "params": {
+        "name": [],
+        "mode": [
+          "all"
+        ],
+        "affected": [
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM affected_layer,name=,mode=all,affected=no",
+          "source": "sys/hooks/ffilters/script:158"
+        },
+        {
+          "line": "COM affected_layer,name=,mode=all,affected=no",
+          "source": "sys/hooks/ffilters/script:223"
+        },
+        {
+          "line": "COM affected_layer,name=,mode=all,affected=no",
+          "source": "sys/hooks/ffilters/script:288"
+        }
+      ]
+    },
+    "cdr_autosetup_control": {
+      "command": "cdr_autosetup_control",
+      "count": 1,
+      "params": {
+        "autosetup": [
+          "Enable"
+        ],
+        "cfg_outer": [],
+        "cfg_inner": []
+      },
+      "examples": [
+        {
+          "line": "COM cdr_autosetup_control,autosetup=Enable,cfg_outer=,cfg_inner=",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:172"
+        }
+      ]
+    },
+    "cdr_close": {
+      "command": "cdr_close",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM cdr_close",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:250"
+        }
+      ]
+    },
+    "cdr_display_layer": {
+      "command": "cdr_display_layer",
+      "count": 2,
+      "params": {
+        "name": [
+          "$layer"
+        ],
+        "type": [
+          "physical"
+        ],
+        "display": [
+          "yes",
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_display_layer,name=$layer,type=physical,display=yes",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:180"
+        },
+        {
+          "line": "COM cdr_display_layer,name=$layer,type=physical,display=no",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:241"
+        }
+      ]
+    },
+    "cdr_open": {
+      "command": "cdr_open",
+      "count": 1,
+      "params": {
+        "job": [],
+        "interface": [
+          "v300"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_open,job=,interface=v300",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:137"
+        }
+      ]
+    },
+    "cdr_opfx_output": {
+      "command": "cdr_opfx_output",
+      "count": 1,
+      "params": {
+        "units": [
+          "inch"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_opfx_output,units=inch,\\",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:227"
+        }
+      ]
+    },
+    "cdr_set_step": {
+      "command": "cdr_set_step",
+      "count": 1,
+      "params": {
+        "job": [
+          "${JOB}"
+        ],
+        "step": [
+          "$step"
+        ],
+        "set_name": [
+          "cdr"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_set_step,job=${JOB},step=$step,set_name=cdr",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:139"
+        }
+      ]
+    },
+    "cdr_table": {
+      "command": "cdr_table",
+      "count": 2,
+      "params": {
+        "table": [
+          "${TABLE}"
+        ],
+        "display": [
+          "hide"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_table,table=${TABLE},display=hide",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:173"
+        },
+        {
+          "line": "COM cdr_table,table=${TABLE},display=hide",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:182"
+        }
+      ]
+    },
+    "cdr_target_db": {
+      "command": "cdr_target_db",
+      "count": 1,
+      "params": {
+        "target_db": [
+          "${DATABASE}"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_target_db,target_db=${DATABASE}",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:204"
+        }
+      ]
+    },
+    "cdr_work_layer": {
+      "command": "cdr_work_layer",
+      "count": 1,
+      "params": {
+        "set_name": [
+          "cdr"
+        ],
+        "layer": [
+          "$layer"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM cdr_work_layer,set_name=cdr,layer=$layer",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:181"
+        }
+      ]
+    },
+    "check_inout": {
+      "command": "check_inout",
+      "count": 4,
+      "params": {
+        "mode": [
+          "out",
+          "in"
+        ],
+        "type": [
+          "job"
+        ],
+        "job": [
+          "${JOB}",
+          "genesislib"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM check_inout,mode=out,type=job,job=${JOB}",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:138"
+        },
+        {
+          "line": "COM check_inout,mode=in,type=job,job=${JOB}",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:246"
+        },
+        {
+          "line": "COM check_inout,mode=out,type=job,job=genesislib",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:74"
+        }
+      ]
+    },
+    "chklist_close": {
+      "command": "chklist_close",
+      "count": 5,
+      "params": {
+        "chklist": [
+          "smooth_joints",
+          "valor_analysis_signal",
+          "valor_cleanup_ref_subst"
+        ],
+        "mode": [
+          "hide"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_close,chklist=smooth_joints,mode=hide",
+          "source": "sys/scripts/dj.csh:4"
+        },
+        {
+          "line": "COM chklist_close,chklist=valor_analysis_signal,mode=hide",
+          "source": "sys/scripts/zhy/program/CheckSig.csh:6"
+        },
+        {
+          "line": "COM chklist_close,chklist=valor_analysis_signal,mode=hide",
+          "source": "sys/scripts/zhy/program/CheckSignal.csh:6"
+        }
+      ]
+    },
+    "chklist_create": {
+      "command": "chklist_create",
+      "count": 1,
+      "params": {
+        "chklist": [
+          "imp"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_create,chklist=imp",
+          "source": "sys/hooks/imp/imp_line_width:33"
+        }
+      ]
+    },
+    "chklist_create_lyrs": {
+      "command": "chklist_create_lyrs",
+      "count": 1,
+      "params": {
+        "chklist": [
+          "$CHKLIST"
+        ],
+        "severity": [
+          "0"
+        ],
+        "suffix": [
+          ".chkres"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_create_lyrs,chklist=$CHKLIST,severity=0,suffix=.chkres",
+          "source": "sys/hooks/line_hooks/_chklist_run.post:64"
+        }
+      ]
+    },
+    "chklist_cupd": {
+      "command": "chklist_cupd",
+      "count": 5,
+      "params": {
+        "chklist": [
+          "smooth_joints",
+          "valor_analysis_signal",
+          "valor_cleanup_ref_subst",
+          "imp"
+        ],
+        "nact": [
+          "1"
+        ],
+        "params": [
+          "((pp_layer=.affected)(pp_selected=All)(pp_fix=Fix angles\\;Fix bottlenecks)(pp_round_to_straight=)(pp_opt_orig_arc=)(pp_max_angle=160)(pp_min_spacing=100)(pp_drill_spacing=203.2)(pp_rout_spacing=1270)(pp_optimal_radius=200))",
+          "((pp_layer=.type=signal|mixed&side=top|bottom)(pp_spacing=254)(pp_r2c=635)(pp_d2c=355.6)(pp_sliver=254)(pp_min_pad_overlap=127)(pp_tests=Spacing\\;Drill\\;Rout\\;Size\\;Sliver\\;Stubs\\;Center\\;SMD)(pp_selected=All)(pp_check_missing_pads_for_drills=Yes)(pp_use_compensated_rout=No)(pp_sm_spacing=No))",
+          "((pp_layer=.type=signal&context=board)(pp_in_selected=All)(pp_tol=25.4)(pp_rot_mode=ALL)(pp_connected=Yes)(pp_work=Features))"
+        ],
+        "mode": [
+          "regular"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_cupd,chklist=smooth_joints,nact=1,params=((pp_layer=.affected)(pp_selected=All)(pp_fix=Fix angles\\;Fix bottlenecks)(pp_round_to_straight=)(pp_opt_orig_arc=)(pp_max_angle=160)(pp_min_spacin",
+          "source": "sys/scripts/dj.csh:2"
+        },
+        {
+          "line": "COM chklist_cupd,chklist=valor_analysis_signal,nact=1,params=((pp_layer=.type=signal|mixed&side=top|bottom)(pp_spacing=254)(pp_r2c=635)(pp_d2c=355.6)(pp_sliver=254)(pp_min_pad_overlap=127)(pp_tests=Sp",
+          "source": "sys/scripts/zhy/program/CheckSig.csh:3"
+        },
+        {
+          "line": "COM chklist_cupd,chklist=valor_analysis_signal,nact=1,params=((pp_layer=.type=signal|mixed&side=top|bottom)(pp_spacing=254)(pp_r2c=635)(pp_d2c=355.6)(pp_sliver=254)(pp_min_pad_overlap=127)(pp_tests=Sp",
+          "source": "sys/scripts/zhy/program/CheckSignal.csh:3"
+        }
+      ]
+    },
+    "chklist_from_lib": {
+      "command": "chklist_from_lib",
+      "count": 2,
+      "params": {
+        "chklist": [
+          "fls_basic_cleanup",
+          "fls_basic_microns"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_from_lib,chklist=fls_basic_cleanup",
+          "source": "sys/scripts/fls_basic_cleanup:6"
+        },
+        {
+          "line": "COM chklist_from_lib,chklist=fls_basic_microns",
+          "source": "sys/scripts/fls_basic_microns:6"
+        }
+      ]
+    },
+    "chklist_open": {
+      "command": "chklist_open",
+      "count": 4,
+      "params": {
+        "chklist": [
+          "fls_basic_cleanup",
+          "fls_basic_microns"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_open,chklist=fls_basic_cleanup",
+          "source": "sys/scripts/fls_basic_cleanup:2"
+        },
+        {
+          "line": "COM chklist_open,chklist=fls_basic_cleanup",
+          "source": "sys/scripts/fls_basic_cleanup:8"
+        },
+        {
+          "line": "COM chklist_open,chklist=fls_basic_microns",
+          "source": "sys/scripts/fls_basic_microns:2"
+        }
+      ]
+    },
+    "chklist_pclear": {
+      "command": "chklist_pclear",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM chklist_pclear",
+          "source": "sys/hooks/imp/imp_line_width:36"
+        }
+      ]
+    },
+    "chklist_pcopy": {
+      "command": "chklist_pcopy",
+      "count": 1,
+      "params": {
+        "chklist": [
+          "valor_analysis_signal"
+        ],
+        "nact": [
+          "1"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_pcopy,chklist=valor_analysis_signal,nact=1",
+          "source": "sys/hooks/imp/imp_line_width:37"
+        }
+      ]
+    },
+    "chklist_ppaste": {
+      "command": "chklist_ppaste",
+      "count": 1,
+      "params": {
+        "chklist": [
+          "imp"
+        ],
+        "row": [
+          "0"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_ppaste,chklist=imp,row=0",
+          "source": "sys/hooks/imp/imp_line_width:38"
+        }
+      ]
+    },
+    "chklist_res_show": {
+      "command": "chklist_res_show",
+      "count": 3,
+      "params": {
+        "chklist": [
+          "valor_analysis_signal",
+          "valor_cleanup_ref_subst"
+        ],
+        "nact": [
+          "1"
+        ],
+        "x": [
+          "0"
+        ],
+        "y": [
+          "0"
+        ],
+        "w": [
+          "0"
+        ],
+        "h": [
+          "0"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_res_show,chklist=valor_analysis_signal,nact=1,x=0,y=0,w=0,h=0",
+          "source": "sys/scripts/zhy/program/CheckSig.csh:5"
+        },
+        {
+          "line": "COM chklist_res_show,chklist=valor_analysis_signal,nact=1,x=0,y=0,w=0,h=0",
+          "source": "sys/scripts/zhy/program/CheckSignal.csh:5"
+        },
+        {
+          "line": "COM chklist_res_show,chklist=valor_cleanup_ref_subst,nact=1,x=0,y=0,w=0,h=0",
+          "source": "sys/scripts/zhy/program/ConstructPads.csh:5"
+        }
+      ]
+    },
+    "chklist_run": {
+      "command": "chklist_run",
+      "count": 5,
+      "params": {
+        "chklist": [
+          "smooth_joints",
+          "valor_analysis_signal",
+          "valor_cleanup_ref_subst",
+          "imp"
+        ],
+        "nact": [
+          "1",
+          "a"
+        ],
+        "area": [
+          "global"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_run,chklist=smooth_joints,nact=1,area=global",
+          "source": "sys/scripts/dj.csh:3"
+        },
+        {
+          "line": "COM chklist_run,chklist=valor_analysis_signal,nact=1,area=global",
+          "source": "sys/scripts/zhy/program/CheckSig.csh:4"
+        },
+        {
+          "line": "COM chklist_run,chklist=valor_analysis_signal,nact=1,area=global",
+          "source": "sys/scripts/zhy/program/CheckSignal.csh:4"
+        }
+      ]
+    },
+    "chklist_show": {
+      "command": "chklist_show",
+      "count": 3,
+      "params": {
+        "chklist": [
+          "fls_basic_cleanup",
+          "fls_basic_microns",
+          "imp"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_show,chklist=fls_basic_cleanup",
+          "source": "sys/scripts/fls_basic_cleanup:9"
+        },
+        {
+          "line": "COM chklist_show,chklist=fls_basic_microns",
+          "source": "sys/scripts/fls_basic_microns:9"
+        },
+        {
+          "line": "COM chklist_show,chklist=imp",
+          "source": "sys/hooks/imp/imp_line_width:34"
+        }
+      ]
+    },
+    "chklist_single": {
+      "command": "chklist_single",
+      "count": 5,
+      "params": {
+        "action": [
+          "smooth_joints",
+          "valor_analysis_signal",
+          "valor_cleanup_ref_subst"
+        ],
+        "show": [
+          "yes",
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_single,action=smooth_joints,show=yes",
+          "source": "sys/scripts/dj.csh:1"
+        },
+        {
+          "line": "COM chklist_single,action=valor_analysis_signal,show=no",
+          "source": "sys/scripts/zhy/program/CheckSig.csh:2"
+        },
+        {
+          "line": "COM chklist_single,action=valor_analysis_signal,show=yes",
+          "source": "sys/scripts/zhy/program/CheckSignal.csh:2"
+        }
+      ]
+    },
+    "chklist_to_lib": {
+      "command": "chklist_to_lib",
+      "count": 2,
+      "params": {
+        "chklist": [
+          "cdr_clr_nfp_chk",
+          "cdr_signal_lyr_chk"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM chklist_to_lib,chklist=cdr_clr_nfp_chk",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:128"
+        },
+        {
+          "line": "COM chklist_to_lib,chklist=cdr_signal_lyr_chk",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:129"
+        }
+      ]
+    },
+    "clear_highlight": {
+      "command": "clear_highlight",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM clear_highlight",
+          "source": "sys/hooks/ffilters/script:54"
+        }
+      ]
+    },
+    "clear_layers": {
+      "command": "clear_layers",
+      "count": 3,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM clear_layers",
+          "source": "sys/hooks/ffilters/script:157"
+        },
+        {
+          "line": "COM clear_layers",
+          "source": "sys/hooks/ffilters/script:222"
+        },
+        {
+          "line": "COM clear_layers",
+          "source": "sys/hooks/ffilters/script:287"
+        }
+      ]
+    },
+    "close_flow": {
+      "command": "close_flow",
+      "count": 2,
+      "params": {
+        "job": [
+          "$JOB",
+          "cdr_checklist"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM close_flow,job=$JOB",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:249"
+        },
+        {
+          "line": "COM close_flow,job=cdr_checklist",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:136"
+        }
+      ]
+    },
+    "close_form": {
+      "command": "close_form",
+      "count": 2,
+      "params": {
+        "job": [
+          "$JOB",
+          "cdr_checklist"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM close_form,job=$JOB",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:248"
+        },
+        {
+          "line": "COM close_form,job=cdr_checklist",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:135"
+        }
+      ]
+    },
+    "close_job": {
+      "command": "close_job",
+      "count": 6,
+      "params": {
+        "job": [
+          "$job_name",
+          "$JOB",
+          "genesislib"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM close_job,job=$job_name",
+          "source": "sys/scripts/atgen/create_job.csh:75"
+        },
+        {
+          "line": "COM close_job,job=$JOB",
+          "source": "sys/scripts/atgen/d2utmpHYTOmh:6"
+        },
+        {
+          "line": "COM close_job,job=$job_name",
+          "source": "sys/scripts/atgen/d2utmpKNCM4i:75"
+        }
+      ]
+    },
+    "copy_form": {
+      "command": "copy_form",
+      "count": 6,
+      "params": {
+        "src_job": [
+          "genesislib"
+        ],
+        "src_form": [
+          "atgen",
+          "genform1",
+          "genform2"
+        ],
+        "dst_job": [
+          "$JOB",
+          "$JOBNAME"
+        ],
+        "dst_form": [
+          "atgen",
+          "genform1",
+          "genform2"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM copy_form,src_job=genesislib,src_form=atgen,dst_job=$JOB,dst_form=atgen",
+          "source": "sys/scripts/atgen/d2utmpIFoQvh:29"
+        },
+        {
+          "line": "COM copy_form,src_job=genesislib,src_form=atgen,dst_job=$JOB,dst_form=atgen",
+          "source": "sys/scripts/atgen/openform.csh:29"
+        },
+        {
+          "line": "COM copy_form,src_job=genesislib,src_form=genform1,dst_job=$JOBNAME,dst_form=genform1",
+          "source": "sys/scripts/F4-start_job:294"
+        }
+      ]
+    },
+    "create_entity": {
+      "command": "create_entity",
+      "count": 8,
+      "params": {
+        "job": [
+          "$job_name",
+          "$JOBNAME"
+        ],
+        "is_fw": [
+          "no"
+        ],
+        "type": [
+          "job",
+          "step"
+        ],
+        "name": [
+          "$job_name",
+          "$step_name",
+          "$JOBNAME",
+          "pcb"
+        ],
+        "db": [
+          "genesis",
+          "$DBS"
+        ],
+        "fw_type": [
+          "form"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM create_entity,job=,is_fw=no,type=job,name=$job_name,db=genesis",
+          "source": "sys/scripts/atgen/create_job.csh:81"
+        },
+        {
+          "line": "COM create_entity,job=$job_name,is_fw=no,type=step,name=$step_name,db=genesis,fw_type=form",
+          "source": "sys/scripts/atgen/create_job.csh:88"
+        },
+        {
+          "line": "COM create_entity,job=,is_fw=no,type=job,name=$job_name,db=genesis",
+          "source": "sys/scripts/atgen/d2utmpKNCM4i:81"
+        }
+      ]
+    },
+    "delete_entity": {
+      "command": "delete_entity",
+      "count": 5,
+      "params": {
+        "job": [],
+        "type": [
+          "job"
+        ],
+        "name": [
+          "$job_name",
+          "cdr_checklist",
+          "$SEC_JOB"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM delete_entity,job=,type=job,name=$job_name",
+          "source": "sys/scripts/atgen/create_job.csh:77"
+        },
+        {
+          "line": "COM delete_entity,job=,type=job,name=$job_name",
+          "source": "sys/scripts/atgen/d2utmpKNCM4i:77"
+        },
+        {
+          "line": "COM delete_entity,job=,type=job,name=cdr_checklist",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:134"
+        }
+      ]
+    },
+    "delete_layer": {
+      "command": "delete_layer",
+      "count": 2,
+      "params": {
+        "layer": [
+          "$LAYER"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM delete_layer,layer=$LAYER",
+          "source": "sys/scripts/zhy/program/delete+++.csh:8"
+        },
+        {
+          "line": "COM delete_layer,layer=$LAYER",
+          "source": "sys/hooks/line_hooks/_save_job.pre:34"
+        }
+      ]
+    },
+    "edit_form": {
+      "command": "edit_form",
+      "count": 23,
+      "params": {
+        "job": [
+          "$JOB",
+          "$JOBNAME"
+        ],
+        "form": [
+          "atgen",
+          "\\!:1",
+          "genform1",
+          "genform2"
+        ],
+        "elem": [
+          "input_dir",
+          "job",
+          "\\!:2",
+          "\\!:2\"_usr\"",
+          "\\!:2\"_dte\""
+        ],
+        "value": [
+          "$dirname_keyb/$dirname",
+          "$JOB",
+          "$USER;\\\\",
+          "In Progress;\\\\",
+          "$DATE;\\\\"
+        ],
+        "color": [
+          "$IN_PROGRESS_COLOR;\\\\",
+          "$COMPLETE_COLOR;\\\\",
+          "$done_color"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM edit_form,job=$JOB,form=atgen,elem=input_dir,value=$dirname_keyb/$dirname",
+          "source": "sys/scripts/atgen/d2utmpIFoQvh:30"
+        },
+        {
+          "line": "COM edit_form,job=$JOB,form=atgen,elem=job,value=$JOB",
+          "source": "sys/scripts/atgen/d2utmpIFoQvh:31"
+        },
+        {
+          "line": "COM edit_form,job=$JOB,form=atgen,elem=input_dir,value=$dirname_keyb/$dirname",
+          "source": "sys/scripts/atgen/openform.csh:30"
+        }
+      ]
+    },
+    "edit_form_list": {
+      "command": "edit_form_list",
+      "count": 2,
+      "params": {
+        "job": [
+          "$JOBNAME"
+        ],
+        "form": [
+          "genform2",
+          "genform1"
+        ],
+        "in_file": [
+          "$TMP_DAT"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM edit_form_list,job=$JOBNAME,form=genform2,in_file=$TMP_DAT",
+          "source": "sys/scripts/F4-start_job:307"
+        },
+        {
+          "line": "COM edit_form_list,job=$JOBNAME,form=genform1,in_file=$TMP_DAT",
+          "source": "sys/scripts/F4-start_job:311"
+        }
+      ]
+    },
+    "editor_page_close": {
+      "command": "editor_page_close",
+      "count": 2,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM editor_page_close",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:149"
+        },
+        {
+          "line": "COM editor_page_close",
+          "source": "sys/hooks/imp/imp_line_width:54"
+        }
+      ]
+    },
+    "etm_set_netlist_as_reference": {
+      "command": "etm_set_netlist_as_reference",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM etm_set_netlist_as_reference",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:55"
+        }
+      ]
+    },
+    "export_job": {
+      "command": "export_job",
+      "count": 1,
+      "params": {
+        "job": [
+          "$SEC_JOB"
+        ],
+        "path": [
+          "$ARC_POINT"
+        ],
+        "mode": [
+          "tar_gzip"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM export_job,job=$SEC_JOB,path=$ARC_POINT,mode=tar_gzip",
+          "source": "sys/hooks/secure:103"
+        }
+      ]
+    },
+    "filter_area_end": {
+      "command": "filter_area_end",
+      "count": 5,
+      "params": {
+        "layer": [],
+        "filter_name": [
+          "popup"
+        ],
+        "operation": [
+          "select"
+        ],
+        "area_type": [
+          "none"
+        ],
+        "inside_area": [
+          "no"
+        ],
+        "intersect_area": [
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM filter_area_end,layer=,filter_name=popup,operation=select,area_type=none,inside_area=no,intersect_area=no",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:10"
+        },
+        {
+          "line": "COM filter_area_end,layer=,filter_name=popup,operation=select,area_type=none,inside_area=no,\\",
+          "source": "sys/hooks/ffilters/script:167"
+        },
+        {
+          "line": "COM filter_area_end,layer=,filter_name=popup,operation=select,area_type=none,inside_area=no,\\",
+          "source": "sys/hooks/ffilters/script:232"
+        }
+      ]
+    },
+    "filter_area_strt": {
+      "command": "filter_area_strt",
+      "count": 5,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM filter_area_strt",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:9"
+        },
+        {
+          "line": "COM filter_area_strt",
+          "source": "sys/hooks/ffilters/script:166"
+        },
+        {
+          "line": "COM filter_area_strt",
+          "source": "sys/hooks/ffilters/script:231"
+        }
+      ]
+    },
+    "filter_atr_set": {
+      "command": "filter_atr_set",
+      "count": 17,
+      "params": {
+        "filter_name": [
+          "popup"
+        ],
+        "condition": [
+          "yes"
+        ],
+        "attribute": [
+          ".smd",
+          ".gold_plating",
+          ".tear_drop",
+          ".n_electric",
+          ".nomenclature"
+        ],
+        "option": [
+          "non_plated",
+          "plated",
+          "via"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM filter_atr_set,filter_name=popup,condition=yes,attribute=.smd",
+          "source": "sys/hooks/ffilters/script:96"
+        },
+        {
+          "line": "COM filter_atr_set,filter_name=popup,condition=yes,attribute=.smd",
+          "source": "sys/hooks/ffilters/script:102"
+        },
+        {
+          "line": "COM filter_atr_set,filter_name=popup,condition=yes,attribute=.gold_plating",
+          "source": "sys/hooks/ffilters/script:108"
+        }
+      ]
+    },
+    "filter_highlight": {
+      "command": "filter_highlight",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM filter_highlight",
+          "source": "sys/hooks/ffilters/script:339"
+        }
+      ]
+    },
+    "filter_reset": {
+      "command": "filter_reset",
+      "count": 9,
+      "params": {
+        "filter_name": [
+          "popup"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM filter_reset,filter_name=popup",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:7"
+        },
+        {
+          "line": "COM filter_reset,filter_name=popup",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:11"
+        },
+        {
+          "line": "COM filter_reset,filter_name=popup",
+          "source": "sys/hooks/ffilters/script:51"
+        }
+      ]
+    },
+    "filter_set": {
+      "command": "filter_set",
+      "count": 29,
+      "params": {
+        "filter_name": [
+          "popup"
+        ],
+        "update_popup": [
+          "no",
+          "yes"
+        ],
+        "feat_types": [
+          "pad",
+          "line",
+          "surface"
+        ],
+        "polarity": [
+          "negative"
+        ],
+        "include_syms": [
+          "rect*"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM filter_set,filter_name=popup,update_popup=no,feat_types=pad",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:8"
+        },
+        {
+          "line": "COM filter_set,filter_name=popup,update_popup=yes,feat_types=pad",
+          "source": "sys/hooks/ffilters/script:63"
+        },
+        {
+          "line": "COM filter_set,filter_name=popup,update_popup=yes,feat_types=line",
+          "source": "sys/hooks/ffilters/script:68"
+        }
+      ]
+    },
+    "get_select_count": {
+      "command": "get_select_count",
+      "count": 4,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM get_select_count",
+          "source": "sys/hooks/ffilters/script:171"
+        },
+        {
+          "line": "COM get_select_count",
+          "source": "sys/hooks/ffilters/script:236"
+        },
+        {
+          "line": "COM get_select_count",
+          "source": "sys/hooks/ffilters/script:301"
+        }
+      ]
+    },
+    "get_user_name": {
+      "command": "get_user_name",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM get_user_name",
+          "source": "sys/scripts/include_me:38"
+        }
+      ]
+    },
+    "get_work_layer": {
+      "command": "get_work_layer",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM get_work_layer",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:2"
+        }
+      ]
+    },
+    "import_job": {
+      "command": "import_job",
+      "count": 3,
+      "params": {
+        "db": [
+          "$database_name",
+          "$ACQ_DB"
+        ],
+        "path": [
+          "$GENESIS_DIR/sys/hooks/cdr/cdr_checklist.tgz",
+          "$ARC_POINT/$ACQ_JOB.tgz",
+          "$STAR_POINT/$ACQ_JOB"
+        ],
+        "name": [
+          "cdr_checklist",
+          "$ACQ_JOB"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM import_job,db=$database_name,path=$GENESIS_DIR/sys/hooks/cdr/cdr_checklist.tgz,name=cdr_checklist",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:120"
+        },
+        {
+          "line": "COM import_job,db=$ACQ_DB,path=$ARC_POINT/$ACQ_JOB.tgz,name=$ACQ_JOB",
+          "source": "sys/hooks/acquire:101"
+        },
+        {
+          "line": "COM import_job,db=$ACQ_DB,path=$STAR_POINT/$ACQ_JOB,name=$ACQ_JOB",
+          "source": "sys/hooks/acquire:208"
+        }
+      ]
+    },
+    "info": {
+      "command": "info",
+      "count": 24,
+      "params": {
+        "out_file": [
+          "$GENESIS_TMP/info.out.$$",
+          "$INFO",
+          "$IFILE"
+        ],
+        "write_mode": [
+          "replace"
+        ],
+        "args": [
+          "\\!:*;source $INFO; rm $INFO'",
+          "-t step -e $JOB/$STEP -d CHECKS_LIST",
+          "-t check -e $JOB/$STEP/imp -d STATUS -o action=1",
+          "-t check -e $JOB/$STEP/imp -d CHK_ATTR \\",
+          "\\!:*; source $INFO; rm $INFO'"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM info,out_file=$GENESIS_TMP/info.out.$$, \\",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:76"
+        },
+        {
+          "line": "COM info,out_file=$GENESIS_TMP/info.out.$$,\\",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:103"
+        },
+        {
+          "line": "COM info,out_file=$GENESIS_TMP/info.out.$$, \\",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:142"
+        }
+      ]
+    },
+    "input_cur_report": {
+      "command": "input_cur_report",
+      "count": 1,
+      "params": {
+        "path": [
+          "$INP_REP"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM input_cur_report,path=$INP_REP",
+          "source": "sys/hooks/line_hooks/_input_manual.post:40"
+        }
+      ]
+    },
+    "matrix_auto_rows": {
+      "command": "matrix_auto_rows",
+      "count": 1,
+      "params": {
+        "job": [
+          "$JOB"
+        ],
+        "matrix": [
+          "matrix"
+        ],
+        "rename": [
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM matrix_auto_rows,job=$JOB,matrix=matrix,rename=no",
+          "source": "sys/scripts/zhy/program/RowLayer.csh:3"
+        }
+      ]
+    },
+    "matrix_delete_row": {
+      "command": "matrix_delete_row",
+      "count": 1,
+      "params": {
+        "job": [
+          "$JOB"
+        ],
+        "matrix": [
+          "matrix"
+        ],
+        "row": [
+          "$ind"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM matrix_delete_row,job=$JOB,matrix=matrix,row=$ind",
+          "source": "sys/scripts/zhy/program/DeleteMatrixKongLayer.csh:20"
+        }
+      ]
+    },
+    "matrix_page_close": {
+      "command": "matrix_page_close",
+      "count": 1,
+      "params": {
+        "job": [
+          "$JOB"
+        ],
+        "matrix": [
+          "matrix"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM matrix_page_close,job=$JOB,matrix=matrix",
+          "source": "sys/scripts/zhy/program/DeleteMatrixKongLayer.csh:24"
+        }
+      ]
+    },
+    "matrix_refresh": {
+      "command": "matrix_refresh",
+      "count": 1,
+      "params": {
+        "job": [
+          "$JOB"
+        ],
+        "matrix": [
+          "matrix"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM matrix_refresh,job=$JOB,matrix=matrix",
+          "source": "sys/scripts/zhy/program/DeleteMatrixKongLayer.csh:23"
+        }
+      ]
+    },
+    "ncd_set_machine": {
+      "command": "ncd_set_machine",
+      "count": 1,
+      "params": {
+        "machine": [
+          "$MACHINE"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncd_set_machine,machine=$MACHINE",
+          "source": "sys/hooks/drill_verif:61"
+        }
+      ]
+    },
+    "ncr_set_machine": {
+      "command": "ncr_set_machine",
+      "count": 1,
+      "params": {
+        "machine": [
+          "$MACHINE"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncr_set_machine,machine=$MACHINE",
+          "source": "sys/hooks/rout_verif:61"
+        }
+      ]
+    },
+    "ncrset_delete": {
+      "command": "ncrset_delete",
+      "count": 1,
+      "params": {
+        "name": [
+          "$TMP_NC_SET"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncrset_delete,name=$TMP_NC_SET",
+          "source": "sys/hooks/rout_verif:65"
+        }
+      ]
+    },
+    "ncrset_units": {
+      "command": "ncrset_units",
+      "count": 2,
+      "params": {
+        "units": [
+          "inch"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncrset_units,units=inch",
+          "source": "sys/hooks/ncr/out_file:121"
+        },
+        {
+          "line": "COM ncrset_units,units=inch",
+          "source": "sys/hooks/ncr/set_table:107"
+        }
+      ]
+    },
+    "ncset_delete": {
+      "command": "ncset_delete",
+      "count": 1,
+      "params": {
+        "name": [
+          "$TMP_NC_SET"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncset_delete,name=$TMP_NC_SET",
+          "source": "sys/hooks/drill_verif:65"
+        }
+      ]
+    },
+    "ncset_units": {
+      "command": "ncset_units",
+      "count": 4,
+      "params": {
+        "units": [
+          "inch"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM ncset_units,units=inch",
+          "source": "sys/hooks/ncd/0set_table:109"
+        },
+        {
+          "line": "COM ncset_units,units=inch",
+          "source": "sys/hooks/ncd/out_filebak:115"
+        },
+        {
+          "line": "COM ncset_units,units=inch",
+          "source": "sys/hooks/ncd/zout_file:115"
+        }
+      ]
+    },
+    "open_entity": {
+      "command": "open_entity",
+      "count": 4,
+      "params": {
+        "job": [
+          "${JOB}",
+          "cdr_checklist",
+          "$JOB"
+        ],
+        "type": [
+          "step",
+          "matrix"
+        ],
+        "name": [
+          "${step}",
+          "chklists",
+          "matrix",
+          "$STEP"
+        ],
+        "iconic": [
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM open_entity,job=${JOB},type=step,name=${step},iconic=no",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:140"
+        },
+        {
+          "line": "COM open_entity,job=cdr_checklist,type=step,name=chklists,iconic=no",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:126"
+        },
+        {
+          "line": "COM open_entity,job=$JOB,type=matrix,name=matrix,iconic=no",
+          "source": "sys/scripts/zhy/program/DeleteMatrixKongLayer.csh:17"
+        }
+      ]
+    },
+    "open_job": {
+      "command": "open_job",
+      "count": 6,
+      "params": {
+        "job": [
+          "$job_name",
+          "genesislib",
+          "cdr_checklist",
+          "$JOBNAME"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM open_job,job=$job_name",
+          "source": "sys/scripts/atgen/create_job.csh:82"
+        },
+        {
+          "line": "COM open_job,job=$job_name",
+          "source": "sys/scripts/atgen/d2utmpKNCM4i:82"
+        },
+        {
+          "line": "COM open_job,job=genesislib",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:75"
+        }
+      ]
+    },
+    "output": {
+      "command": "output",
+      "count": 3,
+      "params": {
+        "job": [
+          "$JOB",
+          "$job"
+        ],
+        "step": [
+          "$STEP",
+          "$out_step"
+        ],
+        "format": [
+          "$FORMAT",
+          "$format"
+        ],
+        "dir_path": [
+          "$TMP",
+          "$dir_path"
+        ],
+        "break_symbols": [
+          "yes"
+        ],
+        "nf1": [
+          "5"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM output,job=$JOB,step=$STEP,format=$FORMAT,dir_path=$TMP,break_symbols=yes,nf1=5",
+          "source": "sys/hooks/drill_verif:48"
+        },
+        {
+          "line": "COM output,job=$job,step=$out_step,format=$format,dir_path=$dir_path,\\",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:58"
+        },
+        {
+          "line": "COM output,job=$JOB,step=$STEP,format=$FORMAT,dir_path=$TMP,break_symbols=yes,nf1=5",
+          "source": "sys/hooks/rout_verif:48"
+        }
+      ]
+    },
+    "output_layer_reset": {
+      "command": "output_layer_reset",
+      "count": 3,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM output_layer_reset",
+          "source": "sys/hooks/drill_verif:46"
+        },
+        {
+          "line": "COM output_layer_reset",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:57"
+        },
+        {
+          "line": "COM output_layer_reset",
+          "source": "sys/hooks/rout_verif:46"
+        }
+      ]
+    },
+    "output_layer_set": {
+      "command": "output_layer_set",
+      "count": 2,
+      "params": {
+        "layer": [
+          "$LAYER"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM output_layer_set,layer=$LAYER",
+          "source": "sys/hooks/drill_verif:47"
+        },
+        {
+          "line": "COM output_layer_set,layer=$LAYER",
+          "source": "sys/hooks/rout_verif:47"
+        }
+      ]
+    },
+    "read_form": {
+      "command": "read_form",
+      "count": 1,
+      "params": {
+        "job": [
+          "$JOB"
+        ],
+        "form": [
+          "genform1"
+        ],
+        "elem": [
+          "job_path"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM read_form,job=$JOB,form=genform1,elem=job_path",
+          "source": "sys/scripts/include_me:48"
+        }
+      ]
+    },
+    "rename_entity": {
+      "command": "rename_entity",
+      "count": 2,
+      "params": {
+        "job": [],
+        "is_fw": [
+          "no"
+        ],
+        "type": [
+          "job"
+        ],
+        "fw_type": [
+          "form"
+        ],
+        "name": [
+          "cdr_checklist",
+          "cdr_checklist.orig"
+        ],
+        "new_name": [
+          "cdr_checklist.orig",
+          "cdr_checklist"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM rename_entity,job=,is_fw=no,type=job,fw_type=form,name=cdr_checklist,new_name=cdr_checklist.orig",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:114"
+        },
+        {
+          "line": "COM rename_entity,job=,is_fw=no,type=job,fw_type=form,name=cdr_checklist.orig,new_name=cdr_checklist",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:138"
+        }
+      ]
+    },
+    "save_job": {
+      "command": "save_job",
+      "count": 7,
+      "params": {
+        "job": [
+          "$JOB",
+          "${JOB}",
+          "genesislib",
+          "$JOB; source $JOB_PATH/forms/genform1/def/save_time'"
+        ],
+        "override": [
+          "no"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM save_job,job=$JOB,override=no",
+          "source": "sys/scripts/atgen/d2utmpHYTOmh:5"
+        },
+        {
+          "line": "COM save_job,job=$JOB,override=no",
+          "source": "sys/scripts/atgen/script_cleanup.csh:5"
+        },
+        {
+          "line": "COM save_job,job=${JOB},override=no",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:245"
+        }
+      ]
+    },
+    "sel_clear_feat": {
+      "command": "sel_clear_feat",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM sel_clear_feat",
+          "source": "sys/hooks/ffilters/script:56"
+        }
+      ]
+    },
+    "sel_ref_feat": {
+      "command": "sel_ref_feat",
+      "count": 3,
+      "params": {
+        "layers": [
+          "drill"
+        ],
+        "use": [
+          "select"
+        ],
+        "mode": [
+          "touch"
+        ],
+        "f_types": [
+          "line\\;pad\\;surface\\;arc\\;text"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM sel_ref_feat,layers=drill,use=select,mode=touch,f_types=line\\;pad\\;surface\\;arc\\;text,\\",
+          "source": "sys/hooks/ffilters/script:181"
+        },
+        {
+          "line": "COM sel_ref_feat,layers=drill,use=select,mode=touch,f_types=line\\;pad\\;surface\\;arc\\;text,\\",
+          "source": "sys/hooks/ffilters/script:246"
+        },
+        {
+          "line": "COM sel_ref_feat,layers=drill,use=select,mode=touch,f_types=line\\;pad\\;surface\\;arc\\;text,\\",
+          "source": "sys/hooks/ffilters/script:311"
+        }
+      ]
+    },
+    "set_attribute": {
+      "command": "set_attribute",
+      "count": 2,
+      "params": {
+        "type": [
+          "job"
+        ],
+        "job": [
+          "$JOBNAME"
+        ],
+        "name1": [],
+        "name2": [],
+        "name3": [],
+        "attribute": [
+          ".customer"
+        ],
+        "value": [
+          "$CUST"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM set_attribute,type=job,job=$JOBNAME,name1=,name2=,name3=,attribute=.customer,value=$CUST",
+          "source": "sys/scripts/F4-start_job:292"
+        },
+        {
+          "line": "COM set_attribute,type=job,job=$JOBNAME,name1=,name2=,name3=,attribute=.customer,value=$CUST",
+          "source": "sys/hooks/F4-start_job:176"
+        }
+      ]
+    },
+    "show_form": {
+      "command": "show_form",
+      "count": 5,
+      "params": {
+        "job": [
+          "$JOB",
+          "$JOBNAME"
+        ],
+        "form": [
+          "atgen",
+          "$CURR_FORM",
+          "genform2",
+          "genform1"
+        ],
+        "updonly": [
+          "No"
+        ],
+        "updelem": []
+      },
+      "examples": [
+        {
+          "line": "COM show_form,job=$JOB,form=atgen",
+          "source": "sys/scripts/atgen/d2utmpIFoQvh:36"
+        },
+        {
+          "line": "COM show_form,job=$JOB,form=atgen",
+          "source": "sys/scripts/atgen/openform.csh:36"
+        },
+        {
+          "line": "COM show_form,job=$JOBNAME,form=$CURR_FORM",
+          "source": "sys/scripts/F4-start_job:323"
+        }
+      ]
+    },
+    "skip_current_command": {
+      "command": "skip_current_command",
+      "count": 2,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM skip_current_command",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:64"
+        },
+        {
+          "line": "COM skip_current_command",
+          "source": "sys/hooks/line_hooks/_sel_delete.pre:56"
+        }
+      ]
+    },
+    "units": {
+      "command": "units",
+      "count": 2,
+      "params": {
+        "type": [
+          "inch"
+        ]
+      },
+      "examples": [
+        {
+          "line": "COM units,type=inch",
+          "source": "sys/scripts/cdr/automation_for_vision.csh:141"
+        },
+        {
+          "line": "COM units,type=inch",
+          "source": "sys/scripts/cdr/install_checklist_for_cdr.csh:127"
+        }
+      ]
+    },
+    "zoom_home": {
+      "command": "zoom_home",
+      "count": 1,
+      "params": {},
+      "examples": [
+        {
+          "line": "COM zoom_home",
+          "source": "sys/scripts/zhy/program/SelectPad.csh:6"
+        }
+      ]
+    }
+  },
+  "do_info": {
+    "job:STEPS_LIST": {
+      "entity_type": "job",
+      "data_field": "STEPS_LIST",
+      "count": 1,
+      "examples": [
+        {
+          "line": "DO_INFO -t job -e $job -d STEPS_LIST",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:21"
+        }
+      ]
+    },
+    "job:exists": {
+      "entity_type": "job",
+      "data_field": "exists",
+      "count": 2,
+      "examples": [
+        {
+          "line": "DO_INFO -t job -e $JOBNAME -d exists",
+          "source": "sys/scripts/F4-start_job:83"
+        },
+        {
+          "line": "DO_INFO -t job -e $JOBNAME -d exists",
+          "source": "sys/hooks/F4-start_job:102"
+        }
+      ]
+    },
+    "matrix:ROW": {
+      "entity_type": "matrix",
+      "data_field": "ROW",
+      "count": 1,
+      "examples": [
+        {
+          "line": "DO_INFO -t matrix -e $JOB/matrix -d ROW -p name+row",
+          "source": "sys/scripts/zhy/program/DeleteMatrixKongLayer.csh:3"
+        }
+      ]
+    },
+    "matrix:all": {
+      "entity_type": "matrix",
+      "data_field": "all",
+      "count": 2,
+      "examples": [
+        {
+          "line": "DO_INFO -t matrix -e $JOB/matrix",
+          "source": "sys/scripts/zhy/program/delete+++.csh:4"
+        },
+        {
+          "line": "DO_INFO -t matrix -e $JOB/matrix",
+          "source": "sys/hooks/line_hooks/_save_job.pre:30"
+        }
+      ]
+    },
+    "root:all": {
+      "entity_type": "root",
+      "data_field": "all",
+      "count": 1,
+      "examples": [
+        {
+          "line": "DO_INFO -t root",
+          "source": "sys/hooks/acquire:152"
+        }
+      ]
+    },
+    "step:all": {
+      "entity_type": "step",
+      "data_field": "all",
+      "count": 2,
+      "examples": [
+        {
+          "line": "DO_INFO -t step -e $job/$s",
+          "source": "sys/hooks/line_hooks/_etm_out.pre:28"
+        },
+        {
+          "line": "DO_INFO -t step -e ${JOB}/${ncSR_NAME[$#ncSR_NAME]}",
+          "source": "sys/hooks/ncd/out_file:88"
+        }
+      ]
+    },
+    "unknown:all": {
+      "entity_type": "unknown",
+      "data_field": "all",
+      "count": 15,
+      "examples": [
+        {
+          "line": "alias DO_INFO 'COM info,out_file=$INFO,write_mode=replace,args=\\!:*;source $INFO; rm $INFO'",
+          "source": "sys/scripts/include_me:18"
+        },
+        {
+          "line": "alias DO_INFO 'COM info,out_file=$INFO,write_mode=replace,args=\\!:*;source $INFO; rm $INFO'",
+          "source": "sys/hooks/acquire:33"
+        }
+      ]
+    }
+  }
+}

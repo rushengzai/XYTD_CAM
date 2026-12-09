@@ -1,0 +1,29 @@
+# Build & packaging outputs
+build/
+dist/
+*.spec
+*.egg-info/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Runtime logs & local install artifacts
+logs/
+*.log
+install_config.json
+
+# Temporary & backup files
+*.tmp
+*.bak
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+
+# Local editor settings
+.vscode/
+.idea/

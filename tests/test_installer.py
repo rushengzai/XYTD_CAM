@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path, PureWindowsPath
+from unittest.mock import Mock, patch
+
+from xytd_cam import app_installer
+from xytd_cam.modules import installer
+from xytd_cam.modules.installer import (
+    BACKUP_FILENAME, CSH_FILENAME, INSTALL_CONFIG_NAME, InstallerService, build_dock_csh_content,
+    detect_genesis_dirs, find_bound_script, normalize_genesis_dir, patch_bindings_text, remove_binding_text,
+)
+from xytd_cam.ui.contracts import InstallRequest, InstallResult
+from xytd_cam.ui.tokens import APP_VERSION
+
+
+def binding(key, script):
+    return f"   BINDING {{\n       KEY={key}\n       SCRIPT={script}\n   }}\n"
+
+
+class BindingTests(unittest.TestCase):
+    def test_appends_f10_to_existing_keys_and_empty_text(self):
+        other = "# Keep\n" + "".join(binding(f"F{key}", f"script{key}") for key in (2, 3, 4, 9, 6))
+        for text in ("", other, other.rstrip("\n")):
+            with self.subTest(text=text):
+                patched = patch_bindings_text(text)
+                self.assertTrue(patched.startswith(text))
+                self.assertEqual(patched.count("KEY=F10"), 1)
+                self.assertEqual(find_bound_script(patched), CSH_FILENAME)
+                self.assertEqual(patch_bindings_text(patched), patched)
+
+    def test_edits_only_f10_script_in_crlf_text_with_comments(self):
+        original = ("# BINDING { KEY=F10 SCRIPT=ignore.csh }\n" + binding("F9", "keep")
+                    + "BINDING {\n    KEY = f10\n    SCRIPT = old_script.csh  # keep comment\n}\n")
+        original = original.replace("\n", "\r\n")
+        self.assertEqual(find_bound_script(original), "old_script.csh")
+        self.assertEqual(patch_bindings_text(original), original.replace("old_script.csh", CSH_FILENAME))
+
+    def test_fills_missing_script_and_removes_only_managed_binding(self):
+        missing = "BINDING {\r\n    KEY=F10\r\n}\r\n"
+        patched = patch_bindings_text(missing)
+        self.assertEqual(patched, missing.replace("}\r\n", f"       SCRIPT={CSH_FILENAME}\r\n}}\r\n"))
+        keep = binding("F2", CSH_FILENAME) + binding("F10", "new.csh")
+        self.assertEqual(remove_binding_text(keep + patched), keep)
+        self.assertEqual(find_bound_script("BINDING {KEY=F10 SCRIPT=inline.csh}\n"), "inline.csh")
+
+    def test_launcher_uses_posix_paths_and_lf(self):
+        script = build_dock_csh_content(PureWindowsPath("D:/XYTD_CAM"))
+        self.assertEqual(script.encode("ascii"), b"#!/bin/csh -f\nD:/XYTD_CAM/XYTD_Dock.exe >&! /dev/null &\nexit\n")
+        self.assertIn("'D:/CAM(1)/XYTD_Dock.exe'", build_dock_csh_content(PureWindowsPath("D:/CAM(1)")))
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.genesis = self.root / "genesis"
+        self.sys_dir = self.genesis / "sys"
+        self.sys_dir.mkdir(parents=True)
+        self.install_dir = self.root / "XYTD_CAM"
+        self.bindings = self.sys_dir / "bindings"
+        self.backup = self.sys_dir / BACKUP_FILENAME
+        self.csh = self.sys_dir / "scripts" / CSH_FILENAME
+        self.payload = self.root / "suite.zip"
+        self.request = InstallRequest(self.install_dir.as_posix(), self.genesis.as_posix())
+        self.service = InstallerService(self.payload, search_roots=(self.genesis,), kill_running=False)
+        self.create_payload()
+
+    def create_payload(self, version=b"v1", extra=None):
+        with zipfile.ZipFile(self.payload, "w") as bundle:
+            for name in ("XYTD_Dock.exe", "XYTD_Runner.exe", "_internal/PyQt5/test.dll"):
+                bundle.writestr(name, version)
+            if extra is not None:
+                bundle.writestr(extra, b"extra")
+
+    def test_normalization_discovery_context_and_inspection(self):
+        (self.genesis / "e105").mkdir()
+        (self.genesis / "e206").mkdir()
+        self.bindings.write_text(binding("F10", "existing.csh"), encoding="ascii")
+        for path in (self.genesis, self.sys_dir, self.genesis / "e105", self.genesis / "e206"):
+            self.assertEqual(normalize_genesis_dir(f" {path} "), self.genesis)
+        self.assertIsNone(normalize_genesis_dir(str(self.root / "invalid")))
+        self.assertFalse(self.service.inspect_genesis_dir(str(self.root))[0])
+        self.assertTrue(self.service.inspect_genesis_dir(str(self.sys_dir))[0])
+        with patch.dict(os.environ, {"GENESIS_DIR": str(self.genesis / "e105")}, clear=True), \
+                patch.object(installer, "GENESIS_ROOTS", (self.genesis,)), \
+                patch.object(installer, "default_install_dir", return_value=self.install_dir.as_posix()):
+            self.assertEqual(detect_genesis_dirs((self.sys_dir,)), (self.genesis.as_posix(),))
+            context = self.service.load_context()
+        self.assertEqual(context.detected_genesis_dir, self.genesis.as_posix())
+        self.assertEqual(context.existing_f10_script, "existing.csh")
+        self.assertFalse(context.already_installed)
+
+    def test_install_upgrade_and_uninstall_restore_original_bytes(self):
+        original = b"\xef\xbb\xbf#\xe5\xae\x9a\xe5\x88\xb6\r\n" + (
+            binding("F2", "keep") + binding("F10", "old.csh") + binding("F9", "stay")
+        ).replace("\n", "\r\n").encode("ascii")
+        self.bindings.write_bytes(original)
+        progress = Mock()
+        result = self.service.install(self.request, progress)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(progress.call_args.args[0], 100)
+        self.assertEqual(self.bindings.read_bytes(), original.replace(b"old.csh", CSH_FILENAME.encode("ascii")))
+        self.assertEqual(self.backup.read_bytes(), original)
+        self.assertEqual((self.install_dir / "XYTD_Dock.exe").read_bytes(), b"v1")
+        self.assertEqual((self.install_dir / "_internal/PyQt5/test.dll").read_bytes(), b"v1")
+        self.assertEqual(self.csh.read_bytes(), build_dock_csh_content(self.install_dir).encode("ascii"))
+        config = json.loads((self.install_dir / INSTALL_CONFIG_NAME).read_text(encoding="utf-8"))
+        self.assertEqual((config["genesis_dir"], config["version"], config["hotkey"]),
+                         (self.genesis.as_posix(), APP_VERSION, "F10"))
+        self.create_payload(b"v2")
+        updated = self.service.install(self.request)
+        self.assertTrue(updated.ok, updated.message)
+        self.assertEqual(self.backup.read_bytes(), original)
+        self.assertEqual((self.install_dir / "XYTD_Runner.exe").read_bytes(), b"v2")
+        removed = self.service.uninstall(self.request)
+        self.assertTrue(removed.ok, removed.message)
+        self.assertEqual(self.bindings.read_bytes(), original)
+        for path in (self.install_dir, self.csh, self.backup):
+            self.assertFalse(path.exists(), path)
+
+    def test_install_and_upgrade_without_original_bindings(self):
+        for _ in range(2):
+            result = self.service.install(self.request)
+            self.assertTrue(result.ok, result.message)
+            self.assertFalse(self.backup.exists())
+            self.assertEqual(find_bound_script(self.bindings.read_text(encoding="ascii")), CSH_FILENAME)
+        result = self.service.uninstall(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(self.bindings.exists())
+
+    def test_uninstall_without_backup_preserves_other_keys_and_foreign_files(self):
+        keep = binding("F2", "keep")
+        self.bindings.write_text(keep + binding("F10", CSH_FILENAME), encoding="ascii")
+        self.install_dir.mkdir()
+        (self.install_dir / "XYTD_Dock.exe").touch()
+        other = self.install_dir / "notes.txt"
+        other.write_bytes(b"keep me")
+        self.assertTrue(self.service.uninstall(self.request).ok)
+        self.assertEqual(self.bindings.read_text(encoding="ascii"), keep)
+        self.assertEqual(other.read_bytes(), b"keep me")
+        self.assertFalse((self.install_dir / "XYTD_Dock.exe").exists())
+
+    def test_uninstall_preserves_later_bindings_and_restores_prior_launcher(self):
+        self.csh.parent.mkdir()
+        initial_script = b"#!/bin/csh -f\nother_launcher\n"
+        self.csh.write_bytes(initial_script)
+        original = binding("F10", CSH_FILENAME)
+        self.bindings.write_bytes(original.encode("ascii"))
+        result = self.service.install(self.request)
+        self.assertTrue(result.ok, result.message)
+        custom = binding("F10", "updated_by_user.csh") + binding("F5", "added")
+        self.bindings.write_bytes(custom.encode("ascii"))
+        result = self.service.uninstall(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.bindings.read_bytes(), custom.encode("ascii"))
+        self.assertEqual(self.csh.read_bytes(), initial_script)
+
+    def test_rejects_invalid_install_paths_and_unmarked_directory(self):
+        invalid = (self.root / "含中文", self.root / "has space", self.genesis,
+                   self.genesis / "e105", self.root, self.root / "bad$name")
+        for path in invalid:
+            with self.subTest(path=path):
+                req = InstallRequest(str(path), str(self.genesis))
+                self.assertFalse(self.service.install(req).ok)
+        self.install_dir.mkdir()
+        (self.install_dir / "untouched.txt").touch()
+        original = binding("F10", "custom.csh").encode("ascii")
+        self.bindings.write_bytes(original)
+        self.assertFalse(self.service.uninstall(self.request).ok)
+        self.assertEqual(self.bindings.read_bytes(), original)
+        self.assertTrue((self.install_dir / "untouched.txt").is_file())
+
+    def test_rejects_unsafe_zip_paths_before_changing_install_or_genesis(self):
+        for name in ("../escape", "_internal/../../escape", "C:/escape", "_internal\\..\\escape",
+                     "_internal/test.dll:stream", "_internal/NUL.txt", "_internal/./extra"):
+            with self.subTest(name=name):
+                self.create_payload(extra=name)
+                result = self.service.install(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn("不安全", result.message)
+                self.assertFalse(self.install_dir.exists())
+                self.assertFalse(self.bindings.exists())
+
+    def test_failed_upgrade_rolls_back_suite_binding_and_launcher(self):
+        original = binding("F10", "old.csh").encode("ascii")
+        self.bindings.write_bytes(original)
+        self.assertTrue(self.service.install(self.request).ok)
+        before = [path.read_bytes() for path in (self.bindings, self.backup, self.csh)]
+        self.create_payload(b"v2")
+        replace = installer._replace
+
+        def fail_on_launcher(target, *args):
+            if target == self.csh:
+                raise PermissionError("locked")
+            return replace(target, *args)
+
+        with patch.object(installer, "_replace", side_effect=fail_on_launcher):
+            result = self.service.install(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("以管理员身份运行", result.message)
+        self.assertEqual([path.read_bytes() for path in (self.bindings, self.backup, self.csh)], before)
+        self.assertEqual((self.install_dir / "XYTD_Runner.exe").read_bytes(), b"v1")
+
+    def test_silent_entry_returns_result_without_loading_gui(self):
+        args = ["--silent", "--install-dir", str(self.install_dir), "--genesis-dir", str(self.genesis)]
+        with patch.object(app_installer, "InstallerService") as service, \
+                patch.object(app_installer, "_prepare_gui_runtime") as gui, \
+                patch.object(app_installer.sys, "stdout", None), patch.object(app_installer.sys, "stderr", None):
+            service.return_value.install.return_value = InstallResult(True)
+            service.return_value.uninstall.return_value = InstallResult(False)
+            self.assertEqual(app_installer.main(args), 0)
+            self.assertEqual(app_installer.main(args + ["--uninstall"]), 1)
+            service.return_value.install.assert_called_once()
+            service.return_value.uninstall.assert_called_once()
+            gui.assert_not_called()

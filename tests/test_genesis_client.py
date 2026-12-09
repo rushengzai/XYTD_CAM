@@ -1,0 +1,368 @@
+import io
+import logging
+import os
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+
+from xytd_cam.core.genesis_client import (
+    GenesisClient, PipeTransport, _read_recent_genesis_log, parse_active_step_from_log, parse_csh_info,
+)
+from xytd_cam.core.logging_utils import setup_logging
+from xytd_cam.ui.contracts import LayerMeta
+
+
+class GenesisTests(unittest.TestCase):
+    def setUp(self):
+        self.transport = Mock()
+        self.client = GenesisClient(self.transport)
+
+    def test_list_layers_uses_one_matrix_read_when_sides_are_blank(self):
+        with patch.object(self.client, "do_info", return_value={
+            "gROWname": [" gtl ", "", "f01"], "gROWcontext": [" BOARD ", "", ""],
+            "gROWlayer_type": [" SIGNAL ", "", " DRILL "], "gROWside": ["", "", ""],
+        }) as info:
+            self.assertEqual(self.client.list_layers("job"), (
+                LayerMeta("gtl", "board", "signal", "none"), LayerMeta("f01", "misc", "drill", "none"),
+            ))
+            info.assert_called_once_with("-t matrix -e job/matrix -d ROW", units="mm")
+
+    def test_list_steps_handles_a_single_string_and_blank_entries(self):
+        with patch.object(self.client, "do_info", side_effect=[
+            {"gSTEPS_LIST": " pnl "}, {"gSTEPS_LIST": ["", "edit", " set "]}, {},
+        ]) as info:
+            self.assertEqual(self.client.list_steps("job"), ("pnl",))
+            self.assertEqual(self.client.list_steps("job"), ("edit", "set"))
+            self.assertEqual(self.client.list_steps("job"), ())
+            self.assertEqual(info.call_args_list, [call("-t job -e job -d STEPS_LIST", units="mm")] * 3)
+
+    def test_resolve_context_prefers_explicit_then_env_and_fills_missing_step(self):
+        with patch.object(self.client, "get_active_context", return_value=("active", " pnl ")) as active:
+            with patch.dict(os.environ, {"JOB": "env", "step": " edit "}, clear=True):
+                self.assertEqual(self.client.resolve_context(" job "), ("job", "edit"))
+                with self.assertRaisesRegex(RuntimeError, "空参数"):
+                    self.client.resolve_context("  ", error_message="空参数")
+                active.assert_not_called()
+            with patch.dict(os.environ, {"JOB": "env"}, clear=True):
+                self.assertEqual(self.client.resolve_context(), ("env", "pnl"))
+            active.assert_called_once_with()
+
+    def test_open_step_checks_group_before_returning(self):
+        self.transport.recv_line.side_effect = ["0", "  17 ", "12", "invalid"]
+        with self.assertRaisesRegex(RuntimeError, "set_group.*12.*invalid"):
+            self.client.open_step("job", "pnl")
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@COM open_entity,name=pnl,type=step,iconic=no,job=job"), call("@%#%@AUX set_group,group=17"),
+        ])
+
+    def test_metric_units_avoids_switch_when_already_metric_and_restores_inches_on_failure(self):
+        self.transport.recv_line.side_effect = ["0", " MM ", "0", " INCH ", "0", "", "0", ""]
+        with self.client.metric_units():
+            pass
+        with self.assertRaisesRegex(ValueError, "failure"):
+            with self.client.metric_units():
+                raise ValueError("failure")
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@COM get_units"), call("@%#%@COM get_units"),
+            call("@%#%@COM units,type=mm"), call("@%#%@COM units,type=inch"),
+        ])
+
+    def test_delete_layers_uses_snapshot_to_skip_missing_and_duplicates(self):
+        self.transport.recv_line.side_effect = ["0", ""]
+        with patch.object(self.client, "do_info") as info:
+            self.assertEqual(self.client.delete_layers_quietly(("stale", "", "stale", "missing"),
+                                                               known_existing={"stale"}), [])
+            info.assert_not_called()
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@VOF "), call("@%#%@COM delete_layer,layer=stale"), call("@%#%@VON "),
+        ])
+
+    def test_com_order_empty_value_and_nonzero(self):
+        self.transport.recv_line.side_effect = ["0", "", "13", "bad"]
+        self.assertEqual(self.client.com("create_layer", ins_layer="", layer="a"), ("0", ""))
+        self.assertEqual(self.client.com("other,\r\n name=b"), ("13", "bad"))
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@COM create_layer,ins_layer=,layer=a"), call("@%#%@COM other, name=b")
+        ])
+        self.assertEqual(self.transport.recv_line.call_count, 4)
+
+    def test_aux_sends_two_line_command_and_logs_status(self):
+        self.transport.recv_line.side_effect = ["0", "selected", "12", "invalid"]
+        with self.assertLogs("xytd_cam.core.genesis_client", "INFO") as logs:
+            self.assertEqual(self.client.aux("set_group", group="17"), ("0", "selected"))
+            self.assertEqual(self.client.aux("set_group", group="0"), ("12", "invalid"))
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@AUX set_group,group=17"), call("@%#%@AUX set_group,group=0"),
+        ])
+        self.assertEqual(self.transport.recv_line.call_count, 4)
+        self.assertIn("AUX set_group,group=0 status=12", logs.output[-1])
+
+    def test_switches_do_not_read(self):
+        self.client.vof()
+        self.client.von()
+        self.client.su_on()
+        self.client.su_off()
+        self.transport.recv_line.assert_not_called()
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call(f"@%#%@{key} ") for key in ("VOF", "VON", "SU_ON", "SU_OFF")
+        ])
+
+    def test_interactive_reads_three(self):
+        self.transport.recv_line.side_effect = ["0", "", "OK", "1", "info", "10 5"]
+        self.assertEqual(self.client.pause("wait"), ("0", "", "OK"))
+        self.assertEqual(self.client.mouse("point"), ("1", "info", "10 5"))
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@PAUSE wait"), call("@%#%@MOUSE point")
+        ])
+
+    def test_pipe_lf_and_eof(self):
+        out = io.BytesIO()
+        with patch.object(sys, "stdout", buffer=out), patch.object(
+            sys, "stdin", buffer=io.BytesIO(b"0\r\n\n")
+        ):
+            pipe = PipeTransport()
+            pipe.send_line("@%#%@COM clear_layers")
+            self.assertEqual(out.getvalue(), b"@%#%@COM clear_layers\n")
+            self.assertEqual((pipe.recv_line(), pipe.recv_line()), ("0", ""))
+            with self.assertRaises(EOFError):
+                pipe.recv_line()
+            pipe.close()
+        self.assertFalse(out.closed)
+
+    @patch("socket.create_connection")
+    def test_debug_socket(self, connect):
+        sock = connect.return_value
+        sock.makefile.return_value = io.BytesIO(b"JOB=test=1\nSTEP=edit\nEND\n0\nok\n")
+        with patch.dict(os.environ, {}):
+            client = GenesisClient(host="localhost")
+            connect.assert_called_once_with(("localhost", 56753))
+            self.assertEqual(os.environ["JOB"], "test=1")
+            self.assertEqual(client.com("zoom_home"), ("0", "ok"))
+            client.close()
+        self.assertEqual(sock.sendall.call_args_list, [
+            call(b"@%#%@GETENVIRONMENT \n"), call(b"@%#%@COM zoom_home\n"),
+            call(b"@%#%@CLOSEDOWN \n")
+        ])
+        sock.close.assert_called_once()
+
+    def test_csh(self):
+        self.assertEqual(parse_csh_info("""
+            # ignored
+
+            set gROWname = ('a' 'b' '' "c #d" +x-y.gbr)
+            set gROWside = ()
+            set gEXISTS='yes'
+            set gLIMITSxmin = -2.34567
+            set gPROF_LIMITSymax = "4.810"
+            set gSIDE = bottom
+            set gTYPE = ''
+            echo skip
+        """), {"gROWname": ["a", "b", "", "c #d", "+x-y.gbr"], "gROWside": [],
+               "gEXISTS": "yes", "gLIMITSxmin": "-2.34567", "gPROF_LIMITSymax": "4.810",
+               "gSIDE": "bottom", "gTYPE": ""})
+
+    def test_active_context_uses_environment_without_com(self):
+        for env in ({"JOB": " JobX ", "STEP": " Edit "}, {"job": " JobX ", "step": " Edit "}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(self.client.get_active_context(), ("JobX", "Edit"))
+        self.transport.send_line.assert_not_called()
+        self.transport.recv_line.assert_not_called()
+
+    def test_active_context_reads_display_config_and_preserves_existing_environment(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            for env, expected in (
+                ({}, ("JobX", "Edit")),
+                ({"JOB": " EnvJob "}, ("EnvJob", "Edit")),
+                ({"STEP": " EnvStep "}, ("JobX", "EnvStep")),
+            ):
+                with self.subTest(env=env), patch.dict(os.environ, {"GENESIS_DIR": tmp, **env}, clear=True):
+                    self.transport.recv_line.side_effect = ["0", ""]
+                    self.transport.send_line.side_effect = lambda line: path.write_text(
+                        "job = JobX\nignored\nstep= Edit \nlayers=top=bottom\n", encoding="utf-8-sig"
+                    )
+                    self.assertEqual(self.client.get_active_context(), expected)
+                    self.transport.send_line.assert_called_with(f"@%#%@COM display_get_conf,file={path.as_posix()}")
+                    self.assertFalse(path.exists())
+
+    def test_active_context_reports_no_editor_and_removes_temp_file(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            path.parent.mkdir(parents=True)
+            for status, text in (("8008", "job=J\nstep=S"), ("0", "job=J"), ("0", None)):
+                with self.subTest(status=status, text=text):
+                    path.write_text("job=Stale\nstep=Stale", encoding="utf-8")
+                    self.transport.recv_line.side_effect = [status, ""]
+                    self.transport.send_line.side_effect = (
+                        None if text is None else lambda line: path.write_text(text, encoding="utf-8")
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "未检测到当前打开的编辑器窗口"):
+                        self.client.get_active_context()
+                    self.assertFalse(path.exists())
+
+    def test_info_file_lifecycle(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
+            for data, status, units, error in [
+                ("set gEXISTS = yes", "0", "mm", None),
+                ("set gROWname = ('bad)", "0", None, ValueError),
+                ("set gEXISTS = yes", "17", "mm", RuntimeError),
+            ]:
+                with self.subTest(data=data, status=status):
+                    self.transport.send_line.side_effect = lambda line: path.write_text(data)
+                    self.transport.recv_line.side_effect = [status, ""]
+                    if error:
+                        with self.assertRaises(error):
+                            self.client.do_info("-d EXISTS", units=units)
+                    else:
+                        self.assertEqual(self.client.do_info("-d EXISTS"), {"gEXISTS": "yes"})
+                    unit_part = ",units=mm" if units else ""
+                    self.transport.send_line.assert_called_with(
+                        f"@%#%@COM info,out_file={path.as_posix()},write_mode=replace"
+                        f"{unit_part},args= -d EXISTS"
+                    )
+                    self.assertFalse(path.exists())
+
+    def test_info_text_returns_raw_indexed_features_and_cleans_up(self):
+        args = "-t layer -e job/pnl/mk -d FEATURES -o feat_index"
+        raw = "#5   #L 0 0 0 350 r100 P 0\r\n#7\t#L 250 350 250 0 r100 P 0\r\n"
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
+            self.transport.send_line.side_effect = lambda line: path.write_bytes(raw.encode("utf-8-sig"))
+            self.transport.recv_line.side_effect = ["0", ""]
+            self.assertEqual(self.client.do_info_text(args), raw)
+            self.transport.send_line.assert_called_once_with(
+                f"@%#%@COM info,out_file={path.as_posix()},write_mode=replace,units=mm,args= {args}"
+            )
+            self.assertFalse(path.exists())
+
+    def test_daily_log(self):
+        log = logging.getLogger("xytd_cam")
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+                patch.object(log, "handlers", []), patch.object(log, "level", logging.NOTSET):
+            setup_logging()
+            setup_logging()
+            self.transport.recv_line.side_effect = ["9", "bad"]
+            self.client.com("delete_layer", layer="123")
+            path = Path(tmp) / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count("COM delete_layer,layer=123 status=9"), 1)
+            self.assertIn("INFO xytd_cam.core.genesis_client", text)
+
+    def _log_text(self, *commands):
+        lines = []
+        for command in commands:
+            lines.append("***********COMMAND 28Nov2026 GFX 1 1 1 Windows")
+            lines.append(command)
+        return "\n".join(lines)
+
+    def test_parse_active_step_log_core_reproduction(self):
+        text = self._log_text(
+            "open_entity,job=job,type=step,name=pnl,iconic=no (-1)",
+            "set_group,group=4 (-1)",
+            " script_run,name=C:/x.exe,env1=job=job,env2=step=pnl (-1)",
+            "editor_page_close (4)",
+            "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+        )
+        self.assertEqual(parse_active_step_from_log(text), ("job", "edit"))
+
+    def test_parse_active_step_log_multi_window_switch(self):
+        base = (
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=4 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=2 (-1)",
+        )
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base, "zoom_out (4)")), ("job", "pnl"))
+        self.assertEqual(
+            parse_active_step_from_log(self._log_text(*base, "zoom_out (4)", "display_layer,number=1,name=a (2)")),
+            ("job", "edit"),
+        )
+
+    def test_parse_active_step_log_lazy_binding(self):
+        text = self._log_text("open_entity,job=job,type=step,name=edit (-1)", "zoom_area (2)")
+        self.assertEqual(parse_active_step_from_log(text), ("job", "edit"))
+
+    def test_parse_active_step_log_close_job_clears(self):
+        text = self._log_text(
+            "open_entity,job=J1,type=step,name=pnl (-1)", "set_group,group=4 (-1)", "close_job,job=J1 (4)",
+        )
+        self.assertIsNone(parse_active_step_from_log(text))
+
+    def test_read_recent_genesis_log_joins_same_prefix_tail(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            archive = log_dir / "log-genflex9.9.20261128.1616"
+            active = log_dir / "log-genflex9.9"
+            archive.write_text("A" * 300000 + "TAIL_ARCHIVE", encoding="latin1")
+            active.write_text("TAIL_ACTIVE", encoding="latin1")
+            now = time.time()
+            os.utime(archive, (now - 100, now - 100))
+            os.utime(active, (now, now))
+            text = _read_recent_genesis_log(log_dir)
+            self.assertTrue(text.endswith("TAIL_ACTIVE"))
+            self.assertIn("TAIL_ARCHIVE", text)
+
+    def test_read_recent_genesis_log_empty_for_missing_or_stale(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            self.assertEqual(_read_recent_genesis_log(log_dir), "")
+            self.assertEqual(_read_recent_genesis_log(Path(tmp) / "nope"), "")
+            stale = log_dir / "log-genflex9.9"
+            stale.write_text("old", encoding="latin1")
+            os.utime(stale, (time.time() - 90000, time.time() - 90000))
+            self.assertEqual(_read_recent_genesis_log(log_dir), "")
+
+    def _conf_client(self, tmp, log_dir=None):
+        client = GenesisClient(Mock(), log_dir=log_dir)
+        path = Path(tmp) / "share" / "tmp" / f"disp_conf.{os.getpid()}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def fake_com(command, **params):
+            if command == "display_get_conf":
+                Path(params["file"]).write_text("job=job\nstep=pnl\n", encoding="utf-8-sig")
+            return ("0", "")
+        client.com = Mock(side_effect=fake_com)
+        return client
+
+    def test_active_context_corrects_stale_step_via_log(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=pnl,iconic=no (-1)",
+                "set_group,group=4 (-1)",
+                " script_run,name=x (-1)",
+                "editor_page_close (4)",
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "edit"))
+                    exists.assert_called_once_with("step", "job/edit")
+
+    def test_active_context_uses_display_conf_when_log_missing(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            client = self._conf_client(tmp, log_dir=Path(tmp))
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "pnl"))
+                    exists.assert_not_called()
+
+    def test_active_context_keeps_display_conf_when_log_step_absent(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=False) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "pnl"))
+                    exists.assert_called_once_with("step", "job/edit")
+
+    def test_mock_transport_does_not_read_real_log_dir(self):
+        self.assertIsNone(GenesisClient(Mock())._log_dir)
+        self.assertEqual(GenesisClient(Mock(), log_dir="C:/nowhere")._log_dir, Path("C:/nowhere"))

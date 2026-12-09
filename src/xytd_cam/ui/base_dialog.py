@@ -1,0 +1,436 @@
+"""全模块复用 UI 基座：统一自适应弹窗、顶栏/底栏、结果横幅、勾选行与层类型徽章。"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional, Sequence, Tuple
+
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QCursor, QKeySequence
+from PyQt5.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QShortcut,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .export_widgets import open_in_explorer
+from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
+from .window_utils import bring_to_front, load_logo_pixmap, set_window_topmost
+
+LAYER_NAME_BADGES = {
+    "ct": ("阻焊", "mask"),
+    "cb": ("阻焊", "mask"),
+    "gts": ("阻焊油墨", "mask"),
+    "gbs": ("阻焊油墨", "mask"),
+    "ly1": ("绿油", "board"),
+    "ly2": ("绿油", "board"),
+    "ym-1": ("电磁膜", "signal"),
+    "ym-2": ("电磁膜", "signal"),
+}
+
+LAYER_TYPE_BADGES = {
+    "signal": ("线路", "signal"),
+    "power_ground": ("电源", "signal"),
+    "mixed": ("混合", "signal"),
+    "solder_mask": ("阻焊", "mask"),
+    "silk_screen": ("丝印", "neutral"),
+    "solder_paste": ("锡膏", "neutral"),
+    "drill": ("钻孔", "neutral"),
+    "rout": ("外形", "neutral"),
+}
+
+_EMI_LAYER_NAMES = frozenset({"ym-1", "ym-2"})
+_SOLDER_MASK_LAYER_NAMES = frozenset({"ct", "cb", "gts", "gbs"})
+_BOTTOM_LAYER_NAMES = frozenset({
+    "cb", "ym-2", "gbl", "gbs", "gbo", "gbp", "ly2", "b", "cad-b", "gw-gbo", "gw-gbp", "gko-gbl",
+})
+
+
+def is_solder_mask_layer(layer) -> bool:
+    """判断是否为阻焊/阻焊油墨层（排除矩阵标为 solder_mask 的电磁膜层）。"""
+    name = (getattr(layer, "name", "") or "").strip().lower()
+    if name in _SOLDER_MASK_LAYER_NAMES:
+        return True
+    if name in _EMI_LAYER_NAMES:
+        return False
+    return (getattr(layer, "layer_type", "") or "").strip().lower() == "solder_mask"
+
+
+def is_bottom_layer(layer) -> bool:
+    """判断是否为底层（矩阵 side=bottom 或厂内标准底层命名）。"""
+    side = (getattr(layer, "side", "") or "").strip().lower()
+    if side == "bottom":
+        return True
+    name = (getattr(layer, "name", "") or "").strip().lower()
+    return name in _BOTTOM_LAYER_NAMES
+
+
+def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
+    """创建统一的 18x18 圆角复选框视觉标签。"""
+    box = QLabel(parent)
+    box.setFixedSize(18, 18)
+    box.setAlignment(Qt.AlignCenter)
+    return box
+
+
+def style_checkbox_badge(box: QLabel, checked: bool) -> None:
+    """按勾选状态刷新复选框标签样式。"""
+    if checked:
+        box.setText("✓")
+        box.setStyleSheet(
+            f"background-color: {COLORS.brand_primary}; color: #FFFFFF;"
+            f"border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;"
+            "font-size: 11px; font-weight: 700;"
+        )
+    else:
+        box.setText("")
+        box.setStyleSheet(
+            f"background-color: {COLORS.bg_surface}; color: transparent;"
+            f"border: 1px solid {COLORS.border_strong}; border-radius: {RADII.badge}px;"
+        )
+
+
+def make_layer_type_badge(
+    layer_type: str,
+    parent: Optional[QWidget] = None,
+    *,
+    layer_name: str = "",
+) -> Optional[QLabel]:
+    """返回层类型胶囊标签；优先按厂内标准层名精准映射，未命中时回退至矩阵类型。"""
+    info = LAYER_NAME_BADGES.get((layer_name or "").strip().lower())
+    if info is None:
+        info = LAYER_TYPE_BADGES.get((layer_type or "").strip().lower())
+    if info is None:
+        return None
+    label = QLabel(info[0], parent)
+    label.setProperty("badge", info[1])
+    return label
+
+
+def make_scale_spin(
+    parent: Optional[QWidget],
+    *,
+    low: float = 0.9,
+    high: float = 1.1,
+    step: float = 0.0001,
+    decimals: int = 4,
+    default: float = 1.0,
+) -> QDoubleSpinBox:
+    """创建统一精度与样式的浮点微调框。"""
+    spin = QDoubleSpinBox(parent)
+    spin.setDecimals(decimals)
+    spin.setRange(low, high)
+    spin.setSingleStep(step)
+    spin.setValue(default)
+    return spin
+
+
+class ToggleOptionRow(QFrame):
+    """可整行点击切换的轻量开关行（支持可选副标题，保证最小高度不被压缩）。"""
+
+    def __init__(
+        self,
+        title: str,
+        subtitle: str = "",
+        *,
+        checked: bool = False,
+        on_change: Optional[Callable[[bool], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._checked = checked
+        self._enabled = True
+        self._on_change = on_change
+        self.setObjectName("toggleOpt")
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.setMinimumHeight(36)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        row.setSpacing(SPACING.sm)
+
+        self._box = make_checkbox_badge(self)
+        row.addWidget(self._box, 0, Qt.AlignVCenter)
+
+        self._title = QLabel(title, self)
+        self._title.setStyleSheet(
+            f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;"
+        )
+        row.addWidget(self._title, 0, Qt.AlignVCenter)
+
+        if subtitle:
+            self._sub = QLabel(subtitle, self)
+            self._sub.setProperty("role", "muted")
+            self._sub.setStyleSheet(
+                f"font-size: {FONTS.small_size}px; color: {COLORS.text_muted}; background: transparent;"
+            )
+            row.addWidget(self._sub, 1, Qt.AlignVCenter)
+        else:
+            row.addStretch(1)
+
+        self._refresh()
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def set_checked(self, checked: bool) -> None:
+        if self._checked != checked:
+            self._checked = checked
+            self._refresh()
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
+        self.setEnabled(enabled)
+
+    def _refresh(self) -> None:
+        style_checkbox_badge(self._box, self._checked)
+        if self._checked:
+            self.setStyleSheet(
+                f"QFrame#toggleOpt {{ background-color: {COLORS.bg_selected};"
+                f"border: 1px solid #BAE0FF; border-radius: {RADII.control}px; }}"
+            )
+        else:
+            self.setStyleSheet(
+                f"QFrame#toggleOpt {{ background-color: {COLORS.bg_canvas};"
+                f"border: 1px solid {COLORS.border}; border-radius: {RADII.control}px; }}"
+            )
+
+    def mousePressEvent(self, event) -> None:
+        if self._enabled and event.button() == Qt.LeftButton:
+            self._checked = not self._checked
+            self._refresh()
+            if self._on_change is not None:
+                self._on_change(self._checked)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class BaseToolDialog(QDialog):
+    """统一子功能对话框基类：自适应高度防裁切、顶栏/底栏/成功横幅、置顶与快捷键。"""
+
+    def __init__(
+        self,
+        window_title: str,
+        parent: Optional[QWidget] = None,
+        *,
+        version: Optional[str] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._busy = False
+        self._pinned = False
+        self._last_result_path = ""
+        self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+
+    def _build_header_card(
+        self,
+        title: str,
+        subtitle: str,
+        job: str,
+        *,
+        step: str = "",
+        steps: Sequence[str] = (),
+        on_step_changed: Optional[Callable[[str], None]] = None,
+    ) -> Tuple[QFrame, Optional[QComboBox]]:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+        layout.setSpacing(SPACING.sm)
+
+        pix = load_logo_pixmap(28)
+        if pix is not None:
+            logo = QLabel(card)
+            logo.setPixmap(pix)
+            layout.addWidget(logo)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        title_lbl = QLabel(title, card)
+        title_lbl.setProperty("role", "pageTitle")
+        sub_lbl = QLabel(subtitle, card)
+        sub_lbl.setProperty("role", "muted")
+        self._header_subtitle_label = sub_lbl
+        col.addWidget(title_lbl)
+        col.addWidget(sub_lbl)
+        layout.addLayout(col)
+        layout.addStretch(1)
+
+        job_badge = QLabel(f"JOB: {job.upper()}", card)
+        job_badge.setProperty("badge", "brand")
+        layout.addWidget(job_badge, 0, Qt.AlignVCenter)
+
+        step_combo: Optional[QComboBox] = None
+        if steps or on_step_changed is not None:
+            step_lbl = QLabel("STEP:", card)
+            step_lbl.setProperty("role", "secondary")
+            layout.addWidget(step_lbl, 0, Qt.AlignVCenter)
+
+            step_combo = QComboBox(card)
+            items = list(steps) or ([step] if step else [])
+            if step and step not in items:
+                items.insert(0, step)
+            step_combo.addItems(items)
+            if step in items:
+                step_combo.setCurrentText(step)
+            step_combo.setMinimumWidth(92)
+            if on_step_changed is not None:
+                step_combo.currentTextChanged.connect(on_step_changed)
+            layout.addWidget(step_combo, 0, Qt.AlignVCenter)
+        elif step:
+            step_badge = QLabel(f"STEP: {step.upper()}", card)
+            step_badge.setProperty("badge", "brand")
+            layout.addWidget(step_badge, 0, Qt.AlignVCenter)
+
+        self.btn_pin = QPushButton("置顶", card)
+        self.btn_pin.setProperty("variant", "pin")
+        self.btn_pin.setCheckable(True)
+        self.btn_pin.setChecked(False)
+        self.btn_pin.setToolTip("开启后窗口保持在 Genesis 上方")
+        self.btn_pin.toggled.connect(self._on_toggle_pin)
+        layout.addWidget(self.btn_pin, 0, Qt.AlignVCenter)
+        return card, step_combo
+
+    def _build_result_banner(self) -> QFrame:
+        self.result_card = QFrame(self)
+        self.result_card.setVisible(False)
+        self.result_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.result_card.setStyleSheet(
+            f"background-color: {COLORS.status_success_bg};"
+            f"border: 1px solid #86EFAC; border-radius: {RADII.control}px;"
+        )
+        row = QHBoxLayout(self.result_card)
+        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        row.setSpacing(SPACING.sm)
+
+        self.result_text = QLabel("", self.result_card)
+        self.result_text.setWordWrap(True)
+        self.result_text.setStyleSheet(
+            f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            "background: transparent; border: none;"
+        )
+        row.addWidget(self.result_text, 1)
+
+        self.btn_open_result = QPushButton("打开目录", self.result_card)
+        self.btn_open_result.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_open_result.clicked.connect(lambda: open_in_explorer(self._last_result_path))
+        row.addWidget(self.btn_open_result)
+        return self.result_card
+
+    def show_result_banner(self, text: str, open_path: str) -> None:
+        self._last_result_path = open_path
+        self.result_text.setText(text)
+        self.result_card.setVisible(True)
+
+    def _build_footer(
+        self,
+        ok_text: str,
+        *,
+        cancel_text: str = "关闭",
+        on_ok: Optional[Callable[[], None]] = None,
+        on_cancel: Optional[Callable[[], None]] = None,
+        show_ok: bool = True,
+    ) -> QHBoxLayout:
+        footer = QHBoxLayout()
+        footer.setSpacing(SPACING.sm)
+
+        self.status_label = QLabel("就绪", self)
+        self.status_label.setProperty("role", "secondary")
+        footer.addWidget(self.status_label)
+        footer.addStretch(1)
+
+        self.btn_cancel = QPushButton(cancel_text, self)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.clicked.connect(on_cancel if on_cancel is not None else self._on_cancel)
+        footer.addWidget(self.btn_cancel)
+
+        self.btn_ok: Optional[QPushButton] = None
+        if show_ok:
+            self.btn_ok = QPushButton(ok_text, self)
+            self.btn_ok.setProperty("variant", "primary")
+            self.btn_ok.setDefault(True)
+            self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
+            if on_ok is not None:
+                self.btn_ok.clicked.connect(on_ok)
+            footer.addWidget(self.btn_ok)
+        return footer
+
+    def bind_standard_shortcuts(
+        self,
+        on_confirm: Optional[Callable[[], None]] = None,
+        on_cancel: Optional[Callable[[], None]] = None,
+    ) -> None:
+        QShortcut(
+            QKeySequence(Qt.Key_Escape),
+            self,
+            activated=on_cancel if on_cancel is not None else self._on_cancel,
+        )
+        if on_confirm is not None:
+            QShortcut(QKeySequence("Ctrl+Return"), self, activated=on_confirm)
+
+    def finalize_window(
+        self,
+        preferred_w: int,
+        preferred_h: int = 0,
+        *,
+        min_w: int = 480,
+        min_h: int = 0,
+        auto_height: bool = False,
+    ) -> None:
+        """在布局全部构建完毕后再确定窗体尺寸，防止硬编码高度压扁内容行。"""
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            max_w = max(min_w, geo.width() - 64)
+            max_h = max(320, int(geo.height() * 0.88))
+        else:
+            geo = None
+            max_w = max(min_w, preferred_w)
+            max_h = max(480, preferred_h or 640)
+
+        w = min(preferred_w, max_w)
+        self.setMinimumWidth(min(min_w, w))
+
+        if auto_height:
+            self.resize(w, 100)
+            if self.layout() is not None:
+                self.layout().activate()
+            hint_h = self.sizeHint().height() + 8
+            h = min(max(hint_h, min_h), max_h)
+            self.setMinimumHeight(min(h, max_h))
+            self.resize(w, h)
+        else:
+            target_h = preferred_h or 600
+            h = min(target_h, max_h)
+            floor_h = min(min_h or 480, h)
+            self.setMinimumHeight(floor_h)
+            self.resize(w, h)
+
+        if geo is not None:
+            x = geo.x() + max(0, (geo.width() - self.width()) // 2)
+            y = geo.y() + max(0, (geo.height() - self.height()) // 2)
+            self.move(x, y)
+
+    def _on_toggle_pin(self, checked: bool) -> None:
+        self._pinned = checked
+        set_window_topmost(self, checked)
+
+    def _on_cancel(self) -> None:
+        if not self._busy:
+            self.reject()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
