@@ -13,8 +13,8 @@
 | **核心功能模块** | **10 个核心模块**（跑单体图、输出 TGZ、DXF 输出、输出 GBR、钻带输出、2 层封边、4 层封边、模板框对齐、加 MARK/SMT、加尾孔） |
 | **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.7.exe`（约 43.7 MB，带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.1.exe`（约 35.2 MB，免 UAC 提权，独立计版；默认折叠防误改目录、识别误选安装目录琥珀色警告、同毫秒指令保序，导出三件套 `.zip`） |
-| **技术栈** | **Python 3.8 64-bit**（`py -3.8`） + **PyQt5 5.15** + **PyInstaller 6** |
-| **自动化测试** | `tests/` 共 **188 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、10 大模块、一键安装器与需求采集器防呆/滚动/保序测试） |
+| **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
+| **自动化测试** | `tests/` 共 **195 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、10 大模块、一键安装器、需求采集器及 PyQt5 前端无头回归测试） |
 
 ### 版本变更记录
 
@@ -75,10 +75,12 @@
 D:\XYTD_CAM/
 ├── README.md                          # 本项目说明与交接维护文档
 ├── design.md                          # 浅色工业工作台视觉与交互规范
+├── requirements.txt                   # Python 3.8 x64 依赖版本锁定清单（Win7 兼容红线）
+├── .gitignore                         # 忽略 build/、dist/、日志与 Python 缓存
 ├── assets/
 │   ├── xytd_logo.png                  # 品牌 Logo
 │   └── xytd_logo.ico                  # 窗体与 EXE 图标
-├── specs/                             # 各工艺模块行为规格卡（9 份）
+├── specs/                             # 各工艺模块行为规格卡（9 份）+ genesis_pitfalls.md 实机红线库
 ├── genesis_kb/                        # 本地 Genesis 官方参数与 COM 指令速查库
 ├── scripts/
 │   ├── build_installer.py             # 一键构建共享套件 + 载荷 + 单文件安装包（主入口，读取 APP_VERSION）
@@ -122,7 +124,7 @@ D:\XYTD_CAM/
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
 │       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 14 组单元测试（共 188 个用例）
+├── tests/                             # 15 组单元测试（共 195 个用例，含 test_ui_smoke.py 前端无头回归）
 └── dist/
     ├── XYTD_CAM_Setup_V1.7.exe        # 最终单文件分发安装包（直接发给他人使用）
     ├── XYTD_Recorder_V1.1.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
@@ -136,7 +138,10 @@ D:\XYTD_CAM/
 **务必统一使用 `py -3.8`（64 位 Python 3.8）**，不要使用系统默认的 32 位 Python 3.11（不兼容 Win7）：
 
 ```powershell
-# 1. 运行全量单元测试（188 项）
+# 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
+py -3.8 -m pip install -r requirements.txt
+
+# 1. 运行全量单元测试（195 项，含前端 PyQt5 无头回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 
@@ -195,14 +200,15 @@ py -3.8 scripts/build_dock_exe.py
 
 ---
 
-## 8. 后续扩展新模块标准流程
+## 8. 后续扩展新模块与 Git 协作标准流程
 
-1. **需求采集**：同事使用 `XYTD_Recorder_<APP_VERSION>.exe`（保持默认 `C:/tmp` 日志目录）录制演示操作并回传 `.zip`。
-2. **行为定义**：在 `specs/<module>.md` 记录工艺参数、指令顺序与边界条件（可参考 `genesis_kb/` 查参数）。
-3. **锁定契约**：在 `src/xytd_cam/ui/contracts.py` 新增 `*Context` / `*Request` / `*Result` / `*ServiceProtocol`。
-4. **前端实现**：继承 `src/xytd_cam/ui/base_dialog.py` 编写 `src/xytd_cam/ui/<module>_window.py`（遵守默认 0 选中、自适应高度、支持 `--preview`）。
-5. **后端与路由**：在 `src/xytd_cam/modules/<module>.py` 复用 `GenesisClient` 公共会话原语实现业务逻辑，并注册进 `modules/dock.py`、`app_runner.py` 与 `scripts/build_installer.py` 的 `hiddenimports`。
-6. **升版发布与文档同步**：递增 `tokens.py::APP_VERSION` → 补充 `tests/test_<module>.py` 并跑通全量单测 → 执行 `py -3.8 scripts/build_installer.py` 产出新版安装包 → 同步更新本 `README.md` → Genesis 实机复核。
+1. **实机红线前置核查**：动工与写施工单前，先对照 [specs/genesis_pitfalls.md](specs/genesis_pitfalls.md) 逐条核查（公制微米符号、禁止索引拉伸、活动 Step 识别、层名语义、`Subsystem=3`、纯 LF 等）。
+2. **需求采集与行为定义**：使用 `XYTD_Recorder_V1.1.exe` 录制演示操作，在 `specs/<module>.md` 记录工艺参数、指令顺序与边界条件。
+3. **Git 协作与发版节奏**：
+   - 开工前确认 `git status` 工作区干净；
+   - 锁定 `contracts.py` 并完成前端窗体与 `tests/test_ui_smoke.py` 用例后，先做前端提交（便于 Codex 改动后用 `git diff` 逐行审阅）；
+   - Codex 按施工单完成后端、路由、单测与打包后，执行全量 `unittest discover`（含前端无头回归）与 PE 体检；
+   - 验收通过后递增受影响模块 `MODULE_VERSIONS` 与 `APP_VERSION`、校准本 `README.md`，统一 `git commit` 并打附注版本标签（`git tag -a V1.x -m "..."`），定期推送至私有远程仓库备份（`git push origin main --tags`）。
 
 ### 已知待实机留意项
 - 在真实 Genesis `pnl` 料号上完成 **模板框对齐（`align_frame`）** 的拉高、缩矮与二次微调实机复核。
