@@ -14,7 +14,7 @@
 | **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.7.exe`（约 43.7 MB，带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.1.exe`（约 35.2 MB，免 UAC 提权，独立计版；默认折叠防误改目录、识别误选安装目录琥珀色警告、同毫秒指令保序，导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **195 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、10 大模块、一键安装器、需求采集器及 PyQt5 前端无头回归测试） |
+| **自动化测试** | `tests/` 共 **198 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、10 大模块、一键安装器、需求采集器及 PyQt5 前端无头回归测试） |
 
 ### 版本变更记录
 
@@ -87,14 +87,12 @@ D:\XYTD_CAM/
 │   ├── build_recorder_exe.py          # 构建独立免安装需求采集器（读取 APP_VERSION）
 │   ├── build_dock_exe.py              # 单独构建 XYTD_Dock.exe
 │   ├── build_runner_exe.py            # 单独构建 XYTD_Runner.exe（含 Subsystem=3 校验）
-│   ├── build_makedwg_exe.py           # 独立跑单体图构建脚本（历史兼容）
 │   └── build_genesis_kb.mjs           # 刷新本地 Genesis 参数速查库
 ├── src/xytd_cam/
 │   ├── app_dock.py                    # 贴边侧栏入口（单实例互斥锁）
 │   ├── app_runner.py                  # 统一执行器入口（延迟加载 PyQt5 + 封边直跑）
 │   ├── app_installer.py               # 安装向导入口（GUI / --preview / --silent）
 │   ├── app_recorder.py                # 独立需求采集器入口（单实例 / --preview）
-│   ├── app_makedwg.py                 # 跑单体图独立入口
 │   ├── core/
 │   │   ├── genesis_client.py          # Genesis 协议、DO_INFO / do_info_text 与公共会话原语
 │   │   ├── gateway_client.py          # Gateway 会话探测与脚本调度
@@ -124,7 +122,7 @@ D:\XYTD_CAM/
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
 │       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 15 组单元测试（共 195 个用例，含 test_ui_smoke.py 前端无头回归）
+├── tests/                             # 15 组单元测试（共 198 个用例，含 test_ui_smoke.py 前端无头回归）
 └── dist/
     ├── XYTD_CAM_Setup_V1.7.exe        # 最终单文件分发安装包（直接发给他人使用）
     ├── XYTD_Recorder_V1.1.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
@@ -141,7 +139,7 @@ D:\XYTD_CAM/
 # 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（195 项，含前端 PyQt5 无头回归）
+# 1. 运行全量单元测试（198 项，含前端 PyQt5 无头回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 

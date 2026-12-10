@@ -364,5 +364,30 @@ class GenesisTests(unittest.TestCase):
                     exists.assert_called_once_with("step", "job/edit")
 
     def test_mock_transport_does_not_read_real_log_dir(self):
+        self.assertEqual(GenesisClient(Mock())._log_dirs, ())
         self.assertIsNone(GenesisClient(Mock())._log_dir)
-        self.assertEqual(GenesisClient(Mock(), log_dir="C:/nowhere")._log_dir, Path("C:/nowhere"))
+        self.assertEqual(GenesisClient(Mock(), log_dir="C:/nowhere")._log_dirs, (Path("C:/nowhere"),))
+
+    def test_default_log_dirs_falls_back_to_tmp_and_temp(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"TMP": "C:/tempdir", "TEMP": "C:/tempdir2"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/tmp"), Path("C:/tempdir"), Path("C:/tempdir2")))
+
+    def test_default_log_dirs_env_override_excludes_tmp(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": "C:/override", "TMP": "C:/tempdir", "TEMP": "C:/tempdir2"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/override"),))
+
+    def test_default_log_dirs_dedupes_duplicates(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"TMP": "C:/tmp", "TEMP": "C:/TMP"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/tmp"),))
+
+    def test_detect_active_step_scans_tmp_fallback(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            (Path(tmp) / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = GenesisClient(Mock())
+            client._log_dirs = (Path("C:/__no_such_dir__"), Path(tmp))
+            self.assertEqual(client._detect_active_step_from_logs(), ("job", "edit"))

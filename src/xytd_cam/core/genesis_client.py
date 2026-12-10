@@ -33,6 +33,23 @@ def _default_genesis_log_dir() -> Path:
     return Path(os.environ.get("XYTD_GENESIS_LOG_DIR") or "C:/tmp")
 
 
+def _default_genesis_log_dirs() -> Tuple[Path, ...]:
+    env_dir = (os.environ.get("XYTD_GENESIS_LOG_DIR") or "").strip()
+    if env_dir:
+        return (Path(env_dir),)
+    seen = set()
+    dirs = []
+    for candidate in ("C:/tmp", (os.environ.get("TMP") or "").strip(), (os.environ.get("TEMP") or "").strip()):
+        if not candidate:
+            continue
+        key = os.path.normcase(os.path.normpath(candidate))
+        if key in seen:
+            continue
+        seen.add(key)
+        dirs.append(Path(candidate))
+    return tuple(dirs)
+
+
 def _genesis_log_prefix(name: str) -> Optional[str]:
     match = _GENESIS_LOG_PREFIX_RE.match(name)
     return match.group(1) if match else None
@@ -312,9 +329,13 @@ class GenesisClient:
             self._transport = SocketTransport(host or "localhost", port)
         else:
             self._transport = PipeTransport()
-        self._log_dir = Path(log_dir) if log_dir is not None else (
-            None if transport is not None else _default_genesis_log_dir()
-        )
+        if log_dir is not None:
+            self._log_dirs = (Path(log_dir),)
+        elif transport is not None:
+            self._log_dirs = ()
+        else:
+            self._log_dirs = _default_genesis_log_dirs()
+        self._log_dir = self._log_dirs[0] if self._log_dirs else None
 
     def close(self) -> None:
         self._transport.close()
@@ -489,7 +510,7 @@ class GenesisClient:
         conf_job = settings.get("job", "")
         conf_step = settings.get("step", "")
 
-        if self._log_dir is not None:
+        if self._log_dirs:
             log_pair = self._detect_active_step_from_logs()
             if log_pair is not None and log_pair != (conf_job, conf_step):
                 log_job, log_step = log_pair
@@ -509,12 +530,14 @@ class GenesisClient:
         return job, step
 
     def _detect_active_step_from_logs(self) -> Optional[Tuple[str, str]]:
-        if self._log_dir is None:
-            return None
-        text = _read_recent_genesis_log(self._log_dir)
-        if not text:
-            return None
-        return parse_active_step_from_log(text)
+        for log_dir in self._log_dirs:
+            text = _read_recent_genesis_log(log_dir)
+            if not text:
+                continue
+            pair = parse_active_step_from_log(text)
+            if pair is not None:
+                return pair
+        return None
 
     def do_info(self, args: str, units: str | None = "mm") -> Info:
         return parse_csh_info(self.do_info_text(args, units=units))

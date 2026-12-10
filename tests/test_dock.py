@@ -62,11 +62,12 @@ class DockTests(unittest.TestCase):
         self.gateway.run_script.assert_not_called()
 
     @patch.object(DockService, "_find_runner", return_value=None)
-    @patch.object(DockService, "_find_makedwg", return_value=None)
-    def test_missing_executable(self, find_makedwg, find_runner):
-        result = self.service.launch_tool("makedwg")
-        self.assertFalse(result.ok)
-        self.assertEqual(result.message, "未找到跑单体图程序，请先执行打包。")
+    def test_missing_executable(self, find_runner):
+        for tool_id in ("makedwg", "fengbian_2l"):
+            with self.subTest(tool_id=tool_id):
+                result = self.service.launch_tool(tool_id)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
         self.gateway.run_script.assert_not_called()
 
     def test_connection_returns_first_session_or_offline_status(self):
@@ -109,12 +110,9 @@ class DockTests(unittest.TestCase):
                 bundled.touch()
                 self.assertEqual(self.service._find_runner(), bundled)
 
-    @patch.object(DockService, "_find_runner", return_value=None)
-    @patch.object(DockService, "_find_makedwg", return_value=Path("dist/XYTD_MakeDwg/XYTD_MakeDwg.exe"))
-    def test_legacy_makedwg_fallback_uses_gateway_and_surfaces_errors(self, find_makedwg, find_runner):
-        self.gateway.run_script.side_effect = [(0, "0"), (13, "invalid"), FileNotFoundError("gateway.exe")]
-        self.assertTrue(self.service.launch_tool("makedwg").ok)
-        self.gateway.run_script.assert_called_with("dist/XYTD_MakeDwg/XYTD_MakeDwg.exe")
+    @patch.object(DockService, "_find_runner", return_value=Path("dist/XYTD_Runner/XYTD_Runner.exe"))
+    def test_launch_surfaces_gateway_errors(self, find_runner):
+        self.gateway.run_script.side_effect = [(13, "invalid"), FileNotFoundError("gateway.exe")]
         result = self.service.launch_tool("makedwg")
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "13.*invalid")
@@ -122,22 +120,11 @@ class DockTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("gateway.exe", result.message)
 
-    @patch.object(DockService, "_find_makedwg")
     @patch.object(DockService, "_find_runner", return_value=Path("dist/XYTD_Runner/XYTD_Runner.exe"))
-    def test_launch_enabled_tools_through_runner_with_tool_param(self, find_runner, find_makedwg):
+    def test_launch_enabled_tools_through_runner_with_tool_param(self, find_runner):
         self.gateway.run_script.return_value = (0, "0")
         for tool_id in ("makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl",
                         "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole"):
             with self.subTest(tool_id=tool_id):
                 self.assertTrue(self.service.launch_tool(tool_id).ok)
                 self.gateway.run_script.assert_called_with("dist/XYTD_Runner/XYTD_Runner.exe", params=tool_id)
-        find_makedwg.assert_not_called()
-
-    @patch.object(DockService, "_find_makedwg")
-    @patch.object(DockService, "_find_runner", return_value=None)
-    def test_missing_runner_blocks_fengbian(self, find_runner, find_makedwg):
-        result = self.service.launch_tool("fengbian_2l")
-        self.assertFalse(result.ok)
-        self.assertEqual(result.message, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
-        find_makedwg.assert_not_called()
-        self.gateway.run_script.assert_not_called()

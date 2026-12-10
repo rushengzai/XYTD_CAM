@@ -91,26 +91,16 @@ class DockService(DockServiceProtocol):
         if not tool.enabled:
             return DockLaunchResult(False, tool_id, f"{tool.name}尚未启用。")
         exe = self._find_runner()
-        kwargs = {"params": tool_id}
         if exe is None:
-            if tool_id != "makedwg":
-                return DockLaunchResult(False, tool_id, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
-            exe = self._find_makedwg()
-            if exe is None:
-                return DockLaunchResult(False, tool_id, "未找到跑单体图程序，请先执行打包。")
-            kwargs = {}
+            return DockLaunchResult(False, tool_id, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
         try:
-            status, output = self._gateway.run_script(exe.as_posix(), **kwargs)
+            status, output = self._gateway.run_script(exe.as_posix(), params=tool_id)
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             return DockLaunchResult(False, tool_id, f"启动{tool.name}失败：{exc}")
         if status != 0:
             message = f"启动{tool.name}失败（状态码 {status}）"
             return DockLaunchResult(False, tool_id, f"{message}：{output}" if output else message)
         return DockLaunchResult(True, tool_id, f"已调用 Genesis 启动{tool.name}。")
-
-    @staticmethod
-    def _find_makedwg() -> Optional[Path]:
-        return DockService._find_executable("XYTD_MakeDwg")
 
     @staticmethod
     def _find_runner() -> Optional[Path]:
