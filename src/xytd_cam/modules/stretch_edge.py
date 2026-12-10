@@ -185,7 +185,7 @@ def extract_closed_boxes(lines: Sequence[SelectedLine], tol: float = 0.005) -> T
             length = math.hypot(dx, dy)
             nx, ny = dy / length, -dx / length
             # 找到原线段
-            symbol, polarity = "r0", "positive"
+            symbol, polarity = "r1", "positive"
             for line, a, b in comp_edges:
                 if _points_match(a, b, (x1, y1), (x2, y2), tol):
                     symbol, polarity = line.symbol, line.polarity
@@ -730,19 +730,40 @@ class StretchEdgeService(StretchEdgeServiceProtocol):
             return (step,)
 
     def _load_profile(self, job: str, step: str) -> Tuple[Tuple[RefSegment, ...], str, str]:
+        tmp = f"__xytd_prof_{os.getpid()}"
+        # 第 1 优先级：实时 profile_to_rout（免保存，支持最新内存异形 Profile）
+        try:
+            self._client.delete_layers_quietly((tmp,))
+            try:
+                status, _ = self._client.com("profile_to_rout", layer=tmp, width=1)
+                if status == "0":
+                    txt = self._client.do_info_text(f"-t layer -e {job}/{step}/{tmp} -d FEATURES", units="mm")
+                    segments = tuple(RefSegment(s.xs, s.ys, s.xe, s.ye, 0.0) for s in parse_reference_features(txt))
+                    if segments:
+                        return segments, "live_profile", ""
+            finally:
+                self._client.delete_layers_quietly((tmp,))
+        except (OSError, RuntimeError, ValueError):
+            pass
+
+        # 第 2 优先级：非空磁盘 ODB++ profile 文件
         path = _find_profile_path(self._profile_root, job, step)
         if path is not None:
             try:
-                return parse_odb_profile(path.read_text(encoding="utf-8")), "disk_profile", ""
+                segments = parse_odb_profile(path.read_text(encoding="utf-8"))
+                if segments:
+                    return segments, "disk_profile", ""
             except (OSError, ValueError):
                 pass
+
+        # 第 3 优先级：PROF_LIMITS 外接矩形
         try:
             info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
             xmin = float(info["gPROF_LIMITSxmin"])
             ymin = float(info["gPROF_LIMITSymin"])
             xmax = float(info["gPROF_LIMITSxmax"])
             ymax = float(info["gPROF_LIMITSymax"])
-            return _prof_limits_segments(xmin, ymin, xmax, ymax), "prof_limits",                 "未找到磁盘 profile 文件，已回退至 PROF_LIMITS 外接矩形（异形凹凸边可能不精确）。"
+            return _prof_limits_segments(xmin, ymin, xmax, ymax), "prof_limits", "实时导出与磁盘 profile 均不可用，已回退至 PROF_LIMITS 外接矩形（异形凹凸边可能不精确）。"
         except (KeyError, TypeError, ValueError, RuntimeError):
             return (), "", ""
 
@@ -830,7 +851,7 @@ class StretchEdgeService(StretchEdgeServiceProtocol):
                                 "add_line", attributes="no",
                                 xs=round(edge.xs, 6), ys=round(edge.ys, 6),
                                 xe=round(edge.xe, 6), ye=round(edge.ye, 6),
-                                symbol=edge.symbol, polarity=edge.polarity, dcode=0,
+                                symbol=edge.symbol, polarity=edge.polarity,
                             )
                 finally:
                     for command, params in (("cur_atr_reset", {}), ("affected_layer", {"affected": "no", "mode": "all"})):

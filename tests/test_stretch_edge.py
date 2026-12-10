@@ -227,5 +227,47 @@ class ServiceTests(unittest.TestCase):
         self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
 
 
+    def test_add_line_has_no_dcode_param(self):
+        checked = self._run_mock()
+        req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5)
+        self.service.run(req)
+        add_line_calls = [item for item in checked.call_args_list if item.args and item.args[0] == "add_line"]
+        self.assertTrue(add_line_calls)
+        for item in add_line_calls:
+            self.assertNotIn("dcode", item.kwargs)
+            self.assertEqual(set(item.kwargs.keys()), {"attributes", "xs", "ys", "xe", "ye", "symbol", "polarity"})
+
+    def test_load_profile_live_profile_to_rout(self):
+        feats = "\n".join(("#L 0 0 10 0 r200 P", "#A 10 0 20 0 15 0 r100 P 0 0 N"))
+        self.client.delete_layers_quietly = Mock()
+        self.client.com = Mock(return_value=("0", ""))
+        self.client.do_info_text = Mock(return_value=feats)
+        segments, source, warning = self.service._load_profile("job", "edit")
+        self.assertEqual(source, "live_profile")
+        self.assertEqual(warning, "")
+        self.assertTrue(len(segments) > 0)
+        self.assertTrue(all(s.radius == 0.0 for s in segments))
+        self.client.delete_layers_quietly.assert_called()
+
+    def test_load_profile_fallback_chain(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            profile_root = Path(tmp)
+            p = profile_root / "job" / "steps" / "edit" / "profile"
+            p.parent.mkdir(parents=True)
+            p.write_text("\n".join(("UNITS=MM", "OB 0 0", "OS 10 0", "OS 10 10", "OS 0 10", "OE")), encoding="utf-8")
+            service = StretchEdgeService(self.client, profile_root=profile_root)
+            self.client.com = Mock(return_value=("1", ""))
+            self.client.delete_layers_quietly = Mock()
+            segments, source, warning = service._load_profile("job", "edit")
+            self.assertEqual(source, "disk_profile")
+            p.write_bytes(b"")
+            self.client.do_info = Mock(return_value={"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0", "gPROF_LIMITSxmax": "10", "gPROF_LIMITSymax": "10"})
+            segments, source, warning = service._load_profile("job", "edit")
+            self.assertEqual(source, "prof_limits")
+            self.assertIn("回退", warning)
+
+
 if __name__ == "__main__":
     unittest.main()
