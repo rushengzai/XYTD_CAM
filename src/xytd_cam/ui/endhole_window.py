@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+
 from .base_dialog import BaseToolDialog, make_scale_spin
 from .contracts import (
     EndholeContext,
@@ -44,31 +46,6 @@ __all__ = [
     "_PreviewEndholeService",
     "compute_endhole_placements",
 ]
-
-
-def compute_endhole_placements(
-    tool_sizes_um: Tuple[float, ...],
-    start_x: float = 20.0,
-    start_y: float = -10.0,
-    gap_mm: float = 1.0,
-    direction: str = "horizontal",
-) -> Tuple[EndholePlacement, ...]:
-    """按孔边净距递推计算尾孔中心坐标（毫米，小数点后 6 位）。"""
-    cleaned = sorted({float(s) for s in tool_sizes_um if float(s) > 0})
-    if not cleaned:
-        return ()
-    placements: List[EndholePlacement] = []
-    cur_x = round(float(start_x), 6)
-    cur_y = round(float(start_y), 6)
-    for idx, size_um in enumerate(cleaned):
-        if idx > 0:
-            step_mm = (cleaned[idx - 1] + size_um) / 2000.0 + float(gap_mm)
-            if direction == "vertical":
-                cur_y = round(cur_y + step_mm, 6)
-            else:
-                cur_x = round(cur_x + step_mm, 6)
-        placements.append(EndholePlacement(f"r{size_um:g}", size_um, cur_x, cur_y))
-    return tuple(placements)
 
 
 class _EndholeDialog(BaseToolDialog):

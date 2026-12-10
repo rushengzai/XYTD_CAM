@@ -23,6 +23,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.add_mark_smt import calculate_corners
+
 from .base_dialog import BaseToolDialog, ToggleOptionRow, make_layer_type_badge, make_scale_spin
 from .contracts import (
     AddMarkSmtContext,
@@ -77,86 +79,21 @@ def compute_mark_smt_corners(
     mark_spacing_mm: float = _DEFAULT_SPACING,
     asymmetric_offset_mm: float = _DEFAULT_ASYM,
 ) -> Tuple[Tuple[MarkSmtCorner, ...], str]:
-    """根据 Profile 范围与工艺边参数计算四角 SMT 孔与 MARK 点坐标；越界返回错误文案。"""
-    width = xmax - xmin
-    height = ymax - ymin
-    if width <= 0 or height <= 0:
-        return (), "当前 Step 未定义有效板框（Profile），无法计算四角坐标。"
-    if edge_x_mm <= 0 or edge_y_mm <= 0:
-        return (), "X / Y 边距必须大于 0 mm。"
-    if mark_spacing_mm <= 0:
-        return (), "MARK 距 SMT 间距必须大于 0 mm。"
-    if asymmetric_offset_mm < 0:
-        return (), "右下角防呆偏移不能为负数。"
-    if 2.0 * edge_x_mm >= width:
-        return (), f"X 边距过大（2 × {_fmt_mm(edge_x_mm)} >= 板宽 {_fmt_mm(width)} mm）。"
-    if 2.0 * edge_y_mm >= height:
-        return (), f"Y 边距过大（2 × {_fmt_mm(edge_y_mm)} >= 板高 {_fmt_mm(height)} mm）。"
-
-    asym_active = asymmetric_offset_mm > 0.0
-    br_label = "右下（防呆）" if asym_active else "右下"
-
-    if edge_side == "top_bottom":
-        needed_w = 2.0 * (edge_x_mm + mark_spacing_mm) + asymmetric_offset_mm
-        if needed_w >= width:
-            return (), f"上下工艺边参数超出板宽（所需 {_fmt_mm(needed_w)} >= 板宽 {_fmt_mm(width)} mm）。"
-        corners = (
-            MarkSmtCorner(
-                "BL", "左下",
-                round(xmin + edge_x_mm, 6), round(ymin + edge_y_mm, 6),
-                round(xmin + edge_x_mm + mark_spacing_mm, 6), round(ymin + edge_y_mm, 6),
-                False,
-            ),
-            MarkSmtCorner(
-                "TL", "左上",
-                round(xmin + edge_x_mm, 6), round(ymax - edge_y_mm, 6),
-                round(xmin + edge_x_mm + mark_spacing_mm, 6), round(ymax - edge_y_mm, 6),
-                False,
-            ),
-            MarkSmtCorner(
-                "TR", "右上",
-                round(xmax - edge_x_mm, 6), round(ymax - edge_y_mm, 6),
-                round(xmax - edge_x_mm - mark_spacing_mm, 6), round(ymax - edge_y_mm, 6),
-                False,
-            ),
-            MarkSmtCorner(
-                "BR", br_label,
-                round(xmax - edge_x_mm, 6), round(ymin + edge_y_mm, 6),
-                round(xmax - edge_x_mm - mark_spacing_mm - asymmetric_offset_mm, 6), round(ymin + edge_y_mm, 6),
-                asym_active,
-            ),
+    """直接复用后端 calculate_corners 单一真源计算四角坐标；越界返回错误文案。"""
+    try:
+        corners = calculate_corners(
+            xmin,
+            ymin,
+            xmax,
+            ymax,
+            edge_side=edge_side,
+            edge_x_mm=edge_x_mm,
+            edge_y_mm=edge_y_mm,
+            mark_spacing_mm=mark_spacing_mm,
+            asymmetric_offset_mm=asymmetric_offset_mm,
         )
-        return corners, ""
-
-    needed_h = 2.0 * (edge_y_mm + mark_spacing_mm) + asymmetric_offset_mm
-    if needed_h >= height:
-        return (), f"左右工艺边参数超出板高（所需 {_fmt_mm(needed_h)} >= 板高 {_fmt_mm(height)} mm）。"
-    corners = (
-        MarkSmtCorner(
-            "BL", "左下",
-            round(xmin + edge_x_mm, 6), round(ymin + edge_y_mm, 6),
-            round(xmin + edge_x_mm, 6), round(ymin + edge_y_mm + mark_spacing_mm, 6),
-            False,
-        ),
-        MarkSmtCorner(
-            "TL", "左上",
-            round(xmin + edge_x_mm, 6), round(ymax - edge_y_mm, 6),
-            round(xmin + edge_x_mm, 6), round(ymax - edge_y_mm - mark_spacing_mm, 6),
-            False,
-        ),
-        MarkSmtCorner(
-            "TR", "右上",
-            round(xmax - edge_x_mm, 6), round(ymax - edge_y_mm, 6),
-            round(xmax - edge_x_mm, 6), round(ymax - edge_y_mm - mark_spacing_mm, 6),
-            False,
-        ),
-        MarkSmtCorner(
-            "BR", br_label,
-            round(xmax - edge_x_mm, 6), round(ymin + edge_y_mm, 6),
-            round(xmax - edge_x_mm, 6), round(ymin + edge_y_mm + mark_spacing_mm + asymmetric_offset_mm, 6),
-            asym_active,
-        ),
-    )
+    except ValueError as exc:
+        return (), str(exc)
     return corners, ""
 
 

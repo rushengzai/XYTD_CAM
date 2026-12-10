@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 from typing import Optional
 
@@ -19,6 +18,8 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from xytd_cam.modules.align_frame import replace_spec_text
 
 from .base_dialog import BaseToolDialog, ToggleOptionRow
 from .contracts import (
@@ -42,18 +43,11 @@ __all__ = [
     "format_spec_preview",
 ]
 
-_SPEC_RE = re.compile(r"(?i)\d+(?:\.\d+)?\*\d+(?:\.\d+)?\*\d+(?=\s*PCS/PNL\b)")
+_DEFAULT_SPEC_TEMPLATE = "0*0*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
 
 
 def _fmt_mm(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
-
-
-def _fmt_dim(value: float) -> str:
-    rounded = round(value)
-    if abs(value - rounded) < 0.005:
-        return str(int(rounded))
-    return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def _fmt_delta(delta: float) -> str:
@@ -65,11 +59,13 @@ def _fmt_delta(delta: float) -> str:
 
 
 def format_spec_preview(width: float, height: float, pcs: int, sample: str = "") -> str:
-    """预览即将填入模板底边的板规格字符串。"""
-    prefix = f"{_fmt_dim(width)}*{_fmt_dim(height)}*{max(0, int(pcs))}"
-    if sample and _SPEC_RE.search(sample):
-        return _SPEC_RE.sub(prefix, sample, count=1)
-    return f"{prefix}PCS/PNL $$yyyy -$$mm -$$dd  FW"
+    """复用后端 replace_spec_text 单一真源预览即将填入模板底边的板规格字符串。"""
+    target_pcs = max(0, int(pcs))
+    if sample:
+        replaced = replace_spec_text(sample, width, height, target_pcs)
+        if replaced != sample:
+            return replaced
+    return replace_spec_text(_DEFAULT_SPEC_TEMPLATE, width, height, target_pcs)
 
 
 class _AlignFrameDialog(BaseToolDialog):

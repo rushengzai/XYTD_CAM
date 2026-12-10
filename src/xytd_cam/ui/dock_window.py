@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.dock import TOOLS
+
 from .add_mark_smt_window import AddMarkSmtWindow, _PreviewAddMarkSmtService
 from .align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
 from .contracts import (
@@ -45,7 +47,6 @@ from .tokens import (
     FONTS,
     RADII,
     SPACING,
-    module_version,
 )
 from .window_utils import (
     bring_to_front,
@@ -551,101 +552,10 @@ class DockWindow:
 
 
 class _PreviewDockService:
-    """离线预览模式使用的模拟服务，点击「跑单体图」直接弹出新版子页面。"""
+    """离线预览模式使用的模拟服务，直接复用后端 TOOLS 单一真源目录。"""
 
     def list_tools(self) -> Tuple[DockToolItem, ...]:
-        return (
-            DockToolItem(
-                tool_id="makedwg",
-                name="跑单体图",
-                group="出图与输出",
-                keywords=("dt", "dantitu", "makedwg", "dwg"),
-                description="按矩阵层顺序自动排版生成 <STEP>-dwg 单体图",
-                enabled=True,
-                badge=module_version("makedwg"),
-            ),
-            DockToolItem(
-                tool_id="output_tgz",
-                name="输出 TGZ",
-                group="出图与输出",
-                keywords=("tgz", "odb", "export"),
-                description="导出当前料号 ODB++ (.tgz) 归档文件",
-                enabled=True,
-                badge=module_version("output_tgz"),
-            ),
-            DockToolItem(
-                tool_id="output_dxf",
-                name="DXF 输出",
-                group="出图与输出",
-                keywords=("dxf", "output"),
-                description="按设定层批量导出 DXF 图档",
-                enabled=True,
-                badge=module_version("output_dxf"),
-            ),
-            DockToolItem(
-                tool_id="output_gerber",
-                name="输出 GBR",
-                group="出图与输出",
-                keywords=("gbr", "gerber", "output"),
-                description="按工艺参数输出 Gerber 274X 菲林资料",
-                enabled=True,
-                badge=module_version("output_gerber"),
-            ),
-            DockToolItem(
-                tool_id="output_drl",
-                name="钻带输出",
-                group="出图与输出",
-                keywords=("drl", "drill", "zd", "excellon"),
-                description="输出 Excellon 钻孔带文件",
-                enabled=True,
-                badge=module_version("output_drl"),
-            ),
-            DockToolItem(
-                tool_id="fengbian_2l",
-                name="2 层封边",
-                group="拼板与封边",
-                keywords=("2l", "2c", "fb", "fengbian", "2层封边"),
-                description="平铺 t/b 层并反向合并生成 gtl/gbl 拼板封边",
-                enabled=True,
-                badge=module_version("fengbian_2l"),
-            ),
-            DockToolItem(
-                tool_id="fengbian_4l",
-                name="4 层封边",
-                group="拼板与封边",
-                keywords=("4l", "4c", "fb", "fengbian", "4层封边"),
-                description="平铺 t/2/3/b 层并反向合并生成 gtl/l2/l3/gbl 拼板封边",
-                enabled=True,
-                badge=module_version("fengbian_4l"),
-            ),
-            DockToolItem(
-                tool_id="align_frame",
-                name="模板框对齐",
-                group="拼板与封边",
-                keywords=("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"),
-                description="自动对齐 PNL 模板框高度，并一键填入板宽/板高/PCS 与打散顶边文字",
-                enabled=True,
-                badge=module_version("align_frame"),
-            ),
-            DockToolItem(
-                tool_id="add_mark_smt",
-                name="加 MARK/SMT",
-                group="拼板与封边",
-                keywords=("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt"),
-                description="在 set 四角自动生成标准 MARK 点与 SMT 定位孔（含右下防呆）",
-                enabled=True,
-                badge=module_version("add_mark_smt"),
-            ),
-            DockToolItem(
-                tool_id="endhole",
-                name="加尾孔",
-                group="钻孔与外形",
-                keywords=("wk", "weikong", "endhole"),
-                description="按规范在拼板/板边自动添加尾孔",
-                enabled=True,
-                badge=module_version("endhole"),
-            ),
-        )
+        return TOOLS
 
     def check_connection(self) -> GenesisConnectionStatus:
         return GenesisConnectionStatus(
