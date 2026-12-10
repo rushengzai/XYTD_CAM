@@ -29,7 +29,7 @@ from .contracts import (
     StretchEdgeResult,
     StretchEdgeServiceProtocol,
 )
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
 
 __all__ = [
@@ -118,7 +118,7 @@ class _StretchEdgeDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "批量拉边",
-            f"{BRAND_NAME} · 当前工作层 {self._context.work_layer or '未检测'}",
+            f"当前工作层 {self._context.work_layer or '未检测'}",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -274,15 +274,18 @@ class _StretchEdgeDialog(BaseToolDialog):
         self._context = context
         sub = getattr(self, "_header_subtitle_label", None)
         if sub is not None:
-            sub.setText(f"{BRAND_NAME} · 当前工作层 {context.work_layer or '未检测'}")
+            sub.setText(f"当前工作层 {context.work_layer or '未检测'}")
 
         self.work_layer_badge.setText(context.work_layer or "未检测")
         self.box_count_badge.setText(f"已选 {context.selected_box_count} 个闭合框")
-        if context.profile_source == "disk_profile":
+        if context.profile_source == "disk_profile" and context.profile_available:
             self.profile_badge.setText("Profile 异形轮廓")
             self.profile_badge.setProperty("badge", "board")
         elif context.profile_available:
             self.profile_badge.setText("Profile 矩形回退")
+            self.profile_badge.setProperty("badge", "mask")
+        elif context.profile_source == "unsaved_profile":
+            self.profile_badge.setText("Profile 未保存")
             self.profile_badge.setProperty("badge", "mask")
         else:
             self.profile_badge.setText("无 Profile")
@@ -427,7 +430,11 @@ class _StretchEdgeDialog(BaseToolDialog):
             reason = "请选择参考图层"
         elif ref_type == "profile" and not self._context.profile_available:
             can_run = False
-            reason = "当前 STEP 缺少可用 Profile"
+            reason = (
+                "Profile 尚未保存，请先在 Genesis 保存料号或改选 gko 参考层"
+                if self._context.profile_source == "unsaved_profile"
+                else "当前 STEP 缺少可用 Profile"
+            )
         elif ref_type == "none" and self.offset_spin.value() <= 0:
             can_run = False
             reason = "无基准模式下推拉增量须大于 0"
