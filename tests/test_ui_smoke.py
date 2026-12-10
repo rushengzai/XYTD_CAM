@@ -127,8 +127,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dxf.dialog._mirrors.get("ym-2"))
         self.assertFalse(dxf.dialog._mirrors.get("ct"))
 
-    def test_makedwg_step_switcher_and_grouped_layer_order(self):
-        win = self._track(MakeDwgWindow(_PreviewMockService()))
+    def test_makedwg_step_switcher_and_matrix_order(self):
+        service = _PreviewMockService()
+        expected_order = [layer.name for layer in service.load_context().layers]
+        win = self._track(MakeDwgWindow(service))
         dlg = win.dialog
         self.assertIn(module_version("makedwg"), dlg.windowTitle())
         self.assertIsNotNone(dlg.step_combo)
@@ -137,36 +139,16 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._current_step(), "set")
         self.assertIn("set-dwg", dlg._header_subtitle_label.text())
 
-        # 验证乱序输入已被按 10 大工艺分组自动归组，且线路层在最前、辅料在最后
-        ordered_names = [layer.name for layer in dlg._layers]
-        self.assertEqual(
-            ordered_names,
-            [
-                "gtl", "l2", "gbl",
-                "ct", "cb",
-                "gts", "gbs",
-                "ly1", "ly2",
-                "gto", "gbo",
-                "ym-1", "ym-2",
-                "drl",
-                "gko",
-                "steel", "tape",
-            ],
-        )
-        self.assertEqual(
-            dlg._group_headers,
-            ["线路层", "阻焊（覆盖膜）", "阻焊油墨", "绿油", "丝印", "电磁膜", "钻孔", "外形 / 成型", "其他 / 辅料"],
-        )
+        # 弹窗列表严格按 Genesis Matrix 原始顺序平铺，不重排、不插分组标题
+        self.assertEqual([layer.name for layer in dlg._layers], expected_order)
+        self.assertEqual(dlg.layer_list.count(), len(expected_order))
 
-        # 搜索筛选时仅保留命中的分组标题，且勾选结果严格保序
-        dlg.search_input.setText("ym-")
-        self.assertEqual(dlg._group_headers, ["电磁膜"])
-        dlg._toggle_layer("ym-2")
-        dlg._toggle_layer("ym-1")
+        dlg.search_input.setText("fr4")
+        self.assertEqual(dlg.layer_list.count(), 1)
+        dlg._toggle_layer("fr4-b")
         dlg.search_input.setText("")
-        dlg._toggle_layer("gbl")
         dlg._toggle_layer("gtl")
-        self.assertEqual(dlg.get_selected_layers(), ["gtl", "gbl", "ym-1", "ym-2"])
+        self.assertEqual(dlg.get_selected_layers(), ["gtl", "fr4-b"])
 
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(
