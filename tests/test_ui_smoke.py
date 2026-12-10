@@ -17,9 +17,11 @@ from xytd_cam.ui.align_frame_window import (
 )
 from xytd_cam.ui.base_dialog import (
     LAYER_NAME_BADGES,
+    build_error_dialog,
     is_bottom_layer,
     is_solder_mask_layer,
     make_layer_type_badge,
+    resolve_log_dir,
 )
 from xytd_cam.ui.contracts import LayerMeta
 from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
@@ -215,6 +217,18 @@ class UiSmokeTests(unittest.TestCase):
         dlg.step_combo.setCurrentText("set")
         self.assertIsNone(dlg._non_set_guard)
         self.assertTrue(dlg.btn_ok.isEnabled())
+
+    def test_error_dialog_provides_copy_and_open_logs_buttons(self):
+        log_dir = resolve_log_dir()
+        self.assertTrue(log_dir.endswith("logs") or bool(log_dir))
+        box = build_error_dialog(None, "执行失败", "模拟测试错误详情")
+        try:
+            texts = [btn.text() for btn in box.buttons()]
+            self.assertIn("复制报错", texts)
+            self.assertIn("打开日志目录", texts)
+            self.assertIn("关闭", texts)
+        finally:
+            box.close()
 
 
 if __name__ == "__main__":

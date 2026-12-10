@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import sys
+from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import Qt, QTimer
@@ -14,6 +18,7 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QShortcut,
     QSizePolicy,
@@ -52,6 +57,54 @@ _SOLDER_MASK_LAYER_NAMES = frozenset({"ct", "cb", "gts", "gbs"})
 _BOTTOM_LAYER_NAMES = frozenset({
     "cb", "ym-2", "gbl", "gbs", "gbo", "gbp", "ly2", "b", "cad-b", "gw-gbo", "gw-gbp", "gko-gbl",
 })
+
+
+def resolve_log_dir() -> str:
+    """解析应用日志目录（优先已挂载日志处理器，兜底环境变量与程序目录 logs）。"""
+    for handler in logging.getLogger("xytd_cam").handlers:
+        directory = getattr(handler, "directory", None)
+        if directory:
+            return str(directory)
+    env_dir = os.environ.get("XYTD_LOG_DIR", "").strip()
+    if env_dir:
+        return env_dir
+    root = (
+        Path(sys.executable).resolve().parent
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[3]
+    )
+    return str(root / "logs")
+
+
+def build_error_dialog(parent: Optional[QWidget], title: str, message: str) -> QMessageBox:
+    """构建带「复制报错」与「打开日志目录」快捷按钮的统一报错弹窗。"""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Critical)
+    box.setWindowTitle(title)
+    box.setText(message)
+    btn_copy = box.addButton("复制报错", QMessageBox.ActionRole)
+    btn_log = box.addButton("打开日志目录", QMessageBox.ActionRole)
+    btn_close = box.addButton("关闭", QMessageBox.AcceptRole)
+    box.setDefaultButton(btn_close)
+
+    def _copy_message() -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(f"{title}\n{message}")
+
+    def _open_logs() -> None:
+        log_dir = resolve_log_dir()
+        os.makedirs(log_dir, exist_ok=True)
+        open_in_explorer(log_dir)
+
+    btn_copy.clicked.connect(_copy_message)
+    btn_log.clicked.connect(_open_logs)
+    return box
+
+
+def show_error_dialog(parent: Optional[QWidget], title: str, message: str) -> int:
+    """展示统一报错弹窗，便于产线一键复制详情或定位日志目录。"""
+    return build_error_dialog(parent, title, message).exec_()
 
 
 def is_solder_mask_layer(layer) -> bool:
@@ -333,6 +386,10 @@ class BaseToolDialog(QDialog):
         self._last_result_path = open_path
         self.result_text.setText(text)
         self.result_card.setVisible(True)
+
+    def show_error(self, title: str, message: str) -> int:
+        """展示带复制详情与打开日志目录的统一报错框。"""
+        return show_error_dialog(self, title, message)
 
     def _build_footer(
         self,
