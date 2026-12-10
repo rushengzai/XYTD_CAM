@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.makedwg import group_layers_for_makedwg, sort_layers_for_makedwg
+
 from .base_dialog import (
     BaseToolDialog,
     make_checkbox_badge,
@@ -47,6 +49,30 @@ __all__ = [
     "MakeDwgWindow",
     "_PreviewMockService",
 ]
+
+
+class _GroupHeaderWidget(QFrame):
+    """图层列表分组小标题（不可勾选，与单体图画布按组分行一一对应）。"""
+
+    def __init__(self, title: str, count: int, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("layerGroupHeader")
+        self.setStyleSheet(
+            f"QFrame#layerGroupHeader {{ background-color: {COLORS.bg_subtle};"
+            f"border-radius: {RADII.badge}px; }}"
+        )
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+        row.setSpacing(SPACING.sm)
+
+        title_lbl = QLabel(title, self)
+        title_lbl.setProperty("role", "sectionTitle")
+        row.addWidget(title_lbl)
+        row.addStretch(1)
+
+        count_lbl = QLabel(f"{count} 层", self)
+        count_lbl.setProperty("role", "muted")
+        row.addWidget(count_lbl)
 
 
 class _LayerRowWidget(QFrame):
@@ -129,9 +155,10 @@ class _MakeDwgDialog(BaseToolDialog):
         super().__init__(APP_TITLE_MAKEDWG, parent, version=module_version("makedwg"))
         self._service = service
         self._context = context
-        self._layers: List[LayerMeta] = list(context.layers)
+        self._layers: List[LayerMeta] = list(sort_layers_for_makedwg(context.layers))
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
+        self._group_headers: List[str] = []
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -211,18 +238,30 @@ class _MakeDwgDialog(BaseToolDialog):
         keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
         self.layer_list.clear()
         self._row_widgets.clear()
+        self._group_headers.clear()
 
-        for layer in self._layers:
-            if keyword and keyword not in layer.name.lower():
-                continue
-            row_widget = _LayerRowWidget(
-                layer, layer.name in self._selected, self._toggle_layer, self.layer_list
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row_widget.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row_widget)
-            self._row_widgets[layer.name] = row_widget
+        filtered = [
+            layer for layer in self._layers
+            if not keyword or keyword in layer.name.lower()
+        ]
+        for _group_id, group_title, group_layers in group_layers_for_makedwg(filtered):
+            header_widget = _GroupHeaderWidget(group_title, len(group_layers), self.layer_list)
+            header_item = QListWidgetItem(self.layer_list)
+            header_item.setFlags(Qt.NoItemFlags)
+            header_item.setSizeHint(header_widget.sizeHint())
+            self.layer_list.addItem(header_item)
+            self.layer_list.setItemWidget(header_item, header_widget)
+            self._group_headers.append(group_title)
+
+            for layer in group_layers:
+                row_widget = _LayerRowWidget(
+                    layer, layer.name in self._selected, self._toggle_layer, self.layer_list
+                )
+                item = QListWidgetItem(self.layer_list)
+                item.setSizeHint(row_widget.sizeHint())
+                self.layer_list.addItem(item)
+                self.layer_list.setItemWidget(item, row_widget)
+                self._row_widgets[layer.name] = row_widget
 
         self._update_count_state()
 
@@ -347,15 +386,23 @@ class _PreviewMockService:
             job="XYTD-2026-0088",
             step="edit",
             layers=(
-                LayerMeta("gtl", "board", "signal", "top"),
                 LayerMeta("gbl", "board", "signal", "bottom"),
-                LayerMeta("gts", "board", "solder_mask", "top"),
-                LayerMeta("gbs", "board", "solder_mask", "bottom"),
+                LayerMeta("steel", "misc", "document", "none"),
                 LayerMeta("gto", "board", "silk_screen", "top"),
-                LayerMeta("gbo", "board", "silk_screen", "bottom"),
+                LayerMeta("cb", "board", "solder_mask", "bottom"),
+                LayerMeta("gtl", "board", "signal", "top"),
+                LayerMeta("ym-2", "board", "solder_mask", "bottom"),
+                LayerMeta("gbs", "board", "solder_mask", "bottom"),
+                LayerMeta("tape", "misc", "document", "none"),
+                LayerMeta("ly2", "board", "solder_mask", "bottom"),
                 LayerMeta("drl", "board", "drill", "none"),
                 LayerMeta("gko", "board", "rout", "none"),
-                LayerMeta("notes", "misc", "document", "none"),
+                LayerMeta("ct", "board", "solder_mask", "top"),
+                LayerMeta("gts", "board", "solder_mask", "top"),
+                LayerMeta("gbo", "board", "silk_screen", "bottom"),
+                LayerMeta("l2", "board", "signal", "inner"),
+                LayerMeta("ly1", "board", "solder_mask", "top"),
+                LayerMeta("ym-1", "board", "solder_mask", "top"),
             ),
             steps=("orig", "edit", "set", "pnl"),
         )

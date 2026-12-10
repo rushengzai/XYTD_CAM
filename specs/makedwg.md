@@ -1,15 +1,25 @@
-# 行为规格卡：跑单体图（MakeDwg V1.0）
+# 行为规格卡：跑单体图（MakeDwg V1.3）
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
-- **一期策略**：100% 严格复刻原版算法与交互，抬头更换为「鑫盈通达工程自动化」+ XYTD Logo；参数增减留待二期迭代。
+- **当前版本演进**：`V1.3` 升级为 **10 大工艺分组自动排序 + 按组分行排版（每组最多 4 列折行）+ 从左到右、从上到下排布**，解决客户原稿矩阵乱序导致同组图层被拆散的问题；前端选层列表与后端画布复用同一排序单源。
 
-## 1. 启动前置检查与列表装载
-1. 从环境变量读取 `JOB`、`STEP`（大小写保持 Genesis 传入值，内部实体名按实际值调用）。
+## 1. 启动前置检查与分组排序规则
+1. 解析活动 `(JOB, STEP)`（环境变量优先，缺失时通过 `GenesisClient.get_active_context()` 联合活跃日志状态机定位；前端顶栏支持手动切换 `STEP`）。
 2. `COM delete_unused_sym,job=<JOB>`
-3. `DO_INFO -t layer -e <JOB>/<STEP>/gko -d EXISTS`：若 `gko` 不存在，弹窗提示并中止。
-4. `DO_INFO -t matrix -e <JOB>/matrix -d ROW`：获取所有有效层（`gROWname` 列表，过滤空行）。
-5. 逐层获取 `CONTEXT`（以及 `TYPE`、`SIDE`，可直接由 matrix `ROW` 返回的 `gROWcontext` / `gROWlayer_type` / `gROWside` 或逐层 `DO_INFO` 取得），初始化界面列表并默认选中 `context == board` 的层。
+3. `DO_INFO -t matrix -e <JOB>/matrix -d ROW`：获取所有有效层（`gROWname` 列表，过滤空行），校验 `gko` 存在（缺失则报错中止）。
+4. **10 大工艺分组排序（层名规则优先，未命中再回退矩阵 `layer_type` + `side`）**：
+   1. **线路层**（`signal`）：顶层（`gtl`/`t`/`top`/`l1`/`g1`/`comp`/`component`）→ 内层（`l2..`、`g2..`、纯数字 `2..99`、`in*`/`inner*`/`mid*`/`sig*` 按数字递增，`vcc`/`gnd`/`pwr`/`plane` 排后）→ 底层（`gbl`/`b`/`bot`/`bottom`/`sold`/`solder`）；矩阵回退 `signal`/`power_ground`/`mixed`。
+   2. **阻焊（覆盖膜）**（`solder_mask_cover`）：`ct`（顶）→ `cb`（底）。
+   3. **阻焊油墨**（`solder_mask_ink`）：`gts`/`tsm`/`sm-t`/`mask-t`/`solder_mask_top` → `gbs`/`bsm`/`sm-b`/`mask-b`/`solder_mask_bottom`；矩阵回退 `solder_mask`。
+   4. **绿油**（`green_oil`）：`ly1`/`ly-1` → `ly2`/`ly-2`。
+   5. **丝印**（`silk_screen`）：`gto`/`to`/`sst`/`gw-gto` → `gbo`/`bo`/`ssb`/`gw-gbo`；矩阵回退 `silk_screen`。
+   6. **锡膏**（`solder_paste`）：`gtp`/`tp`/`spt`/`gw-gtp` → `gbp`/`bp`/`spb`/`gw-gbp`；矩阵回退 `solder_paste`。
+   7. **电磁膜**（`emi`）：`ym-1`/`ym1` → `ym-2`/`ym2`。
+   8. **钻孔**（`drill`）：`drl`/`drill`/`pth`/`npth`/`slot`/`via`/`f01..`/`drl*`（按编号递增）；矩阵回退 `drill`。
+   9. **外形 / 成型**（`rout`）：`gko` → `mk` → `ko`/`gm1..`/`outline`/`rout`/`profile`/`mill`/`vcut`/`gko-*`；矩阵回退 `rout`。
+   10. **其他 / 辅料**（`other`）：钢片、双面胶、补强、PI、纯胶、碳油、`notes` 及一切未命中上述规则的自命名层，统一排在最后一排并保持原 Matrix 相对顺序。
+5. 前端弹窗默认 0 选中，按上述分组显示组标题与图层行，所见即所得。
 
 ## 2. 点击「确定」后的完整执行步骤
 1. `COM open_entity,name=<STEP>,type=step,iconic=no,job=<JOB>`
@@ -30,7 +40,7 @@
      `cx = (xmin + xmax) / 2`，`cy = (ymin + ymax) / 2`
      `width = xmax - xmin`，`height = ymax - ymin`
    - 若 `height > width`，则 `rotate_90 = True`（自动横排），否则 `False`。
-8. 遍历用户选中的每一层 `L`（按列表顺序，索引 `i = 0, 1, 2, ...`）：
+8. 将用户选中的图层经 `build_layout_plan(..., max_cols=4)` 生成 `(layer, row, col)` 排布计划（按组分行，每组从 `col = 0` 新起一行，单组超过 `4` 个自动折行），逐个遍历：
    1. `affected_layer` 单选 `L` -> `sel_copy_other` 到 `<PID>` -> 取消 `L`
    2. `affected_layer` 单选 `<PID>gko` -> `sel_copy_other` 到 `<PID>` -> 取消全部 + `clear_layers`
    3. `affected_layer` 单选 `<PID>`
@@ -41,10 +51,9 @@
    6. 查询 `L` 的 `TYPE`：若 `TYPE == "solder_mask"`，执行轮廓化：
       `COM sel_surf2outline,width=0`
    7. 查询 `<PID>` 当前 `LIMITS`，计算变换后的包围盒宽高 `cell_w = xmax - xmin`、`cell_h = ymax - ymin`。
-   8. 3 列网格排版（每行固定 `3` 列，行列间距 `20.0 mm`）：
-      - `col = i % 3`，`row = i // 3`
-      - `dx = col * (cell_w + 20.0)`
-      - `dy = row * (cell_h + 20.0)`
+   8. 按组分行、从左到右、从上到下排版（行列间距 `20.0 mm`，`row = 0` 位于最顶行）：
+      - `dx = 0.0 if col == 0 else round(col * (cell_w + 20.0), 6)`
+      - `dy = 0.0 if row == 0 else round(-row * (cell_h + 20.0), 6)`
    9. 选 `<PID>` -> `COM sel_move_other,rotation=0,x_anchor=0,dy=<dy>,mirror=none,target_layer=<STEP>-dwg,dx=<dx>,invert=no,y_anchor=0,size=0`
    10. `affected_layer,affected=no,mode=all` + `clear_layers`
 9. 收尾清理与显示（用 `try ... finally` 确保异常也尽量清理临时层）：

@@ -125,7 +125,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dxf.dialog._mirrors.get("ym-2"))
         self.assertFalse(dxf.dialog._mirrors.get("ct"))
 
-    def test_makedwg_step_switcher_updates_subtitle(self):
+    def test_makedwg_step_switcher_and_grouped_layer_order(self):
         win = self._track(MakeDwgWindow(_PreviewMockService()))
         dlg = win.dialog
         self.assertIn(module_version("makedwg"), dlg.windowTitle())
@@ -134,6 +134,37 @@ class UiSmokeTests(unittest.TestCase):
         dlg.step_combo.setCurrentText("set")
         self.assertEqual(dlg._current_step(), "set")
         self.assertIn("set-dwg", dlg._header_subtitle_label.text())
+
+        # 验证乱序输入已被按 10 大工艺分组自动归组，且线路层在最前、辅料在最后
+        ordered_names = [layer.name for layer in dlg._layers]
+        self.assertEqual(
+            ordered_names,
+            [
+                "gtl", "l2", "gbl",
+                "ct", "cb",
+                "gts", "gbs",
+                "ly1", "ly2",
+                "gto", "gbo",
+                "ym-1", "ym-2",
+                "drl",
+                "gko",
+                "steel", "tape",
+            ],
+        )
+        self.assertEqual(
+            dlg._group_headers,
+            ["线路层", "阻焊（覆盖膜）", "阻焊油墨", "绿油", "丝印", "电磁膜", "钻孔", "外形 / 成型", "其他 / 辅料"],
+        )
+
+        # 搜索筛选时仅保留命中的分组标题，且勾选结果严格保序
+        dlg.search_input.setText("ym-")
+        self.assertEqual(dlg._group_headers, ["电磁膜"])
+        dlg._toggle_layer("ym-2")
+        dlg._toggle_layer("ym-1")
+        dlg.search_input.setText("")
+        dlg._toggle_layer("gbl")
+        dlg._toggle_layer("gtl")
+        self.assertEqual(dlg.get_selected_layers(), ["gtl", "gbl", "ym-1", "ym-2"])
 
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(

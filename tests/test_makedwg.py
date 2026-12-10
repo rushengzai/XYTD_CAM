@@ -87,9 +87,8 @@ class MakeDwgTests(unittest.TestCase):
         context = self.service.load_context()
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.steps, ("edit", "set"))
-        self.assertEqual(context.layers[:2], (
-            LayerMeta("a", "board", "signal", "top"), LayerMeta("b", "misc", "signal", "bottom"),
-        ))
+        self.assertEqual([layer.name for layer in context.layers],
+                         ["a", "pi-b", "c", "d", "e", "b", "mask", "gko"])
         self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "JobX"}))
         self.assertEqual(self.cam.params("info"), [
             ("-t matrix -e JobX/matrix -d ROW", "mm"),
@@ -170,7 +169,7 @@ class MakeDwgTests(unittest.TestCase):
     def test_landscape_grid_and_finish(self):
         names = ("a", "b", "mask", "pi-b", "gko")
         result = self.generate(*names)
-        self.assertEqual(result, MakeDwgResult(True, "edit-dwg", names, "单体图生成完成", False))
+        self.assertEqual(result, MakeDwgResult(True, "edit-dwg", ("a", "pi-b", "b", "mask", "gko"), "单体图生成完成", False))
         self.assertEqual(self.cam.calls[:5], [
             ("info", ("-t matrix -e JobX/matrix -d ROW", "mm")),
             ("open_entity", dict(name="edit", type="step", iconic="no", job="JobX")),
@@ -186,7 +185,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(self.cam.params("sel_move_other"), [
             dict(rotation=0, x_anchor=0, dy=dy, mirror="none", target_layer="edit-dwg",
                  dx=dx, invert="no", y_anchor=0, size=0)
-            for dx, dy in [(0, 0), (121, 0), (242, 0), (0, 65), (121, 65)]
+            for dx, dy in [(0, 0), (121, 0), (242, 0), (0, -65), (0, -130)]
         ])
         self.assertEqual(self.cam.calls[-9:], [
             ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
@@ -202,7 +201,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.rotated_90)
         transforms = self.cam.params("sel_transform")
         self.assertEqual([(p["oper"], p["angle"]) for p in transforms],
-                         [("mirror", 0), ("rotate", 90), ("rotate", 90)])
+                         [("rotate", 90), ("mirror", 0), ("rotate", 90)])
         self.assertTrue(all((p["x_anchor"], p["y_anchor"]) == (0, 45) for p in transforms))
         self.assertFalse(self.cam.params("sel_surf2outline"))
 
@@ -213,7 +212,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertFalse(self.cam.params("sel_transform"))
         self.assertEqual([(p["dx"], p["dy"]) for p in self.cam.params("sel_move_other")],
-                         [(0, 0), (43.123457, 0), (76, 0), (0, 36)])
+                         [(0, 0), (43.123457, 0), (76, 0), (96, 0)])
 
     def test_rebuild_existing_layers(self):
         self.cam.special_layers.update({"edit-dwg", "42", "42gko"})
@@ -246,3 +245,88 @@ class MakeDwgTests(unittest.TestCase):
         self.assertIn("LIMITS", result.message)
         self.assertEqual(self.cam.calls[-1], ("VON", {}))
         self.assertEqual(self.cam.params("delete_layer"), [{"layer": "42gko"}, {"layer": "42"}])
+
+    def test_full_ten_group_disorder_sorting(self):
+        from xytd_cam.modules.makedwg import group_layers_for_makedwg, sort_layers_for_makedwg
+        names = ("gbl", "steel", "gto", "cb", "gtl", "ym-2", "gbs", "tape", "ly2", "drl",
+                 "gko", "ct", "gts", "gbo", "l10", "l2", "l3", "gtp", "gbp", "ly1", "ym-1",
+                 "f02", "f01", "mk", "3", "2", "t", "b")
+        layers = [LayerMeta(name) for name in names]
+        self.assertEqual([layer.name for layer in sort_layers_for_makedwg(layers)], [
+            "gtl", "t", "l2", "2", "l3", "3", "l10", "gbl", "b",
+            "ct", "cb", "gts", "gbs", "ly1", "ly2", "gto", "gbo", "gtp", "gbp",
+            "ym-1", "ym-2", "drl", "f01", "f02", "gko", "mk", "steel", "tape",
+        ])
+        grouped = group_layers_for_makedwg(layers)
+        self.assertEqual([gid for gid, _, _ in grouped],
+                         ["signal", "solder_mask_cover", "solder_mask_ink", "green_oil",
+                          "silk_screen", "solder_paste", "emi", "drill", "rout", "other"])
+        self.assertEqual([layer.name for layer in grouped[1][2]], ["ct", "cb"])
+        self.assertEqual([layer.name for layer in grouped[2][2]], ["gts", "gbs"])
+        self.assertEqual([layer.name for layer in grouped[3][2]], ["ly1", "ly2"])
+        self.assertEqual([layer.name for layer in grouped[6][2]], ["ym-1", "ym-2"])
+        self.assertEqual([layer.name for layer in grouped[9][2]], ["steel", "tape"])
+
+    def test_matrix_type_fallback_classification(self):
+        from xytd_cam.modules.makedwg import classify_makedwg_layer
+        cases = [
+            (LayerMeta("x", layer_type="signal", side="top"), 0),
+            (LayerMeta("x", layer_type="signal", side="bottom"), 0),
+            (LayerMeta("x", layer_type="power_ground"), 0),
+            (LayerMeta("x", layer_type="mixed"), 0),
+            (LayerMeta("x", layer_type="solder_mask"), 2),
+            (LayerMeta("x", layer_type="silk_screen"), 4),
+            (LayerMeta("x", layer_type="solder_paste"), 5),
+            (LayerMeta("x", layer_type="drill"), 7),
+            (LayerMeta("x", layer_type="rout"), 8),
+        ]
+        for layer, expected_group in cases:
+            with self.subTest(layer=layer, expected=expected_group):
+                self.assertEqual(classify_makedwg_layer(layer)[0], expected_group)
+
+    def test_layout_plan_group_rows_and_wrapping(self):
+        from xytd_cam.modules.makedwg import build_layout_plan
+        layers = [
+            LayerMeta("gtl", layer_type="signal", side="top"),
+            LayerMeta("l2", layer_type="signal"),
+            LayerMeta("l3", layer_type="signal"),
+            LayerMeta("l4", layer_type="signal"),
+            LayerMeta("gbl", layer_type="signal", side="bottom"),
+            LayerMeta("gts", layer_type="solder_mask"),
+            LayerMeta("gbs", layer_type="solder_mask"),
+            LayerMeta("steel"),
+            LayerMeta("tape"),
+        ]
+        self.assertEqual([(layer.name, row, col) for layer, row, col in build_layout_plan(layers)], [
+            ("gtl", 0, 0), ("l2", 0, 1), ("l3", 0, 2), ("l4", 0, 3),
+            ("gbl", 1, 0), ("gts", 2, 0), ("gbs", 2, 1), ("steel", 3, 0), ("tape", 3, 1),
+        ])
+        with self.assertRaisesRegex(ValueError, "max_cols"):
+            build_layout_plan(layers, max_cols=0)
+
+    def test_group_rows_wrap_and_negative_dy_end_to_end(self):
+        self.cam.matrix = {
+            "gROWname": ["gtl", "gbl", "l2", "l3", "l4", "gts", "gbs", "steel", "tape"],
+            "gROWcontext": ["board"] * 9,
+            "gROWlayer_type": ["signal", "signal", "signal", "signal", "signal", "solder_mask", "solder_mask", "document", "document"],
+            "gROWside": ["top", "bottom", "", "", "", "", "", "", ""],
+        }
+        result = self.generate("gtl", "gbl", "l2", "l3", "l4", "gts", "gbs", "steel", "tape")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.processed_layers,
+                         ("gtl", "l2", "l3", "l4", "gbl", "gts", "gbs", "steel", "tape"))
+        self.assertEqual([p["dy"] for p in self.cam.params("sel_move_other")],
+                         [0, 0, 0, 0, -65, -130, -130, -195, -195])
+
+    def test_disordered_selected_layers_end_to_end_correction(self):
+        self.cam.matrix = {
+            "gROWname": ["gbl", "gbs", "gtl", "gts"],
+            "gROWcontext": ["board"] * 4,
+            "gROWlayer_type": ["signal", "solder_mask", "signal", "solder_mask"],
+            "gROWside": ["bottom", "bottom", "top", "top"],
+        }
+        result = self.generate("gko", "gbl", "gbs", "gtl", "gts")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.processed_layers, ("gtl", "gbl", "gts", "gbs", "gko"))
+        self.assertEqual([p["dy"] for p in self.cam.params("sel_move_other")],
+                         [0, 0, -65, -65, -130])
