@@ -1,0 +1,231 @@
+import unittest
+from unittest.mock import Mock, call, patch
+
+from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules.stretch_edge import (
+    BoxEdge, ClosedBox, RefSegment, StretchEdgeService,
+    _clip_range, extract_closed_boxes, parse_odb_profile, parse_reference_features, parse_selected_lines,
+    plan_stretch_boxes,
+)
+from xytd_cam.ui.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
+
+
+def rect_lines(x0=0.0, y0=0.0, x1=10.0, y1=10.0):
+    text = "\n".join((
+        f"#L {x0} {y0} {x1} {y0} r100 P",
+        f"#L {x1} {y0} {x1} {y1} r100 P",
+        f"#L {x1} {y1} {x0} {y1} r100 P",
+        f"#L {x0} {y1} {x0} {y0} r100 P",
+    ))
+    return text
+
+
+def one_box():
+    return extract_closed_boxes(parse_selected_lines(rect_lines()))[0]
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_selected_lines_basic_and_index_prefix(self):
+        lines = parse_selected_lines(
+            "#L 0 0 10 0 r100 P\n#3 #L 10 0 10 10 r200 N\n### comment\n\n"
+        )
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0].polarity, "positive")
+        self.assertEqual(lines[1].polarity, "negative")
+        self.assertEqual(lines[1].symbol, "r200")
+
+    def test_parse_selected_lines_rejects_non_line(self):
+        with self.assertRaisesRegex(ValueError, "非线段"):
+            parse_selected_lines("#P 0 0 r100 P 0 0")
+
+
+class BoxTests(unittest.TestCase):
+    def test_extract_closed_box_ccw_and_sides(self):
+        box = one_box()
+        self.assertEqual((box.xmin, box.ymin, box.xmax, box.ymax), (0.0, 0.0, 10.0, 10.0))
+        sides = {e.side for e in box.edges}
+        self.assertEqual(sides, {"top", "bottom", "left", "right"})
+
+    def test_extract_rejects_zero_length(self):
+        with self.assertRaisesRegex(ValueError, "零长度"):
+            extract_closed_boxes(parse_selected_lines("#L 0 0 0 0 r100 P"))
+
+    def test_extract_rejects_open_or_crossing(self):
+        open_text = "\n".join(("#L 0 0 10 0 r100 P", "#L 10 0 10 10 r100 P", "#L 0 10 0 0 r100 P"))
+        with self.assertRaisesRegex(ValueError, "未闭合或交叉"):
+            extract_closed_boxes(parse_selected_lines(open_text))
+
+
+class ProfileTests(unittest.TestCase):
+    def test_parse_odb_profile_mm_and_inch(self):
+        mm = parse_odb_profile("UNITS=MM\nOB 0 0\nOS 10 0\nOS 10 10\nOS 0 10\nOE\n")
+        self.assertEqual(len(mm), 4)
+        self.assertEqual(mm[0], RefSegment(0.0, 0.0, 10.0, 0.0, 0.0))
+        inch = parse_odb_profile("UNITS=INCH\nOB 0 0\nOS 1 0\nOE\n")
+        self.assertEqual(inch[0], RefSegment(0.0, 0.0, 25.4, 0.0, 0.0))
+
+    def test_parse_reference_features_line_arc_pad(self):
+        segs = parse_reference_features(
+            "#L 0 0 10 0 r200 P 0\n#P 5 5 rect20x40 P 0 0 0\n"
+        )
+        self.assertTrue(any(s.radius == 0.1 for s in segs))  # r200 -> 0.1mm 半宽
+        self.assertTrue(any(s.xs != s.xe or s.ys != s.ye for s in segs))  # 焊盘包围盒
+
+
+class PlanTests(unittest.TestCase):
+    def test_auto_near_pulls_left_to_profile(self):
+        box = one_box()
+        refs = (RefSegment(-0.35, -5.0, -0.35, 15.0, 0.0),)
+        req = StretchEdgeRequest("j", "s", "wl", mode="auto_near", ref_type="profile",
+                                 direction="out", offset_mm=0.3, near_threshold_mm=1.0)
+        plan = plan_stretch_boxes((box,), refs, req)
+        self.assertEqual((plan.modified_boxes, plan.moved_edges), (1, 1))
+        left = [e for e in plan.output_boxes[0] if e.side == "left"][0]
+        self.assertAlmostEqual(min(left.xs, left.xe), -0.65, places=4)
+
+    def test_manual_edges_reaches_far_profile(self):
+        box = one_box()
+        refs = (RefSegment(-3.0, -5.0, -3.0, 15.0, 0.0),)
+        req = StretchEdgeRequest("j", "s", "wl", mode="manual_edges", ref_type="profile",
+                                 direction="out", offset_mm=0.3, edges=("left",))
+        plan = plan_stretch_boxes((box,), refs, req)
+        left = [e for e in plan.output_boxes[0] if e.side == "left"][0]
+        self.assertAlmostEqual(min(left.xs, left.xe), -3.3, places=4)
+
+    def test_ref_none_fixed_increment_and_guard(self):
+        box = one_box()
+        req = StretchEdgeRequest("j", "s", "wl", mode="manual_edges", ref_type="none",
+                                 direction="out", offset_mm=0.5, edges=("left",))
+        plan = plan_stretch_boxes((box,), (), req)
+        left = [e for e in plan.output_boxes[0] if e.side == "left"][0]
+        self.assertAlmostEqual(min(left.xs, left.xe), -0.5, places=4)
+        # 内缩超宽防反转
+        small = extract_closed_boxes(parse_selected_lines(rect_lines(0, 0, 1, 1)))[0]
+        req_bad = StretchEdgeRequest("j", "s", "wl", mode="manual_edges", ref_type="none",
+                                     direction="in", offset_mm=10.0, edges=("left", "right"))
+        with self.assertRaisesRegex(ValueError, "反转或塌缩"):
+            plan_stretch_boxes((small,), (), req_bad)
+
+    def test_validate_request_errors(self):
+        bad = [
+            StretchEdgeRequest("j", "s", "wl", mode="bad"),
+            StretchEdgeRequest("j", "s", "wl", mode="auto_near", ref_type="none"),
+            StretchEdgeRequest("j", "s", "wl", mode="manual_edges", edges=()),
+            StretchEdgeRequest("j", "s", "wl", ref_type="none", offset_mm=0.0),
+        ]
+        for req in bad:
+            with self.subTest(req=req), self.assertRaises(ValueError):
+                plan_stretch_boxes((), (), req)
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.client = GenesisClient(Mock())
+        self.service = StretchEdgeService(self.client)
+
+    def test_load_context_no_work_layer(self):
+        with patch.object(self.client, "resolve_context", return_value=("job", "edit")), \
+             patch.object(self.client, "list_steps", return_value=("edit",)), \
+             patch.object(self.client, "list_layers", return_value=()), \
+             patch.object(self.client, "open_step"), \
+             patch.object(self.client, "com", return_value=("0", "  ")):
+            context = self.service.load_context()
+            self.assertFalse(context.ready)
+            self.assertIn("工作层", context.error_message)
+
+    def test_run_no_boxes_returns_without_write(self):
+        req = StretchEdgeRequest("job", "edit", "wl")
+        with patch.object(self.client, "open_step"), \
+             patch.object(self.client, "do_info_text", return_value=""), \
+             patch.object(self.client, "com") as com:
+            result = self.service.run(req)
+            self.assertFalse(result.ok)
+            com.assert_not_called()
+
+
+    def test_parse_odb_profile_defaults_inch(self):
+        segs = parse_odb_profile("OB 0 0\nOS 0.98425 0.3937\nOE\n")
+        self.assertAlmostEqual(segs[0].xe, 24.99995, places=4)
+        self.assertAlmostEqual(segs[0].ye, 9.99998, places=4)
+        segs_mm = parse_odb_profile("UNITS=MM\nOB 0 0\nOS 10 0\nOE\n")
+        self.assertAlmostEqual(segs_mm[0].xe, 10.0, places=6)
+
+    def test_parse_reference_features_metric_micron_pad(self):
+        segs = parse_reference_features("#P 0 0 rect316.59x1141.58xr50.8 P 0 0 0\n")
+        xs = [s.xs for s in segs] + [s.xe for s in segs]
+        ys = [s.ys for s in segs] + [s.ye for s in segs]
+        self.assertAlmostEqual(max(xs) - min(xs), 0.31659, places=5)
+        self.assertAlmostEqual(max(ys) - min(ys), 1.14158, places=5)
+
+    def test_clip_range_strict_and_skips_crossing(self):
+        seg = RefSegment(0.0, -10.0, 10.0, 20.0, 0.0)
+        rng = _clip_range(seg, "x", 0.0, 10.0)
+        self.assertIsNotNone(rng)
+        self.assertAlmostEqual(rng[0], 10.0 / 3, places=3)
+        self.assertAlmostEqual(rng[1], 20.0 / 3, places=3)
+        self.assertIsNone(_clip_range(RefSegment(-5.0, 5.0, 15.0, 5.0, 0.0), "x", 0.0, 10.0))
+        self.assertIsNone(_clip_range(RefSegment(5.0, -5.0, 5.0, 15.0, 0.0), "y", 0.0, 10.0))
+
+    def test_auto_near_idempotent_skips_horizontal_crossing(self):
+        box_text = "\n".join((
+            "#L -0.65 0 9.35 0 r100 P",
+            "#L 9.35 0 9.35 10 r100 P",
+            "#L 9.35 10 -0.65 10 r100 P",
+            "#L -0.65 10 -0.65 0 r100 P",
+        ))
+        box = extract_closed_boxes(parse_selected_lines(box_text))[0]
+        refs = (
+            RefSegment(-0.35, -5.0, -0.35, 15.0, 0.0),
+            RefSegment(-5.0, 9.7, 15.0, 9.7, 0.0),
+        )
+        req = StretchEdgeRequest("j", "s", "wl", mode="auto_near", ref_type="profile",
+                                 direction="out", offset_mm=0.3, near_threshold_mm=1.0)
+        plan = plan_stretch_boxes((box,), refs, req)
+        self.assertEqual((plan.modified_boxes, plan.moved_edges), (0, 0))
+
+    def test_load_context_open_line_preserves_context(self):
+        with patch.object(self.client, "resolve_context", return_value=("job", "edit")), \
+             patch.object(self.client, "list_steps", return_value=("edit",)), \
+             patch.object(self.client, "list_layers", return_value=()), \
+             patch.object(self.client, "open_step"), \
+             patch.object(self.client, "com", return_value=("0", "wl")), \
+             patch.object(self.client, "do_info_text", return_value="#L 0 0 10 0 r100 P\n"):
+            context = self.service.load_context()
+            self.assertFalse(context.ready)
+            self.assertEqual((context.job, context.step, context.work_layer), ("job", "edit", "wl"))
+            self.assertEqual(context.steps, ("edit",))
+            self.assertIn("未闭合或交叉", context.error_message)
+
+    def _run_mock(self, checked_side_effect=None):
+        self.client.open_step = Mock()
+        self.client.do_info_text = Mock(return_value=rect_lines())
+        self.client.get_units = Mock(return_value="mm")
+        self.client.com = Mock(side_effect=[("0", "wl"), ("0", "4")])
+        checked = Mock(side_effect=checked_side_effect)
+        self.client.checked_com = checked
+        return checked
+
+    def test_run_cleans_up_after_write(self):
+        checked = self._run_mock()
+        req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5)
+        result = self.service.run(req)
+        self.assertTrue(result.ok)
+        self.assertIn(call("cur_atr_reset"), checked.call_args_list)
+        self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
+
+    def test_run_cleans_up_on_add_line_error(self):
+        def side_effect(command, **params):
+            if command == "add_line":
+                raise RuntimeError("写入失败")
+            return ""
+        checked = self._run_mock(side_effect)
+        req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5)
+        result = self.service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("写入失败", result.message)
+        self.assertIn(call("cur_atr_reset"), checked.call_args_list)
+        self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,6 +41,12 @@ TOOLS = (
         description="按 lt_excellon 机台与涨缩参数导出 Excellon 钻孔带文件", enabled=True,
         badge=module_version("output_drl"),
     ),
+    DockToolItem(
+        tool_id="stretch_edge", name="批量拉边", group="图形与编辑",
+        keywords=("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"),
+        description="按 Profile 或参考层边缘批量精准拉伸当前层选中闭合线框的指定边",
+        enabled=True, badge=module_version("stretch_edge"),
+    ),
     DockToolItem("fengbian_2l", "2 层封边", "拼板与封边",
                  keywords=("2l", "2c", "fb", "fengbian", "2层封边"),
                  description="检查必需图层并执行 2 层拼板封边", badge=module_version("fengbian_2l")),

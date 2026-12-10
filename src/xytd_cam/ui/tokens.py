@@ -81,6 +81,7 @@ MODULE_VERSIONS = {
     "fengbian_4l": "V1.0",
     "align_frame": "V1.3",
     "add_mark_smt": "V1.2",
+    "stretch_edge": "V1.0",
     "endhole": "V1.0",
 }
 

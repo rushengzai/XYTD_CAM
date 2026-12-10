@@ -21,7 +21,7 @@ class DockTests(unittest.TestCase):
     def test_all_ten_core_tools_are_enabled(self):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
-                         ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl",
+                         ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole"])
         self.assertEqual(tools[0].name, "跑单体图")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
@@ -37,6 +37,9 @@ class DockTests(unittest.TestCase):
         drl = next(tool for tool in tools if tool.tool_id == "output_drl")
         self.assertEqual((drl.name, drl.group), ("钻带输出", "出图与输出"))
         self.assertEqual(drl.keywords, ("drl", "drill", "zd", "excellon", "钻带", "钻带输出"))
+        stretch_edge = next(tool for tool in tools if tool.tool_id == "stretch_edge")
+        self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "图形与编辑"))
+        self.assertEqual(stretch_edge.keywords, ("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"))
         align_frame = next(tool for tool in tools if tool.tool_id == "align_frame")
         self.assertEqual((align_frame.name, align_frame.group), ("模板框对齐", "拼板与封边"))
         self.assertEqual(align_frame.keywords, ("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"))

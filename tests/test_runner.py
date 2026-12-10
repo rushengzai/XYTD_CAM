@@ -34,7 +34,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_previews_load_only_requested_window_without_genesis(self):
         for tool in ("makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "endhole",
-                     "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt"):
+                     "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "stretch_edge"):
             with self.subTest(tool=tool), patch.multiple(
                 app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT,
             ) as mocks:
@@ -54,6 +54,7 @@ class RunnerTests(unittest.TestCase):
             ("makedwg", "MakeDwgService"), ("output_tgz", "OutputTgzService"), ("output_dxf", "OutputDxfService"),
             ("output_gerber", "OutputGerberService"), ("output_drl", "OutputDrlService"), ("endhole", "EndholeService"),
             ("align_frame", "AlignFrameService"), ("add_mark_smt", "AddMarkSmtService"),
+            ("stretch_edge", "StretchEdgeService"),
         ):
             with self.subTest(tool=tool), patch.multiple(
                 app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT, **{service_name: DEFAULT},

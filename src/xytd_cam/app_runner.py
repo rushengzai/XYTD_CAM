@@ -22,6 +22,7 @@ from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
 from xytd_cam.modules.output_gerber import OutputGerberService
 from xytd_cam.modules.output_tgz import OutputTgzService
+from xytd_cam.modules.stretch_edge import StretchEdgeService
 from xytd_cam.ui.contracts import FengbianRequest
 
 _FENGBIAN_MODES = {"fengbian_2l": "2l", "fengbian_4l": "4l"}
@@ -61,6 +62,9 @@ def _load_window(tool_id: str):
     if tool_id == "endhole":
         from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
         return EndholeWindow, _PreviewEndholeService
+    if tool_id == "stretch_edge":
+        from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
+        return StretchEdgeWindow, _PreviewStretchEdgeService
     if tool_id == "makedwg":
         from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
         return MakeDwgWindow, _PreviewMockService
@@ -75,6 +79,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "makedwg": MakeDwgService, "output_tgz": OutputTgzService, "output_dxf": OutputDxfService,
         "output_gerber": OutputGerberService, "output_drl": OutputDrlService, "endhole": EndholeService,
         "align_frame": AlignFrameService, "add_mark_smt": AddMarkSmtService,
+        "stretch_edge": StretchEdgeService,
     }
     if tool_id not in services and mode is None:
         _show_error("模块启动失败", f"未知模块：{tool_id or '(空)'}")

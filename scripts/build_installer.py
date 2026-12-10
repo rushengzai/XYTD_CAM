@@ -37,10 +37,11 @@ ui = (
     'dock_window', 'makedwg_window', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
+    'stretch_edge_window',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens',
 )
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
-           'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt')
+           'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],
     datas=assets, excludes=excludes,
