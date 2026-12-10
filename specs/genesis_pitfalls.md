@@ -31,9 +31,9 @@
 5. **`sel_break` 后选中状态会清空，转焊盘前须做条带清净校验**
    - `sel_break` 执行完后必须切 `filter_set(feat_types="line")` 重新框选笔画线段再执行 `sel_line2pad`；打散前先校验目标条带内原有线段数为 `0`，防止把无关线路误转焊盘。
 
-6. **`COM add_line` 严禁传递 `dcode` 参数，且未保存的磁盘 `profile` 为 0 字节空文件**（实机血泪：`V1.10 → V1.11`）
+6. **`COM add_line` 严禁传递 `dcode` 参数，且实时异形 Profile 须优先走 `profile_to_rout`**（实机血泪：`V1.10 → V1.11`）
    - `DO_INFO -d FEATURES` 输出的 `#L` 行尾包含 `dcode` 字段，但 `COM add_line` **不接受 `dcode` 参数**，传入 `dcode=0` 会直接触发状态码 **`8007`**；合法参数仅限 `attributes, xs, ys, xe, ye, symbol, polarity`。
-   - 新建或修改 Profile 后未执行 Save 时，磁盘 `steps/<step>/profile` 为 0 字节空文件，解析结果为空元组时必须判空并提示用户先保存（或改选 `gko` 参考层），禁止误判为有效异形轮廓。
+   - 新建或修改 Profile 后未执行 Save 时，磁盘 `steps/<step>/profile` 为 0 字节空文件或旧数据；**实机已验证**使用 `COM profile_to_rout,layer=<tmp>,width=1` 可直接导出内存中最新未保存的完整异形 Profile（含 `#L` 直线与 `#A` 圆弧），不改变当前工作层与选区，读取后在 `finally` 中 `delete_layers_quietly` 清理即可。
 
 ---
 

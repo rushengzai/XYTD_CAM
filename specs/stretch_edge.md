@@ -33,9 +33,9 @@
 
 ### 2.2 参考对象（`ref_type`）
 - **`profile`（板外形，默认）**：
-  - 优先读取真实异形 ODB++ 磁盘文件 `<genesis_dir>/fw/jobs/<job>/steps/<step>/profile`（识别 `UNITS=MM` 或默认 `INCH × 25.4`；完整解析 `OB`/`OS`/`OC`/`OE` 直线、斜边与圆弧）；
-  - 磁盘文件不可定位时回退 `DO_INFO -t step -e <job>/<step> -d PROF_LIMITS`（4 边外接矩形），并在 `warning_message` 提示；
-  - 备注：磁盘 `profile` 反映已保存的板外形，若刚修改 Profile 需先保存。
+  - **第 1 优先级（免保存实时轮廓）**：通过 `COM profile_to_rout,layer=__xytd_prof_<pid>,width=1` 直接导出 Genesis 内存中最新异形 Profile（含直线、斜边、圆弧 `#A`，即使刚新建/修改 Profile 未保存也可立即获取，且不改变当前工作层与选区）→ `DO_INFO -d FEATURES`（`units=mm`）解析并归零线宽半宽 → `finally` 立即清理临时层，`profile_source = "live_profile"`；
+  - **第 2 优先级（非空磁盘兜底）**：若 `profile_to_rout` 不可用，读取非空 ODB++ 磁盘文件 `<genesis_dir>/fw/jobs/<job>/steps/<step>/profile`（`UNITS=MM` 或默认英制 `INCH × 25.4`），`profile_source = "disk_profile"`；
+  - **第 3 优先级（外接矩形回退）**：前两者均无有效轮廓时回退 `DO_INFO -t step -e <job>/<step> -d PROF_LIMITS`，并在 `warning_message` 提示。
 - **`layer`（指定参考层图形边缘）**：
   - 参数：`ref_layer`（须存在，如 `gko`、`gtl`、`gbl`、`ct`、`mk` 等）；
   - 读取 `DO_INFO -t layer -e <job>/<step>/<ref_layer> -d FEATURES`（`units=mm`），解析 `#L`（含线宽半宽）、`#A`（圆弧离散含线宽半宽）、`#P`（圆/方/矩形/椭圆焊盘包围盒）、`#S`（Surface 多边形边界）。
