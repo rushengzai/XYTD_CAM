@@ -34,6 +34,7 @@ from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfServ
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
 from xytd_cam.ui.output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
 from xytd_cam.ui.recorder_window import RecorderWindow, _PreviewRecorderService
+from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
 from xytd_cam.ui.tokens import APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version
 from xytd_cam.ui.window_utils import ensure_qt_app
 
@@ -211,6 +212,38 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn("关闭", texts)
         finally:
             box.close()
+
+    def test_stretch_edge_modes_reference_and_validation(self):
+        win = self._track(StretchEdgeWindow(_PreviewStretchEdgeService("ready")))
+        dlg = win.dialog
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        self.assertEqual(dlg._current_step(), "edit")
+        req = dlg._build_request()
+        self.assertEqual((req.mode, req.ref_type, req.direction, req.offset_mm), ("auto_near", "profile", "out", 0.3))
+
+        # 切换到指定参考层，默认选中 gko
+        dlg.ref_type_combo.setCurrentIndex(1)
+        self.assertEqual(dlg.ref_layer_combo.currentText(), "gko")
+        req_layer = dlg._build_request()
+        self.assertEqual((req_layer.ref_type, req_layer.ref_layer), ("layer", "gko"))
+
+        # 选择无基准时自动切到手动指定边，且偏移为 0 时拦截执行
+        dlg.ref_type_combo.setCurrentIndex(2)
+        self.assertEqual(dlg._mode, "manual_edges")
+        dlg.offset_spin.setValue(0.0)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg.offset_spin.setValue(0.5)
+        self.assertTrue(dlg.btn_ok.isEnabled())
+
+        # 清空所有目标边时禁用执行
+        dlg._toggle_edge("left")
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._toggle_edge("top")
+        self.assertTrue(dlg.btn_ok.isEnabled())
+
+        # 切换到未选中图元的 step 时自动禁用
+        dlg.step_combo.setCurrentText("pnl")
+        self.assertFalse(dlg.btn_ok.isEnabled())
 
 
 if __name__ == "__main__":

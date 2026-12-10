@@ -574,3 +574,50 @@ class AddMarkSmtServiceProtocol(Protocol):
     def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext: ...
 
     def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult: ...
+
+
+@dataclass(frozen=True)
+class StretchEdgeContext:
+    job: str
+    step: str
+    work_layer: str = ""
+    selected_feature_count: int = 0
+    selected_box_count: int = 0
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    profile_available: bool = False
+    profile_source: str = ""  # "disk_profile" | "prof_limits" | ""
+    ready: bool = False
+    warning_message: str = ""
+    error_message: str = ""
+
+
+@dataclass(frozen=True)
+class StretchEdgeRequest:
+    job: str
+    step: str
+    work_layer: str
+    mode: str = "auto_near"  # "auto_near" | "manual_edges"
+    ref_type: str = "profile"  # "profile" | "layer" | "none"
+    ref_layer: str = ""
+    direction: str = "out"  # "out" | "in"
+    offset_mm: float = 0.3
+    near_threshold_mm: float = 1.0
+    edges: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class StretchEdgeResult:
+    ok: bool
+    work_layer: str = ""
+    processed_boxes: int = 0
+    modified_boxes: int = 0
+    unchanged_boxes: int = 0
+    moved_edges: int = 0
+    message: str = ""
+
+
+class StretchEdgeServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> StretchEdgeContext: ...
+
+    def run(self, request: StretchEdgeRequest) -> StretchEdgeResult: ...
