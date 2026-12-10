@@ -4,22 +4,23 @@
 
 ---
 
-## 1. 当前状态与交付总览（V1.10）
+## 1. 当前状态与交付总览（V1.11）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.10`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.1`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V1.11`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.1`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
 | **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏，GUI `Subsystem=2`） + `XYTD_Runner.exe`（统一子模块执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库（约 90.6 MB） |
 | **核心功能模块** | **11 个核心模块**（4 大分组：出图与输出 5 项、图形与编辑 1 项、拼板与封边 4 项、钻孔与外形 1 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.10.exe`（约 43.7 MB，带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.11.exe`（约 43.7 MB，带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.1.exe`（约 35.2 MB，免 UAC 提权，独立计版；默认折叠防误改目录、识别误选安装目录琥珀色警告、同毫秒指令保序，导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **231 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、11 大模块、一键安装器、需求采集器、发布门禁及 PyQt5 前端无头回归测试） |
+| **自动化测试** | `tests/` 共 **234 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、11 大模块、一键安装器、需求采集器、发布门禁及 PyQt5 前端无头回归测试） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V1.11** | 2026-12-10 | **批量拉边（`stretch_edge` → `V1.1`）实机热修**：<br>1. 移除 `COM add_line` 非法参数 `dcode=0`，根治实机执行报状态码 `8007`；<br>2. 异形 `Profile` 升级为优先通过 `COM profile_to_rout` 实时读取内存中未保存的最新轮廓（`finally` 秒删临时层且不影响工作层与选区），彻底解决新建 Profile 未 Save 时磁盘为空无法执行的问题；<br>3. 精简弹窗顶栏副标题防裁切，新增 `Profile 实时轮廓` 绿牌状态。 |
 | **V1.10** | 2026-12-10 | 1. 新增侧栏分组 **「图形与编辑」** 与第 11 个核心模块 **批量拉边（`stretch_edge` `V1.0`）**：面向 `edit` 阶段当前工作层预选闭合线段框，支持 **自动贴边（防相邻框遮挡）** 与 **手动指定上/下/左/右边** 两种模式，可对齐真实异形 `Profile`（含 `OC` 圆角与斜边最边缘）、指定参考层图元边缘（`gko`/`gtl`/`ct` 等 `#L`/`#A`/`#P`/`#S`）或无基准固定增量推拉，零 `feat_index` 重绘且重复执行幂等防叠加；<br>2. 前端基座新增带「复制报错」「打开日志目录」的统一报错弹窗能力，并纳入一键发版门禁脚本 `scripts/check_release.py`。 |
 | **V1.9** | 2026-12-10 | **跑单体图（`makedwg` → `V1.4`）**：<br>1. 选层弹窗恢复按 Genesis Matrix 原始行序平铺展示（不分组、不重排），与 Genesis 左侧层列表保持一致；<br>2. 画布分组取消矩阵 `layer_type` 模糊回退，像 `fr4-b`、`cad-t`、`gko1` 等不在常规工艺命名内的自命名层一律排在最后一排，不再被误归入线路组。 |
 | **V1.8** | 2026-12-10 | 1. **跑单体图（`makedwg` → `V1.3`）**：新增 10 大工艺分组自动排序（线路层置顶、同组顶→内→底顺序、钢片/双面胶等自命名辅料统一归至末尾）、按组分行排版（每组单独起行，单组超 4 个自动折行）与从左到右、从上到下排布；前端选层列表复用同一单源按组渲染标题与图层，所见即所得；<br>2. **底座与工程收口**：合并前期前端单源复用重构（消除 4 处前后端双写）、清理旧独立跑单体图遗留入口，并补充 `TMP`/`TEMP` 环境变量作为 Genesis 日志目录兜底。 |
@@ -43,7 +44,7 @@
 | 出图与输出 | **DXF 输出** | `output_dxf` | **`V1.1`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，轮廓预处理仅遍历目标 Step 及其 SR 引用子 Step | [output_dxf.md](specs/output_dxf.md) |
 | 出图与输出 | **输出 GBR** | `output_gerber` | **`V1.1`** | 默认 0 选中；精准展示阻焊/阻焊油墨/绿油/电磁膜徽章；输出 Gerber 274X (3.5 mm)，支持逐层镜像/正负片与所见即所得涨缩 | [output_gerber.md](specs/output_gerber.md) |
 | 出图与输出 | **钻带输出** | `output_drl` | **`V1.1`** | 默认 0 选中、**仅显示钻孔属性图层**；调用 `lt_excellon` 输出 Excellon `.DRL`，支持万分比涨缩自动命名 | [output_drl.md](specs/output_drl.md) |
-| 图形与编辑 | **批量拉边** | `stretch_edge` | **`V1.0`** | 读取当前工作层预选闭合线段框；支持自动贴边（防相邻框遮挡）与手动指定上/下/左/右边，对齐异形 `Profile` 或参考层最边缘（含圆弧/斜边）或无基准推拉，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
+| 图形与编辑 | **批量拉边** | `stretch_edge` | **`V1.1`** | 读取当前工作层预选闭合线段框；支持自动贴边（防相邻框遮挡）与手动指定上/下/左/右边，免保存实时读取异形 `Profile` 或参考层最边缘（含圆弧/斜边）或无基准推拉，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
 | 拼板与封边 | **2 层封边** | `fengbian_2l` | `V1.0` | **就绪一键直跑**（跳过 Qt 启动秒执行）；平铺 `t/b` 反向合并至 `gtl/gbl`；缺层时弹出状态诊断窗 | [fengbian.md](specs/fengbian.md) |
 | 拼板与封边 | **4 层封边** | `fengbian_4l` | `V1.0` | **就绪一键直跑**；平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出完整诊断窗 | [fengbian.md](specs/fengbian.md) |
 | 拼板与封边 | **模板框对齐** | `align_frame` | **`V1.3`** | 弹出轻量确认窗、顶栏支持手动切换 STEP；自动对齐 `mk` 模板框高度，联动填入全部板层 `宽*高*PCS/PNL` 规格文字（SR 自动统计可改）并打散 `ct`/`cb`/`ym-1`/`ym-2`/`f01` 顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
@@ -126,9 +127,9 @@ D:\XYTD_CAM/
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
 │       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 17 组单元测试（共 231 个用例，含 test_ui_smoke.py 前端无头回归）
+├── tests/                             # 17 组单元测试（共 234 个用例，含 test_ui_smoke.py 前端无头回归）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.10.exe       # 最终单文件分发安装包（直接发给他人使用）
+    ├── XYTD_CAM_Setup_V1.11.exe       # 最终单文件分发安装包（直接发给他人使用）
     ├── XYTD_Recorder_V1.1.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -143,7 +144,7 @@ D:\XYTD_CAM/
 # 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（231 项，含前端 PyQt5 无头回归）
+# 1. 运行全量单元测试（234 项，含前端 PyQt5 无头回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 
@@ -172,13 +173,13 @@ py -3.8 scripts/build_dock_exe.py
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V1.10.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.11.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V1.10.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V1.11.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径
