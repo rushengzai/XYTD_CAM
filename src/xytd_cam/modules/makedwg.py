@@ -32,15 +32,6 @@ MAKEDWG_LAYER_GROUPS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _side_rank(side: str) -> int:
-    side = side.strip().lower()
-    if side == "top":
-        return 0
-    if side == "bottom":
-        return 2
-    return 1
-
-
 def _classify(group_index: int, rank: Tuple[int, int]) -> Tuple[int, str, str, Tuple[int, int]]:
     group_id, group_title = MAKEDWG_LAYER_GROUPS[group_index]
     return group_index, group_id, group_title, rank
@@ -48,10 +39,8 @@ def _classify(group_index: int, rank: Tuple[int, int]) -> Tuple[int, str, str, T
 
 def classify_makedwg_layer(layer: LayerMeta) -> Tuple[int, str, str, Tuple[int, int]]:
     name = layer.name.strip().lower()
-    side = layer.side
-    layer_type = layer.layer_type.strip().lower()
 
-    # 第 1 优先级：厂内专有层名（先于矩阵 layer_type 与通用正则，防被 solder_mask / l\d+ 误伤）
+    # 第 1 优先级：厂内专有层名
     if name == "ct":
         return _classify(1, (0, 0))
     if name == "cb":
@@ -111,25 +100,8 @@ def classify_makedwg_layer(layer: LayerMeta) -> Tuple[int, str, str, Tuple[int, 
     match = re.fullmatch(r"gm(\d+)", name)
     if match:
         return _classify(8, (1, 10 + int(match.group(1))))
-    if re.fullmatch(r"gko[-_].+", name):
-        return _classify(8, (1, 100))
 
-    # 第 3 优先级：Genesis 矩阵 layer_type 回退
-    side_rank = _side_rank(side)
-    if layer_type in ("signal", "power_ground", "mixed"):
-        return _classify(0, (side_rank, 10000 if side_rank == 1 else 0))
-    if layer_type == "solder_mask":
-        return _classify(2, (side_rank, 0))
-    if layer_type == "silk_screen":
-        return _classify(4, (side_rank, 0))
-    if layer_type == "solder_paste":
-        return _classify(5, (side_rank, 0))
-    if layer_type == "drill":
-        return _classify(7, (1, 10000))
-    if layer_type == "rout":
-        return _classify(8, (1, 10000))
-
-    # 第 4 优先级：兜底归入第 10 组
+    # 未命中明确常规工艺命名，一律归入第 10 组「其他 / 辅料」，保持原 Matrix 相对顺序
     return _classify(9, (1, 0))
 
 
@@ -191,7 +163,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
             error_message="未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。",
         )
         client.checked_com("delete_unused_sym", job=job)
-        layers = sort_layers_for_makedwg(client.list_layers(job))
+        layers = client.list_layers(job)
         if not any(layer.name == "gko" for layer in layers):
             raise RuntimeError("当前 STEP 缺少外形层 gko，无法生成单体图。")
         steps = self._safe_list_steps(job, step)

@@ -88,7 +88,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.steps, ("edit", "set"))
         self.assertEqual([layer.name for layer in context.layers],
-                         ["a", "pi-b", "c", "d", "e", "b", "mask", "gko"])
+                         ["a", "b", "mask", "pi-b", "c", "d", "e", "gko"])
         self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "JobX"}))
         self.assertEqual(self.cam.params("info"), [
             ("-t matrix -e JobX/matrix -d ROW", "mm"),
@@ -169,7 +169,7 @@ class MakeDwgTests(unittest.TestCase):
     def test_landscape_grid_and_finish(self):
         names = ("a", "b", "mask", "pi-b", "gko")
         result = self.generate(*names)
-        self.assertEqual(result, MakeDwgResult(True, "edit-dwg", ("a", "pi-b", "b", "mask", "gko"), "单体图生成完成", False))
+        self.assertEqual(result, MakeDwgResult(True, "edit-dwg", ("b", "gko", "a", "mask", "pi-b"), "单体图生成完成", False))
         self.assertEqual(self.cam.calls[:5], [
             ("info", ("-t matrix -e JobX/matrix -d ROW", "mm")),
             ("open_entity", dict(name="edit", type="step", iconic="no", job="JobX")),
@@ -185,7 +185,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(self.cam.params("sel_move_other"), [
             dict(rotation=0, x_anchor=0, dy=dy, mirror="none", target_layer="edit-dwg",
                  dx=dx, invert="no", y_anchor=0, size=0)
-            for dx, dy in [(0, 0), (121, 0), (242, 0), (0, -65), (0, -130)]
+            for dx, dy in [(0, 0), (0, -65), (0, -130), (121, -130), (242, -130)]
         ])
         self.assertEqual(self.cam.calls[-9:], [
             ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
@@ -201,7 +201,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.rotated_90)
         transforms = self.cam.params("sel_transform")
         self.assertEqual([(p["oper"], p["angle"]) for p in transforms],
-                         [("rotate", 90), ("mirror", 0), ("rotate", 90)])
+                         [("mirror", 0), ("rotate", 90), ("rotate", 90)])
         self.assertTrue(all((p["x_anchor"], p["y_anchor"]) == (0, 45) for p in transforms))
         self.assertFalse(self.cam.params("sel_surf2outline"))
 
@@ -267,22 +267,44 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual([layer.name for layer in grouped[6][2]], ["ym-1", "ym-2"])
         self.assertEqual([layer.name for layer in grouped[9][2]], ["steel", "tape"])
 
-    def test_matrix_type_fallback_classification(self):
+    def test_self_named_layers_always_fall_to_other(self):
         from xytd_cam.modules.makedwg import classify_makedwg_layer
-        cases = [
-            (LayerMeta("x", layer_type="signal", side="top"), 0),
-            (LayerMeta("x", layer_type="signal", side="bottom"), 0),
-            (LayerMeta("x", layer_type="power_ground"), 0),
-            (LayerMeta("x", layer_type="mixed"), 0),
-            (LayerMeta("x", layer_type="solder_mask"), 2),
-            (LayerMeta("x", layer_type="silk_screen"), 4),
-            (LayerMeta("x", layer_type="solder_paste"), 5),
-            (LayerMeta("x", layer_type="drill"), 7),
-            (LayerMeta("x", layer_type="rout"), 8),
+        for name in ("fr4-b", "pi-b", "cad-t", "gko1", "gko-gtl", "steel", "tape"):
+            for layer_type, side in (("signal", "bottom"), ("signal", "top"), ("rout", "bottom"), ("solder_mask", "top")):
+                with self.subTest(name=name, layer_type=layer_type, side=side):
+                    self.assertEqual(classify_makedwg_layer(LayerMeta(name, layer_type=layer_type, side=side))[0], 9)
+
+    def test_real_job_layout_puts_signal_top_and_self_named_bottom(self):
+        from xytd_cam.modules.makedwg import build_layout_plan, group_layers_for_makedwg
+        layers = [
+            LayerMeta("gtl", layer_type="signal", side="top"),
+            LayerMeta("gbl", layer_type="signal", side="bottom"),
+            LayerMeta("fr4-b", context="misc", layer_type="signal", side="bottom"),
+            LayerMeta("pi-b", layer_type="signal", side="bottom"),
+            LayerMeta("cad-t", layer_type="signal", side="top"),
+            LayerMeta("gko1", layer_type="signal", side="bottom"),
+            LayerMeta("gko-gtl", layer_type="rout", side="bottom"),
+            LayerMeta("fr4-b", context="board", layer_type="signal", side="bottom"),
+            LayerMeta("ct", layer_type="solder_mask", side="top"),
+            LayerMeta("cb", layer_type="solder_mask", side="bottom"),
+            LayerMeta("gto", layer_type="silk_screen", side="top"),
+            LayerMeta("gbo", layer_type="silk_screen", side="bottom"),
+            LayerMeta("f01", layer_type="drill"),
+            LayerMeta("gko", layer_type="rout"),
+            LayerMeta("mk", layer_type="rout"),
         ]
-        for layer, expected_group in cases:
-            with self.subTest(layer=layer, expected=expected_group):
-                self.assertEqual(classify_makedwg_layer(layer)[0], expected_group)
+        grouped = group_layers_for_makedwg(layers)
+        self.assertEqual([gid for gid, _, _ in grouped],
+                         ["signal", "solder_mask_cover", "silk_screen", "drill", "rout", "other"])
+        self.assertEqual([layer.name for layer in grouped[-1][2]],
+                         ["fr4-b", "pi-b", "cad-t", "gko1", "gko-gtl", "fr4-b"])
+        plan = build_layout_plan(layers)
+        max_row = max(row for _, row, _ in plan)
+        signal_rows = {row for layer, row, _ in plan if layer.name in ("gtl", "gbl")}
+        self_named_rows = {row for layer, row, _ in plan if layer.name in ("fr4-b", "pi-b", "cad-t", "gko1", "gko-gtl")}
+        self.assertEqual(signal_rows, {0})
+        self.assertEqual(max(self_named_rows), max_row)
+        self.assertTrue(min(self_named_rows) > max(signal_rows))
 
     def test_layout_plan_group_rows_and_wrapping(self):
         from xytd_cam.modules.makedwg import build_layout_plan
