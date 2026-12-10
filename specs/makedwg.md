@@ -1,25 +1,25 @@
-# 行为规格卡：跑单体图（MakeDwg V1.3）
+# 行为规格卡：跑单体图（MakeDwg V1.4）
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
-- **当前版本演进**：`V1.3` 升级为 **10 大工艺分组自动排序 + 按组分行排版（每组最多 4 列折行）+ 从左到右、从上到下排布**，解决客户原稿矩阵乱序导致同组图层被拆散的问题；前端选层列表与后端画布复用同一排序单源。
+- **当前版本演进**：`V1.4` 保持 **选层弹窗列表严格按 Genesis Matrix 原始顺序展示（不分组、不重排）**；生成 `<STEP>-dwg` 画布时严格按 **10 大常规工艺命名分组 + 按组分行（每组最多 4 列折行）+ 从左到右、从上到下排布**，不再按矩阵 `layer_type` 模糊回退，凡不在常规命名内的自命名层（如 `fr4-b`、钢片、双面胶等）一律归入第 10 组排在最后一排。
 
-## 1. 启动前置检查与分组排序规则
+## 1. 启动前置检查与画布分组排序规则
 1. 解析活动 `(JOB, STEP)`（环境变量优先，缺失时通过 `GenesisClient.get_active_context()` 联合活跃日志状态机定位；前端顶栏支持手动切换 `STEP`）。
 2. `COM delete_unused_sym,job=<JOB>`
 3. `DO_INFO -t matrix -e <JOB>/matrix -d ROW`：获取所有有效层（`gROWname` 列表，过滤空行），校验 `gko` 存在（缺失则报错中止）。
-4. **10 大工艺分组排序（层名规则优先，未命中再回退矩阵 `layer_type` + `side`）**：
-   1. **线路层**（`signal`）：顶层（`gtl`/`t`/`top`/`l1`/`g1`/`comp`/`component`）→ 内层（`l2..`、`g2..`、纯数字 `2..99`、`in*`/`inner*`/`mid*`/`sig*` 按数字递增，`vcc`/`gnd`/`pwr`/`plane` 排后）→ 底层（`gbl`/`b`/`bot`/`bottom`/`sold`/`solder`）；矩阵回退 `signal`/`power_ground`/`mixed`。
+4. **前端弹窗选层列表**：严格保持 Genesis Matrix 原始行序平铺展示，不重排、不插分组标题，默认 0 选中。
+5. **画布输出 10 大工艺分组排序（仅按常规标准层名归入前 9 组；严禁按矩阵 `layer_type` 模糊回退，防止默认 `type=signal` 的 `fr4-b` 等自命名层混入线路组）**：
+   1. **线路层**（`signal`）：顶层（`gtl`/`t`/`top`/`l1`/`g1`/`comp`/`component`）→ 内层（`l2..`、`g2..`、纯数字 `2..99`、`in*`/`inner*`/`mid*`/`sig*` 按数字递增，`vcc`/`gnd`/`pwr`/`plane` 排后）→ 底层（`gbl`/`b`/`bot`/`bottom`/`sold`/`solder`）。
    2. **阻焊（覆盖膜）**（`solder_mask_cover`）：`ct`（顶）→ `cb`（底）。
-   3. **阻焊油墨**（`solder_mask_ink`）：`gts`/`tsm`/`sm-t`/`mask-t`/`solder_mask_top` → `gbs`/`bsm`/`sm-b`/`mask-b`/`solder_mask_bottom`；矩阵回退 `solder_mask`。
-   4. **绿油**（`green_oil`）：`ly1`/`ly-1` → `ly2`/`ly-2`。
-   5. **丝印**（`silk_screen`）：`gto`/`to`/`sst`/`gw-gto` → `gbo`/`bo`/`ssb`/`gw-gbo`；矩阵回退 `silk_screen`。
-   6. **锡膏**（`solder_paste`）：`gtp`/`tp`/`spt`/`gw-gtp` → `gbp`/`bp`/`spb`/`gw-gbp`；矩阵回退 `solder_paste`。
-   7. **电磁膜**（`emi`）：`ym-1`/`ym1` → `ym-2`/`ym2`。
-   8. **钻孔**（`drill`）：`drl`/`drill`/`pth`/`npth`/`slot`/`via`/`f01..`/`drl*`（按编号递增）；矩阵回退 `drill`。
-   9. **外形 / 成型**（`rout`）：`gko` → `mk` → `ko`/`gm1..`/`outline`/`rout`/`profile`/`mill`/`vcut`/`gko-*`；矩阵回退 `rout`。
-   10. **其他 / 辅料**（`other`）：钢片、双面胶、补强、PI、纯胶、碳油、`notes` 及一切未命中上述规则的自命名层，统一排在最后一排并保持原 Matrix 相对顺序。
-5. 前端弹窗默认 0 选中，按上述分组显示组标题与图层行，所见即所得。
+   3. **阻焊油墨**（`solder_mask_ink`）：`gts`/`tsm`/`sm-t`/`mask-t`/`solder_mask_top` → `gbs`/`bsm`/`sm-b`/`mask-b`/`solder_mask_bottom`。
+   4. **绿油**（`green_oil`）：`ly1`/`ly-1`/`ly_1` → `ly2`/`ly-2`/`ly_2`。
+   5. **丝印**（`silk_screen`）：`gto`/`to`/`sst`/`ss-t`/`silk-t`/`gw-gto` → `gbo`/`bo`/`ssb`/`ss-b`/`silk-b`/`gw-gbo`。
+   6. **锡膏**（`solder_paste`）：`gtp`/`tp`/`spt`/`sp-t`/`paste-t`/`gw-gtp` → `gbp`/`bp`/`spb`/`sp-b`/`paste-b`/`gw-gbp`。
+   7. **电磁膜**（`emi`）：`ym-1`/`ym1`/`ym_1` → `ym-2`/`ym2`/`ym_2`。
+   8. **钻孔**（`drill`）：`drl`/`drill`/`pth`/`npth`/`slot`/`via`/`f01..`/`drl*`/`drill*`（按编号递增）。
+   9. **外形 / 成型**（`rout`）：`gko` → `mk` → `ko`/`outline`/`rout`/`profile`/`mill`/`vcut`/`gm1..`。
+   10. **其他 / 辅料**（`other`）：`fr4-b`、钢片、双面胶、补强、PI、纯胶、碳油、`cad-t`/`cad-b`、`gko1`、`notes` 及一切未命中上述常规标准命名的自命名层，无论其 Genesis 矩阵 `layer_type` 为何值，均统一排在最后一排并保持原 Matrix 相对顺序。
 
 ## 2. 点击「确定」后的完整执行步骤
 1. `COM open_entity,name=<STEP>,type=step,iconic=no,job=<JOB>`
