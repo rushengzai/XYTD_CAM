@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 
-from .base_dialog import BaseToolDialog, make_scale_spin
+from .base_dialog import BaseToolDialog, SegmentedControl, make_scale_spin
 from .contracts import (
     EndholeContext,
     EndholePlacement,
@@ -77,7 +77,7 @@ class _EndholeDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "加尾孔",
-            f"{BRAND_NAME} · 自动生成钻孔尾孔",
+            "",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -170,17 +170,20 @@ class _EndholeDialog(BaseToolDialog):
             layout.addLayout(row)
 
         dir_row = QHBoxLayout()
+        dir_row.setSpacing(SPACING.sm)
         dl = QLabel("排布方向", card)
         dl.setProperty("role", "secondary")
-        self.dir_combo = QComboBox(card)
-        self.dir_combo.addItem("水平向右", "horizontal")
-        self.dir_combo.addItem("垂直向上", "vertical")
-        self.dir_combo.currentIndexChanged.connect(lambda _i: self._refresh_preview_list())
+        self.dir_combo = SegmentedControl(
+            (("水平向右", "horizontal"), ("垂直向上", "vertical")),
+            card,
+        )
+        self.dir_combo.changed.connect(lambda _v: self._refresh_preview_list())
         dir_row.addWidget(dl)
         dir_row.addWidget(self.dir_combo, 1)
         layout.addLayout(dir_row)
 
-        btn_reset = QPushButton("恢复默认 (20, -10, 间距 1.0)", card)
+        btn_reset = QPushButton("恢复默认", card)
+        btn_reset.setToolTip("重置为起始 (20, -10) mm、净距 1.0 mm、水平向右")
         btn_reset.setProperty("variant", "ghost")
         btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
         btn_reset.clicked.connect(self._reset_defaults)
@@ -308,7 +311,7 @@ class _EndholeDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._current_layer()) and bool(self._tool_sizes))
             self.btn_ok.setText("写入中…" if busy else "添加尾孔")
-        self.status_label.setText(text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_apply(self) -> None:
@@ -322,12 +325,12 @@ class _EndholeDialog(BaseToolDialog):
             result = self._service.apply(req)
         except Exception as exc:
             self._set_busy(False, "写入失败")
-            QMessageBox.critical(self, "写入失败", str(exc))
+            self.show_error("写入失败", str(exc))
             return
 
         self._set_busy(False, result.message or "完成")
         if not result.ok:
-            QMessageBox.critical(self, "写入失败", result.message or "尾孔写入失败。")
+            self.show_error("写入失败", result.message or "尾孔写入失败。")
             return
         QMessageBox.information(
             self,

@@ -50,7 +50,7 @@ __all__ = [
 
 
 class _LayerRowWidget(QFrame):
-    """单行图层勾选控件。"""
+    """单行图层勾选控件（含左侧松绿选中/悬停激活竖条）。"""
 
     def __init__(
         self,
@@ -62,19 +62,25 @@ class _LayerRowWidget(QFrame):
         super().__init__(parent)
         self.layer = layer
         self._checked = checked
+        self._hovered = False
         self._on_toggle = on_toggle
         self.setObjectName("layerRow")
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 7, 10, 7)
+        row.setContentsMargins(8, 6, 10, 6)
         row.setSpacing(SPACING.sm)
+
+        self._indicator = QLabel(self)
+        self._indicator.setFixedSize(3, 20)
+        row.addWidget(self._indicator)
 
         self._check_box = make_checkbox_badge(self)
         row.addWidget(self._check_box)
 
         name_label = QLabel(layer.name, self)
         name_label.setProperty("role", "mono")
+        name_label.setStyleSheet("background: transparent; border: none;")
         row.addWidget(name_label, 1)
 
         if layer.context.lower() == "board":
@@ -99,15 +105,27 @@ class _LayerRowWidget(QFrame):
     def _refresh_visual(self) -> None:
         style_checkbox_badge(self._check_box, self._checked)
         if self._checked:
-            self.setStyleSheet(
-                f"QFrame#layerRow {{ background-color: {COLORS.bg_selected};"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = COLORS.bg_selected, COLORS.brand_primary
+        elif self._hovered:
+            bg, bar = COLORS.bg_hover, COLORS.border_brand
         else:
-            self.setStyleSheet(
-                f"QFrame#layerRow {{ background-color: transparent;"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = "transparent", "transparent"
+        self.setStyleSheet(
+            f"QFrame#layerRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+        )
+        self._indicator.setStyleSheet(
+            f"background-color: {bar}; border-radius: 2px; border: none;"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh_visual()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh_visual()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -146,7 +164,7 @@ class _MakeDwgDialog(BaseToolDialog):
         output_name = f"{self._context.step.lower()}-dwg"
         header, self.step_combo = self._build_header_card(
             APP_TITLE_MAKEDWG,
-            f"{BRAND_NAME} · 输出 {output_name}",
+            f"输出 {output_name}",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -194,6 +212,7 @@ class _MakeDwgDialog(BaseToolDialog):
             ("清空", self._clear_selection),
         ):
             btn = QPushButton(text, card)
+            btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
@@ -261,10 +280,13 @@ class _MakeDwgDialog(BaseToolDialog):
     def _update_count_state(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.style().unpolish(self.count_label)
+        self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
-            self.status_label.setText("请选择要排版的图层" if count == 0 else f"已选 {count} 个图层")
+            self.status_label.setText("")
 
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
@@ -273,7 +295,7 @@ class _MakeDwgDialog(BaseToolDialog):
         clean = step.strip()
         sub = getattr(self, "_header_subtitle_label", None)
         if clean and sub is not None:
-            sub.setText(f"{BRAND_NAME} · 输出 {clean.lower()}-dwg")
+            sub.setText(f"输出 {clean.lower()}-dwg")
 
     def get_selected_layers(self) -> List[str]:
         return [layer.name for layer in self._layers if layer.name in self._selected]
@@ -288,7 +310,7 @@ class _MakeDwgDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("生成中…" if busy else "生成单体图")
-        self.status_label.setText(status_text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(status_text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_confirm(self) -> None:
@@ -309,12 +331,12 @@ class _MakeDwgDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "执行失败")
-            QMessageBox.critical(self, "执行失败", str(exc))
+            self.show_error("执行失败", str(exc))
             return
 
         self._set_busy(False, result.message or "完成")
         if not result.ok:
-            QMessageBox.critical(self, "执行失败", result.message or "生成单体图失败。")
+            self.show_error("执行失败", result.message or "生成单体图失败。")
             return
         self.accept()
 

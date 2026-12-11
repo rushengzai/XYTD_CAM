@@ -1,11 +1,13 @@
-"""鑫盈通达 CAM 贴边侧栏主窗口（PyQt5 浅色清爽工作台）。"""
+"""鑫盈通达 CAM 贴边侧栏主窗口（护眼松绿 · 精密工作台）。"""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
 from collections import OrderedDict
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
@@ -39,6 +41,7 @@ from .output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
 from .output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
 from .output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
 from .output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
+from .stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
 from .tokens import (
     APP_TITLE_DOCK,
     APP_VERSION,
@@ -65,46 +68,103 @@ __all__ = [
     "_PreviewDockService",
 ]
 
-_EXPANDED_WIDTH = 284
-_COLLAPSED_WIDTH = 46
+_EXPANDED_WIDTH = 288
+_COLLAPSED_WIDTH = 44
 _EDGE_MARGIN = 10
+_MAX_RECENT_TOOLS = 3
+
+
+def _dock_prefs_path() -> Path:
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        return Path(appdata) / "XYTD_CAM" / "dock_prefs.json"
+    return Path.home() / ".xytd_cam_dock.json"
+
+
+def _load_dock_prefs() -> Dict[str, object]:
+    try:
+        path = _dock_prefs_path()
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_dock_prefs(data: Dict[str, object]) -> None:
+    try:
+        path = _dock_prefs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 class _ToolCardButton(QPushButton):
-    """侧栏单项功能卡片：名称 + 状态/版本小徽章。"""
+    """侧栏单项功能卡片：左侧松绿悬停激活竖条 + 模块名称（版本号与说明收进 tooltip）。"""
 
     def __init__(self, tool: DockToolItem, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.tool = tool
+        self._hovered = False
         self.setProperty("variant", "toolItem")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
-        self.setFixedHeight(44)
+        self.setFixedHeight(40)
+        tip_parts = [f"{tool.name} {tool.badge}".strip()]
         if tool.description:
-            self.setToolTip(tool.description)
+            tip_parts.append(tool.description)
+        self.setToolTip("\n".join(tip_parts))
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(SPACING.sm)
 
-        dot = QLabel(self)
-        dot.setFixedSize(6, 6)
-        dot_color = COLORS.brand_primary if tool.enabled else COLORS.border_strong
-        dot.setStyleSheet(f"background-color: {dot_color}; border-radius: 3px;")
-        layout.addWidget(dot)
+        self._accent_bar = QLabel(self)
+        self._accent_bar.setFixedSize(3, 18)
+        layout.addWidget(self._accent_bar)
 
-        name_lbl = QLabel(tool.name, self)
-        name_color = COLORS.text_primary if tool.enabled else COLORS.text_muted
-        name_lbl.setStyleSheet(
-            f"color: {name_color}; font-weight: {'600' if tool.enabled else '400'};"
-            "background: transparent; border: none;"
-        )
-        layout.addWidget(name_lbl, 1)
+        self._name_lbl = QLabel(tool.name, self)
+        layout.addWidget(self._name_lbl, 1)
 
-        if tool.badge:
+        if not tool.enabled and tool.badge:
             badge = QLabel(tool.badge, self)
-            badge.setProperty("badge", "brand" if tool.enabled else "planned")
+            badge.setProperty("badge", "planned")
             layout.addWidget(badge, 0, Qt.AlignVCenter)
+
+        self._refresh_visuals()
+
+    def _refresh_visuals(self) -> None:
+        if not self.tool.enabled:
+            bar_color = COLORS.border
+            name_color = COLORS.text_muted
+            weight = "400"
+        elif self._hovered:
+            bar_color = COLORS.brand_primary
+            name_color = COLORS.brand_primary
+            weight = "700"
+        else:
+            bar_color = COLORS.border_brand
+            name_color = COLORS.text_primary
+            weight = "600"
+        self._accent_bar.setStyleSheet(
+            f"background-color: {bar_color}; border-radius: 2px; border: none;"
+        )
+        self._name_lbl.setStyleSheet(
+            f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh_visuals()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh_visuals()
+        super().leaveEvent(event)
 
 
 class _DockWidget(QWidget):
@@ -122,12 +182,29 @@ class _DockWidget(QWidget):
         self._service = service
         self._preview_mode = preview_mode
         self._tools: Tuple[DockToolItem, ...] = service.list_tools()
+        self._tools_by_id: Dict[str, DockToolItem] = {tool.tool_id: tool for tool in self._tools}
         self._collapsed = False
-        self._dock_side = "right"
+        prefs = {} if preview_mode else _load_dock_prefs()
+        raw_side = prefs.get("dock_side")
+        self._dock_side = raw_side if raw_side in ("left", "right") else "right"
         self._pinned = True
         self._launching = False
         self._drag_offset: Optional[QPoint] = None
-        self._group_collapsed: Dict[str, bool] = {}
+        raw_folded = prefs.get("group_collapsed")
+        self._group_collapsed: Dict[str, bool] = (
+            {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
+        )
+        raw_recent = prefs.get("recent_tools")
+        if preview_mode:
+            self._recent_ids: List[str] = [
+                tid for tid in ("output_dxf", "stretch_edge", "makedwg") if tid in self._tools_by_id
+            ][:_MAX_RECENT_TOOLS]
+        elif isinstance(raw_recent, list):
+            self._recent_ids = [
+                str(tid) for tid in raw_recent if str(tid) in self._tools_by_id
+            ][:_MAX_RECENT_TOOLS]
+        else:
+            self._recent_ids = []
 
         self.setWindowTitle(APP_TITLE_DOCK)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
@@ -172,11 +249,11 @@ class _DockWidget(QWidget):
         layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         layout.setSpacing(SPACING.sm)
 
-        # 1. 顶部品牌 + 操作按钮栏（可拖拽）
+        # 1. 顶部品牌 + 操作按钮栏（带松林绿识别顶边，可拖拽）
         top_card = QFrame(panel)
-        top_card.setProperty("card", True)
+        top_card.setProperty("headerCard", True)
         top_layout = QHBoxLayout(top_card)
-        top_layout.setContentsMargins(SPACING.sm, 6, 6, 6)
+        top_layout.setContentsMargins(10, 8, 8, 8)
         top_layout.setSpacing(6)
 
         pix = load_logo_pixmap(22)
@@ -210,7 +287,7 @@ class _DockWidget(QWidget):
 
         # 2. 即时搜索框
         self.search_input = QLineEdit(panel)
-        self.search_input.setPlaceholderText("搜索功能（如：单体 / dt）…")
+        self.search_input.setPlaceholderText("搜索功能…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._rebuild_groups)
         layout.addWidget(self.search_input)
@@ -239,17 +316,17 @@ class _DockWidget(QWidget):
         layout.addWidget(self.feedback_label)
 
         # 5. 底部 Genesis 连接状态条
-        status_card = QFrame(panel)
-        status_card.setProperty("card", True)
-        st_layout = QHBoxLayout(status_card)
-        st_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
+        self.status_card = QFrame(panel)
+        self.status_card.setProperty("card", True)
+        st_layout = QHBoxLayout(self.status_card)
+        st_layout.setContentsMargins(10, 7, 10, 7)
         st_layout.setSpacing(6)
 
-        self.status_dot = QLabel(status_card)
+        self.status_dot = QLabel(self.status_card)
         self.status_dot.setFixedSize(8, 8)
         st_layout.addWidget(self.status_dot)
 
-        self.status_text = QLabel("检测连接中…", status_card)
+        self.status_text = QLabel("检测连接中…", self.status_card)
         self.status_text.setProperty("role", "secondary")
         st_layout.addWidget(self.status_text, 1)
 
@@ -257,19 +334,23 @@ class _DockWidget(QWidget):
         btn_refresh.clicked.connect(self._refresh_connection_async)
         st_layout.addWidget(btn_refresh)
 
-        ver = QLabel(APP_VERSION, status_card)
-        ver.setProperty("role", "muted")
+        ver = QLabel(APP_VERSION, self.status_card)
+        ver.setProperty("badge", "neutral")
         st_layout.addWidget(ver)
 
-        layout.addWidget(status_card)
+        layout.addWidget(self.status_card)
         self._set_dot_color(COLORS.text_muted)
         return panel
 
     def _build_collapsed_panel(self) -> QWidget:
         panel = QWidget(self.shell)
         panel.setCursor(QCursor(Qt.PointingHandCursor))
+        panel.setStyleSheet(
+            f"background-color: {COLORS.bg_header_tint};"
+            f"border-top: 3px solid {COLORS.brand_primary};"
+        )
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(4, SPACING.sm, 4, SPACING.sm)
+        layout.setContentsMargins(4, 10, 4, 10)
         layout.setSpacing(SPACING.sm)
         layout.setAlignment(Qt.AlignHCenter)
 
@@ -278,6 +359,7 @@ class _DockWidget(QWidget):
             logo = QLabel(panel)
             logo.setPixmap(pix)
             logo.setAlignment(Qt.AlignCenter)
+            logo.setStyleSheet("background: transparent; border: none;")
             layout.addWidget(logo)
 
         self.btn_expand = self._make_icon_btn("«", "展开鑫盈通达工作台")
@@ -287,7 +369,8 @@ class _DockWidget(QWidget):
         vertical_text = QLabel("鑫\n盈\n通\n达\n\nC\nA\nM", panel)
         vertical_text.setAlignment(Qt.AlignCenter)
         vertical_text.setStyleSheet(
-            f"color: {COLORS.text_secondary}; font-weight: 700; font-size: 11px;"
+            f"color: {COLORS.brand_primary}; font-weight: 700; font-size: 11px;"
+            "background: transparent; border: none;"
         )
         layout.addWidget(vertical_text, 1)
 
@@ -321,9 +404,77 @@ class _DockWidget(QWidget):
             if widget is not None:
                 widget.deleteLater()
 
+    def _persist_prefs(self) -> None:
+        if self._preview_mode:
+            return
+        _save_dock_prefs(
+            {
+                "dock_side": self._dock_side,
+                "group_collapsed": self._group_collapsed,
+                "recent_tools": self._recent_ids[:_MAX_RECENT_TOOLS],
+            }
+        )
+
+    def _record_recent(self, tool_id: str) -> None:
+        if tool_id not in self._tools_by_id:
+            return
+        updated = [tool_id] + [tid for tid in self._recent_ids if tid != tool_id]
+        self._recent_ids = updated[:_MAX_RECENT_TOOLS]
+        self._persist_prefs()
+        if not self.search_input.text().strip():
+            self._rebuild_groups()
+
+    def _build_recent_card(self) -> Optional[QFrame]:
+        recent_tools = [
+            self._tools_by_id[tid]
+            for tid in self._recent_ids
+            if tid in self._tools_by_id and self._tools_by_id[tid].enabled
+        ]
+        if not recent_tools:
+            return None
+        card = QFrame(self.menu_container)
+        card.setProperty("card", True)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(10, 8, 10, 9)
+        layout.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("最近常用", card)
+        title.setProperty("role", "secondary")
+        title.setStyleSheet(
+            f"color: {COLORS.brand_primary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+            "background: transparent; border: none;"
+        )
+        hdr.addWidget(title)
+        hdr.addStretch(1)
+        layout.addLayout(hdr)
+
+        chips = QHBoxLayout()
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(6)
+        for tool in recent_tools:
+            btn = QPushButton(tool.name, card)
+            btn.setProperty("variant", "recentChip")
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            tip_parts = [f"{tool.name} {tool.badge}".strip()]
+            if tool.description:
+                tip_parts.append(tool.description)
+            btn.setToolTip("\n".join(tip_parts))
+            btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
+            chips.addWidget(btn)
+        chips.addStretch(1)
+        layout.addLayout(chips)
+        return card
+
     def _rebuild_groups(self) -> None:
         self._clear_layout(self.menu_layout)
         keyword = self.search_input.text().strip().lower()
+
+        if not keyword:
+            recent_card = self._build_recent_card()
+            if recent_card is not None:
+                self.menu_layout.addWidget(recent_card)
 
         grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
         for tool in self._tools:
@@ -370,9 +521,11 @@ class _DockWidget(QWidget):
 
     def _toggle_group(self, group_name: str) -> None:
         self._group_collapsed[group_name] = not self._group_collapsed.get(group_name, False)
+        self._persist_prefs()
         self._rebuild_groups()
 
     def _on_click_tool(self, tool: DockToolItem) -> None:
+        self._record_recent(tool.tool_id)
         if self._preview_mode:
             if tool.tool_id == "makedwg":
                 self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
@@ -398,6 +551,10 @@ class _DockWidget(QWidget):
             if tool.tool_id == "output_drl":
                 self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
                 OutputDrlWindow(_PreviewOutputDrlService(), parent=self).show()
+                return
+            if tool.tool_id == "stretch_edge":
+                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
+                StretchEdgeWindow(_PreviewStretchEdgeService(), parent=self).show()
                 return
             if tool.tool_id == "align_frame":
                 self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
@@ -439,9 +596,10 @@ class _DockWidget(QWidget):
     def _show_feedback(self, text: str, is_error: bool) -> None:
         bg = COLORS.status_danger_bg if is_error else COLORS.bg_selected
         fg = COLORS.status_danger_fg if is_error else COLORS.brand_primary
+        bd = COLORS.status_danger_border if is_error else COLORS.border_brand
         self.feedback_label.setStyleSheet(
-            f"background-color: {bg}; color: {fg};"
-            f"border-radius: {RADII.control}px; padding: 6px 8px; font-size: {FONTS.small_size}px;"
+            f"background-color: {bg}; color: {fg}; border: 1px solid {bd};"
+            f"border-radius: {RADII.control}px; padding: 6px 10px; font-size: {FONTS.small_size}px;"
         )
         self.feedback_label.setText(text)
         self.feedback_label.setVisible(True)
@@ -459,7 +617,14 @@ class _DockWidget(QWidget):
     def _apply_connection_status(self, status: GenesisConnectionStatus) -> None:
         color = COLORS.brand_accent if status.connected else COLORS.text_muted
         self._set_dot_color(color)
-        self.status_text.setText(status.message or ("Genesis 已连接" if status.connected else "未连接"))
+        if status.connected:
+            self.status_card.setStyleSheet(
+                f"QFrame {{ background-color: {COLORS.bg_header_tint};"
+                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.card}px; }}"
+            )
+        else:
+            self.status_card.setStyleSheet("")
+        self.status_text.setText(status.message or ("已连接" if status.connected else "未连接"))
         self.status_text.setToolTip(status.session_id or status.message)
 
     def _set_dot_color(self, color: str) -> None:
@@ -492,6 +657,7 @@ class _DockWidget(QWidget):
 
     def _on_switch_side(self) -> None:
         self._dock_side = "left" if self._dock_side == "right" else "right"
+        self._persist_prefs()
         self._apply_geometry()
 
     def _on_toggle_pin(self, checked: bool) -> None:
@@ -528,6 +694,7 @@ class _DockWidget(QWidget):
                 geo = screen.availableGeometry()
                 center_x = self.x() + self.width() // 2
                 self._dock_side = "left" if center_x < geo.x() + geo.width() // 2 else "right"
+                self._persist_prefs()
                 self._apply_geometry()
             event.accept()
             return
@@ -561,7 +728,7 @@ class _PreviewDockService:
         return GenesisConnectionStatus(
             connected=True,
             session_id="preview@local",
-            message="预览模式 · Genesis 已模拟连接",
+            message="已连接（预览）",
         )
 
     def launch_tool(self, tool_id: str) -> DockLaunchResult:

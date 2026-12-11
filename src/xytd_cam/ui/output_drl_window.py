@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
 
 from .base_dialog import (
     BaseToolDialog,
+    SegmentedControl,
     ToggleOptionRow,
     make_checkbox_badge,
     make_layer_type_badge,
@@ -64,7 +65,7 @@ def format_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) 
 
 
 class _DrlLayerRow(QFrame):
-    """钻带输出图层勾选行。"""
+    """钻带输出图层勾选行（含左侧松绿选中/悬停指示条）。"""
 
     def __init__(
         self,
@@ -76,19 +77,25 @@ class _DrlLayerRow(QFrame):
         super().__init__(parent)
         self.layer = layer
         self._checked = checked
+        self._hovered = False
         self._on_toggle = on_toggle
         self.setObjectName("drlRow")
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(8, 6, 10, 6)
         row.setSpacing(SPACING.sm)
+
+        self._indicator = QLabel(self)
+        self._indicator.setFixedSize(3, 20)
+        row.addWidget(self._indicator)
 
         self._check_box = make_checkbox_badge(self)
         row.addWidget(self._check_box)
 
         name_lbl = QLabel(layer.name, self)
         name_lbl.setProperty("role", "mono")
+        name_lbl.setStyleSheet("background: transparent; border: none;")
         row.addWidget(name_lbl, 1)
 
         if layer.layer_type.lower() == "drill":
@@ -110,15 +117,27 @@ class _DrlLayerRow(QFrame):
     def _refresh(self) -> None:
         style_checkbox_badge(self._check_box, self._checked)
         if self._checked:
-            self.setStyleSheet(
-                f"QFrame#drlRow {{ background-color: {COLORS.bg_selected};"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = COLORS.bg_selected, COLORS.brand_primary
+        elif self._hovered:
+            bg, bar = COLORS.bg_hover, COLORS.border_brand
         else:
-            self.setStyleSheet(
-                f"QFrame#drlRow {{ background-color: transparent;"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = "transparent", "transparent"
+        self.setStyleSheet(
+            f"QFrame#drlRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+        )
+        self._indicator.setStyleSheet(
+            f"background-color: {bar}; border-radius: 2px; border: none;"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -159,7 +178,7 @@ class _OutputDrlDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "钻带输出",
-            f"{BRAND_NAME} · Excellon NC (mm)",
+            "Excellon NC · mm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -212,6 +231,7 @@ class _OutputDrlDialog(BaseToolDialog):
             ("清空", self._clear_selection),
         ):
             btn = QPushButton(label, card)
+            btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
@@ -272,10 +292,12 @@ class _OutputDrlDialog(BaseToolDialog):
 
         preset_row = QHBoxLayout()
         preset_row.setSpacing(6)
-        btn_orig = QPushButton("原大 (1.0000)", opt_card)
+        btn_orig = QPushButton("原大 1.0000", opt_card)
+        btn_orig.setProperty("variant", "pill")
         btn_orig.setCursor(QCursor(Qt.PointingHandCursor))
         btn_orig.clicked.connect(lambda: self._apply_preset(1.0, 1.0))
-        btn_common = QPushButton("常用涨缩 (X+1.0 / Y+3.0)", opt_card)
+        btn_common = QPushButton("常用 X+1.0 / Y+3.0", opt_card)
+        btn_common.setProperty("variant", "pill")
         btn_common.setCursor(QCursor(Qt.PointingHandCursor))
         btn_common.clicked.connect(lambda: self._apply_preset(1.0001, 1.0003))
         preset_row.addWidget(btn_orig)
@@ -285,9 +307,10 @@ class _OutputDrlDialog(BaseToolDialog):
         ang_row = QHBoxLayout()
         ang_lbl = QLabel("旋转角度", opt_card)
         ang_lbl.setProperty("role", "secondary")
-        self.angle_combo = QComboBox(opt_card)
-        for deg in (0, 90, 180, 270):
-            self.angle_combo.addItem(f"{deg}°", deg)
+        self.angle_combo = SegmentedControl(
+            (("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)),
+            opt_card,
+        )
         ang_row.addWidget(ang_lbl)
         ang_row.addWidget(self.angle_combo, 1)
         opt_layout.addLayout(ang_row)
@@ -385,10 +408,13 @@ class _OutputDrlDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.style().unpolish(self.count_label)
+        self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
-            self.status_label.setText("请选择要导出的钻孔层" if count == 0 else f"已选 {count} 个图层")
+            self.status_label.setText("")
 
     def get_selected_layers(self) -> Tuple[str, ...]:
         return tuple(layer.name for layer in self._layers if layer.name in self._selected)
@@ -413,7 +439,7 @@ class _OutputDrlDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("导出中…" if busy else "导出钻带")
-        self.status_label.setText(text or ("正在导出…" if busy else "就绪"))
+        self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
     def _on_export(self) -> None:
@@ -449,12 +475,12 @@ class _OutputDrlDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "导出失败")
-            QMessageBox.critical(self, "导出失败", str(exc))
+            self.show_error("导出失败", str(exc))
             return
 
         self._set_busy(False, result.message or "导出完成")
         if not result.ok:
-            QMessageBox.critical(self, "导出失败", result.message or "钻带导出失败。")
+            self.show_error("导出失败", result.message or "钻带导出失败。")
             return
 
         count = len(result.exported_files) or len(selected)

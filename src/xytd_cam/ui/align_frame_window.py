@@ -102,7 +102,7 @@ class _AlignFrameDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "模板框对齐",
-            f"{BRAND_NAME} · {module_version('align_frame')} · 高度对齐 / 规格文字 / 顶边打散",
+            "高度对齐 · 规格文字 · 顶边打散",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -361,16 +361,16 @@ class _AlignFrameDialog(BaseToolDialog):
         ctx = self._context
         if ctx.error_message:
             text = ctx.error_message
-            bg, fg, border = COLORS.status_danger_bg, COLORS.status_danger_fg, "#FECACA"
+            bg, fg, border = COLORS.status_danger_bg, COLORS.status_danger_fg, COLORS.status_danger_border
         elif ctx.warning_message:
             text = ctx.warning_message
-            bg, fg, border = COLORS.status_warn_bg, COLORS.status_warn_fg, "#FDE68A"
+            bg, fg, border = COLORS.status_warn_bg, COLORS.status_warn_fg, COLORS.status_warn_border
         elif ctx.already_aligned and not self._has_spec_layers and not self._has_break_layers:
             text = "模板框高度已对齐，且未检测到待处理的模板文字，无需操作。"
-            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, "#BBF7D0"
+            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, COLORS.status_success_border
         elif ctx.already_aligned:
             text = "模板框高度已与当前 PNL 一致（跳过高度移动），仍可直接执行下方勾选的文字更新与打散。"
-            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, "#BBF7D0"
+            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, COLORS.status_success_border
         else:
             return None
 
@@ -443,10 +443,8 @@ class _AlignFrameDialog(BaseToolDialog):
             self.status_label.setText("检查未通过，无法执行")
         elif not can:
             self.status_label.setText("当前无需执行任何操作")
-        elif self._context.already_aligned:
-            self.status_label.setText("高度已对齐，将仅执行已勾选的文字处理")
         else:
-            self.status_label.setText("检测就绪，确认后执行")
+            self.status_label.setText("")
 
     def _build_request(self) -> AlignFrameRequest:
         pcs = int(self.pcs_spin.value()) if hasattr(self, "pcs_spin") else self._context.detected_pcs
@@ -473,7 +471,7 @@ class _AlignFrameDialog(BaseToolDialog):
             self.btn_ok.setEnabled(self._can_run())
             self.btn_ok.setText("执行中…" if busy else self._ok_button_label())
         self.btn_cancel.setEnabled(not busy)
-        self.status_label.setText(text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_confirm(self) -> None:
@@ -485,12 +483,12 @@ class _AlignFrameDialog(BaseToolDialog):
             result = self._service.run(req)
         except Exception as exc:
             self._set_busy(False, "执行失败")
-            QMessageBox.critical(self, "执行失败", str(exc))
+            self.show_error("执行失败", str(exc))
             return
 
         self._set_busy(False, result.message or "完成")
         if not result.ok:
-            QMessageBox.critical(self, "执行失败", result.message or "模板框对齐失败。")
+            self.show_error("执行失败", result.message or "模板框对齐失败。")
             return
         self.accept()
 

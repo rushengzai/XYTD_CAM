@@ -27,6 +27,7 @@ from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
 
 from .base_dialog import (
     BaseToolDialog,
+    SegmentedControl,
     ToggleOptionRow,
     is_bottom_layer,
     is_solder_mask_layer,
@@ -59,7 +60,7 @@ __all__ = [
 
 
 class _DxfLayerRow(QFrame):
-    """支持勾选与单独镜像切换的 DXF 图层行。"""
+    """支持勾选、悬停反馈、左侧松绿激活条与单独镜像切换的 DXF 图层行。"""
 
     def __init__(
         self,
@@ -74,20 +75,26 @@ class _DxfLayerRow(QFrame):
         self.layer = layer
         self._checked = checked
         self._mirror = mirror
+        self._hovered = False
         self._on_toggle_select = on_toggle_select
         self._on_toggle_mirror = on_toggle_mirror
         self.setObjectName("dxfRow")
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(8, 6, 10, 6)
         row.setSpacing(SPACING.sm)
+
+        self._indicator = QLabel(self)
+        self._indicator.setFixedSize(3, 20)
+        row.addWidget(self._indicator)
 
         self._check_box = make_checkbox_badge(self)
         row.addWidget(self._check_box)
 
         name_lbl = QLabel(layer.name, self)
         name_lbl.setProperty("role", "mono")
+        name_lbl.setStyleSheet("background: transparent; border: none;")
         row.addWidget(name_lbl, 1)
 
         type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
@@ -96,6 +103,7 @@ class _DxfLayerRow(QFrame):
 
         self._mirror_btn = QPushButton(self)
         self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
         self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
         row.addWidget(self._mirror_btn)
 
@@ -109,22 +117,27 @@ class _DxfLayerRow(QFrame):
     def _refresh(self) -> None:
         style_checkbox_badge(self._check_box, self._checked)
         if self._checked:
-            self.setStyleSheet(
-                f"QFrame#dxfRow {{ background-color: {COLORS.bg_selected};"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg = COLORS.bg_selected
+            bar = COLORS.brand_primary
+        elif self._hovered:
+            bg = COLORS.bg_hover
+            bar = COLORS.border_brand
         else:
-            self.setStyleSheet(
-                f"QFrame#dxfRow {{ background-color: transparent;"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg = "transparent"
+            bar = "transparent"
+        self.setStyleSheet(
+            f"QFrame#dxfRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+        )
+        self._indicator.setStyleSheet(
+            f"background-color: {bar}; border-radius: 2px; border: none;"
+        )
 
         if self._mirror:
             self._mirror_btn.setText("镜像")
             self._mirror_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.status_purple_bg};"
-                f"color: {COLORS.status_purple_fg}; border: 1px solid #D8B4FE;"
-                f"border-radius: {RADII.badge}px; padding: 2px 8px;"
+                f"color: {COLORS.status_purple_fg}; border: 1px solid {COLORS.status_purple_border};"
+                f"border-radius: 11px; padding: 2px 10px;"
                 f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
             )
         else:
@@ -132,9 +145,19 @@ class _DxfLayerRow(QFrame):
             self._mirror_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.bg_subtle};"
                 f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: {RADII.badge}px; padding: 2px 8px;"
+                f"border-radius: 11px; padding: 2px 10px;"
                 f"font-size: {FONTS.small_size}px; }}"
             )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -175,7 +198,7 @@ class _OutputDxfDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "DXF 输出",
-            f"{BRAND_NAME} · AutoCAD 2002 (mm)",
+            "AutoCAD 2002 · mm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -206,7 +229,7 @@ class _OutputDxfDialog(BaseToolDialog):
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
-        title = QLabel("导出图层（点击右侧按钮切换镜像）", card)
+        title = QLabel("导出图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
         self.count_label.setProperty("badge", "neutral")
@@ -229,6 +252,7 @@ class _OutputDxfDialog(BaseToolDialog):
             ("清空", self._clear_selection),
         ):
             btn = QPushButton(label, card)
+            btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
@@ -273,11 +297,13 @@ class _OutputDxfDialog(BaseToolDialog):
         opt_layout.addLayout(p_row)
 
         m_row = QHBoxLayout()
+        m_row.setSpacing(SPACING.sm)
         m_lbl = QLabel("文件模式", opt_card)
         m_lbl.setProperty("role", "secondary")
-        self.mode_combo = QComboBox(opt_card)
-        self.mode_combo.addItem("每层单独文件", "multiple")
-        self.mode_combo.addItem("合并为单文件", "single")
+        self.mode_combo = SegmentedControl(
+            (("每层单独", "multiple"), ("合并单文件", "single")),
+            opt_card,
+        )
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.mode_combo, 1)
         opt_layout.addLayout(m_row)
@@ -300,13 +326,14 @@ class _OutputDxfDialog(BaseToolDialog):
 
         self.scale_preview_label = QLabel("", opt_card)
         self.scale_preview_label.setWordWrap(True)
+        self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
         opt_layout.addWidget(self.scale_preview_label)
         self._refresh_scale_preview()
 
         self.opt_preprocess = ToggleOptionRow(
             "轮廓预处理",
-            "自动转轮廓并去重",
             checked=True,
+            tooltip="自动按子 Step 转轮廓并去重后再导出",
             parent=opt_card,
         )
         opt_layout.addWidget(self.opt_preprocess)
@@ -377,27 +404,30 @@ class _OutputDxfDialog(BaseToolDialog):
     def _refresh_scale_preview(self) -> None:
         x_scale = float(self.x_scale_spin.value())
         y_scale = float(self.y_scale_spin.value())
+        active = is_scale_active(x_scale, y_scale)
         suffix = build_dxf_output_suffix(x_scale, y_scale)
-        if is_scale_active(x_scale, y_scale):
-            self.scale_preview_label.setText(f"实体涨缩（Profile 中心）· 后缀 {suffix}")
+        self.scale_preview_label.setVisible(active)
+        if active:
+            self.scale_preview_label.setText(f"后缀 {suffix}")
             self.scale_preview_label.setStyleSheet(
-                f"color: {COLORS.brand_primary}; font-size: {FONTS.small_size}px;"
+                f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
+                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
+                f"padding: 4px 9px; font-size: {FONTS.small_size}px;"
                 f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
             )
         else:
-            self.scale_preview_label.setText(f"1:1 原尺寸 · 后缀 {suffix}")
-            self.scale_preview_label.setStyleSheet(
-                f"color: {COLORS.text_muted}; font-size: {FONTS.small_size}px;"
-                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif;"
-            )
+            self.scale_preview_label.setText("")
 
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.style().unpolish(self.count_label)
+        self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
-            self.status_label.setText("请选择要导出的图层" if count == 0 else f"已选 {count} 个图层")
+            self.status_label.setText("")
 
     def get_selected_options(self) -> Tuple[DxfLayerOption, ...]:
         return tuple(
@@ -426,7 +456,7 @@ class _OutputDxfDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("导出中…" if busy else "导出 DXF")
-        self.status_label.setText(text or ("正在导出…" if busy else "就绪"))
+        self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
     def _on_export(self) -> None:

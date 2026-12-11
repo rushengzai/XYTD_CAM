@@ -54,7 +54,7 @@ __all__ = [
 
 
 class _GerberLayerRow(QFrame):
-    """支持勾选、镜像切换、正/负片切换与单独涨缩标注的 GBR 图层行。"""
+    """支持勾选、悬停指示条、镜像切换、正/负片切换与单独涨缩标注的 GBR 图层行。"""
 
     def __init__(
         self,
@@ -72,6 +72,7 @@ class _GerberLayerRow(QFrame):
         self._checked = checked
         self._option = option
         self._has_custom_scale = has_custom_scale
+        self._hovered = False
         self._on_toggle_select = on_toggle_select
         self._on_toggle_mirror = on_toggle_mirror
         self._on_toggle_polarity = on_toggle_polarity
@@ -79,14 +80,19 @@ class _GerberLayerRow(QFrame):
         self.setCursor(QCursor(Qt.PointingHandCursor))
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(8, 6, 10, 6)
         row.setSpacing(6)
+
+        self._indicator = QLabel(self)
+        self._indicator.setFixedSize(3, 20)
+        row.addWidget(self._indicator)
 
         self._check_box = make_checkbox_badge(self)
         row.addWidget(self._check_box)
 
         name_lbl = QLabel(layer.name, self)
         name_lbl.setProperty("role", "mono")
+        name_lbl.setStyleSheet("background: transparent; border: none;")
         row.addWidget(name_lbl, 1)
 
         self._scale_badge = QLabel("", self)
@@ -99,11 +105,13 @@ class _GerberLayerRow(QFrame):
 
         self._mirror_btn = QPushButton(self)
         self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
         self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
         row.addWidget(self._mirror_btn)
 
         self._polarity_btn = QPushButton(self)
         self._polarity_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self._polarity_btn.setToolTip("点击切换正片 / 负片")
         self._polarity_btn.clicked.connect(lambda: self._on_toggle_polarity(self.layer.name))
         row.addWidget(self._polarity_btn)
 
@@ -118,15 +126,17 @@ class _GerberLayerRow(QFrame):
     def _refresh(self) -> None:
         style_checkbox_badge(self._check_box, self._checked)
         if self._checked:
-            self.setStyleSheet(
-                f"QFrame#gbrRow {{ background-color: {COLORS.bg_selected};"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = COLORS.bg_selected, COLORS.brand_primary
+        elif self._hovered:
+            bg, bar = COLORS.bg_hover, COLORS.border_brand
         else:
-            self.setStyleSheet(
-                f"QFrame#gbrRow {{ background-color: transparent;"
-                f"border-radius: {RADII.control}px; }}"
-            )
+            bg, bar = "transparent", "transparent"
+        self.setStyleSheet(
+            f"QFrame#gbrRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+        )
+        self._indicator.setStyleSheet(
+            f"background-color: {bar}; border-radius: 2px; border: none;"
+        )
 
         if self._has_custom_scale:
             self._scale_badge.setText(f"{self._option.x_scale:.4f}/{self._option.y_scale:.4f}")
@@ -138,8 +148,8 @@ class _GerberLayerRow(QFrame):
             self._mirror_btn.setText("镜像")
             self._mirror_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.status_purple_bg};"
-                f"color: {COLORS.status_purple_fg}; border: 1px solid #D8B4FE;"
-                f"border-radius: {RADII.badge}px; padding: 2px 7px;"
+                f"color: {COLORS.status_purple_fg}; border: 1px solid {COLORS.status_purple_border};"
+                f"border-radius: 11px; padding: 2px 9px;"
                 f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
             )
         else:
@@ -147,7 +157,7 @@ class _GerberLayerRow(QFrame):
             self._mirror_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.bg_subtle};"
                 f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: {RADII.badge}px; padding: 2px 7px;"
+                f"border-radius: 11px; padding: 2px 9px;"
                 f"font-size: {FONTS.small_size}px; }}"
             )
 
@@ -155,8 +165,8 @@ class _GerberLayerRow(QFrame):
             self._polarity_btn.setText("负片")
             self._polarity_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.status_warn_bg};"
-                f"color: {COLORS.status_warn_fg}; border: 1px solid #FCD34D;"
-                f"border-radius: {RADII.badge}px; padding: 2px 7px;"
+                f"color: {COLORS.status_warn_fg}; border: 1px solid {COLORS.status_warn_border};"
+                f"border-radius: 11px; padding: 2px 9px;"
                 f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
             )
         else:
@@ -164,9 +174,19 @@ class _GerberLayerRow(QFrame):
             self._polarity_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.bg_subtle};"
                 f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: {RADII.badge}px; padding: 2px 7px;"
+                f"border-radius: 11px; padding: 2px 9px;"
                 f"font-size: {FONTS.small_size}px; }}"
             )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -209,7 +229,7 @@ class _OutputGerberDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "输出 GBR",
-            f"{BRAND_NAME} · Gerber 274X (mm)",
+            "Gerber 274X · mm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -241,7 +261,7 @@ class _OutputGerberDialog(BaseToolDialog):
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
-        title = QLabel("导出图层（支持逐层镜像与正/负片）", card)
+        title = QLabel("导出图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
         self.count_label.setProperty("badge", "neutral")
@@ -265,6 +285,7 @@ class _OutputGerberDialog(BaseToolDialog):
             ("清空", self._clear_selection),
         ):
             btn = QPushButton(label, card)
+            btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
@@ -331,14 +352,10 @@ class _OutputGerberDialog(BaseToolDialog):
         scale_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(scale_row)
 
-        scale_tip = QLabel("导出时直接生效；若需单层不同涨缩，可先勾选后点下方固定。", opt_card)
-        scale_tip.setWordWrap(True)
-        scale_tip.setProperty("role", "muted")
-        opt_layout.addWidget(scale_tip)
-
         scale_btn_row = QHBoxLayout()
         scale_btn_row.setSpacing(6)
         self.btn_pin_scale = QPushButton("固定到已选层", opt_card)
+        self.btn_pin_scale.setToolTip("导出时默认应用上方涨缩；需单层差异涨缩时可勾选后点此固定")
         self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
@@ -470,10 +487,13 @@ class _OutputGerberDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.style().unpolish(self.count_label)
+        self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
-            self.status_label.setText("请选择要导出的图层" if count == 0 else f"已选 {count} 个图层")
+            self.status_label.setText("")
 
     def get_selected_options(self) -> Tuple[GerberLayerOption, ...]:
         global_sx = round(float(self.x_scale_spin.value()), 4)
@@ -512,7 +532,7 @@ class _OutputGerberDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("导出中…" if busy else "导出 GBR")
-        self.status_label.setText(text or ("正在导出…" if busy else "就绪"))
+        self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
     def _on_export(self) -> None:
@@ -541,12 +561,12 @@ class _OutputGerberDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "导出失败")
-            QMessageBox.critical(self, "导出失败", str(exc))
+            self.show_error("导出失败", str(exc))
             return
 
         self._set_busy(False, result.message or "导出完成")
         if not result.ok:
-            QMessageBox.critical(self, "导出失败", result.message or "GBR 导出失败。")
+            self.show_error("导出失败", result.message or "GBR 导出失败。")
             return
 
         count = len(result.exported_files) or len(selected)

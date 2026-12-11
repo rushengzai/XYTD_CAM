@@ -101,7 +101,7 @@ class _RecorderDialog(BaseToolDialog):
 
     def _build_recorder_header(self) -> QFrame:
         card = QFrame(self)
-        card.setProperty("card", True)
+        card.setProperty("headerCard", True)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -118,7 +118,7 @@ class _RecorderDialog(BaseToolDialog):
         col.setSpacing(2)
         title = QLabel("Genesis 需求采集器", card)
         title.setProperty("role", "pageTitle")
-        sub = QLabel(f"{BRAND_NAME} · {RECORDER_VERSION} · 演示一遍自动生成需求包", card)
+        sub = QLabel(f"{RECORDER_VERSION} · 录制并生成需求包", card)
         sub.setProperty("role", "muted")
         col.addWidget(title)
         col.addWidget(sub)
@@ -146,7 +146,7 @@ class _RecorderDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
-        title = QLabel("需求说明（选填，随时可修改）", card)
+        title = QLabel("需求说明", card)
         title.setProperty("role", "sectionTitle")
         layout.addWidget(title)
 
@@ -264,7 +264,7 @@ class _RecorderDialog(BaseToolDialog):
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("就绪", self)
+        self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
         footer.addWidget(self.status_label)
         footer.addStretch(1)
@@ -342,7 +342,7 @@ class _RecorderDialog(BaseToolDialog):
             self.state_badge.setText(f"● 录制中 {_format_duration(snap.elapsed_seconds)}")
             self.state_badge.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid #FECACA; border-radius: {RADII.badge}px;"
+                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.badge}px;"
                 f"padding: 3px 8px; font-size: {FONTS.small_size}px; font-weight: 700;"
             )
             if snap.recent_commands:
@@ -405,7 +405,7 @@ class _RecorderDialog(BaseToolDialog):
         try:
             self._service.start_recording(self._log_dir)
         except Exception as exc:
-            QMessageBox.critical(self, "无法开始录制", str(exc))
+            self.show_error("无法开始录制", str(exc))
             return
 
         self._recording = True
@@ -469,7 +469,7 @@ class _RecorderDialog(BaseToolDialog):
 
         if not result.ok:
             self.status_label.setText("打包失败")
-            QMessageBox.critical(self, "打包失败", result.message or "导出需求采集包失败。")
+            self.show_error("打包失败", result.message or "导出需求采集包失败。")
             return
 
         self.status_label.setText(

@@ -59,7 +59,7 @@ def _style_choice_button(btn: QPushButton, active: bool) -> None:
     if active:
         btn.setStyleSheet(
             f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
-            f"border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.control}px;"
+            f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px;"
             "padding: 6px 12px; font-weight: 600;"
         )
     else:
@@ -118,7 +118,7 @@ class _StretchEdgeDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "批量拉边",
-            f"当前工作层 {self._context.work_layer or '未检测'}",
+            "",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -203,11 +203,9 @@ class _StretchEdgeDialog(BaseToolDialog):
         self.threshold_spin = _make_mm_spin(
             self.threshold_row_widget, low=0.05, high=50.0, default=1.0, step=0.1
         )
-        t_hint = QLabel("仅拉距离参考边 ≤ 此值且无遮挡的边", self.threshold_row_widget)
-        t_hint.setProperty("role", "muted")
+        self.threshold_spin.setToolTip("仅拉距离参考边 ≤ 此值且无相邻框遮挡的边")
         t_row.addWidget(t_lbl)
-        t_row.addWidget(self.threshold_spin)
-        t_row.addWidget(t_hint, 1)
+        t_row.addWidget(self.threshold_spin, 1)
         layout.addWidget(self.threshold_row_widget)
 
         # 1b. 手动指定方位边行
@@ -272,9 +270,6 @@ class _StretchEdgeDialog(BaseToolDialog):
 
     def _apply_context(self, context: StretchEdgeContext) -> None:
         self._context = context
-        sub = getattr(self, "_header_subtitle_label", None)
-        if sub is not None:
-            sub.setText(f"当前工作层 {context.work_layer or '未检测'}")
 
         self.work_layer_badge.setText(context.work_layer or "未检测")
         self.box_count_badge.setText(f"已选 {context.selected_box_count} 个闭合框")
@@ -317,7 +312,7 @@ class _StretchEdgeDialog(BaseToolDialog):
     def _show_alert(self, text: str, *, danger: bool) -> None:
         bg = COLORS.status_danger_bg if danger else COLORS.status_warn_bg
         fg = COLORS.status_danger_fg if danger else COLORS.status_warn_fg
-        border = "#FCA5A5" if danger else "#FCD34D"
+        border = COLORS.status_danger_border if danger else COLORS.status_warn_border
         self.alert_frame.setStyleSheet(
             f"background-color: {bg}; border: 1px solid {border}; border-radius: {RADII.control}px;"
         )
@@ -436,10 +431,7 @@ class _StretchEdgeDialog(BaseToolDialog):
             reason = "无基准模式下推拉增量须大于 0"
 
         self.btn_ok.setEnabled(can_run)
-        if can_run:
-            self.status_label.setText(f"就绪 · 将处理 {self._context.selected_box_count} 个闭合框")
-        else:
-            self.status_label.setText(reason)
+        self.status_label.setText("" if can_run else reason)
 
     def _set_busy(self, busy: bool, status_text: str = "") -> None:
         self._busy = busy
@@ -462,7 +454,7 @@ class _StretchEdgeDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy)
             self.btn_ok.setText("执行中…" if busy else "执行拉边")
-        self.status_label.setText(status_text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(status_text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_confirm(self) -> None:

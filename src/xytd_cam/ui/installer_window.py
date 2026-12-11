@@ -116,7 +116,7 @@ class _InstallerDialog(BaseToolDialog):
 
     def _build_setup_header(self) -> QFrame:
         card = QFrame(self)
-        card.setProperty("card", True)
+        card.setProperty("headerCard", True)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -133,7 +133,7 @@ class _InstallerDialog(BaseToolDialog):
         col.setSpacing(2)
         title = QLabel(f"{self._context.app_name} 一键安装", card)
         title.setProperty("role", "pageTitle")
-        sub = QLabel(f"{BRAND_NAME} · {self._context.version} · Genesis 快捷键自动配置", card)
+        sub = QLabel(f"{self._context.version} · Genesis 快捷键自动配置", card)
         sub.setProperty("role", "muted")
         col.addWidget(title)
         col.addWidget(sub)
@@ -154,7 +154,7 @@ class _InstallerDialog(BaseToolDialog):
         layout.setSpacing(SPACING.sm)
 
         # 1. 程序安装目录
-        title1 = QLabel("程序安装目录（须纯英文无空格）", card)
+        title1 = QLabel("程序安装目录", card)
         title1.setProperty("role", "sectionTitle")
         layout.addWidget(title1)
 
@@ -205,7 +205,7 @@ class _InstallerDialog(BaseToolDialog):
         self.hotkey_banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.hotkey_banner.setStyleSheet(
             f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
-            f"border: 1px solid #BAE0FF; border-radius: {RADII.control}px;"
+            f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px;"
             f"padding: 8px 10px; font-size: {FONTS.small_size}px;"
         )
         if self._context.existing_f10_script and self._context.existing_f10_script != "xytd_dock.csh":
@@ -249,7 +249,7 @@ class _InstallerDialog(BaseToolDialog):
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("就绪", self)
+        self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
         footer.addWidget(self.status_label)
         footer.addStretch(1)
@@ -319,7 +319,7 @@ class _InstallerDialog(BaseToolDialog):
             if self.btn_ok is not None:
                 self.btn_ok.setEnabled(ready)
             self.btn_uninstall.setEnabled(self._genesis_valid)
-            self.status_label.setText("就绪，点击「一键安装」开始" if ready else "请先修正标红路径")
+            self.status_label.setText("" if ready else "请先修正标红路径")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
@@ -365,8 +365,7 @@ class _InstallerDialog(BaseToolDialog):
         self._worker = None
         self._set_busy(False, result.message or ("卸载完成" if uninstall else "安装完成"))
         if not result.ok:
-            QMessageBox.critical(
-                self,
+            self.show_error(
                 "卸载失败" if uninstall else "安装失败",
                 result.message or "操作未完成，请检查目录写入权限或以管理员身份运行。",
             )

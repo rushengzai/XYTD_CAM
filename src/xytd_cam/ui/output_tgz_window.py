@@ -65,7 +65,7 @@ class _OutputTgzDialog(BaseToolDialog):
 
         header, _ = self._build_header_card(
             "输出 TGZ",
-            f"{BRAND_NAME} · 归档 {self._context.archive_filename}",
+            f"归档 {self._context.archive_filename}",
             self._context.job,
         )
         root.addWidget(header)
@@ -99,14 +99,14 @@ class _OutputTgzDialog(BaseToolDialog):
 
         self.opt_overwrite = ToggleOptionRow(
             "覆盖同名 TGZ 文件",
-            "目标已存在时自动覆盖",
             checked=True,
+            tooltip="目标文件已存在时自动覆盖",
             parent=card,
         )
         self.opt_save_first = ToggleOptionRow(
-            "导出前先保存当前工单",
-            "防止未保存修改遗漏",
+            "导出前保存当前工单",
             checked=False,
+            tooltip="防止未保存修改遗漏",
             parent=card,
         )
         layout.addWidget(self.opt_overwrite)
@@ -122,7 +122,7 @@ class _OutputTgzDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy)
             self.btn_ok.setText("导出中…" if busy else "导出 TGZ")
-        self.status_label.setText(text or ("正在导出…" if busy else "就绪"))
+        self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
     def _on_export(self) -> None:
@@ -145,12 +145,12 @@ class _OutputTgzDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "导出失败")
-            QMessageBox.critical(self, "导出失败", str(exc))
+            self.show_error("导出失败", str(exc))
             return
 
         self._set_busy(False, result.message or "导出完成")
         if not result.ok:
-            QMessageBox.critical(self, "导出失败", result.message or "TGZ 导出失败。")
+            self.show_error("导出失败", result.message or "TGZ 导出失败。")
             return
 
         size_text = f"（{format_file_size(result.file_size_bytes)}）" if result.file_size_bytes > 0 else ""

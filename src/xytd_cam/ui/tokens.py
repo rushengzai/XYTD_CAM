@@ -1,4 +1,4 @@
-"""全局 UI Design Token 与 PyQt5 浅色清爽工作台 QSS 规范（单一真源）。"""
+"""全局 UI Design Token 与 PyQt5 护眼松绿精密工作台 QSS 规范（单一真源）。"""
 
 from __future__ import annotations
 
@@ -7,37 +7,46 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Colors:
-    bg_canvas: str = "#F4F6F9"
+    bg_canvas: str = "#F4F6F1"
     bg_surface: str = "#FFFFFF"
-    bg_subtle: str = "#EEF2F6"
-    bg_hover: str = "#F0F6FF"
-    bg_selected: str = "#E6F4FF"
-    border: str = "#E2E8F0"
-    border_strong: str = "#CBD5E1"
-    brand_primary: str = "#1677FF"
-    brand_hover: str = "#0958D9"
-    brand_pressed: str = "#003EB3"
-    brand_accent: str = "#16A34A"
-    text_primary: str = "#1E293B"
-    text_secondary: str = "#475569"
-    text_muted: str = "#94A3B8"
-    status_success_bg: str = "#DCFCE7"
-    status_success_fg: str = "#15803D"
-    status_info_bg: str = "#E0F2FE"
-    status_info_fg: str = "#0369A1"
-    status_warn_bg: str = "#FEF3C7"
-    status_warn_fg: str = "#B45309"
-    status_purple_bg: str = "#F3E8FF"
-    status_purple_fg: str = "#7E22CE"
-    status_danger_bg: str = "#FEE2E2"
-    status_danger_fg: str = "#B91C1C"
+    bg_header_tint: str = "#F7FAF5"
+    bg_subtle: str = "#EAEFE6"
+    bg_hover: str = "#EDF4EA"
+    bg_selected: str = "#E2F0E6"
+    border: str = "#DCE3D8"
+    border_strong: str = "#C1CDBE"
+    border_brand: str = "#9AC8AD"
+    brand_primary: str = "#1F6E43"
+    brand_hover: str = "#175835"
+    brand_pressed: str = "#114227"
+    brand_disabled: str = "#9BBFA9"
+    brand_accent: str = "#2E8B57"
+    accent_copper: str = "#B4692E"
+    text_primary: str = "#1C2A22"
+    text_secondary: str = "#4E5E54"
+    text_muted: str = "#7F8F85"
+    status_success_bg: str = "#E3F4E8"
+    status_success_fg: str = "#166534"
+    status_success_border: str = "#A7D7B7"
+    status_info_bg: str = "#E4F2F6"
+    status_info_fg: str = "#1E607A"
+    status_info_border: str = "#AAD3E1"
+    status_warn_bg: str = "#FBF0DE"
+    status_warn_fg: str = "#9A5518"
+    status_warn_border: str = "#E7C493"
+    status_purple_bg: str = "#F1EAF8"
+    status_purple_fg: str = "#6B3FA0"
+    status_purple_border: str = "#D2BBE8"
+    status_danger_bg: str = "#FDECEC"
+    status_danger_fg: str = "#B42318"
+    status_danger_border: str = "#F2B8B5"
 
 
 @dataclass(frozen=True)
 class Radii:
-    card: int = 10
-    control: int = 6
-    badge: int = 4
+    card: int = 14
+    control: int = 10
+    badge: int = 6
     pill: int = 999
 
 
@@ -69,20 +78,20 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V1.12"
-RECORDER_VERSION = "V1.1"
+APP_VERSION = "V1.13"
+RECORDER_VERSION = "V1.2"
 MODULE_VERSIONS = {
-    "makedwg": "V1.4",
-    "output_tgz": "V1.0",
-    "output_dxf": "V1.2",
-    "output_gerber": "V1.1",
-    "output_drl": "V1.1",
-    "fengbian_2l": "V1.0",
-    "fengbian_4l": "V1.0",
-    "align_frame": "V1.3",
-    "add_mark_smt": "V1.2",
-    "stretch_edge": "V1.1",
-    "endhole": "V1.0",
+    "makedwg": "V1.5",
+    "output_tgz": "V1.1",
+    "output_dxf": "V1.3",
+    "output_gerber": "V1.2",
+    "output_drl": "V1.2",
+    "fengbian_2l": "V1.1",
+    "fengbian_4l": "V1.1",
+    "align_frame": "V1.4",
+    "add_mark_smt": "V1.3",
+    "stretch_edge": "V1.2",
+    "endhole": "V1.1",
 }
 
 
@@ -92,7 +101,7 @@ def module_version(tool_id: str) -> str:
 
 
 def build_app_stylesheet(scale: float = 1.0) -> str:
-    """生成全局浅色工业工作台 QSS，所有色彩、圆角、字号均源自 Token 并支持按屏微调缩放。"""
+    """生成全局护眼松绿精密工作台 QSS，所有色彩、圆角、字号均源自 Token 并支持按屏微调缩放。"""
     c = COLORS
     r = RADII
     f = FONTS
@@ -118,15 +127,31 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QFrame[card="true"] {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border};
+        border-bottom: 2px solid #CFD9CC;
+        border-radius: {r.card}px;
+    }}
+    QFrame[headerCard="true"] {{
+        background-color: qlineargradient(
+            x1: 0, y1: 0, x2: 0, y2: 1,
+            stop: 0 {c.bg_header_tint}, stop: 1 {c.bg_surface}
+        );
+        border: 1px solid {c.border};
+        border-top: 3px solid {c.brand_primary};
+        border-bottom: 2px solid #CFD9CC;
         border-radius: {r.card}px;
     }}
     QFrame[dockShell="true"] {{
         background-color: {c.bg_canvas};
         border: 1px solid {c.border_strong};
-        border-radius: {r.card}px;
+        border-radius: 0px;
     }}
     QFrame[ruleBox="true"] {{
         background-color: {c.bg_canvas};
+        border: 1px solid {c.border};
+        border-radius: {r.control}px;
+    }}
+    QFrame[segmentedShell="true"] {{
+        background-color: {c.bg_subtle};
         border: 1px solid {c.border};
         border-radius: {r.control}px;
     }}
@@ -161,9 +186,9 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QLabel[badge="brand"] {{
         background-color: {c.bg_selected};
         color: {c.brand_primary};
-        border: 1px solid #BAE0FF;
+        border: 1px solid {c.border_brand};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-family: "{f.mono}", monospace;
         font-size: {small_px}px;
         font-weight: 600;
@@ -171,69 +196,78 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QLabel[badge="board"] {{
         background-color: {c.status_success_bg};
         color: {c.status_success_fg};
+        border: 1px solid {c.status_success_border};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLabel[badge="signal"] {{
         background-color: {c.status_info_bg};
         color: {c.status_info_fg};
+        border: 1px solid {c.status_info_border};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLabel[badge="mask"] {{
         background-color: {c.status_warn_bg};
         color: {c.status_warn_fg};
+        border: 1px solid {c.status_warn_border};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLabel[badge="mirror"] {{
         background-color: {c.status_purple_bg};
         color: {c.status_purple_fg};
+        border: 1px solid {c.status_purple_border};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLabel[badge="neutral"] {{
         background-color: {c.bg_subtle};
         color: {c.text_secondary};
+        border: 1px solid {c.border};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLabel[badge="planned"] {{
         background-color: {c.bg_subtle};
         color: {c.text_muted};
         border-radius: {r.badge}px;
-        padding: 2px 7px;
+        padding: 2px 8px;
         font-size: {small_px}px;
     }}
     QLineEdit, QComboBox, QDoubleSpinBox {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border};
         border-radius: {r.control}px;
-        padding: 6px 9px;
+        padding: 6px 10px;
         color: {c.text_primary};
         selection-background-color: {c.brand_primary};
+        selection-color: #FFFFFF;
     }}
     QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover {{
         border-color: {c.border_strong};
     }}
     QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {{
-        border-color: {c.brand_primary};
+        border: 1.5px solid {c.brand_primary};
+        background-color: {c.bg_surface};
     }}
     QComboBox::drop-down {{
         border: none;
-        width: 22px;
+        width: 24px;
     }}
     QComboBox QAbstractItemView {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
+        border-radius: {r.badge}px;
         selection-background-color: {c.bg_selected};
         selection-color: {c.brand_primary};
         outline: none;
+        padding: 3px;
     }}
     QPushButton {{
         background-color: {c.bg_surface};
@@ -261,7 +295,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         border: 1px solid {c.brand_primary};
         color: #FFFFFF;
         font-weight: 600;
-        padding: 8px 18px;
+        padding: 8px 20px;
     }}
     QPushButton[variant="primary"]:hover {{
         background-color: {c.brand_hover};
@@ -273,9 +307,58 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         border-color: {c.brand_pressed};
     }}
     QPushButton[variant="primary"]:disabled {{
-        background-color: #93C5FD;
-        border-color: #93C5FD;
+        background-color: {c.brand_disabled};
+        border-color: {c.brand_disabled};
         color: #FFFFFF;
+    }}
+    QPushButton[variant="pill"] {{
+        background-color: {c.bg_subtle};
+        border: 1px solid {c.border};
+        border-radius: 13px;
+        padding: 4px 12px;
+        color: {c.text_secondary};
+        font-size: {small_px}px;
+        font-weight: 500;
+    }}
+    QPushButton[variant="pill"]:hover {{
+        background-color: {c.bg_selected};
+        border-color: {c.border_brand};
+        color: {c.brand_primary};
+    }}
+    QPushButton[variant="pill"]:pressed {{
+        background-color: {c.status_success_bg};
+    }}
+    QPushButton[variant="recentChip"] {{
+        background-color: {c.bg_header_tint};
+        border: 1px solid {c.border_brand};
+        border-radius: 12px;
+        padding: 4px 10px;
+        color: {c.brand_primary};
+        font-size: {small_px}px;
+        font-weight: 600;
+    }}
+    QPushButton[variant="recentChip"]:hover {{
+        background-color: {c.bg_selected};
+        border-color: {c.brand_primary};
+    }}
+    QPushButton[variant="segment"] {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        padding: 5px 10px;
+        color: {c.text_secondary};
+        font-size: {small_px}px;
+        font-weight: 500;
+    }}
+    QPushButton[variant="segment"]:hover {{
+        color: {c.text_primary};
+        background-color: {c.bg_hover};
+    }}
+    QPushButton[variant="segment"][active="true"] {{
+        background-color: {c.bg_surface};
+        border: 1px solid {c.border_brand};
+        color: {c.brand_primary};
+        font-weight: 700;
     }}
     QPushButton[variant="ghost"] {{
         background-color: transparent;
@@ -285,33 +368,34 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="ghost"]:hover {{
         background-color: {c.bg_subtle};
-        color: {c.text_primary};
+        color: {c.brand_primary};
     }}
     QPushButton[variant="icon"] {{
         background-color: transparent;
         border: 1px solid transparent;
-        border-radius: {r.control}px;
+        border-radius: 8px;
         color: {c.text_secondary};
         padding: 0px;
         font-size: {icon_px}px;
     }}
     QPushButton[variant="icon"]:hover {{
         background-color: {c.bg_subtle};
-        color: {c.text_primary};
+        color: {c.brand_primary};
     }}
     QPushButton[variant="icon"][checked="true"],
     QPushButton[variant="pin"]:checked {{
         background-color: {c.bg_selected};
-        border: 1px solid #91CAFF;
+        border: 1px solid {c.border_brand};
         color: {c.brand_primary};
     }}
     QPushButton[variant="pin"] {{
         background-color: {c.bg_subtle};
         border: 1px solid {c.border};
-        border-radius: {r.control}px;
+        border-radius: 13px;
         color: {c.text_secondary};
-        padding: 5px 10px;
+        padding: 5px 12px;
         font-size: {small_px}px;
+        font-weight: 500;
     }}
     QPushButton[variant="pin"]:hover {{
         border-color: {c.brand_primary};
@@ -320,7 +404,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QPushButton[variant="groupHeader"] {{
         background-color: transparent;
         border: none;
-        border-radius: {r.control}px;
+        border-radius: 8px;
         color: {c.text_secondary};
         font-size: {small_px}px;
         font-weight: 700;
@@ -329,7 +413,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="groupHeader"]:hover {{
         background-color: {c.bg_subtle};
-        color: {c.text_primary};
+        color: {c.brand_primary};
     }}
     QPushButton[variant="toolItem"] {{
         background-color: {c.bg_surface};
@@ -342,11 +426,12 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="toolItem"]:hover {{
         background-color: {c.bg_hover};
-        border-color: {c.brand_primary};
+        border-color: {c.border_brand};
         color: {c.brand_primary};
     }}
     QPushButton[variant="toolItem"]:pressed {{
         background-color: {c.bg_selected};
+        border-color: {c.brand_primary};
     }}
     QPushButton[variant="toolItem"]:disabled {{
         background-color: {c.bg_canvas};
@@ -377,16 +462,16 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QScrollBar:vertical {{
         background: transparent;
-        width: 8px;
-        margin: 2px 0px;
+        width: 7px;
+        margin: 3px 0px;
     }}
     QScrollBar::handle:vertical {{
-        background: #CBD5E1;
-        border-radius: 4px;
+        background: #C4D0C0;
+        border-radius: 3px;
         min-height: 28px;
     }}
     QScrollBar::handle:vertical:hover {{
-        background: #94A3B8;
+        background: #9DB298;
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -398,7 +483,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         color: #FFFFFF;
         border: none;
         border-radius: {r.badge}px;
-        padding: 5px 9px;
+        padding: 6px 10px;
         font-size: {small_px}px;
     }}
     """

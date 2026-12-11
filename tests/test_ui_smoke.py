@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,6 +19,8 @@ from xytd_cam.ui.align_frame_window import (
 )
 from xytd_cam.ui.base_dialog import (
     LAYER_NAME_BADGES,
+    AnimatedSwitch,
+    SegmentedControl,
     build_error_dialog,
     is_bottom_layer,
     is_solder_mask_layer,
@@ -24,7 +28,12 @@ from xytd_cam.ui.base_dialog import (
     resolve_log_dir,
 )
 from xytd_cam.ui.contracts import LayerMeta, OutputDxfRequest
-from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
+from xytd_cam.ui.dock_window import (
+    DockWindow,
+    _PreviewDockService,
+    _load_dock_prefs,
+    _save_dock_prefs,
+)
 from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
 from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
 from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
@@ -131,9 +140,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dxf.dialog.x_scale_spin.decimals(), 4)
         self.assertEqual(dxf.dialog.y_scale_spin.decimals(), 4)
         self.assertAlmostEqual(dxf.dialog.x_scale_spin.singleStep(), 0.0001, places=6)
-        self.assertIn(".dxf", dxf.dialog.scale_preview_label.text())
+        self.assertTrue(dxf.dialog.scale_preview_label.isHidden())
 
         dxf.dialog.y_scale_spin.setValue(1.0002)
+        self.assertFalse(dxf.dialog.scale_preview_label.isHidden())
         self.assertIn("_X+0.0Y+2.0.dxf", dxf.dialog.scale_preview_label.text())
         dxf.dialog.x_scale_spin.setValue(0.9995)
         dxf.dialog.y_scale_spin.setValue(1.0003)
@@ -268,6 +278,43 @@ class UiSmokeTests(unittest.TestCase):
         # 切换到未选中图元的 step 时自动禁用
         dlg.step_combo.setCurrentText("pnl")
         self.assertFalse(dlg.btn_ok.isEnabled())
+
+    def test_animated_switch_and_segmented_control(self):
+        sw = AnimatedSwitch(checked=False)
+        self.assertFalse(sw.is_checked())
+        sw.set_checked(True, animate=False)
+        self.assertTrue(sw.is_checked())
+        sw.grab()  # 验证 QPainter 自绘无报错
+        sw.close()
+
+        seg = SegmentedControl((("选项A", "a"), ("选项B", "b"), ("选项C", "c")))
+        received = []
+        seg.changed.connect(received.append)
+        self.assertEqual(seg.currentData(), "a")
+        seg.setCurrentData("c")
+        self.assertEqual(seg.currentIndex(), 2)
+        self.assertEqual(seg.currentData(), "c")
+        self.assertEqual(received, ["c"])
+        seg.setEnabled(False)
+        self.assertFalse(seg.isEnabled())
+        seg.close()
+
+    def test_dock_recent_tools_prefs_and_no_raw_critical_dialogs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"APPDATA": tmp}):
+                payload = {"dock_side": "left", "group_collapsed": {"出图与输出": True}, "recent_tools": ["output_dxf"]}
+                _save_dock_prefs(payload)
+                self.assertEqual(_load_dock_prefs(), payload)
+
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.widget._record_recent("endhole")
+        self.assertEqual(dock.widget._recent_ids[0], "endhole")
+        self.assertLessEqual(len(dock.widget._recent_ids), 3)
+
+        # 全仓 UI 窗体不允许残留裸 QMessageBox.critical（必须走 BaseToolDialog.show_error）
+        ui_dir = ROOT / "src" / "xytd_cam" / "ui"
+        for path in ui_dir.glob("*_window.py"):
+            self.assertNotIn("QMessageBox.critical", path.read_text(encoding="utf-8"), path.name)
 
 
 if __name__ == "__main__":

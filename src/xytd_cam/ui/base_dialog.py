@@ -6,10 +6,10 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor, QKeySequence
+from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter
 from PyQt5.QtWidgets import (
     QApplication,
     QComboBox,
@@ -186,8 +186,132 @@ def make_scale_spin(
     return spin
 
 
+class AnimatedSwitch(QWidget):
+    """抗锯齿自绘滑块开关（140ms 平滑过渡，Win7/Win10/Win11 一致渲染）。"""
+
+    toggled = pyqtSignal(bool)
+
+    def __init__(self, checked: bool = False, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._checked = bool(checked)
+        self._pos = 1.0 if self._checked else 0.0
+        self.setFixedSize(38, 22)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(140)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_value)
+
+    def _on_anim_value(self, value: object) -> None:
+        self._pos = float(value)
+        self.update()
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def set_checked(self, checked: bool, *, animate: bool = True) -> None:
+        checked = bool(checked)
+        if self._checked == checked:
+            return
+        self._checked = checked
+        target = 1.0 if checked else 0.0
+        self._anim.stop()
+        if animate:
+            self._anim.setStartValue(self._pos)
+            self._anim.setEndValue(target)
+            self._anim.start()
+        else:
+            self._pos = target
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        r = h / 2.0
+        off_c = QColor(COLORS.border_strong if self.isEnabled() else COLORS.border)
+        on_c = QColor(COLORS.brand_primary if self.isEnabled() else COLORS.brand_disabled)
+        t = max(0.0, min(1.0, self._pos))
+        track = QColor(
+            int(off_c.red() + (on_c.red() - off_c.red()) * t),
+            int(off_c.green() + (on_c.green() - off_c.green()) * t),
+            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
+        )
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(track)
+        painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
+
+        knob_d = h - 6.0
+        knob_x = 3.0 + (w - h) * t
+        painter.setBrush(QColor("#FFFFFF"))
+        painter.drawEllipse(QRectF(knob_x, 3.0, knob_d, knob_d))
+        painter.end()
+
+
+class SegmentedControl(QFrame):
+    """分段胶囊切换器（用于 2–3 项互斥选项，点击直切零下拉开销）。"""
+
+    changed = pyqtSignal(object)
+
+    def __init__(
+        self,
+        items: Sequence[Tuple[str, Any]],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setProperty("segmentedShell", True)
+        self._items: List[Tuple[str, Any]] = list(items)
+        self._buttons: List[QPushButton] = []
+        self._index = 0
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(3)
+
+        for idx, (label, _data) in enumerate(self._items):
+            btn = QPushButton(label, self)
+            btn.setProperty("variant", "segment")
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.clicked.connect(lambda _checked=False, i=idx: self.setCurrentIndex(i))
+            layout.addWidget(btn, 1)
+            self._buttons.append(btn)
+        self._sync_styles()
+
+    def currentIndex(self) -> int:
+        return self._index
+
+    def currentData(self) -> Any:
+        if 0 <= self._index < len(self._items):
+            return self._items[self._index][1]
+        return None
+
+    def setCurrentIndex(self, index: int) -> None:
+        if not (0 <= index < len(self._items)) or index == self._index:
+            return
+        self._index = index
+        self._sync_styles()
+        self.changed.emit(self._items[index][1])
+
+    def setCurrentData(self, value: Any) -> None:
+        for idx, (_label, data) in enumerate(self._items):
+            if data == value:
+                self.setCurrentIndex(idx)
+                return
+
+    def setEnabled(self, enabled: bool) -> None:
+        super().setEnabled(enabled)
+        for btn in self._buttons:
+            btn.setEnabled(enabled)
+
+    def _sync_styles(self) -> None:
+        for idx, btn in enumerate(self._buttons):
+            btn.setProperty("active", "true" if idx == self._index else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+
 class ToggleOptionRow(QFrame):
-    """可整行点击切换的轻量开关行（支持可选副标题，保证最小高度不被压缩）。"""
+    """可整行点击切换的滑块开关行（右侧配平滑滑块 AnimatedSwitch，低频说明折入 tooltip）。"""
 
     def __init__(
         self,
@@ -195,6 +319,7 @@ class ToggleOptionRow(QFrame):
         subtitle: str = "",
         *,
         checked: bool = False,
+        tooltip: str = "",
         on_change: Optional[Callable[[bool], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
@@ -205,20 +330,23 @@ class ToggleOptionRow(QFrame):
         self.setObjectName("toggleOpt")
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.setMinimumHeight(36)
+        self.setMinimumHeight(40)
+        if tooltip:
+            self.setToolTip(tooltip)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         row.setSpacing(SPACING.sm)
 
-        self._box = make_checkbox_badge(self)
-        row.addWidget(self._box, 0, Qt.AlignVCenter)
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
 
         self._title = QLabel(title, self)
         self._title.setStyleSheet(
             f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;"
         )
-        row.addWidget(self._title, 0, Qt.AlignVCenter)
+        text_col.addWidget(self._title)
 
         if subtitle:
             self._sub = QLabel(subtitle, self)
@@ -226,11 +354,14 @@ class ToggleOptionRow(QFrame):
             self._sub.setStyleSheet(
                 f"font-size: {FONTS.small_size}px; color: {COLORS.text_muted}; background: transparent;"
             )
-            row.addWidget(self._sub, 1, Qt.AlignVCenter)
-        else:
-            row.addStretch(1)
+            text_col.addWidget(self._sub)
+        row.addLayout(text_col, 1)
 
-        self._refresh()
+        self._switch = AnimatedSwitch(checked=checked, parent=self)
+        self._box = self._switch  # 兼容旧代码对 _box 的只读引用
+        row.addWidget(self._switch, 0, Qt.AlignVCenter)
+
+        self._refresh(animate=False)
 
     def is_checked(self) -> bool:
         return self._checked
@@ -238,18 +369,19 @@ class ToggleOptionRow(QFrame):
     def set_checked(self, checked: bool) -> None:
         if self._checked != checked:
             self._checked = checked
-            self._refresh()
+            self._refresh(animate=True)
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
         self.setEnabled(enabled)
+        self._switch.setEnabled(enabled)
 
-    def _refresh(self) -> None:
-        style_checkbox_badge(self._box, self._checked)
+    def _refresh(self, *, animate: bool = True) -> None:
+        self._switch.set_checked(self._checked, animate=animate)
         if self._checked:
             self.setStyleSheet(
                 f"QFrame#toggleOpt {{ background-color: {COLORS.bg_selected};"
-                f"border: 1px solid #BAE0FF; border-radius: {RADII.control}px; }}"
+                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px; }}"
             )
         else:
             self.setStyleSheet(
@@ -260,7 +392,7 @@ class ToggleOptionRow(QFrame):
     def mousePressEvent(self, event) -> None:
         if self._enabled and event.button() == Qt.LeftButton:
             self._checked = not self._checked
-            self._refresh()
+            self._refresh(animate=True)
             if self._on_change is not None:
                 self._on_change(self._checked)
             event.accept()
@@ -296,7 +428,7 @@ class BaseToolDialog(QDialog):
         on_step_changed: Optional[Callable[[str], None]] = None,
     ) -> Tuple[QFrame, Optional[QComboBox]]:
         card = QFrame(self)
-        card.setProperty("card", True)
+        card.setProperty("headerCard", True)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -315,6 +447,7 @@ class BaseToolDialog(QDialog):
         title_lbl.setProperty("role", "pageTitle")
         sub_lbl = QLabel(subtitle, card)
         sub_lbl.setProperty("role", "muted")
+        sub_lbl.setVisible(bool(subtitle.strip()))
         self._header_subtitle_label = sub_lbl
         col.addWidget(title_lbl)
         col.addWidget(sub_lbl)
@@ -362,7 +495,7 @@ class BaseToolDialog(QDialog):
         self.result_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.result_card.setStyleSheet(
             f"background-color: {COLORS.status_success_bg};"
-            f"border: 1px solid #86EFAC; border-radius: {RADII.control}px;"
+            f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.control}px;"
         )
         row = QHBoxLayout(self.result_card)
         row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
@@ -403,7 +536,7 @@ class BaseToolDialog(QDialog):
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("就绪", self)
+        self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
         footer.addWidget(self.status_label)
         footer.addStretch(1)

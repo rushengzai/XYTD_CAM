@@ -25,7 +25,13 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.add_mark_smt import calculate_corners
 
-from .base_dialog import BaseToolDialog, ToggleOptionRow, make_layer_type_badge, make_scale_spin
+from .base_dialog import (
+    BaseToolDialog,
+    SegmentedControl,
+    ToggleOptionRow,
+    make_layer_type_badge,
+    make_scale_spin,
+)
 from .contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
@@ -131,7 +137,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "加 MARK/SMT",
-            f"{BRAND_NAME} · {module_version('add_mark_smt')} · 四角 MARK 点与 SMT 定位孔",
+            "",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -222,7 +228,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
             banner.setWordWrap(True)
             banner.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid #FECACA; border-radius: {RADII.control}px;"
+                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
                 f"padding: 10px 12px; font-size: {FONTS.small_size}px;"
             )
             return banner
@@ -231,7 +237,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
             box = QFrame(self)
             box.setStyleSheet(
                 f"background-color: {COLORS.status_warn_bg};"
-                f"border: 1px solid #FDE68A; border-radius: {RADII.control}px;"
+                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px;"
             )
             col = QVBoxLayout(box)
             col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
@@ -248,8 +254,8 @@ class _AddMarkSmtDialog(BaseToolDialog):
 
             self._non_set_guard = ToggleOptionRow(
                 f"确认在当前 Step（{ctx.step}）继续添加",
-                "默认仅推荐在 set 中执行",
                 checked=False,
+                tooltip="默认仅推荐在 set 中执行",
                 on_change=lambda _c: self._update_action_state(),
                 parent=box,
             )
@@ -278,21 +284,25 @@ class _AddMarkSmtDialog(BaseToolDialog):
         layout.addLayout(top)
 
         side_row = QHBoxLayout()
-        side_lbl = QLabel("工艺边方向", card)
+        side_row.setSpacing(SPACING.sm)
+        side_lbl = QLabel("工艺边", card)
         side_lbl.setProperty("role", "secondary")
-        self.edge_side_combo = QComboBox(card)
-        self.edge_side_combo.addItem("左右工艺边（沿 Y 排布）", "left_right")
-        self.edge_side_combo.addItem("上下工艺边（沿 X 排布）", "top_bottom")
+        self.edge_side_combo = SegmentedControl(
+            (("左右工艺边", "left_right"), ("上下工艺边", "top_bottom")),
+            card,
+        )
         if self._initial_edge_side == "top_bottom":
             self.edge_side_combo.setCurrentIndex(1)
-        self.edge_side_combo.currentIndexChanged.connect(lambda _i: self._refresh_preview())
+        self.edge_side_combo.changed.connect(lambda _v: self._refresh_preview())
         side_row.addWidget(side_lbl)
         side_row.addWidget(self.edge_side_combo, 1)
         layout.addLayout(side_row)
 
         self.edge_x_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_X)
         self.edge_y_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_Y)
+        edge_tip = "四角统一按此距边排布（MARK 固定距 SMT 5 mm，右下角防呆 +5 mm）"
         for spin in (self.edge_x_spin, self.edge_y_spin):
+            spin.setToolTip(edge_tip)
             spin.valueChanged.connect(lambda _v: self._refresh_preview())
 
         grid = QGridLayout()
@@ -309,15 +319,10 @@ class _AddMarkSmtDialog(BaseToolDialog):
             grid.addWidget(spin, row_idx, col_idx + 1)
         layout.addLayout(grid)
 
-        rule_hint = QLabel("四角统一按此距边自动排布（MARK 固定距 SMT 5 mm，右下防呆 +5 mm）", card)
-        rule_hint.setProperty("role", "muted")
-        rule_hint.setWordWrap(True)
-        layout.addWidget(rule_hint)
-
         self.labels_toggle = ToggleOptionRow(
-            "同时添加 SMT / M 字符标注",
-            "写入 t / b 层",
+            "添加 SMT / M 字符标注",
             checked=True,
+            tooltip="写入 t / b 层，不回退 gtl / gbl",
             on_change=lambda _c: self._refresh_preview(),
             parent=card,
         )
@@ -427,7 +432,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
         self.param_error_label.setVisible(False)
         self.param_error_label.setStyleSheet(
             f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-            f"border: 1px solid #FECACA; border-radius: {RADII.control}px;"
+            f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
             f"padding: 8px 10px; font-size: {FONTS.small_size}px;"
         )
         layout.addWidget(self.param_error_label)
@@ -582,7 +587,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
         elif self._non_set_guard is not None and not self._non_set_guard.is_checked():
             self.status_label.setText(f"当前为非 set Step（{self._context.step}），勾选确认后可执行")
         else:
-            self.status_label.setText(f"就绪 · 将写入 {len(self._context.matched_layers)} 个目标层")
+            self.status_label.setText("")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
@@ -601,7 +606,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(self._can_submit())
             self.btn_ok.setText("写入中…" if busy else "添加 MARK 与 SMT 孔")
-        self.status_label.setText(text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_apply(self) -> None:
@@ -613,12 +618,12 @@ class _AddMarkSmtDialog(BaseToolDialog):
             result = self._service.run(req)
         except Exception as exc:
             self._set_busy(False, "写入失败")
-            QMessageBox.critical(self, "执行失败", str(exc))
+            self.show_error("执行失败", str(exc))
             return
 
         self._set_busy(False, result.message or "完成")
         if not result.ok:
-            QMessageBox.critical(self, "执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
+            self.show_error("执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
             return
         QMessageBox.information(
             self,

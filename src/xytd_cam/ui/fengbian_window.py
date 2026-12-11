@@ -68,7 +68,7 @@ class _FengbianDialog(BaseToolDialog):
 
         header, _ = self._build_header_card(
             self._context.title,
-            f"{BRAND_NAME} · {module_version(f'fengbian_{self._context.mode}')}",
+            "",
             self._context.job,
             step=self._context.step,
         )
@@ -162,7 +162,7 @@ class _FengbianDialog(BaseToolDialog):
             )
             banner.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid #FECACA; border-radius: {RADII.control}px;"
+                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
                 f"padding: 10px 12px; font-size: {FONTS.small_size}px; line-height: 1.5;"
             )
         else:
@@ -170,7 +170,7 @@ class _FengbianDialog(BaseToolDialog):
             banner.setText(f"提示：执行前将清空目标层（{targets}）已有图形并重新生成封边。")
             banner.setStyleSheet(
                 f"background-color: {COLORS.status_warn_bg}; color: {COLORS.status_warn_fg};"
-                f"border: 1px solid #FDE68A; border-radius: {RADII.control}px;"
+                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px;"
                 f"padding: 10px 12px; font-size: {FONTS.small_size}px;"
             )
         return banner
@@ -181,7 +181,7 @@ class _FengbianDialog(BaseToolDialog):
             self.btn_ok.setEnabled((not busy) and (not self._missing))
             self.btn_ok.setText("封边中…" if busy else f"开始{self._context.title}")
         self.btn_cancel.setEnabled(not busy)
-        self.status_label.setText(text or ("处理中…" if busy else "就绪"))
+        self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
     def _on_confirm(self) -> None:
@@ -198,12 +198,12 @@ class _FengbianDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "执行失败")
-            QMessageBox.critical(self, "执行失败", str(exc))
+            self.show_error("执行失败", str(exc))
             return
 
         self._set_busy(False, result.message or "完成")
         if not result.ok:
-            QMessageBox.critical(self, "执行失败", result.message or f"{self._context.title}失败。")
+            self.show_error("执行失败", result.message or f"{self._context.title}失败。")
             return
         self.accept()
 
