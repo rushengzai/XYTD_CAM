@@ -1,12 +1,17 @@
-# 行为规格卡：DXF 输出（OutputDxf V1.0）
+# 行为规格卡：DXF 输出（OutputDxf V1.2）
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutDxf.LT.exe`
 - **日志取证**：
   - `C:\tmp\log-genflex186a1.29100.20261205.1716`（`1s43433a0/pnl`，导出 `cb` 背面镜像 `mirror=yes`，`output_files=multiple`）
   - `C:\tmp\log-genflex186a1.28984.20261205.1024`（`1s43463a0/pnl` 导出 `ct` `mirror=no` `multiple`；以及 `1s43463a0/set` 同时导出 `gko1+mk` 合并 `output_files=single`）
   - `C:\tmp\log-genflex186a1.22672.20261205.1528`（`2s43456a0/pnl` 同时导出 `ct+cb`）
+  - `需求采集_未命名需求_20261210_165652`（`2s43437a0-s/pnl`，实机验证 `format=DXF` 忽略 `output_layer_set` 缩放参数，须先 `flatten_layer` 压平至临时层再执行 `sel_transform oper=scale`）
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>_DXF/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
-- **默认文件前缀**：`<JOB.upper()>-`，后缀固定 `.dxf`。
+- **默认文件前缀与涨缩后缀**：
+  - 前缀：`<JOB.upper()>-`。
+  - 后缀：
+    - 当 `x_scale == 1.0` 且 `y_scale == 1.0`（容差 `1e-9`）：固定 `.dxf`；
+    - 当存在涨缩（`is_scale_active(x_scale, y_scale)` 为真）：通过后端单源函数 `build_dxf_scale_suffix(x_scale, y_scale)` 生成万分比标识 `_X{x_ppm:+.1f}Y{y_ppm:+.1f}`（例如 `x_scale=1.0, y_scale=1.0002` → `_X+0.0Y+2.0`，消除 `-0.0`），拼接为 `_X+0.0Y+2.0.dxf` 传入 `COM output` 的 `suffix` 参数。
 
 ---
 
@@ -21,46 +26,48 @@
 ---
 
 ## 2. 点击「导出 DXF」后的执行步骤（`run`）
-1. 校验 `job`、`step`、`output_dir`、`layers` 非空，校验 `x_scale > 0`、`y_scale > 0`。
-2. 创建输出目录 `Path(output_dir).mkdir(parents=True, exist_ok=True)`，规范化 `dir_path = Path(output_dir).as_posix().rstrip("/")`。
-3. 校验目标 Step 存在（`DO_INFO -t step -e <JOB>/<STEP> -d EXISTS`），记录原始单位 `COM get_units`，打开目标 Step 并 `AUX set_group` + `COM units,type=mm`。
-4. **若 `request.outline_preprocess` 为 `True`（默认开启，100% 复刻原版 `OutPutDxf.LT.exe`）**：
-   - 获取工单所有 Step 列表 `steps_list`（`DO_INFO -t job -e <JOB> -d STEPS_LIST`）。
-   - 为每个选中层 `L` 分配临时层名 `tmp = f"{L}-"`（先在 `VOF` 下清理可能残留的 `tmp` 与 `f"{tmp}+++"`）。
-   - 遍历 `steps_list` 中的每个 Step `s`：
-     - 打开 `s`：`group = COM open_entity,name=<s>,type=step,iconic=no,job=<JOB>` → 若 `group` 非空则 `AUX set_group,group=<group>` → `COM units,type=mm`。
-     - 对每个选中层 `L`：
-       - 若 `s.lower() == "edit"`：
-         1. `COM display_layer,number=1,name=<L>,display=yes`
-         2. `COM work_layer,name=<L>`
-         3. `COM flatten_layer,target_layer=<L>-,source_layer=<L>`
-         4. `COM display_layer,number=1,name=<L>-,display=yes`
-         5. `COM work_layer,name=<L>-`
-         6. `COM sel_design2rout,det_tol=25.4,rad_tol=2.54,con_tol=25.4`
-         7. `COM sel_cut_data,ignore_width=yes,filter_overlaps=no,use_order=yes,start_positive=yes,polarity_of_touching=same,con_tol=1,det_tol=1,rad_tol=0.1,delete_doubles=no,ignore_holes=none`
-         8. 查询 `<L>-+++` 是否存在，若存在则 `COM delete_layer,layer=<L>-+++`。
-       - 若 `s.lower() != "edit"`：
-         1. `COM display_layer,number=1,name=<L>,display=yes`
-         2. `COM work_layer,name=<L>`
-         3. `COM sel_copy_other,dest=layer_name,target_layer=<L>-,invert=no,size=0`
-     - `COM editor_page_close` 关闭当前辅助 Step 窗口。
-   - 重新打开目标 Step `request.step` 并 `AUX set_group` + `COM units,type=mm`。
-   - 导出目标层名取 `<L>-`。
-5. **若 `request.outline_preprocess` 为 `False`**：
-   - 直接以原层名 `<L>` 导出，不遍历其他 Step、不创建临时层。
-6. **执行 DXF 导出（参数与实测日志逐字对齐）**：
-   1. `COM filter_reset,filter_name=popup`
+1. 校验 `job`、`step`、`output_dir`、`layers` 非空，校验 `output_files` 为 `multiple`/`single`，校验 `x_scale`、`y_scale` 为有限正数。
+2. 判定是否需要实体涨缩：`needs_scale = is_scale_active(request.x_scale, request.y_scale)`（即 `abs(x_scale - 1.0) > 1e-9 or abs(y_scale - 1.0) > 1e-9`）。
+3. 规划临时层并做大小写不敏感冲突拦截（若与选中层名重叠立即报错）：
+   - `needs_scale=False, outline_preprocess=False`：无临时层，导出原层 `<L>`；
+   - `needs_scale=False, outline_preprocess=True`：临时层 `<L>-`、`<L>-+++`，导出 `<L>-`；
+   - `needs_scale=True, outline_preprocess=False`：临时层 `<L>-`，导出 `<L>-`；
+   - `needs_scale=True, outline_preprocess=True`：预处理中间层 `<L>--`、`<L>--+++`，压平缩放层 `<L>-`，导出 `<L>-`。
+4. 创建输出目录 `Path(output_dir).mkdir(parents=True, exist_ok=True)`，规范化 `dir_path = Path(output_dir).as_posix().rstrip("/")`。
+5. 校验目标 Step 与所有选中层存在，打开目标 Step 并在 `VOF` 下预清理可能残留的临时层。
+6. **预处理阶段（仅当 `request.outline_preprocess` 为 `True`）**：
+   - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 `design2rout`/`cut_data`）：
+     - 预处理目标临时层名 `pre_name`：未涨缩时为 `<L>-`，需涨缩时为 `<L>--`；
+     - `s.lower() == "edit"`：`flatten_layer(<L> -> pre_name)` → `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(...)`（同时追踪 `f"{pre_name}+++"` 供最终清理）；
+     - `s.lower() != "edit"`：`sel_copy_other(<L> -> pre_name)`。
+   - 遍历完辅助 Step 后切回目标 Step，对目标 Step 执行同样预处理。
+7. **压平与实体涨缩阶段（仅当 `needs_scale` 为 `True`）**：
+   - 在目标 Step 中，将每个层的压平源层（预处理开启为 `<L>--`，关闭为 `<L>`）通过 `COM flatten_layer, source_layer=<src>, target_layer=<L>-, selective=no` 压平为纯图元临时层 `<L>-`（把 `pnl` 板边与 S&R 子板合并为实图元，避免遗漏子板且原层零污染）。
+   - 计算统一共享锚点 `(cx, cy)`（保证多层导出或单文件合并时零错位）：
+     1. 优先查询 `DO_INFO -t step -e <JOB>/<STEP> -d PROF_LIMITS`（`units="mm"`），若 `xmin/ymin/xmax/ymax` 有限且存在非零跨度（`xmax > xmin or ymax > ymin`），取 `(0.5 * (xmin + xmax), 0.5 * (ymin + ymax))`；
+     2. 兜底依次查询压平临时层 `DO_INFO -t layer -e <JOB>/<STEP>/<L>- -d LIMITS`（`units="mm"`），取首个有效非零跨度中心；
+     3. 仍无有效边界时兜底 `(0.0, 0.0)`。
+   - 批量一次缩放全部选中临时层：
+     1. `COM affected_layer, affected=no, mode=all`
+     2. `COM clear_layers`
+     3. `COM filter_reset, filter_name=popup`
+     4. 对每个 `<L>-` 执行 `COM affected_layer, affected=yes, mode=single, name=<L>-`
+     5. `COM sel_clear_feat`（确保无残留局部选区，全层图元完整生效）
+     6. `COM sel_transform, mode=anchor, oper=scale, duplicate=no, x_anchor=<cx>, y_anchor=<cy>, angle=0, x_scale=<sx>, y_scale=<sy>, x_offset=0, y_offset=0`
+     7. `COM affected_layer, affected=no, mode=all`
+8. **执行 DXF 导出**：
+   1. `COM filter_reset, filter_name=popup`
    2. `COM output_layer_reset`
-   3. 逐层配置：
+   3. 逐层配置（由于 `format=DXF` 忽略缩放且实体已完成涨缩，`x_scale`/`y_scale` 统一传 `1` 防止二次缩放）：
       ```text
-      COM output_layer_set,mirror=<yes|no>,step_scale=no,angle=0,x_scale=<x_scale>,line_units=mm,y_scale=<y_scale>,gscl_file=,layer=<export_layer>,comp=0,setupfile=,setupfiletmp=,polarity=positive
+      COM output_layer_set,mirror=<yes|no>,step_scale=no,angle=0,x_scale=1,line_units=mm,y_scale=1,gscl_file=,layer=<export_layer>,comp=0,setupfile=,setupfiletmp=,polarity=positive
       ```
-   4. 执行 `output`：
+   4. 计算最终后缀 `suffix = f"{build_dxf_scale_suffix(request.x_scale, request.y_scale)}.dxf"` 并执行 `output`：
       ```text
-      COM output,x_offset=0,contour_to_hatch=no,pad_outline=yes,break_sr=yes,override_online=yes,break_symbols=yes,surface_mode=contour,min_brush=25.4,dir_path=<dir_path>,y_offset=0,line_units=mm,x_anchor=0,step=<STEP>,break_arc=no,suffix=.dxf,y_anchor=0,pads_2circles=yes,scale_mode=all,job=<JOB>,draft=yes,file_ver=autocad2002,format=DXF,output_files=<multiple|single>,prefix=<prefix>,units=mm
+      COM output,x_offset=0,contour_to_hatch=no,pad_outline=yes,break_sr=yes,override_online=yes,break_symbols=yes,surface_mode=contour,min_brush=25.4,dir_path=<dir_path>,y_offset=0,line_units=mm,x_anchor=0,step=<STEP>,break_arc=no,suffix=<suffix>,y_anchor=0,pads_2circles=yes,scale_mode=all,job=<JOB>,draft=yes,file_ver=autocad2002,format=DXF,output_files=<multiple|single>,prefix=<prefix>,units=mm
       ```
-7. **`finally` 安全清理**：
+9. **`finally` 安全清理**：
    - `COM clear_layers` + `COM affected_layer,affected=no,mode=all`
-   - 若创建了 `<L>-` / `<L>-+++` 临时层，在 `VOF` 下逐个校验存在并 `delete_layer`，随后 `VON`；
+   - 若创建了任何临时层（`<L>-` / `<L>-+++` / `<L>--` / `<L>--+++`），在 `VOF` 下逐个校验存在并 `delete_layer`，随后 `VON`；
    - 若原单位为 `inch`，恢复 `COM units,type=inch`。
-8. 统计输出目录内实际生成或更新的 `.dxf` 文件列表，返回 `OutputDxfResult`。
+10. 统计输出目录内实际生成或更新的 `.dxf` 文件列表，返回 `OutputDxfResult`。

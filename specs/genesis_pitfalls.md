@@ -35,43 +35,47 @@
    - `DO_INFO -d FEATURES` 输出的 `#L` 行尾包含 `dcode` 字段，但 `COM add_line` **不接受 `dcode` 参数**，传入 `dcode=0` 会直接触发状态码 **`8007`**；合法参数仅限 `attributes, xs, ys, xe, ye, symbol, polarity`。
    - 新建或修改 Profile 后未执行 Save 时，磁盘 `steps/<step>/profile` 为 0 字节空文件或旧数据；**实机已验证**使用 `COM profile_to_rout,layer=<tmp>,width=1` 可直接导出内存中最新未保存的完整异形 Profile（含 `#L` 直线与 `#A` 圆弧），不改变当前工作层与选区，读取后在 `finally` 中 `delete_layers_quietly` 清理即可。
 
+7. **`COM output` 导出 `format=DXF` 会忽略 `output_layer_set` 的 `x_scale`/`y_scale`**（实机验证：`V1.11 → V1.12`）
+   - Gerber 274X 与 Excellon 钻带（`ncd_register`）原生支持缩放参数，但 Genesis 2000 的 DXF 输出引擎会忽略 `output_layer_set` 里的 `x_scale`/`y_scale`，直接输出 1:1 图形。
+   - **正确写法**：在目标 Step 将待导出层通过 `COM flatten_layer` 压平到临时层（先按子 Step 做完轮廓预处理再在目标 Step 压平，避免遗漏 S&R 子板），用 `affected_layer` 批量选中后绕统一锚点（优先 `PROF_LIMITS` 中心）执行一次 `COM sel_transform,mode=anchor,oper=scale,duplicate=no,...`，随后 `output_layer_set` 固定传 `x_scale=1,y_scale=1` 导出并在 `finally` 删除临时层。
+
 ---
 
 ## 3. 上下文、Gateway 与 `DO_INFO` 陷阱
 
-6. **`gateway.exe -> COM script_run` 存在旧窗口组 `group` 残留**（实机血泪：`V1.6 → V1.7`）
+8. **`gateway.exe -> COM script_run` 存在旧窗口组 `group` 残留**（实机血泪：`V1.6 → V1.7`）
    - 通过外部侧栏触发 `COM script_run` 时，Genesis 不注入 `JOB`/`STEP` 环境变量，且默认脚本组可能停留在用户已关闭（`editor_page_close`）的旧 `group` 上，导致裸调 `COM display_get_conf` 反复返回旧 Step（如关掉 `pnl` 新开 `edit` 仍认成 `pnl`）。
    - **正确写法**：统一走 `GenesisClient.get_active_context()`（内置活跃日志状态机 + `DO_INFO -d EXISTS` 交叉纠偏），且所有按 Step 执行的业务弹窗顶栏均须提供可切换 `STEP` 下拉框兜底。
 
-7. **严禁执行无 `-d` 参数的全量 `DO_INFO -t job`**（实机挂起教训）
+9. **严禁执行无 `-d` 参数的全量 `DO_INFO -t job`**（实机挂起教训）
    - 不带 `-d` 的 `DO_INFO -t job -e <job>` 在实机 Genesis 中极易长时间阻塞甚至挂起网关通道。
    - **正确写法**：所有 `DO_INFO` 查询必须精确指定 `-d` 字段（如 `-d ROW`、`-d STEPS_LIST`、`-d PROF_LIMITS`、`-d LIMITS`、`-d EXISTS`、`-d SR`、`-d FEATURES`）。
 
-8. **Windows NTFS 活跃日志目录项缓存滞后**（实机排查教训）
-   - Genesis 持续写入 `C:\tmp\log-genflex*.<PID>` 不关闭句柄时，`os.scandir` / `Get-ChildItem` 返回的大小和时间戳可能严重滞后。
-   - **正确写法**：定位或轮询活跃日志必须对文件显式调用 `os.stat()`，并以只读共享打开读取，绝不锁句柄或重命名。
+10. **Windows NTFS 活跃日志目录项缓存滞后**（实机排查教训）
+    - Genesis 持续写入 `C:\tmp\log-genflex*.<PID>` 不关闭句柄时，`os.scandir` / `Get-ChildItem` 返回的大小和时间戳可能严重滞后。
+    - **正确写法**：定位或轮询活跃日志必须对文件显式调用 `os.stat()`，并以只读共享打开读取，绝不锁句柄或重命名。
 
 ---
 
 ## 4. 厂内标准层名语义对照（严禁再用“防焊”）
 
-9. **矩阵 `TYPE` 不等于厂内真实工艺名称**（`V1.3` 全仓纠偏）
-   - 矩阵里 `ct`/`cb` 与 `ym-1`/`ym-2` 同标为 `SOLDER_MASK`，`ly1`/`ly2` 标为 `SILK_SCREEN`，`gts`/`gbs` 标为 `DOCUMENT`。
-   - **厂内唯一权威映射（维护于 `src/xytd_cam/ui/base_dialog.py`）**：
-     - `ct` / `cb` → **阻焊**（严禁写成“防焊”）
-     - `gts` / `gbs` → **阻焊油墨**
-     - `ly1` / `ly2` → **绿油**
-     - `ym-1` / `ym-2` → **电磁膜**（不属于阻焊快捷筛选）
-   - **底层镜像默认识别**：`side == "bottom"` 或层名属于 `cb`/`ym-2`/`ly2`/`gbl`/`gbs`/`gbo`/`gbp`/`b`/`cad-b`/`gw-gbo`/`gw-gbp`/`gko-gbl`。
+11. **矩阵 `TYPE` 不等于厂内真实工艺名称**（`V1.3` 全仓纠偏）
+    - 矩阵里 `ct`/`cb` 与 `ym-1`/`ym-2` 同标为 `SOLDER_MASK`，`ly1`/`ly2` 标为 `SILK_SCREEN`，`gts`/`gbs` 标为 `DOCUMENT`。
+    - **厂内唯一权威映射（维护于 `src/xytd_cam/ui/base_dialog.py`）**：
+      - `ct` / `cb` → **阻焊**（严禁写成“防焊”）
+      - `gts` / `gbs` → **阻焊油墨**
+      - `ly1` / `ly2` → **绿油**
+      - `ym-1` / `ym-2` → **电磁膜**（不属于阻焊快捷筛选）
+    - **底层镜像默认识别**：`side == "bottom"` 或层名属于 `cb`/`ym-2`/`ly2`/`gbl`/`gbs`/`gbo`/`gbp`/`b`/`cad-b`/`gw-gbo`/`gw-gbp`/`gko-gbl`。
 
 ---
 
 ## 5. 打包、系统兼容与部署红线
 
-10. **PE 子系统绝对不可搞反**：
+12. **PE 子系统绝对不可搞反**：
     - `XYTD_Runner.exe`（由 Genesis `COM script_run` 管道拉起）必须为 **Console (`Subsystem == 3`)**；若误用 GUI (`Subsystem == 2`) 会导致 Genesis `tcsh` 管道死锁。
     - `XYTD_Dock.exe` 与 `XYTD_CAM_Setup_*.exe` 为 **GUI (`Subsystem == 2`)**；`xytd_dock.csh` 必须纯 **LF** 换行且带 `&` 后台启动后 `exit`。
-11. **Windows 7 64 位兼容红线**：
+13. **Windows 7 64 位兼容红线**：
     - 锁定 **Python 3.8 64-bit (`py -3.8`) + PyQt5 5.15**；
     - 禁止使用 `WA_TranslucentBackground` 无边框透明窗体；
     - Win32 `ctypes` 调用显式声明 `wintypes.HWND` 防 64 位句柄截断；
