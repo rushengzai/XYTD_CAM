@@ -44,7 +44,10 @@ class DockTests(unittest.TestCase):
         self.assertEqual((align_frame.name, align_frame.group), ("模板框对齐", "拼板与封边"))
         self.assertEqual(align_frame.keywords, ("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"))
         add_mark_smt = next(tool for tool in tools if tool.tool_id == "add_mark_smt")
-        self.assertEqual((add_mark_smt.name, add_mark_smt.group, add_mark_smt.badge), ("加 MARK/SMT", "拼板与封边", "V1.2"))
+        self.assertEqual(
+            (add_mark_smt.name, add_mark_smt.group, add_mark_smt.badge),
+            ("加 MARK/SMT", "拼板与封边", module_version("add_mark_smt")),
+        )
         self.assertEqual(add_mark_smt.keywords, ("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt"))
         endhole = next(tool for tool in tools if tool.tool_id == "endhole")
         self.assertEqual((endhole.name, endhole.group), ("加尾孔", "钻孔与外形"))
