@@ -324,10 +324,19 @@ class _OutputDxfDialog(BaseToolDialog):
         s_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(s_row)
 
+        scale_meta_row = QHBoxLayout()
+        scale_meta_row.setSpacing(6)
         self.scale_preview_label = QLabel("", opt_card)
         self.scale_preview_label.setWordWrap(True)
         self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
-        opt_layout.addWidget(self.scale_preview_label)
+        self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
+        self.btn_reset_scale.setProperty("variant", "ghost")
+        self.btn_reset_scale.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset_scale.clicked.connect(self._reset_scale)
+        scale_meta_row.addWidget(self.scale_preview_label)
+        scale_meta_row.addStretch(1)
+        scale_meta_row.addWidget(self.btn_reset_scale)
+        opt_layout.addLayout(scale_meta_row)
         self._refresh_scale_preview()
 
         self.opt_preprocess = ToggleOptionRow(
@@ -401,6 +410,13 @@ class _OutputDxfDialog(BaseToolDialog):
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
 
+    def _reset_scale(self) -> None:
+        if self._busy:
+            return
+        self.x_scale_spin.setValue(1.0)
+        self.y_scale_spin.setValue(1.0)
+        self.status_label.setText("涨缩已重置为 1.0000")
+
     def _refresh_scale_preview(self) -> None:
         x_scale = float(self.x_scale_spin.value())
         y_scale = float(self.y_scale_spin.value())
@@ -447,6 +463,7 @@ class _OutputDxfDialog(BaseToolDialog):
             self.mode_combo,
             self.x_scale_spin,
             self.y_scale_spin,
+            self.btn_reset_scale,
             self.btn_cancel,
         ]
         if self.step_combo is not None:
