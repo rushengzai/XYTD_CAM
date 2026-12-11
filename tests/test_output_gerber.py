@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.output_gerber import OutputGerberService, default_job_gerber_dir
+from xytd_cam.modules.output_gerber import (
+    OutputGerberService, build_gerber_output_suffix, default_job_gerber_dir, is_scale_active,
+)
 from xytd_cam.ui.contracts import GerberLayerOption, LayerMeta, OutputGerberRequest, OutputGerberResult
 
 
@@ -28,6 +30,19 @@ class OutputGerberTests(unittest.TestCase):
             GerberLayerOption("gto", x_scale=0.9998, y_scale=0.9995),
             GerberLayerOption("cb", mirror=True, polarity="negative", angle=90),
         ), prefix="JOBX-")
+
+    def test_build_gerber_output_suffix_boundaries(self):
+        self.assertFalse(is_scale_active(1.0, 1.0))
+        self.assertTrue(is_scale_active(1.0, 1.0002))
+        self.assertEqual(build_gerber_output_suffix(1.0, 1.0), ".gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0, 1.0, "   "), ".gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0, 1.0002), "_X+0.0Y+2.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995), "_X-2.0Y-5.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995, " .art "), "_X-2.0Y-5.0.art")
+        self.assertEqual(build_gerber_output_suffix(1.0, 1.0, " .art "), ".art")
+        self.assertEqual(build_gerber_output_suffix(1.0000000001, 1.0), ".gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0, 0.9998), "_X+0.0Y-2.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0002, 1.0003), "_X+2.0Y+3.0.gbr")
 
     def test_output_directory_and_root_precedence(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -66,7 +81,7 @@ class OutputGerberTests(unittest.TestCase):
         self.assertEqual(context.default_output_dir, "E:/explicit/JOBX/JOBX/")
         self.client.get_active_context.assert_not_called()
 
-    def test_export_sequence_layer_options_and_changed_files(self):
+    def test_export_splits_scale_groups_in_first_seen_order(self):
         self.target.mkdir()
         (self.target / "unchanged.gbr").touch()
         (self.target / "changed.GBR").touch()
@@ -79,31 +94,69 @@ class OutputGerberTests(unittest.TestCase):
             if command == "open_entity":
                 return "0", " 0 "
             if command == "output":
-                (self.target / "changed.GBR").write_bytes(b"changed gerber")
-                (self.target / "new.gbr").write_bytes(b"new gerber")
+                if params["suffix"] == ".gbr":
+                    (self.target / "changed.GBR").write_bytes(b"changed gerber")
+                    (self.target / "new.gbr").write_bytes(b"new gerber")
+                else:
+                    (self.target / "scaled.gbr").write_bytes(b"scaled gerber")
                 (self.target / "program.log").touch()
             return "0", ""
 
         self.client.com.side_effect = response
         result = self.service.run(self.request)
         self.assertEqual(result, OutputGerberResult(True, self.target.as_posix() + "/",
-                                                   ("changed.GBR", "new.gbr"), "GBR 导出完成"))
+                                                   ("changed.GBR", "new.gbr", "scaled.gbr"), "GBR 导出完成"))
         self.assertEqual(self.transport.mock_calls, [
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
             call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
-            call.aux("set_group", group="0"), call.com("get_units"), call.com("units", type="mm"), call.com("output_layer_reset"),
+            call.aux("set_group", group="0"), call.com("get_units"), call.com("units", type="mm"),
+            call.com("output_layer_reset"),
             call.com("output_layer_set", mirror="no", step_scale="no", angle=0, x_scale="0.9998", line_units="mm",
                      y_scale="0.9995", gscl_file="", layer="gto", comp=0, setupfile="", setupfiletmp="", polarity="positive"),
+            call.com("output", x_offset=0, coordinates="absolute", break_sr="yes", override_online="yes",
+                     break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=self.target.as_posix(),
+                     film_size_along_scan=0, y_offset=0, line_units="mm", x_anchor=0, zeroes="leading", step="pnl",
+                     break_arc="no", suffix="_X-2.0Y-5.0.gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
+                     scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
+                     prefix="JOBX-", units="mm"),
+            call.com("output_layer_reset"),
             call.com("output_layer_set", mirror="yes", step_scale="no", angle=90, x_scale="1.0000", line_units="mm",
                      y_scale="1.0000", gscl_file="", layer="cb", comp=0, setupfile="", setupfiletmp="", polarity="negative"),
             call.com("output", x_offset=0, coordinates="absolute", break_sr="yes", override_online="yes",
                      break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=self.target.as_posix(),
                      film_size_along_scan=0, y_offset=0, line_units="mm", x_anchor=0, zeroes="leading", step="pnl",
-                     break_arc="no", suffix=".gbr", nf1=3, y_anchor=0, film_size_cross_scan=0, scale_mode="all",
-                     ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="", prefix="JOBX-", units="mm"),
+                     break_arc="no", suffix=".gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
+                     scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
+                     prefix="JOBX-", units="mm"),
             call.com("units", type="inch"),
         ])
+
+    def test_layers_sharing_scale_export_in_single_batch(self):
+        self.target.mkdir()
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gtl", "gbl"]}]
+
+        def response(command, **params):
+            if command == "output":
+                (self.target / ("layer" + params["suffix"])).touch()
+            return "0", ""
+
+        self.client.com.side_effect = response
+        request = replace(self.request, layers=(
+            GerberLayerOption("gtl", y_scale=1.0002),
+            GerberLayerOption("gbl", y_scale=1.0002),
+        ))
+        result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.exported_files, ("layer_X+0.0Y+2.0.gbr",))
+        commands = [item for item in self.transport.mock_calls if item[0] == "com"]
+        names = [item.args[0] for item in commands]
+        self.assertEqual(names.count("output_layer_reset"), 1)
+        self.assertEqual(names.count("output"), 1)
+        self.assertEqual([item.kwargs["layer"] for item in commands if item.args[0] == "output_layer_set"],
+                         ["gtl", "gbl"])
+        self.assertEqual(next(item.kwargs["suffix"] for item in commands if item.args[0] == "output"),
+                         "_X+0.0Y+2.0.gbr")
 
     def test_suffix_uses_default_when_blank_and_tracks_custom_extension(self):
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}] * 2
@@ -114,10 +167,11 @@ class OutputGerberTests(unittest.TestCase):
             return "0", ""
 
         self.client.com.side_effect = response
-        for suffix, expected in ((" ", "layer.GBR"), (" .art ", "layer.ART")):
+        for suffix, expected in ((" ", ("layer.GBR", "layer_X-2.0Y-5.0.GBR")),
+                                 (" .art ", ("layer.ART", "layer_X-2.0Y-5.0.ART"))):
             with self.subTest(suffix=suffix):
                 result = self.service.run(replace(self.request, suffix=suffix))
-                self.assertEqual(result.exported_files, (expected,))
+                self.assertEqual(result.exported_files, expected)
 
     def test_invalid_options_do_not_call_genesis(self):
         for kwargs in ({"layers": ()}, {"job": " "}, {"step": " "}, {"output_dir": " "},
