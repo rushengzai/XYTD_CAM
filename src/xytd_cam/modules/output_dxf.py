@@ -13,11 +13,44 @@ from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfR
 
 logger = logging.getLogger(__name__)
 
+SCALE_EPSILON = 1e-9
+
 
 def default_job_dxf_dir(job: str, export_root: Optional[str] = None) -> str:
     root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
     upper_job = job.strip().upper()
     return f"{root}/{upper_job}/{upper_job}_DXF/"
+
+
+def is_scale_active(x_scale: float, y_scale: float) -> bool:
+    """判定是否需要实体涨缩；1:1 时返回 False，走零开销直通路径。"""
+    return abs(x_scale - 1.0) > SCALE_EPSILON or abs(y_scale - 1.0) > SCALE_EPSILON
+
+
+def _format_num(value: float) -> str:
+    """格式化为无科学计数法、无多余零的紧凑文本（1.0 -> "1"）。"""
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def build_dxf_scale_suffix(x_scale: float, y_scale: float) -> str:
+    """生成万分比涨缩标识；1:1 或涨缩量不足 1e-6 ppm 时返回空串。"""
+    if not is_scale_active(x_scale, y_scale):
+        return ""
+    x_ppm = round((x_scale - 1.0) * 10000.0, 1)
+    y_ppm = round((y_scale - 1.0) * 10000.0, 1)
+    if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
+        return ""
+    if abs(x_ppm) < 1e-6:
+        x_ppm = 0.0
+    if abs(y_ppm) < 1e-6:
+        y_ppm = 0.0
+    return f"_X{x_ppm:+.1f}Y{y_ppm:+.1f}"
+
+
+def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:
+    """生成传给 COM output 的文件后缀；1:1 为 “.dxf”。"""
+    return f"{build_dxf_scale_suffix(x_scale, y_scale)}.dxf"
 
 
 def _dxf_snapshot(directory: Path) -> Dict[str, Tuple[int, int]]:
@@ -55,6 +88,17 @@ class OutputDxfService(OutputDxfServiceProtocol):
             errors.append(f"{label}：{exc}")
             return False
 
+    @staticmethod
+    def _temp_layers(names: Tuple[str, ...], outline_preprocess: bool, needs_scale: bool) -> Tuple[str, ...]:
+        """按预处理开关与涨缩需求规划本次可能产生的临时层集合。"""
+        if not outline_preprocess and not needs_scale:
+            return ()
+        if outline_preprocess and not needs_scale:
+            return tuple(temp for name in names for temp in (f"{name}-", f"{name}-+++"))
+        if not outline_preprocess:
+            return tuple(f"{name}-" for name in names)
+        return tuple(temp for name in names for temp in (f"{name}-", f"{name}--", f"{name}--+++"))
+
     def _related_steps(self, job: str, step: str) -> Tuple[str, ...]:
         related = []
         seen = set()
@@ -80,10 +124,43 @@ class OutputDxfService(OutputDxfServiceProtocol):
         com("display_layer", number=1, name=name, display="yes")
         com("work_layer", name=name)
 
-    def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str]) -> None:
+    @staticmethod
+    def _parse_bounds_center(info: Dict[str, object], prefix: str) -> Optional[Tuple[float, float]]:
+        """从 DO_INFO 边界字段解析中心点；缺失/非法/零跨度时返回 None。"""
+        try:
+            xmin, ymin = float(info[f"{prefix}xmin"]), float(info[f"{prefix}ymin"])
+            xmax, ymax = float(info[f"{prefix}xmax"]), float(info[f"{prefix}ymax"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not all(math.isfinite(value) for value in (xmin, ymin, xmax, ymax)):
+            return None
+        if not (xmax > xmin or ymax > ymin):
+            return None
+        return 0.5 * (xmin + xmax), 0.5 * (ymin + ymax)
+
+    def _resolve_scale_anchor(self, job: str, step: str, scale_layers: Tuple[str, ...]) -> Tuple[float, float]:
+        """解析多层共享缩放锚点：PROF_LIMITS 中心 → 首个有效压平层 LIMITS 中心 → (0, 0)。"""
+        try:
+            info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
+        except RuntimeError:
+            info = {}
+        center = self._parse_bounds_center(info, "gPROF_LIMITS")
+        if center is not None:
+            return center
+        for layer in scale_layers:
+            try:
+                info = self._client.do_info(f"-t layer -e {job}/{step}/{layer} -d LIMITS", units="mm")
+            except RuntimeError:
+                continue
+            center = self._parse_bounds_center(info, "gLIMITS")
+            if center is not None:
+                return center
+        return 0.0, 0.0
+
+    def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str], suffix: str = "-") -> None:
         com = self._client.checked_com
         for name in names:
-            temp = f"{name}-"
+            temp = f"{name}{suffix}"
             self._work_layer(name)
             touched.append(temp)
             if step.lower() == "edit":
@@ -97,22 +174,46 @@ class OutputDxfService(OutputDxfServiceProtocol):
             else:
                 com("sel_copy_other", dest="layer_name", target_layer=temp, invert="no", size=0)
 
-    def _export(self, job: str, step: str, dir_path: str, request: OutputDxfRequest) -> None:
-        self._client.checked_com("filter_reset", filter_name="popup")
-        self._client.checked_com("output_layer_reset")
+    def _flatten_and_scale(self, job: str, step: str, names: Tuple[str, ...],
+                           touched: List[str], request: OutputDxfRequest) -> None:
+        com = self._client.checked_com
+        scale_layers = tuple(f"{name}-" for name in names)
+        for name in names:
+            source = f"{name}--" if request.outline_preprocess else name
+            target = f"{name}-"
+            touched.append(target)
+            com("flatten_layer", source_layer=source, target_layer=target, selective="no")
+        cx, cy = self._resolve_scale_anchor(job, step, scale_layers)
+        com("affected_layer", affected="no", mode="all")
+        com("clear_layers")
+        com("filter_reset", filter_name="popup")
+        for layer in scale_layers:
+            com("affected_layer", affected="yes", mode="single", name=layer)
+        com("sel_clear_feat")
+        com("sel_transform", mode="anchor", oper="scale", duplicate="no",
+            x_anchor=_format_num(cx), y_anchor=_format_num(cy), angle=0,
+            x_scale=_format_num(request.x_scale), y_scale=_format_num(request.y_scale),
+            x_offset=0, y_offset=0)
+        com("affected_layer", affected="no", mode="all")
+
+    def _export(self, job: str, step: str, dir_path: str, request: OutputDxfRequest, needs_scale: bool) -> None:
+        com = self._client.checked_com
+        com("filter_reset", filter_name="popup")
+        com("output_layer_reset")
         for option in request.layers:
-            layer = f"{option.name}-" if request.outline_preprocess else option.name
-            self._client.checked_com(
+            layer = f"{option.name}-" if (request.outline_preprocess or needs_scale) else option.name
+            com(
                 "output_layer_set", mirror="yes" if option.mirror else "no", step_scale="no", angle=0,
-                x_scale=f"{request.x_scale:g}", line_units="mm", y_scale=f"{request.y_scale:g}",
-                gscl_file="", layer=layer, comp=0, setupfile="", setupfiletmp="", polarity="positive",
+                x_scale="1", line_units="mm", y_scale="1", gscl_file="", layer=layer, comp=0,
+                setupfile="", setupfiletmp="", polarity="positive",
             )
-        self._client.checked_com(
+        com(
             "output", x_offset=0, contour_to_hatch="no", pad_outline="yes", break_sr="yes",
             override_online="yes", break_symbols="yes", surface_mode="contour", min_brush=25.4,
             dir_path=dir_path, y_offset=0, line_units="mm", x_anchor=0, step=step, break_arc="no",
-            suffix=".dxf", y_anchor=0, pads_2circles="yes", scale_mode="all", job=job, draft="yes",
-            file_ver="autocad2002", format="DXF", output_files=request.output_files, prefix=request.prefix, units="mm",
+            suffix=build_dxf_output_suffix(request.x_scale, request.y_scale), y_anchor=0,
+            pads_2circles="yes", scale_mode="all", job=job, draft="yes", file_ver="autocad2002",
+            format="DXF", output_files=request.output_files, prefix=request.prefix, units="mm",
         )
 
     def run(self, request: OutputDxfRequest) -> OutputDxfResult:
@@ -124,9 +225,10 @@ class OutputDxfService(OutputDxfServiceProtocol):
             return OutputDxfResult(False, message="DXF 输出模式必须为 multiple 或 single。")
         if not all(math.isfinite(value) and value > 0 for value in (request.x_scale, request.y_scale)):
             return OutputDxfResult(False, message="DXF 缩放比例必须为有限正数。")
-        temps = tuple(temp for name in names for temp in (f"{name}-", f"{name}-+++")) if request.outline_preprocess else ()
-        if set(names) & set(temps):
-            return OutputDxfResult(False, message="所选图层与轮廓预处理的临时层名冲突。")
+        needs_scale = is_scale_active(request.x_scale, request.y_scale)
+        temps = self._temp_layers(names, request.outline_preprocess, needs_scale)
+        if {name.casefold() for name in names} & {temp.casefold() for temp in temps}:
+            return OutputDxfResult(False, message="所选图层与临时处理层名冲突。")
 
         target = Path(directory)
         dir_path = target.as_posix().rstrip("/")
@@ -146,7 +248,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
             if missing:
                 return OutputDxfResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
 
-            related = self._related_steps(job, step) if temps else ()
+            related = self._related_steps(job, step) if request.outline_preprocess else ()
+            pre_suffix = "--" if needs_scale else "-"
             client.open_step(job, step)
             opened_target = target_active = True
             stale = client.delete_layers_quietly(temps, known_existing=available)
@@ -158,7 +261,7 @@ class OutputDxfService(OutputDxfServiceProtocol):
                 client.open_step(job, current)
                 try:
                     with client.metric_units(errors):
-                        self._preprocess_step(current, names, touched)
+                        self._preprocess_step(current, names, touched, pre_suffix)
                 finally:
                     self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
                 if errors:
@@ -168,9 +271,11 @@ class OutputDxfService(OutputDxfServiceProtocol):
                 target_active = True
 
             with client.metric_units(errors):
-                if related:
-                    self._preprocess_step(step, names, touched)
-                self._export(job, step, dir_path, request)
+                if request.outline_preprocess:
+                    self._preprocess_step(step, names, touched, pre_suffix)
+                if needs_scale:
+                    self._flatten_and_scale(job, step, names, touched, request)
+                self._export(job, step, dir_path, request, needs_scale)
             files = tuple(sorted(name for name, state in _dxf_snapshot(target).items() if snapshot.get(name) != state))
         except (OSError, RuntimeError) as exc:
             logger.exception("DXF 导出失败，工单 %s，Step %s", job, step)
@@ -181,10 +286,11 @@ class OutputDxfService(OutputDxfServiceProtocol):
             if target_active:
                 self._cleanup(errors, "清除显示图层", client.checked_com, "clear_layers")
                 self._cleanup(errors, "清除影响层", client.checked_com, "affected_layer", affected="no", mode="all")
-                if touched:
+                pending = tuple(dict.fromkeys(touched))
+                if pending:
                     try:
                         existing = {layer.name for layer in client.list_layers(job)}
-                        errors.extend(client.delete_layers_quietly(touched, known_existing=existing))
+                        errors.extend(client.delete_layers_quietly(pending, known_existing=existing))
                     except RuntimeError as exc:
                         errors.append(f"查询临时层：{exc}")
 
