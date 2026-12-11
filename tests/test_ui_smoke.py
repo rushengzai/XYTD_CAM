@@ -27,7 +27,7 @@ from xytd_cam.ui.base_dialog import (
     make_layer_type_badge,
     resolve_log_dir,
 )
-from xytd_cam.ui.contracts import LayerMeta, OutputDxfRequest
+from xytd_cam.ui.contracts import GerberLayerOption, LayerMeta, OutputDxfRequest, OutputGerberRequest
 from xytd_cam.ui.dock_window import (
     DockWindow,
     _PreviewDockService,
@@ -161,6 +161,46 @@ class UiSmokeTests(unittest.TestCase):
             )
         )
         self.assertEqual(preview_res.exported_files, ("1S43463A0-ct-_X-5.0Y+3.0.dxf",))
+        dxf.dialog.btn_reset_scale.click()
+        self.assertAlmostEqual(dxf.dialog.x_scale_spin.value(), 1.0, places=6)
+        self.assertAlmostEqual(dxf.dialog.y_scale_spin.value(), 1.0, places=6)
+        self.assertTrue(dxf.dialog.scale_preview_label.isHidden())
+
+    def test_gerber_scale_suffix_preview_and_reset(self):
+        gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
+        dlg = gbr.dialog
+        self.assertIn(module_version("output_gerber"), dlg.windowTitle())
+        self.assertTrue(dlg.scale_preview_label.isHidden())
+
+        dlg.y_scale_spin.setValue(1.0002)
+        self.assertFalse(dlg.scale_preview_label.isHidden())
+        self.assertIn("_X+0.0Y+2.0.gbr", dlg.scale_preview_label.text())
+
+        dlg.suffix_input.setText(".art")
+        self.assertIn("_X+0.0Y+2.0.art", dlg.scale_preview_label.text())
+
+        dlg.btn_reset_scale.click()
+        self.assertAlmostEqual(dlg.x_scale_spin.value(), 1.0, places=6)
+        self.assertAlmostEqual(dlg.y_scale_spin.value(), 1.0, places=6)
+        self.assertTrue(dlg.scale_preview_label.isHidden())
+
+        preview_res = _PreviewOutputGerberService().run(
+            OutputGerberRequest(
+                job="4s43456a0",
+                step="pnl",
+                output_dir="D:/job/4S43456A0/4S43456A0/",
+                layers=(
+                    GerberLayerOption("gtl", x_scale=1.0, y_scale=1.0002),
+                    GerberLayerOption("gbl", x_scale=1.0, y_scale=1.0),
+                ),
+                prefix="4S43456A0-",
+                suffix=".gbr",
+            )
+        )
+        self.assertEqual(
+            preview_res.exported_files,
+            ("4S43456A0-gtl_X+0.0Y+2.0.gbr", "4S43456A0-gbl.gbr"),
+        )
 
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()

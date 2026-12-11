@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.output_gerber import build_gerber_output_suffix, is_scale_active
+
 from .base_dialog import (
     BaseToolDialog,
     is_solder_mask_layer,
@@ -334,6 +336,7 @@ class _OutputGerberDialog(BaseToolDialog):
         suf_lbl = QLabel("文件后缀", opt_card)
         suf_lbl.setProperty("role", "secondary")
         self.suffix_input = QLineEdit(".gbr", opt_card)
+        self.suffix_input.textChanged.connect(self._refresh_scale_preview)
         suf_row.addWidget(suf_lbl)
         suf_row.addWidget(self.suffix_input, 1)
         opt_layout.addLayout(suf_row)
@@ -346,11 +349,19 @@ class _OutputGerberDialog(BaseToolDialog):
         sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
         self.y_scale_spin = make_scale_spin(opt_card)
+        self.x_scale_spin.valueChanged.connect(self._refresh_scale_preview)
+        self.y_scale_spin.valueChanged.connect(self._refresh_scale_preview)
         scale_row.addWidget(sx_lbl)
         scale_row.addWidget(self.x_scale_spin, 1)
         scale_row.addWidget(sy_lbl)
         scale_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(scale_row)
+
+        self.scale_preview_label = QLabel("", opt_card)
+        self.scale_preview_label.setWordWrap(True)
+        self.scale_preview_label.setToolTip("非 1:1 涨缩时将自动附加万分比后缀；单层固定涨缩按各自涨缩生成后缀")
+        opt_layout.addWidget(self.scale_preview_label)
+        self._refresh_scale_preview()
 
         scale_btn_row = QHBoxLayout()
         scale_btn_row.setSpacing(6)
@@ -447,6 +458,23 @@ class _OutputGerberDialog(BaseToolDialog):
                 self._custom_scaled.discard(name)
             self._refresh_row(name)
         self.status_label.setText(f"已为 {len(self._selected)} 层固定涨缩 X={sx:.4f} / Y={sy:.4f}")
+
+    def _refresh_scale_preview(self) -> None:
+        x_scale = float(self.x_scale_spin.value())
+        y_scale = float(self.y_scale_spin.value())
+        active = is_scale_active(x_scale, y_scale)
+        suffix = build_gerber_output_suffix(x_scale, y_scale, self.suffix_input.text())
+        self.scale_preview_label.setVisible(active)
+        if active:
+            self.scale_preview_label.setText(f"后缀 {suffix}")
+            self.scale_preview_label.setStyleSheet(
+                f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
+                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
+                f"padding: 4px 9px; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
+            )
+        else:
+            self.scale_preview_label.setText("")
 
     def _reset_scale(self) -> None:
         if self._busy:
@@ -622,7 +650,10 @@ class _PreviewOutputGerberService:
         )
 
     def run(self, request: OutputGerberRequest) -> OutputGerberResult:
-        files = tuple(f"{request.prefix}{opt.name}{request.suffix}" for opt in request.layers)
+        files = tuple(
+            f"{request.prefix}{opt.name}{build_gerber_output_suffix(opt.x_scale, opt.y_scale, request.suffix)}"
+            for opt in request.layers
+        )
         return OutputGerberResult(
             ok=True,
             output_dir=request.output_dir,
