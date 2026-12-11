@@ -23,6 +23,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
+
 from .base_dialog import (
     BaseToolDialog,
     ToggleOptionRow,
@@ -282,17 +284,24 @@ class _OutputDxfDialog(BaseToolDialog):
 
         s_row = QHBoxLayout()
         s_row.setSpacing(SPACING.sm)
-        sx_lbl = QLabel("X 缩放", opt_card)
+        sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
-        self.x_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0005)
-        sy_lbl = QLabel("Y 缩放", opt_card)
+        self.x_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
+        sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
-        self.y_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0005)
+        self.y_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
+        self.x_scale_spin.valueChanged.connect(self._refresh_scale_preview)
+        self.y_scale_spin.valueChanged.connect(self._refresh_scale_preview)
         s_row.addWidget(sx_lbl)
         s_row.addWidget(self.x_scale_spin, 1)
         s_row.addWidget(sy_lbl)
         s_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(s_row)
+
+        self.scale_preview_label = QLabel("", opt_card)
+        self.scale_preview_label.setWordWrap(True)
+        opt_layout.addWidget(self.scale_preview_label)
+        self._refresh_scale_preview()
 
         self.opt_preprocess = ToggleOptionRow(
             "轮廓预处理",
@@ -365,6 +374,23 @@ class _OutputDxfDialog(BaseToolDialog):
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
 
+    def _refresh_scale_preview(self) -> None:
+        x_scale = float(self.x_scale_spin.value())
+        y_scale = float(self.y_scale_spin.value())
+        suffix = build_dxf_output_suffix(x_scale, y_scale)
+        if is_scale_active(x_scale, y_scale):
+            self.scale_preview_label.setText(f"实体涨缩（Profile 中心）· 后缀 {suffix}")
+            self.scale_preview_label.setStyleSheet(
+                f"color: {COLORS.brand_primary}; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
+            )
+        else:
+            self.scale_preview_label.setText(f"1:1 原尺寸 · 后缀 {suffix}")
+            self.scale_preview_label.setStyleSheet(
+                f"color: {COLORS.text_muted}; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif;"
+            )
+
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
@@ -432,12 +458,12 @@ class _OutputDxfDialog(BaseToolDialog):
             )
         except Exception as exc:
             self._set_busy(False, "导出失败")
-            QMessageBox.critical(self, "导出失败", str(exc))
+            self.show_error("导出失败", str(exc))
             return
 
         self._set_busy(False, result.message or "导出完成")
         if not result.ok:
-            QMessageBox.critical(self, "导出失败", result.message or "DXF 导出失败。")
+            self.show_error("导出失败", result.message or "DXF 导出失败。")
             return
 
         count = len(result.exported_files) or len(selected)
@@ -496,7 +522,12 @@ class _PreviewOutputDxfService:
         )
 
     def run(self, request: OutputDxfRequest) -> OutputDxfResult:
-        files = tuple(f"{request.prefix}{opt.name}-.dxf" for opt in request.layers)
+        use_temp = request.outline_preprocess or is_scale_active(request.x_scale, request.y_scale)
+        suffix = build_dxf_output_suffix(request.x_scale, request.y_scale)
+        files = tuple(
+            f"{request.prefix}{opt.name}{'-' if use_temp else ''}{suffix}"
+            for opt in request.layers
+        )
         return OutputDxfResult(
             ok=True,
             output_dir=request.output_dir,

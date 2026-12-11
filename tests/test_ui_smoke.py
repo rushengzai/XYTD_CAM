@@ -23,7 +23,7 @@ from xytd_cam.ui.base_dialog import (
     make_layer_type_badge,
     resolve_log_dir,
 )
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.ui.contracts import LayerMeta, OutputDxfRequest
 from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
 from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
 from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
@@ -124,9 +124,33 @@ class UiSmokeTests(unittest.TestCase):
         self.assertGreater(len(drl.dialog._layers), 0)
 
         dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))
+        self.assertIn(module_version("output_dxf"), dxf.dialog.windowTitle())
         self.assertTrue(dxf.dialog._mirrors.get("cb"))
         self.assertTrue(dxf.dialog._mirrors.get("ym-2"))
         self.assertFalse(dxf.dialog._mirrors.get("ct"))
+        self.assertEqual(dxf.dialog.x_scale_spin.decimals(), 4)
+        self.assertEqual(dxf.dialog.y_scale_spin.decimals(), 4)
+        self.assertAlmostEqual(dxf.dialog.x_scale_spin.singleStep(), 0.0001, places=6)
+        self.assertIn(".dxf", dxf.dialog.scale_preview_label.text())
+
+        dxf.dialog.y_scale_spin.setValue(1.0002)
+        self.assertIn("_X+0.0Y+2.0.dxf", dxf.dialog.scale_preview_label.text())
+        dxf.dialog.x_scale_spin.setValue(0.9995)
+        dxf.dialog.y_scale_spin.setValue(1.0003)
+        self.assertIn("_X-5.0Y+3.0.dxf", dxf.dialog.scale_preview_label.text())
+        dxf.dialog._toggle_select("ct")
+        preview_res = _PreviewOutputDxfService().run(
+            OutputDxfRequest(
+                job="1s43463a0",
+                step="pnl",
+                output_dir="D:/job/1S43463A0/1S43463A0_DXF/",
+                layers=dxf.dialog.get_selected_options(),
+                prefix="1S43463A0-",
+                x_scale=0.9995,
+                y_scale=1.0003,
+            )
+        )
+        self.assertEqual(preview_res.exported_files, ("1S43463A0-ct-_X-5.0Y+3.0.dxf",))
 
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()
