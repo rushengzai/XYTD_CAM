@@ -6,11 +6,14 @@ import logging
 import math
 import os
 import re
+from pathlib import Path
 from typing import Mapping, Sequence, Tuple
 
+from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgContext, MakeDwgRequest, MakeDwgResult, MakeDwgServiceProtocol,
+    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
+    MakeDwgResult, MakeDwgServiceProtocol,
 )
 
 logger = logging.getLogger(__name__)
@@ -291,3 +294,57 @@ class MakeDwgService(MakeDwgServiceProtocol):
             return MakeDwgResult(ok=False, output_layer=output, message=message)
         return MakeDwgResult(ok=True, output_layer=output, processed_layers=processed_layers,
                              message="单体图生成完成", rotated_90=rotated)
+
+    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
+        job, step = request.job.strip(), request.step.strip()
+        layer, directory = request.output_layer.strip(), request.output_dir.strip()
+        if not all((job, step, layer, directory)):
+            return MakeDwgExportResult(False, message="请提供工单、Step、单体图层和输出目录。")
+
+        client = self._client
+        target = Path(directory)
+        try:
+            if step not in client.list_steps(job):
+                return MakeDwgExportResult(False, message=f"工单 {job} 中不存在 Step {step}。")
+            if layer not in {meta.name for meta in client.list_layers(job)}:
+                return MakeDwgExportResult(False, message=f"Step {step} 缺少单体图层：{layer}")
+
+            client.open_step(job, step)
+            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
+                before = snapshot_export_files(export_dir, ".dxf")
+                com = client.checked_com
+                com("output_layer_reset")
+                com(
+                    "output_layer_set", layer=layer, angle=0, mirror="no", x_scale=1, y_scale=1, comp=0,
+                    polarity="positive", setupfile="", setupfiletmp="", line_units="inch",
+                    gscl_file="", step_scale="no",
+                )
+                com(
+                    "output", job=job, step=step, format="DXF", dir_path=export_dir.as_posix().rstrip("/"),
+                    prefix="", suffix=".dxf", break_sr="yes", break_symbols="yes", break_arc="no",
+                    scale_mode="all", surface_mode="fill", min_brush=1, units="mm",
+                    x_anchor=0, y_anchor=0, x_offset=0, y_offset=0, line_units="inch",
+                    override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
+                    pad_outline="no", output_files="multiple", file_ver="autocad2002",
+                )
+                changed = [name for name, state in snapshot_export_files(export_dir, ".dxf").items()
+                           if before.get(name) != state]
+                expected = f"{layer}.dxf".lower()
+                found = next((name for name in changed if name.lower() == expected), None)
+                if found is None:
+                    if len(changed) != 1:
+                        raise RuntimeError("无法唯一定位本次导出的单体图 DXF 文件。")
+                    found = changed[0]
+                output = export_dir / f"{step}-dwg.dxf"
+                if found != output.name:
+                    (export_dir / found).replace(output)
+                if staged:
+                    result = sort_exported_files((output,), job=job, selected_dir=target,
+                                                 kind="dwg", auto_sort=request.auto_sort)
+                    return MakeDwgExportResult(True, result.base_dir, result.target_paths[0],
+                                               result.target_paths, "单体图 DXF 导出完成")
+                return MakeDwgExportResult(True, target.as_posix(), output.absolute().as_posix(),
+                                           message="单体图 DXF 导出完成")
+        except (OSError, RuntimeError) as exc:
+            logger.exception("单体图 DXF 导出失败，工单 %s，Step %s", job, step)
+            return MakeDwgExportResult(False, message=f"单体图 DXF 导出失败：{exc}")

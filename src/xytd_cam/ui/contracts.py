@@ -38,10 +38,30 @@ class MakeDwgResult:
     rotated_90: bool = False
 
 
+@dataclass(frozen=True)
+class MakeDwgExportRequest:
+    job: str
+    step: str
+    output_layer: str
+    output_dir: str
+    auto_sort: bool = True
+
+
+@dataclass(frozen=True)
+class MakeDwgExportResult:
+    ok: bool
+    output_dir: str = ""
+    exported_file: str = ""
+    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
 class MakeDwgServiceProtocol(Protocol):
     def load_context(self) -> MakeDwgContext: ...
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult: ...
+
+    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult: ...
 
 
 @dataclass(frozen=True)
@@ -140,6 +160,7 @@ class OutputTgzRequest:
     output_dir: str
     overwrite: bool = True
     save_before_export: bool = False
+    auto_sort: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,6 +170,7 @@ class OutputTgzResult:
     output_file: str = ""
     file_size_bytes: int = 0
     message: str = ""
+    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
 
 
 class OutputTgzServiceProtocol(Protocol):
@@ -184,6 +206,7 @@ class OutputDxfRequest:
     x_scale: float = 1.0
     y_scale: float = 1.0
     outline_preprocess: bool = True
+    auto_sort: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,6 +215,7 @@ class OutputDxfResult:
     output_dir: str = ""
     exported_files: Tuple[str, ...] = field(default_factory=tuple)
     message: str = ""
+    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
 
 
 class OutputDxfServiceProtocol(Protocol):
@@ -253,6 +277,7 @@ class OutputGerberRequest:
     netlist_check: bool = False
     netlist_ref_step: str = "orig"
     netlist_cur_step: str = "edit"
+    auto_sort: bool = False
 
 
 @dataclass(frozen=True)
@@ -262,6 +287,7 @@ class OutputGerberResult:
     exported_files: Tuple[str, ...] = field(default_factory=tuple)
     message: str = ""
     netlist_report: Optional[NetlistCompareReport] = None
+    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
 
 
 class OutputGerberServiceProtocol(Protocol):
@@ -291,6 +317,7 @@ class OutputDrlRequest:
     y_scale: float = 1.0
     mirror: bool = False
     angle: int = 0
+    auto_sort: bool = False
 
 
 @dataclass(frozen=True)
@@ -299,6 +326,7 @@ class OutputDrlResult:
     output_dir: str = ""
     exported_files: Tuple[str, ...] = field(default_factory=tuple)
     message: str = ""
+    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
 
 
 class OutputDrlServiceProtocol(Protocol):

@@ -85,6 +85,41 @@ class OutputTgzTests(unittest.TestCase):
             self.export_call(overwrite="no"),
         ])
 
+    def test_staged_tgz_reports_the_delivered_filename_and_size(self):
+        job = "2S43556A0"
+        target = self.target / "中文料号" / job
+        archive_name = f"{job.lower()}.tgz"
+        staging_dirs = []
+
+        def genesis_reply(command, **params):
+            if command == "export_job":
+                staging = Path(params["path"])
+                staging_dirs.append(staging)
+                (staging / archive_name).write_bytes(b"tgz archive")
+            return "0", "mm" if command == "get_units" else ""
+
+        self.client.com.side_effect = genesis_reply
+        with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
+            for auto_sort, folder in ((True, target / "A0" / "CAM"), (False, target)):
+                with self.subTest(auto_sort=auto_sort):
+                    result = self.service.run(OutputTgzRequest(job, str(target), auto_sort=auto_sort))
+                    self.assertTrue(result.ok, result.message)
+                    self.assertEqual(result.output_dir, folder.as_posix())
+                    self.assertEqual(result.output_file, (folder / archive_name).as_posix())
+                    self.assertEqual(result.sorted_paths, (result.output_file,))
+                    self.assertEqual(result.file_size_bytes, len(b"tgz archive"))
+                    self.assertEqual(Path(result.output_file).read_bytes(), b"tgz archive")
+                    self.assertEqual(staging_dirs[-1].parent, self.target.parent)
+                    self.assertFalse(staging_dirs[-1].exists())
+            existing = target / "A0" / "CAM" / archive_name
+            existing.write_bytes(b"previous archive")
+            with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
+                result = self.service.run(OutputTgzRequest(job, str(target), overwrite=False, auto_sort=True))
+            self.assertFalse(result.ok)
+            self.assertIn("已存在同名 TGZ", result.message)
+            self.assertEqual(existing.read_bytes(), b"previous archive")
+            self.assertFalse(staging_dirs[-1].exists())
+
     def test_export_failure_preserves_diagnostic_and_restores_inches(self):
         self.client.com.side_effect = [("0", "inch"), ("0", ""), ("13", "archive locked"), ("0", "")]
         with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):

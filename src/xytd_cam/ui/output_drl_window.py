@@ -260,7 +260,12 @@ class _OutputDrlDialog(BaseToolDialog):
         layout.setSpacing(SPACING.md)
 
         self.dir_card = OutputDirCard(
-            self._context.default_output_dir, title="钻带输出目录", parent=panel
+            self._context.default_output_dir,
+            title="钻带输出目录",
+            parent=panel,
+            job=self._context.job,
+            enable_auto_sort=True,
+            on_changed=self.hide_result_banner,
         )
         layout.addWidget(self.dir_card)
 
@@ -486,8 +491,9 @@ class _OutputDrlDialog(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先指定有效的钻带输出目录。")
+            QMessageBox.warning(self, "提示", "请先选择料号文件夹或钻带输出目录。")
             return
+        self.dir_card.remember_current_dir()
         machine = self.machine_input.text().strip()
         if not machine:
             QMessageBox.warning(self, "提示", "请填写钻孔机台名称（如 lt_excellon）。")
@@ -507,6 +513,7 @@ class _OutputDrlDialog(BaseToolDialog):
                     y_scale=round(float(self.y_scale_spin.value()), 4),
                     mirror=self.opt_mirror.is_checked(),
                     angle=int(self.angle_combo.currentData() or 0),
+                    auto_sort=self.dir_card.auto_sort_enabled(),
                 )
             )
         except Exception as exc:

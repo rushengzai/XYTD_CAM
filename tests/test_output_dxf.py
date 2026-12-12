@@ -120,6 +120,38 @@ class OutputDxfTests(unittest.TestCase):
     def info_args(self):
         return [item.args[0] for item in self.genesis.calls.do_info.call_args_list]
 
+    def test_staged_dxf_reports_final_filenames_in_chinese_destination(self):
+        job = "2S43556A0"
+        target = self.target / "中文料号" / job
+        request = replace(self.request, job=job, output_dir=str(target), outline_preprocess=False)
+        original_com = self.genesis.com
+        staging_dirs = []
+
+        def reply(command, **params):
+            if command == "output":
+                staging = Path(params["dir_path"])
+                staging_dirs.append(staging)
+                (staging / "gko1-.dxf").write_bytes(b"outline")
+                (staging / "program.log").touch()
+                return "0", ""
+            return original_com(command, **params)
+
+        with patch.dict(os.environ, {"TEMP": str(self.target.parent)}), patch.object(self.genesis, "com", reply):
+            for auto_sort, folder, filename in (
+                (True, target / "A0" / "JG", "gko-.dxf"), (False, target, "gko1-.dxf"),
+            ):
+                with self.subTest(auto_sort=auto_sort):
+                    result = self.service.run(replace(request, auto_sort=auto_sort))
+                    self.assertTrue(result.ok, result.message)
+                    path = folder / filename
+                    self.assertEqual(result.output_dir, folder.as_posix())
+                    self.assertEqual(result.exported_files, (filename,))
+                    self.assertEqual(result.sorted_paths, (path.as_posix(),))
+                    self.assertEqual(path.read_bytes(), b"outline")
+                    self.assertFalse((folder / "program.log").exists())
+                    self.assertEqual(staging_dirs[-1].parent, self.target.parent)
+                    self.assertFalse(staging_dirs[-1].exists())
+
     def test_scale_helpers_and_boundaries(self):
         self.assertFalse(is_scale_active(1.0, 1.0))
         self.assertFalse(is_scale_active(1.0 + 5e-10, 1.0 - 5e-10))
