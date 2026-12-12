@@ -4,22 +4,23 @@
 
 ---
 
-## 1. 当前状态与交付总览（V1.15）
+## 1. 当前状态与交付总览（V1.16）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.15`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.3`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V1.16`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
 | **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏，GUI `Subsystem=2`） + `XYTD_Runner.exe`（统一子模块执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库（约 90.6 MB） |
 | **核心功能模块** | **11 个核心模块**（4 大分组：出图与输出 5 项、图形与编辑 1 项、拼板与封边 4 项、钻孔与外形 1 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.15.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
-| **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.3.exe`（免 UAC 提权，独立计版；等宽计时与统一排障弹窗，导出三件套 `.zip`） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.16.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免 UAC 提权，独立计版；启动首屏自动继承深浅记忆主题，导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **246 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、11 大模块、一键安装器、需求采集器、发布门禁及 PyQt5 前端无头回归测试） |
+| **自动化测试** | `tests/` 共 **252 项单元测试全部通过**（含通信协议、活跃日志上下文状态机、11 大模块、液体主题揭示引擎与双主题联调、一键安装器、需求采集器、发布门禁及 PyQt5 前端无头回归测试） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V1.16** | 2026-12-12 | **Liquid Theme Reveal（液体主题切换）与暗夜松林双主题体系（`makedwg` → `V1.7`、`output_dxf` → `V1.6`、`output_gerber` → `V1.5`、`output_drl` → `V1.4`、`align_frame` → `V1.6`、采集器 → `V1.4`）**：<br>1. **深浅双主题与首屏零闪烁恢复**：保留浅色「护眼松绿」不变，新增深色「暗夜松林」全套高对比语义令牌，`COLORS` 升级动态代理并按主题分离 2x 矢量箭头缓存；主题持久化至 `dock_prefs.json`，所有子窗体与独立工具启动首屏即恢复记忆主题（预览模式下已打开子窗体实时同步刷新）；<br>2. **四阶段物理感液体揭示动画**：仅在贴边侧栏顶栏新增月亮/太阳单色矢量切换键，点击后从按钮正下方流出细长摆动液柱与分离液滴 → 触底飞溅与局部涟漪 → 底部三频波浪积聚 → 平稳上涨覆盖全窗，浅↔深双方向对称支持；基于 `QPainterPath.united()` 几何并集裁剪双层高分屏快照，零控件重建、零焦点污染、完整保留搜索与滚动状态，严格兼容 Win7；<br>3. **可复用模块与全边界防护**：独立封装 [liquid_theme.py](src/xytd_cam/ui/liquid_theme.py)（含纯数学 `LiquidGeometryEngine`、受控 `LiquidThemeController` 与可选 `ThemeSoundAdapter` 静音水声接口），支持动画中途重复点击无缝反向打断、缩放/折叠/滚动/隐藏安全提交清理与 Windows 系统减弱动态效果自动降级。 |
 | **V1.15** | 2026-12-12 | **全套件 UI/UX 交互直觉与视觉细节深度打磨（全 11 模块与采集器同步递增小版本至 `V1.3`）**：<br>1. **单色矢量图标与全局表单升级**：内置零 `QtSvg` 依赖 `QPainter` 矢量图标工厂，全面替换侧栏 Emoji/杂乱符号，补齐全部 `QComboBox` 下拉箭头与 `QSpinBox`/`QDoubleSpinBox` 上下微调矢量箭头；输入框 `:focus` 零抖动、按钮补全 `:focus` 与 `1px` 按压微下沉、所有动态计数/计时/微调数值统一 `Consolas` 等宽防抖；<br>2. **高频交互痛点根治**：统一报错弹窗改用自定义卡片弹窗，点「复制报错」（反馈「已复制 ✓」）/「打开日志目录」**不再自动关闭弹窗**；贴边侧栏修复折叠宽度未收拢至 `44px`、最近常用重影溢出及点击重建菜单丢滚动位置问题，并在关闭键前增加防误触分割线与淡红悬停；`SegmentedControl` 升级 140ms 可打断滑动白底滑块，`ToggleOptionRow` 补齐悬停与键盘焦点，全弹窗补绑小键盘 `Ctrl+Enter`；<br>3. **逐窗实机裁切与一致性收口**：修复「加 MARK/SMT」非 `set` 态坐标卡片压扁裁切、「模板框对齐」顶栏副标题截断、「一键安装器」进度条黑字压绿底与宽缩水、「DXF 输出」涨缩后缀折行；「批量拉边」互斥切换统一复用 `SegmentedControl`；只读层标签与行内可点芯片视觉分层；补齐无匹配空态提示、过期导出横幅自动隐藏与忙时全按钮置灰。 |
 | **V1.14** | 2026-12-11 | 1. **输出 GBR（`output_gerber` → `V1.3`）涨缩万分比后缀与实时预览**：复用 DXF 万分比命名规则（如 `_X+0.0Y+2.0.gbr`、自定义后缀 `.art` → `_X+0.0Y+2.0.art`，1:1 保持基础后缀）；后端按最终后缀保序分组导出（同涨缩单次导出零额外开销，单层固定差异涨缩各自带自身后缀）；前端新增与 DXF 一致的实时后缀预览胶囊；<br>2. **DXF 输出（`output_dxf` → `V1.4`）一键重置涨缩**：右侧涨缩区新增与 GBR 一致的「重置 1.0」按钮，一键将 X/Y 恢复 `1.0000` 并隐藏后缀胶囊。 |
 | **V1.13** | 2026-12-11 | **全套件 UI/UX 重构为「护眼松绿 · 精密工作台」（全 11 模块与采集器同步升版至 `V1.2`）**：<br>1. **视觉体系升级**：重构 [design.md](design.md) 与 [tokens.py](src/xytd_cam/ui/tokens.py) 单一真源——植物暖雾白画布 `#F4F6F1` + 纯白轻浮层卡片 + 沉稳阻焊松林绿主色 `#1F6E43` + 等距圆角（`14 / 10 / 6 / 999px`）+ 顶栏松绿识别顶边，全仓 13 个窗体彻底清零内联硬编码色值（严守 Win7 无边框零透明红线）；<br>2. **交互组件与侧栏重构**：基座新增抗锯齿自绘滑块开关 `AnimatedSwitch`（140ms 平滑过渡）与分段胶囊切换器 `SegmentedControl`（替换 DXF 文件模式、钻带旋转角、MARK 工艺边与尾孔方向下拉框）；贴边侧栏新增「最近常用」快捷区、悬停松绿激活竖条与停靠边/分组折叠态本地记忆；<br>3. **极致文案减法与统一排障**：全套件移除重复品牌副标题、括号操作教学、常驻开关说明、重复底栏计数与侧栏 11 处版本角标（均折入 `tooltip`），1:1 时自动隐藏 DXF 涨缩后缀胶囊；全部 13 个窗体彻底收口至带「复制报错」「打开日志目录」的统一错误弹窗。 |
@@ -43,15 +44,15 @@
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| 出图与输出 | **跑单体图** | `makedwg` | **`V1.6`** | 默认 0 选中、顶栏支持手动切换 STEP、列表保持 Genesis Matrix 原序；画布按 10 大常规工艺命名自动分组（自命名层如 `fr4-b` 归末排）、按组分行（超 4 个折行）、从左到右从上到下 20 mm 排版生成 `<STEP>-dwg` | [makedwg.md](specs/makedwg.md) |
+| 出图与输出 | **跑单体图** | `makedwg` | **`V1.7`** | 默认 0 选中、顶栏支持手动切换 STEP、列表保持 Genesis Matrix 原序；画布按 10 大常规工艺命名自动分组（自命名层如 `fr4-b` 归末排）、按组分行（超 4 个折行）、从左到右从上到下 20 mm 排版生成 `<STEP>-dwg` | [makedwg.md](specs/makedwg.md) |
 | 出图与输出 | **输出 TGZ** | `output_tgz` | **`V1.2`** | 全量 `tar_gzip` ODB++ 归档至 `D:/job/<JOB>/<JOB>_CAM/`，支持覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
-| 出图与输出 | **DXF 输出** | `output_dxf` | **`V1.5`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持 1:1 零开销直通、非 1:1 压平后绕 `PROF_LIMITS` 中心一次批量实体涨缩、万分比后缀实时预览与一键「重置 1.0」 | [output_dxf.md](specs/output_dxf.md) |
-| 出图与输出 | **输出 GBR** | `output_gerber` | **`V1.4`** | 默认 0 选中；精准展示阻焊/阻焊油墨/绿油/电磁膜徽章；输出 Gerber 274X (3.5 mm)，支持逐层镜像/正负片、涨缩万分比后缀自动命名与实时预览（含单层差异涨缩分组导出） | [output_gerber.md](specs/output_gerber.md) |
-| 出图与输出 | **钻带输出** | `output_drl` | **`V1.3`** | 默认 0 选中、**仅显示钻孔属性图层**；调用 `lt_excellon` 输出 Excellon `.DRL`，支持万分比涨缩自动命名与分段角度切换 | [output_drl.md](specs/output_drl.md) |
+| 出图与输出 | **DXF 输出** | `output_dxf` | **`V1.6`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持 1:1 零开销直通、非 1:1 压平后绕 `PROF_LIMITS` 中心一次批量实体涨缩、万分比后缀实时预览与一键「重置 1.0」 | [output_dxf.md](specs/output_dxf.md) |
+| 出图与输出 | **输出 GBR** | `output_gerber` | **`V1.5`** | 默认 0 选中；精准展示阻焊/阻焊油墨/绿油/电磁膜徽章；输出 Gerber 274X (3.5 mm)，支持逐层镜像/正负片、涨缩万分比后缀自动命名与实时预览（含单层差异涨缩分组导出） | [output_gerber.md](specs/output_gerber.md) |
+| 出图与输出 | **钻带输出** | `output_drl` | **`V1.4`** | 默认 0 选中、**仅显示钻孔属性图层**；调用 `lt_excellon` 输出 Excellon `.DRL`，支持万分比涨缩自动命名与分段角度切换 | [output_drl.md](specs/output_drl.md) |
 | 图形与编辑 | **批量拉边** | `stretch_edge` | **`V1.3`** | 读取当前工作层预选闭合线段框；支持自动贴边（防相邻框遮挡）与手动指定上/下/左/右边，免保存实时读取异形 `Profile` 或参考层最边缘（含圆弧/斜边）或无基准推拉，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
 | 拼板与封边 | **2 层封边** | `fengbian_2l` | **`V1.2`** | **就绪一键直跑**（跳过 Qt 启动秒执行）；平铺 `t/b` 反向合并至 `gtl/gbl`；缺层时弹出状态诊断窗 | [fengbian.md](specs/fengbian.md) |
 | 拼板与封边 | **4 层封边** | `fengbian_4l` | **`V1.2`** | **就绪一键直跑**；平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出完整诊断窗 | [fengbian.md](specs/fengbian.md) |
-| 拼板与封边 | **模板框对齐** | `align_frame` | **`V1.5`** | 弹出轻量确认窗、顶栏支持手动切换 STEP；自动对齐 `mk` 模板框高度，联动填入全部板层 `宽*高*PCS/PNL` 规格文字（SR 自动统计可改）并打散 `ct`/`cb`/`ym-1`/`ym-2`/`f01` 顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
+| 拼板与封边 | **模板框对齐** | `align_frame` | **`V1.6`** | 弹出轻量确认窗、顶栏支持手动切换 STEP；自动对齐 `mk` 模板框高度，联动填入全部板层 `宽*高*PCS/PNL` 规格文字（SR 自动统计可改）并打散 `ct`/`cb`/`ym-1`/`ym-2`/`f01` 顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
 | 拼板与封边 | **加 MARK/SMT** | `add_mark_smt` | **`V1.4`** | 顶栏支持手动切换 STEP；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔（支持左右/上下工艺边分段切换、右下防呆与 `t`/`b` 字符标注，严格只写 `t`/`b`） | [add_mark_smt.md](specs/add_mark_smt.md) |
 | 钻孔与外形 | **加尾孔** | `endhole` | **`V1.2`** | 默认不预选层；选钻孔层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔 | [endhole.md](specs/endhole.md) |
 
@@ -74,7 +75,7 @@
 - **上下文兜底**：通过 `gateway.exe` 触发脚本时 Genesis 不注入 `JOB`/`STEP` 环境变量，[genesis_client.py](src/xytd_cam/core/genesis_client.py) 的 `get_active_context()` 自动调用 `COM display_get_conf` 获取当前活动工单与 Step。
 - **单次矩阵查层与原始特征读取**：`GenesisClient.list_layers(job)` 严格 1 次 `DO_INFO -t matrix -e <job>/matrix -d ROW` 获取全层元数据；`GenesisClient.do_info_text()` 直接返回 `-d FEATURES -o feat_index` 等原始纯文本输出。
 - **跨机器路径自适应**：安装器会在程序目录写入 `install_config.json`（记录目标机器的 `genesis_dir`），[gateway_client.py](src/xytd_cam/core/gateway_client.py) 与 [genesis_client.py](src/xytd_cam/core/genesis_client.py) 自动兼容非 `C:\genesis` 路径及不同 `e*` 版本号。
-- **统一浅色工作台 UI**：所有窗体遵循 [design.md](design.md) 与 [tokens.py](src/xytd_cam/ui/tokens.py)，继承 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)（内容型弹窗自适应撑开防压扁、开启 `PassThrough` 兼容 125% 高分屏缩放、平滑滚轮、Win32 64 位显式 `HWND` 前台置顶唤醒）。
+- **统一双主题工作台 UI**：所有窗体遵循 [design.md](design.md) 与 [tokens.py](src/xytd_cam/ui/tokens.py)（浅色护眼松绿 + 深色暗夜松林），侧栏集成 [liquid_theme.py](src/xytd_cam/ui/liquid_theme.py) 液体揭示切换；子窗体继承 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)（自适应撑开、高分屏 `PassThrough`、平滑滚轮、Win32 64 位前台唤醒）。
 
 ---
 
@@ -121,20 +122,21 @@ D:\XYTD_CAM/
 │   │   └── endhole.py                 # 加尾孔排布与直写业务逻辑
 │   └── ui/
 │       ├── contracts.py               # 前后端共享数据契约与服务协议（零 GUI 依赖）
-│       ├── tokens.py                  # 全局版本真源（APP_VERSION）、色彩、圆角、间距、字体与 QSS
-│       ├── window_utils.py            # 高分屏适配、Win32 前台置顶唤醒、平滑滚轮
+│       ├── tokens.py                  # 全局版本真源（APP_VERSION）、深浅双主题色彩代理、圆角与 QSS
+│       ├── liquid_theme.py            # 可复用液体主题揭示引擎、控制器、可选音效接口与持久化管理器
+│       ├── window_utils.py            # 高分屏适配、单色矢量图标、Win32 前台置顶唤醒、平滑滚轮
 │       ├── base_dialog.py             # 统一弹窗基座、开关行与层类型徽章工厂
 │       ├── export_widgets.py          # 通用目录选择卡片与资源管理器定位
-│       ├── dock_window.py             # 贴边侧栏主窗体
+│       ├── dock_window.py             # 贴边侧栏主窗体（含液体主题切换入口）
 │       ├── installer_window.py        # 一键安装向导窗体
 │       ├── recorder_window.py         # 需求采集器窗体（目录防呆折叠 + 时间轴备注 + 实时监控）
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
 │       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 17 组单元测试（共 246 个用例，含 test_ui_smoke.py 前端无头回归）
+├── tests/                             # 18 组单元测试（共 252 个用例，含 test_liquid_theme.py 与 test_ui_smoke.py）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.15.exe       # 最终单文件分发安装包（直接发给他人使用）
-    ├── XYTD_Recorder_V1.3.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
+    ├── XYTD_CAM_Setup_V1.16.exe       # 最终单文件分发安装包（直接发给他人使用）
+    ├── XYTD_Recorder_V1.4.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
 
@@ -148,7 +150,7 @@ D:\XYTD_CAM/
 # 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（246 项，含前端 PyQt5 无头回归）
+# 1. 运行全量单元测试（252 项，含液体主题引擎与前端 PyQt5 无头回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 
@@ -172,18 +174,35 @@ py -3.8 scripts/build_runner_exe.py
 py -3.8 scripts/build_dock_exe.py
 ```
 
+### 可复用液体主题揭示模块独立接入示例（`src/xytd_cam/ui/liquid_theme.py`）
+
+调用方无需依赖 XYTD 业务即可在任意 PyQt5 窗口独立复用液体揭示动画与可选水声接口：
+
+```python
+from xytd_cam.ui.liquid_theme import LiquidRevealConfig, LiquidThemeController
+
+controller = LiquidThemeController(
+    host=my_window,
+    initial_theme="light",
+    config=LiquidRevealConfig(duration_ms=1150, sound_enabled=False, sound_volume=0.35),
+    apply_theme_fn=lambda mode: apply_my_stylesheet(mode),
+    on_theme_change=lambda mode: save_my_theme(mode),
+)
+theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
+```
+
 ---
 
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V1.15.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.16.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V1.15.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V1.16.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

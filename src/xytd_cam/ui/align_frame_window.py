@@ -249,7 +249,7 @@ class _AlignFrameDialog(BaseToolDialog):
             val_lbl = QLabel(value_text, row_frame)
             if highlight:
                 val_lbl.setStyleSheet(
-                    f"color: {COLORS.brand_primary}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
+                    f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
                     f"font-size: {FONTS.body_size}px; font-weight: 700;"
                 )
             else:
@@ -322,7 +322,7 @@ class _AlignFrameDialog(BaseToolDialog):
         self.spec_preview_lbl.setWordWrap(True)
         self.spec_preview_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_primary}; background: transparent;"
+            f"color: {COLORS.brand_fg}; background: transparent;"
         )
         pcs_col.addWidget(self.spec_preview_lbl)
         layout.addWidget(pcs_box)

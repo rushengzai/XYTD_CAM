@@ -436,13 +436,18 @@ class _OutputDxfDialog(BaseToolDialog):
         if active:
             self.scale_preview_label.setText(f"后缀 {suffix}")
             self.scale_preview_label.setStyleSheet(
-                f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
+                f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
                 f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
                 f"padding: 4px 9px; font-size: {FONTS.small_size}px;"
                 f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
             )
         else:
             self.scale_preview_label.setText("")
+
+    def on_theme_changed(self, _theme: str) -> None:
+        for row in self._rows.values():
+            row._refresh()
+        self._refresh_scale_preview()
 
     def _update_count(self) -> None:
         count = len(self._selected)

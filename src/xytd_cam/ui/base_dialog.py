@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .export_widgets import open_in_explorer
+from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
 from .window_utils import bring_to_front, load_logo_pixmap, render_vector_pixmap, set_window_topmost
 
@@ -319,7 +320,7 @@ class AnimatedSwitch(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         r = h / 2.0
-        off_color = "#B3C2B0" if (self._hovered and self.isEnabled()) else (
+        off_color = COLORS.switch_off_hover if (self._hovered and self.isEnabled()) else (
             COLORS.border_strong if self.isEnabled() else COLORS.border
         )
         on_color = COLORS.brand_hover if (self._hovered and self.isEnabled()) else (
@@ -339,8 +340,8 @@ class AnimatedSwitch(QWidget):
 
         knob_d = h - 6.0
         knob_x = 3.0 + (w - h) * t
-        painter.setPen(QPen(QColor(28, 42, 34, 28), 0.8))
-        painter.setBrush(QColor("#FFFFFF"))
+        painter.setPen(QPen(QColor(0, 0, 0, 38), 0.8))
+        painter.setBrush(QColor(COLORS.switch_knob))
         painter.drawEllipse(QRectF(knob_x, 3.0, knob_d, knob_d))
         painter.end()
 
@@ -522,12 +523,11 @@ class ToggleOptionRow(QFrame):
         text_col.addWidget(self._title)
 
         if subtitle:
-            self._sub = QLabel(subtitle, self)
+            self._sub: Optional[QLabel] = QLabel(subtitle, self)
             self._sub.setProperty("role", "muted")
-            self._sub.setStyleSheet(
-                f"font-size: {FONTS.small_size}px; color: {COLORS.text_muted}; background: transparent;"
-            )
             text_col.addWidget(self._sub)
+        else:
+            self._sub = None
         row.addLayout(text_col, 1)
 
         self._switch = AnimatedSwitch(checked=checked, parent=self)
@@ -535,6 +535,11 @@ class ToggleOptionRow(QFrame):
         row.addWidget(self._switch, 0, Qt.AlignVCenter)
 
         self._refresh(animate=False)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        self._refresh(animate=False)
+        self._switch.update()
 
     def is_checked(self) -> bool:
         return self._checked
@@ -558,6 +563,10 @@ class ToggleOptionRow(QFrame):
         self._title.setStyleSheet(
             f"font-weight: 600; color: {title_color}; background: transparent;"
         )
+        if self._sub is not None:
+            self._sub.setStyleSheet(
+                f"font-size: {FONTS.small_size}px; color: {COLORS.text_muted}; background: transparent;"
+            )
         if not self._enabled:
             bg, border = COLORS.bg_canvas, COLORS.border
         elif self._checked:
@@ -623,6 +632,26 @@ class BaseToolDialog(QDialog):
         self._last_result_path = ""
         self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, theme: str) -> None:
+        if hasattr(self, "result_card") and hasattr(self, "result_text"):
+            self._refresh_result_banner_style()
+        self.on_theme_changed(theme)
+        self.update()
+
+    def on_theme_changed(self, _theme: str) -> None:
+        """供子窗体按需覆写刷新局部内联样式。"""
+
+    def _refresh_result_banner_style(self) -> None:
+        self.result_card.setStyleSheet(
+            f"background-color: {COLORS.status_success_bg};"
+            f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.control}px;"
+        )
+        self.result_text.setStyleSheet(
+            f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            "background: transparent; border: none;"
+        )
 
     def _build_header_card(
         self,
@@ -700,26 +729,19 @@ class BaseToolDialog(QDialog):
         self.result_card = QFrame(self)
         self.result_card.setVisible(False)
         self.result_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.result_card.setStyleSheet(
-            f"background-color: {COLORS.status_success_bg};"
-            f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.control}px;"
-        )
         row = QHBoxLayout(self.result_card)
         row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         row.setSpacing(SPACING.sm)
 
         self.result_text = QLabel("", self.result_card)
         self.result_text.setWordWrap(True)
-        self.result_text.setStyleSheet(
-            f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
-            "background: transparent; border: none;"
-        )
         row.addWidget(self.result_text, 1)
 
         self.btn_open_result = QPushButton("打开目录", self.result_card)
         self.btn_open_result.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_open_result.clicked.connect(lambda: open_in_explorer(self._last_result_path))
         row.addWidget(self.btn_open_result)
+        self._refresh_result_banner_style()
         return self.result_card
 
     def show_result_banner(self, text: str, open_path: str) -> None:

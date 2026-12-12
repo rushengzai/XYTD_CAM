@@ -256,6 +256,10 @@ class _MakeDwgDialog(BaseToolDialog):
         self.empty_label.setVisible(not has_rows)
         self._update_count_state()
 
+    def on_theme_changed(self, _theme: str) -> None:
+        for row in self._row_widgets.values():
+            row._refresh_visual()
+
     def _toggle_layer(self, name: str) -> None:
         if self._busy:
             return

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import sys
 import tempfile
 from ctypes import wintypes
@@ -13,7 +14,7 @@ from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimat
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox, QWidget
 
-from .tokens import COLORS, build_app_stylesheet
+from .tokens import COLORS, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
 
 _HWND_TOPMOST = wintypes.HWND(-1)
 _HWND_NOTOPMOST = wintypes.HWND(-2)
@@ -102,13 +103,14 @@ def _screen_dpr() -> float:
 def render_vector_pixmap(
     name: str,
     size: int = 16,
-    color: str = COLORS.text_secondary,
+    color: Optional[str] = None,
     *,
     filled: bool = False,
     stroke_width: float = 1.6,
     dpr: float = 0.0,
 ) -> QPixmap:
     """使用 QPainter 绘制高分屏抗锯齿单色矢量图标（零 QtSvg 依赖，Win7/Win10/Win11 一致）。"""
+    resolved_color = color if color is not None else COLORS.text_secondary
     ratio = dpr if dpr > 0 else _screen_dpr()
     px = max(8, int(round(size * ratio)))
     pix = QPixmap(px, px)
@@ -118,7 +120,7 @@ def render_vector_pixmap(
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.scale(px / 16.0, px / 16.0)
 
-    qcolor = QColor(color)
+    qcolor = QColor(resolved_color)
     pen = QPen(qcolor, stroke_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     painter.setPen(pen)
     painter.setBrush(qcolor if filled else Qt.NoBrush)
@@ -198,6 +200,25 @@ def render_vector_pixmap(
         painter.setPen(Qt.NoPen)
         painter.setBrush(qcolor)
         painter.drawEllipse(QRectF(7.1, 10.4, 1.8, 1.8))
+    elif name == "moon":
+        # 精致线性新月图标（浅色模式下提示切换至深色主题）
+        outer = QPainterPath()
+        outer.addEllipse(QRectF(2.8, 2.8, 10.4, 10.4))
+        cut = QPainterPath()
+        cut.addEllipse(QRectF(6.4, 1.8, 8.6, 8.6))
+        crescent = outer.subtracted(cut)
+        painter.drawPath(crescent)
+    elif name == "sun":
+        # 精致线性太阳图标（深色模式下提示切换至浅色主题）
+        painter.drawEllipse(QRectF(5.2, 5.2, 5.6, 5.6))
+        painter.setBrush(Qt.NoBrush)
+        for idx in range(8):
+            angle = idx * (math.pi / 4.0)
+            x1 = 8.0 + 4.3 * math.cos(angle)
+            y1 = 8.0 + 4.3 * math.sin(angle)
+            x2 = 8.0 + 6.0 * math.cos(angle)
+            y2 = 8.0 + 6.0 * math.sin(angle)
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
     painter.end()
     pix.setDevicePixelRatio(ratio)
@@ -208,17 +229,19 @@ def make_vector_icon(
     name: str,
     size: int = 15,
     *,
-    color: str = COLORS.text_secondary,
+    color: Optional[str] = None,
     active_color: Optional[str] = None,
-    disabled_color: str = COLORS.text_muted,
+    disabled_color: Optional[str] = None,
     filled_when_active: bool = False,
     stroke_width: float = 1.6,
 ) -> QIcon:
     """构建带 Normal / Active(Hover) / On(Checked) / Disabled 状态的单色矢量 QIcon。"""
+    base_c = color if color is not None else COLORS.text_secondary
+    hover_c = active_color if active_color is not None else COLORS.brand_fg
+    off_c = disabled_color if disabled_color is not None else COLORS.text_muted
     icon = QIcon()
-    normal_pix = render_vector_pixmap(name, size, color, filled=False, stroke_width=stroke_width)
+    normal_pix = render_vector_pixmap(name, size, base_c, filled=False, stroke_width=stroke_width)
     icon.addPixmap(normal_pix, QIcon.Normal, QIcon.Off)
-    hover_c = active_color or COLORS.brand_primary
     active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width)
     icon.addPixmap(active_pix, QIcon.Active, QIcon.Off)
     on_pix = render_vector_pixmap(
@@ -226,31 +249,33 @@ def make_vector_icon(
     )
     icon.addPixmap(on_pix, QIcon.Normal, QIcon.On)
     icon.addPixmap(on_pix, QIcon.Active, QIcon.On)
-    disabled_pix = render_vector_pixmap(name, size, disabled_color, filled=False, stroke_width=stroke_width)
+    disabled_pix = render_vector_pixmap(name, size, off_c, filled=False, stroke_width=stroke_width)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.Off)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.On)
     return icon
 
 
-_ARROW_CACHE: Optional[Dict[str, str]] = None
+_ARROW_CACHE: Dict[str, Dict[str, str]] = {}
 
 
-def ensure_qss_arrow_icons() -> Dict[str, str]:
-    """在系统临时目录缓存 2x 抗锯齿下拉/微调箭头 PNG，供全局 QSS url() 稳定渲染。"""
-    global _ARROW_CACHE
-    if _ARROW_CACHE is not None and all(Path(p).is_file() for p in _ARROW_CACHE.values()):
-        return _ARROW_CACHE
+def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
+    """按主题在系统临时目录缓存 2x 抗锯齿下拉/微调箭头 PNG，供全局 QSS url() 稳定渲染。"""
+    theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
+    cached = _ARROW_CACHE.get(theme_key)
+    if cached is not None and all(Path(p).is_file() for p in cached.values()):
+        return cached
+    palette = get_theme_colors(theme_key)
     specs = {
-        "down": ("chevron_down", 12, COLORS.text_secondary, 1.8),
-        "down_disabled": ("chevron_down", 12, COLORS.border_strong, 1.8),
-        "up_sm": ("chevron_up", 10, COLORS.text_secondary, 2.0),
-        "down_sm": ("chevron_down", 10, COLORS.text_secondary, 2.0),
-        "up_sm_disabled": ("chevron_up", 10, COLORS.border_strong, 2.0),
-        "down_sm_disabled": ("chevron_down", 10, COLORS.border_strong, 2.0),
+        "down": ("chevron_down", 12, palette.text_secondary, 1.8),
+        "down_disabled": ("chevron_down", 12, palette.border_strong, 1.8),
+        "up_sm": ("chevron_up", 10, palette.text_secondary, 2.0),
+        "down_sm": ("chevron_down", 10, palette.text_secondary, 2.0),
+        "up_sm_disabled": ("chevron_up", 10, palette.border_strong, 2.0),
+        "down_sm_disabled": ("chevron_down", 10, palette.border_strong, 2.0),
     }
     result: Dict[str, str] = {}
     try:
-        cache_dir = Path(tempfile.gettempdir()) / "xytd_cam_icons_v1"
+        cache_dir = Path(tempfile.gettempdir()) / "xytd_cam_icons_v2" / theme_key
         cache_dir.mkdir(parents=True, exist_ok=True)
         for key, (shape, size, color, stroke) in specs.items():
             out = cache_dir / f"{key}.png"
@@ -261,13 +286,22 @@ def ensure_qss_arrow_icons() -> Dict[str, str]:
                 result[key] = out.as_posix()
     except Exception:
         return {}
-    _ARROW_CACHE = result
+    _ARROW_CACHE[theme_key] = result
     return result
 
 
+def apply_app_theme_stylesheet(app: QApplication, theme: Optional[str] = None) -> str:
+    """按指定主题（或当前活跃主题）即时刷新全局 QApplication 样式表与矢量箭头。"""
+    theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
+    arrows = ensure_qss_arrow_icons(theme_key)
+    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows, theme=theme_key))
+    return theme_key
+
+
 def _apply_app_defaults(app: QApplication) -> None:
-    arrows = ensure_qss_arrow_icons()
-    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows))
+    from .liquid_theme import get_theme_manager
+
+    get_theme_manager().init_app_theme(app)
     ico_path = resolve_asset_path("xytd_logo.ico")
     if ico_path.exists():
         app.setWindowIcon(QIcon(str(ico_path)))

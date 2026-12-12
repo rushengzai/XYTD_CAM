@@ -204,7 +204,7 @@ class _InstallerDialog(BaseToolDialog):
         self.hotkey_banner.setWordWrap(True)
         self.hotkey_banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.hotkey_banner.setStyleSheet(
-            f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
+            f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
             f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px;"
             f"padding: 8px 10px; font-size: {FONTS.small_size}px;"
         )

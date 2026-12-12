@@ -38,6 +38,7 @@ from .contracts import (
 )
 from .endhole_window import EndholeWindow, _PreviewEndholeService
 from .fengbian_window import FengbianWindow, _PreviewFengbianService
+from .liquid_theme import LiquidThemeController, get_theme_manager
 from .makedwg_window import MakeDwgWindow, _PreviewMockService
 from .output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
 from .output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
@@ -52,6 +53,7 @@ from .tokens import (
     FONTS,
     RADII,
     SPACING,
+    THEME_DARK,
 )
 from .window_utils import (
     bring_to_front,
@@ -146,7 +148,7 @@ class _ToolCardButton(QPushButton):
             weight = "400"
         elif self._hovered:
             bar_color = COLORS.brand_primary
-            name_color = COLORS.brand_primary
+            name_color = COLORS.brand_fg
             weight = "700"
         else:
             bar_color = COLORS.border_brand
@@ -193,6 +195,8 @@ class _DockWidget(QWidget):
         self._pinned = True
         self._launching = False
         self._brought_once = False
+        self._last_connected = False
+        self._feedback_is_error = False
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
@@ -222,6 +226,13 @@ class _DockWidget(QWidget):
         self._build_ui()
         self._init_menu_sections()
         self._rebuild_groups()
+        self._liquid_controller = LiquidThemeController(
+            self,
+            initial_theme=get_theme_manager().current_theme,
+            apply_theme_fn=self._apply_theme_from_controller,
+        )
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        self._refresh_theme_styles()
         self._apply_geometry()
 
         # 周期性低开销检测 Genesis 在线状态
@@ -261,10 +272,10 @@ class _DockWidget(QWidget):
         top_card = QFrame(panel)
         top_card.setProperty("headerCard", True)
         top_layout = QHBoxLayout(top_card)
-        top_layout.setContentsMargins(10, 8, 8, 8)
-        top_layout.setSpacing(4)
+        top_layout.setContentsMargins(8, 7, 6, 7)
+        top_layout.setSpacing(2)
 
-        pix = load_logo_pixmap(22)
+        pix = load_logo_pixmap(20)
         if pix is not None:
             logo = QLabel(top_card)
             logo.setPixmap(pix)
@@ -273,6 +284,10 @@ class _DockWidget(QWidget):
         title = QLabel(BRAND_SHORT, top_card)
         title.setProperty("role", "brandTitle")
         top_layout.addWidget(title, 1)
+
+        self.btn_theme = self._make_icon_btn("moon", "切换深色主题")
+        self.btn_theme.clicked.connect(self._on_toggle_theme)
+        top_layout.addWidget(self.btn_theme)
 
         self.btn_pin = self._make_icon_btn(
             "pin",
@@ -292,10 +307,10 @@ class _DockWidget(QWidget):
         self.btn_collapse.clicked.connect(lambda: self._set_collapsed(True))
         top_layout.addWidget(self.btn_collapse)
 
-        sep = QFrame(top_card)
-        sep.setFixedSize(1, 14)
-        sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-        top_layout.addWidget(sep, 0, Qt.AlignVCenter)
+        self._top_sep = QFrame(top_card)
+        self._top_sep.setFixedSize(1, 14)
+        self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        top_layout.addWidget(self._top_sep, 0, Qt.AlignVCenter)
 
         self.btn_close = self._make_icon_btn("close", "退出工作台", danger=True)
         self.btn_close.clicked.connect(self.close)
@@ -316,6 +331,8 @@ class _DockWidget(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         install_smooth_scroll(scroll, step_px=48)
+        scroll.verticalScrollBar().valueChanged.connect(self._on_menu_scrolled)
+        self._menu_scroll = scroll
         self.menu_container = QWidget()
         self.menu_container.setStyleSheet("background: transparent;")
         self.menu_layout = QVBoxLayout(self.menu_container)
@@ -328,10 +345,6 @@ class _DockWidget(QWidget):
         self.feedback_label = QLabel("", panel)
         self.feedback_label.setWordWrap(True)
         self.feedback_label.setVisible(False)
-        self.feedback_label.setStyleSheet(
-            f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
-            f"border-radius: {RADII.control}px; padding: 6px 8px; font-size: {FONTS.small_size}px;"
-        )
         layout.addWidget(self.feedback_label)
 
         # 5. 底部 Genesis 连接状态条
@@ -350,9 +363,9 @@ class _DockWidget(QWidget):
         self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st_layout.addWidget(self.status_text, 1)
 
-        btn_refresh = self._make_icon_btn("refresh", "重新检测 Genesis 连接")
-        btn_refresh.clicked.connect(self._refresh_connection_async)
-        st_layout.addWidget(btn_refresh)
+        self.btn_refresh = self._make_icon_btn("refresh", "重新检测 Genesis 连接")
+        self.btn_refresh.clicked.connect(self._refresh_connection_async)
+        st_layout.addWidget(self.btn_refresh)
 
         ver = QLabel(APP_VERSION, self.status_card)
         ver.setProperty("badge", "monoNeutral")
@@ -388,13 +401,9 @@ class _DockWidget(QWidget):
         self.btn_expand.clicked.connect(lambda: self._set_collapsed(False))
         layout.addWidget(self.btn_expand, 0, Qt.AlignHCenter)
 
-        vertical_text = QLabel("鑫\n盈\n通\n达\n\nC\nA\nM", panel)
-        vertical_text.setAlignment(Qt.AlignCenter)
-        vertical_text.setStyleSheet(
-            f"color: {COLORS.brand_primary}; font-weight: 700; font-size: {FONTS.small_size}px;"
-            "background: transparent; border: none;"
-        )
-        layout.addWidget(vertical_text, 1)
+        self._collapsed_vertical_text = QLabel("鑫\n盈\n通\n达\n\nC\nA\nM", panel)
+        self._collapsed_vertical_text.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self._collapsed_vertical_text, 1)
 
         self.collapsed_dot = QLabel(panel)
         self.collapsed_dot.setFixedSize(8, 8)
@@ -413,17 +422,17 @@ class _DockWidget(QWidget):
     ) -> QPushButton:
         btn = QPushButton("")
         btn.setProperty("variant", "iconDanger" if danger else "icon")
-        btn.setFixedSize(28, 28)
+        btn.setFixedSize(26, 26)
         btn.setIcon(
             make_vector_icon(
                 icon_name,
-                size=15,
+                size=14,
                 color=COLORS.text_secondary,
-                active_color=COLORS.status_danger_fg if danger else COLORS.brand_primary,
+                active_color=COLORS.status_danger_fg if danger else COLORS.brand_fg,
                 filled_when_active=filled_when_active,
             )
         )
-        btn.setIconSize(QSize(15, 15))
+        btn.setIconSize(QSize(14, 14))
         btn.setToolTip(tooltip)
         btn.setCursor(QCursor(Qt.PointingHandCursor))
         if checkable:
@@ -444,13 +453,15 @@ class _DockWidget(QWidget):
     def _persist_prefs(self) -> None:
         if self._preview_mode:
             return
-        _save_dock_prefs(
+        data = _load_dock_prefs()
+        data.update(
             {
                 "dock_side": self._dock_side,
                 "group_collapsed": self._group_collapsed,
                 "recent_tools": self._recent_ids[:_MAX_RECENT_TOOLS],
             }
         )
+        _save_dock_prefs(data)
 
     def _record_recent(self, tool_id: str) -> None:
         if tool_id not in self._tools_by_id:
@@ -472,12 +483,12 @@ class _DockWidget(QWidget):
         r_layout.setContentsMargins(10, 8, 10, 9)
         r_layout.setSpacing(6)
 
-        r_title = QLabel("最近常用", self.recent_card)
-        r_title.setStyleSheet(
-            f"color: {COLORS.brand_primary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+        self._recent_title = QLabel("最近常用", self.recent_card)
+        self._recent_title.setStyleSheet(
+            f"color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 700;"
             "background: transparent; border: none;"
         )
-        r_layout.addWidget(r_title)
+        r_layout.addWidget(self._recent_title)
 
         self._recent_grid = QGridLayout()
         self._recent_grid.setContentsMargins(0, 0, 0, 0)
@@ -544,6 +555,7 @@ class _DockWidget(QWidget):
             self._group_sections[group_name] = {
                 "card": card,
                 "header_btn": header_btn,
+                "name_lbl": name_lbl,
                 "count_lbl": count_lbl,
                 "items_host": items_host,
                 "buttons": buttons,
@@ -622,7 +634,7 @@ class _DockWidget(QWidget):
                     "chevron_right" if is_folded else "chevron_down",
                     size=13,
                     color=COLORS.text_secondary,
-                    active_color=COLORS.brand_primary,
+                    active_color=COLORS.brand_fg,
                 )
             )
         self.empty_label.setVisible(not any_visible)
@@ -706,15 +718,19 @@ class _DockWidget(QWidget):
             self._show_feedback(result.message or "启动失败", is_error=True)
 
     def _show_feedback(self, text: str, is_error: bool) -> None:
-        bg = COLORS.status_danger_bg if is_error else COLORS.bg_selected
-        fg = COLORS.status_danger_fg if is_error else COLORS.brand_primary
-        bd = COLORS.status_danger_border if is_error else COLORS.border_brand
+        self._feedback_is_error = bool(is_error)
+        self._refresh_feedback_style()
+        self.feedback_label.setText(text)
+        self.feedback_label.setVisible(True)
+
+    def _refresh_feedback_style(self) -> None:
+        bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.bg_selected
+        fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.brand_fg
+        bd = COLORS.status_danger_border if self._feedback_is_error else COLORS.border_brand
         self.feedback_label.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: 1px solid {bd};"
             f"border-radius: {RADII.control}px; padding: 6px 10px; font-size: {FONTS.small_size}px;"
         )
-        self.feedback_label.setText(text)
-        self.feedback_label.setVisible(True)
 
     def _refresh_connection_async(self) -> None:
         def worker() -> None:
@@ -727,18 +743,22 @@ class _DockWidget(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _apply_connection_status(self, status: GenesisConnectionStatus) -> None:
-        color = COLORS.brand_accent if status.connected else COLORS.text_muted
+        self._last_connected = bool(status.connected)
+        self._refresh_status_card_style()
+        self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
+        self._update_elided_status_text()
+        self.status_text.setToolTip(status.session_id or self._raw_status_text)
+
+    def _refresh_status_card_style(self) -> None:
+        color = COLORS.brand_accent if self._last_connected else COLORS.text_muted
         self._set_dot_color(color)
-        if status.connected:
+        if self._last_connected:
             self.status_card.setStyleSheet(
                 f"QFrame {{ background-color: {COLORS.bg_header_tint};"
                 f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.card}px; }}"
             )
         else:
             self.status_card.setStyleSheet("")
-        self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
-        self._update_elided_status_text()
-        self.status_text.setToolTip(status.session_id or self._raw_status_text)
 
     def _update_elided_status_text(self) -> None:
         avail = max(90, self.status_text.width() or 140)
@@ -769,31 +789,142 @@ class _DockWidget(QWidget):
         self.btn_collapse.setIcon(
             make_vector_icon(
                 "collapse_left" if self._dock_side == "left" else "collapse_right",
-                size=15,
+                size=14,
                 color=COLORS.text_secondary,
-                active_color=COLORS.brand_primary,
+                active_color=COLORS.brand_fg,
             )
         )
         self.btn_expand.setIcon(
             make_vector_icon(
                 "collapse_right" if self._dock_side == "left" else "collapse_left",
-                size=15,
+                size=14,
                 color=COLORS.text_secondary,
-                active_color=COLORS.brand_primary,
+                active_color=COLORS.brand_fg,
             )
         )
         self._update_elided_status_text()
 
+    def _on_toggle_theme(self) -> None:
+        self._liquid_controller.toggle(origin_widget=self.btn_theme)
+
+    def _apply_theme_from_controller(self, theme: str) -> None:
+        get_theme_manager().apply_theme(theme, persist=True)
+
+    def _on_theme_changed(self, theme: str) -> None:
+        self._liquid_controller.sync_theme_state(theme)
+        self._refresh_theme_styles()
+
+    def _on_menu_scrolled(self, _value: int) -> None:
+        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
+            self._liquid_controller.cancel_and_commit()
+
+    def _refresh_theme_styles(self) -> None:
+        is_dark = get_theme_manager().current_theme == THEME_DARK
+        self.btn_theme.setIcon(
+            make_vector_icon(
+                "sun" if is_dark else "moon",
+                size=14,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+            )
+        )
+        self.btn_theme.setToolTip("切换浅色主题（液体揭示）" if is_dark else "切换深色主题（液体揭示）")
+        self.btn_pin.setIcon(
+            make_vector_icon(
+                "pin",
+                size=14,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+                filled_when_active=True,
+            )
+        )
+        self.btn_side.setIcon(
+            make_vector_icon("swap", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
+        )
+        self.btn_collapse.setIcon(
+            make_vector_icon(
+                "collapse_left" if self._dock_side == "left" else "collapse_right",
+                size=14,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+            )
+        )
+        self.btn_expand.setIcon(
+            make_vector_icon(
+                "collapse_right" if self._dock_side == "left" else "collapse_left",
+                size=14,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+            )
+        )
+        self.btn_close.setIcon(
+            make_vector_icon("close", size=14, color=COLORS.text_secondary, active_color=COLORS.status_danger_fg)
+        )
+        self.btn_refresh.setIcon(
+            make_vector_icon("refresh", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
+        )
+        self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        self.collapsed_panel.setStyleSheet(
+            f"QWidget#collapsedDock {{ background-color: {COLORS.bg_header_tint};"
+            f"border-top: 3px solid {COLORS.brand_primary}; }}"
+            f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
+        )
+        self._collapsed_vertical_text.setStyleSheet(
+            f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
+            "background: transparent; border: none;"
+        )
+        if hasattr(self, "_recent_title"):
+            self._recent_title.setStyleSheet(
+                f"color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 700;"
+                "background: transparent; border: none;"
+            )
+        for group_name, sec in self._group_sections.items():
+            header_btn: QPushButton = sec["header_btn"]  # type: ignore[assignment]
+            name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]
+            count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
+            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
+            name_lbl.setStyleSheet(
+                f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+                "background: transparent; border: none;"
+            )
+            count_lbl.setStyleSheet(
+                f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+                f"color: {COLORS.text_muted}; background: transparent; border: none;"
+            )
+            is_folded = self._group_collapsed.get(group_name, False) and not self.search_input.text().strip()
+            header_btn.setIcon(
+                make_vector_icon(
+                    "chevron_right" if is_folded else "chevron_down",
+                    size=13,
+                    color=COLORS.text_secondary,
+                    active_color=COLORS.brand_fg,
+                )
+            )
+            for _tool, btn in buttons:
+                btn._refresh_visuals()
+        self._refresh_feedback_style()
+        self._refresh_status_card_style()
+        self.update()
+
     def _set_collapsed(self, collapsed: bool) -> None:
+        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
+            self._liquid_controller.cancel_and_commit()
         self._collapsed = collapsed
         self.expanded_panel.setVisible(not collapsed)
         self.collapsed_panel.setVisible(collapsed)
         self._apply_geometry()
 
     def _on_switch_side(self) -> None:
+        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
+            self._liquid_controller.cancel_and_commit()
         self._dock_side = "left" if self._dock_side == "right" else "right"
         self._persist_prefs()
         self._apply_geometry()
+
+    def closeEvent(self, event) -> None:
+        if hasattr(self, "_liquid_controller"):
+            self._liquid_controller.cleanup()
+        super().closeEvent(event)
 
     def _on_toggle_pin(self, checked: bool) -> None:
         self._pinned = checked
