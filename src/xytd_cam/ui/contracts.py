@@ -211,6 +211,28 @@ class GerberLayerOption:
 
 
 @dataclass(frozen=True)
+class NetlistMismatchGroup:
+    kind: str  # "short" | "broken"
+    ref_nets: Tuple[str, ...] = field(default_factory=tuple)
+    target_nets: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class NetlistCompareReport:
+    ref_step: str
+    target_step: str
+    short_count: int = 0
+    broken_count: int = 0
+    mismatches: Tuple[NetlistMismatchGroup, ...] = field(default_factory=tuple)
+    raw_summary: str = ""
+    genesis_page_opened: bool = False
+
+    @property
+    def has_defects(self) -> bool:
+        return self.short_count > 0 or self.broken_count > 0
+
+
+@dataclass(frozen=True)
 class OutputGerberContext:
     job: str
     step: str
@@ -228,6 +250,9 @@ class OutputGerberRequest:
     layers: Tuple[GerberLayerOption, ...]
     prefix: str = ""
     suffix: str = ".gbr"
+    netlist_check: bool = False
+    netlist_ref_step: str = "orig"
+    netlist_cur_step: str = "edit"
 
 
 @dataclass(frozen=True)
@@ -236,6 +261,7 @@ class OutputGerberResult:
     output_dir: str = ""
     exported_files: Tuple[str, ...] = field(default_factory=tuple)
     message: str = ""
+    netlist_report: Optional[NetlistCompareReport] = None
 
 
 class OutputGerberServiceProtocol(Protocol):

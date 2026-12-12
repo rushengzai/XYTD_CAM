@@ -10,6 +10,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -22,10 +23,15 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.output_gerber import build_gerber_output_suffix, is_scale_active
+from xytd_cam.modules.output_gerber import (
+    build_gerber_output_suffix,
+    format_netlist_mismatch_lines,
+    is_scale_active,
+)
 
 from .base_dialog import (
     BaseToolDialog,
+    ToggleOptionRow,
     is_solder_mask_layer,
     make_checkbox_badge,
     make_layer_type_badge,
@@ -35,6 +41,8 @@ from .base_dialog import (
 from .contracts import (
     GerberLayerOption,
     LayerMeta,
+    NetlistCompareReport,
+    NetlistMismatchGroup,
     OutputGerberContext,
     OutputGerberRequest,
     OutputGerberResult,
@@ -53,6 +61,44 @@ __all__ = [
     "OutputGerberWindow",
     "_PreviewOutputGerberService",
 ]
+
+
+_MAX_DIALOG_MISMATCH_LINES = 16
+
+
+def _match_step_name(steps: Tuple[str, ...], preferred: str) -> str:
+    """不区分大小写匹配工单中的目标 Step 原名，未命中返回空串。"""
+    target = preferred.strip().lower()
+    for name in steps:
+        if name.strip().lower() == target:
+            return name
+    return ""
+
+
+def _format_netlist_block_detail(result: OutputGerberResult) -> str:
+    """将后端网络检测阻断结果格式化为可直接展示与复制的排查明细。"""
+    report = result.netlist_report
+    if report is None:
+        return result.message or "网络检测未通过，已阻止 GBR 导出。"
+    lines = [
+        f"比对范围：{report.ref_step} (cur) ↔ {report.target_step} (cur)  ｜  "
+        f"短路 {report.short_count} 处 · 开路 {report.broken_count} 处",
+        (
+            "已在 Genesis 打开 Netlist Compare 高亮视图，请直接在 Genesis 查看具体位置；本次未输出任何 GBR 文件。"
+            if report.genesis_page_opened
+            else "本次未输出任何 GBR 文件，请在 Genesis 打开 Netlist Compare 定位具体位置。"
+        ),
+    ]
+    mismatch_lines = format_netlist_mismatch_lines(report)
+    if mismatch_lines:
+        lines.append("")
+        shown = mismatch_lines[:_MAX_DIALOG_MISMATCH_LINES]
+        lines.extend(shown)
+        if len(mismatch_lines) > _MAX_DIALOG_MISMATCH_LINES:
+            lines.append(
+                f"… 其余 {len(mismatch_lines) - _MAX_DIALOG_MISMATCH_LINES} 处请在 Genesis 比对视图中查看。"
+            )
+    return "\n".join(lines)
 
 
 class _GerberLayerRow(QFrame):
@@ -202,7 +248,7 @@ class _OutputGerberDialog(BaseToolDialog):
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(860, 620, min_w=720, min_h=520)
+        self.finalize_window(860, 648, min_w=720, min_h=540)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -366,8 +412,103 @@ class _OutputGerberDialog(BaseToolDialog):
         opt_layout.addLayout(scale_btn_row)
 
         layout.addWidget(opt_card)
+        layout.addWidget(self._build_netlist_card(panel))
         layout.addStretch(1)
         return panel
+
+    def _build_netlist_card(self, parent: QWidget) -> QFrame:
+        card = QFrame(parent)
+        card.setProperty("card", True)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.md)
+        layout.setSpacing(SPACING.sm)
+
+        self.netlist_toggle = ToggleOptionRow(
+            "导出前网络检测",
+            checked=True,
+            tooltip="开启后每次导出 GBR 前先比对参考与目标 Step 的 cur 网络表，检出短路或开路时阻断导出并在 Genesis 高亮定位",
+            on_change=self._on_netlist_toggle_changed,
+            parent=card,
+        )
+        layout.addWidget(self.netlist_toggle)
+
+        step_row = QHBoxLayout()
+        step_row.setSpacing(6)
+        ref_lbl = QLabel("参考", card)
+        ref_lbl.setProperty("role", "secondary")
+        self.netlist_ref_combo = QComboBox(card)
+        self.netlist_ref_combo.setMinimumWidth(84)
+
+        sep_lbl = QLabel("↔", card)
+        sep_lbl.setProperty("role", "muted")
+
+        cur_lbl = QLabel("目标", card)
+        cur_lbl.setProperty("role", "secondary")
+        self.netlist_cur_combo = QComboBox(card)
+        self.netlist_cur_combo.setMinimumWidth(84)
+
+        steps = tuple(self._context.steps) or ((self._context.step,) if self._context.step else ())
+        self._populate_netlist_combo(self.netlist_ref_combo, steps, "orig")
+        self._populate_netlist_combo(self.netlist_cur_combo, steps, "edit")
+        self.netlist_ref_combo.currentTextChanged.connect(self._on_netlist_param_changed)
+        self.netlist_cur_combo.currentTextChanged.connect(self._on_netlist_param_changed)
+
+        step_row.addWidget(ref_lbl)
+        step_row.addWidget(self.netlist_ref_combo, 1)
+        step_row.addWidget(sep_lbl)
+        step_row.addWidget(cur_lbl)
+        step_row.addWidget(self.netlist_cur_combo, 1)
+        layout.addLayout(step_row)
+
+        self.netlist_hint_label = QLabel("", card)
+        self.netlist_hint_label.setWordWrap(True)
+        self.netlist_hint_label.setVisible(False)
+        layout.addWidget(self.netlist_hint_label)
+        self._refresh_netlist_controls()
+        return card
+
+    @staticmethod
+    def _populate_netlist_combo(combo: QComboBox, steps: Tuple[str, ...], preferred: str) -> None:
+        matched = _match_step_name(steps, preferred)
+        combo.clear()
+        if not matched:
+            combo.addItem("")
+        combo.addItems(list(steps))
+        combo.setCurrentText(matched)
+
+    def _on_netlist_toggle_changed(self, _checked: bool) -> None:
+        self.hide_result_banner()
+        self._refresh_netlist_controls()
+
+    def _on_netlist_param_changed(self, _text: str) -> None:
+        self.hide_result_banner()
+        self._refresh_netlist_controls()
+
+    def _refresh_netlist_controls(self) -> None:
+        enabled = self.netlist_toggle.is_checked()
+        interactive = enabled and not self._busy
+        self.netlist_ref_combo.setEnabled(interactive)
+        self.netlist_cur_combo.setEnabled(interactive)
+        if not enabled:
+            self.netlist_hint_label.setVisible(False)
+            return
+        ref_step = self.netlist_ref_combo.currentText().strip()
+        cur_step = self.netlist_cur_combo.currentText().strip()
+        hint = ""
+        if not ref_step and not cur_step:
+            hint = "未检测到 orig / edit，请手动选择比对 Step 或关闭检测"
+        elif not ref_step:
+            hint = "未检测到 orig，请手动选择参考 Step 或关闭检测"
+        elif not cur_step:
+            hint = "未检测到 edit，请手动选择目标 Step 或关闭检测"
+        elif ref_step == cur_step:
+            hint = "参考与目标 Step 不能相同"
+        self.netlist_hint_label.setText(hint)
+        self.netlist_hint_label.setVisible(bool(hint))
+        if hint:
+            self.netlist_hint_label.setStyleSheet(
+                f"color: {COLORS.status_warn_fg}; font-size: {FONTS.small_size}px; background: transparent;"
+            )
 
     def _on_param_changed(self, *_args) -> None:
         self.hide_result_banner()
@@ -479,6 +620,7 @@ class _OutputGerberDialog(BaseToolDialog):
         for row in self._rows.values():
             row._refresh()
         self._refresh_scale_preview()
+        self._refresh_netlist_controls()
 
     def _reset_scale(self) -> None:
         if self._busy:
@@ -563,9 +705,11 @@ class _OutputGerberDialog(BaseToolDialog):
             controls.append(self.step_combo)
         for w in controls:
             w.setEnabled(not busy)
+        self.netlist_toggle.set_enabled(not busy)
+        self._refresh_netlist_controls()
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("导出中…" if busy else "导出 GBR")
+            self.btn_ok.setText("执行中…" if busy else "导出 GBR")
         self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
@@ -579,9 +723,24 @@ class _OutputGerberDialog(BaseToolDialog):
         if not output_dir:
             QMessageBox.warning(self, "提示", "请先指定有效的 GBR 输出目录。")
             return
+        netlist_check = self.netlist_toggle.is_checked()
+        ref_step = self.netlist_ref_combo.currentText().strip()
+        cur_step = self.netlist_cur_combo.currentText().strip()
+        if netlist_check:
+            if not ref_step or not cur_step:
+                self.show_error("网络检测配置无效", "请先选择有效的参考与目标 Step，或关闭「导出前网络检测」。")
+                return
+            if ref_step == cur_step:
+                self.show_error("网络检测配置无效", "网络检测的参考与目标 Step 不能相同。")
+                return
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
         self.result_card.setVisible(False)
-        self._set_busy(True, f"正在导出 {len(selected)} 个 GBR 图层…")
+        busy_msg = (
+            f"正在网络检测（{ref_step} ↔ {cur_step}）并导出 {len(selected)} 层…"
+            if netlist_check
+            else f"正在导出 {len(selected)} 个 GBR 图层…"
+        )
+        self._set_busy(True, busy_msg)
         try:
             result = self._service.run(
                 OutputGerberRequest(
@@ -591,6 +750,9 @@ class _OutputGerberDialog(BaseToolDialog):
                     layers=selected,
                     prefix=self.prefix_input.text().strip(),
                     suffix=self.suffix_input.text().strip() or ".gbr",
+                    netlist_check=netlist_check,
+                    netlist_ref_step=ref_step,
+                    netlist_cur_step=cur_step,
                 )
             )
         except Exception as exc:
@@ -600,14 +762,23 @@ class _OutputGerberDialog(BaseToolDialog):
 
         self._set_busy(False, result.message or "导出完成")
         if not result.ok:
-            self.show_error("导出失败", result.message or "GBR 导出失败。")
+            if result.netlist_report is not None and result.netlist_report.has_defects:
+                self.show_error("网络检测未通过 · 已阻止导出", _format_netlist_block_detail(result))
+            else:
+                self.show_error("导出失败", result.message or "GBR 导出失败。")
             return
 
         count = len(result.exported_files) or len(selected)
-        self.show_result_banner(
-            f"成功导出 {count} 个 Gerber 文件 → {result.output_dir or output_dir}",
-            result.output_dir or output_dir,
-        )
+        out_path = result.output_dir or output_dir
+        if result.netlist_report is not None:
+            rep = result.netlist_report
+            banner = (
+                f"网络检测通过（{rep.ref_step} ↔ {rep.target_step}：0 短路 / 0 开路）· "
+                f"成功导出 {count} 个 Gerber 文件 → {out_path}"
+            )
+        else:
+            banner = f"成功导出 {count} 个 Gerber 文件 → {out_path}"
+        self.show_result_banner(banner, out_path)
 
 
 class OutputGerberWindow:
@@ -649,22 +820,48 @@ class _PreviewOutputGerberService:
         return OutputGerberContext(
             job="4s43456a0",
             step="pnl",
-            steps=("edit", "set", "pnl"),
+            steps=("orig", "edit", "set", "pnl"),
             layers=layers,
             default_output_dir="D:/job/4S43456A0/4S43456A0/",
             default_prefix="4S43456A0-",
         )
 
     def run(self, request: OutputGerberRequest) -> OutputGerberResult:
+        if request.netlist_check and os.environ.get("XYTD_PREVIEW_NETLIST_DEFECT") == "1":
+            report = NetlistCompareReport(
+                ref_step=request.netlist_ref_step,
+                target_step=request.netlist_cur_step,
+                short_count=3,
+                broken_count=0,
+                mismatches=(
+                    NetlistMismatchGroup("short", ("NET00000", "NET00004"), ("NET00000",)),
+                    NetlistMismatchGroup("short", ("NET00002", "NET00005"), ("NET00001",)),
+                    NetlistMismatchGroup("short", ("NET00001", "NET00003"), ("NET00002",)),
+                ),
+                genesis_page_opened=True,
+            )
+            return OutputGerberResult(
+                ok=False,
+                output_dir=request.output_dir,
+                exported_files=(),
+                message="网络检测阻断 GBR 导出：短路 3 处，开路 0 处。已在 Genesis 打开比对页。",
+                netlist_report=report,
+            )
         files = tuple(
             f"{request.prefix}{opt.name}{build_gerber_output_suffix(opt.x_scale, opt.y_scale, request.suffix)}"
             for opt in request.layers
+        )
+        report = (
+            NetlistCompareReport(request.netlist_ref_step, request.netlist_cur_step, 0, 0)
+            if request.netlist_check
+            else None
         )
         return OutputGerberResult(
             ok=True,
             output_dir=request.output_dir,
             exported_files=files,
-            message="预览导出完成",
+            message="预览导出完成（网络检测通过）" if report is not None else "预览导出完成",
+            netlist_report=report,
         )
 
 

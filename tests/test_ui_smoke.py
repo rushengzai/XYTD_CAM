@@ -29,7 +29,16 @@ from xytd_cam.ui.base_dialog import (
     resolve_log_dir,
 )
 from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.contracts import GerberLayerOption, LayerMeta, OutputDxfRequest, OutputGerberRequest
+from xytd_cam.ui.contracts import (
+    GerberLayerOption,
+    LayerMeta,
+    NetlistCompareReport,
+    NetlistMismatchGroup,
+    OutputDxfRequest,
+    OutputGerberContext,
+    OutputGerberRequest,
+    OutputGerberResult,
+)
 from xytd_cam.ui.dock_window import (
     DockWindow,
     _PreviewDockService,
@@ -418,6 +427,93 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(inst.dialog.progress_bar.isTextVisible())
         inst.dialog.progress_bar.setValue(75)
         self.assertEqual(inst.dialog.progress_pct_label.text(), "75%")
+
+    def test_gerber_netlist_check_ui_and_block_dialog(self):
+        captured = []
+        shown_errors = []
+
+        class _StubGerberService:
+            def __init__(self, steps=("orig", "edit", "pnl"), block=False):
+                self._steps = steps
+                self._block = block
+
+            def load_context(self):
+                return OutputGerberContext(
+                    job="2s43556a0",
+                    step="pnl",
+                    steps=self._steps,
+                    layers=(LayerMeta("gtl", "board", "signal", "top"),),
+                    default_output_dir="D:/job/2S43556A0/2S43556A0/",
+                    default_prefix="2S43556A0-",
+                )
+
+            def run(self, request):
+                captured.append(request)
+                if self._block and request.netlist_check:
+                    rep = NetlistCompareReport(
+                        ref_step=request.netlist_ref_step,
+                        target_step=request.netlist_cur_step,
+                        short_count=2,
+                        broken_count=1,
+                        mismatches=(
+                            NetlistMismatchGroup("short", ("NET0", "NET4"), ("NET0",)),
+                            NetlistMismatchGroup("broken", ("NET9",), ("NET9", "NET12")),
+                        ),
+                        genesis_page_opened=True,
+                    )
+                    return OutputGerberResult(False, request.output_dir, (), "网络检测阻断", netlist_report=rep)
+                rep = (
+                    NetlistCompareReport(request.netlist_ref_step, request.netlist_cur_step, 0, 0)
+                    if request.netlist_check
+                    else None
+                )
+                return OutputGerberResult(True, request.output_dir, ("2S43556A0-gtl.gbr",), "ok", netlist_report=rep)
+
+        # 1. 默认开启且自动选中 orig / edit，检出开短路时弹出明细阻断框且不显示成功横幅
+        gbr = self._track(OutputGerberWindow(_StubGerberService(block=True)))
+        dlg = gbr.dialog
+        self.assertTrue(dlg.netlist_toggle.is_checked())
+        self.assertEqual(dlg.netlist_ref_combo.currentText(), "orig")
+        self.assertEqual(dlg.netlist_cur_combo.currentText(), "edit")
+        self.assertTrue(dlg.netlist_hint_label.isHidden())
+
+        dlg._toggle_select("gtl")
+        dlg.show_error = lambda title, msg: shown_errors.append((title, msg)) or 0
+        dlg._on_export()
+        self.assertEqual(len(captured), 1)
+        self.assertTrue(captured[0].netlist_check)
+        self.assertEqual(captured[0].netlist_ref_step, "orig")
+        self.assertEqual(captured[0].netlist_cur_step, "edit")
+        self.assertEqual(len(shown_errors), 1)
+        self.assertIn("阻止导出", shown_errors[0][0])
+        self.assertIn("短路 2 处 · 开路 1 处", shown_errors[0][1])
+        self.assertIn("NET0, NET4", shown_errors[0][1])
+        self.assertIn("NET9, NET12", shown_errors[0][1])
+        self.assertTrue(dlg.result_card.isHidden())
+
+        # 2. 关闭开关后禁用 Step 下拉并跳过检测放行导出
+        dlg.netlist_toggle.set_checked(False)
+        dlg._on_netlist_toggle_changed(False)
+        self.assertFalse(dlg.netlist_ref_combo.isEnabled())
+        self.assertFalse(dlg.netlist_cur_combo.isEnabled())
+        dlg._on_export()
+        self.assertFalse(captured[-1].netlist_check)
+        self.assertFalse(dlg.result_card.isHidden())
+
+        # 3. 料号缺少 orig 时提示用户手选并在未选满时前置阻断
+        missing_gbr = self._track(OutputGerberWindow(_StubGerberService(steps=("edit", "pnl"), block=False)))
+        mdlg = missing_gbr.dialog
+        self.assertEqual(mdlg.netlist_ref_combo.currentText(), "")
+        self.assertEqual(mdlg.netlist_cur_combo.currentText(), "edit")
+        self.assertFalse(mdlg.netlist_hint_label.isHidden())
+        mdlg._toggle_select("gtl")
+        missing_errors = []
+        mdlg.show_error = lambda title, msg: missing_errors.append((title, msg)) or 0
+        before_calls = len(captured)
+        mdlg._on_export()
+        self.assertEqual(len(captured), before_calls)
+        self.assertEqual(len(missing_errors), 1)
+        self.assertIn("配置无效", missing_errors[0][0])
 
 
 if __name__ == "__main__":
