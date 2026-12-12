@@ -1,4 +1,4 @@
-# 行为规格卡：输出 GBR（OutputGerber V1.1）
+# 行为规格卡：输出 GBR（OutputGerber V1.2）
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutGerber.LT.exe`
 - **日志取证**（12 份跨料号、跨 Step 历史日志实锤）：
@@ -46,3 +46,33 @@
       ```
 5. `finally` 还原原单位（若为 `inch`）。
 6. 统计目录内新增或更新的输出文件列表，返回 `OutputGerberResult`。
+
+---
+
+## 3. 导出前网络检测门禁（V1.2 新增）
+
+- **实机取证**（`2s43556a0`，`orig` vs `edit` 真实短路实测）：
+  - `COM netlist_recalc,job=<JOB>,step=<REF>,type=cur,display=top,layer_list=`（返回 `0`）
+  - `COM netlist_recalc,job=<JOB>,step=<CUR>,type=cur,display=bottom,layer_list=`（返回 `0`）
+  - `COM netlist_compare,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur,display=no,filter_ignore_net_names=no,filter_cad_problem=no,filter_nfp=no,filter_attr_diff=no,filter_extra_on_pad=no,filter_backdrill=no`（返回 `0`）
+  - `COM netlist_save_compare_results,output=file,out_file=<POSIX_TEMP_PATH>`（返回 `0`，输出 `MISMATCH SUMMARY REPORT`）
+- **触发条件与比对对象**：
+  - `OutputGerberRequest.netlist_check=True`（前端默认开启开关，允许用户手动关闭）时，**无论选择何种图层**，均在执行 `output_layer_reset` / `output` 之前先执行一次网络检测；`netlist_check=False` 时跳过检测直接导出。
+  - 固定比对 `netlist_ref_step`（默认 `orig`）与 `netlist_cur_step`（默认 `edit`）的 `cur` 网络表，支持用户在界面手动下拉指定其它 Step。
+  - 若 `netlist_ref_step` 或 `netlist_cur_step` 为空、相同、或不存在于 `list_steps(job)`，立即返回失败提示（不导出任何文件）。
+- **报告解析与 Fail-Closed 红线（纯函数 `parse_netlist_compare_report`）**：
+  - 解析 `Mismatch Type: Shorted` 与 `Mismatch Type: Broken` 区块：
+    - 读取各区块 `Total : <N>` 作为权威计数；
+    - 解析每个 `left - right` 映射行，支持 Genesis `"` 续行符号（右侧 `"` 继承上一行目标网络表示多个参考网络短接；左侧 `"` 继承上一行参考网络表示单个参考网络开路分裂），分别归并为 `NetlistMismatchGroup(kind="short"|"broken", ref_nets=..., target_nets=...)`。
+  - 仅以 **`short_count > 0` 或 `broken_count > 0`** 为阻断条件（不拦截 Missing/Extra 或纯网络名差异）。
+  - **Fail-Closed**：若临时报告文件不存在、读取失败或缺失 `Shorted`/`Broken` 任一 `Total` 字段，必须抛出 `RuntimeError` 阻断导出，严禁静默放行。
+- **分流执行**：
+  - **0 短路且 0 开路**：静默通过，不弹额外比对页，继续执行 Gerber 274X 导出，并在 `OutputGerberResult.netlist_report` 附带检测摘要。
+  - **短路 > 0 或开路 > 0**：**中止导出（零 `.gbr` 产出，甚至不创建输出目录或不在目标目录生成新文件）**，随后自动执行：
+    ```text
+    COM netlist_page_open,set=check,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur
+    COM netlist_recalc,job=<JOB>,step=<REF>,type=cur,display=top,layer_list=
+    COM netlist_recalc,job=<JOB>,step=<CUR>,type=cur,display=bottom,layer_list=
+    COM netlist_compare,job1=<JOB>,step1=<REF>,type1=cur,job2=<JOB>,step2=<CUR>,type2=cur,display=yes,filter_ignore_net_names=no,filter_cad_problem=no,filter_nfp=no,filter_attr_diff=no,filter_extra_on_pad=no,filter_backdrill=no
+    ```
+    （保留 Genesis 比对高亮页面不关闭；若打开高亮页偶发失败，仅记录日志并标记 `genesis_page_opened=False`，**仍必须阻断导出**并返回 `OutputGerberResult(ok=False, ..., netlist_report=report)`）。
