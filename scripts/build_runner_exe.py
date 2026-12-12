@@ -15,6 +15,7 @@ def main() -> None:
         "py", "-3.8", "-m", "PyInstaller", "--onedir", "--console", "--noconfirm", "--clean",
         "--name", NAME, "--specpath", "build", "--paths", str(ROOT / "src"),
         "--exclude-module", "tkinter", "--exclude-module", "numpy", "--exclude-module", "matplotlib",
+        "--exclude-module", "PyQt5",
         "--icon", str(ROOT / "assets/xytd_logo.ico"),
         "--add-data", f"{ROOT / 'assets/xytd_logo.png'};assets",
         "--add-data", f"{ROOT / 'assets/xytd_logo.ico'};assets",

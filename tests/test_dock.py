@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy
 from xytd_cam.modules.dock import DockService
 from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
@@ -18,7 +19,7 @@ class DockTests(unittest.TestCase):
         self.gateway = Mock(spec=GatewayClient)
         self.service = DockService(self.gateway)
 
-    def test_all_ten_core_tools_are_enabled(self):
+    def test_all_eleven_core_tools_are_enabled(self):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
@@ -61,19 +62,19 @@ class DockTests(unittest.TestCase):
         planned = DockToolItem("planned", "规划工具", "出图与输出", enabled=False)
         with patch.object(self.service, "list_tools", return_value=(planned,)):
             for tool_id, message in (("missing", "未找到"), ("planned", "尚未启用")):
-                result = self.service.launch_tool(tool_id)
-                self.assertFalse(result.ok)
-                self.assertEqual(result.tool_id, tool_id)
-                self.assertIn(message, result.message)
+                with self.subTest(tool_id=tool_id), self.assertRaisesRegex(ValueError, message):
+                    self.service.create_tool_service(tool_id)
         self.gateway.run_script.assert_not_called()
 
     @patch.object(DockService, "_find_runner", return_value=None)
-    def test_missing_executable(self, find_runner):
-        for tool_id in ("makedwg", "fengbian_2l"):
-            with self.subTest(tool_id=tool_id):
-                result = self.service.launch_tool(tool_id)
-                self.assertFalse(result.ok)
-                self.assertEqual(result.message, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
+    def test_missing_executable_is_deferred_until_rpc_call(self, find_runner):
+        service = DockService(self.gateway)
+        proxy = service.create_tool_service("makedwg")
+        find_runner.assert_not_called()
+        with self.assertRaisesRegex(RpcError, "未找到统一执行器") as exc:
+            proxy.load_context()
+        self.assertEqual(exc.exception.code, "runner_missing")
+        find_runner.assert_called_once_with()
         self.gateway.run_script.assert_not_called()
 
     def test_connection_returns_first_session_or_offline_status(self):
@@ -98,8 +99,14 @@ class DockTests(unittest.TestCase):
             sibling = dist / "XYTD_Runner" / filename
             sibling.parent.mkdir(parents=True)
             sibling.touch()
-            with patch("xytd_cam.modules.dock.__file__", str(root / "src/xytd_cam/modules/dock.py")):
+            with patch("xytd_cam.modules.dock.__file__", str(root / "src/xytd_cam/modules/dock.py")), patch.object(
+                sys, "frozen", False, create=True,
+            ):
                 self.assertEqual(self.service._find_runner(), sibling)
+                suite = dist / "XYTD_CAM_Suite" / filename
+                suite.parent.mkdir()
+                suite.touch()
+                self.assertEqual(self.service._find_runner(), suite)
             dock_dir = dist / "XYTD_Dock"
             with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(dock_dir / "XYTD_Dock.exe")):
                 self.assertEqual(self.service._find_runner(), sibling)
@@ -116,21 +123,25 @@ class DockTests(unittest.TestCase):
                 bundled.touch()
                 self.assertEqual(self.service._find_runner(), bundled)
 
-    @patch.object(DockService, "_find_runner", return_value=Path("dist/XYTD_Runner/XYTD_Runner.exe"))
-    def test_launch_surfaces_gateway_errors(self, find_runner):
-        self.gateway.run_script.side_effect = [(13, "invalid"), FileNotFoundError("gateway.exe")]
-        result = self.service.launch_tool("makedwg")
-        self.assertFalse(result.ok)
-        self.assertRegex(result.message, "13.*invalid")
-        result = self.service.launch_tool("makedwg")
-        self.assertFalse(result.ok)
-        self.assertIn("gateway.exe", result.message)
+    def test_default_bridge_is_created_once_with_existing_gateway_and_finder(self):
+        with patch("xytd_cam.modules.dock.GenesisRpcBridge") as bridge_type:
+            service = DockService(self.gateway)
+            bridge_type.assert_called_once_with(gateway=self.gateway, runner_finder=service._find_runner)
+            for tool_id in ("makedwg", "fengbian_2l"):
+                proxy = service.create_tool_service(tool_id)
+                self.assertIs(proxy.load_context(), bridge_type.return_value.call.return_value)
+                bridge_type.return_value.call.assert_called_with(tool_id, "load_context")
 
-    @patch.object(DockService, "_find_runner", return_value=Path("dist/XYTD_Runner/XYTD_Runner.exe"))
-    def test_launch_enabled_tools_through_runner_with_tool_param(self, find_runner):
-        self.gateway.run_script.return_value = (0, "0")
-        for tool_id in ("makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl",
-                        "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole"):
-            with self.subTest(tool_id=tool_id):
-                self.assertTrue(self.service.launch_tool(tool_id).ok)
-                self.gateway.run_script.assert_called_with("dist/XYTD_Runner/XYTD_Runner.exe", params=tool_id)
+    def test_all_tools_use_proxies_on_injected_shared_bridge(self):
+        bridge = Mock(spec=GenesisRpcBridge)
+        service = DockService(self.gateway, bridge=bridge)
+        tools = service.list_tools()
+        self.assertEqual(len(tools), 11)
+        proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
+        bridge.call.assert_not_called()
+        for tool, proxy in zip(tools, proxies):
+            with self.subTest(tool_id=tool.tool_id):
+                self.assertIsInstance(proxy, RpcServiceProxy)
+                self.assertIs(proxy.load_context(), bridge.call.return_value)
+                bridge.call.assert_called_with(tool.tool_id, "load_context")
+        self.gateway.run_script.assert_not_called()

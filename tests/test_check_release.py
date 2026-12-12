@@ -1,10 +1,13 @@
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
-    CheckResult, check_dist_artifacts, check_forbidden_terms, check_version_sync, read_pe_subsystem,
+    check_dist_artifacts, check_forbidden_terms, check_runner_no_qt, check_version_sync, read_pe_subsystem,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +54,60 @@ class CheckReleaseTests(unittest.TestCase):
             result = check_version_sync(root)
             self.assertFalse(result.ok)
             self.assertIn("V9.9", result.detail)
+
+    def test_runner_no_qt_passes_on_real_sources(self):
+        result = check_runner_no_qt(ROOT)
+        self.assertEqual(result.name, "runner_no_qt")
+        self.assertTrue(result.ok, result.detail)
+
+    def test_runner_no_qt_detects_qualified_aliased_and_relative_imports(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            src = root / "src" / "xytd_cam"
+            core = src / "core"
+            core.mkdir(parents=True)
+            (src / "app_runner.py").write_text(
+                "if False:\n"
+                "    import PyQt5.QtWidgets as widgets\n"
+                "from xytd_cam import ui\n"
+                "from .ui import align_frame_window\n",
+                encoding="utf-8",
+            )
+            (core / "rpc_codec.py").write_text(
+                "from xytd_cam.ui.contracts import LayerMeta\n"
+                "from xytd_cam.ui import contracts\n", encoding="utf-8",
+            )
+            (core / "rpc_bridge.py").write_text(
+                "from PyQt5 import QtCore\n"
+                "from ..ui.makedwg_window import MakeDwgWindow\n"
+                "from ..ui import contracts as dto\n", encoding="utf-8",
+            )
+            result = check_runner_no_qt(root)
+            self.assertFalse(result.ok)
+            for offender in ("PyQt5.QtWidgets", "导入 PyQt5", "导入 xytd_cam.ui",
+                             "xytd_cam.ui.align_frame_window", "xytd_cam.ui.makedwg_window"):
+                self.assertIn(offender, result.detail)
+            self.assertNotIn("rpc_codec.py", result.detail)
+            self.assertNotIn("contracts", result.detail)
+
+    @patch("scripts.build_installer.subprocess.run")
+    def test_installer_smoke_uses_self_check_and_rejects_failed_or_dirty_output(self, run):
+        runner = ROOT / "dist" / "XYTD_CAM_Suite" / "XYTD_Runner.exe"
+        command = [str(runner), "--self-check"]
+        run.return_value = subprocess.CompletedProcess(command, 0, b"OK\r\n", b"")
+        _smoke_runner(runner)
+        run.assert_called_once_with(command, cwd=runner.parent, capture_output=True, timeout=15,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+        for code, output, errors in (
+            (1, b"OK\n", b""),
+            (0, b"", b""),
+            (0, b"OK\n", b"Traceback"),
+            (0, b"OK\n", b"ModuleNotFoundError"),
+        ):
+            with self.subTest(code=code, output=output, errors=errors):
+                run.return_value = subprocess.CompletedProcess(command, code, output, errors)
+                with self.assertRaisesRegex(RuntimeError, "Runner 冒烟失败"):
+                    _smoke_runner(runner)
 
     def test_read_pe_subsystem_distinguishes_gui_console_and_bad(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:

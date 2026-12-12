@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 from dataclasses import dataclass
+from importlib.util import resolve_name
 from pathlib import Path
 from typing import Dict, Tuple
 
@@ -124,6 +125,37 @@ def check_import_cycles(root: Path) -> CheckResult:
     return CheckResult("import_cycles", True, "5 对前后端模块正反导入无循环依赖")
 
 
+def check_runner_no_qt(root: Path) -> CheckResult:
+    sources = ("app_runner.py", "core/rpc_codec.py", "core/rpc_bridge.py")
+    failures = []
+    for source in sources:
+        relative = Path("src/xytd_cam") / source
+        package = ".".join(("xytd_cam", *Path(source).parent.parts))
+        try:
+            tree = ast.parse((root / relative).read_text(encoding="utf-8"), filename=str(relative))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    module = resolve_name("." * node.level + (node.module or ""), package)
+                    names = (
+                        [f"{module}.{alias.name}" for alias in node.names]
+                        if module in ("xytd_cam", "xytd_cam.ui") else [module]
+                    )
+                else:
+                    continue
+                for name in names:
+                    qt_import = name == "PyQt5" or name.startswith("PyQt5.")
+                    ui_import = name == "xytd_cam.ui" or name.startswith("xytd_cam.ui.")
+                    if qt_import or (ui_import and name != "xytd_cam.ui.contracts"):
+                        failures.append(f"{relative}:{node.lineno} 导入 {name}")
+        except (OSError, ValueError, SyntaxError, ImportError) as exc:
+            failures.append(f"{relative} 无法检查：{exc}")
+    if failures:
+        return CheckResult("runner_no_qt", False, "；".join(failures))
+    return CheckResult("runner_no_qt", True, "Runner 与 RPC 模块仅依赖零 GUI 契约")
+
+
 def check_unit_tests(root: Path) -> CheckResult:
     try:
         proc = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], root, timeout=600)
@@ -171,7 +203,8 @@ def check_git_clean(root: Path) -> CheckResult:
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                skip_tests: bool = False) -> Tuple[CheckResult, ...]:
-    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root)]
+    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+               check_runner_no_qt(root)]
     if not skip_tests:
         results.append(check_unit_tests(root))
     if check_dist:

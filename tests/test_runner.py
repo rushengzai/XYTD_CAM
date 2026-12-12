@@ -1,114 +1,198 @@
 from __future__ import annotations
 
+import io
+import os
+import tempfile
 import unittest
-from unittest.mock import DEFAULT, Mock, patch
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import create_autospec, patch
 
+from scripts.check_release import check_runner_no_qt
 from xytd_cam import app_runner
-from xytd_cam.ui.contracts import FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult
+from xytd_cam.core.rpc_codec import decode_response, encode_request
+from xytd_cam.ui import contracts as dto
 
 
 class RunnerTests(unittest.TestCase):
-    def test_parse_arguments(self):
-        for argv, expected in (
-            ([], ("", False)),
-            (["--preview"], ("", True)),
-            (["  MakeDwg  "], ("makedwg", False)),
-            (["--preview", "fengbian_2l"], ("fengbian_2l", True)),
-            (["Output_TGZ", "--preview"], ("output_tgz", True)),
-            (["Output_DXF", "--preview"], ("output_dxf", True)),
-            (["Output_Gerber", "--preview"], ("output_gerber", True)),
-            (["Output_DRL", "--preview"], ("output_drl", True)),
-            (["Endhole", "--preview"], ("endhole", True)),
-            (["Add_Mark_Smt", "--preview"], ("add_mark_smt", True)),
-            (["--ignored", " FENGBIAN_4L ", "makedwg", "--preview"], ("fengbian_4l", True)),
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.request = Path(tmp.name) / "req.json"
+        self.response = Path(tmp.name) / "res.json"
+        self.args = ["--rpc", str(self.request), str(self.response)]
+
+        logging = patch.object(app_runner, "setup_logging")
+        self.setup_logging = logging.start()
+        self.addCleanup(logging.stop)
+        client = patch.object(app_runner, "GenesisClient", autospec=True)
+        self.client = client.start()
+        self.addCleanup(client.stop)
+
+    def run_rpc(self):
+        with redirect_stdout(io.StringIO()) as stdout:
+            status = app_runner.main(self.args)
+        self.assertEqual(stdout.getvalue(), "")
+        return status
+
+    def read_response(self):
+        return decode_response(self.response.read_text(encoding="utf-8"))
+
+    def test_self_check_passes_without_starting_genesis(self):
+        with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(app_runner.main(["--self-check"]), 0)
+        self.assertEqual(stdout.getvalue(), "OK\n")
+        self.assertEqual(stderr.getvalue(), "")
+        self.client.assert_not_called()
+        self.setup_logging.assert_not_called()
+
+    def test_self_check_reports_missing_service_method(self):
+        broken = app_runner._TOOLS["makedwg"]._replace(service=object)
+        with patch.dict(app_runner._TOOLS, {"makedwg": broken}), redirect_stdout(
+            io.StringIO(),
+        ) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(app_runner.main(["--self-check"]), 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("makedwg 缺少动作 load_context", stderr.getvalue())
+        self.client.assert_not_called()
+
+    def test_dispatches_all_allowed_tools_and_actions_and_keeps_stdout_clear(self):
+        job, step, output = "工单", "pnl", "D:/导出"
+        cases = (
+            ("makedwg", app_runner.MakeDwgService, "",
+             dto.MakeDwgRequest(job, step, ("ct",)), {"export_dwg": (dto.MakeDwgExportRequest(job, step, "dwg", output),)}),
+            ("fengbian_2l", app_runner.FengbianService, "2l", dto.FengbianRequest(job, step, "2l"), {}),
+            ("fengbian_4l", app_runner.FengbianService, "4l", dto.FengbianRequest(job, step, "4l"), {}),
+            ("output_tgz", app_runner.OutputTgzService, "", dto.OutputTgzRequest(job, output), {}),
+            ("output_dxf", app_runner.OutputDxfService, "",
+             dto.OutputDxfRequest(job, step, output, (dto.DxfLayerOption("ct"),)), {}),
+            ("output_gerber", app_runner.OutputGerberService, "",
+             dto.OutputGerberRequest(job, step, output, (dto.GerberLayerOption("ct"),)), {}),
+            ("output_drl", app_runner.OutputDrlService, "", dto.OutputDrlRequest(job, step, output, ("drl",)), {}),
+            ("endhole", app_runner.EndholeService, "", None,
+             {"load_tools": (job, step, "drl"), "apply": (dto.EndholeRequest(job, step, "drl"),)}),
+            ("align_frame", app_runner.AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
+            ("add_mark_smt", app_runner.AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
+            ("stretch_edge", app_runner.StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
+        )
+        self.assertEqual(set(app_runner._TOOLS), {case[0] for case in cases})
+        for tool_id, service_type, mode, run_request, extra in cases:
+            tool = app_runner._TOOLS[tool_id]
+            self.assertIs(tool.service, service_type)
+            actions = {"load_context": (), **extra}
+            if run_request is not None:
+                actions["run"] = (run_request,)
+            self.assertEqual(set(tool.actions), set(actions))
+
+            for action, args in actions.items():
+                with self.subTest(tool=tool_id, action=action):
+                    kwargs = {}
+                    if action == "load_context" and tool_id in ("align_frame", "add_mark_smt", "stretch_edge"):
+                        kwargs["step"] = "edit"
+                    self.request.write_text(encode_request(tool_id, action, args, kwargs), encoding="utf-8")
+                    self.client.reset_mock()
+                    self.setup_logging.reset_mock()
+                    factory = create_autospec(service_type)
+                    method = getattr(factory.return_value, action)
+                    result = (job, True, action)
+                    method.return_value = result
+                    with patch.dict(app_runner._TOOLS, {tool_id: tool._replace(service=factory)}):
+                        self.assertEqual(self.run_rpc(), 0)
+                    self.assertEqual(self.read_response(), (True, result, "", ""))
+                    self.setup_logging.assert_called_once_with()
+                    factory.assert_called_once_with(self.client.return_value, **({"mode": mode} if mode else {}))
+                    method.assert_called_once_with(*args, **kwargs)
+                    self.client.return_value.close.assert_called_once_with()
+
+    def test_service_failure_closes_client_and_atomically_writes_error(self):
+        self.request.write_text(encode_request("makedwg", "load_context"), encoding="utf-8")
+        self.response.write_text("原响应", encoding="utf-8")
+        tool = app_runner._TOOLS["makedwg"]
+        factory = create_autospec(tool.service)
+        factory.return_value.load_context.side_effect = RuntimeError("没有编辑器")
+        expected = (False, None, "RuntimeError", "没有编辑器")
+        real_replace = os.replace
+
+        def replace(source, target):
+            self.client.return_value.close.assert_called_once_with()
+            self.assertEqual(source, self.response.with_suffix(".json.tmp"))
+            self.assertEqual(target, self.response)
+            self.assertEqual(self.response.read_text(encoding="utf-8"), "原响应")
+            self.assertEqual(decode_response(source.read_text(encoding="utf-8")), expected)
+            real_replace(source, target)
+
+        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}), patch.object(
+            app_runner.os, "replace", side_effect=replace,
+        ) as atomic_replace, self.assertLogs(app_runner.__name__, "ERROR"):
+            self.assertEqual(self.run_rpc(), 0)
+        atomic_replace.assert_called_once()
+        self.assertEqual(self.read_response(), expected)
+        self.assertFalse(self.response.with_suffix(".json.tmp").exists())
+
+    def test_business_result_ok_false_survives_successful_rpc(self):
+        request = dto.MakeDwgRequest("job", "pnl", ())
+        self.request.write_text(encode_request("makedwg", "run", (request,)), encoding="utf-8")
+        result = dto.MakeDwgResult(False, message="未选择任何图层")
+        tool = app_runner._TOOLS["makedwg"]
+        factory = create_autospec(tool.service)
+        factory.return_value.run.return_value = result
+        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}):
+            self.assertEqual(self.run_rpc(), 0)
+        self.assertEqual(self.read_response(), (True, result, "", ""))
+
+    def test_unknown_tools_and_actions_are_rejected_before_starting_genesis(self):
+        for tool_id, action, message in (
+            ("recorder", "load_context", "未知的 RPC 工具"),
+            ("makedwg", "__getattribute__", "不支持 RPC 动作"),
+            ("endhole", "run", "不支持 RPC 动作"),
+            ("output_dxf", "export_dwg", "不支持 RPC 动作"),
         ):
-            with self.subTest(argv=argv):
-                self.assertEqual(app_runner.parse_args(argv), expected)
+            with self.subTest(tool=tool_id, action=action), self.assertLogs(app_runner.__name__, "ERROR"):
+                self.request.write_text(encode_request(tool_id, action), encoding="utf-8")
+                self.assertEqual(self.run_rpc(), 0)
+                ok, result, error_type, detail = self.read_response()
+                self.assertEqual((ok, result, error_type), (False, None, "ValueError"))
+                self.assertIn(message, detail)
+        self.client.assert_not_called()
 
-    @patch.object(app_runner, "_show_error")
-    def test_unknown_and_empty_tools_fail(self, error_dialog):
-        for args, label in (([], "(空)"), (["--preview", "unknown"], "unknown")):
-            with self.subTest(args=args):
-                self.assertEqual(app_runner.main(args), 1)
-                error_dialog.assert_called_with("模块启动失败", f"未知模块：{label}")
+    def test_malformed_request_is_reported_without_starting_genesis(self):
+        self.request.write_text("{", encoding="utf-8")
+        with self.assertLogs(app_runner.__name__, "ERROR"):
+            self.assertEqual(self.run_rpc(), 0)
+        self.assertEqual(self.read_response()[:3], (False, None, "JSONDecodeError"))
+        self.client.assert_not_called()
 
-    def test_previews_load_only_requested_window_without_genesis(self):
-        for tool in ("makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "endhole",
-                     "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "stretch_edge"):
-            with self.subTest(tool=tool), patch.multiple(
-                app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT,
-            ) as mocks:
-                window, preview_service = Mock(), Mock()
-                mocks["_load_window"].return_value = window, preview_service
-                self.assertEqual(app_runner.main([tool, "--preview"]), 0)
-                mocks["_load_window"].assert_called_once_with(tool)
-                args = (tool[-2:],) if tool.startswith("fengbian") else ()
-                preview_service.assert_called_once_with(*args)
-                window.assert_called_once_with(preview_service.return_value)
-                window.return_value.show.assert_called_once_with()
-                mocks["GenesisClient"].assert_not_called()
-                mocks["setup_logging"].assert_not_called()
+    def test_failed_atomic_replace_returns_one_and_cleans_pending_file(self):
+        self.request.write_text(encode_request("makedwg", "load_context"), encoding="utf-8")
+        tool = app_runner._TOOLS["makedwg"]
+        factory = create_autospec(tool.service)
+        factory.return_value.load_context.return_value = None
+        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}), patch.object(
+            app_runner.os, "replace", side_effect=PermissionError("无法替换响应"),
+        ), self.assertLogs(app_runner.__name__, "ERROR"):
+            self.assertEqual(self.run_rpc(), 1)
+        self.assertFalse(self.response.exists())
+        self.assertFalse(self.response.with_suffix(".json.tmp").exists())
+        self.client.return_value.close.assert_called_once_with()
 
-    def test_normal_window_routes(self):
-        for tool, service_name in (
-            ("makedwg", "MakeDwgService"), ("output_tgz", "OutputTgzService"), ("output_dxf", "OutputDxfService"),
-            ("output_gerber", "OutputGerberService"), ("output_drl", "OutputDrlService"), ("endhole", "EndholeService"),
-            ("align_frame", "AlignFrameService"), ("add_mark_smt", "AddMarkSmtService"),
-            ("stretch_edge", "StretchEdgeService"),
-        ):
-            with self.subTest(tool=tool), patch.multiple(
-                app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT, **{service_name: DEFAULT},
-            ) as mocks:
-                client = mocks["GenesisClient"].return_value
-                service = mocks[service_name].return_value
-                window = Mock()
-                mocks["_load_window"].return_value = window, Mock()
-                self.assertEqual(app_runner.main([tool]), 0)
-                mocks["setup_logging"].assert_called_once_with()
-                mocks[service_name].assert_called_once_with(client)
-                service.load_context.assert_called_once_with()
-                window.assert_called_once_with(service, service.load_context.return_value)
-                client.close.assert_called_once_with()
+    def test_invalid_response_path_returns_one(self):
+        self.request.write_text(encode_request("recorder", "load_context"), encoding="utf-8")
+        self.args[-1] = "."
+        with self.assertLogs(app_runner.__name__, "ERROR"):
+            self.assertEqual(self.run_rpc(), 1)
 
-    def test_fengbian_runs_without_window_when_ready_and_displays_errors(self):
-        for mode in ("2l", "4l"):
-            for ok in (True, False):
-                with self.subTest(mode=mode, ok=ok), patch.multiple(
-                    app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT,
-                    FengbianService=DEFAULT, _show_error=DEFAULT,
-                ) as mocks:
-                    service = mocks["FengbianService"].return_value
-                    service.load_context.return_value = FengbianContext("job", "pnl", mode, "封边")
-                    service.run.return_value = FengbianResult(ok, mode, message="执行失败")
-                    self.assertEqual(app_runner.main([f"fengbian_{mode}"]), 0 if ok else 1)
-                    service.run.assert_called_once_with(FengbianRequest("job", "pnl", mode))
-                    mocks["_load_window"].assert_not_called()
-                    if ok:
-                        mocks["_show_error"].assert_not_called()
-                    else:
-                        mocks["_show_error"].assert_called_once_with("封边", "执行失败")
-                    mocks["GenesisClient"].return_value.close.assert_called_once_with()
+    def test_invalid_cli_uses_only_stderr_and_returns_two(self):
+        for args in ([], ["makedwg", "--preview"], ["--help"], ["--rpc", "req"], ["--rpc", "req", "res", "extra"],
+                     ["--rpc", "--self-check", "res"], ["--self-check", "extra"]):
+            with self.subTest(args=args), redirect_stdout(
+                io.StringIO(),
+            ) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(app_runner.main(args), 2)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn("--rpc", stderr.getvalue())
+        self.client.assert_not_called()
+        self.setup_logging.assert_not_called()
 
-    def test_fengbian_missing_layers_opens_diagnostic_without_running(self):
-        for mode in ("2l", "4l"):
-            with self.subTest(mode=mode), patch.multiple(
-                app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT, _load_window=DEFAULT, FengbianService=DEFAULT,
-            ) as mocks:
-                service = mocks["FengbianService"].return_value
-                context = FengbianContext("job", "pnl", mode, "封边",
-                                          (FengbianLayerStatus("t", "t++", "gtl", source_exists=False),))
-                service.load_context.return_value = context
-                window = Mock()
-                mocks["_load_window"].return_value = window, Mock()
-                self.assertEqual(app_runner.main([f"fengbian_{mode}"]), 0)
-                service.run.assert_not_called()
-                window.assert_called_once_with(service, context)
-
-    def test_normal_failure_reports_and_closes_client(self):
-        with patch.multiple(app_runner, GenesisClient=DEFAULT, setup_logging=DEFAULT,
-                            FengbianService=DEFAULT, _show_error=DEFAULT) as mocks:
-            mocks["FengbianService"].return_value.load_context.side_effect = RuntimeError("没有编辑器")
-            with self.assertLogs("xytd_cam.app_runner", "ERROR"):
-                self.assertEqual(app_runner.main(["fengbian_2l"]), 1)
-            mocks["_show_error"].assert_called_once_with("模块启动失败", "没有编辑器")
-            mocks["GenesisClient"].return_value.close.assert_called_once_with()
+    def test_static_runner_imports_are_headless(self):
+        result = check_runner_no_qt(Path(app_runner.__file__).resolve().parents[2])
+        self.assertTrue(result.ok, result.detail)

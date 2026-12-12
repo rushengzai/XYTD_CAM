@@ -38,14 +38,17 @@ ui = (
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window',
-    'base_dialog', 'export_widgets', 'window_utils', 'tokens',
+    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme',
 )
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge')
+core = ('export_sorter', 'rpc_codec', 'rpc_bridge')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],
     datas=assets, excludes=excludes,
-    hiddenimports=['xytd_cam.ui.' + name for name in ui] + ['xytd_cam.modules.' + name for name in modules],
+    hiddenimports=['xytd_cam.ui.' + name for name in ui]
+                  + ['xytd_cam.modules.' + name for name in modules]
+                  + ['xytd_cam.core.' + name for name in core],
 )
 pyz = PYZ(a.pure)
 
@@ -109,18 +112,17 @@ def _check_pe(path: Path, subsystem: int) -> bytes:
 
 
 def _smoke_runner(runner: Path) -> None:
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    with subprocess.Popen([str(runner), "endhole", "--preview"], cwd=SUITE, env=env,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
-        try:
-            _, errors = process.communicate(timeout=4)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            _, errors = process.communicate(timeout=5)
-            if b"Traceback" not in errors and b"ModuleNotFoundError" not in errors:
-                return
-        raise RuntimeError(f"共享套件 Runner 冒烟失败：{errors.decode(errors='replace')}")
+    process = subprocess.run(
+        [str(runner), "--self-check"], cwd=runner.parent, capture_output=True, timeout=15,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    if (process.returncode != 0 or b"OK" not in process.stdout.splitlines()
+            or b"Traceback" in process.stderr or b"ModuleNotFoundError" in process.stderr):
+        output = process.stdout.decode(errors="replace").strip()
+        errors = process.stderr.decode(errors="replace").strip()
+        raise RuntimeError(
+            f"共享套件 Runner 冒烟失败（退出码 {process.returncode}，输出 {output!r}）：{errors}"
+        )
 
 
 def _zip_suite() -> None:
