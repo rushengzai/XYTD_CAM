@@ -107,11 +107,7 @@ class _FengbianDialog(BaseToolDialog):
         if not self._missing:
             summary.setProperty("badge", "board")
         else:
-            summary.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border-radius: {RADII.badge}px; padding: 3px 8px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600;"
-            )
+            summary.setProperty("badge", "danger")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(summary, 0, Qt.AlignVCenter)
@@ -141,11 +137,7 @@ class _FengbianDialog(BaseToolDialog):
                 if not pair.target_exists:
                     parts.append(f"缺 {pair.target_layer}")
                 st = QLabel(" / ".join(parts), row_frame)
-                st.setStyleSheet(
-                    f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                    f"border-radius: {RADII.badge}px; padding: 3px 8px;"
-                    f"font-size: {FONTS.small_size}px; font-weight: 600;"
-                )
+                st.setProperty("badge", "danger")
             row.addWidget(st, 0, Qt.AlignVCenter)
             layout.addWidget(row_frame)
 

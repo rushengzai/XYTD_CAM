@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Dict, Optional
 
 
 @dataclass(frozen=True)
@@ -78,20 +79,20 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V1.14"
-RECORDER_VERSION = "V1.2"
+APP_VERSION = "V1.15"
+RECORDER_VERSION = "V1.3"
 MODULE_VERSIONS = {
-    "makedwg": "V1.5",
-    "output_tgz": "V1.1",
-    "output_dxf": "V1.4",
-    "output_gerber": "V1.3",
-    "output_drl": "V1.2",
-    "fengbian_2l": "V1.1",
-    "fengbian_4l": "V1.1",
-    "align_frame": "V1.4",
-    "add_mark_smt": "V1.3",
-    "stretch_edge": "V1.2",
-    "endhole": "V1.1",
+    "makedwg": "V1.6",
+    "output_tgz": "V1.2",
+    "output_dxf": "V1.5",
+    "output_gerber": "V1.4",
+    "output_drl": "V1.3",
+    "fengbian_2l": "V1.2",
+    "fengbian_4l": "V1.2",
+    "align_frame": "V1.5",
+    "add_mark_smt": "V1.4",
+    "stretch_edge": "V1.3",
+    "endhole": "V1.2",
 }
 
 
@@ -100,11 +101,12 @@ def module_version(tool_id: str) -> str:
     return MODULE_VERSIONS.get(tool_id, APP_VERSION)
 
 
-def build_app_stylesheet(scale: float = 1.0) -> str:
+def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = None) -> str:
     """生成全局护眼松绿精密工作台 QSS，所有色彩、圆角、字号均源自 Token 并支持按屏微调缩放。"""
     c = COLORS
     r = RADII
     f = FONTS
+    arr = arrows or {}
 
     def px(value: int) -> int:
         return max(1, int(round(value * scale)))
@@ -115,6 +117,68 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     body_px = px(f.body_size)
     small_px = px(f.small_size)
     icon_px = px(13)
+
+    combo_arrow_css = ""
+    if "down" in arr:
+        combo_arrow_css = f"""
+    QComboBox::down-arrow {{
+        image: url("{arr['down']}");
+        width: 11px;
+        height: 11px;
+    }}
+    QComboBox::down-arrow:disabled {{
+        image: url("{arr.get('down_disabled', arr['down'])}");
+    }}
+        """
+
+    spin_arrow_css = ""
+    if "up_sm" in arr and "down_sm" in arr:
+        spin_arrow_css = f"""
+    QSpinBox::up-button, QDoubleSpinBox::up-button {{
+        subcontrol-origin: border;
+        subcontrol-position: top right;
+        width: 20px;
+        border: none;
+        border-left: 1px solid {c.border};
+        border-top-right-radius: {r.control}px;
+        background: transparent;
+    }}
+    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+        subcontrol-origin: border;
+        subcontrol-position: bottom right;
+        width: 20px;
+        border: none;
+        border-left: 1px solid {c.border};
+        border-top: 1px solid {c.border};
+        border-bottom-right-radius: {r.control}px;
+        background: transparent;
+    }}
+    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+        background-color: {c.bg_hover};
+    }}
+    QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+    QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
+        background-color: {c.bg_selected};
+    }}
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+        image: url("{arr['up_sm']}");
+        width: 9px;
+        height: 9px;
+    }}
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+        image: url("{arr['down_sm']}");
+        width: 9px;
+        height: 9px;
+    }}
+    QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
+        image: url("{arr.get('up_sm_disabled', arr['up_sm'])}");
+    }}
+    QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
+        image: url("{arr.get('down_sm_disabled', arr['down_sm'])}");
+    }}
+        """
+
     return f"""
     QWidget {{
         font-family: "{f.ui}", "Segoe UI", sans-serif;
@@ -183,6 +247,11 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         font-size: {body_px}px;
         color: {c.text_primary};
     }}
+    QLabel[role="monoSmall"] {{
+        font-family: "{f.mono}", monospace;
+        font-size: {small_px}px;
+        color: {c.text_muted};
+    }}
     QLabel[badge="brand"] {{
         background-color: {c.bg_selected};
         color: {c.brand_primary};
@@ -193,37 +262,66 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         font-size: {small_px}px;
         font-weight: 600;
     }}
+    QLabel[badge="count"] {{
+        background-color: {c.bg_subtle};
+        color: {c.text_secondary};
+        border: 1px solid {c.border};
+        border-radius: {r.badge}px;
+        padding: 2px 8px;
+        font-family: "{f.mono}", "{f.ui}", monospace;
+        font-size: {small_px}px;
+        font-weight: 600;
+    }}
+    QLabel[badge="countActive"] {{
+        background-color: {c.bg_selected};
+        color: {c.brand_primary};
+        border: 1px solid {c.border_brand};
+        border-radius: {r.badge}px;
+        padding: 2px 8px;
+        font-family: "{f.mono}", "{f.ui}", monospace;
+        font-size: {small_px}px;
+        font-weight: 600;
+    }}
     QLabel[badge="board"] {{
         background-color: {c.status_success_bg};
         color: {c.status_success_fg};
-        border: 1px solid {c.status_success_border};
+        border: none;
         border-radius: {r.badge}px;
-        padding: 2px 8px;
+        padding: 2px 7px;
         font-size: {small_px}px;
     }}
     QLabel[badge="signal"] {{
         background-color: {c.status_info_bg};
         color: {c.status_info_fg};
-        border: 1px solid {c.status_info_border};
+        border: none;
         border-radius: {r.badge}px;
-        padding: 2px 8px;
+        padding: 2px 7px;
         font-size: {small_px}px;
     }}
     QLabel[badge="mask"] {{
         background-color: {c.status_warn_bg};
         color: {c.status_warn_fg};
-        border: 1px solid {c.status_warn_border};
+        border: none;
         border-radius: {r.badge}px;
-        padding: 2px 8px;
+        padding: 2px 7px;
         font-size: {small_px}px;
     }}
     QLabel[badge="mirror"] {{
         background-color: {c.status_purple_bg};
         color: {c.status_purple_fg};
-        border: 1px solid {c.status_purple_border};
+        border: none;
+        border-radius: {r.badge}px;
+        padding: 2px 7px;
+        font-size: {small_px}px;
+    }}
+    QLabel[badge="danger"] {{
+        background-color: {c.status_danger_bg};
+        color: {c.status_danger_fg};
+        border: 1px solid {c.status_danger_border};
         border-radius: {r.badge}px;
         padding: 2px 8px;
         font-size: {small_px}px;
+        font-weight: 600;
     }}
     QLabel[badge="neutral"] {{
         background-color: {c.bg_subtle};
@@ -233,14 +331,24 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         padding: 2px 8px;
         font-size: {small_px}px;
     }}
+    QLabel[badge="monoNeutral"] {{
+        background-color: {c.bg_subtle};
+        color: {c.text_secondary};
+        border: 1px solid {c.border};
+        border-radius: {r.badge}px;
+        padding: 2px 8px;
+        font-family: "{f.mono}", "{f.ui}", monospace;
+        font-size: {small_px}px;
+    }}
     QLabel[badge="planned"] {{
         background-color: {c.bg_subtle};
         color: {c.text_muted};
+        border: none;
         border-radius: {r.badge}px;
-        padding: 2px 8px;
+        padding: 2px 7px;
         font-size: {small_px}px;
     }}
-    QLineEdit, QComboBox, QDoubleSpinBox {{
+    QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border};
         border-radius: {r.control}px;
@@ -249,17 +357,55 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         selection-background-color: {c.brand_primary};
         selection-color: #FFFFFF;
     }}
-    QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover {{
+    QDoubleSpinBox, QSpinBox {{
+        font-family: "{f.mono}", monospace;
+        padding-right: 24px;
+    }}
+    QPlainTextEdit {{
+        background-color: {c.bg_surface};
+        border: 1px solid {c.border};
+        border-radius: {r.control}px;
+        padding: 6px 8px;
+        color: {c.text_primary};
+        selection-background-color: {c.brand_primary};
+        selection-color: #FFFFFF;
+    }}
+    QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QPlainTextEdit:hover {{
         border-color: {c.border_strong};
     }}
-    QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {{
-        border: 1.5px solid {c.brand_primary};
+    QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus {{
+        border: 2px solid {c.brand_primary};
+        padding: 5px 9px;
         background-color: {c.bg_surface};
     }}
-    QComboBox::drop-down {{
-        border: none;
-        width: 24px;
+    QDoubleSpinBox:focus, QSpinBox:focus {{
+        padding-right: 23px;
     }}
+    QPlainTextEdit:focus {{
+        border: 2px solid {c.brand_primary};
+        padding: 5px 7px;
+        background-color: {c.bg_surface};
+    }}
+    QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled {{
+        background-color: {c.bg_canvas};
+        color: {c.text_muted};
+        border-color: {c.border};
+    }}
+    QComboBox {{
+        padding-right: 26px;
+    }}
+    QComboBox:focus {{
+        padding-right: 25px;
+    }}
+    QComboBox::drop-down {{
+        subcontrol-origin: border;
+        subcontrol-position: top right;
+        border: none;
+        width: 26px;
+        background: transparent;
+    }}
+    {combo_arrow_css}
+    {spin_arrow_css}
     QComboBox QAbstractItemView {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
@@ -276,14 +422,20 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         padding: 7px 14px;
         color: {c.text_primary};
         font-weight: 500;
+        outline: none;
     }}
     QPushButton:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
         color: {c.brand_primary};
     }}
+    QPushButton:focus {{
+        border-color: {c.brand_primary};
+    }}
     QPushButton:pressed {{
         background-color: {c.bg_selected};
+        padding-top: 8px;
+        padding-bottom: 6px;
     }}
     QPushButton:disabled {{
         background-color: {c.bg_subtle};
@@ -302,9 +454,14 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         border-color: {c.brand_hover};
         color: #FFFFFF;
     }}
+    QPushButton[variant="primary"]:focus {{
+        border-color: {c.text_primary};
+    }}
     QPushButton[variant="primary"]:pressed {{
         background-color: {c.brand_pressed};
         border-color: {c.brand_pressed};
+        padding-top: 9px;
+        padding-bottom: 7px;
     }}
     QPushButton[variant="primary"]:disabled {{
         background-color: {c.brand_disabled};
@@ -327,12 +484,78 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="pill"]:pressed {{
         background-color: {c.status_success_bg};
+        padding-top: 5px;
+        padding-bottom: 3px;
+    }}
+    QPushButton[variant="inlineChip"] {{
+        background-color: {c.bg_surface};
+        border: 1px solid {c.border_strong};
+        border-radius: 12px;
+        padding: 3px 10px;
+        min-height: 18px;
+        color: {c.text_secondary};
+        font-size: {small_px}px;
+        font-weight: 500;
+    }}
+    QPushButton[variant="inlineChip"]:hover {{
+        background-color: {c.bg_hover};
+        border-color: {c.brand_primary};
+        color: {c.brand_primary};
+    }}
+    QPushButton[variant="inlineChip"]:pressed {{
+        background-color: {c.bg_selected};
+        padding-top: 4px;
+        padding-bottom: 2px;
+    }}
+    QPushButton[variant="inlineChip"][chipTone="purple"] {{
+        background-color: {c.status_purple_bg};
+        border: 1px solid {c.status_purple_border};
+        color: {c.status_purple_fg};
+        font-weight: 600;
+    }}
+    QPushButton[variant="inlineChip"][chipTone="purple"]:hover {{
+        border-color: {c.status_purple_fg};
+    }}
+    QPushButton[variant="inlineChip"][chipTone="warn"] {{
+        background-color: {c.status_warn_bg};
+        border: 1px solid {c.status_warn_border};
+        color: {c.status_warn_fg};
+        font-weight: 600;
+    }}
+    QPushButton[variant="inlineChip"][chipTone="warn"]:hover {{
+        border-color: {c.status_warn_fg};
+    }}
+    QPushButton[variant="choice"] {{
+        background-color: {c.bg_surface};
+        border: 1px solid {c.border_strong};
+        border-radius: {r.control}px;
+        padding: 6px 12px;
+        color: {c.text_primary};
+        font-weight: 500;
+    }}
+    QPushButton[variant="choice"]:hover {{
+        background-color: {c.bg_hover};
+        border-color: {c.brand_primary};
+        color: {c.brand_primary};
+    }}
+    QPushButton[variant="choice"][active="true"] {{
+        background-color: {c.bg_selected};
+        border: 1px solid {c.border_brand};
+        color: {c.brand_primary};
+        font-weight: 600;
+    }}
+    QPushButton[variant="choice"][active="true"]:hover {{
+        border-color: {c.brand_primary};
+    }}
+    QPushButton[variant="choice"]:pressed {{
+        padding-top: 7px;
+        padding-bottom: 5px;
     }}
     QPushButton[variant="recentChip"] {{
         background-color: {c.bg_header_tint};
         border: 1px solid {c.border_brand};
         border-radius: 12px;
-        padding: 4px 10px;
+        padding: 4px 9px;
         color: {c.brand_primary};
         font-size: {small_px}px;
         font-weight: 600;
@@ -340,6 +563,10 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QPushButton[variant="recentChip"]:hover {{
         background-color: {c.bg_selected};
         border-color: {c.brand_primary};
+    }}
+    QPushButton[variant="recentChip"]:pressed {{
+        padding-top: 5px;
+        padding-bottom: 3px;
     }}
     QPushButton[variant="segment"] {{
         background-color: transparent;
@@ -352,13 +579,16 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="segment"]:hover {{
         color: {c.text_primary};
-        background-color: {c.bg_hover};
+        background-color: rgba(31, 110, 67, 0.06);
     }}
     QPushButton[variant="segment"][active="true"] {{
-        background-color: {c.bg_surface};
-        border: 1px solid {c.border_brand};
+        background-color: transparent;
+        border: 1px solid transparent;
         color: {c.brand_primary};
         font-weight: 700;
+    }}
+    QPushButton[variant="segment"][active="true"]:hover {{
+        background-color: transparent;
     }}
     QPushButton[variant="ghost"] {{
         background-color: transparent;
@@ -370,7 +600,11 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         background-color: {c.bg_subtle};
         color: {c.brand_primary};
     }}
-    QPushButton[variant="icon"] {{
+    QPushButton[variant="ghost"]:pressed {{
+        padding-top: 6px;
+        padding-bottom: 4px;
+    }}
+    QPushButton[variant="icon"], QPushButton[variant="iconDanger"] {{
         background-color: transparent;
         border: 1px solid transparent;
         border-radius: 8px;
@@ -380,7 +614,21 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     }}
     QPushButton[variant="icon"]:hover {{
         background-color: {c.bg_subtle};
+        border-color: {c.border};
         color: {c.brand_primary};
+    }}
+    QPushButton[variant="icon"]:pressed {{
+        background-color: {c.bg_selected};
+        padding: 0px;
+    }}
+    QPushButton[variant="iconDanger"]:hover {{
+        background-color: {c.status_danger_bg};
+        border-color: {c.status_danger_border};
+        color: {c.status_danger_fg};
+    }}
+    QPushButton[variant="iconDanger"]:pressed {{
+        background-color: {c.status_danger_border};
+        padding: 0px;
     }}
     QPushButton[variant="icon"][checked="true"],
     QPushButton[variant="pin"]:checked {{
@@ -401,6 +649,10 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         border-color: {c.brand_primary};
         color: {c.brand_primary};
     }}
+    QPushButton[variant="pin"]:pressed {{
+        padding-top: 6px;
+        padding-bottom: 4px;
+    }}
     QPushButton[variant="groupHeader"] {{
         background-color: transparent;
         border: none;
@@ -414,6 +666,9 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QPushButton[variant="groupHeader"]:hover {{
         background-color: {c.bg_subtle};
         color: {c.brand_primary};
+    }}
+    QPushButton[variant="groupHeader"]:pressed {{
+        padding: 5px 6px;
     }}
     QPushButton[variant="toolItem"] {{
         background-color: {c.bg_surface};
@@ -432,6 +687,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
     QPushButton[variant="toolItem"]:pressed {{
         background-color: {c.bg_selected};
         border-color: {c.brand_primary};
+        padding: 8px 12px;
     }}
     QPushButton[variant="toolItem"]:disabled {{
         background-color: {c.bg_canvas};
@@ -446,7 +702,7 @@ def build_app_stylesheet(scale: float = 1.0) -> str:
         padding: 4px;
     }}
     QListWidget::item {{
-        border-radius: {r.control}px;
+        border-radius: {r.badge}px;
         margin: 1px 0px;
         padding: 0px;
     }}

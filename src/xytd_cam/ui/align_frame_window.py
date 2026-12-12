@@ -93,7 +93,7 @@ class _AlignFrameDialog(BaseToolDialog):
             on_confirm=self._on_confirm,
             on_cancel=self._on_cancel,
         )
-        self.finalize_window(580, min_w=520, auto_height=True)
+        self.finalize_window(600, min_w=540, auto_height=True)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -102,7 +102,7 @@ class _AlignFrameDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "模板框对齐",
-            "高度对齐 · 规格文字 · 顶边打散",
+            "高度 · 规格 · 打散",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -194,21 +194,13 @@ class _AlignFrameDialog(BaseToolDialog):
         self.state_badge = QLabel(card)
         if ctx.error_message:
             self.state_badge.setText("无法执行")
-            self.state_badge.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border-radius: {RADII.badge}px; padding: 3px 8px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600;"
-            )
+            self.state_badge.setProperty("badge", "danger")
         elif ctx.already_aligned:
             self.state_badge.setText("高度已对齐")
             self.state_badge.setProperty("badge", "board")
         else:
             self.state_badge.setText("待对齐")
-            self.state_badge.setStyleSheet(
-                f"background-color: {COLORS.status_info_bg}; color: {COLORS.status_info_fg};"
-                f"border-radius: {RADII.badge}px; padding: 3px 8px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600;"
-            )
+            self.state_badge.setProperty("badge", "signal")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.state_badge, 0, Qt.AlignVCenter)
@@ -311,12 +303,7 @@ class _AlignFrameDialog(BaseToolDialog):
         self.pcs_spin = QSpinBox(pcs_box)
         self.pcs_spin.setRange(0, 99999)
         self.pcs_spin.setValue(max(0, int(ctx.detected_pcs)))
-        self.pcs_spin.setMinimumWidth(96)
-        self.pcs_spin.setStyleSheet(
-            f"QSpinBox {{ background-color: {COLORS.bg_surface}; border: 1px solid {COLORS.border};"
-            f"border-radius: {RADII.control}px; padding: 4px 8px; font-family: '{FONTS.mono}', monospace; }}"
-            f"QSpinBox:focus {{ border-color: {COLORS.brand_primary}; }}"
-        )
+        self.pcs_spin.setMinimumWidth(104)
         self.pcs_spin.valueChanged.connect(lambda _v: self._refresh_text_preview())
 
         source_badge = QLabel(

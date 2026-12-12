@@ -21,12 +21,14 @@ from xytd_cam.ui.base_dialog import (
     LAYER_NAME_BADGES,
     AnimatedSwitch,
     SegmentedControl,
+    ToggleOptionRow,
     build_error_dialog,
     is_bottom_layer,
     is_solder_mask_layer,
     make_layer_type_badge,
     resolve_log_dir,
 )
+from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import GerberLayerOption, LayerMeta, OutputDxfRequest, OutputGerberRequest
 from xytd_cam.ui.dock_window import (
     DockWindow,
@@ -45,7 +47,7 @@ from xytd_cam.ui.output_tgz_window import OutputTgzWindow, _PreviewOutputTgzServ
 from xytd_cam.ui.recorder_window import RecorderWindow, _PreviewRecorderService
 from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
 from xytd_cam.ui.tokens import APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version
-from xytd_cam.ui.window_utils import ensure_qt_app
+from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -355,6 +357,67 @@ class UiSmokeTests(unittest.TestCase):
         ui_dir = ROOT / "src" / "xytd_cam" / "ui"
         for path in ui_dir.glob("*_window.py"):
             self.assertNotIn("QMessageBox.critical", path.read_text(encoding="utf-8"), path.name)
+
+    def test_ui_polish_interactions_and_vector_icons(self):
+        # 1. 矢量图标与 QSS 下拉/微调箭头生成正常
+        for name in ("pin", "swap", "collapse_left", "collapse_right", "close", "refresh", "check", "error"):
+            pix = render_vector_pixmap(name, 16)
+            self.assertFalse(pix.isNull(), name)
+        arrows = ensure_qss_arrow_icons()
+        self.assertIn("down", arrows)
+        self.assertIn("up_sm", arrows)
+
+        # 2. 报错弹窗点「复制报错」更新提示且不关闭弹窗
+        err = build_error_dialog(None, "导出失败", "测试错误内容")
+        try:
+            err.show()
+            err.btn_copy.click()
+            self.assertTrue(err.isVisible())
+            self.assertIn("已复制", err.btn_copy.text())
+            self.assertEqual(self._app.clipboard().text(), "导出失败\n测试错误内容")
+        finally:
+            err.close()
+
+        # 3. Dock 折叠严格收拢至 44px，且折叠分组/更新常用不销毁重建卡片对象
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
+        dock.widget._toggle_group("出图与输出")
+        dock.widget._record_recent("output_gerber")
+        self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
+        expanded_w = dock.widget.width()
+        dock.widget._set_collapsed(True)
+        self.assertEqual(dock.widget.width(), 44)
+        dock.widget._set_collapsed(False)
+        self.assertEqual(dock.widget.width(), expanded_w)
+
+        # 4. ToggleOptionRow 禁用切回普通光标；OutputDirCard 忙时同步禁用恢复默认
+        from PyQt5.QtCore import Qt
+
+        row = ToggleOptionRow("测试开关", checked=False)
+        row.set_enabled(False)
+        self.assertEqual(row.cursor().shape(), Qt.ArrowCursor)
+        row.close()
+
+        dir_card = OutputDirCard("D:/job/test/")
+        dir_card.set_enabled(False)
+        self.assertFalse(dir_card.btn_reset.isEnabled())
+        dir_card.close()
+
+        # 5. 搜索无匹配显示空态提示，修改导出参数自动隐藏过期成功横幅
+        gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
+        gbr.dialog.search_input.setText("not_exist_layer_xyz")
+        self.assertEqual(gbr.dialog.layer_list.count(), 0)
+        self.assertFalse(gbr.dialog.empty_label.isHidden())
+        gbr.dialog.show_result_banner("导出成功", "D:/job/")
+        self.assertFalse(gbr.dialog.result_card.isHidden())
+        gbr.dialog.x_scale_spin.setValue(1.0005)
+        self.assertTrue(gbr.dialog.result_card.isHidden())
+
+        # 6. 安装器进度条百分比标签联动且不遮挡
+        inst = self._track(InstallerWindow(_PreviewInstallerService()))
+        self.assertFalse(inst.dialog.progress_bar.isTextVisible())
+        inst.dialog.progress_bar.setValue(75)
+        self.assertEqual(inst.dialog.progress_pct_label.text(), "75%")
 
 
 if __name__ == "__main__":
