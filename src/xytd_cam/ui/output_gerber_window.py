@@ -341,7 +341,12 @@ class _OutputGerberDialog(BaseToolDialog):
         layout.setSpacing(SPACING.md)
 
         self.dir_card = OutputDirCard(
-            self._context.default_output_dir, title="GBR 输出目录", parent=panel
+            self._context.default_output_dir,
+            title="GBR 输出目录",
+            parent=panel,
+            job=self._context.job,
+            enable_auto_sort=True,
+            on_changed=self.hide_result_banner,
         )
         layout.addWidget(self.dir_card)
 
@@ -721,8 +726,9 @@ class _OutputGerberDialog(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先指定有效的 GBR 输出目录。")
+            QMessageBox.warning(self, "提示", "请先选择料号文件夹或 GBR 输出目录。")
             return
+        self.dir_card.remember_current_dir()
         netlist_check = self.netlist_toggle.is_checked()
         ref_step = self.netlist_ref_combo.currentText().strip()
         cur_step = self.netlist_cur_combo.currentText().strip()
@@ -753,6 +759,7 @@ class _OutputGerberDialog(BaseToolDialog):
                     netlist_check=netlist_check,
                     netlist_ref_step=ref_step,
                     netlist_cur_step=cur_step,
+                    auto_sort=self.dir_card.auto_sort_enabled(),
                 )
             )
         except Exception as exc:

@@ -71,9 +71,13 @@ class _OutputTgzDialog(BaseToolDialog):
         root.addWidget(header)
 
         self.dir_card = OutputDirCard(
-            self._context.default_output_dir, title="TGZ 输出目录", parent=self
+            self._context.default_output_dir,
+            title="TGZ 输出目录",
+            parent=self,
+            job=self._context.job,
+            enable_auto_sort=True,
+            on_changed=self.hide_result_banner,
         )
-        self.dir_card.path_input.textChanged.connect(lambda _t: self.hide_result_banner())
         root.addWidget(self.dir_card)
         root.addWidget(self._build_options_card())
         root.addWidget(self._build_result_banner())
@@ -133,8 +137,9 @@ class _OutputTgzDialog(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先指定有效的 TGZ 输出目录。")
+            QMessageBox.warning(self, "提示", "请先选择料号文件夹或 TGZ 输出目录。")
             return
+        self.dir_card.remember_current_dir()
         self.result_card.setVisible(False)
         self._set_busy(True, "正在导出 TGZ 归档…")
         try:
@@ -144,6 +149,7 @@ class _OutputTgzDialog(BaseToolDialog):
                     output_dir=output_dir,
                     overwrite=self.opt_overwrite.is_checked(),
                     save_before_export=self.opt_save_first.is_checked(),
+                    auto_sort=self.dir_card.auto_sort_enabled(),
                 )
             )
         except Exception as exc:

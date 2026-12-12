@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -68,6 +69,12 @@ class UiSmokeTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._windows = []
+        self._export_state_dir = tempfile.TemporaryDirectory()
+        self._export_state_patch = mock.patch.dict(
+            os.environ,
+            {"XYTD_EXPORT_STATE_PATH": str(Path(self._export_state_dir.name) / "export_dir_state.json")},
+        )
+        self._export_state_patch.start()
 
     def tearDown(self) -> None:
         for win in reversed(self._windows):
@@ -77,6 +84,8 @@ class UiSmokeTests(unittest.TestCase):
                     widget._poll_timer.stop()
                 widget.close()
         self._windows.clear()
+        self._export_state_patch.stop()
+        self._export_state_dir.cleanup()
 
     def _track(self, win):
         self._windows.append(win)
@@ -478,10 +487,12 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.netlist_hint_label.isHidden())
 
         dlg._toggle_select("gtl")
+        dlg.dir_card.path_input.setText("D:/Desktop/2S43556A0/")
         dlg.show_error = lambda title, msg: shown_errors.append((title, msg)) or 0
         dlg._on_export()
         self.assertEqual(len(captured), 1)
         self.assertTrue(captured[0].netlist_check)
+        self.assertTrue(captured[0].auto_sort)
         self.assertEqual(captured[0].netlist_ref_step, "orig")
         self.assertEqual(captured[0].netlist_cur_step, "edit")
         self.assertEqual(len(shown_errors), 1)
@@ -507,6 +518,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(mdlg.netlist_cur_combo.currentText(), "edit")
         self.assertFalse(mdlg.netlist_hint_label.isHidden())
         mdlg._toggle_select("gtl")
+        mdlg.dir_card.path_input.setText("D:/Desktop/2S43556A0/")
         missing_errors = []
         mdlg.show_error = lambda title, msg: missing_errors.append((title, msg)) or 0
         before_calls = len(captured)
@@ -514,6 +526,55 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(len(captured), before_calls)
         self.assertEqual(len(missing_errors), 1)
         self.assertIn("配置无效", missing_errors[0][0])
+
+    def test_export_auto_sort_remembered_dir_and_makedwg_two_step_export(self):
+        # 1. 同料号记忆与换新料号清空
+        card_a1 = OutputDirCard(
+            "D:/job/2S43556A0/2S43556A0/",
+            job="2s43556a0",
+            enable_auto_sort=True,
+        )
+        self.assertTrue(card_a1.auto_sort_enabled())
+        self.assertEqual(card_a1.output_dir(), "")
+        card_a1.path_input.setText("C:/Users/Test/Desktop/2S43556A0/")
+        card_a1.remember_current_dir()
+        card_a1.close()
+
+        # 同料号另一个输出窗体打开自动回填
+        card_a2 = OutputDirCard(
+            "D:/job/2S43556A0/2S43556A0_DXF/",
+            job="2S43556A0",
+            enable_auto_sort=True,
+        )
+        self.assertEqual(card_a2.output_dir(), "C:/Users/Test/Desktop/2S43556A0/")
+        card_a2.close()
+
+        # 换新料号自动清空，关闭自动分拣时自动回填默认目录
+        card_b = OutputDirCard(
+            "D:/job/1S99999A0/1S99999A0_CAM/",
+            job="1s99999a0",
+            enable_auto_sort=True,
+        )
+        self.assertEqual(card_b.output_dir(), "")
+        card_b.set_auto_sort(False)
+        self.assertFalse(card_b.auto_sort_enabled())
+        self.assertEqual(card_b.output_dir(), "D:/job/1S99999A0/1S99999A0_CAM/")
+        card_b.close()
+
+        # 2. 跑单体图两段式：生成前隐藏导出区，生成后不关窗并展开导出区，可导出入 DWG
+        dwg = self._track(MakeDwgWindow(_PreviewMockService()))
+        dlg = dwg.dialog
+        self.assertTrue(dlg.export_panel.isHidden())
+        dlg._toggle_layer("gtl")
+        dlg._on_confirm()
+        self.assertFalse(dlg.export_panel.isHidden())
+        self.assertEqual(dlg.export_layer_badge.text(), "edit-dwg")
+        self.assertTrue(dlg.dir_card.auto_sort_enabled())
+
+        dlg.dir_card.path_input.setText("C:/Users/Test/Desktop/XYTD-2026-0088/")
+        dlg._on_export_dwg()
+        self.assertFalse(dlg.result_card.isHidden())
+        self.assertIn("DWG", dlg.result_text.text())
 
 
 if __name__ == "__main__":

@@ -270,7 +270,12 @@ class _OutputDxfDialog(BaseToolDialog):
         layout.setSpacing(SPACING.md)
 
         self.dir_card = OutputDirCard(
-            self._context.default_output_dir, title="DXF 输出目录", parent=panel
+            self._context.default_output_dir,
+            title="DXF 输出目录",
+            parent=panel,
+            job=self._context.job,
+            enable_auto_sort=True,
+            on_changed=self.hide_result_banner,
         )
         layout.addWidget(self.dir_card)
 
@@ -500,8 +505,9 @@ class _OutputDxfDialog(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先指定有效的 DXF 输出目录。")
+            QMessageBox.warning(self, "提示", "请先选择料号文件夹或 DXF 输出目录。")
             return
+        self.dir_card.remember_current_dir()
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
         self.result_card.setVisible(False)
         self._set_busy(True, f"正在导出 {len(selected)} 个 DXF 图层…")
@@ -517,6 +523,7 @@ class _OutputDxfDialog(BaseToolDialog):
                     x_scale=float(self.x_scale_spin.value()),
                     y_scale=float(self.y_scale_spin.value()),
                     outline_preprocess=self.opt_preprocess.is_checked(),
+                    auto_sort=self.dir_card.auto_sort_enabled(),
                 )
             )
         except Exception as exc:

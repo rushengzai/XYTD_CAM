@@ -31,10 +31,13 @@ from .base_dialog import (
 from .contracts import (
     LayerMeta,
     MakeDwgContext,
+    MakeDwgExportRequest,
+    MakeDwgExportResult,
     MakeDwgRequest,
     MakeDwgResult,
     MakeDwgServiceProtocol,
 )
+from .export_widgets import OutputDirCard
 from .tokens import APP_TITLE_MAKEDWG, BRAND_NAME, COLORS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
 
@@ -151,6 +154,8 @@ class _MakeDwgDialog(BaseToolDialog):
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
         self._filter_btns: List[QPushButton] = []
+        self._generated_step = ""
+        self._generated_layer = ""
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -173,6 +178,8 @@ class _MakeDwgDialog(BaseToolDialog):
         )
         root.addWidget(header)
         root.addWidget(self._build_layers_card(), 1)
+        root.addWidget(self._build_export_panel())
+        root.addWidget(self._build_result_banner())
         root.addLayout(
             self._build_footer(
                 "生成单体图",
@@ -181,6 +188,41 @@ class _MakeDwgDialog(BaseToolDialog):
                 on_cancel=self._on_cancel,
             )
         )
+
+    def _build_export_panel(self) -> QWidget:
+        """生成单体图后按需展开的导出面板（方便先在 Genesis 检查/微调后再导出入 DWG）。"""
+        self.export_panel = QWidget(self)
+        self.export_panel.setVisible(False)
+        layout = QVBoxLayout(self.export_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING.sm)
+
+        self.dir_card = OutputDirCard(
+            "",
+            title="导出单体图 DXF（→ DWG）",
+            parent=self.export_panel,
+            job=self._context.job,
+            enable_auto_sort=True,
+            on_changed=self.hide_result_banner,
+        )
+        layout.addWidget(self.dir_card)
+
+        action_row = QHBoxLayout()
+        action_row.setContentsMargins(2, 0, 2, 0)
+        action_row.setSpacing(SPACING.sm)
+        self.export_layer_badge = QLabel("", self.export_panel)
+        self.export_layer_badge.setProperty("badge", "brand")
+        export_hint = QLabel("可在 Genesis 中检查微调后导出", self.export_panel)
+        export_hint.setProperty("role", "muted")
+        self.btn_export_dwg = QPushButton("导出单体图", self.export_panel)
+        self.btn_export_dwg.setProperty("variant", "primary")
+        self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_export_dwg.clicked.connect(self._on_export_dwg)
+        action_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
+        action_row.addWidget(export_hint, 1, Qt.AlignVCenter)
+        action_row.addWidget(self.btn_export_dwg, 0, Qt.AlignVCenter)
+        layout.addLayout(action_row)
+        return self.export_panel
 
     def _build_layers_card(self) -> QFrame:
         card = QFrame(self)
@@ -324,11 +366,24 @@ class _MakeDwgDialog(BaseToolDialog):
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
         self.btn_cancel.setEnabled(not busy)
+        self.dir_card.set_enabled(not busy)
+        self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("生成中…" if busy else "生成单体图")
+            if busy:
+                self.btn_ok.setText("处理中…")
+            else:
+                self.btn_ok.setText("重新生成单体图" if self._generated_layer else "生成单体图")
         self.status_label.setText(status_text or ("处理中…" if busy else ""))
         QApplication.processEvents()
+
+    def _fit_height_for_export_panel(self) -> None:
+        cur_w = self.width()
+        screen = QApplication.primaryScreen()
+        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 760
+        target_h = min(max(self.height(), 680), max_h)
+        if target_h > self.height():
+            self.resize(cur_w, target_h)
 
     def _on_confirm(self) -> None:
         if self._busy:
@@ -337,6 +392,7 @@ class _MakeDwgDialog(BaseToolDialog):
         if not selected:
             return
         target_step = self._current_step()
+        self.hide_result_banner()
         self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…")
         try:
             result = self._service.run(
@@ -351,11 +407,59 @@ class _MakeDwgDialog(BaseToolDialog):
             self.show_error("执行失败", str(exc))
             return
 
-        self._set_busy(False, result.message or "完成")
         if not result.ok:
+            self._set_busy(False, result.message or "执行失败")
             self.show_error("执行失败", result.message or "生成单体图失败。")
             return
-        self.accept()
+
+        self._generated_step = target_step
+        self._generated_layer = result.output_layer or f"{target_step}-dwg"
+        self.export_layer_badge.setText(self._generated_layer)
+        self.export_panel.setVisible(True)
+        if self.btn_ok is not None:
+            self.btn_ok.setProperty("variant", "")
+            self.btn_ok.setDefault(False)
+            self.btn_ok.style().unpolish(self.btn_ok)
+            self.btn_ok.style().polish(self.btn_ok)
+        self.btn_export_dwg.setDefault(True)
+        self._fit_height_for_export_panel()
+        self._set_busy(False, f"已生成 {self._generated_layer}，可在 Genesis 微调后点击下方导出")
+
+    def _on_export_dwg(self) -> None:
+        if self._busy or not self._generated_layer:
+            return
+        output_dir = self.dir_card.output_dir()
+        if not output_dir:
+            QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
+            return
+        self.dir_card.remember_current_dir()
+        self.hide_result_banner()
+        self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…")
+        try:
+            result = self._service.export_dwg(
+                MakeDwgExportRequest(
+                    job=self._context.job,
+                    step=self._generated_step or self._current_step(),
+                    output_layer=self._generated_layer,
+                    output_dir=output_dir,
+                    auto_sort=self.dir_card.auto_sort_enabled(),
+                )
+            )
+        except Exception as exc:
+            self._set_busy(False, "导出失败")
+            self.show_error("导出失败", str(exc))
+            return
+
+        self._set_busy(False, result.message or "导出完成")
+        if not result.ok:
+            self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
+            return
+
+        target_open = result.exported_file or result.output_dir or output_dir
+        self.show_result_banner(
+            f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",
+            target_open,
+        )
 
 
 class MakeDwgWindow:
@@ -409,17 +513,23 @@ class _PreviewMockService:
         )
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
-        QMessageBox.information(
-            None,
-            "预览模式",
-            f"预览提交成功！\nJOB: {request.job}\nSTEP: {request.step}\n"
-            f"已选 {len(request.selected_layers)} 层：\n" + ", ".join(request.selected_layers),
-        )
         return MakeDwgResult(
             ok=True,
             output_layer=f"{request.step}-dwg",
             processed_layers=request.selected_layers,
-            message="预览完成",
+            message="预览生成完成",
+        )
+
+    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
+        base = request.output_dir.rstrip("/\\")
+        dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
+        dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
+        return MakeDwgExportResult(
+            ok=True,
+            output_dir=dst_dir,
+            exported_file=dst_file,
+            sorted_paths=(dst_file,),
+            message="预览导出完成",
         )
 
 
