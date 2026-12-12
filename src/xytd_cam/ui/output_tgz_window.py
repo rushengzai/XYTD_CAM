@@ -140,34 +140,33 @@ class _OutputTgzDialog(BaseToolDialog):
             QMessageBox.warning(self, "提示", "请先选择料号文件夹或 TGZ 输出目录。")
             return
         self.dir_card.remember_current_dir()
+        req = OutputTgzRequest(
+            job=self._context.job,
+            output_dir=output_dir,
+            overwrite=self.opt_overwrite.is_checked(),
+            save_before_export=self.opt_save_first.is_checked(),
+            auto_sort=self.dir_card.auto_sort_enabled(),
+        )
         self.result_card.setVisible(False)
         self._set_busy(True, "正在导出 TGZ 归档…")
-        try:
-            result = self._service.run(
-                OutputTgzRequest(
-                    job=self._context.job,
-                    output_dir=output_dir,
-                    overwrite=self.opt_overwrite.is_checked(),
-                    save_before_export=self.opt_save_first.is_checked(),
-                    auto_sort=self.dir_card.auto_sort_enabled(),
-                )
+
+        def _on_ok(result: OutputTgzResult) -> None:
+            self._set_busy(False, result.message or "导出完成")
+            if not result.ok:
+                self.show_error("导出失败", result.message or "TGZ 导出失败。")
+                return
+            size_text = f"（{format_file_size(result.file_size_bytes)}）" if result.file_size_bytes > 0 else ""
+            self.show_result_banner(
+                f"导出成功：{result.output_file or result.output_dir}{size_text}",
+                result.output_file or result.output_dir,
             )
-        except Exception as exc:
+            self.adjustSize()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "导出完成")
-        if not result.ok:
-            self.show_error("导出失败", result.message or "TGZ 导出失败。")
-            return
-
-        size_text = f"（{format_file_size(result.file_size_bytes)}）" if result.file_size_bytes > 0 else ""
-        self.show_result_banner(
-            f"导出成功：{result.output_file or result.output_dir}{size_text}",
-            result.output_file or result.output_dir,
-        )
-        self.adjustSize()
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class OutputTgzWindow:
@@ -183,6 +182,10 @@ class OutputTgzWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _OutputTgzDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _OutputTgzDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

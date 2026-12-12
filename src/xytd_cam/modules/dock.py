@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
 from xytd_cam.core.gateway_client import GatewayClient
-from xytd_cam.ui.contracts import (
-    DockLaunchResult, DockServiceProtocol, DockToolItem, GenesisConnectionStatus,
-)
+from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service, find_executable
+from xytd_cam.ui.contracts import DockServiceProtocol, DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
 
 TOOLS = (
@@ -75,8 +73,13 @@ TOOLS = (
 
 
 class DockService(DockServiceProtocol):
-    def __init__(self, gateway: Optional[GatewayClient] = None) -> None:
+    def __init__(
+        self, gateway: Optional[GatewayClient] = None, bridge: Optional[GenesisRpcBridge] = None,
+    ) -> None:
         self._gateway = gateway if gateway is not None else GatewayClient()
+        self._bridge = bridge if bridge is not None else GenesisRpcBridge(
+            gateway=self._gateway, runner_finder=self._find_runner,
+        )
 
     def list_tools(self) -> Tuple[DockToolItem, ...]:
         return TOOLS
@@ -90,23 +93,13 @@ class DockService(DockServiceProtocol):
             return GenesisConnectionStatus(False, message="未检测到运行中的 Genesis")
         return GenesisConnectionStatus(True, sessions[0], "Genesis 已连接")
 
-    def launch_tool(self, tool_id: str) -> DockLaunchResult:
+    def create_tool_service(self, tool_id: str) -> object:
         tool = next((item for item in self.list_tools() if item.tool_id == tool_id), None)
         if tool is None:
-            return DockLaunchResult(False, tool_id, "未找到该工具。")
+            raise ValueError(f"未找到工具：{tool_id}")
         if not tool.enabled:
-            return DockLaunchResult(False, tool_id, f"{tool.name}尚未启用。")
-        exe = self._find_runner()
-        if exe is None:
-            return DockLaunchResult(False, tool_id, "未找到统一执行器 XYTD_Runner.exe，请先执行打包。")
-        try:
-            status, output = self._gateway.run_script(exe.as_posix(), params=tool_id)
-        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-            return DockLaunchResult(False, tool_id, f"启动{tool.name}失败：{exc}")
-        if status != 0:
-            message = f"启动{tool.name}失败（状态码 {status}）"
-            return DockLaunchResult(False, tool_id, f"{message}：{output}" if output else message)
-        return DockLaunchResult(True, tool_id, f"已调用 Genesis 启动{tool.name}。")
+            raise ValueError(f"{tool.name}尚未启用。")
+        return create_rpc_service(tool_id, self._bridge)
 
     @staticmethod
     def _find_runner() -> Optional[Path]:
@@ -114,16 +107,4 @@ class DockService(DockServiceProtocol):
 
     @staticmethod
     def _find_executable(name: str) -> Optional[Path]:
-        filename = f"{name}.exe"
-        relative = Path(name) / filename
-        if getattr(sys, "frozen", False):
-            folder = Path(sys.executable).resolve().parent
-            candidates = (
-                folder / filename,
-                folder / relative,
-                folder.parent / relative,
-                folder / "tools" / relative,
-            )
-        else:
-            candidates = (Path(__file__).resolve().parents[3] / "dist" / relative,)
-        return next((path for path in candidates if path.is_file()), None)
+        return find_executable(name, Path(__file__).resolve().parents[3])

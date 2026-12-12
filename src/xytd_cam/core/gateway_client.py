@@ -73,7 +73,10 @@ class GatewayClient:
         if result.returncode != 0:
             output = self._combined_output(result)
             raise RuntimeError(f"Gateway WHO 失败（退出码 {result.returncode}）{f'：{output}' if output else ''}")
-        return tuple(result.stdout.split())
+        return tuple(
+            token for token in result.stdout.split()
+            if not re.match(r"^gateway\d+@", token, re.IGNORECASE)
+        )
 
     def run_script(
         self, script_path: str, params: str = "", session_id: Optional[str] = None,

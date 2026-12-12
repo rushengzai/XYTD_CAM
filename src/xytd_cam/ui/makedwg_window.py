@@ -160,7 +160,7 @@ class _MakeDwgDialog(BaseToolDialog):
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(580, 560, min_w=500, min_h=460)
+        self.finalize_window(620, 560, min_w=540, min_h=460)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -175,6 +175,7 @@ class _MakeDwgDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
         root.addWidget(self._build_layers_card(), 1)
@@ -365,6 +366,8 @@ class _MakeDwgDialog(BaseToolDialog):
             btn.setEnabled(not busy)
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not busy)
         self.btn_cancel.setEnabled(not busy)
         self.dir_card.set_enabled(not busy)
         self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
@@ -385,6 +388,44 @@ class _MakeDwgDialog(BaseToolDialog):
         if target_h > self.height():
             self.resize(cur_w, target_h)
 
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self.hide_result_banner()
+        self._set_busy(True, "正在从 Genesis 刷新工单与图层列表…")
+
+        def _on_ok(new_ctx: MakeDwgContext) -> None:
+            old_job = self._context.job
+            self._context = new_ctx
+            self._layers = list(new_ctx.layers)
+            valid_names = {layer.name for layer in self._layers}
+            self._selected &= valid_names
+            self.update_header_job(new_ctx.job)
+            if self.step_combo is not None:
+                self.step_combo.blockSignals(True)
+                self.step_combo.clear()
+                steps = list(new_ctx.steps) or ([new_ctx.step] if new_ctx.step else [])
+                if new_ctx.step and new_ctx.step not in steps:
+                    steps.insert(0, new_ctx.step)
+                self.step_combo.addItems(steps)
+                if new_ctx.step in steps:
+                    self.step_combo.setCurrentText(new_ctx.step)
+                self.step_combo.blockSignals(False)
+                self._on_step_changed(self._current_step())
+            if old_job.lower() != new_ctx.job.lower():
+                self._generated_step = ""
+                self._generated_layer = ""
+                self.export_panel.setVisible(False)
+                self.dir_card.set_job(new_ctx.job)
+            self._rebuild_layer_list()
+            self._set_busy(False, f"已刷新：{new_ctx.job.upper()} / {new_ctx.step}（{len(self._layers)} 层）")
+
+        def _on_err(exc: Exception) -> None:
+            self._set_busy(False, "刷新失败")
+            self.show_error("刷新失败", str(exc))
+
+        self.run_async(self._service.load_context, on_success=_on_ok, on_error=_on_err)
+
     def _on_confirm(self) -> None:
         if self._busy:
             return
@@ -392,38 +433,37 @@ class _MakeDwgDialog(BaseToolDialog):
         if not selected:
             return
         target_step = self._current_step()
+        req = MakeDwgRequest(
+            job=self._context.job,
+            step=target_step,
+            selected_layers=tuple(selected),
+        )
         self.hide_result_banner()
         self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…")
-        try:
-            result = self._service.run(
-                MakeDwgRequest(
-                    job=self._context.job,
-                    step=target_step,
-                    selected_layers=tuple(selected),
-                )
-            )
-        except Exception as exc:
+
+        def _on_ok(result: MakeDwgResult) -> None:
+            if not result.ok:
+                self._set_busy(False, result.message or "执行失败")
+                self.show_error("执行失败", result.message or "生成单体图失败。")
+                return
+            self._generated_step = target_step
+            self._generated_layer = result.output_layer or f"{target_step}-dwg"
+            self.export_layer_badge.setText(self._generated_layer)
+            self.export_panel.setVisible(True)
+            if self.btn_ok is not None:
+                self.btn_ok.setProperty("variant", "")
+                self.btn_ok.setDefault(False)
+                self.btn_ok.style().unpolish(self.btn_ok)
+                self.btn_ok.style().polish(self.btn_ok)
+            self.btn_export_dwg.setDefault(True)
+            self._fit_height_for_export_panel()
+            self._set_busy(False, f"已生成 {self._generated_layer}，可在 Genesis 自由调整后再点击下方导出")
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
             self.show_error("执行失败", str(exc))
-            return
 
-        if not result.ok:
-            self._set_busy(False, result.message or "执行失败")
-            self.show_error("执行失败", result.message or "生成单体图失败。")
-            return
-
-        self._generated_step = target_step
-        self._generated_layer = result.output_layer or f"{target_step}-dwg"
-        self.export_layer_badge.setText(self._generated_layer)
-        self.export_panel.setVisible(True)
-        if self.btn_ok is not None:
-            self.btn_ok.setProperty("variant", "")
-            self.btn_ok.setDefault(False)
-            self.btn_ok.style().unpolish(self.btn_ok)
-            self.btn_ok.style().polish(self.btn_ok)
-        self.btn_export_dwg.setDefault(True)
-        self._fit_height_for_export_panel()
-        self._set_busy(False, f"已生成 {self._generated_layer}，可在 Genesis 微调后点击下方导出")
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
     def _on_export_dwg(self) -> None:
         if self._busy or not self._generated_layer:
@@ -433,33 +473,32 @@ class _MakeDwgDialog(BaseToolDialog):
             QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
             return
         self.dir_card.remember_current_dir()
+        req = MakeDwgExportRequest(
+            job=self._context.job,
+            step=self._generated_step or self._current_step(),
+            output_layer=self._generated_layer,
+            output_dir=output_dir,
+            auto_sort=self.dir_card.auto_sort_enabled(),
+        )
         self.hide_result_banner()
         self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…")
-        try:
-            result = self._service.export_dwg(
-                MakeDwgExportRequest(
-                    job=self._context.job,
-                    step=self._generated_step or self._current_step(),
-                    output_layer=self._generated_layer,
-                    output_dir=output_dir,
-                    auto_sort=self.dir_card.auto_sort_enabled(),
-                )
+
+        def _on_ok(result: MakeDwgExportResult) -> None:
+            self._set_busy(False, result.message or "导出完成")
+            if not result.ok:
+                self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
+                return
+            target_open = result.exported_file or result.output_dir or output_dir
+            self.show_result_banner(
+                f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",
+                target_open,
             )
-        except Exception as exc:
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "导出完成")
-        if not result.ok:
-            self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
-            return
-
-        target_open = result.exported_file or result.output_dir or output_dir
-        self.show_result_banner(
-            f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",
-            target_open,
-        )
+        self.run_async(lambda: self._service.export_dwg(req), on_success=_on_ok, on_error=_on_err)
 
 
 class MakeDwgWindow:
@@ -475,6 +514,10 @@ class MakeDwgWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _MakeDwgDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _MakeDwgDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

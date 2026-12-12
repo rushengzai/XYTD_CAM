@@ -142,6 +142,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -185,30 +186,44 @@ class _AddMarkSmtDialog(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setVisible(not bool(self._context.error_message))
 
+    def _reload_context(self, step: Optional[str]) -> None:
+        if self._busy or self._reloading:
+            return
+        self._reloading = True
+        self._set_busy(True, f"正在读取 {step or self._context.step} 板框与图层…")
+
+        def _on_ok(new_ctx: AddMarkSmtContext) -> None:
+            if not new_ctx.steps and self._context.steps:
+                from dataclasses import replace
+                new_ctx = replace(new_ctx, steps=self._context.steps)
+            self._context = new_ctx
+            if new_ctx.job:
+                self.update_header_job(new_ctx.job)
+            self._reloading = False
+            self._set_busy(False)
+            self._rebuild_notice()
+            self._refresh_profile_label()
+            self._refresh_preview()
+
+        def _on_err(exc: Exception) -> None:
+            self._reloading = False
+            self._set_busy(False, f"切换 Step 失败：{exc}")
+
+        self.run_async(
+            lambda: self._service.load_context(step) if step else self._service.load_context(),
+            on_success=_on_ok,
+            on_error=_on_err,
+        )
+
+    def _on_refresh(self) -> None:
+        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+        self._reload_context(step or None)
+
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
         if self._busy or self._reloading or not clean or clean == self._context.step:
             return
-        self._reloading = True
-        self.status_label.setText(f"正在读取 {clean} 板框与图层…")
-        QApplication.processEvents()
-        try:
-            new_ctx = self._service.load_context(clean)
-        except TypeError:
-            self._reloading = False
-            return
-        except Exception as exc:
-            self._reloading = False
-            self.status_label.setText(f"切换 Step 失败：{exc}")
-            return
-        if not new_ctx.steps and self._context.steps:
-            from dataclasses import replace
-            new_ctx = replace(new_ctx, steps=self._context.steps)
-        self._context = new_ctx
-        self._rebuild_notice()
-        self._refresh_profile_label()
-        self._refresh_preview()
-        self._reloading = False
+        self._reload_context(clean)
 
     def _refresh_profile_label(self) -> None:
         ctx = self._context
@@ -613,6 +628,8 @@ class _AddMarkSmtDialog(BaseToolDialog):
             w.setEnabled(not busy)
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not busy)
         self.labels_toggle.set_enabled(not busy)
         if self._non_set_guard is not None:
             self._non_set_guard.set_enabled(not busy)
@@ -627,23 +644,24 @@ class _AddMarkSmtDialog(BaseToolDialog):
             return
         req = self._build_request()
         self._set_busy(True, f"正在向 {len(self._context.matched_layers)} 层写入 MARK 点与 SMT 孔…")
-        try:
-            result = self._service.run(req)
-        except Exception as exc:
+
+        def _on_ok(result: AddMarkSmtResult) -> None:
+            self._set_busy(False, result.message or "完成")
+            if not result.ok:
+                self.show_error("执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
+                return
+            QMessageBox.information(
+                self,
+                "添加完成",
+                result.message or f"已向 {len(result.written_layers)} 个图层写入 MARK 点与 SMT 孔。",
+            )
+            self.accept()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "写入失败")
             self.show_error("执行失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "完成")
-        if not result.ok:
-            self.show_error("执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
-            return
-        QMessageBox.information(
-            self,
-            "添加完成",
-            result.message or f"已向 {len(result.written_layers)} 个图层写入 MARK 点与 SMT 孔。",
-        )
-        self.accept()
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class AddMarkSmtWindow:
@@ -666,6 +684,10 @@ class AddMarkSmtWindow:
             initial_edge_side=initial_edge_side,
             parent=parent,
         )
+
+    def open_modeless(self) -> _AddMarkSmtDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

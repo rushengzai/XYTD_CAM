@@ -1,0 +1,131 @@
+import json
+import unittest
+from dataclasses import make_dataclass
+
+from xytd_cam.core.rpc_codec import (
+    RPC_PROTOCOL_VERSION, decode_request, decode_response, decode_value,
+    encode_request, encode_response, encode_value,
+)
+from xytd_cam.ui import contracts as dto
+
+
+class RpcCodecTests(unittest.TestCase):
+    def test_all_tool_dataclasses_survive_json_round_trip(self):
+        layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
+        job, step, directory = "工单", "pnl", "D:/导出"
+        pair = dto.FengbianLayerStatus("ct", "ct++", "ct-pnl", target_exists=False)
+        dxf = dto.DxfLayerOption("gko", mirror=True)
+        gerber = dto.GerberLayerOption("ct", angle=90)
+        mismatch = dto.NetlistMismatchGroup("short", ("net-a", "net-b"), ("net-c",))
+        report = dto.NetlistCompareReport("orig", step, 1, 0, (mismatch,), "短路", True)
+        hole = dto.EndholePlacement("r500", 500, 20.5, -1)
+        line = dto.AlignFrameLine(0, 3.5, 4, 60, True)
+        target = dto.MarkSmtLayerTarget("copper", "gtl", True, "r1000", "r800", True)
+        corner = dto.MarkSmtCorner("BR", "4", 13, 7, 14, 9, True)
+
+        samples = (
+            layer,
+            dto.MakeDwgContext(job, step, (layer,), (step,)),
+            dto.MakeDwgRequest(job, step, ("ct",)), dto.MakeDwgResult(True, "pnl-dwg", ("ct",)),
+            dto.MakeDwgExportRequest(job, step, "pnl-dwg", directory), dto.MakeDwgExportResult(True, directory),
+            pair, dto.FengbianContext(job, step, "2l", "封边", (pair,)),
+            dto.FengbianRequest(job, step, "4l"), dto.FengbianResult(True, "4l", ("ct-pnl",)),
+            dto.OutputTgzContext(job, step, directory, "job.tgz"), dto.OutputTgzRequest(job, directory),
+            dto.OutputTgzResult(True, file_size_bytes=4321),
+            dxf, dto.OutputDxfContext(job, step, (step,), (layer,)),
+            dto.OutputDxfRequest(job, step, directory, (dxf,)), dto.OutputDxfResult(True),
+            gerber, mismatch, report, dto.OutputGerberContext(job, step, (step,), (layer,)),
+            dto.OutputGerberRequest(job, step, directory, (gerber,)),
+            dto.OutputGerberResult(True, netlist_report=report),
+            dto.OutputDrlContext(job, step, (step,), (layer,)), dto.OutputDrlRequest(job, step, directory, ("drl",)),
+            dto.OutputDrlResult(True),
+            hole, dto.EndholeContext(job, step, (step,), (layer,), "drl", (500.0,)),
+            dto.EndholeRequest(job, step, "drl"), dto.EndholeResult(True, "drl", (hole,)),
+            line, dto.AlignFrameContext(job, step, vertical_lines=(line,)),
+            dto.AlignFrameRequest(job, step, pcs_count=None), dto.AlignFrameResult(True),
+            corner, target, dto.AddMarkSmtContext(job, step, targets=(target,)),
+            dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
+            dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
+            dto.StretchEdgeResult(True, modified_boxes=2),
+        )
+        for value in samples:
+            with self.subTest(contract=type(value).__name__):
+                wire = json.loads(encode_response(True, value))
+                self.assertEqual(wire["result"]["__dc__"], type(value).__name__)
+                self.assertEqual(decode_response(json.dumps(wire)), (True, value, "", ""))
+
+    def test_request_envelope_and_nested_containers_preserve_exact_types(self):
+        values = (None, True, False, 1, 0, 2.5, ["文字", (False, 0)], {"k": (1, True)})
+        wire = encode_request("align_frame", "run", (values,), {"request": dto.AlignFrameRequest("工单", "pnl")})
+        data = json.loads(wire)
+        self.assertEqual(data["version"], RPC_PROTOCOL_VERSION)
+        self.assertIsInstance(data["args"], list)
+        self.assertIn("__tuple__", data["args"][0])
+        tool, action, args, kwargs = decode_request(wire)
+        self.assertEqual((tool, action, args), ("align_frame", "run", (values,)))
+        self.assertEqual(kwargs, {"request": dto.AlignFrameRequest("工单", "pnl")})
+        self.assertEqual(tuple(map(type, args[0])), tuple(map(type, values)))
+        self.assertEqual(tuple(map(type, args[0][-2][1])), (bool, int))
+        self.assertEqual(tuple(map(type, args[0][-1]["k"])), (int, bool))
+        self.assertEqual(decode_response(encode_response(True)), (True, None, "", ""))
+        self.assertEqual(
+            decode_response(encode_response(False, error_type="ValueError", message="工单不存在")),
+            (False, None, "ValueError", "工单不存在"),
+        )
+
+    def test_dictionary_keys_round_trip_without_colliding_with_type_tags(self):
+        value = {"__dc__": "普通键", "__tuple__": [1], "__dict__": {}, 42: {(None, True): ["原值"]}}
+        self.assertEqual(decode_value(json.loads(json.dumps(encode_value(value)))), value)
+
+    def test_only_registered_class_identities_are_accepted(self):
+        impostor = make_dataclass("LayerMeta", [("name", str)], frozen=True)
+        for value in (impostor("ct"), dto.DockToolItem("test", "工具", "分组"), object()):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                encode_value(value)
+        for name in ("DockToolItem", "os.system", ["LayerMeta"]):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "未知"):
+                decode_value({"__dc__": name, "fields": {}})
+
+    def test_missing_default_fields_are_accepted_but_missing_required_fields_fail(self):
+        self.assertEqual(
+            decode_value({"__dc__": "MakeDwgContext", "fields": {"job": "job", "step": "pnl"}}),
+            dto.MakeDwgContext("job", "pnl"),
+        )
+        self.assertEqual(
+            decode_value({"__dc__": "LayerMeta", "fields": {"name": "ct"}}), dto.LayerMeta("ct"),
+        )
+        with self.assertRaisesRegex(ValueError, "必填.*step"):
+            decode_value({"__dc__": "MakeDwgContext", "fields": {"job": "job"}})
+
+    def test_rejects_damaged_fields_and_tagged_values(self):
+        for value in (
+            {"__dc__": "LayerMeta", "fields": []},
+            {"__dc__": "LayerMeta", "fields": {"name": "ct", "other": False}},
+            {"__dc__": "LayerMeta", "fields": {"name": 1}},
+            {"__dc__": "MakeDwgResult", "fields": {"ok": 1}},
+            {"__dc__": "AlignFrameRequest", "fields": {"job": "job", "step": "pnl", "pcs_count": True}},
+            {"__dc__": "MakeDwgContext", "fields": {"job": "job", "step": "pnl", "layers": {"__tuple__": ["ct"]}}},
+            {"__tuple__": "wrong"}, {"__tuple__": [1], "extra": False}, {"__dict__": [[[], 1]]},
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                decode_value(value)
+
+    def test_rejects_damaged_json_and_invalid_envelopes(self):
+        with self.assertRaisesRegex(ValueError, "关键字参数名"):
+            encode_request("makedwg", "run", kwargs={1: "损坏的关键字"})
+        for decode in (decode_request, decode_response):
+            for value in ("{", "[]", "null", '{"version":true}', '{"version":2}', '{"version":1,"x":NaN}'):
+                with self.subTest(decode=decode.__name__, value=value), self.assertRaises(ValueError):
+                    decode(value)
+        for value in (
+            {"version": 1, "tool_id": "makedwg", "action": "run", "args": {}, "kwargs": {}},
+            {"version": 1, "tool_id": "makedwg", "action": [], "args": [], "kwargs": {}},
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                decode_request(json.dumps(value))
+        for value in (
+            {"version": 1, "ok": 1, "result": None}, {"version": 1, "ok": True},
+            {"version": 1, "ok": False, "error_type": "ValueError", "message": []},
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                decode_response(json.dumps(value))

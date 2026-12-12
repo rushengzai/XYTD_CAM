@@ -740,6 +740,18 @@ class _OutputGerberDialog(BaseToolDialog):
                 self.show_error("网络检测配置无效", "网络检测的参考与目标 Step 不能相同。")
                 return
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+        req = OutputGerberRequest(
+            job=self._context.job,
+            step=step,
+            output_dir=output_dir,
+            layers=selected,
+            prefix=self.prefix_input.text().strip(),
+            suffix=self.suffix_input.text().strip() or ".gbr",
+            netlist_check=netlist_check,
+            netlist_ref_step=ref_step,
+            netlist_cur_step=cur_step,
+            auto_sort=self.dir_card.auto_sort_enabled(),
+        )
         self.result_card.setVisible(False)
         busy_msg = (
             f"正在网络检测（{ref_step} ↔ {cur_step}）并导出 {len(selected)} 层…"
@@ -747,45 +759,32 @@ class _OutputGerberDialog(BaseToolDialog):
             else f"正在导出 {len(selected)} 个 GBR 图层…"
         )
         self._set_busy(True, busy_msg)
-        try:
-            result = self._service.run(
-                OutputGerberRequest(
-                    job=self._context.job,
-                    step=step,
-                    output_dir=output_dir,
-                    layers=selected,
-                    prefix=self.prefix_input.text().strip(),
-                    suffix=self.suffix_input.text().strip() or ".gbr",
-                    netlist_check=netlist_check,
-                    netlist_ref_step=ref_step,
-                    netlist_cur_step=cur_step,
-                    auto_sort=self.dir_card.auto_sort_enabled(),
+
+        def _on_ok(result: OutputGerberResult) -> None:
+            self._set_busy(False, result.message or "导出完成")
+            if not result.ok:
+                if result.netlist_report is not None and result.netlist_report.has_defects:
+                    self.show_error("网络检测未通过 · 已阻止导出", _format_netlist_block_detail(result))
+                else:
+                    self.show_error("导出失败", result.message or "GBR 导出失败。")
+                return
+            count = len(result.exported_files) or len(selected)
+            out_path = result.output_dir or output_dir
+            if result.netlist_report is not None:
+                rep = result.netlist_report
+                banner = (
+                    f"网络检测通过（{rep.ref_step} ↔ {rep.target_step}：0 短路 / 0 开路）· "
+                    f"成功导出 {count} 个 Gerber 文件 → {out_path}"
                 )
-            )
-        except Exception as exc:
+            else:
+                banner = f"成功导出 {count} 个 Gerber 文件 → {out_path}"
+            self.show_result_banner(banner, out_path)
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "导出完成")
-        if not result.ok:
-            if result.netlist_report is not None and result.netlist_report.has_defects:
-                self.show_error("网络检测未通过 · 已阻止导出", _format_netlist_block_detail(result))
-            else:
-                self.show_error("导出失败", result.message or "GBR 导出失败。")
-            return
-
-        count = len(result.exported_files) or len(selected)
-        out_path = result.output_dir or output_dir
-        if result.netlist_report is not None:
-            rep = result.netlist_report
-            banner = (
-                f"网络检测通过（{rep.ref_step} ↔ {rep.target_step}：0 短路 / 0 开路）· "
-                f"成功导出 {count} 个 Gerber 文件 → {out_path}"
-            )
-        else:
-            banner = f"成功导出 {count} 个 Gerber 文件 → {out_path}"
-        self.show_result_banner(banner, out_path)
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class OutputGerberWindow:
@@ -801,6 +800,10 @@ class OutputGerberWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _OutputGerberDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _OutputGerberDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

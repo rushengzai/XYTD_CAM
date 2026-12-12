@@ -150,6 +150,16 @@ class OutputDirCard(QFrame):
     def auto_sort_enabled(self) -> bool:
         return self._auto_sort
 
+    def set_job(self, job: str) -> None:
+        clean = (job or "").strip()
+        if clean.lower() == self._job.lower():
+            return
+        self._job = clean
+        if self._enable_auto_sort:
+            self.path_input.setText(self._resolve_initial_dir())
+            self.path_input.setCursorPosition(0)
+            self._sync_mode_ui()
+
     def set_auto_sort(self, enabled: bool) -> None:
         if not self._enable_auto_sort:
             return

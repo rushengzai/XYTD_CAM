@@ -115,6 +115,7 @@ class _StretchEdgeDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
         root.addWidget(self._build_status_card())
@@ -370,21 +371,44 @@ class _StretchEdgeDialog(BaseToolDialog):
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
 
+    def _reload_context(self, step: Optional[str]) -> None:
+        if self._busy or self._syncing_step:
+            return
+        prev_step = self._context.step
+        self._syncing_step = True
+        self._set_busy(True, f"正在读取 {step or prev_step} 选中线框…")
+
+        def _on_ok(new_ctx: StretchEdgeContext) -> None:
+            self._syncing_step = False
+            self._set_busy(False)
+            self._apply_context(new_ctx)
+            if new_ctx.job:
+                self.update_header_job(new_ctx.job)
+
+        def _on_err(exc: Exception) -> None:
+            self._syncing_step = False
+            self._set_busy(False, "刷新失败")
+            self.show_error("读取选区失败", str(exc))
+            if self.step_combo is not None and prev_step:
+                self.step_combo.blockSignals(True)
+                self.step_combo.setCurrentText(prev_step)
+                self.step_combo.blockSignals(False)
+            self._update_action_state()
+
+        self.run_async(
+            lambda: self._service.load_context(step=step) if step else self._service.load_context(),
+            on_success=_on_ok,
+            on_error=_on_err,
+        )
+
+    def _on_refresh(self) -> None:
+        self._reload_context(self._current_step() or None)
+
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
         if self._busy or self._syncing_step or not clean or clean == self._context.step:
             return
-        self._syncing_step = True
-        try:
-            new_ctx = self._service.load_context(step=clean)
-        except Exception as exc:
-            self.show_error("切换 STEP 失败", str(exc))
-            if self.step_combo is not None:
-                self.step_combo.setCurrentText(self._context.step)
-            return
-        finally:
-            self._syncing_step = False
-        self._apply_context(new_ctx)
+        self._reload_context(clean)
 
     def _build_request(self) -> StretchEdgeRequest:
         ref_type = self._current_ref_type()
@@ -442,6 +466,8 @@ class _StretchEdgeDialog(BaseToolDialog):
             btn.setEnabled(not busy)
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not busy)
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy)
             self.btn_ok.setText("执行中…" if busy else "执行拉边")
@@ -453,21 +479,22 @@ class _StretchEdgeDialog(BaseToolDialog):
             return
         req = self._build_request()
         self._set_busy(True, f"正在拉伸 {req.work_layer}（{self._context.selected_box_count} 个闭合框）…")
-        try:
-            result = self._service.run(req)
-        except Exception as exc:
+
+        def _on_ok(result: StretchEdgeResult) -> None:
+            self._set_busy(False, result.message or "完成")
+            if not result.ok:
+                self.show_error("执行失败", result.message or "批量拉边失败。")
+                self._update_action_state()
+                return
+            QMessageBox.information(self, "执行完成", result.message or "批量拉边完成。")
+            self.accept()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
             self.show_error("执行失败", str(exc))
             self._update_action_state()
-            return
 
-        self._set_busy(False, result.message or "完成")
-        if not result.ok:
-            self.show_error("执行失败", result.message or "批量拉边失败。")
-            self._update_action_state()
-            return
-        QMessageBox.information(self, "执行完成", result.message or "批量拉边完成。")
-        self.accept()
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class StretchEdgeWindow:
@@ -483,6 +510,10 @@ class StretchEdgeWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _StretchEdgeDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _StretchEdgeDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

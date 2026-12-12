@@ -70,6 +70,23 @@ def _wake_existing_window() -> None:
         time.sleep(0.05)
 
 
+def _install_excepthook() -> None:
+    logger = logging.getLogger(__name__)
+    previous = sys.excepthook
+
+    def _hook(exc_type, exc_value, exc_tb) -> None:
+        if issubclass(exc_type, KeyboardInterrupt):
+            previous(exc_type, exc_value, exc_tb)
+            return
+        logger.error("未捕获的界面异常", exc_info=(exc_type, exc_value, exc_tb))
+        try:
+            show_error_dialog("程序运行异常", str(exc_value) or exc_type.__name__)
+        except Exception:
+            previous(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _hook
+
+
 def main() -> int:
     if "--preview" in sys.argv:
         return DockWindow(_PreviewDockService(), preview_mode=True).show()
@@ -79,6 +96,7 @@ def main() -> int:
                 _wake_existing_window()
                 return 0
             setup_logging()
+            _install_excepthook()
             return DockWindow(DockService()).show()
     except Exception as exc:
         logging.getLogger(__name__).exception("鑫盈通达 CAM 启动失败")

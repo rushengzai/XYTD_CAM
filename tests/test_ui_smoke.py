@@ -258,9 +258,11 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("250*645*18PCS/PNL", dlg.spec_preview_lbl.text())
 
         dlg.step_combo.setCurrentText("edit")
+        self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.step, "edit")
         self.assertFalse(dlg._base_ready)
         dlg.step_combo.setCurrentText("pnl")
+        self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.step, "pnl")
         self.assertTrue(dlg._base_ready)
 
@@ -286,12 +288,14 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual((req.edge_x_mm, req.edge_y_mm, req.mark_spacing_mm, req.asymmetric_offset_mm), (4.0, 3.0, 5.0, 5.0))
 
         dlg.step_combo.setCurrentText("pnl")
+        self.assertTrue(dlg.wait_for_idle())
         self.assertIsNotNone(dlg._non_set_guard)
         self.assertFalse(dlg.btn_ok.isEnabled())
         dlg._non_set_guard.set_checked(True)
         dlg._update_action_state()
         self.assertTrue(dlg.btn_ok.isEnabled())
         dlg.step_combo.setCurrentText("set")
+        self.assertTrue(dlg.wait_for_idle())
         self.assertIsNone(dlg._non_set_guard)
         self.assertTrue(dlg.btn_ok.isEnabled())
 
@@ -337,6 +341,7 @@ class UiSmokeTests(unittest.TestCase):
 
         # 切换到未选中图元的 step 时自动禁用
         dlg.step_combo.setCurrentText("pnl")
+        self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(dlg.btn_ok.isEnabled())
 
     def test_animated_switch_and_segmented_control(self):
@@ -490,6 +495,7 @@ class UiSmokeTests(unittest.TestCase):
         dlg.dir_card.path_input.setText("D:/Desktop/2S43556A0/")
         dlg.show_error = lambda title, msg: shown_errors.append((title, msg)) or 0
         dlg._on_export()
+        self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(len(captured), 1)
         self.assertTrue(captured[0].netlist_check)
         self.assertTrue(captured[0].auto_sort)
@@ -508,6 +514,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(dlg.netlist_ref_combo.isEnabled())
         self.assertFalse(dlg.netlist_cur_combo.isEnabled())
         dlg._on_export()
+        self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(captured[-1].netlist_check)
         self.assertFalse(dlg.result_card.isHidden())
 
@@ -567,14 +574,71 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.export_panel.isHidden())
         dlg._toggle_layer("gtl")
         dlg._on_confirm()
+        self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(dlg.export_panel.isHidden())
         self.assertEqual(dlg.export_layer_badge.text(), "edit-dwg")
         self.assertTrue(dlg.dir_card.auto_sort_enabled())
 
         dlg.dir_card.path_input.setText("C:/Users/Test/Desktop/XYTD-2026-0088/")
         dlg._on_export_dwg()
+        self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(dlg.result_card.isHidden())
         self.assertIn("DWG", dlg.result_text.text())
+
+    def test_modeless_multi_window_theme_sync_and_async_lifecycle(self):
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        w = dock.widget
+
+        tool_dwg = w._tools_by_id["makedwg"]
+        tool_gbr = w._tools_by_id["output_gerber"]
+        w._on_click_tool(tool_dwg)
+        w._on_click_tool(tool_gbr)
+        self.assertTrue(w.wait_for_launches())
+
+        self.assertIn("makedwg", w._open_windows)
+        self.assertIn("output_gerber", w._open_windows)
+        dwg_win = w._open_windows["makedwg"]
+        gbr_win = w._open_windows["output_gerber"]
+        self.assertFalse(dwg_win.dialog.isModal())
+        self.assertFalse(gbr_win.dialog.isModal())
+
+        # 重复点击已打开工具直接切回原窗体，不重复创建
+        w._on_click_tool(tool_dwg)
+        self.assertTrue(w.wait_for_launches())
+        self.assertIs(w._open_windows["makedwg"], dwg_win)
+
+        # 顶栏刷新可异步重拉上下文
+        self.assertIsNotNone(dwg_win.dialog.btn_refresh)
+        dwg_win.dialog._on_refresh()
+        self.assertTrue(dwg_win.dialog.wait_for_idle())
+
+        # 关闭单体图窗体后自动从 Dock 注销，且切换液体主题对剩余窗体实时同步且不报错
+        dwg_win.dialog.close()
+        self.assertNotIn("makedwg", w._open_windows)
+        mgr = get_theme_manager()
+        orig_theme = mgr.current_theme
+        try:
+            mgr.apply_theme("dark" if orig_theme == "light" else "light", persist=False)
+            mgr.apply_theme(orig_theme, persist=False)
+        finally:
+            if mgr.current_theme != orig_theme:
+                mgr.apply_theme(orig_theme, persist=False)
+
+        # 封边无缺层时后台直跑不弹窗
+        class _ReadyFengbianDockService(_PreviewDockService):
+            def create_tool_service(self, tool_id: str) -> object:
+                if tool_id == "fengbian_2l":
+                    return _PreviewFengbianService("2l", simulate_missing=False)
+                return super().create_tool_service(tool_id)
+
+        dock2 = self._track(DockWindow(_ReadyFengbianDockService(), preview_mode=True))
+        dock2.widget._on_click_tool(dock2.widget._tools_by_id["fengbian_2l"])
+        self.assertTrue(dock2.widget.wait_for_launches())
+        self.assertNotIn("fengbian_2l", dock2.widget._open_windows)
+        self.assertFalse(dock2.widget.feedback_label.isHidden())
+        self.assertIn("预览执行成功", dock2.widget.feedback_label.text())
 
 
 if __name__ == "__main__":
