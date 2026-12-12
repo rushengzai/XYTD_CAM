@@ -1,4 +1,4 @@
-# 行为规格卡：跑单体图（MakeDwg V1.4）
+# 行为规格卡：跑单体图（MakeDwg V1.5）
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
@@ -62,3 +62,16 @@
    - `COM display_layer,number=1,name=<STEP>-dwg,display=yes`
    - `COM work_layer,name=<STEP>-dwg`
    - `COM zoom_home`
+
+## 3. 生成后导出单体图 DXF（V1.5 新增）
+- **交互约定**：生成 `<STEP>-dwg` 成功后弹窗**保持不关闭**，在界面展开「导出单体图 DXF」区（方便工程师先在 Genesis 中检查或微调 `<STEP>-dwg`，调好后一键导出，可重复导出覆盖）。
+- **实机取证**（`2s43517a0-s / edit`，`commands_clean.txt` 第 146–148 行）：
+  1. 校验目标层 `<STEP>-dwg` 存在；打开 `<STEP>`；
+  2. 准备纯英文中转目录（见 `specs/export_sorter.md`）；
+  3. 执行导出：
+     ```text
+     COM output_layer_reset
+     COM output_layer_set,layer=<OUTPUT_LAYER>,angle=0,mirror=no,x_scale=1,y_scale=1,comp=0,polarity=positive,setupfile=,setupfiletmp=,line_units=inch,gscl_file=,step_scale=no
+     COM output,job=<JOB>,step=<STEP>,format=DXF,dir_path=<STAGING_DIR>,prefix=,suffix=.dxf,break_sr=yes,break_symbols=yes,break_arc=no,scale_mode=all,surface_mode=fill,min_brush=1,units=mm,x_anchor=0,y_anchor=0,x_offset=0,y_offset=0,line_units=inch,override_online=yes,pads_2circles=no,draft=no,contour_to_hatch=no,pad_outline=no,output_files=multiple,file_ver=autocad2002
+     ```
+  4. 调用公共分拣引擎 `sort_exported_files(..., kind="dwg", auto_sort=request.auto_sort)`：开启自动分拣时归档至 `<料号>\<版本>\DWG\<STEP>-dwg.dxf`；关闭时直接落盘至 `request.output_dir`。
