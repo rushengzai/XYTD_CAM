@@ -250,6 +250,7 @@ class OutputGerberService(OutputGerberServiceProtocol):
                     )
                     snapshot = _snapshot(export_dir, base_suffix)
 
+                self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 with self._client.metric_units():
                     self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)

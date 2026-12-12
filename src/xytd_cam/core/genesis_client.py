@@ -12,7 +12,7 @@ import sys
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import BinaryIO, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
+from typing import BinaryIO, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
 from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
 from xytd_cam.ui.contracts import LayerMeta
@@ -319,6 +319,10 @@ class SocketTransport:
                 self._socket.close()
 
 
+class GenesisCommunicationError(RuntimeError):
+    """Genesis 管道未能完成一次命令通信。"""
+
+
 class GenesisClient:
     def __init__(self, transport: GenesisTransport | None = None, *,
                  host: str | None = None, port: int = 56753, allow_remote: bool = False,
@@ -418,6 +422,76 @@ class GenesisClient:
             values = [values]
         return tuple(name.strip() for name in values if name.strip()) if isinstance(values, list) else ()
 
+    def list_related_steps(self, job: str, step: str) -> Tuple[str, ...]:
+        """按首次出现的顺序遍历目标 Step 及其 S&R 子 Step。"""
+        related: Dict[str, str] = {}
+
+        def visit(current: str) -> None:
+            key = current.casefold()
+            if key in related:
+                return
+            related[key] = current
+            info = self.do_info(f"-t step -e {job}/{current} -d SR", units="mm")
+            children = info.get("gSRstep")
+            if isinstance(children, str):
+                children = [children]
+            if isinstance(children, list):
+                for child in children:
+                    child = child.strip()
+                    if child:
+                        visit(child)
+
+        visit(step)
+        return tuple(related.values())
+
+    def step_dependent_source(self, job: str, step: str) -> str:
+        """返回旋转或翻转从属 Step 的直接源 Step。"""
+        info = self.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm") or {}
+        names, values = info.get("gATTRname"), info.get("gATTRval")
+        if isinstance(names, str):
+            names = [names]
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(names, list) or not isinstance(values, list):
+            return ""
+        attributes = dict(zip(names, values))
+        return attributes.get(".rotated_of", "").strip() or attributes.get(".flipped_of", "").strip()
+
+    def resolve_dependent_steps(self, job: str, step: str) -> Tuple[Tuple[str, str], ...]:
+        """按源 Step 在前的顺序解析目标 S&R 树及其上游从属关系。"""
+        related = self.list_related_steps(job, step)
+        names = {name.casefold(): name for name in related}
+        visiting = set()
+        visited = set()
+        dependent = []
+
+        def visit(current: str) -> None:
+            key = current.casefold()
+            if key in visiting or key in visited:
+                return
+            visiting.add(key)
+            current = names.get(key, current)
+            source = self.step_dependent_source(job, current)
+            if source:
+                visit(source)
+                dependent.append((current, source))
+            visiting.remove(key)
+            visited.add(key)
+
+        for current in related:
+            visit(current)
+        return tuple(dependent)
+
+    def sync_dependent_steps(self, job: str, step: str, *,
+                             dependent_steps: Optional[Sequence[str]] = None) -> Tuple[str, ...]:
+        """按解析顺序更新从属 Step，并返回更新的 Step 名称。"""
+        if dependent_steps is None:
+            dependent_steps = tuple(dep for dep, _ in self.resolve_dependent_steps(job, step))
+        steps = tuple(dependent_steps)
+        for dep_step in steps:
+            self.checked_com("update_dependent_step", job=job, step=dep_step)
+        return steps
+
     def list_layers(self, job: str) -> Tuple[LayerMeta, ...]:
         matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW", units="mm")
         names = matrix.get("gROWname")
@@ -470,7 +544,7 @@ class GenesisClient:
             answer = self._transport.recv_line()
         except Exception as exc:
             logger.exception("%s %s 通信失败", kind, payload)
-            raise RuntimeError(f"Genesis 命令 {command} 通信失败：{exc}") from exc
+            raise GenesisCommunicationError(f"Genesis 命令 {command} 通信失败：{exc}") from exc
         logger.info("%s %s status=%s", kind, payload, status)
         return status, answer
 

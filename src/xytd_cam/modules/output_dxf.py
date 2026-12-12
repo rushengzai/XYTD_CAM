@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult, OutputDxfServiceProtocol
 
 logger = logging.getLogger(__name__)
@@ -91,25 +91,26 @@ class OutputDxfService(OutputDxfServiceProtocol):
             return tuple(f"{name}-" for name in names)
         return tuple(temp for name in names for temp in (f"{name}-", f"{name}--", f"{name}--+++"))
 
-    def _related_steps(self, job: str, step: str) -> Tuple[str, ...]:
-        related = []
-        seen = set()
+    @staticmethod
+    def _preprocess_sub_steps(related: Tuple[str, ...], dep_map: Dict[str, str]) -> Tuple[str, ...]:
+        def _root_source(name: str) -> Optional[str]:
+            seen = set()
+            key = name.casefold()
+            while key in dep_map:
+                if key in seen:
+                    return None
+                seen.add(key)
+                name = dep_map[key]
+                key = name.casefold()
+            return name
 
-        def visit(current: str) -> None:
-            if current.casefold() in seen:
-                return
-            seen.add(current.casefold())
-            related.append(current)
-            children = self._client.do_info(f"-t step -e {job}/{current} -d SR", units="mm").get("gSRstep")
-            if isinstance(children, str):
-                children = [children]
-            if isinstance(children, list):
-                for child in children:
-                    if child.strip():
-                        visit(child.strip())
-
-        visit(step)
-        return tuple(related)
+        target_key = related[0].casefold()
+        sources: Dict[str, str] = {}
+        for current in (*related[1:], related[0]):
+            source = _root_source(current)
+            if source and source.casefold() != target_key:
+                sources.setdefault(source.casefold(), source)
+        return tuple(sources.values())
 
     def _work_layer(self, name: str) -> None:
         com = self._client.checked_com
@@ -134,6 +135,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
         """解析多层共享缩放锚点：PROF_LIMITS 中心 → 首个有效压平层 LIMITS 中心 → (0, 0)。"""
         try:
             info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
+        except GenesisCommunicationError:
+            raise
         except RuntimeError:
             info = {}
         center = self._parse_bounds_center(info, "gPROF_LIMITS")
@@ -142,6 +145,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
         for layer in scale_layers:
             try:
                 info = self._client.do_info(f"-t layer -e {job}/{step}/{layer} -d LIMITS", units="mm")
+            except GenesisCommunicationError:
+                raise
             except RuntimeError:
                 continue
             center = self._parse_bounds_center(info, "gLIMITS")
@@ -228,6 +233,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
         errors: List[str] = []
         touched: List[str] = []
         opened_target = target_active = False
+        had_stale_temps = communication_failed = False
+        dep_order: Tuple[str, ...] = ()
         failure = ""
         sorted_paths: Tuple[str, ...] = ()
         try:
@@ -242,15 +249,31 @@ class OutputDxfService(OutputDxfServiceProtocol):
                     if missing:
                         return OutputDxfResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
 
-                    related = self._related_steps(job, step) if request.outline_preprocess else ()
+                    dep_chain = client.resolve_dependent_steps(job, step)
+                    dep_map = {dep.casefold(): source for dep, source in dep_chain}
+                    dep_order = tuple(dep for dep, _ in dep_chain)
+                    target_is_dependent = step.casefold() in dep_map
+                    if target_is_dependent and needs_scale:
+                        return OutputDxfResult(
+                            False, output_dir,
+                            message=f"目标 Step {step} 为只读旋转/翻转从属步骤，不支持直接涨缩导出，请切换到源 Step 或拼板 Step 后再导出。",
+                        )
+                    if request.outline_preprocess:
+                        related = client.list_related_steps(job, step)
+                        preprocess_sub_steps = self._preprocess_sub_steps(related, dep_map)
+                    else:
+                        preprocess_sub_steps = ()
+                        client.sync_dependent_steps(job, step, dependent_steps=dep_order)
+
                     pre_suffix = "--" if needs_scale else "-"
                     client.open_step(job, step)
                     opened_target = target_active = True
+                    had_stale_temps = bool(available.intersection(temps))
                     stale = client.delete_layers_quietly(temps, known_existing=available)
                     if stale:
                         raise RuntimeError("临时层预清理失败：" + "、".join(stale))
 
-                    for current in related[1:]:
+                    for current in preprocess_sub_steps:
                         target_active = False
                         client.open_step(job, current)
                         try:
@@ -260,18 +283,24 @@ class OutputDxfService(OutputDxfServiceProtocol):
                             self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
                         if errors:
                             raise RuntimeError(f"辅助 Step {current} 收尾失败。")
+                    if request.outline_preprocess and dep_order:
+                        target_active = False
+                        client.sync_dependent_steps(job, step, dependent_steps=dep_order)
                     if not target_active:
                         client.open_step(job, step)
                         target_active = True
 
                     with client.metric_units(errors):
-                        if request.outline_preprocess:
+                        if request.outline_preprocess and not target_is_dependent:
                             self._preprocess_step(step, names, touched, pre_suffix)
                         if needs_scale:
                             self._flatten_and_scale(job, step, names, touched, request)
                         self._export(job, step, dir_path, request, needs_scale)
                     files = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".dxf").items()
                                          if snapshot.get(name) != state))
+                except (GenesisCommunicationError, BrokenPipeError):
+                    communication_failed = True
+                    raise
                 finally:
                     if opened_target and not target_active:
                         target_active = self._cleanup(errors, f"重新打开 Step {step}", client.open_step, job, step)
@@ -285,6 +314,10 @@ class OutputDxfService(OutputDxfServiceProtocol):
                                 errors.extend(client.delete_layers_quietly(pending, known_existing=existing))
                             except RuntimeError as exc:
                                 errors.append(f"查询临时层：{exc}")
+                    if (dep_order and (touched or had_stale_temps) and not communication_failed
+                            and not any("通信失败：" in error for error in errors)):
+                        self._cleanup(errors, "同步从属 Step", client.sync_dependent_steps, job, step,
+                                      dependent_steps=dep_order)
                 if staged and not errors:
                     if not files:
                         raise RuntimeError("未找到本次导出的 DXF 文件。")

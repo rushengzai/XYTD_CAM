@@ -40,6 +40,64 @@ class GenesisTests(unittest.TestCase):
             self.assertEqual(self.client.list_steps("job"), ())
             self.assertEqual(info.call_args_list, [call("-t job -e job -d STEPS_LIST", units="mm")] * 3)
 
+    def test_list_related_steps_preserves_first_occurrences_and_handles_sr_cycles(self):
+        with patch.object(self.client, "do_info", side_effect=[
+            {"gSRstep": [" set ", "SET", "", "edit_rot10"]},
+            {"gSRstep": " Edit "},
+            {"gSRstep": ["PNL"]},
+            {},
+        ]) as info:
+            self.assertEqual(self.client.list_related_steps("job", "pnl"), ("pnl", "set", "Edit", "edit_rot10"))
+        self.assertEqual(info.call_args_list, [
+            call(f"-t step -e job/{step} -d SR", units="mm") for step in ("pnl", "set", "Edit", "edit_rot10")
+        ])
+
+    def test_step_dependent_source_reads_rotated_and_flipped_attributes(self):
+        for response, expected in (
+            ({"gATTRname": [".flipped_of", ".rotated_of"], "gATTRval": ["orig", " edit "]}, "edit"),
+            ({"gATTRname": [".rotated_of", ".flipped_of"], "gATTRval": [" ", " edit "]}, "edit"),
+            ({"gATTRname": ".flipped_of", "gATTRval": " orig "}, "orig"),
+            ({"gATTRname": [".rotated_of"], "gATTRval": " edit "}, "edit"),
+            ({"gATTRname": [".flipped_of", ".rotated_of"], "gATTRval": ["", ""]}, ""),
+            ({"gATTRname": ["other"], "gATTRval": ["edit"]}, ""),
+            ({"gATTRname": [".rotated_of"], "gATTRval": []}, ""),
+            ({}, ""),
+            (None, ""),
+        ):
+            with self.subTest(response=response), patch.object(self.client, "do_info", return_value=response) as info:
+                self.assertEqual(self.client.step_dependent_source("job", "child"), expected)
+                info.assert_called_once_with("-t step -e job/child -d ATTR", units="mm")
+
+    def test_resolve_dependent_steps_returns_upstream_steps_before_their_dependents(self):
+        sources = {"edit_rot10": "edit", "s2": "S1", "s1": "edit"}
+        with patch.object(self.client, "list_related_steps", return_value=("pnl", "edit_rot10", "s2", "s1")), \
+                patch.object(self.client, "step_dependent_source",
+                             side_effect=lambda job, step: sources.get(step, "")) as source:
+            self.assertEqual(self.client.resolve_dependent_steps("job", "pnl"),
+                             (("edit_rot10", "edit"), ("s1", "edit"), ("s2", "S1")))
+        self.assertEqual(source.call_args_list, [
+            call("job", step) for step in ("pnl", "edit_rot10", "edit", "s2", "s1")
+        ])
+
+    def test_resolve_dependent_steps_stops_at_a_cycle_and_keeps_each_step_once(self):
+        with patch.object(self.client, "list_related_steps", return_value=("pnl", "s2")), \
+                patch.object(self.client, "step_dependent_source", side_effect=["", "s1", "S2"]) as source:
+            self.assertEqual(self.client.resolve_dependent_steps("job", "pnl"), (("s1", "S2"), ("s2", "s1")))
+        self.assertEqual(source.call_args_list, [call("job", "pnl"), call("job", "s2"), call("job", "s1")])
+
+    def test_sync_dependent_steps_updates_resolved_order_and_skips_empty_orders(self):
+        with patch.object(self.client, "resolve_dependent_steps", side_effect=[
+            (("s1", "edit"), ("s2", "s1")), (),
+        ]) as resolve, patch.object(self.client, "checked_com") as com:
+            self.assertEqual(self.client.sync_dependent_steps("job", "pnl"), ("s1", "s2"))
+            self.assertEqual(self.client.sync_dependent_steps("job", "pnl"), ())
+            self.assertEqual(self.client.sync_dependent_steps("job", "pnl", dependent_steps=[]), ())
+            self.assertEqual(self.client.sync_dependent_steps("job", "pnl", dependent_steps=["other"]), ("other",))
+        self.assertEqual(resolve.call_args_list, [call("job", "pnl")] * 2)
+        self.assertEqual(com.call_args_list, [
+            call("update_dependent_step", job="job", step=step) for step in ("s1", "s2", "other")
+        ])
+
     def test_resolve_context_prefers_explicit_then_env_and_fills_missing_step(self):
         with patch.object(self.client, "get_active_context", return_value=("active", " pnl ")) as active:
             with patch.dict(os.environ, {"JOB": "env", "step": " edit "}, clear=True):

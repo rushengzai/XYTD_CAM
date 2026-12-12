@@ -59,6 +59,10 @@
     - 当侧栏定时心跳与工具 RPC 瞬态并发调用 `gateway.exe` 时，`WHO` 列表会把另一个临时 `gateway.exe` 自身客户端句柄（如 `gateway24716@HOST`）排在真实会话 `1@HOST` 之前；直接向其发送 `COM script_run` 会死等超时。
     - **正确写法**：`GatewayClient.list_sessions()` 必须忽略大小写过滤 `^gateway\d+@`，仅保留真实 Genesis 编辑器会话。
 
+12. **旋转/翻转从属 Step（Dependent Step）导致 `48025` 与 `40025`**（实机血泪：`V1.19 → V1.20`）
+    - 拼板包含由源 Step 旋转或翻转派生的从属 Step（系统属性 `.rotated_of` / `.flipped_of` 非空，如 `edit_rot10`）时：若从属 Step 处于过期未同步状态，执行 `COM output` 报 **`48025`**（`Dependent step error`）；若直接对从属 Step 写临时层（如 `sel_copy_other` / `flatten_layer`），报 **`40025`**（`Changing a dependent entity is not allowed`）。
+    - **正确写法**：统一调用 `GenesisClient.resolve_dependent_steps()` 与 `sync_dependent_steps()`（按源在前的拓扑序执行 `COM update_dependent_step,job=<job>,step=<dep>`）；DXF 轮廓预处理绝不直接编辑从属 Step，而是改对其源 Step（如 `edit`）预处理后再调用 `update_dependent_step` 将临时轮廓层精准旋转投影到从属 Step，删完临时层后再次同步不留过期态。
+
 ---
 
 ## 4. 厂内标准层名语义对照（严禁再用“防焊”）
