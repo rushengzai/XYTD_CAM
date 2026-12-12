@@ -126,6 +126,7 @@ class OutputDrlService(OutputDrlServiceProtocol):
             with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
                 dir_path = export_dir.as_posix().rstrip("/")
                 previous = snapshot_export_files(export_dir, ".drl")
+                self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 original_units = self._client.get_units()
                 try:

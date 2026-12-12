@@ -182,7 +182,7 @@ class OutputGerberTests(unittest.TestCase):
         self.target.mkdir()
         (self.target / "unchanged.gbr").touch()
         (self.target / "changed.GBR").touch()
-        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}]
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
         self.client.aux.return_value = ("0", "")
 
         def response(command, **params):
@@ -206,6 +206,8 @@ class OutputGerberTests(unittest.TestCase):
         self.assertEqual(self.transport.mock_calls, [
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
             call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t step -e JobX/pnl -d SR", units="mm"),
+            call.do_info("-t step -e JobX/pnl -d ATTR", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call.aux("set_group", group="0"), call.com("get_units"), call.com("units", type="mm"),
             call.com("output_layer_reset"),
@@ -231,7 +233,7 @@ class OutputGerberTests(unittest.TestCase):
 
     def test_layers_sharing_scale_export_in_single_batch(self):
         self.target.mkdir()
-        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gtl", "gbl"]}]
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gtl", "gbl"]}, {}, {}]
 
         def response(command, **params):
             if command == "output":
@@ -256,7 +258,7 @@ class OutputGerberTests(unittest.TestCase):
                          "_X+0.0Y+2.0.gbr")
 
     def test_suffix_uses_default_when_blank_and_tracks_custom_extension(self):
-        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}] * 2
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}] * 2
 
         def response(command, **params):
             if command == "output":
@@ -288,7 +290,7 @@ class OutputGerberTests(unittest.TestCase):
         self.client.com.assert_not_called()
 
     def test_failed_output_restores_inches_and_retains_error(self):
-        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}]
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
         self.client.com.side_effect = lambda command, **params: (
             ("13", "bad wheel") if command == "output" else ("0", "inch" if command == "get_units" else "")
         )
@@ -300,7 +302,7 @@ class OutputGerberTests(unittest.TestCase):
 
     def _mock_netlist_report(self, report_bytes, *, failing_command=None, steps=("pnl", "orig", "edit")):
         self.transport.reset_mock()
-        self.client.do_info.side_effect = [{"gSTEPS_LIST": list(steps)}, {"gROWname": ["gto", "cb"]}]
+        self.client.do_info.side_effect = [{"gSTEPS_LIST": list(steps)}, {"gROWname": ["gto", "cb"]}, {}, {}]
         paths = []
 
         def response(command, **params):
@@ -350,8 +352,35 @@ class OutputGerberTests(unittest.TestCase):
         self.client.do_info.assert_has_calls([
             call("-t job -e JobX -d STEPS_LIST", units="mm"),
             call("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call("-t step -e JobX/pnl -d SR", units="mm"),
+            call("-t step -e JobX/pnl -d ATTR", units="mm"),
         ])
-        self.assertEqual(self.client.do_info.call_count, 2)
+        self.assertEqual(self.client.do_info.call_count, 4)
+
+    def test_syncs_rotated_step_after_netlist_check_and_before_output(self):
+        steps = ("pnl", "orig", "edit", "edit_rot10")
+        self._mock_netlist_report(CLEAN_REPORT.encode("utf-8"), steps=steps)
+        self.client.do_info.side_effect = [
+            {"gSTEPS_LIST": list(steps)}, {"gROWname": ["gto", "cb"]},
+            {"gSRstep": "edit_rot10"}, {}, {},
+            {"gATTRname": ".rotated_of", "gATTRval": "edit"}, {},
+        ]
+        netlist_reply = self.client.com.side_effect
+        sync = call("update_dependent_step", job="JobX", step="edit_rot10")
+
+        def reply(command, **params):
+            if command == "output" and sync not in self.client.com.call_args_list:
+                return "48025", "Dependent step error"
+            return netlist_reply(command, **params)
+
+        self.client.com.side_effect = reply
+        result = self.service.run(replace(self.request, netlist_check=True))
+        self.assertTrue(result.ok, result.message)
+        commands = self.client.com.call_args_list
+        names = [entry.args[0] for entry in commands]
+        self.assertEqual(commands.count(sync), 1)
+        self.assertLess(names.index("netlist_save_compare_results"), commands.index(sync))
+        self.assertLess(commands.index(sync), names.index("output"))
 
     def test_clean_netlist_precedes_staged_gerber_delivery(self):
         job = "2S43556A0"

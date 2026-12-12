@@ -16,6 +16,7 @@ class FakeGenesis(GenesisClient):
     def __init__(self):
         self.layers = {"f01", "f02"}
         self.steps = {"pnl", "edit"}
+        self.rotated_steps = {}
         self.units = "inch"
         self.calls = Mock()
         self.failure = ""
@@ -26,12 +27,16 @@ class FakeGenesis(GenesisClient):
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
-        field = args.split()[-1]
+        _, _, _, entity, _, field = args.split()
         if field == "STEPS_LIST":
             return {"gSTEPS_LIST": sorted(self.steps)}
         if field == "ROW":
             return {"gROWname": sorted(self.layers), "gROWcontext": ["board", "misc"],
                     "gROWlayer_type": ["drill", "drill"], "gROWside": ["none"]}
+        if field == "SR":
+            return {"gSRstep": list(self.rotated_steps) if entity.endswith("/pnl") else []}
+        if field == "ATTR":
+            return {"gATTRname": ".rotated_of", "gATTRval": self.rotated_steps.get(entity.rsplit("/", 1)[-1], "")}
         raise AssertionError(args)
 
     def com(self, command, **params):
@@ -135,6 +140,8 @@ class OutputDrlTests(unittest.TestCase):
         self.assertEqual(self.genesis.calls.mock_calls, [
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
             call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t step -e JobX/pnl -d SR", units="mm"),
+            call.do_info("-t step -e JobX/pnl -d ATTR", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call.aux("set_group", group="0"), call.com("get_units"),
             call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
@@ -153,6 +160,17 @@ class OutputDrlTests(unittest.TestCase):
             call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
             call.vof(), call.com("delete_layer", layer="f01_"), call.von(),
         ])
+
+    def test_syncs_rotated_step_before_opening_panel_and_flattening_drill_layer(self):
+        self.genesis.steps.add("edit_rot10")
+        self.genesis.rotated_steps["edit_rot10"] = "edit"
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        commands = self.genesis.calls.com.call_args_list
+        sync = call("update_dependent_step", job="JobX", step="edit_rot10")
+        self.assertEqual(commands.count(sync), 1)
+        self.assertEqual(commands[:2], [sync, call("open_entity", name="pnl", type="step", iconic="no", job="JobX")])
+        self.assertLess(commands.index(sync), commands.index(call("flatten_layer", target_layer="f01_", source_layer="f01")))
 
     def test_multilayer_scale_mirror_angle_stale_temp_and_snapshot(self):
         self.genesis.units = "mm"

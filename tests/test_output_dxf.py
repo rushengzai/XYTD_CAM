@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.output_dxf import (
     OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir, is_scale_active,
 )
@@ -23,6 +23,7 @@ class FakeGenesis(GenesisClient):
         self.steps = ("orig", "edit", "set", "pnl")
         self.layers = {step: {"ct", "cb"} for step in self.steps}
         self.sr = {"pnl": ["set", "set"], "set": "edit", "edit": ["pnl"]}
+        self.rotated_steps = {}
         self.current_step = "pnl"
         self.units = "inch"
         self.working = ""
@@ -55,12 +56,18 @@ class FakeGenesis(GenesisClient):
             return dict(self.matrix, gROWname=names + sorted(existing.difference(names)))
         if field == "SR":
             return {"gSRstep": self.sr.get(entity.rsplit("/", 1)[-1], [])}
+        if field == "ATTR":
+            return {"gATTRname": ".rotated_of", "gATTRval": self.rotated_steps.get(entity.rsplit("/", 1)[-1], "")}
         raise AssertionError(args)
 
     def com(self, command, **params):
         self.calls.com(command, **params)
         if command == self.fail_command:
             return "29", "test error"
+        if self.current_step in self.rotated_steps and command in (
+            "flatten_layer", "sel_copy_other", "sel_design2rout", "sel_cut_data", "sel_transform",
+        ):
+            return "40025", "Changing a dependent entity is not allowed"
         answer = ""
         if command == "get_units":
             answer = self.units
@@ -77,6 +84,9 @@ class FakeGenesis(GenesisClient):
             self.layers[self.current_step].add(params["target_layer"])
         elif command == "sel_cut_data":
             self.layers[self.current_step].add(f"{self.working}+++")
+        elif command == "update_dependent_step":
+            dependent = params["step"]
+            self.layers[dependent] = set(self.layers[self.rotated_steps[dependent]])
         elif command == "delete_layer":
             for layers in self.layers.values():
                 layers.discard(params["layer"])
@@ -119,6 +129,13 @@ class OutputDxfTests(unittest.TestCase):
 
     def info_args(self):
         return [item.args[0] for item in self.genesis.calls.do_info.call_args_list]
+
+    def _add_rotated_step(self):
+        self.genesis.steps += ("edit_rot10",)
+        self.genesis.layers["edit_rot10"] = {"ct", "cb"}
+        self.genesis.sr["set"] = "edit_rot10"
+        self.genesis.sr["edit"] = []
+        self.genesis.rotated_steps["edit_rot10"] = "edit"
 
     def test_staged_dxf_reports_final_filenames_in_chinese_destination(self):
         job = "2S43556A0"
@@ -222,6 +239,81 @@ class OutputDxfTests(unittest.TestCase):
         self.assertNotIn(call("units", type="inch"), self.commands())
         self.genesis.calls.vof.assert_not_called()
 
+    def test_preprocesses_rotated_steps_source_and_syncs_before_output_and_after_cleanup(self):
+        self._add_rotated_step()
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        commands, names = self.commands(), self.names()
+        self.assertEqual([entry.kwargs["name"] for entry in commands if entry.args[0] == "open_entity"],
+                         ["pnl", "set", "edit", "pnl"])
+        source_open = commands.index(call("open_entity", name="edit", type="step", iconic="no", job="JobX"))
+        source_close = names.index("editor_page_close", source_open)
+        source_commands = names[source_open:source_close]
+        edits = {"flatten_layer", "sel_design2rout", "sel_cut_data", "sel_copy_other"}
+        self.assertEqual([name for name in source_commands if name in edits],
+                         ["flatten_layer", "sel_design2rout", "sel_cut_data"] * 2)
+        sync = call("update_dependent_step", job="JobX", step="edit_rot10")
+        before, after = [i for i, entry in enumerate(commands) if entry == sync]
+        panel_open = names.index("open_entity", source_close)
+        self.assertLess(source_close, before)
+        self.assertLess(before, panel_open)
+        self.assertLess(panel_open, names.index("output"))
+        deletes = [i for i, name in enumerate(names) if name == "delete_layer"]
+        self.assertLess(names.index("output"), min(deletes))
+        self.assertLess(max(deletes), after)
+        self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
+
+    def test_without_preprocess_syncs_rotated_step_before_opening_and_exporting_panel(self):
+        self._add_rotated_step()
+        result = self.service.run(replace(self.request, outline_preprocess=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.commands()[:2], [
+            call("update_dependent_step", job="JobX", step="edit_rot10"),
+            call("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
+        ])
+        self.assertEqual(self.names().count("update_dependent_step"), 1)
+        self.assertIn("output", self.names())
+
+    def test_rotated_target_can_export_at_one_to_one_with_preprocessing_in_its_source(self):
+        self._add_rotated_step()
+        result = self.service.run(replace(self.request, step="edit_rot10"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual([entry.kwargs["name"] for entry in self.commands() if entry.args[0] == "open_entity"],
+                         ["edit_rot10", "edit", "edit_rot10"])
+        self.assertNotIn("sel_copy_other", self.names())
+        self.assertEqual(self.kwargs_of("output")["step"], "edit_rot10")
+        self.assertEqual(self.names().count("update_dependent_step"), 2)
+
+    def test_rotated_target_cannot_be_scaled(self):
+        self._add_rotated_step()
+        for preprocess in (False, True):
+            with self.subTest(preprocess=preprocess):
+                result = self.service.run(replace(
+                    self.request, step="edit_rot10", x_scale=1.0002, outline_preprocess=preprocess,
+                ))
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message,
+                                 "目标 Step edit_rot10 为只读旋转/翻转从属步骤，不支持直接涨缩导出，"
+                                 "请切换到源 Step 或拼板 Step 后再导出。")
+        self.genesis.calls.com.assert_not_called()
+
+    def test_communication_failure_skips_cleanup_sync(self):
+        self._add_rotated_step()
+        com = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                raise GenesisCommunicationError("Genesis 命令 output 通信失败：连接中断")
+            return com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=reply), \
+                self.assertLogs("xytd_cam.modules.output_dxf", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("通信失败", result.message)
+        self.assertIn("delete_layer", self.names())
+        self.assertEqual(self.names().count("update_dependent_step"), 1)
+
     def test_scale_with_preprocess_scales_all_layers_once(self):
         self.genesis.prof_limits = {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0",
                                     "gPROF_LIMITSxmax": "200", "gPROF_LIMITSymax": "100"}
@@ -265,7 +357,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         commands = self.commands()
         self.assertEqual([item.kwargs["name"] for item in commands if item.args[0] == "open_entity"], ["pnl"])
-        self.assertFalse(any(" -d SR" in arg for arg in self.info_args()))
+        self.assertIn("-t step -e JobX/pnl -d SR", self.info_args())
         self.assertIn(call("flatten_layer", source_layer="ct", target_layer="ct-", selective="no"), commands)
         self.assertIn(call("flatten_layer", source_layer="cb", target_layer="cb-", selective="no"), commands)
         self.assertEqual(self.names().count("sel_transform"), 1)
