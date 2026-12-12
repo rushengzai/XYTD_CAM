@@ -82,6 +82,7 @@ class _EndholeDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._reload_tools,
+            on_refresh=self._reload_tools,
         )
         root.addWidget(header)
 
@@ -244,15 +245,20 @@ class _EndholeDialog(BaseToolDialog):
             self.status_label.setText("请先选择目标钻孔层")
             self._refresh_preview_list()
             return
-        self.status_label.setText(f"正在读取 {layer} 刀径…")
-        QApplication.processEvents()
-        try:
-            self._tool_sizes = self._service.load_tools(self._context.job, step, layer)
-            self.status_label.setText(f"已加载 {layer} · {len(self._tool_sizes)} 把刀")
-        except Exception as exc:
+        job = self._context.job
+        self._set_busy(True, f"正在读取 {layer} 刀径…")
+
+        def _on_ok(tools) -> None:
+            self._tool_sizes = tuple(tools)
+            self._set_busy(False, f"已加载 {layer} · {len(self._tool_sizes)} 把刀")
+            self._refresh_preview_list()
+
+        def _on_err(exc: Exception) -> None:
             self._tool_sizes = ()
-            self.status_label.setText(f"读取刀径失败：{exc}")
-        self._refresh_preview_list()
+            self._set_busy(False, f"读取刀径失败：{exc}")
+            self._refresh_preview_list()
+
+        self.run_async(lambda: self._service.load_tools(job, step, layer), on_success=_on_ok, on_error=_on_err)
 
     def _refresh_preview_list(self) -> None:
         layer = self._current_layer()
@@ -333,6 +339,8 @@ class _EndholeDialog(BaseToolDialog):
         ]
         if self.step_combo is not None:
             controls.append(self.step_combo)
+        if self.btn_refresh is not None:
+            controls.append(self.btn_refresh)
         for w in controls:
             w.setEnabled(not busy)
         if self.btn_ok is not None:
@@ -348,23 +356,24 @@ class _EndholeDialog(BaseToolDialog):
         if not req.drill_layer or not self._tool_sizes:
             return
         self._set_busy(True, f"正在向 {req.drill_layer} 写入尾孔…")
-        try:
-            result = self._service.apply(req)
-        except Exception as exc:
+
+        def _on_ok(result: EndholeResult) -> None:
+            self._set_busy(False, result.message or "完成")
+            if not result.ok:
+                self.show_error("写入失败", result.message or "尾孔写入失败。")
+                return
+            QMessageBox.information(
+                self,
+                "添加尾孔完成",
+                f"已向 {result.drill_layer} 写入 {len(result.placements)} 颗尾孔。",
+            )
+            self.accept()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "写入失败")
             self.show_error("写入失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "完成")
-        if not result.ok:
-            self.show_error("写入失败", result.message or "尾孔写入失败。")
-            return
-        QMessageBox.information(
-            self,
-            "添加尾孔完成",
-            f"已向 {result.drill_layer} 写入 {len(result.placements)} 颗尾孔。",
-        )
-        self.accept()
+        self.run_async(lambda: self._service.apply(req), on_success=_on_ok, on_error=_on_err)
 
 
 class EndholeWindow:
@@ -380,6 +389,10 @@ class EndholeWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _EndholeDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _EndholeDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

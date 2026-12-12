@@ -36,6 +36,21 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].kwargs["timeout"], 2)
 
     @patch("subprocess.run")
+    def test_who_filters_temporary_gateway_handles(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, "gateway24716@HOST\r\n1@HOST\nGateway42@HOST", "")
+        self.assertEqual(self.client.list_sessions(), ("1@HOST",))
+
+    @patch("subprocess.run")
+    def test_run_script_reports_no_session_when_who_only_lists_gateway(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, "gateway24716@HOST", "")
+        self.assertEqual(self.client.list_sessions(), ())
+        run.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "未检测到运行中的 Genesis 会话"):
+            self.client.run_script("tool.exe")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], [str(self.exe), "WHO"])
+
+    @patch("subprocess.run")
     def test_missing_explicit_gateway(self, run):
         client = GatewayClient(self.root / "missing.exe")
         with self.assertRaisesRegex(FileNotFoundError, "missing.exe"):
@@ -82,7 +97,7 @@ class GatewayTests(unittest.TestCase):
     @patch("subprocess.run")
     def test_run_script_selects_first_session_and_normalizes_path(self, run):
         run.side_effect = [
-            subprocess.CompletedProcess([], 0, "1@HOST\n2@HOST", ""),
+            subprocess.CompletedProcess([], 0, "gateway24716@HOST\n1@HOST\n2@HOST", ""),
             subprocess.CompletedProcess([], 0, "0\nstarted\n", ""),
         ]
         self.assertEqual(self.client.run_script(r"D:\XYTD CAM\tool.exe", "one two", timeout=4),

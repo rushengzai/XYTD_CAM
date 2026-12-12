@@ -6,9 +6,10 @@ import json
 import os
 import sys
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor, QFontMetrics
@@ -34,6 +35,7 @@ from .contracts import (
     DockLaunchResult,
     DockServiceProtocol,
     DockToolItem,
+    FengbianRequest,
     GenesisConnectionStatus,
 )
 from .endhole_window import EndholeWindow, _PreviewEndholeService
@@ -173,10 +175,11 @@ class _ToolCardButton(QPushButton):
 
 
 class _DockWidget(QWidget):
-    """无边框贴边侧栏本体，支持折叠、左右贴边吸附、搜索与后台调起子模块。"""
+    """无边框贴边侧栏本体，支持折叠、左右贴边吸附、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
     launch_finished = pyqtSignal(object)
+    tool_ready = pyqtSignal(object)
 
     def __init__(
         self,
@@ -194,6 +197,9 @@ class _DockWidget(QWidget):
         self._dock_side = raw_side if raw_side in ("left", "right") else "right"
         self._pinned = True
         self._launching = False
+        self._loading_tools: Set[str] = set()
+        self._open_windows: Dict[str, Any] = {}
+        self._closed = False
         self._brought_once = False
         self._last_connected = False
         self._feedback_is_error = False
@@ -222,6 +228,7 @@ class _DockWidget(QWidget):
 
         self.connection_updated.connect(self._apply_connection_status)
         self.launch_finished.connect(self._on_launch_finished)
+        self.tool_ready.connect(self._on_tool_ready)
 
         self._build_ui()
         self._init_menu_sections()
@@ -648,69 +655,117 @@ class _DockWidget(QWidget):
         self._persist_prefs()
         self._filter_groups()
 
+    @staticmethod
+    def _window_factory(tool_id: str):
+        factories = {
+            "makedwg": MakeDwgWindow,
+            "fengbian_2l": FengbianWindow,
+            "fengbian_4l": FengbianWindow,
+            "output_tgz": OutputTgzWindow,
+            "output_dxf": OutputDxfWindow,
+            "output_gerber": OutputGerberWindow,
+            "output_drl": OutputDrlWindow,
+            "stretch_edge": StretchEdgeWindow,
+            "align_frame": AlignFrameWindow,
+            "add_mark_smt": AddMarkSmtWindow,
+            "endhole": EndholeWindow,
+        }
+        return factories.get(tool_id)
+
+    def wait_for_launches(self, timeout_ms: int = 5000) -> bool:
+        """等待侧栏正在进行的工具上下文拉取完成（供单测使用）。"""
+        deadline = time.monotonic() + max(0.05, timeout_ms / 1000.0)
+        while self._loading_tools and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        return not self._loading_tools
+
     def _on_click_tool(self, tool: DockToolItem) -> None:
         self._record_recent(tool.tool_id)
-        if self._preview_mode:
-            if tool.tool_id == "makedwg":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                MakeDwgWindow(_PreviewMockService(), parent=self).show()
-                return
-            if tool.tool_id in ("fengbian_2l", "fengbian_4l"):
-                mode = "4l" if tool.tool_id == "fengbian_4l" else "2l"
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                FengbianWindow(_PreviewFengbianService(mode), parent=self).show()
-                return
-            if tool.tool_id == "output_tgz":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                OutputTgzWindow(_PreviewOutputTgzService(), parent=self).show()
-                return
-            if tool.tool_id == "output_dxf":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                OutputDxfWindow(_PreviewOutputDxfService(), parent=self).show()
-                return
-            if tool.tool_id == "output_gerber":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                OutputGerberWindow(_PreviewOutputGerberService(), parent=self).show()
-                return
-            if tool.tool_id == "output_drl":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                OutputDrlWindow(_PreviewOutputDrlService(), parent=self).show()
-                return
-            if tool.tool_id == "stretch_edge":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                StretchEdgeWindow(_PreviewStretchEdgeService(), parent=self).show()
-                return
-            if tool.tool_id == "align_frame":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                AlignFrameWindow(_PreviewAlignFrameService(), parent=self).show()
-                return
-            if tool.tool_id == "add_mark_smt":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                AddMarkSmtWindow(_PreviewAddMarkSmtService(), parent=self).show()
-                return
-            if tool.tool_id == "endhole":
-                self._show_feedback(f"预览模式：已打开「{tool.name}」子页面", is_error=False)
-                EndholeWindow(_PreviewEndholeService(), parent=self).show()
-                return
 
-        if self._launching:
-            self._show_feedback("已有模块正在启动，请稍候…", is_error=False)
+        existing = self._open_windows.get(tool.tool_id)
+        if existing is not None:
+            dlg = getattr(existing, "dialog", existing)
+            try:
+                if dlg.isVisible():
+                    dlg.showNormal()
+                    dlg.raise_()
+                    dlg.activateWindow()
+                    bring_to_front(dlg, keep_on_top=getattr(dlg, "_pinned", False))
+                    self._show_feedback(f"已切回「{tool.name}」窗口", is_error=False)
+                    QTimer.singleShot(2000, lambda: self.feedback_label.setVisible(False))
+                    return
+            except RuntimeError:
+                pass
+            self._open_windows.pop(tool.tool_id, None)
+
+        if tool.tool_id in self._loading_tools:
+            self._show_feedback(f"正在读取「{tool.name}」上下文，请稍候…", is_error=False)
             return
 
-        self._launching = True
-        self._show_feedback(f"正在调用 Genesis 启动「{tool.name}」…", is_error=False)
+        self._loading_tools.add(tool.tool_id)
+        self._launching = bool(self._loading_tools)
+        self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
 
         def worker() -> None:
             try:
-                result = self._service.launch_tool(tool.tool_id)
+                service = self._service.create_tool_service(tool.tool_id)
+                context = service.load_context()
+                if tool.tool_id in ("fengbian_2l", "fengbian_4l") and not getattr(context, "missing_layers", ()):
+                    res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                    if res.ok:
+                        msg = res.message or f"{context.title}已完成。"
+                        self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(True, tool.tool_id, msg)))
+                    else:
+                        msg = res.message or f"{context.title}执行失败。"
+                        self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, msg)))
+                    return
+                self.tool_ready.emit((tool.tool_id, service, context, None))
             except Exception as exc:
-                result = DockLaunchResult(ok=False, tool_id=tool.tool_id, message=str(exc))
-            self.launch_finished.emit(result)
+                self.tool_ready.emit(
+                    (tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}"))
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_tool_ready(self, payload: object) -> None:
+        tool_id, service, context, direct_result = payload  # type: ignore[misc]
+        self._loading_tools.discard(tool_id)
+        self._launching = bool(self._loading_tools)
+        if self._closed:
+            return
+        if direct_result is not None:
+            self._on_launch_finished(direct_result)
+            return
+
+        tool = self._tools_by_id.get(tool_id)
+        tool_name = tool.name if tool is not None else tool_id
+        factory = self._window_factory(tool_id)
+        if factory is None:
+            self._on_launch_finished(DockLaunchResult(False, tool_id, f"未注册工具窗体：{tool_id}"))
+            return
+
+        try:
+            win = factory(service, context, parent=None)
+            dlg = win.open_modeless()
+        except Exception as exc:
+            self._on_launch_finished(DockLaunchResult(False, tool_id, f"打开「{tool_name}」窗体失败：{exc}"))
+            return
+
+        self._open_windows[tool_id] = win
+
+        def _unregister(tid: str = tool_id, w: object = win) -> None:
+            if self._open_windows.get(tid) is w:
+                self._open_windows.pop(tid, None)
+
+        if hasattr(dlg, "window_closed"):
+            dlg.window_closed.connect(_unregister)
+        prefix = "预览模式：" if self._preview_mode else ""
+        self._on_launch_finished(DockLaunchResult(True, tool_id, f"{prefix}已打开「{tool_name}」"))
+
     def _on_launch_finished(self, result: DockLaunchResult) -> None:
-        self._launching = False
+        self._launching = bool(self._loading_tools)
         if result.ok:
             self._show_feedback(result.message or "执行完成", is_error=False)
             QTimer.singleShot(3000, lambda: self.feedback_label.setVisible(False))
@@ -922,6 +977,20 @@ class _DockWidget(QWidget):
         self._apply_geometry()
 
     def closeEvent(self, event) -> None:
+        self._closed = True
+        if hasattr(self, "_poll_timer"):
+            self._poll_timer.stop()
+        try:
+            get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
+        except (TypeError, RuntimeError):
+            pass
+        for win in list(self._open_windows.values()):
+            dlg = getattr(win, "dialog", win)
+            try:
+                dlg.close()
+            except RuntimeError:
+                pass
+        self._open_windows.clear()
         if hasattr(self, "_liquid_controller"):
             self._liquid_controller.cleanup()
         super().closeEvent(event)
@@ -999,8 +1068,24 @@ class _PreviewDockService:
             message="已连接（预览）",
         )
 
-    def launch_tool(self, tool_id: str) -> DockLaunchResult:
-        return DockLaunchResult(ok=True, tool_id=tool_id, message=f"已触发 {tool_id}")
+    def create_tool_service(self, tool_id: str) -> object:
+        services = {
+            "makedwg": _PreviewMockService,
+            "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
+            "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),
+            "output_tgz": _PreviewOutputTgzService,
+            "output_dxf": _PreviewOutputDxfService,
+            "output_gerber": _PreviewOutputGerberService,
+            "output_drl": _PreviewOutputDrlService,
+            "stretch_edge": _PreviewStretchEdgeService,
+            "align_frame": _PreviewAlignFrameService,
+            "add_mark_smt": _PreviewAddMarkSmtService,
+            "endhole": _PreviewEndholeService,
+        }
+        factory = services.get(tool_id)
+        if factory is None:
+            raise ValueError(f"未找到预览工具：{tool_id}")
+        return factory()
 
 
 if __name__ == "__main__":

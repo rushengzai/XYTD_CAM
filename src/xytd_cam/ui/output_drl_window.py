@@ -499,38 +499,37 @@ class _OutputDrlDialog(BaseToolDialog):
             QMessageBox.warning(self, "提示", "请填写钻孔机台名称（如 lt_excellon）。")
             return
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+        req = OutputDrlRequest(
+            job=self._context.job,
+            step=step,
+            output_dir=output_dir,
+            layers=selected,
+            machine=machine,
+            x_scale=round(float(self.x_scale_spin.value()), 4),
+            y_scale=round(float(self.y_scale_spin.value()), 4),
+            mirror=self.opt_mirror.is_checked(),
+            angle=int(self.angle_combo.currentData() or 0),
+            auto_sort=self.dir_card.auto_sort_enabled(),
+        )
         self.result_card.setVisible(False)
         self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
-        try:
-            result = self._service.run(
-                OutputDrlRequest(
-                    job=self._context.job,
-                    step=step,
-                    output_dir=output_dir,
-                    layers=selected,
-                    machine=machine,
-                    x_scale=round(float(self.x_scale_spin.value()), 4),
-                    y_scale=round(float(self.y_scale_spin.value()), 4),
-                    mirror=self.opt_mirror.is_checked(),
-                    angle=int(self.angle_combo.currentData() or 0),
-                    auto_sort=self.dir_card.auto_sort_enabled(),
-                )
+
+        def _on_ok(result: OutputDrlResult) -> None:
+            self._set_busy(False, result.message or "导出完成")
+            if not result.ok:
+                self.show_error("导出失败", result.message or "钻带导出失败。")
+                return
+            count = len(result.exported_files) or len(selected)
+            self.show_result_banner(
+                f"成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
+                result.output_dir or output_dir,
             )
-        except Exception as exc:
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "导出完成")
-        if not result.ok:
-            self.show_error("导出失败", result.message or "钻带导出失败。")
-            return
-
-        count = len(result.exported_files) or len(selected)
-        self.show_result_banner(
-            f"成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
-            result.output_dir or output_dir,
-        )
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class OutputDrlWindow:
@@ -546,6 +545,10 @@ class OutputDrlWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _OutputDrlDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _OutputDrlDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

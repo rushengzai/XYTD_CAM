@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Set, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import QEasingCurve, QObject, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
@@ -615,8 +617,16 @@ class ToggleOptionRow(QFrame):
         super().mousePressEvent(event)
 
 
+class _AsyncTaskBridge(QObject):
+    """跨线程将后台 RPC 任务结果安全派发回 Qt 主线程。"""
+
+    completed = pyqtSignal(object, object)
+
+
 class BaseToolDialog(QDialog):
-    """统一子功能对话框基类：自适应高度防裁切、顶栏/底栏/成功横幅、置顶与快捷键。"""
+    """统一子功能对话框基类：非模态多窗体、异步任务桥、顶栏/底栏/成功横幅、置顶与快捷键。"""
+
+    window_closed = pyqtSignal()
 
     def __init__(
         self,
@@ -630,11 +640,81 @@ class BaseToolDialog(QDialog):
         self._pinned = False
         self._brought_once = False
         self._last_result_path = ""
+        self._closed = False
+        self._pending_tasks = 0
+        self._task_bridges: Set[_AsyncTaskBridge] = set()
+        self.btn_refresh: Optional[QPushButton] = None
+        self._header_job_badge: Optional[QLabel] = None
         self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
 
+    def open_modeless(self) -> "BaseToolDialog":
+        """以非模态独立顶层窗体打开，不阻塞侧栏与 Genesis 交互。"""
+        self._closed = False
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
+        self.setWindowFlag(Qt.Window, True)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        bring_to_front(self, keep_on_top=self._pinned)
+        return self
+
+    def run_async(
+        self,
+        fn: Callable[[], Any],
+        *,
+        on_success: Optional[Callable[[Any], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+        on_finally: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """在后台线程执行耗时/RPC 任务，并安全切回主线程更新 UI。"""
+        bridge = _AsyncTaskBridge(self)
+        self._task_bridges.add(bridge)
+        self._pending_tasks += 1
+
+        def _finish(result: Any, exc: Any) -> None:
+            self._task_bridges.discard(bridge)
+            bridge.deleteLater()
+            self._pending_tasks = max(0, self._pending_tasks - 1)
+            if self._closed:
+                return
+            try:
+                if exc is not None:
+                    if on_error is not None:
+                        on_error(exc)
+                else:
+                    if on_success is not None:
+                        on_success(result)
+            finally:
+                if not self._closed and on_finally is not None:
+                    on_finally()
+
+        bridge.completed.connect(_finish, Qt.QueuedConnection)
+
+        def _worker() -> None:
+            try:
+                value = fn()
+            except Exception as exc:  # pragma: no cover - 透传回主线程统一处理
+                bridge.completed.emit(None, exc)
+            else:
+                bridge.completed.emit(value, None)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def wait_for_idle(self, timeout_ms: int = 5000) -> bool:
+        """等待当前窗体所有后台异步任务完成并派发完信号（主要供单测使用）。"""
+        deadline = time.monotonic() + max(0.05, timeout_ms / 1000.0)
+        while self._pending_tasks > 0 and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        return self._pending_tasks == 0
+
     def _on_theme_changed(self, theme: str) -> None:
+        if self._closed:
+            return
         if hasattr(self, "result_card") and hasattr(self, "result_text"):
             self._refresh_result_banner_style()
         self.on_theme_changed(theme)
@@ -662,6 +742,7 @@ class BaseToolDialog(QDialog):
         step: str = "",
         steps: Sequence[str] = (),
         on_step_changed: Optional[Callable[[str], None]] = None,
+        on_refresh: Optional[Callable[[], None]] = None,
     ) -> Tuple[QFrame, Optional[QComboBox]]:
         card = QFrame(self)
         card.setProperty("headerCard", True)
@@ -692,6 +773,7 @@ class BaseToolDialog(QDialog):
 
         job_badge = QLabel(f"JOB: {job.upper()}", card)
         job_badge.setProperty("badge", "brand")
+        self._header_job_badge = job_badge
         layout.addWidget(job_badge, 0, Qt.AlignVCenter)
 
         step_combo: Optional[QComboBox] = None
@@ -716,6 +798,14 @@ class BaseToolDialog(QDialog):
             step_badge.setProperty("badge", "brand")
             layout.addWidget(step_badge, 0, Qt.AlignVCenter)
 
+        if on_refresh is not None:
+            self.btn_refresh = QPushButton("刷新", card)
+            self.btn_refresh.setProperty("variant", "pin")
+            self.btn_refresh.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_refresh.setToolTip("从 Genesis 重新读取最新工单、图层与选区状态")
+            self.btn_refresh.clicked.connect(on_refresh)
+            layout.addWidget(self.btn_refresh, 0, Qt.AlignVCenter)
+
         self.btn_pin = QPushButton("置顶", card)
         self.btn_pin.setProperty("variant", "pin")
         self.btn_pin.setCheckable(True)
@@ -724,6 +814,10 @@ class BaseToolDialog(QDialog):
         self.btn_pin.toggled.connect(self._on_toggle_pin)
         layout.addWidget(self.btn_pin, 0, Qt.AlignVCenter)
         return card, step_combo
+
+    def update_header_job(self, job: str) -> None:
+        if self._header_job_badge is not None and job:
+            self._header_job_badge.setText(f"JOB: {job.upper()}")
 
     def _build_result_banner(self) -> QFrame:
         self.result_card = QFrame(self)
@@ -851,9 +945,39 @@ class BaseToolDialog(QDialog):
         self._pinned = checked
         set_window_topmost(self, checked)
 
+    def _cleanup_on_close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
+        except (TypeError, RuntimeError):
+            pass
+        self.window_closed.emit()
+
     def _on_cancel(self) -> None:
-        if not self._busy:
-            self.reject()
+        if self._busy or self._pending_tasks > 0:
+            if hasattr(self, "status_label"):
+                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+            return
+        self.close()
+
+    def done(self, result: int) -> None:
+        if self._busy or self._pending_tasks > 0:
+            if hasattr(self, "status_label"):
+                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+            return
+        self._cleanup_on_close()
+        super().done(result)
+
+    def closeEvent(self, event) -> None:
+        if self._busy or self._pending_tasks > 0:
+            if hasattr(self, "status_label"):
+                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+            event.ignore()
+            return
+        self._cleanup_on_close()
+        super().closeEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

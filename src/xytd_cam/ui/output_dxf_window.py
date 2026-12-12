@@ -509,38 +509,37 @@ class _OutputDxfDialog(BaseToolDialog):
             return
         self.dir_card.remember_current_dir()
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+        req = OutputDxfRequest(
+            job=self._context.job,
+            step=step,
+            output_dir=output_dir,
+            layers=selected,
+            prefix=self.prefix_input.text().strip(),
+            output_files=str(self.mode_combo.currentData() or "multiple"),
+            x_scale=float(self.x_scale_spin.value()),
+            y_scale=float(self.y_scale_spin.value()),
+            outline_preprocess=self.opt_preprocess.is_checked(),
+            auto_sort=self.dir_card.auto_sort_enabled(),
+        )
         self.result_card.setVisible(False)
         self._set_busy(True, f"正在导出 {len(selected)} 个 DXF 图层…")
-        try:
-            result = self._service.run(
-                OutputDxfRequest(
-                    job=self._context.job,
-                    step=step,
-                    output_dir=output_dir,
-                    layers=selected,
-                    prefix=self.prefix_input.text().strip(),
-                    output_files=str(self.mode_combo.currentData() or "multiple"),
-                    x_scale=float(self.x_scale_spin.value()),
-                    y_scale=float(self.y_scale_spin.value()),
-                    outline_preprocess=self.opt_preprocess.is_checked(),
-                    auto_sort=self.dir_card.auto_sort_enabled(),
-                )
+
+        def _on_ok(result: OutputDxfResult) -> None:
+            self._set_busy(False, result.message or "导出完成")
+            if not result.ok:
+                self.show_error("导出失败", result.message or "DXF 导出失败。")
+                return
+            count = len(result.exported_files) or len(selected)
+            self.show_result_banner(
+                f"成功导出 {count} 个 DXF 文件 → {result.output_dir or output_dir}",
+                result.output_dir or output_dir,
             )
-        except Exception as exc:
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "导出完成")
-        if not result.ok:
-            self.show_error("导出失败", result.message or "DXF 导出失败。")
-            return
-
-        count = len(result.exported_files) or len(selected)
-        self.show_result_banner(
-            f"成功导出 {count} 个 DXF 文件 → {result.output_dir or output_dir}",
-            result.output_dir or output_dir,
-        )
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class OutputDxfWindow:
@@ -556,6 +555,10 @@ class OutputDxfWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _OutputDxfDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _OutputDxfDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()

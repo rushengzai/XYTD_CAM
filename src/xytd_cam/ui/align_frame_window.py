@@ -107,6 +107,7 @@ class _AlignFrameDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -155,29 +156,43 @@ class _AlignFrameDialog(BaseToolDialog):
         self._refresh_text_preview()
         self._update_action_state()
 
+    def _reload_context(self, step: Optional[str]) -> None:
+        if self._busy or self._reloading:
+            return
+        self._reloading = True
+        self._set_busy(True, f"正在检测 {step or self._context.step}…")
+
+        def _on_ok(new_ctx: AlignFrameContext) -> None:
+            if not new_ctx.steps and self._context.steps:
+                from dataclasses import replace
+                new_ctx = replace(new_ctx, steps=self._context.steps)
+            self._context = new_ctx
+            if new_ctx.job:
+                self.update_header_job(new_ctx.job)
+            self._reloading = False
+            self._set_busy(False)
+            self._rebuild_body()
+            self.adjustSize()
+
+        def _on_err(exc: Exception) -> None:
+            self._reloading = False
+            self._set_busy(False, f"切换 Step 失败：{exc}")
+
+        self.run_async(
+            lambda: self._service.load_context(step) if step else self._service.load_context(),
+            on_success=_on_ok,
+            on_error=_on_err,
+        )
+
+    def _on_refresh(self) -> None:
+        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+        self._reload_context(step or None)
+
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
         if self._busy or self._reloading or not clean or clean == self._context.step:
             return
-        self._reloading = True
-        self.status_label.setText(f"正在检测 {clean}…")
-        QApplication.processEvents()
-        try:
-            new_ctx = self._service.load_context(clean)
-        except TypeError:
-            self._reloading = False
-            return
-        except Exception as exc:
-            self._reloading = False
-            self.status_label.setText(f"切换 Step 失败：{exc}")
-            return
-        if not new_ctx.steps and self._context.steps:
-            from dataclasses import replace
-            new_ctx = replace(new_ctx, steps=self._context.steps)
-        self._context = new_ctx
-        self._rebuild_body()
-        self.adjustSize()
-        self._reloading = False
+        self._reload_context(clean)
 
     def _build_summary_card(self) -> QFrame:
         ctx = self._context
@@ -454,6 +469,8 @@ class _AlignFrameDialog(BaseToolDialog):
             self.pcs_spin.setEnabled((not busy) and self._want_spec())
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not busy)
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(self._can_run())
             self.btn_ok.setText("执行中…" if busy else self._ok_button_label())
@@ -466,18 +483,19 @@ class _AlignFrameDialog(BaseToolDialog):
             return
         req = self._build_request()
         self._set_busy(True, "正在执行模板框对齐与文字处理…")
-        try:
-            result = self._service.run(req)
-        except Exception as exc:
+
+        def _on_ok(result: AlignFrameResult) -> None:
+            self._set_busy(False, result.message or "完成")
+            if not result.ok:
+                self.show_error("执行失败", result.message or "模板框对齐失败。")
+                return
+            self.accept()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
             self.show_error("执行失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "完成")
-        if not result.ok:
-            self.show_error("执行失败", result.message or "模板框对齐失败。")
-            return
-        self.accept()
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class AlignFrameWindow:
@@ -493,6 +511,10 @@ class AlignFrameWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _AlignFrameDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _AlignFrameDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()
@@ -600,13 +622,12 @@ class _PreviewAlignFrameService:
         )
 
     def run(self, request: AlignFrameRequest) -> AlignFrameResult:
-        QMessageBox.information(
-            None,
-            "预览模式",
-            f"预览执行成功：{request.job}/{request.step}"
-            f"（填规格={request.update_spec_text}, PCS={request.pcs_count}, 打散={request.break_top_text}）",
+        return AlignFrameResult(
+            ok=True,
+            delta_y=295.0,
+            stretched_lines=2,
+            message=f"预览执行成功：{request.job}/{request.step}",
         )
-        return AlignFrameResult(ok=True, delta_y=295.0, stretched_lines=2, message="预览完成")
 
 
 if __name__ == "__main__":

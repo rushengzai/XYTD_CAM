@@ -55,6 +55,10 @@
     - Genesis 持续写入 `C:\tmp\log-genflex*.<PID>` 不关闭句柄时，`os.scandir` / `Get-ChildItem` 返回的大小和时间戳可能严重滞后。
     - **正确写法**：定位或轮询活跃日志必须对文件显式调用 `os.stat()`，并以只读共享打开读取，绝不锁句柄或重命名。
 
+11. **`gateway.exe WHO` 并发查询会暴露临时 `gateway<PID>@<HOST>` 句柄**（实机血泪：`V1.18 → V1.19`）
+    - 当侧栏定时心跳与工具 RPC 瞬态并发调用 `gateway.exe` 时，`WHO` 列表会把另一个临时 `gateway.exe` 自身客户端句柄（如 `gateway24716@HOST`）排在真实会话 `1@HOST` 之前；直接向其发送 `COM script_run` 会死等超时。
+    - **正确写法**：`GatewayClient.list_sessions()` 必须忽略大小写过滤 `^gateway\d+@`，仅保留真实 Genesis 编辑器会话。
+
 ---
 
 ## 4. 厂内标准层名语义对照（严禁再用“防焊”）

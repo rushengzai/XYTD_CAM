@@ -179,25 +179,25 @@ class _FengbianDialog(BaseToolDialog):
     def _on_confirm(self) -> None:
         if self._busy or self._missing:
             return
+        req = FengbianRequest(
+            job=self._context.job,
+            step=self._context.step,
+            mode=self._context.mode,
+        )
         self._set_busy(True, f"正在执行{self._context.title}…")
-        try:
-            result = self._service.run(
-                FengbianRequest(
-                    job=self._context.job,
-                    step=self._context.step,
-                    mode=self._context.mode,
-                )
-            )
-        except Exception as exc:
+
+        def _on_ok(result: FengbianResult) -> None:
+            self._set_busy(False, result.message or "完成")
+            if not result.ok:
+                self.show_error("执行失败", result.message or f"{self._context.title}失败。")
+                return
+            self.accept()
+
+        def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
             self.show_error("执行失败", str(exc))
-            return
 
-        self._set_busy(False, result.message or "完成")
-        if not result.ok:
-            self.show_error("执行失败", result.message or f"{self._context.title}失败。")
-            return
-        self.accept()
+        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
 class FengbianWindow:
@@ -213,6 +213,10 @@ class FengbianWindow:
         self._service = service
         self._context = context if context is not None else service.load_context()
         self.dialog = _FengbianDialog(self._service, self._context, parent=parent)
+
+    def open_modeless(self) -> _FengbianDialog:
+        self.dialog.open_modeless()
+        return self.dialog
 
     def show(self) -> int:
         self.dialog.show()
@@ -243,12 +247,11 @@ class _PreviewFengbianService:
         return FengbianContext("2S43456A0", "PNL", "2l", "2 层封边", pairs)
 
     def run(self, request: FengbianRequest) -> FengbianResult:
-        QMessageBox.information(
-            None,
-            "预览模式",
-            f"预览执行成功：{request.job} / {request.step}（模式：{request.mode}）",
+        return FengbianResult(
+            ok=True,
+            mode=request.mode,
+            message=f"预览执行成功：{request.job} / {request.step}（模式：{request.mode}）",
         )
-        return FengbianResult(ok=True, mode=request.mode, message="预览完成")
 
 
 if __name__ == "__main__":
