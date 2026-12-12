@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+THEME_LIGHT = "light"
+THEME_DARK = "dark"
+
 
 @dataclass(frozen=True)
 class Colors:
@@ -18,6 +21,7 @@ class Colors:
     border_strong: str = "#C1CDBE"
     border_brand: str = "#9AC8AD"
     brand_primary: str = "#1F6E43"
+    brand_fg: str = "#1F6E43"
     brand_hover: str = "#175835"
     brand_pressed: str = "#114227"
     brand_disabled: str = "#9BBFA9"
@@ -41,6 +45,102 @@ class Colors:
     status_danger_bg: str = "#FDECEC"
     status_danger_fg: str = "#B42318"
     status_danger_border: str = "#F2B8B5"
+    card_shadow_border: str = "#CFD9CC"
+    scrollbar_handle: str = "#C4D0C0"
+    scrollbar_handle_hover: str = "#9DB298"
+    switch_off_hover: str = "#B3C2B0"
+    switch_knob: str = "#FFFFFF"
+    segment_hover_bg: str = "rgba(31, 110, 67, 0.06)"
+    tooltip_bg: str = "#1C2A22"
+    tooltip_fg: str = "#FFFFFF"
+    tooltip_border: str = "#1C2A22"
+
+
+LIGHT_COLORS = Colors()
+DARK_COLORS = Colors(
+    bg_canvas="#111814",
+    bg_surface="#19231D",
+    bg_header_tint="#1E2C24",
+    bg_subtle="#222F28",
+    bg_hover="#27392F",
+    bg_selected="#1D3C2C",
+    border="#2B3B32",
+    border_strong="#3D5346",
+    border_brand="#397E57",
+    brand_primary="#258550",
+    brand_fg="#58DA93",
+    brand_hover="#2FA062",
+    brand_pressed="#1D6C40",
+    brand_disabled="#2A543E",
+    brand_accent="#45C982",
+    accent_copper="#D99252",
+    text_primary="#E6EFE9",
+    text_secondary="#A6BBB0",
+    text_muted="#738A7E",
+    status_success_bg="#183424",
+    status_success_fg="#7CE3A8",
+    status_success_border="#2E6D49",
+    status_info_bg="#17303C",
+    status_info_fg="#7BD0ED",
+    status_info_border="#2C5E73",
+    status_warn_bg="#362816",
+    status_warn_fg="#F4BE74",
+    status_warn_border="#6B4D24",
+    status_purple_bg="#2B2038",
+    status_purple_fg="#CBA8F5",
+    status_purple_border="#543B73",
+    status_danger_bg="#391D1F",
+    status_danger_fg="#F89B95",
+    status_danger_border="#763338",
+    card_shadow_border="#0B110E",
+    scrollbar_handle="#384C40",
+    scrollbar_handle_hover="#4F6B5B",
+    switch_off_hover="#4D6658",
+    switch_knob="#F4FAF6",
+    segment_hover_bg="rgba(88, 218, 147, 0.12)",
+    tooltip_bg="#25342C",
+    tooltip_fg="#EEF5F0",
+    tooltip_border="#3E5548",
+)
+THEME_PALETTES: Dict[str, Colors] = {
+    THEME_LIGHT: LIGHT_COLORS,
+    THEME_DARK: DARK_COLORS,
+}
+_ACTIVE_THEME: str = THEME_LIGHT
+
+
+def normalize_theme(theme: Optional[str]) -> str:
+    """规范化主题名称，非法值安全回退为浅色主题。"""
+    key = (theme or "").strip().lower()
+    return THEME_DARK if key == THEME_DARK else THEME_LIGHT
+
+
+def get_active_theme() -> str:
+    return _ACTIVE_THEME
+
+
+def set_active_theme(theme: str) -> str:
+    global _ACTIVE_THEME
+    _ACTIVE_THEME = normalize_theme(theme)
+    return _ACTIVE_THEME
+
+
+def get_theme_colors(theme: Optional[str] = None) -> Colors:
+    key = _ACTIVE_THEME if theme is None else normalize_theme(theme)
+    return THEME_PALETTES[key]
+
+
+class _ActiveColorsProxy:
+    """动态颜色令牌代理：保持 `from .tokens import COLORS` 零破坏兼容并随主题实时切换。"""
+
+    def __getattr__(self, name: str) -> str:
+        return getattr(get_theme_colors(), name)
+
+    def __dir__(self):
+        return dir(get_theme_colors())
+
+    def __repr__(self) -> str:
+        return f"_ActiveColorsProxy(theme={_ACTIVE_THEME!r})"
 
 
 @dataclass(frozen=True)
@@ -70,7 +170,7 @@ class Fonts:
     small_size: int = 12
 
 
-COLORS = Colors()
+COLORS = _ActiveColorsProxy()
 RADII = Radii()
 SPACING = Spacing()
 FONTS = Fonts()
@@ -79,17 +179,17 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V1.15"
-RECORDER_VERSION = "V1.3"
+APP_VERSION = "V1.16"
+RECORDER_VERSION = "V1.4"
 MODULE_VERSIONS = {
-    "makedwg": "V1.6",
+    "makedwg": "V1.7",
     "output_tgz": "V1.2",
-    "output_dxf": "V1.5",
-    "output_gerber": "V1.4",
-    "output_drl": "V1.3",
+    "output_dxf": "V1.6",
+    "output_gerber": "V1.5",
+    "output_drl": "V1.4",
     "fengbian_2l": "V1.2",
     "fengbian_4l": "V1.2",
-    "align_frame": "V1.5",
+    "align_frame": "V1.6",
     "add_mark_smt": "V1.4",
     "stretch_edge": "V1.3",
     "endhole": "V1.2",
@@ -101,9 +201,13 @@ def module_version(tool_id: str) -> str:
     return MODULE_VERSIONS.get(tool_id, APP_VERSION)
 
 
-def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = None) -> str:
-    """生成全局护眼松绿精密工作台 QSS，所有色彩、圆角、字号均源自 Token 并支持按屏微调缩放。"""
-    c = COLORS
+def build_app_stylesheet(
+    scale: float = 1.0,
+    arrows: Optional[Dict[str, str]] = None,
+    theme: Optional[str] = None,
+) -> str:
+    """生成全局精密工作台 QSS（支持护眼松绿浅色与暗夜松林深色双主题），所有色彩、圆角、字号均源自 Token。"""
+    c = get_theme_colors(theme)
     r = RADII
     f = FONTS
     arr = arrows or {}
@@ -191,7 +295,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QFrame[card="true"] {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border};
-        border-bottom: 2px solid #CFD9CC;
+        border-bottom: 2px solid {c.card_shadow_border};
         border-radius: {r.card}px;
     }}
     QFrame[headerCard="true"] {{
@@ -201,7 +305,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
         );
         border: 1px solid {c.border};
         border-top: 3px solid {c.brand_primary};
-        border-bottom: 2px solid #CFD9CC;
+        border-bottom: 2px solid {c.card_shadow_border};
         border-radius: {r.card}px;
     }}
     QFrame[dockShell="true"] {{
@@ -254,7 +358,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QLabel[badge="brand"] {{
         background-color: {c.bg_selected};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
         border: 1px solid {c.border_brand};
         border-radius: {r.badge}px;
         padding: 2px 8px;
@@ -274,7 +378,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QLabel[badge="countActive"] {{
         background-color: {c.bg_selected};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
         border: 1px solid {c.border_brand};
         border-radius: {r.badge}px;
         padding: 2px 8px;
@@ -411,7 +515,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
         border: 1px solid {c.border_strong};
         border-radius: {r.badge}px;
         selection-background-color: {c.bg_selected};
-        selection-color: {c.brand_primary};
+        selection-color: {c.brand_fg};
         outline: none;
         padding: 3px;
     }}
@@ -427,7 +531,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton:focus {{
         border-color: {c.brand_primary};
@@ -480,7 +584,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="pill"]:hover {{
         background-color: {c.bg_selected};
         border-color: {c.border_brand};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="pill"]:pressed {{
         background-color: {c.status_success_bg};
@@ -500,7 +604,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="inlineChip"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="inlineChip"]:pressed {{
         background-color: {c.bg_selected};
@@ -536,12 +640,12 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="choice"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="choice"][active="true"] {{
         background-color: {c.bg_selected};
         border: 1px solid {c.border_brand};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
         font-weight: 600;
     }}
     QPushButton[variant="choice"][active="true"]:hover {{
@@ -556,7 +660,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
         border: 1px solid {c.border_brand};
         border-radius: 12px;
         padding: 4px 9px;
-        color: {c.brand_primary};
+        color: {c.brand_fg};
         font-size: {small_px}px;
         font-weight: 600;
     }}
@@ -579,12 +683,12 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QPushButton[variant="segment"]:hover {{
         color: {c.text_primary};
-        background-color: rgba(31, 110, 67, 0.06);
+        background-color: {c.segment_hover_bg};
     }}
     QPushButton[variant="segment"][active="true"] {{
         background-color: transparent;
         border: 1px solid transparent;
-        color: {c.brand_primary};
+        color: {c.brand_fg};
         font-weight: 700;
     }}
     QPushButton[variant="segment"][active="true"]:hover {{
@@ -598,7 +702,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QPushButton[variant="ghost"]:hover {{
         background-color: {c.bg_subtle};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="ghost"]:pressed {{
         padding-top: 6px;
@@ -615,7 +719,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="icon"]:hover {{
         background-color: {c.bg_subtle};
         border-color: {c.border};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="icon"]:pressed {{
         background-color: {c.bg_selected};
@@ -634,7 +738,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="pin"]:checked {{
         background-color: {c.bg_selected};
         border: 1px solid {c.border_brand};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="pin"] {{
         background-color: {c.bg_subtle};
@@ -647,7 +751,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QPushButton[variant="pin"]:hover {{
         border-color: {c.brand_primary};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="pin"]:pressed {{
         padding-top: 6px;
@@ -665,7 +769,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     }}
     QPushButton[variant="groupHeader"]:hover {{
         background-color: {c.bg_subtle};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="groupHeader"]:pressed {{
         padding: 5px 6px;
@@ -682,7 +786,7 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
     QPushButton[variant="toolItem"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.border_brand};
-        color: {c.brand_primary};
+        color: {c.brand_fg};
     }}
     QPushButton[variant="toolItem"]:pressed {{
         background-color: {c.bg_selected};
@@ -722,12 +826,12 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
         margin: 3px 0px;
     }}
     QScrollBar::handle:vertical {{
-        background: #C4D0C0;
+        background: {c.scrollbar_handle};
         border-radius: 3px;
         min-height: 28px;
     }}
     QScrollBar::handle:vertical:hover {{
-        background: #9DB298;
+        background: {c.scrollbar_handle_hover};
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -735,9 +839,9 @@ def build_app_stylesheet(scale: float = 1.0, arrows: Optional[Dict[str, str]] = 
         height: 0px;
     }}
     QToolTip {{
-        background-color: {c.text_primary};
-        color: #FFFFFF;
-        border: none;
+        background-color: {c.tooltip_bg};
+        color: {c.tooltip_fg};
+        border: 1px solid {c.tooltip_border};
         border-radius: {r.badge}px;
         padding: 6px 10px;
         font-size: {small_px}px;

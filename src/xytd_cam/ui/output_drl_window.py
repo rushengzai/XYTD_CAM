@@ -345,7 +345,7 @@ class _OutputDrlDialog(BaseToolDialog):
         self.preview_label.setWordWrap(True)
         self.preview_label.setStyleSheet(
             f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_primary}; font-weight: 600;"
+            f"color: {COLORS.brand_fg}; font-weight: 600;"
         )
         p_layout.addWidget(p_head)
         p_layout.addWidget(self.preview_label)
@@ -431,6 +431,14 @@ class _OutputDrlDialog(BaseToolDialog):
 
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
+
+    def on_theme_changed(self, _theme: str) -> None:
+        for row in self._rows.values():
+            row._refresh()
+        self.preview_label.setStyleSheet(
+            f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.brand_fg}; font-weight: 600;"
+        )
 
     def _update_count(self) -> None:
         count = len(self._selected)
