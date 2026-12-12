@@ -10,16 +10,18 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QCursor, QFontMetrics
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +58,7 @@ from .window_utils import (
     ensure_qt_app,
     install_smooth_scroll,
     load_logo_pixmap,
+    make_vector_icon,
     set_window_topmost,
 )
 
@@ -68,7 +71,7 @@ __all__ = [
     "_PreviewDockService",
 ]
 
-_EXPANDED_WIDTH = 288
+_EXPANDED_WIDTH = 296
 _COLLAPSED_WIDTH = 44
 _EDGE_MARGIN = 10
 _MAX_RECENT_TOOLS = 3
@@ -189,7 +192,10 @@ class _DockWidget(QWidget):
         self._dock_side = raw_side if raw_side in ("left", "right") else "right"
         self._pinned = True
         self._launching = False
+        self._brought_once = False
+        self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
+        self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
         raw_folded = prefs.get("group_collapsed")
         self._group_collapsed: Dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
@@ -214,6 +220,7 @@ class _DockWidget(QWidget):
         self.launch_finished.connect(self._on_launch_finished)
 
         self._build_ui()
+        self._init_menu_sections()
         self._rebuild_groups()
         self._apply_geometry()
 
@@ -242,6 +249,7 @@ class _DockWidget(QWidget):
 
         shell_layout.addWidget(self.expanded_panel, 1)
         shell_layout.addWidget(self.collapsed_panel, 1)
+        self._set_dot_color(COLORS.text_muted)
 
     def _build_expanded_panel(self) -> QWidget:
         panel = QWidget(self.shell)
@@ -254,7 +262,7 @@ class _DockWidget(QWidget):
         top_card.setProperty("headerCard", True)
         top_layout = QHBoxLayout(top_card)
         top_layout.setContentsMargins(10, 8, 8, 8)
-        top_layout.setSpacing(6)
+        top_layout.setSpacing(4)
 
         pix = load_logo_pixmap(22)
         if pix is not None:
@@ -266,19 +274,30 @@ class _DockWidget(QWidget):
         title.setProperty("role", "brandTitle")
         top_layout.addWidget(title, 1)
 
-        self.btn_pin = self._make_icon_btn("📌", "切换始终置顶", checkable=True, checked=True)
+        self.btn_pin = self._make_icon_btn(
+            "pin",
+            "切换始终置顶",
+            checkable=True,
+            checked=True,
+            filled_when_active=True,
+        )
         self.btn_pin.toggled.connect(self._on_toggle_pin)
         top_layout.addWidget(self.btn_pin)
 
-        self.btn_side = self._make_icon_btn("⇄", "切换贴靠左/右侧边缘")
+        self.btn_side = self._make_icon_btn("swap", "切换贴靠左/右侧边缘")
         self.btn_side.clicked.connect(self._on_switch_side)
         top_layout.addWidget(self.btn_side)
 
-        self.btn_collapse = self._make_icon_btn("»", "折叠为贴边窄条")
+        self.btn_collapse = self._make_icon_btn("collapse_right", "折叠为贴边窄条")
         self.btn_collapse.clicked.connect(lambda: self._set_collapsed(True))
         top_layout.addWidget(self.btn_collapse)
 
-        self.btn_close = self._make_icon_btn("✕", "退出工作台")
+        sep = QFrame(top_card)
+        sep.setFixedSize(1, 14)
+        sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        top_layout.addWidget(sep, 0, Qt.AlignVCenter)
+
+        self.btn_close = self._make_icon_btn("close", "退出工作台", danger=True)
         self.btn_close.clicked.connect(self.close)
         top_layout.addWidget(self.btn_close)
 
@@ -289,7 +308,7 @@ class _DockWidget(QWidget):
         self.search_input = QLineEdit(panel)
         self.search_input.setPlaceholderText("搜索功能…")
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._rebuild_groups)
+        self.search_input.textChanged.connect(self._filter_groups)
         layout.addWidget(self.search_input)
 
         # 3. 可滚动分组菜单区
@@ -328,26 +347,29 @@ class _DockWidget(QWidget):
 
         self.status_text = QLabel("检测连接中…", self.status_card)
         self.status_text.setProperty("role", "secondary")
+        self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st_layout.addWidget(self.status_text, 1)
 
-        btn_refresh = self._make_icon_btn("↻", "重新检测 Genesis 连接")
+        btn_refresh = self._make_icon_btn("refresh", "重新检测 Genesis 连接")
         btn_refresh.clicked.connect(self._refresh_connection_async)
         st_layout.addWidget(btn_refresh)
 
         ver = QLabel(APP_VERSION, self.status_card)
-        ver.setProperty("badge", "neutral")
+        ver.setProperty("badge", "monoNeutral")
         st_layout.addWidget(ver)
 
         layout.addWidget(self.status_card)
-        self._set_dot_color(COLORS.text_muted)
         return panel
 
     def _build_collapsed_panel(self) -> QWidget:
         panel = QWidget(self.shell)
+        panel.setObjectName("collapsedDock")
         panel.setCursor(QCursor(Qt.PointingHandCursor))
+        panel.setToolTip("点击展开鑫盈通达工作台")
         panel.setStyleSheet(
-            f"background-color: {COLORS.bg_header_tint};"
-            f"border-top: 3px solid {COLORS.brand_primary};"
+            f"QWidget#collapsedDock {{ background-color: {COLORS.bg_header_tint};"
+            f"border-top: 3px solid {COLORS.brand_primary}; }}"
+            f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
         )
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(4, 10, 4, 10)
@@ -362,14 +384,14 @@ class _DockWidget(QWidget):
             logo.setStyleSheet("background: transparent; border: none;")
             layout.addWidget(logo)
 
-        self.btn_expand = self._make_icon_btn("«", "展开鑫盈通达工作台")
+        self.btn_expand = self._make_icon_btn("collapse_left", "展开鑫盈通达工作台")
         self.btn_expand.clicked.connect(lambda: self._set_collapsed(False))
         layout.addWidget(self.btn_expand, 0, Qt.AlignHCenter)
 
         vertical_text = QLabel("鑫\n盈\n通\n达\n\nC\nA\nM", panel)
         vertical_text.setAlignment(Qt.AlignCenter)
         vertical_text.setStyleSheet(
-            f"color: {COLORS.brand_primary}; font-weight: 700; font-size: 11px;"
+            f"color: {COLORS.brand_primary}; font-weight: 700; font-size: {FONTS.small_size}px;"
             "background: transparent; border: none;"
         )
         layout.addWidget(vertical_text, 1)
@@ -381,14 +403,27 @@ class _DockWidget(QWidget):
 
     def _make_icon_btn(
         self,
-        text: str,
+        icon_name: str,
         tooltip: str,
         checkable: bool = False,
         checked: bool = False,
+        *,
+        danger: bool = False,
+        filled_when_active: bool = False,
     ) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setProperty("variant", "icon")
-        btn.setFixedSize(26, 26)
+        btn = QPushButton("")
+        btn.setProperty("variant", "iconDanger" if danger else "icon")
+        btn.setFixedSize(28, 28)
+        btn.setIcon(
+            make_vector_icon(
+                icon_name,
+                size=15,
+                color=COLORS.text_secondary,
+                active_color=COLORS.status_danger_fg if danger else COLORS.brand_primary,
+                filled_when_active=filled_when_active,
+            )
+        )
+        btn.setIconSize(QSize(15, 15))
         btn.setToolTip(tooltip)
         btn.setCursor(QCursor(Qt.PointingHandCursor))
         if checkable:
@@ -397,11 +432,13 @@ class _DockWidget(QWidget):
             btn.setProperty("checked", "true" if checked else "false")
         return btn
 
-    def _clear_layout(self, layout: QVBoxLayout) -> None:
+    def _clear_layout(self, layout) -> None:
         while layout.count():
             item = layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
 
     def _persist_prefs(self) -> None:
@@ -421,108 +458,183 @@ class _DockWidget(QWidget):
         updated = [tool_id] + [tid for tid in self._recent_ids if tid != tool_id]
         self._recent_ids = updated[:_MAX_RECENT_TOOLS]
         self._persist_prefs()
-        if not self.search_input.text().strip():
-            self._rebuild_groups()
+        self._refresh_recent_card()
 
-    def _build_recent_card(self) -> Optional[QFrame]:
-        recent_tools = [
-            self._tools_by_id[tid]
-            for tid in self._recent_ids
-            if tid in self._tools_by_id and self._tools_by_id[tid].enabled
-        ]
-        if not recent_tools:
-            return None
-        card = QFrame(self.menu_container)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(10, 8, 10, 9)
-        layout.setSpacing(6)
+    def _init_menu_sections(self) -> None:
+        """一次性构建最近常用卡片、各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""
+        self._clear_layout(self.menu_layout)
+        self._group_sections.clear()
 
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("最近常用", card)
-        title.setProperty("role", "secondary")
-        title.setStyleSheet(
+        # 1. 最近常用常驻卡片（仅局部刷新内部胶囊）
+        self.recent_card = QFrame(self.menu_container)
+        self.recent_card.setProperty("card", True)
+        r_layout = QVBoxLayout(self.recent_card)
+        r_layout.setContentsMargins(10, 8, 10, 9)
+        r_layout.setSpacing(6)
+
+        r_title = QLabel("最近常用", self.recent_card)
+        r_title.setStyleSheet(
             f"color: {COLORS.brand_primary}; font-size: {FONTS.small_size}px; font-weight: 700;"
             "background: transparent; border: none;"
         )
-        hdr.addWidget(title)
-        hdr.addStretch(1)
-        layout.addLayout(hdr)
+        r_layout.addWidget(r_title)
 
-        chips = QHBoxLayout()
-        chips.setContentsMargins(0, 0, 0, 0)
-        chips.setSpacing(6)
-        for tool in recent_tools:
-            btn = QPushButton(tool.name, card)
-            btn.setProperty("variant", "recentChip")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            tip_parts = [f"{tool.name} {tool.badge}".strip()]
-            if tool.description:
-                tip_parts.append(tool.description)
-            btn.setToolTip("\n".join(tip_parts))
-            btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-            chips.addWidget(btn)
-        chips.addStretch(1)
-        layout.addLayout(chips)
-        return card
+        self._recent_grid = QGridLayout()
+        self._recent_grid.setContentsMargins(0, 0, 0, 0)
+        self._recent_grid.setHorizontalSpacing(6)
+        self._recent_grid.setVerticalSpacing(6)
+        r_layout.addLayout(self._recent_grid)
+        self.menu_layout.addWidget(self.recent_card)
 
-    def _rebuild_groups(self) -> None:
-        self._clear_layout(self.menu_layout)
-        keyword = self.search_input.text().strip().lower()
-
-        if not keyword:
-            recent_card = self._build_recent_card()
-            if recent_card is not None:
-                self.menu_layout.addWidget(recent_card)
-
+        # 2. 按分组常驻卡片
         grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
         for tool in self._tools:
-            if keyword:
-                haystack = " ".join((tool.name, tool.tool_id, tool.group, *tool.keywords)).lower()
-                if keyword not in haystack:
-                    continue
             grouped.setdefault(tool.group, []).append(tool)
 
-        if not grouped:
-            empty = QLabel("未匹配到相关功能", self.menu_container)
-            empty.setAlignment(Qt.AlignCenter)
-            empty.setProperty("role", "muted")
-            empty.setContentsMargins(0, 24, 0, 0)
-            self.menu_layout.addWidget(empty)
-            self.menu_layout.addStretch(1)
-            return
-
         for group_name, items in grouped.items():
-            is_folded = self._group_collapsed.get(group_name, False) and not keyword
             card = QFrame(self.menu_container)
             card.setProperty("card", True)
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
             card_layout.setSpacing(6)
 
-            arrow = "▸" if is_folded else "▾"
-            header_btn = QPushButton(f"{arrow}  {group_name} ({len(items)})", card)
+            header_btn = QPushButton(card)
             header_btn.setProperty("variant", "groupHeader")
             header_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            header_btn.setIconSize(QSize(13, 13))
             header_btn.clicked.connect(lambda _checked=False, g=group_name: self._toggle_group(g))
+
+            hdr_inner = QHBoxLayout(header_btn)
+            hdr_inner.setContentsMargins(22, 0, 6, 0)
+            hdr_inner.setSpacing(4)
+            name_lbl = QLabel(group_name, header_btn)
+            name_lbl.setStyleSheet(
+                f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+                "background: transparent; border: none;"
+            )
+            name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            count_lbl = QLabel(str(len(items)), header_btn)
+            count_lbl.setProperty("role", "monoSmall")
+            count_lbl.setStyleSheet(
+                f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+                f"color: {COLORS.text_muted}; background: transparent; border: none;"
+            )
+            count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            hdr_inner.addWidget(name_lbl, 1)
+            hdr_inner.addWidget(count_lbl)
+            header_btn.setFixedHeight(28)
             card_layout.addWidget(header_btn)
 
-            if not is_folded:
-                for tool in items:
-                    btn = _ToolCardButton(tool, card)
-                    if tool.enabled:
-                        btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-                    card_layout.addWidget(btn)
+            items_host = QWidget(card)
+            items_host.setStyleSheet("background: transparent;")
+            items_layout = QVBoxLayout(items_host)
+            items_layout.setContentsMargins(0, 0, 0, 0)
+            items_layout.setSpacing(6)
 
+            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
+            for tool in items:
+                btn = _ToolCardButton(tool, items_host)
+                if tool.enabled:
+                    btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
+                items_layout.addWidget(btn)
+                buttons.append((tool, btn))
+
+            card_layout.addWidget(items_host)
             self.menu_layout.addWidget(card)
+            self._group_sections[group_name] = {
+                "card": card,
+                "header_btn": header_btn,
+                "count_lbl": count_lbl,
+                "items_host": items_host,
+                "buttons": buttons,
+            }
 
+        # 3. 搜索空态提示
+        self.empty_label = QLabel("未匹配到相关功能", self.menu_container)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        self.empty_label.setContentsMargins(0, 24, 0, 0)
+        self.empty_label.setVisible(False)
+        self.menu_layout.addWidget(self.empty_label)
         self.menu_layout.addStretch(1)
+
+    def _refresh_recent_card(self) -> None:
+        self._clear_layout(self._recent_grid)
+        keyword = self.search_input.text().strip() if hasattr(self, "search_input") else ""
+        recent_tools = [
+            self._tools_by_id[tid]
+            for tid in self._recent_ids
+            if tid in self._tools_by_id and self._tools_by_id[tid].enabled
+        ]
+        if keyword or not recent_tools:
+            self.recent_card.setVisible(False)
+            return
+
+        # 296px 窄侧栏下按字符长度自适应 2 列排布，避免 3 个长名横向溢出裁切
+        cols = 2 if (len(recent_tools) >= 3 or any(len(t.name) >= 5 for t in recent_tools)) else len(recent_tools)
+        for idx, tool in enumerate(recent_tools):
+            btn = QPushButton(tool.name, self.recent_card)
+            btn.setProperty("variant", "recentChip")
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            tip_parts = [f"{tool.name} {tool.badge}".strip()]
+            if tool.description:
+                tip_parts.append(tool.description)
+            btn.setToolTip("\n".join(tip_parts))
+            btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
+            r, c = divmod(idx, max(1, cols))
+            if cols == 2 and len(recent_tools) == 3 and idx == 2:
+                self._recent_grid.addWidget(btn, r, 0, 1, 2)
+            else:
+                self._recent_grid.addWidget(btn, r, c)
+        self.recent_card.setVisible(True)
+
+    def _filter_groups(self) -> None:
+        keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
+        self._refresh_recent_card()
+        any_visible = False
+        for group_name, sec in self._group_sections.items():
+            card: QFrame = sec["card"]  # type: ignore[assignment]
+            header_btn: QPushButton = sec["header_btn"]  # type: ignore[assignment]
+            count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
+            items_host: QWidget = sec["items_host"]  # type: ignore[assignment]
+            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
+
+            matched_count = 0
+            for tool, btn in buttons:
+                matched = True
+                if keyword:
+                    haystack = " ".join((tool.name, tool.tool_id, tool.group, *tool.keywords)).lower()
+                    matched = keyword in haystack
+                btn.setVisible(matched)
+                if matched:
+                    matched_count += 1
+
+            card.setVisible(matched_count > 0)
+            if matched_count == 0:
+                continue
+            any_visible = True
+            is_folded = self._group_collapsed.get(group_name, False) and not keyword
+            items_host.setVisible(not is_folded)
+            count_lbl.setText(str(matched_count))
+            header_btn.setIcon(
+                make_vector_icon(
+                    "chevron_right" if is_folded else "chevron_down",
+                    size=13,
+                    color=COLORS.text_secondary,
+                    active_color=COLORS.brand_primary,
+                )
+            )
+        self.empty_label.setVisible(not any_visible)
+
+    def _rebuild_groups(self) -> None:
+        """兼容历史调用入口：仅局部刷新可见性与最近常用，不再销毁重建整个菜单区。"""
+        self._filter_groups()
 
     def _toggle_group(self, group_name: str) -> None:
         self._group_collapsed[group_name] = not self._group_collapsed.get(group_name, False)
         self._persist_prefs()
-        self._rebuild_groups()
+        self._filter_groups()
 
     def _on_click_tool(self, tool: DockToolItem) -> None:
         self._record_recent(tool.tool_id)
@@ -624,8 +736,14 @@ class _DockWidget(QWidget):
             )
         else:
             self.status_card.setStyleSheet("")
-        self.status_text.setText(status.message or ("已连接" if status.connected else "未连接"))
-        self.status_text.setToolTip(status.session_id or status.message)
+        self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
+        self._update_elided_status_text()
+        self.status_text.setToolTip(status.session_id or self._raw_status_text)
+
+    def _update_elided_status_text(self) -> None:
+        avail = max(90, self.status_text.width() or 140)
+        fm = QFontMetrics(self.status_text.font())
+        self.status_text.setText(fm.elidedText(self._raw_status_text, Qt.ElideRight, avail))
 
     def _set_dot_color(self, color: str) -> None:
         css = f"background-color: {color}; border-radius: 4px;"
@@ -645,9 +763,26 @@ class _DockWidget(QWidget):
             x = geo.x() + _EDGE_MARGIN
         else:
             x = geo.x() + geo.width() - width - _EDGE_MARGIN
+        self.setMinimumWidth(width)
+        self.setMaximumWidth(width)
         self.setGeometry(x, y, width, height)
-        self.btn_collapse.setText("«" if self._dock_side == "left" else "»")
-        self.btn_expand.setText("»" if self._dock_side == "left" else "«")
+        self.btn_collapse.setIcon(
+            make_vector_icon(
+                "collapse_left" if self._dock_side == "left" else "collapse_right",
+                size=15,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_primary,
+            )
+        )
+        self.btn_expand.setIcon(
+            make_vector_icon(
+                "collapse_right" if self._dock_side == "left" else "collapse_left",
+                size=15,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_primary,
+            )
+        )
+        self._update_elided_status_text()
 
     def _set_collapsed(self, collapsed: bool) -> None:
         self._collapsed = collapsed
@@ -702,7 +837,9 @@ class _DockWidget(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
+        if not self._brought_once:
+            self._brought_once = True
+            QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
 
 
 class DockWindow:

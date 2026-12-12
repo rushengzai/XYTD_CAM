@@ -111,7 +111,7 @@ class _LayerRowWidget(QFrame):
         else:
             bg, bar = "transparent", "transparent"
         self.setStyleSheet(
-            f"QFrame#layerRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+            f"QFrame#layerRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
         )
         self._indicator.setStyleSheet(
             f"background-color: {bar}; border-radius: 2px; border: none;"
@@ -150,6 +150,7 @@ class _MakeDwgDialog(BaseToolDialog):
         self._layers: List[LayerMeta] = list(context.layers)
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
+        self._filter_btns: List[QPushButton] = []
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -192,7 +193,7 @@ class _MakeDwgDialog(BaseToolDialog):
         title = QLabel("选择输出图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "neutral")
+        self.count_label.setProperty("badge", "count")
         top_row.addWidget(title)
         top_row.addStretch(1)
         top_row.addWidget(self.count_label, 0, Qt.AlignVCenter)
@@ -216,6 +217,7 @@ class _MakeDwgDialog(BaseToolDialog):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
+            self._filter_btns.append(btn)
         layout.addLayout(filter_row)
 
         self.layer_list = QListWidget(card)
@@ -224,6 +226,12 @@ class _MakeDwgDialog(BaseToolDialog):
         self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         install_smooth_scroll(self.layer_list, step_px=38)
         layout.addWidget(self.layer_list, 1)
+
+        self.empty_label = QLabel("未匹配到符合条件的图层", card)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        self.empty_label.setVisible(False)
+        layout.addWidget(self.empty_label, 1)
         return card
 
     def _rebuild_layer_list(self) -> None:
@@ -243,6 +251,9 @@ class _MakeDwgDialog(BaseToolDialog):
             self.layer_list.setItemWidget(item, row_widget)
             self._row_widgets[layer.name] = row_widget
 
+        has_rows = self.layer_list.count() > 0
+        self.layer_list.setVisible(has_rows)
+        self.empty_label.setVisible(not has_rows)
         self._update_count_state()
 
     def _toggle_layer(self, name: str) -> None:
@@ -280,7 +291,7 @@ class _MakeDwgDialog(BaseToolDialog):
     def _update_count_state(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
         self.count_label.style().unpolish(self.count_label)
         self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
@@ -304,6 +315,8 @@ class _MakeDwgDialog(BaseToolDialog):
         self._busy = busy
         self.search_input.setEnabled(not busy)
         self.layer_list.setEnabled(not busy)
+        for btn in self._filter_btns:
+            btn.setEnabled(not busy)
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
         self.btn_cancel.setEnabled(not busy)

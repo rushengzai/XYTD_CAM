@@ -228,22 +228,36 @@ class _InstallerDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         layout.setSpacing(6)
 
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(SPACING.sm)
         self.progress_label = QLabel("准备安装…", self.progress_card)
         self.progress_label.setProperty("role", "secondary")
-        layout.addWidget(self.progress_label)
+        self.progress_pct_label = QLabel("0%", self.progress_card)
+        self.progress_pct_label.setProperty("badge", "countActive")
+        head.addWidget(self.progress_label, 1)
+        head.addWidget(self.progress_pct_label, 0, Qt.AlignVCenter)
+        layout.addLayout(head)
 
         self.progress_bar = QProgressBar(self.progress_card)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(True)
-        self.progress_bar.setFixedHeight(20)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(10)
         self.progress_bar.setStyleSheet(
             f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
-            f"border-radius: {RADII.control}px; text-align: center; font-size: {FONTS.small_size}px; }}"
-            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: {RADII.badge}px; }}"
+            "border-radius: 5px; padding: 1px; }"
+            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 3px; }}"
         )
+        self.progress_bar.valueChanged.connect(lambda v: self.progress_pct_label.setText(f"{int(v)}%"))
         layout.addWidget(self.progress_bar)
         return self.progress_card
+
+    def _fit_height_keep_width(self) -> None:
+        w = max(self.width(), 580)
+        if self.layout() is not None:
+            self.layout().activate()
+        self.resize(w, self.sizeHint().height())
 
     def _build_action_footer(self) -> QHBoxLayout:
         footer = QHBoxLayout()
@@ -349,7 +363,7 @@ class _InstallerDialog(BaseToolDialog):
         self.progress_bar.setValue(0)
         self.progress_label.setText("正在卸载并还原…" if uninstall else "正在准备安装…")
         self._set_busy(True, "卸载中…" if uninstall else "安装中…")
-        self.adjustSize()
+        self._fit_height_keep_width()
 
         self._worker = _InstallWorker(self._service, req, uninstall=uninstall, parent=self)
         self._worker.progress.connect(self._on_progress)
@@ -386,7 +400,7 @@ class _InstallerDialog(BaseToolDialog):
             )
             if self.btn_ok is not None:
                 self.btn_ok.setText("重新安装")
-        self.adjustSize()
+        self._fit_height_keep_width()
 
     def _on_install(self) -> None:
         if self._install_valid and self._genesis_valid:

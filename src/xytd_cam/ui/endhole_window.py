@@ -126,7 +126,7 @@ class _EndholeDialog(BaseToolDialog):
         sub = QLabel("尾孔刀径与坐标列表", card)
         sub.setProperty("role", "sectionTitle")
         self.tool_count_badge = QLabel("未选层", card)
-        self.tool_count_badge.setProperty("badge", "neutral")
+        self.tool_count_badge.setProperty("badge", "count")
         top.addWidget(sub)
         top.addStretch(1)
         top.addWidget(self.tool_count_badge, 0, Qt.AlignVCenter)
@@ -138,6 +138,11 @@ class _EndholeDialog(BaseToolDialog):
         self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         install_smooth_scroll(self.preview_list, step_px=38)
         layout.addWidget(self.preview_list, 1)
+
+        self.empty_label = QLabel("请在上方选择目标钻孔层", card)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        layout.addWidget(self.empty_label, 1)
         return card
 
     def _build_right_card(self) -> QFrame:
@@ -147,9 +152,18 @@ class _EndholeDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
+        top = QHBoxLayout()
         title = QLabel("排布参数", card)
         title.setProperty("role", "sectionTitle")
-        layout.addWidget(title)
+        self.btn_reset = QPushButton("恢复默认", card)
+        self.btn_reset.setToolTip("重置为起始 (20, -10) mm、净距 1.0 mm、水平向右")
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset.clicked.connect(self._reset_defaults)
+        top.addWidget(title)
+        top.addStretch(1)
+        top.addWidget(self.btn_reset)
+        layout.addLayout(top)
 
         self.x_spin = make_scale_spin(card, low=-2000.0, high=2000.0, step=1.0, decimals=3, default=20.0)
         self.y_spin = make_scale_spin(card, low=-2000.0, high=2000.0, step=1.0, decimals=3, default=-10.0)
@@ -181,13 +195,6 @@ class _EndholeDialog(BaseToolDialog):
         dir_row.addWidget(dl)
         dir_row.addWidget(self.dir_combo, 1)
         layout.addLayout(dir_row)
-
-        btn_reset = QPushButton("恢复默认", card)
-        btn_reset.setToolTip("重置为起始 (20, -10) mm、净距 1.0 mm、水平向右")
-        btn_reset.setProperty("variant", "ghost")
-        btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_reset.clicked.connect(self._reset_defaults)
-        layout.addWidget(btn_reset)
 
         summary_box = QFrame(card)
         summary_box.setProperty("ruleBox", True)
@@ -262,16 +269,28 @@ class _EndholeDialog(BaseToolDialog):
 
         if not layer:
             self.tool_count_badge.setText("未选层")
-            self.preview_list.addItem(QListWidgetItem("请在上方选择目标钻孔层"))
+            self.tool_count_badge.setProperty("badge", "count")
+            self.tool_count_badge.style().unpolish(self.tool_count_badge)
+            self.tool_count_badge.style().polish(self.tool_count_badge)
+            self.preview_list.setVisible(False)
+            self.empty_label.setText("请在上方选择目标钻孔层")
+            self.empty_label.setVisible(True)
             self.span_label.setText("选择钻孔层后自动计算每把刀的尾孔坐标。")
             return
 
         self.tool_count_badge.setText(f"共 {len(placements)} 把刀")
+        self.tool_count_badge.setProperty("badge", "countActive" if placements else "count")
+        self.tool_count_badge.style().unpolish(self.tool_count_badge)
+        self.tool_count_badge.style().polish(self.tool_count_badge)
         if not placements:
-            self.preview_list.addItem(QListWidgetItem(f"图层 {layer} 未检测到有效钻孔刀径"))
+            self.preview_list.setVisible(False)
+            self.empty_label.setText(f"图层 {layer} 未检测到有效钻孔刀径")
+            self.empty_label.setVisible(True)
             self.span_label.setText("当前钻孔层无有效刀径，无法添加尾孔。")
             return
 
+        self.preview_list.setVisible(True)
+        self.empty_label.setVisible(False)
         for idx, p in enumerate(placements, 1):
             row_w = QFrame(self.preview_list)
             rl = QHBoxLayout(row_w)
@@ -279,12 +298,12 @@ class _EndholeDialog(BaseToolDialog):
             rl.setSpacing(SPACING.sm)
 
             num = QLabel(f"#{idx}", row_w)
-            num.setProperty("role", "muted")
+            num.setProperty("role", "monoSmall")
             num.setFixedWidth(28)
             sym = QLabel(f"{p.symbol} ({p.diameter_um / 1000.0:.3f}mm)", row_w)
             sym.setProperty("role", "mono")
             coord = QLabel(f"X={p.x:g}, Y={p.y:g}", row_w)
-            coord.setProperty("badge", "neutral")
+            coord.setProperty("badge", "monoNeutral")
 
             rl.addWidget(num)
             rl.addWidget(sym, 1)
@@ -303,7 +322,15 @@ class _EndholeDialog(BaseToolDialog):
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
-        controls = [self.layer_combo, self.x_spin, self.y_spin, self.gap_spin, self.dir_combo, self.btn_cancel]
+        controls = [
+            self.layer_combo,
+            self.x_spin,
+            self.y_spin,
+            self.gap_spin,
+            self.dir_combo,
+            self.btn_reset,
+            self.btn_cancel,
+        ]
         if self.step_combo is not None:
             controls.append(self.step_combo)
         for w in controls:

@@ -71,13 +71,13 @@ class OutputDirCard(QFrame):
         top = QHBoxLayout()
         lbl = QLabel(title, self)
         lbl.setProperty("role", "sectionTitle")
-        btn_reset = QPushButton("恢复默认", self)
-        btn_reset.setProperty("variant", "ghost")
-        btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_reset.clicked.connect(self.reset_default)
+        self.btn_reset = QPushButton("恢复默认", self)
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset.clicked.connect(self.reset_default)
         top.addWidget(lbl)
         top.addStretch(1)
-        top.addWidget(btn_reset)
+        top.addWidget(self.btn_reset)
         layout.addLayout(top)
 
         row = QHBoxLayout()
@@ -100,6 +100,7 @@ class OutputDirCard(QFrame):
     def set_enabled(self, enabled: bool) -> None:
         self.path_input.setEnabled(enabled)
         self.btn_browse.setEnabled(enabled)
+        self.btn_reset.setEnabled(enabled)
 
     def _sync_tooltip(self, text: str) -> None:
         self.path_input.setToolTip(text.strip())

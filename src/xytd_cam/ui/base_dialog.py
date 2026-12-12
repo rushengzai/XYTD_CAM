@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter
+from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QComboBox,
@@ -28,7 +28,7 @@ from PyQt5.QtWidgets import (
 
 from .export_widgets import open_in_explorer
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
-from .window_utils import bring_to_front, load_logo_pixmap, set_window_topmost
+from .window_utils import bring_to_front, load_logo_pixmap, render_vector_pixmap, set_window_topmost
 
 LAYER_NAME_BADGES = {
     "ct": ("阻焊", "mask"),
@@ -76,30 +76,109 @@ def resolve_log_dir() -> str:
     return str(root / "logs")
 
 
-def build_error_dialog(parent: Optional[QWidget], title: str, message: str) -> QMessageBox:
-    """构建带「复制报错」与「打开日志目录」快捷按钮的统一报错弹窗。"""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Critical)
-    box.setWindowTitle(title)
-    box.setText(message)
-    btn_copy = box.addButton("复制报错", QMessageBox.ActionRole)
-    btn_log = box.addButton("打开日志目录", QMessageBox.ActionRole)
-    btn_close = box.addButton("关闭", QMessageBox.AcceptRole)
-    box.setDefaultButton(btn_close)
+class _ErrorDialog(QDialog):
+    """统一报错弹窗：点「复制报错」「打开日志目录」不关窗，便于产线对照排障。"""
 
-    def _copy_message() -> None:
+    def __init__(self, parent: Optional[QWidget], title: str, message: str) -> None:
+        super().__init__(parent)
+        self._title_text = title
+        self._message_text = message
+        self.setWindowTitle(title)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setProperty("canvas", True)
+        self.setMinimumWidth(420)
+        self.setMaximumWidth(620)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        card = QFrame(self)
+        card.setProperty("card", True)
+        card_row = QHBoxLayout(card)
+        card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        card_row.setSpacing(SPACING.md)
+
+        icon_lbl = QLabel(card)
+        icon_lbl.setFixedSize(32, 32)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet(
+            f"background-color: {COLORS.status_danger_bg};"
+            f"border: 1px solid {COLORS.status_danger_border}; border-radius: 16px;"
+        )
+        icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
+        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+
+        msg_col = QVBoxLayout()
+        msg_col.setContentsMargins(0, 0, 0, 0)
+        msg_col.setSpacing(4)
+        head_lbl = QLabel(title, card)
+        head_lbl.setProperty("role", "sectionTitle")
+        head_lbl.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;")
+        msg_lbl = QLabel(message, card)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        msg_lbl.setStyleSheet("background: transparent;")
+        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(msg_lbl)
+        card_row.addLayout(msg_col, 1)
+        root.addWidget(card)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(SPACING.sm)
+        self.btn_copy = QPushButton("复制报错", self)
+        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_log = QPushButton("打开日志目录", self)
+        self.btn_log.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_close = QPushButton("关闭", self)
+        self.btn_close.setProperty("variant", "primary")
+        self.btn_close.setDefault(True)
+        self.btn_close.setCursor(QCursor(Qt.PointingHandCursor))
+
+        btn_row.addWidget(self.btn_copy)
+        btn_row.addWidget(self.btn_log)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_close)
+        root.addLayout(btn_row)
+
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.timeout.connect(self._restore_copy_btn)
+
+        self.btn_copy.clicked.connect(self._on_copy)
+        self.btn_log.clicked.connect(self._on_open_logs)
+        self.btn_close.clicked.connect(self.accept)
+        self.adjustSize()
+
+    def buttons(self) -> List[QPushButton]:
+        """兼容 QMessageBox.buttons() 契约，供单测与调用方检索操作按钮。"""
+        return [self.btn_copy, self.btn_log, self.btn_close]
+
+    def _on_copy(self) -> None:
         clipboard = QApplication.clipboard()
         if clipboard is not None:
-            clipboard.setText(f"{title}\n{message}")
+            clipboard.setText(f"{self._title_text}\n{self._message_text}")
+        self.btn_copy.setText("已复制 ✓")
+        self.btn_copy.setProperty("variant", "pill")
+        self.btn_copy.style().unpolish(self.btn_copy)
+        self.btn_copy.style().polish(self.btn_copy)
+        self._copy_reset_timer.start(1500)
 
-    def _open_logs() -> None:
+    def _restore_copy_btn(self) -> None:
+        self.btn_copy.setText("复制报错")
+        self.btn_copy.setProperty("variant", "")
+        self.btn_copy.style().unpolish(self.btn_copy)
+        self.btn_copy.style().polish(self.btn_copy)
+
+    def _on_open_logs(self) -> None:
         log_dir = resolve_log_dir()
         os.makedirs(log_dir, exist_ok=True)
         open_in_explorer(log_dir)
 
-    btn_copy.clicked.connect(_copy_message)
-    btn_log.clicked.connect(_open_logs)
-    return box
+
+def build_error_dialog(parent: Optional[QWidget], title: str, message: str) -> _ErrorDialog:
+    """构建带「复制报错」与「打开日志目录」快捷按钮的统一报错弹窗（操作不关窗）。"""
+    return _ErrorDialog(parent, title, message)
 
 
 def show_error_dialog(parent: Optional[QWidget], title: str, message: str) -> int:
@@ -135,18 +214,18 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
 
 
 def style_checkbox_badge(box: QLabel, checked: bool) -> None:
-    """按勾选状态刷新复选框标签样式。"""
+    """按勾选状态刷新复选框标签样式（使用抗锯齿矢量对勾保证光学居中）。"""
     if checked:
-        box.setText("✓")
+        box.setText("")
+        box.setPixmap(render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2))
         box.setStyleSheet(
-            f"background-color: {COLORS.brand_primary}; color: #FFFFFF;"
+            f"background-color: {COLORS.brand_primary};"
             f"border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;"
-            "font-size: 11px; font-weight: 700;"
         )
     else:
-        box.setText("")
+        box.clear()
         box.setStyleSheet(
-            f"background-color: {COLORS.bg_surface}; color: transparent;"
+            f"background-color: {COLORS.bg_surface};"
             f"border: 1px solid {COLORS.border_strong}; border-radius: {RADII.badge}px;"
         )
 
@@ -194,6 +273,7 @@ class AnimatedSwitch(QWidget):
     def __init__(self, checked: bool = False, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._checked = bool(checked)
+        self._hovered = False
         self._pos = 1.0 if self._checked else 0.0
         self.setFixedSize(38, 22)
         self.setCursor(QCursor(Qt.PointingHandCursor))
@@ -201,6 +281,16 @@ class AnimatedSwitch(QWidget):
         self._anim.setDuration(140)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.valueChanged.connect(self._on_anim_value)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def _on_anim_value(self, value: object) -> None:
         self._pos = float(value)
@@ -229,8 +319,14 @@ class AnimatedSwitch(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         r = h / 2.0
-        off_c = QColor(COLORS.border_strong if self.isEnabled() else COLORS.border)
-        on_c = QColor(COLORS.brand_primary if self.isEnabled() else COLORS.brand_disabled)
+        off_color = "#B3C2B0" if (self._hovered and self.isEnabled()) else (
+            COLORS.border_strong if self.isEnabled() else COLORS.border
+        )
+        on_color = COLORS.brand_hover if (self._hovered and self.isEnabled()) else (
+            COLORS.brand_primary if self.isEnabled() else COLORS.brand_disabled
+        )
+        off_c = QColor(off_color)
+        on_c = QColor(on_color)
         t = max(0.0, min(1.0, self._pos))
         track = QColor(
             int(off_c.red() + (on_c.red() - off_c.red()) * t),
@@ -243,13 +339,14 @@ class AnimatedSwitch(QWidget):
 
         knob_d = h - 6.0
         knob_x = 3.0 + (w - h) * t
+        painter.setPen(QPen(QColor(28, 42, 34, 28), 0.8))
         painter.setBrush(QColor("#FFFFFF"))
         painter.drawEllipse(QRectF(knob_x, 3.0, knob_d, knob_d))
         painter.end()
 
 
 class SegmentedControl(QFrame):
-    """分段胶囊切换器（用于 2–3 项互斥选项，点击直切零下拉开销）。"""
+    """分段胶囊切换器（带 140ms OutCubic 可打断平滑滑块，首次渲染无入场动画）。"""
 
     changed = pyqtSignal(object)
 
@@ -263,6 +360,14 @@ class SegmentedControl(QFrame):
         self._items: List[Tuple[str, Any]] = list(items)
         self._buttons: List[QPushButton] = []
         self._index = 0
+        self._pill_x = 3.0
+        self._pill_w = 0.0
+        self._pill_initialized = False
+
+        self._slide_anim = QVariantAnimation(self)
+        self._slide_anim.setDuration(140)
+        self._slide_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide_anim.valueChanged.connect(self._on_slide_step)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
@@ -277,6 +382,64 @@ class SegmentedControl(QFrame):
             self._buttons.append(btn)
         self._sync_styles()
 
+    def _on_slide_step(self, value: object) -> None:
+        rect = value
+        if isinstance(rect, QRectF):
+            self._pill_x = rect.x()
+            self._pill_w = rect.width()
+            self.update()
+
+    def _target_pill_rect(self) -> QRectF:
+        if 0 <= self._index < len(self._buttons):
+            geo = self._buttons[self._index].geometry()
+            if geo.width() > 0:
+                return QRectF(geo)
+        return QRectF()
+
+    def _sync_pill(self, *, animate: bool) -> None:
+        target = self._target_pill_rect()
+        if target.width() <= 0:
+            return
+        if not animate or not self._pill_initialized:
+            self._slide_anim.stop()
+            self._pill_x = target.x()
+            self._pill_w = target.width()
+            self._pill_initialized = True
+            self.update()
+            return
+        start = QRectF(self._pill_x, target.y(), self._pill_w or target.width(), target.height())
+        self._slide_anim.stop()
+        self._slide_anim.setStartValue(start)
+        self._slide_anim.setEndValue(target)
+        self._slide_anim.start()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_pill(animate=False)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_pill(animate=False)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        target = self._target_pill_rect()
+        if target.width() <= 0:
+            return
+        if not self._pill_initialized:
+            self._pill_x = target.x()
+            self._pill_w = target.width()
+            self._pill_initialized = True
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self._pill_x + 0.5, target.y() + 0.5, max(0.0, self._pill_w - 1.0), max(0.0, target.height() - 1.0))
+        border_c = COLORS.border_brand if self.isEnabled() else COLORS.border
+        bg_c = COLORS.bg_surface if self.isEnabled() else COLORS.bg_canvas
+        painter.setPen(QPen(QColor(border_c), 1.0))
+        painter.setBrush(QColor(bg_c))
+        painter.drawRoundedRect(rect, 7.0, 7.0)
+        painter.end()
+
     def currentIndex(self) -> int:
         return self._index
 
@@ -285,23 +448,31 @@ class SegmentedControl(QFrame):
             return self._items[self._index][1]
         return None
 
-    def setCurrentIndex(self, index: int) -> None:
+    def setItemText(self, index: int, text: str) -> None:
+        if 0 <= index < len(self._buttons):
+            self._items[index] = (text, self._items[index][1])
+            self._buttons[index].setText(text)
+
+    def setCurrentIndex(self, index: int, *, animate: bool = True, emit_signal: bool = True) -> None:
         if not (0 <= index < len(self._items)) or index == self._index:
             return
         self._index = index
         self._sync_styles()
-        self.changed.emit(self._items[index][1])
+        self._sync_pill(animate=animate and self.isVisible())
+        if emit_signal:
+            self.changed.emit(self._items[index][1])
 
-    def setCurrentData(self, value: Any) -> None:
+    def setCurrentData(self, value: Any, *, animate: bool = True, emit_signal: bool = True) -> None:
         for idx, (_label, data) in enumerate(self._items):
             if data == value:
-                self.setCurrentIndex(idx)
+                self.setCurrentIndex(idx, animate=animate, emit_signal=emit_signal)
                 return
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
         for btn in self._buttons:
             btn.setEnabled(enabled)
+        self.update()
 
     def _sync_styles(self) -> None:
         for idx, btn in enumerate(self._buttons):
@@ -326,8 +497,10 @@ class ToggleOptionRow(QFrame):
         super().__init__(parent)
         self._checked = checked
         self._enabled = True
+        self._hovered = False
         self._on_change = on_change
         self.setObjectName("toggleOpt")
+        self.setFocusPolicy(Qt.TabFocus)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.setMinimumHeight(40)
@@ -372,29 +545,62 @@ class ToggleOptionRow(QFrame):
             self._refresh(animate=True)
 
     def set_enabled(self, enabled: bool) -> None:
-        self._enabled = enabled
-        self.setEnabled(enabled)
-        self._switch.setEnabled(enabled)
+        self._enabled = bool(enabled)
+        self.setEnabled(self._enabled)
+        self._switch.setEnabled(self._enabled)
+        self.setCursor(QCursor(Qt.PointingHandCursor if self._enabled else Qt.ArrowCursor))
+        self._switch.setCursor(QCursor(Qt.PointingHandCursor if self._enabled else Qt.ArrowCursor))
+        self._refresh(animate=False)
 
     def _refresh(self, *, animate: bool = True) -> None:
         self._switch.set_checked(self._checked, animate=animate)
-        if self._checked:
-            self.setStyleSheet(
-                f"QFrame#toggleOpt {{ background-color: {COLORS.bg_selected};"
-                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px; }}"
-            )
+        title_color = COLORS.text_primary if self._enabled else COLORS.text_muted
+        self._title.setStyleSheet(
+            f"font-weight: 600; color: {title_color}; background: transparent;"
+        )
+        if not self._enabled:
+            bg, border = COLORS.bg_canvas, COLORS.border
+        elif self._checked:
+            bg = COLORS.bg_selected
+            border = COLORS.brand_primary if self._hovered else COLORS.border_brand
+        elif self._hovered:
+            bg, border = COLORS.bg_hover, COLORS.border_strong
         else:
-            self.setStyleSheet(
-                f"QFrame#toggleOpt {{ background-color: {COLORS.bg_canvas};"
-                f"border: 1px solid {COLORS.border}; border-radius: {RADII.control}px; }}"
-            )
+            bg, border = COLORS.bg_canvas, COLORS.border
+        self.setStyleSheet(
+            f"QFrame#toggleOpt {{ background-color: {bg};"
+            f"border: 1px solid {border}; border-radius: {RADII.control}px; }}"
+            f"QFrame#toggleOpt:focus {{ border: 2px solid {COLORS.brand_primary}; }}"
+        )
+
+    def _trigger_toggle(self) -> None:
+        if not self._enabled:
+            return
+        self._checked = not self._checked
+        self._refresh(animate=True)
+        if self._on_change is not None:
+            self._on_change(self._checked)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh(animate=False)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh(animate=False)
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if self._enabled and event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self._trigger_toggle()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if self._enabled and event.button() == Qt.LeftButton:
-            self._checked = not self._checked
-            self._refresh(animate=True)
-            if self._on_change is not None:
-                self._on_change(self._checked)
+            self._trigger_toggle()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -413,6 +619,7 @@ class BaseToolDialog(QDialog):
         super().__init__(parent)
         self._busy = False
         self._pinned = False
+        self._brought_once = False
         self._last_result_path = ""
         self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
@@ -520,6 +727,10 @@ class BaseToolDialog(QDialog):
         self.result_text.setText(text)
         self.result_card.setVisible(True)
 
+    def hide_result_banner(self) -> None:
+        if hasattr(self, "result_card"):
+            self.result_card.setVisible(False)
+
     def show_error(self, title: str, message: str) -> int:
         """展示带复制详情与打开日志目录的统一报错框。"""
         return show_error_dialog(self, title, message)
@@ -569,6 +780,7 @@ class BaseToolDialog(QDialog):
         )
         if on_confirm is not None:
             QShortcut(QKeySequence("Ctrl+Return"), self, activated=on_confirm)
+            QShortcut(QKeySequence("Ctrl+Enter"), self, activated=on_confirm)
 
     def finalize_window(
         self,
@@ -623,4 +835,6 @@ class BaseToolDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
+        if not self._brought_once:
+            self._brought_once = True
+            QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))

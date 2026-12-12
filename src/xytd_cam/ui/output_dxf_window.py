@@ -102,6 +102,7 @@ class _DxfLayerRow(QFrame):
             row.addWidget(type_badge)
 
         self._mirror_btn = QPushButton(self)
+        self._mirror_btn.setProperty("variant", "inlineChip")
         self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
         self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
@@ -126,28 +127,16 @@ class _DxfLayerRow(QFrame):
             bg = "transparent"
             bar = "transparent"
         self.setStyleSheet(
-            f"QFrame#dxfRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+            f"QFrame#dxfRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
         )
         self._indicator.setStyleSheet(
             f"background-color: {bar}; border-radius: 2px; border: none;"
         )
 
-        if self._mirror:
-            self._mirror_btn.setText("镜像")
-            self._mirror_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.status_purple_bg};"
-                f"color: {COLORS.status_purple_fg}; border: 1px solid {COLORS.status_purple_border};"
-                f"border-radius: 11px; padding: 2px 10px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
-            )
-        else:
-            self._mirror_btn.setText("正向")
-            self._mirror_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.bg_subtle};"
-                f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: 11px; padding: 2px 10px;"
-                f"font-size: {FONTS.small_size}px; }}"
-            )
+        self._mirror_btn.setText("镜像" if self._mirror else "正向")
+        self._mirror_btn.setProperty("chipTone", "purple" if self._mirror else "neutral")
+        self._mirror_btn.style().unpolish(self._mirror_btn)
+        self._mirror_btn.style().polish(self._mirror_btn)
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -185,6 +174,7 @@ class _OutputDxfDialog(BaseToolDialog):
             layer.name: is_bottom_layer(layer) for layer in self._layers
         }
         self._rows: Dict[str, _DxfLayerRow] = {}
+        self._filter_btns: List[QPushButton] = []
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -232,7 +222,7 @@ class _OutputDxfDialog(BaseToolDialog):
         title = QLabel("导出图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "neutral")
+        self.count_label.setProperty("badge", "count")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.count_label, 0, Qt.AlignVCenter)
@@ -256,6 +246,7 @@ class _OutputDxfDialog(BaseToolDialog):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
+            self._filter_btns.append(btn)
         layout.addLayout(filter_row)
 
         self.layer_list = QListWidget(card)
@@ -264,6 +255,12 @@ class _OutputDxfDialog(BaseToolDialog):
         self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         install_smooth_scroll(self.layer_list, step_px=38)
         layout.addWidget(self.layer_list, 1)
+
+        self.empty_label = QLabel("未匹配到符合条件的图层", card)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        self.empty_label.setVisible(False)
+        layout.addWidget(self.empty_label, 1)
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -292,6 +289,7 @@ class _OutputDxfDialog(BaseToolDialog):
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
         self.prefix_input.setPlaceholderText("如：1S43463A0-")
+        self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
         p_row.addWidget(p_lbl)
         p_row.addWidget(self.prefix_input, 1)
         opt_layout.addLayout(p_row)
@@ -304,6 +302,7 @@ class _OutputDxfDialog(BaseToolDialog):
             (("每层单独", "multiple"), ("合并单文件", "single")),
             opt_card,
         )
+        self.mode_combo.changed.connect(lambda _v: self.hide_result_banner())
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.mode_combo, 1)
         opt_layout.addLayout(m_row)
@@ -316,8 +315,8 @@ class _OutputDxfDialog(BaseToolDialog):
         sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
         self.y_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
-        self.x_scale_spin.valueChanged.connect(self._refresh_scale_preview)
-        self.y_scale_spin.valueChanged.connect(self._refresh_scale_preview)
+        self.x_scale_spin.valueChanged.connect(self._on_scale_changed)
+        self.y_scale_spin.valueChanged.connect(self._on_scale_changed)
         s_row.addWidget(sx_lbl)
         s_row.addWidget(self.x_scale_spin, 1)
         s_row.addWidget(sy_lbl)
@@ -327,7 +326,7 @@ class _OutputDxfDialog(BaseToolDialog):
         scale_meta_row = QHBoxLayout()
         scale_meta_row.setSpacing(6)
         self.scale_preview_label = QLabel("", opt_card)
-        self.scale_preview_label.setWordWrap(True)
+        self.scale_preview_label.setWordWrap(False)
         self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
         self.btn_reset_scale.setProperty("variant", "ghost")
@@ -343,6 +342,7 @@ class _OutputDxfDialog(BaseToolDialog):
             "轮廓预处理",
             checked=True,
             tooltip="自动按子 Step 转轮廓并去重后再导出",
+            on_change=lambda _c: self.hide_result_banner(),
             parent=opt_card,
         )
         opt_layout.addWidget(self.opt_preprocess)
@@ -371,11 +371,19 @@ class _OutputDxfDialog(BaseToolDialog):
             self.layer_list.addItem(item)
             self.layer_list.setItemWidget(item, row)
             self._rows[layer.name] = row
+        has_rows = self.layer_list.count() > 0
+        self.layer_list.setVisible(has_rows)
+        self.empty_label.setVisible(not has_rows)
         self._update_count()
+
+    def _on_scale_changed(self, *_args) -> None:
+        self.hide_result_banner()
+        self._refresh_scale_preview()
 
     def _toggle_select(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         if name in self._selected:
             self._selected.remove(name)
         else:
@@ -388,6 +396,7 @@ class _OutputDxfDialog(BaseToolDialog):
     def _toggle_mirror(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         self._mirrors[name] = not self._mirrors.get(name, False)
         row = self._rows.get(name)
         if row is not None:
@@ -396,6 +405,7 @@ class _OutputDxfDialog(BaseToolDialog):
     def _apply_selection(self, predicate) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
         for name, row in self._rows.items():
             row.set_state(name in self._selected, self._mirrors.get(name, False))
@@ -437,7 +447,7 @@ class _OutputDxfDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
         self.count_label.style().unpolish(self.count_label)
         self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
@@ -459,6 +469,7 @@ class _OutputDxfDialog(BaseToolDialog):
         controls = [
             self.search_input,
             self.layer_list,
+            *self._filter_btns,
             self.prefix_input,
             self.mode_combo,
             self.x_scale_spin,

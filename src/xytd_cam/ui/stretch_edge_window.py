@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog
+from .base_dialog import BaseToolDialog, SegmentedControl
 from .contracts import (
     LayerMeta,
     StretchEdgeContext,
@@ -55,19 +55,11 @@ _REF_OPTIONS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _style_choice_button(btn: QPushButton, active: bool) -> None:
-    if active:
-        btn.setStyleSheet(
-            f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_primary};"
-            f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px;"
-            "padding: 6px 12px; font-weight: 600;"
-        )
-    else:
-        btn.setStyleSheet(
-            f"background-color: {COLORS.bg_surface}; color: {COLORS.text_primary};"
-            f"border: 1px solid {COLORS.border_strong}; border-radius: {RADII.control}px;"
-            "padding: 6px 12px; font-weight: 500;"
-        )
+def _set_choice_active(btn: QPushButton, active: bool) -> None:
+    btn.setProperty("variant", "choice")
+    btn.setProperty("active", "true" if active else "false")
+    btn.style().unpolish(btn)
+    btn.style().polish(btn)
 
 
 def _make_mm_spin(
@@ -185,12 +177,14 @@ class _StretchEdgeDialog(BaseToolDialog):
         mode_lbl.setFixedWidth(72)
         mode_row.addWidget(mode_lbl)
 
-        self.btn_mode_auto = QPushButton("自动贴边", card)
-        self.btn_mode_manual = QPushButton("手动指定边", card)
-        for btn, mode in ((self.btn_mode_auto, "auto_near"), (self.btn_mode_manual, "manual_edges")):
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(lambda _c=False, m=mode: self._set_mode(m))
-            mode_row.addWidget(btn, 1)
+        self.mode_control = SegmentedControl(
+            (("自动贴边", "auto_near"), ("手动指定边", "manual_edges")),
+            card,
+        )
+        self.mode_control.changed.connect(lambda val: self._set_mode(str(val)))
+        self.btn_mode_auto = self.mode_control._buttons[0]
+        self.btn_mode_manual = self.mode_control._buttons[1]
+        mode_row.addWidget(self.mode_control, 1)
         layout.addLayout(mode_row)
 
         # 1a. 自动贴边判定阈值行
@@ -251,18 +245,19 @@ class _StretchEdgeDialog(BaseToolDialog):
         self.offset_title_lbl.setProperty("role", "sectionTitle")
         self.offset_title_lbl.setFixedWidth(72)
 
-        self.btn_dir_out = QPushButton("向外", card)
-        self.btn_dir_in = QPushButton("向内", card)
-        for btn, direction in ((self.btn_dir_out, "out"), (self.btn_dir_in, "in")):
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(lambda _c=False, d=direction: self._set_direction(d))
+        self.dir_control = SegmentedControl(
+            (("向外", "out"), ("向内", "in")),
+            card,
+        )
+        self.dir_control.changed.connect(lambda val: self._set_direction(str(val)))
+        self.btn_dir_out = self.dir_control._buttons[0]
+        self.btn_dir_in = self.dir_control._buttons[1]
 
         self.offset_spin = _make_mm_spin(card, low=0.0, high=100.0, default=0.3, step=0.05)
         self.offset_spin.valueChanged.connect(self._update_action_state)
 
         dir_row.addWidget(self.offset_title_lbl)
-        dir_row.addWidget(self.btn_dir_out)
-        dir_row.addWidget(self.btn_dir_in)
+        dir_row.addWidget(self.dir_control)
         dir_row.addWidget(self.offset_spin, 1)
         layout.addLayout(dir_row)
 
@@ -357,21 +352,19 @@ class _StretchEdgeDialog(BaseToolDialog):
 
     def _sync_mode_ui(self) -> None:
         is_auto = self._mode == "auto_near"
-        _style_choice_button(self.btn_mode_auto, is_auto)
-        _style_choice_button(self.btn_mode_manual, not is_auto)
+        self.mode_control.setCurrentData(self._mode, emit_signal=False)
         self.threshold_row_widget.setVisible(is_auto)
         self.edges_row_widget.setVisible(not is_auto)
 
         for key, btn in self._edge_btns.items():
-            _style_choice_button(btn, key in self._selected_edges)
+            _set_choice_active(btn, key in self._selected_edges)
 
         ref_type = self._current_ref_type()
         self.ref_layer_combo.setVisible(ref_type == "layer")
         self.offset_title_lbl.setText("推拉增量" if ref_type == "none" else "目标位置")
-        self.btn_dir_out.setText("向外扩" if ref_type == "none" else "向外")
-        self.btn_dir_in.setText("向内缩" if ref_type == "none" else "向内")
-        _style_choice_button(self.btn_dir_out, self._direction == "out")
-        _style_choice_button(self.btn_dir_in, self._direction == "in")
+        self.dir_control.setItemText(0, "向外扩" if ref_type == "none" else "向外")
+        self.dir_control.setItemText(1, "向内缩" if ref_type == "none" else "向内")
+        self.dir_control.setCurrentData(self._direction, emit_signal=False)
         self._update_action_state()
 
     def _current_step(self) -> str:
@@ -436,13 +429,11 @@ class _StretchEdgeDialog(BaseToolDialog):
     def _set_busy(self, busy: bool, status_text: str = "") -> None:
         self._busy = busy
         for widget in (
-            self.btn_mode_auto,
-            self.btn_mode_manual,
+            self.mode_control,
             self.threshold_spin,
             self.ref_type_combo,
             self.ref_layer_combo,
-            self.btn_dir_out,
-            self.btn_dir_in,
+            self.dir_control,
             self.offset_spin,
             self.btn_cancel,
         ):

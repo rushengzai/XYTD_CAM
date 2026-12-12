@@ -106,12 +106,14 @@ class _GerberLayerRow(QFrame):
             row.addWidget(type_badge)
 
         self._mirror_btn = QPushButton(self)
+        self._mirror_btn.setProperty("variant", "inlineChip")
         self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
         self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
         row.addWidget(self._mirror_btn)
 
         self._polarity_btn = QPushButton(self)
+        self._polarity_btn.setProperty("variant", "inlineChip")
         self._polarity_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._polarity_btn.setToolTip("点击切换正片 / 负片")
         self._polarity_btn.clicked.connect(lambda: self._on_toggle_polarity(self.layer.name))
@@ -134,7 +136,7 @@ class _GerberLayerRow(QFrame):
         else:
             bg, bar = "transparent", "transparent"
         self.setStyleSheet(
-            f"QFrame#gbrRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+            f"QFrame#gbrRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
         )
         self._indicator.setStyleSheet(
             f"background-color: {bar}; border-radius: 2px; border: none;"
@@ -146,39 +148,16 @@ class _GerberLayerRow(QFrame):
         else:
             self._scale_badge.setVisible(False)
 
-        if self._option.mirror:
-            self._mirror_btn.setText("镜像")
-            self._mirror_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.status_purple_bg};"
-                f"color: {COLORS.status_purple_fg}; border: 1px solid {COLORS.status_purple_border};"
-                f"border-radius: 11px; padding: 2px 9px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
-            )
-        else:
-            self._mirror_btn.setText("正向")
-            self._mirror_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.bg_subtle};"
-                f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: 11px; padding: 2px 9px;"
-                f"font-size: {FONTS.small_size}px; }}"
-            )
+        self._mirror_btn.setText("镜像" if self._option.mirror else "正向")
+        self._mirror_btn.setProperty("chipTone", "purple" if self._option.mirror else "neutral")
+        self._mirror_btn.style().unpolish(self._mirror_btn)
+        self._mirror_btn.style().polish(self._mirror_btn)
 
-        if self._option.polarity == "negative":
-            self._polarity_btn.setText("负片")
-            self._polarity_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.status_warn_bg};"
-                f"color: {COLORS.status_warn_fg}; border: 1px solid {COLORS.status_warn_border};"
-                f"border-radius: 11px; padding: 2px 9px;"
-                f"font-size: {FONTS.small_size}px; font-weight: 600; }}"
-            )
-        else:
-            self._polarity_btn.setText("正片")
-            self._polarity_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.bg_subtle};"
-                f"color: {COLORS.text_secondary}; border: 1px solid {COLORS.border};"
-                f"border-radius: 11px; padding: 2px 9px;"
-                f"font-size: {FONTS.small_size}px; }}"
-            )
+        is_neg = self._option.polarity == "negative"
+        self._polarity_btn.setText("负片" if is_neg else "正片")
+        self._polarity_btn.setProperty("chipTone", "warn" if is_neg else "neutral")
+        self._polarity_btn.style().unpolish(self._polarity_btn)
+        self._polarity_btn.style().polish(self._polarity_btn)
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -217,6 +196,7 @@ class _OutputGerberDialog(BaseToolDialog):
         }
         self._custom_scaled: Set[str] = set()
         self._rows: Dict[str, _GerberLayerRow] = {}
+        self._filter_btns: List[QPushButton] = []
         self._prefix_touched = False
 
         self._build_layout()
@@ -266,7 +246,7 @@ class _OutputGerberDialog(BaseToolDialog):
         title = QLabel("导出图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "neutral")
+        self.count_label.setProperty("badge", "count")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.count_label, 0, Qt.AlignVCenter)
@@ -291,6 +271,7 @@ class _OutputGerberDialog(BaseToolDialog):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
+            self._filter_btns.append(btn)
         layout.addLayout(filter_row)
 
         self.layer_list = QListWidget(card)
@@ -299,6 +280,12 @@ class _OutputGerberDialog(BaseToolDialog):
         self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         install_smooth_scroll(self.layer_list, step_px=38)
         layout.addWidget(self.layer_list, 1)
+
+        self.empty_label = QLabel("未匹配到符合条件的图层", card)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        self.empty_label.setVisible(False)
+        layout.addWidget(self.empty_label, 1)
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -328,6 +315,7 @@ class _OutputGerberDialog(BaseToolDialog):
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
         self.prefix_input.setPlaceholderText("pnl 默认 料号-，edit 默认空")
         self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
+        self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
         p_row.addWidget(p_lbl)
         p_row.addWidget(self.prefix_input, 1)
         opt_layout.addLayout(p_row)
@@ -336,7 +324,7 @@ class _OutputGerberDialog(BaseToolDialog):
         suf_lbl = QLabel("文件后缀", opt_card)
         suf_lbl.setProperty("role", "secondary")
         self.suffix_input = QLineEdit(".gbr", opt_card)
-        self.suffix_input.textChanged.connect(self._refresh_scale_preview)
+        self.suffix_input.textChanged.connect(self._on_param_changed)
         suf_row.addWidget(suf_lbl)
         suf_row.addWidget(self.suffix_input, 1)
         opt_layout.addLayout(suf_row)
@@ -349,8 +337,8 @@ class _OutputGerberDialog(BaseToolDialog):
         sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
         self.y_scale_spin = make_scale_spin(opt_card)
-        self.x_scale_spin.valueChanged.connect(self._refresh_scale_preview)
-        self.y_scale_spin.valueChanged.connect(self._refresh_scale_preview)
+        self.x_scale_spin.valueChanged.connect(self._on_param_changed)
+        self.y_scale_spin.valueChanged.connect(self._on_param_changed)
         scale_row.addWidget(sx_lbl)
         scale_row.addWidget(self.x_scale_spin, 1)
         scale_row.addWidget(sy_lbl)
@@ -381,7 +369,12 @@ class _OutputGerberDialog(BaseToolDialog):
         layout.addStretch(1)
         return panel
 
+    def _on_param_changed(self, *_args) -> None:
+        self.hide_result_banner()
+        self._refresh_scale_preview()
+
     def _on_step_changed(self, step: str) -> None:
+        self.hide_result_banner()
         if not self._prefix_touched:
             default_prefix = f"{self._context.job.upper()}-" if step.strip().lower() == "pnl" else ""
             self.prefix_input.setText(default_prefix)
@@ -408,6 +401,9 @@ class _OutputGerberDialog(BaseToolDialog):
             self.layer_list.addItem(item)
             self.layer_list.setItemWidget(item, row)
             self._rows[layer.name] = row
+        has_rows = self.layer_list.count() > 0
+        self.layer_list.setVisible(has_rows)
+        self.empty_label.setVisible(not has_rows)
         self._update_count()
 
     def _refresh_row(self, name: str) -> None:
@@ -418,6 +414,7 @@ class _OutputGerberDialog(BaseToolDialog):
     def _toggle_select(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         if name in self._selected:
             self._selected.remove(name)
         else:
@@ -428,6 +425,7 @@ class _OutputGerberDialog(BaseToolDialog):
     def _toggle_mirror(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         cur = self._options[name]
         self._options[name] = GerberLayerOption(
             cur.name, not cur.mirror, cur.polarity, cur.x_scale, cur.y_scale, cur.angle
@@ -437,6 +435,7 @@ class _OutputGerberDialog(BaseToolDialog):
     def _toggle_polarity(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         cur = self._options[name]
         nxt = "negative" if cur.polarity == "positive" else "positive"
         self._options[name] = GerberLayerOption(
@@ -492,6 +491,7 @@ class _OutputGerberDialog(BaseToolDialog):
     def _apply_selection(self, predicate) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
         for name in self._rows:
             self._refresh_row(name)
@@ -515,7 +515,7 @@ class _OutputGerberDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
         self.count_label.style().unpolish(self.count_label)
         self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
@@ -545,6 +545,7 @@ class _OutputGerberDialog(BaseToolDialog):
         controls = [
             self.search_input,
             self.layer_list,
+            *self._filter_btns,
             self.prefix_input,
             self.suffix_input,
             self.x_scale_spin,

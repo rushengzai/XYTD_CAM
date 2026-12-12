@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import tempfile
 from ctypes import wintypes
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
-from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
-from PyQt5.QtGui import QIcon, QPixmap
+from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox, QWidget
 
-from .tokens import build_app_stylesheet
+from .tokens import COLORS, build_app_stylesheet
 
 _HWND_TOPMOST = wintypes.HWND(-1)
 _HWND_NOTOPMOST = wintypes.HWND(-2)
@@ -93,8 +94,180 @@ def ensure_qt_app() -> QApplication:
     return app
 
 
+def _screen_dpr() -> float:
+    screen = QApplication.primaryScreen()
+    return max(1.0, float(screen.devicePixelRatio())) if screen is not None else 1.0
+
+
+def render_vector_pixmap(
+    name: str,
+    size: int = 16,
+    color: str = COLORS.text_secondary,
+    *,
+    filled: bool = False,
+    stroke_width: float = 1.6,
+    dpr: float = 0.0,
+) -> QPixmap:
+    """使用 QPainter 绘制高分屏抗锯齿单色矢量图标（零 QtSvg 依赖，Win7/Win10/Win11 一致）。"""
+    ratio = dpr if dpr > 0 else _screen_dpr()
+    px = max(8, int(round(size * ratio)))
+    pix = QPixmap(px, px)
+    pix.fill(Qt.transparent)
+
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.scale(px / 16.0, px / 16.0)
+
+    qcolor = QColor(color)
+    pen = QPen(qcolor, stroke_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(qcolor if filled else Qt.NoBrush)
+
+    if name == "pin":
+        # 极简直立精密图钉：未激活线框，激活态实心填充
+        head = QPainterPath()
+        head.moveTo(5.2, 3.0)
+        head.lineTo(10.8, 3.0)
+        head.lineTo(9.8, 6.8)
+        head.lineTo(11.6, 9.2)
+        head.lineTo(4.4, 9.2)
+        head.lineTo(6.2, 6.8)
+        head.closeSubpath()
+        painter.drawPath(head)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawLine(QPointF(8.0, 9.2), QPointF(8.0, 13.5))
+    elif name == "swap":
+        # 左右停靠切换双箭头
+        painter.drawLine(QPointF(3.0, 5.5), QPointF(12.5, 5.5))
+        painter.drawLine(QPointF(10.0, 3.2), QPointF(12.5, 5.5))
+        painter.drawLine(QPointF(10.0, 7.8), QPointF(12.5, 5.5))
+        painter.drawLine(QPointF(13.0, 10.5), QPointF(3.5, 10.5))
+        painter.drawLine(QPointF(6.0, 8.2), QPointF(3.5, 10.5))
+        painter.drawLine(QPointF(6.0, 12.8), QPointF(3.5, 10.5))
+    elif name == "collapse_right":
+        # 双折线向右收起
+        for dx in (0.0, 4.2):
+            path = QPainterPath()
+            path.moveTo(4.0 + dx, 4.0)
+            path.lineTo(7.8 + dx, 8.0)
+            path.lineTo(4.0 + dx, 12.0)
+            painter.drawPath(path)
+    elif name == "collapse_left":
+        # 双折线向左收起
+        for dx in (0.0, 4.2):
+            path = QPainterPath()
+            path.moveTo(7.8 + dx, 4.0)
+            path.lineTo(4.0 + dx, 8.0)
+            path.lineTo(7.8 + dx, 12.0)
+            painter.drawPath(path)
+    elif name == "close":
+        painter.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8))
+        painter.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8))
+    elif name == "refresh":
+        painter.drawArc(QRectF(3.0, 3.0, 10.0, 10.0), 40 * 16, 290 * 16)
+        painter.drawLine(QPointF(11.6, 2.8), QPointF(12.3, 5.6))
+        painter.drawLine(QPointF(9.5, 5.3), QPointF(12.3, 5.6))
+    elif name == "chevron_down":
+        path = QPainterPath()
+        path.moveTo(3.8, 5.8)
+        path.lineTo(8.0, 10.2)
+        path.lineTo(12.2, 5.8)
+        painter.drawPath(path)
+    elif name == "chevron_up":
+        path = QPainterPath()
+        path.moveTo(3.8, 10.2)
+        path.lineTo(8.0, 5.8)
+        path.lineTo(12.2, 10.2)
+        painter.drawPath(path)
+    elif name == "chevron_right":
+        path = QPainterPath()
+        path.moveTo(5.8, 3.8)
+        path.lineTo(10.2, 8.0)
+        path.lineTo(5.8, 12.2)
+        painter.drawPath(path)
+    elif name == "check":
+        path = QPainterPath()
+        path.moveTo(3.4, 8.3)
+        path.lineTo(6.6, 11.5)
+        path.lineTo(12.6, 4.7)
+        painter.drawPath(path)
+    elif name == "error":
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0))
+        painter.drawLine(QPointF(8.0, 5.0), QPointF(8.0, 8.8))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(qcolor)
+        painter.drawEllipse(QRectF(7.1, 10.4, 1.8, 1.8))
+
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
+def make_vector_icon(
+    name: str,
+    size: int = 15,
+    *,
+    color: str = COLORS.text_secondary,
+    active_color: Optional[str] = None,
+    disabled_color: str = COLORS.text_muted,
+    filled_when_active: bool = False,
+    stroke_width: float = 1.6,
+) -> QIcon:
+    """构建带 Normal / Active(Hover) / On(Checked) / Disabled 状态的单色矢量 QIcon。"""
+    icon = QIcon()
+    normal_pix = render_vector_pixmap(name, size, color, filled=False, stroke_width=stroke_width)
+    icon.addPixmap(normal_pix, QIcon.Normal, QIcon.Off)
+    hover_c = active_color or COLORS.brand_primary
+    active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width)
+    icon.addPixmap(active_pix, QIcon.Active, QIcon.Off)
+    on_pix = render_vector_pixmap(
+        name, size, hover_c, filled=filled_when_active, stroke_width=stroke_width
+    )
+    icon.addPixmap(on_pix, QIcon.Normal, QIcon.On)
+    icon.addPixmap(on_pix, QIcon.Active, QIcon.On)
+    disabled_pix = render_vector_pixmap(name, size, disabled_color, filled=False, stroke_width=stroke_width)
+    icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.Off)
+    icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.On)
+    return icon
+
+
+_ARROW_CACHE: Optional[Dict[str, str]] = None
+
+
+def ensure_qss_arrow_icons() -> Dict[str, str]:
+    """在系统临时目录缓存 2x 抗锯齿下拉/微调箭头 PNG，供全局 QSS url() 稳定渲染。"""
+    global _ARROW_CACHE
+    if _ARROW_CACHE is not None and all(Path(p).is_file() for p in _ARROW_CACHE.values()):
+        return _ARROW_CACHE
+    specs = {
+        "down": ("chevron_down", 12, COLORS.text_secondary, 1.8),
+        "down_disabled": ("chevron_down", 12, COLORS.border_strong, 1.8),
+        "up_sm": ("chevron_up", 10, COLORS.text_secondary, 2.0),
+        "down_sm": ("chevron_down", 10, COLORS.text_secondary, 2.0),
+        "up_sm_disabled": ("chevron_up", 10, COLORS.border_strong, 2.0),
+        "down_sm_disabled": ("chevron_down", 10, COLORS.border_strong, 2.0),
+    }
+    result: Dict[str, str] = {}
+    try:
+        cache_dir = Path(tempfile.gettempdir()) / "xytd_cam_icons_v1"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        for key, (shape, size, color, stroke) in specs.items():
+            out = cache_dir / f"{key}.png"
+            if not out.is_file():
+                pix = render_vector_pixmap(shape, size, color, stroke_width=stroke, dpr=2.0)
+                pix.save(str(out), "PNG")
+            if out.is_file():
+                result[key] = out.as_posix()
+    except Exception:
+        return {}
+    _ARROW_CACHE = result
+    return result
+
+
 def _apply_app_defaults(app: QApplication) -> None:
-    app.setStyleSheet(build_app_stylesheet(compute_ui_scale()))
+    arrows = ensure_qss_arrow_icons()
+    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows))
     ico_path = resolve_asset_path("xytd_logo.ico")
     if ico_path.exists():
         app.setWindowIcon(QIcon(str(ico_path)))
@@ -196,9 +369,18 @@ class _SmoothScrollFilter(QObject):
         self._anim = QPropertyAnimation(self._bar, b"value", self)
         self._anim.setDuration(110)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._bar.sliderPressed.connect(self._anim.stop)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Wheel and self._bar.maximum() > 0:
+            pixel_y = event.pixelDelta().y()
+            if pixel_y != 0:
+                self._anim.stop()
+                nxt = max(self._bar.minimum(), min(self._bar.maximum(), self._bar.value() - pixel_y))
+                self._bar.setValue(nxt)
+                self._target = nxt
+                event.accept()
+                return True
             delta_y = event.angleDelta().y()
             if delta_y != 0:
                 if self._anim.state() != QPropertyAnimation.Running:

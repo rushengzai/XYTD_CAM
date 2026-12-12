@@ -128,7 +128,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
         self._build_layout()
         self._refresh_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        self.finalize_window(800, 620, min_w=700, min_h=520)
+        self.finalize_window(840, 680, min_w=720, min_h=560)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -153,8 +153,8 @@ class _AddMarkSmtDialog(BaseToolDialog):
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
-        body.addWidget(self._build_left_card(), 5)
-        body.addWidget(self._build_right_card(), 5)
+        body.addWidget(self._build_left_card(), 11)
+        body.addWidget(self._build_right_card(), 9)
         root.addLayout(body, 1)
 
         root.addLayout(
@@ -237,7 +237,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
             box = QFrame(self)
             box.setStyleSheet(
                 f"background-color: {COLORS.status_warn_bg};"
-                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px;"
+                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.card}px;"
             )
             col = QVBoxLayout(box)
             col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
@@ -274,13 +274,13 @@ class _AddMarkSmtDialog(BaseToolDialog):
         top = QHBoxLayout()
         title = QLabel("排布参数", card)
         title.setProperty("role", "sectionTitle")
-        btn_reset = QPushButton("恢复默认", card)
-        btn_reset.setProperty("variant", "ghost")
-        btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_reset.clicked.connect(self._reset_defaults)
+        self.btn_reset = QPushButton("恢复默认", card)
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset.clicked.connect(self._reset_defaults)
         top.addWidget(title)
         top.addStretch(1)
-        top.addWidget(btn_reset)
+        top.addWidget(self.btn_reset)
         layout.addLayout(top)
 
         side_row = QHBoxLayout()
@@ -390,6 +390,8 @@ class _AddMarkSmtDialog(BaseToolDialog):
         )
         detail_lbl = QLabel(detail, row_frame)
         detail_lbl.setProperty("role", "muted")
+        detail_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        detail_lbl.setToolTip(detail)
         row.addWidget(detail_lbl, 1)
 
         state_lbl = QLabel("写入" if target.exists else "缺失跳过", row_frame)
@@ -437,10 +439,21 @@ class _AddMarkSmtDialog(BaseToolDialog):
         )
         layout.addWidget(self.param_error_label)
 
+        scroll = QScrollArea(card)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        install_smooth_scroll(scroll, step_px=38)
+        corners_host = QWidget()
+        corners_host.setStyleSheet("background: transparent;")
+        corners_layout = QVBoxLayout(corners_host)
+        corners_layout.setContentsMargins(0, 0, 2, 0)
+        corners_layout.setSpacing(SPACING.sm)
+
         self._corner_views = []
         for _ in range(4):
-            cframe = QFrame(card)
+            cframe = QFrame(corners_host)
             cframe.setProperty("ruleBox", True)
+            cframe.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             clayout = QVBoxLayout(cframe)
             clayout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
             clayout.setSpacing(4)
@@ -462,10 +475,10 @@ class _AddMarkSmtDialog(BaseToolDialog):
             clayout.addWidget(smt_lbl)
             clayout.addWidget(mark_lbl)
 
-            layout.addWidget(cframe)
+            corners_layout.addWidget(cframe)
             self._corner_views.append((name_lbl, tag_lbl, smt_lbl, mark_lbl))
 
-        spec_box = QFrame(card)
+        spec_box = QFrame(corners_host)
         spec_box.setProperty("ruleBox", True)
         slayout = QVBoxLayout(spec_box)
         slayout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
@@ -474,9 +487,11 @@ class _AddMarkSmtDialog(BaseToolDialog):
         self.spec_summary.setWordWrap(True)
         self.spec_summary.setProperty("role", "secondary")
         slayout.addWidget(self.spec_summary)
-        layout.addWidget(spec_box)
+        corners_layout.addWidget(spec_box)
+        corners_layout.addStretch(1)
 
-        layout.addStretch(1)
+        scroll.setWidget(corners_host)
+        layout.addWidget(scroll, 1)
         return card
 
     def _current_edge_side(self) -> str:
@@ -521,19 +536,20 @@ class _AddMarkSmtDialog(BaseToolDialog):
             self.param_error_label.setText(err)
             self.param_error_label.setVisible(True)
             self.preview_badge.setText("参数越界")
-            self.preview_badge.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border-radius: {RADII.badge}px; padding: 2px 7px; font-size: {FONTS.small_size}px;"
-            )
+            self.preview_badge.setProperty("badge", "danger")
+            self.preview_badge.style().unpolish(self.preview_badge)
+            self.preview_badge.style().polish(self.preview_badge)
             for name_lbl, tag_lbl, smt_lbl, mark_lbl in self._corner_views:
                 name_lbl.setText("—")
                 tag_lbl.setText("未就绪")
+                tag_lbl.setProperty("badge", "neutral")
+                tag_lbl.style().unpolish(tag_lbl)
+                tag_lbl.style().polish(tag_lbl)
                 smt_lbl.setText("SMT: —")
                 mark_lbl.setText("MARK: —")
         else:
             self.param_error_label.setVisible(False)
             self.preview_badge.setText("4 组已计算")
-            self.preview_badge.setStyleSheet("")
             self.preview_badge.setProperty("badge", "board")
             self.preview_badge.style().unpolish(self.preview_badge)
             self.preview_badge.style().polish(self.preview_badge)
@@ -542,16 +558,12 @@ class _AddMarkSmtDialog(BaseToolDialog):
                 name_lbl.setText(f"{corner.label}（{corner.corner}）")
                 if corner.is_asymmetric:
                     tag_lbl.setText(f"防呆 +{_fmt_mm(_DEFAULT_ASYM)} mm")
-                    tag_lbl.setStyleSheet(
-                        f"background-color: {COLORS.status_warn_bg}; color: {COLORS.status_warn_fg};"
-                        f"border-radius: {RADII.badge}px; padding: 2px 7px; font-size: {FONTS.small_size}px;"
-                    )
+                    tag_lbl.setProperty("badge", "mask")
                 else:
                     tag_lbl.setText("标准位")
-                    tag_lbl.setStyleSheet("")
                     tag_lbl.setProperty("badge", "neutral")
-                    tag_lbl.style().unpolish(tag_lbl)
-                    tag_lbl.style().polish(tag_lbl)
+                tag_lbl.style().unpolish(tag_lbl)
+                tag_lbl.style().polish(tag_lbl)
                 smt_lbl.setText(f"SMT  : ({_fmt_mm(corner.smt_x)}, {_fmt_mm(corner.smt_y)}) mm")
                 mark_lbl.setText(f"MARK : ({_fmt_mm(corner.mark_x)}, {_fmt_mm(corner.mark_y)}) mm")
 
@@ -595,6 +607,7 @@ class _AddMarkSmtDialog(BaseToolDialog):
             self.edge_side_combo,
             self.edge_x_spin,
             self.edge_y_spin,
+            self.btn_reset,
             self.btn_cancel,
         ):
             w.setEnabled(not busy)

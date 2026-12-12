@@ -73,6 +73,7 @@ class _OutputTgzDialog(BaseToolDialog):
         self.dir_card = OutputDirCard(
             self._context.default_output_dir, title="TGZ 输出目录", parent=self
         )
+        self.dir_card.path_input.textChanged.connect(lambda _t: self.hide_result_banner())
         root.addWidget(self.dir_card)
         root.addWidget(self._build_options_card())
         root.addWidget(self._build_result_banner())
@@ -101,12 +102,14 @@ class _OutputTgzDialog(BaseToolDialog):
             "覆盖同名 TGZ 文件",
             checked=True,
             tooltip="目标文件已存在时自动覆盖",
+            on_change=lambda _c: self.hide_result_banner(),
             parent=card,
         )
         self.opt_save_first = ToggleOptionRow(
             "导出前保存当前工单",
             checked=False,
             tooltip="防止未保存修改遗漏",
+            on_change=lambda _c: self.hide_result_banner(),
             parent=card,
         )
         layout.addWidget(self.opt_overwrite)

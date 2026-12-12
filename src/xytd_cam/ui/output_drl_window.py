@@ -123,7 +123,7 @@ class _DrlLayerRow(QFrame):
         else:
             bg, bar = "transparent", "transparent"
         self.setStyleSheet(
-            f"QFrame#drlRow {{ background-color: {bg}; border-radius: {RADII.control}px; }}"
+            f"QFrame#drlRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
         )
         self._indicator.setStyleSheet(
             f"background-color: {bar}; border-radius: 2px; border: none;"
@@ -164,6 +164,7 @@ class _OutputDrlDialog(BaseToolDialog):
         ]
         self._selected: Set[str] = set()
         self._rows: Dict[str, _DrlLayerRow] = {}
+        self._quick_btns: List[QPushButton] = []
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -212,7 +213,7 @@ class _OutputDrlDialog(BaseToolDialog):
         title = QLabel("钻孔图层", card)
         title.setProperty("role", "sectionTitle")
         self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "neutral")
+        self.count_label.setProperty("badge", "count")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.count_label, 0, Qt.AlignVCenter)
@@ -235,6 +236,7 @@ class _OutputDrlDialog(BaseToolDialog):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             filter_row.addWidget(btn)
+            self._quick_btns.append(btn)
         layout.addLayout(filter_row)
 
         self.layer_list = QListWidget(card)
@@ -243,6 +245,12 @@ class _OutputDrlDialog(BaseToolDialog):
         self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         install_smooth_scroll(self.layer_list, step_px=38)
         layout.addWidget(self.layer_list, 1)
+
+        self.empty_label = QLabel("未匹配到符合条件的钻孔图层", card)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setProperty("role", "muted")
+        self.empty_label.setVisible(False)
+        layout.addWidget(self.empty_label, 1)
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -270,6 +278,7 @@ class _OutputDrlDialog(BaseToolDialog):
         m_lbl = QLabel("钻孔机台", opt_card)
         m_lbl.setProperty("role", "secondary")
         self.machine_input = QLineEdit(self._context.default_machine or "lt_excellon", opt_card)
+        self.machine_input.textChanged.connect(lambda _t: self.hide_result_banner())
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.machine_input, 1)
         opt_layout.addLayout(m_row)
@@ -279,11 +288,11 @@ class _OutputDrlDialog(BaseToolDialog):
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
         self.x_scale_spin = make_scale_spin(opt_card)
-        self.x_scale_spin.valueChanged.connect(lambda _v: self._update_filename_preview())
+        self.x_scale_spin.valueChanged.connect(self._on_param_changed)
         sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
         self.y_scale_spin = make_scale_spin(opt_card)
-        self.y_scale_spin.valueChanged.connect(lambda _v: self._update_filename_preview())
+        self.y_scale_spin.valueChanged.connect(self._on_param_changed)
         s_row.addWidget(sx_lbl)
         s_row.addWidget(self.x_scale_spin, 1)
         s_row.addWidget(sy_lbl)
@@ -300,6 +309,7 @@ class _OutputDrlDialog(BaseToolDialog):
         btn_common.setProperty("variant", "pill")
         btn_common.setCursor(QCursor(Qt.PointingHandCursor))
         btn_common.clicked.connect(lambda: self._apply_preset(1.0001, 1.0003))
+        self._quick_btns.extend((btn_orig, btn_common))
         preset_row.addWidget(btn_orig)
         preset_row.addWidget(btn_common, 1)
         opt_layout.addLayout(preset_row)
@@ -311,11 +321,17 @@ class _OutputDrlDialog(BaseToolDialog):
             (("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)),
             opt_card,
         )
+        self.angle_combo.changed.connect(lambda _v: self.hide_result_banner())
         ang_row.addWidget(ang_lbl)
         ang_row.addWidget(self.angle_combo, 1)
         opt_layout.addLayout(ang_row)
 
-        self.opt_mirror = ToggleOptionRow("镜像输出钻带", checked=False, parent=opt_card)
+        self.opt_mirror = ToggleOptionRow(
+            "镜像输出钻带",
+            checked=False,
+            on_change=lambda _c: self.hide_result_banner(),
+            parent=opt_card,
+        )
         opt_layout.addWidget(self.opt_mirror)
 
         prev_box = QFrame(opt_card)
@@ -339,7 +355,12 @@ class _OutputDrlDialog(BaseToolDialog):
         layout.addStretch(1)
         return panel
 
+    def _on_param_changed(self, *_args) -> None:
+        self.hide_result_banner()
+        self._update_filename_preview()
+
     def _apply_preset(self, sx: float, sy: float) -> None:
+        self.hide_result_banner()
         self.x_scale_spin.setValue(sx)
         self.y_scale_spin.setValue(sy)
         self._update_filename_preview()
@@ -361,9 +382,9 @@ class _OutputDrlDialog(BaseToolDialog):
         self.layer_list.clear()
         self._rows.clear()
         if not self._layers:
-            empty = QListWidgetItem("当前工单未检测到钻孔属性图层")
-            empty.setFlags(Qt.NoItemFlags)
-            self.layer_list.addItem(empty)
+            self.layer_list.setVisible(False)
+            self.empty_label.setText("当前工单未检测到钻孔属性图层")
+            self.empty_label.setVisible(True)
             self._update_count()
             return
         for layer in self._layers:
@@ -375,11 +396,16 @@ class _OutputDrlDialog(BaseToolDialog):
             self.layer_list.addItem(item)
             self.layer_list.setItemWidget(item, row)
             self._rows[layer.name] = row
+        has_rows = self.layer_list.count() > 0
+        self.layer_list.setVisible(has_rows)
+        self.empty_label.setText("未匹配到符合条件的钻孔图层")
+        self.empty_label.setVisible(not has_rows)
         self._update_count()
 
     def _toggle_select(self, name: str) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         if name in self._selected:
             self._selected.remove(name)
         else:
@@ -393,6 +419,7 @@ class _OutputDrlDialog(BaseToolDialog):
     def _apply_selection(self, predicate) -> None:
         if self._busy:
             return
+        self.hide_result_banner()
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
         for name, row in self._rows.items():
             row.set_checked(name in self._selected)
@@ -408,7 +435,7 @@ class _OutputDrlDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "brand" if count > 0 else "neutral")
+        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
         self.count_label.style().unpolish(self.count_label)
         self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
@@ -426,6 +453,7 @@ class _OutputDrlDialog(BaseToolDialog):
         controls = [
             self.search_input,
             self.layer_list,
+            *self._quick_btns,
             self.machine_input,
             self.x_scale_spin,
             self.y_scale_spin,

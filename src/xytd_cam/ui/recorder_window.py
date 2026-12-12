@@ -164,11 +164,6 @@ class _RecorderDialog(BaseToolDialog):
             "可补充几句说明：适用什么板/什么 Step、哪些参数需要可调、期望最终效果…"
         )
         self.desc_input.setFixedHeight(64)
-        self.desc_input.setStyleSheet(
-            f"QPlainTextEdit {{ background-color: {COLORS.bg_surface}; border: 1px solid {COLORS.border};"
-            f"border-radius: {RADII.control}px; padding: 6px 8px; color: {COLORS.text_primary}; }}"
-            f"QPlainTextEdit:focus {{ border-color: {COLORS.brand_primary}; }}"
-        )
         layout.addWidget(self.desc_input)
 
         # 默认只展示自动检测状态与低调切换按钮，防止误把日志目录改成 Genesis 安装目录
@@ -225,7 +220,7 @@ class _RecorderDialog(BaseToolDialog):
         title = QLabel("实时采集监控", card)
         title.setProperty("role", "sectionTitle")
         self.metrics_label = QLabel("时长 00:00 · 有效指令 0 条 · 备注 0 条", card)
-        self.metrics_label.setProperty("badge", "neutral")
+        self.metrics_label.setProperty("badge", "monoNeutral")
         top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.metrics_label, 0, Qt.AlignVCenter)
@@ -292,11 +287,17 @@ class _RecorderDialog(BaseToolDialog):
     def _on_toggle_log_editor(self) -> None:
         self._set_log_editor_expanded(not self._log_editor_expanded)
 
+    def _fit_height_keep_width(self) -> None:
+        w = max(self.width(), 560)
+        if self.layout() is not None:
+            self.layout().activate()
+        self.resize(w, self.sizeHint().height())
+
     def _set_log_editor_expanded(self, expanded: bool) -> None:
         self._log_editor_expanded = expanded
         self.log_editor_row.setVisible(expanded)
         self.btn_toggle_log_dir.setText("收起" if expanded else "修改目录")
-        self.adjustSize()
+        self._fit_height_keep_width()
 
     def _on_reset_log_dir(self) -> None:
         if not self._default_log_dir:
@@ -343,7 +344,8 @@ class _RecorderDialog(BaseToolDialog):
             self.state_badge.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
                 f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.badge}px;"
-                f"padding: 3px 8px; font-size: {FONTS.small_size}px; font-weight: 700;"
+                f"padding: 3px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"font-size: {FONTS.small_size}px; font-weight: 700;"
             )
             if snap.recent_commands:
                 lines = [f"› {cmd}" for cmd in snap.recent_commands[-3:]]
@@ -480,7 +482,7 @@ class _RecorderDialog(BaseToolDialog):
             "点击右侧「打开目录」即可直接把压缩包发给工程开发人员。",
             result.zip_path or result.output_dir,
         )
-        self.adjustSize()
+        self._fit_height_keep_width()
 
     def _on_discard(self) -> None:
         if not self._recording or self._busy:
