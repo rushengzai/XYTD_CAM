@@ -1,11 +1,13 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgContext, MakeDwgRequest, MakeDwgResult, MakeDwgServiceProtocol,
+    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, MakeDwgServiceProtocol,
 )
 
 
@@ -27,6 +29,7 @@ class FakeGenesis(GenesisClient):
             "gROWside": ["top", "", "bottom"],
         }
         self.errors = {}
+        self.export_names = ()
         self.list_steps_error = None
         self.get_active_context = Mock(side_effect=RuntimeError("未检测到当前打开的编辑器窗口"))
 
@@ -41,6 +44,9 @@ class FakeGenesis(GenesisClient):
             self.special_layers.remove(params["layer"])
         elif command in ("create_layer", "sel_copy_other"):
             self.special_layers.add(params.get("layer") or params["target_layer"])
+        elif command == "output":
+            for filename in self.export_names:
+                (Path(params["dir_path"]) / filename).write_bytes(filename.encode("ascii"))
         return "0", ""
 
     def aux(self, command, **params):
@@ -81,6 +87,67 @@ class MakeDwgTests(unittest.TestCase):
 
     def generate(self, *names):
         return self.service.run(MakeDwgRequest("JobX", "edit", names))
+
+    def test_export_dwg_uses_recorded_commands_and_archives_to_dwg(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch).absolute()
+            target = root / "中文料号" / "2S43556A0"
+            self.cam.special_layers.add("edit-dwg")
+            self.cam.export_names = ("EDIT-DWG.DXF", "other.dxf")
+            with patch.dict(os.environ, {"TEMP": str(root)}):
+                result = self.service.export_dwg(MakeDwgExportRequest("2S43556A0", "edit", "edit-dwg", str(target)))
+            self.assertTrue(result.ok, result.message)
+            expected = target / "A0" / "DWG" / "edit-dwg.dxf"
+            self.assertEqual(result.output_dir, expected.parent.as_posix())
+            self.assertEqual(result.exported_file, expected.as_posix())
+            self.assertEqual(result.sorted_paths, (expected.as_posix(),))
+            self.assertEqual(expected.read_bytes(), b"EDIT-DWG.DXF")
+            self.assertFalse((target / "A0" / "JG").exists())
+
+            commands = [(name, params) for name, params in self.cam.calls if name != "info"]
+            self.assertEqual([name for name, _ in commands],
+                             ["open_entity", "output_layer_reset", "output_layer_set", "output"])
+            self.assertEqual(commands[2][1], dict(
+                layer="edit-dwg", angle=0, mirror="no", x_scale=1, y_scale=1, comp=0,
+                polarity="positive", setupfile="", setupfiletmp="", line_units="inch", gscl_file="", step_scale="no",
+            ))
+            output_args = dict(commands[3][1])
+            staging = Path(output_args.pop("dir_path"))
+            self.assertEqual(staging.parent, root)
+            self.assertFalse(staging.exists())
+            self.assertEqual(output_args, dict(
+                job="2S43556A0", step="edit", format="DXF", prefix="", suffix=".dxf",
+                break_sr="yes", break_symbols="yes", break_arc="no", scale_mode="all",
+                surface_mode="fill", min_brush=1, units="mm", x_anchor=0, y_anchor=0, x_offset=0, y_offset=0,
+                line_units="inch", override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
+                pad_outline="no", output_files="multiple", file_ver="autocad2002",
+            ))
+
+    def test_export_dwg_direct_uses_only_changed_file_and_canonical_name(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            target = Path(scratch).absolute()
+            self.cam.special_layers.add("drawing")
+            self.cam.export_names = ("generated.dxf",)
+            (target / "drawing.dxf").write_bytes(b"old export")
+            (target / "edit-dwg.dxf").write_bytes(b"old single drawing")
+            result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "drawing", str(target), False))
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual(result.output_dir, target.as_posix())
+            self.assertEqual(result.exported_file, (target / "edit-dwg.dxf").as_posix())
+            self.assertEqual(result.sorted_paths, ())
+            self.assertEqual((target / "edit-dwg.dxf").read_bytes(), b"generated.dxf")
+            self.assertEqual((target / "drawing.dxf").read_bytes(), b"old export")
+            self.assertFalse((target / "generated.dxf").exists())
+
+    def test_export_dwg_rejects_missing_layer_and_step_before_staging(self):
+        for step, message in (("edit", "缺少单体图层"), ("unknown", "不存在 Step")):
+            with self.subTest(step=step), patch("xytd_cam.modules.makedwg.genesis_staging_dir") as staging:
+                result = self.service.export_dwg(MakeDwgExportRequest("JobX", step, "edit-dwg", "output"))
+                self.assertFalse(result.ok)
+                self.assertIn(message, result.message)
+                self.assertEqual(self.cam.params("open_entity"), [])
+                self.assertEqual(self.cam.params("output"), [])
+                staging.assert_not_called()
 
     def test_context_contract_order_and_matrix_defaults(self):
         self.assertIn(MakeDwgServiceProtocol, type(self.service).__mro__)

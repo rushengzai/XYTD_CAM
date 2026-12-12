@@ -353,6 +353,60 @@ class OutputGerberTests(unittest.TestCase):
         ])
         self.assertEqual(self.client.do_info.call_count, 2)
 
+    def test_clean_netlist_precedes_staged_gerber_delivery(self):
+        job = "2S43556A0"
+        target = self.target / "中文料号" / job
+        filename = f"{job}-gto.gbr"
+        request = replace(self.request, job=job, output_dir=str(target), prefix=f"{job}-",
+                          layers=(GerberLayerOption("gto"),), netlist_check=True)
+        for auto_sort in (True, False):
+            with self.subTest(auto_sort=auto_sort):
+                self._mock_netlist_report(CLEAN_REPORT.encode("utf-8"))
+                netlist_reply = self.client.com.side_effect
+                staging_dirs = []
+
+                def reply(command, **params):
+                    if command == "output":
+                        staging = Path(params["dir_path"])
+                        staging_dirs.append(staging)
+                        (staging / (params["prefix"] + "gto" + params["suffix"])).write_bytes(b"Gerber")
+                        return "0", ""
+                    return netlist_reply(command, **params)
+
+                self.client.com.side_effect = reply
+                with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
+                    result = self.service.run(replace(request, auto_sort=auto_sort))
+                self.assertTrue(result.ok, result.message)
+                folder = target / "A0" if auto_sort else target
+                paths = (
+                    folder / "飞针资料" / "生产稿" / filename, folder / "GERBER" / "激光晒网" / filename,
+                ) if auto_sort else (target / filename,)
+                self.assertEqual(result.output_dir, folder.as_posix())
+                self.assertEqual(result.exported_files, (filename,))
+                self.assertEqual(result.sorted_paths, tuple(path.as_posix() for path in paths))
+                for path in paths:
+                    self.assertEqual(path.read_bytes(), b"Gerber")
+                directory, = staging_dirs
+                self.assertEqual(directory.parent, self.target.parent)
+                self.assertFalse(directory.exists())
+                commands = [entry.args[0] for entry in self.client.com.call_args_list]
+                self.assertLess(commands.index("netlist_save_compare_results"), commands.index("output"))
+
+    def test_shorted_netlist_never_stages_or_sorts_gerber(self):
+        target = self.target / "中文料号" / "2S43556A0"
+        self._mock_netlist_report(SHORTED_REPORT.encode("utf-8"))
+        with patch("xytd_cam.modules.output_gerber.genesis_staging_dir") as staging, \
+                patch("xytd_cam.modules.output_gerber.sort_exported_files") as sorter:
+            result = self.service.run(replace(self.request, output_dir=str(target), auto_sort=True, netlist_check=True))
+        self.assertFalse(result.ok)
+        self.assertTrue(result.netlist_report.has_defects)
+        self.assertEqual(result.exported_files, ())
+        self.assertEqual(result.sorted_paths, ())
+        self.assertFalse(target.exists())
+        self.assertNotIn("output", [entry.args[0] for entry in self.client.com.call_args_list])
+        staging.assert_not_called()
+        sorter.assert_not_called()
+
     def test_shorted_or_broken_netlist_blocks_export_and_keeps_highlight_open(self):
         for text, short_count, broken_count in ((SHORTED_REPORT, 3, 0), (BROKEN_REPORT, 0, 1)):
             with self.subTest(short_count=short_count, broken_count=broken_count):

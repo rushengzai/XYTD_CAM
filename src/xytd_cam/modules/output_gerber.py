@@ -7,10 +7,12 @@ import math
 import os
 import re
 import tempfile
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from xytd_cam.core.export_sorter import genesis_staging_dir, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
@@ -206,8 +208,7 @@ class OutputGerberService(OutputGerberServiceProtocol):
                 return OutputGerberResult(False, message=f"图层 {option.name} 的涨缩系数必须为有限正数。")
 
         target = Path(directory)
-        dir_path = target.as_posix().rstrip("/")
-        output_dir = f"{dir_path}/"
+        output_dir = target.as_posix().rstrip("/") + "/"
         base_suffix = request.suffix.strip() or ".gbr"
         if request.netlist_check:
             ref_step, cur_step = request.netlist_ref_step.strip(), request.netlist_cur_step.strip()
@@ -217,39 +218,53 @@ class OutputGerberService(OutputGerberServiceProtocol):
                 return OutputGerberResult(False, output_dir, message="网络检测的参考和目标 Step 不能相同。")
 
         report = None
+        sorted_paths: Tuple[str, ...] = ()
         try:
-            if not request.netlist_check:
-                target.mkdir(parents=True, exist_ok=True)
-                snapshot = _snapshot(target, base_suffix)
-            steps = self._client.list_steps(job)
-            if request.netlist_check:
-                if ref_step not in steps:
-                    return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在参考 Step {ref_step}。")
-                if cur_step not in steps:
-                    return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在目标 Step {cur_step}。")
-            if step not in steps:
-                return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
-            available = {layer.name for layer in self._client.list_layers(job)}
-            missing = [option.name for option in request.layers if option.name not in available]
-            if missing:
-                return OutputGerberResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
+            with ExitStack() as stack:
+                if not request.netlist_check:
+                    export_dir, staged = stack.enter_context(
+                        genesis_staging_dir(target, auto_sort=request.auto_sort),
+                    )
+                    snapshot = _snapshot(export_dir, base_suffix)
+                steps = self._client.list_steps(job)
+                if request.netlist_check:
+                    if ref_step not in steps:
+                        return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在参考 Step {ref_step}。")
+                    if cur_step not in steps:
+                        return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在目标 Step {cur_step}。")
+                if step not in steps:
+                    return OutputGerberResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
+                available = {layer.name for layer in self._client.list_layers(job)}
+                missing = [option.name for option in request.layers if option.name not in available]
+                if missing:
+                    return OutputGerberResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
 
-            if request.netlist_check:
-                report = self._check_netlist(job, ref_step, cur_step)
-                if report.has_defects:
-                    page = "已在 Genesis 打开比对页" if report.genesis_page_opened else "未能显示 Genesis 比对高亮"
-                    message = f"网络检测阻断 GBR 导出：短路 {report.short_count} 处，开路 {report.broken_count} 处。{page}。"
-                    return OutputGerberResult(False, output_dir, message=message, netlist_report=report)
-                target.mkdir(parents=True, exist_ok=True)
-                snapshot = _snapshot(target, base_suffix)
+                if request.netlist_check:
+                    report = self._check_netlist(job, ref_step, cur_step)
+                    if report.has_defects:
+                        page = "已在 Genesis 打开比对页" if report.genesis_page_opened else "未能显示 Genesis 比对高亮"
+                        message = f"网络检测阻断 GBR 导出：短路 {report.short_count} 处，开路 {report.broken_count} 处。{page}。"
+                        return OutputGerberResult(False, output_dir, message=message, netlist_report=report)
+                    export_dir, staged = stack.enter_context(
+                        genesis_staging_dir(target, auto_sort=request.auto_sort),
+                    )
+                    snapshot = _snapshot(export_dir, base_suffix)
 
-            self._client.open_step(job, step)
-            with self._client.metric_units():
-                self._export(job, step, dir_path, base_suffix, request)
-            files = tuple(sorted(name for name, state in _snapshot(target, base_suffix).items()
-                                 if snapshot.get(name) != state))
+                self._client.open_step(job, step)
+                with self._client.metric_units():
+                    self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)
+                files = tuple(sorted(name for name, state in _snapshot(export_dir, base_suffix).items()
+                                     if snapshot.get(name) != state))
+                if staged:
+                    if not files:
+                        raise RuntimeError("未找到本次导出的 GBR 文件。")
+                    result = sort_exported_files(tuple(export_dir / name for name in files), job=job,
+                                                 selected_dir=target, kind="gbr", auto_sort=request.auto_sort)
+                    output_dir, sorted_paths = result.base_dir, result.target_paths
+                    files = tuple(dict.fromkeys(Path(path).name for path in sorted_paths))
         except (OSError, RuntimeError) as exc:
             logger.exception("GBR 导出失败，工单 %s，Step %s", job, step)
             return OutputGerberResult(False, output_dir, message=f"GBR 导出失败：{exc}", netlist_report=report)
         message = "GBR 导出完成（网络检测通过）" if report is not None else "GBR 导出完成"
-        return OutputGerberResult(True, output_dir, files, message, netlist_report=report)
+        return OutputGerberResult(True, output_dir, files, message, netlist_report=report,
+                                  sorted_paths=sorted_paths)

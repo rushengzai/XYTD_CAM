@@ -6,9 +6,11 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
+from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules.output_dxf import is_scale_active
 from xytd_cam.ui.contracts import OutputDrlContext, OutputDrlRequest, OutputDrlResult, OutputDrlServiceProtocol
 
 logger = logging.getLogger(__name__)
@@ -28,15 +30,6 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
     if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
         return f"{prefix}.DRL"
     return f"{prefix}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
-
-
-def _snapshot(directory: Path) -> Dict[str, Tuple[int, int]]:
-    files = {}
-    for path in directory.iterdir():
-        if path.suffix.casefold() == ".drl" and path.is_file():
-            stat = path.stat()
-            files[path.name] = (stat.st_mtime_ns, stat.st_size)
-    return files
 
 
 class OutputDrlService(OutputDrlServiceProtocol):
@@ -118,11 +111,11 @@ class OutputDrlService(OutputDrlServiceProtocol):
             return OutputDrlResult(False, message="所选图层与临时钻孔层名冲突。")
 
         target = Path(directory)
-        dir_path = target.as_posix().rstrip("/")
-        output_dir = f"{dir_path}/"
+        output_dir = target.as_posix().rstrip("/") + "/"
         errors: List[str] = []
         failure = ""
         files: Tuple[str, ...] = ()
+        sorted_paths: Tuple[str, ...] = ()
         try:
             if step not in self._client.list_steps(job):
                 return OutputDrlResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
@@ -130,22 +123,36 @@ class OutputDrlService(OutputDrlServiceProtocol):
             missing = [layer for layer in request.layers if layer not in available]
             if missing:
                 return OutputDrlResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
-            target.mkdir(parents=True, exist_ok=True)
-            previous = _snapshot(target)
-            self._client.open_step(job, step)
-            original_units = self._client.get_units()
-            try:
-                if original_units != "inch":
-                    self._client.checked_com("units", type="inch")
-                for layer in request.layers:
-                    self._export_layer(job, step, layer, dir_path, request, errors, stale=f"{layer}_" in available)
-                    available.discard(f"{layer}_")
-                    if errors:
-                        break
-                files = tuple(sorted(name for name, state in _snapshot(target).items() if previous.get(name) != state))
-            finally:
-                if original_units != "inch":
-                    self._cleanup(errors, "恢复毫米单位", self._client.checked_com, "units", type="mm")
+            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
+                dir_path = export_dir.as_posix().rstrip("/")
+                previous = snapshot_export_files(export_dir, ".drl")
+                self._client.open_step(job, step)
+                original_units = self._client.get_units()
+                try:
+                    if original_units != "inch":
+                        self._client.checked_com("units", type="inch")
+                    for layer in request.layers:
+                        self._export_layer(job, step, layer, dir_path, request, errors, stale=f"{layer}_" in available)
+                        available.discard(f"{layer}_")
+                        if errors:
+                            break
+                    exported = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".drl").items()
+                                            if previous.get(name) != state))
+                finally:
+                    if original_units != "inch":
+                        self._cleanup(errors, "恢复毫米单位", self._client.checked_com, "units", type="mm")
+                if staged and not errors:
+                    if not exported:
+                        raise RuntimeError("未找到本次导出的钻带文件。")
+                    result = sort_exported_files(
+                        tuple(export_dir / name for name in exported), job=job, selected_dir=target,
+                        kind="drl", auto_sort=request.auto_sort,
+                        drl_is_scaled=is_scale_active(request.x_scale, request.y_scale),
+                    )
+                    output_dir, sorted_paths = result.base_dir, result.target_paths
+                    files = tuple(Path(path).name for path in sorted_paths)
+                elif not staged:
+                    files = exported
         except (OSError, RuntimeError) as exc:
             logger.exception("钻带导出失败，工单 %s，Step %s", job, step)
             failure = f"钻带导出失败：{exc}"
@@ -154,4 +161,4 @@ class OutputDrlService(OutputDrlServiceProtocol):
             failure = f"{failure}\n{cleanup}" if failure else cleanup
         if failure:
             return OutputDrlResult(False, output_dir, files, failure)
-        return OutputDrlResult(True, output_dir, files, "钻带导出完成")
+        return OutputDrlResult(True, output_dir, files, "钻带导出完成", sorted_paths)

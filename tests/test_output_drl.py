@@ -74,6 +74,32 @@ class OutputDrlTests(unittest.TestCase):
         self.service = OutputDrlService(self.genesis)
         self.request = OutputDrlRequest("JobX", "pnl", str(self.target), ("f01",))
 
+    def test_staged_drl_routes_by_request_scale_even_without_filename_marker(self):
+        job = "2S43556A0"
+        target = self.target / "中文料号" / job
+        filename = f"{job} F01_.DRL"
+        with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
+            for auto_sort, scale, folder in (
+                (True, 1.0, target / "A0" / "DRL" / "一比一"),
+                (True, 0.99999995, target / "A0" / "DRL"),
+                (False, 1.0, target),
+            ):
+                with self.subTest(auto_sort=auto_sort, x_scale=scale):
+                    self.genesis.calls.com.reset_mock()
+                    request = replace(self.request, job=job, output_dir=str(target), x_scale=scale, auto_sort=auto_sort)
+                    result = self.service.run(request)
+                    self.assertTrue(result.ok, result.message)
+                    path = folder / filename
+                    self.assertEqual(result.output_dir, folder.as_posix())
+                    self.assertEqual(result.exported_files, (filename,))
+                    self.assertEqual(result.sorted_paths, (path.as_posix(),))
+                    self.assertEqual(path.read_bytes(), b"M48\nM30\n")
+                    output, = (entry for entry in self.genesis.calls.com.call_args_list
+                               if entry.args[0] == "ncd_ncf_export")
+                    staging = Path(output.kwargs["dir"])
+                    self.assertEqual(staging.parent, self.target.parent)
+                    self.assertFalse(staging.exists())
+
     def test_default_directory_and_filename_formats(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(default_job_drill_dir(" 2s43456a0 "), "D:/job/2S43456A0/2S43456A0_DRILL/")
