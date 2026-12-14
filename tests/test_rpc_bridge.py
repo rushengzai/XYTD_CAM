@@ -13,7 +13,10 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import EndholeRequest, GoldAreaRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest
+from xytd_cam.ui.contracts import (
+    EndholeRequest, GoldAreaRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
+    SlotAddOneRequest,
+)
 
 
 def rpc_paths(params):
@@ -138,13 +141,14 @@ class GenesisRpcBridgeTests(unittest.TestCase):
                 self.assert_rpc_error(code, message)
 
     def test_gateway_status_without_response(self):
-        for status, code, message in (
-            (13, "gateway_busy", "状态码 13.*invalid"),
-            (0, "protocol_error", "未写入 RPC 响应"),
-        ):
-            with self.subTest(status=status):
-                self.gateway.run_script.return_value = (status, "invalid")
-                self.assert_rpc_error(code, message)
+        self.gateway.run_script.return_value = (13, "invalid")
+        self.assert_rpc_error("gateway_busy", "状态码 13.*invalid")
+
+    def test_missing_response_is_protocol_error_after_one_read(self):
+        self.gateway.run_script.return_value = (0, "")
+        with patch.object(Path, "read_text", side_effect=FileNotFoundError) as read_response:
+            self.assert_rpc_error("protocol_error", "^统一执行器未写入 RPC 响应。$", timeout=0.1)
+        read_response.assert_called_once_with(encoding="utf-8")
 
     def test_remote_error_has_priority_over_gateway_status(self):
         for status in (0, 13):
@@ -252,7 +256,8 @@ class RpcProxyTests(unittest.TestCase):
         request = MakeDwgRequest("job", "pnl", ("ct",))
         no_step = ("makedwg", "fengbian_2l", "fengbian_4l", "output_tgz", "output_dxf", "output_gerber",
                    "output_drl", "endhole")
-        step_aware = ("align_frame", "add_mark_smt", "stretch_edge")
+        step_aware = ("align_frame", "add_mark_smt", "stretch_edge",
+                      "netlist_compare", "delete_dup_hole", "line_check")
         for tool in no_step + step_aware:
             with self.subTest(tool=tool):
                 proxy = create_rpc_service(tool, bridge)
@@ -285,18 +290,29 @@ class RpcProxyTests(unittest.TestCase):
         self.assertIs(endhole.apply(request=endhole_request), bridge.call.return_value)
         bridge.call.assert_called_with("endhole", "apply", (endhole_request,))
 
-    def test_gold_area_proxy_forwards_load_context_and_compute(self):
+    def test_gold_area_and_slot_proxies_forward_only_their_protocol_methods(self):
         bridge = Mock(spec=GenesisRpcBridge)
-        proxy = create_rpc_service("gold_area", bridge)
-        request = GoldAreaRequest("job", "pnl")
-
-        self.assertIs(proxy.load_context(), bridge.call.return_value)
-        bridge.call.assert_called_with("gold_area", "load_context")
-        self.assertIs(proxy.load_context("pnl"), bridge.call.return_value)
-        bridge.call.assert_called_with("gold_area", "load_context", kwargs={"step": "pnl"})
-        self.assertIs(proxy.compute(request), bridge.call.return_value)
-        bridge.call.assert_called_with("gold_area", "compute", (request,))
-        self.assertFalse(hasattr(proxy, "run"))
+        gold = create_rpc_service("gold_area", bridge)
+        slot = create_rpc_service("slot_add_one", bridge)
+        for tool_id, proxy, methods in (
+            ("gold_area", gold, {"load_context", "compute"}),
+            ("slot_add_one", slot, {"load_context", "load_tools", "apply"}),
+        ):
+            with self.subTest(tool=tool_id):
+                self.assertIsInstance(proxy, RpcServiceProxy)
+                self.assertEqual({name for name in dir(proxy) if not name.startswith("_")}, methods)
+                self.assertIs(proxy.load_context(), bridge.call.return_value)
+                bridge.call.assert_called_with(tool_id, "load_context")
+                self.assertIs(proxy.load_context(step="PNL"), bridge.call.return_value)
+                bridge.call.assert_called_with(tool_id, "load_context", kwargs={"step": "PNL"})
+        gold_request = GoldAreaRequest("job", "PNL")
+        self.assertIs(gold.compute(gold_request), bridge.call.return_value)
+        bridge.call.assert_called_with("gold_area", "compute", (gold_request,))
+        self.assertIs(slot.load_tools(job="job", step="PNL", layer="drl"), bridge.call.return_value)
+        bridge.call.assert_called_with("slot_add_one", "load_tools", ("job", "PNL", "drl"))
+        slot_request = SlotAddOneRequest("job", "PNL", ("drl",))
+        self.assertIs(slot.apply(slot_request), bridge.call.return_value)
+        bridge.call.assert_called_with("slot_add_one", "apply", (slot_request,))
 
     def test_factory_rejects_unknown_tool(self):
         with self.assertRaisesRegex(ValueError, "未知.*recorder"):

@@ -63,6 +63,35 @@
     - 拼板包含由源 Step 旋转或翻转派生的从属 Step（系统属性 `.rotated_of` / `.flipped_of` 非空，如 `edit_rot10`）时：若从属 Step 处于过期未同步状态，执行 `COM output` 报 **`48025`**（`Dependent step error`）；若直接对从属 Step 写临时层（如 `sel_copy_other` / `flatten_layer`），报 **`40025`**（`Changing a dependent entity is not allowed`）。
     - **正确写法**：统一调用 `GenesisClient.resolve_dependent_steps()` 与 `sync_dependent_steps()`（按源在前的拓扑序执行 `COM update_dependent_step,job=<job>,step=<dep>`）；DXF 轮廓预处理绝不直接编辑从属 Step，而是改对其源 Step（如 `edit`）预处理后再调用 `update_dependent_step` 将临时轮廓层精准旋转投影到从属 Step，删完临时层后再次同步不留过期态。
 
+13. **`COM script_run` 的执行器必须直传 `.exe`，中间套 `.csh` 会切断 COM 管道**（实机血泪：`V1.27 → V1.28 → V1.29`）
+    - **正确写法（V1.29 定稿）**：`COM script_run,name=<执行器 exe>,params=<params>` 直传。`script_run` 会把被调进程的 **stdin/stdout 直接接到 Genesis 的 COM 通道**，执行器就是靠这条管道收发 `@%#%@` 协议；实机复测 `D:/XYTD_CAM/XYTD_Runner.exe --rpc a.json b.json` 返回 `0`，`load_context` 正常读到 `2p43217a0/edit`。
+    - **反向教训（V1.28 的错误修复）**：曾把执行器包一层 `.csh`（`"<exe>" <params> >&! /dev/null &` + `exit 0`）来绕 `10004`。结果子进程继承到的是 **csh 的重定向句柄（`/dev/null` 与文件）而不是 Genesis 管道**，所有 `COM` 请求立刻 `EOF`，`get_active_context()` 被兜底成「未检测到当前打开的编辑器窗口」，**13 个功能全部打不开**——这是比 `10004` 严重得多的故障，切勿再犯。
+    - **`10004` 的真实语义**：`script_run` 的脚本执行失败码（`exit 7` 的 csh 也返回 `10004`；`/c/...` 形式返回 `10003`），与「传的是不是 exe」无因果关系。遇到 `10004` 先查 Genesis 是否被未关闭的交互弹窗占住、执行器路径/参数是否可执行，**不要改启动方式**。
+    - **不要用 csh 前台/后台拉起执行器**：无重定向的后台 `&` 会让 Genesis 单线程等在被调进程上而互锁（实测 `get.exe` 直接 `Not Responding`，需杀掉子进程才恢复），带重定向又会切断管道。两条路都不可行。
+    - **`rpc_bridge` 保留轮询**：`GenesisRpcBridge._exchange()` 以 `_POLL_INTERVAL=0.05s` 轮询响应文件（执行器 `.tmp + os.replace` 原子写），`status == 0` 无响应判 `timeout`、`status != 0` 无响应判 `gateway_busy`。
+
+14. **`chklist_cupd` 的 `params` 必须整体再套一层括号，否则 `58010`**（实机血泪：`V1.30 → V1.31 → V1.32`）
+    - **现象**：`chklist_single,show=no,action=valor_dfm_nfpr` 返回 `0`，紧接的 `chklist_cupd,params=(pp_layer=…)(pp_delete=…)…,mode=regular,nact=1,chklist=valor_dfm_nfpr` 返回 **`58010`**。
+    - **正确写法**：`params=((pp_layer=.affected)(pp_delete=Duplicate)…(pp_remove_mark=Remove))`——**整体多一层外层括号**。参数组是一个 list，`(a)(b)(c)` 不合法，`((a)(b)(c))` 才合法。
+    - **实测对照（同一会话、同一检查表名）**：单括号 → `58010`；双括号 → `0`；与两条命令的间隔时间无关（0 ms / 2 s 都一样）。
+    - **错误诊断记录**：曾误判为「`chklist_single` 异步开窗、动作未注册」，据此加了 0.2s×30 次重试（V1.31），全部失败并让 COM 管道报 `[Errno 22] Invalid argument`（Genesis 在返回错误码后关闭 `script_run` 管道，后续命令与收尾全部不可用）。**教训：`58010` 先怀疑参数串格式，不要靠重试和 sleep 掩盖；一次失败就不要在同一会话里反复重发。**
+    - **附带红线**：`chklist_*` 序列中途抛错必须收尾——`chklist_close,mode=hide` + `affected_layer,affected=no` + 删 `+++` 临时层（收尾命令仍可能因管道已断而失败，此时应在结果里如实回报）。
+
+15. **`chklist_res_exp` 必须在 `chklist_res_show` 之后，否则 `58001`**（实机血泪：`V1.36 → V1.37`）
+    - **现象**：`chklist_run,area=profile` 返回 `0`，紧接着 `chklist_res_exp,source=report,dest=file,fname=xytd_line_check_205457.rpt` 返回 **`58001`**；随后 `chklist_close`、`info`（复核图层）全部 `[Errno 22] Invalid argument`。
+    - **根因**：结果必须先由 `chklist_res_show` 打开成「结果窗口」，action 的 report 才处于可导出状态。录制里 `chklist_run` 与 `chklist_res_show` 之间隔了 2.2 秒，正是等结果落地。
+    - **正确顺序**：`chklist_run` → **`chklist_res_show`** → 逐层 `feat_hist_open/close` → **`chklist_res_exp`** → `chklist_close`。
+    - **报告落盘目录**：帮助文档写 `fname` 落在 `/genesis/tmp`（`C:/genesis/tmp`），但现场 Genesis 的临时文件实际都写在 `C:/genesis/share/tmp`——**两个目录都要兜底查找**，否则导出成功也读不到内容。
+    - **失败兜底**：`58001` 会连带关掉管道，所以导出必须 try/except 包裹并当作「非致命」处理：结果窗口已打开可人工看，线宽仍能从 features 的 D 码表（纯文件 IO，不依赖管道）取到，检查表照常关。
+    - **通用教训**：`58xxx` 段是 `chklist` 模块错误码，**先查参数与调用顺序**；任何一条命令返回错误码后，同一会话里后续命令都会失效，不要重试。
+
+16. **读层数据要认「数据根」，不能拿 `GENESIS_EDIR` 直接拼**（实机血泪：`V1.41 → V1.42`，线宽报 0.045）
+    - **现象**：线宽走「读 features 的 D 码」分支时永远拿不到值（日志 `未找到 gtl 的 features 文件`），退回结果窗口的 `Conductor width`，报出 **0.045 mm**；同一界面特征直方图 Lines List 最小是 `r2.754 = 0.070 mm`。
+    - **根因一（路径）**：`GENESIS_EDIR` 指的是**程序目录** `C:/genesis/e105`，数据根是上一级 `C:/genesis`（`fw/jobs` 在这里）。用 `GENESIS_EDIR` 拼会得到 `C:/genesis/e105/fw/jobs/...`，永远不存在。
+    - **根因二（层目录）**：同一层可能有两份目录——`layers/gtl`（当前，符号已是补偿后 `r2.754`）与 `layers/1.gtl`（旧的 `<矩阵行>.<层名>`，符号是 `r2.36`）。读到旧的就会误以为「features 是补偿前值」，进而错判口径。**先取同名目录；只有带前缀的目录时取最新修改的那个**。
+    - **根因三（字段）**：features 行尾的 `<dcode>` 是**孔径 D 码编号**，符号索引在中间：线段第 6 列、圆弧第 8 列。按行尾数字取符号会算出完全不同的线宽。
+    - **口径结论**：`Conductor width` 分类第一处测量（实测 45.07 micron / 4826 处）与 Lines List 最小值对不上，**不能当最小线宽**；最小线宽 = 全部线路层 Lines List 的最小 D 码，跨层取最小。
+
 ---
 
 ## 4. 厂内标准层名语义对照（严禁再用“防焊”）

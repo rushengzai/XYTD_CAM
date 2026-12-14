@@ -1,4 +1,4 @@
-# 行为规格卡：钻带输出（OutputDrl V1.0）
+# 行为规格卡：钻带输出（OutputDrl V1.8）
 
 - **对标旧脚本**：`C:\Genesis\AutoCAM.LT\OutPutDrl.LT.exe`
 - **日志取证**（15 份跨料号、跨钻孔层历史日志实锤）：
@@ -21,8 +21,19 @@
 
 ---
 
+## 1.5 导出前的「删除重孔」前置（V1.9，默认必执行，无开关，只动所选层）
+1. 顺序固定：`edit` → `pnl`（`DEDUP_STEPS`）。工单里没有的 Step 记一条「工单无此 Step，跳过删除重孔」并继续。
+2. 每个 Step 先 `open_entity` 打开，再按矩阵 `gROWlayer_type=drill` 取该 Step 的钻孔层。
+3. **参与层 = `request.layers` ∩ 该 Step 钻孔层**：只处理用户勾选要导出的层，未勾选的钻孔层一律不碰（V1.34 曾误用全部钻孔层，导致只勾 `f01` 时 `1.txt` 也被删）。交集为空时记「所选图层无钻孔层，跳过删除重孔」，导出照常进行。
+4. 逐 Step 调用 `DeleteDupHoleService.run(job, step, 参与层)`，与「钻孔处理 → 删除重孔」完全同一套实现（`affected_layer` → `clear_layers` → `chklist_single` → `chklist_cupd` → `chklist_run` → 收尾清 `+++`）。
+5. **fail-closed**：任一 Step 删除重孔失败（非零状态码 / 通信异常）立即返回失败，**不创建输出目录、不导出任何钻带**，回显里带上已完成步骤与失败原因。
+6. 成功后把「`<step>：<层列表> 已删除重孔`」追加到结果消息，便于现场核对跑了哪些层。
+7. 只清重孔，不改图层名、不改矩阵结构，因此不影响后续 `snapshot_export_files` 的差集判断。
+
+---
+
 ## 2. 点击「导出钻带」后的执行步骤（`run`）
-1. 参数校验：
+1. 参数校验（`step` 是否存在、所选层是否存在、层名是否与 `<L>_` 冲突）——**校验通过才进入删除重孔前置**：
    - `job`、`step`、`output_dir`、`machine`、`layers` 非空；
    - `x_scale > 0`、`y_scale > 0` 且均为有限浮点数；`angle` 在 `(0, 90, 180, 270)` 中；
    - 校验目标 Step 存在与所选全部层存在；检查所选层名不与 `<L>_` 临时层冲突。

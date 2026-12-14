@@ -1,10 +1,10 @@
-"""算金面积前端窗体：顶栏 STEP + 一个「计算面积」按钮 + 一个大号面积数字。"""
+"""沉镀金面积计算前端窗体：顶栏 STEP + 一个「计算面积」按钮 + 一个大号面积数字。"""
 
 from __future__ import annotations
 
 import os
 import sys
-from typing import Optional, Sequence
+from typing import Optional
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
@@ -41,13 +41,15 @@ __all__ = [
 ]
 
 _RULE_TEXT = (
-    "口径：gtl 由 ct 开窗 + gbl 由 cb 开窗，正反面取并集；孔计入、不扣铣槽、不按金厚折算。"
-    "结果以 dm² 显示（括号内附 mm²），计算完成后不在料号内保留任何临时图层。"
+    "口径：只能在 PNL 中把 ct/cb 填铜拍平成 ct-/cb-（两层各跑一次 sel_cut_data），"
+    "再按 gtl 由 ct- 开窗 + gbl 由 cb- 开窗取并集；孔计入、不扣铣槽、不按金厚折算。"
+    "填铜前先把选中/影响层锁定为目标拍平层，只改 CT/CB 临时层、绝不碰 GTL/GBL 线路；"
+    "面积出来后自动删除本次新增的辅助层，零残留。"
 )
 
 
 class _GoldAreaDialog(BaseToolDialog):
-    """算金面积对话框：单次、当前 Step、只报一个总面积数字。"""
+    """沉镀金面积计算对话框：单次、当前 Step、只报一个总面积数字。"""
 
     def __init__(
         self,
@@ -55,7 +57,7 @@ class _GoldAreaDialog(BaseToolDialog):
         context: GoldAreaContext,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__("算金面积", parent, version=module_version("gold_area"))
+        super().__init__("沉镀金面积计算", parent, version=module_version("gold_area"))
         self._service = service
         self._context = context
         self._has_result = False
@@ -80,7 +82,7 @@ class _GoldAreaDialog(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "算金面积",
+            "沉镀金面积计算",
             "阻焊开窗露铜总面积 · 与 Genesis exposed_area 同口径",
             self._context.job,
             step=self._context.step,
@@ -167,11 +169,11 @@ class _GoldAreaDialog(BaseToolDialog):
         elif self._context.error_message:
             text, color = self._context.error_message, COLORS.status_danger_fg
         elif not self._context.pnl_available:
-            text, color = "未找到整板 pnl，按当前 Step 计算。", COLORS.status_warn_fg
+            text, color = "未找到 PNL Step，按当前 Step 计算。", COLORS.status_warn_fg
         elif step.lower() != "pnl":
-            text, color = f"当前按 {step} 计算（料号含整板 pnl，可切换）。", COLORS.text_secondary
+            text, color = f"当前按 {step} 计算（料号含 PNL，可切换）。", COLORS.text_secondary
         else:
-            text, color = "当前按整板 pnl 计算。", COLORS.text_secondary
+            text, color = "当前按 PNL 计算：ct→ct-、cb→cb- 各填一次铜再取面积（只改 CT/CB，不碰 GTL/GBL）。", COLORS.text_secondary
         self.step_hint_label.setText(text)
         self.step_hint_label.setStyleSheet(
             f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
@@ -213,21 +215,6 @@ class _GoldAreaDialog(BaseToolDialog):
         else:
             self._reset_display("等待计算…")
 
-    def _sync_step_combo(self, steps: Sequence[str], target_step: str) -> None:
-        if self.step_combo is None:
-            return
-        items = [name for name in steps if name] or ([target_step] if target_step else [])
-        if target_step and target_step not in items:
-            items.insert(0, target_step)
-        self.step_combo.blockSignals(True)
-        try:
-            self.step_combo.clear()
-            self.step_combo.addItems(items)
-            if target_step in items:
-                self.step_combo.setCurrentText(target_step)
-        finally:
-            self.step_combo.blockSignals(False)
-
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
             return
@@ -257,7 +244,7 @@ class _GoldAreaDialog(BaseToolDialog):
                 chosen_step = step_map[prev_step.lower()]
             else:
                 chosen_step = context.step
-            self._sync_step_combo(context.steps, chosen_step)
+            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
             self._set_busy(False, "")
             self._refresh_hint()
             if context.ready:
@@ -278,7 +265,7 @@ class _GoldAreaDialog(BaseToolDialog):
         if not step or not self._context.job:
             self.status_label.setText("未取到有效料号或 Step")
             return
-        self._set_busy(True, f"正在计算 {step} 金面积…")
+        self._set_busy(True, f"正在计算 {step} 沉镀金面积…")
         request = GoldAreaRequest(job=self._context.job, step=step)
 
         def _on_ok(result: GoldAreaResult) -> None:
@@ -286,14 +273,14 @@ class _GoldAreaDialog(BaseToolDialog):
             if not result.ok:
                 self._reset_display("未取得结果")
                 self.status_label.setText((result.message or "计算失败").splitlines()[0])
-                self.show_error("计算失败", result.message or "算金面积失败。")
+                self.show_error("计算失败", result.message or "沉镀金面积计算失败。")
                 return
             mm_text, dm_text = format_area_pair(result.area_mm2)
             self.area_value_label.setText(dm_text)
             self.area_sub_label.setText(f"= {mm_text} mm²")
             self._has_result = True
             self._last_result_text = (
-                f"{self._context.job.upper()} {result.step} 金面积 {dm_text} dm²（{mm_text} mm²）"
+                f"{self._context.job.upper()} {result.step} 沉镀金面积 {dm_text} dm²（{mm_text} mm²）"
             )
             self.status_label.setText((result.message or "计算完成").splitlines()[0])
             if hasattr(self, "btn_copy"):
@@ -325,7 +312,7 @@ class _GoldAreaDialog(BaseToolDialog):
 
 
 class GoldAreaWindow:
-    """算金面积窗体封装。"""
+    """沉镀金面积计算窗体封装。"""
 
     def __init__(
         self,
@@ -349,7 +336,7 @@ class GoldAreaWindow:
 
 
 class _PreviewGoldAreaService:
-    """无 Genesis 环境下的算金面积预览服务。"""
+    """无 Genesis 环境下的沉镀金面积计算预览服务。"""
 
     def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
         layers = (

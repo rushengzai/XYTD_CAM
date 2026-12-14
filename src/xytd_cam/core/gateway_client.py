@@ -88,8 +88,18 @@ class GatewayClient:
                 raise RuntimeError("未检测到运行中的 Genesis 会话，请先启动 Genesis 并打开工单。")
             session_id = sessions[0]
         posix_path = str(script_path).replace("\\", "/")
-        result = self._run(session_id, f"COM script_run,name={posix_path},params={params}", timeout=timeout)
+        result = self._run(session_id, self._script_command(posix_path, params), timeout=timeout)
         first_line, _, _ = result.stdout.strip().partition("\n")
         first_line = first_line.strip()
         status = int(first_line) if re.fullmatch(r"[+-]?[0-9]+", first_line) else 0
         return result.returncode or status, self._combined_output(result)
+
+    @staticmethod
+    def _script_command(posix_path: str, params: str) -> str:
+        """返回 Genesis COM 命令：执行器本体必须直接作为 name 传入，不能再套 csh。
+
+        `script_run` 把被调进程的 stdin/stdout 直接接到 Genesis 的 COM 通道，执行器靠这条
+        管道收发 `@%#%@` 协议。若中间套一层 .csh，子进程继承的是 csh 的重定向句柄而不是
+        Genesis 管道，所有 COM 请求立刻 EOF（表现为「未检测到当前打开的编辑器窗口」）。
+        """
+        return f"COM script_run,name={posix_path},params={params}"

@@ -17,14 +17,18 @@ from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.rpc_codec import decode_request, decode_response, encode_request, encode_response
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
+from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
+from xytd_cam.modules.line_check import LineCheckService
 from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.modules.netlist_compare import NetlistCompareService
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
 from xytd_cam.modules.output_gerber import OutputGerberService
 from xytd_cam.modules.output_tgz import OutputTgzService
+from xytd_cam.modules.slot_add_one import SlotAddOneService
 from xytd_cam.modules.stretch_edge import StretchEdgeService
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,6 +54,10 @@ _TOOLS = {
     "add_mark_smt": _Tool(AddMarkSmtService, _RUN_ACTIONS),
     "stretch_edge": _Tool(StretchEdgeService, _RUN_ACTIONS),
     "gold_area": _Tool(GoldAreaService, ("load_context", "compute")),
+    "netlist_compare": _Tool(NetlistCompareService, _RUN_ACTIONS),
+    "slot_add_one": _Tool(SlotAddOneService, ("load_context", "load_tools", "apply")),
+    "delete_dup_hole": _Tool(DeleteDupHoleService, _RUN_ACTIONS),
+    "line_check": _Tool(LineCheckService, (*_RUN_ACTIONS, "locate")),
 }
 
 

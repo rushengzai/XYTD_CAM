@@ -76,6 +76,17 @@ class RunnerTests(unittest.TestCase):
             ("stretch_edge", app_runner.StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
             ("gold_area", app_runner.GoldAreaService, "", None,
              {"compute": (dto.GoldAreaRequest(job, step),)}),
+            ("slot_add_one", app_runner.SlotAddOneService, "", None,
+             {"load_tools": (job, step, "f01"),
+              "apply": (dto.SlotAddOneRequest(job, step, ("f01",)),)}),
+            ("delete_dup_hole", app_runner.DeleteDupHoleService, "",
+             dto.DeleteDupHoleRequest(job, step, ("f01",)), {}),
+            ("line_check", app_runner.LineCheckService, "",
+             dto.LineCheckRequest(job, step, ("GTL",)),
+             {"locate": (dto.LineCheckLocateRequest(
+                 "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),)}),
+            ("netlist_compare", app_runner.NetlistCompareService, "",
+             dto.NetlistCompareRequest(job), {}),
         )
         self.assertEqual(set(app_runner._TOOLS), {case[0] for case in cases})
         for tool_id, service_type, mode, run_request, extra in cases:

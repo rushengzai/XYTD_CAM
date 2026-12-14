@@ -3,7 +3,7 @@ import unittest
 from dataclasses import make_dataclass
 
 from xytd_cam.core.rpc_codec import (
-    RPC_PROTOCOL_VERSION, decode_request, decode_response, decode_value,
+    RPC_PROTOCOL_VERSION, _DATACLASSES, decode_request, decode_response, decode_value,
     encode_request, encode_response, encode_value,
 )
 from xytd_cam.ui import contracts as dto
@@ -22,6 +22,8 @@ class RpcCodecTests(unittest.TestCase):
         line = dto.AlignFrameLine(0, 3.5, 4, 60, True)
         target = dto.MarkSmtLayerTarget("copper", "gtl", True, "r1000", "r800", True)
         corner = dto.MarkSmtCorner("BR", "4", 13, 7, 14, 9, True)
+        slot_layer = dto.SlotLayerInfo("drl", 3, 1)
+        slot_tool = dto.SlotTool(3, "slot", 500, 501, 502)
 
         samples = (
             layer,
@@ -47,11 +49,29 @@ class RpcCodecTests(unittest.TestCase):
             dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
             dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
             dto.StretchEdgeResult(True, modified_boxes=2),
-            dto.GoldAreaContext(job, "PNL", ("edit", "PNL"), (layer,), pnl_available=True, missing_layers=("cb",)),
-            dto.GoldAreaRequest(job, "PNL"),
-            dto.GoldAreaResult(True, "PNL", 1234.56, 0.123456, "mm2", "1234.56 mm2",
-                               ("已清理本次新增图层：dist_map",), "PNL 裸露铜面积"),
+            dto.GoldAreaContext(job, step, (step,), (layer,), True),
+            dto.GoldAreaRequest(job, step),
+            dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
+            dto.NetlistCompareContext(job, "EDIT", ("ORIG", "EDIT")),
+            dto.NetlistCompareRequest(job, ver="1.2"),
+            dto.NetlistCompareResult(True, job, ("已跳过 gko",), "已打开对比窗口"),
+            slot_layer, slot_tool,
+            dto.SlotAddOneContext(job, step, (step,), (slot_layer,), ("drl",)),
+            dto.SlotAddOneRequest(job, step, ("drl",)),
+            dto.SlotAddOneResult(True, step, ("drl",), 1, ("刀3",)),
+            dto.DeleteDupHoleContext(job, step, (step,), ("drl",)),
+            dto.DeleteDupHoleRequest(job, step, ("drl",)),
+            dto.DeleteDupHoleResult(True, step, ("drl",), "已删除", ("已清理临时层",)),
+            dto.LineCheckContext(job, step, (step,), ("GTL",)),
+            dto.LineCheckRequest(job, step, ("GTL",)),
+            dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389"),
+            dto.LineCheckResult(True, "edit", ("GTL",), "0.045", 99, "0.070", 81,
+                                spacing_place=dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389"),
+                                width_place=dto.LineCheckPlace("r2.754", "gtl", "9.0160", "16.3340")),
+            dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),
+            dto.LineCheckLocateResult(True, "已在 Genesis 图形窗口显示最小线距位置"),
         )
+        self.assertEqual({type(value) for value in samples}, set(_DATACLASSES.values()))
         for value in samples:
             with self.subTest(contract=type(value).__name__):
                 wire = json.loads(encode_response(True, value))

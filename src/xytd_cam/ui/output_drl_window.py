@@ -239,6 +239,11 @@ class _OutputDrlDialog(BaseToolDialog):
             self._quick_btns.append(btn)
         layout.addLayout(filter_row)
 
+        self.dedup_hint = QLabel("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", card)
+        self.dedup_hint.setProperty("role", "muted")
+        self.dedup_hint.setWordWrap(True)
+        layout.addWidget(self.dedup_hint)
+
         self.layer_list = QListWidget(card)
         self.layer_list.setSelectionMode(QListWidget.NoSelection)
         self.layer_list.setFocusPolicy(Qt.NoFocus)

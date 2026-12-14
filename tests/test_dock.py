@@ -23,7 +23,8 @@ class DockTests(unittest.TestCase):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
-                          "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area"])
+                          "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area",
+                          "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare"])
         self.assertEqual(tools[0].name, "跑单体图")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
         tgz = next(tool for tool in tools if tool.tool_id == "output_tgz")
@@ -58,23 +59,39 @@ class DockTests(unittest.TestCase):
         self.assertEqual(endhole.description, "按钻孔刀径自动生成带 .drill_first_last=last 属性的尾孔")
         gold_area = next(tool for tool in tools if tool.tool_id == "gold_area")
         self.assertEqual((gold_area.name, gold_area.group, gold_area.badge),
-                         ("算金面积", "PNL处理", module_version("gold_area")))
+                         ("沉镀金面积计算", "PNL处理", module_version("gold_area")))
         self.assertIn("exposed_area", gold_area.description)
+        slot = next(tool for tool in tools if tool.tool_id == "slot_add_one")
+        self.assertEqual((slot.name, slot.group, slot.badge),
+                         ("槽孔尾数+1", "钻孔处理", module_version("slot_add_one")))
+        self.assertIn("shape=slot", slot.description)
+        self.assertIn("槽孔", slot.keywords)
+        line_check = next(tool for tool in tools if tool.tool_id == "line_check")
+        self.assertEqual((line_check.name, line_check.group, line_check.badge),
+                         ("线宽线距检查", "单只处理", module_version("line_check")))
+        self.assertIn("线距", line_check.keywords)
+        self.assertIn("最小线宽", line_check.description)
+        dup = next(tool for tool in tools if tool.tool_id == "delete_dup_hole")
+        self.assertEqual((dup.name, dup.group, dup.badge),
+                         ("删除重孔", "钻孔处理", module_version("delete_dup_hole")))
+        self.assertIn("重复孔", dup.keywords)
+        self.assertIn("DFM", dup.description)
         for tool in tools:
             if tool.tool_id.startswith("fengbian_"):
                 self.assertIn("检查必需图层", tool.description)
 
     def test_groups_follow_process_order(self):
         self.assertEqual(self.service.list_groups(),
-                         ("原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出"))
+                         ("原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"))
         self.assertEqual(
             {group: [tool.name for tool in self.service.list_tools() if tool.group == group]
              for group in self.service.list_groups()},
             {
                 "原稿处理": [],
-                "单只处理": ["跑单体图", "批量拉边"],
+                "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比"],
+                "钻孔处理": ["槽孔尾数+1", "删除重孔"],
                 "SET处理": ["加 MARK/SMT"],
-                "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "算金面积"],
+                "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
                 "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],
             },
         )
@@ -159,7 +176,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 12)
+        self.assertEqual(len(tools), 16)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

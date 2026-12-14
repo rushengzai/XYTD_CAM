@@ -8,6 +8,10 @@
   - 含涨缩系数实测：`x_scale=0.9998, y_scale=0.9995`（4 位小数，常见于 `gto` 丝印等层）
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
 - **默认文件前缀规范**：`step.lower() == "pnl"` 时默认 `<JOB.upper()>-`，其余 Step（`edit`/`set` 等）默认空字符串 `""`；默认基础后缀 `.gbr`。
+- **常用涨缩一键按钮（V2.0 新增）**：现场高频涨缩系数 `x=0.9998, y=0.9995`（见上方日志实测）。右侧「命名与涨缩设置」区在「固定到已选层」与「重置 1.0」之间新增「常用 0.9998/0.9995」按钮，点击后：
+  - 填入全局 `x_scale_spin`/`y_scale_spin`（连续设值屏蔽中间态信号，只刷新一次后缀预览）；
+  - 与「重置 1.0」对称，同步应用到已勾选层（无勾选则应用到已有自定义涨缩层），这些层标记为自定义涨缩并各自带 `_X-2.0Y-5.0` 后缀；
+  - **不改默认值**：spin 默认仍为 `1.0`，需手工点击按钮才应用，可与「重置 1.0」来回切换。常量 `COMMON_SCALE_X/COMMON_SCALE_Y/COMMON_SCALE_LABEL` 定义在 `ui/output_gerber_window.py`。
 - **涨缩后缀命名规范（V1.1 新增，与 `OutputDxf V1.2` 单源一致）**：
   - 复用 `xytd_cam.modules.output_dxf` 的 `is_scale_active` 与 `build_dxf_scale_suffix`，提供公共纯函数 `build_gerber_output_suffix(x_scale, y_scale, base_suffix=".gbr") -> str`（并重导出 `is_scale_active` 供前端统一调用）：
     - 基础后缀归一化：`base = base_suffix.strip() or ".gbr"`；

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -24,7 +23,13 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 
-from .base_dialog import BaseToolDialog, SegmentedControl, make_scale_spin
+from .base_dialog import (
+    BaseToolDialog,
+    SegmentedControl,
+    make_checkbox_badge,
+    make_scale_spin,
+    style_checkbox_badge,
+)
 from .contracts import (
     EndholeContext,
     EndholePlacement,
@@ -33,7 +38,7 @@ from .contracts import (
     EndholeServiceProtocol,
     LayerMeta,
 )
-from .tokens import BRAND_NAME, SPACING, module_version
+from .tokens import BRAND_NAME, COLORS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
 
 __all__ = [
@@ -48,6 +53,79 @@ __all__ = [
 ]
 
 
+class _DrillLayerRow(QFrame):
+    """DRILL 钻孔层单选行（制程指示条 + 勾选框 + 层名 + 选中态）。"""
+
+    def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.name = name
+        self._checked = checked
+        self._hovered = False
+        self._on_click = on_click
+        self.setObjectName("endholeDrillRow")
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 6, 10, 6)
+        row.setSpacing(SPACING.sm)
+
+        self._indicator = QLabel(self)
+        self._indicator.setFixedSize(3, 20)
+        row.addWidget(self._indicator)
+
+        self._check_box = make_checkbox_badge(self)
+        row.addWidget(self._check_box)
+
+        name_lbl = QLabel(name, self)
+        name_lbl.setProperty("role", "mono")
+        name_lbl.setStyleSheet("background: transparent; border: none;")
+        row.addWidget(name_lbl, 1)
+
+        self.state_label = QLabel("", self)
+        self.state_label.setProperty("badge", "monoNeutral")
+        row.addWidget(self.state_label)
+
+        self._refresh()
+
+    def set_checked(self, checked: bool) -> None:
+        if self._checked != checked:
+            self._checked = checked
+            self._refresh()
+
+    def _refresh(self) -> None:
+        style_checkbox_badge(self._check_box, self._checked)
+        self.state_label.setText("目标层" if self._checked else "")
+        if self._checked:
+            bg, bar = COLORS.bg_selected, COLORS.brand_primary
+        elif self._hovered:
+            bg, bar = COLORS.bg_hover, COLORS.border_brand
+        else:
+            bg, bar = "transparent", "transparent"
+        self.setStyleSheet(
+            f"QFrame#endholeDrillRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
+        )
+        self._indicator.setStyleSheet(
+            f"background-color: {bar}; border-radius: 2px; border: none;"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._on_click(self.name)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class _EndholeDialog(BaseToolDialog):
     """加尾孔对话框：默认不预选钻孔层，选层后直接展示坐标并一步写入。"""
 
@@ -60,9 +138,12 @@ class _EndholeDialog(BaseToolDialog):
         super().__init__("加尾孔", parent, version=module_version("endhole"))
         self._service = service
         self._context = context
-        self._layers: List[LayerMeta] = sorted(
-            context.layers, key=lambda item: (0 if item.layer_type.lower() == "drill" else 1)
-        )
+        # 只保留 DRILL 钻孔层（层属性 layer_type == drill），非钻孔层一律不显示
+        self._layers: List[LayerMeta] = [
+            item for item in context.layers if item.layer_type.lower() == "drill"
+        ]
+        self._selected_layer: str = ""
+        self._layer_rows: Dict[str, _DrillLayerRow] = {}
         self._tool_sizes: Tuple[float, ...] = ()
 
         self._build_layout()
@@ -108,30 +189,39 @@ class _EndholeDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
-        layer_row = QHBoxLayout()
-        layer_row.setSpacing(SPACING.sm)
+        top = QHBoxLayout()
         lbl = QLabel("目标钻孔层", card)
         lbl.setProperty("role", "sectionTitle")
-        self.layer_combo = QComboBox(card)
-        self.layer_combo.addItem("请选择目标钻孔层…", "")
-        for item in self._layers:
-            suffix = "  [钻孔]" if item.layer_type.lower() == "drill" else ""
-            self.layer_combo.addItem(f"{item.name}{suffix}", item.name)
-        self.layer_combo.setCurrentIndex(0)
-        self.layer_combo.currentIndexChanged.connect(self._reload_tools)
-        layer_row.addWidget(lbl)
-        layer_row.addWidget(self.layer_combo, 1)
-        layout.addLayout(layer_row)
+        self.layer_count_badge = QLabel("", card)
+        self.layer_count_badge.setProperty("badge", "count")
+        top.addWidget(lbl)
+        top.addStretch(1)
+        top.addWidget(self.layer_count_badge, 0, Qt.AlignVCenter)
+        layout.addLayout(top)
 
-        top = QHBoxLayout()
+        self.layer_hint = QLabel("点选一个 DRILL 钻孔层（单选，仅显示钻孔属性层）", card)
+        self.layer_hint.setProperty("role", "muted")
+        layout.addWidget(self.layer_hint)
+
+        self.layer_list = QListWidget(card)
+        self.layer_list.setSelectionMode(QListWidget.NoSelection)
+        self.layer_list.setFocusPolicy(Qt.NoFocus)
+        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.layer_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        install_smooth_scroll(self.layer_list, step_px=38)
+        self.layer_list.setMaximumHeight(132)
+        layout.addWidget(self.layer_list)
+        self._rebuild_layer_list()
+
+        tool_top = QHBoxLayout()
         sub = QLabel("尾孔刀径与坐标列表", card)
         sub.setProperty("role", "sectionTitle")
         self.tool_count_badge = QLabel("未选层", card)
         self.tool_count_badge.setProperty("badge", "count")
-        top.addWidget(sub)
-        top.addStretch(1)
-        top.addWidget(self.tool_count_badge, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
+        tool_top.addWidget(sub)
+        tool_top.addStretch(1)
+        tool_top.addWidget(self.tool_count_badge, 0, Qt.AlignVCenter)
+        layout.addLayout(tool_top)
 
         self.preview_list = QListWidget(card)
         self.preview_list.setSelectionMode(QListWidget.NoSelection)
@@ -210,9 +300,43 @@ class _EndholeDialog(BaseToolDialog):
         layout.addStretch(1)
         return card
 
+    def _rebuild_layer_list(self) -> None:
+        """按 DRILL 层属性重建单选列表（默认不选；换 Step/刷新后只保留仍存在的选中项）。"""
+        self._selected_layer = self._selected_layer if self._selected_layer in {
+            item.name for item in self._layers
+        } else ""
+        self.layer_list.clear()
+        self._layer_rows.clear()
+        for item in self._layers:
+            row = _DrillLayerRow(
+                item.name, item.name == self._selected_layer, self._on_select_layer, self.layer_list
+            )
+            qitem = QListWidgetItem(self.layer_list)
+            qitem.setSizeHint(QSize(0, row.sizeHint().height()))
+            self.layer_list.addItem(qitem)
+            self.layer_list.setItemWidget(qitem, row)
+            self._layer_rows[item.name] = row
+        has_layers = bool(self._layers)
+        self.layer_list.setVisible(has_layers)
+        self.layer_count_badge.setText(f"DRILL {len(self._layers)} 层")
+        self.layer_hint.setText(
+            "点选一个 DRILL 钻孔层（单选，仅显示钻孔属性层）" if has_layers
+            else "当前工单无 DRILL 钻孔层（层属性 drill）"
+        )
+
+    def _on_select_layer(self, name: str) -> None:
+        """单选：点选某 DRILL 层，取消其它层的勾选并重新加载刀径。"""
+        if self._busy:
+            return
+        if self._selected_layer == name:
+            return
+        self._selected_layer = name
+        for layer_name, row in self._layer_rows.items():
+            row.set_checked(layer_name == name)
+        self._reload_tools()
+
     def _current_layer(self) -> str:
-        data = self.layer_combo.currentData()
-        return str(data).strip() if data else ""
+        return self._selected_layer.strip()
 
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
@@ -329,7 +453,7 @@ class _EndholeDialog(BaseToolDialog):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
         controls = [
-            self.layer_combo,
+            self.layer_list,
             self.x_spin,
             self.y_spin,
             self.gap_spin,
@@ -374,6 +498,10 @@ class _EndholeDialog(BaseToolDialog):
             self.show_error("写入失败", str(exc))
 
         self.run_async(lambda: self._service.apply(req), on_success=_on_ok, on_error=_on_err)
+
+    def on_theme_changed(self, _theme: str) -> None:
+        for row in self._layer_rows.values():
+            row._refresh()
 
 
 class EndholeWindow:

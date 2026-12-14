@@ -9,7 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 
 
 class FakeGenesis(GenesisClient):
@@ -137,9 +137,8 @@ class OutputDrlTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual((result.output_dir, result.exported_files), (target + "/", ("JOBX F01_.DRL",)))
-        self.assertEqual(self.genesis.calls.mock_calls, [
-            call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+        # STEPS_LIST / ROW 属前置校验段（在删除重孔之前），导出段从从属 Step 同步开始
+        expected = [
             call.do_info("-t step -e JobX/pnl -d SR", units="mm"),
             call.do_info("-t step -e JobX/pnl -d ATTR", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
@@ -159,7 +158,10 @@ class OutputDrlTests(unittest.TestCase):
             call.com("ncd_ncf_export", stage=1, name="JOBX F01_.DRL", dir=target, split=1),
             call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
             call.vof(), call.com("delete_layer", layer="f01_"), call.von(),
-        ])
+        ]
+        # 前面是删除重孔前置（edit/pnl 各一遍，只动勾选的 f01），导出段必须完整落在尾部
+        self.assertEqual(self.genesis.calls.mock_calls[-len(expected):], expected)
+        self.assertEqual(result.message.splitlines()[1:], ["edit：f01 已删除重孔", "pnl：f01 已删除重孔"])
 
     def test_syncs_rotated_step_before_opening_panel_and_flattening_drill_layer(self):
         self.genesis.steps.add("edit_rot10")
@@ -169,8 +171,9 @@ class OutputDrlTests(unittest.TestCase):
         commands = self.genesis.calls.com.call_args_list
         sync = call("update_dependent_step", job="JobX", step="edit_rot10")
         self.assertEqual(commands.count(sync), 1)
-        self.assertEqual(commands[:2], [sync, call("open_entity", name="pnl", type="step", iconic="no", job="JobX")])
-        self.assertLess(commands.index(sync), commands.index(call("flatten_layer", target_layer="f01_", source_layer="f01")))
+        idx = commands.index(sync)
+        self.assertEqual(commands[idx + 1], call("open_entity", name="pnl", type="step", iconic="no", job="JobX"))
+        self.assertLess(idx, commands.index(call("flatten_layer", target_layer="f01_", source_layer="f01")))
 
     def test_multilayer_scale_mirror_angle_stale_temp_and_snapshot(self):
         self.genesis.units = "mm"
@@ -191,6 +194,84 @@ class OutputDrlTests(unittest.TestCase):
                          [call("units", type="inch"), call("units", type="mm")])
         self.assertEqual(self.genesis.layers, {"f01", "f02"})
         self.assertEqual(self.genesis.units, "mm")
+
+    def test_dedup_runs_on_edit_and_pnl_before_export(self):
+        self.genesis.steps = {"PNL", "EDIT"}
+        result = self.service.run(replace(self.request, step="PNL"))
+        self.assertTrue(result.ok, result.message)
+        commands = self.genesis.calls.com.call_args_list
+        runs = [i for i, item in enumerate(commands) if item.args[0] == "chklist_run"]
+        self.assertEqual(len(runs), 2, "edit 与 pnl 各应跑一遍删除重孔")
+        opened = [item.kwargs["name"] for item in commands if item.args[0] == "open_entity"]
+        self.assertEqual(opened, ["EDIT", "PNL", "PNL"], "删除重孔各打开一次，导出前再打开所选 Step")
+        export = next(i for i, item in enumerate(commands) if item.args[0] == "ncd_ncf_export")
+        self.assertLess(max(runs), export, "删除重孔必须全部早于钻带导出")
+        self.assertEqual(result.message.splitlines()[0], "钻带导出完成")
+
+    def test_dedup_preflight_reads_matrix_once_and_delegates_step_opening(self):
+        with patch.object(self.genesis, "list_layers", wraps=self.genesis.list_layers) as list_layers, \
+                patch.object(self.genesis, "open_step") as open_step, \
+                patch("xytd_cam.modules.output_drl.DeleteDupHoleService") as service_type:
+            service_type.return_value.run.return_value.ok = True
+            _, error = self.service._dedup_before_output("JobX", ("EDIT", "PNL"), ("f01", "gko"))
+        self.assertEqual(error, "")
+        list_layers.assert_called_once_with("JobX")
+        open_step.assert_not_called()
+        self.assertEqual(service_type.return_value.run.call_args_list, [
+            call(DeleteDupHoleRequest("JobX", "EDIT", ("f01",))),
+            call(DeleteDupHoleRequest("JobX", "PNL", ("f01",))),
+        ])
+
+    def test_dedup_failure_aborts_export(self):
+        self.genesis.failure = "chklist_run"
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("删除重孔前置失败", result.message)
+        names = [item.args[0] for item in self.genesis.calls.com.call_args_list]
+        self.assertEqual(names.count("chklist_run"), 1, "首个 Step 失败即中止，不再跑下一个")
+        self.assertNotIn("ncd_ncf_export", names)
+        self.assertNotIn("create_layer", names)
+        self.assertFalse(self.target.exists())
+
+    def test_dedup_skips_missing_step_and_layerless_step(self):
+        self.genesis.steps = {"pnl"}
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("edit：工单无此 Step，跳过删除重孔", result.message)
+        names = [item.args[0] for item in self.genesis.calls.com.call_args_list]
+        self.assertEqual(names.count("chklist_run"), 1)
+
+    def test_dedup_only_touches_selected_layers(self):
+        """未勾选的钻孔层（f02）不能被删重孔波及。"""
+        self.genesis.layers = {"f01", "f02", "f03"}
+        result = self.service.run(replace(self.request, layers=("f01",)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.message.splitlines()[1:], ["edit：f01 已删除重孔", "pnl：f01 已删除重孔"])
+        marked = [item.kwargs["name"] for item in self.genesis.calls.com.call_args_list
+                  if item.args[0] == "affected_layer" and item.kwargs.get("affected") == "yes"]
+        self.assertEqual(marked, ["f01", "f01"], "edit 与 pnl 各自只圈 f01 这一层")
+
+    def test_dedup_skipped_when_selected_layer_is_not_drill(self):
+        """勾选的层不是钻孔层时，整个 Step 跳过删重孔，但钻带导出照常进行。"""
+        self.genesis.layers = {"f01", "gko"}
+        original_do_info = self.genesis.do_info
+
+        def row_with_signal(args, units="mm"):
+            data = original_do_info(args, units=units)
+            if args.split()[-1] == "ROW":
+                data = dict(data, gROWname=["f01", "gko"], gROWcontext=["board", "misc"],
+                            gROWlayer_type=["drill", "document"], gROWside=["none"])
+            return data
+
+        self.genesis.do_info = row_with_signal
+        self.genesis.calls.do_info.reset_mock()
+        result = self.service.run(replace(self.request, layers=("gko",)))
+        self.assertTrue(result.ok, result.message)
+        names = [item.args[0] for item in self.genesis.calls.com.call_args_list]
+        self.assertNotIn("chklist_run", names)
+        self.assertIn("ncd_ncf_export", names)
+        self.assertIn("所选图层无钻孔层，跳过删除重孔", result.message)
+        self.assertEqual(names.count("open_entity"), 1)
 
     def test_validation_blocks_missing_step_layer_and_conflicting_names(self):
         for request in (replace(self.request, step="no-step"), replace(self.request, layers=("f03",)),

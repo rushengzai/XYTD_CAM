@@ -819,6 +819,27 @@ class BaseToolDialog(QDialog):
         if self._header_job_badge is not None and job:
             self._header_job_badge.setText(f"JOB: {job.upper()}")
 
+    @staticmethod
+    def sync_step_combo(
+        step_combo: Optional[QComboBox],
+        steps: Sequence[str],
+        target_step: str,
+    ) -> None:
+        """静默刷新顶栏 STEP 下拉列表并定位目标 Step，不触发切换回调。"""
+        if step_combo is None:
+            return
+        items = [name for name in steps if name] or ([target_step] if target_step else [])
+        if target_step and target_step not in items:
+            items.insert(0, target_step)
+        step_combo.blockSignals(True)
+        try:
+            step_combo.clear()
+            step_combo.addItems(items)
+            if target_step in items:
+                step_combo.setCurrentText(target_step)
+        finally:
+            step_combo.blockSignals(False)
+
     def _build_result_banner(self) -> QFrame:
         self.result_card = QFrame(self)
         self.result_card.setVisible(False)

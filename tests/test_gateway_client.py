@@ -100,13 +100,32 @@ class GatewayTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, "gateway24716@HOST\n1@HOST\n2@HOST", ""),
             subprocess.CompletedProcess([], 0, "0\nstarted\n", ""),
         ]
-        self.assertEqual(self.client.run_script(r"D:\XYTD CAM\tool.exe", "one two", timeout=4),
+        self.assertEqual(self.client.run_script(r"D:\XYTD CAM\tool.csh", "one two", timeout=4),
                          (0, "0\nstarted"))
         run.assert_called_with(
-            [str(self.exe), "1@HOST", "COM script_run,name=D:/XYTD CAM/tool.exe,params=one two"],
+            [str(self.exe), "1@HOST", "COM script_run,name=D:/XYTD CAM/tool.csh,params=one two"],
             capture_output=True, text=True, errors="replace", timeout=4,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+
+    @patch("subprocess.run")
+    def test_run_script_passes_executable_directly(self, run):
+        # 执行器的 stdin/stdout 就是 Genesis 的 COM 管道，不能再套 csh 包装
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, "1@HOST", ""),
+            subprocess.CompletedProcess([], 0, "0\n", ""),
+        ]
+        self.assertEqual(
+            self.client.run_script(r"D:\XYTD_CAM\XYTD_Runner.exe", "--rpc a.json b.json", timeout=4),
+            (0, "0"),
+        )
+        run.assert_called_with(
+            [str(self.exe), "1@HOST",
+             "COM script_run,name=D:/XYTD_CAM/XYTD_Runner.exe,params=--rpc a.json b.json"],
+            capture_output=True, text=True, errors="replace", timeout=4,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.assertFalse(list(Path(self.root).rglob("xytd_rpc/*.csh")), "不应再生成 csh 启动器")
 
     @patch("subprocess.run")
     def test_run_script_checks_genesis_status_and_process_exit(self, run):
@@ -117,9 +136,9 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(process_code=process_code):
                 run.reset_mock()
                 run.return_value = subprocess.CompletedProcess([], process_code, stdout, stderr)
-                self.assertEqual(self.client.run_script("tool.exe", session_id="2@HOST"), expected)
+                self.assertEqual(self.client.run_script("tool.csh", session_id="2@HOST"), expected)
                 self.assertEqual(run.call_count, 1)
-                self.assertEqual(run.call_args.args[0][1:], ["2@HOST", "COM script_run,name=tool.exe,params="])
+                self.assertEqual(run.call_args.args[0][1:], ["2@HOST", "COM script_run,name=tool.csh,params="])
 
     @patch("subprocess.run")
     def test_run_script_requires_session(self, run):

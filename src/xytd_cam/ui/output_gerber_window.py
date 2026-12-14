@@ -65,6 +65,11 @@ __all__ = [
 
 _MAX_DIALOG_MISMATCH_LINES = 16
 
+# 现场常用涨缩：一键填入，免去每次手工输入（默认值仍为 1.0，需手工点按钮才应用）
+COMMON_SCALE_X = 0.9998
+COMMON_SCALE_Y = 0.9995
+COMMON_SCALE_LABEL = f"常用 {COMMON_SCALE_X:.4f}/{COMMON_SCALE_Y:.4f}"
+
 
 def _match_step_name(steps: Tuple[str, ...], preferred: str) -> str:
     """不区分大小写匹配工单中的目标 Step 原名，未命中返回空串。"""
@@ -408,11 +413,19 @@ class _OutputGerberDialog(BaseToolDialog):
         self.btn_pin_scale.setToolTip("导出时默认应用上方涨缩；需单层差异涨缩时可勾选后点此固定")
         self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
+        self.btn_common_scale = QPushButton(COMMON_SCALE_LABEL, opt_card)
+        self.btn_common_scale.setToolTip(
+            f"一键填入现场常用涨缩 X={COMMON_SCALE_X:.4f} / Y={COMMON_SCALE_Y:.4f}，"
+            "并应用到已选层/已固定层，免去手工输入"
+        )
+        self.btn_common_scale.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_common_scale.clicked.connect(self._apply_common_scale)
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
         self.btn_reset_scale.setProperty("variant", "ghost")
         self.btn_reset_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset_scale.clicked.connect(self._reset_scale)
         scale_btn_row.addWidget(self.btn_pin_scale, 1)
+        scale_btn_row.addWidget(self.btn_common_scale, 1)
         scale_btn_row.addWidget(self.btn_reset_scale)
         opt_layout.addLayout(scale_btn_row)
 
@@ -639,6 +652,31 @@ class _OutputGerberDialog(BaseToolDialog):
             self._custom_scaled.discard(name)
             self._refresh_row(name)
         self.status_label.setText("涨缩已重置为 1.0000")
+
+    def _apply_common_scale(self) -> None:
+        """一键填入现场常用涨缩 X/Y，并同步应用到已选层/已固定层。"""
+        if self._busy:
+            return
+        sx = round(COMMON_SCALE_X, 4)
+        sy = round(COMMON_SCALE_Y, 4)
+        # 连续设两个 spin 时屏蔽信号，避免中间态触发多次预览刷新
+        self.x_scale_spin.blockSignals(True)
+        self.y_scale_spin.blockSignals(True)
+        try:
+            self.x_scale_spin.setValue(sx)
+            self.y_scale_spin.setValue(sy)
+        finally:
+            self.x_scale_spin.blockSignals(False)
+            self.y_scale_spin.blockSignals(False)
+        self.hide_result_banner()
+        self._refresh_scale_preview()
+        targets = self._selected if self._selected else set(self._custom_scaled)
+        for name in list(targets):
+            cur = self._options[name]
+            self._options[name] = GerberLayerOption(cur.name, cur.mirror, cur.polarity, sx, sy, cur.angle)
+            self._custom_scaled.add(name)
+            self._refresh_row(name)
+        self.status_label.setText(f"已填入常用涨缩 X={sx:.4f} / Y={sy:.4f}")
 
     def _apply_selection(self, predicate) -> None:
         if self._busy:

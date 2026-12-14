@@ -37,12 +37,12 @@ ui = (
     'dock_window', 'makedwg_window', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
-    'stretch_edge_window', 'gold_area_window',
-    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme',
+    'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window', 'line_check_window',
+    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
 )
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge',
-           'gold_area')
+           'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare')
 core = ('export_sorter', 'rpc_codec', 'rpc_bridge')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],

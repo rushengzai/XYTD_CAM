@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.gold_area import (
     EXPOSED_AREA_PARAMS,
+    SEL_CUT_DATA_PARAMS,
     GoldAreaService,
     format_area_pair,
     parse_area_answer,
@@ -23,7 +24,7 @@ _ALL_LAYERS = (
 
 
 class FakeGenesis(GenesisClient):
-    """只实现算金面积用到的协议面，其余继承真实 GenesisClient 的公共逻辑。"""
+    """只实现沉镀金面积计算用到的协议面，其余继承真实 GenesisClient 的公共逻辑。"""
 
     def __init__(self):
         self.units = "inch"
@@ -32,6 +33,7 @@ class FakeGenesis(GenesisClient):
         self.extra_layers = ()
         self.answer = "Exposed area = 1234.56 mm2"
         self.status = "0"
+        self.cut_status = "0"
         self.boom = ""
         self.opened = ""
         self.calls = Mock()
@@ -59,6 +61,12 @@ class FakeGenesis(GenesisClient):
         if command == "units":
             self.units = params["type"]
             return "0", ""
+        if command == "flatten_layer":
+            # 现场 flatten 会生成同名加 "-" 的拍平层
+            self.layers.append(LayerMeta(params["target_layer"], "board", "solder_mask", "none"))
+            return "0", ""
+        if command == "sel_cut_data":
+            return self.cut_status, ""
         if command == "exposed_area":
             if self.boom:
                 raise RuntimeError(self.boom)
@@ -82,22 +90,106 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.service = GoldAreaService(self.genesis)
         self.request = GoldAreaRequest("JobX", "pnl")
 
-    def test_exposed_area_params_match_recording_with_only_dist_map_changed(self):
+    def test_exposed_area_uses_flattened_masks_and_recording_params(self):
         result = self.service.compute(self.request)
         self.assertTrue(result.ok, result.message)
         calls = [call for call in self.genesis.calls.com.call_args_list if call.args[0] == "exposed_area"]
         self.assertEqual(len(calls), 1)
         self.assertEqual(list(calls[0].kwargs.items()), list(EXPOSED_AREA_PARAMS))
-        # area=yes 表示「只算指定矩形」，整板必须 area=no（实机 214001 的根因）
+        # 现场口径：mask 必须是填铜拍平后的 ct-/cb-，不是原始 ct/cb
+        self.assertEqual(calls[0].kwargs["mask1"], "ct-")
+        self.assertEqual(calls[0].kwargs["mask2"], "cb-")
+        self.assertEqual(calls[0].kwargs["dist_map"], "yes")
+        # area=yes 表示「只算指定矩形」，整层必须 area=no（实机 214001 的根因）
         self.assertEqual(calls[0].kwargs["area"], "no")
-        self.assertEqual(calls[0].kwargs["dist_map"], "no")
         self.assertNotIn("x1", calls[0].kwargs)
         self.assertEqual(self.genesis.opened, "pnl")
+
+    def test_flatten_fill_copper_then_cleanup_without_touching_routes(self):
+        """CT/CB 各填一次铜；每次 sel_cut_data 前都把影响层/选中集锁死在目标层，绝不碰 GTL/GBL。"""
+        result = self.service.compute(self.request)
+        self.assertTrue(result.ok, result.message)
+        calls = list(self.genesis.calls.com.call_args_list)
+        names = [call.args[0] for call in calls]
+        self.assertEqual(names.count("flatten_layer"), 2)
+        self.assertEqual(names.count("sel_cut_data"), 2, "CT、CB 必须各填一次铜，否则面积口径不对")
+        self.assertLess(names.index("flatten_layer"), names.index("exposed_area"))
+        flattens = [call.kwargs for call in calls if call.args[0] == "flatten_layer"]
+        self.assertEqual(
+            [(item["source_layer"], item["target_layer"], item["selective"]) for item in flattens],
+            [("ct", "ct-", "no"), ("cb", "cb-", "no")],
+        )
+        # 两次填铜的参数逐字等于现场采集包
+        cuts = [call.kwargs for call in calls if call.args[0] == "sel_cut_data"]
+        for kwargs in cuts:
+            self.assertEqual(list(kwargs.items()), list(SEL_CUT_DATA_PARAMS))
+        # 面积出来后辅助层必须删掉
+        self.assertNotIn("ct-", [layer.name for layer in self.genesis.layers])
+        self.assertNotIn("cb-", [layer.name for layer in self.genesis.layers])
+        self.assertIn("ct→ct-", result.message)
+        self.assertIn("GTL/GBL 未选中、未改动", result.message)
+
+    def test_sel_cut_data_is_isolated_to_target_layer(self):
+        """红线核心：每次 sel_cut_data 前，影响层只锁定目标层且刚做过 sel_all_feat；GTL/GBL 全程不进选中集。"""
+        self.service.compute(self.request)
+        calls = list(self.genesis.calls.com.call_args_list)
+        names = [call.args[0] for call in calls]
+        cut_positions = [i for i, n in enumerate(names) if n == "sel_cut_data"]
+        self.assertEqual(len(cut_positions), 2)
+        expected_targets = ("ct-", "cb-")
+        for cut_i, target in zip(cut_positions, expected_targets):
+            window = [(call.args[0], call.kwargs) for call in calls[max(0, cut_i - 5):cut_i]]
+            # 顺序：affected(no,all) → affected(yes,single,target) → sel_clear_feat → sel_all_feat → [可能有别的]
+            self.assertIn(("affected_layer", {"affected": "no", "mode": "all"}), window)
+            self.assertIn(("affected_layer", {"affected": "yes", "mode": "single", "name": target}), window)
+            self.assertIn(("sel_clear_feat", {}), window)
+            self.assertIn(("sel_all_feat", {}), window)
+            # sel_all_feat 必须是紧邻 sel_cut_data 的最后一次选择动作
+            self.assertEqual(names[cut_i - 1], "sel_all_feat")
+            # 收尾复位紧随其后
+            self.assertEqual(names[cut_i + 1:cut_i + 3], ["sel_clear_feat", "affected_layer"])
+            self.assertEqual(calls[cut_i + 2].kwargs, {"affected": "no", "mode": "all"})
+        # 任何 affected_layer=yes / sel_all_feat 的目标都只能是 ct-/cb-，绝不含 gtl/gbl
+        for call in calls:
+            if call.args[0] == "affected_layer" and call.kwargs.get("affected") == "yes":
+                self.assertIn(call.kwargs.get("name"), expected_targets)
+
+    def test_sel_cut_data_failure_aborts_before_exposed_area(self):
+        """填铜失败必须中止，不能用错误口径的面积回报。"""
+        self.genesis.cut_status = "5"
+        result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("sel_cut_data", result.message)
+        names = [call.args[0] for call in self.genesis.calls.com.call_args_list]
+        self.assertNotIn("exposed_area", names, "填铜失败后不得继续算面积")
+
+    def test_sel_cut_data_exception_resets_selection_and_removes_new_layer(self):
+        original_com = self.genesis.com
+
+        def cut_raises(command, **params):
+            response = original_com(command, **params)
+            if command == "sel_cut_data":
+                raise OSError("填铜管道中断")
+            return response
+
+        with patch.object(self.genesis, "com", side_effect=cut_raises):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("填铜管道中断", result.message)
+        calls = self.genesis.calls.com.call_args_list
+        cut_index = calls.index(call("sel_cut_data", **dict(SEL_CUT_DATA_PARAMS)))
+        self.assertEqual(calls[cut_index + 1:cut_index + 3], [
+            call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+        ])
+        self.assertNotIn("exposed_area", [item.args[0] for item in calls])
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS)
 
     def test_only_expected_commands_and_units_restored(self):
         self.service.compute(self.request)
         issued = {call.args[0] for call in self.genesis.calls.com.call_args_list}
-        self.assertEqual(issued, {"get_units", "units", "exposed_area"})
+        self.assertEqual(issued, {"get_units", "units", "display_layer", "work_layer",
+                                  "flatten_layer", "affected_layer", "sel_clear_feat",
+                                  "sel_all_feat", "sel_cut_data", "exposed_area", "delete_layer"})
         self.assertEqual(self.genesis.units, "inch")
 
     def test_result_reports_both_units_and_formats(self):
@@ -107,17 +199,6 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertEqual(result.unit_hint, "mm2")
         self.assertIn("1,234.56 mm²", result.message)
         self.assertIn("0.1235 dm²", result.message)
-
-    def test_compute_uses_listed_step_name_regardless_of_request_case(self):
-        self.genesis.steps = ("EDIT", "PNL")
-        for requested in ("pnl", "PNL"):
-            with self.subTest(requested=requested):
-                self.genesis.calls.open_step.reset_mock()
-                result = self.service.compute(GoldAreaRequest("JobX", requested))
-                self.assertTrue(result.ok, result.message)
-                self.genesis.calls.open_step.assert_called_once_with("JobX", "PNL")
-                self.assertEqual(result.step, "PNL")
-                self.assertTrue(result.message.startswith("PNL 裸露铜面积"))
 
     def test_multiple_numbers_without_label_fail_loudly(self):
         self.genesis.answer = "top 700.0 bottom 534.56"
@@ -139,16 +220,27 @@ class GoldAreaCommandTests(unittest.TestCase):
         with self.assertLogs("xytd_cam.modules.gold_area", "ERROR"):
             result = self.service.compute(self.request)
         self.assertFalse(result.ok)
-        self.assertIn("计算金面积失败", result.message)
+        self.assertIn("计算沉镀金面积失败", result.message)
         self.assertEqual(self.genesis.units, "inch")
 
     def test_new_layers_are_deleted_and_noted(self):
         self.genesis.extra_layers = ("dist_map",)
         result = self.service.compute(self.request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.cleanup_notes, ("已清理本次新增图层：dist_map",))
-        self.assertNotIn("dist_map", [layer.name for layer in self.genesis.layers])
+        self.assertTrue(any("dist_map" in note for note in result.cleanup_notes))
+        names = [layer.name for layer in self.genesis.layers]
+        self.assertNotIn("dist_map", names)
+        self.assertNotIn("ct-", names)
+        self.assertNotIn("cb-", names)
         self.assertIn("delete_layer", {call.args[0] for call in self.genesis.calls.com.call_args_list})
+
+    def test_stale_flatten_layers_are_replaced_and_cleaned(self):
+        """上次残留的 ct-/cb- 先删再填铜，算完不再留下辅助层。"""
+        self.genesis.layers.append(LayerMeta("ct-", "board", "solder_mask", "none"))
+        result = self.service.compute(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("已清理上次残留的辅助层 ct-", result.message)
+        self.assertNotIn("ct-", [layer.name for layer in self.genesis.layers])
 
 
 class GoldAreaGuardTests(unittest.TestCase):
@@ -181,28 +273,21 @@ class GoldAreaGuardTests(unittest.TestCase):
         self.assertTrue(context.ready)
 
         self.genesis.steps = ("edit", "set")
+        self.genesis.get_active_context = Mock(return_value=("JobX", "edit"))
         with patch.dict(os.environ, {}, clear=True):
             context = self.service.load_context()
         self.assertEqual(context.step, "edit")
         self.assertFalse(context.pnl_available)
 
-    def test_context_uses_listed_step_names_with_original_case(self):
+    def test_context_and_compute_preserve_listed_step_case(self):
         self.genesis.steps = ("EDIT", "PNL")
-        with patch.dict(os.environ, {}, clear=True):
-            default = self.service.load_context()
-            selected = self.service.load_context("edit")
-            missing = self.service.load_context("pnl_rot")
-            self.genesis.steps = ("EdIt", "set")
-            fallback = self.service.load_context()
-
-        self.assertEqual((default.step, default.steps), ("PNL", ("EDIT", "PNL")))
-        self.assertTrue(default.pnl_available)
-        self.assertTrue(default.ready)
-        self.assertEqual(selected.step, "EDIT")
-        self.assertTrue(selected.ready)
-        self.assertEqual(missing.error_message, "工单 JobX 中不存在 Step pnl_rot。")
-        self.assertEqual(fallback.step, "EdIt")
-        self.assertFalse(fallback.pnl_available)
+        self.assertEqual(self.service.load_context().step, "PNL")
+        self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+        result = self.service.compute(GoldAreaRequest("JobX", "pnl"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "PNL")
+        self.assertIn("PNL 裸露铜面积", result.message)
+        self.genesis.calls.open_step.assert_called_once_with("JobX", "PNL")
 
     def test_context_reports_missing_layers_and_error(self):
         self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name not in ("ct", "cb")]

@@ -1,0 +1,750 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules import line_check as lc
+from xytd_cam.modules.line_check import (
+    CHECKLIST,
+    ERF,
+    LINE_LAYER_WHITELIST,
+    LineCheckService,
+    build_params,
+    line_layers,
+    min_width_from_features,
+    min_width_place,
+    parse_features,
+    parse_category_catalog,
+    parse_report,
+    place_from_snapshot,
+    result_categories,
+    size_from_snapshot,
+    symbol_size_mil,
+)
+from xytd_cam.ui.contracts import (
+    LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest,
+)
+
+_SIGNAL = "signal"
+
+
+class FakeGenesis(GenesisClient):
+    """只实现在线宽线距检查用到的协议面：矩阵、Step 列表、检查表与报告导出。"""
+
+    def __init__(self, report_dir: Path) -> None:
+        self.units = "inch"
+        self.steps = ("orig", "edit", "set", "pnl")
+        self.layers = [
+            LayerMeta("GTL", "board", _SIGNAL, "top"),
+            LayerMeta("GBL", "board", _SIGNAL, "bottom"),
+            LayerMeta("L2", "board", _SIGNAL, "inner"),
+            LayerMeta("f01", "board", _SIGNAL, "inner"),
+            LayerMeta("GKO", "board", "document", "none"),
+            LayerMeta("drl", "board", "drill", "none"),
+        ]
+        self.report_dir = report_dir
+        self.report_text = ""
+        # 结果窗口分类：内部名 → (屏幕名, 测量总数, 第一处 size 的 micron 值)
+        # 取真实跑出来的口径：pnl 的 c2c 有 1998 处、l2l 与 p2p 是 0 处
+        self.categories = {
+            "p2p": ("Pad to pad", 0, ""),
+            "p2c": ("Pad to circuit", 5, "120.00"),
+            "c2c": ("Circuit to circuit", 1998, "149.89"),
+            "l2l": ("Line to Line", 0, ""),
+            "c2l": ("Circuit to Line", 3, "95.00"),
+            "self_spacing": ("Same Net Spacing", 80, "136.43"),
+            "conductor_width": ("Conductor width", 11684, "69.95"),
+            "sliver": ("Slivers", 5978, "10.00"),
+        }
+        self.drop_width_category = False
+        self.selected_key = ""
+        self.goto_index = 0
+        # 模拟「空分类残留」：设为非空时，快照会返回这个分类（而不是目标分类）
+        self.snapshot_override = ""
+        self.run_status = "0"
+        self.run_answer = ""
+        self.temp_layers = ()
+        self.commands = []
+        self.deleted = []
+
+    # --- 读取面 ---
+    def get_active_context(self):
+        return "JobX", "edit"
+
+    def list_steps(self, job):
+        return self.steps
+
+    def list_layers(self, job):
+        return tuple(self.layers)
+
+    def open_step(self, job, step):
+        self.commands.append(("open_step", {"job": job, "step": step}))
+
+    def vof(self):
+        self.commands.append(("VOF", {}))
+
+    def von(self):
+        self.commands.append(("VON", {}))
+
+    # --- 写入面 ---
+    def com(self, command, **params):
+        self.commands.append((command, params))
+        if command == "get_units":
+            return "0", self.units
+        if command == "units":
+            self.units = str(params["type"])
+            return "0", ""
+        if command == "chklist_run":
+            self.layers.extend(
+                LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
+            )
+            return self.run_status, self.run_answer
+        if command == "chklist_res_exp":
+            (self.report_dir / str(params["fname"])).write_text(self.report_text, encoding="utf-8")
+            return "0", ""
+        if command == "chklist_report_cat":
+            lines = [".checklist valor_analysis_signal", ".action Signal Layer Checks"]
+            for key, (screen, total, _) in self.categories.items():
+                if self.drop_width_category and key == "conductor_width":
+                    continue
+                lines.append(f".category '{key}' '{screen}' {total} 0 0 0 0 0")
+            Path(str(params["out_file"])).write_text("\n".join(lines), encoding="utf-8")
+            return "0", ""
+        if command == "chklist_res_sel_category":
+            screen = str(params["category"])
+            self.selected_key = next(
+                (key for key, (name, _, _) in self.categories.items() if name == screen), "")
+            return "0", ""
+        if command == "chklist_res_goto_measure":
+            self.goto_index = int(params["ind"])
+            return "0", ""
+        if command == "chklist_res_snapshot":
+            # Genesis 会把 dir_path 当目录建出来，文件在目录里同名
+            stem = Path(str(params["dir_path"]))
+            key = self.snapshot_override or self.selected_key
+            size = self.categories.get(key, ("", 0, ""))[2]
+            stem.mkdir(parents=True, exist_ok=True)
+            (stem / f"{stem.name}.txt").write_text(
+                f"valor_analysis_signal 1 valor_analysis_signal {key} gtl 3.1466 199.1445 "
+                f"{size} R 200",
+                encoding="utf-8",
+            )
+            return "0", ""
+        if command == "delete_layer":
+            name = str(params["layer"])
+            self.deleted.append(name)
+            self.layers = [layer for layer in self.layers if layer.name != name]
+            return "0", ""
+        return "0", ""
+
+
+class LineLayerFilterTests(unittest.TestCase):
+    def test_keeps_only_whitelisted_signal_layers_in_fixed_order(self):
+        layers = (
+            LayerMeta("L12", "board", _SIGNAL, "inner"),
+            LayerMeta("gbl", "board", _SIGNAL, "bottom"),
+            LayerMeta("f01", "board", _SIGNAL, "inner"),
+            LayerMeta("GKO", "board", "document", "none"),
+            LayerMeta("drl", "board", "drill", "none"),
+            LayerMeta("L2", "board", _SIGNAL, "inner"),
+            LayerMeta("GTL", "board", _SIGNAL, "top"),
+        )
+        self.assertEqual(line_layers(layers), ("GTL", "gbl", "L2"))
+
+    def test_whitelist_covers_gtl_gbl_and_l2_to_l11(self):
+        self.assertEqual(LINE_LAYER_WHITELIST,
+                         ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"))
+
+    def test_non_signal_layer_with_whitelisted_name_is_skipped(self):
+        layers = (LayerMeta("GTL", "board", "document", "none"),)
+        self.assertEqual(line_layers(layers), ())
+
+
+class FeaturesPathTests(unittest.TestCase):
+    """现场 `GENESIS_EDIR` 指向程序目录（e105），数据根是它的上一级。"""
+
+    def _job_tree(self, root: Path) -> Path:
+        layers = root / "fw/jobs/2p43217a0/steps/edit/layers"
+        layers.mkdir(parents=True)
+        return layers
+
+    def test_resolves_data_root_when_edir_points_to_program_dir(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            root = Path(scratch).resolve()
+            layers = self._job_tree(root)
+            (layers / "gtl").mkdir()
+            (layers / "gtl/features").write_text("$0 r2.754\n", encoding="utf-8")
+            program = root / "e105"
+            program.mkdir()
+            with patch.dict(os.environ, {"GENESIS_EDIR": str(program), "GENESIS_DIR": ""}):
+                self.assertEqual(lc.layer_features_path("2P43217A0", "edit", "gtl"),
+                                 layers / "gtl/features")
+
+    def test_prefixed_layer_dir_falls_back_to_newest(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            layers = self._job_tree(Path(scratch).resolve())
+            old, new = layers / "1.gtl", layers / "2.gtl"
+            for folder in (old, new):
+                folder.mkdir()
+                (folder / "features").write_text("$0 r2.36\n", encoding="utf-8")
+            os.utime(old / "features", (1_600_000_000, 1_600_000_000))
+            with patch.dict(os.environ, {"GENESIS_EDIR": str(layers.parents[4]), "GENESIS_DIR": ""}):
+                self.assertEqual(lc.layer_features_path("2P43217A0", "edit", "gtl"),
+                                 new / "features", "同名多份时取最新修改的")
+
+
+class PlaceTests(unittest.TestCase):
+    """「位置查看栏」用的坐标口径：快照 mm、features inch×25.4。"""
+
+    _SNAPSHOT = ("valor_analysis_signal 1 valor_analysis_signal c2c gtl "
+                 "7.54981 16.3389425 45 R 200")
+
+    def test_place_from_snapshot_reads_layer_and_mm_coordinates(self):
+        place = place_from_snapshot(self._SNAPSHOT, "Circuit to circuit")
+        self.assertEqual(place,
+                         LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389"))
+        self.assertTrue(place.ready)
+        self.assertEqual(place.text, "gtl  (7.5498, 16.3389) mm")
+
+    def test_place_from_snapshot_defaults_category_to_internal_name(self):
+        self.assertEqual(place_from_snapshot(self._SNAPSHOT).category, "c2c")
+
+    def test_place_from_snapshot_handles_empty_text(self):
+        self.assertFalse(place_from_snapshot("").ready)
+        self.assertEqual(LineCheckPlace().text, "未取到位置")
+
+    def test_min_width_place_converts_inch_features_to_mm(self):
+        text = "\n".join([
+            "$0 r2.754", "$1 r4.334",
+            "L 0.35496004 0.64307008 0.35996004 0.64307008 0 P 0",
+            "L 0.1 0.2 0.3 0.4 1 P 1",
+        ])
+        size, name, count, x, y = min_width_place(text)
+        self.assertEqual((size, name, count), ("0.070", "r2.754", 1))
+        self.assertEqual((x, y), ("9.0160", "16.3340"), "features 的 inch 要 ×25.4")
+
+
+class LocateTests(unittest.TestCase):
+    """点「查看」：在 Genesis 对应线路层把那一处显示出来（切层 + 缩放到坐标）。"""
+
+    def setUp(self):
+        self.genesis = FakeGenesis(Path("."))
+        self.service = LineCheckService(self.genesis)
+        self.place = LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389")
+
+    def test_locate_shows_layer_then_zooms_and_restores_units(self):
+        result = self.service.locate(LineCheckLocateRequest("spacing", self.place))
+        self.assertTrue(result.ok, result.message)
+        names = [name for name, _ in self.genesis.commands]
+        self.assertEqual(names, ["get_units", "units", "display_layer", "zoom_area", "units"])
+        display = dict(self.genesis.commands[names.index("display_layer")][1])
+        zoom = dict(self.genesis.commands[names.index("zoom_area")][1])
+        self.assertEqual(display, {"name": "gtl", "display": "yes", "number": "1"})
+        self.assertEqual(zoom, {"x1": "7.0498", "y1": "15.8389",
+                                "x2": "8.0498", "y2": "16.8389"})
+        self.assertEqual(self.genesis.units, "inch", "定位结束恢复原单位")
+        self.assertIn("gtl", result.message)
+        self.assertNotIn("(7.5498, 16.3389)", result.message, "回显也不摊坐标")
+
+    def test_locate_width_uses_its_own_place(self):
+        width_place = LineCheckPlace("r2.754", "gbl", "6.3129", "16.8303")
+        result = self.service.locate(LineCheckLocateRequest("width", width_place))
+        self.assertTrue(result.ok, result.message)
+        display = dict([p for n, p in self.genesis.commands if n == "display_layer"][0])
+        self.assertEqual(display["name"], "gbl")
+
+    def test_locate_without_place_does_not_touch_genesis(self):
+        result = self.service.locate(LineCheckLocateRequest("spacing"))
+        self.assertFalse(result.ok)
+        self.assertIn("没有可用", result.message)
+        self.assertNotIn("zoom_area", [name for name, _ in self.genesis.commands])
+
+    def test_locate_rejects_unknown_kind(self):
+        result = self.service.locate(LineCheckLocateRequest("other", self.place))
+        self.assertFalse(result.ok)
+        self.assertNotIn("zoom_area", [name for name, _ in self.genesis.commands])
+
+    def test_locate_reports_genesis_failure_instead_of_raising(self):
+        original = self.genesis.com
+
+        def boom(command, **params):
+            if command == "zoom_area":
+                self.genesis.commands.append((command, params))
+                return "58001", ""
+            return original(command, **params)
+
+        self.genesis.com = boom
+        result = self.service.locate(LineCheckLocateRequest("width", self.place))
+        self.assertFalse(result.ok)
+        self.assertIn("定位失败", result.message)
+
+
+class ParamsTests(unittest.TestCase):
+    def test_params_use_semicolon_layer_list_and_double_outer_parens(self):
+        params = build_params(("GTL", "GBL", "L2"))
+        self.assertTrue(params.startswith("((pp_layer=GTL;GBL;L2)"), params)
+        self.assertTrue(params.endswith("))"), params)
+        self.assertIn("(pp_spacing=254)", params)
+        self.assertIn("(pp_tests=Spacing;Drill;Rout;Size;Sliver;Stubs;Center;SMD;"
+                      "Bottleneck;Pad Connection Check)", params)
+        self.assertEqual(params.count("pp_layer="), 1)
+
+
+class ParseReportTests(unittest.TestCase):
+    def test_picks_minimum_and_counts_occurrences(self):
+        # 报告口径是 mil（ERF Outer (Mils)），统一折算成 mm 显示
+        text = "\n".join([
+            "Spacing 8.0",
+            "Spacing 6.0",
+            "Spacing 6.0",
+            "Width 5.0",
+            "Width 4.0",
+        ])
+        parsed = parse_report(text)
+        self.assertEqual(parsed["spacing"], ("0.152", 2))
+        self.assertEqual(parsed["width"], ("0.102", 1))
+
+    def test_returns_empty_when_no_metric_line(self):
+        parsed = parse_report("Nothing here")
+        self.assertEqual(parsed["spacing"], ("", 0))
+        self.assertEqual(parsed["width"], ("", 0))
+
+
+_FEATURES_SAMPLE = """#
+#Feature symbol names
+#
+$0 r2.36
+$1 r3.94
+$2 rect11.81x27.56
+$3 i274x.rotatedrectd15.d15
+
+#
+#Layer features
+#
+L 0.35496004 0.64307008 0.35996004 0.64307008 0 P 0
+L 0.3317 0.63886004 0.33725 0.63331004 1 P 1
+A 0.35907008 0.64292008 0.31954006 0.6004 0.36660226 0.59628248 2 P 2 N
+P 0.1 0.2 3 P 3
+"""
+
+
+class SymbolTests(unittest.TestCase):
+    def test_circle_square_and_rect_sizes(self):
+        self.assertEqual(symbol_size_mil("r2.36"), 2.36)
+        self.assertEqual(symbol_size_mil("s3.94"), 3.94)
+        self.assertEqual(symbol_size_mil("rect11.81x27.56"), 11.81, "矩形取短边")
+        self.assertEqual(symbol_size_mil("oval4x8"), 4.0)
+
+    def test_vendor_symbol_without_size_is_ignored(self):
+        self.assertIsNone(symbol_size_mil("i274x.rotatedrectd15.d15"))
+        self.assertIsNone(symbol_size_mil(""))
+        self.assertIsNone(symbol_size_mil("construct+1_inc_0.394"), "construct 不是线宽符号")
+
+    def test_parse_features_reads_symbol_table_and_line_usage(self):
+        symbols, used, lines = parse_features(_FEATURES_SAMPLE)
+        self.assertEqual(symbols[0], "r2.36")
+        self.assertEqual(symbols[2], "rect11.81x27.56")
+        self.assertEqual(used, {0: 1, 1: 1, 2: 1}, "只统计线段与圆弧，pad 不计入")
+        self.assertEqual(lines, {0: 1, 1: 1}, "线段单独计数，圆弧不算线段")
+
+    def test_width_count_matches_lines_list_not_arcs(self):
+        """条数按线段报（对齐特征直方图 Lines List），圆弧同符号时不计入。"""
+        text = "\n".join([
+            "$0 r2.754",
+            "L 0 0 1 1 0 P 0", "L 0 0 2 2 0 P 0",
+            "A 0 0 1 1 0.5 0.5 0 P 0 N",
+        ])
+        self.assertEqual(min_width_from_features(text), ("0.070", "r2.754", 2))
+
+    def test_parse_features_uses_symbol_column_not_trailing_dcode(self):
+        """行尾是孔径 D 码编号，符号索引在第 6 列；取错会算出别的线宽。"""
+        text = "\n".join([
+            "$0 r2.754", "$1 r4.334", "$10 rect12.204x45.669",
+            "L 0.1 0.2 0.3 0.4 1 P 10",
+        ])
+        symbols, used, lines = parse_features(text)
+        self.assertEqual(used, {1: 1})
+        self.assertEqual(symbols[1], "r4.334")
+
+    def test_min_width_takes_smallest_dcode(self):
+        # 2.36 mil -> 0.060 mm
+        self.assertEqual(min_width_from_features(_FEATURES_SAMPLE), ("0.060", "r2.36", 1))
+
+    def test_min_width_empty_when_no_recognizable_symbol(self):
+        text = "$0 i274x.rotatedrectd15.d15\nL 0 0 1 1 0 P 0\n"
+        self.assertEqual(min_width_from_features(text), ("", "", 0))
+
+
+class LineCheckServiceTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.report_dir = Path(scratch.name).resolve()
+        self.genesis = FakeGenesis(self.report_dir)
+        self.patch_dir = patch.object(lc, "REPORT_DIRS", (self.report_dir,))
+        self.patch_dir.start()
+        self.addCleanup(self.patch_dir.stop)
+        self.patch_probe = patch.object(lc, "PROBE_DIR", self.report_dir)
+        self.patch_probe.start()
+        self.addCleanup(self.patch_probe.stop)
+        self.service = LineCheckService(self.genesis)
+        self.request = LineCheckRequest("JobX", "edit", ("GTL", "GBL"))
+
+    def _names(self):
+        return [name for name, _ in self.genesis.commands]
+
+    def _features_file(self, text: str) -> Path:
+        path = self.report_dir / f"feat_{len(list(self.report_dir.glob('feat_*.features')))}.features"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_load_context_lists_only_whitelisted_layers(self):
+        context = self.service.load_context()
+        self.assertTrue(context.ready, context.error_message)
+        self.assertEqual((context.job, context.step), ("JobX", "edit"))
+        self.assertEqual(context.layers, ("GTL", "GBL", "L2"))
+
+    def test_probe_dir_uses_genesis_root_and_honors_override(self):
+        share_tmp = self.report_dir / "share" / "tmp"
+        root_tmp = self.report_dir / "tmp"
+        root_tmp.mkdir()
+        with patch.dict(os.environ, {"GENESIS_DIR": str(self.report_dir), "GENESIS_EDIR": ""}):
+            self.assertEqual(lc._resolve_probe_dir(), self.report_dir)
+            with patch.object(lc, "PROBE_DIR", lc._DEFAULT_PROBE_DIR):
+                self.assertEqual(lc._resolve_probe_dir(), root_tmp)
+                share_tmp.mkdir(parents=True)
+                self.assertEqual(lc._resolve_probe_dir(), share_tmp)
+                with patch.object(lc, "genesis_roots", return_value=()):
+                    self.assertEqual(lc._resolve_probe_dir(), lc._DEFAULT_PROBE_DIR)
+
+    def test_run_cleans_only_its_own_category_and_snapshot_files(self):
+        other_cat = self.report_dir / "xytd_cat_other.txt"
+        other_snap = self.report_dir / "xytd_snap_other_1"
+        other_cat.touch()
+        other_snap.mkdir()
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("chklist_report_cat", self._names())
+        self.assertIn("chklist_res_snapshot", self._names())
+        self.assertEqual(set(self.report_dir.iterdir()), {other_cat, other_snap})
+
+    def test_context_and_run_use_listed_step_without_switching_editor(self):
+        self.genesis.steps = ("ORIG", "EDIT", "PNL")
+        self.assertEqual(self.service.load_context().step, "EDIT")
+        self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+        with patch.object(lc, "layer_features_path", return_value=None) as features_path:
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "EDIT")
+        features_path.assert_any_call("JobX", "EDIT", "GTL")
+        self.assertNotIn("open_step", self._names())
+        self.assertNotIn("未切换", "\n".join(result.notes))
+
+    def test_load_context_reports_missing_whitelisted_layers(self):
+        self.genesis.layers = [LayerMeta("f01", "board", _SIGNAL, "inner")]
+        context = self.service.load_context()
+        self.assertFalse(context.ready)
+        self.assertIn("GTL / GBL / L2~L11", context.error_message)
+
+    def test_run_command_order_matches_recording(self):
+        self.genesis.report_text = "Spacing 6.0\nWidth 4.0\n"
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        names = self._names()
+        expected = [
+            "chklist_single", "chklist_erf", "chklist_cupd", "chklist_run",
+            "chklist_res_show", "feat_hist_open", "feat_hist_close",
+            "chklist_report_cat", "chklist_res_sel_category",
+            "chklist_res_goto_measure", "chklist_res_snapshot", "chklist_close",
+        ]
+        positions = [names.index(name) for name in expected]
+        self.assertEqual(positions, sorted(positions), "检查表命令必须按录制顺序执行")
+        # 结果必须先由 res_show 打开，再读分类
+        self.assertLess(names.index("chklist_res_show"), names.index("chklist_report_cat"))
+        self.assertNotIn("open_step", names, "不再切换步骤，就在当前界面跑")
+
+        single = dict(self.genesis.commands[names.index("chklist_single")][1])
+        self.assertEqual((single["action"], single["show"]), (CHECKLIST, "no"))
+        erf = dict(self.genesis.commands[names.index("chklist_erf")][1])
+        self.assertEqual((erf["chklist"], erf["nact"], erf["erf"]), (CHECKLIST, "1", ERF))
+        run = dict(self.genesis.commands[names.index("chklist_run")][1])
+        self.assertEqual(run["area"], "profile")
+        cat = dict(self.genesis.commands[names.index("chklist_report_cat")][1])
+        self.assertIn("out_file", cat)
+
+    def test_run_sends_selected_layers_only(self):
+        self.genesis.report_text = "Spacing 6.0\n"
+        self.service.run(self.request)
+        params = dict(self.genesis.commands[self._names().index("chklist_cupd")][1])["params"]
+        self.assertTrue(params.startswith("((pp_layer=GTL;GBL)"), params)
+        self.assertNotIn("L2", params.split("(pp_spacing")[0])
+
+    def test_run_reports_min_spacing_from_result_categories(self):
+        """最小线距取结果窗口各间距分类的第一处测量，取其中最小值。"""
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        # p2c 120.00 / c2c 149.89 / c2l 95.00 / self_spacing 136.43 micron
+        # 同网络（self_spacing）不计入，最小 = c2l 95.00
+        self.assertEqual(result.min_spacing, "0.095")
+        self.assertEqual(result.min_spacing_count, 3, "记该分类的测量总数")
+        self.assertIn("最小线距 0.095 mm", result.message)
+        self.assertIn("结果窗口分类「Circuit to Line」", result.message)
+        self.assertNotIn("Same Net Spacing", result.message, "同网络不进结果说明")
+        self.assertIn("Circuit to Line 0.095", result.message)
+        self.assertNotIn("chklist_res_exp", self._names(), "不再走报告导出")
+
+    def test_run_reads_only_spacing_categories_with_measures(self):
+        """60+ 个分类里只读间距类，且跳过 0 处的空分类（空分类会读到别的分类数据）。"""
+        self.service.run(self.request)
+        selected = [dict(params)["category"] for name, params in self.genesis.commands
+                    if name == "chklist_res_sel_category"]
+        self.assertEqual(selected, ["Pad to circuit", "Circuit to circuit",
+                                    "Circuit to Line", "Conductor width"])
+        self.assertNotIn("Pad to pad", selected, "0 处，跳过")
+        self.assertNotIn("Line to Line", selected, "0 处，跳过")
+        self.assertNotIn("Same Net Spacing", selected, "同网络不取")
+        self.assertNotIn("Slivers", selected, "非间距类，必须过滤")
+        gotos = [dict(params)["ind"] for name, params in self.genesis.commands
+                 if name == "chklist_res_goto_measure"]
+        self.assertEqual(set(gotos), {"1"}, "每个分类都跳到第一处（最严重）")
+
+    def test_run_discards_snapshot_from_stale_category(self):
+        """快照里的分类与目标不符时丢弃（空分类会残留上一次选择）。"""
+        self.genesis.snapshot_override = "c2c"
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        # 全部快照都返回 c2c，只有 c2c 那次能对上 → 最小值就是 c2c 的 149.89
+        self.assertEqual(result.min_spacing, "0.150")
+        self.assertIn("Circuit to circuit", result.message)
+
+    def test_run_stops_reading_categories_when_select_fails(self):
+        original = self.genesis.com
+
+        def boom(command, **params):
+            if command == "chklist_res_sel_category" and params.get("category") == "Circuit to circuit":
+                self.genesis.commands.append((command, params))
+                return "58101", ""
+            return original(command, **params)
+
+        self.genesis.com = boom
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("选择失败", result.message)
+        selected = [dict(params)["category"] for name, params in self.genesis.commands
+                    if name == "chklist_res_sel_category"]
+        self.assertEqual(selected, ["Pad to circuit", "Circuit to circuit"])
+        self.assertEqual(result.min_spacing, "0.120", "已读到的分类仍然有效")
+
+    def test_run_restores_units_and_closes_checklist(self):
+        self.genesis.units = "inch"
+        self.genesis.report_text = "Spacing 6.0\n"
+        self.service.run(self.request)
+        self.assertEqual(self.genesis.units, "inch")
+        names = self._names()
+        self.assertIn("chklist_close", names)
+        self.assertIn("chklist_res_close", names, "跑完要关掉结果窗口")
+        self.assertLess(names.index("chklist_res_close"), names.index("chklist_close"),
+                        "先关结果窗口再关检查表")
+        self.assertEqual(names.count("units"), 2, "切 mm 与恢复各一次")
+
+    def test_run_cleans_up_temp_layers_created_by_check(self):
+        self.genesis.temp_layers = ("GTL+++",)
+        self.genesis.report_text = "Spacing 6.0\n"
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+
+    def test_run_rejects_layer_outside_whitelist(self):
+        result = self.service.run(LineCheckRequest("JobX", "edit", ("f01",)))
+        self.assertFalse(result.ok)
+        self.assertIn("不存在可检查的线路层", result.message)
+        self.assertNotIn("chklist_run", self._names())
+
+    def test_run_requires_at_least_one_layer(self):
+        result = self.service.run(LineCheckRequest("JobX", "edit", ()))
+        self.assertFalse(result.ok)
+        self.assertIn("至少勾选一个", result.message)
+
+    def test_run_closes_checklist_when_check_raises(self):
+        def boom(command, **params):
+            if command == "chklist_run":
+                raise RuntimeError("管道断了")
+            self.genesis.commands.append((command, params))
+            return "0", ""
+
+        self.genesis.com = boom
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("管道断了", result.message)
+        names = [name for name, _ in self.genesis.commands]
+        self.assertIn("chklist_close", names, "中途失败也必须关检查表")
+
+    def test_run_aborts_on_nonzero_status_and_cleans_up(self):
+        self.genesis.run_status = "58001"
+        self.genesis.run_answer = "检查表执行失败"
+        self.genesis.temp_layers = ("GTL+++",)
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("Genesis chklist_run 返回非零状态码 58001：检查表执行失败", result.message)
+        names = self._names()
+        self.assertNotIn("chklist_res_show", names)
+        self.assertNotIn("chklist_report_cat", names)
+        self.assertIn("chklist_close", names)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+        self.assertEqual(self.genesis.units, "inch")
+
+    def test_run_leaves_existing_layers_when_matrix_read_fails(self):
+        with patch.object(self.genesis, "list_layers", side_effect=[OSError("无法读取矩阵"), self.genesis.layers]):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("无法读取矩阵", result.message)
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertNotIn("chklist_run", self._names())
+
+    def test_run_reports_positions_for_both_values(self):
+        """查看栏要拿到两个最小值各自的具体位置；界面不显示坐标，只供按钮定位。"""
+        features = self._features_file(
+            "$0 r2.754\nL 0.35496004 0.64307008 0.35996004 0.64307008 0 P 0\n")
+        with patch.object(lc, "layer_features_path", return_value=features):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.spacing_place,
+                         LineCheckPlace("Circuit to Line", "gtl", "3.1466", "199.1445"))
+        self.assertEqual(result.width_place,
+                         LineCheckPlace("r2.754", "GTL", "9.0160", "16.3340"))
+        self.assertIn("位置查看栏已就绪", result.message)
+        self.assertNotIn("坐标 mm", result.message, "现场不要求把坐标摊在界面上")
+
+    def test_run_survives_snapshot_failure(self):
+        """快照导出失败不能让整个检查失败；已读到的分类值照常保留。"""
+        features = self.report_dir / "GTL.features"
+        features.write_text(_FEATURES_SAMPLE, encoding="utf-8")
+        original = self.genesis.com
+
+        def boom(command, **params):
+            if command == "chklist_res_snapshot":
+                self.genesis.commands.append((command, params))
+                return "58001", ""
+            return original(command, **params)
+
+        self.genesis.com = boom
+        with patch.object(lc, "layer_features_path",
+                          side_effect=lambda _job, _step, layer: features if layer == "GTL" else None):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.min_width, "0.060", "快照失败也必须拿到 D 码线宽")
+        self.assertEqual(result.min_spacing, "")
+        self.assertIn("chklist_close", self._names(), "失败也要关检查表")
+
+    def test_parse_category_catalog_reads_single_quoted_lines(self):
+        """实机导出用单引号，且分类有 60+ 个。"""
+        text = "\n".join([
+            ".checklist valor_analysis_signal",
+            ".action Signal Layer Checks",
+            ".category 'l2l' 'Line to Line' 3 5 10 0 0",
+            ".category 'p2p' 'Pad to pad' 1 2 3 0 0",
+        ])
+        self.assertEqual(
+            parse_category_catalog(text),
+            [("l2l", "Line to Line", 18), ("p2p", "Pad to pad", 6)],
+        )
+        self.assertEqual(parse_category_catalog(""), [])
+
+    def test_result_categories_pick_spacing_and_width_only(self):
+        text = "\n".join([
+            ".category 'p2p' 'Pad to pad' 0 0 0 0 0",
+            ".category 'c2c' 'Circuit to circuit' 1998 1089 108 0 0",
+            ".category 'l2l' 'Line to Line' 0 0 0 0 0",
+            ".category 'self_spacing' 'Same Net Spacing' 80 5 8 0 0",
+            ".category 'conductor_width' 'Conductor width' 11684 1267 6479 39 0",
+            ".category 'sliver' 'Slivers' 5978 0 0 0 0",
+        ])
+        spacing, width = result_categories(text)
+        self.assertEqual(spacing, [("c2c", "Circuit to circuit", 3195)], "0 处跳过、同网络不取")
+        self.assertEqual(width, ("conductor_width", "Conductor width", 19469))
+        self.assertEqual(result_categories(""), ([], ("", "", 0)))
+
+    def test_size_from_snapshot_reads_space_separated_fields(self):
+        line = "valor_analysis_signal 1 valor_analysis_signal {} gtl 3.1466 199.1445 {} R 200"
+        self.assertEqual(size_from_snapshot(line.format("c2c", "149.89")), ("c2c", "0.150"))
+        self.assertEqual(size_from_snapshot(line.format("c2c", "0.1499")), ("c2c", "0.150"), "已是 mm 不再折算")
+        self.assertEqual(size_from_snapshot("too few fields"), ("", ""))
+
+    def test_run_opens_and_closes_feature_histogram_per_layer(self):
+        self.genesis.report_text = "Spacing 6.0\n"
+        self.service.run(self.request)
+        names = self._names()
+        opened = [dict(params)["layer"] for name, params in self.genesis.commands
+                  if name == "feat_hist_open"]
+        closed = [dict(params)["layer"] for name, params in self.genesis.commands
+                  if name == "feat_hist_close"]
+        self.assertEqual(opened, ["GTL", "GBL", "L2"], "线宽要跑全部线路层，不只勾选的层")
+        self.assertEqual(closed, ["GTL", "GBL", "L2"], "每层打开后都要关掉")
+        for name, params in self.genesis.commands:
+            if name == "feat_hist_open":
+                self.assertEqual(dict(params)["type"], "features")
+
+    def test_run_takes_width_from_dcode_across_all_line_layers(self):
+        """最小线宽取全部线路层的 D 码最小值（未勾选的 L2 也要参与）。"""
+        widths = {"GTL": ("$0 r2.754\nL 0 0 1 1 0 P 0\n" * 3), "L2": "$0 r2.36\nL 0 0 1 1 0 P 0\n",
+                  "GBL": "$0 r4.334\nL 0 0 1 1 0 P 0\n"}
+        with patch.object(lc, "layer_features_path",
+                          side_effect=lambda _job, _step, layer: self._features_file(widths[layer])):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.min_spacing, "0.095")
+        self.assertEqual((result.min_width, result.min_width_count), ("0.060", 1), "L2 的 r2.36 最小")
+        self.assertIn("全部线路层（GTL、GBL、L2）", result.message)
+        self.assertIn("r2.36（L2）", result.message)
+
+    def test_run_prefers_dcode_over_result_window_width(self):
+        """结果窗口的 Conductor width 现场给过 0.045（与 Lines List 不符），只作兜底。"""
+        with patch.object(lc, "layer_features_path",
+                          side_effect=lambda _job, _step, layer: self._features_file(_FEATURES_SAMPLE)):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.min_width, "0.060", "用 D 码，不用 Conductor width 的 0.070")
+        self.assertNotIn("Conductor width", result.message)
+
+    def test_run_falls_back_to_result_window_width_without_features(self):
+        """读不到 features 时才退回结果窗口的 Conductor width。"""
+        with patch.object(lc, "layer_features_path", return_value=None):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.min_width, result.min_width_count), ("0.070", 11684))
+        self.assertIn("退回结果窗口分类「Conductor width」", result.message)
+
+    def test_run_reports_no_width_without_any_source(self):
+        self.genesis.drop_width_category = True
+        with patch.object(lc, "layer_features_path", return_value=None):
+            result = self.service.run(self.request)
+        self.assertEqual(result.min_width, "")
+        self.assertIn("未能取到最小线宽", result.message)
+
+    def test_run_falls_back_to_known_categories_without_catalog(self):
+        """分类清单导不出时，用内置分类名继续读，不能整轮作废。"""
+        original = self.genesis.com
+
+        def boom(command, **params):
+            if command == "chklist_report_cat":
+                return "58001", ""
+            return original(command, **params)
+
+        self.genesis.com = boom
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        selected = [dict(params)["category"] for name, params in self.genesis.commands
+                    if name == "chklist_res_sel_category"]
+        self.assertEqual(
+            selected,
+            [screen for _key, screen in lc.SPACING_CATEGORY_KEYS] + ["Conductor width"],
+        )
+        self.assertEqual(result.min_spacing, "0.095")
+
+
+if __name__ == "__main__":
+    unittest.main()
