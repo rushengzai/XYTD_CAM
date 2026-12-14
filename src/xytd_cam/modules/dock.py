@@ -13,7 +13,7 @@ from xytd_cam.ui.tokens import module_version
 
 # 侧栏分组显示顺序的单一真源：按现场制程流程排列。
 # 允许分组暂不挂工具（如「原稿处理」待接入），目录树会保留空分组占位，不会因无工具而消失。
-GROUP_ORDER = ("原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出")
+GROUP_ORDER = ("原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出")
 
 TOOLS = (
     DockToolItem(
@@ -74,10 +74,38 @@ TOOLS = (
         enabled=True, badge=module_version("endhole"),
     ),
     DockToolItem(
-        tool_id="gold_area", name="算金面积", group="PNL处理",
-        keywords=("gold", "area", "jin", "mianji", "算金面积", "金面积", "沉金", "化金", "裸铜", "exposed"),
-        description="按阻焊开窗露铜口径统计整板金面积（Genesis exposed_area），只报数、零残留",
+        tool_id="gold_area", name="沉镀金面积计算", group="PNL处理",
+        keywords=("gold", "area", "jin", "mianji", "沉镀金", "沉镀金面积计算", "镀金面积", "算金面积", "金面积", "沉金", "化金", "裸铜", "exposed"),
+        description="按阻焊开窗露铜口径统计整板沉镀金面积（Genesis exposed_area），只报数、零残留",
         enabled=True, badge=module_version("gold_area"),
+    ),
+    DockToolItem(
+        tool_id="slot_add_one", name="槽孔尾数+1", group="钻孔处理",
+        keywords=("slot", "caokong", "weishu", "tail", "槽孔", "槽孔尾数", "槽孔尾数+1",
+                  "尾数+1", "尾数加一", "slotaddone", "slotaddone.lt"),
+        description="按层把槽孔刀（shape=slot）的 drill_size 末位 +1 µm（500→501），圆孔刀不动",
+        enabled=True, badge=module_version("slot_add_one"),
+    ),
+    DockToolItem(
+        tool_id="delete_dup_hole", name="删除重孔", group="钻孔处理",
+        keywords=("dup", "duplicate", "duplicated", "chongkong", "delete", "删除重孔", "重孔",
+                  "重复孔", "删重孔", "deletedup", "deletedup.lt"),
+        description="按 DFM 检查表删除钻孔层内的重复孔（Duplicate），执行后不留临时层",
+        enabled=True, badge=module_version("delete_dup_hole"),
+    ),
+    DockToolItem(
+        tool_id="line_check", name="线宽线距检查", group="单只处理",
+        keywords=("line", "spacing", "width", "xiankuan", "xianju", "线宽", "线距",
+                  "线宽线距", "线宽线距检查", "最小线宽", "最小线距", "signal"),
+        description="按 DFM 信号层检查表统计最小线距与最小线宽，报出数值与出现处数",
+        enabled=True, badge=module_version("line_check"),
+    ),
+    DockToolItem(
+        tool_id="netlist_compare", name="网络对比", group="单只处理",
+        keywords=("net", "netlist", "compare", "wangluo", "duibi", "网络", "网络对比",
+                  "网表对比", "netlist compare"),
+        description="按录制命令链打开 Genesis Netlist Compare 窗口对比 orig 与 edit 网络",
+        enabled=True, badge=module_version("netlist_compare"),
     ),
 )
 

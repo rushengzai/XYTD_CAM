@@ -47,10 +47,12 @@ class RpcCodecTests(unittest.TestCase):
             dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
             dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
             dto.StretchEdgeResult(True, modified_boxes=2),
-            dto.GoldAreaContext(job, "PNL", ("edit", "PNL"), (layer,), pnl_available=True, missing_layers=("cb",)),
-            dto.GoldAreaRequest(job, "PNL"),
-            dto.GoldAreaResult(True, "PNL", 1234.56, 0.123456, "mm2", "1234.56 mm2",
-                               ("已清理本次新增图层：dist_map",), "PNL 裸露铜面积"),
+            dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389"),
+            dto.LineCheckResult(True, "edit", ("GTL",), "0.045", 99, "0.070", 81,
+                                spacing_place=dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389"),
+                                width_place=dto.LineCheckPlace("r2.754", "gtl", "9.0160", "16.3340")),
+            dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),
+            dto.LineCheckLocateResult(True, "已在 Genesis 图形窗口显示最小线距位置"),
         )
         for value in samples:
             with self.subTest(contract=type(value).__name__):

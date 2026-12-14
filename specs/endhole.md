@@ -60,3 +60,14 @@
   4. `finally` 中删除 `endhole.<pid>`、清除影响层、显示并切换工作层回 `<drill_layer>`、还原原单位（若为 `inch`）。
 - **步骤 C：`cleanup_preview(job, step)`**：
   - 用户点击「预览尾孔」后若直接点「关闭/取消」，在关闭弹窗前自动调用清理 `endhole.<pid>` 并还原原单位，确保矩阵不留临时层。
+
+---
+
+## 4. 前端 UI（V1.4 起）
+
+- **目标钻孔层为平铺单选列表（不再是下拉框）**：`_EndholeDialog` 只把 `LayerMeta.layer_type.lower() == "drill"`（**DRILL 是层属性**，不是文件后缀）的层放入列表 `self._layers`；`pb.dxf`/`gto`/`gko` 等非钻孔层一律不显示。
+  - 行组件 `_DrillLayerRow`：左侧制程指示条 + 统一勾选框 + 层名 + 选中态徽标（`目标层`）；点击行触发 `_on_select_layer(name)`；
+  - **单选语义**：点选某层即勾选它并取消其它层勾选（`_selected_layer` 保存唯一选中层），默认不选层；重复点同一层不重复加载；
+  - 点选后调用 `_reload_tools()` 实时刷新该层刀径与排孔坐标预览；`_current_layer()` 返回 `_selected_layer`，`_build_request()` 用它作 `drill_layer`；
+  - 写入逻辑不变：`apply()` 仍一次只向一个钻孔层写入尾孔。
+- 常量与导入：`QListView` 用 `QSize`/`QListWidget`；勾选框复用 `base_dialog.make_checkbox_badge`/`style_checkbox_badge`。

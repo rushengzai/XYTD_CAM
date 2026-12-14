@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -17,12 +18,18 @@ from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui.contracts import (
     EndholeContext, EndholeRequest, EndholeResult,
     GoldAreaContext, GoldAreaRequest, GoldAreaResult,
+    NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
+    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
+    LineCheckRequest, LineCheckResult,
     MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
+    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotTool,
 )
 
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
 _QUERY_ACTIONS = {"load_context", "load_tools"}
+# 执行器由 Genesis 内的 csh 后台拉起，需轮询等待其写出响应文件
+_POLL_INTERVAL = 0.05
 
 
 class RpcError(RuntimeError):
@@ -145,16 +152,36 @@ class GenesisRpcBridge:
 
         try:
             text = response.read_text(encoding="utf-8")
-            ok, result, _, message = decode_response(text)
         except FileNotFoundError as exc:
-            if status != 0:
-                raise RpcError(
-                    "gateway_busy",
-                    f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}），"
-                    f"请先在 Genesis 中完成或取消当前操作后重试。{output}",
-                ) from exc
-            raise RpcError("protocol_error", "统一执行器未写入 RPC 响应。") from exc
+            # 执行器在 Genesis 侧由 csh 后台拉起，响应文件晚于 gateway 返回才出现
+            deadline = time.monotonic() + timeout
+            while True:
+                if status != 0:
+                    raise RpcError(
+                        "gateway_busy",
+                        f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}），"
+                        f"请先在 Genesis 中完成或取消当前操作后重试。{output}",
+                    ) from exc
+                if time.monotonic() >= deadline:
+                    raise RpcError(
+                        "timeout",
+                        f"统一执行器未在 {timeout:.0f} 秒内写出 RPC 响应，"
+                        "请确认 Genesis 中没有未关闭的交互弹窗后重试。",
+                    ) from exc
+                time.sleep(_POLL_INTERVAL)
+                try:
+                    text = response.read_text(encoding="utf-8")
+                    break
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError, RecursionError) as retry_exc:
+                    raise RpcError("protocol_error", f"无法读取统一执行器的 RPC 响应：{retry_exc}") from retry_exc
         except (OSError, ValueError, RecursionError) as exc:
+            raise RpcError("protocol_error", f"无法读取统一执行器的 RPC 响应：{exc}") from exc
+
+        try:
+            ok, result, _, message = decode_response(text)
+        except (ValueError, RecursionError) as exc:
             raise RpcError("protocol_error", f"无法读取统一执行器的 RPC 响应：{exc}") from exc
         if not ok:
             raise RpcError("remote_error", message)
@@ -200,14 +227,27 @@ class _EndholeProxy(RpcServiceProxy[EndholeContext]):
         return cast(EndholeResult, self._bridge.call(self._tool_id, "apply", (request,)))
 
 
-class _GoldAreaProxy(RpcServiceProxy[GoldAreaContext]):
-    def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
-        if step is None:
-            return super().load_context()
-        return cast(GoldAreaContext, self._bridge.call(self._tool_id, "load_context", kwargs={"step": step}))
+class _LineCheckProxy(_StepRunProxy[LineCheckContext, LineCheckRequest, LineCheckResult]):
+    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
+        return cast(LineCheckLocateResult, self._bridge.call(self._tool_id, "locate", (request,)))
 
+
+class _GoldAreaProxy(_StepRunProxy[GoldAreaContext, GoldAreaRequest, GoldAreaResult]):
     def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
         return cast(GoldAreaResult, self._bridge.call(self._tool_id, "compute", (request,)))
+
+
+class _NetlistCompareProxy(_StepRunProxy[NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult]):
+    pass
+
+
+class _SlotAddOneProxy(_StepRunProxy[SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult]):
+    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
+        return cast(Tuple[SlotTool, ...],
+                    self._bridge.call(self._tool_id, "load_tools", (job, step, layer)))
+
+    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
+        return cast(SlotAddOneResult, self._bridge.call(self._tool_id, "apply", (request,)))
 
 
 _PROXY_TYPES = {
@@ -223,6 +263,10 @@ _PROXY_TYPES = {
     "add_mark_smt": _StepRunProxy,
     "stretch_edge": _StepRunProxy,
     "gold_area": _GoldAreaProxy,
+    "netlist_compare": _NetlistCompareProxy,
+    "slot_add_one": _SlotAddOneProxy,
+    "delete_dup_hole": _StepRunProxy,
+    "line_check": _LineCheckProxy,
 }
 
 

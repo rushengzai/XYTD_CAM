@@ -25,6 +25,12 @@ _DATACLASSES = {
         contracts.AddMarkSmtContext, contracts.AddMarkSmtRequest, contracts.AddMarkSmtResult,
         contracts.StretchEdgeContext, contracts.StretchEdgeRequest, contracts.StretchEdgeResult,
         contracts.GoldAreaContext, contracts.GoldAreaRequest, contracts.GoldAreaResult,
+        contracts.NetlistCompareContext, contracts.NetlistCompareRequest, contracts.NetlistCompareResult,
+        contracts.SlotLayerInfo, contracts.SlotTool,
+        contracts.SlotAddOneContext, contracts.SlotAddOneRequest, contracts.SlotAddOneResult,
+        contracts.DeleteDupHoleContext, contracts.DeleteDupHoleRequest, contracts.DeleteDupHoleResult,
+        contracts.LineCheckContext, contracts.LineCheckRequest, contracts.LineCheckResult,
+        contracts.LineCheckPlace, contracts.LineCheckLocateRequest, contracts.LineCheckLocateResult,
     )
 }
 _FIELD_TYPES = {cls: get_type_hints(cls) for cls in _DATACLASSES.values()}

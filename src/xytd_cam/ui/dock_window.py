@@ -41,12 +41,16 @@ from .contracts import (
 from .endhole_window import EndholeWindow, _PreviewEndholeService
 from .fengbian_window import FengbianWindow, _PreviewFengbianService
 from .gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
+from .line_check_window import LineCheckWindow, _PreviewLineCheckService
 from .liquid_theme import LiquidThemeController, get_theme_manager
 from .makedwg_window import MakeDwgWindow, _PreviewMockService
+from .netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
 from .output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
 from .output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
 from .output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
 from .output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
+from .delete_dup_hole_window import DeleteDupHoleWindow, _PreviewDeleteDupHoleService
+from .slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
 from .stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
 from .tokens import (
     APP_TITLE_DOCK,
@@ -699,6 +703,10 @@ class _DockWidget(QWidget):
             "add_mark_smt": AddMarkSmtWindow,
             "endhole": EndholeWindow,
             "gold_area": GoldAreaWindow,
+            "slot_add_one": SlotAddOneWindow,
+            "delete_dup_hole": DeleteDupHoleWindow,
+            "line_check": LineCheckWindow,
+            "netlist_compare": NetlistCompareWindow,
         }
         return factories.get(tool_id)
 
@@ -1115,6 +1123,10 @@ class _PreviewDockService:
             "add_mark_smt": _PreviewAddMarkSmtService,
             "endhole": _PreviewEndholeService,
             "gold_area": _PreviewGoldAreaService,
+            "slot_add_one": _PreviewSlotAddOneService,
+            "delete_dup_hole": _PreviewDeleteDupHoleService,
+            "line_check": _PreviewLineCheckService,
+            "netlist_compare": _PreviewNetlistCompareService,
         }
         factory = services.get(tool_id)
         if factory is None:

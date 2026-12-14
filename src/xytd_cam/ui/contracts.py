@@ -422,6 +422,226 @@ class GoldAreaServiceProtocol(Protocol):
 
 
 @dataclass(frozen=True)
+class NetlistCompareContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    missing_steps: Tuple[str, ...] = field(default_factory=tuple)
+    error_message: str = ""
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.job and not self.missing_steps and not self.error_message)
+
+
+@dataclass(frozen=True)
+class NetlistCompareRequest:
+    job: str
+    ver: str = ""
+
+
+@dataclass(frozen=True)
+class NetlistCompareResult:
+    ok: bool
+    job: str = ""
+    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class NetlistCompareServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext: ...
+
+    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult: ...
+
+
+@dataclass(frozen=True)
+class SlotLayerInfo:
+    """钻孔层的刀具概况（仅钻孔处理用，含槽孔刀计数）。"""
+
+    name: str
+    tool_count: int = 0
+    slot_count: int = 0
+
+
+@dataclass(frozen=True)
+class SlotTool:
+    """单把刀的槽孔尾数改写预览（尺寸单位 µm）。"""
+
+    number: int
+    shape: str = "hole"
+    finish_size_um: int = 0
+    drill_size_um: int = 0
+    new_drill_size_um: int = 0
+
+    @property
+    def changed(self) -> bool:
+        return self.new_drill_size_um > 0 and self.new_drill_size_um != self.drill_size_um
+
+
+@dataclass(frozen=True)
+class SlotAddOneContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[SlotLayerInfo, ...] = field(default_factory=tuple)
+    default_layers: Tuple[str, ...] = field(default_factory=tuple)
+    error_message: str = ""
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.job and self.step and not self.error_message)
+
+
+@dataclass(frozen=True)
+class SlotAddOneRequest:
+    job: str
+    step: str
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class SlotAddOneResult:
+    ok: bool
+    step: str = ""
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+    changed: int = 0
+    details: Tuple[str, ...] = field(default_factory=tuple)
+    skipped: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class SlotAddOneServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> SlotAddOneContext: ...
+
+    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]: ...
+
+    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult: ...
+
+
+@dataclass(frozen=True)
+class DeleteDupHoleContext:
+    """删除重孔上下文：当前工单/Step + 参与检查的钻孔层。"""
+
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+    error_message: str = ""
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.job and self.step and self.layers and not self.error_message)
+
+
+@dataclass(frozen=True)
+class DeleteDupHoleRequest:
+    job: str
+    step: str
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class DeleteDupHoleResult:
+    ok: bool
+    step: str = ""
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+    raw_text: str = ""
+    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class DeleteDupHoleServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> DeleteDupHoleContext: ...
+
+    def run(self, request: DeleteDupHoleRequest) -> DeleteDupHoleResult: ...
+
+
+@dataclass(frozen=True)
+class LineCheckContext:
+    """线宽线距检查上下文：当前工单/Step + 可选线路层（只列 GTL/GBL/L2~L11）。"""
+
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+    error_message: str = ""
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.job and self.step and self.layers and not self.error_message)
+
+
+@dataclass(frozen=True)
+class LineCheckRequest:
+    job: str
+    step: str
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class LineCheckPlace:
+    """一处测量的具体位置（供「查看栏」显示与定位）。坐标单位 mm。"""
+
+    category: str = ""          # 结果分类屏幕名 / D 码符号名
+    layer: str = ""             # 所在层
+    x: str = ""                 # mm 文本
+    y: str = ""
+    index: int = 1              # 结果窗口里的测量序号（goto_measure）
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.layer and self.x and self.y)
+
+    @property
+    def text(self) -> str:
+        if not self.ready:
+            return "未取到位置"
+        return f"{self.layer}  ({self.x}, {self.y}) mm"
+
+
+@dataclass(frozen=True)
+class LineCheckResult:
+    """检查结果：最小线距/最小线宽及其出现数量，均带单位文本。"""
+
+    ok: bool
+    step: str = ""
+    layers: Tuple[str, ...] = field(default_factory=tuple)
+    min_spacing: str = ""
+    min_spacing_count: int = 0
+    min_width: str = ""
+    min_width_count: int = 0
+    report_path: str = ""
+    raw_text: str = ""
+    notes: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+    spacing_place: LineCheckPlace = field(default_factory=LineCheckPlace)
+    width_place: LineCheckPlace = field(default_factory=LineCheckPlace)
+
+
+@dataclass(frozen=True)
+class LineCheckLocateRequest:
+    """把 Genesis 图形窗口定位到某一处测量，在对应线路层上显示具体位置。"""
+
+    kind: str                       # "spacing" | "width"
+    place: LineCheckPlace = field(default_factory=LineCheckPlace)
+    index: int = 1                  # 结果窗口里的测量序号（预留翻看同分类其它位置）
+
+
+@dataclass(frozen=True)
+class LineCheckLocateResult:
+    ok: bool
+    message: str = ""
+
+
+class LineCheckServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> LineCheckContext: ...
+
+    def run(self, request: LineCheckRequest) -> LineCheckResult: ...
+
+    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult: ...
+
+
+@dataclass(frozen=True)
 class InstallerContext:
     app_name: str
     version: str

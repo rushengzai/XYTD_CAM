@@ -32,9 +32,6 @@ from xytd_cam.ui.base_dialog import (
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
     GerberLayerOption,
-    GoldAreaContext,
-    GoldAreaRequest,
-    GoldAreaResult,
     LayerMeta,
     NetlistCompareReport,
     NetlistMismatchGroup,
@@ -51,12 +48,29 @@ from xytd_cam.ui.dock_window import (
 )
 from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
 from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
+from PyQt5.QtWidgets import QMessageBox
+
+from xytd_cam.ui.delete_dup_hole_window import (
+    DeleteDupHoleWindow,
+    _PreviewDeleteDupHoleService,
+)
+from xytd_cam.ui.line_check_window import (
+    LineCheckWindow,
+    _PreviewLineCheckService,
+)
 from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
+from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
+from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
 from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
 from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
 from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
+from xytd_cam.ui.output_gerber_window import (
+    COMMON_SCALE_X,
+    COMMON_SCALE_Y,
+    OutputGerberWindow,
+    _PreviewOutputGerberService,
+)
 from xytd_cam.ui.output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
 from xytd_cam.ui.recorder_window import RecorderWindow, _PreviewRecorderService
 from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
@@ -226,6 +240,56 @@ class UiSmokeTests(unittest.TestCase):
             ("4S43456A0-gtl_X+0.0Y+2.0.gbr", "4S43456A0-gbl.gbr"),
         )
 
+    def test_gerber_common_scale_button(self):
+        """「常用 0.9998/0.9995」按钮：一键填入 X/Y 涨缩并应用到已选层；默认仍为 1.0。"""
+        gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
+        dlg = gbr.dialog
+        # 默认值仍是 1.0，需手工点按钮才应用
+        self.assertAlmostEqual(dlg.x_scale_spin.value(), 1.0, places=6)
+        self.assertAlmostEqual(dlg.y_scale_spin.value(), 1.0, places=6)
+        self.assertIsNotNone(dlg.btn_common_scale)
+        self.assertIn(f"{COMMON_SCALE_X:.4f}", dlg.btn_common_scale.text())
+        self.assertIn(f"{COMMON_SCALE_Y:.4f}", dlg.btn_common_scale.text())
+
+        # 选一层后点常用按钮 → spin 填入常用值，后缀预览出现，该层被标记为自定义涨缩
+        dlg._toggle_select("gtl")
+        dlg.btn_common_scale.click()
+        self.assertAlmostEqual(dlg.x_scale_spin.value(), COMMON_SCALE_X, places=6)
+        self.assertAlmostEqual(dlg.y_scale_spin.value(), COMMON_SCALE_Y, places=6)
+        self.assertFalse(dlg.scale_preview_label.isHidden())
+        self.assertIn("gtl", dlg._custom_scaled)
+        self.assertAlmostEqual(dlg._options["gtl"].x_scale, COMMON_SCALE_X, places=6)
+        self.assertAlmostEqual(dlg._options["gtl"].y_scale, COMMON_SCALE_Y, places=6)
+
+        # 重置后回到 1.0，验证两种值可来回切
+        dlg.btn_reset_scale.click()
+        self.assertAlmostEqual(dlg.x_scale_spin.value(), 1.0, places=6)
+        self.assertAlmostEqual(dlg.y_scale_spin.value(), 1.0, places=6)
+
+    def test_endhole_drill_layers_are_flat_single_select(self):
+        """加尾孔：目标层平铺单选、只显示 DRILL 属性层；点选后请求指向该层。"""
+        win = self._track(EndholeWindow(_PreviewEndholeService()))
+        dlg = win.dialog
+        # 只保留 DRILL 属性层（f01/pth），非钻孔层（gtl/gbl）不显示
+        self.assertEqual({item.name for item in dlg._layers}, {"f01", "pth"})
+        self.assertEqual(set(dlg._layer_rows), {"f01", "pth"})
+        self.assertFalse(hasattr(dlg, "layer_combo"), "不应再有下拉框")
+        # 默认不选层
+        self.assertEqual(dlg._current_layer(), "")
+        self.assertFalse(any(row._checked for row in dlg._layer_rows.values()))
+        # 单选：点 pth 后仅它勾选
+        dlg._on_select_layer("pth")
+        self.assertEqual(dlg._current_layer(), "pth")
+        self.assertTrue(dlg._layer_rows["pth"]._checked)
+        self.assertFalse(dlg._layer_rows["f01"]._checked)
+        # 再点 f01 → 切换到 f01，pth 取消（异步刀径加载会置 busy，测试里先复位）
+        dlg._set_busy(False)
+        dlg._on_select_layer("f01")
+        self.assertEqual(dlg._current_layer(), "f01")
+        self.assertTrue(dlg._layer_rows["f01"]._checked)
+        self.assertFalse(dlg._layer_rows["pth"]._checked)
+        self.assertEqual(dlg._build_request().drill_layer, "f01")
+
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()
         expected_order = [layer.name for layer in service.load_context().layers]
@@ -361,7 +425,9 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg.area_value_label.text(), "1.2846")
         self.assertIn("12,845.62 mm²", dlg.area_sub_label.text())
         self.assertTrue(dlg.btn_copy.isEnabled())
-        self.assertIn("整板 pnl", dlg.step_hint_label.text())
+        self.assertIn("ct→ct-", dlg.step_hint_label.text())
+        self.assertIn("各填一次铜", dlg.step_hint_label.text())
+        self.assertIn("不碰 GTL/GBL", dlg.step_hint_label.text())
 
         # 切 Step 先清空旧结果再重算，并在提示行标注当前口径
         dlg.step_combo.setCurrentText("edit")
@@ -373,53 +439,138 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("金面积", self._app.clipboard().text())
         self.assertIn(module_version("gold_area"), dlg.windowTitle())
 
-    def test_gold_area_missing_layers_skips_auto_compute_and_refresh_syncs_job_steps(self):
-        class _SwitchableGoldAreaService:
-            def __init__(self) -> None:
-                self.compute_calls = []
-                self.contexts = [
-                    GoldAreaContext("JOB_A", "pnl", ("edit", "pnl"), (), True, ("ct", "cb")),
-                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
-                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
-                ]
-                self.idx = 0
+    def test_netlist_compare_window_opens_and_runs(self):
+        win = self._track(NetlistCompareWindow(_PreviewNetlistCompareService()))
+        dlg = win.dialog
+        self.assertIn(module_version("netlist_compare"), dlg.windowTitle())
+        self.assertEqual(dlg._context.job, "2P43217A0")
+        self.assertEqual(dlg.ver_edit.text(), "")
+        dlg.ver_edit.setText("1.2")
+        dlg.btn_ok.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertIn("网络对比窗口", dlg.status_label.text())
 
-            def load_context(self, step=None) -> GoldAreaContext:
-                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
-                self.idx += 1
-                return ctx
+    def test_slot_add_one_layer_selection_and_preview(self):
+        win = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
+        dlg = win.dialog
+        self.assertIn(module_version("slot_add_one"), dlg.windowTitle())
+        self.assertTrue(dlg.wait_for_idle())
 
-            def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
-                self.compute_calls.append((request.job, request.step))
-                return GoldAreaResult(True, request.step, 2000.0, 0.2, "mm2", "2000 1.0", (),
-                                      f"{request.step} 裸露铜面积 0.2000 dm²（2,000.00 mm²）")
+        # 默认只勾选含槽孔刀的层，预览跟随默认层
+        self.assertEqual(dlg._selected_layers(), ("f01",))
+        self.assertEqual(dlg._preview_layer, "f01")
+        rows = {label.text() for label in dlg.preview_list.findChildren(type(dlg.preview_badge))}
+        self.assertIn("→ 501 µm", rows)
 
-        svc = _SwitchableGoldAreaService()
-        win = self._track(GoldAreaWindow(svc))
+        # 勾选/取消按层独立生效，并切换该层刀具预览
+        dlg._on_toggle_layer("pth")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._selected_layers(), ("f01", "pth"))
+        self.assertEqual(dlg._preview_layer, "pth")
+        self.assertEqual(dlg.count_label.text(), "已选 2 层")
+
+        dlg._on_toggle_layer("f01")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._selected_layers(), ("pth",))
+        # 点哪层看哪层：取消勾选 f01 后预览切到 f01（勾选态与预览互不影响）
+        self.assertEqual(dlg._preview_layer, "f01")
+        self.assertEqual(dlg.preview_badge.text(), "f01 · 改 1 把")
+
+        # 只选槽孔层 / 清空
+        dlg._select_slot_layers()
+        self.assertEqual(dlg._selected_layers(), ("f01",))
+        dlg._clear_selection()
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertIn("没有 shape=slot", dlg.status_label.text())
+
+    def test_delete_dup_hole_lists_drill_layers_and_requires_confirm(self):
+        win = self._track(DeleteDupHoleWindow(_PreviewDeleteDupHoleService()))
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
-        # 缺层时打开不触发必败 compute RPC，直接给出补层刷新提示
-        self.assertEqual(svc.compute_calls, [])
-        self.assertEqual(dlg.area_value_label.text(), "—")
-        self.assertIn("缺少必需层", dlg.step_hint_label.text())
+        self.assertIn(module_version("delete_dup_hole"), dlg.windowTitle())
+        self.assertEqual(dlg._context.layers, ("1.txt", "f01"))
+        # 默认一个都不勾选（删除重孔不可撤销，必须显式指定层）
+        self.assertEqual(dlg.count_label.text(), "已选 0 / 2 层")
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertIn("请至少勾选一个钻孔层", dlg.status_label.text())
+        self.assertFalse(dlg._rows["1.txt"].is_checked())
+        self.assertFalse(dlg._rows["f01"].is_checked())
 
-        # 点击刷新切换到新工单 JOB_B：同步更新 JOB 徽章与 STEP 下拉列表并自动重算
-        dlg.btn_refresh.click()
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._header_job_badge.text(), "JOB: JOB_B")
-        combo_items = [dlg.step_combo.itemText(i) for i in range(dlg.step_combo.count())]
-        self.assertEqual(combo_items, ["EDIT", "PNL"])
-        self.assertEqual(dlg._current_step(), "PNL")
-        self.assertEqual(svc.compute_calls, [("JOB_B", "PNL")])
-        self.assertEqual(dlg.area_value_label.text(), "0.2000")
+        # 刷新/换 Step 不会把新层自动补勾
+        dlg._rebuild_layer_list()
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertFalse(dlg.btn_ok.isEnabled())
 
-        # 同工单切换到 EDIT 后再点刷新：保留当前选中的 EDIT
-        dlg.step_combo.setCurrentText("EDIT")
+        # 勾一层后按钮才可用
+        dlg._on_toggle_layer("1.txt")
+        self.assertEqual(dlg._selected_layers(), ("1.txt",))
+        self.assertEqual(dlg.count_label.text(), "已选 1 / 2 层")
+        self.assertEqual(dlg.status_label.text(), "待检查 1 个钻孔层")
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        self.assertTrue(dlg._rows["1.txt"].is_checked())
+        self.assertFalse(dlg._rows["f01"].is_checked())
+
+        # 再勾一层 → 两层都参与
+        dlg._on_toggle_layer("f01")
+        self.assertEqual(dlg._selected_layers(), ("1.txt", "f01"))
+        self.assertEqual(dlg.count_label.text(), "已选 2 / 2 层")
+
+        # 全清后按钮禁用，不允许空选执行
+        dlg._clear_selection()
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertIn("请至少勾选一个钻孔层", dlg.status_label.text())
+        dlg._select_all()
+        self.assertEqual(dlg._selected_layers(), ("1.txt", "f01"))
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        self.assertEqual(dlg.btn_ok.text(), "执行删除重孔")
+
+        # 用户点「否」时绝不下发写入
+        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
+                   return_value=QMessageBox.No):
+            dlg._on_run()
+            self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.status_label.text(), "待检查 2 个钻孔层")
+
+        # 确认后才执行，并把结果写回状态行
+        shown = []
+        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
+                   return_value=QMessageBox.Yes), \
+             patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.information",
+                   side_effect=lambda _parent, _title, text: shown.append(text)):
+            dlg._on_run()
+            self.assertTrue(dlg.wait_for_idle())
+        self.assertTrue(shown and "已执行删除重孔" in shown[0], shown)
+        self.assertIn("1.txt", shown[0])
+        # 执行完会自动重读上下文，状态行回到待执行口径
+        self.assertIn("待检查 2 个钻孔层", dlg.status_label.text())
+
+    def test_delete_dup_hole_runs_only_selected_layers(self):
+        service = _PreviewDeleteDupHoleService()
+        seen = []
+        original = service.run
+
+        def spy(request):
+            seen.append(tuple(request.layers))
+            return original(request)
+
+        service.run = spy
+        win = self._track(DeleteDupHoleWindow(service))
+        dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
-        dlg.btn_refresh.click()
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._current_step(), "EDIT")
-        self.assertEqual(svc.compute_calls[-1], ("JOB_B", "EDIT"))
+        # 默认全不勾，只勾 f01
+        self.assertEqual(dlg._selected_layers(), ())
+        dlg._on_toggle_layer("f01")
+        self.assertEqual(dlg._selected_layers(), ("f01",))
+
+        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
+                   return_value=QMessageBox.Yes), \
+             patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.information"):
+            dlg._on_run()
+            self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(seen, [("f01",)])
 
     def test_animated_switch_and_segmented_control(self):
         sw = AnimatedSwitch(checked=False)
@@ -464,7 +615,7 @@ class UiSmokeTests(unittest.TestCase):
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         widget = dock.widget
         self.assertEqual(list(widget._group_sections),
-                         ["原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出"])
+                         ["原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"])
 
         # 空分组「原稿处理」保留组头、计数 0 与待接入占位，且默认可见
         empty = widget._group_sections["原稿处理"]
@@ -474,11 +625,17 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(any("待接入" in text for text in labels), labels)
         self.assertFalse(empty["card"].isHidden())
 
+        # 「钻孔处理」已接入槽孔尾数+1，不再是空分组
+        drill = widget._group_sections["钻孔处理"]
+        self.assertEqual([button[0].name for button in drill["buttons"]], ["槽孔尾数+1", "删除重孔"])
+        self.assertEqual(drill["count_lbl"].text(), "2")
+
         # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
         widget.search_input.setText("tgz")
         widget._filter_groups()
         hidden = {name: sec["card"].isHidden() for name, sec in widget._group_sections.items()}
-        self.assertTrue(hidden["原稿处理"] and hidden["单只处理"] and hidden["SET处理"])
+        self.assertTrue(hidden["原稿处理"] and hidden["单只处理"]
+                        and hidden["钻孔处理"] and hidden["SET处理"])
         self.assertFalse(hidden["资料输出"])
         widget.search_input.setText("")
         widget._filter_groups()
@@ -742,6 +899,75 @@ class UiSmokeTests(unittest.TestCase):
         self.assertNotIn("fengbian_2l", dock2.widget._open_windows)
         self.assertFalse(dock2.widget.feedback_label.isHidden())
         self.assertIn("预览执行成功", dock2.widget.feedback_label.text())
+
+    def test_line_check_defaults_to_all_whitelisted_layers(self):
+        win = self._track(LineCheckWindow(_PreviewLineCheckService()))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertIn(module_version("line_check"), dlg.windowTitle())
+        self.assertEqual(len(dlg._context.layers), 12)
+        self.assertEqual(dlg._context.layers[0], "GTL")
+        # 只读检查，默认全选
+        self.assertEqual(dlg._selected_layers(), dlg._context.layers)
+        self.assertEqual(dlg.count_label.text(), "已选 12 / 12 层")
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        self.assertEqual(dlg.btn_ok.text(), "开始检查")
+
+        # 清空后禁用，全选恢复
+        dlg._clear_selection()
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertIn("请至少勾选一个线路层", dlg.status_label.text())
+        dlg._select_all()
+        self.assertTrue(dlg.btn_ok.isEnabled())
+
+        # 单层取消不影响其他层
+        dlg._on_toggle_layer("GTL")
+        self.assertNotIn("GTL", dlg._selected_layers())
+        self.assertEqual(dlg.count_label.text(), "已选 11 / 12 层")
+
+    def test_line_check_renders_min_spacing_and_width_side_by_side(self):
+        service = _PreviewLineCheckService()
+        seen = []
+        original = service.run
+
+        def spy(request):
+            seen.append(tuple(request.layers))
+            return original(request)
+
+        service.run = spy
+        win = self._track(LineCheckWindow(service))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(seen, [dlg._context.layers])
+        self.assertEqual(dlg.spacing_value.text(), "0.045")
+        self.assertEqual(dlg.spacing_count.text(), "该分类共 99 处")
+        self.assertEqual(dlg.width_value.text(), "0.070")
+        self.assertEqual(dlg.width_count.text(), "出现 81 处")
+        self.assertEqual(dlg.spacing_place.text(), "最小线距：Circuit to circuit · gtl")
+        self.assertEqual(dlg.width_place.text(), "最小线宽：r2.754 · gtl")
+        self.assertNotIn("7.5498", dlg.spacing_place.text(), "查看栏不显示坐标")
+        self.assertIn("edit：GTL", dlg.detail_label.text())
+        self.assertTrue(dlg.btn_copy.isEnabled())
+        self.assertTrue(dlg.btn_view_spacing.isEnabled())
+        self.assertTrue(dlg.btn_view_width.isEnabled())
+
+        located = []
+        original_locate = service.locate
+
+        def locate_spy(request):
+            located.append(request)
+            return original_locate(request)
+
+        service.locate = locate_spy
+        dlg.btn_view_spacing.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(len(located), 1)
+        self.assertEqual(located[0].kind, "spacing")
+        self.assertEqual(located[0].place.layer, "gtl")
+        self.assertIn("gtl", dlg.status_label.text())
 
 
 if __name__ == "__main__":
