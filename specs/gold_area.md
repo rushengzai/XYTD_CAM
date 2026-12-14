@@ -1,4 +1,4 @@
-# 行为规格卡：沉镀金面积计算（Gold Area V1.5）
+# 行为规格卡：沉镀金面积计算（Gold Area V1.11）
 
 - **需求来源**：
   - 原始：`C:\Users\Administrator\Desktop\算金面积`（2026-12-13 09:58，JOB=`2s41170a0-s`、`STEP=pnl`）。
@@ -70,13 +70,17 @@ affected_layer,affected=no,mode=all
   （见第 0 节）；否则会拿界面残留的 GTL/GBL 选中集去切，重演改线路事故。
 - 上次手工跑残留的 `ct-`/`cb-` 先删除再 flatten，避免用旧数据算面积。
 
-### 1.2 再跑 `exposed_area`（mask 用拍平层）
+### 1.2 再跑 `exposed_area`（mask 用拍平层，自适应单/双面）
+
+双面板（`gtl+ct` 与 `gbl+cb` 均存在）：
 
 ```
 COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
     drills=yes,consider_rout=no,ignore_pth_no_pad=no,drills_source=matrix,
     thickness=0,resolution_value=25.4,x_boxes=3,y_boxes=3,area=no,dist_map=yes
 ```
+
+单面板（仅存在 `gtl+ct` 或仅存在 `gbl+cb`）：只对实际存在的阻焊层执行一次隔离拍平与填铜，主面填入 `layer1=<线路层>,mask1=<阻焊层>-`，`layer2=`、`mask2=` 留空，其余参数不变。
 
 | 参数 | 值 | 含义 |
 | :--- | :--- | :--- |
@@ -110,7 +114,11 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 ## 3. 校验与拦截（fail-closed）
 
 - `job` / `step` 为空、Step 不在 `STEPS_LIST` → 直接返回失败。
-- **必需层缺任一层即拦截**：`gtl`、`ct`、`gbl`、`cb`；缺失时返回 `缺少必需层：…`。
+- **单/双面按配对校验**：有效面配对为 `(gtl, ct)` 与 `(gbl, cb)`（大小写不敏感匹配并保留矩阵原层名）。
+  - 双面齐全：按双面口径计算；
+  - 仅单面齐全且另一面两层皆不存在：按单面口径计算；
+  - **半边残缺一律拦截**：任一面有线路缺阻焊或有阻焊缺线路（如双面板缺 `cb`、单面板缺 `ct`）→ 返回 `缺少必需层：…`，杜绝漏算；
+  - 四层全缺失：返回 `缺少必需层：gtl、ct、gbl、cb`，提示至少需 `gtl/ct` 或 `gbl/cb` 任一面齐备。
 - **禁止自动回退 `gts`/`gbs`**：厂内 `gts`/`gbs` = 阻焊油墨，与 `ct`/`cb` 阻焊语义不同。
 - `flatten_layer` 失败直接中止（面积口径会错）。
 

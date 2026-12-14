@@ -12,7 +12,7 @@ from xytd_cam.modules.gold_area import (
     format_area_pair,
     parse_area_answer,
 )
-from xytd_cam.ui.contracts import GoldAreaRequest, LayerMeta
+from xytd_cam.ui.contracts import GoldAreaContext, GoldAreaRequest, LayerMeta
 
 _ALL_LAYERS = (
     LayerMeta("gtl", "board", "signal", "top"),
@@ -147,15 +147,28 @@ class GoldAreaCommandTests(unittest.TestCase):
     def test_sel_cut_data_is_isolated_to_target_layer(self):
         """红线核心：每次 sel_cut_data 前，影响层只锁定目标层且刚做过 sel_all_feat；GTL/GBL 全程不进选中集。"""
         self.service.compute(self.request)
+        self._assert_cuts_are_isolated(("ct-", "cb-"))
+        calls = list(self.genesis.calls.com.call_args_list)
+        self.assertEqual(calls[-6:], [
+            call("delete_layer", layer="cb-"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="gko", display="yes", number=1),
+            call("work_layer", name="gko"),
+            call("affected_layer", affected="yes", mode="single", name="gbl"),
+            call("affected_layer", affected="yes", mode="single", name="gtl"),
+        ])
+        self.assertEqual((self.genesis.work_layer, self.genesis.affected_layers), ("gko", ["gbl", "gtl"]))
+
+    def _assert_cuts_are_isolated(self, expected_targets):
         calls = list(self.genesis.calls.com.call_args_list)
         names = [call.args[0] for call in calls]
         cut_positions = [i for i, n in enumerate(names) if n == "sel_cut_data"]
-        self.assertEqual(len(cut_positions), 2)
-        expected_targets = ("ct-", "cb-")
+        self.assertEqual(len(cut_positions), len(expected_targets))
         for cut_i, target in zip(cut_positions, expected_targets):
             window = [(call.args[0], call.kwargs) for call in calls[max(0, cut_i - 6):cut_i]]
             # 顺序：affected(no,all) → display_layer → work_layer → affected(yes,single,target) → sel_clear_feat → sel_all_feat
             self.assertIn(("affected_layer", {"affected": "no", "mode": "all"}), window)
+            self.assertIn(("work_layer", {"name": target}), window)
             self.assertIn(("affected_layer", {"affected": "yes", "mode": "single", "name": target}), window)
             self.assertIn(("sel_clear_feat", {}), window)
             self.assertIn(("sel_all_feat", {}), window)
@@ -169,15 +182,52 @@ class GoldAreaCommandTests(unittest.TestCase):
             item.kwargs["name"] for item in calls[:names.index("exposed_area")]
             if item.args[0] == "affected_layer" and item.kwargs["affected"] == "yes"
         ], list(expected_targets))
-        self.assertEqual(calls[-6:], [
-            call("delete_layer", layer="cb-"),
-            call("affected_layer", affected="no", mode="all"),
-            call("display_layer", name="gko", display="yes", number=1),
-            call("work_layer", name="gko"),
-            call("affected_layer", affected="yes", mode="single", name="gbl"),
-            call("affected_layer", affected="yes", mode="single", name="gtl"),
-        ])
-        self.assertEqual((self.genesis.work_layer, self.genesis.affected_layers), ("gko", ["gbl", "gtl"]))
+
+    def test_single_side_calculations_use_only_the_paired_layers(self):
+        for copper, mask in (("gtl", "ct"), ("gbl", "cb"), ("GbL", "CB")):
+            with self.subTest(copper=copper, mask=mask):
+                self.setUp()
+                layers = [
+                    LayerMeta(copper, "board", "signal", "none"),
+                    LayerMeta(mask, "board", "solder_mask", "none"),
+                    _ALL_LAYERS[-1],
+                ]
+                self.genesis.layers = layers.copy()
+                self.genesis.affected_layers = [copper]
+                self.genesis.extra_layers = ("dist_map",)
+                with patch.dict(os.environ, {}, clear=True):
+                    context = self.service.load_context()
+                self.assertTrue(context.ready)
+                self.assertEqual(context.active_sides, ((copper, mask),))
+
+                result = self.service.compute(self.request)
+                self.assertTrue(result.ok, result.message)
+                target = mask + "-"
+                calls = self.genesis.calls.com.call_args_list
+                expected_params = (
+                    ("layer1", copper), ("mask1", target), ("layer2", ""), ("mask2", ""),
+                ) + EXPOSED_AREA_PARAMS[4:]
+                for command, params in (
+                    ("flatten_layer", (("source_layer", mask), ("target_layer", target), ("selective", "no"))),
+                    ("sel_cut_data", SEL_CUT_DATA_PARAMS),
+                    ("exposed_area", expected_params),
+                ):
+                    self.assertEqual(
+                        [tuple(event.kwargs.items()) for event in calls if event.args[0] == command],
+                        [params],
+                    )
+                self._assert_cuts_are_isolated((target,))
+                self.assertEqual(
+                    [event.kwargs["layer"] for event in calls if event.args[0] == "delete_layer"],
+                    [target, "dist_map"],
+                )
+                self.assertNotIn(call("work_layer", name=copper), calls)
+                self.assertEqual(self.genesis.layers, layers)
+                self.assertEqual(self.genesis.work_layer, "gko")
+                self.assertEqual(self.genesis.affected_layers, [copper])
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertIn(f"{mask}→{target}（单面，sel_cut_data 1 次", result.message)
+                self.assertIn(f"面积按 {target} 开窗计算；{copper.upper()} 未选中、未改动", result.message)
 
     def test_without_original_layers_does_not_force_gtl_as_work_layer(self):
         self.genesis.work_layer = ""
@@ -293,23 +343,66 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertIn("已清理上次残留的辅助层 ct-", result.message)
         self.assertNotIn("ct-", [layer.name for layer in self.genesis.layers])
 
+    def test_single_side_removes_stale_mask_before_flatten_and_cleans_replacement(self):
+        layers = [layer for layer in _ALL_LAYERS if layer.name in ("gtl", "ct", "gko")]
+        for stale in ("ct-", "CT-"):
+            with self.subTest(stale=stale):
+                self.setUp()
+                self.genesis.layers = layers + [LayerMeta(stale, "board", "solder_mask", "none")]
+                self.genesis.affected_layers = ["gtl"]
+                result = self.service.compute(self.request)
+                self.assertTrue(result.ok, result.message)
+                calls = self.genesis.calls.com.call_args_list
+                self.assertEqual(
+                    [event for event in calls if event.args[0] in ("delete_layer", "flatten_layer")],
+                    [call("delete_layer", layer=stale),
+                     call("flatten_layer", source_layer="ct", target_layer="ct-", selective="no"),
+                     call("delete_layer", layer="ct-")],
+                )
+                self.assertIn(f"已清理上次残留的辅助层 {stale}", result.message)
+                self.assertEqual(self.genesis.layers, layers)
+
 
 class GoldAreaGuardTests(unittest.TestCase):
     def setUp(self):
         self.genesis = FakeGenesis()
         self.service = GoldAreaService(self.genesis)
 
-    def test_missing_mask_layer_blocks_before_any_editor_change(self):
+    def _assert_missing_layers_block(self, missing, requirement):
+        with patch.dict(os.environ, {}, clear=True):
+            context = self.service.load_context()
+        self.assertFalse(context.ready)
+        self.assertEqual(context.active_sides, ())
+        self.assertEqual(context.missing_layers, missing)
+        result = self.service.compute(GoldAreaRequest("JobX", "pnl"))
+        self.assertFalse(result.ok)
+        self.assertIn(f"缺少必需层：{'、'.join(missing)}", result.message)
+        self.assertIn(requirement, result.message)
+        self.assertIn("不回退", result.message)
+        self.genesis.calls.open_step.assert_not_called()
+        self.genesis.calls.com.assert_not_called()
+
+    def test_incomplete_dual_side_blocks_before_any_editor_change(self):
         for missing in ("ct", "cb", "gtl", "gbl"):
             with self.subTest(missing=missing):
                 self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name != missing]
                 self.genesis.calls = Mock()
-                result = self.service.compute(GoldAreaRequest("JobX", "pnl"))
-                self.assertFalse(result.ok)
-                self.assertIn(f"缺少必需层：{missing}", result.message)
-                self.assertIn("不回退", result.message)
-                self.genesis.calls.open_step.assert_not_called()
-                self.genesis.calls.com.assert_not_called()
+                self._assert_missing_layers_block((missing,), "成对齐备")
+
+    def test_incomplete_single_side_blocks_before_any_editor_change(self):
+        for present, missing in (("gtl", "ct"), ("ct", "gtl"), ("gbl", "cb"), ("cb", "gbl")):
+            with self.subTest(present=present):
+                self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name in (present, "gko")]
+                self.genesis.calls = Mock()
+                self._assert_missing_layers_block((missing,), "成对齐备")
+
+    def test_no_paired_layers_blocks_even_with_gts_and_gbs(self):
+        self.genesis.layers = [
+            _ALL_LAYERS[-1],
+            LayerMeta("gts", "board", "solder_mask", "top"),
+            LayerMeta("gbs", "board", "solder_mask", "bottom"),
+        ]
+        self._assert_missing_layers_block(("gtl", "ct", "gbl", "cb"), "至少一面齐备")
 
     def test_unknown_step_and_blank_request_block(self):
         self.assertIn("不存在 Step", self.service.compute(GoldAreaRequest("JobX", "pnl_rot")).message)
@@ -321,6 +414,7 @@ class GoldAreaGuardTests(unittest.TestCase):
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
         self.assertTrue(context.pnl_available)
         self.assertEqual(context.missing_layers, ())
+        self.assertEqual(context.active_sides, (("gtl", "ct"), ("gbl", "cb")))
         self.assertTrue(context.ready)
 
         self.genesis.steps = ("edit", "set")
@@ -351,6 +445,13 @@ class GoldAreaGuardTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             context = self.service.load_context()
         self.assertIn("未检测到当前打开的编辑器窗口", context.error_message)
+        self.assertFalse(context.ready)
+        self.assertEqual(context.active_sides, ())
+
+    def test_context_preserves_positional_error_message(self):
+        context = GoldAreaContext("JobX", "pnl", (), (), True, (), "错误")
+        self.assertEqual(context.error_message, "错误")
+        self.assertEqual(context.active_sides, ())
         self.assertFalse(context.ready)
 
 

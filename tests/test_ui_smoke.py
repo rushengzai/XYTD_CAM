@@ -491,6 +491,21 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._current_step(), "EDIT")
         self.assertEqual(svc.compute_calls[-1], ("JOB_B", "EDIT"))
 
+        # 单面板上下文：仅一面齐全时自动就绪并展示单面口径
+        single_ctx = GoldAreaContext(
+            "1S43586A0", "pnl", ("edit", "pnl"),
+            (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("ct", "board", "solder_mask", "top")),
+            True, (), active_sides=(("gtl", "ct"),),
+        )
+        single_svc = _SwitchableGoldAreaService()
+        single_svc.contexts = [single_ctx]
+        single_win = self._track(GoldAreaWindow(single_svc))
+        single_dlg = single_win.dialog
+        self.assertTrue(single_dlg.wait_for_idle())
+        self.assertIn("单面 gtl/ct 开窗", single_dlg.step_hint_label.text())
+        self.assertEqual(single_svc.compute_calls, [("1S43586A0", "pnl")])
+        self.assertEqual(single_dlg.area_value_label.text(), "0.2000")
+
     def test_netlist_compare_window_opens_guards_missing_steps_and_runs(self):
         class _SwitchableNetlistService:
             def __init__(self) -> None:

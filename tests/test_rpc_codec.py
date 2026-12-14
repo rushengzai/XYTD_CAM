@@ -68,7 +68,7 @@ class RpcCodecTests(unittest.TestCase):
             dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
             dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
             dto.StretchEdgeResult(True, modified_boxes=2),
-            dto.GoldAreaContext(job, step, (step,), (layer,), True),
+            dto.GoldAreaContext(job, step, (step,), (layer,), True, active_sides=(("gtl", "ct"),)),
             dto.GoldAreaRequest(job, step),
             dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
             dto.NetlistCompareContext(job, "EDIT", ("ORIG", "EDIT")),

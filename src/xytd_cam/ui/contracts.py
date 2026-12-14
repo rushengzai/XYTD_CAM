@@ -159,6 +159,7 @@ EndholeResult = _record("EndholeResult",
 GoldAreaContext = _record("GoldAreaContext",
     *_JOB_STEP, _STEPS, _LAYERS, ("pnl_available", bool, False), ("missing_layers", "Tuple[str, ...]", ()),
     ("error_message", str, ""),
+    ("active_sides", "Tuple[Tuple[str, str], ...]", ()),
     ready=property(lambda self: bool(self.job and self.step and not self.missing_layers and not self.error_message)),
 )
 GoldAreaRequest = _record("GoldAreaRequest", ("job", str), ("step", str))

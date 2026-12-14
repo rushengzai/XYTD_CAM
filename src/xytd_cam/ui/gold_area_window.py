@@ -39,8 +39,8 @@ __all__ = [
 ]
 
 _RULE_TOOLTIP = (
-    "口径：在目标 Step 将 ct/cb 填铜拍平为 ct-/cb-，\n"
-    "按 gtl/ct- 与 gbl/cb- 开窗取并集（与 Genesis exposed_area 同口径）。\n"
+    "口径：在目标 Step 将实际存在的阻焊层（ct/cb）填铜拍平为 ct-/cb-，\n"
+    "双面板按 gtl/ct- 与 gbl/cb- 开窗取并集，单面板按已存在面单独计算（与 Genesis exposed_area 同口径）。\n"
     "孔计入、不扣铣槽、不按金厚折算；只改 CT/CB 临时层，不碰 GTL/GBL，算完自动清理辅助层。"
 )
 
@@ -159,19 +159,29 @@ class _GoldAreaDialog(BaseToolDialog):
             f"color: {COLORS.text_muted}; background: transparent; border: none;"
         )
 
+    def _sides_summary(self) -> str:
+        sides = getattr(self._context, "active_sides", ())
+        if len(sides) == 1:
+            copper, mask = sides[0]
+            return f"单面 {copper}/{mask} 开窗"
+        if len(sides) >= 2:
+            return f"{'/'.join(mask for _, mask in sides)} 开窗"
+        return "ct/cb 开窗"
+
     def _refresh_hint(self) -> None:
         missing = self._context.missing_layers
         step = self._current_step()
+        sides_summary = self._sides_summary()
         if missing:
             text, color = f"缺少必需层：{'、'.join(missing)}，无法计算。", COLORS.status_danger_fg
         elif self._context.error_message:
             text, color = self._context.error_message, COLORS.status_danger_fg
         elif not self._context.pnl_available:
-            text, color = "未找到 PNL Step，按当前 Step 计算。", COLORS.status_warn_fg
+            text, color = f"未找到 PNL Step，按当前 Step 计算 · {sides_summary}", COLORS.status_warn_fg
         elif step.lower() != "pnl":
-            text, color = f"当前按 {step} 计算（可切换至 PNL）", COLORS.text_secondary
+            text, color = f"当前按 {step} 计算 · {sides_summary}（可切换至 PNL）", COLORS.text_secondary
         else:
-            text, color = "PNL · ct/cb 开窗（自动清理辅助层）", COLORS.text_muted
+            text, color = f"PNL · {sides_summary}（自动清理辅助层）", COLORS.text_muted
         self.step_hint_label.setText(text)
         self.step_hint_label.setStyleSheet(
             f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
@@ -345,7 +355,7 @@ class _PreviewGoldAreaService:
             LayerMeta("gko", "board", "document", "none"),
         )
         return GoldAreaContext("2S41170A0", (step or "pnl").strip() or "pnl", ("edit", "set", "pnl"),
-                               layers, True, ())
+                               layers, True, (), active_sides=(("gtl", "ct"), ("gbl", "cb")))
 
     def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
         area = 12845.62
