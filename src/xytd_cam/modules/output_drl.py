@@ -17,7 +17,7 @@ from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import is_scale_active
 from xytd_cam.ui.contracts import (
-    DeleteDupHoleRequest, OutputDrlContext, OutputDrlRequest, OutputDrlResult, OutputDrlServiceProtocol,
+    DeleteDupHoleRequest, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
     return f"{prefix}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
-class OutputDrlService(OutputDrlServiceProtocol):
+class OutputDrlService:
     def __init__(
         self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
         export_root: Optional[str] = None,

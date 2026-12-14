@@ -20,7 +20,7 @@ from typing import List, Optional, Sequence, Set, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
-    DeleteDupHoleServiceProtocol, LayerMeta,
+    LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def _clip(text: str) -> str:
     return text if len(text) <= RAW_TEXT_LIMIT else text[:RAW_TEXT_LIMIT] + "…"
 
 
-class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
+class DeleteDupHoleService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None, *, metadata=None) -> None:
         self._client = client

@@ -16,7 +16,7 @@ from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
     GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,
-    OutputGerberResult, OutputGerberServiceProtocol,
+    OutputGerberResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ def format_netlist_mismatch_lines(report: NetlistCompareReport) -> Tuple[str, ..
     return tuple(lines)
 
 
-class OutputGerberService(OutputGerberServiceProtocol):
+class OutputGerberService:
     def __init__(
         self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
         export_root: Optional[str] = None,

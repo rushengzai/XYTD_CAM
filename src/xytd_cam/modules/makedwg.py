@@ -13,7 +13,7 @@ from xytd_cam.core.export_sorter import run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
-    MakeDwgResult, MakeDwgServiceProtocol,
+    MakeDwgResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ def _limits(info: Info) -> tuple[float, float, float, float]:
     return xmin, xmax, ymin, ymax
 
 
-class MakeDwgService(MakeDwgServiceProtocol):
+class MakeDwgService:
     def __init__(self, client: GenesisClient, job: str | None = None,
                  step: str | None = None, pid: int | None = None):
         self._client = client

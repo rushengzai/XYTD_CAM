@@ -8,7 +8,7 @@ from typing import Iterable, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
-    EndholeContext, EndholePlacement, EndholeRequest, EndholeResult, EndholeServiceProtocol,
+    EndholeContext, EndholePlacement, EndholeRequest, EndholeResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ def calculate_placements(tool_sizes_um: Iterable[float], start_x: float = 20.0,
     return tuple(placements)
 
 
-class EndholeService(EndholeServiceProtocol):
+class EndholeService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None) -> None:
         self._client = client

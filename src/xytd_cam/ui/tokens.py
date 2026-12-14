@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Dict, Optional
 
@@ -212,10 +213,16 @@ def build_app_stylesheet(
     theme: Optional[str] = None,
 ) -> str:
     """生成全局精密工作台 QSS（支持护眼松绿浅色与暗夜松林深色双主题），所有色彩、圆角、字号均源自 Token。"""
+    key = get_active_theme() if theme is None else normalize_theme(theme)
+    return _stylesheet(scale, key, tuple(sorted((arrows or {}).items())))
+
+
+@lru_cache(maxsize=12)
+def _stylesheet(scale, theme, arrows):
     c = get_theme_colors(theme)
     r = RADII
     f = FONTS
-    arr = arrows or {}
+    arr = dict(arrows)
 
     def px(value: int) -> int:
         return max(1, int(round(value * scale)))
@@ -288,6 +295,34 @@ def build_app_stylesheet(
     }}
         """
 
+    mono = f'font-family: "{f.mono}", "{f.ui}", monospace;'
+    bold = "font-weight: 600;"
+    badges = ""
+    for kind, bg, fg, border, font in (
+        ("brand", c.bg_selected, c.brand_fg, c.border_brand, f'font-family: "{f.mono}", monospace;' + bold),
+        ("count", c.bg_subtle, c.text_secondary, c.border, mono + bold),
+        ("countActive", c.bg_selected, c.brand_fg, c.border_brand, mono + bold),
+        ("board", c.status_success_bg, c.status_success_fg, None, ""),
+        ("signal", c.status_info_bg, c.status_info_fg, None, ""),
+        ("mask", c.status_warn_bg, c.status_warn_fg, None, ""),
+        ("mirror", c.status_purple_bg, c.status_purple_fg, None, ""),
+        ("warn", c.status_warn_bg, c.status_warn_fg, c.status_warn_border, bold),
+        ("danger", c.status_danger_bg, c.status_danger_fg, c.status_danger_border, bold),
+        ("neutral", c.bg_subtle, c.text_secondary, c.border, ""),
+        ("monoNeutral", c.bg_subtle, c.text_secondary, c.border, mono),
+        ("planned", c.bg_subtle, c.text_muted, None, ""),
+    ):
+        outline = f"1px solid {border}" if border else "none"
+        badges += f"""
+        QLabel[badge="{kind}"] {{
+            background-color: {bg};
+            color: {fg};
+            border: {outline};
+            border-radius: {r.badge}px;
+            padding: 2px {8 if border else 7}px;
+            font-size: {small_px}px;
+            {font}
+        }}"""
     return f"""
     QWidget {{
         font-family: "{f.ui}", "Segoe UI", sans-serif;
@@ -361,86 +396,7 @@ def build_app_stylesheet(
         font-size: {small_px}px;
         color: {c.text_muted};
     }}
-    QLabel[badge="brand"] {{
-        background-color: {c.bg_selected};
-        color: {c.brand_fg};
-        border: 1px solid {c.border_brand};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-family: "{f.mono}", monospace;
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
-    QLabel[badge="count"] {{
-        background-color: {c.bg_subtle};
-        color: {c.text_secondary};
-        border: 1px solid {c.border};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-family: "{f.mono}", "{f.ui}", monospace;
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
-    QLabel[badge="countActive"] {{
-        background-color: {c.bg_selected};
-        color: {c.brand_fg};
-        border: 1px solid {c.border_brand};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-family: "{f.mono}", "{f.ui}", monospace;
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
-    QLabel[badge="board"] {{
-        background-color: {c.status_success_bg};
-        color: {c.status_success_fg};
-        border: none;
-        border-radius: {r.badge}px;
-        padding: 2px 7px;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="signal"] {{
-        background-color: {c.status_info_bg};
-        color: {c.status_info_fg};
-        border: none;
-        border-radius: {r.badge}px;
-        padding: 2px 7px;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="mask"] {{
-        background-color: {c.status_warn_bg};
-        color: {c.status_warn_fg};
-        border: none;
-        border-radius: {r.badge}px;
-        padding: 2px 7px;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="mirror"] {{
-        background-color: {c.status_purple_bg};
-        color: {c.status_purple_fg};
-        border: none;
-        border-radius: {r.badge}px;
-        padding: 2px 7px;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="warn"] {{
-        background-color: {c.status_warn_bg};
-        color: {c.status_warn_fg};
-        border: 1px solid {c.status_warn_border};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
-    QLabel[badge="danger"] {{
-        background-color: {c.status_danger_bg};
-        color: {c.status_danger_fg};
-        border: 1px solid {c.status_danger_border};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
+    {badges}
     QLabel[badge="help"] {{
         background-color: {c.bg_subtle};
         color: {c.text_muted};
@@ -453,31 +409,6 @@ def build_app_stylesheet(
         background-color: {c.bg_selected};
         color: {c.brand_fg};
         border-color: {c.border_brand};
-    }}
-    QLabel[badge="neutral"] {{
-        background-color: {c.bg_subtle};
-        color: {c.text_secondary};
-        border: 1px solid {c.border};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="monoNeutral"] {{
-        background-color: {c.bg_subtle};
-        color: {c.text_secondary};
-        border: 1px solid {c.border};
-        border-radius: {r.badge}px;
-        padding: 2px 8px;
-        font-family: "{f.mono}", "{f.ui}", monospace;
-        font-size: {small_px}px;
-    }}
-    QLabel[badge="planned"] {{
-        background-color: {c.bg_subtle};
-        color: {c.text_muted};
-        border: none;
-        border-radius: {r.badge}px;
-        padding: 2px 7px;
-        font-size: {small_px}px;
     }}
     QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {{
         background-color: {c.bg_surface};

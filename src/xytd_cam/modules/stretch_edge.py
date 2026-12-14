@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.gateway_client import configured_genesis_dir
 from xytd_cam.ui.contracts import (
-    LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult, StretchEdgeServiceProtocol,
+    LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -665,7 +665,7 @@ def _find_profile_path(profile_root: Optional[Path], job: str, step: str) -> Opt
     return None
 
 
-class StretchEdgeService(StretchEdgeServiceProtocol):
+class StretchEdgeService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None, profile_root: Optional[Path] = None) -> None:
         self._client = client

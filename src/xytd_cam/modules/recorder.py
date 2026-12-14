@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from xytd_cam.ui.contracts import (
-    RecorderContext, RecorderExportRequest, RecorderExportResult, RecorderNote, RecorderServiceProtocol,
+    RecorderContext, RecorderExportRequest, RecorderExportResult, RecorderNote,
     RecorderSnapshot,
 )
 
@@ -399,7 +399,7 @@ def _write_package(directory: Path, name: str, ended: datetime, docs: Dict[str, 
     raise AssertionError("unreachable")
 
 
-class RecorderService(RecorderServiceProtocol):
+class RecorderService:
     def __init__(self, extra_dirs: Sequence[Path] = ()) -> None:
         self._extra_dirs = extra_dirs
         self._capture: Optional[_Capture] = None

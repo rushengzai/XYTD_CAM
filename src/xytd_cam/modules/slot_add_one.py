@@ -19,7 +19,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
-    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotAddOneServiceProtocol,
+    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult,
     SlotLayerInfo, SlotTool,
 )
 
@@ -163,7 +163,7 @@ def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
     return params
 
 
-class SlotAddOneService(SlotAddOneServiceProtocol):
+class SlotAddOneService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None) -> None:
         self._client = client

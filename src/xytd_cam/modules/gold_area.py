@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
-    GoldAreaContext, GoldAreaRequest, GoldAreaResult, GoldAreaServiceProtocol, LayerMeta,
+    GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ def _step_name_map(steps: Sequence[str]) -> Dict[str, str]:
     return {name.lower(): name for name in map(str.strip, steps) if name}
 
 
-class GoldAreaService(GoldAreaServiceProtocol):
+class GoldAreaService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None) -> None:
         self._client = client

@@ -9,7 +9,7 @@ from typing import Optional
 
 from xytd_cam.core.export_sorter import default_job_export_dir, genesis_staging_dir, resolve_version_root, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult, OutputTgzServiceProtocol
+from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ def default_job_cam_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_CAM", export_root)
 
 
-class OutputTgzService(OutputTgzServiceProtocol):
+class OutputTgzService:
     def __init__(
         self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
         export_root: Optional[str] = None,

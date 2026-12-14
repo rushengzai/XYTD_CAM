@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import ctypes
 import math
+import time
+from contextlib import contextmanager
+from functools import lru_cache
 import sys
 import tempfile
 from ctypes import wintypes
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox, QWidget
+from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QWidget
 
 from .tokens import COLORS, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
 
@@ -112,6 +115,11 @@ def render_vector_pixmap(
     """使用 QPainter 绘制高分屏抗锯齿单色矢量图标（零 QtSvg 依赖，Win7/Win10/Win11 一致）。"""
     resolved_color = color if color is not None else COLORS.text_secondary
     ratio = dpr if dpr > 0 else _screen_dpr()
+    return QPixmap(_cached_pixmap(name, size, resolved_color, filled, stroke_width, ratio))
+
+
+@lru_cache(maxsize=256)
+def _cached_pixmap(name, size, resolved_color, filled, stroke_width, ratio):
     px = max(8, int(round(size * ratio)))
     pix = QPixmap(px, px)
     pix.fill(Qt.transparent)
@@ -239,17 +247,22 @@ def make_vector_icon(
     base_c = color if color is not None else COLORS.text_secondary
     hover_c = active_color if active_color is not None else COLORS.brand_fg
     off_c = disabled_color if disabled_color is not None else COLORS.text_muted
+    return QIcon(_cached_icon(name, size, base_c, hover_c, off_c, filled_when_active, stroke_width, _screen_dpr()))
+
+
+@lru_cache(maxsize=128)
+def _cached_icon(name, size, base_c, hover_c, off_c, filled_when_active, stroke_width, ratio):
     icon = QIcon()
-    normal_pix = render_vector_pixmap(name, size, base_c, filled=False, stroke_width=stroke_width)
+    normal_pix = render_vector_pixmap(name, size, base_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(normal_pix, QIcon.Normal, QIcon.Off)
-    active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width)
+    active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(active_pix, QIcon.Active, QIcon.Off)
     on_pix = render_vector_pixmap(
-        name, size, hover_c, filled=filled_when_active, stroke_width=stroke_width
+        name, size, hover_c, filled=filled_when_active, stroke_width=stroke_width, dpr=ratio
     )
     icon.addPixmap(on_pix, QIcon.Normal, QIcon.On)
     icon.addPixmap(on_pix, QIcon.Active, QIcon.On)
-    disabled_pix = render_vector_pixmap(name, size, off_c, filled=False, stroke_width=stroke_width)
+    disabled_pix = render_vector_pixmap(name, size, off_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.Off)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.On)
     return icon
@@ -378,16 +391,61 @@ def bring_to_front(widget: QWidget, keep_on_top: bool = False) -> None:
 
 def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None) -> None:
     """统一现代风格错误弹窗（启动异常时自动前台唤醒）。"""
-    ensure_qt_app()
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Critical)
-    box.setWindowTitle(title)
-    box.setText(message)
-    box.setStandardButtons(QMessageBox.Ok)
-    box.button(QMessageBox.Ok).setText("确定")
-    box.show()
-    bring_to_front(box, keep_on_top=True)
-    box.exec_()
+    from .base_dialog import build_error_dialog
+
+    app = ensure_qt_app()
+    dialog = build_error_dialog(parent, title, message)
+    dialog.show()
+    bring_to_front(dialog, keep_on_top=False)
+    dialog.exec_()
+
+
+@contextmanager
+def single_instance_guard(mutex_name: str, window_title: str) -> Iterator[bool]:
+    if sys.platform != "win32":
+        yield True
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_mutex = kernel32.CreateMutexW
+    create_mutex.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create_mutex.restype = wintypes.HANDLE
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    ctypes.set_last_error(0)
+    handle = create_mutex(None, False, mutex_name)
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        if error == 183:
+            _wake_existing_window(window_title)
+        yield error != 183
+    finally:
+        close_handle(handle)
+
+
+def _wake_existing_window(window_title) -> None:
+    user32 = ctypes.WinDLL("user32")
+    find_window = user32.FindWindowW
+    find_window.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+    find_window.restype = wintypes.HWND
+    show_window = user32.ShowWindowAsync
+    show_window.argtypes = (wintypes.HWND, ctypes.c_int)
+    show_window.restype = wintypes.BOOL
+    set_foreground = user32.SetForegroundWindow
+    set_foreground.argtypes = (wintypes.HWND,)
+    set_foreground.restype = wintypes.BOOL
+
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        hwnd = find_window(None, window_title)
+        if hwnd:
+            show_window(hwnd, 9)  # SW_RESTORE
+            set_foreground(hwnd)
+            return
+        time.sleep(0.05)
 
 
 class _SmoothScrollFilter(QObject):

@@ -12,7 +12,6 @@ from xytd_cam.ui.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
     AddMarkSmtResult,
-    AddMarkSmtServiceProtocol,
     LayerMeta,
     MarkSmtCorner,
     MarkSmtLayerTarget,
@@ -139,7 +138,7 @@ def _coord(value: float) -> str:
     return f"{value:.15g}"
 
 
-class AddMarkSmtService(AddMarkSmtServiceProtocol):
+class AddMarkSmtService:
     def __init__(self, client: GenesisClient) -> None:
         self._client = client
         self._job: Optional[str] = None

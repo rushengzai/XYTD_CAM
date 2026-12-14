@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
-    AlignFrameContext, AlignFrameLine, AlignFrameRequest, AlignFrameResult, AlignFrameServiceProtocol, LayerMeta,
+    AlignFrameContext, AlignFrameLine, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,7 @@ def _as_list(value: Optional[object]) -> List[str]:
     return [value] if isinstance(value, str) and value else []
 
 
-class AlignFrameService(AlignFrameServiceProtocol):
+class AlignFrameService:
     def __init__(self, client: GenesisClient) -> None:
         self._client = client
         self._job: Optional[str] = None

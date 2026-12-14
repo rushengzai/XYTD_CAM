@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult, OutputDxfServiceProtocol
+from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:
     return f"{build_dxf_scale_suffix(x_scale, y_scale)}.dxf"
 
 
-class OutputDxfService(OutputDxfServiceProtocol):
+class OutputDxfService:
     def __init__(
         self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
         export_root: Optional[str] = None,

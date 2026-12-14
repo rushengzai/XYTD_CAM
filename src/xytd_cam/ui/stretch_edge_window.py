@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
@@ -27,19 +27,9 @@ from .contracts import (
     StretchEdgeContext,
     StretchEdgeRequest,
     StretchEdgeResult,
-    StretchEdgeServiceProtocol,
 )
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
-
-__all__ = [
-    "StretchEdgeContext",
-    "StretchEdgeRequest",
-    "StretchEdgeResult",
-    "StretchEdgeServiceProtocol",
-    "StretchEdgeWindow",
-    "_PreviewStretchEdgeService",
-]
 
 _EDGE_BUTTONS: Tuple[Tuple[str, str], ...] = (
     ("top", "上"),
@@ -79,15 +69,18 @@ def _make_mm_spin(
     return spin
 
 
-class _StretchEdgeDialog(BaseToolDialog):
+class StretchEdgeWindow(BaseToolDialog):
     """批量拉边对话框：自动贴边 / 手动指定边，对齐 Profile 或参考层边缘。"""
 
     def __init__(
         self,
-        service: StretchEdgeServiceProtocol,
-        context: StretchEdgeContext,
+        service: Any,
+        context: Optional[StretchEdgeContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__("批量拉边", parent, version=module_version("stretch_edge"))
         self._service = service
         self._context = context
@@ -495,93 +488,3 @@ class _StretchEdgeDialog(BaseToolDialog):
             self._update_action_state()
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-class StretchEdgeWindow:
-    """批量拉边窗体封装。"""
-
-    def __init__(
-        self,
-        service: StretchEdgeServiceProtocol,
-        context: Optional[StretchEdgeContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _StretchEdgeDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _StretchEdgeDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewStretchEdgeService:
-    """无 Genesis 环境下的本地预览模拟服务。"""
-
-    def __init__(self, scenario: str = "ready") -> None:
-        self._scenario = scenario
-
-    def load_context(self, step: Optional[str] = None) -> StretchEdgeContext:
-        target_step = step or "edit"
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "bottom"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("mk", "misc", "signal", "none"),
-        )
-        if self._scenario == "empty" or target_step == "pnl":
-            return StretchEdgeContext(
-                job="1s43529a0",
-                step=target_step,
-                work_layer="ct",
-                selected_feature_count=0,
-                selected_box_count=0,
-                layers=layers,
-                steps=("orig", "edit", "set", "pnl"),
-                profile_available=True,
-                profile_source="disk_profile",
-                ready=False,
-                error_message="当前工作层 ct 未选中任何图元，请先框选闭合线段框。",
-            )
-        return StretchEdgeContext(
-            job="1s43529a0",
-            step=target_step,
-            work_layer="ct",
-            selected_feature_count=40,
-            selected_box_count=10,
-            layers=layers,
-            steps=("orig", "edit", "set", "pnl"),
-            profile_available=True,
-            profile_source="disk_profile",
-            ready=True,
-        )
-
-    def run(self, request: StretchEdgeRequest) -> StretchEdgeResult:
-        return StretchEdgeResult(
-            ok=True,
-            work_layer=request.work_layer,
-            processed_boxes=10,
-            modified_boxes=8,
-            unchanged_boxes=2,
-            moved_edges=16,
-            message=(
-                f"预览完成：处理 10 个闭合框（改动 8 个，移动 16 条边，已到位 2 个）。\n"
-                f"模式={request.mode}，参考={request.ref_type}"
-                f"{'/' + request.ref_layer if request.ref_layer else ''}，"
-                f"方向={request.direction}，距离={request.offset_mm} mm"
-            ),
-        )
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        scenario = "empty" if "--empty" in sys.argv else "ready"
-        StretchEdgeWindow(_PreviewStretchEdgeService(scenario)).show()

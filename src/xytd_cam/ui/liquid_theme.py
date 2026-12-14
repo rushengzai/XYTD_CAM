@@ -15,16 +15,13 @@
 from __future__ import annotations
 
 import ctypes
-import io
 import json
 import math
 import os
-import struct
 import sys
-import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
@@ -74,66 +71,6 @@ def is_reduced_motion_enabled() -> bool:
     return False
 
 
-class ThemeSoundAdapter(Protocol):
-    """可选主题切换音效适配接口。"""
-
-    def play_reveal(self, from_theme: ThemeMode, to_theme: ThemeMode, volume: float) -> None:
-        ...
-
-
-class SoftWaterSoundAdapter:
-    """零外部依赖的柔和滴落水声实现（基于标准库 wave + winsound，默认可静音关闭）。"""
-
-    def __init__(self) -> None:
-        self._cache: Dict[Tuple[str, int], bytes] = {}
-
-    def _synthesize_wav(self, to_theme: ThemeMode, volume: float) -> bytes:
-        vol_bucket = int(round(_clamp(volume, 0.0, 1.0) * 20))
-        key = (to_theme, vol_bucket)
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-
-        sample_rate = 22050
-        duration_s = 0.24
-        n_samples = int(sample_rate * duration_s)
-        amp = 0.28 * (vol_bucket / 20.0)
-        # 切深色音调略沉稳，切浅色音调略清亮
-        f_start = 520.0 if to_theme == THEME_DARK else 640.0
-        f_end = 260.0 if to_theme == THEME_DARK else 960.0
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sample_rate)
-            frames = bytearray()
-            phase = 0.0
-            for i in range(n_samples):
-                t = i / float(sample_rate)
-                u = t / duration_s
-                freq = f_start + (f_end - f_start) * (u ** 0.75)
-                phase += 2.0 * math.pi * freq / sample_rate
-                env = math.sin(min(1.0, u / 0.14) * (math.pi * 0.5)) * math.exp(-5.4 * u)
-                val = amp * env * (0.82 * math.sin(phase) + 0.18 * math.sin(2.0 * phase))
-                sample = max(-32767, min(32767, int(val * 32767.0)))
-                frames.extend(struct.pack("<h", sample))
-            wf.writeframes(bytes(frames))
-        data = buf.getvalue()
-        self._cache[key] = data
-        return data
-
-    def play_reveal(self, from_theme: ThemeMode, to_theme: ThemeMode, volume: float) -> None:
-        if volume <= 0.0 or sys.platform != "win32":
-            return
-        try:
-            import winsound
-
-            wav_bytes = self._synthesize_wav(to_theme, volume)
-            winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
-        except Exception:
-            pass
-
-
 @dataclass(frozen=True)
 class LiquidDroplet:
     """独立液滴或飞溅粒子（逻辑像素坐标）。"""
@@ -142,7 +79,6 @@ class LiquidDroplet:
     y: float
     rx: float
     ry: float
-    angle_deg: float = 0.0
     kind: str = "detached"  # "detached" | "splash"
 
 
@@ -172,8 +108,6 @@ class LiquidRevealConfig:
     duration_ms: int = 1150
     fps: int = 60
     reduced_motion: Optional[bool] = None
-    sound_enabled: bool = False
-    sound_volume: float = 0.35
     edge_highlight: bool = True
 
 
@@ -181,16 +115,7 @@ class LiquidRevealConfig:
 _SPLASH_SPECS: Tuple[Tuple[float, float, float, float], ...] = (
     (-0.92, 0.94, 0.000, 1.18),
     (0.96, 0.98, 0.000, 1.15),
-    (-0.56, 1.24, 0.010, 1.05),
-    (0.60, 1.18, 0.012, 1.02),
-    (-1.32, 0.72, 0.016, 0.92),
-    (1.28, 0.76, 0.018, 0.94),
-    (-0.28, 1.06, 0.024, 0.85),
-    (0.32, 1.02, 0.026, 0.84),
-    (-1.62, 0.54, 0.032, 0.74),
-    (1.58, 0.56, 0.034, 0.76),
-    (-0.82, 0.62, 0.044, 0.68),
-    (0.86, 0.58, 0.046, 0.68),
+
 )
 
 # 确定性分离液滴：(出现进度, 消失进度, 水平漂移方向, 速度倍率, 尺寸倍率)
@@ -365,7 +290,7 @@ class LiquidGeometryEngine:
                     fade = math.sin(min(1.0, u / 0.18) * math.pi * 0.5) * (1.0 - _smoothstep(0.82, 1.0, u))
                     rx = max(1.8, base_r * 0.72 * size_mul * fade)
                     ry = rx * (1.35 + 0.35 * speed_mul * u)
-                    droplets.append(LiquidDroplet(dx, dy, rx, ry, angle_deg=side_dir * 8.0, kind="detached"))
+                    droplets.append(LiquidDroplet(dx, dy, rx, ry, kind="detached"))
 
         # --- 阶段 2：液柱触底飞溅、小液滴与贴底皇冠水花 ---
         splash_lobes: List[Tuple[Tuple[float, float], ...]] = []
@@ -401,10 +326,8 @@ class LiquidGeometryEngine:
                     if 4.0 <= sx <= w - 4.0 and sy <= surface_y_at_origin + 2.0:
                         life = math.sin(min(1.0, t_local / 0.14) * math.pi * 0.5) * (1.0 - _smoothstep(0.68, 1.0, t_local))
                         rx = max(2.6, base_r * 0.80 * r_mul * life)
-                        cur_vy = -vy + gravity * t_local
-                        angle = math.degrees(math.atan2(cur_vy, vx))
                         droplets.append(
-                            LiquidDroplet(sx, sy, rx * 1.22, rx * 0.88, angle_deg=angle, kind="splash")
+                            LiquidDroplet(sx, sy, rx * 1.22, rx * 0.88, kind="splash")
                         )
 
         return LiquidFrameState(
@@ -488,24 +411,7 @@ class LiquidGeometryEngine:
             if drop.rx < 0.6 or drop.ry < 0.6:
                 continue
             dp = QPainterPath()
-            if abs(drop.angle_deg) < 1.0:
-                dp.addEllipse(QPointF(drop.x, drop.y), drop.rx, drop.ry)
-            else:
-                rad = math.radians(drop.angle_deg)
-                cos_a = math.cos(rad)
-                sin_a = math.sin(rad)
-                segs = 12
-                for k in range(segs + 1):
-                    th = (2.0 * math.pi * k) / segs
-                    lx = drop.rx * math.cos(th)
-                    ly = drop.ry * math.sin(th)
-                    gx = drop.x + lx * cos_a - ly * sin_a
-                    gy = drop.y + lx * sin_a + ly * cos_a
-                    if k == 0:
-                        dp.moveTo(gx, gy)
-                    else:
-                        dp.lineTo(gx, gy)
-                dp.closeSubpath()
+            dp.addEllipse(QPointF(drop.x, drop.y), drop.rx, drop.ry)
             path = dp if path.isEmpty() else path.united(dp)
 
         return path
@@ -610,7 +516,6 @@ class LiquidThemeController(QObject):
         config: Optional[LiquidRevealConfig] = None,
         apply_theme_fn: Optional[Callable[[ThemeMode], None]] = None,
         on_theme_change: Optional[Callable[[ThemeMode], None]] = None,
-        sound_adapter: Optional[ThemeSoundAdapter] = None,
     ) -> None:
         super().__init__(host)
         self._host = host
@@ -618,7 +523,6 @@ class LiquidThemeController(QObject):
         self._config = config or LiquidRevealConfig()
         self._apply_theme_fn = apply_theme_fn
         self._on_theme_change = on_theme_change
-        self._sound_adapter: ThemeSoundAdapter = sound_adapter or SoftWaterSoundAdapter()
 
         self._overlay: Optional[_LiquidRevealOverlay] = None
         self._animating = False
@@ -652,25 +556,6 @@ class LiquidThemeController(QObject):
     def set_config(self, config: LiquidRevealConfig) -> None:
         self._config = config
         self._timer.setInterval(max(8, int(round(1000.0 / max(24, self._config.fps)))))
-
-    def set_sound_options(
-        self,
-        *,
-        enabled: Optional[bool] = None,
-        volume: Optional[float] = None,
-        adapter: Optional[ThemeSoundAdapter] = None,
-    ) -> None:
-        cfg = self._config
-        self._config = LiquidRevealConfig(
-            duration_ms=cfg.duration_ms,
-            fps=cfg.fps,
-            reduced_motion=cfg.reduced_motion,
-            sound_enabled=cfg.sound_enabled if enabled is None else bool(enabled),
-            sound_volume=cfg.sound_volume if volume is None else _clamp(float(volume), 0.0, 1.0),
-            edge_highlight=cfg.edge_highlight,
-        )
-        if adapter is not None:
-            self._sound_adapter = adapter
 
     def sync_theme_state(self, theme: ThemeMode) -> None:
         """外部同步受控主题状态（不触发动画）。"""
@@ -786,9 +671,6 @@ class LiquidThemeController(QObject):
         self._animating = True
         self._host.update()
         self.animation_started.emit(previous, target)
-
-        if self._config.sound_enabled and self._config.sound_volume > 0.0:
-            self._sound_adapter.play_reveal(previous, target, self._config.sound_volume)
 
         self._elapsed.start()
         self._timer.start()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -20,21 +20,11 @@ from xytd_cam.ui.contracts import (
     NetlistCompareContext,
     NetlistCompareRequest,
     NetlistCompareResult,
-    NetlistCompareServiceProtocol,
 )
 from xytd_cam.ui.tokens import COLORS, FONTS, SPACING, module_version
 from xytd_cam.ui.window_utils import bring_to_front, ensure_qt_app
 
 from .base_dialog import BaseToolDialog, make_help_badge
-
-__all__ = [
-    "NetlistCompareContext",
-    "NetlistCompareRequest",
-    "NetlistCompareResult",
-    "NetlistCompareServiceProtocol",
-    "NetlistCompareWindow",
-    "_PreviewNetlistCompareService",
-]
 
 _RULE_TOOLTIP = (
     "调用原生 Genesis 网络对比命令对比 orig（原稿）与 edit（编辑后），\n"
@@ -42,15 +32,18 @@ _RULE_TOOLTIP = (
 )
 
 
-class _NetlistCompareDialog(BaseToolDialog):
+class NetlistCompareWindow(BaseToolDialog):
     """网络对比对话框：检测 orig/edit 就绪态并一键打开 Genesis 对比窗口。"""
 
     def __init__(
         self,
-        service: NetlistCompareServiceProtocol,
-        context: NetlistCompareContext,
+        service: Any,
+        context: Optional[NetlistCompareContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__("网络对比", parent, version=module_version("netlist_compare"))
         self._service = service
         self._context = context
@@ -191,42 +184,3 @@ class _NetlistCompareDialog(BaseToolDialog):
 
     def on_theme_changed(self, _theme: str) -> None:
         self._refresh_state()
-
-
-class NetlistCompareWindow:
-    """网络对比窗体封装。"""
-
-    def __init__(
-        self,
-        service: NetlistCompareServiceProtocol,
-        context: Optional[NetlistCompareContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _NetlistCompareDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _NetlistCompareDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewNetlistCompareService:
-    """无 Genesis 环境下的网络对比预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
-        return NetlistCompareContext("2P43217A0", step or "edit", ("orig", "edit"))
-
-    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
-        return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        NetlistCompareWindow(_PreviewNetlistCompareService()).show()

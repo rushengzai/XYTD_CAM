@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
@@ -36,24 +36,11 @@ from .contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
     AddMarkSmtResult,
-    AddMarkSmtServiceProtocol,
     MarkSmtCorner,
     MarkSmtLayerTarget,
 )
 from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
-
-__all__ = [
-    "AddMarkSmtContext",
-    "AddMarkSmtRequest",
-    "AddMarkSmtResult",
-    "AddMarkSmtServiceProtocol",
-    "AddMarkSmtWindow",
-    "MarkSmtCorner",
-    "MarkSmtLayerTarget",
-    "_PreviewAddMarkSmtService",
-    "compute_mark_smt_corners",
-]
 
 _DEFAULT_EDGE_X = 2.5
 _DEFAULT_EDGE_Y = 2.5
@@ -103,17 +90,20 @@ def compute_mark_smt_corners(
     return corners, ""
 
 
-class _AddMarkSmtDialog(BaseToolDialog):
+class AddMarkSmtWindow(BaseToolDialog):
     """加 MARK/SMT 参数配置与四角实时预览弹窗。"""
 
     def __init__(
         self,
-        service: AddMarkSmtServiceProtocol,
-        context: AddMarkSmtContext,
+        service: Any,
+        context: Optional[AddMarkSmtContext] = None,
         *,
         initial_edge_side: str = "left_right",
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__("加 MARK/SMT", parent, version=module_version("add_mark_smt"))
         self._service = service
         self._context = context
@@ -662,128 +652,3 @@ class _AddMarkSmtDialog(BaseToolDialog):
             self.show_error("执行失败", str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-class AddMarkSmtWindow:
-    """加 MARK/SMT 窗体封装。"""
-
-    def __init__(
-        self,
-        service: AddMarkSmtServiceProtocol,
-        context: Optional[AddMarkSmtContext] = None,
-        *,
-        initial_edge_side: str = "left_right",
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _AddMarkSmtDialog(
-            self._service,
-            self._context,
-            initial_edge_side=initial_edge_side,
-            parent=parent,
-        )
-
-    def open_modeless(self) -> _AddMarkSmtDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewAddMarkSmtService:
-    """无 Genesis 环境下的加 MARK/SMT 预览服务。"""
-
-    def __init__(self, mode: str = "set") -> None:
-        self._mode = mode
-
-    def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext:
-        steps = ("orig", "edit", "set", "pnl")
-        targets = (
-            MarkSmtLayerTarget("drill", "f01", True, "r2000", "", False),
-            MarkSmtLayerTarget("copper", "t", True, "donut_r3200x2900", "donut_r2000x1000", True),
-            MarkSmtLayerTarget("copper", "b", True, "donut_r3200x2900", "donut_r2000x1000", True),
-            MarkSmtLayerTarget("solder_mask", "ct", True, "r2500", "r1500", False),
-            MarkSmtLayerTarget("solder_mask", "cb", True, "r2500", "r1500", False),
-            MarkSmtLayerTarget("emi", "ym-1", True, "r2500", "r2500", False),
-            MarkSmtLayerTarget("emi", "ym-2", False, "r2500", "r2500", False),
-            MarkSmtLayerTarget("outline", "gko", True, "r2000", "r1000", False),
-            MarkSmtLayerTarget("outline", "mk", True, "r2000", "r1000", False),
-        )
-        mode = "set" if step == "set" else ("non-set" if step and step != "set" else self._mode)
-        if mode == "missing":
-            return AddMarkSmtContext(
-                job="2S43484A0",
-                step=step or "set",
-                targets=tuple(
-                    MarkSmtLayerTarget(t.role, t.layer_name, False, t.smt_symbol, t.mark_symbol, t.add_labels)
-                    for t in targets
-                ),
-                ready=False,
-                error_message="当前 Step（set）未定义有效板框（Profile），且未命中任何目标图层。",
-                steps=steps,
-            )
-        if mode == "non-set":
-            target_step = step or "pnl"
-            return AddMarkSmtContext(
-                job="2S43484A0",
-                step=target_step,
-                profile_xmin=0.0,
-                profile_ymin=0.0,
-                profile_xmax=240.0,
-                profile_ymax=635.0,
-                targets=targets,
-                ready=True,
-                warning_message=f"当前 Step 为 {target_step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。",
-                steps=steps,
-            )
-        return AddMarkSmtContext(
-            job="2S43484A0",
-            step=step or "set",
-            profile_xmin=0.0,
-            profile_ymin=0.0,
-            profile_xmax=240.0,
-            profile_ymax=635.0,
-            targets=targets,
-            ready=True,
-            steps=steps,
-        )
-
-    def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult:
-        ctx = self.load_context()
-        corners, err = compute_mark_smt_corners(
-            ctx.profile_xmin,
-            ctx.profile_ymin,
-            ctx.profile_xmax,
-            ctx.profile_ymax,
-            edge_side=request.edge_side,
-            edge_x_mm=request.edge_x_mm,
-            edge_y_mm=request.edge_y_mm,
-            mark_spacing_mm=request.mark_spacing_mm,
-            asymmetric_offset_mm=request.asymmetric_offset_mm,
-        )
-        if err:
-            return AddMarkSmtResult(ok=False, message=err)
-        return AddMarkSmtResult(
-            ok=True,
-            written_layers=ctx.matched_layers,
-            skipped_layers=ctx.missing_layers,
-            corners=corners,
-            total_features=64,
-            message=f"预览完成：已向 {len(ctx.matched_layers)} 层写入 4 组 MARK 点与 SMT 孔。",
-        )
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        mode_arg = "set"
-        for candidate in ("non-set", "missing"):
-            if f"--{candidate}" in sys.argv:
-                mode_arg = candidate
-                break
-        side_arg = "top_bottom" if "--top-bottom" in sys.argv else "left_right"
-        AddMarkSmtWindow(_PreviewAddMarkSmtService(mode_arg), initial_edge_side=side_arg).show()

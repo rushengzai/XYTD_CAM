@@ -13,28 +13,33 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
-from xytd_cam.ui.align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
-from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow, _PreviewDeleteDupHoleService
-from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
-from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
-from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
-from xytd_cam.ui.line_check_window import LineCheckWindow, _PreviewLineCheckService
+from xytd_cam.ui.preview import (
+    _PreviewAlignFrameService, _PreviewDeleteDupHoleService, _PreviewDockService,
+    _PreviewEndholeService, _PreviewGoldAreaService, _PreviewLineCheckService, _PreviewMockService,
+    _PreviewNetlistCompareService, _PreviewOutputDrlService, _PreviewOutputDxfService,
+    _PreviewOutputGerberService, _PreviewSlotAddOneService, _PreviewStretchEdgeService,
+)
+from xytd_cam.ui.align_frame_window import AlignFrameWindow
+from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.dock_window import DockWindow
+from xytd_cam.ui.endhole_window import EndholeWindow
+from xytd_cam.ui.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.liquid_theme import (
     LiquidGeometryEngine,
     LiquidRevealConfig,
     LiquidThemeController,
-    SoftWaterSoundAdapter,
     get_theme_manager,
     load_persisted_theme,
     save_persisted_theme,
 )
-from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
-from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
-from xytd_cam.ui.output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
+from xytd_cam.ui.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
+from xytd_cam.ui.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.output_dxf_window import OutputDxfWindow
+from xytd_cam.ui.output_gerber_window import OutputGerberWindow
+from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
 from xytd_cam.ui.tokens import (
     COLORS,
     DARK_COLORS,
@@ -45,14 +50,6 @@ from xytd_cam.ui.tokens import (
     get_active_theme,
 )
 from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
-
-
-class _FakeSoundAdapter:
-    def __init__(self) -> None:
-        self.calls = []
-
-    def play_reveal(self, from_theme: str, to_theme: str, volume: float) -> None:
-        self.calls.append((from_theme, to_theme, volume))
 
 
 class LiquidGeometryEngineTests(unittest.TestCase):
@@ -91,14 +88,6 @@ class LiquidGeometryEngineTests(unittest.TestCase):
         self.assertTrue(p4.contains(QPointF(1.0, 1.0)))
         self.assertTrue(p4.contains(QPointF(w - 1.0, h - 1.0)))
         self.assertEqual(p4.boundingRect(), QRectF(0.0, 0.0, w, h))
-
-    def test_sound_adapter_synthesizes_valid_wav(self) -> None:
-        adapter = SoftWaterSoundAdapter()
-        wav_dark = adapter._synthesize_wav(THEME_DARK, 0.4)
-        wav_light = adapter._synthesize_wav(THEME_LIGHT, 0.4)
-        self.assertTrue(wav_dark.startswith(b"RIFF"))
-        self.assertIn(b"WAVE", wav_dark[:16])
-        self.assertNotEqual(wav_dark, wav_light)
 
 
 class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
@@ -152,7 +141,7 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         self.assertEqual(restored, THEME_DARK)
         self.assertEqual(COLORS.bg_canvas, DARK_COLORS.bg_canvas)
 
-    def test_standalone_controller_interrupt_resize_reduced_motion_and_sound(self) -> None:
+    def test_standalone_controller_interrupt_resize_reduced_motion(self) -> None:
         host = QWidget()
         host.resize(320, 480)
         layout = QVBoxLayout(host)
@@ -163,19 +152,15 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
 
         applied = []
         changed = []
-        sound = _FakeSoundAdapter()
         ctrl = LiquidThemeController(
             host,
             initial_theme=THEME_LIGHT,
             config=LiquidRevealConfig(
                 duration_ms=900,
                 reduced_motion=False,
-                sound_enabled=True,
-                sound_volume=0.5,
             ),
             apply_theme_fn=lambda t: applied.append(t),
             on_theme_change=lambda t: changed.append(t),
-            sound_adapter=sound,
         )
 
         # 1. 浅 -> 深，进入动画态且遮罩不进入焦点链
@@ -185,7 +170,6 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(ctrl._overlay)
         self.assertEqual(ctrl._overlay.focusPolicy(), Qt.NoFocus)
         self.assertTrue(ctrl._overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
-        self.assertEqual(sound.calls, [(THEME_LIGHT, THEME_DARK, 0.5)])
 
         # 2. 中途 45% 再次点击（重复点击反向打断），保持平滑不崩溃、状态一致
         ctrl.set_progress_for_preview(0.45)
@@ -200,7 +184,7 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         self.assertIsNone(ctrl._overlay)
 
         # 4. 减弱动态效果直接降级切换，不创建遮罩
-        ctrl.set_config(LiquidRevealConfig(duration_ms=900, reduced_motion=True, sound_enabled=False))
+        ctrl.set_config(LiquidRevealConfig(duration_ms=900, reduced_motion=True))
         ctrl.toggle()
         self.assertFalse(ctrl.is_animating)
         self.assertEqual(ctrl.theme, THEME_DARK)

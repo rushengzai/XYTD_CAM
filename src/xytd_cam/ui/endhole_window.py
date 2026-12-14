@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 
+from .base_dialog import LayerSelectCard, LayerSelectRow
 from .base_dialog import (
     BaseToolDialog,
     SegmentedControl,
@@ -35,51 +36,17 @@ from .contracts import (
     EndholePlacement,
     EndholeRequest,
     EndholeResult,
-    EndholeServiceProtocol,
     LayerMeta,
 )
 from .tokens import BRAND_NAME, COLORS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
 
-__all__ = [
-    "EndholeContext",
-    "EndholePlacement",
-    "EndholeRequest",
-    "EndholeResult",
-    "EndholeServiceProtocol",
-    "EndholeWindow",
-    "_PreviewEndholeService",
-    "compute_endhole_placements",
-]
-
-
-class _DrillLayerRow(QFrame):
+class _DrillLayerRow(LayerSelectRow):
     """DRILL 钻孔层单选行（制程指示条 + 勾选框 + 层名 + 选中态）。"""
 
     def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.name = name
-        self._checked = checked
-        self._hovered = False
-        self._on_click = on_click
-        self.setObjectName("endholeDrillRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
+        super().__init__(parent, name, checked, on_click, "endholeDrillRow")
+        row = self.layout()
 
         self.state_label = QLabel("", self)
         self.state_label.setProperty("badge", "monoNeutral")
@@ -87,54 +54,23 @@ class _DrillLayerRow(QFrame):
 
         self._refresh()
 
-    def set_checked(self, checked: bool) -> None:
-        if self._checked != checked:
-            self._checked = checked
-            self._refresh()
-
     def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
+        super()._refresh()
         self.state_label.setText("目标层" if self._checked else "")
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#endholeDrillRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_click(self.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
 
 
-class _EndholeDialog(BaseToolDialog):
+class EndholeWindow(BaseToolDialog):
     """加尾孔对话框：默认不预选钻孔层，选层后直接展示坐标并一步写入。"""
 
     def __init__(
         self,
-        service: EndholeServiceProtocol,
-        context: EndholeContext,
+        service: Any,
+        context: Optional[EndholeContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__("加尾孔", parent, version=module_version("endhole"))
         self._service = service
         self._context = context
@@ -163,7 +99,7 @@ class _EndholeDialog(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._reload_tools,
-            on_refresh=self._reload_tools,
+            on_refresh=lambda: self._reload_tools(force=True),
         )
         root.addWidget(header)
 
@@ -183,34 +119,13 @@ class _EndholeDialog(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        lbl = QLabel("目标钻孔层", card)
-        lbl.setProperty("role", "sectionTitle")
-        self.layer_count_badge = QLabel("", card)
-        self.layer_count_badge.setProperty("badge", "count")
-        top.addWidget(lbl)
-        top.addStretch(1)
-        top.addWidget(self.layer_count_badge, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
+        card = LayerSelectCard(self, "目标钻孔层")
+        layout = card.layout()
+        self.layer_count_badge, self.layer_list = card.count, card.layers
         self.layer_hint = QLabel("点选一个 DRILL 钻孔层（单选，仅显示钻孔属性层）", card)
         self.layer_hint.setProperty("role", "muted")
-        layout.addWidget(self.layer_hint)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        self.layer_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        install_smooth_scroll(self.layer_list, step_px=38)
+        card.insert_hint(self.layer_hint)
         self.layer_list.setMaximumHeight(132)
-        layout.addWidget(self.layer_list)
         self._rebuild_layer_list()
 
         tool_top = QHBoxLayout()
@@ -359,7 +274,7 @@ class _EndholeDialog(BaseToolDialog):
         self.dir_combo.setCurrentIndex(0)
         self._refresh_preview_list()
 
-    def _reload_tools(self) -> None:
+    def _reload_tools(self, *, force=False) -> None:
         if self._busy:
             return
         step = self._current_step()
@@ -370,10 +285,20 @@ class _EndholeDialog(BaseToolDialog):
             self._refresh_preview_list()
             return
         job = self._context.job
+        key = (job, step, layer)
+        if not hasattr(self, "_tool_cache"):
+            self._tool_cache = {(job, self._context.step, name): sizes
+                                for name, sizes in self._context.tools_by_layer}
+        if not force and key in self._tool_cache:
+            self._tool_sizes = self._tool_cache[key]
+            self.status_label.setText(f"已加载 {layer} · {len(self._tool_sizes)} 把刀")
+            self._refresh_preview_list()
+            return
+        self._tool_cache.pop(key, None)
         self._set_busy(True, f"正在读取 {layer} 刀径…")
 
         def _on_ok(tools) -> None:
-            self._tool_sizes = tuple(tools)
+            self._tool_sizes = self._tool_cache[key] = tuple(tools)
             self._set_busy(False, f"已加载 {layer} · {len(self._tool_sizes)} 把刀")
             self._refresh_preview_list()
 
@@ -502,62 +427,3 @@ class _EndholeDialog(BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._layer_rows.values():
             row._refresh()
-
-
-class EndholeWindow:
-    """加尾孔窗体封装。"""
-
-    def __init__(
-        self,
-        service: EndholeServiceProtocol,
-        context: Optional[EndholeContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _EndholeDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _EndholeDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewEndholeService:
-    """无 Genesis 环境下的加尾孔预览服务。"""
-
-    def load_context(self) -> EndholeContext:
-        layers = (
-            LayerMeta("f01", "board", "drill", "none"),
-            LayerMeta("pth", "board", "drill", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-        )
-        return EndholeContext("2S42823A0", "pnl", ("edit", "set", "pnl"), layers)
-
-    def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
-        if drill_layer == "pth":
-            return (300.0, 500.0, 1000.0)
-        return (250.0, 300.0, 400.0, 500.0, 700.0, 850.0, 1000.0, 1200.0, 1600.0, 2200.0, 3175.0)
-
-    def apply(self, request: EndholeRequest) -> EndholeResult:
-        sizes = self.load_tools(request.job, request.step, request.drill_layer)
-        placements = compute_endhole_placements(
-            sizes, request.start_x, request.start_y, request.gap_mm, request.direction
-        )
-        return EndholeResult(
-            ok=True,
-            drill_layer=request.drill_layer,
-            placements=placements,
-            message=f"预览写入 {len(placements)} 颗尾孔至 {request.drill_layer}",
-        )
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        EndholeWindow(_PreviewEndholeService()).show()

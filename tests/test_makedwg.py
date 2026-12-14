@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, MakeDwgServiceProtocol,
+    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, TOOL_SPECS,
 )
 
 
@@ -99,7 +99,7 @@ class FakeGenesis(GenesisClient):
 class MakeDwgTests(unittest.TestCase):
     def setUp(self):
         self.cam = FakeGenesis()
-        self.service: MakeDwgServiceProtocol = MakeDwgService(self.cam, "JobX", "edit", 42)
+        self.service = MakeDwgService(self.cam, "JobX", "edit", 42)
 
     def generate(self, *names):
         return self.service.run(MakeDwgRequest("JobX", "edit", names))
@@ -166,7 +166,7 @@ class MakeDwgTests(unittest.TestCase):
                 staging.assert_not_called()
 
     def test_context_contract_order_and_matrix_defaults(self):
-        self.assertIn(MakeDwgServiceProtocol, type(self.service).__mro__)
+        self.assertIs(TOOL_SPECS["makedwg"].service, type(self.service))
         context = self.service.load_context()
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.steps, ("edit", "set"))

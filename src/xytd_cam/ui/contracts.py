@@ -1,9 +1,9 @@
-"""前后端共享数据契约与服务协议（零 GUI 依赖，兼容 Python 3.8+）。"""
+"""前后端共享数据契约与工具注册表（零 GUI 依赖，兼容 Python 3.8+）。"""
 
 from importlib import import_module
 
 from dataclasses import dataclass, field
-from typing import NamedTuple, Optional, Protocol, Tuple
+from typing import NamedTuple, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -56,14 +56,6 @@ class MakeDwgExportResult:
     message: str = ""
 
 
-class MakeDwgServiceProtocol(Protocol):
-    def load_context(self) -> MakeDwgContext: ...
-
-    def run(self, request: MakeDwgRequest) -> MakeDwgResult: ...
-
-    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult: ...
-
-
 @dataclass(frozen=True)
 class DockToolItem:
     tool_id: str
@@ -87,16 +79,6 @@ class DockLaunchResult:
     ok: bool
     tool_id: str
     message: str = ""
-
-
-class DockServiceProtocol(Protocol):
-    def list_tools(self) -> Tuple[DockToolItem, ...]: ...
-
-    def list_groups(self) -> Tuple[str, ...]: ...
-
-    def check_connection(self) -> GenesisConnectionStatus: ...
-
-    def create_tool_service(self, tool_id: str) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -142,12 +124,6 @@ class FengbianResult:
     message: str = ""
 
 
-class FengbianServiceProtocol(Protocol):
-    def load_context(self) -> FengbianContext: ...
-
-    def run(self, request: FengbianRequest) -> FengbianResult: ...
-
-
 @dataclass(frozen=True)
 class OutputTgzContext:
     job: str
@@ -173,12 +149,6 @@ class OutputTgzResult:
     file_size_bytes: int = 0
     message: str = ""
     sorted_paths: Tuple[str, ...] = ()
-
-
-class OutputTgzServiceProtocol(Protocol):
-    def load_context(self) -> OutputTgzContext: ...
-
-    def run(self, request: OutputTgzRequest) -> OutputTgzResult: ...
 
 
 @dataclass(frozen=True)
@@ -218,12 +188,6 @@ class OutputDxfResult:
     exported_files: Tuple[str, ...] = ()
     message: str = ""
     sorted_paths: Tuple[str, ...] = ()
-
-
-class OutputDxfServiceProtocol(Protocol):
-    def load_context(self) -> OutputDxfContext: ...
-
-    def run(self, request: OutputDxfRequest) -> OutputDxfResult: ...
 
 
 @dataclass(frozen=True)
@@ -292,12 +256,6 @@ class OutputGerberResult:
     sorted_paths: Tuple[str, ...] = ()
 
 
-class OutputGerberServiceProtocol(Protocol):
-    def load_context(self) -> OutputGerberContext: ...
-
-    def run(self, request: OutputGerberRequest) -> OutputGerberResult: ...
-
-
 @dataclass(frozen=True)
 class OutputDrlContext:
     job: str
@@ -329,12 +287,6 @@ class OutputDrlResult:
     exported_files: Tuple[str, ...] = ()
     message: str = ""
     sorted_paths: Tuple[str, ...] = ()
-
-
-class OutputDrlServiceProtocol(Protocol):
-    def load_context(self) -> OutputDrlContext: ...
-
-    def run(self, request: OutputDrlRequest) -> OutputDrlResult: ...
 
 
 @dataclass(frozen=True)
@@ -375,14 +327,6 @@ class EndholeResult:
     message: str = ""
 
 
-class EndholeServiceProtocol(Protocol):
-    def load_context(self) -> EndholeContext: ...
-
-    def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]: ...
-
-    def apply(self, request: EndholeRequest) -> EndholeResult: ...
-
-
 @dataclass(frozen=True)
 class GoldAreaContext:
     job: str
@@ -416,12 +360,6 @@ class GoldAreaResult:
     message: str = ""
 
 
-class GoldAreaServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> GoldAreaContext: ...
-
-    def compute(self, request: GoldAreaRequest) -> GoldAreaResult: ...
-
-
 @dataclass(frozen=True)
 class NetlistCompareContext:
     job: str
@@ -446,12 +384,6 @@ class NetlistCompareResult:
     job: str = ""
     cleanup_notes: Tuple[str, ...] = ()
     message: str = ""
-
-
-class NetlistCompareServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext: ...
-
-    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult: ...
 
 
 @dataclass(frozen=True)
@@ -511,14 +443,6 @@ class SlotAddOneResult:
     message: str = ""
 
 
-class SlotAddOneServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> SlotAddOneContext: ...
-
-    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]: ...
-
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult: ...
-
-
 @dataclass(frozen=True)
 class DeleteDupHoleContext:
     """删除重孔上下文：当前工单/Step + 参与检查的钻孔层。"""
@@ -549,12 +473,6 @@ class DeleteDupHoleResult:
     raw_text: str = ""
     cleanup_notes: Tuple[str, ...] = ()
     message: str = ""
-
-
-class DeleteDupHoleServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> DeleteDupHoleContext: ...
-
-    def run(self, request: DeleteDupHoleRequest) -> DeleteDupHoleResult: ...
 
 
 @dataclass(frozen=True)
@@ -645,16 +563,6 @@ class LineCheckLocateResult:
     message: str = ""
 
 
-class LineCheckServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> LineCheckContext: ...
-
-    def run(self, request: LineCheckRequest) -> LineCheckResult: ...
-
-    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult: ...
-
-    def close_results(self, job: str = "", step: str = "") -> None: ...
-
-
 @dataclass(frozen=True)
 class InstallerContext:
     app_name: str
@@ -683,16 +591,6 @@ class InstallResult:
     bindings_path: str = ""
     backup_path: str = ""
     message: str = ""
-
-
-class InstallerServiceProtocol(Protocol):
-    def load_context(self) -> InstallerContext: ...
-
-    def inspect_genesis_dir(self, genesis_dir: str) -> Tuple[bool, str]: ...
-
-    def install(self, request: InstallRequest, on_progress=None) -> InstallResult: ...
-
-    def uninstall(self, request: InstallRequest, on_progress=None) -> InstallResult: ...
 
 
 @dataclass(frozen=True)
@@ -741,22 +639,6 @@ class RecorderExportResult:
     jobs: Tuple[str, ...] = ()
     steps: Tuple[str, ...] = ()
     message: str = ""
-
-
-class RecorderServiceProtocol(Protocol):
-    def load_context(self) -> RecorderContext: ...
-
-    def inspect_log_dir(self, log_dir: str) -> Tuple[bool, str]: ...
-
-    def start_recording(self, log_dir: str) -> None: ...
-
-    def poll_snapshot(self) -> RecorderSnapshot: ...
-
-    def add_note(self, text: str) -> RecorderNote: ...
-
-    def stop_and_export(self, request: RecorderExportRequest) -> RecorderExportResult: ...
-
-    def cancel_recording(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -813,12 +695,6 @@ class AlignFrameResult:
     updated_text_layers: Tuple[str, ...] = ()
     broken_text_layers: Tuple[str, ...] = ()
     spec_text: str = ""
-
-
-class AlignFrameServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> AlignFrameContext: ...
-
-    def run(self, request: AlignFrameRequest) -> AlignFrameResult: ...
 
 
 @dataclass(frozen=True)
@@ -899,12 +775,6 @@ class AddMarkSmtResult:
     message: str = ""
 
 
-class AddMarkSmtServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext: ...
-
-    def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult: ...
-
-
 @dataclass(frozen=True)
 class StretchEdgeContext:
     job: str
@@ -944,12 +814,6 @@ class StretchEdgeResult:
     unchanged_boxes: int = 0
     moved_edges: int = 0
     message: str = ""
-
-
-class StretchEdgeServiceProtocol(Protocol):
-    def load_context(self, step: Optional[str] = None) -> StretchEdgeContext: ...
-
-    def run(self, request: StretchEdgeRequest) -> StretchEdgeResult: ...
 
 
 class ToolSpec(NamedTuple):

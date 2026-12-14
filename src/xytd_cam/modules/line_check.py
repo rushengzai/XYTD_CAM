@@ -35,7 +35,7 @@ from uuid import uuid4
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
-    LineCheckPlace, LineCheckRequest, LineCheckResult, LineCheckServiceProtocol,
+    LineCheckPlace, LineCheckRequest, LineCheckResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -500,7 +500,7 @@ def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
     return None
 
 
-class LineCheckService(LineCheckServiceProtocol):
+class LineCheckService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None) -> None:
         self._client = client

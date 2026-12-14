@@ -12,10 +12,17 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xytd_cam.modules.dock import TOOLS
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow, _PreviewAddMarkSmtService
+from xytd_cam.ui.preview import (
+    _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewDockService, _PreviewEndholeService,
+    _PreviewFengbianService, _PreviewDeleteDupHoleService, _PreviewLineCheckService,
+    _PreviewGoldAreaService, _PreviewNetlistCompareService, _PreviewSlotAddOneService,
+    _PreviewInstallerService, _PreviewMockService, _PreviewOutputDrlService, _PreviewOutputDxfService,
+    _PreviewOutputGerberService, _PreviewOutputTgzService, _PreviewRecorderService,
+    _PreviewStretchEdgeService,
+)
+from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import (
     AlignFrameWindow,
-    _PreviewAlignFrameService,
     format_spec_preview,
 )
 from xytd_cam.ui.base_dialog import (
@@ -48,38 +55,34 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.ui.dock_window import (
     DockWindow,
-    _PreviewDockService,
     _load_dock_prefs,
     _save_dock_prefs,
 )
-from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
-from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
+from xytd_cam.ui.endhole_window import EndholeWindow
+from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QMessageBox
 
 from xytd_cam.ui.delete_dup_hole_window import (
     DeleteDupHoleWindow,
-    _PreviewDeleteDupHoleService,
 )
 from xytd_cam.ui.line_check_window import (
     LineCheckWindow,
-    _PreviewLineCheckService,
 )
-from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
-from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
-from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
-from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
+from xytd_cam.ui.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
+from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.installer_window import InstallerWindow
+from xytd_cam.ui.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import (
     COMMON_SCALE_X,
     COMMON_SCALE_Y,
     OutputGerberWindow,
-    _PreviewOutputGerberService,
 )
-from xytd_cam.ui.output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
-from xytd_cam.ui.recorder_window import RecorderWindow, _PreviewRecorderService
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
+from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.recorder_window import RecorderWindow
+from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
 from xytd_cam.ui.tokens import APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version
 from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
 

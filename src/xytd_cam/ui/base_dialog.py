@@ -20,6 +20,8 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QShortcut,
@@ -31,7 +33,7 @@ from PyQt5.QtWidgets import (
 from .export_widgets import open_in_explorer
 from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
-from .window_utils import bring_to_front, load_logo_pixmap, render_vector_pixmap, set_window_topmost
+from .window_utils import install_smooth_scroll, bring_to_front, load_logo_pixmap, render_vector_pixmap, set_window_topmost
 
 LAYER_NAME_BADGES = {
     "ct": ("阻焊", "mask"),
@@ -77,6 +79,20 @@ def resolve_log_dir() -> str:
         else Path(__file__).resolve().parents[3]
     )
     return str(root / "logs")
+
+
+class CopyButton(QPushButton):
+    def __init__(self, title, parent):
+        super().__init__(title, parent)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self._reset = QTimer(self)
+        self._reset.setSingleShot(True)
+        self._reset.timeout.connect(lambda: self.setText(title))
+
+    def copy(self, text):
+        QApplication.clipboard().setText(text)
+        self.setText("已复制 ✓")
+        self._reset.start(1500)
 
 
 class _ErrorDialog(QDialog):
@@ -129,7 +145,7 @@ class _ErrorDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(SPACING.sm)
-        self.btn_copy = QPushButton("复制报错", self)
+        self.btn_copy = CopyButton("复制报错", self)
         self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_log = QPushButton("打开日志目录", self)
         self.btn_log.setCursor(QCursor(Qt.PointingHandCursor))
@@ -144,10 +160,6 @@ class _ErrorDialog(QDialog):
         btn_row.addWidget(self.btn_close)
         root.addLayout(btn_row)
 
-        self._copy_reset_timer = QTimer(self)
-        self._copy_reset_timer.setSingleShot(True)
-        self._copy_reset_timer.timeout.connect(self._restore_copy_btn)
-
         self.btn_copy.clicked.connect(self._on_copy)
         self.btn_log.clicked.connect(self._on_open_logs)
         self.btn_close.clicked.connect(self.accept)
@@ -158,20 +170,7 @@ class _ErrorDialog(QDialog):
         return [self.btn_copy, self.btn_log, self.btn_close]
 
     def _on_copy(self) -> None:
-        clipboard = QApplication.clipboard()
-        if clipboard is not None:
-            clipboard.setText(f"{self._title_text}\n{self._message_text}")
-        self.btn_copy.setText("已复制 ✓")
-        self.btn_copy.setProperty("variant", "pill")
-        self.btn_copy.style().unpolish(self.btn_copy)
-        self.btn_copy.style().polish(self.btn_copy)
-        self._copy_reset_timer.start(1500)
-
-    def _restore_copy_btn(self) -> None:
-        self.btn_copy.setText("复制报错")
-        self.btn_copy.setProperty("variant", "")
-        self.btn_copy.style().unpolish(self.btn_copy)
-        self.btn_copy.style().polish(self.btn_copy)
+        self.btn_copy.copy(f"{self._title_text}\n{self._message_text}")
 
     def _on_open_logs(self) -> None:
         log_dir = resolve_log_dir()
@@ -277,6 +276,160 @@ def make_scale_spin(
     spin.setSingleStep(step)
     spin.setValue(default)
     return spin
+
+
+class StatusBanner(QFrame):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("statusBanner")
+        self.label = QLabel(self)
+        self.label.setWordWrap(True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.addWidget(self.label, 1)
+        self.level = "info"
+        get_theme_manager().theme_changed.connect(self.refresh)
+        self.hide()
+
+    def refresh(self, *_):
+        tone = "status_" + self.level
+        bg, fg, border = (getattr(COLORS, tone + suffix) for suffix in ("_bg", "_fg", "_border"))
+        self.setStyleSheet(
+            f"QFrame#statusBanner {{ background-color: {bg}; border: 1px solid {border};"
+            f" border-left: {SPACING.xs}px solid {fg}; border-radius: {RADII.control}px; }}"
+        )
+        self.label.setStyleSheet(
+            f"color: {fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            "background: transparent; border: none;"
+        )
+
+
+class LayerSelectCard(QFrame):
+    def __init__(self, parent, title, actions=(), *, search=None, empty="", help_text="", warning=""):
+        super().__init__(parent)
+        self.setProperty("card", True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*([SPACING.md] * 4))
+        layout.setSpacing(SPACING.sm)
+        top = QHBoxLayout()
+        heading = QLabel(title, self)
+        heading.setProperty("role", "sectionTitle")
+        top.addWidget(heading)
+        if help_text:
+            self.help_badge = make_help_badge(help_text, self)
+            top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
+        if warning:
+            self.warning = QLabel("不可撤销", self)
+            self.warning.setProperty("badge", "warn")
+            self.warning.setToolTip(warning)
+            top.addWidget(self.warning, 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        self.count = QLabel("", self)
+        self.count.setProperty("badge", "count")
+        top.addWidget(self.count, 0, Qt.AlignVCenter)
+        layout.addLayout(top)
+        self.buttons = []
+        if actions:
+            filters = QHBoxLayout()
+            filters.setSpacing(SPACING.sm)
+            if search:
+                self.search = QLineEdit(self)
+                self.search.setPlaceholderText("筛选层名…")
+                self.search.setClearButtonEnabled(True)
+                self.search.textChanged.connect(search)
+                filters.addWidget(self.search, 1)
+            for label, handler in actions:
+                button = QPushButton(label, self)
+                button.setProperty("variant", "pill")
+                button.setCursor(QCursor(Qt.PointingHandCursor))
+                button.clicked.connect(handler)
+                filters.addWidget(button)
+                self.buttons.append(button)
+            if not search:
+                filters.addStretch(1)
+            layout.addLayout(filters)
+        self.layers = QListWidget(self)
+        self.layers.setSelectionMode(QListWidget.NoSelection)
+        self.layers.setFocusPolicy(Qt.NoFocus)
+        self.layers.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        if not search:
+            self.layers.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        install_smooth_scroll(self.layers, step_px=38)
+        layout.addWidget(self.layers, int(bool(empty)))
+        if empty:
+            self.empty = QLabel(empty, self)
+            self.empty.setAlignment(Qt.AlignCenter)
+            self.empty.setProperty("role", "muted")
+            self.empty.setWordWrap(True)
+            self.empty.hide()
+            layout.addWidget(self.empty, 1)
+
+    def insert_hint(self, hint):
+        layout = self.layout()
+        layout.insertWidget(layout.indexOf(self.layers), hint)
+
+
+class LayerSelectRow(QFrame):
+    """共享选层行。各工具只补充属性徽章和行内操作。"""
+
+    def __init__(self, parent, name, checked, on_click, object_name):
+        super().__init__(parent)
+        self.name = name
+        self._on_click = on_click
+        self._checked = checked
+        self._hovered = False
+        self.setObjectName(object_name)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+        row.setSpacing(SPACING.sm)
+        row.addSpacing(SPACING.xs)
+        self._check_box = make_checkbox_badge(self)
+        row.addWidget(self._check_box)
+        label = QLabel(name, self)
+        label.setProperty("role", "mono")
+        row.addWidget(label, 1)
+
+    def set_checked(self, checked):
+        if self._checked != checked:
+            self._checked = checked
+            self._refresh()
+
+    def is_checked(self):
+        return self._checked
+
+    def _refresh(self):
+        style_checkbox_badge(self._check_box, self._checked)
+        self.update()
+
+    def paintEvent(self, event):
+        if not (self._checked or self._hovered):
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(COLORS.bg_selected if self._checked else COLORS.bg_hover))
+        painter.drawRoundedRect(self.rect(), RADII.badge, RADII.badge)
+        painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.border_brand))
+        bar = QRectF(SPACING.sm, (self.height() - SPACING.md - SPACING.sm) / 2, SPACING.xs - 1, SPACING.md + SPACING.sm)
+        painter.drawRoundedRect(bar, SPACING.xs / 2, SPACING.xs / 2)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._on_click(self.name)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
 
 
 class AnimatedSwitch(QWidget):
@@ -659,6 +812,39 @@ class BaseToolDialog(QDialog):
         self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    @property
+    def dialog(self):
+        return self
+
+    def show_modal(self) -> int:
+        self.show()
+        bring_to_front(self, keep_on_top=False)
+        return self.exec_()
+
+    def set_busy_controls(self, busy, *controls):
+        self._busy = busy
+        for control in controls:
+            if control is not None:
+                control.setEnabled(not busy)
+
+    def reload_step_context(self, step, message, on_loaded):
+        previous_job, previous_step = self._context.job, self._current_step()
+        self._set_busy(True, message)
+
+        def loaded(context):
+            self._context = context
+            self.update_header_job(context.job)
+            target = context.step
+            if not step and previous_job and previous_job.strip().lower() == context.job.strip().lower():
+                steps = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
+                target = steps.get(previous_step.lower(), target)
+            self.sync_step_combo(self.step_combo, context.steps, target)
+            self._set_busy(False, "")
+            on_loaded(context)
+
+        self.run_async(lambda: self._service.load_context(step) if step else self._service.load_context(),
+                       on_success=loaded, on_error=lambda exc: self._set_busy(False, f"刷新失败：{exc}"))
 
     def open_modeless(self) -> "BaseToolDialog":
         """以非模态独立顶层窗体打开，不阻塞侧栏与 Genesis 交互。"""

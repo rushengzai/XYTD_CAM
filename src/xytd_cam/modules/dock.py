@@ -8,7 +8,7 @@ from typing import Optional, Tuple
 
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service, find_executable
-from xytd_cam.ui.contracts import DockServiceProtocol, DockToolItem, GenesisConnectionStatus
+from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
 
 # 侧栏分组显示顺序的单一真源：按现场制程流程排列。
@@ -110,7 +110,7 @@ TOOLS = (
 )
 
 
-class DockService(DockServiceProtocol):
+class DockService:
     def __init__(
         self, gateway: Optional[GatewayClient] = None, bridge: Optional[GenesisRpcBridge] = None,
     ) -> None:

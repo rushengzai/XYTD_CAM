@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -24,31 +24,22 @@ from .contracts import (
     FengbianLayerStatus,
     FengbianRequest,
     FengbianResult,
-    FengbianServiceProtocol,
 )
 from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
 
-__all__ = [
-    "FengbianContext",
-    "FengbianLayerStatus",
-    "FengbianRequest",
-    "FengbianResult",
-    "FengbianServiceProtocol",
-    "FengbianWindow",
-    "_PreviewFengbianService",
-]
-
-
-class _FengbianDialog(BaseToolDialog):
+class FengbianWindow(BaseToolDialog):
     """2 层 / 4 层封边状态窗体：仅展示层映射检查与缺失诊断，绝不压缩裁切。"""
 
     def __init__(
         self,
-        service: FengbianServiceProtocol,
-        context: FengbianContext,
+        service: Any,
+        context: Optional[FengbianContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__(context.title, parent, version=module_version(f"fengbian_{context.mode}"))
         self._service = service
         self._context = context
@@ -198,63 +189,3 @@ class _FengbianDialog(BaseToolDialog):
             self.show_error("执行失败", str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-class FengbianWindow:
-    """2 层 / 4 层封边窗体封装。"""
-
-    def __init__(
-        self,
-        service: FengbianServiceProtocol,
-        context: Optional[FengbianContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _FengbianDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _FengbianDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewFengbianService:
-    """无 Genesis 环境下的封边窗体预览服务。"""
-
-    def __init__(self, mode: str = "2l", simulate_missing: bool = False) -> None:
-        self._mode = mode
-        self._simulate_missing = simulate_missing
-
-    def load_context(self) -> FengbianContext:
-        if self._mode == "4l":
-            pairs = (
-                FengbianLayerStatus("t", "t++", "gtl", True, True),
-                FengbianLayerStatus("2", "2++", "l2", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("3", "3++", "l3", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("b", "b++", "gbl", True, True),
-            )
-            return FengbianContext("4S43456A0", "PNL", "4l", "4 层封边", pairs)
-        pairs = (
-            FengbianLayerStatus("t", "t++", "gtl", True, True),
-            FengbianLayerStatus("b", "b++", "gbl", True, not self._simulate_missing),
-        )
-        return FengbianContext("2S43456A0", "PNL", "2l", "2 层封边", pairs)
-
-    def run(self, request: FengbianRequest) -> FengbianResult:
-        return FengbianResult(
-            ok=True,
-            mode=request.mode,
-            message=f"预览执行成功：{request.job} / {request.step}（模式：{request.mode}）",
-        )
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        mode_arg = "4l" if "--4l" in sys.argv else "2l"
-        FengbianWindow(_PreviewFengbianService(mode_arg, "--missing" in sys.argv)).show()

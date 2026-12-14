@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt5.QtWidgets import (
     QApplication,
@@ -21,35 +21,27 @@ from .contracts import (
     OutputTgzContext,
     OutputTgzRequest,
     OutputTgzResult,
-    OutputTgzServiceProtocol,
 )
 from .export_widgets import OutputDirCard, format_file_size
 from .tokens import BRAND_NAME, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
 
-__all__ = [
-    "OutputTgzContext",
-    "OutputTgzRequest",
-    "OutputTgzResult",
-    "OutputTgzServiceProtocol",
-    "OutputTgzWindow",
-    "_PreviewOutputTgzService",
-    "_ToggleOptionRow",
-]
-
 # 兼容旧引用别名
 _ToggleOptionRow = ToggleOptionRow
 
 
-class _OutputTgzDialog(BaseToolDialog):
+class OutputTgzWindow(BaseToolDialog):
     """输出 TGZ 对话框：确认输出目录与选项后一键导出完整归档。"""
 
     def __init__(
         self,
-        service: OutputTgzServiceProtocol,
-        context: OutputTgzContext,
+        service: Any,
+        context: Optional[OutputTgzContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        if context is None:
+            context = service.load_context()
         super().__init__("输出 TGZ", parent, version=module_version("output_tgz"))
         self._service = service
         self._context = context
@@ -167,54 +159,3 @@ class _OutputTgzDialog(BaseToolDialog):
             self.show_error("导出失败", str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
-
-
-class OutputTgzWindow:
-    """输出 TGZ 窗体封装。"""
-
-    def __init__(
-        self,
-        service: OutputTgzServiceProtocol,
-        context: Optional[OutputTgzContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _OutputTgzDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _OutputTgzDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewOutputTgzService:
-    """无 Genesis 环境下的输出 TGZ 预览服务。"""
-
-    def load_context(self) -> OutputTgzContext:
-        return OutputTgzContext(
-            job="1s43463a0",
-            step="pnl",
-            default_output_dir="D:/job/1S43463A0/1S43463A0_CAM/",
-            archive_filename="1s43463a0.tgz",
-        )
-
-    def run(self, request: OutputTgzRequest) -> OutputTgzResult:
-        out_dir = request.output_dir.rstrip("/") + "/"
-        return OutputTgzResult(
-            ok=True,
-            output_dir=out_dir,
-            output_file=f"{out_dir}{request.job}.tgz",
-            file_size_bytes=2_684_354,
-            message="预览导出完成",
-        )
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        OutputTgzWindow(_PreviewOutputTgzService()).show()

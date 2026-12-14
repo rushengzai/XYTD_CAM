@@ -7,7 +7,7 @@ from typing import List, Optional, Set, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
-    FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult, FengbianServiceProtocol,
+    FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def _mode_config(mode: str) -> Tuple[str, _LayerPairs]:
         raise ValueError(f"不支持的封边模式：{mode}") from None
 
 
-class FengbianService(FengbianServiceProtocol):
+class FengbianService:
     def __init__(
         self, client: GenesisClient, mode: str = "2l", job: Optional[str] = None,
         step: Optional[str] = None,
