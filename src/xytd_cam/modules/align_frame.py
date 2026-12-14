@@ -323,7 +323,6 @@ class AlignFrameService(AlignFrameServiceProtocol):
     def _cleanup(self, errors: List[str]) -> None:
         for command, params in (
             ("sel_clear_feat", {}), ("filter_reset", {"filter_name": "popup"}),
-            ("affected_layer", {"mode": "all", "affected": "no"}),
         ):
             try:
                 self._client.checked_com(command, **params)
@@ -340,38 +339,39 @@ class AlignFrameService(AlignFrameServiceProtocol):
         com("filter_area_end", layer="", filter_name="popup", operation="select", area_type="rectangle",
             inside_area="yes", intersect_area=intersect)
 
-    def _redraw_vertical(self, layer: str, item: _VerticalLine, target_y: float) -> None:
+    def _redraw_vertical(self, layer: str, item: _VerticalLine, target_y: float,
+                         cleanup_errors: List[str]) -> None:
         com = self._client.checked_com
-        line = item.line
-        self._select_rectangle((_coord(min(item.xs, item.xe) - _LINE_MARGIN),
-                                _coord(line.y_bottom - _LINE_MARGIN),
-                                _coord(max(item.xs, item.xe) + _LINE_MARGIN),
-                                _coord(line.y_top + _LINE_MARGIN)))
-        count_text = com("get_select_count").strip()
-        try:
-            selected = int(count_text)
-        except ValueError:
-            selected = 0
-        if selected <= 0:
-            raise RuntimeError(f"在 {layer} 层未选中 X={line.x:g} 处的原竖框线，已中止重绘，请检查图层。")
-        if selected != 1:
-            raise RuntimeError(f"在 {layer} 层 X={line.x:g} 处选中 {selected} 个图元，已中止重绘，请检查图层。")
+        with self._client.isolated_layer_scope(
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=cleanup_errors,
+        ):
+            line = item.line
+            self._select_rectangle((_coord(min(item.xs, item.xe) - _LINE_MARGIN),
+                                    _coord(line.y_bottom - _LINE_MARGIN),
+                                    _coord(max(item.xs, item.xe) + _LINE_MARGIN),
+                                    _coord(line.y_top + _LINE_MARGIN)))
+            count_text = com("get_select_count").strip()
+            try:
+                selected = int(count_text)
+            except ValueError:
+                selected = 0
+            if selected <= 0:
+                raise RuntimeError(f"在 {layer} 层未选中 X={line.x:g} 处的原竖框线，已中止重绘，请检查图层。")
+            if selected != 1:
+                raise RuntimeError(f"在 {layer} 层 X={line.x:g} 处选中 {selected} 个图元，已中止重绘，请检查图层。")
 
-        ys, ye = (target_y, line.y_bottom) if line.start_at_top else (line.y_bottom, target_y)
-        com("sel_delete")
-        try:
-            com("add_line", attributes="no", xs=_coord(item.xs), ys=_coord(ys), xe=_coord(item.xe),
-                ye=_coord(ye), symbol=item.symbol, polarity=item.polarity)
-        except (OSError, RuntimeError) as exc:
-            raise RuntimeError(f"{layer} 层 X={line.x:g} 处的旧竖线已删除，重绘未确认：{exc}") from exc
+            ys, ye = (target_y, line.y_bottom) if line.start_at_top else (line.y_bottom, target_y)
+            com("sel_delete")
+            try:
+                com("add_line", attributes="no", xs=_coord(item.xs), ys=_coord(ys), xe=_coord(item.xe),
+                    ye=_coord(ye), symbol=item.symbol, polarity=item.polarity)
+            except (OSError, RuntimeError) as exc:
+                raise RuntimeError(f"{layer} 层 X={line.x:g} 处的旧竖线已删除，重绘未确认：{exc}") from exc
 
-    def _work_text_layer(self, layer: str) -> None:
+    def _display_text_layer(self, layer: str) -> None:
         com = self._client.checked_com
-        com("affected_layer", mode="all", affected="no")
         com("clear_layers")
         com("display_layer", name=layer, display="yes", number=1)
-        com("work_layer", name=layer)
-        com("affected_layer", name=layer, mode="single", affected="yes")
 
     def _filter_features(self, feature_type: str) -> None:
         com = self._client.checked_com
@@ -396,58 +396,65 @@ class AlignFrameService(AlignFrameServiceProtocol):
 
     def _update_spec_layer(
         self, layer: str, features: Sequence[_TextFeature], context: AlignFrameContext, pcs: int,
-        progress: _TextProgress,
+        progress: _TextProgress, cleanup_errors: List[str],
     ) -> None:
         com = self._client.checked_com
-        self._work_text_layer(layer)
-        self._filter_features("text")
-        for feature in features:
-            new_text = replace_spec_text(feature.text, context.profile_width, context.profile_height, pcs)
-            if any(separator in new_text for separator in (",", "\r", "\n")):
-                raise ValueError(f"{layer} 层的规格文字包含逗号或换行，无法安全传给 Genesis。")
-            self._select_text(layer, feature)
-            com("sel_change_txt", text=new_text, x_size=_coord(feature.x_size), x_space=0,
-                y_size=_coord(feature.y_size), w_factor=_coord(feature.w_factor), polarity=feature.polarity,
-                angle=_coord(feature.angle), mirror=feature.mirror, fontname=feature.fontname)
-            progress.spec_text = new_text
-            progress.completed_in_layer += 1
-            com("sel_clear_feat")
+        self._display_text_layer(layer)
+        with self._client.isolated_layer_scope(
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=cleanup_errors,
+        ):
+            self._filter_features("text")
+            for feature in features:
+                new_text = replace_spec_text(feature.text, context.profile_width, context.profile_height, pcs)
+                if any(separator in new_text for separator in (",", "\r", "\n")):
+                    raise ValueError(f"{layer} 层的规格文字包含逗号或换行，无法安全传给 Genesis。")
+                self._select_text(layer, feature)
+                com("sel_change_txt", text=new_text, x_size=_coord(feature.x_size), x_space=0,
+                    y_size=_coord(feature.y_size), w_factor=_coord(feature.w_factor), polarity=feature.polarity,
+                    angle=_coord(feature.angle), mirror=feature.mirror, fontname=feature.fontname)
+                progress.spec_text = new_text
+                progress.completed_in_layer += 1
+                com("sel_clear_feat")
 
     def _break_text_layer(
         self, layer: str, features: Sequence[_TextFeature], profile: _Bounds, progress: _TextProgress,
+        cleanup_errors: List[str],
     ) -> None:
         com = self._client.checked_com
-        self._work_text_layer(layer)
-        for feature in features:
-            x, y = feature.x, feature.y
-            if feature.mirror == "yes":
-                xmin, xmax = min(x - 120.0, profile.xmin - 5.0), x + 2.0
-            else:
-                xmin, xmax = x - 2.0, max(x + 120.0, profile.xmax + 5.0)
-            strip = (_coord(xmin), _coord(y - 2.0), _coord(xmax), _coord(y + max(feature.y_size, 4.5) + 3.0))
+        self._display_text_layer(layer)
+        with self._client.isolated_layer_scope(
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=cleanup_errors,
+        ):
+            for feature in features:
+                x, y = feature.x, feature.y
+                if feature.mirror == "yes":
+                    xmin, xmax = min(x - 120.0, profile.xmin - 5.0), x + 2.0
+                else:
+                    xmin, xmax = x - 2.0, max(x + 120.0, profile.xmax + 5.0)
+                strip = (_coord(xmin), _coord(y - 2.0), _coord(xmax), _coord(y + max(feature.y_size, 4.5) + 3.0))
 
-            self._filter_features("line")
-            self._select_rectangle(strip)
-            if self._selection_count(layer) != 0:
-                raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字条带已有线段，已停止打散，避免误转焊盘。")
-
-            self._filter_features("text")
-            self._select_text(layer, feature)
-            com("sel_break")
-            try:
                 self._filter_features("line")
                 self._select_rectangle(strip)
-                if self._selection_count(layer) <= 0:
-                    raise RuntimeError("未选中打散后的笔画线段")
-                com("sel_line2pad")
-            except (OSError, RuntimeError, ValueError) as exc:
-                raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字已打散，转焊盘未确认：{exc}") from exc
-            progress.completed_in_layer += 1
-            com("sel_clear_feat")
+                if self._selection_count(layer) != 0:
+                    raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字条带已有线段，已停止打散，避免误转焊盘。")
+
+                self._filter_features("text")
+                self._select_text(layer, feature)
+                com("sel_break")
+                try:
+                    self._filter_features("line")
+                    self._select_rectangle(strip)
+                    if self._selection_count(layer) <= 0:
+                        raise RuntimeError("未选中打散后的笔画线段")
+                    com("sel_line2pad")
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字已打散，转焊盘未确认：{exc}") from exc
+                progress.completed_in_layer += 1
+                com("sel_clear_feat")
 
     def _process_text_layers(
         self, context: AlignFrameContext, profile: _Bounds, request: AlignFrameRequest,
-        text_by_layer: Dict[str, Tuple[_TextFeature, ...]], progress: _TextProgress,
+        text_by_layer: Dict[str, Tuple[_TextFeature, ...]], progress: _TextProgress, cleanup_errors: List[str],
     ) -> None:
         pcs = context.detected_pcs if request.pcs_count is None else int(request.pcs_count)
         for update_spec, action, layers, completed in (
@@ -465,9 +472,9 @@ class AlignFrameService(AlignFrameServiceProtocol):
                 progress.active_layer = layer
                 progress.active_action = action
                 if update_spec:
-                    self._update_spec_layer(layer, matches, context, pcs, progress)
+                    self._update_spec_layer(layer, matches, context, pcs, progress, cleanup_errors)
                 else:
-                    self._break_text_layer(layer, matches, profile, progress)
+                    self._break_text_layer(layer, matches, profile, progress, cleanup_errors)
                 completed.append(layer)
                 progress.active_layer = ""
                 progress.completed_in_layer = 0
@@ -498,7 +505,7 @@ class AlignFrameService(AlignFrameServiceProtocol):
             entity = f"{job}/{step}/{layer}"
             box = self._selection_box(entity, profile, context) if need_align else None
             client.open_step(job, step)
-            with client.metric_units(cleanup_errors):
+            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
                 try:
                     if box is not None:
                         com("sel_clear_feat")
@@ -513,24 +520,19 @@ class AlignFrameService(AlignFrameServiceProtocol):
                         moved_delta = context.delta_y
                         com("sel_clear_feat")
 
-                        com("affected_layer", mode="all", affected="no")
-                        com("work_layer", name=layer)
-                        com("affected_layer", name=layer, mode="single", affected="yes")
                         candidates = self._read_verticals(entity, profile.ymin)
                         post_lines = _at_template_top(candidates, context.template_ymax)
                         if not post_lines:
                             raise RuntimeError(f"上半区已移动，但在 {layer} 层未重新定位到待调整的贯穿竖线，请检查图层。")
                         if len(post_lines) != len(context.vertical_lines):
                             raise RuntimeError(f"上半区已移动，但 {layer} 层贯穿竖线数量发生变化，请检查图层。")
-                        com("sel_clear_feat")
                         com("filter_reset", filter_name="popup")
                         com("filter_set", filter_name="popup", update_popup="no", feat_types="line")
                         for item in post_lines:
-                            self._redraw_vertical(layer, item, profile.ymax)
+                            self._redraw_vertical(layer, item, profile.ymax, cleanup_errors)
                             stretched += 1
-                            com("sel_clear_feat")
                     if need_spec or need_break:
-                        self._process_text_layers(context, profile, request, text_by_layer, progress)
+                        self._process_text_layers(context, profile, request, text_by_layer, progress, cleanup_errors)
                 finally:
                     self._cleanup(cleanup_errors)
         except (OSError, RuntimeError, ValueError) as exc:

@@ -31,6 +31,9 @@ class AlignFrameFixture(unittest.TestCase):
         self.calls = Mock()
         self.layer_names = ["gtl", "gbl", "mk", "document"]
         self.layer_contexts = ["board", "board", "misc", "misc"]
+        self.original_editor_state = ("document", ("gtl", "document"))
+        self.work_layer, self.affected_layers = self.original_editor_state
+        self.write_layers = []
         self.profile = limits("gPROF_LIMITS", 0, 0, 250, 710)
         self.layer_limits = limits("gLIMITS", -130, 0, 515, 414)
         self.features = frame_lines(0, 350)
@@ -75,6 +78,24 @@ class AlignFrameFixture(unittest.TestCase):
             return "0", "inch"
         if command == "open_entity":
             return "0", "19"
+        if command == "get_work_layer":
+            return "0", self.work_layer
+        if command == "get_affect_layer":
+            return "0", " ".join(self.affected_layers)
+        if command == "work_layer":
+            self.work_layer = params["name"]
+        if command == "clear_layers":
+            self.work_layer = ""
+        if command == "affected_layer":
+            if params["mode"] == "all":
+                self.affected_layers = ()
+            elif params["mode"] == "board":
+                self.affected_layers = tuple(layer for layer, context in zip(self.layer_names, self.layer_contexts)
+                                             if context == "board")
+            elif params["name"] not in self.affected_layers:
+                self.affected_layers += (params["name"],)
+        if command in ("sel_move", "sel_delete", "add_line", "sel_change_txt", "sel_break", "sel_line2pad"):
+            self.write_layers.append((command, self.work_layer, self.affected_layers))
         if command == "sel_move":
             self.moved = True
         if command == "get_select_count":
@@ -91,10 +112,15 @@ class AlignFrameFixture(unittest.TestCase):
         self.calls.aux.assert_not_called()
 
     def assert_cleanup(self):
-        self.assertEqual(self.calls.com.call_args_list[-4:], [
-            call("sel_clear_feat"), call("filter_reset", filter_name="popup"), call("affected_layer", mode="all", affected="no"),
+        work_layer, affected_layers = self.original_editor_state
+        end = [
+            call("sel_clear_feat"), call("filter_reset", filter_name="popup"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name=work_layer),
+            *(call("affected_layer", affected="yes", mode="single", name=layer) for layer in affected_layers),
             call("units", type="inch"),
-        ])
+        ]
+        self.assertEqual(self.calls.com.call_args_list[-len(end):], end)
+        self.assertEqual((self.work_layer, self.affected_layers), self.original_editor_state)
 
 
 class AlignFrameTests(AlignFrameFixture):
@@ -127,7 +153,7 @@ class AlignFrameTests(AlignFrameFixture):
         features = call.features("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm")
         select_area = call.com("filter_area_end", layer="", filter_name="popup", operation="select",
                                area_type="rectangle", inside_area="yes", intersect_area="no")
-        self.assertEqual(self.calls.mock_calls[:-4], [
+        self.assertEqual(self.calls.mock_calls[:-7], [
             call.info("-t matrix -e board/matrix -d ROW", units="mm"),
             call.list_steps("board"),
             call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"), features,
@@ -137,6 +163,7 @@ class AlignFrameTests(AlignFrameFixture):
             call.info("-t layer -e board/pnl/mk -d LIMITS", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),
+            call.com("get_work_layer"), call.com("get_affect_layer"),
             call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
             call.com("affected_layer", mode="all", affected="no"),
             call.com("affected_layer", mode="board", affected="yes"),
@@ -145,19 +172,26 @@ class AlignFrameTests(AlignFrameFixture):
             call.com("filter_area_strt"), call.com("filter_area_xy", x="-630", y="175"),
             call.com("filter_area_xy", x="1015", y="914"), select_area,
             call.com("sel_move", dx=0, dy="360"), call.com("sel_clear_feat"),
-            call.com("affected_layer", mode="all", affected="no"), call.com("work_layer", name="mk"),
-            call.com("affected_layer", name="mk", mode="single", affected="yes"), features,
-            call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
+            features, call.com("filter_reset", filter_name="popup"),
             call.com("filter_set", filter_name="popup", update_popup="no", feat_types="line"),
+            call.com("affected_layer", affected="no", mode="all"), call.com("work_layer", name="mk"),
+            call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
             call.com("filter_area_strt"), call.com("filter_area_xy", x="-0.1", y="-0.1"),
             call.com("filter_area_xy", x="0.1", y="350.1"), select_area,
             call.com("get_select_count"), call.com("sel_delete"),
             call.com("add_line", attributes="no", xs="0", ys="0", xe="0", ye="710", symbol="r50.8", polarity="positive"),
-            call.com("sel_clear_feat"), call.com("filter_area_strt"),
+            call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
+            call.com("affected_layer", affected="no", mode="all"), call.com("work_layer", name="mk"),
+            call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
+            call.com("filter_area_strt"),
             call.com("filter_area_xy", x="249.9", y="-0.1"), call.com("filter_area_xy", x="250.1", y="350.1"),
             select_area, call.com("get_select_count"), call.com("sel_delete"),
             call.com("add_line", attributes="no", xs="250", ys="710", xe="250", ye="0", symbol="r2", polarity="negative"),
-            call.com("sel_clear_feat"),
+            call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
+        ])
+        self.assertEqual(self.write_layers, [
+            ("sel_move", "mk", ("gtl", "gbl", "mk")),
+            *((command, "mk", ("mk",)) for command in ("sel_delete", "add_line") * 2),
         ])
         self.assert_cleanup()
 
@@ -338,7 +372,8 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.layer_names = [*self.spec_layers, *self.break_layers, "mk", "notes"]
         self.layer_contexts = ["board"] * 12 + ["misc"] * 3
         self.sr = {"pnl": sr_info(("set", 1, 2)), "set": sr_info(("edit", 5, 1))}
-        self.work_layer = ""
+        self.original_editor_state = ("notes", ("ct", "notes"))
+        self.work_layer, self.affected_layers = self.original_editor_state
         self.feature_filter = ""
         self.text_selections = {}
         self.existing_lines = {}
@@ -372,8 +407,6 @@ class AlignFrameTextTests(AlignFrameFixture):
         return "\n".join(rows) + self.lines_to_append.get(layer, "")
 
     def _com(self, command, /, **params):
-        if command == "work_layer":
-            self.work_layer = params["name"]
         if command == "filter_set":
             self.feature_filter = params["feat_types"]
         if command == "filter_reset":
@@ -480,6 +513,11 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertLess(max(i for i, name in enumerate(commands) if name == "sel_change_txt"), commands.index("sel_break"))
         self.assertEqual(commands.count("sel_break"), 5)
         self.assertEqual(commands.count("sel_line2pad"), 5)
+        self.assertEqual([(command, layer, affected) for command, layer, affected in self.write_layers
+                          if command in ("sel_change_txt", "sel_break", "sel_line2pad")], [
+            *(("sel_change_txt", layer, (layer,)) for layer in self.spec_layers),
+            *((command, layer, (layer,)) for layer in self.break_layers for command in ("sel_break", "sel_line2pad")),
+        ])
         self.assertNotIn("stretch_feat", commands)
         last_change = max(i for i, item in enumerate(trace) if item == changed[-1])
         for layer in self.break_layers:

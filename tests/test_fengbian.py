@@ -24,6 +24,9 @@ class FakeTransport:
         self.layers = {"t", "b", "2", "3", "gtl", "gbl", "l2", "l3"}
         self.commands = []
         self.units = "mm"
+        self.work_layer = ""
+        self.affected = []
+        self.write_layers = []
         self.failures = {}
         self.replies = deque()
 
@@ -50,6 +53,21 @@ class FakeTransport:
             answer = self.units
         elif name == "COM units":
             self.units = params["type"]
+        elif name == "COM get_work_layer":
+            answer = self.work_layer
+        elif name == "COM get_affect_layer":
+            answer = " ".join(self.affected)
+        elif name == "COM clear_layers":
+            self.work_layer = ""
+        elif name == "COM work_layer":
+            self.work_layer = params["name"]
+        elif name == "COM affected_layer":
+            if params["mode"] == "all":
+                self.affected.clear()
+            else:
+                self.affected.append(params["name"])
+        elif name in ("COM sel_delete", "COM sr_fill", "COM merge_layers"):
+            self.write_layers.append((name, tuple(self.affected)))
         elif name == "COM flatten_layer":
             self.layers.add(params["target_layer"])
         elif name == "COM delete_layer":
@@ -80,32 +98,44 @@ class FengbianTests(unittest.TestCase):
     def assert_success_flow(self, mode, sources, targets, initial_temps, original_units):
         self.transport.layers.update(initial_temps)
         self.transport.units = original_units
+        work_layer = self.transport.work_layer
+        affected = tuple(self.transport.affected)
         result = self.run_mode(mode)
         temps = [source + "++" for source in sources]
         self.assertEqual(result, FengbianResult(True, mode, tuple(targets), f"{mode[0]} 层封边完成"))
         self.assertEqual(self.transport.operations(), [
             "COM open_entity,name=pnl,type=step,iconic=no,job=JobX", "AUX set_group,group=7",
             "COM get_units", *(["COM units,type=mm"] if original_units == "inch" else []),
+            "COM get_work_layer", "COM get_affect_layer",
             *(["VOF", *(f"COM delete_layer,layer={name}" for name in initial_temps), "VON"] if initial_temps else []),
             "COM affected_layer,affected=no,mode=all", "COM clear_layers",
             "COM display_layer,name=t,display=yes,number=1", "COM work_layer,name=t", "COM display_sr,display=yes",
             *(f"COM flatten_layer,source_layer={src},target_layer={tmp},selective=no"
               for src, tmp in zip(sources, temps)),
             "COM display_layer,name=t,display=no,number=1",
-            *(f"COM affected_layer,name={target},mode=single,affected=yes" for target in targets),
+            "COM affected_layer,affected=no,mode=all",
+            *(f"COM affected_layer,affected=yes,mode=single,name={target}" for target in targets),
             "COM sel_delete", _SR_FILL_COMMAND,
             *(f"COM merge_layers,source_layer={tmp},dest_layer={target},invert=yes"
               for tmp, target in reversed(list(zip(temps, targets)))),
-            *(f"COM affected_layer,name={target},mode=single,affected=no" for target in targets),
-            "COM display_layer,name=gtl,display=yes,number=1", "COM work_layer,name=gtl", "VOF",
+            "COM affected_layer,affected=no,mode=all", "VOF",
             *(f"COM delete_layer,layer={name}" for name in temps),
-            "VON", *(["COM units,type=inch"] if original_units == "inch" else []),
+            "VON", "COM clear_layers", "COM display_layer,name=gtl,display=yes,number=1",
+            "COM affected_layer,affected=no,mode=all",
+            *([f"COM work_layer,name={work_layer}"] if work_layer else []),
+            *(f"COM affected_layer,affected=yes,mode=single,name={name}" for name in affected),
+            *(["COM units,type=inch"] if original_units == "inch" else []),
         ])
+        self.assertEqual(self.transport.write_layers,
+                         [(name, tuple(targets)) for name in ("COM sel_delete", "COM sr_fill", *(["COM merge_layers"] * len(targets)))])
+        self.assertEqual((self.transport.work_layer, tuple(self.transport.affected)), (work_layer, affected))
         self.assertEqual(sum(cmd.startswith("COM info,") for cmd in self.transport.commands), 1)
         self.assertFalse(set(temps) & self.transport.layers)
         self.assertEqual(self.transport.units, original_units)
 
     def test_two_layers_inch_with_stale_temp(self):
+        self.transport.work_layer = "l3"
+        self.transport.affected = ["b", "l2"]
         self.assert_success_flow("2l", ("t", "b"), ("gtl", "gbl"), ("t++",), "inch")
 
     def test_four_layers_millimeters(self):
@@ -118,19 +148,22 @@ class FengbianTests(unittest.TestCase):
         self.assertEqual(len(self.transport.commands), 1)
         self.assertFalse(self.transport.operations())
 
-    def test_fill_or_merge_failure_clears_affected_layers_and_restores_inches(self):
+    def test_fill_or_merge_failure_restores_editor_state_and_inches(self):
         for failure in ("COM sr_fill", "COM merge_layers"):
             with self.subTest(failure=failure):
                 self.transport.commands.clear()
                 self.transport.units = "inch"
+                self.transport.work_layer = "b"
+                self.transport.affected = ["t"]
                 self.transport.failures = {failure: ("17", "bad command")}
                 with self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
                     result = self.run_mode()
                 self.assertFalse(result.ok)
                 self.assertIn("17", result.message)
-                self.assertEqual(self.transport.operations()[-6:], [
+                self.assertEqual(self.transport.operations()[-10:], [
                     "COM affected_layer,affected=no,mode=all", "VOF", "COM delete_layer,layer=t++",
-                    "COM delete_layer,layer=b++", "VON", "COM units,type=inch",
+                    "COM delete_layer,layer=b++", "VON", "COM clear_layers", "COM affected_layer,affected=no,mode=all",
+                    "COM work_layer,name=b", "COM affected_layer,affected=yes,mode=single,name=t", "COM units,type=inch",
                 ])
                 self.assertEqual(self.transport.units, "inch")
 
@@ -141,7 +174,9 @@ class FengbianTests(unittest.TestCase):
             result = self.run_mode()
         self.assertFalse(result.ok)
         self.assertIn("删除图层 t++", result.message)
-        self.assertEqual(self.transport.operations()[-3:], ["COM delete_layer,layer=b++", "VON", "COM units,type=inch"])
+        commands = self.transport.operations()
+        self.assertIn("COM delete_layer,layer=b++", commands)
+        self.assertEqual(commands[-2:], ["COM affected_layer,affected=no,mode=all", "COM units,type=inch"])
 
     def test_open_group_failure_does_not_write_to_other_editor(self):
         self.transport.failures = {"AUX set_group": ("12", "invalid group")}

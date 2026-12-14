@@ -7,7 +7,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Mapping, Sequence, Tuple
+from typing import List, Mapping, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
@@ -190,22 +190,18 @@ class MakeDwgService(MakeDwgServiceProtocol):
     def _select(self, name: str, affected: str = "yes") -> None:
         self._client.checked_com("affected_layer", affected=affected, mode="single", name=name)
 
-    def _copy(self, source: str, target: str, *, deselect: bool = True) -> None:
+    def _copy(self, source: str, target: str) -> None:
         self._select(source)
         self._client.checked_com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
-        if deselect:
-            self._select(source, "no")
-
-    def _transform(self, operation: str, angle: int, cx: float, cy: float) -> None:
-        self._client.checked_com("sel_transform", x_offset=0, mode="anchor", angle=angle, x_scale=1,
-                  y_offset=0, y_scale=1, x_anchor=cx, oper=operation, duplicate="no", y_anchor=cy)
+        self._select(source, "no")
 
     def _bounds(self, base: str, layer: str) -> tuple[float, float, float, float]:
         return _limits(self._client.do_info(f"-t layer -e {base}/{layer} -d LIMITS", units="mm"))
 
     def _layout(self, request: MakeDwgRequest, output: str, tmp: str, outline: str,
-                layers: Mapping[str, LayerMeta]) -> Tuple[bool, Tuple[str, ...]]:
+                layers: Mapping[str, LayerMeta], cleanup_errors: List[str]) -> Tuple[bool, Tuple[str, ...]]:
         base = f"{request.job}/{request.step}"
+        com = self._client.checked_com
         self._create(tmp)
         self._copy("gko", outline)
         self._select(outline)
@@ -220,22 +216,27 @@ class MakeDwgService(MakeDwgServiceProtocol):
         for layer_meta, row, col in plan:
             name = layer_meta.name
             self._copy(name, tmp)
-            self._copy(outline, tmp, deselect=False)
-            self._clear()
-            self._select(tmp)
-            if layer_meta.side == "bottom":
-                self._transform("mirror", 0, cx, cy)
-            if rotate:
-                self._transform("rotate", 90, cx, cy)
-            if layer_meta.layer_type == "solder_mask":
-                self._client.checked_com("sel_surf2outline", width=0)
-            left, right, bottom, top = self._bounds(base, tmp)
-            dx = 0.0 if col == 0 else round(col * (right - left + GAP_MM), 6)
-            dy = 0.0 if row == 0 else round(-row * (top - bottom + GAP_MM), 6)
-            self._select(tmp)
-            self._client.checked_com("sel_move_other", rotation=0, x_anchor=0, dy=dy, mirror="none",
-                      target_layer=output, dx=dx, invert="no", y_anchor=0, size=0)
-            self._clear()
+            self._copy(outline, tmp)
+            com("clear_layers")
+            with self._client.isolated_layer_scope(
+                tmp, clear_selection=False, restore_state=False, errors=cleanup_errors,
+            ):
+                if layer_meta.side == "bottom":
+                    com("sel_transform", x_offset=0, mode="anchor", angle=0, x_scale=1,
+                        y_offset=0, y_scale=1, x_anchor=cx, oper="mirror", duplicate="no", y_anchor=cy)
+                if rotate:
+                    com("sel_transform", x_offset=0, mode="anchor", angle=90, x_scale=1,
+                        y_offset=0, y_scale=1, x_anchor=cx, oper="rotate", duplicate="no", y_anchor=cy)
+                if layer_meta.layer_type == "solder_mask":
+                    com("sel_surf2outline", width=0)
+                left, right, bottom, top = self._bounds(base, tmp)
+                dx = 0.0 if col == 0 else round(col * (right - left + GAP_MM), 6)
+                dy = 0.0 if row == 0 else round(-row * (top - bottom + GAP_MM), 6)
+                com("sel_move_other", rotation=0, x_anchor=0, dy=dy, mirror="none",
+                    target_layer=output, dx=dx, invert="no", y_anchor=0, size=0)
+            if cleanup_errors:
+                raise RuntimeError("临时层隔离收尾失败")
+            com("clear_layers")
         return rotate, tuple(layer_meta.name for layer_meta, _, _ in plan)
 
     def _cleanup(self, job: str, outline: str, tmp: str, layout_completed: bool) -> list[str]:
@@ -276,7 +277,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
                 self._create(output)
                 complete = False
                 try:
-                    rotated, processed_layers = self._layout(request, output, tmp, outline, layers)
+                    rotated, processed_layers = self._layout(request, output, tmp, outline, layers, cleanup_errors)
                     complete = True
                 finally:
                     cleanup_errors.extend(self._cleanup(request.job, outline, tmp, complete))

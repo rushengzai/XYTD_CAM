@@ -20,6 +20,9 @@ class FakeGenesis(GenesisClient):
     def __init__(self):
         self.calls = []
         self.special_layers = {"gko"}
+        self.work_layer = "a"
+        self.affected = {"a", "b"}
+        self.selection_writes = []
         self.outline = bounds(100, 40)
         self.cells = []
         self.matrix = {
@@ -40,7 +43,20 @@ class FakeGenesis(GenesisClient):
             return reply
         if command == "get_units":
             return "0", "mm"
-        if command == "delete_layer":
+        if command == "affected_layer":
+            if params["mode"] == "all":
+                self.affected.clear()
+            elif params["affected"] == "yes":
+                self.affected.add(params["name"])
+            else:
+                self.affected.discard(params["name"])
+        elif command == "clear_layers":
+            self.work_layer = ""
+        elif command == "work_layer":
+            self.work_layer = params["name"]
+        elif command in ("sel_transform", "sel_surf2outline", "sel_move_other"):
+            self.selection_writes.append((command, set(self.affected)))
+        elif command == "delete_layer":
             self.special_layers.remove(params["layer"])
         elif command in ("create_layer", "sel_copy_other"):
             self.special_layers.add(params.get("layer") or params["target_layer"])
@@ -254,6 +270,12 @@ class MakeDwgTests(unittest.TestCase):
                  dx=dx, invert="no", y_anchor=0, size=0)
             for dx, dy in [(0, 0), (0, -65), (0, -130), (121, -130), (242, -130)]
         ])
+        self.assertEqual(self.cam.selection_writes, [(command, {"42"}) for command in (
+            "sel_transform", "sel_move_other", "sel_move_other", "sel_move_other",
+            "sel_surf2outline", "sel_move_other", "sel_move_other",
+        )])
+        self.assertEqual(self.cam.work_layer, "edit-dwg")
+        self.assertFalse(self.cam.affected)
         self.assertEqual(self.cam.calls[-9:], [
             ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
             ("VOF", {}), ("delete_layer", {"layer": "42gko"}), ("delete_layer", {"layer": "42"}),

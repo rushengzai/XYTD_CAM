@@ -309,12 +309,18 @@ def _info_args_text(node: Optional[ast.AST]) -> str:
     return ""
 
 
-def _call_guardrail_failures(node: ast.Call) -> Iterator[str]:
+_ISOLATED_WRITE_COMMANDS = frozenset({"sel_cut_data", "sel_delete", "sel_line2pad", "sel_transform"})
+
+
+def _call_guardrail_failures(node: ast.Call, isolated: bool) -> Iterator[str]:
     keywords = {keyword.arg: keyword.value for keyword in node.keywords}
     first_arg = node.args[0] if node.args else None
-    if (isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str)
-            and first_arg.value.lower() == "add_line" and "dcode" in keywords):
+    command = first_arg.value.lower() if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str) else ""
+    if command == "add_line" and "dcode" in keywords:
         yield "COM add_line 请移除 dcode 参数，否则 Genesis 报 8007"
+    if command in _ISOLATED_WRITE_COMMANDS and not isolated:
+        yield (f"高危选区命令 {command} 必须置于 with client.isolated_layer_scope(...) 作用域内，"
+               "防止影响层状态泄露")
 
     func = node.func
     if ((isinstance(func, ast.Attribute) and func.attr in ("do_info", "do_info_text"))
@@ -332,6 +338,28 @@ def _call_guardrail_failures(node: ast.Call) -> Iterator[str]:
             yield f"mb 私有符号 {symbol.value!r} 请改用内置标准符号 {replacement}"
 
 
+def _is_layer_scope(expr: ast.AST) -> bool:
+    if not isinstance(expr, ast.Call):
+        return False
+    return ((isinstance(expr.func, ast.Attribute) and expr.func.attr == "isolated_layer_scope")
+            or (isinstance(expr.func, ast.Name) and expr.func.id == "isolated_layer_scope"))
+
+
+def _walk_guardrail_nodes(node: ast.AST, isolated: bool = False) -> Iterator[Tuple[ast.AST, bool]]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        isolated = False
+    yield node, isolated
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        for item in node.items:
+            yield from _walk_guardrail_nodes(item, isolated)
+        body_isolated = isolated or any(_is_layer_scope(item.context_expr) for item in node.items)
+        for statement in node.body:
+            yield from _walk_guardrail_nodes(statement, body_isolated)
+    else:
+        for child in ast.iter_child_nodes(node):
+            yield from _walk_guardrail_nodes(child, isolated)
+
+
 def check_code_guardrails(root: Path) -> CheckResult:
     failures = []
     for path in sorted((root / "src").rglob("*.py")):
@@ -345,14 +373,14 @@ def check_code_guardrails(root: Path) -> CheckResult:
             continue
 
         violations = []
-        for node in ast.walk(tree):
+        for node, isolated in _walk_guardrail_nodes(tree):
             if ((isinstance(node, ast.Attribute) and node.attr == "WA_TranslucentBackground")
                     or (isinstance(node, ast.Name) and node.id == "WA_TranslucentBackground")):
                 violations.append((
                     node.lineno, "Win7 禁用 WA_TranslucentBackground，请改用不透明窗体或 QPainterPath 裁剪",
                 ))
             if isinstance(node, ast.Call):
-                violations.extend((node.lineno, reason) for reason in _call_guardrail_failures(node))
+                violations.extend((node.lineno, reason) for reason in _call_guardrail_failures(node, isolated))
         failures.extend(f"{relative}:{line} {reason}" for line, reason in sorted(violations))
     if failures:
         return CheckResult("code_guardrails", False, "\n".join(failures))

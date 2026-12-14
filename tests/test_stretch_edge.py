@@ -200,20 +200,50 @@ class ServiceTests(unittest.TestCase):
         self.client.open_step = Mock()
         self.client.do_info_text = Mock(return_value=rect_lines())
         self.client.get_units = Mock(return_value="mm")
-        self.client.com = Mock(side_effect=[("0", "wl"), ("0", "4")])
-        checked = Mock(side_effect=checked_side_effect)
+        self.work_layer = "wl"
+        self.affected = ["reference", "wl"]
+        self.selected_count = 4
+        self.delete_state = None
+
+        def reply(command, **params):
+            if checked_side_effect is not None:
+                checked_side_effect(command, **params)
+            if command == "get_work_layer":
+                return "0", self.work_layer
+            if command == "get_affect_layer":
+                return "0", " ".join(self.affected)
+            if command == "get_select_count":
+                return "0", str(self.selected_count)
+            if command == "work_layer":
+                self.work_layer = params["name"]
+            if command == "affected_layer":
+                if params["mode"] == "all":
+                    self.affected.clear()
+                else:
+                    self.affected.append(params["name"])
+            if command == "sel_delete":
+                self.delete_state = (self.work_layer, tuple(self.affected), self.selected_count)
+            if command in ("sel_clear_feat", "sel_delete"):
+                self.selected_count = 0
+            return "0", ""
+
+        self.client.com = Mock(side_effect=reply)
+        checked = Mock(wraps=self.client.checked_com)
         self.client.checked_com = checked
         return checked
 
-    def test_run_cleans_up_after_write(self):
+    def test_run_preserves_preselection_and_restores_affected_layers_after_write(self):
         checked = self._run_mock()
         req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5)
         result = self.service.run(req)
         self.assertTrue(result.ok)
+        self.assertEqual(self.delete_state, ("wl", ("wl",), 4))
+        self.assertEqual((self.work_layer, self.affected), ("wl", ["reference", "wl"]))
+        self.assertNotIn(call("sel_clear_feat"), checked.call_args_list)
         self.assertIn(call("cur_atr_reset"), checked.call_args_list)
         self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
 
-    def test_run_cleans_up_on_add_line_error(self):
+    def test_run_restores_editor_state_on_add_line_error(self):
         def side_effect(command, **params):
             if command == "add_line":
                 raise RuntimeError("写入失败")
@@ -223,6 +253,8 @@ class ServiceTests(unittest.TestCase):
         result = self.service.run(req)
         self.assertFalse(result.ok)
         self.assertIn("写入失败", result.message)
+        self.assertEqual(self.delete_state, ("wl", ("wl",), 4))
+        self.assertEqual((self.work_layer, self.affected), ("wl", ["reference", "wl"]))
         self.assertIn(call("cur_atr_reset"), checked.call_args_list)
         self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
 

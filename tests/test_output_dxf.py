@@ -26,7 +26,10 @@ class FakeGenesis(GenesisClient):
         self.rotated_steps = {}
         self.current_step = "pnl"
         self.units = "inch"
-        self.working = ""
+        self.work_layers = {step: "cb" for step in self.steps}
+        self.affected_layers = {step: ("ct", "cb") for step in self.steps}
+        self.preselected_steps = set(self.steps)
+        self.selection_writes = []
         self.fail_command = ""
         self.fail_info = set()
         self.prof_limits = dict(EMPTY_PROF_LIMITS)
@@ -62,6 +65,10 @@ class FakeGenesis(GenesisClient):
 
     def com(self, command, **params):
         self.calls.com(command, **params)
+        step = self.current_step
+        if command in ("sel_design2rout", "sel_cut_data", "sel_transform"):
+            self.selection_writes.append((step, command, self.work_layers.get(step, ""),
+                                          self.affected_layers.get(step, ()), step in self.preselected_steps))
         if command == self.fail_command:
             return "29", "test error"
         if self.current_step in self.rotated_steps and command in (
@@ -78,12 +85,25 @@ class FakeGenesis(GenesisClient):
             answer = " 0 "
         elif command == "editor_page_close":
             self.current_step = None
+        elif command == "get_work_layer":
+            answer = self.work_layers.get(step, "")
+        elif command == "get_affect_layer":
+            answer = " ".join(self.affected_layers.get(step, ()))
         elif command == "work_layer":
-            self.working = params["name"]
+            self.work_layers[step] = params["name"]
+        elif command == "clear_layers":
+            self.work_layers[step] = ""
+        elif command == "affected_layer":
+            if params["mode"] == "all":
+                self.affected_layers[step] = ()
+            else:
+                self.affected_layers[step] += (params["name"],)
+        elif command == "sel_clear_feat":
+            self.preselected_steps.discard(step)
         elif command in ("flatten_layer", "sel_copy_other"):
             self.layers[self.current_step].add(params["target_layer"])
         elif command == "sel_cut_data":
-            self.layers[self.current_step].add(f"{self.working}+++")
+            self.layers[step].add(f"{self.work_layers[step]}+++")
         elif command == "update_dependent_step":
             dependent = params["step"]
             self.layers[dependent] = set(self.layers[self.rotated_steps[dependent]])
@@ -215,6 +235,10 @@ class OutputDxfTests(unittest.TestCase):
                          ["pnl", "set", "edit", "pnl"])
         self.assertEqual(names.count("sel_copy_other"), 4)
         self.assertIn(call("flatten_layer", target_layer="ct-", source_layer="ct"), self.commands())
+        self.assertEqual(self.genesis.selection_writes, [
+            ("edit", command, layer, (layer,), False)
+            for layer in ("ct-", "cb-") for command in ("sel_design2rout", "sel_cut_data")
+        ])
         for layer, mirror in (("ct-", "no"), ("cb-", "yes")):
             self.assertIn(call("output_layer_set", mirror=mirror, step_scale="no", angle=0, x_scale="1",
                                line_units="mm", y_scale="1", gscl_file="", layer=layer, comp=0,
@@ -223,6 +247,9 @@ class OutputDxfTests(unittest.TestCase):
         self.assertEqual([item.kwargs["layer"] for item in self.commands() if item.args[0] == "delete_layer"],
                          ["ct-", "cb-", "ct-+++", "cb-+++"])
         self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
+        self.assertEqual((self.genesis.work_layers["pnl"], self.genesis.affected_layers["pnl"]), ("cb", ("ct", "cb")))
+        deletes = [i for i, name in enumerate(names) if name == "delete_layer"]
+        self.assertGreater(names.index("work_layer", max(deletes)), max(deletes))
 
     def test_one_to_one_without_preprocess_exports_original_layers(self):
         self.genesis.units = "mm"
@@ -330,9 +357,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertIn(call("sel_transform", mode="anchor", oper="scale", duplicate="no",
                            x_anchor="100", y_anchor="50", angle=0, x_scale="1", y_scale="1.0002",
                            x_offset=0, y_offset=0), commands)
-        self.assertEqual([item.kwargs["name"] for item in commands
-                          if item.args[0] == "affected_layer" and item.kwargs.get("mode") == "single"],
-                         ["ct-", "cb-"])
+        self.assertEqual(self.genesis.selection_writes[-1], ("pnl", "sel_transform", "", ("ct-", "cb-"), False))
         self.assertIn(call("sel_clear_feat"), commands)
         self.assertLess(commands.index(call("filter_reset", filter_name="popup")),
                         commands.index(call("sel_transform", mode="anchor", oper="scale", duplicate="no",
@@ -420,6 +445,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "sel_design2rout.*29")
         self.assertEqual(self.genesis.current_step, "pnl")
+        self.assertEqual((self.genesis.work_layers["pnl"], self.genesis.affected_layers["pnl"]), ("cb", ("ct", "cb")))
         self.assertEqual(self.genesis.units, "inch")
         self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
         self.assertIn(call("delete_layer", layer="cb-"), self.commands())

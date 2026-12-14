@@ -59,7 +59,7 @@ class FengbianService(FengbianServiceProtocol):
         job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的封边工单和 Step。")
         return self._context(job, step, self._mode, {layer.name for layer in client.list_layers(job)})
 
-    def _apply(self, pairs: Tuple[FengbianLayerStatus, ...], created: List[str]) -> None:
+    def _apply(self, pairs: Tuple[FengbianLayerStatus, ...], created: List[str], cleanup_errors: List[str]) -> None:
         com = self._client.checked_com
         com("affected_layer", affected="no", mode="all")
         com("clear_layers")
@@ -70,16 +70,14 @@ class FengbianService(FengbianServiceProtocol):
             com("flatten_layer", source_layer=pair.source_layer, target_layer=pair.temp_layer, selective="no")
             created.append(pair.temp_layer)
         com("display_layer", name="t", display="no", number=1)
-        for pair in pairs:
-            com("affected_layer", name=pair.target_layer, mode="single", affected="yes")
-        com("sel_delete")
-        com("sr_fill", **_SR_FILL)
-        for pair in reversed(pairs):
-            com("merge_layers", source_layer=pair.temp_layer, dest_layer=pair.target_layer, invert="yes")
-        for pair in pairs:
-            com("affected_layer", name=pair.target_layer, mode="single", affected="no")
-        com("display_layer", name="gtl", display="yes", number=1)
-        com("work_layer", name="gtl")
+        targets = tuple(pair.target_layer for pair in pairs)
+        with self._client.isolated_layer_scope(
+            targets, clear_selection=False, restore_state=False, errors=cleanup_errors,
+        ):
+            com("sel_delete")
+            com("sr_fill", **_SR_FILL)
+            for pair in reversed(pairs):
+                com("merge_layers", source_layer=pair.temp_layer, dest_layer=pair.target_layer, invert="yes")
 
     def run(self, request: FengbianRequest) -> FengbianResult:
         job, step, mode = request.job.strip(), request.step.strip(), request.mode
@@ -98,20 +96,19 @@ class FengbianService(FengbianServiceProtocol):
                 return FengbianResult(False, mode, message=f"当前 STEP 缺少必需图层：{missing}")
 
             client.open_step(job, step)
-            with client.metric_units(cleanup_errors):
+            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
                 stale = client.delete_layers_quietly((pair.temp_layer for pair in context.pairs), known_existing=names)
                 if stale:
                     raise RuntimeError("临时层预清理失败：" + "、".join(stale))
                 try:
-                    self._apply(context.pairs, created)
-                except (OSError, RuntimeError):
-                    try:
-                        client.checked_com("affected_layer", affected="no", mode="all")
-                    except RuntimeError as exc:
-                        cleanup_errors.append(f"清除影响层：{exc}")
-                    raise
+                    self._apply(context.pairs, created, cleanup_errors)
                 finally:
                     cleanup_errors.extend(client.delete_layers_quietly(created))
+                    try:
+                        client.checked_com("clear_layers")
+                    except (OSError, RuntimeError) as exc:
+                        cleanup_errors.append(f"清除显示图层：{exc}")
+                client.checked_com("display_layer", name="gtl", display="yes", number=1)
         except (OSError, RuntimeError) as exc:
             logger.exception("%s失败", title)
             failure = f"{title}失败：{exc}"

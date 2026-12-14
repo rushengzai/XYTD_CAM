@@ -259,6 +259,59 @@ class CheckReleaseTests(unittest.TestCase):
             result = check_code_guardrails(root)
             self.assertTrue(result.ok, result.detail)
 
+    def test_high_risk_selection_writes_require_isolation_in_the_same_procedure(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            source = root / "src" / "writes.py"
+            source.parent.mkdir()
+            source.write_text(dedent('''\
+                com("sel_cut_data")
+                checked_com("sel_delete")
+                com("sel_line2pad")
+                com("SEL_TRANSFORM")
+                with client.isolated_layer_scope("tmp", errors=log("sel_delete")):
+                    def helper():
+                        com("sel_delete")
+                    async def async_helper():
+                        com("sel_transform")
+                    callback = lambda: com("sel_line2pad")
+                    class Helper:
+                        com("sel_cut_data")
+                with client.metric_units():
+                    com("sel_transform")
+                '''), encoding="utf-8")
+            result = check_code_guardrails(root)
+            self.assertFalse(result.ok)
+            self.assertEqual(result.detail.splitlines(), [
+                f"src/writes.py:{line} 高危选区命令 {command} 必须置于 with client.isolated_layer_scope(...) 作用域内，"
+                "防止影响层状态泄露"
+                for line, command in (
+                    (1, "sel_cut_data"), (2, "sel_delete"), (3, "sel_line2pad"), (4, "sel_transform"),
+                    (5, "sel_delete"), (7, "sel_delete"), (9, "sel_transform"), (10, "sel_line2pad"),
+                    (12, "sel_cut_data"), (14, "sel_transform"),
+                )
+            ])
+
+    def test_high_risk_selection_writes_allow_direct_and_multiple_context_items(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            source = root / "src" / "writes.py"
+            source.parent.mkdir()
+            source.write_text(dedent('''\
+                with client.isolated_layer_scope("tmp"):
+                    com("sel_cut_data")
+                    def helper():
+                        with isolated_layer_scope("tmp"):
+                            com("sel_delete")
+                with client.metric_units(), self._client.isolated_layer_scope("tmp"):
+                    with client.metric_units():
+                        com("sel_line2pad")
+                    if ready:
+                        checked_com("sel_transform")
+                '''), encoding="utf-8")
+            result = check_code_guardrails(root)
+            self.assertTrue(result.ok, result.detail)
+
     def test_runner_no_qt_detects_qualified_aliased_and_relative_imports(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             root = Path(tmp)

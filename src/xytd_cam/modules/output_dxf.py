@@ -154,7 +154,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
                 return center
         return 0.0, 0.0
 
-    def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str], suffix: str = "-") -> None:
+    def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str],
+                         errors: List[str], suffix: str = "-") -> None:
         com = self._client.checked_com
         for name in names:
             temp = f"{name}{suffix}"
@@ -162,17 +163,20 @@ class OutputDxfService(OutputDxfServiceProtocol):
             touched.append(temp)
             if step.lower() == "edit":
                 com("flatten_layer", target_layer=temp, source_layer=name)
-                self._work_layer(temp)
-                com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
-                touched.append(f"{temp}+++")
-                com("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
-                    start_positive="yes", polarity_of_touching="same", con_tol=1, det_tol=1,
-                    rad_tol=0.1, delete_doubles="no", ignore_holes="none")
+                com("display_layer", number=1, name=temp, display="yes")
+                with self._client.isolated_layer_scope(
+                    temp, work_layer=temp, clear_selection=True, restore_state=False, errors=errors,
+                ):
+                    com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
+                    touched.append(f"{temp}+++")
+                    com("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
+                        start_positive="yes", polarity_of_touching="same", con_tol=1, det_tol=1,
+                        rad_tol=0.1, delete_doubles="no", ignore_holes="none")
             else:
                 com("sel_copy_other", dest="layer_name", target_layer=temp, invert="no", size=0)
 
     def _flatten_and_scale(self, job: str, step: str, names: Tuple[str, ...],
-                           touched: List[str], request: OutputDxfRequest) -> None:
+                           touched: List[str], request: OutputDxfRequest, errors: List[str]) -> None:
         com = self._client.checked_com
         scale_layers = tuple(f"{name}-" for name in names)
         for name in names:
@@ -181,17 +185,15 @@ class OutputDxfService(OutputDxfServiceProtocol):
             touched.append(target)
             com("flatten_layer", source_layer=source, target_layer=target, selective="no")
         cx, cy = self._resolve_scale_anchor(job, step, scale_layers)
-        com("affected_layer", affected="no", mode="all")
         com("clear_layers")
         com("filter_reset", filter_name="popup")
-        for layer in scale_layers:
-            com("affected_layer", affected="yes", mode="single", name=layer)
-        com("sel_clear_feat")
-        com("sel_transform", mode="anchor", oper="scale", duplicate="no",
-            x_anchor=_format_num(cx), y_anchor=_format_num(cy), angle=0,
-            x_scale=_format_num(request.x_scale), y_scale=_format_num(request.y_scale),
-            x_offset=0, y_offset=0)
-        com("affected_layer", affected="no", mode="all")
+        with self._client.isolated_layer_scope(
+            scale_layers, clear_selection=True, restore_state=False, errors=errors,
+        ):
+            com("sel_transform", mode="anchor", oper="scale", duplicate="no",
+                x_anchor=_format_num(cx), y_anchor=_format_num(cy), angle=0,
+                x_scale=_format_num(request.x_scale), y_scale=_format_num(request.y_scale),
+                x_offset=0, y_offset=0)
 
     def _export(self, job: str, step: str, dir_path: str, request: OutputDxfRequest, needs_scale: bool) -> None:
         com = self._client.checked_com
@@ -232,92 +234,91 @@ class OutputDxfService(OutputDxfServiceProtocol):
         client = self._client
         errors: List[str] = []
         touched: List[str] = []
-        opened_target = target_active = False
-        had_stale_temps = communication_failed = False
-        dep_order: Tuple[str, ...] = ()
+        communication_failed = False
         failure = ""
         sorted_paths: Tuple[str, ...] = ()
         try:
             with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
-                try:
-                    dir_path = export_dir.as_posix().rstrip("/")
-                    snapshot = snapshot_export_files(export_dir, ".dxf")
-                    if step not in client.list_steps(job):
-                        return OutputDxfResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
-                    available = {layer.name for layer in client.list_layers(job)}
-                    missing = [name for name in names if name not in available]
-                    if missing:
-                        return OutputDxfResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
+                dir_path = export_dir.as_posix().rstrip("/")
+                snapshot = snapshot_export_files(export_dir, ".dxf")
+                if step not in client.list_steps(job):
+                    return OutputDxfResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
+                available = {layer.name for layer in client.list_layers(job)}
+                missing = [name for name in names if name not in available]
+                if missing:
+                    return OutputDxfResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
 
-                    dep_chain = client.resolve_dependent_steps(job, step)
-                    dep_map = {dep.casefold(): source for dep, source in dep_chain}
-                    dep_order = tuple(dep for dep, _ in dep_chain)
-                    target_is_dependent = step.casefold() in dep_map
-                    if target_is_dependent and needs_scale:
-                        return OutputDxfResult(
-                            False, output_dir,
-                            message=f"目标 Step {step} 为只读旋转/翻转从属步骤，不支持直接涨缩导出，请切换到源 Step 或拼板 Step 后再导出。",
-                        )
-                    if request.outline_preprocess:
-                        related = client.list_related_steps(job, step)
-                        preprocess_sub_steps = self._preprocess_sub_steps(related, dep_map)
-                    else:
-                        preprocess_sub_steps = ()
-                        client.sync_dependent_steps(job, step, dependent_steps=dep_order)
+                dep_chain = client.resolve_dependent_steps(job, step)
+                dep_map = {dep.casefold(): source for dep, source in dep_chain}
+                dep_order = tuple(dep for dep, _ in dep_chain)
+                target_is_dependent = step.casefold() in dep_map
+                if target_is_dependent and needs_scale:
+                    return OutputDxfResult(
+                        False, output_dir,
+                        message=f"目标 Step {step} 为只读旋转/翻转从属步骤，不支持直接涨缩导出，请切换到源 Step 或拼板 Step 后再导出。",
+                    )
+                if request.outline_preprocess:
+                    related = client.list_related_steps(job, step)
+                    preprocess_sub_steps = self._preprocess_sub_steps(related, dep_map)
+                else:
+                    preprocess_sub_steps = ()
+                    client.sync_dependent_steps(job, step, dependent_steps=dep_order)
 
-                    pre_suffix = "--" if needs_scale else "-"
-                    client.open_step(job, step)
-                    opened_target = target_active = True
+                pre_suffix = "--" if needs_scale else "-"
+                client.open_step(job, step)
+                target_active = True
+                with client.preserve_editor_state(errors):
                     had_stale_temps = bool(available.intersection(temps))
-                    stale = client.delete_layers_quietly(temps, known_existing=available)
-                    if stale:
-                        raise RuntimeError("临时层预清理失败：" + "、".join(stale))
+                    try:
+                        stale = client.delete_layers_quietly(temps, known_existing=available)
+                        if stale:
+                            raise RuntimeError("临时层预清理失败：" + "、".join(stale))
 
-                    for current in preprocess_sub_steps:
-                        target_active = False
-                        client.open_step(job, current)
-                        try:
-                            with client.metric_units(errors):
-                                self._preprocess_step(current, names, touched, pre_suffix)
-                        finally:
-                            self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
-                        if errors:
-                            raise RuntimeError(f"辅助 Step {current} 收尾失败。")
-                    if request.outline_preprocess and dep_order:
-                        target_active = False
-                        client.sync_dependent_steps(job, step, dependent_steps=dep_order)
-                    if not target_active:
-                        client.open_step(job, step)
-                        target_active = True
-
-                    with client.metric_units(errors):
-                        if request.outline_preprocess and not target_is_dependent:
-                            self._preprocess_step(step, names, touched, pre_suffix)
-                        if needs_scale:
-                            self._flatten_and_scale(job, step, names, touched, request)
-                        self._export(job, step, dir_path, request, needs_scale)
-                    files = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".dxf").items()
-                                         if snapshot.get(name) != state))
-                except (GenesisCommunicationError, BrokenPipeError):
-                    communication_failed = True
-                    raise
-                finally:
-                    if opened_target and not target_active:
-                        target_active = self._cleanup(errors, f"重新打开 Step {step}", client.open_step, job, step)
-                    if target_active:
-                        self._cleanup(errors, "清除显示图层", client.checked_com, "clear_layers")
-                        self._cleanup(errors, "清除影响层", client.checked_com, "affected_layer", affected="no", mode="all")
-                        pending = tuple(dict.fromkeys(touched))
-                        if pending:
+                        for current in preprocess_sub_steps:
+                            target_active = False
+                            client.open_step(job, current)
                             try:
-                                existing = {layer.name for layer in client.list_layers(job)}
-                                errors.extend(client.delete_layers_quietly(pending, known_existing=existing))
-                            except RuntimeError as exc:
-                                errors.append(f"查询临时层：{exc}")
-                    if (dep_order and (touched or had_stale_temps) and not communication_failed
-                            and not any("通信失败：" in error for error in errors)):
-                        self._cleanup(errors, "同步从属 Step", client.sync_dependent_steps, job, step,
-                                      dependent_steps=dep_order)
+                                with client.metric_units(errors):
+                                    self._preprocess_step(current, names, touched, errors, pre_suffix)
+                            finally:
+                                self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
+                            if errors:
+                                raise RuntimeError(f"辅助 Step {current} 收尾失败。")
+                        if request.outline_preprocess and dep_order:
+                            target_active = False
+                            client.sync_dependent_steps(job, step, dependent_steps=dep_order)
+                        if not target_active:
+                            client.open_step(job, step)
+                            target_active = True
+
+                        with client.metric_units(errors):
+                            if request.outline_preprocess and not target_is_dependent:
+                                self._preprocess_step(step, names, touched, errors, pre_suffix)
+                            if needs_scale:
+                                self._flatten_and_scale(job, step, names, touched, request, errors)
+                            self._export(job, step, dir_path, request, needs_scale)
+                        files = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".dxf").items()
+                                             if snapshot.get(name) != state))
+                    except (GenesisCommunicationError, BrokenPipeError):
+                        communication_failed = True
+                        raise
+                    finally:
+                        if not target_active:
+                            target_active = self._cleanup(errors, f"重新打开 Step {step}", client.open_step, job, step)
+                        if target_active:
+                            self._cleanup(errors, "清除显示图层", client.checked_com, "clear_layers")
+                            self._cleanup(errors, "清除影响层", client.checked_com, "affected_layer", affected="no", mode="all")
+                            pending = tuple(dict.fromkeys(touched))
+                            if pending:
+                                try:
+                                    existing = {layer.name for layer in client.list_layers(job)}
+                                    errors.extend(client.delete_layers_quietly(pending, known_existing=existing))
+                                except RuntimeError as exc:
+                                    errors.append(f"查询临时层：{exc}")
+                        if (dep_order and (touched or had_stale_temps) and not communication_failed
+                                and not any("通信失败：" in error for error in errors)):
+                            self._cleanup(errors, "同步从属 Step", client.sync_dependent_steps, job, step,
+                                          dependent_steps=dep_order)
                 if staged and not errors:
                     if not files:
                         raise RuntimeError("未找到本次导出的 DXF 文件。")

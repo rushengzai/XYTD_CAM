@@ -838,27 +838,27 @@ class StretchEdgeService(StretchEdgeServiceProtocol):
                 status, count_text = client.com("get_select_count")
                 if status != "0" or int((count_text or "").strip() or 0) != len(lines):
                     raise RuntimeError("选中图元数量已变化，已中止操作，绝不误删。")
-                client.checked_com("affected_layer", affected="no", mode="all")
-                client.checked_com("display_layer", number=1, name=request.work_layer, display="yes")
-                client.checked_com("work_layer", name=request.work_layer)
-                client.checked_com("affected_layer", affected="yes", mode="single", name=request.work_layer)
-                client.checked_com("sel_delete")
-                client.checked_com("cur_atr_reset")
-                try:
-                    for box_edges in plan.output_boxes:
-                        for edge in box_edges:
-                            client.checked_com(
-                                "add_line", attributes="no",
-                                xs=round(edge.xs, 6), ys=round(edge.ys, 6),
-                                xe=round(edge.xe, 6), ye=round(edge.ye, 6),
-                                symbol=edge.symbol, polarity=edge.polarity,
-                            )
-                finally:
-                    for command, params in (("cur_atr_reset", {}), ("affected_layer", {"affected": "no", "mode": "all"})):
+                with client.isolated_layer_scope(
+                    request.work_layer, work_layer=request.work_layer,
+                    clear_selection=False, restore_state=True, errors=cleanup_errors,
+                ):
+                    client.checked_com("display_layer", number=1, name=request.work_layer, display="yes")
+                    client.checked_com("sel_delete")
+                    client.checked_com("cur_atr_reset")
+                    try:
+                        for box_edges in plan.output_boxes:
+                            for edge in box_edges:
+                                client.checked_com(
+                                    "add_line", attributes="no",
+                                    xs=round(edge.xs, 6), ys=round(edge.ys, 6),
+                                    xe=round(edge.xe, 6), ye=round(edge.ye, 6),
+                                    symbol=edge.symbol, polarity=edge.polarity,
+                                )
+                    finally:
                         try:
-                            client.checked_com(command, **params)
+                            client.checked_com("cur_atr_reset")
                         except (OSError, RuntimeError) as exc:
-                            cleanup_errors.append(f"收尾 {command}：{exc}")
+                            cleanup_errors.append(f"收尾 cur_atr_reset：{exc}")
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("批量拉边失败")
             return StretchEdgeResult(False, request.work_layer, 0, 0, 0, 0, message=f"批量拉边失败：{exc}")
