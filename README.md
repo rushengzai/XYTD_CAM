@@ -14,7 +14,7 @@
 | **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.51.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
-| **门禁与测试** | `tests/` 共 **484 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **6 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`hiddenimports` 同步、Win7/Genesis 协议 AST 守卫） |
+| **门禁与测试** | `tests/` 共 **488 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/Proxy/Protocol 契约一致性、Win7/Genesis 协议 AST 守卫） |
 
 ### 版本变更记录
 
@@ -128,10 +128,10 @@ D:\XYTD_CAM/
 ├── design.md                          # 双主题工业工作台 Design Token 与交互规范
 ├── requirements.txt                   # Python 3.8 x64 依赖锁文件
 ├── assets/                            # xytd_logo.png / xytd_logo.ico
-├── specs/                             # 19 份规格与防坑文档（含 rpc_architecture.md、genesis_pitfalls.md、release_checklist.md）
+├── specs/                             # 17 份工艺规格与实机冒烟清单（含 release_checklist.md）
 ├── genesis_kb/                        # 本地 Genesis 官方参数与 COM 指令速查库
 ├── scripts/
-│   ├── check_release.py               # 架构适应度函数发版门禁（6 项静态检查 + 全量回归 + PE 校验）
+│   ├── check_release.py               # 架构适应度函数发版门禁（8 项静态检查 + 全量回归 + PE 校验）
 │   ├── build_installer.py             # 构建共享套件 + ZIP 载荷 + 单文件安装包（主入口）
 │   ├── build_recorder_exe.py          # 构建独立免安装 Trace 采集器
 │   ├── build_dock_exe.py              # 单独构建 XYTD_Dock.exe
@@ -142,7 +142,7 @@ D:\XYTD_CAM/
 │   ├── core/                          # genesis_client / gateway_client / rpc_codec / rpc_bridge / export_sorter / logging_utils
 │   ├── modules/                       # 16 个工艺服务 + dock / installer / recorder（零 GUI 后端）
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / 18 个窗体
-├── tests/                             # 26 组自动化测试（共 484 项用例）
+├── tests/                             # 26 组自动化测试（共 488 项用例）
 └── dist/
     ├── XYTD_CAM_Setup_V1.51.exe       # 单文件分发安装包
     ├── XYTD_Recorder_V1.4.exe         # 独立免安装 Trace 采集器
@@ -159,7 +159,7 @@ D:\XYTD_CAM/
 # 0. 按锁文件还原开发环境
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（484 项）与架构适应度门禁
+# 1. 运行全量单元测试（488 项）与架构适应度门禁
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 py -3.8 scripts/check_release.py
@@ -222,10 +222,9 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 
 ## 7. 规范导航与已知待实机留意项
 
-- **不可编码守则与协作纪律**：[AGENTS.md](AGENTS.md)
-- **自动化发版门禁**：[scripts/check_release.py](scripts/check_release.py)
-- **标准研发与发版 SOP**：[.agents/skills/xytd-release/SKILL.md](.agents/skills/xytd-release/SKILL.md)
-- **Genesis 运行期隐式行为清单**：[specs/genesis_pitfalls.md](specs/genesis_pitfalls.md)
+- **极简运行守则**：[AGENTS.md](AGENTS.md)
+- **自动化发版门禁（8 项适应度函数）**：[scripts/check_release.py](scripts/check_release.py)
+- **实机冒烟清单**：[specs/release_checklist.md](specs/release_checklist.md)
 
 ### 已知待实机留意项
 - 在真实 Genesis `pnl` 料号上完成 **模板框对齐（`align_frame`）** 的拉高、缩矮与二次微调实机复核。

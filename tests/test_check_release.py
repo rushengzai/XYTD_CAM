@@ -3,12 +3,14 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
     check_code_guardrails, check_dist_artifacts, check_forbidden_terms, check_hiddenimports_sync,
-    check_runner_no_qt, check_version_sync, discover_import_pairs, read_pe_subsystem,
+    check_readme_links, check_rpc_contracts_sync, check_runner_no_qt, check_version_sync,
+    discover_import_pairs, read_pe_subsystem,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +102,7 @@ class CheckReleaseTests(unittest.TestCase):
             for group, stems in (
                 ("ui", ("new_window", "__init__", "contracts", "installer_window", "recorder_window")),
                 ("modules", ("new_module", "__init__", "installer", "recorder")),
-                ("core", ("rpc_codec", "not_required")),
+                ("core", ("rpc_codec", "extra_helper", "__init__", "genesis_client", "gateway_client", "logging_utils")),
             ):
                 (package / group).mkdir(parents=True)
                 for stem in stems:
@@ -108,10 +110,12 @@ class CheckReleaseTests(unittest.TestCase):
             installer = root / "scripts" / "build_installer.py"
             installer.parent.mkdir()
             for ui, modules, core, diagnostics in (
-                (("new_window",), ("new_module",), ("rpc_codec",), ()),
-                ((), ("new_module",), ("rpc_codec",), ("ui 缺失项：new_window",)),
-                (("new_window",), (), ("rpc_codec",), ("modules 缺失项：new_module",)),
-                (("new_window", "deleted_window"), ("new_module", "deleted_module"), ("deleted_core",),
+                (("new_window",), ("new_module",), ("rpc_codec", "extra_helper"), ()),
+                ((), ("new_module",), ("rpc_codec", "extra_helper"), ("ui 缺失项：new_window",)),
+                (("new_window",), (), ("rpc_codec", "extra_helper"), ("modules 缺失项：new_module",)),
+                (("new_window",), ("new_module",), ("rpc_codec",), ("core 缺失项：extra_helper",)),
+                (("new_window", "deleted_window"), ("new_module", "deleted_module"),
+                 ("rpc_codec", "extra_helper", "deleted_core"),
                  ("ui 多余项（无对应源码）：deleted_window", "modules 多余项（无对应源码）：deleted_module",
                   "core 多余项（无对应源码）：deleted_core")),
             ):
@@ -127,6 +131,84 @@ class CheckReleaseTests(unittest.TestCase):
                         self.assertIn("scripts/build_installer.py 的 _SUITE_SPEC", result.detail)
                         for diagnostic in diagnostics:
                             self.assertIn(diagnostic, result.detail)
+
+    def test_readme_links_pass_on_real_repo(self):
+        result = check_readme_links(ROOT)
+        self.assertEqual(result.name, "readme_links")
+        self.assertTrue(result.ok, result.detail)
+
+    def test_readme_links_report_only_missing_local_paths(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            specs = root / "specs"
+            specs.mkdir()
+            (specs / "valid guide.md").touch()
+            (root / "README.md").write_text(
+                '[valid](specs/valid%20guide.md#section "title") [dir](specs/)\n'
+                "[http](http://example.invalid) [https](https://example.invalid)\n"
+                "[mail](mailto:test@example.invalid) [anchor](#local)\n"
+                "[template](specs/<tool>/guide.md)\n"
+                "````md\n[ignored](example.md)\n```\n[still ignored](example.md)\n````\n"
+                "~~~md\n[ignored too](example.md)\n~~~\n"
+                "[foo](specs/missing.md) [bar](./missing.md#section)\n",
+                encoding="utf-8",
+            )
+            result = check_readme_links(root)
+            self.assertFalse(result.ok)
+            self.assertIn("修正或移除", result.detail)
+            self.assertEqual(result.detail.splitlines()[1:], ["./missing.md", "specs/missing.md"])
+
+    def test_rpc_contracts_sync_passes_on_real_repo(self):
+        result = check_rpc_contracts_sync(ROOT)
+        self.assertEqual(result.name, "rpc_contracts_sync")
+        self.assertTrue(result.ok, result.detail)
+
+    def test_rpc_contracts_sync_reports_registry_proxy_and_protocol_drift(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            package = root / "src" / "xytd_cam"
+            (package / "core").mkdir(parents=True)
+            (package / "ui").mkdir()
+            (package / "__init__.py").touch()
+            (package / "app_runner.py").write_text(dedent("""\
+                from types import SimpleNamespace
+
+                _TOOLS = {
+                    "line_check": SimpleNamespace(actions=("run", "locate")),
+                    "makedwg": SimpleNamespace(actions=("run", "export_dwg")),
+                    "runner_only": SimpleNamespace(actions=("run",)),
+                }
+                """), encoding="utf-8")
+            (package / "core" / "rpc_bridge.py").write_text(dedent("""\
+                class Proxy:
+                    def run(self): ...
+                    def locate(self): ...
+                    export_dwg = None
+
+                _PROXY_TYPES = {name: Proxy for name in ("line_check", "makedwg", "proxy_only")}
+                """), encoding="utf-8")
+            (package / "ui" / "contracts.py").write_text(dedent("""\
+                from typing import Protocol
+
+                class LineCheckServiceProtocol(Protocol):
+                    def run(self): ...
+
+                class MakeDwgServiceProtocol(Protocol):
+                    def run(self): ...
+                    def export_dwg(self): ...
+                    def locate(self): ...
+                """), encoding="utf-8")
+
+            result = check_rpc_contracts_sync(root)
+            self.assertFalse(result.ok)
+            for violation in (
+                "runner_only 缺少 RPC 代理登记",
+                "proxy_only 缺少 Runner 工具登记",
+                "makedwg 的 RPC 代理缺少可调用方法 export_dwg",
+                "line_check 的 LineCheckServiceProtocol 缺少方法 locate",
+                "makedwg 的 MakeDwgServiceProtocol 多余方法 locate",
+            ):
+                self.assertIn(violation, result.detail)
 
     def test_code_guardrails_pass_on_real_repo(self):
         result = check_code_guardrails(ROOT)

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Set, Tuple
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -182,6 +183,7 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     exclusions = {
         "ui": {"__init__", "contracts", "installer_window", "recorder_window"},
         "modules": {"__init__", "installer", "recorder"},
+        "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
     for group, listed in hiddenimports.items():
@@ -196,6 +198,107 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     if failures:
         return CheckResult("hiddenimports_sync", False, f"请修正 {target}\n" + "\n".join(failures))
     return CheckResult("hiddenimports_sync", True, "套件 hiddenimports 清单与源码一致")
+
+
+def check_readme_links(root: Path) -> CheckResult:
+    try:
+        readme = (root / "README.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return CheckResult("readme_links", False, f"读取 README.md 失败：{exc}")
+
+    fence_pattern = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+    link_pattern = re.compile(
+        r"""(?<!!)\[[^\]]*\]\(\s*((?:<[^<>]+>|\([^()]*\)|[^()<\s])+)"""
+        r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)"""
+    )
+    missing = set()
+    fence = ""
+    for line in readme.splitlines():
+        marker = fence_pattern.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            continue
+
+        for match in link_pattern.finditer(line):
+            target = match[1]
+            if (target.lower().startswith(("http://", "https://", "mailto:"))
+                    or re.search(r"<[^<>]+>", target)):
+                continue
+            target = unquote(target.partition("#")[0])
+            relative = Path(target)
+            if target and not (relative.drive or relative.root) and not (root / relative).exists():
+                missing.add(target)
+
+    if missing:
+        return CheckResult("readme_links", False, "请修正或移除 README.md 中的死链：\n" + "\n".join(sorted(missing)))
+    return CheckResult("readme_links", True, "README.md 的本地链接均有效")
+
+
+def check_rpc_contracts_sync(root: Path) -> CheckResult:
+    code = """
+import sys
+from typing import Protocol
+
+from xytd_cam.app_runner import _TOOLS
+from xytd_cam.core.rpc_bridge import _PROXY_TYPES
+from xytd_cam.ui import contracts
+
+failures = []
+for tool_id in sorted(_TOOLS.keys() - _PROXY_TYPES.keys()):
+    failures.append(f"{tool_id} 缺少 RPC 代理登记")
+for tool_id in sorted(_PROXY_TYPES.keys() - _TOOLS.keys()):
+    failures.append(f"{tool_id} 缺少 Runner 工具登记")
+
+protocol_names = {
+    "makedwg": "MakeDwg",
+    "fengbian_2l": "Fengbian",
+    "fengbian_4l": "Fengbian",
+}
+for tool_id, tool in sorted(_TOOLS.items()):
+    actions = set(tool.actions)
+    if tool_id in _PROXY_TYPES:
+        proxy = _PROXY_TYPES[tool_id]
+        for action in sorted(actions):
+            if not callable(getattr(proxy, action, None)):
+                failures.append(f"{tool_id} 的 RPC 代理缺少可调用方法 {action}")
+
+    camel_name = protocol_names.get(tool_id, tool_id.title().replace("_", ""))
+    protocol_name = camel_name + "ServiceProtocol"
+    if not hasattr(contracts, protocol_name):
+        continue
+    protocol = getattr(contracts, protocol_name)
+    if not isinstance(protocol, type) or not issubclass(protocol, Protocol):
+        failures.append(f"{tool_id} 的 {protocol_name} 必须是 Protocol 子类")
+        continue
+    methods = {
+        name for name, member in vars(protocol).items()
+        if not name.startswith("_") and (callable(member) or isinstance(member, (classmethod, staticmethod)))
+    }
+    for action in sorted(actions - methods):
+        failures.append(f"{tool_id} 的 {protocol_name} 缺少方法 {action}")
+    for method in sorted(methods - actions):
+        failures.append(f"{tool_id} 的 {protocol_name} 多余方法 {method}")
+
+if failures:
+    sys.exit("\\n".join(failures))
+"""
+    try:
+        proc = _run([sys.executable, "-c", code], root.resolve(), timeout=60)
+    except subprocess.TimeoutExpired:
+        return CheckResult("rpc_contracts_sync", False, "RPC 契约校验超时")
+    except OSError as exc:
+        return CheckResult("rpc_contracts_sync", False, f"RPC 契约校验子进程启动失败：{exc}")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        return CheckResult(
+            "rpc_contracts_sync", False,
+            f"请核对 Runner、RPC 代理与服务契约（退出码 {proc.returncode}）\n{detail}",
+        )
+    return CheckResult("rpc_contracts_sync", True, "Runner、RPC 代理与服务契约一致")
 
 
 def _info_args_text(node: Optional[ast.AST]) -> str:
@@ -335,7 +438,8 @@ def check_git_clean(root: Path) -> CheckResult:
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                skip_tests: bool = False) -> Tuple[CheckResult, ...]:
     results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
-               check_runner_no_qt(root), check_hiddenimports_sync(root), check_code_guardrails(root)]
+               check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
+               check_rpc_contracts_sync(root), check_code_guardrails(root)]
     if not skip_tests:
         results.append(check_unit_tests(root))
     if check_dist:
