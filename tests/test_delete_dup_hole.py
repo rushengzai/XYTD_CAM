@@ -166,6 +166,15 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         run = next(params for name, params in self.genesis.commands if name == "chklist_run")
         self.assertEqual(run, {"area": "global", "nact": "1", "chklist": CHECKLIST})
 
+    def test_context_and_run_preserve_listed_step_name(self):
+        self.genesis.steps = ("EDIT", "PNL")
+        self.assertEqual(self.service.load_context().step, "EDIT")
+        self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+        result = self.service.run(DeleteDupHoleRequest("JobX", "pnl", ("f01",)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "PNL")
+        self.assertEqual(self.genesis.commands[0], ("open_step", {"job": "JobX", "step": "PNL"}))
+
     def test_run_closes_checklist_and_clears_affected_flags(self):
         self.service.run(self.request)
         commands = self.genesis.commands

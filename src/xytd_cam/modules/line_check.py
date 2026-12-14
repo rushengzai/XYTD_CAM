@@ -24,9 +24,9 @@ import logging
 import os
 import re
 import shutil
-import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
+from uuid import uuid4
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
@@ -69,7 +69,8 @@ SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
 # features 文件里的原始 D 码还差一个 construct 增量，不能直接用）。
 WIDTH_CATEGORY_KEY: Tuple[str, str] = ("conductor_width", "Conductor width")
 # 结果快照/分类清单的落盘目录（Genesis 现场可写目录）
-PROBE_DIR = Path("C:/genesis/share/tmp")
+_DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
+PROBE_DIR = _DEFAULT_PROBE_DIR
 RAW_TEXT_LIMIT = 2000
 # 「查看」时 zoom_area 的半窗宽（mm）：以测量点为中心开 1mm × 1mm 窗口，
 # 既能看清 0.045mm 间距 / 0.070mm 线宽，又保留一点周边走线作参照。
@@ -370,6 +371,16 @@ def genesis_roots() -> Tuple[Path, ...]:
     return tuple(roots)
 
 
+def _resolve_probe_dir() -> Path:
+    if PROBE_DIR != _DEFAULT_PROBE_DIR:
+        return PROBE_DIR
+    for root in genesis_roots():
+        for candidate in (root / "share" / "tmp", root / "tmp"):
+            if candidate.is_dir():
+                return candidate
+    return PROBE_DIR
+
+
 def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
     """定位层 features 文件：`<数据根>/fw/jobs/<job>/steps/<step>/layers/<layer>/features`。
 
@@ -410,12 +421,12 @@ class LineCheckService(LineCheckServiceProtocol):
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
             steps = self._client.list_steps(job) or (active_step,)
-            lowered = {name.strip().lower() for name in steps}
+            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in lowered:
+            if requested and requested.lower() not in step_map:
                 return LineCheckContext(job, requested, steps,
                                         error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = requested or active_step
+            target = step_map.get((requested or active_step).lower(), active_step)
             step_hint = target
             layers = line_layers(self._client.list_layers(job))
             if not layers:
@@ -447,18 +458,21 @@ class LineCheckService(LineCheckServiceProtocol):
             return LineCheckResult(False, step, message="请至少勾选一个要检查的线路层。")
 
         notes: List[str] = []
-        if request.step and request.step.strip() != step:
-            notes.append(f"按 Genesis 当前界面执行，未切换到 {request.step}（当前 {step}）")
         unit_errors: List[str] = []
         raw = ""
         report_path = ""
-        before: Set[str] = set()
-        all_layers: Tuple[str, ...] = ()
+        before: Optional[Set[str]] = None
+        stamp = uuid4().hex
         try:
-            steps = client.list_steps(job)
-            if step not in steps:
+            step_map = {name.lower(): name for name in client.list_steps(job)}
+            actual_step = step_map.get(step.lower())
+            if actual_step is None:
                 return LineCheckResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
-            all_layers = line_layers(client.list_layers(job))
+            step = actual_step
+            if request.step and request.step.strip().lower() != step.lower():
+                notes.append(f"按 Genesis 当前界面执行，未切换到 {request.step}（当前 {step}）")
+            matrix_layers = client.list_layers(job)
+            all_layers = line_layers(matrix_layers)
             known = set(all_layers)
             unknown = [name for name in layers if name not in known]
             if unknown:
@@ -466,20 +480,21 @@ class LineCheckService(LineCheckServiceProtocol):
                     False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
                 )
 
-            before = {layer.name.lower() for layer in client.list_layers(job)}
+            before = {layer.name.lower() for layer in matrix_layers}
             raw, report_path, width_info, spacing_info, result_width, export_notes = (
-                self._run_checklist(job, step, layers, all_layers, unit_errors))
+                self._run_checklist(job, step, layers, all_layers, unit_errors, stamp))
             notes.extend(export_notes)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("线宽线距检查失败")
-            notes.extend(self._cleanup(job, before))
+            if before is not None:
+                notes.extend(self._cleanup(job, before, stamp))
             notes.extend(unit_errors)
             return LineCheckResult(
                 False, step, layers=layers, raw_text=_clip(raw), notes=tuple(notes),
                 message=f"线宽线距检查失败：{exc}",
             )
 
-        notes.extend(self._cleanup(job, before))
+        notes.extend(self._cleanup(job, before, stamp))
         notes.extend(unit_errors)
 
         report_text = ""
@@ -581,9 +596,10 @@ class LineCheckService(LineCheckServiceProtocol):
 
     def _run_checklist(self, job: str, step: str, layers: Sequence[str],
                        width_layers: Sequence[str],
-                       unit_errors: List[str]) -> Tuple[str, str, Tuple[str, str, int, str, str, str],
-                                                         Tuple[str, int, str, List[str], LineCheckPlace],
-                                                         Tuple[str, int, LineCheckPlace], List[str]]:
+                       unit_errors: List[str], stamp: str
+                       ) -> Tuple[str, str, Tuple[str, str, int, str, str, str],
+                                  Tuple[str, int, str, List[str], LineCheckPlace],
+                                  Tuple[str, int, LineCheckPlace], List[str]]:
         """按录制顺序驱动信号层分析检查表。
 
         返回 (chklist_run 回显, 报告路径, 线宽信息, 线距信息, 结果窗口线宽, 告警)。
@@ -598,17 +614,21 @@ class LineCheckService(LineCheckServiceProtocol):
             com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
             com("chklist_cupd", params=build_params(layers), mode="regular",
                 nact="1", chklist=CHECKLIST)
-            _, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area="profile")
+            status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area="profile")
+            if status != "0":
+                detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
+                raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
             # 录制顺序：run 之后必须先 res_show 把结果窗口打开，结果才处于可读状态。
             com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
             width_info = self._min_width_by_dcode(job, step, width_layers)
             # 结果数据在结果窗口的分类（Categories）里，`chklist_res_exp` 现场一直 58001。
             # 改用 `chklist_report_cat` + `chklist_res_snapshot` 逐分类取「第一处测量」。
-            spacing_info, result_width = self._read_results(export_notes)
+            spacing_info, result_width = self._read_results(export_notes, stamp)
         return (answer or "").strip(), "", width_info, spacing_info, result_width, export_notes
 
-    def _read_results(self, notes: List[str]) -> Tuple[Tuple[str, int, str, List[str], LineCheckPlace],
-                                                       Tuple[str, int, LineCheckPlace]]:
+    def _read_results(self, notes: List[str], stamp: str
+                      ) -> Tuple[Tuple[str, int, str, List[str], LineCheckPlace],
+                                 Tuple[str, int, LineCheckPlace]]:
         """一次读完结果窗口：间距类最小值 + 导体线宽最小值，各自带上具体位置。
 
         返回 ((线距 mm, 处数, 分类名, 明细, 位置), (线宽 mm, 处数, 位置))；取不到的项为空。
@@ -616,7 +636,7 @@ class LineCheckService(LineCheckServiceProtocol):
         （列表按严重度排序，第一处即该分类最严重/最小值）→ `chklist_res_snapshot`。
         """
         com = self._client.com
-        stamp = time.strftime("%H%M%S")
+        directory = _resolve_probe_dir()
         best: Tuple[str, int, str] = ("", 0, "")
         best_place = LineCheckPlace()
         width: Tuple[str, int] = ("", 0)
@@ -632,7 +652,7 @@ class LineCheckService(LineCheckServiceProtocol):
             if status != "0":
                 logger.info("跳转 %s 第一处测量失败 status=%s", screen, status)
                 continue
-            stem = PROBE_DIR / f"xytd_snap_{stamp}_{order}"
+            stem = directory / f"xytd_snap_{stamp}_{order}"
             status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
                             mode="txt", note="xytd", dir_path=stem.as_posix())
             if status != "0":
@@ -673,7 +693,7 @@ class LineCheckService(LineCheckServiceProtocol):
 
     def _category_catalog(self, stamp: str) -> str:
         """用 `chklist_report_cat` 导出分类清单文本；失败返回空串。"""
-        path = PROBE_DIR / f"xytd_cat_{stamp}.txt"
+        path = _resolve_probe_dir() / f"xytd_cat_{stamp}.txt"
         status, _ = self._client.com("chklist_report_cat", chklist=CHECKLIST,
                                      out_file=path.as_posix())
         logger.info("导出分类清单 status=%s path=%s", status, path)
@@ -740,11 +760,11 @@ class LineCheckService(LineCheckServiceProtocol):
                 best = (size, dcode, count, layer, x, y)
         return best
 
-    def _cleanup(self, job: str, before: Set[str]) -> List[str]:
+    def _cleanup(self, job: str, before: Set[str], stamp: str) -> List[str]:
         """关闭检查表、删除临时层、清掉本次导出的分类清单与快照（零残留）。"""
         client = self._client
         notes: List[str] = []
-        self._cleanup_probe_files()
+        self._cleanup_probe_files(stamp)
         # 先关结果窗口（mode=close 会从内存卸载），再关检查表；现场要求跑完不留窗口
         try:
             client.com("chklist_res_close", chklist=CHECKLIST, nact="1", mode="close")
@@ -771,10 +791,15 @@ class LineCheckService(LineCheckServiceProtocol):
         return notes
 
     @staticmethod
-    def _cleanup_probe_files() -> None:
-        """删掉本次导出的分类清单与快照目录（只动 xytd_ 前缀，不碰 Genesis 自己的文件）。"""
+    def _cleanup_probe_files(stamp: Optional[str] = None) -> None:
+        """按运行标识清理探针文件，省略标识时清理目录中的全部 xytd_*。"""
         try:
-            entries = list(PROBE_DIR.glob("xytd_cat_*.txt")) + list(PROBE_DIR.glob("xytd_snap_*"))
+            directory = _resolve_probe_dir()
+            if stamp is None:
+                entries = list(directory.glob("xytd_*"))
+            else:
+                entries = [directory / f"xytd_cat_{stamp}.txt"]
+                entries.extend(directory.glob(f"xytd_snap_{stamp}_*"))
         except OSError:
             return
         for entry in entries:
@@ -782,6 +807,6 @@ class LineCheckService(LineCheckServiceProtocol):
                 if entry.is_dir():
                     shutil.rmtree(entry, ignore_errors=True)
                 else:
-                    entry.unlink()
+                    entry.unlink(missing_ok=True)
             except OSError:
                 logger.warning("清理临时文件失败：%s", entry, exc_info=True)

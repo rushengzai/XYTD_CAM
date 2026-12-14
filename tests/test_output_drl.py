@@ -9,7 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
-from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
+from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 
 
 class FakeGenesis(GenesisClient):
@@ -196,17 +196,31 @@ class OutputDrlTests(unittest.TestCase):
         self.assertEqual(self.genesis.units, "mm")
 
     def test_dedup_runs_on_edit_and_pnl_before_export(self):
-        result = self.service.run(self.request)
+        self.genesis.steps = {"PNL", "EDIT"}
+        result = self.service.run(replace(self.request, step="PNL"))
         self.assertTrue(result.ok, result.message)
         commands = self.genesis.calls.com.call_args_list
         runs = [i for i, item in enumerate(commands) if item.args[0] == "chklist_run"]
         self.assertEqual(len(runs), 2, "edit 与 pnl 各应跑一遍删除重孔")
         opened = [item.kwargs["name"] for item in commands if item.args[0] == "open_entity"]
-        self.assertEqual(set(opened), {"edit", "pnl"}, "两个 Step 都要打开过")
-        self.assertEqual(opened[-1], "pnl", "导出前最后一次打开的是所选 Step")
+        self.assertEqual(opened, ["EDIT", "PNL", "PNL"], "删除重孔各打开一次，导出前再打开所选 Step")
         export = next(i for i, item in enumerate(commands) if item.args[0] == "ncd_ncf_export")
         self.assertLess(max(runs), export, "删除重孔必须全部早于钻带导出")
         self.assertEqual(result.message.splitlines()[0], "钻带导出完成")
+
+    def test_dedup_preflight_reads_matrix_once_and_delegates_step_opening(self):
+        with patch.object(self.genesis, "list_layers", wraps=self.genesis.list_layers) as list_layers, \
+                patch.object(self.genesis, "open_step") as open_step, \
+                patch("xytd_cam.modules.output_drl.DeleteDupHoleService") as service_type:
+            service_type.return_value.run.return_value.ok = True
+            _, error = self.service._dedup_before_output("JobX", ("EDIT", "PNL"), ("f01", "gko"))
+        self.assertEqual(error, "")
+        list_layers.assert_called_once_with("JobX")
+        open_step.assert_not_called()
+        self.assertEqual(service_type.return_value.run.call_args_list, [
+            call(DeleteDupHoleRequest("JobX", "EDIT", ("f01",))),
+            call(DeleteDupHoleRequest("JobX", "PNL", ("f01",))),
+        ])
 
     def test_dedup_failure_aborts_export(self):
         self.genesis.failure = "chklist_run"
@@ -256,7 +270,8 @@ class OutputDrlTests(unittest.TestCase):
         names = [item.args[0] for item in self.genesis.calls.com.call_args_list]
         self.assertNotIn("chklist_run", names)
         self.assertIn("ncd_ncf_export", names)
-        self.assertIn("pnl：所选图层无钻孔层，跳过删除重孔", result.message)
+        self.assertIn("所选图层无钻孔层，跳过删除重孔", result.message)
+        self.assertEqual(names.count("open_entity"), 1)
 
     def test_validation_blocks_missing_step_layer_and_conflicting_names(self):
         for request in (replace(self.request, step="no-step"), replace(self.request, layers=("f03",)),

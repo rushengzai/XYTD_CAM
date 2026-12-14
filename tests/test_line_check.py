@@ -408,6 +408,42 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.layers, ("GTL", "GBL", "L2"))
 
+    def test_probe_dir_uses_genesis_root_and_honors_override(self):
+        share_tmp = self.report_dir / "share" / "tmp"
+        root_tmp = self.report_dir / "tmp"
+        root_tmp.mkdir()
+        with patch.dict(os.environ, {"GENESIS_DIR": str(self.report_dir), "GENESIS_EDIR": ""}):
+            self.assertEqual(lc._resolve_probe_dir(), self.report_dir)
+            with patch.object(lc, "PROBE_DIR", lc._DEFAULT_PROBE_DIR):
+                self.assertEqual(lc._resolve_probe_dir(), root_tmp)
+                share_tmp.mkdir(parents=True)
+                self.assertEqual(lc._resolve_probe_dir(), share_tmp)
+                with patch.object(lc, "genesis_roots", return_value=()):
+                    self.assertEqual(lc._resolve_probe_dir(), lc._DEFAULT_PROBE_DIR)
+
+    def test_run_cleans_only_its_own_category_and_snapshot_files(self):
+        other_cat = self.report_dir / "xytd_cat_other.txt"
+        other_snap = self.report_dir / "xytd_snap_other_1"
+        other_cat.touch()
+        other_snap.mkdir()
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("chklist_report_cat", self._names())
+        self.assertIn("chklist_res_snapshot", self._names())
+        self.assertEqual(set(self.report_dir.iterdir()), {other_cat, other_snap})
+
+    def test_context_and_run_use_listed_step_without_switching_editor(self):
+        self.genesis.steps = ("ORIG", "EDIT", "PNL")
+        self.assertEqual(self.service.load_context().step, "EDIT")
+        self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+        with patch.object(lc, "layer_features_path", return_value=None) as features_path:
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "EDIT")
+        features_path.assert_any_call("JobX", "EDIT", "GTL")
+        self.assertNotIn("open_step", self._names())
+        self.assertNotIn("未切换", "\n".join(result.notes))
+
     def test_load_context_reports_missing_whitelisted_layers(self):
         self.genesis.layers = [LayerMeta("f01", "board", _SIGNAL, "inner")]
         context = self.service.load_context()
@@ -546,6 +582,28 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertIn("管道断了", result.message)
         names = [name for name, _ in self.genesis.commands]
         self.assertIn("chklist_close", names, "中途失败也必须关检查表")
+
+    def test_run_aborts_on_nonzero_status_and_cleans_up(self):
+        self.genesis.run_status = "58001"
+        self.genesis.run_answer = "检查表执行失败"
+        self.genesis.temp_layers = ("GTL+++",)
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("Genesis chklist_run 返回非零状态码 58001：检查表执行失败", result.message)
+        names = self._names()
+        self.assertNotIn("chklist_res_show", names)
+        self.assertNotIn("chklist_report_cat", names)
+        self.assertIn("chklist_close", names)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+        self.assertEqual(self.genesis.units, "inch")
+
+    def test_run_leaves_existing_layers_when_matrix_read_fails(self):
+        with patch.object(self.genesis, "list_layers", side_effect=[OSError("无法读取矩阵"), self.genesis.layers]):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("无法读取矩阵", result.message)
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertNotIn("chklist_run", self._names())
 
     def test_run_reports_positions_for_both_values(self):
         """查看栏要拿到两个最小值各自的具体位置；界面不显示坐标，只供按钮定位。"""

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.slot_add_one import (
@@ -170,6 +171,19 @@ class SlotAddOneServiceTests(unittest.TestCase):
         context = self.service.load_context("nope")
         self.assertIn("不存在 Step", context.error_message)
         self.assertFalse(context.ready)
+
+    def test_context_and_apply_use_listed_step_for_tool_reads_and_editor(self):
+        self.client.steps = ("EDIT", "PNL")
+        self.assertEqual(self.service.load_context().step, "EDIT")
+        with patch.object(self.client, "do_info", wraps=self.client.do_info) as do_info:
+            self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+            result = self.service.apply(SlotAddOneRequest("JobX", "pnl", ("f01",)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "PNL")
+        self.assertIn(("open_step", {"job": "JobX", "step": "PNL"}), self.client.commands)
+        self.assertTrue(do_info.call_args_list)
+        for request in do_info.call_args_list:
+            self.assertIn("JobX/PNL/", request.args[0])
 
     def test_load_tools_previews_new_sizes(self):
         tools = self.service.load_tools("JobX", "edit", "f01")

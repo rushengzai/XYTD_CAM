@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.gold_area import (
@@ -163,6 +163,27 @@ class GoldAreaCommandTests(unittest.TestCase):
         names = [call.args[0] for call in self.genesis.calls.com.call_args_list]
         self.assertNotIn("exposed_area", names, "填铜失败后不得继续算面积")
 
+    def test_sel_cut_data_exception_resets_selection_and_removes_new_layer(self):
+        original_com = self.genesis.com
+
+        def cut_raises(command, **params):
+            response = original_com(command, **params)
+            if command == "sel_cut_data":
+                raise OSError("填铜管道中断")
+            return response
+
+        with patch.object(self.genesis, "com", side_effect=cut_raises):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("填铜管道中断", result.message)
+        calls = self.genesis.calls.com.call_args_list
+        cut_index = calls.index(call("sel_cut_data", **dict(SEL_CUT_DATA_PARAMS)))
+        self.assertEqual(calls[cut_index + 1:cut_index + 3], [
+            call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+        ])
+        self.assertNotIn("exposed_area", [item.args[0] for item in calls])
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS)
+
     def test_only_expected_commands_and_units_restored(self):
         self.service.compute(self.request)
         issued = {call.args[0] for call in self.genesis.calls.com.call_args_list}
@@ -257,6 +278,16 @@ class GoldAreaGuardTests(unittest.TestCase):
             context = self.service.load_context()
         self.assertEqual(context.step, "edit")
         self.assertFalse(context.pnl_available)
+
+    def test_context_and_compute_preserve_listed_step_case(self):
+        self.genesis.steps = ("EDIT", "PNL")
+        self.assertEqual(self.service.load_context().step, "PNL")
+        self.assertEqual(self.service.load_context(step="pnl").step, "PNL")
+        result = self.service.compute(GoldAreaRequest("JobX", "pnl"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.step, "PNL")
+        self.assertIn("PNL 裸露铜面积", result.message)
+        self.genesis.calls.open_step.assert_called_once_with("JobX", "PNL")
 
     def test_context_reports_missing_layers_and_error(self):
         self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name not in ("ct", "cb")]

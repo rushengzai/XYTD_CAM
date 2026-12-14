@@ -25,6 +25,10 @@ _IMPORT_PAIRS = (
     ("xytd_cam.ui.endhole_window", "xytd_cam.modules.endhole"),
     ("xytd_cam.ui.dock_window", "xytd_cam.modules.dock"),
     ("xytd_cam.ui.gold_area_window", "xytd_cam.modules.gold_area"),
+    ("xytd_cam.ui.slot_add_one_window", "xytd_cam.modules.slot_add_one"),
+    ("xytd_cam.ui.delete_dup_hole_window", "xytd_cam.modules.delete_dup_hole"),
+    ("xytd_cam.ui.line_check_window", "xytd_cam.modules.line_check"),
+    ("xytd_cam.ui.netlist_compare_window", "xytd_cam.modules.netlist_compare"),
 )
 
 

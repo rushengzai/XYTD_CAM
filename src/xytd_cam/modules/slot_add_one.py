@@ -191,12 +191,12 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
             steps = self._client.list_steps(job) or (active_step,)
-            lowered = {name.strip().lower() for name in steps}
+            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in lowered:
+            if requested and requested.lower() not in step_map:
                 return SlotAddOneContext(job, requested, steps,
                                          error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = requested or active_step
+            target = step_map.get((requested or active_step).lower(), active_step)
             step_hint = target
             infos: List[SlotLayerInfo] = []
             for layer in self._client.list_layers(job):
@@ -233,9 +233,11 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
         details: List[str] = []
         changed = 0
         try:
-            steps = client.list_steps(job)
-            if step not in steps:
+            step_map = {name.lower(): name for name in client.list_steps(job)}
+            actual_step = step_map.get(step.lower())
+            if actual_step is None:
                 return SlotAddOneResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
+            step = actual_step
             drill_layers = {layer.name for layer in client.list_layers(job)
                             if layer.layer_type.strip().lower() == "drill"}
             unknown = [name for name in layers if name not in drill_layers]

@@ -116,20 +116,17 @@ class OutputDrlService(OutputDrlServiceProtocol):
         """
         notes: List[str] = []
         by_name = {name.strip().lower(): name.strip() for name in steps if name.strip()}
-        targets = [name.strip() for name in wanted if name and name.strip()]
+        known = set(drill_layers(self._client.list_layers(job)))
+        layers = tuple(name.strip() for name in wanted if name and name.strip() in known)
+        if not layers:
+            return ["所选图层无钻孔层，跳过删除重孔"], ""
         service = DeleteDupHoleService(self._client)
         for wanted_step in DEDUP_STEPS:
             step = by_name.get(wanted_step)
             if not step:
                 notes.append(f"{wanted_step}：工单无此 Step，跳过删除重孔")
                 continue
-            self._client.open_step(job, step)
-            known = set(drill_layers(self._client.list_layers(job)))
-            layers = [name for name in targets if name in known]
-            if not layers:
-                notes.append(f"{step}：所选图层无钻孔层，跳过删除重孔")
-                continue
-            result = service.run(DeleteDupHoleRequest(job=job, step=step, layers=tuple(layers)))
+            result = service.run(DeleteDupHoleRequest(job=job, step=step, layers=layers))
             if not result.ok:
                 detail = "；".join(notes + [f"{step} 删除重孔失败：{result.message}"])
                 return notes, f"删除重孔前置失败，已中止钻带输出（{detail}）"
