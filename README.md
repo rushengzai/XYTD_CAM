@@ -4,14 +4,14 @@
 
 ---
 
-## 1. 当前状态与交付总览（V2.2）
+## 1. 当前状态与交付总览（V2.3）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V2.2`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V2.3`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
 | **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.2.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.3.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.5.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
 | **门禁与测试** | `tests/` 共 **545 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
@@ -20,6 +20,7 @@
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V2.3** | 2026-12-14 | 沉镀金面积计算 `V1.12` 修复 `1S` 单面板保留 `GBL`、缺少 `CB` 时无法计算的问题。顶面齐全时只算 `GTL/CT`，其他料号仍检查缺层。 |
 | **V2.2** | 2026-12-14 | **沉镀金面积计算支持单面板自适应（`gold_area` → `V1.11`；其余 15 模块与采集器保持原版不变）**：<br>1. **单/双面按配对自适应（[gold_area.py](src/xytd_cam/modules/gold_area.py)、[contracts.py](src/xytd_cam/ui/contracts.py)）**：`GoldAreaContext` 新增向后兼容字段 `active_sides`；双面板（`gtl+ct` 与 `gbl+cb` 齐备）保持既有口径不变；单面板（仅 `gtl+ct` 或仅 `gbl+cb` 存在，如 `1s43586a0`）仅对实际存在的覆盖膜层做一次隔离拍平填铜（绝不碰线路层），`exposed_area` 填入主面 `layer1`/`mask1` 并将 `layer2=`/`mask2=` 留空；任一面半边残缺或四层全缺仍严格拦截且不回退 `gts`/`gbs`；<br>2. **前端口径同步（[gold_area_window.py](src/xytd_cam/ui/gold_area_window.py)）**：根据 `active_sides` 动态展示单/双面口径提示（如 `PNL · 单面 gtl/ct 开窗`）并更新帮助提示文案；<br>3. **回归验收**：补齐顶面单板、底面单板、大小写保留、8 种半边残缺与四层全缺拦截、单面残留层清理、RPC 往返及 UI 冒烟断言，测试总数 540 → **545 项**全绿。 |
 | **V2.1** | 2026-12-14 | 保留 V2.0 后端的全部性能优化与架构整理，前端恢复 V1.58 原生护眼松绿 QSS 界面及暗夜松林深色主题。 |
 | **V2.0** | 2026-12-14 | **全栈架构瘦身与运行性能大幅提速（前端源码压至 `5,668` 行 / `-54.5%`，18 窗体双向换肤提速 `5.4–8.4×`，发版门禁提速至 `2.3 s`）**：<br>1. **原生极速主题引擎（[window_utils.py](src/xytd_cam/ui/window_utils.py)、[base_dialog.py](src/xytd_cam/ui/base_dialog.py)、[liquid_theme.py](src/xytd_cam/ui/liquid_theme.py)）**：以 `_WorkbenchStyle(QProxyStyle("Fusion"))` + `QPalette` + `_StyledLabel` 替代运行时 12.8 KB QSS 全量重排，18 窗体打开态深浅双主题切换由 `394 ms` 降至 `47–73 ms`；<br>2. **前端基座收敛与缺陷根治**：抽取 `LayerSelectCard`、`LayerSelectRow`、`hbox`/`vbox`、`finish_tool`、`exec_service`/`exec_export` 等公共原语并统一 18 个窗体；修复无 `search` 的选层卡空指针、`EndholeWindow` 顶栏刷新未重读工单与钻孔层、忙态未锁 `btn_common_scale` 与选层控件，以及 `_PreviewDockService` 子类继承兼容；<br>3. **后端核心与构建提速**：统一工具注册与按需服务加载，封边合并为单次 RPC，钻孔预览复用刀具表，线宽检查增强直方图与实时图元回退，加速日志/矩阵解析与并行门禁检查；<br>4. **测试与门禁验收**：精简 UI 冒烟与双主题测试至 `778` 行并补齐 3 项回归断言；全量 **523 项单元测试**、`check_release.py --check-dist` 与全量产物打包通过（实体高分屏视觉复核与在线 Genesis 真机联调待现场复测）。 |
@@ -116,7 +117,7 @@
 | PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.5`** | **就绪一键直跑**；经 `preserve_editor_state`/`isolated_layer_scope` 平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出非模态诊断窗 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **模板框对齐** | `align_frame` | **`V1.9`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；自动对齐 `mk` 模板框高度，联动填入规格文字并打散顶边 `-FK` 文字转焊盘，竖线重绘与文字处理受 `isolated_layer_scope` 保护并还原现场 | [align_frame.md](specs/align_frame.md) |
 | PNL处理 | **加尾孔** | `endhole` | **`V1.8`** | 目标钻孔层采用仅列 DRILL 属性层的平铺单选（支持深浅双主题联动）；默认不预选层、支持顶栏刷新；选层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔并在退出后还原显示/工作/影响层 | [endhole.md](specs/endhole.md) |
-| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.11`** | 顶栏支持切换 STEP 与刷新同步、默认 PNL（兼容大写 Step 名）；**自适应单/双面板**（双面 `gtl/ct`+`gbl/cb` 或单面仅 `gtl/ct` / `gbl/cb`，半边残缺仍严格拦截），实际存在的阻焊层拍平后经 `isolated_layer_scope` 填实心铜（**只改 CT/CB、绝不碰 GTL/GBL**）再跑 `exposed_area`；算完零残留删层并恢复原显示/工作/影响层，紧凑数据卡呈现 `dm²` 主值 + `mm²` 副值与 `?` 悬浮口径 | [gold_area.md](specs/gold_area.md) |
+| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.12`** | 顶栏支持切换 STEP 与刷新同步、默认 PNL（兼容大写 Step 名）；**自适应单/双面板**（双面 `gtl/ct`+`gbl/cb` 或单面仅 `gtl/ct` / `gbl/cb`，`1S` 料号顶面齐全时只算顶面，其余半边缺层仍拦截），实际存在的阻焊层拍平后经 `isolated_layer_scope` 填实心铜（**只改 CT/CB、绝不碰 GTL/GBL**）再跑 `exposed_area`；算完零残留删层并恢复原显示/工作/影响层，紧凑数据卡呈现 `dm²` 主值 + `mm²` 副值与 `?` 悬浮口径 | [gold_area.md](specs/gold_area.md) |
 | 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.6`** | 全量 `tar_gzip` ODB++ 归档（纯 Job 级命令不触碰编辑器单位），支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
 | 资料输出 | **DXF 输出** | `output_dxf` | **`V1.11`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持旋转/翻转从属 Step 自动源步预处理与同步、轮廓预处理与非 1:1 实体涨缩全受 `isolated_layer_scope` 保护并还原现场、自动分拣至 `<版本>\JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料输出 | **输出 GBR** | `output_gerber` | **`V2.1`** | 默认 0 选中；内置常用涨缩 `0.9998/0.9995` 一键按钮、默认开启的**导出前网络检测门禁**、旋转/翻转从属 Step 自动同步与**自动分拣**；检出开/短路后保留 Genesis 高亮页且不锁死 Genesis | [output_gerber.md](specs/output_gerber.md) |

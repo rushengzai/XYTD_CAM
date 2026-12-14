@@ -229,6 +229,25 @@ class GoldAreaCommandTests(unittest.TestCase):
                 self.assertIn(f"{mask}→{target}（单面，sel_cut_data 1 次", result.message)
                 self.assertIn(f"面积按 {target} 开窗计算；{copper.upper()} 未选中、未改动", result.message)
 
+    def test_1s_with_bottom_copper_uses_only_complete_top(self):
+        for job, has_cb in (("1s43586a0", False), ("1S43586A0", False), ("1S43586A0", True)):
+            with self.subTest(job=job, has_cb=has_cb):
+                genesis = FakeGenesis()
+                layers = [layer for layer in _ALL_LAYERS if has_cb or layer.name != "cb"]
+                genesis.layers = layers.copy()
+                service = GoldAreaService(genesis, job, "pnl")
+                context = service.load_context()
+                self.assertTrue(context.ready)
+                self.assertEqual(context.active_sides, (("gtl", "ct"),))
+                result = service.compute(GoldAreaRequest(job, "pnl"))
+                self.assertTrue(result.ok, result.message)
+                calls = genesis.calls.com.call_args_list
+                self.assertEqual([c.kwargs["source_layer"] for c in calls
+                                  if c.args[0] == "flatten_layer"], ["ct"])
+                self.assertEqual([c.kwargs for c in calls if c.args[0] == "exposed_area"],
+                                 [dict(EXPOSED_AREA_PARAMS, layer2="", mask2="")])
+                self.assertEqual(genesis.layers, layers)
+
     def test_without_original_layers_does_not_force_gtl_as_work_layer(self):
         self.genesis.work_layer = ""
         self.genesis.affected_layers.clear()
@@ -381,6 +400,16 @@ class GoldAreaGuardTests(unittest.TestCase):
         self.assertIn("不回退", result.message)
         self.genesis.calls.open_step.assert_not_called()
         self.genesis.calls.com.assert_not_called()
+
+    def test_1s_requires_top_pair_and_2s_still_requires_cb(self):
+        for job, missing in (("1S43586A0", "ct"), ("1S43586A0", "gtl"), ("2S43586A0", "cb")):
+            with self.subTest(job=job, missing=missing):
+                genesis = FakeGenesis()
+                genesis.layers = [layer for layer in _ALL_LAYERS if layer.name != missing]
+                service = GoldAreaService(genesis, job, "pnl")
+                self.assertEqual(service.load_context().missing_layers, (missing,))
+                self.assertFalse(service.compute(GoldAreaRequest(job, "pnl")).ok)
+                genesis.calls.com.assert_not_called()
 
     def test_incomplete_dual_side_blocks_before_any_editor_change(self):
         for missing in ("ct", "cb", "gtl", "gbl"):

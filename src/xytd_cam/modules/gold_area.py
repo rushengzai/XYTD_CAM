@@ -162,8 +162,12 @@ def _layer_name_map(layers: Sequence[LayerMeta]) -> Dict[str, str]:
 
 
 def _resolve_side_pairs(
-    layer_names: Dict[str, str],
+    job: str, layer_names: Dict[str, str],
 ) -> Tuple[Tuple[Tuple[str, str], ...], Tuple[str, ...]]:
+    # 1S 单面板的矩阵可能保留 GBL，顶面齐全时只统计顶面。
+    if job.upper().startswith("1S") and "gtl" in layer_names and "ct" in layer_names:
+        return ((layer_names["gtl"], layer_names["ct"]),), ()
+
     active_sides = []
     missing = []
     for copper, mask in SIDE_LAYER_PAIRS:
@@ -203,7 +207,7 @@ class GoldAreaService(StepService):
                                        error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
             layers = self._client.list_layers(job)
-            active_sides, missing = _resolve_side_pairs(_layer_name_map(layers))
+            active_sides, missing = _resolve_side_pairs(job, _layer_name_map(layers))
             return GoldAreaContext(
                 job, target, steps, layers, pnl_available, missing_layers=missing, active_sides=active_sides,
             )
@@ -227,7 +231,7 @@ class GoldAreaService(StepService):
             if actual_step is None:
                 return GoldAreaResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             before = _layer_name_map(client.list_layers(job))
-            active_sides, missing = _resolve_side_pairs(before)
+            active_sides, missing = _resolve_side_pairs(job, before)
             if missing:
                 requirement = (
                     "需要 gtl/ct 或 gbl/cb 至少一面齐备"
