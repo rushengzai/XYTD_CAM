@@ -4,7 +4,7 @@
 - 四阶段物理感液体联合轮廓：细长摆动液柱与分离液滴 -> 触底飞溅与局部涟漪 -> 底部波浪积聚 -> 波浪液面平稳上涨覆盖全窗。
 - 双层像素对齐：单帧捕获原/新主题高分屏快照，使用单一 QTimer + QElapsedTimer 与 QPainterPath 联合轮廓裁剪，
   不重建业务控件、不重复绑定业务事件、不进入键盘焦点与辅助阅读顺序，完全兼容 Windows 7（零 WA_TranslucentBackground、零 QtSvg）。
-- 完整边界保护：重复点击无缝反向打断、窗口缩放/折叠/滚动/隐藏/销毁自动提交并清理、尊重系统减弱动态效果设置、支持可选静音水滴音效接口。
+- 完整边界保护：重复点击无缝反向打断、窗口缩放/折叠/滚动/隐藏/销毁自动提交并清理、尊重系统减弱动态效果设置。
 - 可独立复用：调用方只需传入任意 QWidget 与 apply_theme_fn 即可单独使用液体动画，不绑定 XYTD 业务。
 
 静态快照说明：
@@ -15,16 +15,13 @@
 from __future__ import annotations
 
 import ctypes
-import io
 import json
 import math
 import os
-import struct
 import sys
-import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
@@ -74,66 +71,6 @@ def is_reduced_motion_enabled() -> bool:
     return False
 
 
-class ThemeSoundAdapter(Protocol):
-    """可选主题切换音效适配接口。"""
-
-    def play_reveal(self, from_theme: ThemeMode, to_theme: ThemeMode, volume: float) -> None:
-        ...
-
-
-class SoftWaterSoundAdapter:
-    """零外部依赖的柔和滴落水声实现（基于标准库 wave + winsound，默认可静音关闭）。"""
-
-    def __init__(self) -> None:
-        self._cache: Dict[Tuple[str, int], bytes] = {}
-
-    def _synthesize_wav(self, to_theme: ThemeMode, volume: float) -> bytes:
-        vol_bucket = int(round(_clamp(volume, 0.0, 1.0) * 20))
-        key = (to_theme, vol_bucket)
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-
-        sample_rate = 22050
-        duration_s = 0.24
-        n_samples = int(sample_rate * duration_s)
-        amp = 0.28 * (vol_bucket / 20.0)
-        # 切深色音调略沉稳，切浅色音调略清亮
-        f_start = 520.0 if to_theme == THEME_DARK else 640.0
-        f_end = 260.0 if to_theme == THEME_DARK else 960.0
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sample_rate)
-            frames = bytearray()
-            phase = 0.0
-            for i in range(n_samples):
-                t = i / float(sample_rate)
-                u = t / duration_s
-                freq = f_start + (f_end - f_start) * (u ** 0.75)
-                phase += 2.0 * math.pi * freq / sample_rate
-                env = math.sin(min(1.0, u / 0.14) * (math.pi * 0.5)) * math.exp(-5.4 * u)
-                val = amp * env * (0.82 * math.sin(phase) + 0.18 * math.sin(2.0 * phase))
-                sample = max(-32767, min(32767, int(val * 32767.0)))
-                frames.extend(struct.pack("<h", sample))
-            wf.writeframes(bytes(frames))
-        data = buf.getvalue()
-        self._cache[key] = data
-        return data
-
-    def play_reveal(self, from_theme: ThemeMode, to_theme: ThemeMode, volume: float) -> None:
-        if volume <= 0.0 or sys.platform != "win32":
-            return
-        try:
-            import winsound
-
-            wav_bytes = self._synthesize_wav(to_theme, volume)
-            winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
-        except Exception:
-            pass
-
-
 @dataclass(frozen=True)
 class LiquidDroplet:
     """独立液滴或飞溅粒子（逻辑像素坐标）。"""
@@ -172,8 +109,6 @@ class LiquidRevealConfig:
     duration_ms: int = 1150
     fps: int = 60
     reduced_motion: Optional[bool] = None
-    sound_enabled: bool = False
-    sound_volume: float = 0.35
     edge_highlight: bool = True
 
 
@@ -610,7 +545,6 @@ class LiquidThemeController(QObject):
         config: Optional[LiquidRevealConfig] = None,
         apply_theme_fn: Optional[Callable[[ThemeMode], None]] = None,
         on_theme_change: Optional[Callable[[ThemeMode], None]] = None,
-        sound_adapter: Optional[ThemeSoundAdapter] = None,
     ) -> None:
         super().__init__(host)
         self._host = host
@@ -618,7 +552,6 @@ class LiquidThemeController(QObject):
         self._config = config or LiquidRevealConfig()
         self._apply_theme_fn = apply_theme_fn
         self._on_theme_change = on_theme_change
-        self._sound_adapter: ThemeSoundAdapter = sound_adapter or SoftWaterSoundAdapter()
 
         self._overlay: Optional[_LiquidRevealOverlay] = None
         self._animating = False
@@ -652,25 +585,6 @@ class LiquidThemeController(QObject):
     def set_config(self, config: LiquidRevealConfig) -> None:
         self._config = config
         self._timer.setInterval(max(8, int(round(1000.0 / max(24, self._config.fps)))))
-
-    def set_sound_options(
-        self,
-        *,
-        enabled: Optional[bool] = None,
-        volume: Optional[float] = None,
-        adapter: Optional[ThemeSoundAdapter] = None,
-    ) -> None:
-        cfg = self._config
-        self._config = LiquidRevealConfig(
-            duration_ms=cfg.duration_ms,
-            fps=cfg.fps,
-            reduced_motion=cfg.reduced_motion,
-            sound_enabled=cfg.sound_enabled if enabled is None else bool(enabled),
-            sound_volume=cfg.sound_volume if volume is None else _clamp(float(volume), 0.0, 1.0),
-            edge_highlight=cfg.edge_highlight,
-        )
-        if adapter is not None:
-            self._sound_adapter = adapter
 
     def sync_theme_state(self, theme: ThemeMode) -> None:
         """外部同步受控主题状态（不触发动画）。"""
@@ -786,9 +700,6 @@ class LiquidThemeController(QObject):
         self._animating = True
         self._host.update()
         self.animation_started.emit(previous, target)
-
-        if self._config.sound_enabled and self._config.sound_volume > 0.0:
-            self._sound_adapter.play_reveal(previous, target, self._config.sound_volume)
 
         self._elapsed.start()
         self._timer.start()

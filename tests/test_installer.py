@@ -71,6 +71,35 @@ class InstallerTests(unittest.TestCase):
         self.service = InstallerService(self.payload, search_roots=(self.genesis,), kill_running=False)
         self.create_payload()
 
+    def test_gui_reuses_suite_bindings_and_assets_without_extracting_runner(self):
+        (self.root / "payload").mkdir()
+        bundle = self.root / "payload/XYTD_CAM_Suite.zip"
+        files = ("PyQt5/QtCore.pyd", "PyQt5/Qt5/bin/Qt5Core.dll", "assets/xytd_logo.png")
+        with zipfile.ZipFile(bundle, "w") as archive:
+            for name in files:
+                archive.writestr("_internal/" + name, b"shared")
+            archive.writestr("_internal/python38.dll", b"runtime")
+            archive.writestr("XYTD_Runner.exe", b"runner")
+        with patch.object(app_installer.sys, "_MEIPASS", str(self.root), create=True), \
+                patch.object(os, "add_dll_directory", create=True):
+            app_installer._prepare_gui_runtime()
+            (self.root / files[0]).write_bytes(b"existing")
+            app_installer._prepare_gui_runtime()
+        self.assertEqual((self.root / files[0]).read_bytes(), b"existing")
+        for name in files[1:]:
+            self.assertEqual((self.root / name).read_bytes(), b"shared")
+        self.assertFalse((self.root / "python38.dll").exists())
+        self.assertFalse((self.root / "XYTD_Runner.exe").exists())
+
+    def test_gui_rejects_asset_path_outside_payload_directory(self):
+        (self.root / "payload").mkdir()
+        with zipfile.ZipFile(self.root / "payload/XYTD_CAM_Suite.zip", "w") as archive:
+            archive.writestr("_internal/assets/../extra.dll", b"invalid")
+        with patch.object(app_installer.sys, "_MEIPASS", str(self.root), create=True):
+            with self.assertRaises(ValueError):
+                app_installer._prepare_gui_runtime()
+        self.assertFalse((self.root / "extra.dll").exists())
+
     def create_payload(self, version=b"v1", extra=None):
         with zipfile.ZipFile(self.payload, "w") as bundle:
             for name in ("XYTD_Dock.exe", "XYTD_Runner.exe", "_internal/PyQt5/test.dll"):

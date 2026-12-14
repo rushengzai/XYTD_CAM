@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import shutil
 import sys
@@ -26,7 +27,7 @@ class _InstallerArguments(argparse.ArgumentParser):
 
 
 def _prepare_gui_runtime():
-    """从内嵌套件取 Qt 桌面库，安装包内只保存一份。"""
+    """首次导入界面前释放套件共用的 PyQt5 运行库和图标。"""
     unpacked = getattr(sys, "_MEIPASS", None)
     if not unpacked:
         return None
@@ -34,7 +35,7 @@ def _prepare_gui_runtime():
     with zipfile.ZipFile(root / "payload/XYTD_CAM_Suite.zip") as payload:
         for entry in payload.infolist():
             parts = PurePosixPath(entry.filename).parts
-            if parts[:3] != ("_internal", "PyQt5", "Qt5") or entry.is_dir():
+            if parts[:2] not in (("_internal", "PyQt5"), ("_internal", "assets")) or entry.is_dir():
                 continue
             target = root.joinpath(*parts[1:]).resolve()
             if root not in target.parents or ".." in parts or "\\" in entry.filename:
@@ -43,6 +44,7 @@ def _prepare_gui_runtime():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with payload.open(entry) as source, target.open("xb") as destination:
                     shutil.copyfileobj(source, destination)
+    importlib.invalidate_caches()
     return os.add_dll_directory(str(root / "PyQt5/Qt5/bin")) if os.name == "nt" else None
 
 

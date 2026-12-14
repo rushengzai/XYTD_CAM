@@ -4,14 +4,14 @@
 
 ---
 
-## 1. 当前状态与交付总览（V2.3）
+## 1. 当前状态与交付总览（V2.4）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V2.3`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V2.4`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
 | **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.3.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.4.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.5.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
 | **门禁与测试** | `tests/` 共 **545 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
@@ -20,6 +20,7 @@
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V2.4** | 2026-12-14 | 精简套件与安装器的 Qt 插件和翻译文件，安装向导复用套件内的 PyQt5 运行库与图标，移除未启用的主题音效。 |
 | **V2.3** | 2026-12-14 | 沉镀金面积计算 `V1.12` 修复 `1S` 单面板保留 `GBL`、缺少 `CB` 时无法计算的问题。顶面齐全时只算 `GTL/CT`，其他料号仍检查缺层。 |
 | **V2.2** | 2026-12-14 | **沉镀金面积计算支持单面板自适应（`gold_area` → `V1.11`；其余 15 模块与采集器保持原版不变）**：<br>1. **单/双面按配对自适应（[gold_area.py](src/xytd_cam/modules/gold_area.py)、[contracts.py](src/xytd_cam/ui/contracts.py)）**：`GoldAreaContext` 新增向后兼容字段 `active_sides`；双面板（`gtl+ct` 与 `gbl+cb` 齐备）保持既有口径不变；单面板（仅 `gtl+ct` 或仅 `gbl+cb` 存在，如 `1s43586a0`）仅对实际存在的覆盖膜层做一次隔离拍平填铜（绝不碰线路层），`exposed_area` 填入主面 `layer1`/`mask1` 并将 `layer2=`/`mask2=` 留空；任一面半边残缺或四层全缺仍严格拦截且不回退 `gts`/`gbs`；<br>2. **前端口径同步（[gold_area_window.py](src/xytd_cam/ui/gold_area_window.py)）**：根据 `active_sides` 动态展示单/双面口径提示（如 `PNL · 单面 gtl/ct 开窗`）并更新帮助提示文案；<br>3. **回归验收**：补齐顶面单板、底面单板、大小写保留、8 种半边残缺与四层全缺拦截、单面残留层清理、RPC 往返及 UI 冒烟断言，测试总数 540 → **545 项**全绿。 |
 | **V2.1** | 2026-12-14 | 保留 V2.0 后端的全部性能优化与架构整理，前端恢复 V1.58 原生护眼松绿 QSS 界面及暗夜松林深色主题。 |

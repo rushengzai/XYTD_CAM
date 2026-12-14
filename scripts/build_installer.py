@@ -30,6 +30,21 @@ src = root / 'src'
 assets = [(str(root / 'assets' / name), 'assets') for name in ('xytd_logo.png', 'xytd_logo.ico')]
 icon = str(root / 'assets/xytd_logo.ico')
 excludes = ['tkinter', 'numpy', 'matplotlib']
+
+# Windows Widgets 不使用 WebGL、桌面门户、TUIO 及其专属依赖。
+unused_qt = {
+    'plugins/platforms/qwebgl.dll', 'plugins/platformthemes/qxdgdesktopportal.dll',
+    'plugins/generic/qtuiotouchplugin.dll', 'bin/Qt5DBus.dll', 'bin/Qt5Quick.dll',
+    'bin/Qt5Qml.dll', 'bin/Qt5QmlModels.dll', 'bin/Qt5WebSockets.dll', 'bin/Qt5Network.dll',
+}
+
+def needed(entry):
+    name = entry[0].replace(chr(92), '/')
+    prefix = 'PyQt5/Qt5/'
+    if not name.startswith(prefix):
+        return True
+    relative = name[len(prefix):]
+    return relative not in unused_qt and not relative.startswith('translations/')
 """
 
 _SUITE_SPEC = _SHARED + """
@@ -61,7 +76,8 @@ def make_exe(name, entry_point, console):
 
 dock = make_exe('XYTD_Dock', 'app_dock', False)
 runner = make_exe('XYTD_Runner', 'app_runner', True)
-suite = COLLECT(dock, runner, a.binaries, a.datas, name='XYTD_CAM_Suite', upx=False)
+suite = COLLECT(dock, runner, list(filter(needed, a.binaries)), list(filter(needed, a.datas)),
+                name='XYTD_CAM_Suite', upx=False)
 """
 
 _SETUP_SPEC = _SHARED + f"""
@@ -75,12 +91,13 @@ def in_payload(entry):
     name, path, _ = entry
     name = name.replace(chr(92), '/')
     shared = shared_runtime / name
-    return name.startswith('PyQt5/Qt5/') and shared.is_file() and cmp(path, shared, shallow=False)
+    # 保留 sip，让 PyInstaller 启动钩子在解压共享库前即可定位 PyQt5 目录。
+    return name.startswith(('PyQt5/Qt', 'assets/')) and shared.is_file() and cmp(path, shared, shallow=False)
 
 # Qt 文件已经在完整载荷中，由安装入口在显示向导前释放。
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [entry for entry in a.binaries if not in_payload(entry)],
-          [entry for entry in a.datas if not in_payload(entry)], [],
+exe = EXE(pyz, a.scripts, [entry for entry in a.binaries if needed(entry) and not in_payload(entry)],
+          [entry for entry in a.datas if needed(entry) and not in_payload(entry)], [],
           name={SETUP!r}, console=False, uac_admin=True, icon=icon, upx=False)
 """
 
