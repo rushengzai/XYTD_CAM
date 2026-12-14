@@ -3,7 +3,7 @@ import unittest
 from dataclasses import make_dataclass
 from unittest.mock import Mock
 
-from xytd_cam.core.rpc_bridge import _LineCheckProxy
+from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import (
     RPC_PROTOCOL_VERSION, _DATACLASSES, decode_request, decode_response, decode_value,
     encode_request, encode_response, encode_value,
@@ -12,6 +12,19 @@ from xytd_cam.ui import contracts as dto
 
 
 class RpcCodecTests(unittest.TestCase):
+    def test_lazy_hints_reused_and_checked(self):
+        from xytd_cam.core import rpc_codec as codec
+        from unittest.mock import patch
+        data = encode_value(dto.LayerMeta("gtl"))
+        with patch.dict(codec._HINTS_CACHE, clear=True), patch.object(
+            codec, "get_type_hints", wraps=codec.get_type_hints
+        ) as resolve:
+            self.assertEqual(decode_value(data), dto.LayerMeta("gtl"))
+            data["fields"]["name"] = 42
+            with self.assertRaises(ValueError):
+                decode_value(data)
+            resolve.assert_called_once_with(dto.LayerMeta, vars(dto))
+
     def test_all_tool_dataclasses_survive_json_round_trip(self):
         layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
         job, step, directory = "工单", "pnl", "D:/导出"
@@ -59,7 +72,7 @@ class RpcCodecTests(unittest.TestCase):
             dto.GoldAreaRequest(job, step),
             dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
             dto.NetlistCompareContext(job, "EDIT", ("ORIG", "EDIT")),
-            dto.NetlistCompareRequest(job, ver="1.2"),
+            dto.NetlistCompareRequest(job),
             dto.NetlistCompareResult(True, job, ("已跳过 gko",), "已打开对比窗口"),
             slot_layer, slot_tool,
             dto.SlotAddOneContext(job, step, (step,), (slot_layer,), ("drl",)),
@@ -152,11 +165,25 @@ class RpcCodecTests(unittest.TestCase):
         place = decoded.place
         self.assertEqual((place.job, place.step, place.size_mm, place.span_mm), ("", "", "", ""))
 
+    def test_legacy_and_nested_tool_fields(self):
+        for value, name in ((dto.LineCheckResult(True, "edit"), "report_path"),
+                            (dto.NetlistCompareRequest("job"), "ver")):
+            data = encode_value(value)
+            data["fields"][name] = "old"
+            self.assertEqual(decode_value(data), value)
+        context = dto.EndholeContext("job", "pnl", tools_by_layer=(("f01", (120.0, 300.0)),))
+        self.assertEqual(decode_value(encode_value(context)), context)
+        for pair in (("f01",), ("f01", (True,)), (1, (300,))):
+            data = encode_value(context)
+            data["fields"]["tools_by_layer"] = encode_value((pair,))
+            with self.assertRaises(ValueError):
+                decode_value(data)
+
     def test_line_check_proxy_forwards_close_results(self):
         bridge = Mock()
-        proxy = _LineCheckProxy("line_check", bridge)
-        self.assertIsNone(proxy.close_results("JobX", "edit"))
-        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"))
+        proxy = create_rpc_service("line_check", bridge)
+        self.assertIs(proxy.close_results("JobX", "edit"), bridge.call.return_value)
+        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"), {})
 
     def test_rejects_damaged_fields_and_tagged_values(self):
         for value in (

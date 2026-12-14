@@ -6,9 +6,9 @@ import logging
 import math
 from typing import Iterable, Optional, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.ui.contracts import (
-    EndholeContext, EndholePlacement, EndholeRequest, EndholeResult, EndholeServiceProtocol,
+    EndholeContext, EndholePlacement, EndholeRequest, EndholeResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,13 +37,7 @@ def calculate_placements(tool_sizes_um: Iterable[float], start_x: float = 20.0,
     return tuple(placements)
 
 
-class EndholeService(EndholeServiceProtocol):
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class EndholeService(StepService):
     def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
         info = self._client.do_info(f"-t layer -e {job}/{step}/{drill_layer} -d TOOL -o break_sr", units="mm")
         values = info.get("gTOOLdrill_size")
@@ -59,7 +53,15 @@ class EndholeService(EndholeServiceProtocol):
     def load_context(self) -> EndholeContext:
         client = self._client
         job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的加尾孔工单和 Step。")
-        return EndholeContext(job, step, client.list_steps(job), client.list_layers(job))
+        steps, layers = client.list_steps(job), client.list_layers(job)
+        tables = []
+        for layer in layers:
+            if layer.layer_type == "drill":
+                try:
+                    tables.append((layer.name, self.load_tools(job, step, layer.name)))
+                except (OSError, RuntimeError, ValueError):
+                    logger.warning("预读 %s 刀具失败，选层时重试", layer.name, exc_info=True)
+        return EndholeContext(job, step, steps, layers, tools_by_layer=tuple(tables))
 
     def apply(self, request: EndholeRequest) -> EndholeResult:
         job, step, layer = request.job.strip(), request.step.strip(), request.drill_layer.strip()

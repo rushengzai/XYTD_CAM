@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import locale
 import logging
 import os
@@ -29,10 +30,6 @@ _NON_INTERACTIVE_COMMANDS = frozenset({
 })
 
 
-def _default_genesis_log_dir() -> Path:
-    return Path(os.environ.get("XYTD_GENESIS_LOG_DIR") or "C:/tmp")
-
-
 def _default_genesis_log_dirs() -> Tuple[Path, ...]:
     env_dir = (os.environ.get("XYTD_GENESIS_LOG_DIR") or "").strip()
     if env_dir:
@@ -55,38 +52,64 @@ def _genesis_log_prefix(name: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+_LOG_CACHE = {}
+
+
+def _log_signature(path):
+    stat = os.stat(path)
+    return stat.st_mtime_ns, stat.st_size
+
+
 def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str:
     """发现最新活跃 Genesis 日志，取其同进程前缀至多 2 个文件截尾拼接。"""
-    if log_dir is None or not log_dir.is_dir():
+    if log_dir is None:
         return ""
-    entries: List[Tuple[Path, float, int]] = []
+    entries = []
     try:
-        for path in log_dir.iterdir():
-            if not path.is_file() or not path.name.startswith("log-genflex"):
-                continue
+        key = os.path.normcase(os.path.abspath(str(log_dir))), max_age_sec
+        stamp = log_dir.stat().st_mtime_ns
+        cached = _LOG_CACHE.get(key)
+        # 其他会话向已有文件追加时目录时间可能不变，定期重选最新进程。
+        if cached and cached[0] == stamp and time.monotonic() < cached[3]:
+            _, signatures, text, _ = cached
             try:
-                stat = path.stat()
+                if (time.time() - signatures[-1][1][0] / 1e9 <= max_age_sec
+                        and all(_log_signature(path) == sig for path, sig in signatures)):
+                    return text
             except OSError:
-                continue
-            entries.append((path, stat.st_mtime, stat.st_size))
+                pass
+        with os.scandir(log_dir) as directory:
+            for entry in directory:
+                if not entry.name.startswith("log-genflex"):
+                    continue
+                try:
+                    if entry.is_file():
+                        stat = entry.stat()
+                        entries.append((entry, stat.st_mtime, stat.st_size))
+                except OSError:
+                    continue
     except OSError:
         return ""
     if not entries:
         return ""
     latest = max(entries, key=lambda item: item[1])
-    if time.time() - latest[1] > max_age_sec or latest[2] == 0:
+    if time.time() - latest[1] > max_age_sec:
         return ""
     prefix = _genesis_log_prefix(latest[0].name)
     if prefix is None:
         return ""
-    same_prefix = sorted(
-        (item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
-        key=lambda item: item[1],
-    )
+    selected = sorted((item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
+                      key=lambda item: item[1])[-2:]
+    # 最新文件为空时只缓存其签名，不回读上一段日志。
+    if not latest[2]:
+        selected = [latest]
     chunks: List[str] = []
-    for path, _, size in same_prefix[-2:]:
+    for path, _, size in selected:
+        if not size:
+            chunks.append("")
+            continue
         try:
-            with open(path, "rb") as handle:
+            with open(path.path, "rb") as handle:
                 handle.seek(max(0, size - 262144))
                 data = handle.read(262144)
         except OSError:
@@ -95,20 +118,28 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
             chunks.append(data.decode("utf-8"))
         except UnicodeDecodeError:
             chunks.append(data.decode("latin1"))
-    return "".join(chunks)
+    text = "".join(chunks)
+    if len(chunks) == len(selected):
+        signatures = [(entry.path, (entry.stat().st_mtime_ns, size)) for entry, _, size in selected]
+        if len(_LOG_CACHE) >= 32:
+            _LOG_CACHE.clear()
+        _LOG_CACHE[key] = stamp, signatures, text, time.monotonic() + 1.0
+    return text
 
 
 def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
-    match = re.search(r"\((-?\d+)\)\s*$", body)
+    match = _GROUP.search(body)
     group_id = int(match.group(1)) if match else -1
     head = body[:match.start()] if match else body
     head = head.strip()
     if not head:
         return None
-    name = re.split(r"[,\s]", head, maxsplit=1)[0]
+    name = _NAME.split(head, maxsplit=1)[0]
     if not name:
         return None
     params: Dict[str, str] = {}
+    if name not in ("open_entity", "set_group", "close_job"):
+        return name, group_id, params
     for part in head.split(",")[1:]:
         key, separator, value = part.partition("=")
         if separator:
@@ -116,25 +147,39 @@ def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
     return name, group_id, params
 
 
+_GROUP = re.compile(r"\((-?\d+)\)\s*$")
+_NAME = re.compile(r"[,\s]")
+_COMMAND = re.compile(re.escape("***********COMMAND") + r"[^\n]*\n\s*([^\r\n]+)")
+_WORD = re.compile(r"""'([^']*)'|"([^"]*)"|([^\s'"]+)""")
+
+
+def _split_words(value: str) -> List[str]:
+    if not any(c in value for c in "'\"\\"):
+        return value.split()
+    if "\\" in value:
+        return shlex.split(value)
+    words = []
+    end = 0
+    for match in _WORD.finditer(value):
+        gap = value[end:match.start()]
+        if (words and not gap) or gap.strip():
+            return shlex.split(value)
+        words.append(match[match.lastindex])
+        end = match.end()
+    return shlex.split(value) if value[end:].strip() else words
+
+
+@lru_cache(maxsize=2)
 def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
     """从 Genesis 活跃日志重建最近未关闭的 (job, step)。"""
     open_groups: Dict[int, Tuple[str, str]] = {}
     pending_opened: Optional[Tuple[str, str]] = None
     last_active: Optional[Tuple[str, str]] = None
 
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        if not line.startswith("***********COMMAND"):
+    for event in _COMMAND.finditer(text):
+        if event.start() and text[event.start() - 1] not in "\r\n":
             continue
-        body = ""
-        for candidate in lines[index + 1:]:
-            candidate = candidate.strip()
-            if candidate:
-                body = candidate
-                break
-        if not body:
-            continue
-        parsed = _parse_command_body(body)
+        parsed = _parse_command_body(event[1])
         if parsed is None:
             continue
         name, group_id, params = parsed
@@ -207,7 +252,7 @@ def parse_csh_info(text: str) -> Info:
             continue
         key, value = match.groups()
         if value.startswith("(") and value.endswith(")"):
-            result[key] = shlex.split(value[1:-1])
+            result[key] = _split_words(value[1:-1])
         elif len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
             result[key] = value[1:-1]
         else:
@@ -549,6 +594,16 @@ class GenesisClient:
     def exists(self, entity_type: str, entity: str) -> bool:
         return self.do_info(f"-t {entity_type} -e {entity} -d EXISTS", units="mm").get("gEXISTS") == "yes"
 
+    def resolve_step_context(self, job: str, step: str, *, preferred: str = "", strict=False):
+        try:
+            steps = self.list_steps(job) or (step,)
+        except (OSError, RuntimeError, ValueError):
+            if strict:
+                raise
+            steps = (step,)
+        names = {s.casefold(): s for s in steps}
+        return names.get(preferred.casefold(), names.get(step.casefold(), step)), steps
+
     def list_steps(self, job: str) -> Tuple[str, ...]:
         values = self.do_info(f"-t job -e {job} -d STEPS_LIST", units="mm").get("gSTEPS_LIST")
         if isinstance(values, str):
@@ -626,7 +681,7 @@ class GenesisClient:
         return steps
 
     def list_layers(self, job: str) -> Tuple[LayerMeta, ...]:
-        matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW", units="mm")
+        matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
         names = matrix.get("gROWname")
         if not isinstance(names, list):
             raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
@@ -642,6 +697,32 @@ class GenesisClient:
                       field("gROWlayer_type", i, "document"), field("gROWside", i, "none"))
             for i, name in enumerate(names) if name.strip()
         )
+
+    @contextmanager
+    def cleanup_new_layers_scope(self, job, *, baseline=None, notes=None):
+        before = baseline if baseline is not None else {layer.name.lower() for layer in self.list_layers(job)}
+        try:
+            yield before
+        finally:
+            result = GenesisClient.cleanup_new_layers(self, job, before, label="图层")
+            if notes is not None:
+                notes.extend(result)
+
+    def cleanup_new_layers(self, job, before, label="临时层") -> List[str]:
+        try:
+            after = [layer.name.strip() for layer in self.list_layers(job)]
+        except (OSError, RuntimeError, ValueError):
+            logger.warning("无法复核矩阵图层，跳过临时层清理", exc_info=True)
+            return []
+        new_layers = [name for name in after if name and name.lower() not in before and name.lower() != "matrix"]
+        if not new_layers:
+            return []
+        errors = self.delete_layers_quietly(new_layers, known_existing=after)
+        note = f"已清理本次新增{label}：{'、'.join(new_layers)}"
+        if errors:
+            note += "（部分失败：" + "；".join(errors) + "）"
+        logger.info("%s", note)
+        return [note]
 
     def delete_layers_quietly(self, layers: Iterable[str], *,
                               known_existing: Optional[Iterable[str]] = None) -> List[str]:
@@ -761,3 +842,33 @@ class GenesisClient:
             return _read_genesis_text(path)
         finally:
             path.unlink(missing_ok=True)
+
+
+class StepService:
+    def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None):
+        self._client, self._job, self._step = client, job, step
+
+
+class ExportService(StepService):
+    def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
+                 export_root: Optional[str] = None):
+        super().__init__(client, job, step)
+        self._export_root = export_root
+
+    def _work_layer(self, name: str) -> None:
+        self._client.checked_com("display_layer", number=1, name=name, display="yes")
+        self._client.checked_com("work_layer", name=name)
+
+    def _cleanup(self, errors, label, action, *args, **kwargs) -> bool:
+        try:
+            action(*args, **kwargs)
+            return True
+        except Exception as exc:
+            logging.getLogger(type(self).__module__).exception("%s 收尾失败：%s", self._format, label)
+            errors.append(f"{label}：{exc}")
+            return False
+
+    def _export_context(self, directory):
+        client = self._client
+        job, step = client.resolve_context(self._job, self._step, error_message=f"未提供有效的 {self._format} 工单和 Step。")
+        return job, step, client.list_steps(job), client.list_layers(job), directory(job, self._export_root)

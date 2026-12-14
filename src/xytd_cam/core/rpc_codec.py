@@ -1,39 +1,20 @@
 """Genesis RPC 的版本信封与类型编解码。"""
 
 import json
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, fields, is_dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, get_args, get_origin, get_type_hints
 
 from xytd_cam.ui import contracts
 
 RPC_PROTOCOL_VERSION = 1
 
+_HINTS_CACHE = {}
+_LOCAL_TYPES = ("_", "Dock", "GenesisConnection", "Install", "Recorder")
 _DATACLASSES = {
-    cls.__name__: cls for cls in (
-        contracts.LayerMeta,
-        contracts.MakeDwgContext, contracts.MakeDwgRequest, contracts.MakeDwgResult,
-        contracts.MakeDwgExportRequest, contracts.MakeDwgExportResult,
-        contracts.FengbianLayerStatus, contracts.FengbianContext, contracts.FengbianRequest, contracts.FengbianResult,
-        contracts.OutputTgzContext, contracts.OutputTgzRequest, contracts.OutputTgzResult,
-        contracts.DxfLayerOption, contracts.OutputDxfContext, contracts.OutputDxfRequest, contracts.OutputDxfResult,
-        contracts.GerberLayerOption, contracts.NetlistMismatchGroup, contracts.NetlistCompareReport,
-        contracts.OutputGerberContext, contracts.OutputGerberRequest, contracts.OutputGerberResult,
-        contracts.OutputDrlContext, contracts.OutputDrlRequest, contracts.OutputDrlResult,
-        contracts.EndholePlacement, contracts.EndholeContext, contracts.EndholeRequest, contracts.EndholeResult,
-        contracts.AlignFrameLine, contracts.AlignFrameContext, contracts.AlignFrameRequest, contracts.AlignFrameResult,
-        contracts.MarkSmtCorner, contracts.MarkSmtLayerTarget,
-        contracts.AddMarkSmtContext, contracts.AddMarkSmtRequest, contracts.AddMarkSmtResult,
-        contracts.StretchEdgeContext, contracts.StretchEdgeRequest, contracts.StretchEdgeResult,
-        contracts.GoldAreaContext, contracts.GoldAreaRequest, contracts.GoldAreaResult,
-        contracts.NetlistCompareContext, contracts.NetlistCompareRequest, contracts.NetlistCompareResult,
-        contracts.SlotLayerInfo, contracts.SlotTool,
-        contracts.SlotAddOneContext, contracts.SlotAddOneRequest, contracts.SlotAddOneResult,
-        contracts.DeleteDupHoleContext, contracts.DeleteDupHoleRequest, contracts.DeleteDupHoleResult,
-        contracts.LineCheckContext, contracts.LineCheckRequest, contracts.LineCheckResult,
-        contracts.LineCheckPlace, contracts.LineCheckLocateRequest, contracts.LineCheckLocateResult,
-    )
+    name: cls for name, cls in vars(contracts).items()
+    if isinstance(cls, type) and cls.__module__ == contracts.__name__
+    and is_dataclass(cls) and not name.startswith(_LOCAL_TYPES)
 }
-_FIELD_TYPES = {cls: get_type_hints(cls) for cls in _DATACLASSES.values()}
 _SCALARS = (type(None), bool, int, float, str)
 _TAGS = {"__tuple__", "__dc__", "__dict__"}
 
@@ -60,7 +41,11 @@ def encode_value(value: object) -> Any:
 def _matches_type(value: object, expected: Any) -> bool:
     origin = get_origin(expected)
     if origin is tuple:
-        item_type, _ = get_args(expected)
+        args = get_args(expected)
+        if args[-1] is not Ellipsis:
+            return type(value) is tuple and len(value) == len(args) and all(
+                _matches_type(item, kind) for item, kind in zip(value, args))
+        item_type = args[0]
         return type(value) is tuple and all(_matches_type(item, item_type) for item in value)
     if origin is Union:
         return any(_matches_type(value, choice) for choice in get_args(expected))
@@ -78,19 +63,23 @@ def _decode_dataclass(data: dict) -> object:
     if data.keys() != {"__dc__", "fields"} or type(payload) is not dict:
         raise ValueError(f"{name} 的 RPC 字段格式错误。")
 
-    cls_fields = fields(cls)
-    field_names = {field.name for field in cls_fields}
-    if payload.keys() - field_names:
+    # V1.58 之前的信封可能带有这两个已停用的字符串字段。
+    legacy = {"LineCheckResult": "report_path", "NetlistCompareRequest": "ver"}.get(name)
+    if legacy in payload and type(payload[legacy]) is str:
+        payload = {key: value for key, value in payload.items() if key != legacy}
+    if cls not in _HINTS_CACHE:
+        _HINTS_CACHE[cls] = get_type_hints(cls, vars(contracts))
+    hints = _HINTS_CACHE[cls]
+    if payload.keys() - hints.keys():
         raise ValueError(f"{name} 含有未知 RPC 字段。")
-    values = {}
-    for field in cls_fields:
-        if field.name in payload:
-            value = decode_value(payload[field.name])
-            if not _matches_type(value, _FIELD_TYPES[cls][field.name]):
-                raise ValueError(f"{name}.{field.name} 的 RPC 字段类型错误。")
-            values[field.name] = value
+    values = {key: decode_value(raw) for key, raw in payload.items()}
+    for field in fields(cls):
+        key = field.name
+        if key in values:
+            if not _matches_type(values[key], hints[key]):
+                raise ValueError(f"{name}.{key} 的 RPC 字段类型错误。")
         elif field.default is MISSING and field.default_factory is MISSING:
-            raise ValueError(f"{name} 缺少必填 RPC 字段 {field.name}。")
+            raise ValueError(f"{name} 缺少必填 RPC 字段 {key}。")
     return cls(**values)
 
 
@@ -137,6 +126,10 @@ def _invalid_constant(value: str) -> None:
     raise ValueError(f"RPC JSON 含有非法数值：{value}")
 
 
+def _write_envelope(**data) -> str:
+    return json.dumps({"version": RPC_PROTOCOL_VERSION, **data}, ensure_ascii=False, allow_nan=False)
+
+
 def _read_envelope(text: str) -> dict:
     data = json.loads(text, parse_constant=_invalid_constant)
     if type(data) is not dict:
@@ -152,11 +145,8 @@ def encode_request(
 ) -> str:
     if kwargs is not None and any(type(key) is not str for key in kwargs):
         raise ValueError("RPC 请求的关键字参数名必须为字符串。")
-    return json.dumps({
-        "version": RPC_PROTOCOL_VERSION, "tool_id": tool_id, "action": action,
-        "args": [encode_value(value) for value in args],
-        "kwargs": {key: encode_value(value) for key, value in (kwargs or {}).items()},
-    }, ensure_ascii=False, allow_nan=False)
+    return _write_envelope(tool_id=tool_id, action=action, args=[encode_value(value) for value in args],
+                           kwargs={key: encode_value(value) for key, value in (kwargs or {}).items()})
 
 
 def decode_request(text: str) -> Tuple[str, str, Tuple[object, ...], Dict[str, object]]:
@@ -175,12 +165,9 @@ def decode_request(text: str) -> Tuple[str, str, Tuple[object, ...], Dict[str, o
 
 
 def encode_response(ok: bool, result: object = None, error_type: str = "", message: str = "") -> str:
-    data = {"version": RPC_PROTOCOL_VERSION, "ok": ok}
     if ok:
-        data["result"] = encode_value(result)
-    else:
-        data.update(error_type=error_type, message=message)
-    return json.dumps(data, ensure_ascii=False, allow_nan=False)
+        return _write_envelope(ok=ok, result=encode_value(result))
+    return _write_envelope(ok=ok, error_type=error_type, message=message)
 
 
 def decode_response(text: str) -> Tuple[bool, object, str, str]:

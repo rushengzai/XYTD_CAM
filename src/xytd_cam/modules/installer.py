@@ -17,7 +17,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Optional, Sequence, Tuple
 
 from xytd_cam.core.gateway_client import GENESIS_ROOTS, INSTALL_CONFIG_NAME, read_install_config
-from xytd_cam.ui.contracts import InstallerContext, InstallerServiceProtocol, InstallRequest, InstallResult
+from xytd_cam.ui.contracts import InstallerContext, InstallRequest, InstallResult
 from xytd_cam.ui.tokens import APP_VERSION
 
 CSH_FILENAME = "xytd_dock.csh"
@@ -257,7 +257,7 @@ def _stop_dock(install_dir: Path) -> None:
             kernel.CloseHandle(handle)
 
 
-class InstallerService(InstallerServiceProtocol):
+class InstallerService:
     def __init__(self, payload_zip: Optional[Path] = None, search_roots: Sequence[Path] = (),
                  kill_running: bool = True) -> None:
         self._payload_zip = payload_zip

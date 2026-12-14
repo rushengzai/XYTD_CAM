@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
-    AlignFrameContext, AlignFrameLine, AlignFrameRequest, AlignFrameResult, AlignFrameServiceProtocol, LayerMeta,
+    AlignFrameContext, AlignFrameLine, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,7 @@ def _as_list(value: Optional[object]) -> List[str]:
     return [value] if isinstance(value, str) and value else []
 
 
-class AlignFrameService(AlignFrameServiceProtocol):
+class AlignFrameService:
     def __init__(self, client: GenesisClient) -> None:
         self._client = client
         self._job: Optional[str] = None
@@ -225,7 +225,14 @@ class AlignFrameService(AlignFrameServiceProtocol):
             if name in seen or not (allow_spec or allow_break):
                 continue
             seen.add(name)
-            features = self._read_text_features(f"{job}/{step}/{layer.name}")
+            entity = f"{job}/{step}/{layer.name}"
+            try:
+                hist = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
+                if hist.get("gFEAT_HISTtext") == "0":
+                    continue
+            except (RuntimeError, OSError, ValueError):
+                logger.debug("无法预判文字层 %s", entity, exc_info=True)
+            features = self._read_text_features(entity)
             if not features:
                 continue
             if allow_spec:
@@ -240,11 +247,11 @@ class AlignFrameService(AlignFrameServiceProtocol):
         return text_by_layer, tuple(spec_layers), tuple(break_layers), sample
 
     def _inspect(
-        self, job: str, step: str, frame_layer: str,
+        self, job: str, step: str, frame_layer: str, request=None,
     ) -> Tuple[AlignFrameContext, Optional[_Bounds], Dict[str, Tuple[_TextFeature, ...]]]:
         client = self._client
         layers = client.list_layers(job)
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         context = AlignFrameContext(job, step, frame_layer, frame_layer in {layer.name for layer in layers},
                                     board_layer_count=sum(layer.context == "board" for layer in layers),
                                     steps=steps)
@@ -273,6 +280,10 @@ class AlignFrameService(AlignFrameServiceProtocol):
         if "pnl" not in step.lower():
             warning = f"当前 Step（{step}）名称不含 pnl，请确认是否需要在此 Step 执行模板框对齐。"
         pcs = self._count_step_pcs(job, step)
+        if request is not None:
+            layers = tuple(item for item in layers if
+                           (request.update_spec_text and item.context == "board") or
+                           (request.break_top_text and item.name.lower() in _BREAK_LAYERS))
         text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(job, step, layers)
         context = replace(context, template_height=round(template_ymax - profile.ymin, 6),
                           template_ymax=template_ymax, delta_y=delta_y, ready=True, already_aligned=aligned,
@@ -285,27 +296,15 @@ class AlignFrameService(AlignFrameServiceProtocol):
         job = self._job or ""
         target_step = step.strip() if step else ""
         try:
-            if target_step:
-                if not job:
-                    job, _ = self._client.resolve_context()
-                    self._job = job
-                context, _, _ = self._inspect(job, target_step, _LAYER)
-                return context
-            job, current_step = self._client.resolve_context()
-            self._job = job
-            target_step = current_step
-            context, _, _ = self._inspect(job, current_step, _LAYER)
-            return context
+            if not job or not target_step:
+                job, current_step = self._client.resolve_context()
+                self._job = job
+                target_step = target_step or current_step
+            return self._inspect(job, target_step, _LAYER)[0]
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取模板框对齐条件失败")
             return AlignFrameContext(job, target_step, error_message=str(exc))
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _selection_box(self, entity: str, profile: _Bounds, context: AlignFrameContext) -> Tuple[str, str, str, str]:
         try:
@@ -493,7 +492,7 @@ class AlignFrameService(AlignFrameServiceProtocol):
         stretched = 0
         progress = _TextProgress()
         try:
-            context, profile, text_by_layer = self._inspect(job, step, layer)
+            context, profile, text_by_layer = self._inspect(job, step, layer, request)
             if profile is None or not context.ready:
                 return AlignFrameResult(False, message=context.error_message)
             need_align = not context.already_aligned

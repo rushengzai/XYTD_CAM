@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ast
 import os
 import re
@@ -41,37 +42,26 @@ def read_pe_subsystem(path: Path) -> int:
     return struct.unpack_from("<H", data, e_lfanew + 4 + 20 + 68)[0]
 
 
+def _assignments(tree):
+    return {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+            for target in node.targets if isinstance(target, ast.Name)}
+
+
 def _read_tokens(root: Path) -> Tuple[str, str, Dict[str, str]]:
-    """用 ast 解析 tokens.py，零 GUI 导入，返回 (APP_VERSION, RECORDER_VERSION, MODULE_VERSIONS)。"""
     path = root / "src" / "xytd_cam" / "ui" / "tokens.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    app_version = rec_version = None
-    module_versions: Dict[str, str] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if not isinstance(target, ast.Name):
-                continue
-            if target.id == "APP_VERSION":
-                app_version = ast.literal_eval(node.value)
-            elif target.id == "RECORDER_VERSION":
-                rec_version = ast.literal_eval(node.value)
-            elif target.id == "MODULE_VERSIONS":
-                module_versions = ast.literal_eval(node.value)
-    if app_version is None or rec_version is None:
+    values = _assignments(ast.parse(path.read_bytes()))
+    if not {"APP_VERSION", "RECORDER_VERSION"} <= values.keys():
         raise ValueError("tokens.py 缺少 APP_VERSION 或 RECORDER_VERSION。")
-    return app_version, rec_version, module_versions
+    app, recorder = (ast.literal_eval(values[key]) for key in ("APP_VERSION", "RECORDER_VERSION"))
+    if app is None or recorder is None:
+        raise ValueError("版本不能为空。")
+    modules = ast.literal_eval(values["MODULE_VERSIONS"]) if "MODULE_VERSIONS" in values else {}
+    return app, recorder, modules
 
 
 def check_forbidden_terms(root: Path) -> CheckResult:
-    offenders = []
-    for path in (root / "src").rglob("*.py"):
-        if FORBIDDEN in path.read_text(encoding="utf-8"):
-            offenders.append(str(path.relative_to(root)))
-    design = root / "design.md"
-    if design.exists() and FORBIDDEN in design.read_text(encoding="utf-8"):
-        offenders.append("design.md")
+    sources = [*(root / "src").rglob("*.py"), root / "design.md"]
+    offenders = [str(p.relative_to(root)) for p in sources if p.exists() and FORBIDDEN in p.read_text("utf-8")]
     if offenders:
         return CheckResult("forbidden_terms", False, "发现禁用词：" + "、".join(offenders))
     return CheckResult("forbidden_terms", True, "src/**/*.py 与 design.md 无禁用词")
@@ -83,16 +73,11 @@ def check_version_sync(root: Path) -> CheckResult:
     except (OSError, ValueError, SyntaxError) as exc:
         return CheckResult("version_sync", False, f"读取 tokens.py 失败：{exc}")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    missing = []
+    artifacts = (f"XYTD_CAM_Setup_{app_version}.exe", f"XYTD_Recorder_{rec_version}.exe")
+    missing = [name for name in artifacts if name not in readme]
     if app_version not in readme:
         missing.append(f"套件版本 {app_version}")
-    if f"XYTD_CAM_Setup_{app_version}.exe" not in readme:
-        missing.append(f"XYTD_CAM_Setup_{app_version}.exe")
-    if f"XYTD_Recorder_{rec_version}.exe" not in readme:
-        missing.append(f"XYTD_Recorder_{rec_version}.exe")
-    for tool_id, version in module_versions.items():
-        if version not in readme:
-            missing.append(f"{tool_id}={version}")
+    missing.extend(f"{tool}={version}" for tool, version in module_versions.items() if version not in readme)
     if missing:
         return CheckResult("version_sync", False, "README.md 缺失：" + "、".join(missing))
     return CheckResult("version_sync", True, f"README.md 与 tokens.py 版本一致（{app_version}）")
@@ -116,18 +101,49 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
 
 def check_import_cycles(root: Path) -> CheckResult:
     pairs = discover_import_pairs(root)
-    failures = []
-    for ui_mod, biz_mod in pairs:
-        for first, second in ((ui_mod, biz_mod), (biz_mod, ui_mod)):
-            try:
-                proc = _run([sys.executable, "-c", f"import {first}, {second}"], root, timeout=60)
-            except subprocess.TimeoutExpired:
-                failures.append(f"{first},{second} 导入超时")
-                continue
-            if proc.returncode != 0:
-                failures.append(f"{first},{second}：{(proc.stderr or '').strip()[-200:]}")
-    if failures:
-        return CheckResult("import_cycles", False, "；".join(failures))
+    graph = {}
+    src = root / "src"
+    for path in (src / "xytd_cam").rglob("*.py"):
+        name = ".".join(path.relative_to(src).with_suffix("").parts)
+        edges = graph[name] = set()
+        for node in ast.parse(path.read_text("utf-8")).body:
+            if isinstance(node, ast.ImportFrom):
+                parent = resolve_name("." * node.level + (node.module or ""), name.rpartition(".")[0])
+                edges.add(parent)
+                edges.update(parent + "." + item.name for item in node.names)
+            elif isinstance(node, ast.Import):
+                edges.update(item.name for item in node.names)
+    visited, active = set(), []
+
+    def visit(name):
+        if name in active:
+            raise ValueError(" -> ".join(active[active.index(name):] + [name]))
+        if name in visited:
+            return
+        active.append(name)
+        for dependency in graph[name].intersection(graph):
+            visit(dependency)
+        active.pop()
+        visited.add(name)
+
+    code = """
+import importlib, sys
+pairs = %r
+for order in (pairs, [pair[::-1] for pair in pairs]):
+    for pair in order:
+        for name in pair:
+            sys.modules.pop(name, None)
+        for name in pair:
+            importlib.import_module(name)
+""" % (pairs,)
+    try:
+        for name in graph:
+            visit(name)
+        proc = _run([sys.executable, "-c", code], root, timeout=60)
+        if proc.returncode:
+            return CheckResult("import_cycles", False, proc.stderr[-500:])
+    except (ValueError, subprocess.TimeoutExpired) as exc:
+        return CheckResult("import_cycles", False, str(exc))
     return CheckResult("import_cycles", True, f"{len(pairs)} 对前后端模块正反导入无循环依赖")
 
 
@@ -144,21 +160,10 @@ def _suite_spec_text(node: ast.AST) -> str:
 
 def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
     tree = ast.parse(path.read_bytes(), filename=str(path))
-    spec_value = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "_SUITE_SPEC" for target in node.targets
-        ):
-            spec_value = node.value
-    if spec_value is None:
+    spec = _assignments(tree).get("_SUITE_SPEC")
+    if spec is None:
         raise ValueError("缺少 _SUITE_SPEC 赋值")
-
-    spec = ast.parse(_suite_spec_text(spec_value))
-    assignments = {
-        target.id: node.value
-        for node in spec.body if isinstance(node, ast.Assign)
-        for target in node.targets if isinstance(target, ast.Name)
-    }
+    assignments = _assignments(ast.parse(_suite_spec_text(spec)))
     hiddenimports = {}
     for group in ("ui", "modules", "core"):
         value = assignments.get(group)
@@ -181,20 +186,17 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
 
     package = root / "src" / "xytd_cam"
     exclusions = {
-        "ui": {"__init__", "contracts", "installer_window", "recorder_window"},
+        "ui": {"__init__", "contracts", "preview", "installer_window", "recorder_window"},
         "modules": {"__init__", "installer", "recorder"},
         "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
     for group, listed in hiddenimports.items():
         existing = {path.stem for path in (package / group).glob("*.py") if path.is_file()}
-        if group in exclusions:
-            missing = existing - exclusions[group] - listed
-            if missing:
-                failures.append(f"{group} 缺失项：{', '.join(sorted(missing))}")
-        stale = listed - existing
-        if stale:
-            failures.append(f"{group} 多余项（无对应源码）：{', '.join(sorted(stale))}")
+        for label, names in (("缺失项", existing - exclusions[group] - listed),
+                             ("多余项（无对应源码）", listed - existing)):
+            if names:
+                failures.append(f"{group} {label}：{', '.join(sorted(names))}")
     if failures:
         return CheckResult("hiddenimports_sync", False, f"请修正 {target}\n" + "\n".join(failures))
     return CheckResult("hiddenimports_sync", True, "套件 hiddenimports 清单与源码一致")
@@ -241,47 +243,23 @@ def check_readme_links(root: Path) -> CheckResult:
 def check_rpc_contracts_sync(root: Path) -> CheckResult:
     code = """
 import sys
-from typing import Protocol
-
-from xytd_cam.app_runner import _TOOLS
-from xytd_cam.core.rpc_bridge import _PROXY_TYPES
-from xytd_cam.ui import contracts
+from xytd_cam.core.rpc_bridge import create_rpc_service
+from xytd_cam.modules.dock import TOOLS
+from xytd_cam.ui.contracts import TOOL_SPECS
 
 failures = []
-for tool_id in sorted(_TOOLS.keys() - _PROXY_TYPES.keys()):
-    failures.append(f"{tool_id} 缺少 RPC 代理登记")
-for tool_id in sorted(_PROXY_TYPES.keys() - _TOOLS.keys()):
-    failures.append(f"{tool_id} 缺少 Runner 工具登记")
-
-protocol_names = {
-    "makedwg": "MakeDwg",
-    "fengbian_2l": "Fengbian",
-    "fengbian_4l": "Fengbian",
-}
-for tool_id, tool in sorted(_TOOLS.items()):
-    actions = set(tool.actions)
-    if tool_id in _PROXY_TYPES:
-        proxy = _PROXY_TYPES[tool_id]
-        for action in sorted(actions):
-            if not callable(getattr(proxy, action, None)):
-                failures.append(f"{tool_id} 的 RPC 代理缺少可调用方法 {action}")
-
-    camel_name = protocol_names.get(tool_id, tool_id.title().replace("_", ""))
-    protocol_name = camel_name + "ServiceProtocol"
-    if not hasattr(contracts, protocol_name):
-        continue
-    protocol = getattr(contracts, protocol_name)
-    if not isinstance(protocol, type) or not issubclass(protocol, Protocol):
-        failures.append(f"{tool_id} 的 {protocol_name} 必须是 Protocol 子类")
-        continue
-    methods = {
-        name for name, member in vars(protocol).items()
-        if not name.startswith("_") and (callable(member) or isinstance(member, (classmethod, staticmethod)))
-    }
-    for action in sorted(actions - methods):
-        failures.append(f"{tool_id} 的 {protocol_name} 缺少方法 {action}")
-    for method in sorted(methods - actions):
-        failures.append(f"{tool_id} 的 {protocol_name} 多余方法 {method}")
+ids = {item.tool_id for item in TOOLS}
+for name in sorted(ids ^ TOOL_SPECS.keys()):
+    failures.append(f"{name} 侧栏与执行器登记不一致")
+for name, spec in TOOL_SPECS.items():
+    proxy = create_rpc_service(name, None)
+    service = spec.service
+    public = {key for key in vars(service) if not key.startswith("_") and callable(getattr(service, key))}
+    for action in sorted(public ^ set(spec.actions)):
+        failures.append(f"{name} 服务与白名单不一致 {action}")
+    for action in spec.actions:
+        if not callable(getattr(proxy, action, None)):
+            failures.append(f"{name} 代理缺少方法 {action}")
 
 if failures:
     sys.exit("\\n".join(failures))
@@ -419,14 +397,38 @@ def check_runner_no_qt(root: Path) -> CheckResult:
 
 
 def check_unit_tests(root: Path) -> CheckResult:
-    try:
-        proc = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], root, timeout=600)
-    except subprocess.TimeoutExpired:
-        return CheckResult("unit_tests", False, "单元测试超时")
-    if proc.returncode != 0:
-        tail = (proc.stdout or "").strip().splitlines()[-5:] or (proc.stderr or "").strip().splitlines()[-5:]
-        return CheckResult("unit_tests", False, "单元测试未通过：" + " | ".join(tail))
-    return CheckResult("unit_tests", True, "全量单元测试通过")
+    # 分开 Qt 事件循环与协议测试，各进程独立发现并执行对应模块。
+    code = """
+import sys, unittest
+group = sys.argv[1]
+special = {"test_liquid_theme", "test_ui_smoke", "test_check_release"}
+class Loader(unittest.TestLoader):
+    def _match_path(self, path, full_path, pattern):
+        name = path[:-3]
+        selected = name if name in special else "backend"
+        return selected == group and super()._match_path(path, full_path, pattern)
+suite = Loader().discover("tests")
+result = unittest.TextTestRunner().run(suite)
+sys.exit(not result.wasSuccessful() or not result.testsRun)
+"""
+    groups = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
+
+    def run(group):
+        return _run([sys.executable, "-c", code, group], root, timeout=600)
+
+    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        try:
+            processes = tuple(pool.map(run, groups))
+        except subprocess.TimeoutExpired:
+            return CheckResult("unit_tests", False, "单元测试超时")
+    failures, total = [], 0
+    for group, proc in zip(groups, processes):
+        match = re.search(r"Ran (\d+) tests?", proc.stderr)
+        if proc.returncode or not match:
+            failures.append(f"{group} 退出码 {proc.returncode}\n{proc.stderr[-1200:]}")
+        else:
+            total += int(match[1])
+    return CheckResult("unit_tests", not failures, "\n".join(failures) or f"{total} 项单元测试通过")
 
 
 def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
@@ -465,11 +467,13 @@ def check_git_clean(root: Path) -> CheckResult:
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                skip_tests: bool = False) -> Tuple[CheckResult, ...]:
-    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        tests = None if skip_tests else pool.submit(check_unit_tests, root)
+        results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                check_rpc_contracts_sync(root), check_code_guardrails(root)]
-    if not skip_tests:
-        results.append(check_unit_tests(root))
+        if tests is not None:
+            results.append(tests.result())
     if check_dist:
         try:
             app_version, _, _ = _read_tokens(root)

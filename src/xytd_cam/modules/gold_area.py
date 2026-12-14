@@ -1,26 +1,4 @@
-"""按阻焊开窗露铜口径统计沉镀金面积（沉金/化金受镀面积）。
-
-口径：在 PNL 中把阻焊层 `ct`/`cb` 用 `flatten_layer` 拍平到 `ct-`/`cb-`，再对这两个
-拍平层执行 `sel_cut_data`（现场叫「填实心铜」——把选中图元合并成实心多边形/contour），
-最后以 `ct-`/`cb-` 作 mask 跑 `exposed_area`。**只拍平不填铜算出的面积不对**
-（现场 2026-12-13 22:44 采集包确认 CT/CB 都要各跑一次 `sel_cut_data`）。
-计算完成（面积回报）后删除本次新增的辅助层，零残留。
-
-**只读红线（最高优先级，不得违反）**：GTL/GBL 线路层绝不可改动。
-`sel_cut_data` 帮助明确写「Transforms selected features to polygones / contours」，
-作用于**当前选中集**——V1.45 事故正是因为它照抄录制、没隔离选中集，把界面上残留的
-GTL/GBL 选中项也转成了多边形。V1.47 的解法不是禁用命令，而是**在发命令前把作用集
-严格锁定到目标拍平层**：`affected_layer(affected=no,mode=all)` → `work_layer(name=<ct-/cb->)` →
-`affected_layer(affected=yes,mode=single,name=<ct-/cb->)` → `sel_clear_feat` →
-`sel_all_feat`（只选目标层全部图元）→ `sel_cut_data` → `sel_clear_feat` +
-`affected_layer(affected=no,mode=all)` 复位。这样 CT/CB 各填一次铜，填铜时 GTL/GBL
-不在命令的作用范围内。禁止 `sel_delete`/`matrix_delete_row`
-及一切未隔离的 transform 命令。
-
-面积由命令 Response 直接带回（官方语法 `ccccc ppppp` = 面积 + 铜占比），
-不需要 `area=yes`：该参数的语义是「只算指定矩形 x1/y1/x2/y2」，整层必须用 `area=no`，
-否则 Genesis 判参数非法并返回 214001（2026-12-13 实机复现）。
-"""
+"""按 PNL 阻焊开窗统计沉镀金面积。整层 exposed_area 用 area=no，GTL/GBL 只读。"""
 
 from __future__ import annotations
 
@@ -29,9 +7,9 @@ import re
 from math import isfinite
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.ui.contracts import (
-    GoldAreaContext, GoldAreaRequest, GoldAreaResult, GoldAreaServiceProtocol, LayerMeta,
+    GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,13 +154,7 @@ def _step_name_map(steps: Sequence[str]) -> Dict[str, str]:
     return {name.lower(): name for name in map(str.strip, steps) if name}
 
 
-class GoldAreaService(GoldAreaServiceProtocol):
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class GoldAreaService(StepService):
     def _missing_layers(self, layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
         names = {name.lower() for name in _layer_names(layers)}
         return tuple(name for name in REQUIRED_LAYERS if name not in names)
@@ -193,18 +165,14 @@ class GoldAreaService(GoldAreaServiceProtocol):
             job, active_step = self._client.resolve_context(
                 self._job, self._step, error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。"
             )
-            steps = self._client.list_steps(job) or (active_step,)
-            step_map = _step_name_map(steps)
-            pnl_step = step_map.get(PREFERRED_STEP)
-            pnl_available = pnl_step is not None
             requested = (step or "").strip()
-            if requested:
-                target = step_map.get(requested.lower())
-                if target is None:
-                    return GoldAreaContext(job, requested, steps, (), pnl_available,
-                                           error_message=f"工单 {job} 中不存在 Step {requested}。")
-            else:
-                target = pnl_step or step_map.get(active_step.lower(), active_step)
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested or PREFERRED_STEP, strict=True,
+            )
+            pnl_available = any(s.lower() == PREFERRED_STEP for s in steps)
+            if requested and target.casefold() != requested.casefold():
+                return GoldAreaContext(job, requested, steps, (), pnl_available,
+                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
             layers = self._client.list_layers(job)
             return GoldAreaContext(job, target, steps, layers, pnl_available, self._missing_layers(layers))
@@ -238,14 +206,11 @@ class GoldAreaService(GoldAreaServiceProtocol):
             before: Set[str] = {name.lower() for name in _layer_names(layers)}
             client.open_step(job, actual_step)
             with client.preserve_editor_state(unit_errors):
-                try:
+                with GenesisClient.cleanup_new_layers_scope(client, job, baseline=before, notes=notes):
                     with client.metric_units(unit_errors):
                         self._prepare_masks(before, notes, unit_errors)
                         status, answer = client.com("exposed_area", **dict(EXPOSED_AREA_PARAMS))
                     raw = (answer or "").strip()
-                finally:
-                    # 面积拿到后立刻删掉本次新增的辅助层（ct-/cb-、选铜临时层、dist_map 层）
-                    notes.extend(self._remove_new_layers(job, before))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("计算沉镀金面积失败")
             return GoldAreaResult(
@@ -285,23 +250,7 @@ class GoldAreaService(GoldAreaServiceProtocol):
         )
 
     def _prepare_masks(self, existing: Set[str], notes: List[str], unit_errors: List[str]) -> None:
-        """填铜并准备 mask：ct→ct-、cb→cb- 拍平后各填一次实心铜。
-
-        `exposed_area` 的 mask 必须用拍平并填铜后的 `ct-`/`cb-`，用原始 `ct`/`cb`
-        或只拍平不填铜算出的面积都不对（现场 22:44 采集包确认 CT/CB 都要填铜）。
-        上次手工跑残留的 `ct-`/`cb-` 先删掉，保证本次 flatten 生成的是新数据。
-
-        **只读红线（GTL/GBL 绝不可改）**：`sel_cut_data` 作用于当前选中集，
-        必须在发命令前把作用集严格锁定到目标拍平层：
-          1. `affected_layer(affected=no, mode=all)` 先清空所有影响层；
-          2. 将工作层设为目标层，再用 `affected_layer(affected=yes, mode=single, name=<target>)` 锁定；
-          3. `sel_clear_feat` 清空选中（配合 1/2，只清目标层）；
-          4. `sel_all_feat` 只选中目标层全部图元；
-          5. `sel_cut_data` 填铜——此时选中集只可能是 <target> 的图元；
-          6. `sel_clear_feat` + `affected_layer(affected=no, mode=all)` 收尾复位。
-        Genesis 的 `sel_clear_feat`/`sel_all_feat` 帮助明确写「in all the affected layers」，
-        因此只要影响层锁死为 target，GTL/GBL 既不会被选中也不会被转多边形。
-        """
+        """仅在隔离的 ct-、cb- 拍平层上分别填铜，防止 sel_cut_data 改动线路层。"""
         com = self._client.com
         for source in ("ct", "cb"):
             target = source + MASK_SUFFIX
@@ -330,20 +279,3 @@ class GoldAreaService(GoldAreaServiceProtocol):
                 raise RuntimeError(f"{target} 填铜（sel_cut_data）失败，状态码 {status}，已中止以免面积口径错误")
         notes.append("已填铜：ct→ct-、cb→cb-（sel_cut_data 各一次，作用层锁定为目标层），"
                      "面积按 ct-/cb- 开窗计算；GTL/GBL 未选中、未改动")
-
-    def _remove_new_layers(self, job: str, before: Set[str]) -> List[str]:
-        """删除本次执行在矩阵中新出现的图层（如 Genesis 自行生成的 dist_map），保证零残留。"""
-        try:
-            after = _layer_names(self._client.list_layers(job))
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过零残留清理", exc_info=True)
-            return []
-        new_layers = [name for name in after if name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return []
-        errors = self._client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增图层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        return [note]

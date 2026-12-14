@@ -18,6 +18,52 @@ from xytd_cam.ui.contracts import LayerMeta
 
 
 class GenesisTests(unittest.TestCase):
+    def test_step_spelling(self):
+        from fakes import FakeGenesisClient
+        client = FakeGenesisClient(steps=("EDIT", "PNL"))
+        for preferred, expected in (("pnl", "PNL"), ("EdIt", "EDIT"), ("other", "EDIT")):
+            with self.subTest(preferred=preferred):
+                self.assertEqual(client.resolve_step_context("j", "EDIT", preferred=preferred),
+                                 (expected, client.steps))
+
+    def test_empty_rotation_and_another_session(self):
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            root = Path(folder)
+            active, other = root / "log-genflexA.1", root / "log-genflexB.2"
+            other.write_bytes(b"old")
+            active.touch()
+            now = time.time()
+            os.utime(other, (now - 2, now - 2))
+            self.assertEqual(_read_recent_genesis_log(root), "")
+            with patch("os.scandir", side_effect=AssertionError("unexpected rescan")):
+                self.assertEqual(_read_recent_genesis_log(root), "")
+            active.write_bytes(b"new")
+            self.assertEqual(_read_recent_genesis_log(root), "new")
+            other.write_bytes(b"switched")
+            os.utime(other, (now + 2, now + 2))
+            with patch("time.monotonic", return_value=time.monotonic() + 2):
+                self.assertEqual(_read_recent_genesis_log(root), "switched")
+
+    def test_log_cache_change_and_expiry(self):
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            root = Path(folder)
+            first = root / "log-genflexA.1"
+            first.write_bytes(b"one")
+            self.assertEqual(_read_recent_genesis_log(root), "one")
+            with patch("os.scandir", side_effect=AssertionError("unexpected rescan")):
+                self.assertEqual(_read_recent_genesis_log(root), "one")
+            with first.open("ab") as stream:
+                stream.write(b"2")
+            self.assertEqual(_read_recent_genesis_log(root), "one2")
+            second = root / "log-genflexB.2"
+            second.write_bytes(b"next")
+            later = time.time() + 2
+            os.utime(second, (later, later))
+            os.utime(root, (later, later))
+            self.assertEqual(_read_recent_genesis_log(root), "next")
+            with patch("time.time", return_value=later + 86401):
+                self.assertEqual(_read_recent_genesis_log(root), "")
+
     def setUp(self):
         self.transport = Mock()
         self.client = GenesisClient(self.transport)
@@ -30,7 +76,7 @@ class GenesisTests(unittest.TestCase):
             self.assertEqual(self.client.list_layers("job"), (
                 LayerMeta("gtl", "board", "signal", "none"), LayerMeta("f01", "misc", "drill", "none"),
             ))
-            info.assert_called_once_with("-t matrix -e job/matrix -d ROW", units="mm")
+            info.assert_called_once_with("-t matrix -e job/matrix -d ROW -p name+context+layer_type+side", units="mm")
 
     def test_list_steps_handles_a_single_string_and_blank_entries(self):
         with patch.object(self.client, "do_info", side_effect=[

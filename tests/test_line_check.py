@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import ChecklistFake
+else:
+    from fakes import ChecklistFake
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     CHECKLIST,
@@ -19,7 +22,6 @@ from xytd_cam.modules.line_check import (
     min_width_place,
     parse_features,
     parse_category_catalog,
-    parse_report,
     place_from_snapshot,
     result_categories,
     size_from_snapshot,
@@ -32,7 +34,7 @@ from xytd_cam.ui.contracts import (
 _SIGNAL = "signal"
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(ChecklistFake):
     """只实现在线宽线距检查用到的协议面：矩阵、Step 列表、检查表与报告导出。"""
 
     def __init__(self, report_dir: Path) -> None:
@@ -76,14 +78,8 @@ class FakeGenesis(GenesisClient):
         self.deleted = []
 
     # --- 读取面 ---
-    def get_active_context(self):
-        return "JobX", "edit"
-
-    def list_steps(self, job):
-        return self.steps
-
-    def list_layers(self, job):
-        return tuple(self.layers)
+    def do_info(self, args, units="mm"):
+        return {}
 
     def do_info_text(self, args, units="mm"):
         self.commands.append(("do_info_text", {"args": args, "units": units}))
@@ -92,9 +88,6 @@ class FakeGenesis(GenesisClient):
             raise RuntimeError("实时图元查询不可用")
         return self.layer_features[layer]
 
-    def open_step(self, job, step):
-        self.commands.append(("open_step", {"job": job, "step": step}))
-
     def vof(self):
         self.commands.append(("VOF", {}))
 
@@ -102,23 +95,12 @@ class FakeGenesis(GenesisClient):
         self.commands.append(("VON", {}))
 
     # --- 写入面 ---
-    def com(self, command, **params):
-        self.commands.append((command, params))
-        if command == "get_units":
-            return "0", self.units
-        if command == "units":
-            self.units = str(params["type"])
-            return "0", ""
+    def reply(self, command, params):
         if command == "chklist_cupd" and "(pp_spacing=508)" in params["params"]:
             if self.expanded_cupd_status != "0":
                 return self.expanded_cupd_status, "Floating parameter out of range"
             if self.expanded_categories is not None:
                 self.categories = self.expanded_categories
-        if command == "chklist_run":
-            self.layers.extend(
-                LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
-            )
-            return self.run_status, self.run_answer
         if command == "chklist_res_show":
             return self.result_show_status, ""
         if command == "chklist_res_exp":
@@ -151,11 +133,6 @@ class FakeGenesis(GenesisClient):
                 f"{size} R 200",
                 encoding="utf-8",
             )
-            return "0", ""
-        if command == "delete_layer":
-            name = str(params["layer"])
-            self.deleted.append(name)
-            self.layers = [layer for layer in self.layers if layer.name != name]
             return "0", ""
         return "0", ""
 
@@ -216,6 +193,13 @@ class FeaturesPathTests(unittest.TestCase):
 
 
 class PlaceTests(unittest.TestCase):
+    def test_disk_minimum_with_late_symbol_table_and_invalid_first_point(self):
+        text = ("L bad 0 1 1 0 P 0\nL 1 1 3 1 1 P 0\nL 5 5 7 5 0 P 0\n"
+                "$0 r2\n$1 r2\nP 1 2 0 P 0")
+        result = lc._scan_disk(text, locate=True)
+        self.assertEqual(result[:2], (4, 3))
+        self.assertEqual(result[2:], ("0.051", "r2", 2, "50.8000", "25.4000", "50.8000"))
+
     """「位置查看栏」用的坐标口径：快照 mm、features inch×25.4。"""
 
     _SNAPSHOT = ("valor_analysis_signal 1 valor_analysis_signal c2c gtl "
@@ -464,24 +448,48 @@ class ParamsTests(unittest.TestCase):
         self.assertEqual(params.count("pp_layer="), 1)
 
 
-class ParseReportTests(unittest.TestCase):
-    def test_picks_minimum_and_counts_occurrences(self):
-        # 报告口径是 mil（ERF Outer (Mils)），统一折算成 mm 显示
-        text = "\n".join([
-            "Spacing 8.0",
-            "Spacing 6.0",
-            "Spacing 6.0",
-            "Width 5.0",
-            "Width 4.0",
-        ])
-        parsed = parse_report(text)
-        self.assertEqual(parsed["spacing"], ("0.152", 2))
-        self.assertEqual(parsed["width"], ("0.102", 1))
+class HistogramTests(unittest.TestCase):
+    def test_mixed_symbols_and_short_records(self):
+        from fakes import FakeGenesisClient
+        client = FakeGenesisClient(info={
+            "FEAT_HIST": {"gFEAT_HISTtotal": "3", "gFEAT_HISTline": "2", "gFEAT_HISTarc": "1"},
+            "SYMS_HIST": {"gSYMS_HISTsymbol": ["custom", "r2.0", "r2"],
+                          "gSYMS_HISTline": ["1", "1", "0"], "gSYMS_HISTarc": ["0", "0", "1"]},
+        })
+        summary = lc._histogram(client, "j/s/l")
+        self.assertEqual(summary.min_symbol, "r2")
+        for record in ("#L 1 2 r2 P 0", "#A 1 2 3 4 r2 P 0 N"):
+            with self.subTest(record=record), patch.object(lc, "_parse_live_features", side_effect=AssertionError):
+                self.assertTrue(lc._locate_histogram_minimum(record, summary).x_mm)
+        client.info["SYMS_HIST"]["gSYMS_HISTsymbol"] = ["custom"] * 3
+        with self.assertRaises(ValueError):
+            lc._histogram(client, "j/s/l")
 
-    def test_returns_empty_when_no_metric_line(self):
-        parsed = parse_report("Nothing here")
-        self.assertEqual(parsed["spacing"], ("", 0))
-        self.assertEqual(parsed["width"], ("", 0))
+    def test_only_minimum_layer_needs_geometry(self):
+        class Client:
+            def do_info(self, args, units):
+                if args.endswith("FEAT_HIST"):
+                    return {"gFEAT_HISTtotal": "1", "gFEAT_HISTline": "1", "gFEAT_HISTarc": "0"}
+                return {"gSYMS_HISTsymbol": ["r2" if "gtl" in args else "r4"],
+                        "gSYMS_HISTline": ["1"], "gSYMS_HISTarc": ["0"]}
+
+        service = lc.LineCheckService(Client())
+        with patch.object(service, "_query_layer_features", return_value="#L 0 0 1 1 r2 P 0") as query:
+            data = service._measure_layers("j", "s", ("gbl", "gtl"))
+        query.assert_called_once_with("j", "s", "gtl")
+        self.assertEqual(data["gtl"].min_symbol, "r2")
+        self.assertTrue(data["gtl"].x_mm)
+
+    def test_missing_histogram_symbol_recomputes_from_feature_records(self):
+        summary = lc._LayerFeatures(1, 1, "0.051", "r2", 1, "", "")
+        data = lc._locate_histogram_minimum("#L 0 0 1 1 r3 P 0", summary)
+        self.assertEqual((data.min_symbol, data.min_count), ("r3", 1))
+
+    def test_malformed_histogram_falls_back_to_live_geometry(self):
+        with patch.object(lc, "_histogram", side_effect=ValueError):
+            service = lc.LineCheckService(None)
+            with patch.object(service, "_query_layer_features", return_value="#L 0 1 2 3 r4 P 0"):
+                self.assertEqual(service._measure_layers("j", "s", ("gtl",))["gtl"].min_symbol, "r4")
 
 
 _FEATURES_SAMPLE = """#
@@ -555,9 +563,6 @@ class LineCheckServiceTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.report_dir = Path(scratch.name).resolve()
         self.genesis = FakeGenesis(self.report_dir)
-        self.patch_dir = patch.object(lc, "REPORT_DIRS", (self.report_dir,))
-        self.patch_dir.start()
-        self.addCleanup(self.patch_dir.stop)
         self.patch_probe = patch.object(lc, "PROBE_DIR", self.report_dir)
         self.patch_probe.start()
         self.addCleanup(self.patch_probe.stop)

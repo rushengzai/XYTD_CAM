@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, MakeDwgServiceProtocol,
+    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, TOOL_SPECS,
 )
 
 
@@ -77,7 +77,7 @@ class FakeGenesis(GenesisClient):
 
     def do_info(self, args, units="mm"):
         self.calls.append(("info", (args, units)))
-        _, _, _, entity, _, field = args.split()
+        _, _, _, entity, _, field = args.split()[:6]
         layer = entity.split("/")[-1]
         if field == "ROW":
             return dict(self.matrix, gROWname=self.matrix["gROWname"] + sorted(self.special_layers))
@@ -99,7 +99,7 @@ class FakeGenesis(GenesisClient):
 class MakeDwgTests(unittest.TestCase):
     def setUp(self):
         self.cam = FakeGenesis()
-        self.service: MakeDwgServiceProtocol = MakeDwgService(self.cam, "JobX", "edit", 42)
+        self.service = MakeDwgService(self.cam, "JobX", "edit", 42)
 
     def generate(self, *names):
         return self.service.run(MakeDwgRequest("JobX", "edit", names))
@@ -157,7 +157,7 @@ class MakeDwgTests(unittest.TestCase):
 
     def test_export_dwg_rejects_missing_layer_and_step_before_staging(self):
         for step, message in (("edit", "缺少单体图层"), ("unknown", "不存在 Step")):
-            with self.subTest(step=step), patch("xytd_cam.modules.makedwg.genesis_staging_dir") as staging:
+            with self.subTest(step=step), patch("xytd_cam.modules.makedwg.run_staged_export") as staging:
                 result = self.service.export_dwg(MakeDwgExportRequest("JobX", step, "edit-dwg", "output"))
                 self.assertFalse(result.ok)
                 self.assertIn(message, result.message)
@@ -166,7 +166,7 @@ class MakeDwgTests(unittest.TestCase):
                 staging.assert_not_called()
 
     def test_context_contract_order_and_matrix_defaults(self):
-        self.assertIn(MakeDwgServiceProtocol, type(self.service).__mro__)
+        self.assertIs(TOOL_SPECS["makedwg"].service, type(self.service))
         context = self.service.load_context()
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.steps, ("edit", "set"))
@@ -174,7 +174,7 @@ class MakeDwgTests(unittest.TestCase):
                          ["a", "b", "mask", "pi-b", "c", "d", "e", "gko"])
         self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "JobX"}))
         self.assertEqual(self.cam.params("info"), [
-            ("-t matrix -e JobX/matrix -d ROW", "mm"),
+            ("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", "mm"),
         ])
         del self.cam.matrix["gROWcontext"]
         with patch.dict(os.environ, {"job": "Test", "step": "Edit"}, clear=True):
@@ -254,11 +254,11 @@ class MakeDwgTests(unittest.TestCase):
         result = self.generate(*names)
         self.assertEqual(result, MakeDwgResult(True, "edit-dwg", ("b", "gko", "a", "mask", "pi-b"), "单体图生成完成", False))
         self.assertEqual(self.cam.calls[:5], [
-            ("info", ("-t matrix -e JobX/matrix -d ROW", "mm")),
+            ("info", ("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", "mm")),
             ("open_entity", dict(name="edit", type="step", iconic="no", job="JobX")),
             ("get_units", {}), ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
         ])
-        self.assertEqual([args.split()[-1] for args, _ in self.cam.params("info")], ["ROW"] + ["LIMITS"] * 6)
+        self.assertEqual([args.split()[5] for args, _ in self.cam.params("info")], ["ROW"] + ["LIMITS"] * 6)
         self.assertEqual(self.cam.params("sel_change_sym"), [dict(symbol="r10", reset_angle="no")])
         self.assertEqual(self.cam.params("sel_transform"), [
             dict(x_offset=0, mode="anchor", angle=0, x_scale=1, y_offset=0, y_scale=1,

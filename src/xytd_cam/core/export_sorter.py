@@ -40,6 +40,12 @@ class ExportSortResult:
         return tuple(dict.fromkeys(delivery.target_path for delivery in self.deliveries))
 
 
+def default_job_export_dir(job: str, kind_suffix: str, export_root=None) -> str:
+    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
+    name = job.strip().upper()
+    return f"{root}/{name}/{name}{kind_suffix}/"
+
+
 def extract_version_dir(job: str) -> str:
     match = _VERSION.search(job.strip())
     return match[1].upper() if match else "A0"
@@ -143,10 +149,22 @@ def genesis_staging_dir(target_dir: Path, *, auto_sort: bool) -> Iterator[Tuple[
 def snapshot_export_files(directory: Path, extension: str) -> Dict[str, Tuple[int, int]]:
     files = {}
     for path in directory.iterdir():
-        if path.suffix.lower() == extension and path.is_file():
+        if path.name.casefold().endswith(extension.casefold()) and path.is_file():
             stat = path.stat()
             files[path.name] = (stat.st_mtime_ns, stat.st_size)
     return files
+
+
+@contextmanager
+def run_staged_export(target: Path, extension: str, *, auto_sort: bool):
+    with genesis_staging_dir(target, auto_sort=auto_sort) as (directory, staged):
+        before = snapshot_export_files(directory, extension)
+
+        def changed_files():
+            current = snapshot_export_files(directory, extension)
+            return tuple(sorted(name for name, state in current.items() if before.get(name) != state))
+
+        yield directory, staged, changed_files
 
 
 def _deliver(source: Path, target: Path, action: str) -> SortedFileDelivery:

@@ -1,14 +1,4 @@
-"""槽孔刀径尾数 +1（钻孔处理 · 自研重写，对标旧脚本 `SlotAddOne.LT.exe`）。
-
-口径（`specs/slot_add_one.md`）：已勾选钻孔层内 `shape=slot` 的槽孔刀，
-`drill_size` 末位 +1 µm（实机录制 500 → 501），`finish_size` 与其余刀具属性原样保留，
-层本身按录制同步置 `slots=yes`；普通圆孔刀（`shape=hole`）一律不动。
-
-Genesis 没有「改单把刀尺寸」的独立命令，官方口径是由
-`tools_tab_reset` + `tools_tab_add` 重建刀具表、再由 `tools_set` 落盘
-（旧 LT 脚本的录制顺序完全相同）。因此写入前必须先把所有勾选层的刀具表
-读全并做冲突校验：任一层出现刀径撞车即整体中止，不写入任何一层（零残留）。
-"""
+"""槽孔刀径增加 1 µm，保留 finish_size 和圆孔刀。重建刀具表前须完成全部层的冲突检查。"""
 
 from __future__ import annotations
 
@@ -17,9 +7,9 @@ import re
 from dataclasses import dataclass, replace
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.ui.contracts import (
-    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotAddOneServiceProtocol,
+    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult,
     SlotLayerInfo, SlotTool,
 )
 
@@ -163,13 +153,7 @@ def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
     return params
 
 
-class SlotAddOneService(SlotAddOneServiceProtocol):
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class SlotAddOneService(StepService):
     # ---------- 读取 ----------
 
     def _read_rows(self, job: str, step: str, layer: str) -> Tuple[_Row, ...]:
@@ -190,20 +174,22 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
                 self._job, self._step,
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
-            steps = self._client.list_steps(job) or (active_step,)
-            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in step_map:
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested, strict=True,
+            )
+            if requested and target.casefold() != requested.casefold():
                 return SlotAddOneContext(job, requested, steps,
-                                         error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = step_map.get((requested or active_step).lower(), active_step)
+                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
+            tables = []
             infos: List[SlotLayerInfo] = []
             for layer in self._client.list_layers(job):
                 if layer.layer_type.strip().lower() != "drill":
                     continue
                 try:
                     rows = self._read_rows(job, target, layer.name)
+                    tables.append((layer.name, plan_increment([row.tool for row in rows])[0]))
                 except (OSError, RuntimeError, ValueError):
                     logger.warning("读取 %s/%s/%s 刀具表失败，按空表处理", job, target, layer.name,
                                    exc_info=True)
@@ -212,7 +198,7 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
                     layer.name, len(rows), sum(1 for row in rows if row.tool.shape == SLOT_SHAPE),
                 ))
             return SlotAddOneContext(job, target, steps, tuple(infos),
-                                     tuple(info.name for info in infos if info.slot_count))
+                                     tuple(info.name for info in infos if info.slot_count), tools_by_layer=tuple(tables))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取槽孔尾数+1 上下文失败")
             return SlotAddOneContext(job, step_hint, error_message=str(exc))

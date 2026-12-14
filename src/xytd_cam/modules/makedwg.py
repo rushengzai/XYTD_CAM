@@ -9,11 +9,11 @@ import re
 from pathlib import Path
 from typing import List, Mapping, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
+from xytd_cam.core.export_sorter import run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
-    MakeDwgResult, MakeDwgServiceProtocol,
+    MakeDwgResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,70 +40,49 @@ def _classify(group_index: int, rank: Tuple[int, int]) -> Tuple[int, str, str, T
     return group_index, group_id, group_title, rank
 
 
+_LAYER_ALIASES = {
+    name: _classify(group, rank)
+    for aliases, group, rank in (
+        ('ct', 1, (0, 0)),
+        ('cb', 1, (2, 0)),
+        ('ly1 ly-1 ly_1', 3, (0, 1)),
+        ('ly2 ly-2 ly_2', 3, (2, 2)),
+        ('ym-1 ym1 ym_1', 6, (0, 1)),
+        ('ym-2 ym2 ym_2', 6, (2, 2)),
+        ('gtl t top l1 g1 comp component', 0, (0, 0)),
+        ('gbl b bot bottom sold solder', 0, (2, 0)),
+        ('gts tsm sm-t sm_t mask-t mask_t solder_mask_top', 2, (0, 0)),
+        ('gbs bsm sm-b sm_b mask-b mask_b solder_mask_bottom', 2, (2, 0)),
+        ('gto to sst ss-t ss_t silk-t silk_t gw-gto', 4, (0, 0)),
+        ('gbo bo ssb ss-b ss_b silk-b silk_b gw-gbo', 4, (2, 0)),
+        ('gtp tp spt sp-t sp_t paste-t paste_t gw-gtp', 5, (0, 0)),
+        ('gbp bp spb sp-b sp_b paste-b paste_b gw-gbp', 5, (2, 0)),
+        ('drl drill pth npth slot via', 7, (1, 0)),
+        ('gko', 8, (1, 0)),
+        ('mk', 8, (1, 1)),
+        ('ko outline rout profile mill vcut', 8, (1, 2)),
+    )
+    for name in aliases.split()
+}
+
+
 def classify_makedwg_layer(layer: LayerMeta) -> Tuple[int, str, str, Tuple[int, int]]:
     name = layer.name.strip().lower()
-
-    # 第 1 优先级：厂内专有层名
-    if name == "ct":
-        return _classify(1, (0, 0))
-    if name == "cb":
-        return _classify(1, (2, 0))
-    if name in ("ly1", "ly-1", "ly_1"):
-        return _classify(3, (0, 1))
-    if name in ("ly2", "ly-2", "ly_2"):
-        return _classify(3, (2, 2))
-    if name in ("ym-1", "ym1", "ym_1"):
-        return _classify(6, (0, 1))
-    if name in ("ym-2", "ym2", "ym_2"):
-        return _classify(6, (2, 2))
-
-    # 第 2 优先级：标准工艺层名
-    if name in ("gtl", "t", "top", "l1", "g1", "comp", "component"):
-        return _classify(0, (0, 0))
-    if name in ("gbl", "b", "bot", "bottom", "sold", "solder"):
-        return _classify(0, (2, 0))
-    match = re.fullmatch(r"(?:l|g)(\d+)", name)
-    if match and int(match.group(1)) >= 2:
-        return _classify(0, (1, int(match.group(1))))
-    match = re.fullmatch(r"(?:in|inner|mid|sig)[-_]?(\d+)", name)
-    if match:
-        return _classify(0, (1, int(match.group(1))))
-    match = re.fullmatch(r"(\d+)", name)
-    if match and 2 <= int(match.group(1)) <= 99:
-        return _classify(0, (1, int(match.group(1))))
-    match = re.fullmatch(r"(?:vcc|gnd|pwr|plane)[-_]?(\d*)", name)
-    if match:
-        return _classify(0, (1, 10000 + int(match.group(1) or 0)))
-    if name in ("gts", "tsm", "sm-t", "sm_t", "mask-t", "mask_t", "solder_mask_top"):
-        return _classify(2, (0, 0))
-    if name in ("gbs", "bsm", "sm-b", "sm_b", "mask-b", "mask_b", "solder_mask_bottom"):
-        return _classify(2, (2, 0))
-    if name in ("gto", "to", "sst", "ss-t", "ss_t", "silk-t", "silk_t", "gw-gto"):
-        return _classify(4, (0, 0))
-    if name in ("gbo", "bo", "ssb", "ss-b", "ss_b", "silk-b", "silk_b", "gw-gbo"):
-        return _classify(4, (2, 0))
-    if name in ("gtp", "tp", "spt", "sp-t", "sp_t", "paste-t", "paste_t", "gw-gtp"):
-        return _classify(5, (0, 0))
-    if name in ("gbp", "bp", "spb", "sp-b", "sp_b", "paste-b", "paste_b", "gw-gbp"):
-        return _classify(5, (2, 0))
-    if name in ("drl", "drill", "pth", "npth", "slot", "via"):
-        return _classify(7, (1, 0))
-    match = re.fullmatch(r"f(\d+)", name)
-    if match:
-        return _classify(7, (1, int(match.group(1))))
-    match = re.fullmatch(r"(?:drl|drill)[-_]?(\d+)", name)
-    if match:
-        return _classify(7, (1, int(match.group(1))))
-    if name == "gko":
-        return _classify(8, (1, 0))
-    if name == "mk":
-        return _classify(8, (1, 1))
-    if name in ("ko", "outline", "rout", "profile", "mill", "vcut"):
-        return _classify(8, (1, 2))
-    match = re.fullmatch(r"gm(\d+)", name)
-    if match:
-        return _classify(8, (1, 10 + int(match.group(1))))
-
+    if name in _LAYER_ALIASES:
+        return _LAYER_ALIASES[name]
+    for pattern, group, offset, minimum, maximum in (
+        (r"[lg](\d+)", 0, 0, 2, None),
+        (r"(?:in|inner|mid|sig)[-_]?(\d+)", 0, 0, 0, None),
+        (r"(\d+)", 0, 0, 2, 99),
+        (r"(?:vcc|gnd|pwr|plane)[-_]?(\d*)", 0, 10000, 0, None),
+        (r"(?:f|(?:drl|drill)[-_]?)(\d+)", 7, 0, 0, None),
+        (r"gm(\d+)", 8, 10, 0, None),
+    ):
+        match = re.fullmatch(pattern, name)
+        if match:
+            number = int(match[1] or 0)
+            if minimum <= number and (maximum is None or number <= maximum):
+                return _classify(group, (1, offset + number))
     # 未命中明确常规工艺命名，一律归入第 10 组「其他 / 辅料」，保持原 Matrix 相对顺序
     return _classify(9, (1, 0))
 
@@ -151,7 +130,7 @@ def _limits(info: Info) -> tuple[float, float, float, float]:
     return xmin, xmax, ymin, ymax
 
 
-class MakeDwgService(MakeDwgServiceProtocol):
+class MakeDwgService:
     def __init__(self, client: GenesisClient, job: str | None = None,
                  step: str | None = None, pid: int | None = None):
         self._client = client
@@ -169,15 +148,9 @@ class MakeDwgService(MakeDwgServiceProtocol):
         layers = client.list_layers(job)
         if not any(layer.name == "gko" for layer in layers):
             raise RuntimeError("当前 STEP 缺少外形层 gko，无法生成单体图。")
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         return MakeDwgContext(job, step, layers, steps)
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _create(self, layer: str) -> None:
         self._client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
@@ -311,8 +284,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
                 return MakeDwgExportResult(False, message=f"Step {step} 缺少单体图层：{layer}")
 
             client.open_step(job, step)
-            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
-                before = snapshot_export_files(export_dir, ".dxf")
+            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 com = client.checked_com
                 com("output_layer_reset")
                 com(
@@ -328,8 +300,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
                     override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
                     pad_outline="no", output_files="multiple", file_ver="autocad2002",
                 )
-                changed = [name for name, state in snapshot_export_files(export_dir, ".dxf").items()
-                           if before.get(name) != state]
+                changed = changed_files()
                 expected = f"{layer}.dxf".lower()
                 found = next((name for name in changed if name.lower() == expected), None)
                 if found is None:

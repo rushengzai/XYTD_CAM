@@ -7,12 +7,15 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import PanelFake
+else:
+    from fakes import PanelFake
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
 from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(PanelFake):
     def __init__(self):
         self.layers = {"f01", "f02"}
         self.steps = {"pnl", "edit"}
@@ -21,13 +24,9 @@ class FakeGenesis(GenesisClient):
         self.calls = Mock()
         self.failure = ""
 
-    def get_active_context(self):
-        self.calls.get_active_context()
-        return "JobX", "pnl"
-
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
-        _, _, _, entity, _, field = args.split()
+        _, _, _, entity, _, field = args.split()[:6]
         if field == "STEPS_LIST":
             return {"gSTEPS_LIST": sorted(self.steps)}
         if field == "ROW":
@@ -58,16 +57,6 @@ class FakeGenesis(GenesisClient):
             (path / params["name"]).write_bytes(b"M48\nM30\n")
             (path / "output.log").touch()
         return "0", ""
-
-    def aux(self, command, **params):
-        self.calls.aux(command, **params)
-        return "0", ""
-
-    def vof(self):
-        self.calls.vof()
-
-    def von(self):
-        self.calls.von()
 
 
 class OutputDrlTests(unittest.TestCase):
@@ -258,7 +247,7 @@ class OutputDrlTests(unittest.TestCase):
 
         def row_with_signal(args, units="mm"):
             data = original_do_info(args, units=units)
-            if args.split()[-1] == "ROW":
+            if args.split()[5] == "ROW":
                 data = dict(data, gROWname=["f01", "gko"], gROWcontext=["board", "misc"],
                             gROWlayer_type=["drill", "document"], gROWside=["none"])
             return data

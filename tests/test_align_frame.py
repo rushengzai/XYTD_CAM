@@ -57,8 +57,10 @@ class AlignFrameFixture(unittest.TestCase):
 
     def _info(self, args, *, units):
         self.assertEqual(units, "mm")
-        if args.endswith(" -d ROW"):
+        if args.endswith(" -d ROW -p name+context+layer_type+side"):
             return {"gROWname": self.layer_names, "gROWcontext": self.layer_contexts}
+        if args.endswith(" -d FEAT_HIST"):
+            return {"gFEAT_HISTtext": "1" if hasattr(self, "spec_layers") else "0"}
         if args.endswith(" -d PROF_LIMITS"):
             return self.profile
         if args.endswith(" -d LIMITS"):
@@ -156,12 +158,12 @@ class AlignFrameTests(AlignFrameFixture):
         select_area = call.com("filter_area_end", layer="", filter_name="popup", operation="select",
                                area_type="rectangle", inside_area="yes", intersect_area="no")
         self.assertEqual(self.calls.mock_calls[:-8], [
-            call.info("-t matrix -e board/matrix -d ROW", units="mm"),
+            call.info("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.list_steps("board"),
             call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"), features,
             call.info("-t step -e board/pnl -d SR", units="mm"),
-            call.features("-t layer -e board/pnl/gtl -d FEATURES", units="mm"),
-            call.features("-t layer -e board/pnl/gbl -d FEATURES", units="mm"),
+            call.info("-t layer -e board/pnl/gtl -d FEAT_HIST", units="mm"),
+            call.info("-t layer -e board/pnl/gbl -d FEAT_HIST", units="mm"),
             call.info("-t layer -e board/pnl/mk -d LIMITS", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),

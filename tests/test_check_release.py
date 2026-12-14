@@ -163,50 +163,39 @@ class CheckReleaseTests(unittest.TestCase):
         self.assertEqual(result.name, "rpc_contracts_sync")
         self.assertTrue(result.ok, result.detail)
 
-    def test_rpc_contracts_sync_reports_registry_proxy_and_protocol_drift(self):
+    def test_rpc_contracts_sync_reports_registry_proxy_and_service_drift(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             root = Path(tmp)
             package = root / "src" / "xytd_cam"
             (package / "core").mkdir(parents=True)
             (package / "ui").mkdir()
             (package / "__init__.py").touch()
-            (package / "app_runner.py").write_text(dedent("""\
+            (package / "modules").mkdir()
+            (package / "modules" / "dock.py").write_text(dedent("""\
                 from types import SimpleNamespace
-
-                _TOOLS = {
-                    "line_check": SimpleNamespace(actions=("run", "locate")),
-                    "makedwg": SimpleNamespace(actions=("run", "export_dwg")),
-                    "runner_only": SimpleNamespace(actions=("run",)),
-                }
+                TOOLS = [SimpleNamespace(tool_id=n) for n in ("line_check", "dock_only")]
                 """), encoding="utf-8")
             (package / "core" / "rpc_bridge.py").write_text(dedent("""\
-                class Proxy:
-                    def run(self): ...
-                    def locate(self): ...
-                    export_dwg = None
-
-                _PROXY_TYPES = {name: Proxy for name in ("line_check", "makedwg", "proxy_only")}
+                def create_rpc_service(name, bridge):
+                    return object()
                 """), encoding="utf-8")
             (package / "ui" / "contracts.py").write_text(dedent("""\
-                from typing import Protocol
-
-                class LineCheckServiceProtocol(Protocol):
+                from types import SimpleNamespace
+                class Service:
                     def run(self): ...
-
-                class MakeDwgServiceProtocol(Protocol):
-                    def run(self): ...
-                    def export_dwg(self): ...
-                    def locate(self): ...
+                    def extra(self): ...
+                spec = SimpleNamespace(service=Service, actions=("run", "locate"))
+                TOOL_SPECS = {"line_check": spec, "runner_only": spec}
                 """), encoding="utf-8")
 
             result = check_rpc_contracts_sync(root)
             self.assertFalse(result.ok)
             for violation in (
-                "runner_only 缺少 RPC 代理登记",
-                "proxy_only 缺少 Runner 工具登记",
-                "makedwg 的 RPC 代理缺少可调用方法 export_dwg",
-                "line_check 的 LineCheckServiceProtocol 缺少方法 locate",
-                "makedwg 的 MakeDwgServiceProtocol 多余方法 locate",
+                "runner_only 侧栏与执行器登记不一致",
+                "dock_only 侧栏与执行器登记不一致",
+                "line_check 代理缺少方法 run",
+                "line_check 服务与白名单不一致 locate",
+                "line_check 服务与白名单不一致 extra",
             ):
                 self.assertIn(violation, result.detail)
 

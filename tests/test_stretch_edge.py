@@ -25,6 +25,28 @@ def one_box():
 
 
 class ParseTests(unittest.TestCase):
+    def test_snap_across_grid_cells_preserves_edge_metadata(self):
+        lines = parse_selected_lines("#L 0 0 10 0 r1 P\n#L 9.999 0 10 10 r2 N\n"
+                                     "#L 0 10 10 10 r3 P\n#L 0 10 0 0 r4 N")
+        for order in (lines, lines[::-1], lines[2:] + lines[:2]):
+            with self.subTest(first=order[0].symbol):
+                box, = extract_closed_boxes(order)
+                self.assertEqual({e.side: (e.symbol, e.polarity) for e in box.edges}, {
+                    "bottom": ("r1", "positive"), "right": ("r2", "negative"),
+                    "top": ("r3", "positive"), "left": ("r4", "negative"),
+                })
+        with self.assertRaises(ValueError):
+            extract_closed_boxes(lines + lines[:1])
+
+    def test_profile_and_live_surface_closure(self):
+        for direction in ("Y", "N"):
+            with self.subTest(direction=direction):
+                records = ["OB 1 0", "OC 0 1 0 0 " + direction, "OS 0 0"]
+                disk = parse_odb_profile("UNITS=MM\n" + "\n".join(records))
+                live = "\n".join("#" + row for row in records)
+                self.assertEqual(parse_reference_features(live), disk[:-1])
+                self.assertEqual(parse_reference_features(live + "\n#OE"), disk)
+
     def test_parse_selected_lines_basic_and_index_prefix(self):
         lines = parse_selected_lines(
             "#L 0 0 10 0 r100 P\n#3 #L 10 0 10 10 r200 N\n### comment\n\n"
@@ -73,15 +95,19 @@ class ProfileTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
-    def test_auto_near_pulls_left_to_profile(self):
+    def test_auto_near_all_directions(self):
         box = one_box()
-        refs = (RefSegment(-0.35, -5.0, -0.35, 15.0, 0.0),)
         req = StretchEdgeRequest("j", "s", "wl", mode="auto_near", ref_type="profile",
                                  direction="out", offset_mm=0.3, near_threshold_mm=1.0)
-        plan = plan_stretch_boxes((box,), refs, req)
-        self.assertEqual((plan.modified_boxes, plan.moved_edges), (1, 1))
-        left = [e for e in plan.output_boxes[0] if e.side == "left"][0]
-        self.assertAlmostEqual(min(left.xs, left.xe), -0.65, places=4)
+        for side, coord, pos, expected in (("left", "xs", -0.35, -0.65), ("right", "xs", 10.35, 10.65),
+                                           ("bottom", "ys", -0.35, -0.65), ("top", "ys", 10.35, 10.65)):
+            with self.subTest(side=side):
+                ref = RefSegment(pos, -5, pos, 15, 0) if coord == "xs" else RefSegment(-5, pos, 15, pos, 0)
+                plan = plan_stretch_boxes((box,), (ref,), req)
+                self.assertEqual((plan.modified_boxes, plan.moved_edges), (1, 1))
+                edge = next(e for e in plan.output_boxes[0] if e.side == side)
+                for attr in (coord, coord[0] + "e"):
+                    self.assertAlmostEqual(getattr(edge, attr), expected, places=4)
 
     def test_manual_edges_reaches_far_profile(self):
         box = one_box()

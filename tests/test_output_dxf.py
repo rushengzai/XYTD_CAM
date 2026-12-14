@@ -7,7 +7,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import GenesisCommunicationError
+if __package__:
+    from .fakes import PanelFake
+else:
+    from fakes import PanelFake
 from xytd_cam.modules.output_dxf import (
     OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir, is_scale_active,
 )
@@ -18,7 +22,7 @@ EMPTY_PROF_LIMITS = {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0",
 EMPTY_LAYER_LIMITS = {"gLIMITSxmin": "0", "gLIMITSymin": "0", "gLIMITSxmax": "0", "gLIMITSymax": "0"}
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(PanelFake):
     def __init__(self):
         self.steps = ("orig", "edit", "set", "pnl")
         self.layers = {step: {"ct", "cb"} for step in self.steps}
@@ -38,13 +42,9 @@ class FakeGenesis(GenesisClient):
         self.matrix = {"gROWname": ["ct", "", "cb"], "gROWcontext": ["board", "", "board"],
                        "gROWlayer_type": ["solder_mask", "", "solder_mask"], "gROWside": ["top"]}
 
-    def get_active_context(self):
-        self.calls.get_active_context()
-        return "JobX", "pnl"
-
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
-        _, _, _, entity, _, field = args.split()
+        _, _, _, entity, _, field = args.split()[:6]
         if field in self.fail_info:
             raise RuntimeError(f"{field} 查询失败")
         if field == "PROF_LIMITS":
@@ -116,16 +116,6 @@ class FakeGenesis(GenesisClient):
             (path / "new.DXF").write_bytes(b"new DXF file")
             (path / "program.log").touch()
         return "0", answer
-
-    def aux(self, command, **params):
-        self.calls.aux(command, **params)
-        return "0", ""
-
-    def vof(self):
-        self.calls.vof()
-
-    def von(self):
-        self.calls.von()
 
 
 class OutputDxfTests(unittest.TestCase):

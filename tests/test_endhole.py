@@ -5,12 +5,15 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import PanelFake
+else:
+    from fakes import PanelFake
 from xytd_cam.modules.endhole import EndholeService, calculate_placements
 from xytd_cam.ui.contracts import EndholePlacement, EndholeRequest
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(PanelFake):
     def __init__(self):
         self.units = "inch"
         self.step = "pnl"
@@ -19,10 +22,6 @@ class FakeGenesis(GenesisClient):
         self.failure = ""
         self.pads = []
         self.calls = Mock()
-
-    def get_active_context(self):
-        self.calls.get_active_context()
-        return "JobX", "pnl"
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
@@ -55,16 +54,6 @@ class FakeGenesis(GenesisClient):
             self.pads.append(params)
         return "0", ""
 
-    def aux(self, command, **params):
-        self.calls.aux(command, **params)
-        return "0", ""
-
-    def vof(self):
-        self.calls.vof()
-
-    def von(self):
-        self.calls.von()
-
 
 class EndholeTests(unittest.TestCase):
     def setUp(self):
@@ -90,7 +79,7 @@ class EndholeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_placements([100], direction="diagonal")
 
-    def test_context_has_no_default_layer_and_never_queries_tools_or_units(self):
+    def test_context_prefetches_tools_without_units_or_default_layer(self):
         with patch.dict(os.environ, {}, clear=True):
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
@@ -98,8 +87,11 @@ class EndholeTests(unittest.TestCase):
         self.assertEqual(self.genesis.calls.mock_calls, [
             call.get_active_context(),
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
+            *(call.do_info(f"-t layer -e JobX/pnl/{name} -d TOOL -o break_sr", units="mm")
+              for name in ("via", "f01")),
         ])
+        self.assertEqual(dict(context.tools_by_layer)["f01"], (200, 201, 400))
         self.genesis.tools = "250.5"
         self.assertEqual(self.service.load_tools("JobX", "pnl", "f01"), (250.5,))
 

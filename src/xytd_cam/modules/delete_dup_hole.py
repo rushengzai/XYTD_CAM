@@ -1,16 +1,4 @@
-"""删除重孔（钻孔处理 · 自研重写，对标旧脚本 `deletedup.LT.exe`）。
-
-口径与实机录制逐条对齐（`specs/delete_dup_hole.md`）：
-`affected_layer -all` → 锁定勾选的钻孔层 → `clear_layers` →
-`chklist_single` → `chklist_cupd(pp_delete=Duplicate, pp_work=Features, pp_in_selected=All)` →
-`chklist_run(area=global)` → 恢复工作层和影响层 → `chklist_close` → 删除 DFM 留下的 `+++` 临时层。
-
-旧 LT 只是把同一套 DFM 检查表包了一层壳，所以按录制顺序直接驱动 Genesis 的
-`chklist_*` 协议即可，不再依赖 `C:/genesis/AutoCAM.LT`。
-
-**不可撤销**：重孔图元被删除后没有回退通道，因此只在用户确认后执行；
-执行过程零残留——DFM 生成的所有新图层（如 `f01+++`）在本方法内统一清理。
-"""
+"""确认后删除钻孔层重孔，恢复编辑器并清理本次新增的 +++ 临时层。详见 specs/delete_dup_hole.md。"""
 
 from __future__ import annotations
 
@@ -20,7 +8,7 @@ from typing import List, Optional, Sequence, Set, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
-    DeleteDupHoleServiceProtocol, LayerMeta,
+    LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,10 +39,11 @@ def _clip(text: str) -> str:
     return text if len(text) <= RAW_TEXT_LIMIT else text[:RAW_TEXT_LIMIT] + "…"
 
 
-class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
+class DeleteDupHoleService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
+                 step: Optional[str] = None, *, metadata=None) -> None:
         self._client = client
+        self._metadata = metadata
         self._job = job
         self._step = step
 
@@ -67,13 +56,13 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
                 self._job, self._step,
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
-            steps = self._client.list_steps(job) or (active_step,)
-            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in step_map:
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested, strict=True,
+            )
+            if requested and target.casefold() != requested.casefold():
                 return DeleteDupHoleContext(job, requested, steps,
-                                            error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = step_map.get((requested or active_step).lower(), active_step)
+                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
             layers = drill_layers(self._client.list_layers(job))
             context = DeleteDupHoleContext(job, target, steps, layers)
@@ -101,19 +90,20 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
         raw = ""
         before: Set[str] = set()
         try:
-            step_map = {name.lower(): name for name in client.list_steps(job)}
+            steps, matrix = self._metadata or (client.list_steps(job), client.list_layers(job))
+            step_map = {name.lower(): name for name in steps}
             actual_step = step_map.get(step.lower())
             if actual_step is None:
                 return DeleteDupHoleResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             step = actual_step
-            known = set(drill_layers(client.list_layers(job)))
+            known = set(drill_layers(matrix))
             unknown = [name for name in layers if name not in known]
             if unknown:
                 return DeleteDupHoleResult(
                     False, step, message=f"Step {step} 中不存在钻孔层：{'、'.join(unknown)}。",
                 )
 
-            before = {layer.name.lower() for layer in client.list_layers(job)}
+            before = {layer.name.lower() for layer in matrix}
             client.open_step(job, step)
             status, answer = self._run_checklist(layers, unit_errors)
             raw = (answer or "").strip()
@@ -160,23 +150,8 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
     def _cleanup(self, job: str, before: Set[str]) -> List[str]:
         """关闭检查表并删除 DFM 新增的临时层。"""
         client = self._client
-        notes: List[str] = []
         try:
             client.com("chklist_close", mode="hide", chklist=CHECKLIST)
         except (OSError, RuntimeError, ValueError):
             logger.warning("关闭检查表失败", exc_info=True)
-        try:
-            after = [layer.name.strip() for layer in client.list_layers(job)]
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过临时层清理", exc_info=True)
-            return notes
-        new_layers = [name for name in after if name and name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return notes
-        errors = client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增临时层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        notes.append(note)
-        return notes
+        return GenesisClient.cleanup_new_layers(client, job, before)

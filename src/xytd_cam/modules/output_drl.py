@@ -1,24 +1,18 @@
-"""通过 Genesis 指令输出 Excellon 钻带。
-
-**输出前先删重孔**：钻带输出默认必执行一次「删除重孔」前置清洗——对 `edit`、`pnl`
-两个 Step 各跑一遍（只处理矩阵 `layer_type=drill` 的钻孔层），再按所选 Step 导出钻带。
-任一步骤删除重孔失败即中止输出，避免把带重孔的钻带发出去。
-"""
+"""输出 Excellon 前对 edit、pnl 逐一删重孔，任一步失败即中止输出。"""
 
 from __future__ import annotations
 
 import logging
 import math
-import os
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
+from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import is_scale_active
 from xytd_cam.ui.contracts import (
-    DeleteDupHoleRequest, OutputDrlContext, OutputDrlRequest, OutputDrlResult, OutputDrlServiceProtocol,
+    DeleteDupHoleRequest, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,9 +22,7 @@ DEDUP_STEPS = ("edit", "pnl")
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
-    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
-    upper_job = job.strip().upper()
-    return f"{root}/{upper_job}/{upper_job}_DRILL/"
+    return default_job_export_dir(job, "_DRILL", export_root)
 
 
 def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
@@ -42,35 +34,12 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
     return f"{prefix}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
-class OutputDrlService(OutputDrlServiceProtocol):
-    def __init__(
-        self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
-        export_root: Optional[str] = None,
-    ) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-        self._export_root = export_root
+class OutputDrlService(ExportService):
+    _format = "钻带"
 
     def load_context(self) -> OutputDrlContext:
-        client = self._client
-        job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的 钻带 工单和 Step。")
-        steps, layers = client.list_steps(job), client.list_layers(job)
-        return OutputDrlContext(job, step, steps, layers, default_job_drill_dir(job, self._export_root), _DEFAULT_MACHINE)
-
-    @staticmethod
-    def _cleanup(errors: List[str], label: str, action: Callable[..., object], *args, **kwargs) -> bool:
-        try:
-            action(*args, **kwargs)
-            return True
-        except Exception as exc:
-            logger.exception("钻带收尾失败：%s", label)
-            errors.append(f"{label}：{exc}")
-            return False
-
-    def _work_layer(self, name: str) -> None:
-        self._client.checked_com("display_layer", number=1, name=name, display="yes")
-        self._client.checked_com("work_layer", name=name)
+        data = self._export_context(default_job_drill_dir)
+        return OutputDrlContext(*data, _DEFAULT_MACHINE)
 
     def _export_layer(self, job: str, step: str, layer: str, dir_path: str,
                       request: OutputDrlRequest, errors: List[str], stale: bool) -> None:
@@ -108,7 +77,7 @@ class OutputDrlService(OutputDrlServiceProtocol):
                 errors.extend(self._client.delete_layers_quietly((temp,)))
 
     def _dedup_before_output(self, job: str, steps: Sequence[str],
-                             wanted: Sequence[str]) -> Tuple[List[str], str]:
+                             wanted: Sequence[str], matrix=None) -> Tuple[List[str], str]:
         """钻带输出前，只对所选钻孔层在 edit / pnl 各跑一遍删除重孔；返回（执行记录, 失败原因）。
 
         只动用户勾选要导出的层，未勾选的钻孔层一律不碰。
@@ -116,11 +85,13 @@ class OutputDrlService(OutputDrlServiceProtocol):
         """
         notes: List[str] = []
         by_name = {name.strip().lower(): name.strip() for name in steps if name.strip()}
-        known = set(drill_layers(self._client.list_layers(job)))
+        if matrix is None:
+            matrix = self._client.list_layers(job)
+        known = set(drill_layers(matrix))
         layers = tuple(name.strip() for name in wanted if name and name.strip() in known)
         if not layers:
             return ["所选图层无钻孔层，跳过删除重孔"], ""
-        service = DeleteDupHoleService(self._client)
+        service = DeleteDupHoleService(self._client, metadata=(steps, matrix))
         for wanted_step in DEDUP_STEPS:
             step = by_name.get(wanted_step)
             if not step:
@@ -158,16 +129,16 @@ class OutputDrlService(OutputDrlServiceProtocol):
             steps = self._client.list_steps(job)
             if step not in steps:
                 return OutputDrlResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
-            available = {layer.name for layer in self._client.list_layers(job)}
+            matrix = self._client.list_layers(job)
+            available = {layer.name for layer in matrix}
             missing = [layer for layer in request.layers if layer not in available]
             if missing:
                 return OutputDrlResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
-            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers)
+            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers, matrix)
             if dedup_error:
                 return OutputDrlResult(False, output_dir, message=dedup_error)
-            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
+            with run_staged_export(target, ".drl", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 dir_path = export_dir.as_posix().rstrip("/")
-                previous = snapshot_export_files(export_dir, ".drl")
                 self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 original_units = self._client.get_units()
@@ -179,8 +150,7 @@ class OutputDrlService(OutputDrlServiceProtocol):
                         available.discard(f"{layer}_")
                         if errors:
                             break
-                    exported = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".drl").items()
-                                            if previous.get(name) != state))
+                    exported = changed_files()
                 finally:
                     if original_units != "inch":
                         self._cleanup(errors, "恢复毫米单位", self._client.checked_com, "units", type="mm")

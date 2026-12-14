@@ -12,7 +12,6 @@ from xytd_cam.ui.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
     AddMarkSmtResult,
-    AddMarkSmtServiceProtocol,
     LayerMeta,
     MarkSmtCorner,
     MarkSmtLayerTarget,
@@ -139,14 +138,14 @@ def _coord(value: float) -> str:
     return f"{value:.15g}"
 
 
-class AddMarkSmtService(AddMarkSmtServiceProtocol):
+class AddMarkSmtService:
     def __init__(self, client: GenesisClient) -> None:
         self._client = client
         self._job: Optional[str] = None
 
     def _inspect(self, job: str, step: str) -> AddMarkSmtContext:
         targets = resolve_targets(self._client.list_layers(job))
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         context = AddMarkSmtContext(job, step, targets=targets, steps=steps)
         info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
         try:
@@ -169,25 +168,15 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
         job = self._job or ""
         target_step = step.strip() if step else ""
         try:
-            if target_step:
-                if not job:
-                    job, _ = self._client.resolve_context()
-                    self._job = job
-                return self._inspect(job, target_step)
-            job, current_step = self._client.resolve_context()
-            self._job = job
-            target_step = current_step
-            return self._inspect(job, current_step)
+            if not job or not target_step:
+                job, current_step = self._client.resolve_context()
+                self._job = job
+                target_step = target_step or current_step
+            return self._inspect(job, target_step)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取 MARK/SMT 执行条件失败")
             return AddMarkSmtContext(job, target_step, error_message=str(exc))
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _write_layer(
         self, target: MarkSmtLayerTarget, corners: Tuple[MarkSmtCorner, ...], labels: Tuple[_Label, ...],

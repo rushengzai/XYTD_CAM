@@ -1,27 +1,9 @@
-"""线宽线距检查（单只处理 · 对标录制 `valor_analysis_signal` 检查表）。
-
-口径与实机录制逐条对齐（`specs/line_check.md`）：
-
-`DO_INFO -d FEATURES` 逐层读内存图元 → `chklist_single(action=valor_analysis_signal)` →
-`chklist_erf(erf=Outer (Mils))` →
-`chklist_cupd(pp_layer=<所选层>;…)` → `chklist_run(area=profile)` →
-`chklist_res_show`（先打开结果窗口）→
-`chklist_report_cat` + `chklist_res_snapshot` 逐分类取数 → `chklist_res_close` → `chklist_close`。
-
-取数口径（现场定稿）：
-- 最小线距：结果窗口 5 个间距分类的第一处测量取最小值，同网络间距不计入。
-- 最小线宽：**全部线路层**（GTL/GBL/L2~L11）特征直方图 Lines List 的最小 D 码，
-  跨层取最小；与窗口显示值一致（features 里的符号名已是补偿后的值）。
-
-**只读检查**：不修改任何图元。检出线距时隐藏窗口并保留测量结果，供定位时重新显示。
-
-层范围：只处理 `GTL`、`GBL`、`L2`~`L11` 这类线路层（现场口径），
-`pp_layer` 用分号列表直接写层名（Genesis 层过滤器语法 `comp;sold;il1;il2`）。
-"""
+"""按线路层直方图取最小线宽，使用实时图元定位。线距只比较五类异网络测量结果。"""
 
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 import math
 import os
 import re
@@ -32,10 +14,10 @@ from pathlib import Path
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from uuid import uuid4
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
-    LineCheckPlace, LineCheckRequest, LineCheckResult, LineCheckServiceProtocol,
+    LineCheckPlace, LineCheckRequest, LineCheckResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,9 +40,6 @@ PARAM_TEMPLATE = (
     "(pp_selected=All)(pp_check_missing_pads_for_drills=Yes)"
     "(pp_use_compensated_rout=No)(pp_sm_spacing=No))"
 )
-# `chklist_res_exp` 的 fname 只给文件名（Genesis 落在自己的 /genesis/tmp 下）。
-# 现场 Genesis 的临时文件实际都写 C:/genesis/share/tmp，两个目录都查一遍。
-REPORT_DIRS: Tuple[Path, ...] = (Path("C:/genesis/tmp"), Path("C:/genesis/share/tmp"))
 # 结果窗口的间距类分类（截图红框那 5 项）：内部名 → 屏幕名。
 # `chklist_report_cat` 会列出 60+ 个分类，只有这几个属于「线距」。
 # `self_spacing`（Same Net Spacing）是同网络内部间距（实测 3.43 micron），不是制程线距，不取。
@@ -80,7 +59,6 @@ _DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
 PROBE_DIR = _DEFAULT_PROBE_DIR
 RAW_TEXT_LIMIT = 2000
 
-_NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 INCH_TO_MM = 25.4
 MIL_TO_MM = 0.0254
 # features 图元行里「符号索引」所在的列（0 基）
@@ -113,12 +91,7 @@ _SIZE_FIELD = re.compile(r"([-+]?\d+(?:\.\d+)?)")
 
 
 def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:
-    """解析 `chklist_report_cat` 导出的分类清单，返回 [(内部名, 屏幕名, 测量总数)]。
-
-    格式（见 `e105/all/helps/line/editor` 第 454 条）：
-    `.category '<int_name>' '<screen_name>' <n1> <n2> <n3> <n4> <n5>`
-    实测分隔符是**单引号**，n1..n5 是各严重度范围的测量数。
-    """
+    """解析单引号分类名，并汇总五个严重度范围的测量数。"""
     items: List[Tuple[str, str, int]] = []
     for raw_line in (text or "").splitlines():
         match = _CATEGORY_LINE.match(raw_line.strip())
@@ -152,16 +125,7 @@ def result_categories(text: str) -> Tuple[List[Tuple[str, str, int]], Tuple[str,
 
 
 def size_from_snapshot(text: str) -> Tuple[str, str]:
-    """从快照首行取 (分类内部名, mm 文本)。
-
-    实测格式是**空格分隔**（帮助文档写的逗号与 `x/y` 合并字段都不准）：
-    `valor_analysis_signal 1 valor_analysis_signal c2c gtl 3.1466 199.1445 149.89 R 200`
-    → 0 chklist / 1 act# / 2 act name / 3 **category** / 4 layer / 5 x / 6 y /
-      7 **size** / 8 sev / 9 ERF value
-
-    size 实测是 **micron**（149.89 → 0.150 mm）；若值本身已小于 1 则视为 mm。
-    x/y 是 **mm**（检查表期间单位切到 mm；现场 features 坐标是 inch，量级正好差 25.4 倍）。
-    """
+    """快照按空格分列，分类在第 4 列，第 8 列尺寸通常为微米，小于 1 时按毫米处理。"""
     lines = (text or "").strip().splitlines()
     if not lines:
         return "", ""
@@ -220,54 +184,10 @@ def _clip(text: str, limit: int = RAW_TEXT_LIMIT) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _first_number(line: str) -> Optional[float]:
-    match = _NUMBER.search(line)
-    return float(match.group()) if match else None
-
-
-def parse_report(text: str) -> Dict[str, Tuple[str, int]]:
-    """从 DFM 报告里取最小线距/最小线宽及其出现数量。
-
-    报告格式随 Genesis 版本不同，这里按「关键字行 + 数字」宽松解析：
-    同一类关键字（spacing / width）取行内最小数值，并把数值等于该值的行数作为数量。
-    解析不到的项留空，由前端提示查看原始报告。
-    """
-    buckets: Dict[str, List[float]] = {"spacing": [], "width": []}
-    for raw_line in (text or "").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        lowered = line.lower()
-        target = ""
-        if any(word in lowered for word in ("spacing", "间距", "线距")):
-            target = "spacing"
-        elif any(word in lowered for word in ("width", "线宽")):
-            target = "width"
-        if not target:
-            continue
-        value = _first_number(line)
-        if value is None:
-            continue
-        # ERF 是 Outer (Mils)，报告未标单位时按 mil 折算；显式 mm 则原样
-        if "mm" not in lowered:
-            value *= MIL_TO_MM
-        buckets[target].append(value)
-    result: Dict[str, Tuple[str, int]] = {}
-    for key, values in buckets.items():
-        if not values:
-            result[key] = ("", 0)
-            continue
-        smallest = min(values)
-        count = sum(1 for value in values if abs(value - smallest) < 1e-9)
-        result[key] = (f"{smallest:.3f}", count)
-    return result
-
-
-# ---------- D 码（特征符号）取最小线宽 ----------
-
 _SYMBOL_SIZE = re.compile(r"^(?:r|s|round|square|oval|rect|line)([\d.]+)(?:x([\d.]+))?", re.IGNORECASE)
 
 
+@lru_cache(maxsize=2048)
 def symbol_size_mil(name: str) -> Optional[float]:
     """把 ODB++ 符号名换算成线宽（mil）：圆取直径、矩形取短边；认不出的返回 None。"""
     match = _SYMBOL_SIZE.match((name or "").strip())
@@ -283,65 +203,59 @@ def symbol_size_mil(name: str) -> Optional[float]:
     return min(first, second)
 
 
+def _scan_disk(text, *, locate=False):
+    """按符号索引计数并保存首个有效位置，符号表允许出现在图元之后。"""
+    symbols, used, lines, positions = {}, {}, {}, {}
+    total = traces = 0
+    for raw in (text or "").splitlines():
+        fields = raw.split()
+        if not fields:
+            continue
+        token = fields[0]
+        if token.startswith("$"):
+            if len(fields) > 1 and token[1:].isdigit():
+                symbols[int(token[1:])] = raw.split(None, 1)[1].strip()
+            continue
+        kind = token.upper()
+        if locate:
+            record = _record_kind(fields)
+            total += record is not None
+            traces += record in _SYMBOL_FIELD
+        # ODB++ 的末列是 D 码，符号列由线段、圆弧各自的坐标数决定。
+        column = _SYMBOL_FIELD.get(kind[0])
+        if column is None or len(fields) <= column:
+            continue
+        key = fields[column].lstrip("-")
+        if not key.isdigit():
+            continue
+        index = int(key)
+        used[index] = used.get(index, 0) + 1
+        if kind[0] == "L":
+            lines[index] = lines.get(index, 0) + 1
+        if locate and index not in positions and kind in _SYMBOL_FIELD:
+            point = _feature_position(kind, fields[1:column])
+            if point[0]:
+                positions[index] = point
+    if not locate:
+        return symbols, used, lines
+    minimum = _disk_minimum(symbols, used, lines)
+    point = next((p for i, p in positions.items() if symbols.get(i) == minimum[1]), ("", "", ""))
+    return _LayerFeatures(total, traces, *minimum, *point)
+
+
 def parse_features(text: str) -> Tuple[Dict[int, str], Dict[int, int], Dict[int, int]]:
-    """解析 ODB++ features 文件。
-
-    返回（符号表 {索引: 符号名}, 线段+圆弧 {索引: 条数}, 仅线段 {索引: 条数}）。
-
-    图元行的字段位置（实测 `C:/genesis/fw/jobs/.../layers/gtl/features`）：
-    - 线段 `L x1 y1 x2 y2 <sym> P <dcode>` → 符号在第 6 列（0 基下标 5）
-    - 圆弧 `A x1 y1 x2 y2 xc yc <sym> P <dcode>` → 符号在第 8 列（下标 7）
-    行尾的 `dcode` 是**孔径 D 码编号**，不是符号索引，取错会得到别的线宽。
-    """
-    symbols: Dict[int, str] = {}
-    used: Dict[int, int] = {}
-    lines: Dict[int, int] = {}
-    for raw_line in (text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("$"):
-            parts = line.split(None, 1)
-            if len(parts) == 2 and parts[0][1:].isdigit():
-                symbols[int(parts[0][1:])] = parts[1].strip()
-            continue
-        # pad / text 等其它类型不参与线宽统计
-        kind = line[0].upper()
-        index = _SYMBOL_FIELD.get(kind)
-        if index is None:
-            continue
-        fields = line.split()
-        if len(fields) <= index:
-            continue
-        token = fields[index].lstrip("-")
-        if token.isdigit():
-            used[int(token)] = used.get(int(token), 0) + 1
-            if kind == "L":
-                lines[int(token)] = lines.get(int(token), 0) + 1
-    return symbols, used, lines
+    return _scan_disk(text)
 
 
 def min_width_from_features(text: str) -> Tuple[str, str, int]:
-    """从 features 文本里取最小线宽：返回（mm 文本, 符号名, 出现条数）。
+    return _disk_minimum(*parse_features(text))
 
-    条数优先报**线段**条数（与特征直方图 Lines List 的计数一致）；该符号只有圆弧时
-    才退回圆弧条数。
-    """
-    symbols, used, lines = parse_features(text)
-    best: Optional[Tuple[float, str, int]] = None
-    for index, count in used.items():
-        name = symbols.get(index)
-        if not name:
-            continue
-        size = symbol_size_mil(name)
-        if size is None:
-            continue
-        if best is None or size < best[0]:
-            best = (size, name, lines.get(index, 0) or count)
-    if best is None:
-        return "", "", 0
-    size, name, count = best
-    return mil_to_mm_text(size), name, count
+
+def _disk_minimum(symbols, used, lines):
+    candidates = ((size, symbols[i], lines.get(i) or count) for i, count in used.items()
+                  if (size := symbol_size_mil(symbols.get(i, ""))) is not None)
+    best = min(candidates, key=lambda row: row[0], default=None)
+    return (mil_to_mm_text(best[0]), best[1], best[2]) if best else ("", "", 0)
 
 
 def _feature_position(kind: str, coordinates: Sequence[str]) -> Tuple[str, str, str]:
@@ -371,26 +285,7 @@ def _feature_position(kind: str, coordinates: Sequence[str]) -> Tuple[str, str, 
 
 
 def min_width_place(text: str) -> Tuple[str, str, int, str, str, str]:
-    """取最小线宽、符号名、条数及一处图元的坐标和跨度（mm）。"""
-    size, name, count = min_width_from_features(text)
-    if not name:
-        return "", "", 0, "", "", ""
-    symbols, _, _ = parse_features(text)
-    for raw_line in (text or "").splitlines():
-        fields = raw_line.strip().split()
-        if not fields:
-            continue
-        kind = fields[0].upper()
-        symbol_at = _SYMBOL_FIELD.get(kind)
-        if symbol_at is None or len(fields) <= symbol_at:
-            continue
-        token = fields[symbol_at].lstrip("-")
-        if not token.isdigit() or symbols.get(int(token)) != name:
-            continue
-        x_mm, y_mm, span_mm = _feature_position(kind, fields[1:symbol_at])
-        if x_mm and y_mm:
-            return size, name, count, x_mm, y_mm, span_mm
-    return size, name, count, "", "", ""
+    return _scan_disk(text, locate=True)[2:]
 
 
 class _LayerFeatures(NamedTuple):
@@ -404,17 +299,67 @@ class _LayerFeatures(NamedTuple):
     span_mm: str = ""
 
 
-def _feature_records(text: str) -> Iterator[Tuple[str, List[str]]]:
-    for raw_line in text.splitlines():
-        fields = raw_line.split()
-        if fields and fields[0].startswith("#") and fields[0][1:].isdigit():
-            fields = fields[1:]
-        if not fields:
-            continue
+def _histogram(client, entity: str, *, count_only=False) -> _LayerFeatures:
+    args = f"-t layer -e {entity} -d "
+    info = client.do_info(args + "FEAT_HIST", units="inch")
+    total, lines, arcs = (int(info["gFEAT_HIST" + key]) for key in ("total", "line", "arc"))
+    if min(lines, arcs) < 0 or total < lines + arcs:
+        raise ValueError("图元统计不一致")
+    if count_only or not (lines or arcs):
+        return _LayerFeatures(total, lines + arcs, "", "", 0, "", "")
+    hist = client.do_info(args + "SYMS_HIST", units="inch")
+    names, straight, curved = (hist["gSYMS_HIST" + key] for key in ("symbol", "line", "arc"))
+    if not all(isinstance(col, list) and len(col) == len(names) for col in (names, straight, curved)):
+        raise ValueError("符号统计列长度不一致")
+    counts = [(int(n), int(a)) for n, a in zip(straight, curved)]
+    if tuple(map(sum, zip(*counts))) != (lines, arcs) or any(min(pair) < 0 for pair in counts):
+        raise ValueError("符号与图元统计不一致")
+    sizes = [(size, name, n or a) for name, (n, a) in zip(names, counts)
+             if (n or a) and (size := symbol_size_mil(name)) is not None]
+    if not sizes:
+        raise ValueError("非标准符号")
+    size, name, count = min(sizes)
+    return _LayerFeatures(total, lines + arcs, mil_to_mm_text(size), name, count, "", "")
+
+
+def _record_kind(fields):
+    if fields and fields[0].startswith("#") and fields[0][1:].isdigit():
+        del fields[0]
+    if fields:
         token = fields[0].upper()
         kind = token[1:] if token.startswith("#") else token
         if kind in ("L", "A", "P", "S", "T"):
+            return kind
+    return None
+
+
+def _feature_records(text: str) -> Iterator[Tuple[str, List[str]]]:
+    for raw in text.splitlines():
+        fields = raw.split()
+        if kind := _record_kind(fields):
             yield kind, fields
+
+
+def _trace_symbol(kind, fields):
+    # 短记录省略线段终点或圆弧圆心。
+    if kind in _SYMBOL_FIELD:
+        column = _SYMBOL_FIELD[kind]
+        for index in (column, column - 2):
+            if len(fields) > index and (size := symbol_size_mil(fields[index])) is not None:
+                return index, fields[index], size
+    return 0, "", None
+
+
+def _locate_histogram_minimum(text: str, summary: _LayerFeatures) -> _LayerFeatures:
+    """直方图已完成计数，只需第一处可定位的同符号走线。"""
+    for kind, fields in _feature_records(text):
+        column, symbol, _ = _trace_symbol(kind, fields)
+        if symbol != summary.min_symbol:
+            continue
+        x, y, span = _feature_position(kind, fields[1:column])
+        if x and y:
+            return summary._replace(x_mm=x, y_mm=y, span_mm=span)
+    return _parse_live_features(text)
 
 
 def _parse_live_features(text: str) -> _LayerFeatures:
@@ -423,17 +368,10 @@ def _parse_live_features(text: str) -> _LayerFeatures:
     best_symbol = x_mm = y_mm = span_mm = ""
     for kind, fields in _feature_records(text):
         total += 1
-        symbol_at = _SYMBOL_FIELD.get(kind)
-        if symbol_at is None:
+        if kind not in _SYMBOL_FIELD:
             continue
         traces += 1
-        symbol = fields[symbol_at] if len(fields) > symbol_at else ""
-        size = symbol_size_mil(symbol)
-        if size is None:
-            # 部分导出记录省略终点（线段）或圆心（圆弧），符号列相应提前。
-            symbol_at -= 2
-            symbol = fields[symbol_at] if len(fields) > symbol_at else ""
-            size = symbol_size_mil(symbol)
+        symbol_at, symbol, size = _trace_symbol(kind, fields)
         if size is None:
             continue
         if best_size is None or size < best_size:
@@ -503,12 +441,7 @@ def _resolve_probe_dir() -> Path:
 
 
 def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
-    """定位层 features 文件：`<数据根>/fw/jobs/<job>/steps/<step>/layers/<layer>/features`。
-
-    层目录有两种形态：`gtl`（直接以层名命名，与特征直方图同源）与 `1.gtl`
-    （`<矩阵行>.<层名>`）。优先取直接命名的目录；只有带前缀的目录时取**最新修改**的
-    那个，避免读到旧版本留下的 features。
-    """
+    """优先读取同名层目录，否则取最新的带矩阵行号前缀的目录。"""
     for root in genesis_roots():
         layers_dir = root / "fw" / "jobs" / job.lower() / "steps" / step / "layers"
         if not layers_dir.is_dir():
@@ -525,13 +458,7 @@ def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
     return None
 
 
-class LineCheckService(LineCheckServiceProtocol):
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class LineCheckService(StepService):
     # ---------- 读取 ----------
 
     def load_context(self, step: Optional[str] = None) -> LineCheckContext:
@@ -541,13 +468,13 @@ class LineCheckService(LineCheckServiceProtocol):
                 self._job, self._step,
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
-            steps = self._client.list_steps(job) or (active_step,)
-            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in step_map:
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested, strict=True,
+            )
+            if requested and target.casefold() != requested.casefold():
                 return LineCheckContext(job, requested, steps,
-                                        error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = step_map.get((requested or active_step).lower(), active_step)
+                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
             layers = line_layers(self._client.list_layers(job))
             if not layers:
@@ -558,7 +485,7 @@ class LineCheckService(LineCheckServiceProtocol):
             try:
                 empty_layers = tuple(
                     layer for layer in layers
-                    if not any(_feature_records(self._query_layer_features(job, target, layer)))
+                    if self._empty_layer(job, target, layer)
                 )
             except Exception:
                 logger.debug("无法实时探测空层", exc_info=True)
@@ -608,11 +535,7 @@ class LineCheckService(LineCheckServiceProtocol):
                     False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
                 )
 
-            features: Dict[str, _LayerFeatures] = {}
-            for layer in all_layers:
-                inspected = self._inspect_layer_features(job, step, layer)
-                if inspected is not None:
-                    features[layer] = inspected
+            features = self._measure_layers(job, step, all_layers)
             selected = [(layer, features[layer]) for layer in layers if layer in features]
             empty_layers = tuple(layer for layer, data in selected if data.total_features == 0)
             if len(empty_layers) == len(layers):
@@ -881,18 +804,12 @@ class LineCheckService(LineCheckServiceProtocol):
     def _read_results(self, notes: List[str], stamp: str, catalog: str
                       ) -> Tuple[Tuple[str, int, str, List[str], LineCheckPlace],
                                  Tuple[str, int, LineCheckPlace]]:
-        """一次读完结果窗口：间距类最小值 + 导体线宽最小值，各自带上具体位置。
-
-        返回 ((线距 mm, 处数, 分类名, 明细, 位置), (线宽 mm, 处数, 位置))；取不到的项为空。
-        每个分类都 `chklist_res_sel_category` + `chklist_res_goto_measure(ind=1)`
-        （列表按严重度排序，第一处即该分类最严重/最小值）→ `chklist_res_snapshot`。
-        """
+        """每个分类读取最严重的首条测量，返回最小间距、线宽及其定位。"""
         com = self._client.com
         directory = _resolve_probe_dir()
         best: Tuple[str, int, str] = ("", 0, "")
         best_place = LineCheckPlace()
-        width: Tuple[str, int] = ("", 0)
-        width_place = LineCheckPlace()
+        width = ("", 0, LineCheckPlace())
         details: List[str] = []
         for order, (key, screen, total) in enumerate(self._result_targets(catalog), 1):
             status, _ = com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
@@ -922,14 +839,13 @@ class LineCheckService(LineCheckServiceProtocol):
             logger.info("分类 %s(%s) 最小 %s mm，共 %s 处，位置 %s",
                         screen, key, value, total, place.text)
             if key == WIDTH_CATEGORY_KEY[0]:
-                width = (value, total)
-                width_place = place
+                width = value, total, place
                 continue
             details.append(f"{screen} {value}")
             if not best[0] or float(value) < float(best[0]):
                 best = (value, total, screen)
                 best_place = place
-        return (best[0], best[1], best[2], details, best_place), (width[0], width[1], width_place)
+        return (*best, details, best_place), width
 
     @staticmethod
     def _result_targets(catalog: str) -> List[Tuple[str, str, int]]:
@@ -974,6 +890,35 @@ class LineCheckService(LineCheckServiceProtocol):
         got_key, value = size_from_snapshot(text)
         return got_key, value, place_from_snapshot(text, screen)
 
+    def _empty_layer(self, job, step, layer):
+        try:
+            return not _histogram(self._client, f"{job}/{step}/{layer}", count_only=True).total_features
+        except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+            return not any(_feature_records(self._query_layer_features(job, step, layer)))
+
+    def _measure_layers(self, job, step, layers):
+        results = {}
+        pending = set()
+        for layer in layers:
+            try:
+                results[layer] = _histogram(self._client, f"{job}/{step}/{layer}")
+                pending.add(layer)
+            except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+                data = self._inspect_layer_features(job, step, layer)
+                if data is not None:
+                    results[layer] = data
+        while pending:
+            best = self._min_width_by_dcode(results)[3]
+            if best not in pending:
+                break
+            pending.remove(best)
+            try:
+                text = self._query_layer_features(job, step, best)
+                results[best] = _locate_histogram_minimum(text, results[best])
+            except (OSError, RuntimeError, ValueError):
+                logger.warning("未取得 %s 的最小线宽位置", best, exc_info=True)
+        return results
+
     def _query_layer_features(self, job: str, step: str, layer: str) -> str:
         return self._client.do_info_text(f"-t layer -e {job}/{step}/{layer} -d FEATURES", units="inch")
 
@@ -993,12 +938,7 @@ class LineCheckService(LineCheckServiceProtocol):
         except OSError:
             logger.warning("读取 %s features 失败", layer, exc_info=True)
             return None
-        total = traces = 0
-        for kind, _ in _feature_records(text):
-            total += 1
-            if kind in _SYMBOL_FIELD:
-                traces += 1
-        return _LayerFeatures(total, traces, *min_width_place(text))
+        return _scan_disk(text, locate=True)
 
     @staticmethod
     def _min_width_by_dcode(features: Dict[str, _LayerFeatures]) -> Tuple[str, str, int, str, str, str, str]:
@@ -1013,24 +953,9 @@ class LineCheckService(LineCheckServiceProtocol):
     def _cleanup(self, job: str, before: Set[str], stamp: str, keep_results: bool = False) -> List[str]:
         """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
         client = self._client
-        notes: List[str] = []
         self._cleanup_probe_files(stamp)
         self._close_checklist_results("hide" if keep_results else "close")
-        try:
-            after = [layer.name.strip() for layer in client.list_layers(job)]
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过临时层清理", exc_info=True)
-            return notes
-        new_layers = [name for name in after if name and name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return notes
-        errors = client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增临时层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        notes.append(note)
-        return notes
+        return GenesisClient.cleanup_new_layers(client, job, before)
 
     @staticmethod
     def _cleanup_probe_files(stamp: Optional[str] = None) -> None:

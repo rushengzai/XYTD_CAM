@@ -170,7 +170,7 @@ class DockTests(unittest.TestCase):
             for tool_id in ("makedwg", "fengbian_2l"):
                 proxy = service.create_tool_service(tool_id)
                 self.assertIs(proxy.load_context(), bridge_type.return_value.call.return_value)
-                bridge_type.return_value.call.assert_called_with(tool_id, "load_context")
+                bridge_type.return_value.call.assert_called_with(tool_id, "load_context", (), {})
 
     def test_all_tools_use_proxies_on_injected_shared_bridge(self):
         bridge = Mock(spec=GenesisRpcBridge)
@@ -183,5 +183,5 @@ class DockTests(unittest.TestCase):
             with self.subTest(tool_id=tool.tool_id):
                 self.assertIsInstance(proxy, RpcServiceProxy)
                 self.assertIs(proxy.load_context(), bridge.call.return_value)
-                bridge.call.assert_called_with(tool.tool_id, "load_context")
+                bridge.call.assert_called_with(tool.tool_id, "load_context", (), {})
         self.gateway.run_script.assert_not_called()
