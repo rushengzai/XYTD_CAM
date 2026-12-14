@@ -1,19 +1,14 @@
-"""通过 Genesis 指令输出 Excellon 钻带。
-
-**输出前先删重孔**：钻带输出默认必执行一次「删除重孔」前置清洗——对 `edit`、`pnl`
-两个 Step 各跑一遍（只处理矩阵 `layer_type=drill` 的钻孔层），再按所选 Step 导出钻带。
-任一步骤删除重孔失败即中止输出，避免把带重孔的钻带发出去。
-"""
+"""输出 Excellon 前对 edit、pnl 逐一删重孔，任一步失败即中止输出。"""
 
 from __future__ import annotations
 
 import logging
 import math
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import is_scale_active
 from xytd_cam.ui.contracts import (
@@ -39,35 +34,12 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
     return f"{prefix}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
-class OutputDrlService:
-    def __init__(
-        self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
-        export_root: Optional[str] = None,
-    ) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-        self._export_root = export_root
+class OutputDrlService(ExportService):
+    _format = "钻带"
 
     def load_context(self) -> OutputDrlContext:
-        client = self._client
-        job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的 钻带 工单和 Step。")
-        steps, layers = client.list_steps(job), client.list_layers(job)
-        return OutputDrlContext(job, step, steps, layers, default_job_drill_dir(job, self._export_root), _DEFAULT_MACHINE)
-
-    @staticmethod
-    def _cleanup(errors: List[str], label: str, action: Callable[..., object], *args, **kwargs) -> bool:
-        try:
-            action(*args, **kwargs)
-            return True
-        except Exception as exc:
-            logger.exception("钻带收尾失败：%s", label)
-            errors.append(f"{label}：{exc}")
-            return False
-
-    def _work_layer(self, name: str) -> None:
-        self._client.checked_com("display_layer", number=1, name=name, display="yes")
-        self._client.checked_com("work_layer", name=name)
+        data = self._export_context(default_job_drill_dir)
+        return OutputDrlContext(*data, _DEFAULT_MACHINE)
 
     def _export_layer(self, job: str, step: str, layer: str, dir_path: str,
                       request: OutputDrlRequest, errors: List[str], stale: bool) -> None:

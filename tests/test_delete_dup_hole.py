@@ -3,9 +3,9 @@ from __future__ import annotations
 import unittest
 
 if __package__:
-    from .fakes import EditorFake
+    from .fakes import ChecklistFake
 else:
-    from fakes import EditorFake
+    from fakes import ChecklistFake
 from xytd_cam.modules.delete_dup_hole import (
     CHECKLIST,
     DFM_PARAMS,
@@ -21,7 +21,7 @@ _SIGNAL = "signal"
 _DRILL = "drill"
 
 
-class FakeGenesis(EditorFake):
+class FakeGenesis(ChecklistFake):
     """只实现删除重孔用到的协议面：矩阵、Step 列表、DFM 检查表与图层删除。"""
 
     def __init__(self) -> None:
@@ -53,13 +53,7 @@ class FakeGenesis(EditorFake):
     def von(self):
         self.vof_calls += 1
 
-    def com(self, command, **params):
-        self.commands.append((command, params))
-        if command == "get_units":
-            return "0", self.units
-        if command == "units":
-            self.units = str(params["type"])
-            return "0", ""
+    def reply(self, command, params):
         if command == "get_work_layer":
             return "0", "gtl"
         if command == "get_affect_layer":
@@ -81,16 +75,6 @@ class FakeGenesis(EditorFake):
             displayed = getattr(self, "_displayed", {"gtl"})
             if str(params["name"]) not in displayed:
                 return "131004", ""
-            return "0", ""
-        if command == "chklist_run":
-            self.layers.extend(
-                LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
-            )
-            return self.run_status, self.run_answer
-        if command == "delete_layer":
-            name = str(params["layer"])
-            self.deleted.append(name)
-            self.layers = [layer for layer in self.layers if layer.name != name]
             return "0", ""
         return "0", ""
 
@@ -230,17 +214,13 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         self.assertEqual(self.genesis.deleted, ["f01+++"])
         self.assertIn("chklist_close", self.genesis.command_names())
 
-    def test_run_rejects_non_drill_layer(self):
-        result = self.service.run(DeleteDupHoleRequest("JobX", "edit", ("gtl",)))
-        self.assertFalse(result.ok)
-        self.assertIn("不存在钻孔层", result.message)
-        self.assertEqual(self.genesis.commands, [])
-
-    def test_run_rejects_unknown_step(self):
-        result = self.service.run(DeleteDupHoleRequest("JobX", "dwg", ("f01",)))
-        self.assertFalse(result.ok)
-        self.assertIn("不存在 Step dwg", result.message)
-        self.assertEqual(self.genesis.commands, [])
+    def test_reject_invalid_target_before_writing(self):
+        for step, layer, message in (("edit", "gtl", "不存在钻孔层"), ("dwg", "f01", "不存在 Step dwg")):
+            with self.subTest(step=step, layer=layer):
+                result = self.service.run(DeleteDupHoleRequest("JobX", step, (layer,)))
+                self.assertFalse(result.ok)
+                self.assertIn(message, result.message)
+                self.assertEqual(self.genesis.commands, [])
 
     def test_run_requires_job_step_and_layers(self):
         for request in (DeleteDupHoleRequest("", "edit", ("f01",)),

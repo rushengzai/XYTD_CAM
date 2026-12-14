@@ -12,6 +12,19 @@ from xytd_cam.ui import contracts as dto
 
 
 class RpcCodecTests(unittest.TestCase):
+    def test_lazy_hints_reused_and_checked(self):
+        from xytd_cam.core import rpc_codec as codec
+        from unittest.mock import patch
+        data = encode_value(dto.LayerMeta("gtl"))
+        with patch.dict(codec._HINTS_CACHE, clear=True), patch.object(
+            codec, "get_type_hints", wraps=codec.get_type_hints
+        ) as resolve:
+            self.assertEqual(decode_value(data), dto.LayerMeta("gtl"))
+            data["fields"]["name"] = 42
+            with self.assertRaises(ValueError):
+                decode_value(data)
+            resolve.assert_called_once_with(dto.LayerMeta, vars(dto))
+
     def test_all_tool_dataclasses_survive_json_round_trip(self):
         layer = dto.LayerMeta("ct", "board", "solder_mask", "top")
         job, step, directory = "工单", "pnl", "D:/导出"

@@ -6,7 +6,7 @@ import logging
 import math
 from typing import Iterable, Optional, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.ui.contracts import (
     EndholeContext, EndholePlacement, EndholeRequest, EndholeResult,
 )
@@ -37,13 +37,7 @@ def calculate_placements(tool_sizes_um: Iterable[float], start_x: float = 20.0,
     return tuple(placements)
 
 
-class EndholeService:
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class EndholeService(StepService):
     def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
         info = self._client.do_info(f"-t layer -e {job}/{step}/{drill_layer} -d TOOL -o break_sr", units="mm")
         values = info.get("gTOOLdrill_size")

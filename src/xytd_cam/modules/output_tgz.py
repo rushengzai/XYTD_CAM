@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from xytd_cam.core.export_sorter import default_job_export_dir, genesis_staging_dir, resolve_version_root, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
 
 logger = logging.getLogger(__name__)
@@ -18,16 +18,7 @@ def default_job_cam_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_CAM", export_root)
 
 
-class OutputTgzService:
-    def __init__(
-        self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
-        export_root: Optional[str] = None,
-    ) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-        self._export_root = export_root
-
+class OutputTgzService(ExportService):
     def load_context(self) -> OutputTgzContext:
         job, step = self._client.resolve_context(self._job, self._step, error_message="未提供有效的 TGZ 工单和 Step。")
         return OutputTgzContext(job, step, default_job_cam_dir(job, self._export_root), f"{job}.tgz")

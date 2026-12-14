@@ -1,19 +1,12 @@
 """删除重孔前端窗体：确认参与检查的钻孔层 → 一次执行 DFM 重孔删除。"""
-
 from __future__ import annotations
 
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize
-from PyQt5.QtWidgets import QApplication, QFrame, QLabel, QListWidgetItem, QMessageBox, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QMessageBox, QWidget
 
-from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import BaseToolDialog
-from .contracts import (
-    DeleteDupHoleContext,
-    DeleteDupHoleRequest,
-    DeleteDupHoleResult,
-)
+from .base_dialog import BaseToolDialog, LayerSelectRow, make_label, vbox
+from .contracts import DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult
 from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
@@ -26,20 +19,12 @@ _WARN_TOOLTIP = "直接删除 STEP 内的重复孔图元，Genesis 侧无撤销�
 
 
 class _DupLayerRow(LayerSelectRow):
-    """钻孔层勾选行（制程指示条 + 统一复选框 + 层名 + drill 徽标 + 参与状态）。"""
-
     def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, name, checked, on_click, "dupLayerRow")
-        row = self.layout()
-
-        self.drill_badge = QLabel("drill", self)
-        self.drill_badge.setProperty("badge", "brand")
-        row.addWidget(self.drill_badge)
-
-        self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
-        row.addWidget(self.state_label)
-
+        self.drill_badge = make_label("drill", self, badge="brand")
+        self.state_label = make_label("", self, badge="monoNeutral")
+        self.layout().addWidget(self.drill_badge)
+        self.layout().addWidget(self.state_label)
         self._refresh()
 
     def _refresh(self) -> None:
@@ -50,164 +35,49 @@ class _DupLayerRow(LayerSelectRow):
 class DeleteDupHoleWindow(BaseToolDialog):
     """删除重孔对话框：列钻孔层 → 确认 → 执行 → 报结果。"""
 
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[DeleteDupHoleContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[DeleteDupHoleContext] = None, parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__("删除重孔", parent, version=module_version("delete_dup_hole"))
-        self._service = service
-        self._context = context
-        # 默认一个都不勾选：删除重孔不可撤销，必须由用户显式指定参与层
+        self._service, self._context = service, context
         self._selected: Set[str] = set()
         self._rows: Dict[str, _DupLayerRow] = {}
 
-        self._build_layout()
-        self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(640, 460, min_w=580, min_h=400)
-        self._refresh_summary()
-
-    # ---------- 布局 ----------
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
         header, self.step_combo = self._build_header_card(
-            "删除重孔",
-            "DFM · Duplicate",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
+            "删除重孔", "DFM · Duplicate", context.job,
+            step=context.step, steps=context.steps, on_step_changed=self._on_step_changed, on_refresh=self._on_refresh,
         )
-        root.addWidget(header)
-        root.addWidget(self._build_card(), 1)
-        root.addLayout(
-            self._build_footer(
-                "执行删除重孔",
-                cancel_text="关闭",
-                on_ok=self._on_run,
-                on_cancel=self._on_cancel,
-            )
+        card = self.bind_layer_card(
+            "参与检查的钻孔层", (("全选", self._select_all), ("清空", self._clear_selection)),
+            empty="当前料号没有钻孔层", help_text=_RULE_TOOLTIP, warning=_WARN_TOOLTIP,
         )
-
-    def _build_card(self) -> QFrame:
-        card = LayerSelectCard(
-            self, "参与检查的钻孔层", (
-                ("全选", self._select_all),
-                ("清空", self._clear_selection),
-            ),
-            empty="当前料号没有钻孔层",
-            help_text=_RULE_TOOLTIP, warning=_WARN_TOOLTIP,
-        )
-        self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
-        self.help_badge, self.warn_label = card.help_badge, card.warning
-
         self._rebuild_layer_list()
-        return card
+        vbox(header, (card, 1), self._build_footer("执行删除重孔", on_ok=self._on_run),
+             spacing=SPACING.md, margins=SPACING.md, parent=self)
+        self.finish_tool(self._on_run, 640, 460, min_w=580, min_h=400)
+        self._refresh_summary()
 
     def _rebuild_layer_list(self) -> None:
-        layers = self._context.layers
-        # 刷新/换 Step 后只保留仍然存在的层的勾选状态；新出现的层默认不勾（不自动补选）
-        self._selected = {name for name in self._selected if name in layers}
-        self.layer_list.clear()
-        self._rows.clear()
-        for name in layers:
-            row = _DupLayerRow(name, name in self._selected, self._on_toggle_layer, self.layer_list)
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(QSize(0, row.sizeHint().height()))
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[name] = row
-        self.empty_label.setVisible(not layers)
-        self.layer_list.setVisible(bool(layers))
+        self._selected &= set(self._context.layers)
+        self._rows = self._layer_card.populate(self._context.layers, lambda n: _DupLayerRow(n, n in self._selected, self._on_toggle_layer, self.layer_list))
 
-    # ---------- 勾选 ----------
-
-    def _on_toggle_layer(self, name: str) -> None:
-        if self._busy:
-            return
-        if name in self._selected:
-            self._selected.discard(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
-        self._refresh_summary()
-
-    def _select_all(self) -> None:
-        if self._busy:
-            return
-        self._selected = set(self._context.layers)
-        for name, row in self._rows.items():
-            row.set_checked(True)
-        self._refresh_summary()
-
-    def _clear_selection(self) -> None:
-        if self._busy:
-            return
-        self._selected.clear()
-        for row in self._rows.values():
-            row.set_checked(False)
-        self._refresh_summary()
-
-    def _selected_layers(self) -> Tuple[str, ...]:
-        return tuple(name for name in self._context.layers if name in self._selected)
-
-    # ---------- 状态 ----------
-
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+    _on_toggle_layer = lambda self, name: self.toggle_layer_item(name, self._rows, after=self._refresh_summary)
+    _select_all = lambda self: self.apply_layer_selection(self._context.layers, lambda _n: True, self._rows, after=self._refresh_summary)
+    _clear_selection = lambda self: self.apply_layer_selection(self._context.layers, lambda _n: False, self._rows, after=self._refresh_summary)
+    _selected_layers = lambda self: tuple(n for n in self._context.layers if n in self._selected)
+    _set_busy = lambda self, busy, text="": self.set_busy_footer(busy, "执行删除重孔", "执行中…", (not busy) and self._context.ready and bool(self._selected_layers()), text, self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh, default_busy_status="执行中…")
+    _on_step_changed = lambda self, _s="": None if self._busy else self._reload_context(self.current_step())
+    _on_refresh = lambda self: None if self._busy else self._reload_context(None)
+    _reload_context = lambda self, step: self.reload_step_context(step, "正在读取钻孔层…", lambda _c: (self._rebuild_layer_list(), self._refresh_summary()))
 
     def _refresh_summary(self) -> None:
-        total = len(self._context.layers)
-        picked = len(self._selected_layers())
+        total, picked = len(self._context.layers), len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
+        self.btn_ok is not None and self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif not self._busy:
-            if picked:
-                self.status_label.setText(f"待检查 {picked} 个钻孔层")
-            else:
-                self.status_label.setText(f"请至少勾选一个钻孔层（共 {total} 层）")
-
-    def _set_busy(self, busy: bool, text: str = "") -> None:
-        self.set_busy_controls(busy, self.step_combo, self.btn_cancel, self.btn_refresh)
-        if self.btn_ok is not None:
-            picked = len(self._selected_layers())
-            self.btn_ok.setEnabled((not busy) and self._context.ready and picked > 0)
-            self.btn_ok.setText("执行中…" if busy else "执行删除重孔")
-        self.status_label.setText(text or ("执行中…" if busy else ""))
-        QApplication.processEvents()
-
-    # ---------- 交互 ----------
-
-    def _on_step_changed(self, _step: str = "") -> None:
-        if self._busy:
-            return
-        self._reload_context(self._current_step())
-
-    def _on_refresh(self) -> None:
-        if self._busy:
-            return
-        self._reload_context(None)
-
-    def _reload_context(self, step: Optional[str]) -> None:
-        def on_loaded(context):
-            self._rebuild_layer_list()
-            self._refresh_summary()
-
-        self.reload_step_context(step, "正在读取钻孔层…", on_loaded)
+            self.status_label.setText(f"待检查 {picked} 个钻孔层" if picked else f"请至少勾选一个钻孔层（共 {total} 层）")
 
     def _on_run(self) -> None:
         if self._busy or not self._context.ready:
@@ -216,36 +86,23 @@ class DeleteDupHoleWindow(BaseToolDialog):
         if not layers:
             QMessageBox.warning(self, "未选择钻孔层", "请至少勾选一个要参与删除重孔的钻孔层。")
             return
-        step = self._current_step()
-        answer = QMessageBox.question(
+        step = self.current_step()
+        if QMessageBox.question(
             self, "确认删除重孔",
-            f"将在 {step} 的以下 {len(layers)} 个钻孔层中删除重复孔：\n\n{'、'.join(layers)}\n\n"
-            "该操作不可撤销，确定继续？",
+            f"将在 {step} 的以下 {len(layers)} 个钻孔层中删除重复孔：\n\n{'、'.join(layers)}\n\n该操作不可撤销，确定继续？",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
+        ) != QMessageBox.Yes:
             return
+        req = DeleteDupHoleRequest(job=self._context.job, step=step, layers=layers)
 
-        request = DeleteDupHoleRequest(job=self._context.job, step=step, layers=layers)
-        self._set_busy(True, f"正在删除 {len(layers)} 个钻孔层的重孔…")
-
-        def _on_ok(result: DeleteDupHoleResult) -> None:
+        def _on_ok(res: DeleteDupHoleResult) -> None:
             self._set_busy(False, "")
-            if not result.ok:
-                self.status_label.setText((result.message or "删除重孔失败").splitlines()[0])
-                self.show_error("删除重孔失败", result.message or "删除重孔失败。")
+            self.status_label.setText((res.message or ("完成" if res.ok else "删除重孔失败")).splitlines()[0])
+            if not res.ok:
+                self.show_error("删除重孔失败", res.message or "删除重孔失败。")
                 return
-            self.status_label.setText((result.message or "完成").splitlines()[0])
-            QMessageBox.information(self, "删除重孔完成", result.message or "已完成删除重孔。")
-            self._reload_context(self._current_step())
+            QMessageBox.information(self, "删除重孔完成", res.message or "已完成删除重孔。")
+            self._reload_context(self.current_step())
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "删除重孔失败")
-            self.show_error("删除重孔失败", str(exc))
-
-        self.run_async(lambda: self._service.run(request), on_success=_on_ok, on_error=_on_err)
-
-    def on_theme_changed(self, _theme: str) -> None:
-        for row in self._rows.values():
-            row._refresh()
-        self._refresh_summary()
+        self.exec_service(f"正在删除 {len(layers)} 个钻孔层的重孔…", lambda: self._service.run(req), _on_ok,
+                          err_title="删除重孔失败", err_status="删除重孔失败")

@@ -1,168 +1,74 @@
 """加 MARK/SMT 前端窗体（四角坐标实时预览、9 层命中一览、非 set 确认防呆）。"""
-
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
-    QSizePolicy, QVBoxLayout, QWidget,
-)
+from PyQt5.QtWidgets import QFrame, QGridLayout, QLabel, QMessageBox, QScrollArea, QSizePolicy, QWidget
 
 from xytd_cam.modules.add_mark_smt import calculate_corners
-
 from .base_dialog import (
-    BaseToolDialog,
-    SegmentedControl,
-    ToggleOptionRow,
-    make_layer_type_badge,
-    make_scale_spin,
+    BaseToolDialog, SegmentedControl, StatusBanner, ToggleOptionRow, clear_layout, form_row, hbox, make_btn,
+    make_card, make_label, make_layer_type_badge, make_rule_row, make_scale_spin, repolish, vbox,
 )
-from .contracts import (
-    AddMarkSmtContext,
-    AddMarkSmtRequest,
-    AddMarkSmtResult,
-    MarkSmtCorner,
-    MarkSmtLayerTarget,
-)
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .contracts import AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, MarkSmtCorner, MarkSmtLayerTarget
+from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app, install_smooth_scroll
 
-_DEFAULT_EDGE_X = 2.5
-_DEFAULT_EDGE_Y = 2.5
-_DEFAULT_SPACING = 5.0
-_DEFAULT_ASYM = 5.0
-
-_ROLE_FALLBACK_TYPE = {
-    "drill": "drill",
-    "copper": "signal",
-    "solder_mask": "solder_mask",
-    "emi": "solder_mask",
-    "outline": "rout",
-}
-
-
-def _fmt_mm(value: float) -> str:
-    return f"{value:.3f}".rstrip("0").rstrip(".")
+_DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, _DEFAULT_ASYM = 2.5, 2.5, 5.0, 5.0
+_ROLE_FALLBACK_TYPE = {"drill": "drill", "copper": "signal", "solder_mask": "solder_mask", "emi": "solder_mask", "outline": "rout"}
+_fmt_mm = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")
 
 
 def compute_mark_smt_corners(
-    xmin: float,
-    ymin: float,
-    xmax: float,
-    ymax: float,
-    *,
-    edge_side: str = "left_right",
-    edge_x_mm: float = _DEFAULT_EDGE_X,
-    edge_y_mm: float = _DEFAULT_EDGE_Y,
-    mark_spacing_mm: float = _DEFAULT_SPACING,
-    asymmetric_offset_mm: float = _DEFAULT_ASYM,
+    xmin: float, ymin: float, xmax: float, ymax: float, *, edge_side: str = "left_right",
+    edge_x_mm: float = _DEFAULT_EDGE_X, edge_y_mm: float = _DEFAULT_EDGE_Y,
+    mark_spacing_mm: float = _DEFAULT_SPACING, asymmetric_offset_mm: float = _DEFAULT_ASYM,
 ) -> Tuple[Tuple[MarkSmtCorner, ...], str]:
-    """直接复用后端 calculate_corners 单一真源计算四角坐标；越界返回错误文案。"""
     try:
-        corners = calculate_corners(
-            xmin,
-            ymin,
-            xmax,
-            ymax,
-            edge_side=edge_side,
-            edge_x_mm=edge_x_mm,
-            edge_y_mm=edge_y_mm,
-            mark_spacing_mm=mark_spacing_mm,
-            asymmetric_offset_mm=asymmetric_offset_mm,
-        )
+        return calculate_corners(xmin, ymin, xmax, ymax, edge_side=edge_side, edge_x_mm=edge_x_mm, edge_y_mm=edge_y_mm,
+                                 mark_spacing_mm=mark_spacing_mm, asymmetric_offset_mm=asymmetric_offset_mm), ""
     except ValueError as exc:
         return (), str(exc)
-    return corners, ""
 
 
 class AddMarkSmtWindow(BaseToolDialog):
-    """加 MARK/SMT 参数配置与四角实时预览弹窗。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[AddMarkSmtContext] = None,
-        *,
-        initial_edge_side: str = "left_right",
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[AddMarkSmtContext] = None, *,
+                 initial_edge_side: str = "left_right", parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__("加 MARK/SMT", parent, version=module_version("add_mark_smt"))
-        self._service = service
-        self._context = context
-        self._initial_edge_side = initial_edge_side
-        self._reloading = False
-        self.step_combo = None
-        self._non_set_guard: Optional[ToggleOptionRow] = None
+        self._service, self._context, self._initial_edge_side = service, context, initial_edge_side
+        self._reloading, self._non_set_guard, self._param_error = False, None, ""
         self._corner_views: List[Tuple[QLabel, QLabel, QLabel, QLabel]] = []
         self._current_corners: Tuple[MarkSmtCorner, ...] = ()
-        self._param_error = ""
 
-        self._build_layout()
-        self._refresh_preview()
-        self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        self.finalize_window(840, 680, min_w=720, min_h=560)
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
-        header, self.step_combo = self._build_header_card(
-            "加 MARK/SMT",
-            "",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
-        )
-        root.addWidget(header)
-
+        header, self.step_combo = self._build_header_card("加 MARK/SMT", "", context.job, step=context.step, steps=context.steps,
+                                                          on_step_changed=self._on_step_changed, on_refresh=self._on_refresh)
         self._notice_host = QWidget(self)
-        self._notice_layout = QVBoxLayout(self._notice_host)
-        self._notice_layout.setContentsMargins(0, 0, 0, 0)
-        self._notice_layout.setSpacing(0)
-        root.addWidget(self._notice_host)
-
-        body = QHBoxLayout()
-        body.setSpacing(SPACING.md)
-        body.addWidget(self._build_left_card(), 11)
-        body.addWidget(self._build_right_card(), 9)
-        root.addLayout(body, 1)
-
-        root.addLayout(
-            self._build_footer(
-                "添加 MARK 与 SMT 孔",
-                cancel_text="关闭",
-                on_ok=self._on_apply,
-                on_cancel=self._on_cancel,
-                show_ok=True,
-            )
-        )
+        self._notice_layout = vbox(spacing=0, margins=0, parent=self._notice_host)
+        vbox(header, self._notice_host, (hbox((self._build_left_card(), 11), (self._build_right_card(), 9), spacing=SPACING.md), 1),
+             self._build_footer("添加 MARK 与 SMT 孔", on_ok=self._on_apply), spacing=SPACING.md, margins=SPACING.md, parent=self)
         self._rebuild_notice()
+        self._refresh_preview()
+        self.finish_tool(self._on_apply, 840, 680, min_w=720, min_h=560)
 
     def _rebuild_notice(self) -> None:
-        while self._notice_layout.count():
-            item = self._notice_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-        self._non_set_guard = None
-        notice = self._build_notice_section()
-        if notice is not None:
-            self._notice_layout.addWidget(notice)
-            self._notice_host.setVisible(True)
-        else:
-            self._notice_host.setVisible(False)
-        if self.btn_ok is not None:
-            self.btn_ok.setVisible(not bool(self._context.error_message))
+        clear_layout(self._notice_layout)
+        self._non_set_guard, ctx, notice = None, self._context, None
+        if ctx.error_message:
+            notice = StatusBanner(self, ctx.error_message, "danger")
+        elif ctx.warning_message or (ctx.step and not ctx.is_set_step):
+            box = QWidget(self)
+            msg = ctx.warning_message or f"当前 Step 为 {ctx.step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
+            self._non_set_guard = ToggleOptionRow(f"确认在当前 Step（{ctx.step}）继续添加", checked=False, tooltip="默认仅推荐在 set 中执行",
+                                                  on_change=lambda _c: self._update_action_state(), parent=box)
+            vbox(StatusBanner(box, msg, "warn"), self._non_set_guard, margins=0, parent=box)
+            notice = box
+        notice is not None and self._notice_layout.addWidget(notice)
+        self._notice_host.setVisible(notice is not None)
+        self.btn_ok is not None and self.btn_ok.setVisible(not bool(ctx.error_message))
 
     def _reload_context(self, step: Optional[str]) -> None:
         if self._busy or self._reloading:
@@ -171,336 +77,103 @@ class AddMarkSmtWindow(BaseToolDialog):
         self._set_busy(True, f"正在读取 {step or self._context.step} 板框与图层…")
 
         def _on_ok(new_ctx: AddMarkSmtContext) -> None:
-            if not new_ctx.steps and self._context.steps:
-                from dataclasses import replace
-                new_ctx = replace(new_ctx, steps=self._context.steps)
-            self._context = new_ctx
-            if new_ctx.job:
-                self.update_header_job(new_ctx.job)
+            self._context = replace(new_ctx, steps=self._context.steps) if (not new_ctx.steps and self._context.steps) else new_ctx
+            if self._context.job:
+                self.update_header_job(self._context.job)
             self._reloading = False
             self._set_busy(False)
             self._rebuild_notice()
-            self._refresh_profile_label()
+            self.profile_label.setText(self._format_profile())
             self._refresh_preview()
 
-        def _on_err(exc: Exception) -> None:
-            self._reloading = False
-            self._set_busy(False, f"切换 Step 失败：{exc}")
+        self.run_async(lambda: self._service.load_context(step) if step else self._service.load_context(),
+                       on_success=_on_ok, on_error=lambda exc: (setattr(self, "_reloading", False), self._set_busy(False, f"切换 Step 失败：{exc}")))
 
-        self.run_async(
-            lambda: self._service.load_context(step) if step else self._service.load_context(),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
-
-    def _on_refresh(self) -> None:
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-        self._reload_context(step or None)
-
-    def _on_step_changed(self, step: str) -> None:
-        clean = step.strip()
-        if self._busy or self._reloading or not clean or clean == self._context.step:
-            return
-        self._reload_context(clean)
-
-    def _refresh_profile_label(self) -> None:
-        ctx = self._context
-        prof_text = (
-            f"板框外形：{_fmt_mm(ctx.profile_width)} × {_fmt_mm(ctx.profile_height)} mm"
-            f"（X: {_fmt_mm(ctx.profile_xmin)}..{_fmt_mm(ctx.profile_xmax)}, "
-            f"Y: {_fmt_mm(ctx.profile_ymin)}..{_fmt_mm(ctx.profile_ymax)}）"
-            if ctx.profile_width > 0 and ctx.profile_height > 0
-            else "板框外形：未检测到有效 Profile"
-        )
-        self.profile_label.setText(prof_text)
-
-    def _build_notice_section(self) -> Optional[QWidget]:
-        ctx = self._context
-        if ctx.error_message:
-            banner = QLabel(ctx.error_message, self)
-            banner.setWordWrap(True)
-            banner.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
-                f"padding: 10px 12px; font-size: {FONTS.small_size}px;"
-            )
-            return banner
-
-        if ctx.warning_message or (ctx.step and not ctx.is_set_step):
-            box = QFrame(self)
-            box.setStyleSheet(
-                f"background-color: {COLORS.status_warn_bg};"
-                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.card}px;"
-            )
-            col = QVBoxLayout(box)
-            col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-            col.setSpacing(SPACING.sm)
-
-            msg = ctx.warning_message or f"当前 Step 为 {ctx.step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
-            warn_lbl = QLabel(msg, box)
-            warn_lbl.setWordWrap(True)
-            warn_lbl.setStyleSheet(
-                f"color: {COLORS.status_warn_fg}; font-size: {FONTS.small_size}px;"
-                "background: transparent; border: none;"
-            )
-            col.addWidget(warn_lbl)
-
-            self._non_set_guard = ToggleOptionRow(
-                f"确认在当前 Step（{ctx.step}）继续添加",
-                checked=False,
-                tooltip="默认仅推荐在 set 中执行",
-                on_change=lambda _c: self._update_action_state(),
-                parent=box,
-            )
-            col.addWidget(self._non_set_guard)
-            return box
-
-        return None
+    _on_refresh = lambda self: self._reload_context(self.current_step() or None)
+    _on_step_changed = lambda self, step: (not (self._busy or self._reloading) and step.strip() and step.strip() != self._context.step) and self._reload_context(step.strip())
+    _format_profile = lambda self: (lambda c: f"板框外形：{_fmt_mm(c.profile_width)} × {_fmt_mm(c.profile_height)} mm（X: {_fmt_mm(c.profile_xmin)}..{_fmt_mm(c.profile_xmax)}, Y: {_fmt_mm(c.profile_ymin)}..{_fmt_mm(c.profile_ymax)}）" if c.profile_width > 0 and c.profile_height > 0 else "板框外形：未检测到有效 Profile")(self._context)
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("排布参数", card)
-        title.setProperty("role", "sectionTitle")
-        self.btn_reset = QPushButton("恢复默认", card)
-        self.btn_reset.setProperty("variant", "ghost")
-        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_reset.clicked.connect(self._reset_defaults)
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.btn_reset)
-        layout.addLayout(top)
-
-        side_row = QHBoxLayout()
-        side_row.setSpacing(SPACING.sm)
-        side_lbl = QLabel("工艺边", card)
-        side_lbl.setProperty("role", "secondary")
-        self.edge_side_combo = SegmentedControl(
-            (("左右工艺边", "left_right"), ("上下工艺边", "top_bottom")),
-            card,
-        )
+        card, lay = make_card(self)
+        self.btn_reset = make_btn("恢复默认", card, variant="ghost", clicked=self._reset_defaults)
+        lay.addLayout(hbox(make_label("排布参数", card, role="sectionTitle"), None, self.btn_reset))
+        self.edge_side_combo = SegmentedControl((("左右工艺边", "left_right"), ("上下工艺边", "top_bottom")), card)
         if self._initial_edge_side == "top_bottom":
             self.edge_side_combo.setCurrentIndex(1)
         self.edge_side_combo.changed.connect(lambda _v: self._refresh_preview())
-        side_row.addWidget(side_lbl)
-        side_row.addWidget(self.edge_side_combo, 1)
-        layout.addLayout(side_row)
-
+        lay.addLayout(form_row(card, "工艺边", self.edge_side_combo))
         self.edge_x_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_X)
         self.edge_y_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_Y)
-        edge_tip = "四角统一按此距边排布（MARK 固定距 SMT 5 mm，右下角防呆 +5 mm）"
-        for spin in (self.edge_x_spin, self.edge_y_spin):
-            spin.setToolTip(edge_tip)
-            spin.valueChanged.connect(lambda _v: self._refresh_preview())
-
         grid = QGridLayout()
-        grid.setHorizontalSpacing(SPACING.sm)
-        grid.setVerticalSpacing(SPACING.sm)
-        fields = (
-            ("距边 X (mm)", self.edge_x_spin, 0, 0),
-            ("距边 Y (mm)", self.edge_y_spin, 0, 2),
-        )
-        for text, spin, row_idx, col_idx in fields:
-            lbl = QLabel(text, card)
-            lbl.setProperty("role", "secondary")
-            grid.addWidget(lbl, row_idx, col_idx)
-            grid.addWidget(spin, row_idx, col_idx + 1)
-        layout.addLayout(grid)
-
-        self.labels_toggle = ToggleOptionRow(
-            "添加 SMT / M 字符标注",
-            checked=True,
-            tooltip="写入 t / b 层，不回退 gtl / gbl",
-            on_change=lambda _c: self._refresh_preview(),
-            parent=card,
-        )
-        layout.addWidget(self.labels_toggle)
-
-        # 目标图层一览
-        layer_head = QHBoxLayout()
-        ltitle = QLabel("目标图层命中一览", card)
-        ltitle.setProperty("role", "sectionTitle")
-        matched_cnt = len(self._context.matched_layers)
-        total_cnt = len(self._context.targets)
-        self.layer_count_badge = QLabel(f"命中 {matched_cnt} / {total_cnt}", card)
-        self.layer_count_badge.setProperty("badge", "board" if matched_cnt > 0 else "neutral")
-        layer_head.addWidget(ltitle)
-        layer_head.addStretch(1)
-        layer_head.addWidget(self.layer_count_badge)
-        layout.addLayout(layer_head)
-
+        grid.setSpacing(SPACING.sm)
+        for text, spin, col_i in (("距边 X (mm)", self.edge_x_spin, 0), ("距边 Y (mm)", self.edge_y_spin, 2)):
+            spin.setToolTip("四角统一按此距边排布（MARK 固定距 SMT 5 mm，右下角防呆 +5 mm）")
+            spin.valueChanged.connect(lambda _v: self._refresh_preview())
+            grid.addWidget(make_label(text, card, role="secondary"), 0, col_i)
+            grid.addWidget(spin, 0, col_i + 1)
+        lay.addLayout(grid)
+        self.labels_toggle = ToggleOptionRow("添加 SMT / M 字符标注", checked=True, tooltip="写入 t / b 层，不回退 gtl / gbl",
+                                             on_change=lambda _c: self._refresh_preview(), parent=card)
+        lay.addWidget(self.labels_toggle)
+        mcnt = len(self._context.matched_layers)
+        self.layer_count_badge = make_label(f"命中 {mcnt} / {len(self._context.targets)}", card, badge="board" if mcnt > 0 else "neutral")
+        lay.addLayout(hbox(make_label("目标图层命中一览", card, role="sectionTitle"), None, self.layer_count_badge))
         scroll = QScrollArea(card)
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         install_smooth_scroll(scroll, step_px=36)
-        container = QWidget()
-        container.setStyleSheet("background: transparent;")
-        clayout = QVBoxLayout(container)
-        clayout.setContentsMargins(0, 0, 2, 0)
-        clayout.setSpacing(6)
-
-        for target in self._context.targets:
-            clayout.addWidget(self._build_target_row(target, container))
-        if not self._context.targets:
-            empty = QLabel("未检测到可写入的目标图层", container)
-            empty.setProperty("role", "muted")
-            clayout.addWidget(empty)
-        clayout.addStretch(1)
-        scroll.setWidget(container)
-        layout.addWidget(scroll, 1)
+        cont = QWidget()
+        vbox(*([self._build_target_row(t, cont) for t in self._context.targets] or [make_label("未检测到可写入的目标图层", cont, role="muted")]),
+             None, spacing=6, margins=(0, 0, 2, 0), parent=cont)
+        scroll.setWidget(cont)
+        lay.addWidget(scroll, 1)
         return card
 
-    def _build_target_row(self, target: MarkSmtLayerTarget, parent: QWidget) -> QFrame:
-        row_frame = QFrame(parent)
-        row_frame.setProperty("ruleBox", True)
-        row_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row = QHBoxLayout(row_frame)
-        row.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
-        row.setSpacing(SPACING.sm)
-
-        name_lbl = QLabel(target.layer_name, row_frame)
-        name_lbl.setProperty("role", "mono")
-        if not target.exists:
-            name_lbl.setStyleSheet(
-                f"font-family: '{FONTS.mono}', monospace; color: {COLORS.text_muted}; background: transparent;"
-            )
-        row.addWidget(name_lbl)
-
-        fallback_type = _ROLE_FALLBACK_TYPE.get(target.role, "")
-        type_badge = make_layer_type_badge(fallback_type, row_frame, layer_name=target.layer_name)
-        if type_badge is not None:
-            row.addWidget(type_badge)
-
-        detail = (
-            f"SMT {target.smt_symbol}"
-            if not target.mark_symbol
-            else f"SMT {target.smt_symbol} · M {target.mark_symbol}"
-        )
-        detail_lbl = QLabel(detail, row_frame)
-        detail_lbl.setProperty("role", "muted")
-        detail_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        detail_lbl.setToolTip(detail)
-        row.addWidget(detail_lbl, 1)
-
-        state_lbl = QLabel("写入" if target.exists else "缺失跳过", row_frame)
-        state_lbl.setProperty("badge", "board" if target.exists else "planned")
-        row.addWidget(state_lbl)
-        return row_frame
+    def _build_target_row(self, t: MarkSmtLayerTarget, parent: QWidget) -> QFrame:
+        detail = f"SMT {t.smt_symbol}" if not t.mark_symbol else f"SMT {t.smt_symbol} · M {t.mark_symbol}"
+        dlbl = make_label(detail, parent, role="muted", tooltip=detail)
+        dlbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        badge = make_layer_type_badge(_ROLE_FALLBACK_TYPE.get(t.role, ""), parent, layer_name=t.layer_name)
+        items = [make_label(t.layer_name, parent, role="mono" if t.exists else "monoSmall")] + ([badge] if badge else []) + [(dlbl, 1), make_label("写入" if t.exists else "缺失跳过", parent, badge="board" if t.exists else "planned")]
+        return make_rule_row(parent, *items, margins=(SPACING.sm, 6, SPACING.sm, 6))
 
     def _build_right_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("四角坐标实时预览", card)
-        title.setProperty("role", "sectionTitle")
-        self.preview_badge = QLabel("就绪", card)
-        self.preview_badge.setProperty("badge", "board")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.preview_badge)
-        layout.addLayout(top)
-
-        ctx = self._context
-        prof_text = (
-            f"板框外形：{_fmt_mm(ctx.profile_width)} × {_fmt_mm(ctx.profile_height)} mm"
-            f"（X: {_fmt_mm(ctx.profile_xmin)}..{_fmt_mm(ctx.profile_xmax)}, "
-            f"Y: {_fmt_mm(ctx.profile_ymin)}..{_fmt_mm(ctx.profile_ymax)}）"
-            if ctx.profile_width > 0 and ctx.profile_height > 0
-            else "板框外形：未检测到有效 Profile"
-        )
-        self.profile_label = QLabel(prof_text, card)
-        self.profile_label.setProperty("role", "secondary")
-        self.profile_label.setWordWrap(True)
-        layout.addWidget(self.profile_label)
-
-        self.param_error_label = QLabel("", card)
-        self.param_error_label.setWordWrap(True)
-        self.param_error_label.setVisible(False)
-        self.param_error_label.setStyleSheet(
-            f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-            f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
-            f"padding: 8px 10px; font-size: {FONTS.small_size}px;"
-        )
-        layout.addWidget(self.param_error_label)
-
+        card, lay = make_card(self)
+        self.preview_badge = make_label("就绪", card, badge="board")
+        lay.addLayout(hbox(make_label("四角坐标实时预览", card, role="sectionTitle"), None, self.preview_badge))
+        self.profile_label = make_label(self._format_profile(), card, role="secondary", wrap=True)
+        self.param_error_banner = StatusBanner(card)
+        self.param_error_label = self.param_error_banner.label
+        lay.addWidget(self.profile_label)
+        lay.addWidget(self.param_error_banner)
         scroll = QScrollArea(card)
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         install_smooth_scroll(scroll, step_px=38)
-        corners_host = QWidget()
-        corners_host.setStyleSheet("background: transparent;")
-        corners_layout = QVBoxLayout(corners_host)
-        corners_layout.setContentsMargins(0, 0, 2, 0)
-        corners_layout.setSpacing(SPACING.sm)
-
-        self._corner_views = []
+        host, self._corner_views, citems = QWidget(), [], []
         for _ in range(4):
-            cframe = QFrame(corners_host)
-            cframe.setProperty("ruleBox", True)
-            cframe.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            clayout = QVBoxLayout(cframe)
-            clayout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-            clayout.setSpacing(4)
-
-            head = QHBoxLayout()
-            name_lbl = QLabel("", cframe)
-            name_lbl.setProperty("role", "sectionTitle")
-            tag_lbl = QLabel("", cframe)
-            tag_lbl.setProperty("badge", "neutral")
-            head.addWidget(name_lbl)
-            head.addStretch(1)
-            head.addWidget(tag_lbl)
-            clayout.addLayout(head)
-
-            smt_lbl = QLabel("", cframe)
-            smt_lbl.setProperty("role", "mono")
-            mark_lbl = QLabel("", cframe)
-            mark_lbl.setProperty("role", "mono")
-            clayout.addWidget(smt_lbl)
-            clayout.addWidget(mark_lbl)
-
-            corners_layout.addWidget(cframe)
-            self._corner_views.append((name_lbl, tag_lbl, smt_lbl, mark_lbl))
-
-        spec_box = QFrame(corners_host)
-        spec_box.setProperty("ruleBox", True)
-        slayout = QVBoxLayout(spec_box)
-        slayout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        slayout.setSpacing(2)
-        self.spec_summary = QLabel("", spec_box)
-        self.spec_summary.setWordWrap(True)
-        self.spec_summary.setProperty("role", "secondary")
-        slayout.addWidget(self.spec_summary)
-        corners_layout.addWidget(spec_box)
-        corners_layout.addStretch(1)
-
-        scroll.setWidget(corners_host)
-        layout.addWidget(scroll, 1)
+            cf, cfl = make_card(host, spacing=4, prop="ruleBox")
+            cfl.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+            cf.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            nlbl, tlbl, slbl, mlbl = make_label("", cf, role="sectionTitle"), make_label("", cf, badge="neutral"), make_label("", cf, role="mono"), make_label("", cf, role="mono")
+            cfl.addLayout(hbox(nlbl, None, tlbl))
+            cfl.addWidget(slbl)
+            cfl.addWidget(mlbl)
+            citems.append(cf)
+            self._corner_views.append((nlbl, tlbl, slbl, mlbl))
+        sbox, sl = make_card(host, spacing=2, prop="ruleBox")
+        sl.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        self.spec_summary = make_label("", sbox, role="secondary", wrap=True)
+        sl.addWidget(self.spec_summary)
+        vbox(*citems, sbox, None, margins=(0, 0, 2, 0), parent=host)
+        scroll.setWidget(host)
+        lay.addWidget(scroll, 1)
         return card
 
-    def _current_edge_side(self) -> str:
-        return str(self.edge_side_combo.currentData() or "left_right")
-
-    def _build_request(self) -> AddMarkSmtRequest:
-        return AddMarkSmtRequest(
-            job=self._context.job,
-            step=self._context.step,
-            edge_side=self._current_edge_side(),
-            edge_x_mm=float(self.edge_x_spin.value()),
-            edge_y_mm=float(self.edge_y_spin.value()),
-            mark_spacing_mm=_DEFAULT_SPACING,
-            asymmetric_offset_mm=_DEFAULT_ASYM,
-            include_labels=self.labels_toggle.is_checked(),
-        )
+    _current_edge_side = lambda self: str(self.edge_side_combo.currentData() or "left_right")
+    _build_request = lambda self: AddMarkSmtRequest(
+        job=self._context.job, step=self._context.step, edge_side=self._current_edge_side(),
+        edge_x_mm=float(self.edge_x_spin.value()), edge_y_mm=float(self.edge_y_spin.value()),
+        mark_spacing_mm=_DEFAULT_SPACING, asymmetric_offset_mm=_DEFAULT_ASYM, include_labels=self.labels_toggle.is_checked(),
+    )
 
     def _reset_defaults(self) -> None:
         self.edge_side_combo.setCurrentIndex(0)
@@ -510,133 +183,50 @@ class AddMarkSmtWindow(BaseToolDialog):
         self._refresh_preview()
 
     def _refresh_preview(self) -> None:
-        ctx = self._context
-        corners, err = compute_mark_smt_corners(
-            ctx.profile_xmin,
-            ctx.profile_ymin,
-            ctx.profile_xmax,
-            ctx.profile_ymax,
-            edge_side=self._current_edge_side(),
-            edge_x_mm=float(self.edge_x_spin.value()),
-            edge_y_mm=float(self.edge_y_spin.value()),
-            mark_spacing_mm=_DEFAULT_SPACING,
-            asymmetric_offset_mm=_DEFAULT_ASYM,
-        )
-        self._current_corners = corners
-        self._param_error = err
-
-        if err:
-            self.param_error_label.setText(err)
-            self.param_error_label.setVisible(True)
-            self.preview_badge.setText("参数越界")
-            self.preview_badge.setProperty("badge", "danger")
-            self.preview_badge.style().unpolish(self.preview_badge)
-            self.preview_badge.style().polish(self.preview_badge)
-            for name_lbl, tag_lbl, smt_lbl, mark_lbl in self._corner_views:
-                name_lbl.setText("—")
-                tag_lbl.setText("未就绪")
-                tag_lbl.setProperty("badge", "neutral")
-                tag_lbl.style().unpolish(tag_lbl)
-                tag_lbl.style().polish(tag_lbl)
-                smt_lbl.setText("SMT: —")
-                mark_lbl.setText("MARK: —")
-        else:
-            self.param_error_label.setVisible(False)
-            self.preview_badge.setText("4 组已计算")
-            self.preview_badge.setProperty("badge", "board")
-            self.preview_badge.style().unpolish(self.preview_badge)
-            self.preview_badge.style().polish(self.preview_badge)
-
-            for (name_lbl, tag_lbl, smt_lbl, mark_lbl), corner in zip(self._corner_views, corners):
-                name_lbl.setText(f"{corner.label}（{corner.corner}）")
-                if corner.is_asymmetric:
-                    tag_lbl.setText(f"防呆 +{_fmt_mm(_DEFAULT_ASYM)} mm")
-                    tag_lbl.setProperty("badge", "mask")
-                else:
-                    tag_lbl.setText("标准位")
-                    tag_lbl.setProperty("badge", "neutral")
-                tag_lbl.style().unpolish(tag_lbl)
-                tag_lbl.style().polish(tag_lbl)
-                smt_lbl.setText(f"SMT  : ({_fmt_mm(corner.smt_x)}, {_fmt_mm(corner.smt_y)}) mm")
-                mark_lbl.setText(f"MARK : ({_fmt_mm(corner.mark_x)}, {_fmt_mm(corner.mark_y)}) mm")
-
-        label_hint = "含 SMT/M 字符" if self.labels_toggle.is_checked() else "不含字符标注"
-        side_hint = "左右工艺边" if self._current_edge_side() == "left_right" else "上下工艺边"
-        self.spec_summary.setText(
-            f"当前模式：{side_hint} · {label_hint} · 严格匹配 t/b（不回退 gtl/gbl）· "
-            f"共命中 {len(ctx.matched_layers)} 层，跳过 {len(ctx.missing_layers)} 层。"
-        )
+        c = self._context
+        corners, err = compute_mark_smt_corners(c.profile_xmin, c.profile_ymin, c.profile_xmax, c.profile_ymax,
+                                                edge_side=self._current_edge_side(), edge_x_mm=float(self.edge_x_spin.value()), edge_y_mm=float(self.edge_y_spin.value()))
+        self._current_corners, self._param_error = corners, err
+        self.param_error_banner.set_banner("danger", err)
+        self.preview_badge.setText("参数越界" if err else "4 组已计算")
+        repolish(self.preview_badge, badge="danger" if err else "board")
+        for idx, (nlbl, tlbl, slbl, mlbl) in enumerate(self._corner_views):
+            cn = None if err else corners[idx]
+            nlbl.setText("—" if cn is None else f"{cn.label}（{cn.corner}）")
+            tlbl.setText("未就绪" if cn is None else (f"防呆 +{_fmt_mm(_DEFAULT_ASYM)} mm" if cn.is_asymmetric else "标准位"))
+            repolish(tlbl, badge="mask" if (cn is not None and cn.is_asymmetric) else "neutral")
+            slbl.setText("SMT: —" if cn is None else f"SMT  : ({_fmt_mm(cn.smt_x)}, {_fmt_mm(cn.smt_y)}) mm")
+            mlbl.setText("MARK: —" if cn is None else f"MARK : ({_fmt_mm(cn.mark_x)}, {_fmt_mm(cn.mark_y)}) mm")
+        self.spec_summary.setText(f"当前模式：{'左右工艺边' if self._current_edge_side() == 'left_right' else '上下工艺边'} · {'含 SMT/M 字符' if self.labels_toggle.is_checked() else '不含字符标注'} · 严格匹配 t/b（不回退 gtl/gbl）· 共命中 {len(c.matched_layers)} 层，跳过 {len(c.missing_layers)} 层。")
         self._update_action_state()
 
-    def _can_submit(self) -> bool:
-        if self._busy:
-            return False
-        if self._context.error_message or not self._context.ready:
-            return False
-        if not self._context.matched_layers:
-            return False
-        if self._param_error or not self._current_corners:
-            return False
-        if self._non_set_guard is not None and not self._non_set_guard.is_checked():
-            return False
-        return True
+    _can_submit = lambda self: (not self._busy and not self._context.error_message and self._context.ready and bool(self._context.matched_layers)
+                                and not self._param_error and bool(self._current_corners) and (self._non_set_guard is None or self._non_set_guard.is_checked()))
 
     def _update_action_state(self) -> None:
-        can = self._can_submit()
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled(can)
-        if self._context.error_message:
-            self.status_label.setText("前置检查未通过，无法执行")
-        elif self._param_error:
-            self.status_label.setText("参数越界，请调整后重试")
-        elif self._non_set_guard is not None and not self._non_set_guard.is_checked():
-            self.status_label.setText(f"当前为非 set Step（{self._context.step}），勾选确认后可执行")
-        else:
-            self.status_label.setText("")
+        self.btn_ok is not None and self.btn_ok.setEnabled(self._can_submit())
+        self.status_label.setText(
+            "前置检查未通过，无法执行" if self._context.error_message else
+            "参数越界，请调整后重试" if self._param_error else
+            f"当前为非 set Step（{self._context.step}），勾选确认后可执行" if (self._non_set_guard and not self._non_set_guard.is_checked()) else ""
+        )
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        for w in (
-            self.edge_side_combo,
-            self.edge_x_spin,
-            self.edge_y_spin,
-            self.btn_reset,
-            self.btn_cancel,
-        ):
-            w.setEnabled(not busy)
-        if self.step_combo is not None:
-            self.step_combo.setEnabled(not busy)
-        if self.btn_refresh is not None:
-            self.btn_refresh.setEnabled(not busy)
-        self.labels_toggle.set_enabled(not busy)
-        if self._non_set_guard is not None:
-            self._non_set_guard.set_enabled(not busy)
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled(self._can_submit())
-            self.btn_ok.setText("写入中…" if busy else "添加 MARK 与 SMT 孔")
-        self.status_label.setText(text or ("处理中…" if busy else ""))
-        QApplication.processEvents()
+        self.set_busy_footer(
+            busy, "添加 MARK 与 SMT 孔", "写入中…", False, text,
+            self.edge_side_combo, self.edge_x_spin, self.edge_y_spin, self.btn_reset,
+            self.btn_cancel, self.step_combo, self.btn_refresh, self.labels_toggle, self._non_set_guard,
+        )
+        self.btn_ok is not None and self.btn_ok.setEnabled(self._can_submit())
 
     def _on_apply(self) -> None:
         if not self._can_submit():
             return
         req = self._build_request()
-        self._set_busy(True, f"正在向 {len(self._context.matched_layers)} 层写入 MARK 点与 SMT 孔…")
-
-        def _on_ok(result: AddMarkSmtResult) -> None:
-            self._set_busy(False, result.message or "完成")
-            if not result.ok:
-                self.show_error("执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
-                return
-            QMessageBox.information(
-                self,
-                "添加完成",
-                result.message or f"已向 {len(result.written_layers)} 个图层写入 MARK 点与 SMT 孔。",
-            )
-            self.accept()
-
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "写入失败")
-            self.show_error("执行失败", str(exc))
-
-        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
+        self.exec_service(
+            f"正在向 {len(self._context.matched_layers)} 层写入 MARK 点与 SMT 孔…", lambda: self._service.run(req),
+            lambda res: (self._set_busy(False, res.message or "完成"),
+                         (QMessageBox.information(self, "添加完成", res.message or f"已向 {len(res.written_layers)} 个图层写入 MARK 点与 SMT 孔。"), self.accept()) if res.ok
+                         else self.show_error("执行失败", res.message or "添加 MARK 点与 SMT 孔失败。")),
+            err_status="写入失败",
+        )

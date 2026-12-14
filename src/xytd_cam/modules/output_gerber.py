@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
     GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,
@@ -99,22 +99,12 @@ def format_netlist_mismatch_lines(report: NetlistCompareReport) -> Tuple[str, ..
     return tuple(lines)
 
 
-class OutputGerberService:
-    def __init__(
-        self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
-        export_root: Optional[str] = None,
-    ) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-        self._export_root = export_root
+class OutputGerberService(ExportService):
+    _format = "GBR"
 
     def load_context(self) -> OutputGerberContext:
-        client = self._client
-        job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的 GBR 工单和 Step。")
-        steps, layers = client.list_steps(job), client.list_layers(job)
-        prefix = f"{job.upper()}-" if step.lower() == "pnl" else ""
-        return OutputGerberContext(job, step, steps, layers, default_job_gerber_dir(job, self._export_root), prefix)
+        data = self._export_context(default_job_gerber_dir)
+        return OutputGerberContext(*data, f"{data[0].upper()}-" if data[1].lower() == "pnl" else "")
 
     def _compare_netlists(self, job: str, ref_step: str, target_step: str, *, show_page: bool) -> None:
         client = self._client

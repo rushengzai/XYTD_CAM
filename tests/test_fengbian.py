@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from collections import deque
+from fakes import FakeTransport
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,68 +17,6 @@ _SR_FILL_COMMAND = (
     "sr_max_dist_x=0,sr_max_dist_y=0,nest_sr=yes,stop_at_steps=,consider_feat=no,"
     "consider_drill=no,consider_rout=no,dest=affected_layers,attributes=no,use_profile=use_profile"
 )
-
-
-class FakeTransport:
-    def __init__(self):
-        self.layers = {"t", "b", "2", "3", "gtl", "gbl", "l2", "l3"}
-        self.commands = []
-        self.units = "mm"
-        self.work_layer = ""
-        self.affected = []
-        self.write_layers = []
-        self.failures = {}
-        self.replies = deque()
-
-    def send_line(self, line):
-        assert line.startswith("@%#%@"), line
-        command = line[len("@%#%@"):]
-        self.commands.append(command)
-        name, _, payload = command.partition(",")
-        if name in {"VOF ", "VON "}:
-            return
-        params = dict(part.split("=", 1) for part in payload.split(",")) if payload else {}
-        failure = self.failures.get((name, params.get("layer")), self.failures.get(name))
-        answer = ""
-        if failure:
-            self.replies.extend(failure)
-            return
-        if name == "COM info":
-            assert params["args"].split() == ["-t", "matrix", "-e", "JobX/matrix", "-d", "ROW", "-p", "name+context+layer_type+side"], params
-            names = " ".join(sorted(self.layers))
-            Path(params["out_file"]).write_text(f"set gROWname = ({names})", encoding="ascii")
-        elif name == "COM open_entity":
-            answer = " 7 "
-        elif name == "COM get_units":
-            answer = self.units
-        elif name == "COM units":
-            self.units = params["type"]
-        elif name == "COM get_work_layer":
-            answer = self.work_layer
-        elif name == "COM get_affect_layer":
-            answer = " ".join(self.affected)
-        elif name == "COM clear_layers":
-            self.work_layer = ""
-        elif name == "COM work_layer":
-            self.work_layer = params["name"]
-        elif name == "COM affected_layer":
-            if params["mode"] == "all":
-                self.affected.clear()
-            else:
-                self.affected.append(params["name"])
-        elif name in ("COM sel_delete", "COM sr_fill", "COM merge_layers"):
-            self.write_layers.append((name, tuple(self.affected)))
-        elif name == "COM flatten_layer":
-            self.layers.add(params["target_layer"])
-        elif name == "COM delete_layer":
-            self.layers.remove(params["layer"])
-        self.replies.extend(("0", answer))
-
-    def recv_line(self):
-        return self.replies.popleft()
-
-    def operations(self):
-        return [cmd.rstrip() for cmd in self.commands if not cmd.startswith("COM info,")]
 
 
 class FengbianTests(unittest.TestCase):

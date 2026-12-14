@@ -1,358 +1,153 @@
 """跑单体图前端窗体（默认 0 选中、单栏极简选层、平滑滚轮）。"""
-
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
-)
+from PyQt5.QtWidgets import QApplication, QWidget
 
-from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import BaseToolDialog, make_layer_type_badge
-from .contracts import (
-    LayerMeta,
-    MakeDwgContext,
-    MakeDwgExportRequest,
-    MakeDwgExportResult,
-    MakeDwgRequest,
-    MakeDwgResult,
-)
+from .base_dialog import BaseToolDialog, LayerSelectRow, hbox, make_btn, make_label, make_layer_type_badge, repolish, vbox
+from .contracts import LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult
 from .export_widgets import OutputDirCard
 from .tokens import APP_TITLE_MAKEDWG, SPACING, module_version
 from .window_utils import ensure_qt_app
 
-class _LayerRowWidget(LayerSelectRow):
-    """单行图层勾选控件（含左侧松绿选中/悬停激活竖条）。"""
 
-    def __init__(
-        self,
-        layer: LayerMeta,
-        checked: bool,
-        on_toggle,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+class _LayerRowWidget(LayerSelectRow):
+    def __init__(self, layer: LayerMeta, checked: bool, on_toggle, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, layer.name, checked, on_toggle, "layerRow")
         self.layer = layer
-        row = self.layout()
-
-        if layer.context.lower() == "board":
-            b = QLabel("板层", self)
-            b.setProperty("badge", "board")
-            row.addWidget(b)
-        type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
-        if type_badge is not None:
-            row.addWidget(type_badge)
-        if layer.side.lower() == "bottom":
-            m = QLabel("镜像", self)
-            m.setProperty("badge", "mirror")
-            row.addWidget(m)
-
+        for w in (make_label("板层", self, badge="board") if layer.context.lower() == "board" else None,
+                  make_layer_type_badge(layer.layer_type, self, layer_name=layer.name),
+                  make_label("镜像", self, badge="mirror") if layer.side.lower() == "bottom" else None):
+            w is not None and self.layout().addWidget(w)
         self._refresh()
 
 
 class MakeDwgWindow(BaseToolDialog):
     """跑单体图对话框：清爽单栏、默认 0 选中、快捷一键勾层。"""
 
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[MakeDwgContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[MakeDwgContext] = None, parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__(APP_TITLE_MAKEDWG, parent, version=module_version("makedwg"))
-        self._service = service
-        self._context = context
+        self._service, self._context = service, context
         self._layers: List[LayerMeta] = list(context.layers)
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
-        self._filter_btns: List[QPushButton] = []
-        self._generated_step = ""
-        self._generated_layer = ""
+        self._generated_step = self._generated_layer = ""
 
-        self._build_layout()
-        self._rebuild_layer_list()
-        self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(620, 560, min_w=540, min_h=460)
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
-        output_name = f"{self._context.step.lower()}-dwg"
         header, self.step_combo = self._build_header_card(
-            APP_TITLE_MAKEDWG,
-            f"输出 {output_name}",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
+            APP_TITLE_MAKEDWG, f"输出 {context.step.lower()}-dwg", context.job,
+            step=context.step, steps=context.steps, on_step_changed=self._on_step_changed, on_refresh=self._on_refresh,
         )
-        root.addWidget(header)
-        root.addWidget(self._build_layers_card(), 1)
-        root.addWidget(self._build_export_panel())
-        root.addWidget(self._build_result_banner())
-        root.addLayout(
-            self._build_footer(
-                "生成单体图",
-                cancel_text="关闭",
-                on_ok=self._on_confirm,
-                on_cancel=self._on_cancel,
-            )
+        layers_card = self.bind_layer_card(
+            "选择输出图层", (("线路", self._select_signal_layers), ("板层", self._select_board_layers), ("清空", self._clear_selection)),
+            empty="未匹配到符合条件的图层", search=True,
         )
+        vbox(header, (layers_card, 1), self._build_export_panel(), self._build_result_banner(),
+             self._build_footer("生成单体图", on_ok=self._on_confirm), spacing=SPACING.md, margins=SPACING.md, parent=self)
+        self._rebuild_layer_list()
+        self.finish_tool(self._on_confirm, 620, 560, min_w=540, min_h=460)
 
     def _build_export_panel(self) -> QWidget:
-        """生成单体图后按需展开的导出面板（方便先在 Genesis 检查/微调后再导出入 DWG）。"""
         self.export_panel = QWidget(self)
         self.export_panel.setVisible(False)
-        layout = QVBoxLayout(self.export_panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING.sm)
-
-        self.dir_card = OutputDirCard(
-            "",
-            title="导出单体图 DXF（→ DWG）",
-            parent=self.export_panel,
-            job=self._context.job,
-            enable_auto_sort=True,
-            on_changed=self.hide_result_banner,
-        )
-        layout.addWidget(self.dir_card)
-
-        action_row = QHBoxLayout()
-        action_row.setContentsMargins(2, 0, 2, 0)
-        action_row.setSpacing(SPACING.sm)
-        self.export_layer_badge = QLabel("", self.export_panel)
-        self.export_layer_badge.setProperty("badge", "brand")
-        export_hint = QLabel("可在 Genesis 中检查微调后导出", self.export_panel)
-        export_hint.setProperty("role", "muted")
-        self.btn_export_dwg = QPushButton("导出单体图", self.export_panel)
-        self.btn_export_dwg.setProperty("variant", "primary")
-        self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_export_dwg.clicked.connect(self._on_export_dwg)
-        action_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
-        action_row.addWidget(export_hint, 1, Qt.AlignVCenter)
-        action_row.addWidget(self.btn_export_dwg, 0, Qt.AlignVCenter)
-        layout.addLayout(action_row)
+        self.dir_card = OutputDirCard("", title="导出单体图 DXF（→ DWG）", parent=self.export_panel,
+                                      job=self._context.job, enable_auto_sort=True, on_changed=self.hide_result_banner)
+        self.export_layer_badge = make_label("", self.export_panel, badge="brand")
+        self.btn_export_dwg = make_btn("导出单体图", self.export_panel, variant="primary", clicked=self._on_export_dwg)
+        ar = hbox((self.export_layer_badge, 0, Qt.AlignVCenter),
+                  (make_label("可在 Genesis 中检查微调后导出", self.export_panel, role="muted"), 1, Qt.AlignVCenter),
+                  (self.btn_export_dwg, 0, Qt.AlignVCenter), margins=(2, 0, 2, 0))
+        vbox(self.dir_card, ar, spacing=SPACING.sm, margins=0, parent=self.export_panel)
         return self.export_panel
 
-    def _build_layers_card(self) -> QFrame:
-        card = LayerSelectCard(
-            self, "选择输出图层", (
-                ("线路", self._select_signal_layers),
-                ("板层", self._select_board_layers),
-                ("清空", self._clear_selection),
-            ),
-            empty="未匹配到符合条件的图层",
-            search=True,
-        )
-        self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
-        self._layer_card = card
-        self.search_input, self._filter_btns = card.search, card.buttons
-        return card
-
     def _rebuild_layer_list(self) -> None:
-        def make_row(layer):
-            return _LayerRowWidget(
-                layer, layer.name in self._selected, self._toggle_layer, self.layer_list
-            )
-
-        self._row_widgets = self._layer_card.populate(self._layers, make_row)
-        self._update_count()
-
-    def on_theme_changed(self, _theme: str) -> None:
-        for row in self._row_widgets.values():
-            row._refresh()
-
-    def _toggle_layer(self, name: str) -> None:
-        if self._busy:
-            return
-        if name in self._selected:
-            self._selected.remove(name)
-        else:
-            self._selected.add(name)
-        widget = self._row_widgets.get(name)
-        if widget is not None:
-            widget.set_checked(name in self._selected)
-        self._update_count()
-
-    def _apply_selection(self, predicate) -> None:
-        if self._busy:
-            return
-        self._selected = {layer.name for layer in self._layers if predicate(layer)}
-        for name, widget in self._row_widgets.items():
-            widget.set_checked(name in self._selected)
-        self._update_count()
-
-    def _select_board_layers(self) -> None:
-        self._apply_selection(lambda layer: layer.context.lower() == "board")
-
-    def _select_signal_layers(self) -> None:
-        self._apply_selection(
-            lambda layer: layer.context.lower() == "board"
-            and layer.layer_type.lower() in {"signal", "power_ground", "mixed"}
+        self._row_widgets = self._layer_card.populate(
+            self._layers, lambda l: _LayerRowWidget(l, l.name in self._selected, self._toggle_layer, self.layer_list),
         )
+        self._update_count()
 
-    def _clear_selection(self) -> None:
-        self._apply_selection(lambda _layer: False)
+    _toggle_layer = lambda self, name: self.toggle_layer_item(name, self._row_widgets)
+    _select_board_layers = lambda self: self.apply_layer_selection(self._layers, lambda l: l.context.lower() == "board", self._row_widgets)
+    _select_signal_layers = lambda self: self.apply_layer_selection(
+        self._layers, lambda l: l.context.lower() == "board" and l.layer_type.lower() in {"signal", "power_ground", "mixed"}, self._row_widgets
+    )
+    _clear_selection = lambda self: self.apply_layer_selection(self._layers, lambda _l: False, self._row_widgets)
+    get_selected_layers = lambda self: [l.name for l in self._layers if l.name in self._selected]
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
-    def _on_step_changed(self, step: str) -> None:
-        clean = step.strip()
-        sub = getattr(self, "_header_subtitle_label", None)
-        if clean and sub is not None:
-            sub.setText(f"输出 {clean.lower()}-dwg")
-
-    def get_selected_layers(self) -> List[str]:
-        return [layer.name for layer in self._layers if layer.name in self._selected]
+    _on_step_changed = lambda self, step: step.strip() and getattr(self, "_header_subtitle_label", None) and self._header_subtitle_label.setText(f"输出 {step.strip().lower()}-dwg")
 
     def _set_busy(self, busy: bool, status_text: str = "") -> None:
-        self._busy = busy
-        self.search_input.setEnabled(not busy)
-        self.layer_list.setEnabled(not busy)
-        for btn in self._filter_btns:
-            btn.setEnabled(not busy)
-        if self.step_combo is not None:
-            self.step_combo.setEnabled(not busy)
-        if self.btn_refresh is not None:
-            self.btn_refresh.setEnabled(not busy)
-        self.btn_cancel.setEnabled(not busy)
-        self.dir_card.set_enabled(not busy)
         self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            if busy:
-                self.btn_ok.setText("处理中…")
-            else:
-                self.btn_ok.setText("重新生成单体图" if self._generated_layer else "生成单体图")
-        self.status_label.setText(status_text or ("处理中…" if busy else ""))
-        QApplication.processEvents()
-
-    def _fit_height_for_export_panel(self) -> None:
-        cur_w = self.width()
-        screen = QApplication.primaryScreen()
-        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 760
-        target_h = min(max(self.height(), 680), max_h)
-        if target_h > self.height():
-            self.resize(cur_w, target_h)
+        self.set_busy_footer(
+            busy, "重新生成单体图" if self._generated_layer else "生成单体图", "处理中…",
+            (not busy) and bool(self._selected), status_text,
+            self._layer_card, self.step_combo, self.btn_refresh, self.btn_cancel, self.dir_card,
+        )
 
     def _on_refresh(self) -> None:
         if self._busy:
             return
         self.hide_result_banner()
-        self._set_busy(True, "正在从 Genesis 刷新工单与图层列表…")
 
-        def _on_ok(new_ctx: MakeDwgContext) -> None:
+        def _on_ok(ctx: MakeDwgContext) -> None:
             old_job = self._context.job
-            self._context = new_ctx
-            self._layers = list(new_ctx.layers)
-            valid_names = {layer.name for layer in self._layers}
-            self._selected &= valid_names
-            self.update_header_job(new_ctx.job)
-            if self.step_combo is not None:
-                self.step_combo.blockSignals(True)
-                self.step_combo.clear()
-                steps = list(new_ctx.steps) or ([new_ctx.step] if new_ctx.step else [])
-                if new_ctx.step and new_ctx.step not in steps:
-                    steps.insert(0, new_ctx.step)
-                self.step_combo.addItems(steps)
-                if new_ctx.step in steps:
-                    self.step_combo.setCurrentText(new_ctx.step)
-                self.step_combo.blockSignals(False)
-                self._on_step_changed(self._current_step())
-            if old_job.lower() != new_ctx.job.lower():
-                self._generated_step = ""
-                self._generated_layer = ""
+            self._context, self._layers = ctx, list(ctx.layers)
+            self._selected &= {l.name for l in self._layers}
+            self.update_header_job(ctx.job)
+            self.sync_step_combo(self.step_combo, ctx.steps, ctx.step)
+            self._on_step_changed(self.current_step())
+            if old_job.lower() != ctx.job.lower():
+                self._generated_step = self._generated_layer = ""
                 self.export_panel.setVisible(False)
-                self.dir_card.set_job(new_ctx.job)
+                self.dir_card.set_job(ctx.job)
             self._rebuild_layer_list()
-            self._set_busy(False, f"已刷新：{new_ctx.job.upper()} / {new_ctx.step}（{len(self._layers)} 层）")
+            self._set_busy(False, f"已刷新：{ctx.job.upper()} / {ctx.step}（{len(self._layers)} 层）")
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "刷新失败")
-            self.show_error("刷新失败", str(exc))
-
-        self.run_async(self._service.load_context, on_success=_on_ok, on_error=_on_err)
+        self.exec_service("正在从 Genesis 刷新工单与图层列表…", self._service.load_context, _on_ok, err_title="刷新失败", err_status="刷新失败")
 
     def _on_confirm(self) -> None:
-        if self._busy:
-            return
         selected = self.get_selected_layers()
-        if not selected:
+        if self._busy or not selected:
             return
-        target_step = self._current_step()
-        req = MakeDwgRequest(
-            job=self._context.job,
-            step=target_step,
-            selected_layers=tuple(selected),
-        )
+        target_step = self.current_step()
+        req = MakeDwgRequest(job=self._context.job, step=target_step, selected_layers=tuple(selected))
         self.hide_result_banner()
-        self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…")
 
-        def _on_ok(result: MakeDwgResult) -> None:
-            if not result.ok:
-                self._set_busy(False, result.message or "执行失败")
-                self.show_error("执行失败", result.message or "生成单体图失败。")
+        def _on_ok(res: MakeDwgResult) -> None:
+            if not res.ok:
+                self._set_busy(False, res.message or "执行失败")
+                self.show_error("执行失败", res.message or "生成单体图失败。")
                 return
-            self._generated_step = target_step
-            self._generated_layer = result.output_layer or f"{target_step}-dwg"
+            self._generated_step, self._generated_layer = target_step, res.output_layer or f"{target_step}-dwg"
             self.export_layer_badge.setText(self._generated_layer)
             self.export_panel.setVisible(True)
             if self.btn_ok is not None:
-                self.btn_ok.setProperty("variant", "")
                 self.btn_ok.setDefault(False)
-                self.btn_ok.style().unpolish(self.btn_ok)
-                self.btn_ok.style().polish(self.btn_ok)
+                repolish(self.btn_ok, variant="")
             self.btn_export_dwg.setDefault(True)
-            self._fit_height_for_export_panel()
+            scr = QApplication.primaryScreen()
+            target_h = min(max(self.height(), 680), int(scr.availableGeometry().height() * 0.88) if scr is not None else 760)
+            if target_h > self.height():
+                self.resize(self.width(), target_h)
             self._set_busy(False, f"已生成 {self._generated_layer}，可在 Genesis 自由调整后再点击下方导出")
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "执行失败")
-            self.show_error("执行失败", str(exc))
-
-        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
+        self.exec_service(f"正在生成 {target_step} 单体图（{len(selected)} 层）…", lambda: self._service.run(req), _on_ok)
 
     def _on_export_dwg(self) -> None:
         if self._busy or not self._generated_layer:
             return
-        output_dir = self.dir_card.output_dir()
+        output_dir = self.require_output_dir("请先选择料号文件夹或导出目录。")
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
             return
-        self.dir_card.remember_current_dir()
         req = MakeDwgExportRequest(
-            job=self._context.job,
-            step=self._generated_step or self._current_step(),
-            output_layer=self._generated_layer,
-            output_dir=output_dir,
-            auto_sort=self.dir_card.auto_sort_enabled(),
+            job=self._context.job, step=self._generated_step or self.current_step(),
+            output_layer=self._generated_layer, output_dir=output_dir, auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.hide_result_banner()
-        self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…")
-
-        def _on_ok(result: MakeDwgExportResult) -> None:
-            self._set_busy(False, result.message or "导出完成")
-            if not result.ok:
-                self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
-                return
-            target_open = result.exported_file or result.output_dir or output_dir
-            self.show_result_banner(
-                f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",
-                target_open,
-            )
-
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "导出失败")
-            self.show_error("导出失败", str(exc))
-
-        self.run_async(lambda: self._service.export_dwg(req), on_success=_on_ok, on_error=_on_err)
+        self.exec_export(
+            f"正在导出 {self._generated_layer}.dxf…", lambda: self._service.export_dwg(req),
+            lambda res: (f"单体图已导出 → {res.exported_file or res.output_dir or output_dir}", res.exported_file or res.output_dir or output_dir),
+            default_err="单体图 DXF 导出失败。",
+        )

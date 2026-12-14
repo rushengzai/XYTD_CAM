@@ -42,37 +42,26 @@ def read_pe_subsystem(path: Path) -> int:
     return struct.unpack_from("<H", data, e_lfanew + 4 + 20 + 68)[0]
 
 
+def _assignments(tree):
+    return {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+            for target in node.targets if isinstance(target, ast.Name)}
+
+
 def _read_tokens(root: Path) -> Tuple[str, str, Dict[str, str]]:
-    """用 ast 解析 tokens.py，零 GUI 导入，返回 (APP_VERSION, RECORDER_VERSION, MODULE_VERSIONS)。"""
     path = root / "src" / "xytd_cam" / "ui" / "tokens.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    app_version = rec_version = None
-    module_versions: Dict[str, str] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if not isinstance(target, ast.Name):
-                continue
-            if target.id == "APP_VERSION":
-                app_version = ast.literal_eval(node.value)
-            elif target.id == "RECORDER_VERSION":
-                rec_version = ast.literal_eval(node.value)
-            elif target.id == "MODULE_VERSIONS":
-                module_versions = ast.literal_eval(node.value)
-    if app_version is None or rec_version is None:
+    values = _assignments(ast.parse(path.read_bytes()))
+    if not {"APP_VERSION", "RECORDER_VERSION"} <= values.keys():
         raise ValueError("tokens.py 缺少 APP_VERSION 或 RECORDER_VERSION。")
-    return app_version, rec_version, module_versions
+    app, recorder = (ast.literal_eval(values[key]) for key in ("APP_VERSION", "RECORDER_VERSION"))
+    if app is None or recorder is None:
+        raise ValueError("版本不能为空。")
+    modules = ast.literal_eval(values["MODULE_VERSIONS"]) if "MODULE_VERSIONS" in values else {}
+    return app, recorder, modules
 
 
 def check_forbidden_terms(root: Path) -> CheckResult:
-    offenders = []
-    for path in (root / "src").rglob("*.py"):
-        if FORBIDDEN in path.read_text(encoding="utf-8"):
-            offenders.append(str(path.relative_to(root)))
-    design = root / "design.md"
-    if design.exists() and FORBIDDEN in design.read_text(encoding="utf-8"):
-        offenders.append("design.md")
+    sources = [*(root / "src").rglob("*.py"), root / "design.md"]
+    offenders = [str(p.relative_to(root)) for p in sources if p.exists() and FORBIDDEN in p.read_text("utf-8")]
     if offenders:
         return CheckResult("forbidden_terms", False, "发现禁用词：" + "、".join(offenders))
     return CheckResult("forbidden_terms", True, "src/**/*.py 与 design.md 无禁用词")
@@ -84,16 +73,11 @@ def check_version_sync(root: Path) -> CheckResult:
     except (OSError, ValueError, SyntaxError) as exc:
         return CheckResult("version_sync", False, f"读取 tokens.py 失败：{exc}")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    missing = []
+    artifacts = (f"XYTD_CAM_Setup_{app_version}.exe", f"XYTD_Recorder_{rec_version}.exe")
+    missing = [name for name in artifacts if name not in readme]
     if app_version not in readme:
         missing.append(f"套件版本 {app_version}")
-    if f"XYTD_CAM_Setup_{app_version}.exe" not in readme:
-        missing.append(f"XYTD_CAM_Setup_{app_version}.exe")
-    if f"XYTD_Recorder_{rec_version}.exe" not in readme:
-        missing.append(f"XYTD_Recorder_{rec_version}.exe")
-    for tool_id, version in module_versions.items():
-        if version not in readme:
-            missing.append(f"{tool_id}={version}")
+    missing.extend(f"{tool}={version}" for tool, version in module_versions.items() if version not in readme)
     if missing:
         return CheckResult("version_sync", False, "README.md 缺失：" + "、".join(missing))
     return CheckResult("version_sync", True, f"README.md 与 tokens.py 版本一致（{app_version}）")
@@ -176,21 +160,10 @@ def _suite_spec_text(node: ast.AST) -> str:
 
 def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
     tree = ast.parse(path.read_bytes(), filename=str(path))
-    spec_value = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "_SUITE_SPEC" for target in node.targets
-        ):
-            spec_value = node.value
-    if spec_value is None:
+    spec = _assignments(tree).get("_SUITE_SPEC")
+    if spec is None:
         raise ValueError("缺少 _SUITE_SPEC 赋值")
-
-    spec = ast.parse(_suite_spec_text(spec_value))
-    assignments = {
-        target.id: node.value
-        for node in spec.body if isinstance(node, ast.Assign)
-        for target in node.targets if isinstance(target, ast.Name)
-    }
+    assignments = _assignments(ast.parse(_suite_spec_text(spec)))
     hiddenimports = {}
     for group in ("ui", "modules", "core"):
         value = assignments.get(group)
@@ -213,20 +186,17 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
 
     package = root / "src" / "xytd_cam"
     exclusions = {
-        "ui": {"__init__", "contracts", "installer_window", "recorder_window"},
+        "ui": {"__init__", "contracts", "preview", "installer_window", "recorder_window"},
         "modules": {"__init__", "installer", "recorder"},
         "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
     for group, listed in hiddenimports.items():
         existing = {path.stem for path in (package / group).glob("*.py") if path.is_file()}
-        if group in exclusions:
-            missing = existing - exclusions[group] - listed
-            if missing:
-                failures.append(f"{group} 缺失项：{', '.join(sorted(missing))}")
-        stale = listed - existing
-        if stale:
-            failures.append(f"{group} 多余项（无对应源码）：{', '.join(sorted(stale))}")
+        for label, names in (("缺失项", existing - exclusions[group] - listed),
+                             ("多余项（无对应源码）", listed - existing)):
+            if names:
+                failures.append(f"{group} {label}：{', '.join(sorted(names))}")
     if failures:
         return CheckResult("hiddenimports_sync", False, f"请修正 {target}\n" + "\n".join(failures))
     return CheckResult("hiddenimports_sync", True, "套件 hiddenimports 清单与源码一致")

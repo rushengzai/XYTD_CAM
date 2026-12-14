@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 if __package__:
-    from .fakes import EditorFake
+    from .fakes import ChecklistFake
 else:
-    from fakes import EditorFake
+    from fakes import ChecklistFake
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     CHECKLIST,
@@ -34,7 +34,7 @@ from xytd_cam.ui.contracts import (
 _SIGNAL = "signal"
 
 
-class FakeGenesis(EditorFake):
+class FakeGenesis(ChecklistFake):
     """只实现在线宽线距检查用到的协议面：矩阵、Step 列表、检查表与报告导出。"""
 
     def __init__(self, report_dir: Path) -> None:
@@ -95,23 +95,12 @@ class FakeGenesis(EditorFake):
         self.commands.append(("VON", {}))
 
     # --- 写入面 ---
-    def com(self, command, **params):
-        self.commands.append((command, params))
-        if command == "get_units":
-            return "0", self.units
-        if command == "units":
-            self.units = str(params["type"])
-            return "0", ""
+    def reply(self, command, params):
         if command == "chklist_cupd" and "(pp_spacing=508)" in params["params"]:
             if self.expanded_cupd_status != "0":
                 return self.expanded_cupd_status, "Floating parameter out of range"
             if self.expanded_categories is not None:
                 self.categories = self.expanded_categories
-        if command == "chklist_run":
-            self.layers.extend(
-                LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
-            )
-            return self.run_status, self.run_answer
         if command == "chklist_res_show":
             return self.result_show_status, ""
         if command == "chklist_res_exp":
@@ -144,11 +133,6 @@ class FakeGenesis(EditorFake):
                 f"{size} R 200",
                 encoding="utf-8",
             )
-            return "0", ""
-        if command == "delete_layer":
-            name = str(params["layer"])
-            self.deleted.append(name)
-            self.layers = [layer for layer in self.layers if layer.name != name]
             return "0", ""
         return "0", ""
 
@@ -209,6 +193,13 @@ class FeaturesPathTests(unittest.TestCase):
 
 
 class PlaceTests(unittest.TestCase):
+    def test_disk_minimum_with_late_symbol_table_and_invalid_first_point(self):
+        text = ("L bad 0 1 1 0 P 0\nL 1 1 3 1 1 P 0\nL 5 5 7 5 0 P 0\n"
+                "$0 r2\n$1 r2\nP 1 2 0 P 0")
+        result = lc._scan_disk(text, locate=True)
+        self.assertEqual(result[:2], (4, 3))
+        self.assertEqual(result[2:], ("0.051", "r2", 2, "50.8000", "25.4000", "50.8000"))
+
     """「位置查看栏」用的坐标口径：快照 mm、features inch×25.4。"""
 
     _SNAPSHOT = ("valor_analysis_signal 1 valor_analysis_signal c2c gtl "
@@ -458,6 +449,22 @@ class ParamsTests(unittest.TestCase):
 
 
 class HistogramTests(unittest.TestCase):
+    def test_mixed_symbols_and_short_records(self):
+        from fakes import FakeGenesisClient
+        client = FakeGenesisClient(info={
+            "FEAT_HIST": {"gFEAT_HISTtotal": "3", "gFEAT_HISTline": "2", "gFEAT_HISTarc": "1"},
+            "SYMS_HIST": {"gSYMS_HISTsymbol": ["custom", "r2.0", "r2"],
+                          "gSYMS_HISTline": ["1", "1", "0"], "gSYMS_HISTarc": ["0", "0", "1"]},
+        })
+        summary = lc._histogram(client, "j/s/l")
+        self.assertEqual(summary.min_symbol, "r2")
+        for record in ("#L 1 2 r2 P 0", "#A 1 2 3 4 r2 P 0 N"):
+            with self.subTest(record=record), patch.object(lc, "_parse_live_features", side_effect=AssertionError):
+                self.assertTrue(lc._locate_histogram_minimum(record, summary).x_mm)
+        client.info["SYMS_HIST"]["gSYMS_HISTsymbol"] = ["custom"] * 3
+        with self.assertRaises(ValueError):
+            lc._histogram(client, "j/s/l")
+
     def test_only_minimum_layer_needs_geometry(self):
         class Client:
             def do_info(self, args, units):

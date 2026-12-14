@@ -52,12 +52,32 @@ def _genesis_log_prefix(name: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+_LOG_CACHE = {}
+
+
+def _log_signature(path):
+    stat = os.stat(path)
+    return stat.st_mtime_ns, stat.st_size
+
+
 def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str:
     """发现最新活跃 Genesis 日志，取其同进程前缀至多 2 个文件截尾拼接。"""
-    if log_dir is None or not log_dir.is_dir():
+    if log_dir is None:
         return ""
     entries = []
     try:
+        key = os.path.normcase(os.path.abspath(str(log_dir))), max_age_sec
+        stamp = log_dir.stat().st_mtime_ns
+        cached = _LOG_CACHE.get(key)
+        # 其他会话向已有文件追加时目录时间可能不变，定期重选最新进程。
+        if cached and cached[0] == stamp and time.monotonic() < cached[3]:
+            _, signatures, text, _ = cached
+            try:
+                if (time.time() - signatures[-1][1][0] / 1e9 <= max_age_sec
+                        and all(_log_signature(path) == sig for path, sig in signatures)):
+                    return text
+            except OSError:
+                pass
         with os.scandir(log_dir) as directory:
             for entry in directory:
                 if not entry.name.startswith("log-genflex"):
@@ -73,17 +93,21 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
     if not entries:
         return ""
     latest = max(entries, key=lambda item: item[1])
-    if time.time() - latest[1] > max_age_sec or latest[2] == 0:
+    if time.time() - latest[1] > max_age_sec:
         return ""
     prefix = _genesis_log_prefix(latest[0].name)
     if prefix is None:
         return ""
-    same_prefix = sorted(
-        (item for item in entries if item[0].name.startswith(prefix) and _genesis_log_prefix(item[0].name) == prefix),
-        key=lambda item: item[1],
-    )
+    selected = sorted((item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
+                      key=lambda item: item[1])[-2:]
+    # 最新文件为空时只缓存其签名，不回读上一段日志。
+    if not latest[2]:
+        selected = [latest]
     chunks: List[str] = []
-    for path, _, size in same_prefix[-2:]:
+    for path, _, size in selected:
+        if not size:
+            chunks.append("")
+            continue
         try:
             with open(path.path, "rb") as handle:
                 handle.seek(max(0, size - 262144))
@@ -94,7 +118,13 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
             chunks.append(data.decode("utf-8"))
         except UnicodeDecodeError:
             chunks.append(data.decode("latin1"))
-    return "".join(chunks)
+    text = "".join(chunks)
+    if len(chunks) == len(selected):
+        signatures = [(entry.path, (entry.stat().st_mtime_ns, size)) for entry, _, size in selected]
+        if len(_LOG_CACHE) >= 32:
+            _LOG_CACHE.clear()
+        _LOG_CACHE[key] = stamp, signatures, text, time.monotonic() + 1.0
+    return text
 
 
 def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
@@ -564,12 +594,15 @@ class GenesisClient:
     def exists(self, entity_type: str, entity: str) -> bool:
         return self.do_info(f"-t {entity_type} -e {entity} -d EXISTS", units="mm").get("gEXISTS") == "yes"
 
-    def resolve_step_context(self, job: str, step: str, *, preferred: str = ""):
+    def resolve_step_context(self, job: str, step: str, *, preferred: str = "", strict=False):
         try:
             steps = self.list_steps(job) or (step,)
         except (OSError, RuntimeError, ValueError):
+            if strict:
+                raise
             steps = (step,)
-        return (preferred if preferred in steps else step), steps
+        names = {s.casefold(): s for s in steps}
+        return names.get(preferred.casefold(), names.get(step.casefold(), step)), steps
 
     def list_steps(self, job: str) -> Tuple[str, ...]:
         values = self.do_info(f"-t job -e {job} -d STEPS_LIST", units="mm").get("gSTEPS_LIST")
@@ -809,3 +842,33 @@ class GenesisClient:
             return _read_genesis_text(path)
         finally:
             path.unlink(missing_ok=True)
+
+
+class StepService:
+    def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None):
+        self._client, self._job, self._step = client, job, step
+
+
+class ExportService(StepService):
+    def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
+                 export_root: Optional[str] = None):
+        super().__init__(client, job, step)
+        self._export_root = export_root
+
+    def _work_layer(self, name: str) -> None:
+        self._client.checked_com("display_layer", number=1, name=name, display="yes")
+        self._client.checked_com("work_layer", name=name)
+
+    def _cleanup(self, errors, label, action, *args, **kwargs) -> bool:
+        try:
+            action(*args, **kwargs)
+            return True
+        except Exception as exc:
+            logging.getLogger(type(self).__module__).exception("%s 收尾失败：%s", self._format, label)
+            errors.append(f"{label}：{exc}")
+            return False
+
+    def _export_context(self, directory):
+        client = self._client
+        job, step = client.resolve_context(self._job, self._step, error_message=f"未提供有效的 {self._format} 工单和 Step。")
+        return job, step, client.list_steps(job), client.list_layers(job), directory(job, self._export_root)

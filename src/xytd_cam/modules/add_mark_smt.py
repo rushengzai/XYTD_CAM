@@ -168,15 +168,11 @@ class AddMarkSmtService:
         job = self._job or ""
         target_step = step.strip() if step else ""
         try:
-            if target_step:
-                if not job:
-                    job, _ = self._client.resolve_context()
-                    self._job = job
-                return self._inspect(job, target_step)
-            job, current_step = self._client.resolve_context()
-            self._job = job
-            target_step = current_step
-            return self._inspect(job, current_step)
+            if not job or not target_step:
+                job, current_step = self._client.resolve_context()
+                self._job = job
+                target_step = target_step or current_step
+            return self._inspect(job, target_step)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取 MARK/SMT 执行条件失败")
             return AddMarkSmtContext(job, target_step, error_message=str(exc))

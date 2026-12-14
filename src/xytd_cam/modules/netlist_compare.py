@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.ui.contracts import (
     NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
 )
@@ -36,13 +36,7 @@ def compare_params(
     return tuple(params.items())
 
 
-class NetlistCompareService:
-    def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-
+class NetlistCompareService(StepService):
     def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
         job = target = ""
         try:

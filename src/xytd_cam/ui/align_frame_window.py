@@ -1,38 +1,24 @@
 """模板框对齐与模板文字联动窗体（高度对齐 + 自动填宽/高/PCS + 顶边文字打散转焊盘）。"""
-
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
-)
+from PyQt5.QtWidgets import QFrame, QSizePolicy, QSpinBox, QWidget
 
 from xytd_cam.modules.align_frame import replace_spec_text
-
-from .base_dialog import BaseToolDialog, ToggleOptionRow
+from .base_dialog import BaseToolDialog, StatusBanner, ToggleOptionRow, clear_layout, hbox, make_card, make_label, make_rule_row, vbox
 from .contracts import AlignFrameContext, AlignFrameRequest, AlignFrameResult
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
 _DEFAULT_SPEC_TEMPLATE = "0*0*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
-
-
-def _fmt_mm(value: float) -> str:
-    return f"{value:.3f}".rstrip("0").rstrip(".")
-
-
-def _fmt_delta(delta: float) -> str:
-    if abs(delta) < 0.01:
-        return "0 mm（已对齐）"
-    direction = "向上" if delta > 0 else "向下"
-    sign = "+" if delta > 0 else "-"
-    return f"{direction} {sign}{_fmt_mm(abs(delta))} mm"
+_fmt_mm = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")
+_fmt_delta = lambda d: "0 mm（已对齐）" if abs(d) < 0.01 else f"{'向上' if d > 0 else '向下'} {'+' if d > 0 else '-'}{_fmt_mm(abs(d))} mm"
 
 
 def format_spec_preview(width: float, height: float, pcs: int, sample: str = "") -> str:
-    """复用后端 replace_spec_text 单一真源预览即将填入模板底边的板规格字符串。"""
     target_pcs = max(0, int(pcs))
     if sample:
         replaced = replace_spec_text(sample, width, height, target_pcs)
@@ -44,90 +30,33 @@ def format_spec_preview(width: float, height: float, pcs: int, sample: str = "")
 class AlignFrameWindow(BaseToolDialog):
     """模板框高度对齐、底边规格文字自动填入与顶边文字打散联动确认弹窗。"""
 
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[AlignFrameContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[AlignFrameContext] = None, parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__("模板框对齐", parent, version=module_version("align_frame"))
-        self._service = service
-        self._context = context
-        self._reloading = False
-        self.step_combo = None
-        self._has_spec_layers = bool(context.spec_text_layers)
-        self._has_break_layers = bool(context.break_text_layers)
-        self._base_ready = context.ready and (not context.error_message)
-
-        self._build_layout()
-        self._refresh_text_preview()
-        self._update_action_state()
-        self.bind_standard_shortcuts(
-            on_confirm=self._on_confirm,
-            on_cancel=self._on_cancel,
-        )
-        self.finalize_window(600, min_w=540, auto_height=True)
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
+        self._service, self._context, self._reloading = service, context, False
         header, self.step_combo = self._build_header_card(
-            "模板框对齐",
-            "高度 · 规格 · 打散",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
+            "模板框对齐", "高度 · 规格 · 打散", context.job, step=context.step, steps=context.steps,
+            on_step_changed=self._on_step_changed, on_refresh=self._on_refresh,
         )
-        root.addWidget(header)
-
         self._body_host = QWidget(self)
-        self._body_layout = QVBoxLayout(self._body_host)
-        self._body_layout.setContentsMargins(0, 0, 0, 0)
-        self._body_layout.setSpacing(SPACING.md)
-        root.addWidget(self._body_host)
-
-        root.addLayout(
-            self._build_footer(
-                "确认执行",
-                cancel_text="取消",
-                on_ok=self._on_confirm,
-                on_cancel=self._on_cancel,
-                show_ok=True,
-            )
-        )
+        self._body_layout = vbox(spacing=SPACING.md, margins=0, parent=self._body_host)
+        vbox(header, self._body_host, self._build_footer("确认执行", cancel_text="取消", on_ok=self._on_confirm),
+             spacing=SPACING.md, margins=SPACING.md, parent=self)
         self._rebuild_body()
+        self.finish_tool(self._on_confirm, 600, min_w=540, auto_height=True)
 
     def _rebuild_body(self) -> None:
-        while self._body_layout.count():
-            item = self._body_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
+        clear_layout(self._body_layout)
         for attr in ("spec_toggle", "pcs_spin", "spec_preview_lbl", "break_toggle"):
-            if hasattr(self, attr):
-                delattr(self, attr)
-
-        self._has_spec_layers = bool(self._context.spec_text_layers)
-        self._has_break_layers = bool(self._context.break_text_layers)
+            hasattr(self, attr) and delattr(self, attr)
+        self._has_spec_layers, self._has_break_layers = bool(self._context.spec_text_layers), bool(self._context.break_text_layers)
         self._base_ready = self._context.ready and (not self._context.error_message)
-
         self._body_layout.addWidget(self._build_summary_card())
-        if self._base_ready:
-            self._body_layout.addWidget(self._build_text_card())
+        self._base_ready and self._body_layout.addWidget(self._build_text_card())
         banner = self._build_notice_banner()
-        if banner is not None:
-            self._body_layout.addWidget(banner)
-
-        if self.btn_ok is not None:
-            self.btn_ok.setVisible(self._base_ready)
+        banner is not None and self._body_layout.addWidget(banner)
+        self.btn_ok is not None and self.btn_ok.setVisible(self._base_ready)
         self.btn_cancel.setText("关闭" if not self._base_ready else "取消")
         self._refresh_text_preview()
         self._update_action_state()
@@ -139,336 +68,124 @@ class AlignFrameWindow(BaseToolDialog):
         self._set_busy(True, f"正在检测 {step or self._context.step}…")
 
         def _on_ok(new_ctx: AlignFrameContext) -> None:
-            if not new_ctx.steps and self._context.steps:
-                from dataclasses import replace
-                new_ctx = replace(new_ctx, steps=self._context.steps)
-            self._context = new_ctx
-            if new_ctx.job:
-                self.update_header_job(new_ctx.job)
+            self._context = replace(new_ctx, steps=self._context.steps) if (not new_ctx.steps and self._context.steps) else new_ctx
+            self._context.job and self.update_header_job(self._context.job)
             self._reloading = False
             self._set_busy(False)
             self._rebuild_body()
             self.adjustSize()
 
-        def _on_err(exc: Exception) -> None:
-            self._reloading = False
-            self._set_busy(False, f"切换 Step 失败：{exc}")
+        self.run_async(lambda: self._service.load_context(step) if step else self._service.load_context(),
+                       on_success=_on_ok, on_error=lambda exc: (setattr(self, "_reloading", False), self._set_busy(False, f"切换 Step 失败：{exc}")))
 
-        self.run_async(
-            lambda: self._service.load_context(step) if step else self._service.load_context(),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
-
-    def _on_refresh(self) -> None:
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-        self._reload_context(step or None)
-
-    def _on_step_changed(self, step: str) -> None:
-        clean = step.strip()
-        if self._busy or self._reloading or not clean or clean == self._context.step:
-            return
-        self._reload_context(clean)
+    _on_refresh = lambda self: self._reload_context(self.current_step() or None)
+    _on_step_changed = lambda self, step: (not (self._busy or self._reloading) and step.strip() and step.strip() != self._context.step) and self._reload_context(step.strip())
 
     def _build_summary_card(self) -> QFrame:
-        ctx = self._context
-        card = QFrame(self)
-        card.setProperty("card", True)
+        c = self._context
+        card, lay = make_card(self)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("高度契合预览", card)
-        title.setProperty("role", "sectionTitle")
-        self.state_badge = QLabel(card)
-        if ctx.error_message:
-            self.state_badge.setText("无法执行")
-            self.state_badge.setProperty("badge", "danger")
-        elif ctx.already_aligned:
-            self.state_badge.setText("高度已对齐")
-            self.state_badge.setProperty("badge", "board")
-        else:
-            self.state_badge.setText("待对齐")
-            self.state_badge.setProperty("badge", "signal")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.state_badge, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        pnl_text = (
-            f"{_fmt_mm(ctx.profile_width)} × {_fmt_mm(ctx.profile_height)} mm（顶 Y = {_fmt_mm(ctx.profile_ymax)}）"
-            if ctx.profile_height > 0
-            else "未检测到有效 Profile"
-        )
-        tpl_text = (
-            f"{_fmt_mm(ctx.template_height)} mm（顶 Y = {_fmt_mm(ctx.template_ymax)}）"
-            if ctx.template_height > 0
-            else "未识别"
-        )
-        delta_text = _fmt_delta(ctx.delta_y) if ctx.template_height > 0 and ctx.profile_height > 0 else "—"
-        layers_text = (
-            f"全部 board 层（{ctx.board_layer_count} 层）+ {ctx.frame_layer} 层"
-            if ctx.frame_layer_exists
-            else f"缺少 {ctx.frame_layer} 层"
-        )
-        lines_text = (
-            f"{len(ctx.vertical_lines)} 条贯穿竖线（X = {', '.join(_fmt_mm(item.x) for item in ctx.vertical_lines)}）"
-            if ctx.vertical_lines
-            else f"{ctx.frame_layer} 层未识别到贯穿竖线"
-        )
-
+        st_txt, st_badge = ("无法执行", "danger") if c.error_message else (("高度已对齐", "board") if c.already_aligned else ("待对齐", "signal"))
+        self.state_badge = make_label(st_txt, card, badge=st_badge)
+        lay.addLayout(hbox(make_label("高度契合预览", card, role="sectionTitle"), None, (self.state_badge, 0, Qt.AlignVCenter)))
         rows = (
-            ("当前拼板外形", pnl_text, False),
-            ("当前模板高度", tpl_text, False),
-            ("预计垂直移动", delta_text, not ctx.error_message and not ctx.already_aligned),
-            ("受影响图层", layers_text, False),
-            ("竖框线调整", lines_text, False),
+            ("当前拼板外形", f"{_fmt_mm(c.profile_width)} × {_fmt_mm(c.profile_height)} mm（顶 Y = {_fmt_mm(c.profile_ymax)}）" if c.profile_height > 0 else "未检测到有效 Profile", False),
+            ("当前模板高度", f"{_fmt_mm(c.template_height)} mm（顶 Y = {_fmt_mm(c.template_ymax)}）" if c.template_height > 0 else "未识别", False),
+            ("预计垂直移动", _fmt_delta(c.delta_y) if c.template_height > 0 and c.profile_height > 0 else "—", not c.error_message and not c.already_aligned),
+            ("受影响图层", f"全部 board 层（{c.board_layer_count} 层）+ {c.frame_layer} 层" if c.frame_layer_exists else f"缺少 {c.frame_layer} 层", False),
+            ("竖框线调整", f"{len(c.vertical_lines)} 条贯穿竖线（X = {', '.join(_fmt_mm(i.x) for i in c.vertical_lines)}）" if c.vertical_lines else f"{c.frame_layer} 层未识别到贯穿竖线", False),
         )
-        for label_text, value_text, highlight in rows:
-            row_frame = QFrame(card)
-            row_frame.setProperty("ruleBox", True)
-            row_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            row_frame.setMinimumHeight(38)
-            row = QHBoxLayout(row_frame)
-            row.setContentsMargins(SPACING.md, 6, SPACING.md, 6)
-            row.setSpacing(SPACING.sm)
-
-            key_lbl = QLabel(label_text, row_frame)
-            key_lbl.setProperty("role", "secondary")
-            val_lbl = QLabel(value_text, row_frame)
-            if highlight:
-                val_lbl.setStyleSheet(
-                    f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
-                    f"font-size: {FONTS.body_size}px; font-weight: 700;"
-                )
-            else:
-                val_lbl.setProperty("role", "mono")
-            row.addWidget(key_lbl, 0, Qt.AlignVCenter)
-            row.addStretch(1)
-            row.addWidget(val_lbl, 0, Qt.AlignVCenter)
-            layout.addWidget(row_frame)
-
+        for k, v, hi in rows:
+            lay.addWidget(make_rule_row(card, (make_label(k, card, role="secondary"), 0, Qt.AlignVCenter), None,
+                                        (make_label(v, card, role="accentTitle" if hi else "mono"), 0, Qt.AlignVCenter), min_h=38))
         return card
 
     def _build_text_card(self) -> QFrame:
-        ctx = self._context
-        card = QFrame(self)
-        card.setProperty("card", True)
+        c = self._context
+        card, lay = make_card(self)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        title = QLabel("模板文字更新与打散", card)
-        title.setProperty("role", "sectionTitle")
-        layout.addWidget(title)
-
-        spec_sub = (
-            f"命中 {len(ctx.spec_text_layers)} 层（{', '.join(ctx.spec_text_layers)}）"
-            if self._has_spec_layers
-            else "未检测到 PCS/PNL 规格文字"
-        )
+        lay.addWidget(make_label("模板文字更新与打散", card, role="sectionTitle"))
         self.spec_toggle = ToggleOptionRow(
             "自动填入板宽 / 板高 / PCS",
-            spec_sub,
-            checked=self._has_spec_layers,
-            on_change=lambda _c: self._on_option_changed(),
-            parent=card,
+            f"命中 {len(c.spec_text_layers)} 层（{', '.join(c.spec_text_layers)}）" if self._has_spec_layers else "未检测到 PCS/PNL 规格文字",
+            checked=self._has_spec_layers, on_change=lambda _c: self._on_option_changed(), parent=card,
         )
         self.spec_toggle.set_enabled(self._has_spec_layers)
-        layout.addWidget(self.spec_toggle)
-
-        pcs_box = QFrame(card)
-        pcs_box.setProperty("ruleBox", True)
-        pcs_col = QVBoxLayout(pcs_box)
-        pcs_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        pcs_col.setSpacing(6)
-
-        pcs_row = QHBoxLayout()
-        pcs_row.setSpacing(SPACING.sm)
-        pcs_lbl = QLabel("PCS / PNL 数量", pcs_box)
-        pcs_lbl.setProperty("role", "secondary")
-
-        self.pcs_spin = QSpinBox(pcs_box)
+        pbox, pcol = make_card(card, margin=SPACING.sm, spacing=6, prop="ruleBox")
+        pcol.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        self.pcs_spin = QSpinBox(pbox)
         self.pcs_spin.setRange(0, 99999)
-        self.pcs_spin.setValue(max(0, int(ctx.detected_pcs)))
+        self.pcs_spin.setValue(max(0, int(c.detected_pcs)))
         self.pcs_spin.setMinimumWidth(104)
         self.pcs_spin.valueChanged.connect(lambda _v: self._refresh_text_preview())
-
-        source_badge = QLabel(
-            "SR 自动统计（可改）" if ctx.detected_pcs > 0 else "未检出 SR，请手动填写",
-            pcs_box,
-        )
-        source_badge.setProperty("badge", "board" if ctx.detected_pcs > 0 else "mask")
-
-        pcs_row.addWidget(pcs_lbl)
-        pcs_row.addWidget(self.pcs_spin)
-        pcs_row.addStretch(1)
-        pcs_row.addWidget(source_badge)
-        pcs_col.addLayout(pcs_row)
-
-        self.spec_preview_lbl = QLabel("", pcs_box)
-        self.spec_preview_lbl.setWordWrap(True)
-        self.spec_preview_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_fg}; background: transparent;"
-        )
-        pcs_col.addWidget(self.spec_preview_lbl)
-        layout.addWidget(pcs_box)
-
-        break_sub = (
-            f"命中 {len(ctx.break_text_layers)} 层（{', '.join(ctx.break_text_layers)}）"
-            if self._has_break_layers
-            else "顶边 -FK 文字已打散或不存在"
-        )
+        pcol.addLayout(hbox(
+            make_label("PCS / PNL 数量", pbox, role="secondary"), self.pcs_spin, None,
+            make_label("SR 自动统计（可改）" if c.detected_pcs > 0 else "未检出 SR，请手动填写", pbox, badge="board" if c.detected_pcs > 0 else "mask"),
+        ))
+        self.spec_preview_lbl = make_label("", pbox, role="accentTitle", wrap=True)
+        pcol.addWidget(self.spec_preview_lbl)
         self.break_toggle = ToggleOptionRow(
             "自动打散顶边文字并转焊盘",
-            break_sub,
-            checked=self._has_break_layers,
-            on_change=lambda _c: self._on_option_changed(),
-            parent=card,
+            f"命中 {len(c.break_text_layers)} 层（{', '.join(c.break_text_layers)}）" if self._has_break_layers else "顶边 -FK 文字已打散或不存在",
+            checked=self._has_break_layers, on_change=lambda _c: self._on_option_changed(), parent=card,
         )
         self.break_toggle.set_enabled(self._has_break_layers)
-        layout.addWidget(self.break_toggle)
-
+        for w in (self.spec_toggle, pbox, self.break_toggle):
+            lay.addWidget(w)
         return card
 
-    def _build_notice_banner(self) -> Optional[QLabel]:
-        ctx = self._context
-        if ctx.error_message:
-            text = ctx.error_message
-            bg, fg, border = COLORS.status_danger_bg, COLORS.status_danger_fg, COLORS.status_danger_border
-        elif ctx.warning_message:
-            text = ctx.warning_message
-            bg, fg, border = COLORS.status_warn_bg, COLORS.status_warn_fg, COLORS.status_warn_border
-        elif ctx.already_aligned and not self._has_spec_layers and not self._has_break_layers:
-            text = "模板框高度已对齐，且未检测到待处理的模板文字，无需操作。"
-            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, COLORS.status_success_border
-        elif ctx.already_aligned:
-            text = "模板框高度已与当前 PNL 一致（跳过高度移动），仍可直接执行下方勾选的文字更新与打散。"
-            bg, fg, border = COLORS.status_success_bg, COLORS.status_success_fg, COLORS.status_success_border
-        else:
-            return None
+    def _build_notice_banner(self) -> Optional[StatusBanner]:
+        c = self._context
+        if c.error_message:
+            return StatusBanner(self, c.error_message, "danger")
+        if c.warning_message:
+            return StatusBanner(self, c.warning_message, "warn")
+        if c.already_aligned:
+            msg = ("模板框高度已对齐，且未检测到待处理的模板文字，无需操作。" if not self._has_spec_layers and not self._has_break_layers
+                   else "模板框高度已与当前 PNL 一致（跳过高度移动），仍可直接执行下方勾选的文字更新与打散。")
+            return StatusBanner(self, msg, "success")
+        return None
 
-        banner = QLabel(text, self)
-        banner.setWordWrap(True)
-        banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        banner.setStyleSheet(
-            f"background-color: {bg}; color: {fg};"
-            f"border: 1px solid {border}; border-radius: {RADII.control}px;"
-            f"padding: 9px 12px; font-size: {FONTS.small_size}px;"
-        )
-        return banner
-
-    def _want_spec(self) -> bool:
-        return hasattr(self, "spec_toggle") and self._has_spec_layers and self.spec_toggle.is_checked()
-
-    def _want_break(self) -> bool:
-        return hasattr(self, "break_toggle") and self._has_break_layers and self.break_toggle.is_checked()
-
-    def _want_align(self) -> bool:
-        return self._base_ready and (not self._context.already_aligned)
-
-    def _can_run(self) -> bool:
-        if not self._base_ready or self._busy:
-            return False
-        return self._want_align() or self._want_spec() or self._want_break()
+    _want_spec = lambda self: hasattr(self, "spec_toggle") and self._has_spec_layers and self.spec_toggle.is_checked()
+    _want_break = lambda self: hasattr(self, "break_toggle") and self._has_break_layers and self.break_toggle.is_checked()
+    _want_align = lambda self: self._base_ready and (not self._context.already_aligned)
+    _can_run = lambda self: self._base_ready and not self._busy and (self._want_align() or self._want_spec() or self._want_break())
+    _on_option_changed = lambda self: (self._refresh_text_preview(), self._update_action_state())
+    _build_request = lambda self: AlignFrameRequest(self._context.job, self._context.step, self._context.frame_layer, self._want_spec(), int(self.pcs_spin.value()) if hasattr(self, "pcs_spin") else self._context.detected_pcs, self._want_break())
 
     def _ok_button_label(self) -> str:
-        align = self._want_align()
-        spec = self._want_spec()
-        brk = self._want_break()
-        if align and (spec or brk):
-            return "确认对齐并处理文字"
-        if align:
-            return "确认对齐模板框"
-        if spec and brk:
-            return "更新文字并打散"
-        if spec:
-            return "更新规格文字"
-        if brk:
-            return "打散顶边文字"
-        return "无需执行"
-
-    def _on_option_changed(self) -> None:
-        self._refresh_text_preview()
-        self._update_action_state()
+        a, s, b = self._want_align(), self._want_spec(), self._want_break()
+        return ("确认对齐并处理文字" if a and (s or b) else "确认对齐模板框" if a else
+                "更新文字并打散" if s and b else "更新规格文字" if s else "打散顶边文字" if b else "无需执行")
 
     def _refresh_text_preview(self) -> None:
         if not hasattr(self, "pcs_spin"):
             return
         active = self._want_spec()
         self.pcs_spin.setEnabled(active and not self._busy)
-        if active:
-            text = format_spec_preview(
-                self._context.profile_width,
-                self._context.profile_height,
-                int(self.pcs_spin.value()),
-                self._context.current_spec_sample,
-            )
-            self.spec_preview_lbl.setText(f"将写入：{text}")
-        else:
-            self.spec_preview_lbl.setText("已关闭规格文字更新" if self._has_spec_layers else "当前板层无 PCS/PNL 文字")
+        self.spec_preview_lbl.setText(
+            f"将写入：{format_spec_preview(self._context.profile_width, self._context.profile_height, int(self.pcs_spin.value()), self._context.current_spec_sample)}"
+            if active else ("已关闭规格文字更新" if self._has_spec_layers else "当前板层无 PCS/PNL 文字")
+        )
 
     def _update_action_state(self) -> None:
         can = self._can_run()
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(can)
             self.btn_ok.setText(self._ok_button_label())
-        if self._context.error_message:
-            self.status_label.setText("检查未通过，无法执行")
-        elif not can:
-            self.status_label.setText("当前无需执行任何操作")
-        else:
-            self.status_label.setText("")
-
-    def _build_request(self) -> AlignFrameRequest:
-        pcs = int(self.pcs_spin.value()) if hasattr(self, "pcs_spin") else self._context.detected_pcs
-        return AlignFrameRequest(
-            job=self._context.job,
-            step=self._context.step,
-            frame_layer=self._context.frame_layer,
-            update_spec_text=self._want_spec(),
-            pcs_count=pcs,
-            break_top_text=self._want_break(),
-        )
+        self.status_label.setText("检查未通过，无法执行" if self._context.error_message else ("当前无需执行任何操作" if not can else ""))
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
-        if hasattr(self, "spec_toggle"):
-            self.spec_toggle.set_enabled((not busy) and self._has_spec_layers)
-        if hasattr(self, "break_toggle"):
-            self.break_toggle.set_enabled((not busy) and self._has_break_layers)
-        if hasattr(self, "pcs_spin"):
-            self.pcs_spin.setEnabled((not busy) and self._want_spec())
-        if self.step_combo is not None:
-            self.step_combo.setEnabled(not busy)
-        if self.btn_refresh is not None:
-            self.btn_refresh.setEnabled(not busy)
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled(self._can_run())
-            self.btn_ok.setText("执行中…" if busy else self._ok_button_label())
-        self.btn_cancel.setEnabled(not busy)
-        self.status_label.setText(text or ("处理中…" if busy else ""))
-        QApplication.processEvents()
+        for ctrl, cond in ((getattr(self, "spec_toggle", None), self._has_spec_layers), (getattr(self, "break_toggle", None), self._has_break_layers), (getattr(self, "pcs_spin", None), self._want_spec())):
+            ctrl is not None and (ctrl.set_enabled if hasattr(ctrl, "set_enabled") else ctrl.setEnabled)((not busy) and cond)
+        self.set_busy_footer(busy, self._ok_button_label(), "执行中…", self._can_run(), text, self.step_combo, self.btn_refresh, self.btn_cancel)
 
     def _on_confirm(self) -> None:
         if not self._can_run():
             return
         req = self._build_request()
-        self._set_busy(True, "正在执行模板框对齐与文字处理…")
-
-        def _on_ok(result: AlignFrameResult) -> None:
-            self._set_busy(False, result.message or "完成")
-            if not result.ok:
-                self.show_error("执行失败", result.message or "模板框对齐失败。")
-                return
-            self.accept()
-
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "执行失败")
-            self.show_error("执行失败", str(exc))
-
-        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
+        self.exec_service(
+            "正在执行模板框对齐与文字处理…", lambda: self._service.run(req),
+            lambda res: (self._set_busy(False, res.message or "完成"), self.accept() if res.ok else self.show_error("执行失败", res.message or "模板框对齐失败。")),
+        )

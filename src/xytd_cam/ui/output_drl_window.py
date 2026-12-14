@@ -1,387 +1,148 @@
 """钻带输出前端窗体（默认 0 选中、仅显示钻孔属性图层、涨缩预设与文件名实时预览）。"""
-
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
-)
+from PyQt5.QtWidgets import QLineEdit, QMessageBox, QPushButton, QWidget
 
-from .base_dialog import LayerSelectCard, LayerSelectRow
 from .base_dialog import (
-    BaseToolDialog, SegmentedControl, ToggleOptionRow, make_layer_type_badge, make_scale_spin,
+    BaseToolDialog, LayerSelectRow, SegmentedControl, ToggleOptionRow, form_row, hbox,
+    make_btn, make_card, make_label, make_layer_type_badge, make_scale_spin, vbox,
 )
-from .contracts import (
-    LayerMeta,
-    OutputDrlContext,
-    OutputDrlRequest,
-    OutputDrlResult,
-)
+from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, FONTS, SPACING, module_version
+from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
+
 
 def format_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
     """按料号、层名与万分比涨缩标识生成钻带文件名。"""
-    x_ppm = round((x_scale - 1.0) * 10000.0, 1)
-    y_ppm = round((y_scale - 1.0) * 10000.0, 1)
+    x_ppm, y_ppm = round((x_scale - 1.0) * 10000.0, 1), round((y_scale - 1.0) * 10000.0, 1)
     base = f"{job.strip().upper()} {layer.strip().upper()}_"
-    if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
-        return f"{base}.DRL"
-    return f"{base}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
+    return f"{base}.DRL" if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6 else f"{base}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
 class _DrlLayerRow(LayerSelectRow):
-    """钻带输出图层勾选行（含左侧松绿选中/悬停指示条）。"""
-
-    def __init__(
-        self,
-        layer: LayerMeta,
-        checked: bool,
-        on_toggle,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, layer: LayerMeta, checked: bool, on_toggle, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, layer.name, checked, on_toggle, "drlRow")
         self.layer = layer
-        row = self.layout()
-
-        if layer.layer_type.lower() == "drill":
-            badge = QLabel("钻孔", self)
-            badge.setProperty("badge", "board")
-            row.addWidget(badge)
-        else:
-            badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
-            if badge is not None:
-                row.addWidget(badge)
-
+        badge = make_label("钻孔", self, badge="board") if layer.layer_type.lower() == "drill" else make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
+        if badge is not None:
+            self.layout().addWidget(badge)
         self._refresh()
 
 
 class OutputDrlWindow(BaseToolDialog):
     """钻带输出对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
 
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[OutputDrlContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[OutputDrlContext] = None, parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__("钻带输出", parent, version=module_version("output_drl"))
-        self._service = service
-        self._context = context
-        self._layers: List[LayerMeta] = [
-            item for item in context.layers if item.layer_type.lower() == "drill"
-        ]
+        self._service, self._context = service, context
+        self._layers: List[LayerMeta] = [i for i in context.layers if i.layer_type.lower() == "drill"]
         self._selected: Set[str] = set()
         self._rows: Dict[str, _DrlLayerRow] = {}
-        self._quick_btns: List[QPushButton] = []
+        self._preset_btns: List[QPushButton] = []
 
-        self._build_layout()
+        header, self.step_combo = self._build_header_card("钻带输出", "Excellon NC · mm", context.job, step=context.step, steps=context.steps)
+        left = self.bind_layer_card(
+            "钻孔图层", (("全选", self._select_drill_layers), ("清空", self._clear_selection)),
+            empty="未匹配到符合条件的钻孔图层", search=True,
+        )
+        self._quick_btns = list(left.buttons)
+        self.dedup_hint = make_label("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", left, role="muted", wrap=True)
+        left.insert_hint(self.dedup_hint)
+        vbox(header, (hbox((left, 4), (self._build_right_panel(), 5), spacing=SPACING.md), 1),
+             self._build_result_banner(), self._build_footer("导出钻带", on_ok=self._on_export),
+             spacing=SPACING.md, margins=SPACING.md, parent=self)
         self._rebuild_layer_list()
         self._update_filename_preview()
-        self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(820, 600, min_w=680, min_h=500)
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
-        header, self.step_combo = self._build_header_card(
-            "钻带输出",
-            "Excellon NC · mm",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-        )
-        root.addWidget(header)
-
-        body = QHBoxLayout()
-        body.setSpacing(SPACING.md)
-        body.addWidget(self._build_left_card(), 4)
-        body.addWidget(self._build_right_panel(), 5)
-        root.addLayout(body, 1)
-
-        root.addWidget(self._build_result_banner())
-        root.addLayout(
-            self._build_footer(
-                "导出钻带",
-                cancel_text="关闭",
-                on_ok=self._on_export,
-                on_cancel=self._on_cancel,
-            )
-        )
-
-    def _build_left_card(self) -> QFrame:
-        card = LayerSelectCard(
-            self, "钻孔图层", (
-                ("全选", self._select_drill_layers),
-                ("清空", self._clear_selection),
-            ),
-            empty="未匹配到符合条件的钻孔图层",
-            search=True,
-        )
-        self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
-        self._layer_card = card
-        self.search_input, self._quick_btns = card.search, card.buttons
-        self.dedup_hint = QLabel("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", card)
-        self.dedup_hint.setProperty("role", "muted")
-        self.dedup_hint.setWordWrap(True)
-        card.insert_hint(self.dedup_hint)
-        return card
+        self.finish_tool(self._on_export, 820, 600, min_w=680, min_h=500)
 
     def _build_right_panel(self) -> QWidget:
         panel = QWidget(self)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING.md)
-
         self.dir_card = OutputDirCard(
-            self._context.default_output_dir,
-            title="钻带输出目录",
-            parent=panel,
-            job=self._context.job,
-            enable_auto_sort=True,
-            on_changed=self.hide_result_banner,
+            self._context.default_output_dir, title="钻带输出目录", parent=panel,
+            job=self._context.job, enable_auto_sort=True, on_changed=self.hide_result_banner,
         )
-        layout.addWidget(self.dir_card)
-
-        opt_card = QFrame(panel)
-        opt_card.setProperty("card", True)
-        opt_layout = QVBoxLayout(opt_card)
-        opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        opt_layout.setSpacing(SPACING.sm)
-
-        title = QLabel("机台与涨缩参数", opt_card)
-        title.setProperty("role", "sectionTitle")
-        opt_layout.addWidget(title)
-
-        m_row = QHBoxLayout()
-        m_lbl = QLabel("钻孔机台", opt_card)
-        m_lbl.setProperty("role", "secondary")
+        opt_card, opt_l = make_card(panel)
+        opt_l.addWidget(make_label("机台与涨缩参数", opt_card, role="sectionTitle"))
         self.machine_input = QLineEdit(self._context.default_machine or "lt_excellon", opt_card)
         self.machine_input.textChanged.connect(lambda _t: self.hide_result_banner())
-        m_row.addWidget(m_lbl)
-        m_row.addWidget(self.machine_input, 1)
-        opt_layout.addLayout(m_row)
-
-        s_row = QHBoxLayout()
-        s_row.setSpacing(6)
-        sx_lbl = QLabel("X 涨缩", opt_card)
-        sx_lbl.setProperty("role", "secondary")
-        self.x_scale_spin = make_scale_spin(opt_card)
-        self.x_scale_spin.valueChanged.connect(self._on_param_changed)
-        sy_lbl = QLabel("Y 涨缩", opt_card)
-        sy_lbl.setProperty("role", "secondary")
-        self.y_scale_spin = make_scale_spin(opt_card)
-        self.y_scale_spin.valueChanged.connect(self._on_param_changed)
-        s_row.addWidget(sx_lbl)
-        s_row.addWidget(self.x_scale_spin, 1)
-        s_row.addWidget(sy_lbl)
-        s_row.addWidget(self.y_scale_spin, 1)
-        opt_layout.addLayout(s_row)
-
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
-        btn_orig = QPushButton("原大 1.0000", opt_card)
-        btn_orig.setProperty("variant", "pill")
-        btn_orig.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_orig.clicked.connect(lambda: self._apply_preset(1.0, 1.0))
-        btn_common = QPushButton("常用 X+1.0 / Y+3.0", opt_card)
-        btn_common.setProperty("variant", "pill")
-        btn_common.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_common.clicked.connect(lambda: self._apply_preset(1.0001, 1.0003))
-        self._quick_btns.extend((btn_orig, btn_common))
-        preset_row.addWidget(btn_orig)
-        preset_row.addWidget(btn_common, 1)
-        opt_layout.addLayout(preset_row)
-
-        ang_row = QHBoxLayout()
-        ang_lbl = QLabel("旋转角度", opt_card)
-        ang_lbl.setProperty("role", "secondary")
-        self.angle_combo = SegmentedControl(
-            (("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)),
-            opt_card,
-        )
+        opt_l.addLayout(form_row(opt_card, "钻孔机台", self.machine_input))
+        self.x_scale_spin, self.y_scale_spin = make_scale_spin(opt_card), make_scale_spin(opt_card)
+        for s in (self.x_scale_spin, self.y_scale_spin):
+            s.valueChanged.connect(self._on_param_changed)
+        opt_l.addLayout(form_row(opt_card, "X 涨缩", self.x_scale_spin, make_label("Y 涨缩", opt_card, role="secondary"), self.y_scale_spin, spacing=6, stretches=(1, 0, 1)))
+        b_orig = make_btn("原大 1.0000", opt_card, variant="pill", clicked=lambda: self._apply_preset(1.0, 1.0))
+        b_com = make_btn("常用 X+1.0 / Y+3.0", opt_card, variant="pill", clicked=lambda: self._apply_preset(1.0001, 1.0003))
+        self._preset_btns.extend((b_orig, b_com))
+        self._quick_btns.extend((b_orig, b_com))
+        opt_l.addLayout(hbox(b_orig, (b_com, 1), spacing=6))
+        self.angle_combo = SegmentedControl((("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)), opt_card)
         self.angle_combo.changed.connect(lambda _v: self.hide_result_banner())
-        ang_row.addWidget(ang_lbl)
-        ang_row.addWidget(self.angle_combo, 1)
-        opt_layout.addLayout(ang_row)
-
-        self.opt_mirror = ToggleOptionRow(
-            "镜像输出钻带",
-            checked=False,
-            on_change=lambda _c: self.hide_result_banner(),
-            parent=opt_card,
-        )
-        opt_layout.addWidget(self.opt_mirror)
-
-        prev_box = QFrame(opt_card)
-        prev_box.setProperty("ruleBox", True)
-        p_layout = QVBoxLayout(prev_box)
-        p_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        p_layout.setSpacing(4)
-        p_head = QLabel("输出文件名预览", prev_box)
-        p_head.setProperty("role", "secondary")
-        self.preview_label = QLabel("", prev_box)
-        self.preview_label.setWordWrap(True)
-        self.preview_label.setStyleSheet(
-            f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_fg}; font-weight: 600;"
-        )
-        p_layout.addWidget(p_head)
-        p_layout.addWidget(self.preview_label)
-        opt_layout.addWidget(prev_box)
-
-        layout.addWidget(opt_card)
-        layout.addStretch(1)
+        opt_l.addLayout(form_row(opt_card, "旋转角度", self.angle_combo))
+        self.opt_mirror = ToggleOptionRow("镜像输出钻带", checked=False, on_change=lambda _c: self.hide_result_banner(), parent=opt_card)
+        opt_l.addWidget(self.opt_mirror)
+        prev_box, pl = make_card(opt_card, margin=SPACING.sm, spacing=4, prop="ruleBox")
+        pl.addWidget(make_label("输出文件名预览", prev_box, role="secondary"))
+        self.preview_label = make_label("", prev_box, role="mono", wrap=True)
+        self.preview_label.setProperty("bannerTone", "success")
+        pl.addWidget(self.preview_label)
+        opt_l.addWidget(prev_box)
+        vbox(self.dir_card, opt_card, None, spacing=SPACING.md, margins=0, parent=panel)
         return panel
 
-    def _on_param_changed(self, *_args) -> None:
-        self.hide_result_banner()
-        self._update_filename_preview()
-
-    def _apply_preset(self, sx: float, sy: float) -> None:
-        self.hide_result_banner()
-        self.x_scale_spin.setValue(sx)
-        self.y_scale_spin.setValue(sy)
-        self._update_filename_preview()
+    _on_param_changed = lambda self, *_a: (self.hide_result_banner(), self._update_filename_preview())
+    _apply_preset = lambda self, sx, sy: (self.hide_result_banner(), self.x_scale_spin.setValue(sx), self.y_scale_spin.setValue(sy), self._update_filename_preview())
 
     def _update_filename_preview(self) -> None:
         selected = self.get_selected_layers()
-        sx = float(self.x_scale_spin.value())
-        sy = float(self.y_scale_spin.value())
         if not selected:
-            self.preview_label.setText("请在左侧勾选钻孔图层")
-            return
-        names = [format_drill_filename(self._context.job, layer, sx, sy) for layer in selected[:3]]
-        if len(selected) > 3:
-            names.append(f"… 共 {len(selected)} 个文件")
+            return self.preview_label.setText("请在左侧勾选钻孔图层")
+        sx, sy = float(self.x_scale_spin.value()), float(self.y_scale_spin.value())
+        names = [format_drill_filename(self._context.job, l, sx, sy) for l in selected[:3]] + ([f"… 共 {len(selected)} 个文件"] if len(selected) > 3 else [])
         self.preview_label.setText("\n".join(names))
 
     def _rebuild_layer_list(self) -> None:
-        def make_row(layer):
-            return _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list)
-
-        self._rows = self._layer_card.populate(self._layers, make_row)
-        self.empty_label.setText("未匹配到符合条件的钻孔图层" if self._layers else "当前工单未检测到钻孔属性图层")
+        self._rows = self._layer_card.populate(self._layers, lambda l: _DrlLayerRow(l, l.name in self._selected, self._toggle_select, self.layer_list))
+        self.empty_label is not None and self.empty_label.setText("未匹配到符合条件的钻孔图层" if self._layers else "当前工单未检测到钻孔属性图层")
         self._update_count()
 
-    def _toggle_select(self, name: str) -> None:
-        if self._busy:
-            return
-        self.hide_result_banner()
-        if name in self._selected:
-            self._selected.remove(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
-        self._update_count()
-        self._update_filename_preview()
-
-    def _apply_selection(self, predicate) -> None:
-        if self._busy:
-            return
-        self.hide_result_banner()
-        self._selected = {layer.name for layer in self._layers if predicate(layer)}
-        for name, row in self._rows.items():
-            row.set_checked(name in self._selected)
-        self._update_count()
-        self._update_filename_preview()
-
-    def _select_drill_layers(self) -> None:
-        self._apply_selection(lambda l: l.layer_type.lower() == "drill")
-
-    def _clear_selection(self) -> None:
-        self._apply_selection(lambda _l: False)
-
-    def on_theme_changed(self, _theme: str) -> None:
-        for row in self._rows.values():
-            row._refresh()
-        self.preview_label.setStyleSheet(
-            f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_fg}; font-weight: 600;"
-        )
-
-    def get_selected_layers(self) -> Tuple[str, ...]:
-        return tuple(layer.name for layer in self._layers if layer.name in self._selected)
+    _after_pick = lambda self: (self._update_count(), self._update_filename_preview())
+    _toggle_select = lambda self, name: self.toggle_layer_item(name, self._rows, after=self._after_pick, hide_result=True)
+    _select_drill_layers = lambda self: self.apply_layer_selection(self._layers, lambda l: l.layer_type.lower() == "drill", self._rows, after=self._after_pick, hide_result=True)
+    _clear_selection = lambda self: self.apply_layer_selection(self._layers, lambda _l: False, self._rows, after=self._after_pick, hide_result=True)
+    get_selected_layers = lambda self: tuple(l.name for l in self._layers if l.name in self._selected)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        self.dir_card.set_enabled(not busy)
-        self.opt_mirror.set_enabled(not busy)
-        controls = [
-            self.search_input,
-            self.layer_list,
-            *self._quick_btns,
-            self.machine_input,
-            self.x_scale_spin,
-            self.y_scale_spin,
-            self.angle_combo,
-            self.btn_cancel,
-        ]
-        if self.step_combo is not None:
-            controls.append(self.step_combo)
-        for w in controls:
-            w.setEnabled(not busy)
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("导出中…" if busy else "导出钻带")
-        self.status_label.setText(text or ("正在导出…" if busy else ""))
-        QApplication.processEvents()
+        self.set_busy_footer(
+            busy, "导出钻带", "导出中…", (not busy) and bool(self._selected), text,
+            self.dir_card, self._layer_card, self.opt_mirror, *self._preset_btns,
+            self.machine_input, self.x_scale_spin, self.y_scale_spin, self.angle_combo, self.step_combo, self.btn_cancel,
+            default_busy_status="正在导出…",
+        )
 
     def _on_export(self) -> None:
-        if self._busy:
-            return
         selected = self.get_selected_layers()
-        if not selected:
+        if self._busy or not selected:
             return
-        output_dir = self.dir_card.output_dir()
+        output_dir = self.require_output_dir("请先选择料号文件夹或钻带输出目录。")
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先选择料号文件夹或钻带输出目录。")
             return
-        self.dir_card.remember_current_dir()
         machine = self.machine_input.text().strip()
         if not machine:
             QMessageBox.warning(self, "提示", "请填写钻孔机台名称（如 lt_excellon）。")
             return
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
         req = OutputDrlRequest(
-            job=self._context.job,
-            step=step,
-            output_dir=output_dir,
-            layers=selected,
-            machine=machine,
-            x_scale=round(float(self.x_scale_spin.value()), 4),
-            y_scale=round(float(self.y_scale_spin.value()), 4),
-            mirror=self.opt_mirror.is_checked(),
-            angle=int(self.angle_combo.currentData() or 0),
+            job=self._context.job, step=self.current_step(), output_dir=output_dir, layers=selected, machine=machine,
+            x_scale=round(float(self.x_scale_spin.value()), 4), y_scale=round(float(self.y_scale_spin.value()), 4),
+            mirror=self.opt_mirror.is_checked(), angle=int(self.angle_combo.currentData() or 0),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.result_card.setVisible(False)
-        self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
-
-        def _on_ok(result: OutputDrlResult) -> None:
-            self._set_busy(False, result.message or "导出完成")
-            if not result.ok:
-                self.show_error("导出失败", result.message or "钻带导出失败。")
-                return
-            count = len(result.exported_files) or len(selected)
-            self.show_result_banner(
-                f"成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
-                result.output_dir or output_dir,
-            )
-
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "导出失败")
-            self.show_error("导出失败", str(exc))
-
-        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
+        self.exec_export(
+            f"正在导出 {len(selected)} 个钻孔层…", lambda: self._service.run(req),
+            lambda res: (f"成功导出 {len(res.exported_files) or len(selected)} 个钻带文件 → {res.output_dir or output_dir}", res.output_dir or output_dir),
+            default_err="钻带导出失败。",
+        )

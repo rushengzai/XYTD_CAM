@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 import math
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
@@ -51,31 +51,12 @@ def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:
     return f"{build_dxf_scale_suffix(x_scale, y_scale)}.dxf"
 
 
-class OutputDxfService:
-    def __init__(
-        self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
-        export_root: Optional[str] = None,
-    ) -> None:
-        self._client = client
-        self._job = job
-        self._step = step
-        self._export_root = export_root
+class OutputDxfService(ExportService):
+    _format = "DXF"
 
     def load_context(self) -> OutputDxfContext:
-        client = self._client
-        job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的 DXF 工单和 Step。")
-        steps, layers = client.list_steps(job), client.list_layers(job)
-        return OutputDxfContext(job, step, steps, layers, default_job_dxf_dir(job, self._export_root), f"{job.upper()}-")
-
-    @staticmethod
-    def _cleanup(errors: List[str], label: str, action: Callable[..., object], *args, **kwargs) -> bool:
-        try:
-            action(*args, **kwargs)
-            return True
-        except Exception as exc:
-            logger.exception("DXF 收尾失败：%s", label)
-            errors.append(f"{label}：{exc}")
-            return False
+        data = self._export_context(default_job_dxf_dir)
+        return OutputDxfContext(*data, f"{data[0].upper()}-")
 
     @staticmethod
     def _temp_layers(names: Tuple[str, ...], outline_preprocess: bool, needs_scale: bool) -> Tuple[str, ...]:
@@ -108,11 +89,6 @@ class OutputDxfService:
             if source and source.casefold() != target_key:
                 sources.setdefault(source.casefold(), source)
         return tuple(sources.values())
-
-    def _work_layer(self, name: str) -> None:
-        com = self._client.checked_com
-        com("display_layer", number=1, name=name, display="yes")
-        com("work_layer", name=name)
 
     @staticmethod
     def _parse_bounds_center(info: Dict[str, object], prefix: str) -> Optional[Tuple[float, float]]:

@@ -1,16 +1,4 @@
-"""删除重孔（钻孔处理 · 自研重写，对标旧脚本 `deletedup.LT.exe`）。
-
-口径与实机录制逐条对齐（`specs/delete_dup_hole.md`）：
-`affected_layer -all` → 锁定勾选的钻孔层 → `clear_layers` →
-`chklist_single` → `chklist_cupd(pp_delete=Duplicate, pp_work=Features, pp_in_selected=All)` →
-`chklist_run(area=global)` → 恢复工作层和影响层 → `chklist_close` → 删除 DFM 留下的 `+++` 临时层。
-
-旧 LT 只是把同一套 DFM 检查表包了一层壳，所以按录制顺序直接驱动 Genesis 的
-`chklist_*` 协议即可，不再依赖 `C:/genesis/AutoCAM.LT`。
-
-**不可撤销**：重孔图元被删除后没有回退通道，因此只在用户确认后执行；
-执行过程零残留——DFM 生成的所有新图层（如 `f01+++`）在本方法内统一清理。
-"""
+"""确认后删除钻孔层重孔，恢复编辑器并清理本次新增的 +++ 临时层。详见 specs/delete_dup_hole.md。"""
 
 from __future__ import annotations
 
@@ -68,13 +56,13 @@ class DeleteDupHoleService:
                 self._job, self._step,
                 error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
             )
-            steps = self._client.list_steps(job) or (active_step,)
-            step_map = {name.lower(): name for name in steps}
             requested = (step or "").strip()
-            if requested and requested.lower() not in step_map:
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested, strict=True,
+            )
+            if requested and target.casefold() != requested.casefold():
                 return DeleteDupHoleContext(job, requested, steps,
-                                            error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = step_map.get((requested or active_step).lower(), active_step)
+                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
             step_hint = target
             layers = drill_layers(self._client.list_layers(job))
             context = DeleteDupHoleContext(job, target, steps, layers)

@@ -1,22 +1,16 @@
 """线宽线距检查前端窗体：勾选线路层 → 跑 DFM 信号层分析 → 报最小线距/最小线宽。"""
-
 from __future__ import annotations
 
 import threading
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QFrame, QLabel, QMessageBox, QPushButton, QWidget
 
-from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, StatusBanner
-from .base_dialog import BaseToolDialog, make_help_badge
-from .contracts import (
-    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult,
+from .base_dialog import (
+    BaseToolDialog, CopyButton, LayerSelectRow, StatusBanner, hbox, make_btn, make_card, make_help_badge, make_label, vbox,
 )
+from .contracts import LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
 
@@ -30,24 +24,14 @@ _LAYER_TOOLTIP = "仅显示现场口径线路层：GTL、GBL、L2~L11；空层�
 
 
 class _LineLayerRow(LayerSelectRow):
-    """线路层勾选行（制程指示条 + 统一复选框 + 层名 + 空层徽标 + 参与状态）。"""
-
-    def __init__(self, name: str, checked: bool, on_click,
-                 parent: Optional[QWidget] = None, *, empty: bool = False) -> None:
+    def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None, *, empty: bool = False) -> None:
         super().__init__(parent, name, checked, on_click, "lineLayerRow")
         self.empty = empty
-        row = self.layout()
-
-        self.empty_badge = QLabel("空层", self)
-        self.empty_badge.setProperty("badge", "warn")
-        self.empty_badge.setToolTip("该线路层当前无任何图元")
+        self.empty_badge = make_label("空层", self, badge="warn", tooltip="该线路层当前无任何图元")
         self.empty_badge.setVisible(empty)
-        row.addWidget(self.empty_badge)
-
-        self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
-        row.addWidget(self.state_label)
-
+        self.state_label = make_label("", self, badge="monoNeutral")
+        self.layout().addWidget(self.empty_badge)
+        self.layout().addWidget(self.state_label)
         self._refresh()
 
     def _refresh(self) -> None:
@@ -56,309 +40,108 @@ class _LineLayerRow(LayerSelectRow):
 
 
 class LineCheckWindow(BaseToolDialog):
-    """线宽线距检查对话框：选层 → 检查 → 报最小值与数量。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[LineCheckContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[LineCheckContext] = None, parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
-        if context is None:
-            context = service.load_context()
+        context = context if context is not None else service.load_context()
         super().__init__("线宽线距检查", parent, version=module_version("line_check"))
-        self._service = service
-        self._context = context
-        # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
+        self._service, self._context = service, context
         self._selected: Set[str] = set(context.layers)
         self._rows: Dict[str, _LineLayerRow] = {}
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
-        self._alert_level: str = ""
-        self._alert_text: str = ""
-        self._spacing_tone: str = "normal"
-        self._width_tone: str = "normal"
+        self._alert_level = self._alert_text = ""
+        self._spacing_tone = self._width_tone = "normal"
 
-        self._build_layout()
-        self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(840, 540, min_w=720, min_h=460)
+        header, self.step_combo = self._build_header_card("线宽线距检查", "DFM · mm", context.job, step=context.step, steps=context.steps,
+                                                          on_step_changed=lambda _s="": (not self._busy) and self._reload_context(self.current_step()),
+                                                          on_refresh=lambda: (not self._busy) and self._reload_context(None))
+        left = self.bind_layer_card("参与检查的线路层", (("全选", self._select_all), ("清空", self._clear_selection)),
+                                    empty="当前料号没有 GTL / GBL / L2~L11 线路层", help_text=_LAYER_TOOLTIP)
+        self.layer_help_badge = left.help_badge
+        self._rebuild_layer_list()
+        vbox(header, (hbox((left, 3), (self._build_result_card(), 4), spacing=SPACING.md), 1),
+             self._build_footer("开始检查", on_ok=self._on_run), spacing=SPACING.md, margins=SPACING.md, parent=self)
+        self.finish_tool(self._on_run, 840, 540, min_w=720, min_h=460)
         self._refresh_summary()
         self._sync_context_alert()
 
-    # ---------- 布局 ----------
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
-        header, self.step_combo = self._build_header_card(
-            "线宽线距检查",
-            "DFM · mm",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
-        )
-        root.addWidget(header)
-
-        body = QHBoxLayout()
-        body.setSpacing(SPACING.md)
-        body.addWidget(self._build_layer_card(), 3)
-        body.addWidget(self._build_result_card(), 4)
-        root.addLayout(body, 1)
-
-        root.addLayout(
-            self._build_footer(
-                "开始检查",
-                cancel_text="关闭",
-                on_ok=self._on_run,
-                on_cancel=self._on_cancel,
-            )
-        )
-
-    def _build_layer_card(self) -> QFrame:
-        card = LayerSelectCard(
-            self, "参与检查的线路层", (
-                ("全选", self._select_all),
-                ("清空", self._clear_selection),
-            ),
-            empty="当前料号没有 GTL / GBL / L2~L11 线路层",
-            help_text=_LAYER_TOOLTIP,
-        )
-        self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
-        self.layer_help_badge = card.help_badge
-
-        self._rebuild_layer_list()
-        return card
-
     def _build_result_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        top.setSpacing(6)
-        result_title = QLabel("检查结果", card)
-        result_title.setProperty("role", "sectionTitle")
+        card, lay = make_card(self)
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
         self.btn_copy = CopyButton("复制结果", card)
         self.btn_copy.setProperty("variant", "pill")
-        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_copy.setEnabled(False)
         self.btn_copy.clicked.connect(self._on_copy)
-        top.addWidget(result_title)
-        top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
-        top.addStretch(1)
-        top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
+        lay.addLayout(hbox(make_label("检查结果", card, role="sectionTitle"), (self.help_badge, 0, Qt.AlignVCenter), None, (self.btn_copy, 0, Qt.AlignVCenter), spacing=6))
         self.alert_banner = StatusBanner(card)
         self.alert_label = self.alert_banner.label
-        layout.addWidget(self.alert_banner)
-
-        stats = QHBoxLayout()
-        stats.setSpacing(SPACING.md)
-        self.spacing_card, self.spacing_value, self.spacing_count = self._build_stat(
-            stats, card, "最小线距（mm）", "等待检查…")
-        self.width_card, self.width_value, self.width_count = self._build_stat(
-            stats, card, "最小线宽（mm）", "等待检查…")
-        layout.addLayout(stats)
-
-        # 位置查看栏：不列坐标，点「查看」让 Genesis 在对应线路层把那一处显示出来
-        place_box = QFrame(card)
-        place_box.setProperty("card", True)
-        place_layout = QVBoxLayout(place_box)
-        place_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        place_layout.setSpacing(4)
-        place_top = QHBoxLayout()
-        place_title = QLabel("位置查看", place_box)
-        place_title.setProperty("role", "sectionTitle")
-        place_hint = QLabel("Genesis 图形定位", place_box)
-        place_hint.setProperty("role", "muted")
-        place_top.addWidget(place_title)
-        place_top.addStretch(1)
-        place_top.addWidget(place_hint)
-        place_layout.addLayout(place_top)
-        self.spacing_place, self.btn_view_spacing = self._build_place_row(
-            place_layout, place_box, "最小线距", "spacing")
-        self.width_place, self.btn_view_width = self._build_place_row(
-            place_layout, place_box, "最小线宽", "width")
-        layout.addWidget(place_box)
-
-        self.detail_label = QLabel("尚未检查", card)
-        self.detail_label.setWordWrap(True)
-        self.detail_label.setProperty("role", "muted")
-        self.detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.detail_label, 1)
+        lay.addWidget(self.alert_banner)
+        self.spacing_card, self.spacing_value, self.spacing_count = self._build_stat(card, "最小线距（mm）")
+        self.width_card, self.width_value, self.width_count = self._build_stat(card, "最小线宽（mm）")
+        lay.addLayout(hbox((self.spacing_card, 1), (self.width_card, 1), spacing=SPACING.md))
+        pbox, pl = make_card(card, margin=SPACING.sm, spacing=4)
+        pl.addLayout(hbox(make_label("位置查看", pbox, role="sectionTitle"), None, make_label("Genesis 图形定位", pbox, role="muted")))
+        self.spacing_place, self.btn_view_spacing = self._build_place_row(pl, pbox, "最小线距", "spacing")
+        self.width_place, self.btn_view_width = self._build_place_row(pl, pbox, "最小线宽", "width")
+        lay.addWidget(pbox)
+        self.detail_label = make_label("尚未检查", card, role="muted", wrap=True, selectable=True)
+        lay.addWidget(self.detail_label, 1)
         return card
 
-    def _build_place_row(self, parent_layout: QVBoxLayout, card: QWidget,
-                         label: str, kind: str) -> Tuple[QLabel, QPushButton]:
-        """一行：左侧只显示「分类/D 码 · 层」，右侧「查看」按钮驱动 Genesis 定位。"""
-        row = QHBoxLayout()
-        row.setSpacing(SPACING.sm)
-        text = QLabel(f"{label}：等待检查…", card)
-        text.setWordWrap(True)
-        text.setProperty("role", "muted")
-        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        row.addWidget(text, 1)
-        button = QPushButton("查看", card)
-        button.setProperty("variant", "pill")
-        button.setCursor(QCursor(Qt.PointingHandCursor))
-        button.setEnabled(False)
-        button.clicked.connect(lambda: self._on_locate(kind))
-        row.addWidget(button)
-        parent_layout.addLayout(row)
-        return text, button
+    def _build_place_row(self, pl, card: QWidget, label: str, kind: str) -> Tuple[QLabel, QPushButton]:
+        txt = make_label(f"{label}：等待检查…", card, role="muted", wrap=True, selectable=True)
+        btn = make_btn("查看", card, variant="pill", clicked=lambda: self._on_locate(kind))
+        btn.setEnabled(False)
+        pl.addLayout(hbox((txt, 1), btn))
+        return txt, btn
 
     @staticmethod
-    def _build_stat(parent_layout: QHBoxLayout, card: QWidget, title: str,
-                    placeholder: str) -> Tuple[QFrame, QLabel, QLabel]:
-        box = QFrame(card)
+    def _build_stat(card: QWidget, title: str) -> Tuple[QFrame, QLabel, QLabel]:
+        box, col = make_card(card, margin=SPACING.sm, spacing=2)
         box.setObjectName("lineCheckStatCard")
-        box.setProperty("card", True)
-        column = QVBoxLayout(box)
-        column.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        column.setSpacing(2)
-
-        title_lbl = QLabel(title, box)
-        title_lbl.setProperty("role", "muted")
-        column.addWidget(title_lbl)
-
-        value_lbl = QLabel("—", box)
-        value_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: 30px; font-weight: 700;"
-            f"color: {COLORS.brand_primary}; background: transparent; border: none;"
-        )
-        column.addWidget(value_lbl)
-
-        count_lbl = QLabel(placeholder, box)
-        count_lbl.setWordWrap(True)
-        count_lbl.setStyleSheet(
-            f"color: {COLORS.text_muted}; background: transparent; border: none;"
-        )
-        column.addWidget(count_lbl)
-        parent_layout.addWidget(box, 1)
-        return box, value_lbl, count_lbl
+        val = make_label("—", box)
+        val.setStyleSheet(f"font-family:'{FONTS.mono}',monospace;font-size:30px;font-weight:700;color:{COLORS.brand_primary};background:transparent;border:none;")
+        cnt = make_label("等待检查…", box, role="muted", wrap=True)
+        for w in (make_label(title, box, role="muted"), val, cnt):
+            col.addWidget(w)
+        return box, val, cnt
 
     def _rebuild_layer_list(self) -> None:
-        layers = self._context.layers
-        empty_set = {name.lower() for name in self._context.empty_layers}
-        # 刷新/换 Step 后只保留仍存在的层的勾选状态
-        self._selected = {name for name in self._selected if name in layers}
-        self.layer_list.clear()
-        self._rows.clear()
-        for name in layers:
-            row = _LineLayerRow(
-                name, name in self._selected, self._on_toggle_layer, self.layer_list,
-                empty=name.lower() in empty_set,
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(QSize(0, row.sizeHint().height()))
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[name] = row
-        self.empty_label.setVisible(not layers)
-        self.layer_list.setVisible(bool(layers))
+        empty_set = {n.lower() for n in self._context.empty_layers}
+        self._selected &= set(self._context.layers)
+        self._rows = self._layer_card.populate(self._context.layers, lambda n: _LineLayerRow(n, n in self._selected, self._on_toggle_layer, self.layer_list, empty=n.lower() in empty_set))
 
-    # ---------- 勾选 ----------
-
-    def _on_toggle_layer(self, name: str) -> None:
-        if self._busy:
-            return
-        if name in self._selected:
-            self._selected.discard(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
+    def _after_select(self) -> None:
         self._refresh_summary()
         if self._last_result is None:
             self._sync_context_alert()
 
-    def _select_all(self) -> None:
-        if self._busy:
-            return
-        self._selected = set(self._context.layers)
-        for row in self._rows.values():
-            row.set_checked(True)
-        self._refresh_summary()
-        if self._last_result is None:
-            self._sync_context_alert()
-
-    def _clear_selection(self) -> None:
-        if self._busy:
-            return
-        self._selected.clear()
-        for row in self._rows.values():
-            row.set_checked(False)
-        self._refresh_summary()
-        if self._last_result is None:
-            self._sync_context_alert()
-
-    def _selected_layers(self) -> Tuple[str, ...]:
-        return tuple(name for name in self._context.layers if name in self._selected)
-
-    # ---------- 状态 ----------
-
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
+    _on_toggle_layer = lambda self, name: self.toggle_layer_item(name, self._rows, after=self._after_select)
+    _select_all = lambda self: self.apply_layer_selection(self._context.layers, lambda _n: True, self._rows, after=self._after_select)
+    _clear_selection = lambda self: self.apply_layer_selection(self._context.layers, lambda _n: False, self._rows, after=self._after_select)
+    _selected_layers = lambda self: tuple(n for n in self._context.layers if n in self._selected)
 
     def _refresh_summary(self) -> None:
-        total = len(self._context.layers)
-        picked = len(self._selected_layers())
+        total, picked = len(self._context.layers), len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif not self._busy:
-            if picked:
-                self.status_label.setText(f"待检查 {picked} 个线路层")
-            else:
-                self.status_label.setText(f"请至少勾选一个线路层（共 {total} 层）")
+            self.status_label.setText(f"待检查 {picked} 个线路层" if picked else f"请至少勾选一个线路层（共 {total} 层）")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self.set_busy_controls(busy, self.step_combo, self.btn_cancel, self.btn_refresh)
-        if self.btn_ok is not None:
-            picked = len(self._selected_layers())
-            self.btn_ok.setEnabled((not busy) and self._context.ready and picked > 0)
-            self.btn_ok.setText("检查中…" if busy else "开始检查")
-        self.btn_copy.setEnabled((not busy) and self._last_result is not None)
-        result = self._last_result
-        self.btn_view_spacing.setEnabled(
-            (not busy) and result is not None and result.spacing_place.ready)
-        self.btn_view_width.setEnabled(
-            (not busy) and result is not None and result.width_place.ready)
-        self.status_label.setText(text or ("检查中…" if busy else ""))
-        QApplication.processEvents()
+        res = self._last_result
+        self.btn_copy.setEnabled((not busy) and res is not None)
+        self.btn_view_spacing.setEnabled((not busy) and res is not None and res.spacing_place.ready)
+        self.btn_view_width.setEnabled((not busy) and res is not None and res.width_place.ready)
+        self.set_busy_footer(busy, "开始检查", "检查中…", (not busy) and self._context.ready and bool(self._selected_layers()), text,
+                             self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh, default_busy_status="检查中…")
 
-    # ---------- 交互 ----------
-
-    def _on_step_changed(self, _step: str = "") -> None:
-        if self._busy:
-            return
-        self._reload_context(self._current_step())
-
-    def _on_refresh(self) -> None:
-        if self._busy:
-            return
-        self._reload_context(None)
-
-    def _reload_context(self, step: Optional[str]) -> None:
-        def on_loaded(context):
-            self._last_result = None
-            self._rebuild_layer_list()
-            self._refresh_summary()
-            self._sync_context_alert()
-
-        self.reload_step_context(step, "正在读取线路层…", on_loaded)
+    _reload_context = lambda self, step: self.reload_step_context(
+        step, "正在读取线路层…", lambda _c: (setattr(self, "_last_result", None), self._rebuild_layer_list(), self._refresh_summary(), self._sync_context_alert())
+    )
 
     def _on_run(self) -> None:
         if self._busy or not self._context.ready:
@@ -367,218 +150,114 @@ class LineCheckWindow(BaseToolDialog):
         if not layers:
             QMessageBox.warning(self, "未选择线路层", "请至少勾选一个要检查的线路层。")
             return
-        step = self._current_step()
-        request = LineCheckRequest(job=self._context.job, step=step, layers=layers)
-        self._set_busy(True, f"正在检查 {len(layers)} 个线路层…")
+        step = self.current_step()
+        req = LineCheckRequest(job=self._context.job, step=step, layers=layers)
 
-        def _on_ok(result: LineCheckResult) -> None:
+        def _on_ok(res: LineCheckResult) -> None:
             self._set_busy(False, "")
-            self._last_result = result
-            if not result.ok:
+            self._last_result = res
+            if not res.ok:
                 self._cached_results_target = None
-                self.status_label.setText((result.message or "检查失败").splitlines()[0])
-                self.show_error("线宽线距检查失败", result.message or "线宽线距检查失败。")
+                self.status_label.setText((res.message or "检查失败").splitlines()[0])
+                self.show_error("线宽线距检查失败", res.message or "线宽线距检查失败。")
                 return
-            self._cached_results_target = (
-                (self._context.job, result.step or step) if result.min_spacing else None
-            )
-            self._render_result(result)
-            self.status_label.setText((result.message or "检查完成").splitlines()[0])
+            self._cached_results_target = (self._context.job, res.step or step) if res.min_spacing else None
+            self._render_result(res)
+            self.status_label.setText((res.message or "检查完成").splitlines()[0])
             self.btn_copy.setEnabled(True)
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "检查失败")
-            self.show_error("线宽线距检查失败", str(exc))
-
-        self.run_async(lambda: self._service.run(request), on_success=_on_ok, on_error=_on_err)
+        self.exec_service(f"正在检查 {len(layers)} 个线路层…", lambda: self._service.run(req), _on_ok, err_title="线宽线距检查失败", err_status="检查失败")
 
     def _set_alert(self, level: str, text: str) -> None:
-        self._alert_level = level if text else ""
-        self._alert_text = text.strip()
-        self.alert_label.setText(f"⚠ {self._alert_text}" if self._alert_text else "")
-        self.alert_banner.setVisible(bool(self._alert_text))
-        self._apply_alert_style()
+        clean = text.strip()
+        self._alert_level, self._alert_text = (level if clean else ""), clean
+        self.alert_banner.set_banner(level or "warn", f"⚠ {clean}" if clean else "")
 
     def _sync_context_alert(self) -> None:
-        selected = self._selected_layers()
-        empty_set = {name.lower() for name in self._context.empty_layers}
-        selected_empty = tuple(name for name in selected if name.lower() in empty_set)
-        if selected and len(selected_empty) == len(selected):
-            self._set_alert("danger", f"所选线路层均为空层（{'、'.join(selected_empty)}），无图元可检查")
-        elif selected_empty:
-            self._set_alert("warn", f"包含空层（{'、'.join(selected_empty)}），检查结果将基于非空线路层")
+        sel, es = self._selected_layers(), {n.lower() for n in self._context.empty_layers}
+        se = tuple(n for n in sel if n.lower() in es)
+        if sel and len(se) == len(sel):
+            self._set_alert("danger", f"所选线路层均为空层（{'、'.join(se)}），无图元可检查")
+        elif se:
+            self._set_alert("warn", f"包含空层（{'、'.join(se)}），检查结果将基于非空线路层")
         else:
             self._set_alert("", "")
 
-    def _render_result(self, result: LineCheckResult) -> None:
-        all_empty = bool(result.layers) and len(result.empty_layers) == len(result.layers)
-        non_empty_count = max(0, len(result.layers) - len(result.empty_layers))
-        all_no_trace = (not all_empty) and non_empty_count > 0 and len(result.no_trace_layers) == non_empty_count
-
-        if result.min_spacing:
-            self.spacing_value.setText(result.min_spacing)
-            self.spacing_count.setText(
-                f"该分类共 {result.min_spacing_count} 处"
-                if result.min_spacing_count else "已取到最小值"
-            )
-            self._spacing_tone = "normal"
-        elif all_empty:
-            self.spacing_value.setText("空层")
-            self.spacing_count.setText("所选线路层无图元")
-            self._spacing_tone = "danger"
-        elif result.spacing_threshold_mm and result.warning_level == "warn":
-            self.spacing_value.setText(f"> {result.spacing_threshold_mm}")
-            self.spacing_count.setText("阈值内无不同网络间距")
-            self._spacing_tone = "warn"
-        else:
-            self.spacing_value.setText("—")
-            self.spacing_count.setText("未取到线距结果")
-            self._spacing_tone = "danger"
-
-        if result.min_width:
-            self.width_value.setText(result.min_width)
-            self.width_count.setText(f"出现 {result.min_width_count} 处")
-            self._width_tone = "normal"
-        elif all_empty:
-            self.width_value.setText("空层")
-            self.width_count.setText("所选线路层无图元")
-            self._width_tone = "danger"
-        elif all_no_trace:
-            self.width_value.setText("无走线")
-            self.width_count.setText("仅含焊盘或铜皮")
-            self._width_tone = "warn"
-        else:
-            self.width_value.setText("—")
-            self.width_count.setText("未取到线宽结果")
-            self._width_tone = "danger"
-
-        self._set_alert(result.warning_level, result.warning_banner)
+    def _render_result(self, res: LineCheckResult) -> None:
+        all_empty = bool(res.layers) and len(res.empty_layers) == len(res.layers)
+        all_no_trace = (not all_empty) and max(0, len(res.layers) - len(res.empty_layers)) > 0 and len(res.no_trace_layers) == max(0, len(res.layers) - len(res.empty_layers))
+        sv, sc, self._spacing_tone = (
+            (res.min_spacing, f"该分类共 {res.min_spacing_count} 处" if res.min_spacing_count else "已取到最小值", "normal") if res.min_spacing else
+            ("空层", "所选线路层无图元", "danger") if all_empty else
+            (f"> {res.spacing_threshold_mm}", "阈值内无不同网络间距", "warn") if (res.spacing_threshold_mm and res.warning_level == "warn") else
+            ("—", "未取到线距结果", "danger")
+        )
+        wv, wc, self._width_tone = (
+            (res.min_width, f"出现 {res.min_width_count} 处", "normal") if res.min_width else
+            ("空层", "所选线路层无图元", "danger") if all_empty else
+            ("无走线", "仅含焊盘或铜皮", "warn") if all_no_trace else ("—", "未取到线宽结果", "danger")
+        )
+        self.spacing_value.setText(sv)
+        self.spacing_count.setText(sc)
+        self.width_value.setText(wv)
+        self.width_count.setText(wc)
+        self._set_alert(res.warning_level, res.warning_banner)
         self._apply_theme_styles()
-
-        self.spacing_place.setText(
-            f"最小线距：{result.spacing_place.category or '—'} · "
-            f"{result.spacing_place.layer or '—'}"
-            + ("" if result.spacing_place.ready else "（位置未取到）"))
-        self.width_place.setText(
-            f"最小线宽：{result.width_place.category or '—'} · "
-            f"{result.width_place.layer or '—'}"
-            + ("" if result.width_place.ready else "（位置未取到）"))
-        self.btn_view_spacing.setEnabled(result.spacing_place.ready)
-        self.btn_view_width.setEnabled(result.width_place.ready)
-        detail = [f"{result.step}：{'、'.join(result.layers)}"]
-        if result.raw_text:
-            detail.append("报告摘要：\n" + result.raw_text)
-        for note in result.notes:
-            detail.append(note)
+        for lbl, btn, title, p in ((self.spacing_place, self.btn_view_spacing, "最小线距", res.spacing_place), (self.width_place, self.btn_view_width, "最小线宽", res.width_place)):
+            lbl.setText(f"{title}：{p.category or '—'} · {p.layer or '—'}" + ("" if p.ready else "（位置未取到）"))
+            btn.setEnabled(p.ready)
+        detail = [f"{res.step}：{'、'.join(res.layers)}"] + ([f"报告摘要：\n{res.raw_text}"] if res.raw_text else []) + list(res.notes)
         self.detail_label.setText("\n".join(detail) or "检查完成，未取到报告内容。")
 
     def _on_copy(self) -> None:
-        if self._last_result is None:
+        res = self._last_result
+        if res is None:
             return
-        result = self._last_result
-        text = (
-            f"{self._context.job.upper()} {result.step} 线宽线距检查："
-            f"最小线距 {result.min_spacing or '—'} mm，"
-            f"最小线宽 {result.min_width or '—'} mm（{result.min_width_count} 处）"
-        )
-        if result.spacing_place.ready or result.width_place.ready:
+        text = f"{self._context.job.upper()} {res.step} 线宽线距检查：最小线距 {res.min_spacing or '—'} mm，最小线宽 {res.min_width or '—'} mm（{res.min_width_count} 处）"
+        if res.spacing_place.ready or res.width_place.ready:
             text += "\n位置可在「位置查看栏」点「查看」，在 Genesis 对应线路层显示"
         self.btn_copy.copy(text)
         self.status_label.setText("结果已复制到剪贴板")
 
     def _on_locate(self, kind: str) -> None:
-        """点「查看」：让 Genesis 图形窗口切到该线路层并缩放到那一处，直接看到具体位置。"""
-        if self._busy or self._last_result is None:
+        res = self._last_result
+        if self._busy or res is None:
             return
-        result = self._last_result
-        place = result.spacing_place if kind == "spacing" else result.width_place
-        label = "最小线距" if kind == "spacing" else "最小线宽"
+        place, label = (res.spacing_place, "最小线距") if kind == "spacing" else (res.width_place, "最小线宽")
         if not place.ready:
             self.status_label.setText(f"没有可用的{label}位置，请重新跑一次检查。")
             return
-        job = (place.job or self._context.job).strip()
-        step = (place.step or result.step or self._current_step()).strip()
-        request = LineCheckLocateRequest(kind, place, index=place.index or 1, job=job, step=step)
-        self._set_busy(True, f"正在 Genesis 线路层显示{label}位置…")
+        job, step = (place.job or self._context.job).strip(), (place.step or res.step or self.current_step()).strip()
+        req = LineCheckLocateRequest(kind, place, index=place.index or 1, job=job, step=step)
 
-        def _on_ok(located: LineCheckLocateResult) -> None:
+        def _on_ok(loc: LineCheckLocateResult) -> None:
             self._set_busy(False, "")
-            if not located.ok:
-                self.show_error("位置查看失败", located.message or "Genesis 定位失败。")
+            if not loc.ok:
+                self.show_error("位置查看失败", loc.message or "Genesis 定位失败。")
                 return
             if job and step:
                 self._cached_results_target = (job, step)
-            self.status_label.setText(located.message or f"已显示{label}位置")
+            self.status_label.setText(loc.message or f"已显示{label}位置")
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "定位失败")
-            self.show_error("位置查看失败", str(exc))
-
-        self.run_async(lambda: self._service.locate(request), on_success=_on_ok, on_error=_on_err)
-
-    def _apply_alert_style(self) -> None:
-        self.alert_banner.level = self._alert_level or "warn"
-        self.alert_banner.refresh()
-
-    def _style_stat_card(self, card: QFrame, value_lbl: QLabel, count_lbl: QLabel, tone: str) -> None:
-        if tone == "danger":
-            bg, border, val_fg, cnt_fg = (
-                COLORS.status_danger_bg, COLORS.status_danger_border,
-                COLORS.status_danger_fg, COLORS.status_danger_fg,
-            )
-            font_px = 24 if len(value_lbl.text()) > 4 else 28
-        elif tone == "warn":
-            bg, border, val_fg, cnt_fg = (
-                COLORS.status_warn_bg, COLORS.status_warn_border,
-                COLORS.status_warn_fg, COLORS.status_warn_fg,
-            )
-            font_px = 22 if len(value_lbl.text()) > 4 else 26
-        else:
-            bg, border, val_fg, cnt_fg = (
-                COLORS.bg_surface, COLORS.border, COLORS.brand_primary, COLORS.text_muted,
-            )
-            font_px = 30
-        card.setStyleSheet(
-            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border};"
-            f" border-radius: {RADII.card}px; }}"
-        )
-        value_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: {font_px}px; font-weight: 700;"
-            f"color: {val_fg}; background: transparent; border: none;"
-        )
-        count_lbl.setStyleSheet(
-            f"color: {cnt_fg}; background: transparent; border: none;"
-        )
+        self.exec_service(f"正在 Genesis 线路层显示{label}位置…", lambda: self._service.locate(req), _on_ok, err_title="位置查看失败", err_status="定位失败")
 
     def _apply_theme_styles(self) -> None:
-        self._apply_alert_style()
-        self._style_stat_card(self.spacing_card, self.spacing_value, self.spacing_count, self._spacing_tone)
-        self._style_stat_card(self.width_card, self.width_value, self.width_count, self._width_tone)
-
-    def _release_cached_results(self) -> None:
-        target = self._cached_results_target
-        self._cached_results_target = None
-        if target is None:
-            return
-        close_fn = getattr(self._service, "close_results", None)
-        if not callable(close_fn):
-            return
-        job, step = target
-
-        def _worker() -> None:
-            try:
-                close_fn(job, step)
-            except Exception:
-                pass
-
-        threading.Thread(target=_worker, daemon=True, name="xytd-line-check-cleanup").start()
+        for card, val, cnt, tone in ((self.spacing_card, self.spacing_value, self.spacing_count, self._spacing_tone),
+                                     (self.width_card, self.width_value, self.width_count, self._width_tone)):
+            bg, bd, vfg, cfg, fpx = (
+                (COLORS.status_danger_bg, COLORS.status_danger_border, COLORS.status_danger_fg, COLORS.status_danger_fg, 24 if len(val.text()) > 4 else 28) if tone == "danger" else
+                (COLORS.status_warn_bg, COLORS.status_warn_border, COLORS.status_warn_fg, COLORS.status_warn_fg, 22 if len(val.text()) > 4 else 26) if tone == "warn" else
+                (COLORS.bg_surface, COLORS.border, COLORS.brand_primary, COLORS.text_muted, 30)
+            )
+            card.setStyleSheet(f"QFrame#lineCheckStatCard{{background:{bg};border:1px solid {bd};border-radius:{RADII.card}px;}}")
+            val.setStyleSheet(f"font-family:'{FONTS.mono}',monospace;font-size:{fpx}px;font-weight:700;color:{vfg};background:transparent;border:none;")
+            cnt.setStyleSheet(f"color:{cfg};background:transparent;border:none;")
 
     def closeEvent(self, event) -> None:
-        self._release_cached_results()
+        target, self._cached_results_target = self._cached_results_target, None
+        fn = getattr(self._service, "close_results", None)
+        if target is not None and callable(fn):
+            threading.Thread(target=lambda: fn(*target), daemon=True, name="xytd-line-check-cleanup").start()
         super().closeEvent(event)
 
-    def on_theme_changed(self, _theme: str) -> None:
-        self._apply_theme_styles()
-        for row in self._rows.values():
-            row._refresh()
-        self._refresh_summary()
+    on_theme_changed = lambda self, _t: self._apply_theme_styles()

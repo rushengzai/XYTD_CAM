@@ -1,864 +1,200 @@
-"""离线预览夹具，不连接 Genesis。"""
-
+"""离线预览夹具（零 Genesis 连接，供 --preview 与 UI 冒烟复用）。"""
 from __future__ import annotations
 
-import os
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional, Tuple
+from types import SimpleNamespace
+from typing import Optional, Tuple
 
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
-from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+from xytd_cam.modules.endhole import calculate_placements
 from xytd_cam.modules.gold_area import format_area_pair
 from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
 from xytd_cam.modules.output_gerber import build_gerber_output_suffix
 from xytd_cam.modules.slot_add_one import plan_increment
+from . import contracts as C
 from .add_mark_smt_window import compute_mark_smt_corners
 from .output_drl_window import format_drill_filename
 from .tokens import APP_VERSION
-from .contracts import (
-    AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
-    AlignFrameRequest, AlignFrameResult, DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
-    DockToolItem, EndholeContext, EndholeRequest, EndholeResult, FengbianContext, FengbianLayerStatus,
-    FengbianRequest, FengbianResult, GenesisConnectionStatus, GoldAreaContext, GoldAreaRequest,
-    GoldAreaResult, InstallRequest, InstallResult, InstallerContext, LayerMeta, LineCheckContext,
-    LineCheckLocateRequest, LineCheckLocateResult, LineCheckPlace, LineCheckRequest, LineCheckResult,
-    MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
-    MarkSmtLayerTarget, NetlistCompareContext, NetlistCompareReport, NetlistCompareRequest,
-    NetlistCompareResult, NetlistMismatchGroup, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
-    OutputDxfContext, OutputDxfRequest, OutputDxfResult, OutputGerberContext, OutputGerberRequest,
-    OutputGerberResult, OutputTgzContext, OutputTgzRequest, OutputTgzResult, RecorderContext,
-    RecorderExportRequest, RecorderExportResult, RecorderNote, RecorderSnapshot, SlotAddOneContext,
-    SlotAddOneRequest, SlotAddOneResult, SlotLayerInfo, SlotTool, StretchEdgeContext, StretchEdgeRequest,
-    StretchEdgeResult,
+
+_STEPS = ("orig", "edit", "set", "pnl")
+_BOARD_LAYERS = tuple(C.LayerMeta(*x) for x in (
+    ("gtl", "board", "signal", "top"), ("gbl", "board", "signal", "bottom"),
+    ("ct", "board", "solder_mask", "top"), ("cb", "board", "solder_mask", "bottom"),
+    ("gts", "board", "solder_mask", "top"), ("gbs", "board", "solder_mask", "bottom"),
+    ("ym-1", "board", "solder_mask", "top"), ("ym-2", "board", "solder_mask", "bottom"),
+    ("gto", "board", "silk_screen", "top"), ("gbo", "board", "silk_screen", "bottom"),
+    ("f01", "board", "drill", "none"), ("pth", "board", "drill", "none"),
+    ("gko", "board", "rout", "none"), ("fr4-b", "misc", "document", "none"), ("mk", "misc", "signal", "none"),
+))
+_ENDHOLE_TOOLS = {"f01": (200.0, 500.0, 1000.0), "pth": (300.0, 500.0, 1000.0)}
+_LINE_LAYERS = ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11")
+_MARK_TARGETS = (
+    C.MarkSmtLayerTarget("drill", "f01", True, "r2000"),
+    C.MarkSmtLayerTarget("copper", "t", True, "donut_r3200x2900", "donut_r2000x1000", True),
+    C.MarkSmtLayerTarget("copper", "b", True, "donut_r3200x2900", "donut_r2000x1000", True),
+    C.MarkSmtLayerTarget("solder_mask", "ct", True, "r2500", "r1500"),
+    C.MarkSmtLayerTarget("emi", "ym-2", False, "r2500", "r2500"),
+    C.MarkSmtLayerTarget("outline", "gko", True, "r2000", "r1000"),
+)
+_SLOT_TOOLS = {
+    "f01": (C.SlotTool(1, "hole", 200, 200), C.SlotTool(2, "hole", 0, 2000), C.SlotTool(3, "slot", 500, 500)),
+    "1.txt": (C.SlotTool(1, "hole", 0, 200),),
+}
+_svc = lambda **m: type("_PreviewService", (), {k: staticmethod(v) for k, v in m.items()})
+
+
+_PreviewMockService = _svc(
+    load_context=lambda: C.MakeDwgContext("2s43484a0", "edit", _BOARD_LAYERS, _STEPS),
+    run=lambda req: C.MakeDwgResult(True, f"{req.step}-dwg", req.selected_layers, "预览生成完成"),
+    export_dwg=lambda req: (lambda out: C.MakeDwgExportResult(True, out, f"{out}/{req.step}-dwg.dxf", (f"{out}/{req.step}-dwg.dxf",), "预览导出完成"))(
+        f"{req.output_dir.rstrip('/')}/A0/DWG" if req.auto_sort else req.output_dir.rstrip("/")
+    ),
+)
+_PreviewOutputTgzService = _svc(
+    load_context=lambda: C.OutputTgzContext("2s43484a0", "pnl", "D:/job/2S43484A0/2S43484A0_CAM/", "2s43484a0.tgz"),
+    run=lambda req: C.OutputTgzResult(True, req.output_dir, f"{req.output_dir.rstrip('/')}/{req.job}.tgz", 2_458_624, "预览导出完成"),
+)
+_PreviewOutputDxfService = _svc(
+    load_context=lambda: C.OutputDxfContext("1s43463a0", "pnl", _STEPS, _BOARD_LAYERS, "D:/job/1S43463A0/1S43463A0_DXF/", "1S43463A0-"),
+    run=lambda req: C.OutputDxfResult(True, req.output_dir, tuple(f"{req.prefix}{o.name}{'-' if is_scale_active(req.x_scale, req.y_scale) else ''}{build_dxf_output_suffix(req.x_scale, req.y_scale)}" for o in req.layers), "预览导出完成"),
+)
+_PreviewOutputGerberService = _svc(
+    load_context=lambda: C.OutputGerberContext("4s43456a0", "pnl", _STEPS, _BOARD_LAYERS, "D:/job/4S43456A0/4S43456A0/", "4S43456A0-"),
+    run=lambda req: C.OutputGerberResult(
+        True, req.output_dir, tuple(f"{req.prefix}{o.name}{build_gerber_output_suffix(o.x_scale, o.y_scale, req.suffix)}" for o in req.layers),
+        "预览导出完成", netlist_report=C.NetlistCompareReport(req.netlist_ref_step, req.netlist_cur_step, 0, 0) if req.netlist_check else None,
+    ),
+)
+_PreviewOutputDrlService = _svc(
+    load_context=lambda: C.OutputDrlContext("2s43484a0", "pnl", _STEPS, _BOARD_LAYERS, "D:/job/2S43484A0/2S43484A0_DRILL/"),
+    run=lambda req: C.OutputDrlResult(True, req.output_dir, tuple(format_drill_filename(req.job, n, req.x_scale, req.y_scale) for n in req.layers), "预览导出完成"),
+)
+_PreviewEndholeService = _svc(
+    load_context=lambda: C.EndholeContext("2S42823A0", "pnl", _STEPS, tuple(l for l in _BOARD_LAYERS if l.name in ("gtl", "gbl", "f01", "pth")), tools_by_layer=tuple(_ENDHOLE_TOOLS.items())),
+    load_tools=lambda _j, _s, layer: _ENDHOLE_TOOLS.get(layer, (300.0, 500.0)),
+    apply=lambda req: (lambda pl: C.EndholeResult(True, req.drill_layer, pl, f"预览已写入 {len(pl)} 颗尾孔"))(calculate_placements(_ENDHOLE_TOOLS.get(req.drill_layer, (300.0, 500.0)), req.start_x, req.start_y, req.gap_mm, req.direction)),
+)
+_PreviewGoldAreaService = _svc(
+    load_context=lambda step=None: C.GoldAreaContext("2S43484A0", step or "pnl", _STEPS, _BOARD_LAYERS, True),
+    compute=lambda req: C.GoldAreaResult(True, req.step, 12845.62, 1.284562, "mm2", "12845.62 35.1", (), f"{req.step} 裸露铜面积 {format_area_pair(12845.62)[1]} dm²（{format_area_pair(12845.62)[0]} mm²）"),
+)
+_PreviewNetlistCompareService = _svc(
+    load_context=lambda step=None: C.NetlistCompareContext("2P43217A0", step or "edit", _STEPS),
+    run=lambda req: C.NetlistCompareResult(True, req.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。"),
+)
+_slot_tools = lambda _j, _s, layer: plan_increment(_SLOT_TOOLS.get(layer, (C.SlotTool(1, "hole", 300, 300), C.SlotTool(2, "hole", 0, 1000))))[0]
+_PreviewSlotAddOneService = _svc(
+    load_context=lambda step=None: (lambda ls, t: C.SlotAddOneContext("2P43217A0", t, ("edit", "set", "pnl"), ls, ("f01",), tools_by_layer=tuple((i.name, _slot_tools("2P43217A0", t, i.name)) for i in ls)))(
+        (C.SlotLayerInfo("f01", 3, 1), C.SlotLayerInfo("1.txt", 1, 0), C.SlotLayerInfo("pth", 2, 0)), (step or "edit").strip() or "edit"
+    ),
+    load_tools=_slot_tools,
+    apply=lambda req: C.SlotAddOneResult(True, req.step, tuple(req.layers), len(req.layers), tuple(f"{n} 刀3：500 → 501 µm" for n in req.layers), message=f"{req.step}：{len(req.layers)} 层已 +1 µm"),
+)
+_PreviewDeleteDupHoleService = _svc(
+    load_context=lambda step=None: C.DeleteDupHoleContext("2P43217A0", (step or "edit").strip() or "edit", _STEPS, ("1.txt", "f01")),
+    run=lambda req: C.DeleteDupHoleResult(True, req.step, tuple(req.layers), message=f"{req.step}：{'、'.join(req.layers)} 已执行删除重孔（Duplicate）"),
+)
+_PreviewLineCheckService = _svc(
+    load_context=lambda step=None: C.LineCheckContext("2P43217A0", (step or "edit").strip() or "edit", _STEPS, _LINE_LAYERS),
+    locate=lambda req: C.LineCheckLocateResult(True, f"已在 {req.step} / {req.place.layer} 高亮定位"),
+    close_results=lambda _j="", _s="": None,
+    run=lambda req: C.LineCheckResult(
+        True, req.step, tuple(req.layers), "0.045", 99, "0.070", 81, notes=("预览结果",), message=f"{req.step}：已检查 {'、'.join(req.layers)}",
+        spacing_place=C.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", 1, req.job, req.step, "0.045", "0.045"),
+        width_place=C.LineCheckPlace("r2.754", "gtl", "6.3129", "16.8303", 1, req.job, req.step, "0.070", "1.200"),
+    ),
+)
+_PreviewInstallerService = _svc(
+    load_context=lambda: C.InstallerContext("鑫盈通达 CAM", APP_VERSION, "D:/XYTD_CAM", "C:/genesis", ("C:/genesis",), "F10", "", False),
+    inspect_genesis_dir=lambda path: (True, "已识别 Genesis 目录（预览）") if path.strip() else (False, "请指定 Genesis 根目录。"),
+    install=lambda req, on_progress=None: (on_progress(100, "预览安装完成") if on_progress else None) or C.InstallResult(True, req.install_dir, req.genesis_dir, message="预览安装成功"),
+    uninstall=lambda req, on_progress=None: (on_progress(100, "预览卸载完成") if on_progress else None) or C.InstallResult(True, req.install_dir, req.genesis_dir, message="预览卸载成功"),
 )
 
 
-class _PreviewAddMarkSmtService:
-    """无 Genesis 环境下的加 MARK/SMT 预览服务。"""
+def _PreviewFengbianService(mode: str = "2l", simulate_missing: bool = True):
+    def load_context() -> C.FengbianContext:
+        raw = [("t", "t++", "gtl"), ("b", "b++", "gbl")] if mode == "2l" else [("t", "t++", "gtl"), ("2", "2++", "l2"), ("3", "3++", "l3"), ("b", "b++", "gbl")]
+        pairs = tuple(C.FengbianLayerStatus(s, t, d, True, not (simulate_missing and i == 0)) for i, (s, t, d) in enumerate(raw))
+        return C.FengbianContext("2s43484a0", "pnl", mode, "2 层封边" if mode == "2l" else "4 层封边", pairs)
+    run = lambda req: C.FengbianResult(True, req.mode, ("gtl", "gbl"), f"预览执行成功：{req.mode}")
+    return SimpleNamespace(load_context=load_context, run=run, run_if_ready=lambda: (lambda c: (c, None) if c.missing_layers else (c, run(C.FengbianRequest(c.job, c.step, c.mode))))(load_context()))
 
-    def __init__(self, mode: str = "set") -> None:
-        self._mode = mode
 
-    def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext:
-        steps = ("orig", "edit", "set", "pnl")
-        targets = (
-            MarkSmtLayerTarget("drill", "f01", True, "r2000", "", False),
-            MarkSmtLayerTarget("copper", "t", True, "donut_r3200x2900", "donut_r2000x1000", True),
-            MarkSmtLayerTarget("copper", "b", True, "donut_r3200x2900", "donut_r2000x1000", True),
-            MarkSmtLayerTarget("solder_mask", "ct", True, "r2500", "r1500", False),
-            MarkSmtLayerTarget("solder_mask", "cb", True, "r2500", "r1500", False),
-            MarkSmtLayerTarget("emi", "ym-1", True, "r2500", "r2500", False),
-            MarkSmtLayerTarget("emi", "ym-2", False, "r2500", "r2500", False),
-            MarkSmtLayerTarget("outline", "gko", True, "r2000", "r1000", False),
-            MarkSmtLayerTarget("outline", "mk", True, "r2000", "r1000", False),
+def _PreviewAlignFrameService(mode: str = "grow"):
+    def load_context(step: Optional[str] = None) -> C.AlignFrameContext:
+        m = "missing" if step == "edit" else ("grow" if step == "pnl" else mode)
+        if m == "missing":
+            return C.AlignFrameContext("2S43484A0", step or "edit", "mk", False, 120.0, 80.0, 0.0, 80.0, board_layer_count=8, ready=False, error_message="当前 Step 缺少 mk 图层。", steps=_STEPS)
+        ph, dy, aligned = {"aligned": (350.0, 0.0, True), "shrink": (280.0, -70.0, False)}.get(m, (645.0, 295.0, False))
+        return C.AlignFrameContext(
+            "2S43484A0", step or "pnl", "mk", True, 250.0, ph, 0.0, ph, 350.0, 350.0, dy, 10,
+            (C.AlignFrameLine(5, 0.0, 0.0, 350.0, False), C.AlignFrameLine(7, 250.0, 0.0, 350.0, True)),
+            True, aligned, detected_pcs=10, spec_text_layers=("t", "b", "gto", "gbo"), break_text_layers=("ct", "cb", "ym-1", "ym-2", "f01"),
+            current_spec_sample="250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW", steps=_STEPS,
         )
-        mode = "set" if step == "set" else ("non-set" if step and step != "set" else self._mode)
-        if mode == "missing":
-            return AddMarkSmtContext(
-                job="2S43484A0",
-                step=step or "set",
-                targets=tuple(
-                    MarkSmtLayerTarget(t.role, t.layer_name, False, t.smt_symbol, t.mark_symbol, t.add_labels)
-                    for t in targets
-                ),
-                ready=False,
-                error_message="当前 Step（set）未定义有效板框（Profile），且未命中任何目标图层。",
-                steps=steps,
-            )
-        if mode == "non-set":
-            target_step = step or "pnl"
-            return AddMarkSmtContext(
-                job="2S43484A0",
-                step=target_step,
-                profile_xmin=0.0,
-                profile_ymin=0.0,
-                profile_xmax=240.0,
-                profile_ymax=635.0,
-                targets=targets,
-                ready=True,
-                warning_message=f"当前 Step 为 {target_step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。",
-                steps=steps,
-            )
-        return AddMarkSmtContext(
-            job="2S43484A0",
-            step=step or "set",
-            profile_xmin=0.0,
-            profile_ymin=0.0,
-            profile_xmax=240.0,
-            profile_ymax=635.0,
-            targets=targets,
-            ready=True,
-            steps=steps,
-        )
-
-    def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult:
-        ctx = self.load_context()
-        corners, err = compute_mark_smt_corners(
-            ctx.profile_xmin,
-            ctx.profile_ymin,
-            ctx.profile_xmax,
-            ctx.profile_ymax,
-            edge_side=request.edge_side,
-            edge_x_mm=request.edge_x_mm,
-            edge_y_mm=request.edge_y_mm,
-            mark_spacing_mm=request.mark_spacing_mm,
-            asymmetric_offset_mm=request.asymmetric_offset_mm,
-        )
-        if err:
-            return AddMarkSmtResult(ok=False, message=err)
-        return AddMarkSmtResult(
-            ok=True,
-            written_layers=ctx.matched_layers,
-            skipped_layers=ctx.missing_layers,
-            corners=corners,
-            total_features=64,
-            message=f"预览完成：已向 {len(ctx.matched_layers)} 层写入 4 组 MARK 点与 SMT 孔。",
-        )
-
-
-class _PreviewAlignFrameService:
-    """无 Genesis 环境下的模板框对齐预览服务。"""
-
-    def __init__(self, mode: str = "grow") -> None:
-        self._mode = mode
-
-    def load_context(self, step: Optional[str] = None) -> AlignFrameContext:
-        lines = (
-            AlignFrameLine(5, 0.0, 0.0, 350.0, False),
-            AlignFrameLine(7, 250.0, 0.0, 350.0, True),
-        )
-        steps = ("orig", "edit", "set", "pnl")
-        spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
-        break_layers = ("ct", "cb", "ym-1", "ym-2", "f01")
-        sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
-
-        mode = "missing" if step == "edit" else ("grow" if step == "pnl" else self._mode)
-        if mode == "missing":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "edit",
-                frame_layer="mk",
-                frame_layer_exists=False,
-                profile_width=120.0,
-                profile_height=80.0,
-                profile_ymin=0.0,
-                profile_ymax=80.0,
-                board_layer_count=8,
-                ready=False,
-                error_message=f"当前 Step（{step or 'edit'}）缺少 mk 图层，请先切换到 pnl 并导入模板框后再执行。",
-                steps=steps,
-            )
-        if mode == "aligned":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=250.0,
-                profile_height=350.0,
-                profile_ymin=0.0,
-                profile_ymax=350.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=0.0,
-                board_layer_count=10,
-                vertical_lines=lines,
-                ready=True,
-                already_aligned=True,
-                detected_pcs=10,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-            )
-        if mode == "shrink":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=250.0,
-                profile_height=280.0,
-                profile_ymin=0.0,
-                profile_ymax=280.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=-70.0,
-                board_layer_count=10,
-                vertical_lines=lines,
-                ready=True,
-                detected_pcs=8,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-            )
-        return AlignFrameContext(
-            job="2S43484A0",
-            step=step or "pnl",
-            frame_layer="mk",
-            frame_layer_exists=True,
-            profile_width=250.0,
-            profile_height=645.0,
-            profile_ymin=0.0,
-            profile_ymax=645.0,
-            template_height=350.0,
-            template_ymax=350.0,
-            delta_y=295.0,
-            board_layer_count=10,
-            vertical_lines=lines,
-            ready=True,
-            detected_pcs=10,
-            spec_text_layers=spec_layers,
-            break_text_layers=break_layers,
-            current_spec_sample=sample,
-            steps=steps,
-        )
-
-    def run(self, request: AlignFrameRequest) -> AlignFrameResult:
-        return AlignFrameResult(
-            ok=True,
-            delta_y=295.0,
-            stretched_lines=2,
-            message=f"预览执行成功：{request.job}/{request.step}",
-        )
-
-
-class _PreviewDeleteDupHoleService:
-    """无 Genesis 环境下的删除重孔预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> DeleteDupHoleContext:
-        return DeleteDupHoleContext(
-            "2P43217A0", (step or "edit").strip() or "edit",
-            ("orig", "edit", "set", "pnl"), ("1.txt", "f01"),
-        )
-
-    def run(self, request: DeleteDupHoleRequest) -> DeleteDupHoleResult:
-        return DeleteDupHoleResult(
-            ok=True, step=request.step, layers=tuple(request.layers),
-            message=f"{request.step}：{'、'.join(request.layers)} 已执行删除重孔（Duplicate）",
-        )
-
-
-class _PreviewDockService:
-    """离线预览模式使用的模拟服务，直接复用后端 TOOLS 单一真源目录。"""
-
-    def list_tools(self) -> Tuple[DockToolItem, ...]:
-        return TOOLS
-
-    def list_groups(self) -> Tuple[str, ...]:
-        return GROUP_ORDER
-
-    def check_connection(self) -> GenesisConnectionStatus:
-        return GenesisConnectionStatus(
-            connected=True,
-            session_id="preview@local",
-            message="已连接（预览）",
-        )
-
-    def create_tool_service(self, tool_id: str) -> object:
-        services = {
-            "makedwg": _PreviewMockService,
-            "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
-            "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),
-            "output_tgz": _PreviewOutputTgzService,
-            "output_dxf": _PreviewOutputDxfService,
-            "output_gerber": _PreviewOutputGerberService,
-            "output_drl": _PreviewOutputDrlService,
-            "stretch_edge": _PreviewStretchEdgeService,
-            "align_frame": _PreviewAlignFrameService,
-            "add_mark_smt": _PreviewAddMarkSmtService,
-            "endhole": _PreviewEndholeService,
-            "gold_area": _PreviewGoldAreaService,
-            "slot_add_one": _PreviewSlotAddOneService,
-            "delete_dup_hole": _PreviewDeleteDupHoleService,
-            "line_check": _PreviewLineCheckService,
-            "netlist_compare": _PreviewNetlistCompareService,
-        }
-        factory = services.get(tool_id)
-        if factory is None:
-            raise ValueError(f"未找到预览工具：{tool_id}")
-        return factory()
-
-
-class _PreviewEndholeService:
-    """无 Genesis 环境下的加尾孔预览服务。"""
-
-    def load_context(self) -> EndholeContext:
-        layers = (
-            LayerMeta("f01", "board", "drill", "none"),
-            LayerMeta("pth", "board", "drill", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-        )
-        tables = tuple((item.name, self.load_tools("2S42823A0", "pnl", item.name))
-                       for item in layers if item.layer_type == "drill")
-        return EndholeContext("2S42823A0", "pnl", ("edit", "set", "pnl"), layers, tools_by_layer=tables)
-
-    def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
-        if drill_layer == "pth":
-            return (300.0, 500.0, 1000.0)
-        return (250.0, 300.0, 400.0, 500.0, 700.0, 850.0, 1000.0, 1200.0, 1600.0, 2200.0, 3175.0)
-
-    def apply(self, request: EndholeRequest) -> EndholeResult:
-        sizes = self.load_tools(request.job, request.step, request.drill_layer)
-        placements = compute_endhole_placements(
-            sizes, request.start_x, request.start_y, request.gap_mm, request.direction
-        )
-        return EndholeResult(
-            ok=True,
-            drill_layer=request.drill_layer,
-            placements=placements,
-            message=f"预览写入 {len(placements)} 颗尾孔至 {request.drill_layer}",
-        )
-
-
-class _PreviewFengbianService:
-    """无 Genesis 环境下的封边窗体预览服务。"""
-
-    def __init__(self, mode: str = "2l", simulate_missing: bool = False) -> None:
-        self._mode = mode
-        self._simulate_missing = simulate_missing
-
-    def load_context(self) -> FengbianContext:
-        if self._mode == "4l":
-            pairs = (
-                FengbianLayerStatus("t", "t++", "gtl", True, True),
-                FengbianLayerStatus("2", "2++", "l2", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("3", "3++", "l3", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("b", "b++", "gbl", True, True),
-            )
-            return FengbianContext("4S43456A0", "PNL", "4l", "4 层封边", pairs)
-        pairs = (
-            FengbianLayerStatus("t", "t++", "gtl", True, True),
-            FengbianLayerStatus("b", "b++", "gbl", True, not self._simulate_missing),
-        )
-        return FengbianContext("2S43456A0", "PNL", "2l", "2 层封边", pairs)
-
-    def run_if_ready(self):
-        context = self.load_context()
-        if context.missing_layers:
-            return context, None
-        return context, self.run(FengbianRequest(context.job, context.step, context.mode))
-
-    def run(self, request: FengbianRequest) -> FengbianResult:
-        return FengbianResult(
-            ok=True,
-            mode=request.mode,
-            message=f"预览执行成功：{request.job} / {request.step}（模式：{request.mode}）",
-        )
-
-
-class _PreviewGoldAreaService:
-    """无 Genesis 环境下的沉镀金面积计算预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "none"),
-            LayerMeta("gko", "board", "document", "none"),
-        )
-        return GoldAreaContext("2S41170A0", (step or "pnl").strip() or "pnl", ("edit", "set", "pnl"),
-                               layers, True, ())
-
-    def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
-        area = 12845.62
-        mm_text, dm_text = format_area_pair(area)
-        return GoldAreaResult(
-            ok=True,
-            step=request.step,
-            area_mm2=area,
-            area_dm2=round(area / 10000.0, 6),
-            unit_hint="mm2",
-            raw_text=f"Exposed area = {area:g} mm2",
-            message=f"{request.step} 裸露铜面积 {dm_text} dm²（{mm_text} mm²）",
-        )
-
-
-class _PreviewInstallerService:
-    """无载荷环境下的安装向导离线预览服务。"""
-
-    def load_context(self) -> InstallerContext:
-        return InstallerContext(
-            app_name="鑫盈通达 CAM",
-            version=APP_VERSION,
-            default_install_dir="D:/XYTD_CAM",
-            detected_genesis_dir="C:/genesis",
-            detected_genesis_dirs=("C:/genesis",),
-            hotkey="F10",
-            existing_f10_script="",
-            already_installed=False,
-        )
-
-    def inspect_genesis_dir(self, genesis_dir: str) -> Tuple[bool, str]:
-        if not genesis_dir:
-            return False, "请选择包含 sys 子目录的 Genesis 根目录。"
-        return True, f"已检测到 Genesis 目录：{genesis_dir}/sys"
-
-    def install(self, request: InstallRequest, on_progress=None) -> InstallResult:
-        if on_progress:
-            on_progress(35, "预览：正在解压运行套件…")
-            on_progress(75, "预览：正在写入 xytd_dock.csh 与 F10 绑定…")
-            on_progress(100, "预览：安装完成")
-        return InstallResult(
-            ok=True,
-            install_dir=request.install_dir,
-            genesis_dir=request.genesis_dir,
-            csh_path=f"{request.genesis_dir}/sys/scripts/xytd_dock.csh",
-            bindings_path=f"{request.genesis_dir}/sys/bindings",
-            message="预览安装完成",
-        )
-
-    def uninstall(self, request: InstallRequest, on_progress=None) -> InstallResult:
-        if on_progress:
-            on_progress(50, "预览：正在还原 F10 绑定…")
-            on_progress(100, "预览：卸载完成")
-        return InstallResult(
-            ok=True,
-            install_dir=request.install_dir,
-            genesis_dir=request.genesis_dir,
-            message="预览卸载完成",
-        )
-
-
-class _PreviewLineCheckService:
-    """无 Genesis 环境下的线宽线距检查预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> LineCheckContext:
-        return LineCheckContext(
-            "2P43217A0", (step or "edit").strip() or "edit",
-            ("orig", "edit", "set", "pnl"),
-            ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"),
-        )
-
-    def run(self, request: LineCheckRequest) -> LineCheckResult:
-        return LineCheckResult(
-            ok=True, step=request.step, layers=tuple(request.layers),
-            min_spacing="0.045", min_spacing_count=99,
-            min_width="0.070", min_width_count=81,
-            message=f"{request.step}：已检查 {'、'.join(request.layers)}\n"
-                    "最小线距 0.045 mm，出现 99 处\n"
-                    "最小线宽 0.070 mm（D 码 r2.754，gtl），出现 81 处\n"
-                    "最小线距取自结果窗口分类「Circuit to circuit」\n"
-                    "最小线宽取自全部线路层（gtl、gbl）的 D 码最小值：r2.754（gtl）\n"
-                    "位置查看栏已就绪：点「查看」即可在 Genesis 对应线路层显示该处\n"
-                    "各分类最小间距（mm）：Pad to pad 0.085、Pad to circuit 0.062、"
-                    "Circuit to circuit 0.045、Line to Line 0.045、Circuit to Line 0.130",
-            spacing_place=LineCheckPlace(
-                "Circuit to circuit", "gtl", "7.5498", "16.3389",
-                job="2P43217A0", step=request.step, size_mm="0.045", span_mm="0.045",
-            ),
-            width_place=LineCheckPlace(
-                "r2.754", "gtl", "6.3129", "16.8303",
-                job="2P43217A0", step=request.step, size_mm="0.070", span_mm="1.8000",
-            ),
-        )
-
-    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
-        if not request.place.ready:
-            return LineCheckLocateResult(False, "没有可用的位置，请重新跑一次检查。")
-        step = request.step or request.place.step or "edit"
-        return LineCheckLocateResult(
-            True, f"预览模式：已在 {step} / {request.place.layer} 高亮定位，请到 Genesis 图形窗口查看")
-
-    def close_results(self, job: str = "", step: str = "") -> None:
-        return None
-
-
-class _PreviewMockService:
-    """无 Genesis 环境下的本地预览模拟服务。"""
-
-    def load_context(self) -> MakeDwgContext:
-        return MakeDwgContext(
-            job="XYTD-2026-0088",
-            step="edit",
-            layers=(
-                LayerMeta("gbl", "board", "signal", "bottom"),
-                LayerMeta("steel", "misc", "document", "none"),
-                LayerMeta("gto", "board", "silk_screen", "top"),
-                LayerMeta("cb", "board", "solder_mask", "bottom"),
-                LayerMeta("gtl", "board", "signal", "top"),
-                LayerMeta("ym-2", "board", "solder_mask", "bottom"),
-                LayerMeta("gbs", "board", "solder_mask", "bottom"),
-                LayerMeta("tape", "misc", "document", "none"),
-                LayerMeta("ly2", "board", "solder_mask", "bottom"),
-                LayerMeta("drl", "board", "drill", "none"),
-                LayerMeta("gko", "board", "rout", "none"),
-                LayerMeta("ct", "board", "solder_mask", "top"),
-                LayerMeta("gts", "board", "solder_mask", "top"),
-                LayerMeta("gbo", "board", "silk_screen", "bottom"),
-                LayerMeta("l2", "board", "signal", "inner"),
-                LayerMeta("ly1", "board", "solder_mask", "top"),
-                LayerMeta("ym-1", "board", "solder_mask", "top"),
-                LayerMeta("fr4-b", "misc", "signal", "bottom"),
-            ),
-            steps=("orig", "edit", "set", "pnl"),
-        )
-
-    def run(self, request: MakeDwgRequest) -> MakeDwgResult:
-        return MakeDwgResult(
-            ok=True,
-            output_layer=f"{request.step}-dwg",
-            processed_layers=request.selected_layers,
-            message="预览生成完成",
-        )
-
-    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
-        base = request.output_dir.rstrip("/\\")
-        dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
-        dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
-        return MakeDwgExportResult(
-            ok=True,
-            output_dir=dst_dir,
-            exported_file=dst_file,
-            sorted_paths=(dst_file,),
-            message="预览导出完成",
-        )
-
-
-class _PreviewNetlistCompareService:
-    """无 Genesis 环境下的网络对比预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
-        return NetlistCompareContext("2P43217A0", step or "edit", ("orig", "edit"))
-
-    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
-        return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")
-
-
-class _PreviewOutputDrlService:
-    """无 Genesis 环境下的钻带输出预览服务。"""
-
-    def load_context(self) -> OutputDrlContext:
-        layers = (
-            LayerMeta("f01", "board", "drill", "none"),
-            LayerMeta("pth", "board", "drill", "none"),
-            LayerMeta("npth", "board", "drill", "none"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-        )
-        return OutputDrlContext(
-            job="4s43456a0",
-            step="pnl",
-            steps=("edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/4S43456A0/4S43456A0_DRILL/",
-            default_machine="lt_excellon",
-        )
-
-    def run(self, request: OutputDrlRequest) -> OutputDrlResult:
-        files = tuple(
-            format_drill_filename(request.job, layer, request.x_scale, request.y_scale)
-            for layer in request.layers
-        )
-        return OutputDrlResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成",
-        )
-
-
-class _PreviewOutputDxfService:
-    """无 Genesis 环境下的 DXF 输出预览服务。"""
-
-    def load_context(self) -> OutputDxfContext:
-        layers = (
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "bottom"),
-            LayerMeta("gts", "board", "document", "top"),
-            LayerMeta("gbs", "board", "document", "bottom"),
-            LayerMeta("ly1", "board", "silk_screen", "top"),
-            LayerMeta("ly2", "board", "silk_screen", "bottom"),
-            LayerMeta("ym-1", "board", "solder_mask", "top"),
-            LayerMeta("ym-2", "board", "solder_mask", "bottom"),
-            LayerMeta("gto", "board", "silk_screen", "top"),
-            LayerMeta("f01", "board", "drill", "none"),
-        )
-        return OutputDxfContext(
-            job="1s43463a0",
-            step="pnl",
-            steps=("edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/1S43463A0/1S43463A0_DXF/",
-            default_prefix="1S43463A0-",
-        )
-
-    def run(self, request: OutputDxfRequest) -> OutputDxfResult:
-        use_temp = request.outline_preprocess or is_scale_active(request.x_scale, request.y_scale)
-        suffix = build_dxf_output_suffix(request.x_scale, request.y_scale)
-        files = tuple(
-            f"{request.prefix}{opt.name}{'-' if use_temp else ''}{suffix}"
-            for opt in request.layers
-        )
-        return OutputDxfResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成",
-        )
-
-
-class _PreviewOutputGerberService:
-    """无 Genesis 环境下的输出 GBR 预览服务。"""
-
-    def load_context(self) -> OutputGerberContext:
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("l2", "board", "signal", "inner"),
-            LayerMeta("l3", "board", "signal", "inner"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("gts", "board", "solder_mask", "top"),
-            LayerMeta("gbs", "board", "solder_mask", "bottom"),
-            LayerMeta("gto", "board", "silk_screen", "top"),
-            LayerMeta("gbo", "board", "silk_screen", "bottom"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("f01", "board", "drill", "none"),
-        )
-        return OutputGerberContext(
-            job="4s43456a0",
-            step="pnl",
-            steps=("orig", "edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/4S43456A0/4S43456A0/",
-            default_prefix="4S43456A0-",
-        )
-
-    def run(self, request: OutputGerberRequest) -> OutputGerberResult:
-        if request.netlist_check and os.environ.get("XYTD_PREVIEW_NETLIST_DEFECT") == "1":
-            report = NetlistCompareReport(
-                ref_step=request.netlist_ref_step,
-                target_step=request.netlist_cur_step,
-                short_count=3,
-                broken_count=0,
-                mismatches=(
-                    NetlistMismatchGroup("short", ("NET00000", "NET00004"), ("NET00000",)),
-                    NetlistMismatchGroup("short", ("NET00002", "NET00005"), ("NET00001",)),
-                    NetlistMismatchGroup("short", ("NET00001", "NET00003"), ("NET00002",)),
-                ),
-                genesis_page_opened=True,
-            )
-            return OutputGerberResult(
-                ok=False,
-                output_dir=request.output_dir,
-                exported_files=(),
-                message="网络检测阻断 GBR 导出：短路 3 处，开路 0 处。已在 Genesis 打开比对页。",
-                netlist_report=report,
-            )
-        files = tuple(
-            f"{request.prefix}{opt.name}{build_gerber_output_suffix(opt.x_scale, opt.y_scale, request.suffix)}"
-            for opt in request.layers
-        )
-        report = (
-            NetlistCompareReport(request.netlist_ref_step, request.netlist_cur_step, 0, 0)
-            if request.netlist_check
-            else None
-        )
-        return OutputGerberResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成（网络检测通过）" if report is not None else "预览导出完成",
-            netlist_report=report,
-        )
-
-
-class _PreviewOutputTgzService:
-    """无 Genesis 环境下的输出 TGZ 预览服务。"""
-
-    def load_context(self) -> OutputTgzContext:
-        return OutputTgzContext(
-            job="1s43463a0",
-            step="pnl",
-            default_output_dir="D:/job/1S43463A0/1S43463A0_CAM/",
-            archive_filename="1s43463a0.tgz",
-        )
-
-    def run(self, request: OutputTgzRequest) -> OutputTgzResult:
-        out_dir = request.output_dir.rstrip("/") + "/"
-        return OutputTgzResult(
-            ok=True,
-            output_dir=out_dir,
-            output_file=f"{out_dir}{request.job}.tgz",
-            file_size_bytes=2_684_354,
-            message="预览导出完成",
-        )
+    return SimpleNamespace(load_context=load_context, run=lambda req: C.AlignFrameResult(True, 295.0, 2, f"预览执行成功：{req.job}/{req.step}"))
+
+
+def _PreviewAddMarkSmtService(mode: str = "set"):
+    def load_context(step: Optional[str] = None) -> C.AddMarkSmtContext:
+        m = "set" if step == "set" else ("non-set" if step and step != "set" else mode)
+        if m == "missing":
+            return C.AddMarkSmtContext("2S43484A0", step or "set", targets=tuple(C.MarkSmtLayerTarget(t.role, t.layer_name, False, t.smt_symbol, t.mark_symbol) for t in _MARK_TARGETS), ready=False, error_message="当前 Step 未定义有效板框。", steps=_STEPS)
+        return C.AddMarkSmtContext("2S43484A0", step or ("pnl" if m == "non-set" else "set"), 0.0, 0.0, 240.0, 635.0, _MARK_TARGETS, True, f"当前 Step 为 {step or 'pnl'}（非 set），请确认。" if m == "non-set" else "", steps=_STEPS)
+    def run(req: C.AddMarkSmtRequest) -> C.AddMarkSmtResult:
+        ctx = load_context()
+        corners, err = compute_mark_smt_corners(ctx.profile_xmin, ctx.profile_ymin, ctx.profile_xmax, ctx.profile_ymax, edge_side=req.edge_side, edge_x_mm=req.edge_x_mm, edge_y_mm=req.edge_y_mm)
+        return C.AddMarkSmtResult(False, message=err) if err else C.AddMarkSmtResult(True, ctx.matched_layers, ctx.missing_layers, corners, 64, "预览完成")
+    return SimpleNamespace(load_context=load_context, run=run)
+
+
+def _PreviewStretchEdgeService(scenario: str = "ready"):
+    return SimpleNamespace(
+        load_context=lambda step=None: (lambda t, empty: C.StretchEdgeContext("1s43529a0", t, "ct", 0 if empty else 40, 0 if empty else 10, _BOARD_LAYERS, _STEPS, True, "disk_profile", not empty, error_message="当前工作层未选中图元。" if empty else ""))(step or "edit", scenario == "empty" or (step or "edit") == "pnl"),
+        run=lambda req: C.StretchEdgeResult(True, req.work_layer, 10, 8, 2, 16, "预览完成：处理 10 个闭合框"),
+    )
 
 
 class _PreviewRecorderService:
-    """无 Genesis 环境下的需求采集器离线预览服务。"""
-
     def __init__(self) -> None:
-        self._started_at: float = 0.0
-        self._notes: List[RecorderNote] = []
-
-    def load_context(self) -> RecorderContext:
-        desktop = (Path.home() / "Desktop").as_posix()
-        return RecorderContext(
-            default_log_dir="C:/tmp",
-            default_output_dir=desktop,
-            detected_log_count=2,
-            log_dir_valid=True,
-            status_message="预览模式 · 已检测到 2 份 Genesis 日志",
-        )
-
-    def inspect_log_dir(self, log_dir: str) -> Tuple[bool, str]:
-        if not log_dir:
-            return False, "请指定 Genesis 日志目录（默认 C:/tmp）。"
-        return True, f"已就绪：监听 {log_dir}/log-genflex*"
-
-    def start_recording(self, log_dir: str) -> None:
-        self._started_at = time.monotonic()
-        self._notes = []
-
-    def poll_snapshot(self) -> RecorderSnapshot:
-        elapsed = int(time.monotonic() - self._started_at) if self._started_at else 0
-        cmds = (
-            "open_entity,job=2s43462a0,type=step,name=edit,iconic=no",
-            "affected_layer,name=gtl,mode=single,affected=yes",
-            "dfm_teardrop,min_pad=0.3,length=0.5",
-        )
-        return RecorderSnapshot(
-            recording=bool(self._started_at),
-            elapsed_seconds=elapsed,
-            command_count=elapsed + 5,
-            clean_command_count=min(elapsed + 3, 18),
-            note_count=len(self._notes),
-            active_jobs=("2s43462a0",),
-            recent_commands=cmds,
-        )
-
-    def add_note(self, text: str) -> RecorderNote:
-        elapsed = int(time.monotonic() - self._started_at) if self._started_at else 0
-        note = RecorderNote("15:40:00", elapsed, text)
+        self._t0, self._notes = 0.0, []
+    load_context = lambda self: C.RecorderContext("C:/tmp", str(Path.home() / "Desktop"), 3, True, "已检测到 3 份 Genesis 日志")
+    inspect_log_dir = lambda self, path: (True, "已检测到 3 份 Genesis 日志") if path.strip() else (False, "请指定日志目录。")
+    start_recording = lambda self, _d: (setattr(self, "_t0", time.monotonic()), setattr(self, "_notes", []))[0]
+    cancel_recording = lambda self: (setattr(self, "_t0", 0.0), setattr(self, "_notes", []))[0]
+    poll_snapshot = lambda self: (lambda s: C.RecorderSnapshot(bool(self._t0), s, s + 5, min(s + 3, 18), len(self._notes), ("2s43462a0",), ("COM display_layer",)))(int(time.monotonic() - self._t0) if self._t0 else 0)
+    def add_note(self, text: str) -> C.RecorderNote:
+        note = C.RecorderNote("15:40:00", int(time.monotonic() - self._t0) if self._t0 else 0, text)
         self._notes.append(note)
         return note
-
-    def stop_and_export(self, request: RecorderExportRequest) -> RecorderExportResult:
-        self._started_at = 0.0
-        name = request.feature_name or "未命名需求"
-        zip_path = f"{request.output_dir.rstrip('/')}/需求采集_{name}_20261207_154000.zip"
-        return RecorderExportResult(
-            ok=True,
-            zip_path=zip_path,
-            output_dir=request.output_dir,
-            command_count=12,
-            clean_command_count=8,
-            note_count=len(self._notes),
-            jobs=("2s43462a0",),
-            steps=("edit",),
-            message="预览导出完成",
-        )
-
-    def cancel_recording(self) -> None:
-        self._started_at = 0.0
-        self._notes = []
+    def stop_and_export(self, req: C.RecorderExportRequest) -> C.RecorderExportResult:
+        self._t0 = 0.0
+        return C.RecorderExportResult(True, f"{req.output_dir.rstrip('/')}/需求采集_{req.feature_name or '未命名需求'}.zip", req.output_dir, 12, 8, len(self._notes), ("2s43462a0",), ("edit",), "预览导出完成")
 
 
-class _PreviewSlotAddOneService:
-    """无 Genesis 环境下的槽孔尾数+1 预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
-        layers = (SlotLayerInfo("f01", 3, 1), SlotLayerInfo("1.txt", 1, 0), SlotLayerInfo("pth", 2, 0))
-        target = (step or "edit").strip() or "edit"
-        tables = tuple((item.name, self.load_tools("2P43217A0", target, item.name)) for item in layers)
-        return SlotAddOneContext("2P43217A0", target, ("edit", "set", "pnl"), layers, ("f01",),
-                                 tools_by_layer=tables)
-
-    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
-        if layer == "f01":
-            tools = (SlotTool(1, "hole", 200, 200), SlotTool(2, "hole", 0, 2000),
-                     SlotTool(3, "slot", 500, 500))
-        elif layer == "1.txt":
-            tools = (SlotTool(1, "hole", 0, 200),)
-        else:
-            tools = (SlotTool(1, "hole", 300, 300), SlotTool(2, "hole", 0, 1000))
-        planned, _ = plan_increment(tools)
-        return planned
-
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
-        details = tuple(f"{name} 刀3：500 → 501 µm" for name in request.layers)
-        return SlotAddOneResult(
-            ok=True, step=request.step, layers=tuple(request.layers), changed=len(details),
-            details=details,
-            message=f"{request.step}：{len(details)} 层 {len(details)} 把槽孔刀尾数已 +1 µm",
-        )
+_DOCK_MAP = {
+    "makedwg": _PreviewMockService, "fengbian_2l": lambda: _PreviewFengbianService("2l"), "fengbian_4l": lambda: _PreviewFengbianService("4l"),
+    "output_tgz": _PreviewOutputTgzService, "output_dxf": _PreviewOutputDxfService, "output_gerber": _PreviewOutputGerberService,
+    "output_drl": _PreviewOutputDrlService, "endhole": _PreviewEndholeService, "align_frame": _PreviewAlignFrameService,
+    "add_mark_smt": _PreviewAddMarkSmtService, "stretch_edge": _PreviewStretchEdgeService, "gold_area": _PreviewGoldAreaService,
+    "netlist_compare": _PreviewNetlistCompareService, "slot_add_one": _PreviewSlotAddOneService,
+    "delete_dup_hole": _PreviewDeleteDupHoleService, "line_check": _PreviewLineCheckService,
+}
+_PreviewDockService = _svc(
+    list_tools=lambda: TOOLS, list_groups=lambda: GROUP_ORDER,
+    check_connection=lambda: C.GenesisConnectionStatus(True, "preview@local", "离线预览模式"),
+    create_tool_service=lambda tid: _DOCK_MAP[tid](),
+)
 
 
-class _PreviewStretchEdgeService:
-    """无 Genesis 环境下的本地预览模拟服务。"""
-
-    def __init__(self, scenario: str = "ready") -> None:
-        self._scenario = scenario
-
-    def load_context(self, step: Optional[str] = None) -> StretchEdgeContext:
-        target_step = step or "edit"
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "bottom"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("mk", "misc", "signal", "none"),
-        )
-        if self._scenario == "empty" or target_step == "pnl":
-            return StretchEdgeContext(
-                job="1s43529a0",
-                step=target_step,
-                work_layer="ct",
-                selected_feature_count=0,
-                selected_box_count=0,
-                layers=layers,
-                steps=("orig", "edit", "set", "pnl"),
-                profile_available=True,
-                profile_source="disk_profile",
-                ready=False,
-                error_message="当前工作层 ct 未选中任何图元，请先框选闭合线段框。",
-            )
-        return StretchEdgeContext(
-            job="1s43529a0",
-            step=target_step,
-            work_layer="ct",
-            selected_feature_count=40,
-            selected_box_count=10,
-            layers=layers,
-            steps=("orig", "edit", "set", "pnl"),
-            profile_available=True,
-            profile_source="disk_profile",
-            ready=True,
-        )
-
-    def run(self, request: StretchEdgeRequest) -> StretchEdgeResult:
-        return StretchEdgeResult(
-            ok=True,
-            work_layer=request.work_layer,
-            processed_boxes=10,
-            modified_boxes=8,
-            unchanged_boxes=2,
-            moved_edges=16,
-            message=(
-                f"预览完成：处理 10 个闭合框（改动 8 个，移动 16 条边，已到位 2 个）。\n"
-                f"模式={request.mode}，参考={request.ref_type}"
-                f"{'/' + request.ref_layer if request.ref_layer else ''}，"
-                f"方向={request.direction}，距离={request.offset_mm} mm"
-            ),
-        )
-
-
-def main(target="dock"):
+def main(target: str = "dock") -> int:
     from .dock_window import DockWindow
-
-    service = _PreviewDockService()
+    svc = _PreviewDockService()
     if target == "dock":
-        return DockWindow(service, preview_mode=True).run()
+        return DockWindow(svc, preview_mode=True).run()
     if target == "installer":
         from .installer_window import InstallerWindow
         return InstallerWindow(_PreviewInstallerService()).show_modal()
@@ -868,7 +204,7 @@ def main(target="dock"):
     factory = DockWindow._window_factory(target)
     if not factory:
         raise SystemExit(f"未知工具：{target}")
-    return factory(service.create_tool_service(target)).show_modal()
+    return factory(svc.create_tool_service(target)).show_modal()
 
 
 if __name__ == "__main__":

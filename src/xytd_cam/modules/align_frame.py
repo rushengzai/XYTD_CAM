@@ -296,17 +296,11 @@ class AlignFrameService:
         job = self._job or ""
         target_step = step.strip() if step else ""
         try:
-            if target_step:
-                if not job:
-                    job, _ = self._client.resolve_context()
-                    self._job = job
-                context, _, _ = self._inspect(job, target_step, _LAYER)
-                return context
-            job, current_step = self._client.resolve_context()
-            self._job = job
-            target_step = current_step
-            context, _, _ = self._inspect(job, current_step, _LAYER)
-            return context
+            if not job or not target_step:
+                job, current_step = self._client.resolve_context()
+                self._job = job
+                target_step = target_step or current_step
+            return self._inspect(job, target_step, _LAYER)[0]
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取模板框对齐条件失败")
             return AlignFrameContext(job, target_step, error_message=str(exc))
