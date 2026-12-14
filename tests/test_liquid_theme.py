@@ -14,7 +14,11 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.ui.align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
+from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow, _PreviewDeleteDupHoleService
 from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
+from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
+from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
+from xytd_cam.ui.line_check_window import LineCheckWindow, _PreviewLineCheckService
 from xytd_cam.ui.liquid_theme import (
     LiquidGeometryEngine,
     LiquidRevealConfig,
@@ -25,9 +29,11 @@ from xytd_cam.ui.liquid_theme import (
     save_persisted_theme,
 )
 from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
+from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
 from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
+from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
 from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
 from xytd_cam.ui.tokens import (
     COLORS,
@@ -223,6 +229,12 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
             MakeDwgWindow(_PreviewMockService(), parent=w),
             StretchEdgeWindow(_PreviewStretchEdgeService(), parent=w),
             AlignFrameWindow(_PreviewAlignFrameService(), parent=w),
+            EndholeWindow(_PreviewEndholeService(), parent=w),
+            GoldAreaWindow(_PreviewGoldAreaService(), parent=w),
+            SlotAddOneWindow(_PreviewSlotAddOneService(), parent=w),
+            DeleteDupHoleWindow(_PreviewDeleteDupHoleService(), parent=w),
+            LineCheckWindow(_PreviewLineCheckService(), parent=w),
+            NetlistCompareWindow(_PreviewNetlistCompareService(), parent=w),
         )
 
         w._liquid_controller.set_config(LiquidRevealConfig(duration_ms=800, reduced_motion=False))
@@ -255,6 +267,8 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         w._liquid_controller.cancel_and_commit()
 
         for win in sub_windows:
+            if hasattr(win.dialog, "wait_for_idle"):
+                win.dialog.wait_for_idle()
             win.dialog.close()
         w.close()
 

@@ -499,6 +499,10 @@ class _EndholeDialog(BaseToolDialog):
 
         self.run_async(lambda: self._service.apply(req), on_success=_on_ok, on_error=_on_err)
 
+    def on_theme_changed(self, _theme: str) -> None:
+        for row in self._layer_rows.values():
+            row._refresh()
+
 
 class EndholeWindow:
     """加尾孔窗体封装。"""

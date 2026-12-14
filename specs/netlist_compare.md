@@ -1,41 +1,29 @@
-# 行为规格卡：网络对比（Netlist Compare V1.0）
+# 行为规格卡：网络对比（Netlist Compare V1.1）
 
-- **需求来源**：`需求采集_网络对比_20261213_222645.zip`（2026-12-13 22:26，JOB=`2p43217a0`，STEP=`orig`/`edit`，16 条核心指令）。
-- **目标**：在「单只处理」菜单新增「网络对比」工具，一键按录制命令链打开 Genesis 自带的 Netlist Compare 窗口，对比 orig（原稿）与 edit（编辑后）网络。
-- **非目标**：不在本工具窗体里复刻/解析对比结果表（结果由 Genesis 窗口显示）；不改任何图元；不擅自增删录制里的命令或参数。
+- **需求来源**：`需求采集_网络对比_20261213_222645.zip`（2026-12-13 22:26，JOB=`2p43217a0`，STEP=`orig`/`edit`）。
+- **目标**：在「单只处理」菜单提供「网络对比」工具，使用纯原生 Genesis COM 命令打开 Genesis 自带 Netlist Compare 窗口对比 `orig` 与 `edit` 网络，摆脱对外部 `C:/genesis/AutoCAM.LT/NetList.LT.exe` 的强依赖与重复执行。
+- **非目标**：不在本工具窗体里复刻/解析对比结果表（结果由 Genesis 窗口显示）；不改任何铜皮/线路图元。
 
 ---
 
-## 1. 命令链（逐字照录制，顺序固定）
+## 1. 原生命令链（去壳自研，零外部脚本依赖）
 
-| # | 命令 | 关键参数 |
-| :-- | :--- | :--- |
-| 1 | `script_run` | `name=C:/genesis/AutoCAM.LT/NetList.LT.exe`，`env1=JOB=<job>`，`env2=STEP=edit`，`env3=ver=<ver>`，`params=netlist` |
-| 2 | `units` | `type=mm` |
-| 3 | `info` | `-t step -e <job>/orig -d EXISTS` |
-| 4 | `info` | `-t step -e <job>/edit -d EXISTS` |
-| 5 | `info` | `units=mm`，`-t matrix -e <job>/matrix -d ROW` |
-| 6 | `open_entity` | `name=matrix,type=matrix,iconic=no,job=<job>` |
-| 7 | `matrix_layer_context` | `layer=gko,context=misc,matrix=matrix,job=<job>` |
-| 8 | `matrix_page_close` | `matrix=matrix,job=<job>` |
-| 9 | `netlist_page_open` | `job1=<job>,job2=<job>,set=yes` |
-| 10 | `netlist_recalc` | `step=orig,layer_list=,type=cur,display=top` |
-| 11 | `netlist_ref_update` | `source=cur,step=orig,radius=0,reduce=yes` |
-| 12 | `netlist_recalc` | `step=edit,layer_list=,type=cur,display=bottom` |
-| 13 | `netlist_ref_update` | `source=cur,step=edit,radius=0,reduce=yes` |
-| 14 | `netlist_recalc` | `step=orig,layer_list=,type=ref,display=top` |
-| 15 | `netlist_recalc` | `step=edit,layer_list=,type=ref,display=bottom` |
-| 16 | `netlist_compare` | 全部 filter 参数照录制固定（见 1.2），`display=yes` |
+| # | 命令 | 关键参数 | 说明 |
+| :-- | :--- | :--- | :--- |
+| 1–3 | `open_entity` / `matrix_layer_context` / `matrix_page_close` | `layer=<gko>, context=misc` | 仅当料号存在 `gko`（大小写不敏感匹配原名）时执行；无 `gko` 时跳过并记录说明 |
+| 4 | `netlist_page_open` | `job1=<job>, job2=<job>, set=yes` | 打开 Genesis 网络对比窗口 |
+| 5 | `netlist_recalc` | `step=<orig>, layer_list=, type=cur, display=top` | 重算 `orig` 当前网络 |
+| 6 | `netlist_ref_update` | `source=cur, step=<orig>, radius=0, reduce=yes` | 更新 `orig` 参考网络 |
+| 7 | `netlist_recalc` | `step=<edit>, layer_list=, type=cur, display=bottom` | 重算 `edit` 当前网络 |
+| 8 | `netlist_ref_update` | `source=cur, step=<edit>, radius=0, reduce=yes` | 更新 `edit` 参考网络 |
+| 9 | `netlist_recalc` | `step=<orig>, layer_list=, type=ref, display=top` | 载入 `orig` 参考网络 |
+| 10 | `netlist_recalc` | `step=<edit>, layer_list=, type=ref, display=bottom` | 载入 `edit` 参考网络 |
+| 11 | `netlist_compare` | 全部 filter 参数照录制固定（见 1.1），`display=yes` | 执行对比并由 Genesis 窗口高亮展示 |
 
-- 每个命令都走 `checked_com`：非 `0` 状态码立即中止，不继续发后续命令。
-- 全程 `units=mm`（`metric_units` 在 `finally` 恢复原单位）；命令 2 是录制里显式的一次 `units=mm`，照抄保留。
+- 每个命令均走 `checked_com`：非 `0` 状态码立即中止；全程包裹在 `metric_units()` 中，退出自动恢复原单位。
+- Step 名按大小写不敏感匹配 `STEPS_LIST` 并全程保留真实大小写名称（如 `ORIG` / `EDIT`）。
 
-### 1.1 Genesis 通信铁律
-
-- `script_run` 的 `name` **必须直传 EXE 路径**，绝不套 `.csh`（见 `genesis_pitfalls.md` 第 13 条）——否则子进程拿不到 COM 管道，全线失败。
-- `env3=ver=<ver>`：`ver` 由界面输入框传入，录制中为空，默认留空。
-
-### 1.2 netlist_compare 固定参数
+### 1.1 netlist_compare 固定参数
 
 `filter_attr_diff=no`、`type1=ref`、`step1=orig`、`filter_ignore_net_names=no`、`type2=ref`、
 `filter_extra_on_pad=no`、`display=yes`、`filter_nfp=no`、`filter_cad_problem=no`、`step2=edit`、
@@ -58,9 +46,9 @@
 
 ## 3. 界面
 
-- 「单只处理」组下新增「网络对比」子菜单项。
-- 窗体：JOB 徽章 + `ver` 输入框（默认空）+ 对比 Step 提示（orig ↔ edit，固定不可改）+「开始对比 / 关闭」。
-- 一键运行后状态行提示「已打开 Genesis 网络对比窗口（orig ↔ edit）」；失败走 `show_error`。
+- 「单只处理」组下提供「网络对比」子菜单项。
+- 窗体：JOB 徽章 + 顶栏刷新 + 对比 Step（`orig ↔ edit`）+ 就绪/缺 Step 提示 + 「开始对比 / 关闭」。
+- 缺 `orig` 或 `edit` 时主按钮自动禁用并标红提示，补齐后点顶栏「刷新」即可解锁运行；一键运行后状态行提示「已打开 Genesis 网络对比窗口」，失败走 `show_error`。
 
 ---
 

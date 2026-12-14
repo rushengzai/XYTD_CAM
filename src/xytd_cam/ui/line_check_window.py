@@ -433,15 +433,28 @@ class _LineCheckDialog(BaseToolDialog):
     def _on_refresh(self) -> None:
         if self._busy:
             return
-        self._reload_context(self._current_step())
+        self._reload_context(None)
 
-    def _reload_context(self, step: str) -> None:
+    def _reload_context(self, step: Optional[str]) -> None:
+        prev_job = self._context.job
+        prev_step = self._current_step()
         self._set_busy(True, "正在读取线路层…")
 
         def _on_ok(context: LineCheckContext) -> None:
             self._set_busy(False, "")
             self._context = context
             self.update_header_job(context.job)
+            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
+            if (
+                step is None
+                and prev_job
+                and context.job.strip().lower() == prev_job.strip().lower()
+                and prev_step.lower() in step_map
+            ):
+                chosen_step = step_map[prev_step.lower()]
+            else:
+                chosen_step = context.step
+            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
             self._rebuild_layer_list()
             self._refresh_summary()
 
@@ -550,7 +563,21 @@ class _LineCheckDialog(BaseToolDialog):
 
         self.run_async(lambda: self._service.locate(request), on_success=_on_ok, on_error=_on_err)
 
+    def _apply_theme_styles(self) -> None:
+        val_qss = (
+            f"font-family: '{FONTS.mono}', monospace; font-size: 30px; font-weight: 700;"
+            f"color: {COLORS.brand_primary}; background: transparent; border: none;"
+        )
+        cnt_qss = f"color: {COLORS.text_muted}; background: transparent; border: none;"
+        for lbl in (self.spacing_value, self.width_value):
+            lbl.setStyleSheet(val_qss)
+        for lbl in (self.spacing_count, self.width_count):
+            lbl.setStyleSheet(cnt_qss)
+
     def on_theme_changed(self, _theme: str) -> None:
+        self._apply_theme_styles()
+        for row in self._rows.values():
+            row._refresh()
         self._refresh_summary()
 
 

@@ -32,8 +32,14 @@ from xytd_cam.ui.base_dialog import (
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
     GerberLayerOption,
+    GoldAreaContext,
+    GoldAreaRequest,
+    GoldAreaResult,
     LayerMeta,
+    NetlistCompareContext,
     NetlistCompareReport,
+    NetlistCompareRequest,
+    NetlistCompareResult,
     NetlistMismatchGroup,
     OutputDxfRequest,
     OutputGerberContext,
@@ -439,15 +445,84 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("金面积", self._app.clipboard().text())
         self.assertIn(module_version("gold_area"), dlg.windowTitle())
 
-    def test_netlist_compare_window_opens_and_runs(self):
-        win = self._track(NetlistCompareWindow(_PreviewNetlistCompareService()))
+    def test_gold_area_missing_layers_skips_auto_compute_and_refresh_syncs_job_steps(self):
+        class _SwitchableGoldAreaService:
+            def __init__(self) -> None:
+                self.compute_calls = []
+                self.contexts = [
+                    GoldAreaContext("JOB_A", "pnl", ("edit", "pnl"), (), True, ("ct", "cb")),
+                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
+                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
+                ]
+                self.idx = 0
+
+            def load_context(self, step=None) -> GoldAreaContext:
+                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
+                self.idx += 1
+                return ctx
+
+            def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
+                self.compute_calls.append((request.job, request.step))
+                return GoldAreaResult(True, request.step, 2000.0, 0.2, "mm2", "2000 1.0", (),
+                                      f"{request.step} 裸露铜面积 0.2000 dm²（2,000.00 mm²）")
+
+        svc = _SwitchableGoldAreaService()
+        win = self._track(GoldAreaWindow(svc))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(svc.compute_calls, [])
+        self.assertEqual(dlg.area_value_label.text(), "—")
+        self.assertIn("缺少必需层", dlg.step_hint_label.text())
+
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._header_job_badge.text(), "JOB: JOB_B")
+        combo_items = [dlg.step_combo.itemText(i) for i in range(dlg.step_combo.count())]
+        self.assertEqual(combo_items, ["EDIT", "PNL"])
+        self.assertEqual(dlg._current_step(), "PNL")
+        self.assertEqual(svc.compute_calls, [("JOB_B", "PNL")])
+        self.assertEqual(dlg.area_value_label.text(), "0.2000")
+
+        dlg.step_combo.setCurrentText("EDIT")
+        self.assertTrue(dlg.wait_for_idle())
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._current_step(), "EDIT")
+        self.assertEqual(svc.compute_calls[-1], ("JOB_B", "EDIT"))
+
+    def test_netlist_compare_window_opens_guards_missing_steps_and_runs(self):
+        class _SwitchableNetlistService:
+            def __init__(self) -> None:
+                self.runs = []
+                self.contexts = [
+                    NetlistCompareContext("JOB_MISS", "edit", ("edit",), ("orig",)),
+                    NetlistCompareContext("2P43217A0", "edit", ("orig", "edit"), ()),
+                ]
+                self.idx = 0
+
+            def load_context(self, step=None) -> NetlistCompareContext:
+                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
+                self.idx += 1
+                return ctx
+
+            def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
+                self.runs.append(request.job)
+                return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")
+
+        svc = _SwitchableNetlistService()
+        win = self._track(NetlistCompareWindow(svc))
         dlg = win.dialog
         self.assertIn(module_version("netlist_compare"), dlg.windowTitle())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertIn("orig", dlg.state_label.text())
+
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.job, "2P43217A0")
-        self.assertEqual(dlg.ver_edit.text(), "")
-        dlg.ver_edit.setText("1.2")
+        self.assertTrue(dlg.btn_ok.isEnabled())
         dlg.btn_ok.click()
         self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(svc.runs, ["2P43217A0"])
         self.assertIn("网络对比窗口", dlg.status_label.text())
 
     def test_slot_add_one_layer_selection_and_preview(self):

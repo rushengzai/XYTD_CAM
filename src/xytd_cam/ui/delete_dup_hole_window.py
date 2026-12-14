@@ -331,15 +331,28 @@ class _DeleteDupHoleDialog(BaseToolDialog):
     def _on_refresh(self) -> None:
         if self._busy:
             return
-        self._reload_context(self._current_step())
+        self._reload_context(None)
 
-    def _reload_context(self, step: str) -> None:
+    def _reload_context(self, step: Optional[str]) -> None:
+        prev_job = self._context.job
+        prev_step = self._current_step()
         self._set_busy(True, "正在读取钻孔层…")
 
         def _on_ok(context: DeleteDupHoleContext) -> None:
             self._set_busy(False, "")
             self._context = context
             self.update_header_job(context.job)
+            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
+            if (
+                step is None
+                and prev_job
+                and context.job.strip().lower() == prev_job.strip().lower()
+                and prev_step.lower() in step_map
+            ):
+                chosen_step = step_map[prev_step.lower()]
+            else:
+                chosen_step = context.step
+            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
             self._rebuild_layer_list()
             self._refresh_summary()
 
@@ -385,6 +398,8 @@ class _DeleteDupHoleDialog(BaseToolDialog):
         self.run_async(lambda: self._service.run(request), on_success=_on_ok, on_error=_on_err)
 
     def on_theme_changed(self, _theme: str) -> None:
+        for row in self._rows.values():
+            row._refresh()
         self._refresh_summary()
 
 

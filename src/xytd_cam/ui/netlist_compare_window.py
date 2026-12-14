@@ -11,7 +11,6 @@ from PyQt5.QtWidgets import (
     QFormLayout,
     QFrame,
     QLabel,
-    QLineEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -22,7 +21,7 @@ from xytd_cam.ui.contracts import (
     NetlistCompareResult,
     NetlistCompareServiceProtocol,
 )
-from xytd_cam.ui.tokens import SPACING, module_version
+from xytd_cam.ui.tokens import COLORS, FONTS, SPACING, module_version
 from xytd_cam.ui.window_utils import bring_to_front, ensure_qt_app
 
 from .base_dialog import BaseToolDialog
@@ -37,14 +36,13 @@ __all__ = [
 ]
 
 _RULE_TEXT = (
-    "按录制命令链对比 orig（原稿）与 edit（编辑后）两个 Step 的网络："
-    "打开 Genesis 自带的 Netlist Compare 窗口显示结果，不在本窗体复刻结果表。"
-    "ver 为脚本版本参数，录制中为空；一般留空即可。"
+    "使用原生 Genesis 网络对比命令对比 orig（原稿）与 edit（编辑后）两个 Step："
+    "打开 Genesis 自带的 Netlist Compare 窗口显示结果，不依赖外部旧脚本、不在本窗体复刻结果表。"
 )
 
 
 class _NetlistCompareDialog(BaseToolDialog):
-    """网络对比对话框：JOB + ver 输入 + 一键运行，结果由 Genesis 弹窗显示。"""
+    """网络对比对话框：检测 orig/edit 就绪态并一键打开 Genesis 对比窗口。"""
 
     def __init__(
         self,
@@ -64,6 +62,7 @@ class _NetlistCompareDialog(BaseToolDialog):
             "网络对比",
             "Netlist Compare · orig ↔ edit · 结果由 Genesis 窗口显示",
             context.job,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -83,18 +82,14 @@ class _NetlistCompareDialog(BaseToolDialog):
         self.job_label = QLabel(context.job or "—", card)
         self.job_label.setProperty("role", "muted")
         form.addRow("JOB", self.job_label)
-        self.ver_edit = QLineEdit(card)
-        self.ver_edit.setPlaceholderText("脚本版本 ver（录制为空，可留空）")
-        form.addRow("版本 ver", self.ver_edit)
         step_label = QLabel("orig ↔ edit", card)
         step_label.setProperty("role", "muted")
         form.addRow("对比 Step", step_label)
         card_layout.addLayout(form)
 
-        hint = QLabel("对比 Step 与所有命令参数均按现场录制固定，不可改。", card)
-        hint.setWordWrap(True)
-        hint.setProperty("role", "muted")
-        card_layout.addWidget(hint)
+        self.state_label = QLabel("", card)
+        self.state_label.setWordWrap(True)
+        card_layout.addWidget(self.state_label)
         card_layout.addStretch(1)
         root.addWidget(card, 1)
 
@@ -102,18 +97,56 @@ class _NetlistCompareDialog(BaseToolDialog):
             "开始对比", cancel_text="关闭", on_ok=self._on_run, on_cancel=self._on_cancel,
         ))
 
+        self._refresh_state()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(520, 340, min_w=460, min_h=300)
+        self.finalize_window(520, 320, min_w=460, min_h=280)
+
+    def _refresh_state(self) -> None:
+        self.job_label.setText(self._context.job or "—")
+        if self._context.error_message:
+            text, color = self._context.error_message, COLORS.status_danger_fg
+        elif self._context.missing_steps:
+            missing = "、".join(self._context.missing_steps)
+            text = f"缺少对比所需 Step：{missing}（需要 orig 与 edit），请补齐后点击「刷新」。"
+            color = COLORS.status_danger_fg
+        elif not self._context.job:
+            text, color = "未取到有效料号，请先在 Genesis 中打开工单后点击「刷新」。", COLORS.status_danger_fg
+        else:
+            text, color = "orig 与 edit 已就绪，点击「开始对比」将在 Genesis 中打开对比窗口。", COLORS.text_secondary
+        self.state_label.setText(text)
+        self.state_label.setStyleSheet(
+            f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
+        )
+        if self.btn_ok is not None:
+            self.btn_ok.setEnabled((not self._busy) and self._context.ready)
+        if not self._busy and not self._context.ready:
+            self.status_label.setText(text.splitlines()[0])
+
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True, "正在刷新工单上下文…")
+
+        def _on_ok(context: NetlistCompareContext) -> None:
+            self._context = context
+            self.update_header_job(context.job)
+            self._set_busy(False, "")
+            self._refresh_state()
+
+        def _on_err(exc: Exception) -> None:
+            self._set_busy(False, f"刷新失败：{exc}")
+
+        self.run_async(lambda: self._service.load_context(), on_success=_on_ok, on_error=_on_err)
 
     def _on_run(self) -> None:
-        if self._busy:
+        if self._busy or not self._context.ready:
             return
         job = self._context.job
         if not job:
             self.status_label.setText("未取到有效料号")
             return
-        self._set_busy(True, "正在执行网络对比命令链…")
-        request = NetlistCompareRequest(job=job, ver=self.ver_edit.text())
+        self._set_busy(True, "正在执行原生网络对比命令…")
+        request = NetlistCompareRequest(job=job)
 
         def _on_ok(result: NetlistCompareResult) -> None:
             self._set_busy(False, "")
@@ -130,17 +163,17 @@ class _NetlistCompareDialog(BaseToolDialog):
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
-        for widget in (self.ver_edit, self.btn_cancel, self.btn_refresh):
+        for widget in (self.btn_cancel, self.btn_refresh):
             if widget is not None:
                 widget.setEnabled(not busy)
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled(not busy)
+            self.btn_ok.setEnabled((not busy) and self._context.ready)
             self.btn_ok.setText("执行中…" if busy else "开始对比")
         self.status_label.setText(text or ("执行中…" if busy else ""))
         QApplication.processEvents()
 
     def on_theme_changed(self, _theme: str) -> None:
-        pass
+        self._refresh_state()
 
 
 class NetlistCompareWindow:
