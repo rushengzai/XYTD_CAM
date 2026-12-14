@@ -78,7 +78,6 @@ class NetlistCompareService(NetlistCompareServiceProtocol):
             return NetlistCompareResult(False, "", message="请提供有效的工单。")
 
         client = self._client
-        unit_errors: List[str] = []
         notes: List[str] = []
         try:
             step_map = {name.lower(): name for name in client.list_steps(job)}
@@ -93,16 +92,14 @@ class NetlistCompareService(NetlistCompareServiceProtocol):
                 (layer.name for layer in client.list_layers(job) if layer.name.lower() == MATRIX_CONTEXT_LAYER),
                 None,
             )
-            with client.metric_units(unit_errors):
-                self._send_chain(job, orig_step, edit_step, gko_layer, notes)
+            self._send_chain(job, orig_step, edit_step, gko_layer, notes)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("网络对比执行失败")
             return NetlistCompareResult(
-                False, job, cleanup_notes=tuple(notes + unit_errors),
+                False, job, cleanup_notes=tuple(notes),
                 message=f"网络对比执行失败：{exc}",
             )
 
-        notes.extend(unit_errors)
         message = f"已打开 Genesis 网络对比窗口（{orig_step} ↔ {edit_step}）。"
         if notes:
             message += "\n" + "\n".join(notes)

@@ -85,24 +85,24 @@ class EndholeService(EndholeServiceProtocol):
 
             client.open_step(job, step)
             com = client.checked_com
-            with client.metric_units(cleanup_errors), client.isolated_layer_scope(
-                layer, work_layer=layer, clear_selection=False, restore_state=True, errors=cleanup_errors,
-            ):
-                try:
-                    com("clear_layers")
-                    com("display_layer", number=1, name=layer, display="yes")
-                    com("cur_atr_reset")
-                    com("cur_atr_set", attribute=".drill_first_last", option="last")
-                    for p in placements:
-                        com("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
-                            angle=0, x=f"{p.x:g}", y=f"{p.y:g}", ny=1, dy=0, polarity="positive", attributes="yes")
-                        written += 1
-                finally:
+            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
+                com("clear_layers")
+                with client.isolated_layer_scope(
+                    layer, work_layer=layer, clear_selection=False, restore_state=False, errors=cleanup_errors,
+                ):
                     try:
                         com("cur_atr_reset")
-                    except (RuntimeError, OSError) as exc:
-                        logger.exception("尾孔写入收尾失败")
-                        cleanup_errors.append(str(exc))
+                        com("cur_atr_set", attribute=".drill_first_last", option="last")
+                        for p in placements:
+                            com("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
+                                angle=0, x=f"{p.x:g}", y=f"{p.y:g}", ny=1, dy=0, polarity="positive", attributes="yes")
+                            written += 1
+                    finally:
+                        try:
+                            com("cur_atr_reset")
+                        except (RuntimeError, OSError) as exc:
+                            logger.exception("尾孔写入收尾失败")
+                            cleanup_errors.append(str(exc))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("写入尾孔失败")
             failure = f"写入尾孔失败：{exc}"

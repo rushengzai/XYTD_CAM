@@ -16,7 +16,6 @@ from PyQt5.QtGui import QCursor, QFontMetrics
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -83,7 +82,6 @@ __all__ = [
 _EXPANDED_WIDTH = 296
 _COLLAPSED_WIDTH = 44
 _EDGE_MARGIN = 10
-_MAX_RECENT_TOOLS = 3
 
 
 def _dock_prefs_path() -> Path:
@@ -217,17 +215,6 @@ class _DockWidget(QWidget):
         self._group_collapsed: Dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
         )
-        raw_recent = prefs.get("recent_tools")
-        if preview_mode:
-            self._recent_ids: List[str] = [
-                tid for tid in ("output_dxf", "stretch_edge", "makedwg") if tid in self._tools_by_id
-            ][:_MAX_RECENT_TOOLS]
-        elif isinstance(raw_recent, list):
-            self._recent_ids = [
-                str(tid) for tid in raw_recent if str(tid) in self._tools_by_id
-            ][:_MAX_RECENT_TOOLS]
-        else:
-            self._recent_ids = []
 
         self.setWindowTitle(APP_TITLE_DOCK)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
@@ -468,50 +455,21 @@ class _DockWidget(QWidget):
         if self._preview_mode:
             return
         data = _load_dock_prefs()
+        data.pop("recent_tools", None)
         data.update(
             {
                 "dock_side": self._dock_side,
                 "group_collapsed": self._group_collapsed,
-                "recent_tools": self._recent_ids[:_MAX_RECENT_TOOLS],
             }
         )
         _save_dock_prefs(data)
 
-    def _record_recent(self, tool_id: str) -> None:
-        if tool_id not in self._tools_by_id:
-            return
-        updated = [tool_id] + [tid for tid in self._recent_ids if tid != tool_id]
-        self._recent_ids = updated[:_MAX_RECENT_TOOLS]
-        self._persist_prefs()
-        self._refresh_recent_card()
-
     def _init_menu_sections(self) -> None:
-        """一次性构建最近常用卡片、各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""
+        """一次性构建各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""
         self._clear_layout(self.menu_layout)
         self._group_sections.clear()
 
-        # 1. 最近常用常驻卡片（仅局部刷新内部胶囊）
-        self.recent_card = QFrame(self.menu_container)
-        self.recent_card.setProperty("card", True)
-        r_layout = QVBoxLayout(self.recent_card)
-        r_layout.setContentsMargins(10, 8, 10, 9)
-        r_layout.setSpacing(6)
-
-        self._recent_title = QLabel("最近常用", self.recent_card)
-        self._recent_title.setStyleSheet(
-            f"color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 700;"
-            "background: transparent; border: none;"
-        )
-        r_layout.addWidget(self._recent_title)
-
-        self._recent_grid = QGridLayout()
-        self._recent_grid.setContentsMargins(0, 0, 0, 0)
-        self._recent_grid.setHorizontalSpacing(6)
-        self._recent_grid.setVerticalSpacing(6)
-        r_layout.addLayout(self._recent_grid)
-        self.menu_layout.addWidget(self.recent_card)
-
-        # 2. 按分组常驻卡片（顺序取服务显式目录；未列出的分组按工具出现顺序追加，空分组保留占位）
+        # 1. 按分组常驻卡片（顺序取服务显式目录；未列出的分组按工具出现顺序追加，空分组保留占位）
         grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
         for tool in self._tools:
             grouped.setdefault(tool.group, []).append(tool)
@@ -584,7 +542,7 @@ class _DockWidget(QWidget):
                 "buttons": buttons,
             }
 
-        # 3. 搜索空态提示
+        # 2. 搜索空态提示
         self.empty_label = QLabel("未匹配到相关功能", self.menu_container)
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setProperty("role", "muted")
@@ -593,40 +551,8 @@ class _DockWidget(QWidget):
         self.menu_layout.addWidget(self.empty_label)
         self.menu_layout.addStretch(1)
 
-    def _refresh_recent_card(self) -> None:
-        self._clear_layout(self._recent_grid)
-        keyword = self.search_input.text().strip() if hasattr(self, "search_input") else ""
-        recent_tools = [
-            self._tools_by_id[tid]
-            for tid in self._recent_ids
-            if tid in self._tools_by_id and self._tools_by_id[tid].enabled
-        ]
-        if keyword or not recent_tools:
-            self.recent_card.setVisible(False)
-            return
-
-        # 296px 窄侧栏下按字符长度自适应 2 列排布，避免 3 个长名横向溢出裁切
-        cols = 2 if (len(recent_tools) >= 3 or any(len(t.name) >= 5 for t in recent_tools)) else len(recent_tools)
-        for idx, tool in enumerate(recent_tools):
-            btn = QPushButton(tool.name, self.recent_card)
-            btn.setProperty("variant", "recentChip")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            tip_parts = [f"{tool.name} {tool.badge}".strip()]
-            if tool.description:
-                tip_parts.append(tool.description)
-            btn.setToolTip("\n".join(tip_parts))
-            btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-            r, c = divmod(idx, max(1, cols))
-            if cols == 2 and len(recent_tools) == 3 and idx == 2:
-                self._recent_grid.addWidget(btn, r, 0, 1, 2)
-            else:
-                self._recent_grid.addWidget(btn, r, c)
-        self.recent_card.setVisible(True)
-
     def _filter_groups(self) -> None:
         keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self._refresh_recent_card()
         any_visible = False
         for group_name, sec in self._group_sections.items():
             card: QFrame = sec["card"]  # type: ignore[assignment]
@@ -680,7 +606,7 @@ class _DockWidget(QWidget):
         self.empty_label.setVisible(not any_visible)
 
     def _rebuild_groups(self) -> None:
-        """兼容历史调用入口：仅局部刷新可见性与最近常用，不再销毁重建整个菜单区。"""
+        """兼容历史调用入口：仅局部刷新分组可见性，不再销毁重建整个菜单区。"""
         self._filter_groups()
 
     def _toggle_group(self, group_name: str) -> None:
@@ -720,8 +646,6 @@ class _DockWidget(QWidget):
         return not self._loading_tools
 
     def _on_click_tool(self, tool: DockToolItem) -> None:
-        self._record_recent(tool.tool_id)
-
         existing = self._open_windows.get(tool.tool_id)
         if existing is not None:
             dlg = getattr(existing, "dialog", existing)
@@ -966,11 +890,6 @@ class _DockWidget(QWidget):
             f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
             "background: transparent; border: none;"
         )
-        if hasattr(self, "_recent_title"):
-            self._recent_title.setStyleSheet(
-                f"color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 700;"
-                "background: transparent; border: none;"
-            )
         for group_name, sec in self._group_sections.items():
             header_btn: QPushButton = sec["header_btn"]  # type: ignore[assignment]
             name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]

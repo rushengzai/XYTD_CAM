@@ -106,7 +106,7 @@ class FengbianTests(unittest.TestCase):
         self.assertEqual(self.transport.operations(), [
             "COM open_entity,name=pnl,type=step,iconic=no,job=JobX", "AUX set_group,group=7",
             "COM get_units", *(["COM units,type=mm"] if original_units == "inch" else []),
-            "COM get_work_layer", "COM get_affect_layer",
+            "COM get_work_layer", "COM get_affect_layer", "COM get_disp_layers",
             *(["VOF", *(f"COM delete_layer,layer={name}" for name in initial_temps), "VON"] if initial_temps else []),
             "COM affected_layer,affected=no,mode=all", "COM clear_layers",
             "COM display_layer,name=t,display=yes,number=1", "COM work_layer,name=t", "COM display_sr,display=yes",
@@ -118,12 +118,14 @@ class FengbianTests(unittest.TestCase):
             "COM sel_delete", _SR_FILL_COMMAND,
             *(f"COM merge_layers,source_layer={tmp},dest_layer={target},invert=yes"
               for tmp, target in reversed(list(zip(temps, targets)))),
-            "COM affected_layer,affected=no,mode=all", "VOF",
+            "VOF", "COM affected_layer,affected=no,mode=all", "VON", "VOF",
             *(f"COM delete_layer,layer={name}" for name in temps),
             "VON", "COM clear_layers", "COM display_layer,name=gtl,display=yes,number=1",
-            "COM affected_layer,affected=no,mode=all",
-            *([f"COM work_layer,name={work_layer}"] if work_layer else []),
+            "VOF", "COM affected_layer,affected=no,mode=all",
+            *([f"COM display_layer,name={work_layer},display=yes,number=1", f"COM work_layer,name={work_layer}"]
+              if work_layer else []),
             *(f"COM affected_layer,affected=yes,mode=single,name={name}" for name in affected),
+            "VON",
             *(["COM units,type=inch"] if original_units == "inch" else []),
         ])
         self.assertEqual(self.transport.write_layers,
@@ -160,10 +162,13 @@ class FengbianTests(unittest.TestCase):
                     result = self.run_mode()
                 self.assertFalse(result.ok)
                 self.assertIn("17", result.message)
-                self.assertEqual(self.transport.operations()[-10:], [
-                    "COM affected_layer,affected=no,mode=all", "VOF", "COM delete_layer,layer=t++",
-                    "COM delete_layer,layer=b++", "VON", "COM clear_layers", "COM affected_layer,affected=no,mode=all",
-                    "COM work_layer,name=b", "COM affected_layer,affected=yes,mode=single,name=t", "COM units,type=inch",
+                self.assertEqual(self.transport.operations()[-15:], [
+                    "VOF", "COM affected_layer,affected=no,mode=all", "VON",
+                    "VOF", "COM delete_layer,layer=t++", "COM delete_layer,layer=b++", "VON",
+                    "COM clear_layers", "VOF", "COM affected_layer,affected=no,mode=all",
+                    "COM display_layer,name=b,display=yes,number=1",
+                    "COM work_layer,name=b", "COM affected_layer,affected=yes,mode=single,name=t",
+                    "VON", "COM units,type=inch",
                 ])
                 self.assertEqual(self.transport.units, "inch")
 
@@ -176,7 +181,7 @@ class FengbianTests(unittest.TestCase):
         self.assertIn("删除图层 t++", result.message)
         commands = self.transport.operations()
         self.assertIn("COM delete_layer,layer=b++", commands)
-        self.assertEqual(commands[-2:], ["COM affected_layer,affected=no,mode=all", "COM units,type=inch"])
+        self.assertEqual(commands[-4:], ["VOF", "COM affected_layer,affected=no,mode=all", "VON", "COM units,type=inch"])
 
     def test_open_group_failure_does_not_write_to_other_editor(self):
         self.transport.failures = {"AUX set_group": ("12", "invalid group")}

@@ -153,8 +153,8 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertEqual(len(cut_positions), 2)
         expected_targets = ("ct-", "cb-")
         for cut_i, target in zip(cut_positions, expected_targets):
-            window = [(call.args[0], call.kwargs) for call in calls[max(0, cut_i - 5):cut_i]]
-            # 顺序：affected(no,all) → affected(yes,single,target) → sel_clear_feat → sel_all_feat → [可能有别的]
+            window = [(call.args[0], call.kwargs) for call in calls[max(0, cut_i - 6):cut_i]]
+            # 顺序：affected(no,all) → display_layer → work_layer → affected(yes,single,target) → sel_clear_feat → sel_all_feat
             self.assertIn(("affected_layer", {"affected": "no", "mode": "all"}), window)
             self.assertIn(("affected_layer", {"affected": "yes", "mode": "single", "name": target}), window)
             self.assertIn(("sel_clear_feat", {}), window)
@@ -169,9 +169,11 @@ class GoldAreaCommandTests(unittest.TestCase):
             item.kwargs["name"] for item in calls[:names.index("exposed_area")]
             if item.args[0] == "affected_layer" and item.kwargs["affected"] == "yes"
         ], list(expected_targets))
-        self.assertEqual(calls[-5:], [
+        self.assertEqual(calls[-6:], [
             call("delete_layer", layer="cb-"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="gko", display="yes", number=1),
+            call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gbl"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),
         ])
@@ -235,7 +237,8 @@ class GoldAreaCommandTests(unittest.TestCase):
     def test_only_expected_commands_and_units_restored(self):
         self.service.compute(self.request)
         issued = {call.args[0] for call in self.genesis.calls.com.call_args_list}
-        self.assertEqual(issued, {"get_units", "units", "get_work_layer", "get_affect_layer", "display_layer", "work_layer",
+        self.assertEqual(issued, {"get_units", "units", "get_work_layer", "get_affect_layer", "get_disp_layers",
+                                  "display_layer", "work_layer",
                                   "flatten_layer", "affected_layer", "sel_clear_feat",
                                   "sel_all_feat", "sel_cut_data", "exposed_area", "delete_layer"})
         self.assertEqual(self.genesis.units, "inch")

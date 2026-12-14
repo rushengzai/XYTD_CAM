@@ -147,20 +147,15 @@ def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
             if not job or not step_name:
                 continue
             pair = (job, step_name)
-            if group_id > 0:
-                open_groups.pop(group_id, None)
-                open_groups[group_id] = pair
-                pending_opened = None
-                last_active = pair
-            else:
-                pending_opened = pair
-                last_active = pair
+            # open_entity 行尾是发出命令的会话组，目标窗口组由后续命令确认。
+            pending_opened = pair
+            last_active = pair
         elif name == "set_group":
             try:
                 group = int(params.get("group", ""))
             except ValueError:
                 continue
-            if group > 0:
+            if group >= 0:
                 if pending_opened is not None:
                     open_groups.pop(group, None)
                     open_groups[group] = pending_opened
@@ -171,7 +166,7 @@ def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
                     open_groups[group] = pair
                     last_active = pair
         elif name == "editor_page_close":
-            if group_id > 0:
+            if group_id >= 0:
                 closed_pair = open_groups.pop(group_id, None)
                 if pending_opened is None and closed_pair is not None and last_active == closed_pair:
                     if open_groups:
@@ -189,10 +184,13 @@ def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
                     pending_opened = None
                 if last_active is not None and last_active[0].lower() == target:
                     last_active = next(reversed(open_groups.values())) if open_groups else None
-        elif group_id > 0 and name not in _NON_INTERACTIVE_COMMANDS:
-            if pending_opened is not None and group_id not in open_groups:
-                open_groups[group_id] = pending_opened
-                pending_opened = None
+        elif group_id >= 0 and name not in _NON_INTERACTIVE_COMMANDS:
+            if pending_opened is not None:
+                if group_id not in open_groups:
+                    open_groups[group_id] = pending_opened
+                    pending_opened = None
+                elif open_groups[group_id] == pending_opened:
+                    pending_opened = None
             if group_id in open_groups:
                 pair = open_groups.pop(group_id)
                 open_groups[group_id] = pair
@@ -395,43 +393,79 @@ class GenesisClient:
                     if errors is not None:
                         errors.append(f"恢复英寸单位：{exc}")
 
+    def _query_editor_value(self, command: str) -> str:
+        try:
+            status, answer = self.com(command)
+            if status == "0":
+                return answer
+            logger.warning("读取编辑器图层状态失败，%s 状态码 %s：%s", command, status, answer)
+        except (RuntimeError, OSError) as exc:
+            logger.warning("读取编辑器图层状态失败，%s：%s", command, exc)
+        return ""
+
     def get_editor_layer_state(self) -> Tuple[str, Tuple[str, ...]]:
         """读取当前工作层和按编辑器顺序排列的影响层。"""
-        def query(command: str) -> str:
-            try:
-                status, answer = self.com(command)
-                if status == "0":
-                    return answer
-                logger.warning("读取编辑器图层状态失败，%s 状态码 %s：%s", command, status, answer)
-            except (RuntimeError, OSError) as exc:
-                logger.warning("读取编辑器图层状态失败，%s：%s", command, exc)
-            return ""
-
-        work_layer = query("get_work_layer").strip()
-        affected_layers = tuple(dict.fromkeys(query("get_affect_layer").split()))
+        work_layer = self._query_editor_value("get_work_layer").strip()
+        affected_layers = tuple(dict.fromkeys(self._query_editor_value("get_affect_layer").split()))
         return work_layer, affected_layers
 
-    def _cleanup_editor_layers(self, action: str, commands: Iterable[Tuple[str, Dict[str, str]]],
+    def get_displayed_layers(self) -> Tuple[str, ...]:
+        """读取当前已显示的图层列表。"""
+        return tuple(dict.fromkeys(self._query_editor_value("get_disp_layers").split()))
+
+    def _cleanup_editor_layers(self, action: str, commands: Iterable[Tuple[str, Dict[str, object]]],
                                errors: Optional[List[str]]) -> None:
         if self._editor_restore_pending is False:
             return
-        for command, params in commands:
+        pending = tuple(commands)
+        if not pending:
+            return
+        vof_active = False
+        disconnected = False
+        try:
+            # 还原与清理期间开启 VOF，防止单个非致命错误码在默认 VON 下中止脚本管道。
             try:
-                self.checked_com(command, **params)
+                self.vof()
+                vof_active = True
             except (RuntimeError, OSError) as exc:
-                message = f"{action}（{command}）：{exc}"
+                message = f"{action}（VOF）：{exc}"
                 logger.error("%s", message)
                 if errors is not None:
                     errors.append(message)
-                if isinstance(exc, GenesisCommunicationError):
+                if self._editor_restore_pending is not None:
+                    self._editor_restore_pending = False
+                return
+
+            for command, params in pending:
+                try:
+                    self.checked_com(command, **params)
+                except (RuntimeError, OSError) as exc:
+                    message = f"{action}（{command}）：{exc}"
+                    logger.error("%s", message)
+                    if errors is not None:
+                        errors.append(message)
+                    if isinstance(exc, GenesisCommunicationError):
+                        disconnected = True
+                        if self._editor_restore_pending is not None:
+                            self._editor_restore_pending = False
+                        break
+        finally:
+            if vof_active and not disconnected:
+                try:
+                    self.von()
+                except (RuntimeError, OSError) as exc:
+                    message = f"{action}（VON）：{exc}"
+                    logger.error("%s", message)
+                    if errors is not None:
+                        errors.append(message)
                     if self._editor_restore_pending is not None:
                         self._editor_restore_pending = False
-                    break
 
     @contextmanager
     def preserve_editor_state(self, errors: Optional[List[str]] = None) -> Iterator[None]:
-        """保存工作层和影响层，退出时尽力还原。"""
+        """保存显示层、工作层和影响层，退出时尽力还原。"""
         orig_work, orig_affected = self.get_editor_layer_state()
+        orig_displayed = self.get_displayed_layers()
         # 内层隔离在收尾时遇到断管，外层还原也跳过余下命令。
         outermost = self._editor_restore_pending is None
         if outermost:
@@ -439,7 +473,16 @@ class GenesisClient:
         try:
             yield
         finally:
-            commands = [("affected_layer", {"affected": "no", "mode": "all"})]
+            commands: List[Tuple[str, Dict[str, object]]] = [
+                ("affected_layer", {"affected": "no", "mode": "all"}),
+            ]
+            restore_display = list(orig_displayed)
+            if orig_work and orig_work not in restore_display:
+                restore_display.insert(0, orig_work)
+            if orig_displayed:
+                commands.append(("clear_layers", {}))
+            for index, layer in enumerate(restore_display):
+                commands.append(("display_layer", {"name": layer, "display": "yes", "number": (index % 4) + 1}))
             if orig_work:
                 commands.append(("work_layer", {"name": orig_work}))
             commands.extend(
@@ -467,6 +510,7 @@ class GenesisClient:
             try:
                 self.checked_com("affected_layer", affected="no", mode="all")
                 if work_layer:
+                    self.checked_com("display_layer", number=1, name=work_layer, display="yes")
                     self.checked_com("work_layer", name=work_layer)
                 for target in targets:
                     self.checked_com("affected_layer", affected="yes", mode="single", name=target)
@@ -475,7 +519,7 @@ class GenesisClient:
                     self.checked_com("sel_clear_feat")
                 yield
             finally:
-                commands = []
+                commands: List[Tuple[str, Dict[str, object]]] = []
                 if clear_selection and selection_isolated:
                     commands.append(("sel_clear_feat", {}))
                 if not restore_state:

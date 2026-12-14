@@ -115,7 +115,9 @@ class AlignFrameFixture(unittest.TestCase):
         work_layer, affected_layers = self.original_editor_state
         end = [
             call("sel_clear_feat"), call("filter_reset", filter_name="popup"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name=work_layer),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name=work_layer, display="yes", number=1),
+            call("work_layer", name=work_layer),
             *(call("affected_layer", affected="yes", mode="single", name=layer) for layer in affected_layers),
             call("units", type="inch"),
         ]
@@ -153,7 +155,7 @@ class AlignFrameTests(AlignFrameFixture):
         features = call.features("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm")
         select_area = call.com("filter_area_end", layer="", filter_name="popup", operation="select",
                                area_type="rectangle", inside_area="yes", intersect_area="no")
-        self.assertEqual(self.calls.mock_calls[:-7], [
+        self.assertEqual(self.calls.mock_calls[:-8], [
             call.info("-t matrix -e board/matrix -d ROW", units="mm"),
             call.list_steps("board"),
             call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"), features,
@@ -163,7 +165,7 @@ class AlignFrameTests(AlignFrameFixture):
             call.info("-t layer -e board/pnl/mk -d LIMITS", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),
-            call.com("get_work_layer"), call.com("get_affect_layer"),
+            call.com("get_work_layer"), call.com("get_affect_layer"), call.com("get_disp_layers"),
             call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
             call.com("affected_layer", mode="all", affected="no"),
             call.com("affected_layer", mode="board", affected="yes"),
@@ -174,14 +176,18 @@ class AlignFrameTests(AlignFrameFixture):
             call.com("sel_move", dx=0, dy="360"), call.com("sel_clear_feat"),
             features, call.com("filter_reset", filter_name="popup"),
             call.com("filter_set", filter_name="popup", update_popup="no", feat_types="line"),
-            call.com("affected_layer", affected="no", mode="all"), call.com("work_layer", name="mk"),
+            call.com("affected_layer", affected="no", mode="all"),
+            call.com("display_layer", number=1, name="mk", display="yes"),
+            call.com("work_layer", name="mk"),
             call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
             call.com("filter_area_strt"), call.com("filter_area_xy", x="-0.1", y="-0.1"),
             call.com("filter_area_xy", x="0.1", y="350.1"), select_area,
             call.com("get_select_count"), call.com("sel_delete"),
             call.com("add_line", attributes="no", xs="0", ys="0", xe="0", ye="710", symbol="r50.8", polarity="positive"),
             call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
-            call.com("affected_layer", affected="no", mode="all"), call.com("work_layer", name="mk"),
+            call.com("affected_layer", affected="no", mode="all"),
+            call.com("display_layer", number=1, name="mk", display="yes"),
+            call.com("work_layer", name="mk"),
             call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
             call.com("filter_area_strt"),
             call.com("filter_area_xy", x="249.9", y="-0.1"), call.com("filter_area_xy", x="250.1", y="350.1"),

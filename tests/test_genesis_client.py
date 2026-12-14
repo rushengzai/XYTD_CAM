@@ -131,17 +131,22 @@ class GenesisTests(unittest.TestCase):
         ])
 
     def test_isolated_layer_scope_resets_then_restores_original_layers_in_order(self):
-        with patch.object(self.client, "com", side_effect=[("0", " gko "), ("0", " gbl\tgtl gbl ")]
-                          + [("0", "")] * 11) as com:
+        with patch.object(self.client, "com", side_effect=[("0", " gko "), ("0", " gbl\tgtl gbl "), ("0", " gko gtl gko ")]
+                          + [("0", "")] * 15) as com:
             with self.client.isolated_layer_scope((" f01 ", "", "ct", "f01", " ct "), work_layer="f01"):
                 self.client.checked_com("sel_all_feat")
         self.assertEqual(com.call_args_list, [
-            call("get_work_layer"), call("get_affect_layer"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name="f01"),
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", number=1, name="f01", display="yes"),
+            call("work_layer", name="f01"),
             call("affected_layer", affected="yes", mode="single", name="f01"),
             call("affected_layer", affected="yes", mode="single", name="ct"),
             call("sel_clear_feat"), call("sel_all_feat"), call("sel_clear_feat"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+            call("affected_layer", affected="no", mode="all"), call("clear_layers"),
+            call("display_layer", name="gko", display="yes", number=1),
+            call("display_layer", name="gtl", display="yes", number=2),
+            call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gbl"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),
         ])
@@ -150,9 +155,9 @@ class GenesisTests(unittest.TestCase):
         errors = []
         failure = ValueError("业务失败")
         replies = [
-            ("0", "gko"), ("0", "gtl gbl"),
+            ("0", "gko"), ("0", "gtl gbl"), ("0", ""),
             ("0", ""), ("0", ""), ("0", ""),
-            ("9", "清选失败"), OSError("清除影响层失败"), ("0", ""), ("0", ""), ("0", ""),
+            ("9", "清选失败"), OSError("清除影响层失败"), ("0", ""), ("0", ""), ("0", ""), ("0", ""),
         ]
         with patch.object(self.client, "com", side_effect=replies) as com, self.assertLogs(
             "xytd_cam.core.genesis_client", "ERROR",
@@ -164,8 +169,9 @@ class GenesisTests(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertIn("清选失败", errors[0])
         self.assertIn("清除影响层失败", errors[1])
-        self.assertEqual(com.call_args_list[-5:], [
+        self.assertEqual(com.call_args_list[-6:], [
             call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="gko", display="yes", number=1),
             call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),
             call("affected_layer", affected="yes", mode="single", name="gbl"),
@@ -174,13 +180,14 @@ class GenesisTests(unittest.TestCase):
     def test_preserve_editor_state_stops_at_first_disconnected_cleanup_command(self):
         errors = []
         with patch.object(self.client, "com", side_effect=[
-            ("0", "gko"), ("0", "gtl gbl"), ("0", ""), GenesisCommunicationError("管道中断"),
+            ("0", "gko"), ("0", "gtl gbl"), ("0", ""), ("0", ""), GenesisCommunicationError("管道中断"),
         ]) as com, self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
             with self.client.preserve_editor_state(errors):
                 pass
         self.assertEqual(com.call_args_list, [
-            call("get_work_layer"), call("get_affect_layer"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="gko", display="yes", number=1),
         ])
         self.assertEqual(len(errors), 1)
         self.assertIn("管道中断", errors[0])
@@ -189,7 +196,7 @@ class GenesisTests(unittest.TestCase):
         for restore_state in (True, False):
             with self.subTest(restore_state=restore_state):
                 errors = []
-                queries = [("0", "gko"), ("0", "gtl")] if restore_state else []
+                queries = [("0", "gko"), ("0", "gtl"), ("0", "gko")] if restore_state else []
                 replies = queries + [("0", "")] * 3 + [GenesisCommunicationError("管道中断")]
                 with patch.object(self.client, "com", side_effect=replies) as com, self.assertLogs(
                     "xytd_cam.core.genesis_client", "ERROR",
@@ -197,7 +204,7 @@ class GenesisTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "业务失败"):
                         with self.client.isolated_layer_scope("f01", restore_state=restore_state, errors=errors):
                             raise ValueError("业务失败")
-                preamble = [call("get_work_layer"), call("get_affect_layer")] if restore_state else []
+                preamble = [call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers")] if restore_state else []
                 self.assertEqual(com.call_args_list, preamble + [
                     call("affected_layer", affected="no", mode="all"),
                     call("affected_layer", affected="yes", mode="single", name="f01"),
@@ -226,19 +233,19 @@ class GenesisTests(unittest.TestCase):
         ])
 
     def test_isolated_layer_scope_runs_when_snapshot_queries_return_nonzero(self):
-        with patch.object(self.client, "com", side_effect=[("7", "gko"), ("9", "gtl")]
+        with patch.object(self.client, "com", side_effect=[("7", "gko"), ("9", "gtl"), ("11", "gko")]
                           + [("0", "")] * 4) as com, self.assertLogs(
             "xytd_cam.core.genesis_client", "WARNING",
         ) as logs:
             with self.client.isolated_layer_scope("f01", clear_selection=False):
                 self.client.checked_com("chklist_run")
         self.assertEqual(com.call_args_list, [
-            call("get_work_layer"), call("get_affect_layer"),
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
             call("affected_layer", affected="no", mode="all"),
             call("affected_layer", affected="yes", mode="single", name="f01"),
             call("chklist_run"), call("affected_layer", affected="no", mode="all"),
         ])
-        self.assertEqual(len(logs.output), 2)
+        self.assertEqual(len(logs.output), 3)
 
     def test_get_editor_layer_state_degrades_only_the_failed_query(self):
         for exc in (GenesisCommunicationError("断管"), RuntimeError("未打开编辑器"), OSError("读失败")):
@@ -249,18 +256,74 @@ class GenesisTests(unittest.TestCase):
                 self.assertIn("get_work_layer", logs.output[0])
 
     def test_isolated_layer_scope_does_not_clear_original_selection_if_initial_reset_fails(self):
-        replies = [("0", "gko"), ("0", "gtl"), ("9", "无法清空影响层")] + [("0", "")] * 3
+        replies = [("0", "gko"), ("0", "gtl"), ("0", ""), ("9", "无法清空影响层")] + [("0", "")] * 4
         with patch.object(self.client, "com", side_effect=replies) as com:
             with self.assertRaisesRegex(RuntimeError, "无法清空影响层"):
                 with self.client.isolated_layer_scope("f01"):
                     self.fail("初始隔离失败后不能进入业务")
         self.assertEqual(com.call_args_list, [
-            call("get_work_layer"), call("get_affect_layer"),
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
             call("affected_layer", affected="no", mode="all"),
             call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="gko", display="yes", number=1),
             call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),
         ])
+
+    def test_preserve_and_isolate_never_call_work_layer_on_undisplayed_layer(self):
+        """回归 131004：Genesis 要求 work_layer 必须先处于 display=yes 状态。"""
+        displayed = ["gko", "gtl", "gbl", "ct", "cb"]
+        work = "gko"
+        affected = ["gtl", "gbl"]
+
+        def strict_com(command, **params):
+            nonlocal work
+            if command == "get_work_layer":
+                return "0", work
+            if command == "get_affect_layer":
+                return "0", " ".join(affected)
+            if command == "get_disp_layers":
+                return "0", " ".join(displayed)
+            if command == "clear_layers":
+                displayed.clear()
+                work = ""
+                return "0", ""
+            if command == "display_layer":
+                plane = int(params["number"])
+                self.assertTrue(1 <= plane <= 4, f"非法显示平面 {plane}")
+                name = str(params["name"])
+                if params["display"] == "yes":
+                    if name not in displayed:
+                        displayed.append(name)
+                elif name in displayed:
+                    displayed.remove(name)
+                return "0", ""
+            if command == "work_layer":
+                name = str(params["name"])
+                if name not in displayed:
+                    return "131004", ""
+                work = name
+                return "0", ""
+            if command == "affected_layer":
+                if params["mode"] == "all":
+                    affected.clear()
+                elif params["affected"] == "yes" and params["name"] not in affected:
+                    affected.append(params["name"])
+                return "0", ""
+            return "0", ""
+
+        errors = []
+        with patch.object(self.client, "com", side_effect=strict_com):
+            with self.client.preserve_editor_state(errors):
+                self.client.checked_com("clear_layers")
+                with self.client.isolated_layer_scope("f01", work_layer="f01", restore_state=False, errors=errors):
+                    self.assertEqual(work, "f01")
+                    self.assertIn("f01", displayed)
+                self.client.checked_com("clear_layers")
+        self.assertEqual(errors, [])
+        self.assertEqual(displayed, ["gko", "gtl", "gbl", "ct", "cb"])
+        self.assertEqual(work, "gko")
+        self.assertEqual(affected, ["gtl", "gbl"])
 
     def test_delete_layers_uses_snapshot_to_skip_missing_and_duplicates(self):
         self.transport.recv_line.side_effect = ["0", ""]
@@ -472,9 +535,46 @@ class GenesisTests(unittest.TestCase):
             ("job", "edit"),
         )
 
-    def test_parse_active_step_log_lazy_binding(self):
-        text = self._log_text("open_entity,job=job,type=step,name=edit (-1)", "zoom_area (2)")
+    def test_parse_active_step_log_group_zero_lifecycle(self):
+        base = (
+            "open_entity,job=J1,type=step,name=pnl (-1)", "set_group,group=0 (-1)",
+            "open_entity,job=J2,type=step,name=edit (-1)", "set_group,group=5 (-1)",
+        )
+        for command in ("set_group,group=0 (-1)", "sel_copy_other (0)"):
+            with self.subTest(command=command):
+                self.assertEqual(parse_active_step_from_log(self._log_text(*base, command)), ("J1", "pnl"))
+
+        active = (*base, "sel_copy_other (0)")
+        for command in ("editor_page_close (0)", "close_job,job=j1 (0)"):
+            with self.subTest(command=command):
+                text = self._log_text(*active, command, "zoom_area (0)")
+                self.assertEqual(parse_active_step_from_log(text), ("J2", "edit"))
+
+    def test_parse_active_step_log_interaction_on_reopened_group_clears_pending(self):
+        text = self._log_text(
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=5 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=1 (-1)",
+            "open_entity,job=job,type=step,name=pnl (1)", "zoom_area (5)",
+            "zoom_area (718001)", "set_group,group=1 (-1)", "zoom_area (718001)",
+        )
         self.assertEqual(parse_active_step_from_log(text), ("job", "edit"))
+
+    def test_parse_active_step_log_unregistered_group_preserves_active_windows(self):
+        base = (
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=5 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=1 (-1)",
+            "set_group,group=718001 (-1)", "zoom_area (718001)",
+        )
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base)), ("job", "edit"))
+        text = self._log_text(*base, "editor_page_close (1)")
+        self.assertEqual(parse_active_step_from_log(text), ("job", "pnl"))
+        text = self._log_text(*base, "editor_page_close (1)", "editor_page_close (5)")
+        self.assertIsNone(parse_active_step_from_log(text))
+
+    def test_parse_active_step_log_lazy_binding(self):
+        commands = ("open_entity,job=job,type=step,name=edit (-1)", "zoom_area (2)")
+        self.assertEqual(parse_active_step_from_log(self._log_text(*commands)), ("job", "edit"))
+        self.assertIsNone(parse_active_step_from_log(self._log_text(*commands, "editor_page_close (2)")))
 
     def test_parse_active_step_log_close_job_clears(self):
         text = self._log_text(
@@ -506,17 +606,45 @@ class GenesisTests(unittest.TestCase):
             os.utime(stale, (time.time() - 90000, time.time() - 90000))
             self.assertEqual(_read_recent_genesis_log(log_dir), "")
 
-    def _conf_client(self, tmp, log_dir=None):
+    def _conf_client(self, tmp, log_dir=None, *, job="job"):
         client = GenesisClient(Mock(), log_dir=log_dir)
         path = Path(tmp) / "share" / "tmp" / f"disp_conf.{os.getpid()}"
         path.parent.mkdir(parents=True, exist_ok=True)
 
         def fake_com(command, **params):
             if command == "display_get_conf":
-                Path(params["file"]).write_text("job=job\nstep=pnl\n", encoding="utf-8-sig")
+                Path(params["file"]).write_text(f"job={job}\nstep=pnl\n", encoding="utf-8-sig")
             return ("0", "")
         client.com = Mock(side_effect=fake_com)
         return client
+
+    def test_active_context_stays_on_pnl_after_dxf_outline_preprocessing(self):
+        job = "2s43572a0-s"
+        text = self._log_text(
+            f"open_entity,name=pnl,type=step,iconic=no,job={job} (-1)",
+            "set_group,group=5 (-1)",
+            f"open_entity,name=set,type=step,iconic=no,job={job} (5)",
+            "set_group,group=4 (-1)",
+            "editor_page_close (4)",
+            f"open_entity,name=edit,type=step,iconic=no,job={job} (4)",
+            "set_group,group=1 (-1)",
+            "editor_page_close (1)",
+            f"open_entity,name=pnl,type=step,iconic=no,job={job} (1)",
+            "set_group,group=5 (-1)",
+            "output,step=pnl (5)",
+            "delete_layer (5)",
+        )
+        with self.subTest(source="parse_active_step_from_log"):
+            self.assertEqual(parse_active_step_from_log(text), (job, "pnl"))
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(text, encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir, job=job)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), (job, "pnl"))
+                    exists.assert_not_called()
 
     def test_active_context_corrects_stale_step_via_log(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:

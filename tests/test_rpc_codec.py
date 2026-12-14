@@ -1,7 +1,9 @@
 import json
 import unittest
 from dataclasses import make_dataclass
+from unittest.mock import Mock
 
+from xytd_cam.core.rpc_bridge import _LineCheckProxy
 from xytd_cam.core.rpc_codec import (
     RPC_PROTOCOL_VERSION, _DATACLASSES, decode_request, decode_response, decode_value,
     encode_request, encode_response, encode_value,
@@ -24,6 +26,10 @@ class RpcCodecTests(unittest.TestCase):
         corner = dto.MarkSmtCorner("BR", "4", 13, 7, 14, 9, True)
         slot_layer = dto.SlotLayerInfo("drl", 3, 1)
         slot_tool = dto.SlotTool(3, "slot", 500, 501, 502)
+        spacing_place = dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", index=2,
+                                          job=job, step=step, size_mm="0.064", span_mm="0.064")
+        width_place = dto.LineCheckPlace("r99.611", "gtl", "9.0160", "16.3340",
+                                        job=job, step=step, size_mm="2.530", span_mm="10.0000")
 
         samples = (
             layer,
@@ -62,13 +68,15 @@ class RpcCodecTests(unittest.TestCase):
             dto.DeleteDupHoleContext(job, step, (step,), ("drl",)),
             dto.DeleteDupHoleRequest(job, step, ("drl",)),
             dto.DeleteDupHoleResult(True, step, ("drl",), "已删除", ("已清理临时层",)),
-            dto.LineCheckContext(job, step, (step,), ("GTL",)),
+            dto.LineCheckContext(job, step, (step,), ("GTL", "GBL"), empty_layers=("GBL",)),
             dto.LineCheckRequest(job, step, ("GTL",)),
-            dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389"),
-            dto.LineCheckResult(True, "edit", ("GTL",), "0.045", 99, "0.070", 81,
-                                spacing_place=dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389"),
-                                width_place=dto.LineCheckPlace("r2.754", "gtl", "9.0160", "16.3340")),
-            dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),
+            spacing_place,
+            dto.LineCheckResult(True, step, ("GTL", "GBL", "L2"), "0.064", 99, "2.530", 81,
+                                spacing_place=spacing_place, width_place=width_place,
+                                empty_layers=("GBL",), no_trace_layers=("L2",), spacing_threshold_mm="0.508",
+                                notes=("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测",),
+                                warning_banner="空层无图元（GBL），结果仅基于非空线路层", warning_level="warn"),
+            dto.LineCheckLocateRequest("spacing", spacing_place, job=job, step=step),
             dto.LineCheckLocateResult(True, "已在 Genesis 图形窗口显示最小线距位置"),
         )
         self.assertEqual({type(value) for value in samples}, set(_DATACLASSES.values()))
@@ -118,8 +126,37 @@ class RpcCodecTests(unittest.TestCase):
         self.assertEqual(
             decode_value({"__dc__": "LayerMeta", "fields": {"name": "ct"}}), dto.LayerMeta("ct"),
         )
+        self.assertEqual(
+            decode_value({"__dc__": "LineCheckContext", "fields": {"job": "job", "step": "edit"}}),
+            dto.LineCheckContext("job", "edit"),
+        )
+        self.assertEqual(
+            decode_value({"__dc__": "LineCheckResult", "fields": {"ok": True}}),
+            dto.LineCheckResult(True),
+        )
         with self.assertRaisesRegex(ValueError, "必填.*step"):
             decode_value({"__dc__": "MakeDwgContext", "fields": {"job": "job"}})
+
+    def test_line_check_locate_decodes_legacy_request_and_place(self):
+        legacy_place = {"__dc__": "LineCheckPlace", "fields": {
+            "category": "Circuit to circuit", "layer": "gtl", "x": "7.5498", "y": "16.3389", "index": 3,
+        }}
+        legacy_request = {"__dc__": "LineCheckLocateRequest", "fields": {
+            "kind": "spacing", "place": legacy_place, "index": 3,
+        }}
+        decoded = decode_value(legacy_request)
+        self.assertEqual(decoded, dto.LineCheckLocateRequest(
+            "spacing", dto.LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", 3), 3,
+        ))
+        self.assertEqual((decoded.job, decoded.step), ("", ""))
+        place = decoded.place
+        self.assertEqual((place.job, place.step, place.size_mm, place.span_mm), ("", "", "", ""))
+
+    def test_line_check_proxy_forwards_close_results(self):
+        bridge = Mock()
+        proxy = _LineCheckProxy("line_check", bridge)
+        self.assertIsNone(proxy.close_results("JobX", "edit"))
+        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"))
 
     def test_rejects_damaged_fields_and_tagged_values(self):
         for value in (

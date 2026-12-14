@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.gold_area import format_area_pair
 
-from .base_dialog import BaseToolDialog
+from .base_dialog import BaseToolDialog, make_help_badge
 from .contracts import (
     GoldAreaContext,
     GoldAreaRequest,
@@ -40,11 +40,10 @@ __all__ = [
     "_PreviewGoldAreaService",
 ]
 
-_RULE_TEXT = (
-    "口径：只能在 PNL 中把 ct/cb 填铜拍平成 ct-/cb-（两层各跑一次 sel_cut_data），"
-    "再按 gtl 由 ct- 开窗 + gbl 由 cb- 开窗取并集；孔计入、不扣铣槽、不按金厚折算。"
-    "填铜前先把选中/影响层锁定为目标拍平层，只改 CT/CB 临时层、绝不碰 GTL/GBL 线路；"
-    "面积出来后自动删除本次新增的辅助层，零残留。"
+_RULE_TOOLTIP = (
+    "口径：在目标 Step 将 ct/cb 填铜拍平为 ct-/cb-，\n"
+    "按 gtl/ct- 与 gbl/cb- 开窗取并集（与 Genesis exposed_area 同口径）。\n"
+    "孔计入、不扣铣槽、不按金厚折算；只改 CT/CB 临时层，不碰 GTL/GBL，算完自动清理辅助层。"
 )
 
 
@@ -68,7 +67,7 @@ class _GoldAreaDialog(BaseToolDialog):
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_compute, on_cancel=self._on_cancel)
-        self.finalize_window(560, 420, min_w=520, min_h=380)
+        self.finalize_window(620, 320, min_w=580, min_h=280)
         if self._context.ready:
             self._on_compute()
         else:
@@ -83,7 +82,7 @@ class _GoldAreaDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "沉镀金面积计算",
-            "阻焊开窗露铜总面积 · 与 Genesis exposed_area 同口径",
+            "阻焊开窗露铜",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -108,17 +107,24 @@ class _GoldAreaDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
-        self.rule_label = QLabel(_RULE_TEXT, card)
-        self.rule_label.setWordWrap(True)
-        self.rule_label.setProperty("role", "muted")
-        layout.addWidget(self.rule_label)
-
-        self.step_hint_label = QLabel("", card)
-        self.step_hint_label.setWordWrap(True)
-        layout.addWidget(self.step_hint_label)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        title = QLabel("露铜总面积", card)
+        title.setProperty("role", "sectionTitle")
+        self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
+        self.btn_copy = QPushButton("复制结果", card)
+        self.btn_copy.setProperty("variant", "pill")
+        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_copy.setEnabled(False)
+        self.btn_copy.clicked.connect(self._on_copy)
+        top.addWidget(title)
+        top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
+        layout.addLayout(top)
 
         value_row = QHBoxLayout()
-        value_row.setContentsMargins(0, SPACING.sm, 0, 0)
+        value_row.setContentsMargins(0, SPACING.xs, 0, 0)
         value_row.setSpacing(SPACING.sm)
         self.area_value_label = QLabel("—", card)
         self.area_value_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -131,18 +137,12 @@ class _GoldAreaDialog(BaseToolDialog):
         self.area_sub_label = QLabel("等待计算…", card)
         self.area_sub_label.setWordWrap(True)
         layout.addWidget(self.area_sub_label)
+
         layout.addStretch(1)
 
-        bottom = QHBoxLayout()
-        bottom.setSpacing(SPACING.sm)
-        self.btn_copy = QPushButton("复制结果", card)
-        self.btn_copy.setProperty("variant", "pill")
-        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_copy.setEnabled(False)
-        self.btn_copy.clicked.connect(self._on_copy)
-        bottom.addWidget(self.btn_copy)
-        bottom.addStretch(1)
-        layout.addLayout(bottom)
+        self.step_hint_label = QLabel("", card)
+        self.step_hint_label.setWordWrap(True)
+        layout.addWidget(self.step_hint_label)
 
         self._refresh_hint()
         self._apply_theme_styles()
@@ -171,9 +171,9 @@ class _GoldAreaDialog(BaseToolDialog):
         elif not self._context.pnl_available:
             text, color = "未找到 PNL Step，按当前 Step 计算。", COLORS.status_warn_fg
         elif step.lower() != "pnl":
-            text, color = f"当前按 {step} 计算（料号含 PNL，可切换）。", COLORS.text_secondary
+            text, color = f"当前按 {step} 计算（可切换至 PNL）", COLORS.text_secondary
         else:
-            text, color = "当前按 PNL 计算：ct→ct-、cb→cb- 各填一次铜再取面积（只改 CT/CB，不碰 GTL/GBL）。", COLORS.text_secondary
+            text, color = "PNL · ct/cb 开窗（自动清理辅助层）", COLORS.text_muted
         self.step_hint_label.setText(text)
         self.step_hint_label.setStyleSheet(
             f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"

@@ -55,12 +55,14 @@ class OutputTgzTests(unittest.TestCase):
                 OutputTgzService(self.client, step=" ").load_context()
         self.client.get_active_context.assert_called_once_with()
 
-    def test_export_creates_directory_reads_archive_size_and_restores_inches(self):
+    def test_export_in_inch_mode_reads_archive_without_editor_unit_commands(self):
         archive = self.target / "JOBX.tgz"
 
         def genesis_reply(command, **params):
             if command == "get_units":
                 return "0", " INCH "
+            if command == "units":
+                return "142001", "Graphic Editor Step group required"
             if command == "export_job":
                 self.assertTrue(self.target.is_dir())
                 archive.write_bytes(b"test tgz payload")
@@ -72,17 +74,14 @@ class OutputTgzTests(unittest.TestCase):
         self.assertEqual(result.output_dir, self.posix_dir)
         self.assertTrue(Path(result.output_file).samefile(archive))
         self.assertEqual(result.file_size_bytes, archive.stat().st_size)
-        self.assertEqual(self.client.com.call_args_list, [
-            call("get_units"), call("units", type="mm"), self.export_call(), call("units", type="inch"),
-        ])
+        self.assertEqual(self.client.com.call_args_list, [self.export_call()])
 
     def test_optional_save_and_overwrite_with_no_reported_archive(self):
-        self.client.com.side_effect = [("0", ""), ("0", "mm"), ("0", ""), ("0", "")]
+        self.client.com.return_value = ("0", "")
         result = self.service.run(OutputTgzRequest("JobX", str(self.target), overwrite=False, save_before_export=True))
         self.assertEqual(result, OutputTgzResult(True, self.posix_dir, self.posix_dir + "JobX.tgz", 0, "TGZ 导出完成"))
         self.assertEqual(self.client.com.call_args_list, [
-            call("save_job", job="JobX", override="no"), call("get_units"),
-            self.export_call(overwrite="no"),
+            call("save_job", job="JobX", override="no"), self.export_call(overwrite="no"),
         ])
 
     def test_staged_tgz_reports_the_delivered_filename_and_size(self):
@@ -96,7 +95,7 @@ class OutputTgzTests(unittest.TestCase):
                 staging = Path(params["path"])
                 staging_dirs.append(staging)
                 (staging / archive_name).write_bytes(b"tgz archive")
-            return "0", "mm" if command == "get_units" else ""
+            return "0", ""
 
         self.client.com.side_effect = genesis_reply
         with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
@@ -120,13 +119,13 @@ class OutputTgzTests(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b"previous archive")
             self.assertFalse(staging_dirs[-1].exists())
 
-    def test_export_failure_preserves_diagnostic_and_restores_inches(self):
-        self.client.com.side_effect = [("0", "inch"), ("0", ""), ("13", "archive locked"), ("0", "")]
+    def test_export_failure_preserves_diagnostic(self):
+        self.client.com.return_value = ("13", "archive locked")
         with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
             result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "导出 TGZ 失败.*13.*archive locked")
-        self.client.com.assert_called_with("units", type="inch")
+        self.assertEqual(self.client.com.call_args_list, [self.export_call()])
 
     def test_save_failure_stops_before_export_or_unit_change(self):
         self.client.com.return_value = ("5", "read-only job")
@@ -135,13 +134,6 @@ class OutputTgzTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "保存工单失败.*5.*read-only job")
         self.client.com.assert_called_once_with("save_job", job="JobX", override="no")
-
-    def test_restore_failure_is_logged_without_masking_export_result(self):
-        self.client.com.side_effect = [("0", "inch"), ("0", ""), ("0", ""), ("7", "invalid unit")]
-        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR") as logs:
-            result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
-        self.assertTrue(result.ok, result.message)
-        self.assertIn("恢复英寸单位失败", logs.output[0])
 
     def test_invalid_inputs_and_invalid_directory_do_not_call_genesis(self):
         for request in (OutputTgzRequest(" ", str(self.target)), OutputTgzRequest("JobX", " ")):

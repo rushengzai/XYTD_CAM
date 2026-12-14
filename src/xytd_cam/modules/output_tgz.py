@@ -49,12 +49,11 @@ class OutputTgzService(OutputTgzServiceProtocol):
                         client.checked_com("save_job", job=job, override="no")
                     except RuntimeError as exc:
                         raise RuntimeError(f"保存工单失败：{exc}") from exc
-                with client.metric_units():
-                    client.checked_com(
-                        "export_job", submode="full", mode="tar_gzip",
-                        overwrite="yes" if request.overwrite else "no",
-                        path=export_dir.as_posix().rstrip("/") + "/", job=job,
-                    )
+                client.checked_com(
+                    "export_job", submode="full", mode="tar_gzip",
+                    overwrite="yes" if request.overwrite else "no",
+                    path=export_dir.as_posix().rstrip("/") + "/", job=job,
+                )
                 try:
                     if staged:
                         archive_name = f"{job}.tgz".casefold()

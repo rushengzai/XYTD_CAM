@@ -212,6 +212,9 @@ class _LineCheckProxy(_StepRunProxy[LineCheckContext, LineCheckRequest, LineChec
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
         return cast(LineCheckLocateResult, self._bridge.call(self._tool_id, "locate", (request,)))
 
+    def close_results(self, job: str = "", step: str = "") -> None:
+        self._bridge.call(self._tool_id, "close_results", (job, step))
+
 
 class _GoldAreaProxy(RpcServiceProxy[GoldAreaContext]):
     def load_context(self, step: Optional[str] = None) -> GoldAreaContext:

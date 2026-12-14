@@ -21,7 +21,8 @@ _STANDARDS = (
 )
 _BOUNDS = (0, 0, 240, 635)
 _RESTORE_EDITOR_CALLS = [
-    call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+    call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"),
+    call("display_layer", name="gko", display="yes", number=1), call("work_layer", name="gko"),
     call("affected_layer", affected="yes", mode="single", name="b"),
     call("affected_layer", affected="yes", mode="single", name="T"),
     call("units", type="inch"),
@@ -216,12 +217,15 @@ class AddMarkSmtTests(unittest.TestCase):
             call("units", type="mm"),
             call("get_work_layer"),
             call("get_affect_layer"),
+            call("get_disp_layers"),
         ]
         for name, (_, smt, mark, labels) in zip(_NAMES, _STANDARDS):
             expected.extend((
-                call("affected_layer", affected="no", mode="all"), call("work_layer", name=name),
+                call("clear_layers"),
+                call("affected_layer", affected="no", mode="all"),
+                call("display_layer", number=1, name=name, display="yes"),
+                call("work_layer", name=name),
                 call("affected_layer", affected="yes", mode="single", name=name),
-                call("clear_layers"), call("display_layer", number=1, name=name, display="yes"),
                 call("cur_atr_reset"),
             ))
             for symbol, points in (

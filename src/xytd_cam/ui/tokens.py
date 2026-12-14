@@ -179,25 +179,25 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V1.53"
+APP_VERSION = "V1.58"
 RECORDER_VERSION = "V1.4"
 MODULE_VERSIONS = {
     "makedwg": "V1.10",
-    "output_tgz": "V1.4",
+    "output_tgz": "V1.5",
     "output_dxf": "V1.10",
     "output_gerber": "V2.0",
     "output_drl": "V1.10",
     "fengbian_2l": "V1.4",
     "fengbian_4l": "V1.4",
     "align_frame": "V1.8",
-    "add_mark_smt": "V1.6",
+    "add_mark_smt": "V1.7",
     "stretch_edge": "V1.5",
-    "endhole": "V1.6",
-    "gold_area": "V1.8",
-    "slot_add_one": "V1.1",
-    "delete_dup_hole": "V1.5",
-    "line_check": "V1.9",
-    "netlist_compare": "V1.1",
+    "endhole": "V1.7",
+    "gold_area": "V1.9",
+    "slot_add_one": "V1.2",
+    "delete_dup_hole": "V1.6",
+    "line_check": "V1.13",
+    "netlist_compare": "V1.3",
 }
 
 
@@ -423,6 +423,15 @@ def build_app_stylesheet(
         padding: 2px 7px;
         font-size: {small_px}px;
     }}
+    QLabel[badge="warn"] {{
+        background-color: {c.status_warn_bg};
+        color: {c.status_warn_fg};
+        border: 1px solid {c.status_warn_border};
+        border-radius: {r.badge}px;
+        padding: 2px 8px;
+        font-size: {small_px}px;
+        font-weight: 600;
+    }}
     QLabel[badge="danger"] {{
         background-color: {c.status_danger_bg};
         color: {c.status_danger_fg};
@@ -431,6 +440,19 @@ def build_app_stylesheet(
         padding: 2px 8px;
         font-size: {small_px}px;
         font-weight: 600;
+    }}
+    QLabel[badge="help"] {{
+        background-color: {c.bg_subtle};
+        color: {c.text_muted};
+        border: 1px solid {c.border};
+        border-radius: 9px;
+        font-size: 11px;
+        font-weight: 700;
+    }}
+    QLabel[badge="help"]:hover {{
+        background-color: {c.bg_selected};
+        color: {c.brand_fg};
+        border-color: {c.border_brand};
     }}
     QLabel[badge="neutral"] {{
         background-color: {c.bg_subtle};
@@ -659,23 +681,6 @@ def build_app_stylesheet(
     QPushButton[variant="choice"]:pressed {{
         padding-top: 7px;
         padding-bottom: 5px;
-    }}
-    QPushButton[variant="recentChip"] {{
-        background-color: {c.bg_header_tint};
-        border: 1px solid {c.border_brand};
-        border-radius: 12px;
-        padding: 4px 9px;
-        color: {c.brand_fg};
-        font-size: {small_px}px;
-        font-weight: 600;
-    }}
-    QPushButton[variant="recentChip"]:hover {{
-        background-color: {c.bg_selected};
-        border-color: {c.brand_primary};
-    }}
-    QPushButton[variant="recentChip"]:pressed {{
-        padding-top: 5px;
-        padding-bottom: 3px;
     }}
     QPushButton[variant="segment"] {{
         background-color: transparent;

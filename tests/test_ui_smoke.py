@@ -431,9 +431,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg.area_value_label.text(), "1.2846")
         self.assertIn("12,845.62 mm²", dlg.area_sub_label.text())
         self.assertTrue(dlg.btn_copy.isEnabled())
-        self.assertIn("ct→ct-", dlg.step_hint_label.text())
-        self.assertIn("各填一次铜", dlg.step_hint_label.text())
-        self.assertIn("不碰 GTL/GBL", dlg.step_hint_label.text())
+        self.assertIn("PNL", dlg.step_hint_label.text())
+        self.assertIn("ct/cb", dlg.step_hint_label.text())
+        self.assertIn("ct-/cb-", dlg.help_badge.toolTip())
+        self.assertIn("不碰 GTL/GBL", dlg.help_badge.toolTip())
 
         # 切 Step 先清空旧结果再重算，并在提示行标注当前口径
         dlg.step_combo.setCurrentText("edit")
@@ -515,10 +516,14 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn(module_version("netlist_compare"), dlg.windowTitle())
         self.assertFalse(dlg.btn_ok.isEnabled())
         self.assertIn("orig", dlg.state_label.text())
+        self.assertIn("缺失", dlg.orig_badge.text())
+        self.assertIn("就绪", dlg.edit_badge.text())
+        self.assertIn("Netlist Compare", dlg.help_badge.toolTip())
 
         dlg.btn_refresh.click()
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.job, "2P43217A0")
+        self.assertIn("就绪", dlg.orig_badge.text())
         self.assertTrue(dlg.btn_ok.isEnabled())
         dlg.btn_ok.click()
         self.assertTrue(dlg.wait_for_idle())
@@ -529,6 +534,7 @@ class UiSmokeTests(unittest.TestCase):
         win = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
         dlg = win.dialog
         self.assertIn(module_version("slot_add_one"), dlg.windowTitle())
+        self.assertIn("shape=slot", dlg.help_badge.toolTip())
         self.assertTrue(dlg.wait_for_idle())
 
         # 默认只勾选含槽孔刀的层，预览跟随默认层
@@ -564,6 +570,8 @@ class UiSmokeTests(unittest.TestCase):
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
         self.assertIn(module_version("delete_dup_hole"), dlg.windowTitle())
+        self.assertEqual(dlg.warn_label.text(), "不可撤销")
+        self.assertIn("valor_dfm_nfpr", dlg.help_badge.toolTip())
         self.assertEqual(dlg._context.layers, ("1.txt", "f01"))
         # 默认一个都不勾选（删除重孔不可撤销，必须显式指定层）
         self.assertEqual(dlg.count_label.text(), "已选 0 / 2 层")
@@ -667,17 +675,18 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(seg.isEnabled())
         seg.close()
 
-    def test_dock_recent_tools_prefs_and_no_raw_critical_dialogs(self):
+    def test_dock_prefs_no_recent_card_and_no_raw_critical_dialogs(self):
+        from PyQt5.QtWidgets import QLabel
+
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {"APPDATA": tmp}):
-                payload = {"dock_side": "left", "group_collapsed": {"资料输出": True}, "recent_tools": ["output_dxf"]}
+                payload = {"dock_side": "left", "group_collapsed": {"资料输出": True}}
                 _save_dock_prefs(payload)
                 self.assertEqual(_load_dock_prefs(), payload)
 
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
-        dock.widget._record_recent("endhole")
-        self.assertEqual(dock.widget._recent_ids[0], "endhole")
-        self.assertLessEqual(len(dock.widget._recent_ids), 3)
+        self.assertFalse(hasattr(dock.widget, "recent_card"))
+        self.assertFalse(any("最近常用" in lbl.text() for lbl in dock.widget.findChildren(QLabel)))
 
         # 全仓 UI 窗体不允许残留裸 QMessageBox.critical（必须走 BaseToolDialog.show_error）
         ui_dir = ROOT / "src" / "xytd_cam" / "ui"
@@ -736,11 +745,10 @@ class UiSmokeTests(unittest.TestCase):
         finally:
             err.close()
 
-        # 3. Dock 折叠严格收拢至 44px，且折叠分组/更新常用不销毁重建卡片对象
+        # 3. Dock 折叠严格收拢至 44px，且折叠分组不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
         dock.widget._toggle_group("单只处理")
-        dock.widget._record_recent("output_gerber")
         self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
         expanded_w = dock.widget.width()
         dock.widget._set_collapsed(True)
@@ -980,6 +988,8 @@ class UiSmokeTests(unittest.TestCase):
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
         self.assertIn(module_version("line_check"), dlg.windowTitle())
+        self.assertIn("valor_analysis_signal", dlg.help_badge.toolTip())
+        self.assertIn("GTL", dlg.layer_help_badge.toolTip())
         self.assertEqual(len(dlg._context.layers), 12)
         self.assertEqual(dlg._context.layers[0], "GTL")
         # 只读检查，默认全选
@@ -1043,6 +1053,142 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(located[0].kind, "spacing")
         self.assertEqual(located[0].place.layer, "gtl")
         self.assertIn("gtl", dlg.status_label.text())
+
+    def test_line_check_prominent_alerts_for_empty_and_over_threshold(self):
+        from xytd_cam.ui.contracts import LineCheckContext, LineCheckResult
+
+        class _AlertLineCheckService:
+            def __init__(self) -> None:
+                self.ctx = LineCheckContext(
+                    "1S43579A0", "edit", ("orig", "edit"), ("gtl", "gbl"), empty_layers=("gbl",),
+                )
+                self.result = LineCheckResult(
+                    True, "edit", ("gtl", "gbl"),
+                    min_spacing="", min_width="2.500", min_width_count=13,
+                    empty_layers=("gbl",), spacing_threshold_mm="0.508",
+                    warning_banner="未检出 ≤ 0.508 mm 的不同网络间距（实际间距大于 0.508 mm 或仅单网络）；空层：gbl",
+                    warning_level="warn",
+                    message="edit：已检查 gtl、gbl",
+                )
+
+            def load_context(self, step=None):
+                return self.ctx
+
+            def run(self, request):
+                return self.result
+
+            def locate(self, request):
+                return None
+
+        svc = _AlertLineCheckService()
+        win = self._track(LineCheckWindow(svc))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        # 打开即见空层徽标与窗体内警示横幅
+        self.assertFalse(dlg._rows["gtl"].empty_badge.isVisibleTo(dlg))
+        self.assertTrue(dlg._rows["gbl"].empty_badge.isVisibleTo(dlg))
+        self.assertFalse(dlg.alert_banner.isHidden())
+        self.assertIn("gbl", dlg.alert_label.text())
+
+        # 超阈值未检出线距 + 内存读出 2.500 mm 线宽
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.spacing_value.text(), "> 0.508")
+        self.assertEqual(dlg.width_value.text(), "2.500")
+        self.assertEqual(dlg._spacing_tone, "warn")
+        self.assertEqual(dlg._width_tone, "normal")
+        self.assertFalse(dlg.alert_banner.isHidden())
+        self.assertIn("0.508 mm", dlg.alert_label.text())
+
+        # 全空层检查：双指标卡转红色“空层”，横幅切 danger
+        svc.result = LineCheckResult(
+            True, "edit", ("gtl", "gbl"),
+            empty_layers=("gtl", "gbl"),
+            warning_banner="所选线路层均为空层（gtl、gbl），无图元可检查",
+            warning_level="danger",
+            message="edit：所选线路层均为空层",
+        )
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.spacing_value.text(), "空层")
+        self.assertEqual(dlg.width_value.text(), "空层")
+        self.assertEqual((dlg._spacing_tone, dlg._width_tone), ("danger", "danger"))
+        self.assertEqual(dlg._alert_level, "danger")
+        self.assertFalse(dlg.alert_banner.isHidden())
+
+        # 无走线层（仅焊盘/铜皮）：线宽卡显示“无走线”琥珀态
+        svc.result = LineCheckResult(
+            True, "edit", ("gtl", "gbl"),
+            empty_layers=("gbl",), no_trace_layers=("gtl",),
+            spacing_threshold_mm="0.508",
+            warning_banner="所选层无走线图元（仅焊盘/铜皮），且 0.508 mm 阈值内无间距检出；空层：gbl",
+            warning_level="warn",
+            message="edit：已检查 gtl、gbl",
+        )
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.spacing_value.text(), "> 0.508")
+        self.assertEqual(dlg.width_value.text(), "无走线")
+        self.assertEqual((dlg._spacing_tone, dlg._width_tone), ("warn", "warn"))
+        dlg.on_theme_changed("dark")
+        dlg.on_theme_changed("light")
+
+    def test_line_check_locate_binds_step_and_closes_results_on_exit(self):
+        import threading
+        from xytd_cam.ui.contracts import (
+            LineCheckContext,
+            LineCheckLocateResult,
+            LineCheckPlace,
+            LineCheckResult,
+        )
+
+        closed = threading.Event()
+        recorded = {"locate": [], "close": []}
+
+        class _LocateCleanupService:
+            def load_context(self, step=None):
+                return LineCheckContext("1S43579A0", step or "edit", ("orig", "edit", "pnl"), ("gtl", "gbl"))
+
+            def run(self, request):
+                return LineCheckResult(
+                    True, request.step, tuple(request.layers),
+                    min_spacing="0.064", min_spacing_count=12,
+                    min_width="2.530", min_width_count=13,
+                    spacing_place=LineCheckPlace(
+                        "Circuit to circuit", "gtl", "10.0000", "20.0000",
+                        job=request.job, step=request.step, size_mm="0.064", span_mm="0.064",
+                    ),
+                    width_place=LineCheckPlace(
+                        "r99.611", "gtl", "12.0000", "15.0000",
+                        job=request.job, step=request.step, size_mm="2.530", span_mm="10.0000",
+                    ),
+                    message=f"{request.step}：已检查",
+                )
+
+            def locate(self, request):
+                recorded["locate"].append(request)
+                return LineCheckLocateResult(True, f"已在 {request.step} / {request.place.layer} 高亮定位")
+
+            def close_results(self, job="", step=""):
+                recorded["close"].append((job, step))
+                closed.set()
+
+        win = self._track(LineCheckWindow(_LocateCleanupService()))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        dlg._on_locate("spacing")
+        self.assertTrue(dlg.wait_for_idle())
+        dlg._on_locate("width")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual([(req.kind, req.job, req.step) for req in recorded["locate"]], [
+            ("spacing", "1S43579A0", "edit"),
+            ("width", "1S43579A0", "edit"),
+        ])
+        dlg.close()
+        self.assertTrue(closed.wait(timeout=2.0))
+        self.assertEqual(recorded["close"], [("1S43579A0", "edit")])
 
 
 if __name__ == "__main__":

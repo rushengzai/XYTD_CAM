@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, make_checkbox_badge, style_checkbox_badge
+from .base_dialog import BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge
 from .contracts import (
     DeleteDupHoleContext,
     DeleteDupHoleRequest,
@@ -40,15 +40,12 @@ __all__ = [
     "_PreviewDeleteDupHoleService",
 ]
 
-_RULE_TEXT = (
-    "口径：对所选钻孔层执行 Genesis DFM 检查表 `valor_dfm_nfpr`，"
-    "删除类型为 Duplicate（重复孔）的特征；钻孔类型含 PTH/NPTH/Via/PTH - Pressfit/Via - Laser/Via - Photo，"
-    "非钻孔图元不动，重复孔标记一并清除。"
+_RULE_TOOLTIP = (
+    "对所选钻孔层执行 Genesis DFM 检查表 valor_dfm_nfpr，删除类型为 Duplicate（重复孔）的特征；\n"
+    "钻孔类型含 PTH / NPTH / Via / PTH - Pressfit / Via - Laser / Via - Photo，\n"
+    "非钻孔图元不动，重复孔标记一并清除，执行后不留临时层。"
 )
-_WARN_TEXT = (
-    "此操作直接删除 STEP 内的重复孔图元，Genesis 侧没有撤销通道。"
-    "执行前请确认料号已备份或可重新出图；执行后不留任何临时层。"
-)
+_WARN_TOOLTIP = "直接删除 STEP 内的重复孔图元，Genesis 侧无撤销通道，执行前请确认料号已备份。"
 
 
 class _DupLayerRow(QFrame):
@@ -149,7 +146,7 @@ class _DeleteDupHoleDialog(BaseToolDialog):
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(680, 520, min_w=600, min_h=460)
+        self.finalize_window(640, 460, min_w=580, min_h=400)
         self._refresh_summary()
 
     # ---------- 布局 ----------
@@ -161,7 +158,7 @@ class _DeleteDupHoleDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "删除重孔",
-            "钻孔层内重复孔一键删除 · 不可撤销",
+            "DFM · Duplicate",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -186,21 +183,19 @@ class _DeleteDupHoleDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
-        rule = QLabel(_RULE_TEXT, card)
-        rule.setWordWrap(True)
-        rule.setProperty("role", "muted")
-        layout.addWidget(rule)
-
-        self.warn_label = QLabel(_WARN_TEXT, card)
-        self.warn_label.setWordWrap(True)
-        layout.addWidget(self.warn_label)
-
         top = QHBoxLayout()
+        top.setSpacing(6)
         title = QLabel("参与检查的钻孔层", card)
         title.setProperty("role", "sectionTitle")
+        self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
+        self.warn_label = QLabel("不可撤销", card)
+        self.warn_label.setProperty("badge", "warn")
+        self.warn_label.setToolTip(_WARN_TOOLTIP)
         self.count_label = QLabel("", card)
         self.count_label.setProperty("badge", "count")
         top.addWidget(title)
+        top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
+        top.addWidget(self.warn_label, 0, Qt.AlignVCenter)
         top.addStretch(1)
         top.addWidget(self.count_label, 0, Qt.AlignVCenter)
         layout.addLayout(top)
@@ -213,10 +208,6 @@ class _DeleteDupHoleDialog(BaseToolDialog):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(handler)
             quick.addWidget(btn)
-        self.select_hint = QLabel("点层名可切换该层是否参与（默认不勾选）", card)
-        self.select_hint.setProperty("role", "muted")
-        quick.addSpacing(4)
-        quick.addWidget(self.select_hint)
         quick.addStretch(1)
         layout.addLayout(quick)
 
@@ -295,10 +286,6 @@ class _DeleteDupHoleDialog(BaseToolDialog):
         total = len(self._context.layers)
         picked = len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
-        self.warn_label.setStyleSheet(
-            f"color: {COLORS.status_warn_fg}; font-size: {FONTS.small_size}px;"
-            "background: transparent; border: none;"
-        )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
         if self._context.error_message:

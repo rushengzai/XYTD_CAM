@@ -216,6 +216,17 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
     return box
 
 
+def make_help_badge(tooltip: str, parent: Optional[QWidget] = None) -> QLabel:
+    """创建统一的 18x18 圆形悬浮口径提示徽标（低频说明折入 ToolTip，不常驻占位）。"""
+    badge = QLabel("?", parent)
+    badge.setFixedSize(18, 18)
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setProperty("badge", "help")
+    badge.setCursor(QCursor(Qt.WhatsThisCursor))
+    badge.setToolTip(tooltip)
+    return badge
+
+
 def style_checkbox_badge(box: QLabel, checked: bool) -> None:
     """按勾选状态刷新复选框标签样式（使用抗锯齿矢量对勾保证光学居中）。"""
     if checked:

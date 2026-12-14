@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.slot_add_one import plan_increment
 
 from .base_dialog import (
-    BaseToolDialog, make_checkbox_badge, style_checkbox_badge,
+    BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge,
 )
 from .contracts import (
     SlotAddOneContext,
@@ -47,10 +47,10 @@ __all__ = [
     "plan_increment",
 ]
 
-_RULE_TEXT = (
-    "口径：只改 shape=slot 的槽孔刀，drill_size 末位 +1 µm（如 500 → 501），"
-    "finish_size 与其它刀具属性原样保留，层同时置 slots=yes；圆孔刀不动。"
-    "若 +1 后与同层已有刀径重复，整个操作中止、不写入任何层。"
+_RULE_TOOLTIP = (
+    "仅修改 shape=slot 的槽孔刀：drill_size 末位 +1 µm（如 500 → 501），\n"
+    "finish_size 及其它刀具属性不变，层同步置 slots=yes；圆孔刀不动。\n"
+    "若 +1 后与同层已有刀径冲突，整批中止不写入。"
 )
 
 
@@ -160,7 +160,7 @@ class _SlotAddOneDialog(BaseToolDialog):
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        self.finalize_window(820, 600, min_w=680, min_h=500)
+        self.finalize_window(780, 520, min_w=660, min_h=440)
         self._pick_initial_preview()
 
     # ---------- 布局 ----------
@@ -172,7 +172,7 @@ class _SlotAddOneDialog(BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "槽孔尾数+1",
-            "槽孔刀径末位 +1 µm · 只改 shape=slot",
+            "shape=slot · +1 µm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -246,17 +246,15 @@ class _SlotAddOneDialog(BaseToolDialog):
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
-        rule = QLabel(_RULE_TEXT, card)
-        rule.setWordWrap(True)
-        rule.setProperty("role", "muted")
-        layout.addWidget(rule)
-
         top = QHBoxLayout()
+        top.setSpacing(6)
         title = QLabel("刀具预览", card)
         title.setProperty("role", "sectionTitle")
+        self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
         self.preview_badge = QLabel("未选层", card)
         self.preview_badge.setProperty("badge", "count")
         top.addWidget(title)
+        top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
         top.addStretch(1)
         top.addWidget(self.preview_badge, 0, Qt.AlignVCenter)
         layout.addLayout(top)

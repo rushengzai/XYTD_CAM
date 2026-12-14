@@ -111,15 +111,21 @@ class EndholeTests(unittest.TestCase):
         self.assertEqual(calls, [
             call("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call("get_units"), call("units", type="mm"),
-            call("get_work_layer"), call("get_affect_layer"),
-            call("affected_layer", affected="no", mode="all"), call("work_layer", name="f01"),
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
+            call("clear_layers"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", number=1, name="f01", display="yes"),
+            call("work_layer", name="f01"),
             call("affected_layer", affected="yes", mode="single", name="f01"),
-            call("clear_layers"), call("display_layer", number=1, name="f01", display="yes"),
             call("cur_atr_reset"), call("cur_atr_set", attribute=".drill_first_last", option="last"),
             *(call("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
                    angle=0, x=f"{p.x:g}", y=f"{p.y:g}", ny=1, dy=0, polarity="positive", attributes="yes")
               for p in result.placements),
-            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="via"),
+            call("cur_atr_reset"),
+            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="via", display="yes", number=1),
+            call("work_layer", name="via"),
             call("affected_layer", affected="yes", mode="single", name="via"),
             call("affected_layer", affected="yes", mode="single", name="f01"), call("units", type="inch"),
         ])
@@ -151,8 +157,12 @@ class EndholeTests(unittest.TestCase):
         self.assertIn("19", result.message)
         self.assertIn("已确认写入 1 颗尾孔", result.message)
         self.assertEqual(self.genesis.units, "inch")
-        self.assertEqual(self.genesis.calls.com.call_args_list[-6:], [
-            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="via"),
+        self.assertEqual(self.genesis.calls.com.call_args_list[-8:], [
+            call("cur_atr_reset"),
+            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="no", mode="all"),
+            call("display_layer", name="via", display="yes", number=1),
+            call("work_layer", name="via"),
             call("affected_layer", affected="yes", mode="single", name="via"),
             call("affected_layer", affected="yes", mode="single", name="f01"), call("units", type="inch"),
         ])

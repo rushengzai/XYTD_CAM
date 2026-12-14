@@ -565,6 +565,7 @@ class LineCheckContext:
     steps: Tuple[str, ...] = field(default_factory=tuple)
     layers: Tuple[str, ...] = field(default_factory=tuple)
     error_message: str = ""
+    empty_layers: Tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def ready(self) -> bool:
@@ -587,6 +588,10 @@ class LineCheckPlace:
     x: str = ""                 # mm 文本
     y: str = ""
     index: int = 1              # 结果窗口里的测量序号（goto_measure）
+    job: str = ""
+    step: str = ""
+    size_mm: str = ""
+    span_mm: str = ""
 
     @property
     def ready(self) -> bool:
@@ -616,6 +621,11 @@ class LineCheckResult:
     message: str = ""
     spacing_place: LineCheckPlace = field(default_factory=LineCheckPlace)
     width_place: LineCheckPlace = field(default_factory=LineCheckPlace)
+    empty_layers: Tuple[str, ...] = field(default_factory=tuple)
+    no_trace_layers: Tuple[str, ...] = field(default_factory=tuple)
+    spacing_threshold_mm: str = ""
+    warning_banner: str = ""
+    warning_level: str = ""
 
 
 @dataclass(frozen=True)
@@ -625,6 +635,8 @@ class LineCheckLocateRequest:
     kind: str                       # "spacing" | "width"
     place: LineCheckPlace = field(default_factory=LineCheckPlace)
     index: int = 1                  # 结果窗口里的测量序号（预留翻看同分类其它位置）
+    job: str = ""
+    step: str = ""
 
 
 @dataclass(frozen=True)
@@ -639,6 +651,8 @@ class LineCheckServiceProtocol(Protocol):
     def run(self, request: LineCheckRequest) -> LineCheckResult: ...
 
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult: ...
+
+    def close_results(self, job: str = "", step: str = "") -> None: ...
 
 
 @dataclass(frozen=True)

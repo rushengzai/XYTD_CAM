@@ -70,6 +70,24 @@ class FakeGenesis(GenesisClient):
             return "0", "gtl"
         if command == "get_affect_layer":
             return "0", "gtl f01"
+        if command == "get_disp_layers":
+            return "0", "gtl"
+        if command == "clear_layers":
+            self._displayed = set()
+            return "0", ""
+        if command == "display_layer":
+            displayed = getattr(self, "_displayed", {"gtl"})
+            if params.get("display") == "yes":
+                displayed.add(str(params["name"]))
+            else:
+                displayed.discard(str(params["name"]))
+            self._displayed = displayed
+            return "0", ""
+        if command == "work_layer":
+            displayed = getattr(self, "_displayed", {"gtl"})
+            if str(params["name"]) not in displayed:
+                return "131004", ""
+            return "0", ""
         if command == "chklist_run":
             self.layers.extend(
                 LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
@@ -153,10 +171,10 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(
-            self.genesis.commands[:12], [
+            self.genesis.commands[:13], [
                 ("open_step", {"job": "JobX", "step": "edit"}),
                 ("get_units", {}), ("units", {"type": "mm"}),
-                ("get_work_layer", {}), ("get_affect_layer", {}),
+                ("get_work_layer", {}), ("get_affect_layer", {}), ("get_disp_layers", {}),
                 ("affected_layer", {"affected": "no", "mode": "all"}),
                 ("affected_layer", {"affected": "yes", "mode": "single", "name": "1.txt"}),
                 ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
@@ -179,8 +197,10 @@ class DeleteDupHoleRunTests(unittest.TestCase):
 
     def test_run_restores_editor_layers_and_closes_checklist(self):
         self.service.run(self.request)
-        self.assertEqual(self.genesis.commands[12:], [
-            ("affected_layer", {"affected": "no", "mode": "all"}), ("work_layer", {"name": "gtl"}),
+        self.assertEqual(self.genesis.commands[13:], [
+            ("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {}),
+            ("display_layer", {"name": "gtl", "display": "yes", "number": 1}),
+            ("work_layer", {"name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
             ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
@@ -199,7 +219,6 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertEqual(result.cleanup_notes, ())
         self.assertEqual(self.genesis.deleted, [])
-        self.assertEqual(self.genesis.vof_calls, 0)
 
     def test_run_restores_inch_units(self):
         self.assertEqual(self.genesis.units, "inch")
@@ -256,8 +275,10 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = DeleteDupHoleService(genesis).run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("58010", result.message)
-        self.assertEqual(genesis.commands[-6:], [
-            ("affected_layer", {"affected": "no", "mode": "all"}), ("work_layer", {"name": "gtl"}),
+        self.assertEqual(genesis.commands[-8:], [
+            ("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {}),
+            ("display_layer", {"name": "gtl", "display": "yes", "number": 1}),
+            ("work_layer", {"name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
             ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),

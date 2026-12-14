@@ -20,7 +20,7 @@
 | 10 | `netlist_recalc` | `step=<edit>, layer_list=, type=ref, display=bottom` | 载入 `edit` 参考网络 |
 | 11 | `netlist_compare` | 全部 filter 参数照录制固定（见 1.1），`display=yes` | 执行对比并由 Genesis 窗口高亮展示 |
 
-- 每个命令均走 `checked_com`：非 `0` 状态码立即中止；全程包裹在 `metric_units()` 中，退出自动恢复原单位。
+- 每个命令均走 `checked_com`，遇到非 `0` 状态码立即中止。
 - Step 名按大小写不敏感匹配 `STEPS_LIST` 并全程保留真实大小写名称（如 `ORIG` / `EDIT`）。
 
 ### 1.1 netlist_compare 固定参数
@@ -56,12 +56,12 @@
 
 | 类型 | 用例 |
 | :--- | :--- |
-| 命令链 | 16 条命令顺序与录制一致（含首次 `get_units` 与末尾单位恢复） |
+| 命令链 | 有 gko 时按上表发送 11 条原生命令，英寸模式下也无需绑定 Graphic Editor Step 组 |
 | 脚本直传 | `script_run.name` 为 NetList.LT.exe 且不含 `.csh`；`env1/2/3` 与 `params=netlist` 正确 |
 | ver 透传 | 输入 ver 时 `env3=ver=<ver>`；留空为 `ver=` |
 | 参数固定 | info 三条、matrix context=gko、recalc 的 step/type/display 四组合、ref_update 两组、compare 全部参数逐字 |
 | 守卫 | 缺 Step / 空 job 拦截且不发命令；中途命令失败中止 |
-| 上下文 | `metric_units` 恢复原单位；`load_context` 标记缺失 Step |
+| 上下文 | `load_context` 标记缺失 Step |
 
 ---
 

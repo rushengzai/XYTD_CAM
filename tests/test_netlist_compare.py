@@ -30,8 +30,7 @@ class _FakeGenesis(GenesisClient):
         if command == "get_units":
             return "0", self.units
         if command == "units":
-            self.units = params["type"]
-            return "0", ""
+            return "142001", "Graphic Editor Step group required"
         if self.fail_command == command:
             return "9", "forced failure"
         return "0", ""
@@ -50,11 +49,10 @@ class NetlistCompareCommandTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         names = self._names()
         expected = [
-            "get_units", "units",
             "open_entity", "matrix_layer_context", "matrix_page_close",
             "netlist_page_open", "netlist_recalc", "netlist_ref_update",
             "netlist_recalc", "netlist_ref_update", "netlist_recalc", "netlist_recalc",
-            "netlist_compare", "units",
+            "netlist_compare",
         ]
         self.assertEqual(names, expected)
         self.genesis.calls.com.assert_any_call(
@@ -110,9 +108,11 @@ class NetlistCompareCommandTests(unittest.TestCase):
         for value in expected.values():
             self.assertNotIn("PLACEHOLDER", str(value))
 
-    def test_units_restored_to_inch(self):
-        self.service.run(NetlistCompareRequest("2p43217a0"))
+    def test_runs_in_inch_mode_without_editor_unit_commands(self):
+        result = self.service.run(NetlistCompareRequest("2p43217a0"))
+        self.assertTrue(result.ok, result.message)
         self.assertEqual(self.genesis.units, "inch")
+        self.assertTrue({"get_units", "units"}.isdisjoint(self._names()))
 
     def test_missing_step_aborts_before_any_command(self):
         self.genesis.steps = ("orig",)

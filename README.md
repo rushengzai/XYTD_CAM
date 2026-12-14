@@ -4,22 +4,27 @@
 
 ---
 
-## 1. 当前状态与交付总览（V1.53）
+## 1. 当前状态与交付总览（V1.58）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.53`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V1.58`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
 | **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.53.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.58.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
-| **门禁与测试** | `tests/` 共 **501 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/Proxy/Protocol 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
+| **门禁与测试** | `tests/` 共 **529 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/Proxy/Protocol 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V1.58** | 2026-12-14 | **精简贴边侧栏移除「最近常用」+ 根治 DXF 导出后点「输出 GBR」必跳 `SET` 的日志组追踪缺陷（16 个业务模块与采集器保持原版不变）**：<br>1. **侧栏减法（[dock_window.py](src/xytd_cam/ui/dock_window.py)、[tokens.py](src/xytd_cam/ui/tokens.py)、[design.md](design.md)）**：彻底删除搜索框下方冗余的「最近常用」区块、对应胶囊样式与 `recent_tools` 持久化写入（兼容忽略并清理旧配置键）；<br>2. **根治 DXF → GBR 活动 Step 误跳 `SET`（[genesis_client.py](src/xytd_cam/core/genesis_client.py)）**：实机 `log-genflex*` 取证证实，DXF 轮廓预处理在 `pnl` 组（如 `group=5`）发出 `open_entity,name=set (5)` 时行尾括号记录的是发出方会话组；修复 `parse_active_step_from_log()` 不再用发出方 `group_id` 覆写 `open_groups[group_id]`，一律通过 `pending_opened` 等待后续 `set_group` 或目标组交互命令绑定，并同步修正有效组判断由 `> 0` 改为 `>= 0` 以完整支持 `group=0` 全生命周期；<br>3. **回归验收**：4 份历史触发跳变的实机日志全部回放验证返回 `pnl`；新增 4 项日志状态机与 `group=0` 回归用例并更新侧栏冒烟测试，测试总数 525 → **529 项**全绿。 |
+| **V1.57** | 2026-12-14 | **重构「线宽线距检查」底层 Step 绑定与可视化高亮定位引擎（`line_check` → `V1.13`；其余 15 模块与采集器保持原版不变）**：<br>1. **显式 Step 绑定四合一（[line_check.py](src/xytd_cam/modules/line_check.py)）**：`run()` 与 `locate()` 均以选定 Step 为唯一真相并显式执行 `open_step(job, step)`（`open_entity` + `AUX set_group`），彻底根治关窗/切步后 `gateway -> script_run` 落在残留组导致 `edit`/`pnl` 跨步张冠李戴；<br>2. **最小线宽一目了然**：解析 `L` 线段真实中点与图元长度；点「查看」先清杂层孤立目标线路层，调用 `filter_highlight` 高亮该层全部最小 D 码走线 + `sel_single_feat` 选中中点目标线，按线宽/线长自适应计算人眼舒适视野（`3×3 mm ~ 30×30 mm`）；<br>3. **最小线距原生箭标 + 无痕收尾**：检出线距时以 `chklist_res_close(mode=hide)` 隐藏结果窗但保活内存；点「查看」直接唤起 `chklist_res_show` + `sel_category` + `goto_measure` 绘制 Genesis 原生高亮箭标并拉至舒适视野（结果被手关时自动降级局部高亮兜底）；新增 `close_results` RPC 动作，关闭窗体时后台自动卸载结果并清高亮；<br>4. **回归验收**：补齐契约/RPC/Runner/前端联动与定位容错回归测试，测试总数 509 → **525 项**全绿。 |
+| **V1.56** | 2026-12-14 | **修复「线宽线距检查」第二阶段 `pp_spacing` 越界报错 `58006`（`line_check` → `V1.12`；其余 15 模块与采集器保持原版不变）**：<br>1. **对齐 Genesis `signal.erf` 硬上限（[line_check.py](src/xytd_cam/modules/line_check.py)）**：核实 `valor_analysis_signal` 的 `pp_spacing` 定义范围为 `0..20 mil`（`508 µm = 0.508 mm`），将第二阶段复测上限由 `2540` 修正为 **`508` µm（`0.508 mm`）**，消除 `$dml_act $58006 Floating parameter out of range`；<br>2. **`VOF/VON` 保护与优雅降级**：第二阶段 `chklist_cupd` 改由 `VOF` 保护并在 `finally` 恢复 `VON`（防极端自定义 ERF 上限更低时中断脚本管道引发连环 `[Errno 22]`）；若被 Genesis 拒绝则跳过二次 `chklist_run`，无损保留首轮 `0.254 mm` 阈值结果并正常收尾；<br>3. **界面与回归同步**：同步 [line_check_window.py](src/xytd_cam/ui/line_check_window.py) 口径说明与 `> 0.508` 预警断言，新增 `58006` 拒绝降级及 `VON` 异常回归测试，测试总数 507 → **509 项**全绿。 |
+| **V1.55** | 2026-12-14 | **根治网络对比/TGZ `units 142001` 报错 + 线宽线距检查免存盘实时取数、大间距自适应与醒目异常提示（`netlist_compare` → `V1.3`、`output_tgz` → `V1.5`、`line_check` → `V1.11`；其余 13 模块与采集器保持原版不变）**：<br>1. **根治 `COM units,type=mm status=142001`**：移除未绑定 Graphic Editor Step 组的 [netlist_compare.py](src/xytd_cam/modules/netlist_compare.py) 与 [output_tgz.py](src/xytd_cam/modules/output_tgz.py) 中多余的 `metric_units()` 编辑器单位切换，避免在 `inch` 状态下向非图形会话发 `COM units` 触发 `$edt_cres $142001 Internal error`；<br>2. **线宽线距实时内存读图元与两阶段自适应间距（[line_check.py](src/xytd_cam/modules/line_check.py)）**：改用 `DO_INFO -t layer -d FEATURES`（`units=inch`）免存盘直接读取内存图元（解决未保存时磁盘 `features` 为 0 字节导致漏读粗线 D 码的问题），并实时探测空层与无走线层（全空层直接短路跳过 DFM）；线距检测默认 `0.254 mm` 保持密板极速，非空层首轮五类间距全 0 时自动放大至 `2.540 mm` 复测并跳过无意义空分类快照；<br>3. **线宽线距窗体内醒目警示（[line_check_window.py](src/xytd_cam/ui/line_check_window.py)）**：左卡空层直接标注琥珀色 `空层` 徽标；右卡顶部新增高对比琥珀/红色警示横幅（`status_warn` / `status_danger`），双指标卡按语义分别呈现 `空层`、`无走线`、`> 2.540` 或异常红态（支持浅/深双主题实时联动）；<br>4. **回归验收**：补齐 `142001` 防回归、内存图元解析、全空短路、两阶段放大、RPC 契约往返与前端醒目提示单测，测试总数 502 → **507 项**全绿。 |
+| **V1.54** | 2026-12-14 | **根治 `work_layer 131004` 实机报错与断管 + 5 个新功能窗体按 `design.md` 重新排版（`delete_dup_hole` → `V1.6`、`gold_area` → `V1.9`、`line_check` → `V1.10`、`netlist_compare` → `V1.2`、`slot_add_one` → `V1.2`、`add_mark_smt` → `V1.7`、`endhole` → `V1.7`；其余 9 模块与采集器保持原版不变）**：<br>1. **根治 `work_layer 131004` 及 `VON` 次生 `[Errno 22]` 断管**：`GenesisClient` 补充读取 `get_disp_layers()`，`preserve_editor_state()` 退出时先恢复原显示层（槽位 1..4，确保原 `work_layer` 已显示）再还原工作层与影响层，并在清理/还原期间以 `VOF`/`VON` 防护避免非致命状态码中断脚本管道；`isolated_layer_scope(..., work_layer=...)` 在切换工作层前强制先 `display_layer(..., display="yes")`；同步修正 `add_mark_smt` 与 `endhole` 中 `clear_layers` 与隔离作用域顺序冲突；<br>2. **5 个新功能窗体精简重排（对齐 [design.md](design.md)）**：在 `tokens.py` / `base_dialog.py` 新增通用 `?` 圆形悬浮提示徽标（`make_help_badge`）与铜琥珀 `warn` 警示徽标；移除「删除重孔」「沉镀金面积计算」「线宽线距检查」「网络对比」「槽孔尾数+1」5 窗体的常驻大段口径说明、裸露 Markdown 符号与重复表单行，统一折入标题旁 `?` 悬浮提示，精简顶栏副标题杜绝长料号截断；<br>3. **回归与实机渲染验收**：新增 Genesis `131004` 严格状态机回归测试与 5 窗体浅/深双主题 PyQt5 零截断几何校验，测试总数 501 → **502 项**全绿。 |
 | **V1.53** | 2026-12-14 | **全仓图层隔离收口（Phase 2）与高危选区写命令 AST 静态门禁（`makedwg` → `V1.10`、`output_dxf` → `V1.10`、`fengbian_2l/4l` → `V1.4`、`align_frame` → `V1.8`、`stretch_edge` → `V1.5`；其余 10 模块与采集器保持原版不变）**：<br>1. **剩余 5 个模块全量接入 `isolated_layer_scope` / `preserve_editor_state`**：`fengbian`、`align_frame`、`stretch_edge`（保留预选框且退出还原现场）、`makedwg`（保留生成后停留 `<STEP>-dwg` 体验，内部临时变换全受隔离）与 `output_dxf`（同步修复 `edit` 轮廓预处理 `sel_cut_data` 此前缺少 `affected_layer` 隔离的隐患）；<br>2. **高危选区写命令 AST 门禁上线**：[scripts/check_release.py](scripts/check_release.py) 新增过程内 AST 静态守卫，强制所有 `sel_cut_data` / `sel_delete` / `sel_line2pad` / `sel_transform` 调用必须位于 `with ...isolated_layer_scope(...)` 作用域内，从静态编译期永久阻断全局影响层状态泄露；<br>3. **回归验收**：补齐 5 模块现场还原测试与 AST 违规夹具单测，测试总数 499 → **501 项**全绿，9 项发版门禁全部通过。 |
 | **V1.52** | 2026-12-14 | **统一编辑器图层状态隔离与现场恢复原语（Phase 1：`gold_area` → `V1.8`、`delete_dup_hole` → `V1.5`、`endhole` → `V1.6`、`add_mark_smt` → `V1.6`；其余 12 模块与采集器保持原版不变）**：<br>1. **`GenesisClient` 新增统一隔离原语**：依据 `C:\genesis\e105\all\helps\line\editor` 核验的 `get_work_layer` / `get_affect_layer` 命令，新增 `get_editor_layer_state()`、`preserve_editor_state()` 与 `isolated_layer_scope()`；支持进入前快照、前导清场隔离、退出时清选并还原工程师原工作层与影响层，遇 `GenesisCommunicationError` 断管短路防连环 `[Errno 22]` 且绝不覆盖主异常；<br>2. **首批 4 个高危写/选中模块迁移**：`gold_area`（删掉手写隔离样板与强制切回 `gtl`，删除临时层后恢复现场）、`delete_dup_hole`、`endhole`、`add_mark_smt` 统一接入新原语，保护现场原有工作层与影响层；<br>3. **发布门禁与回归加固**：`check_release.py` 扩展至 8 项静态适应度函数（含 `core/` `hiddenimports` 同步、`README.md` 死链检查、Runner/Proxy/Protocol 契约一致性与 Win7/Genesis AST 守卫）；新增 11 项原语与现场恢复回归测试，测试总数 488 → **499 项**，门禁 9/9 通过。 |
 | **V1.51** | 2026-12-14 | **V1.50 分支融合合入主支 + 全链路代码审查加固（`gold_area` → `V1.7`、`netlist_compare` → `V1.1`、`line_check` → `V1.9`、`slot_add_one` → `V1.1`、`delete_dup_hole` → `V1.4`、`output_drl` → `V1.10`、`endhole` → `V1.5`；其余 9 模块与采集器保持原版不变）**：<br>1. **消除高危回归与外部脚本强依赖**：清除 `rpc_bridge.py` 撤销 `.csh` 包装后残留的 60s–600s 响应轮询循环并收敛 `_GoldAreaProxy`/`_SlotAddOneProxy` 接口面；`netlist_compare` 彻底去壳改为纯原生 Genesis 命令链（移除 `script_run NetList.LT.exe` 与硬编码 `info_csh.9208`，无 `gko` 层自动跳过、补齐 `load_context(step=None)` 与前端缺 Step 拦截/刷新）；<br>2. **后端边界与多盘符加固**：`gold_area.py` 的 `sel_cut_data` 隔离复位改用 `try...finally` 强保护；`line_check.py` 改用 `genesis_roots()` 动态解析临时目录（兼容非 C 盘 Genesis）、校验 `chklist_run` 非零状态码并按运行 `stamp` 精准清理；`gold_area`/`line_check`/`slot_add_one`/`delete_dup_hole`/`netlist_compare` 统一大小写不敏感匹配并保留 `STEPS_LIST` 原始大小写名称；`output_drl.py` 前置删重孔去重矩阵查询与多余 `open_step`；<br>3. **前端体验与双主题统一**：`BaseToolDialog` 新增公共 `sync_step_combo()`，融合并推广至 `gold_area`/`slot_add_one`/`delete_dup_hole`/`line_check` 顶栏刷新（切新工单同步更新 `STEP` 列表、同工单留步、`gold_area` 缺层不自动弹必败错）；补齐 `endhole`/`slot_add_one`/`delete_dup_hole`/`line_check` 深浅主题实时换肤刷新；<br>4. **门禁与回归补全**：剔除临时文件 `.tmp_probe2.py`；`check_release.py` 循环导入检查扩至 10 对；`test_rpc_codec.py` 覆盖 16 模块全部 62 个 DTO；`test_liquid_theme.py` 纳入全部新增窗体联动验证，测试总数 467 → **477 项**。 |
@@ -83,17 +88,17 @@
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.10`** | 默认 0 选中、顶栏支持切换 STEP 与一键刷新；临时变换受 `isolated_layer_scope` 保护，生成 `<STEP>-dwg` 后立即释放 Genesis 控制权并展开「导出单体图 DXF」区，可在 Genesis 自由调整后多次导出并自动归档至 `<版本>\DWG` | [makedwg.md](specs/makedwg.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.5`** | 非模态读取当前工作层预选闭合线段框（支持顶栏一键刷新重拉新选区）；自动贴边/手动指定边，免保存实时读取异形 `Profile` 或参考层最边缘，经 `isolated_layer_scope` 保留预选并还原现场，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单只处理 | **线宽线距检查** | `line_check` | **`V1.9`** | 在 Genesis 当前打开界面只读执行（不切步）；可选层固定为 GTL / GBL / L2~L11（默认全选）；跑 `valor_analysis_signal` 取 5 类间距最小（排除同网络）+ 全线路层 D 码最小线宽，支持「位置查看栏」一键驱动 Genesis 切层缩放定位，自适应非 C 盘临时目录、跑完自动关闭结果窗并按运行标识精准清理 | [line_check.md](specs/line_check.md) |
-| 单只处理 | **网络对比** | `netlist_compare` | **`V1.1`** | 使用纯原生 Genesis COM 命令（零外部脚本依赖）对比 **orig ↔ edit** 网络并打开 Genesis Netlist Compare 窗口展示结果；有 `gko` 时自动置 `misc`、无 `gko` 自动跳过；前端支持缺 Step 拦截与顶栏一键刷新 | [netlist_compare.md](specs/netlist_compare.md) |
-| 钻孔处理 | **槽孔尾数+1** | `slot_add_one` | **`V1.1`** | 逐层勾选钻孔层、点层名预览该层刀具；只把 `shape=slot` 的槽孔刀 `drill_size` 末位 +1 µm（`finish_size` 与其它属性原样保留，层置 `slots=yes`），圆孔刀不动；撞车即整体中止并写后复核，支持顶栏刷新同步 Step 列表与双主题联动 | [slot_add_one.md](specs/slot_add_one.md) |
-| 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.5`** | 列当前料号全部钻孔层（矩阵 `layer_type=drill`）并**逐层勾选**参与范围（**默认全不勾**，需显式指定）、二次确认；驱动 DFM 检查表 `valor_dfm_nfpr` 删除重复孔，结束后关闭检查表、通过 `isolated_layer_scope` 还原原工作层与影响层并删除 `+++` 临时层，零残留、不可撤销 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
-| SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.6`** | 顶栏支持切换 STEP 与一键刷新；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复编辑器现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
+| 单只处理 | **线宽线距检查** | `line_check` | **`V1.13`** | 显式绑定顶栏所选 STEP 只读执行（杜绝 `edit`/`pnl` 错位）；可选层固定为 GTL / GBL / L2~L11（自动标记 `空层`）；免存盘实时读内存 `DO_INFO FEATURES` 统计最小线宽，线距默认 `0.254 mm`、无检出放大至 `0.508 mm`（20 mil）复测；点「查看」孤立该层并用 D 码高亮 / DFM 原生箭标 + 自适应人眼视野定位，关窗自动卸载清理 | [line_check.md](specs/line_check.md) |
+| 单只处理 | **网络对比** | `netlist_compare` | **`V1.3`** | 使用纯原生 Genesis COM 命令（零外部脚本与多余单位切换依赖）对比 **orig ↔ edit** 网络并打开 Genesis Netlist Compare 窗口展示结果；有 `gko` 时自动置 `misc`、无 `gko` 自动跳过；紧凑 `orig ↔ edit` 就绪徽标与缺 Step 拦截 | [netlist_compare.md](specs/netlist_compare.md) |
+| 钻孔处理 | **槽孔尾数+1** | `slot_add_one` | **`V1.2`** | 逐层勾选钻孔层、点层名预览该层刀具；只把 `shape=slot` 的槽孔刀 `drill_size` 末位 +1 µm（`finish_size` 与其它属性原样保留，层置 `slots=yes`），圆孔刀不动；撞车即整体中止并写后复核，口径折入 `?` 悬浮提示 | [slot_add_one.md](specs/slot_add_one.md) |
+| 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.6`** | 列当前料号全部钻孔层（矩阵 `layer_type=drill`）并**逐层勾选**参与范围（**默认全不勾**，需显式指定）、二次确认；驱动 DFM 检查表 `valor_dfm_nfpr` 删除重复孔，结束后关闭检查表、通过 `preserve_editor_state` 还原显示/工作/影响层并删除 `+++` 临时层，零残留、不可撤销 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
+| SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.7`** | 顶栏支持切换 STEP 与一键刷新；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复编辑器显示/工作/影响层现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | PNL处理 | **2 层封边** | `fengbian_2l` | **`V1.4`** | **就绪一键直跑**（后台极速 RPC 零弹窗）；经 `preserve_editor_state`/`isolated_layer_scope` 平铺 `t/b` 反向合并至 `gtl/gbl` 并还原现场；缺层时弹出非模态状态诊断窗 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.4`** | **就绪一键直跑**；经 `preserve_editor_state`/`isolated_layer_scope` 平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出非模态诊断窗 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **模板框对齐** | `align_frame` | **`V1.8`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；自动对齐 `mk` 模板框高度，联动填入规格文字并打散顶边 `-FK` 文字转焊盘，竖线重绘与文字处理受 `isolated_layer_scope` 保护并还原现场 | [align_frame.md](specs/align_frame.md) |
-| PNL处理 | **加尾孔** | `endhole` | **`V1.6`** | 目标钻孔层采用仅列 DRILL 属性层的平铺单选（支持深浅双主题联动）；默认不预选层、支持顶栏刷新；选层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔并在退出后还原原工作层与影响层 | [endhole.md](specs/endhole.md) |
-| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.8`** | 顶栏支持切换 STEP 与刷新同步、默认 PNL（兼容大写 Step 名）；`ct→ct-`、`cb→cb-` 拍平后经 `isolated_layer_scope` **各填一次实心铜**（**只改 CT/CB、绝不碰 GTL/GBL**）再跑 `exposed_area`；算完零残留删层并恢复原工作层/影响层，`dm²` 主值 + `mm²` 副值可划选与一键复制；缺 `gtl/ct/gbl/cb` 静默卡片提示不弹必败错 | [gold_area.md](specs/gold_area.md) |
-| 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.4`** | 全量 `tar_gzip` ODB++ 归档，支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
+| PNL处理 | **加尾孔** | `endhole` | **`V1.7`** | 目标钻孔层采用仅列 DRILL 属性层的平铺单选（支持深浅双主题联动）；默认不预选层、支持顶栏刷新；选层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔并在退出后还原显示/工作/影响层 | [endhole.md](specs/endhole.md) |
+| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.9`** | 顶栏支持切换 STEP 与刷新同步、默认 PNL（兼容大写 Step 名）；`ct→ct-`、`cb→cb-` 拍平后经 `isolated_layer_scope` **各填一次实心铜**（**只改 CT/CB、绝不碰 GTL/GBL**）再跑 `exposed_area`；算完零残留删层并恢复原显示/工作/影响层，紧凑数据卡呈现 `dm²` 主值 + `mm²` 副值与 `?` 悬浮口径 | [gold_area.md](specs/gold_area.md) |
+| 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.5`** | 全量 `tar_gzip` ODB++ 归档（纯 Job 级命令不触碰编辑器单位），支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
 | 资料输出 | **DXF 输出** | `output_dxf` | **`V1.10`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持旋转/翻转从属 Step 自动源步预处理与同步、轮廓预处理与非 1:1 实体涨缩全受 `isolated_layer_scope` 保护并还原现场、自动分拣至 `<版本>\JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料输出 | **输出 GBR** | `output_gerber` | **`V2.0`** | 默认 0 选中；内置常用涨缩 `0.9998/0.9995` 一键按钮、默认开启的**导出前网络检测门禁**、旋转/翻转从属 Step 自动同步与**自动分拣**；检出开/短路后保留 Genesis 高亮页且不锁死 Genesis | [output_gerber.md](specs/output_gerber.md) |
 | 资料输出 | **钻带输出** | `output_drl` | **`V1.10`** | 默认 0 选中、**仅显示钻孔属性图层**；**导出前只对已勾选的钻孔层，在 `edit`、`pnl` 各跑一遍删除重孔（失败即中止）**，再自动同步旋转/翻转从属 Step，调用 `lt_excellon` 输出 Excellon `.DRL`，支持自动分拣与分段角度切换 | [output_drl.md](specs/output_drl.md) |
@@ -144,9 +149,9 @@ D:\XYTD_CAM/
 │   ├── core/                          # genesis_client / gateway_client / rpc_codec / rpc_bridge / export_sorter / logging_utils
 │   ├── modules/                       # 16 个工艺服务 + dock / installer / recorder（零 GUI 后端）
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / 18 个窗体
-├── tests/                             # 26 组自动化测试（共 501 项用例）
+├── tests/                             # 26 组自动化测试（共 529 项用例）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.53.exe       # 单文件分发安装包
+    ├── XYTD_CAM_Setup_V1.58.exe       # 单文件分发安装包
     ├── XYTD_Recorder_V1.4.exe         # 独立免安装 Trace 采集器
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -161,7 +166,7 @@ D:\XYTD_CAM/
 # 0. 按锁文件还原开发环境
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（501 项）与架构适应度门禁
+# 1. 运行全量单元测试（529 项）与架构适应度门禁
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 py -3.8 scripts/check_release.py
@@ -206,13 +211,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V1.53.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.58.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V1.53.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V1.58.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

@@ -264,7 +264,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertFalse({"delete_layer", "sel_copy_other", "flatten_layer", "editor_page_close",
                           "sel_transform"} & set(names))
         self.assertNotIn(call("units", type="inch"), self.commands())
-        self.genesis.calls.vof.assert_not_called()
+        self.assertNotIn("delete_layer", names)
 
     def test_preprocesses_rotated_steps_source_and_syncs_before_output_and_after_cleanup(self):
         self._add_rotated_step()

@@ -84,7 +84,8 @@ class RunnerTests(unittest.TestCase):
             ("line_check", app_runner.LineCheckService, "",
              dto.LineCheckRequest(job, step, ("GTL",)),
              {"locate": (dto.LineCheckLocateRequest(
-                 "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),)}),
+                 "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),),
+              "close_results": (job, step)}),
             ("netlist_compare", app_runner.NetlistCompareService, "",
              dto.NetlistCompareRequest(job), {}),
         )

@@ -194,12 +194,11 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
         cleanup_errors: List[str],
     ) -> Iterator[None]:
         com = self._client.checked_com
+        com("clear_layers")
         with self._client.isolated_layer_scope(
             target.layer_name, work_layer=target.layer_name, clear_selection=False, restore_state=False,
             errors=cleanup_errors,
         ):
-            com("clear_layers")
-            com("display_layer", number=1, name=target.layer_name, display="yes")
             com("cur_atr_reset")
 
             for symbol, points in (

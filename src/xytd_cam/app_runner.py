@@ -57,7 +57,7 @@ _TOOLS = {
     "netlist_compare": _Tool(NetlistCompareService, _RUN_ACTIONS),
     "slot_add_one": _Tool(SlotAddOneService, ("load_context", "load_tools", "apply")),
     "delete_dup_hole": _Tool(DeleteDupHoleService, _RUN_ACTIONS),
-    "line_check": _Tool(LineCheckService, (*_RUN_ACTIONS, "locate")),
+    "line_check": _Tool(LineCheckService, (*_RUN_ACTIONS, "locate", "close_results")),
 }
 
 
