@@ -20,8 +20,9 @@ from xytd_cam.ui.contracts import InstallRequest
 
 class _InstallerArguments(argparse.ArgumentParser):
     def _print_message(self, message, file=None):
-        if file is not None or sys.stderr is not None:
-            super()._print_message(message, file)
+        if file is None and sys.stderr is None:
+            return
+        super()._print_message(message, file)
 
 
 def _prepare_gui_runtime():
@@ -40,8 +41,8 @@ def _prepare_gui_runtime():
                 raise ValueError("安装包内的 Qt 运行库路径无效。")
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with payload.open(entry) as src, target.open("xb") as dst:
-                    shutil.copyfileobj(src, dst)
+                with payload.open(entry) as source, target.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
     return os.add_dll_directory(str(root / "PyQt5/Qt5/bin")) if os.name == "nt" else None
 
 
@@ -57,25 +58,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.silent:
         if not args.install_dir or not args.genesis_dir:
             parser.error("--silent 需要 --install-dir 和 --genesis-dir")
-        service, req = InstallerService(), InstallRequest(args.install_dir, args.genesis_dir)
-        res = service.uninstall(req) if args.uninstall else service.install(req)
-        out = sys.stdout if res.ok else sys.stderr
-        if out is not None:
-            print(res.message, file=out)
-        return 0 if res.ok else 1
+        service = InstallerService()
+        request = InstallRequest(args.install_dir, args.genesis_dir)
+        result = service.uninstall(request) if args.uninstall else service.install(request)
+        output = sys.stdout if result.ok else sys.stderr
+        if output is not None:
+            print(result.message, file=output)
+        return 0 if result.ok else 1
     if args.uninstall or args.install_dir is not None or args.genesis_dir is not None:
         parser.error("--uninstall、--install-dir 和 --genesis-dir 需要 --silent")
+
     with ExitStack() as scope:
         directory = _prepare_gui_runtime()
         if directory is not None:
             scope.enter_context(directory)
-        from xytd_cam.ui.installer_window import InstallerWindow
-        if args.preview:
-            from xytd_cam.ui.preview import _PreviewInstallerService
-            service = _PreviewInstallerService()
-        else:
-            service = InstallerService()
-        InstallerWindow(service).show_modal()
+        from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
+
+        InstallerWindow(_PreviewInstallerService() if args.preview else InstallerService()).show()
     return 0
 
 

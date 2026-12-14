@@ -4,22 +4,23 @@
 
 ---
 
-## 1. 当前状态与交付总览（V2.0）
+## 1. 当前状态与交付总览（V2.1）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V2.0`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V2.1`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.5`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
 | **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.0.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.1.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.5.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
-| **门禁与测试** | `tests/` 共 **523 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
+| **门禁与测试** | `tests/` 共 **540 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V2.1** | 2026-12-14 | 保留 V2.0 后端的全部性能优化与架构整理，前端恢复 V1.58 原生护眼松绿 QSS 界面及暗夜松林深色主题。 |
 | **V2.0** | 2026-12-14 | **全栈架构瘦身与运行性能大幅提速（前端源码压至 `5,668` 行 / `-54.5%`，18 窗体双向换肤提速 `5.4–8.4×`，发版门禁提速至 `2.3 s`）**：<br>1. **原生极速主题引擎（[window_utils.py](src/xytd_cam/ui/window_utils.py)、[base_dialog.py](src/xytd_cam/ui/base_dialog.py)、[liquid_theme.py](src/xytd_cam/ui/liquid_theme.py)）**：以 `_WorkbenchStyle(QProxyStyle("Fusion"))` + `QPalette` + `_StyledLabel` 替代运行时 12.8 KB QSS 全量重排，18 窗体打开态深浅双主题切换由 `394 ms` 降至 `47–73 ms`；<br>2. **前端基座收敛与缺陷根治**：抽取 `LayerSelectCard`、`LayerSelectRow`、`hbox`/`vbox`、`finish_tool`、`exec_service`/`exec_export` 等公共原语并统一 18 个窗体；修复无 `search` 的选层卡空指针、`EndholeWindow` 顶栏刷新未重读工单与钻孔层、忙态未锁 `btn_common_scale` 与选层控件，以及 `_PreviewDockService` 子类继承兼容；<br>3. **后端核心与构建提速**：统一工具注册与按需服务加载，封边合并为单次 RPC，钻孔预览复用刀具表，线宽检查增强直方图与实时图元回退，加速日志/矩阵解析与并行门禁检查；<br>4. **测试与门禁验收**：精简 UI 冒烟与双主题测试至 `778` 行并补齐 3 项回归断言；全量 **523 项单元测试**、`check_release.py --check-dist` 与全量产物打包通过（实体高分屏视觉复核与在线 Genesis 真机联调待现场复测）。 |
 | **V1.58** | 2026-12-14 | **精简贴边侧栏移除「最近常用」+ 根治 DXF 导出后点「输出 GBR」必跳 `SET` 的日志组追踪缺陷（16 个业务模块与采集器保持原版不变）**：<br>1. **侧栏减法（[dock_window.py](src/xytd_cam/ui/dock_window.py)、[tokens.py](src/xytd_cam/ui/tokens.py)、[design.md](design.md)）**：彻底删除搜索框下方冗余的「最近常用」区块、对应胶囊样式与 `recent_tools` 持久化写入（兼容忽略并清理旧配置键）；<br>2. **根治 DXF → GBR 活动 Step 误跳 `SET`（[genesis_client.py](src/xytd_cam/core/genesis_client.py)）**：实机 `log-genflex*` 取证证实，DXF 轮廓预处理在 `pnl` 组（如 `group=5`）发出 `open_entity,name=set (5)` 时行尾括号记录的是发出方会话组；修复 `parse_active_step_from_log()` 不再用发出方 `group_id` 覆写 `open_groups[group_id]`，一律通过 `pending_opened` 等待后续 `set_group` 或目标组交互命令绑定，并同步修正有效组判断由 `> 0` 改为 `>= 0` 以完整支持 `group=0` 全生命周期；<br>3. **回归验收**：4 份历史触发跳变的实机日志全部回放验证返回 `pnl`；新增 4 项日志状态机与 `group=0` 回归用例并更新侧栏冒烟测试，测试总数 525 → **529 项**全绿。 |
 | **V1.57** | 2026-12-14 | **重构「线宽线距检查」底层 Step 绑定与可视化高亮定位引擎（`line_check` → `V1.13`；其余 15 模块与采集器保持原版不变）**：<br>1. **显式 Step 绑定四合一（[line_check.py](src/xytd_cam/modules/line_check.py)）**：`run()` 与 `locate()` 均以选定 Step 为唯一真相并显式执行 `open_step(job, step)`（`open_entity` + `AUX set_group`），彻底根治关窗/切步后 `gateway -> script_run` 落在残留组导致 `edit`/`pnl` 跨步张冠李戴；<br>2. **最小线宽一目了然**：解析 `L` 线段真实中点与图元长度；点「查看」先清杂层孤立目标线路层，调用 `filter_highlight` 高亮该层全部最小 D 码走线 + `sel_single_feat` 选中中点目标线，按线宽/线长自适应计算人眼舒适视野（`3×3 mm ~ 30×30 mm`）；<br>3. **最小线距原生箭标 + 无痕收尾**：检出线距时以 `chklist_res_close(mode=hide)` 隐藏结果窗但保活内存；点「查看」直接唤起 `chklist_res_show` + `sel_category` + `goto_measure` 绘制 Genesis 原生高亮箭标并拉至舒适视野（结果被手关时自动降级局部高亮兜底）；新增 `close_results` RPC 动作，关闭窗体时后台自动卸载结果并清高亮；<br>4. **回归验收**：补齐契约/RPC/Runner/前端联动与定位容错回归测试，测试总数 509 → **525 项**全绿。 |
@@ -165,7 +166,7 @@ D:\XYTD_CAM/
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / 18 个窗体
 ├── tests/                             # 27 组自动化测试（共 532 项用例）
 └── dist/
-    ├── XYTD_CAM_Setup_V2.0.exe       # 单文件分发安装包
+    ├── XYTD_CAM_Setup_V2.1.exe       # 单文件分发安装包
     ├── XYTD_Recorder_V1.5.exe         # 独立免安装 Trace 采集器
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -180,7 +181,7 @@ D:\XYTD_CAM/
 # 0. 按锁文件还原开发环境
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（532 项）与架构适应度门禁
+# 1. 运行全量单元测试（540 项）与架构适应度门禁
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 py -3.8 scripts/check_release.py
@@ -225,13 +226,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V2.0.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V2.1.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V2.0.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V2.1.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径
