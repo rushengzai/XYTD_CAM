@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import EditorFake
+else:
+    from fakes import EditorFake
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     CHECKLIST,
@@ -31,7 +34,7 @@ from xytd_cam.ui.contracts import (
 _SIGNAL = "signal"
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(EditorFake):
     """只实现在线宽线距检查用到的协议面：矩阵、Step 列表、检查表与报告导出。"""
 
     def __init__(self, report_dir: Path) -> None:
@@ -75,15 +78,6 @@ class FakeGenesis(GenesisClient):
         self.deleted = []
 
     # --- 读取面 ---
-    def get_active_context(self):
-        return "JobX", "edit"
-
-    def list_steps(self, job):
-        return self.steps
-
-    def list_layers(self, job):
-        return tuple(self.layers)
-
     def do_info(self, args, units="mm"):
         return {}
 
@@ -93,9 +87,6 @@ class FakeGenesis(GenesisClient):
         if layer not in self.layer_features:
             raise RuntimeError("实时图元查询不可用")
         return self.layer_features[layer]
-
-    def open_step(self, job, step):
-        self.commands.append(("open_step", {"job": job, "step": step}))
 
     def vof(self):
         self.commands.append(("VOF", {}))
@@ -481,6 +472,11 @@ class HistogramTests(unittest.TestCase):
         query.assert_called_once_with("j", "s", "gtl")
         self.assertEqual(data["gtl"].min_symbol, "r2")
         self.assertTrue(data["gtl"].x_mm)
+
+    def test_missing_histogram_symbol_recomputes_from_feature_records(self):
+        summary = lc._LayerFeatures(1, 1, "0.051", "r2", 1, "", "")
+        data = lc._locate_histogram_minimum("#L 0 0 1 1 r3 P 0", summary)
+        self.assertEqual((data.min_symbol, data.min_count), ("r3", 1))
 
     def test_malformed_histogram_falls_back_to_live_geometry(self):
         with patch.object(lc, "_histogram", side_effect=ValueError):

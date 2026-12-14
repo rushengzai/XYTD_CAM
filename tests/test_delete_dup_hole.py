@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import unittest
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import EditorFake
+else:
+    from fakes import EditorFake
 from xytd_cam.modules.delete_dup_hole import (
     CHECKLIST,
     DFM_PARAMS,
@@ -18,7 +21,7 @@ _SIGNAL = "signal"
 _DRILL = "drill"
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(EditorFake):
     """只实现删除重孔用到的协议面：矩阵、Step 列表、DFM 检查表与图层删除。"""
 
     def __init__(self) -> None:
@@ -38,15 +41,6 @@ class FakeGenesis(GenesisClient):
         self.vof_calls = 0
 
     # --- 读取面 ---
-    def get_active_context(self):
-        return "JobX", "edit"
-
-    def list_steps(self, job):
-        return self.steps
-
-    def list_layers(self, job):
-        return tuple(self.layers)
-
     def open_step(self, job, step):
         if self.open_error:
             raise RuntimeError(self.open_error)

@@ -79,7 +79,7 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
     if prefix is None:
         return ""
     same_prefix = sorted(
-        (item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
+        (item for item in entries if item[0].name.startswith(prefix) and _genesis_log_prefix(item[0].name) == prefix),
         key=lambda item: item[1],
     )
     chunks: List[str] = []
@@ -98,16 +98,18 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
 
 
 def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
-    match = re.search(r"\((-?\d+)\)\s*$", body)
+    match = _GROUP.search(body)
     group_id = int(match.group(1)) if match else -1
     head = body[:match.start()] if match else body
     head = head.strip()
     if not head:
         return None
-    name = re.split(r"[,\s]", head, maxsplit=1)[0]
+    name = _NAME.split(head, maxsplit=1)[0]
     if not name:
         return None
     params: Dict[str, str] = {}
+    if name not in ("open_entity", "set_group", "close_job"):
+        return name, group_id, params
     for part in head.split(",")[1:]:
         key, separator, value = part.partition("=")
         if separator:
@@ -115,7 +117,9 @@ def _parse_command_body(body: str) -> Optional[Tuple[str, int, Dict[str, str]]]:
     return name, group_id, params
 
 
-_COMMAND = re.compile(r"^\*{11}COMMAND[^\n]*\n\s*([^\r\n]+)", re.M)
+_GROUP = re.compile(r"\((-?\d+)\)\s*$")
+_NAME = re.compile(r"[,\s]")
+_COMMAND = re.compile(re.escape("***********COMMAND") + r"[^\n]*\n\s*([^\r\n]+)")
 _WORD = re.compile(r"""'([^']*)'|"([^"]*)"|([^\s'"]+)""")
 
 
@@ -143,6 +147,8 @@ def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
     last_active: Optional[Tuple[str, str]] = None
 
     for event in _COMMAND.finditer(text):
+        if event.start() and text[event.start() - 1] not in "\r\n":
+            continue
         parsed = _parse_command_body(event[1])
         if parsed is None:
             continue

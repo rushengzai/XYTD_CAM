@@ -2,34 +2,19 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QSizePolicy,
-    QSpinBox,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from xytd_cam.modules.align_frame import replace_spec_text
 
 from .base_dialog import BaseToolDialog, ToggleOptionRow
-from .contracts import (
-    AlignFrameContext,
-    AlignFrameLine,
-    AlignFrameRequest,
-    AlignFrameResult,
-)
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .contracts import AlignFrameContext, AlignFrameRequest, AlignFrameResult
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 _DEFAULT_SPEC_TEMPLATE = "0*0*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
 

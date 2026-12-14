@@ -202,6 +202,19 @@ class FengbianTests(unittest.TestCase):
         self.assertEqual(context.missing_layers, ("l3",))
         self.assertEqual([pair.temp_layer for pair in context.pairs], ["t++", "2++", "3++", "b++"])
 
+    def test_run_if_ready_only_writes_when_complete(self):
+        with patch.object(self.client, "get_active_context", return_value=("JobX", "pnl")):
+            service = FengbianService(self.client, "4l")
+            self.transport.layers.remove("l3")
+            context, result = service.run_if_ready()
+            self.assertEqual(context.missing_layers, ("l3",))
+            self.assertIsNone(result)
+            self.assertFalse(self.transport.operations())
+            self.transport.layers.add("l3")
+            context, result = service.run_if_ready()
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual(self.transport.operations().count("COM sel_delete"), 1)
+
     def test_invalid_mode_is_rejected_before_genesis_calls(self):
         with self.assertRaises(ValueError):
             FengbianService(self.client, "3l")

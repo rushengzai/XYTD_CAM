@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QShortcut,
@@ -336,7 +337,7 @@ class LayerSelectCard(QFrame):
                 self.search = QLineEdit(self)
                 self.search.setPlaceholderText("筛选层名…")
                 self.search.setClearButtonEnabled(True)
-                self.search.textChanged.connect(search)
+                self.search.textChanged.connect(self.filter_rows)
                 filters.addWidget(self.search, 1)
             for label, handler in actions:
                 button = QPushButton(label, self)
@@ -363,6 +364,30 @@ class LayerSelectCard(QFrame):
             self.empty.setWordWrap(True)
             self.empty.hide()
             layout.addWidget(self.empty, 1)
+
+    def populate(self, layers, factory):
+        self.layers.clear()
+        self.items = []
+        rows = {}
+        for layer in layers:
+            row = rows[layer.name] = factory(layer)
+            item = QListWidgetItem(self.layers)
+            item.setSizeHint(row.sizeHint())
+            self.layers.setItemWidget(item, row)
+            self.items.append((layer.name.lower(), item))
+        self.filter_rows(self.search.text())
+        return rows
+
+    def filter_rows(self, text):
+        keyword = text.strip().lower()
+        found = False
+        for name, item in self.items:
+            visible = keyword in name
+            if item.isHidden() == visible:
+                item.setHidden(not visible)
+            found |= visible
+        self.layers.setVisible(found)
+        self.empty.setVisible(not found)
 
     def insert_hint(self, hint):
         layout = self.layout()
@@ -822,6 +847,18 @@ class BaseToolDialog(QDialog):
         bring_to_front(self, keep_on_top=False)
         return self.exec_()
 
+    def _update_count(self):
+        count = len(self._selected)
+        self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        badge = "countActive" if count else "count"
+        if badge != self.count_label.property("badge"):
+            self.count_label.setProperty("badge", badge)
+            self.count_label.style().unpolish(self.count_label)
+            self.count_label.style().polish(self.count_label)
+        if not self._busy:
+            self.btn_ok.setEnabled(count > 0)
+            self.status_label.clear()
+
     def set_busy_controls(self, busy, *controls):
         self._busy = busy
         for control in controls:
@@ -1136,19 +1173,20 @@ class BaseToolDialog(QDialog):
             max_w = max(min_w, preferred_w)
             max_h = max(480, preferred_h or 640)
 
-        w = min(preferred_w, max_w)
+        self.ensurePolished()
+        w = min(max(preferred_w, self.minimumSizeHint().width()), max_w)
         self.setMinimumWidth(min(min_w, w))
 
         if auto_height:
             self.resize(w, 100)
             if self.layout() is not None:
                 self.layout().activate()
-            hint_h = self.sizeHint().height() + 8
+            hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height()) + SPACING.sm
             h = min(max(hint_h, min_h), max_h)
             self.setMinimumHeight(min(h, max_h))
             self.resize(w, h)
         else:
-            target_h = preferred_h or 600
+            target_h = max(preferred_h or 600, self.minimumSizeHint().height() + SPACING.sm)
             h = min(target_h, max_h)
             floor_h = min(min_h or 480, h)
             self.setMinimumHeight(floor_h)
@@ -1201,4 +1239,8 @@ class BaseToolDialog(QDialog):
         super().showEvent(event)
         if not self._brought_once:
             self._brought_once = True
-            QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
+            QTimer.singleShot(0, self._activate_window)
+
+    def _activate_window(self):
+        if self.isVisible():
+            bring_to_front(self, keep_on_top=self._pinned)

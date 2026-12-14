@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import os
-import sys
-import time
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Optional
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
@@ -26,15 +23,9 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog
-from .contracts import (
-    RecorderContext,
-    RecorderExportRequest,
-    RecorderExportResult,
-    RecorderNote,
-    RecorderSnapshot,
-)
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
-from .window_utils import bring_to_front, ensure_qt_app, load_logo_pixmap, set_window_topmost
+from .contracts import RecorderContext, RecorderExportRequest, RecorderExportResult, RecorderSnapshot
+from .tokens import COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
+from .window_utils import ensure_qt_app, load_logo_pixmap, set_window_topmost
 
 def _format_duration(seconds: int) -> str:
     sec = max(0, int(seconds))

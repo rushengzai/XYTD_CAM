@@ -2,34 +2,19 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.modules.gold_area import format_area_pair
 
 from .base_dialog import CopyButton
 from .base_dialog import BaseToolDialog, make_help_badge
-from .contracts import (
-    GoldAreaContext,
-    GoldAreaRequest,
-    GoldAreaResult,
-    LayerMeta,
-)
+from .contracts import GoldAreaContext, GoldAreaRequest, GoldAreaResult
 from .tokens import COLORS, FONTS, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .window_utils import ensure_qt_app
 
 _RULE_TOOLTIP = (
     "口径：在目标 Step 将 ct/cb 填铜拍平为 ct-/cb-，\n"

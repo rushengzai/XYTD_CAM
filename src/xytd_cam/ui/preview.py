@@ -293,7 +293,9 @@ class _PreviewEndholeService:
             LayerMeta("gtl", "board", "signal", "top"),
             LayerMeta("gbl", "board", "signal", "bottom"),
         )
-        return EndholeContext("2S42823A0", "pnl", ("edit", "set", "pnl"), layers)
+        tables = tuple((item.name, self.load_tools("2S42823A0", "pnl", item.name))
+                       for item in layers if item.layer_type == "drill")
+        return EndholeContext("2S42823A0", "pnl", ("edit", "set", "pnl"), layers, tools_by_layer=tables)
 
     def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
         if drill_layer == "pth":
@@ -334,6 +336,12 @@ class _PreviewFengbianService:
             FengbianLayerStatus("b", "b++", "gbl", True, not self._simulate_missing),
         )
         return FengbianContext("2S43456A0", "PNL", "2l", "2 层封边", pairs)
+
+    def run_if_ready(self):
+        context = self.load_context()
+        if context.missing_layers:
+            return context, None
+        return context, self.run(FengbianRequest(context.job, context.step, context.mode))
 
     def run(self, request: FengbianRequest) -> FengbianResult:
         return FengbianResult(
@@ -760,8 +768,10 @@ class _PreviewSlotAddOneService:
 
     def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
         layers = (SlotLayerInfo("f01", 3, 1), SlotLayerInfo("1.txt", 1, 0), SlotLayerInfo("pth", 2, 0))
-        return SlotAddOneContext("2P43217A0", (step or "edit").strip() or "edit",
-                                 ("edit", "set", "pnl"), layers, ("f01",))
+        target = (step or "edit").strip() or "edit"
+        tables = tuple((item.name, self.load_tools("2P43217A0", target, item.name)) for item in layers)
+        return SlotAddOneContext("2P43217A0", target, ("edit", "set", "pnl"), layers, ("f01",),
+                                 tools_by_layer=tables)
 
     def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
         if layer == "f01":

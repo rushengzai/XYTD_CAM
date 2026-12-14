@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QSize, Qt
@@ -24,22 +22,10 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import (
-    BaseToolDialog,
-    SegmentedControl,
-    make_checkbox_badge,
-    make_scale_spin,
-    style_checkbox_badge,
-)
-from .contracts import (
-    EndholeContext,
-    EndholePlacement,
-    EndholeRequest,
-    EndholeResult,
-    LayerMeta,
-)
-from .tokens import BRAND_NAME, COLORS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .base_dialog import BaseToolDialog, SegmentedControl, make_scale_spin
+from .contracts import EndholeContext, EndholeRequest, EndholeResult, LayerMeta
+from .tokens import SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 class _DrillLayerRow(LayerSelectRow):
     """DRILL 钻孔层单选行（制程指示条 + 勾选框 + 层名 + 选中态）。"""

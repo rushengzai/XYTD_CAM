@@ -152,6 +152,20 @@ class RpcCodecTests(unittest.TestCase):
         place = decoded.place
         self.assertEqual((place.job, place.step, place.size_mm, place.span_mm), ("", "", "", ""))
 
+    def test_legacy_and_nested_tool_fields(self):
+        for value, name in ((dto.LineCheckResult(True, "edit"), "report_path"),
+                            (dto.NetlistCompareRequest("job"), "ver")):
+            data = encode_value(value)
+            data["fields"][name] = "old"
+            self.assertEqual(decode_value(data), value)
+        context = dto.EndholeContext("job", "pnl", tools_by_layer=(("f01", (120.0, 300.0)),))
+        self.assertEqual(decode_value(encode_value(context)), context)
+        for pair in (("f01",), ("f01", (True,)), (1, (300,))):
+            data = encode_value(context)
+            data["fields"]["tools_by_layer"] = encode_value((pair,))
+            with self.assertRaises(ValueError):
+                decode_value(data)
+
     def test_line_check_proxy_forwards_close_results(self):
         bridge = Mock()
         proxy = create_rpc_service("line_check", bridge)

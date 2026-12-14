@@ -307,7 +307,9 @@ def apply_app_theme_stylesheet(app: QApplication, theme: Optional[str] = None) -
     """按指定主题（或当前活跃主题）即时刷新全局 QApplication 样式表与矢量箭头。"""
     theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
     arrows = ensure_qss_arrow_icons(theme_key)
-    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows, theme=theme_key))
+    stylesheet = build_app_stylesheet(compute_ui_scale(), arrows=arrows, theme=theme_key)
+    if app.styleSheet() != stylesheet:
+        app.setStyleSheet(stylesheet)
     return theme_key
 
 

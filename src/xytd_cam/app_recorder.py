@@ -24,11 +24,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         with single_instance_guard(_MUTEX_NAME, _WINDOW_TITLE) as first:
             if not first:
                 return 0
-            from xytd_cam.ui.preview import _PreviewRecorderService
             from xytd_cam.ui.recorder_window import RecorderWindow
 
             args = sys.argv[1:] if argv is None else argv
-            RecorderWindow(_PreviewRecorderService() if "--preview" in args else RecorderService()).show_modal()
+            if "--preview" in args:
+                from xytd_cam.ui.preview import _PreviewRecorderService
+                service = _PreviewRecorderService()
+            else:
+                service = RecorderService()
+            RecorderWindow(service).show_modal()
             return 0
     except Exception as exc:
         logging.getLogger(__name__).exception("Genesis 需求采集器启动失败")

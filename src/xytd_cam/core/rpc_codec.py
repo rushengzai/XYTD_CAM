@@ -62,6 +62,10 @@ def _decode_dataclass(data: dict) -> object:
     if data.keys() != {"__dc__", "fields"} or type(payload) is not dict:
         raise ValueError(f"{name} 的 RPC 字段格式错误。")
 
+    # V1.58 之前的信封可能带有这两个已停用的字符串字段。
+    legacy = {"LineCheckResult": "report_path", "NetlistCompareRequest": "ver"}.get(name)
+    if legacy in payload and type(payload[legacy]) is str:
+        payload = {key: value for key, value in payload.items() if key != legacy}
     cls_fields = fields(cls)
     field_names = {field.name for field in cls_fields}
     if payload.keys() - field_names:

@@ -2,31 +2,15 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .base_dialog import BaseToolDialog
-from .contracts import (
-    FengbianContext,
-    FengbianLayerStatus,
-    FengbianRequest,
-    FengbianResult,
-)
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .contracts import FengbianContext, FengbianRequest, FengbianResult
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 class FengbianWindow(BaseToolDialog):
     """2 层 / 4 层封边状态窗体：仅展示层映射检查与缺失诊断，绝不压缩裁切。"""

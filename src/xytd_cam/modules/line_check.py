@@ -1,23 +1,4 @@
-"""线宽线距检查（单只处理 · 对标录制 `valor_analysis_signal` 检查表）。
-
-口径与实机录制逐条对齐（`specs/line_check.md`）：
-
-`DO_INFO -d FEATURES` 逐层读内存图元 → `chklist_single(action=valor_analysis_signal)` →
-`chklist_erf(erf=Outer (Mils))` →
-`chklist_cupd(pp_layer=<所选层>;…)` → `chklist_run(area=profile)` →
-`chklist_res_show`（先打开结果窗口）→
-`chklist_report_cat` + `chklist_res_snapshot` 逐分类取数 → `chklist_res_close` → `chklist_close`。
-
-取数口径（现场定稿）：
-- 最小线距：结果窗口 5 个间距分类的第一处测量取最小值，同网络间距不计入。
-- 最小线宽：**全部线路层**（GTL/GBL/L2~L11）特征直方图 Lines List 的最小 D 码，
-  跨层取最小；与窗口显示值一致（features 里的符号名已是补偿后的值）。
-
-**只读检查**：不修改任何图元。检出线距时隐藏窗口并保留测量结果，供定位时重新显示。
-
-层范围：只处理 `GTL`、`GBL`、`L2`~`L11` 这类线路层（现场口径），
-`pp_layer` 用分号列表直接写层名（Genesis 层过滤器语法 `comp;sold;il1;il2`）。
-"""
+"""按线路层直方图取最小线宽，使用实时图元定位。线距只比较五类异网络测量结果。"""
 
 from __future__ import annotations
 
@@ -390,6 +371,18 @@ def _feature_records(text: str) -> Iterator[Tuple[str, List[str]]]:
         kind = token[1:] if token.startswith("#") else token
         if kind in ("L", "A", "P", "S", "T"):
             yield kind, fields
+
+
+def _locate_histogram_minimum(text: str, summary: _LayerFeatures) -> _LayerFeatures:
+    """直方图已完成计数，只需第一处可定位的同符号走线。"""
+    for kind, fields in _feature_records(text):
+        column = _SYMBOL_FIELD.get(kind)
+        if column is None or len(fields) <= column or fields[column] != summary.min_symbol:
+            continue
+        x, y, span = _feature_position(kind, fields[1:column])
+        if x and y:
+            return summary._replace(x_mm=x, y_mm=y, span_mm=span)
+    return _parse_live_features(text)
 
 
 def _parse_live_features(text: str) -> _LayerFeatures:
@@ -968,7 +961,8 @@ class LineCheckService:
                 break
             pending.remove(best)
             try:
-                results[best] = _parse_live_features(self._query_layer_features(job, step, best))
+                text = self._query_layer_features(job, step, best)
+                results[best] = _locate_histogram_minimum(text, results[best])
             except (OSError, RuntimeError, ValueError):
                 logger.warning("未取得 %s 的最小线宽位置", best, exc_info=True)
         return results

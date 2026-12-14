@@ -2,31 +2,17 @@
 
 from __future__ import annotations
 
-import os
-import sys
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
+    QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
     QWidget,
 )
 
-from xytd_cam.modules.slot_add_one import plan_increment
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import (
-    BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge,
-)
+from .base_dialog import BaseToolDialog, make_help_badge
 from .contracts import (
     SlotAddOneContext,
     SlotAddOneRequest,
@@ -34,8 +20,8 @@ from .contracts import (
     SlotLayerInfo,
     SlotTool,
 )
-from .tokens import COLORS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 _RULE_TOOLTIP = (
     "仅修改 shape=slot 的槽孔刀：drill_size 末位 +1 µm（如 500 → 501），\n"

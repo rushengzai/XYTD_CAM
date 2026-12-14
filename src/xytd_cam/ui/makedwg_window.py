@@ -2,33 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, List, Optional, Set
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import (
-    BaseToolDialog,
-    make_checkbox_badge,
-    make_layer_type_badge,
-    style_checkbox_badge,
-)
+from .base_dialog import BaseToolDialog, make_layer_type_badge
 from .contracts import (
     LayerMeta,
     MakeDwgContext,
@@ -38,8 +21,8 @@ from .contracts import (
     MakeDwgResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import APP_TITLE_MAKEDWG, BRAND_NAME, COLORS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import APP_TITLE_MAKEDWG, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 class _LayerRowWidget(LayerSelectRow):
     """单行图层勾选控件（含左侧松绿选中/悬停激活竖条）。"""
@@ -168,33 +151,21 @@ class MakeDwgWindow(BaseToolDialog):
                 ("清空", self._clear_selection),
             ),
             empty="未匹配到符合条件的图层",
-            search=self._rebuild_layer_list,
+            search=True,
         )
         self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
+        self._layer_card = card
         self.search_input, self._filter_btns = card.search, card.buttons
         return card
 
     def _rebuild_layer_list(self) -> None:
-        keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._row_widgets.clear()
-
-        for layer in self._layers:
-            if keyword and keyword not in layer.name.lower():
-                continue
-            row_widget = _LayerRowWidget(
+        def make_row(layer):
+            return _LayerRowWidget(
                 layer, layer.name in self._selected, self._toggle_layer, self.layer_list
             )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row_widget.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row_widget)
-            self._row_widgets[layer.name] = row_widget
 
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setVisible(not has_rows)
-        self._update_count_state()
+        self._row_widgets = self._layer_card.populate(self._layers, make_row)
+        self._update_count()
 
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._row_widgets.values():
@@ -210,7 +181,7 @@ class MakeDwgWindow(BaseToolDialog):
         widget = self._row_widgets.get(name)
         if widget is not None:
             widget.set_checked(name in self._selected)
-        self._update_count_state()
+        self._update_count()
 
     def _apply_selection(self, predicate) -> None:
         if self._busy:
@@ -218,7 +189,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
         for name, widget in self._row_widgets.items():
             widget.set_checked(name in self._selected)
-        self._update_count_state()
+        self._update_count()
 
     def _select_board_layers(self) -> None:
         self._apply_selection(lambda layer: layer.context.lower() == "board")
@@ -231,17 +202,6 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _layer: False)
-
-    def _update_count_state(self) -> None:
-        count = len(self._selected)
-        self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
-        if self.btn_ok is not None and not self._busy:
-            self.btn_ok.setEnabled(count > 0)
-        if not self._busy:
-            self.status_label.setText("")
 
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step

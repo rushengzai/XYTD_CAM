@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from xytd_cam.modules.add_mark_smt import calculate_corners
@@ -39,8 +27,8 @@ from .contracts import (
     MarkSmtCorner,
     MarkSmtLayerTarget,
 )
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 _DEFAULT_EDGE_X = 2.5
 _DEFAULT_EDGE_Y = 2.5

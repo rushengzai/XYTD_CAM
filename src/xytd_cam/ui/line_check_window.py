@@ -2,38 +2,23 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import threading
 from typing import Any, Dict, Optional, Set, Tuple
 
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
+    QApplication, QFrame, QHBoxLayout, QLabel, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout,
     QWidget,
 )
 
 from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, StatusBanner
-from .base_dialog import BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge
+from .base_dialog import BaseToolDialog, make_help_badge
 from .contracts import (
-    LineCheckContext,
-    LineCheckLocateRequest,
-    LineCheckLocateResult,
-    LineCheckPlace,
-    LineCheckRequest,
-    LineCheckResult,
+    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult,
 )
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .window_utils import ensure_qt_app
 
 _RULE_TOOLTIP = (
     "按顶栏选定 STEP 显式绑定并只读执行信号层分析检查表 valor_analysis_signal（ERF：Outer (Mils)）：\n"

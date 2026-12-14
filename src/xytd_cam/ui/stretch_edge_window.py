@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
@@ -22,14 +20,9 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, SegmentedControl
-from .contracts import (
-    LayerMeta,
-    StretchEdgeContext,
-    StretchEdgeRequest,
-    StretchEdgeResult,
-)
+from .contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .window_utils import ensure_qt_app
 
 _EDGE_BUTTONS: Tuple[Tuple[str, str], ...] = (
     ("top", "上"),

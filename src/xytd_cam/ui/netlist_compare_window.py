@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtCore import Qt
@@ -22,7 +20,7 @@ from xytd_cam.ui.contracts import (
     NetlistCompareResult,
 )
 from xytd_cam.ui.tokens import COLORS, FONTS, SPACING, module_version
-from xytd_cam.ui.window_utils import bring_to_front, ensure_qt_app
+from xytd_cam.ui.window_utils import ensure_qt_app
 
 from .base_dialog import BaseToolDialog, make_help_badge
 

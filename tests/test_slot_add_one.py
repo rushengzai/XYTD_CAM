@@ -3,7 +3,10 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .fakes import EditorFake
+else:
+    from fakes import EditorFake
 from xytd_cam.modules.slot_add_one import (
     SlotAddOneService,
     bump_drill_size,
@@ -25,7 +28,7 @@ def _tool(shape: str, drill: int, finish: int = 0, type_: str = "plated",
     }
 
 
-class FakeGenesis(GenesisClient):
+class FakeGenesis(EditorFake):
     """按 Genesis 刀具表语义模拟 info 回显与 tools_tab_* 写入。"""
 
     def __init__(self) -> None:
@@ -45,17 +48,8 @@ class FakeGenesis(GenesisClient):
         self.ignore_set = False
 
     # --- 读取面 ---
-    def get_active_context(self):
-        return "JobX", "edit"
-
-    def list_steps(self, job):
-        return self.steps
-
     def list_layers(self, job):
         return self.layers
-
-    def open_step(self, job, step):
-        self.commands.append(("open_step", {"job": job, "step": step}))
 
     def do_info(self, args: str, units="mm"):
         layer = args.split("-e ")[1].split(" ")[0].split("/")[-1]
@@ -165,6 +159,7 @@ class SlotAddOneServiceTests(unittest.TestCase):
         self.assertEqual([info.name for info in context.layers], ["f01", "1.txt"])
         self.assertEqual([(info.tool_count, info.slot_count) for info in context.layers], [(3, 1), (1, 0)])
         self.assertEqual(context.default_layers, ("f01",))
+        self.assertEqual(dict(context.tools_by_layer)["f01"], self.service.load_tools("JobX", "edit", "f01"))
         self.assertTrue(context.ready)
 
     def test_context_rejects_unknown_step(self):

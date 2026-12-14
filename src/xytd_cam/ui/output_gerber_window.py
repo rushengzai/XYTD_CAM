@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from xytd_cam.modules.output_gerber import (
@@ -31,26 +19,14 @@ from xytd_cam.modules.output_gerber import (
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
 from .base_dialog import (
-    BaseToolDialog,
-    ToggleOptionRow,
-    is_solder_mask_layer,
-    make_checkbox_badge,
-    make_layer_type_badge,
-    make_scale_spin,
-    style_checkbox_badge,
+    BaseToolDialog, ToggleOptionRow, is_solder_mask_layer, make_layer_type_badge, make_scale_spin,
 )
 from .contracts import (
-    GerberLayerOption,
-    LayerMeta,
-    NetlistCompareReport,
-    NetlistMismatchGroup,
-    OutputGerberContext,
-    OutputGerberRequest,
-    OutputGerberResult,
+    GerberLayerOption, LayerMeta, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 _MAX_DIALOG_MISMATCH_LINES = 16
 
@@ -239,9 +215,10 @@ class OutputGerberWindow(BaseToolDialog):
                 ("清空", self._clear_selection),
             ),
             empty="未匹配到符合条件的图层",
-            search=self._rebuild_layer_list,
+            search=True,
         )
         self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
+        self._layer_card = card
         self.search_input, self._filter_btns = card.search, card.buttons
         return card
 
@@ -445,13 +422,8 @@ class OutputGerberWindow(BaseToolDialog):
             self.prefix_input.setText(default_prefix)
 
     def _rebuild_layer_list(self) -> None:
-        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._rows.clear()
-        for layer in self._layers:
-            if kw and kw not in layer.name.lower():
-                continue
-            row = _GerberLayerRow(
+        def make_row(layer):
+            return _GerberLayerRow(
                 layer,
                 layer.name in self._selected,
                 self._options[layer.name],
@@ -461,14 +433,8 @@ class OutputGerberWindow(BaseToolDialog):
                 self._toggle_polarity,
                 self.layer_list,
             )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[layer.name] = row
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setVisible(not has_rows)
+
+        self._rows = self._layer_card.populate(self._layers, make_row)
         self._update_count()
 
     def _refresh_row(self, name: str) -> None:
@@ -607,17 +573,6 @@ class OutputGerberWindow(BaseToolDialog):
 
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
-
-    def _update_count(self) -> None:
-        count = len(self._selected)
-        self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
-        if self.btn_ok is not None and not self._busy:
-            self.btn_ok.setEnabled(count > 0)
-        if not self._busy:
-            self.status_label.setText("")
 
     def get_selected_options(self) -> Tuple[GerberLayerOption, ...]:
         global_sx = round(float(self.x_scale_spin.value()), 4)

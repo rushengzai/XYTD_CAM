@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Optional
 
 from PyQt5.QtWidgets import (
@@ -23,8 +21,8 @@ from .contracts import (
     OutputTgzResult,
 )
 from .export_widgets import OutputDirCard, format_file_size
-from .tokens import BRAND_NAME, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .tokens import SPACING, module_version
+from .window_utils import ensure_qt_app
 
 # 兼容旧引用别名
 _ToggleOptionRow = ToggleOptionRow

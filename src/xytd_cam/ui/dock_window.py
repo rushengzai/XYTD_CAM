@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 import time
 from collections import OrderedDict
@@ -26,14 +25,12 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 
 from .add_mark_smt_window import AddMarkSmtWindow
 from .align_frame_window import AlignFrameWindow
 from .contracts import (
     DockLaunchResult,
     DockToolItem,
-    FengbianRequest,
     GenesisConnectionStatus,
 )
 from .endhole_window import EndholeWindow
@@ -666,12 +663,7 @@ class DockWindow(QWidget):
                 service = self._service.create_tool_service(tool.tool_id)
                 res = None
                 if tool.tool_id in ("fengbian_2l", "fengbian_4l"):
-                    if hasattr(service, "run_if_ready"):
-                        context, res = service.run_if_ready()
-                    else:
-                        context = service.load_context()
-                        if not context.missing_layers:
-                            res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                    context, res = service.run_if_ready()
                 else:
                     context = service.load_context()
                 if res is not None:

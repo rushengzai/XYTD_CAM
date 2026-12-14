@@ -291,13 +291,15 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._current_layer(), "pth")
         self.assertTrue(dlg._layer_rows["pth"]._checked)
         self.assertFalse(dlg._layer_rows["f01"]._checked)
-        # 再点 f01 → 切换到 f01，pth 取消（异步刀径加载会置 busy，测试里先复位）
-        dlg._set_busy(False)
+        self.assertFalse(dlg._busy)
+        self.assertEqual(dlg._tool_sizes, (300, 500, 1000))
+        dlg._service.load_tools = mock.Mock(side_effect=AssertionError("首屏选层不应再发 RPC"))
         dlg._on_select_layer("f01")
         self.assertEqual(dlg._current_layer(), "f01")
         self.assertTrue(dlg._layer_rows["f01"]._checked)
         self.assertFalse(dlg._layer_rows["pth"]._checked)
         self.assertEqual(dlg._build_request().drill_layer, "f01")
+        dlg._service.load_tools.assert_not_called()
 
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()
@@ -316,7 +318,9 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg.layer_list.count(), len(expected_order))
 
         dlg.search_input.setText("fr4")
-        self.assertEqual(dlg.layer_list.count(), 1)
+        visible = [dlg.layer_list.itemWidget(dlg.layer_list.item(i)).name
+                   for i in range(dlg.layer_list.count()) if not dlg.layer_list.item(i).isHidden()]
+        self.assertEqual(visible, ["fr4-b"])
         dlg._toggle_layer("fr4-b")
         dlg.search_input.setText("")
         dlg._toggle_layer("gtl")
@@ -547,7 +551,9 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("→ 501 µm", rows)
 
         # 勾选/取消按层独立生效，并切换该层刀具预览
+        dlg._service.load_tools = mock.Mock(side_effect=AssertionError("首屏选层不应再发 RPC"))
         dlg._on_toggle_layer("pth")
+        dlg._service.load_tools.assert_not_called()
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._selected_layers(), ("f01", "pth"))
         self.assertEqual(dlg._preview_layer, "pth")
@@ -775,7 +781,8 @@ class UiSmokeTests(unittest.TestCase):
         # 5. 搜索无匹配显示空态提示，修改导出参数自动隐藏过期成功横幅
         gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
         gbr.dialog.search_input.setText("not_exist_layer_xyz")
-        self.assertEqual(gbr.dialog.layer_list.count(), 0)
+        listing = gbr.dialog.layer_list
+        self.assertTrue(all(listing.item(i).isHidden() for i in range(listing.count())))
         self.assertFalse(gbr.dialog.empty_label.isHidden())
         gbr.dialog.show_result_banner("导出成功", "D:/job/")
         self.assertFalse(gbr.dialog.result_card.isHidden())

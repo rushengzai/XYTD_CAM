@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ast
 import os
 import re
@@ -426,14 +427,38 @@ def check_runner_no_qt(root: Path) -> CheckResult:
 
 
 def check_unit_tests(root: Path) -> CheckResult:
-    try:
-        proc = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], root, timeout=600)
-    except subprocess.TimeoutExpired:
-        return CheckResult("unit_tests", False, "单元测试超时")
-    if proc.returncode != 0:
-        tail = (proc.stdout or "").strip().splitlines()[-5:] or (proc.stderr or "").strip().splitlines()[-5:]
-        return CheckResult("unit_tests", False, "单元测试未通过：" + " | ".join(tail))
-    return CheckResult("unit_tests", True, "全量单元测试通过")
+    # 分开 Qt 事件循环与协议测试，各进程独立发现并执行对应模块。
+    code = """
+import sys, unittest
+group = sys.argv[1]
+special = {"test_liquid_theme", "test_ui_smoke", "test_check_release"}
+class Loader(unittest.TestLoader):
+    def _match_path(self, path, full_path, pattern):
+        name = path[:-3]
+        selected = name if name in special else "backend"
+        return selected == group and super()._match_path(path, full_path, pattern)
+suite = Loader().discover("tests")
+result = unittest.TextTestRunner().run(suite)
+sys.exit(not result.wasSuccessful() or not result.testsRun)
+"""
+    groups = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
+
+    def run(group):
+        return _run([sys.executable, "-c", code, group], root, timeout=600)
+
+    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        try:
+            processes = tuple(pool.map(run, groups))
+        except subprocess.TimeoutExpired:
+            return CheckResult("unit_tests", False, "单元测试超时")
+    failures, total = [], 0
+    for group, proc in zip(groups, processes):
+        match = re.search(r"Ran (\d+) tests?", proc.stderr)
+        if proc.returncode or not match:
+            failures.append(f"{group} 退出码 {proc.returncode}\n{proc.stderr[-1200:]}")
+        else:
+            total += int(match[1])
+    return CheckResult("unit_tests", not failures, "\n".join(failures) or f"{total} 项单元测试通过")
 
 
 def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
@@ -472,11 +497,13 @@ def check_git_clean(root: Path) -> CheckResult:
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                skip_tests: bool = False) -> Tuple[CheckResult, ...]:
-    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        tests = None if skip_tests else pool.submit(check_unit_tests, root)
+        results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                check_rpc_contracts_sync(root), check_code_guardrails(root)]
-    if not skip_tests:
-        results.append(check_unit_tests(root))
+        if tests is not None:
+            results.append(tests.result())
     if check_dist:
         try:
             app_version, _, _ = _read_tokens(root)

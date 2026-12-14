@@ -2,36 +2,17 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
 from .base_dialog import (
-    BaseToolDialog,
-    SegmentedControl,
-    ToggleOptionRow,
-    make_checkbox_badge,
-    make_layer_type_badge,
-    make_scale_spin,
-    style_checkbox_badge,
+    BaseToolDialog, SegmentedControl, ToggleOptionRow, make_layer_type_badge, make_scale_spin,
 )
 from .contracts import (
     LayerMeta,
@@ -40,8 +21,8 @@ from .contracts import (
     OutputDrlResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 def format_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
     """按料号、层名与万分比涨缩标识生成钻带文件名。"""
@@ -144,9 +125,10 @@ class OutputDrlWindow(BaseToolDialog):
                 ("清空", self._clear_selection),
             ),
             empty="未匹配到符合条件的钻孔图层",
-            search=self._rebuild_layer_list,
+            search=True,
         )
         self.count_label, self.layer_list, self.empty_label = card.count, card.layers, card.empty
+        self._layer_card = card
         self.search_input, self._quick_btns = card.search, card.buttons
         self.dedup_hint = QLabel("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", card)
         self.dedup_hint.setProperty("role", "muted")
@@ -284,28 +266,11 @@ class OutputDrlWindow(BaseToolDialog):
         self.preview_label.setText("\n".join(names))
 
     def _rebuild_layer_list(self) -> None:
-        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._rows.clear()
-        if not self._layers:
-            self.layer_list.setVisible(False)
-            self.empty_label.setText("当前工单未检测到钻孔属性图层")
-            self.empty_label.setVisible(True)
-            self._update_count()
-            return
-        for layer in self._layers:
-            if kw and kw not in layer.name.lower():
-                continue
-            row = _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list)
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[layer.name] = row
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setText("未匹配到符合条件的钻孔图层")
-        self.empty_label.setVisible(not has_rows)
+        def make_row(layer):
+            return _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list)
+
+        self._rows = self._layer_card.populate(self._layers, make_row)
+        self.empty_label.setText("未匹配到符合条件的钻孔图层" if self._layers else "当前工单未检测到钻孔属性图层")
         self._update_count()
 
     def _toggle_select(self, name: str) -> None:
@@ -345,17 +310,6 @@ class OutputDrlWindow(BaseToolDialog):
             f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
             f"color: {COLORS.brand_fg}; font-weight: 600;"
         )
-
-    def _update_count(self) -> None:
-        count = len(self._selected)
-        self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
-        if self.btn_ok is not None and not self._busy:
-            self.btn_ok.setEnabled(count > 0)
-        if not self._busy:
-            self.status_label.setText("")
 
     def get_selected_layers(self) -> Tuple[str, ...]:
         return tuple(layer.name for layer in self._layers if layer.name in self._selected)

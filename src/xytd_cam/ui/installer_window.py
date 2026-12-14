@@ -2,26 +2,14 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from typing import Any, Optional
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QProgressBar,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .base_dialog import BaseToolDialog
@@ -30,8 +18,8 @@ from .contracts import (
     InstallResult,
     InstallerContext,
 )
-from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
-from .window_utils import bring_to_front, ensure_qt_app, load_logo_pixmap
+from .tokens import COLORS, FONTS, RADII, SPACING
+from .window_utils import ensure_qt_app, load_logo_pixmap
 
 def _has_non_ascii_or_space(path_text: str) -> bool:
     return any(ord(ch) > 127 or ch.isspace() for ch in path_text)

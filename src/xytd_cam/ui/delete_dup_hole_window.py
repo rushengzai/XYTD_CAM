@@ -2,34 +2,20 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import QSize
+from PyQt5.QtWidgets import QApplication, QFrame, QLabel, QListWidgetItem, QMessageBox, QVBoxLayout, QWidget
 
 from .base_dialog import LayerSelectCard, LayerSelectRow
-from .base_dialog import BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge
+from .base_dialog import BaseToolDialog
 from .contracts import (
     DeleteDupHoleContext,
     DeleteDupHoleRequest,
     DeleteDupHoleResult,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import SPACING, module_version
+from .window_utils import ensure_qt_app
 
 _RULE_TOOLTIP = (
     "对所选钻孔层执行 Genesis DFM 检查表 valor_dfm_nfpr，删除类型为 Duplicate（重复孔）的特征；\n"
