@@ -1,39 +1,19 @@
 """Genesis RPC 的版本信封与类型编解码。"""
 
 import json
-from dataclasses import MISSING, fields
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, get_args, get_origin, get_type_hints
+from dataclasses import MISSING, fields, is_dataclass
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, get_args, get_origin
 
 from xytd_cam.ui import contracts
 
 RPC_PROTOCOL_VERSION = 1
 
+_LOCAL_TYPES = ("Dock", "GenesisConnection", "Install", "Recorder")
 _DATACLASSES = {
-    cls.__name__: cls for cls in (
-        contracts.LayerMeta,
-        contracts.MakeDwgContext, contracts.MakeDwgRequest, contracts.MakeDwgResult,
-        contracts.MakeDwgExportRequest, contracts.MakeDwgExportResult,
-        contracts.FengbianLayerStatus, contracts.FengbianContext, contracts.FengbianRequest, contracts.FengbianResult,
-        contracts.OutputTgzContext, contracts.OutputTgzRequest, contracts.OutputTgzResult,
-        contracts.DxfLayerOption, contracts.OutputDxfContext, contracts.OutputDxfRequest, contracts.OutputDxfResult,
-        contracts.GerberLayerOption, contracts.NetlistMismatchGroup, contracts.NetlistCompareReport,
-        contracts.OutputGerberContext, contracts.OutputGerberRequest, contracts.OutputGerberResult,
-        contracts.OutputDrlContext, contracts.OutputDrlRequest, contracts.OutputDrlResult,
-        contracts.EndholePlacement, contracts.EndholeContext, contracts.EndholeRequest, contracts.EndholeResult,
-        contracts.AlignFrameLine, contracts.AlignFrameContext, contracts.AlignFrameRequest, contracts.AlignFrameResult,
-        contracts.MarkSmtCorner, contracts.MarkSmtLayerTarget,
-        contracts.AddMarkSmtContext, contracts.AddMarkSmtRequest, contracts.AddMarkSmtResult,
-        contracts.StretchEdgeContext, contracts.StretchEdgeRequest, contracts.StretchEdgeResult,
-        contracts.GoldAreaContext, contracts.GoldAreaRequest, contracts.GoldAreaResult,
-        contracts.NetlistCompareContext, contracts.NetlistCompareRequest, contracts.NetlistCompareResult,
-        contracts.SlotLayerInfo, contracts.SlotTool,
-        contracts.SlotAddOneContext, contracts.SlotAddOneRequest, contracts.SlotAddOneResult,
-        contracts.DeleteDupHoleContext, contracts.DeleteDupHoleRequest, contracts.DeleteDupHoleResult,
-        contracts.LineCheckContext, contracts.LineCheckRequest, contracts.LineCheckResult,
-        contracts.LineCheckPlace, contracts.LineCheckLocateRequest, contracts.LineCheckLocateResult,
-    )
+    name: cls for name, cls in vars(contracts).items()
+    if isinstance(cls, type) and cls.__module__ == contracts.__name__
+    and is_dataclass(cls) and not name.startswith(_LOCAL_TYPES)
 }
-_FIELD_TYPES = {cls: get_type_hints(cls) for cls in _DATACLASSES.values()}
 _SCALARS = (type(None), bool, int, float, str)
 _TAGS = {"__tuple__", "__dc__", "__dict__"}
 
@@ -60,7 +40,11 @@ def encode_value(value: object) -> Any:
 def _matches_type(value: object, expected: Any) -> bool:
     origin = get_origin(expected)
     if origin is tuple:
-        item_type, _ = get_args(expected)
+        args = get_args(expected)
+        if args[-1] is not Ellipsis:
+            return type(value) is tuple and len(value) == len(args) and all(
+                _matches_type(item, kind) for item, kind in zip(value, args))
+        item_type = args[0]
         return type(value) is tuple and all(_matches_type(item, item_type) for item in value)
     if origin is Union:
         return any(_matches_type(value, choice) for choice in get_args(expected))
@@ -86,7 +70,7 @@ def _decode_dataclass(data: dict) -> object:
     for field in cls_fields:
         if field.name in payload:
             value = decode_value(payload[field.name])
-            if not _matches_type(value, _FIELD_TYPES[cls][field.name]):
+            if not _matches_type(value, field.type):
                 raise ValueError(f"{name}.{field.name} 的 RPC 字段类型错误。")
             values[field.name] = value
         elif field.default is MISSING and field.default_factory is MISSING:

@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import List, Mapping, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
+from xytd_cam.core.export_sorter import run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
@@ -169,15 +169,9 @@ class MakeDwgService(MakeDwgServiceProtocol):
         layers = client.list_layers(job)
         if not any(layer.name == "gko" for layer in layers):
             raise RuntimeError("当前 STEP 缺少外形层 gko，无法生成单体图。")
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         return MakeDwgContext(job, step, layers, steps)
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _create(self, layer: str) -> None:
         self._client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
@@ -311,8 +305,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
                 return MakeDwgExportResult(False, message=f"Step {step} 缺少单体图层：{layer}")
 
             client.open_step(job, step)
-            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
-                before = snapshot_export_files(export_dir, ".dxf")
+            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 com = client.checked_com
                 com("output_layer_reset")
                 com(
@@ -328,8 +321,7 @@ class MakeDwgService(MakeDwgServiceProtocol):
                     override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
                     pad_outline="no", output_files="multiple", file_ver="autocad2002",
                 )
-                changed = [name for name, state in snapshot_export_files(export_dir, ".dxf").items()
-                           if before.get(name) != state]
+                changed = changed_files()
                 expected = f"{layer}.dxf".lower()
                 found = next((name for name in changed if name.lower() == expected), None)
                 if found is None:

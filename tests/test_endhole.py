@@ -98,7 +98,7 @@ class EndholeTests(unittest.TestCase):
         self.assertEqual(self.genesis.calls.mock_calls, [
             call.get_active_context(),
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
         ])
         self.genesis.tools = "250.5"
         self.assertEqual(self.service.load_tools("JobX", "pnl", "f01"), (250.5,))

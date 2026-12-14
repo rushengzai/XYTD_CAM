@@ -9,6 +9,22 @@ from pathlib import Path
 from unittest.mock import create_autospec, patch
 
 from scripts.check_release import check_runner_no_qt
+from xytd_cam.modules.add_mark_smt import AddMarkSmtService
+from xytd_cam.modules.align_frame import AlignFrameService
+from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
+from xytd_cam.modules.endhole import EndholeService
+from xytd_cam.modules.fengbian import FengbianService
+from xytd_cam.modules.gold_area import GoldAreaService
+from xytd_cam.modules.line_check import LineCheckService
+from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.modules.netlist_compare import NetlistCompareService
+from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.output_dxf import OutputDxfService
+from xytd_cam.modules.output_gerber import OutputGerberService
+from xytd_cam.modules.output_tgz import OutputTgzService
+from xytd_cam.modules.slot_add_one import SlotAddOneService
+from xytd_cam.modules.stretch_edge import StretchEdgeService
+
 from xytd_cam import app_runner
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui import contracts as dto
@@ -47,8 +63,7 @@ class RunnerTests(unittest.TestCase):
         self.setup_logging.assert_not_called()
 
     def test_self_check_reports_missing_service_method(self):
-        broken = app_runner._TOOLS["makedwg"]._replace(service=object)
-        with patch.dict(app_runner._TOOLS, {"makedwg": broken}), redirect_stdout(
+        with patch("xytd_cam.modules.makedwg.MakeDwgService", object), redirect_stdout(
             io.StringIO(),
         ) as stdout, redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(app_runner.main(["--self-check"]), 1)
@@ -59,39 +74,39 @@ class RunnerTests(unittest.TestCase):
     def test_dispatches_all_allowed_tools_and_actions_and_keeps_stdout_clear(self):
         job, step, output = "工单", "pnl", "D:/导出"
         cases = (
-            ("makedwg", app_runner.MakeDwgService, "",
+            ("makedwg", MakeDwgService, "",
              dto.MakeDwgRequest(job, step, ("ct",)), {"export_dwg": (dto.MakeDwgExportRequest(job, step, "dwg", output),)}),
-            ("fengbian_2l", app_runner.FengbianService, "2l", dto.FengbianRequest(job, step, "2l"), {}),
-            ("fengbian_4l", app_runner.FengbianService, "4l", dto.FengbianRequest(job, step, "4l"), {}),
-            ("output_tgz", app_runner.OutputTgzService, "", dto.OutputTgzRequest(job, output), {}),
-            ("output_dxf", app_runner.OutputDxfService, "",
+            ("fengbian_2l", FengbianService, "2l", dto.FengbianRequest(job, step, "2l"), {}),
+            ("fengbian_4l", FengbianService, "4l", dto.FengbianRequest(job, step, "4l"), {}),
+            ("output_tgz", OutputTgzService, "", dto.OutputTgzRequest(job, output), {}),
+            ("output_dxf", OutputDxfService, "",
              dto.OutputDxfRequest(job, step, output, (dto.DxfLayerOption("ct"),)), {}),
-            ("output_gerber", app_runner.OutputGerberService, "",
+            ("output_gerber", OutputGerberService, "",
              dto.OutputGerberRequest(job, step, output, (dto.GerberLayerOption("ct"),)), {}),
-            ("output_drl", app_runner.OutputDrlService, "", dto.OutputDrlRequest(job, step, output, ("drl",)), {}),
-            ("endhole", app_runner.EndholeService, "", None,
+            ("output_drl", OutputDrlService, "", dto.OutputDrlRequest(job, step, output, ("drl",)), {}),
+            ("endhole", EndholeService, "", None,
              {"load_tools": (job, step, "drl"), "apply": (dto.EndholeRequest(job, step, "drl"),)}),
-            ("align_frame", app_runner.AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
-            ("add_mark_smt", app_runner.AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
-            ("stretch_edge", app_runner.StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
-            ("gold_area", app_runner.GoldAreaService, "", None,
+            ("align_frame", AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
+            ("add_mark_smt", AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
+            ("stretch_edge", StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
+            ("gold_area", GoldAreaService, "", None,
              {"compute": (dto.GoldAreaRequest(job, step),)}),
-            ("slot_add_one", app_runner.SlotAddOneService, "", None,
+            ("slot_add_one", SlotAddOneService, "", None,
              {"load_tools": (job, step, "f01"),
               "apply": (dto.SlotAddOneRequest(job, step, ("f01",)),)}),
-            ("delete_dup_hole", app_runner.DeleteDupHoleService, "",
+            ("delete_dup_hole", DeleteDupHoleService, "",
              dto.DeleteDupHoleRequest(job, step, ("f01",)), {}),
-            ("line_check", app_runner.LineCheckService, "",
+            ("line_check", LineCheckService, "",
              dto.LineCheckRequest(job, step, ("GTL",)),
              {"locate": (dto.LineCheckLocateRequest(
                  "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),),
               "close_results": (job, step)}),
-            ("netlist_compare", app_runner.NetlistCompareService, "",
+            ("netlist_compare", NetlistCompareService, "",
              dto.NetlistCompareRequest(job), {}),
         )
-        self.assertEqual(set(app_runner._TOOLS), {case[0] for case in cases})
+        self.assertEqual(set(app_runner.TOOL_SPECS), {case[0] for case in cases})
         for tool_id, service_type, mode, run_request, extra in cases:
-            tool = app_runner._TOOLS[tool_id]
+            tool = app_runner.TOOL_SPECS[tool_id]
             self.assertIs(tool.service, service_type)
             actions = {"load_context": (), **extra}
             if run_request is not None:
@@ -110,7 +125,7 @@ class RunnerTests(unittest.TestCase):
                     method = getattr(factory.return_value, action)
                     result = (job, True, action)
                     method.return_value = result
-                    with patch.dict(app_runner._TOOLS, {tool_id: tool._replace(service=factory)}):
+                    with patch(f"{tool.module}.{tool.class_name}", factory):
                         self.assertEqual(self.run_rpc(), 0)
                     self.assertEqual(self.read_response(), (True, result, "", ""))
                     self.setup_logging.assert_called_once_with()
@@ -121,7 +136,7 @@ class RunnerTests(unittest.TestCase):
     def test_service_failure_closes_client_and_atomically_writes_error(self):
         self.request.write_text(encode_request("makedwg", "load_context"), encoding="utf-8")
         self.response.write_text("原响应", encoding="utf-8")
-        tool = app_runner._TOOLS["makedwg"]
+        tool = app_runner.TOOL_SPECS["makedwg"]
         factory = create_autospec(tool.service)
         factory.return_value.load_context.side_effect = RuntimeError("没有编辑器")
         expected = (False, None, "RuntimeError", "没有编辑器")
@@ -135,7 +150,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(decode_response(source.read_text(encoding="utf-8")), expected)
             real_replace(source, target)
 
-        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}), patch.object(
+        with patch(f"{tool.module}.{tool.class_name}", factory), patch.object(
             app_runner.os, "replace", side_effect=replace,
         ) as atomic_replace, self.assertLogs(app_runner.__name__, "ERROR"):
             self.assertEqual(self.run_rpc(), 0)
@@ -147,10 +162,10 @@ class RunnerTests(unittest.TestCase):
         request = dto.MakeDwgRequest("job", "pnl", ())
         self.request.write_text(encode_request("makedwg", "run", (request,)), encoding="utf-8")
         result = dto.MakeDwgResult(False, message="未选择任何图层")
-        tool = app_runner._TOOLS["makedwg"]
+        tool = app_runner.TOOL_SPECS["makedwg"]
         factory = create_autospec(tool.service)
         factory.return_value.run.return_value = result
-        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}):
+        with patch(f"{tool.module}.{tool.class_name}", factory):
             self.assertEqual(self.run_rpc(), 0)
         self.assertEqual(self.read_response(), (True, result, "", ""))
 
@@ -178,10 +193,10 @@ class RunnerTests(unittest.TestCase):
 
     def test_failed_atomic_replace_returns_one_and_cleans_pending_file(self):
         self.request.write_text(encode_request("makedwg", "load_context"), encoding="utf-8")
-        tool = app_runner._TOOLS["makedwg"]
+        tool = app_runner.TOOL_SPECS["makedwg"]
         factory = create_autospec(tool.service)
         factory.return_value.load_context.return_value = None
-        with patch.dict(app_runner._TOOLS, {"makedwg": tool._replace(service=factory)}), patch.object(
+        with patch(f"{tool.module}.{tool.class_name}", factory), patch.object(
             app_runner.os, "replace", side_effect=PermissionError("无法替换响应"),
         ), self.assertLogs(app_runner.__name__, "ERROR"):
             self.assertEqual(self.run_rpc(), 1)

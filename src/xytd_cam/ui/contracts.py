@@ -1,9 +1,9 @@
 """前后端共享数据契约与服务协议（零 GUI 依赖，兼容 Python 3.8+）。"""
 
-from __future__ import annotations
+from importlib import import_module
 
 from dataclasses import dataclass, field
-from typing import Optional, Protocol, Tuple
+from typing import NamedTuple, Optional, Protocol, Tuple
 
 
 @dataclass(frozen=True)
@@ -18,8 +18,8 @@ class LayerMeta:
 class MakeDwgContext:
     job: str
     step: str
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
-    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = ()
+    steps: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class MakeDwgRequest:
 class MakeDwgResult:
     ok: bool
     output_layer: str = ""
-    processed_layers: Tuple[str, ...] = field(default_factory=tuple)
+    processed_layers: Tuple[str, ...] = ()
     message: str = ""
     rotated_90: bool = False
 
@@ -52,7 +52,7 @@ class MakeDwgExportResult:
     ok: bool
     output_dir: str = ""
     exported_file: str = ""
-    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    sorted_paths: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -69,7 +69,7 @@ class DockToolItem:
     tool_id: str
     name: str
     group: str
-    keywords: Tuple[str, ...] = field(default_factory=tuple)
+    keywords: Tuple[str, ...] = ()
     description: str = ""
     enabled: bool = True
     badge: str = ""
@@ -114,7 +114,7 @@ class FengbianContext:
     step: str
     mode: str  # "2l" | "4l"
     title: str
-    pairs: Tuple[FengbianLayerStatus, ...] = field(default_factory=tuple)
+    pairs: Tuple[FengbianLayerStatus, ...] = ()
 
     @property
     def missing_layers(self) -> Tuple[str, ...]:
@@ -138,7 +138,7 @@ class FengbianRequest:
 class FengbianResult:
     ok: bool
     mode: str
-    processed_targets: Tuple[str, ...] = field(default_factory=tuple)
+    processed_targets: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -172,7 +172,7 @@ class OutputTgzResult:
     output_file: str = ""
     file_size_bytes: int = 0
     message: str = ""
-    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    sorted_paths: Tuple[str, ...] = ()
 
 
 class OutputTgzServiceProtocol(Protocol):
@@ -191,8 +191,8 @@ class DxfLayerOption:
 class OutputDxfContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
     default_output_dir: str = ""
     default_prefix: str = ""
 
@@ -215,9 +215,9 @@ class OutputDxfRequest:
 class OutputDxfResult:
     ok: bool
     output_dir: str = ""
-    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    exported_files: Tuple[str, ...] = ()
     message: str = ""
-    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    sorted_paths: Tuple[str, ...] = ()
 
 
 class OutputDxfServiceProtocol(Protocol):
@@ -239,8 +239,8 @@ class GerberLayerOption:
 @dataclass(frozen=True)
 class NetlistMismatchGroup:
     kind: str  # "short" | "broken"
-    ref_nets: Tuple[str, ...] = field(default_factory=tuple)
-    target_nets: Tuple[str, ...] = field(default_factory=tuple)
+    ref_nets: Tuple[str, ...] = ()
+    target_nets: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -249,7 +249,7 @@ class NetlistCompareReport:
     target_step: str
     short_count: int = 0
     broken_count: int = 0
-    mismatches: Tuple[NetlistMismatchGroup, ...] = field(default_factory=tuple)
+    mismatches: Tuple[NetlistMismatchGroup, ...] = ()
     raw_summary: str = ""
     genesis_page_opened: bool = False
 
@@ -262,8 +262,8 @@ class NetlistCompareReport:
 class OutputGerberContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
     default_output_dir: str = ""
     default_prefix: str = ""
 
@@ -286,10 +286,10 @@ class OutputGerberRequest:
 class OutputGerberResult:
     ok: bool
     output_dir: str = ""
-    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    exported_files: Tuple[str, ...] = ()
     message: str = ""
     netlist_report: Optional[NetlistCompareReport] = None
-    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    sorted_paths: Tuple[str, ...] = ()
 
 
 class OutputGerberServiceProtocol(Protocol):
@@ -302,8 +302,8 @@ class OutputGerberServiceProtocol(Protocol):
 class OutputDrlContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
     default_output_dir: str = ""
     default_machine: str = "lt_excellon"
 
@@ -326,9 +326,9 @@ class OutputDrlRequest:
 class OutputDrlResult:
     ok: bool
     output_dir: str = ""
-    exported_files: Tuple[str, ...] = field(default_factory=tuple)
+    exported_files: Tuple[str, ...] = ()
     message: str = ""
-    sorted_paths: Tuple[str, ...] = field(default_factory=tuple)
+    sorted_paths: Tuple[str, ...] = ()
 
 
 class OutputDrlServiceProtocol(Protocol):
@@ -349,10 +349,10 @@ class EndholePlacement:
 class EndholeContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
     default_drill_layer: str = ""
-    tool_sizes_um: Tuple[float, ...] = field(default_factory=tuple)
+    tool_sizes_um: Tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -370,7 +370,7 @@ class EndholeRequest:
 class EndholeResult:
     ok: bool
     drill_layer: str = ""
-    placements: Tuple[EndholePlacement, ...] = field(default_factory=tuple)
+    placements: Tuple[EndholePlacement, ...] = ()
     message: str = ""
 
 
@@ -386,10 +386,10 @@ class EndholeServiceProtocol(Protocol):
 class GoldAreaContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
     pnl_available: bool = False
-    missing_layers: Tuple[str, ...] = field(default_factory=tuple)
+    missing_layers: Tuple[str, ...] = ()
     error_message: str = ""
 
     @property
@@ -411,7 +411,7 @@ class GoldAreaResult:
     area_dm2: float = 0.0
     unit_hint: str = ""
     raw_text: str = ""
-    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    cleanup_notes: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -425,8 +425,8 @@ class GoldAreaServiceProtocol(Protocol):
 class NetlistCompareContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    missing_steps: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    missing_steps: Tuple[str, ...] = ()
     error_message: str = ""
 
     @property
@@ -444,7 +444,7 @@ class NetlistCompareRequest:
 class NetlistCompareResult:
     ok: bool
     job: str = ""
-    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    cleanup_notes: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -482,9 +482,9 @@ class SlotTool:
 class SlotAddOneContext:
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[SlotLayerInfo, ...] = field(default_factory=tuple)
-    default_layers: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[SlotLayerInfo, ...] = ()
+    default_layers: Tuple[str, ...] = ()
     error_message: str = ""
 
     @property
@@ -496,17 +496,17 @@ class SlotAddOneContext:
 class SlotAddOneRequest:
     job: str
     step: str
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class SlotAddOneResult:
     ok: bool
     step: str = ""
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
     changed: int = 0
-    details: Tuple[str, ...] = field(default_factory=tuple)
-    skipped: Tuple[str, ...] = field(default_factory=tuple)
+    details: Tuple[str, ...] = ()
+    skipped: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -524,8 +524,8 @@ class DeleteDupHoleContext:
 
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[str, ...] = ()
     error_message: str = ""
 
     @property
@@ -537,16 +537,16 @@ class DeleteDupHoleContext:
 class DeleteDupHoleRequest:
     job: str
     step: str
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class DeleteDupHoleResult:
     ok: bool
     step: str = ""
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
     raw_text: str = ""
-    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    cleanup_notes: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -562,10 +562,10 @@ class LineCheckContext:
 
     job: str
     step: str
-    steps: Tuple[str, ...] = field(default_factory=tuple)
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[str, ...] = ()
     error_message: str = ""
-    empty_layers: Tuple[str, ...] = field(default_factory=tuple)
+    empty_layers: Tuple[str, ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -576,7 +576,7 @@ class LineCheckContext:
 class LineCheckRequest:
     job: str
     step: str
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -610,19 +610,19 @@ class LineCheckResult:
 
     ok: bool
     step: str = ""
-    layers: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[str, ...] = ()
     min_spacing: str = ""
     min_spacing_count: int = 0
     min_width: str = ""
     min_width_count: int = 0
     report_path: str = ""
     raw_text: str = ""
-    notes: Tuple[str, ...] = field(default_factory=tuple)
+    notes: Tuple[str, ...] = ()
     message: str = ""
     spacing_place: LineCheckPlace = field(default_factory=LineCheckPlace)
     width_place: LineCheckPlace = field(default_factory=LineCheckPlace)
-    empty_layers: Tuple[str, ...] = field(default_factory=tuple)
-    no_trace_layers: Tuple[str, ...] = field(default_factory=tuple)
+    empty_layers: Tuple[str, ...] = ()
+    no_trace_layers: Tuple[str, ...] = ()
     spacing_threshold_mm: str = ""
     warning_banner: str = ""
     warning_level: str = ""
@@ -661,7 +661,7 @@ class InstallerContext:
     version: str
     default_install_dir: str
     detected_genesis_dir: str = ""
-    detected_genesis_dirs: Tuple[str, ...] = field(default_factory=tuple)
+    detected_genesis_dirs: Tuple[str, ...] = ()
     hotkey: str = "F10"
     existing_f10_script: str = ""
     already_installed: bool = False
@@ -718,8 +718,8 @@ class RecorderSnapshot:
     command_count: int = 0
     clean_command_count: int = 0
     note_count: int = 0
-    active_jobs: Tuple[str, ...] = field(default_factory=tuple)
-    recent_commands: Tuple[str, ...] = field(default_factory=tuple)
+    active_jobs: Tuple[str, ...] = ()
+    recent_commands: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -738,8 +738,8 @@ class RecorderExportResult:
     command_count: int = 0
     clean_command_count: int = 0
     note_count: int = 0
-    jobs: Tuple[str, ...] = field(default_factory=tuple)
-    steps: Tuple[str, ...] = field(default_factory=tuple)
+    jobs: Tuple[str, ...] = ()
+    steps: Tuple[str, ...] = ()
     message: str = ""
 
 
@@ -782,16 +782,16 @@ class AlignFrameContext:
     template_ymax: float = 0.0
     delta_y: float = 0.0
     board_layer_count: int = 0
-    vertical_lines: Tuple[AlignFrameLine, ...] = field(default_factory=tuple)
+    vertical_lines: Tuple[AlignFrameLine, ...] = ()
     ready: bool = False
     already_aligned: bool = False
     warning_message: str = ""
     error_message: str = ""
     detected_pcs: int = 0
-    spec_text_layers: Tuple[str, ...] = field(default_factory=tuple)
-    break_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    spec_text_layers: Tuple[str, ...] = ()
+    break_text_layers: Tuple[str, ...] = ()
     current_spec_sample: str = ""
-    steps: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -810,8 +810,8 @@ class AlignFrameResult:
     delta_y: float = 0.0
     stretched_lines: int = 0
     message: str = ""
-    updated_text_layers: Tuple[str, ...] = field(default_factory=tuple)
-    broken_text_layers: Tuple[str, ...] = field(default_factory=tuple)
+    updated_text_layers: Tuple[str, ...] = ()
+    broken_text_layers: Tuple[str, ...] = ()
     spec_text: str = ""
 
 
@@ -850,11 +850,11 @@ class AddMarkSmtContext:
     profile_ymin: float = 0.0
     profile_xmax: float = 0.0
     profile_ymax: float = 0.0
-    targets: Tuple[MarkSmtLayerTarget, ...] = field(default_factory=tuple)
+    targets: Tuple[MarkSmtLayerTarget, ...] = ()
     ready: bool = False
     warning_message: str = ""
     error_message: str = ""
-    steps: Tuple[str, ...] = field(default_factory=tuple)
+    steps: Tuple[str, ...] = ()
 
     @property
     def profile_width(self) -> float:
@@ -892,9 +892,9 @@ class AddMarkSmtRequest:
 @dataclass(frozen=True)
 class AddMarkSmtResult:
     ok: bool
-    written_layers: Tuple[str, ...] = field(default_factory=tuple)
-    skipped_layers: Tuple[str, ...] = field(default_factory=tuple)
-    corners: Tuple[MarkSmtCorner, ...] = field(default_factory=tuple)
+    written_layers: Tuple[str, ...] = ()
+    skipped_layers: Tuple[str, ...] = ()
+    corners: Tuple[MarkSmtCorner, ...] = ()
     total_features: int = 0
     message: str = ""
 
@@ -912,8 +912,8 @@ class StretchEdgeContext:
     work_layer: str = ""
     selected_feature_count: int = 0
     selected_box_count: int = 0
-    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
-    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = ()
+    steps: Tuple[str, ...] = ()
     profile_available: bool = False
     profile_source: str = ""  # "disk_profile" | "prof_limits" | ""
     ready: bool = False
@@ -932,7 +932,7 @@ class StretchEdgeRequest:
     direction: str = "out"  # "out" | "in"
     offset_mm: float = 0.3
     near_threshold_mm: float = 1.0
-    edges: Tuple[str, ...] = field(default_factory=tuple)
+    edges: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -950,3 +950,35 @@ class StretchEdgeServiceProtocol(Protocol):
     def load_context(self, step: Optional[str] = None) -> StretchEdgeContext: ...
 
     def run(self, request: StretchEdgeRequest) -> StretchEdgeResult: ...
+
+
+class ToolSpec(NamedTuple):
+    module: str
+    class_name: str
+    actions: Tuple[str, ...]
+    options: Optional[dict] = None
+
+    @property
+    def service(self):
+        return getattr(import_module(self.module), self.class_name)
+
+
+_RUN_ACTIONS = ("load_context", "run")
+TOOL_SPECS = {
+    "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg")),
+    "fengbian_2l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", _RUN_ACTIONS, {"mode": "2l"}),
+    "fengbian_4l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", _RUN_ACTIONS, {"mode": "4l"}),
+    "output_tgz": ToolSpec("xytd_cam.modules.output_tgz", "OutputTgzService", _RUN_ACTIONS),
+    "output_dxf": ToolSpec("xytd_cam.modules.output_dxf", "OutputDxfService", _RUN_ACTIONS),
+    "output_gerber": ToolSpec("xytd_cam.modules.output_gerber", "OutputGerberService", _RUN_ACTIONS),
+    "output_drl": ToolSpec("xytd_cam.modules.output_drl", "OutputDrlService", _RUN_ACTIONS),
+    "endhole": ToolSpec("xytd_cam.modules.endhole", "EndholeService", ("load_context", "load_tools", "apply")),
+    "align_frame": ToolSpec("xytd_cam.modules.align_frame", "AlignFrameService", _RUN_ACTIONS),
+    "add_mark_smt": ToolSpec("xytd_cam.modules.add_mark_smt", "AddMarkSmtService", _RUN_ACTIONS),
+    "stretch_edge": ToolSpec("xytd_cam.modules.stretch_edge", "StretchEdgeService", _RUN_ACTIONS),
+    "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
+    "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
+    "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", ("load_context", "load_tools", "apply")),
+    "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
+    "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService", (*_RUN_ACTIONS, "locate", "close_results")),
+}

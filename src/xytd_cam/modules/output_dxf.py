@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
+from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult, OutputDxfServiceProtocol
 
@@ -18,9 +17,7 @@ SCALE_EPSILON = 1e-9
 
 
 def default_job_dxf_dir(job: str, export_root: Optional[str] = None) -> str:
-    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
-    upper_job = job.strip().upper()
-    return f"{root}/{upper_job}/{upper_job}_DXF/"
+    return default_job_export_dir(job, "_DXF", export_root)
 
 
 def is_scale_active(x_scale: float, y_scale: float) -> bool:
@@ -238,9 +235,8 @@ class OutputDxfService(OutputDxfServiceProtocol):
         failure = ""
         sorted_paths: Tuple[str, ...] = ()
         try:
-            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
+            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 dir_path = export_dir.as_posix().rstrip("/")
-                snapshot = snapshot_export_files(export_dir, ".dxf")
                 if step not in client.list_steps(job):
                     return OutputDxfResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
                 available = {layer.name for layer in client.list_layers(job)}
@@ -297,8 +293,7 @@ class OutputDxfService(OutputDxfServiceProtocol):
                             if needs_scale:
                                 self._flatten_and_scale(job, step, names, touched, request, errors)
                             self._export(job, step, dir_path, request, needs_scale)
-                        files = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".dxf").items()
-                                             if snapshot.get(name) != state))
+                        files = changed_files()
                     except (GenesisCommunicationError, BrokenPipeError):
                         communication_failed = True
                         raise

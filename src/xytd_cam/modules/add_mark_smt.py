@@ -146,7 +146,7 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
 
     def _inspect(self, job: str, step: str) -> AddMarkSmtContext:
         targets = resolve_targets(self._client.list_layers(job))
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         context = AddMarkSmtContext(job, step, targets=targets, steps=steps)
         info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
         try:
@@ -182,12 +182,6 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
             logger.exception("读取 MARK/SMT 执行条件失败")
             return AddMarkSmtContext(job, target_step, error_message=str(exc))
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _write_layer(
         self, target: MarkSmtLayerTarget, corners: Tuple[MarkSmtCorner, ...], labels: Tuple[_Label, ...],

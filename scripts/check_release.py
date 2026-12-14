@@ -241,47 +241,23 @@ def check_readme_links(root: Path) -> CheckResult:
 def check_rpc_contracts_sync(root: Path) -> CheckResult:
     code = """
 import sys
-from typing import Protocol
-
-from xytd_cam.app_runner import _TOOLS
-from xytd_cam.core.rpc_bridge import _PROXY_TYPES
-from xytd_cam.ui import contracts
+from xytd_cam.core.rpc_bridge import create_rpc_service
+from xytd_cam.modules.dock import TOOLS
+from xytd_cam.ui.contracts import TOOL_SPECS
 
 failures = []
-for tool_id in sorted(_TOOLS.keys() - _PROXY_TYPES.keys()):
-    failures.append(f"{tool_id} 缺少 RPC 代理登记")
-for tool_id in sorted(_PROXY_TYPES.keys() - _TOOLS.keys()):
-    failures.append(f"{tool_id} 缺少 Runner 工具登记")
-
-protocol_names = {
-    "makedwg": "MakeDwg",
-    "fengbian_2l": "Fengbian",
-    "fengbian_4l": "Fengbian",
-}
-for tool_id, tool in sorted(_TOOLS.items()):
-    actions = set(tool.actions)
-    if tool_id in _PROXY_TYPES:
-        proxy = _PROXY_TYPES[tool_id]
-        for action in sorted(actions):
-            if not callable(getattr(proxy, action, None)):
-                failures.append(f"{tool_id} 的 RPC 代理缺少可调用方法 {action}")
-
-    camel_name = protocol_names.get(tool_id, tool_id.title().replace("_", ""))
-    protocol_name = camel_name + "ServiceProtocol"
-    if not hasattr(contracts, protocol_name):
-        continue
-    protocol = getattr(contracts, protocol_name)
-    if not isinstance(protocol, type) or not issubclass(protocol, Protocol):
-        failures.append(f"{tool_id} 的 {protocol_name} 必须是 Protocol 子类")
-        continue
-    methods = {
-        name for name, member in vars(protocol).items()
-        if not name.startswith("_") and (callable(member) or isinstance(member, (classmethod, staticmethod)))
-    }
-    for action in sorted(actions - methods):
-        failures.append(f"{tool_id} 的 {protocol_name} 缺少方法 {action}")
-    for method in sorted(methods - actions):
-        failures.append(f"{tool_id} 的 {protocol_name} 多余方法 {method}")
+ids = {item.tool_id for item in TOOLS}
+for name in sorted(ids ^ TOOL_SPECS.keys()):
+    failures.append(f"{name} 侧栏与执行器登记不一致")
+for name, spec in TOOL_SPECS.items():
+    proxy = create_rpc_service(name, None)
+    service = spec.service
+    public = {key for key in vars(service) if not key.startswith("_") and callable(getattr(service, key))}
+    for action in sorted(public ^ set(spec.actions)):
+        failures.append(f"{name} 服务与白名单不一致 {action}")
+    for action in spec.actions:
+        if not callable(getattr(proxy, action, None)):
+            failures.append(f"{name} 代理缺少方法 {action}")
 
 if failures:
     sys.exit("\\n".join(failures))

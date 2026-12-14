@@ -10,19 +10,11 @@ import threading
 import uuid
 from contextlib import suppress
 from pathlib import Path
-from typing import Callable, Generic, Mapping, Optional, Sequence, Tuple, TypeVar, cast
+from typing import Callable, Mapping, Optional, Sequence
 
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_codec import decode_response, encode_request
-from xytd_cam.ui.contracts import (
-    EndholeContext, EndholeRequest, EndholeResult,
-    GoldAreaContext, GoldAreaRequest, GoldAreaResult,
-    NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
-    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
-    LineCheckRequest, LineCheckResult,
-    MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
-    SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult, SlotTool,
-)
+from xytd_cam.ui.contracts import TOOL_SPECS
 
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
@@ -130,16 +122,17 @@ class GenesisRpcBridge:
                     raise RpcError("protocol_error", f"无法写入 RPC 请求：{exc}") from exc
                 if timeout is None:
                     timeout = self._query_timeout if action in _QUERY_ACTIONS else self._action_timeout
-                return self._exchange(runner, request, response, timeout)
+                return self._exchange(runner, request, response, timeout, action in _QUERY_ACTIONS)
             finally:
                 for path in (request, response, request.with_suffix(".json.tmp"), response.with_suffix(".json.tmp")):
                     with suppress(OSError):
                         path.unlink(missing_ok=True)
 
-    def _exchange(self, runner: Path, request: Path, response: Path, timeout: float) -> object:
+    def _exchange(self, runner: Path, request: Path, response: Path, timeout: float, query: bool) -> object:
         params = f"--rpc {request.as_posix()} {response.as_posix()}"
         try:
-            status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout)
+            options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
+            status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
         except subprocess.TimeoutExpired as exc:
             raise RpcError("timeout", RpcError._MESSAGES["timeout"]) from exc
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
@@ -169,103 +162,27 @@ class GenesisRpcBridge:
         return result
 
 
-_Context = TypeVar("_Context")
-_Request = TypeVar("_Request")
-_Result = TypeVar("_Result")
-
-
-class RpcServiceProxy(Generic[_Context]):
-    def __init__(self, tool_id: str, bridge: GenesisRpcBridge) -> None:
+class RpcServiceProxy:
+    def __init__(self, tool_id, bridge, allowed_actions):
         self._tool_id = tool_id
         self._bridge = bridge
+        self._actions = allowed_actions
 
-    def load_context(self) -> _Context:
-        return cast(_Context, self._bridge.call(self._tool_id, "load_context"))
+    def __dir__(self):
+        return sorted(set(super().__dir__()).union(self._actions))
 
+    def __getattr__(self, action):
+        if action not in self._actions:
+            raise AttributeError(action)
 
-class _RunProxy(RpcServiceProxy[_Context], Generic[_Context, _Request, _Result]):
-    def run(self, request: _Request) -> _Result:
-        return cast(_Result, self._bridge.call(self._tool_id, "run", (request,)))
+        def invoke(*args, **kwargs):
+            return self._bridge.call(self._tool_id, action, args, kwargs)
 
-
-class _StepRunProxy(_RunProxy[_Context, _Request, _Result]):
-    def load_context(self, step: Optional[str] = None) -> _Context:
-        if step is None:
-            return super().load_context()
-        return cast(_Context, self._bridge.call(self._tool_id, "load_context", kwargs={"step": step}))
-
-
-class _MakeDwgProxy(_RunProxy[MakeDwgContext, MakeDwgRequest, MakeDwgResult]):
-    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
-        return cast(MakeDwgExportResult, self._bridge.call(self._tool_id, "export_dwg", (request,)))
-
-
-class _EndholeProxy(RpcServiceProxy[EndholeContext]):
-    def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
-        return cast(Tuple[float, ...], self._bridge.call(self._tool_id, "load_tools", (job, step, drill_layer)))
-
-    def apply(self, request: EndholeRequest) -> EndholeResult:
-        return cast(EndholeResult, self._bridge.call(self._tool_id, "apply", (request,)))
-
-
-class _LineCheckProxy(_StepRunProxy[LineCheckContext, LineCheckRequest, LineCheckResult]):
-    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
-        return cast(LineCheckLocateResult, self._bridge.call(self._tool_id, "locate", (request,)))
-
-    def close_results(self, job: str = "", step: str = "") -> None:
-        self._bridge.call(self._tool_id, "close_results", (job, step))
-
-
-class _GoldAreaProxy(RpcServiceProxy[GoldAreaContext]):
-    def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
-        if step is None:
-            return super().load_context()
-        return cast(GoldAreaContext, self._bridge.call(self._tool_id, "load_context", kwargs={"step": step}))
-
-    def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
-        return cast(GoldAreaResult, self._bridge.call(self._tool_id, "compute", (request,)))
-
-
-class _NetlistCompareProxy(_StepRunProxy[NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult]):
-    pass
-
-
-class _SlotAddOneProxy(RpcServiceProxy[SlotAddOneContext]):
-    def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
-        if step is None:
-            return super().load_context()
-        return cast(SlotAddOneContext, self._bridge.call(self._tool_id, "load_context", kwargs={"step": step}))
-
-    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
-        return cast(Tuple[SlotTool, ...],
-                    self._bridge.call(self._tool_id, "load_tools", (job, step, layer)))
-
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
-        return cast(SlotAddOneResult, self._bridge.call(self._tool_id, "apply", (request,)))
-
-
-_PROXY_TYPES = {
-    "makedwg": _MakeDwgProxy,
-    "fengbian_2l": _RunProxy,
-    "fengbian_4l": _RunProxy,
-    "output_tgz": _RunProxy,
-    "output_dxf": _RunProxy,
-    "output_gerber": _RunProxy,
-    "output_drl": _RunProxy,
-    "endhole": _EndholeProxy,
-    "align_frame": _StepRunProxy,
-    "add_mark_smt": _StepRunProxy,
-    "stretch_edge": _StepRunProxy,
-    "gold_area": _GoldAreaProxy,
-    "netlist_compare": _NetlistCompareProxy,
-    "slot_add_one": _SlotAddOneProxy,
-    "delete_dup_hole": _StepRunProxy,
-    "line_check": _LineCheckProxy,
-}
+        return invoke
 
 
 def create_rpc_service(tool_id: str, bridge: GenesisRpcBridge) -> RpcServiceProxy:
-    proxy_type = _PROXY_TYPES.get(tool_id)
-    if proxy_type is None:
+    spec = TOOL_SPECS.get(tool_id)
+    if spec is None:
         raise ValueError(f"未知的 RPC 工具：{tool_id}")
-    return proxy_type(tool_id, bridge)
+    return RpcServiceProxy(tool_id, bridge, spec.actions)

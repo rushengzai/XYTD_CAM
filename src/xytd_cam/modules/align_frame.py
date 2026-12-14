@@ -244,7 +244,7 @@ class AlignFrameService(AlignFrameServiceProtocol):
     ) -> Tuple[AlignFrameContext, Optional[_Bounds], Dict[str, Tuple[_TextFeature, ...]]]:
         client = self._client
         layers = client.list_layers(job)
-        steps = self._safe_list_steps(job, step)
+        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         context = AlignFrameContext(job, step, frame_layer, frame_layer in {layer.name for layer in layers},
                                     board_layer_count=sum(layer.context == "board" for layer in layers),
                                     steps=steps)
@@ -300,12 +300,6 @@ class AlignFrameService(AlignFrameServiceProtocol):
             logger.exception("读取模板框对齐条件失败")
             return AlignFrameContext(job, target_step, error_message=str(exc))
 
-    def _safe_list_steps(self, job: str, step: str) -> tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _selection_box(self, entity: str, profile: _Bounds, context: AlignFrameContext) -> Tuple[str, str, str, str]:
         try:

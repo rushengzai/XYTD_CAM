@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, resolve_version_root, sort_exported_files
+from xytd_cam.core.export_sorter import default_job_export_dir, genesis_staging_dir, resolve_version_root, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult, OutputTgzServiceProtocol
 
@@ -15,9 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def default_job_cam_dir(job: str, export_root: Optional[str] = None) -> str:
-    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
-    upper_job = job.strip().upper()
-    return f"{root}/{upper_job}/{upper_job}_CAM/"
+    return default_job_export_dir(job, "_CAM", export_root)
 
 
 class OutputTgzService(OutputTgzServiceProtocol):

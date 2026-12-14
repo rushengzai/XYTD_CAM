@@ -44,7 +44,7 @@ class FakeTransport:
             self.replies.extend(failure)
             return
         if name == "COM info":
-            assert params["args"].split() == ["-t", "matrix", "-e", "JobX/matrix", "-d", "ROW"], params
+            assert params["args"].split() == ["-t", "matrix", "-e", "JobX/matrix", "-d", "ROW", "-p", "name+context+layer_type+side"], params
             names = " ".join(sorted(self.layers))
             Path(params["out_file"]).write_text(f"set gROWname = ({names})", encoding="ascii")
         elif name == "COM open_entity":

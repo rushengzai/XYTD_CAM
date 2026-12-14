@@ -27,7 +27,7 @@ class FakeGenesis(GenesisClient):
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
-        _, _, _, entity, _, field = args.split()
+        _, _, _, entity, _, field = args.split()[:6]
         if field == "STEPS_LIST":
             return {"gSTEPS_LIST": sorted(self.steps)}
         if field == "ROW":
@@ -258,7 +258,7 @@ class OutputDrlTests(unittest.TestCase):
 
         def row_with_signal(args, units="mm"):
             data = original_do_info(args, units=units)
-            if args.split()[-1] == "ROW":
+            if args.split()[5] == "ROW":
                 data = dict(data, gROWname=["f01", "gko"], gROWcontext=["board", "misc"],
                             gROWlayer_type=["drill", "document"], gROWside=["none"])
             return data

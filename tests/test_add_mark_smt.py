@@ -138,7 +138,7 @@ class AddMarkSmtTests(unittest.TestCase):
 
     def read_info(self, args, *, units):
         self.assertEqual(units, "mm")
-        if args == "-t matrix -e board/matrix -d ROW":
+        if args == "-t matrix -e board/matrix -d ROW -p name+context+layer_type+side":
             return {"gROWname": list(self.names)}
         if args in ("-t step -e board/set -d PROF_LIMITS", "-t step -e board/pnl -d PROF_LIMITS"):
             return self.profile

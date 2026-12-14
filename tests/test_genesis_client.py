@@ -30,7 +30,7 @@ class GenesisTests(unittest.TestCase):
             self.assertEqual(self.client.list_layers("job"), (
                 LayerMeta("gtl", "board", "signal", "none"), LayerMeta("f01", "misc", "drill", "none"),
             ))
-            info.assert_called_once_with("-t matrix -e job/matrix -d ROW", units="mm")
+            info.assert_called_once_with("-t matrix -e job/matrix -d ROW -p name+context+layer_type+side", units="mm")
 
     def test_list_steps_handles_a_single_string_and_blank_entries(self):
         with patch.object(self.client, "do_info", side_effect=[

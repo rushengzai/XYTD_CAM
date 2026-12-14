@@ -722,12 +722,6 @@ class StretchEdgeService(StretchEdgeServiceProtocol):
         self._step = step
         self._profile_root = profile_root
 
-    def _safe_list_steps(self, job: str, step: str) -> Tuple[str, ...]:
-        try:
-            steps = self._client.list_steps(job)
-            return steps if steps else (step,)
-        except (OSError, RuntimeError, ValueError):
-            return (step,)
 
     def _load_profile(self, job: str, step: str) -> Tuple[Tuple[RefSegment, ...], str, str]:
         tmp = f"__xytd_prof_{os.getpid()}"
@@ -774,7 +768,7 @@ class StretchEdgeService(StretchEdgeServiceProtocol):
                 self._job, step or self._step,
                 error_message="未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。",
             )
-            steps = self._safe_list_steps(job, target_step)
+            _, steps = GenesisClient.resolve_step_context(self._client, job, target_step)
             layers = client.list_layers(job)
             client.open_step(job, target_step)
             status, work_layer = client.com("get_work_layer")

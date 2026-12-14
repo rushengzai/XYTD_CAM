@@ -263,16 +263,16 @@ class RpcProxyTests(unittest.TestCase):
                 proxy = create_rpc_service(tool, bridge)
                 self.assertIsInstance(proxy, RpcServiceProxy)
                 self.assertIs(proxy.load_context(), bridge.call.return_value)
-                bridge.call.assert_called_with(tool, "load_context")
+                bridge.call.assert_called_with(tool, "load_context", (), {})
                 if tool in step_aware:
                     self.assertIs(proxy.load_context(step="edit"), bridge.call.return_value)
-                    bridge.call.assert_called_with(tool, "load_context", kwargs={"step": "edit"})
+                    bridge.call.assert_called_with(tool, "load_context", (), {"step": "edit"})
                 else:
-                    with self.assertRaises(TypeError):
-                        proxy.load_context(step="edit")
+                    with self.assertRaises(AttributeError):
+                        proxy.unknown_action()
                 if tool != "endhole":
-                    self.assertIs(proxy.run(request=request), bridge.call.return_value)
-                    bridge.call.assert_called_with(tool, "run", (request,))
+                    self.assertIs(proxy.run(request), bridge.call.return_value)
+                    bridge.call.assert_called_with(tool, "run", (request,), {})
                 self.assertEqual(hasattr(proxy, "run"), tool != "endhole")
                 self.assertEqual(hasattr(proxy, "export_dwg"), tool == "makedwg")
                 self.assertEqual(hasattr(proxy, "apply"), tool == "endhole")
@@ -280,15 +280,15 @@ class RpcProxyTests(unittest.TestCase):
 
         makedwg = create_rpc_service("makedwg", bridge)
         export = MakeDwgExportRequest("job", "pnl", "pnl-dwg", "D:/exports")
-        self.assertIs(makedwg.export_dwg(request=export), bridge.call.return_value)
-        bridge.call.assert_called_with("makedwg", "export_dwg", (export,))
+        self.assertIs(makedwg.export_dwg(export), bridge.call.return_value)
+        bridge.call.assert_called_with("makedwg", "export_dwg", (export,), {})
 
         endhole = create_rpc_service("endhole", bridge)
         endhole_request = EndholeRequest("job", "pnl", "drl")
-        self.assertIs(endhole.load_tools(job="job", step="pnl", drill_layer="drl"), bridge.call.return_value)
-        bridge.call.assert_called_with("endhole", "load_tools", ("job", "pnl", "drl"))
-        self.assertIs(endhole.apply(request=endhole_request), bridge.call.return_value)
-        bridge.call.assert_called_with("endhole", "apply", (endhole_request,))
+        self.assertIs(endhole.load_tools("job", "pnl", "drl"), bridge.call.return_value)
+        bridge.call.assert_called_with("endhole", "load_tools", ("job", "pnl", "drl"), {})
+        self.assertIs(endhole.apply(endhole_request), bridge.call.return_value)
+        bridge.call.assert_called_with("endhole", "apply", (endhole_request,), {})
 
     def test_gold_area_and_slot_proxies_forward_only_their_protocol_methods(self):
         bridge = Mock(spec=GenesisRpcBridge)
@@ -302,17 +302,17 @@ class RpcProxyTests(unittest.TestCase):
                 self.assertIsInstance(proxy, RpcServiceProxy)
                 self.assertEqual({name for name in dir(proxy) if not name.startswith("_")}, methods)
                 self.assertIs(proxy.load_context(), bridge.call.return_value)
-                bridge.call.assert_called_with(tool_id, "load_context")
+                bridge.call.assert_called_with(tool_id, "load_context", (), {})
                 self.assertIs(proxy.load_context(step="PNL"), bridge.call.return_value)
-                bridge.call.assert_called_with(tool_id, "load_context", kwargs={"step": "PNL"})
+                bridge.call.assert_called_with(tool_id, "load_context", (), {"step": "PNL"})
         gold_request = GoldAreaRequest("job", "PNL")
         self.assertIs(gold.compute(gold_request), bridge.call.return_value)
-        bridge.call.assert_called_with("gold_area", "compute", (gold_request,))
-        self.assertIs(slot.load_tools(job="job", step="PNL", layer="drl"), bridge.call.return_value)
-        bridge.call.assert_called_with("slot_add_one", "load_tools", ("job", "PNL", "drl"))
+        bridge.call.assert_called_with("gold_area", "compute", (gold_request,), {})
+        self.assertIs(slot.load_tools("job", "PNL", "drl"), bridge.call.return_value)
+        bridge.call.assert_called_with("slot_add_one", "load_tools", ("job", "PNL", "drl"), {})
         slot_request = SlotAddOneRequest("job", "PNL", ("drl",))
         self.assertIs(slot.apply(slot_request), bridge.call.return_value)
-        bridge.call.assert_called_with("slot_add_one", "apply", (slot_request,))
+        bridge.call.assert_called_with("slot_add_one", "apply", (slot_request,), {})
 
     def test_factory_rejects_unknown_tool(self):
         with self.assertRaisesRegex(ValueError, "未知.*recorder"):

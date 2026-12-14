@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, snapshot_export_files, sort_exported_files
+from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import is_scale_active
@@ -28,9 +27,7 @@ DEDUP_STEPS = ("edit", "pnl")
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
-    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
-    upper_job = job.strip().upper()
-    return f"{root}/{upper_job}/{upper_job}_DRILL/"
+    return default_job_export_dir(job, "_DRILL", export_root)
 
 
 def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
@@ -165,9 +162,8 @@ class OutputDrlService(OutputDrlServiceProtocol):
             dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers)
             if dedup_error:
                 return OutputDrlResult(False, output_dir, message=dedup_error)
-            with genesis_staging_dir(target, auto_sort=request.auto_sort) as (export_dir, staged):
+            with run_staged_export(target, ".drl", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 dir_path = export_dir.as_posix().rstrip("/")
-                previous = snapshot_export_files(export_dir, ".drl")
                 self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 original_units = self._client.get_units()
@@ -179,8 +175,7 @@ class OutputDrlService(OutputDrlServiceProtocol):
                         available.discard(f"{layer}_")
                         if errors:
                             break
-                    exported = tuple(sorted(name for name, state in snapshot_export_files(export_dir, ".drl").items()
-                                            if previous.get(name) != state))
+                    exported = changed_files()
                 finally:
                     if original_units != "inch":
                         self._cleanup(errors, "恢复毫米单位", self._client.checked_com, "units", type="mm")

@@ -44,7 +44,7 @@ class FakeGenesis(GenesisClient):
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
-        _, _, _, entity, _, field = args.split()
+        _, _, _, entity, _, field = args.split()[:6]
         if field in self.fail_info:
             raise RuntimeError(f"{field} 查询失败")
         if field == "PROF_LIMITS":

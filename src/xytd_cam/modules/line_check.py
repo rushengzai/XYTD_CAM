@@ -1013,24 +1013,9 @@ class LineCheckService(LineCheckServiceProtocol):
     def _cleanup(self, job: str, before: Set[str], stamp: str, keep_results: bool = False) -> List[str]:
         """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
         client = self._client
-        notes: List[str] = []
         self._cleanup_probe_files(stamp)
         self._close_checklist_results("hide" if keep_results else "close")
-        try:
-            after = [layer.name.strip() for layer in client.list_layers(job)]
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过临时层清理", exc_info=True)
-            return notes
-        new_layers = [name for name in after if name and name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return notes
-        errors = client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增临时层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        notes.append(note)
-        return notes
+        return GenesisClient.cleanup_new_layers(client, job, before)
 
     @staticmethod
     def _cleanup_probe_files(stamp: Optional[str] = None) -> None:

@@ -152,3 +152,15 @@ class GatewayTests(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 7, "", "unreachable")
         with self.assertRaisesRegex(RuntimeError, "WHO.*7.*unreachable"):
             self.client.list_sessions()
+
+    @patch("subprocess.run")
+    def test_stale_session_retries_only_read_only_queries(self, run):
+        for query in (False, True):
+            client = GatewayClient(self.exe)
+            run.reset_mock()
+            run.side_effect = [subprocess.CompletedProcess([], code, text, "") for code, text in
+                               [(0, "1@HOST"), (0, "0"), (1, ""), (0, "2@HOST"), (0, "0")]]
+            client.run_script("runner.exe")
+            status, _ = client.run_script("runner.exe", retry_query=query)
+            self.assertEqual(status, 0 if query else 1)
+            self.assertEqual(run.call_count, 5 if query else 4)

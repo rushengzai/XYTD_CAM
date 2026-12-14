@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import re
 import tempfile
 from contextlib import ExitStack
@@ -12,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from xytd_cam.core.export_sorter import genesis_staging_dir, sort_exported_files
+from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
@@ -29,9 +28,7 @@ __all__ = [
 
 
 def default_job_gerber_dir(job: str, export_root: Optional[str] = None) -> str:
-    root = Path(export_root or os.getenv("XYTD_JOB_EXPORT_ROOT") or "D:/job").as_posix().rstrip("/")
-    upper_job = job.strip().upper()
-    return f"{root}/{upper_job}/{upper_job}/"
+    return default_job_export_dir(job, "", export_root)
 
 
 def build_gerber_output_suffix(x_scale: float, y_scale: float, base_suffix: str = ".gbr") -> str:
@@ -100,16 +97,6 @@ def format_netlist_mismatch_lines(report: NetlistCompareReport) -> Tuple[str, ..
             f"{report.target_step} {format_nets(mismatch.target_nets)}"
         )
     return tuple(lines)
-
-
-def _snapshot(directory: Path, suffix: str) -> Dict[str, Tuple[int, int]]:
-    files = {}
-    suffix = suffix.casefold()
-    for path in directory.iterdir():
-        if path.name.casefold().endswith(suffix) and path.is_file():
-            stat = path.stat()
-            files[path.name] = (stat.st_mtime_ns, stat.st_size)
-    return files
 
 
 class OutputGerberService(OutputGerberServiceProtocol):
@@ -222,10 +209,9 @@ class OutputGerberService(OutputGerberServiceProtocol):
         try:
             with ExitStack() as stack:
                 if not request.netlist_check:
-                    export_dir, staged = stack.enter_context(
-                        genesis_staging_dir(target, auto_sort=request.auto_sort),
+                    export_dir, staged, changed_files = stack.enter_context(
+                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort),
                     )
-                    snapshot = _snapshot(export_dir, base_suffix)
                 steps = self._client.list_steps(job)
                 if request.netlist_check:
                     if ref_step not in steps:
@@ -245,17 +231,15 @@ class OutputGerberService(OutputGerberServiceProtocol):
                         page = "已在 Genesis 打开比对页" if report.genesis_page_opened else "未能显示 Genesis 比对高亮"
                         message = f"网络检测阻断 GBR 导出：短路 {report.short_count} 处，开路 {report.broken_count} 处。{page}。"
                         return OutputGerberResult(False, output_dir, message=message, netlist_report=report)
-                    export_dir, staged = stack.enter_context(
-                        genesis_staging_dir(target, auto_sort=request.auto_sort),
+                    export_dir, staged, changed_files = stack.enter_context(
+                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort),
                     )
-                    snapshot = _snapshot(export_dir, base_suffix)
 
                 self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 with self._client.metric_units():
                     self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)
-                files = tuple(sorted(name for name, state in _snapshot(export_dir, base_suffix).items()
-                                     if snapshot.get(name) != state))
+                files = changed_files()
                 if staged:
                     if not files:
                         raise RuntimeError("未找到本次导出的 GBR 文件。")

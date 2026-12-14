@@ -34,6 +34,7 @@ def configured_genesis_dir() -> str:
 
 class GatewayClient:
     def __init__(self, gateway_exe: Optional[Union[str, Path]] = None) -> None:
+        self._session = None
         self.exe = Path(gateway_exe) if gateway_exe is not None else self._discover()
 
     @staticmethod
@@ -80,8 +81,12 @@ class GatewayClient:
 
     def run_script(
         self, script_path: str, params: str = "", session_id: Optional[str] = None,
-        timeout: Optional[float] = None,
+        timeout: Optional[float] = None, *, retry_query: bool = False,
     ) -> Tuple[int, str]:
+        automatic = session_id is None
+        cached = automatic and self._session
+        if cached:
+            session_id = cached
         if session_id is None:
             sessions = self.list_sessions()
             if not sessions:
@@ -89,6 +94,15 @@ class GatewayClient:
             session_id = sessions[0]
         posix_path = str(script_path).replace("\\", "/")
         result = self._run(session_id, self._script_command(posix_path, params), timeout=timeout)
+        if automatic:
+            self._session = None if result.returncode else session_id
+        if cached and result.returncode and not self._combined_output(result):
+            sessions = self.list_sessions()
+            # 仅在旧会话消失且请求为只读时重试，避免重复执行写操作。
+            if cached not in sessions and len(sessions) == 1 and retry_query:
+                result = self._run(sessions[0], self._script_command(posix_path, params), timeout=timeout)
+                if not result.returncode:
+                    self._session = sessions[0]
         first_line, _, _ = result.stdout.strip().partition("\n")
         first_line = first_line.strip()
         status = int(first_line) if re.fullmatch(r"[+-]?[0-9]+", first_line) else 0

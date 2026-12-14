@@ -160,23 +160,8 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
     def _cleanup(self, job: str, before: Set[str]) -> List[str]:
         """关闭检查表并删除 DFM 新增的临时层。"""
         client = self._client
-        notes: List[str] = []
         try:
             client.com("chklist_close", mode="hide", chklist=CHECKLIST)
         except (OSError, RuntimeError, ValueError):
             logger.warning("关闭检查表失败", exc_info=True)
-        try:
-            after = [layer.name.strip() for layer in client.list_layers(job)]
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过临时层清理", exc_info=True)
-            return notes
-        new_layers = [name for name in after if name and name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return notes
-        errors = client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增临时层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        notes.append(note)
-        return notes
+        return GenesisClient.cleanup_new_layers(client, job, before)

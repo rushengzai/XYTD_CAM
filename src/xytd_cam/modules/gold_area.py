@@ -238,14 +238,11 @@ class GoldAreaService(GoldAreaServiceProtocol):
             before: Set[str] = {name.lower() for name in _layer_names(layers)}
             client.open_step(job, actual_step)
             with client.preserve_editor_state(unit_errors):
-                try:
+                with GenesisClient.cleanup_new_layers_scope(client, job, baseline=before, notes=notes):
                     with client.metric_units(unit_errors):
                         self._prepare_masks(before, notes, unit_errors)
                         status, answer = client.com("exposed_area", **dict(EXPOSED_AREA_PARAMS))
                     raw = (answer or "").strip()
-                finally:
-                    # 面积拿到后立刻删掉本次新增的辅助层（ct-/cb-、选铜临时层、dist_map 层）
-                    notes.extend(self._remove_new_layers(job, before))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("计算沉镀金面积失败")
             return GoldAreaResult(
@@ -330,20 +327,3 @@ class GoldAreaService(GoldAreaServiceProtocol):
                 raise RuntimeError(f"{target} 填铜（sel_cut_data）失败，状态码 {status}，已中止以免面积口径错误")
         notes.append("已填铜：ct→ct-、cb→cb-（sel_cut_data 各一次，作用层锁定为目标层），"
                      "面积按 ct-/cb- 开窗计算；GTL/GBL 未选中、未改动")
-
-    def _remove_new_layers(self, job: str, before: Set[str]) -> List[str]:
-        """删除本次执行在矩阵中新出现的图层（如 Genesis 自行生成的 dist_map），保证零残留。"""
-        try:
-            after = _layer_names(self._client.list_layers(job))
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("无法复核矩阵图层，跳过零残留清理", exc_info=True)
-            return []
-        new_layers = [name for name in after if name.lower() not in before and name.lower() != "matrix"]
-        if not new_layers:
-            return []
-        errors = self._client.delete_layers_quietly(new_layers, known_existing=after)
-        note = f"已清理本次新增图层：{'、'.join(new_layers)}"
-        if errors:
-            note += "（部分失败：" + "；".join(errors) + "）"
-        logger.info("%s", note)
-        return [note]

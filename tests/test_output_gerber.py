@@ -165,7 +165,7 @@ class OutputGerberTests(unittest.TestCase):
         self.assertEqual(self.transport.mock_calls, [
             call.get_active_context(),
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
         ])
 
     def test_context_edit_has_no_prefix_and_respects_explicit_job(self):
@@ -205,7 +205,7 @@ class OutputGerberTests(unittest.TestCase):
                                                    ("changed.GBR", "new.gbr", "scaled.gbr"), "GBR 导出完成"))
         self.assertEqual(self.transport.mock_calls, [
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call.do_info("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.do_info("-t step -e JobX/pnl -d SR", units="mm"),
             call.do_info("-t step -e JobX/pnl -d ATTR", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
@@ -351,7 +351,7 @@ class OutputGerberTests(unittest.TestCase):
         self.assertFalse(any(item.args[0].startswith("netlist_") for item in commands[5:]))
         self.client.do_info.assert_has_calls([
             call("-t job -e JobX -d STEPS_LIST", units="mm"),
-            call("-t matrix -e JobX/matrix -d ROW", units="mm"),
+            call("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call("-t step -e JobX/pnl -d SR", units="mm"),
             call("-t step -e JobX/pnl -d ATTR", units="mm"),
         ])
@@ -424,7 +424,7 @@ class OutputGerberTests(unittest.TestCase):
     def test_shorted_netlist_never_stages_or_sorts_gerber(self):
         target = self.target / "中文料号" / "2S43556A0"
         self._mock_netlist_report(SHORTED_REPORT.encode("utf-8"))
-        with patch("xytd_cam.modules.output_gerber.genesis_staging_dir") as staging, \
+        with patch("xytd_cam.modules.output_gerber.run_staged_export") as staging, \
                 patch("xytd_cam.modules.output_gerber.sort_exported_files") as sorter:
             result = self.service.run(replace(self.request, output_dir=str(target), auto_sort=True, netlist_check=True))
         self.assertFalse(result.ok)

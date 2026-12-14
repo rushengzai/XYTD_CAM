@@ -3,7 +3,7 @@ import unittest
 from dataclasses import make_dataclass
 from unittest.mock import Mock
 
-from xytd_cam.core.rpc_bridge import _LineCheckProxy
+from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import (
     RPC_PROTOCOL_VERSION, _DATACLASSES, decode_request, decode_response, decode_value,
     encode_request, encode_response, encode_value,
@@ -154,9 +154,9 @@ class RpcCodecTests(unittest.TestCase):
 
     def test_line_check_proxy_forwards_close_results(self):
         bridge = Mock()
-        proxy = _LineCheckProxy("line_check", bridge)
-        self.assertIsNone(proxy.close_results("JobX", "edit"))
-        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"))
+        proxy = create_rpc_service("line_check", bridge)
+        self.assertIs(proxy.close_results("JobX", "edit"), bridge.call.return_value)
+        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"), {})
 
     def test_rejects_damaged_fields_and_tagged_values(self):
         for value in (
