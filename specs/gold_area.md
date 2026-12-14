@@ -1,4 +1,4 @@
-# 行为规格卡：算金面积（Gold Area V1.1）
+# 行为规格卡：算金面积（Gold Area V1.3）
 
 - **需求来源**：`C:\Users\Administrator\Desktop\算金面积`（需求采集器录制，2026-12-13 09:58:08 → 09:59:17，`JOB=2s41170a0-s`、`STEP=pnl`；原始 16 条指令，核心 14 条，折叠视图噪音 2 条 `zoom_area`/`set_group`）
 - **目标**：一键获取当前整板「阻焊开窗露铜」的总面积（沉金/化金受镀面积），产出**单一数字**
@@ -33,8 +33,8 @@
 
 1. `load_context(step=None)`：
    - `resolve_context()` 取当前活动 `(job, step)`；`list_steps(job)` 与 `list_layers(job)`（单次 `DO_INFO -t matrix ... -d ROW`）。
-   - **默认 Step 优先 `pnl`（整板）**：`pnl` 存在于 `STEPS_LIST` 则用它，否则退回当前活动 Step 并在界面标注「未找到整板 pnl，按当前 Step 计算」。
-2. 顶栏 **STEP 下拉**（红线 8），切换即清空旧结果并按新 Step 重算。
+   - **默认 Step 优先 `pnl`（整板）**：按大小写不敏感匹配 `STEPS_LIST` 并保留列表中的原始大小写名称（如 `PNL`）；`pnl` 存在则优先选用，否则退回当前活动 Step 并在界面标注「未找到整板 pnl，按当前 Step 计算」。
+2. 顶栏 **STEP 下拉与刷新**（红线 8）：切换 Step 即清空旧结果并在就绪态按新 Step 重算；点击「刷新」进入忙态并重拉最新工单与 Step 下拉列表（同工单保留当前选中 Step，切换新工单自动切到新工单默认 Step）；若缺层或上下文未就绪，打开与刷新均只做卡片内提示，不再额外发起必败 RPC 或弹出模态报错框。
 3. 计算前 `open_step(job, step)`；全程 `units=mm`（`metric_units()` 在 `finally` 还原 `inch`）。
 
 ---

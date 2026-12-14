@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Optional
+from typing import Optional, Sequence
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
@@ -60,11 +60,17 @@ class _GoldAreaDialog(BaseToolDialog):
         self._context = context
         self._has_result = False
         self._last_result_text = ""
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.timeout.connect(self._restore_copy_btn)
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_compute, on_cancel=self._on_cancel)
         self.finalize_window(560, 420, min_w=520, min_h=380)
-        self._on_compute()
+        if self._context.ready:
+            self._on_compute()
+        else:
+            self._show_not_ready_state()
 
     # ---------- 布局 ----------
 
@@ -113,6 +119,7 @@ class _GoldAreaDialog(BaseToolDialog):
         value_row.setContentsMargins(0, SPACING.sm, 0, 0)
         value_row.setSpacing(SPACING.sm)
         self.area_value_label = QLabel("—", card)
+        self.area_value_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.area_unit_label = QLabel("dm²", card)
         value_row.addWidget(self.area_value_label, 0, Qt.AlignBottom)
         value_row.addWidget(self.area_unit_label, 0, Qt.AlignBottom)
@@ -146,7 +153,7 @@ class _GoldAreaDialog(BaseToolDialog):
         )
         self.area_unit_label.setStyleSheet(
             f"font-size: {FONTS.section_size}px; font-weight: 600; color: {COLORS.text_secondary};"
-            "background: transparent; border: none; padding-bottom: 9px;"
+            "background: transparent; border: none; padding-bottom: 8px;"
         )
         self.area_sub_label.setStyleSheet(
             f"color: {COLORS.text_muted}; background: transparent; border: none;"
@@ -196,30 +203,73 @@ class _GoldAreaDialog(BaseToolDialog):
         self.status_label.setText(text or ("计算中…" if busy else ""))
         QApplication.processEvents()
 
+    def _show_not_ready_state(self) -> None:
+        if self._context.missing_layers:
+            self._reset_display("请补齐必需层后点击「刷新」再计算")
+            self.status_label.setText(f"缺少必需层：{'、'.join(self._context.missing_layers)}")
+        elif self._context.error_message:
+            self._reset_display("当前未就绪，请检查 Genesis 后点击「刷新」")
+            self.status_label.setText(self._context.error_message.splitlines()[0])
+        else:
+            self._reset_display("等待计算…")
+
+    def _sync_step_combo(self, steps: Sequence[str], target_step: str) -> None:
+        if self.step_combo is None:
+            return
+        items = [name for name in steps if name] or ([target_step] if target_step else [])
+        if target_step and target_step not in items:
+            items.insert(0, target_step)
+        self.step_combo.blockSignals(True)
+        try:
+            self.step_combo.clear()
+            self.step_combo.addItems(items)
+            if target_step in items:
+                self.step_combo.setCurrentText(target_step)
+        finally:
+            self.step_combo.blockSignals(False)
+
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
             return
-        self._reset_display(f"{self._current_step()} 尚未计算")
         self._refresh_hint()
-        self._on_compute()
+        if self._context.ready:
+            self._reset_display(f"{self._current_step()} 尚未计算")
+            self._on_compute()
+        else:
+            self._show_not_ready_state()
 
     def _on_refresh(self) -> None:
         if self._busy:
             return
-        job = self._context.job
+        prev_job = self._context.job
+        prev_step = self._current_step()
+        self._set_busy(True, "正在刷新上下文…")
 
         def _on_ok(context: GoldAreaContext) -> None:
             self._context = context
             self.update_header_job(context.job)
-            self._reset_display(f"{self._current_step()} 尚未计算")
+            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
+            if (
+                prev_job
+                and context.job.strip().lower() == prev_job.strip().lower()
+                and prev_step.lower() in step_map
+            ):
+                chosen_step = step_map[prev_step.lower()]
+            else:
+                chosen_step = context.step
+            self._sync_step_combo(context.steps, chosen_step)
+            self._set_busy(False, "")
             self._refresh_hint()
-            self._on_compute()
+            if context.ready:
+                self._reset_display(f"{self._current_step()} 尚未计算")
+                self._on_compute()
+            else:
+                self._show_not_ready_state()
 
         def _on_err(exc: Exception) -> None:
-            self.status_label.setText(f"刷新失败：{exc}")
+            self._set_busy(False, f"刷新失败：{exc}")
 
-        self.run_async(lambda: self._service.load_context(self._current_step() or None),
-                       on_success=_on_ok, on_error=_on_err)
+        self.run_async(lambda: self._service.load_context(), on_success=_on_ok, on_error=_on_err)
 
     def _on_compute(self) -> None:
         if self._busy:
@@ -263,7 +313,11 @@ class _GoldAreaDialog(BaseToolDialog):
         if clipboard is not None:
             clipboard.setText(self._last_result_text)
         self.btn_copy.setText("已复制 ✓")
-        QTimer.singleShot(1500, lambda: self.btn_copy.setText("复制结果") if not self._closed else None)
+        self._copy_reset_timer.start(1500)
+
+    def _restore_copy_btn(self) -> None:
+        if not self._closed and hasattr(self, "btn_copy"):
+            self.btn_copy.setText("复制结果")
 
     def on_theme_changed(self, _theme: str) -> None:
         self._apply_theme_styles()

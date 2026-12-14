@@ -4,22 +4,23 @@
 
 ---
 
-## 1. 当前状态与交付总览（V1.25）
+## 1. 当前状态与交付总览（V1.26）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.25`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V1.26`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
 | **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏 + 非模态多窗体宿主，GUI `Subsystem=2`） + `XYTD_Runner.exe`（零 PyQt5 无头瞬态 RPC 执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库 |
 | **核心功能模块** | **12 个核心模块**（5 大分组：**原稿处理** 0 项「预留空分组占位」、单只处理 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.25.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.26.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免 UAC 提权，独立计版；启动首屏自动继承深浅记忆主题，导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **351 项单元测试全部通过**（含旋转/翻转从属 Step 自动同步、无头 RPC 编解码与桥接、通信协议、活跃日志上下文状态机、自动分拣引擎、12 大模块、算金面积回显解析与缺层拦截、GBR 导出前网络检测门禁、液体主题揭示引擎、一键安装器、需求采集器、发布门禁 `runner_no_qt` 及 PyQt5 前端非模态异步回归测试） |
+| **自动化测试** | `tests/` 共 **355 项单元测试全部通过**（含旋转/翻转从属 Step 自动同步、无头 RPC 编解码与桥接、通信协议、活跃日志上下文状态机、自动分拣引擎、12 大模块、算金面积回显解析与缺层拦截、GBR 导出前网络检测门禁、液体主题揭示引擎、一键安装器、需求采集器、发布门禁 `runner_no_qt` 及 PyQt5 前端非模态异步回归测试） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V1.26** | 2026-12-14 | **合并算金面积（`gold_area` → `V1.3`）与侧栏重构后的 Review 细节加固（其余 11 模块与采集器保持原版不变）**：<br>1. **后端大小写与 RPC 契约加固**：`gold_area` 大小写不敏感匹配 `STEPS_LIST` 时全程保留原始大小写 Step 名（如 `PNL`），避免大写 Step 在 `compute()` 阶段误报不存在；`_GoldAreaProxy` 改为直接继承 `RpcServiceProxy`，收敛为仅暴露 `load_context` / `compute`；<br>2. **前端刷新同步与缺层体验优化**：点击顶栏「刷新」时加忙态锁并同步更新 `JOB` 徽章与 `STEP` 下拉列表（切新工单不再传旧 Step 报错，同工单保留当前选中 Step）；缺必需层或上下文未就绪时开窗/刷新不再额外发起必败 RPC 弹模态报错框；复制按钮计时器改为绑定父对象的单次 `QTimer` 且大号数值支持鼠标划选；<br>3. **门禁与回归补齐**：`check_release.py` 循环导入检测扩至 6 对前后端模块；`test_gold_area.py`、`test_rpc_codec.py`、`test_rpc_bridge.py`、`test_ui_smoke.py`、`test_liquid_theme.py` 补全对应回归，测试总数 351 → **355 项**。 |
 | **V1.25** | 2026-12-13 | **侧栏分组顺序定稿 + 预留空分组「原稿处理」（12 个模块功能与版本均不变）**：<br>1. **分组顺序改为现场制程流**：**原稿处理 → 单只处理 → SET处理 → PNL处理 → 资料输出**，由 `dock.py::GROUP_ORDER` 单一真源控制，未列出的分组按工具出现顺序兜底追加；<br>2. **原稿处理为预留空分组**：无工具时仍保留组头、计数 `0` 与「该分组功能待接入」占位，输入搜索词时自动让位给命中分组，不再出现分组凭空消失；<br>3. **合并归档与回归**：`feat/gold-area`（算金面积 `V1.2` + 分组重构）已合入 `main`；新增分组顺序与空分组占位 UI 回归测试，测试总数 350 → **351 项**。 |
 | **V1.24** | 2026-12-13 | **侧栏工具目录按现场制程口径重分组（12 个模块功能与版本均不变）**：<br>1. **5 组 → 4 组**：**单只处理**（跑单体图、批量拉边）、**SET处理**（加 MARK/SMT）、**PNL处理**（2 层封边、4 层封边、模板框对齐、加尾孔、算金面积）、**资料输出**（输出 TGZ、DXF 输出、输出 GBR、钻带输出）；<br>2. **仅改目录树显示口径**：`tool_id`、`F10` 绑定、模块版本与全部功能逻辑零改动，组内顺序即 `TOOLS` 书写顺序；<br>3. **回归加固**：`test_dock.py` 新增分组顺序与归并断言，测试总数 349 → **350 项**。 |
 | **V1.23** | 2026-12-13 | **算金面积（`gold_area` → `V1.2`）实机通过 + 主显单位改为 `dm²`**（其余 11 模块与采集器保持原版不变）：<br>1. **实机验证通过**：本机 Genesis（`JOB=2s41170a0-s`）`exposed_area` 返回 `status=0`、回显 `2004.56155 1.084`，整板 `pnl` = **2,004.56 mm²（0.2005 dm²）**、单片 `edit` = 13.48 mm²（约 148 拼），调用前后矩阵均 42 层、**零新增层**，单位自动还原；<br>2. **主显单位改为 `dm²`**：界面大号数字与「复制结果」均以 `dm²`（4 位小数）为主、`mm²`（2 位小数）为副，与工程/报价口径一致；<br>3. **端到端 RPC 打通**：主机编码 → `gateway script_run` → 统一执行器 → 服务 → Genesis → 解码，`load_context`/`compute` 双通道实测均成功。 |
@@ -64,7 +65,7 @@
 | PNL处理 | **模板框对齐** | `align_frame` | **`V1.7`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；自动对齐 `mk` 模板框高度，联动填入规格文字并打散顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
 | SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.5`** | 顶栏支持切换 STEP 与一键刷新；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | PNL处理 | **加尾孔** | `endhole` | **`V1.3`** | 默认不预选层、支持顶栏刷新；选钻孔层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔 | [endhole.md](specs/endhole.md) |
-| PNL处理 | **算金面积** | `gold_area` | **`V1.2`** | 顶栏支持切换 STEP、默认整板 `pnl`；一次单事务调用 `exposed_area`（`gtl←ct` + `gbl←cb` 并集、孔计入）报出一个总面积，`dm²` 主值 + `mm²` 副值可一键复制；缺 `gtl/ct/gbl/cb` 即拦截、不生成 `dist_map`、零残留 | [gold_area.md](specs/gold_area.md) |
+| PNL处理 | **算金面积** | `gold_area` | **`V1.3`** | 顶栏支持切换 STEP、默认整板 `pnl`；一次单事务调用 `exposed_area`（`gtl←ct` + `gbl←cb` 并集、孔计入）报出一个总面积，`dm²` 主值 + `mm²` 副值可一键复制；缺 `gtl/ct/gbl/cb` 即拦截、不生成 `dist_map`、零残留 | [gold_area.md](specs/gold_area.md) |
 
 ---
 
@@ -146,9 +147,9 @@ D:\XYTD_CAM/
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
 │       └── *_window.py                # 其余 8 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 22 组单元测试（共 351 个用例，含 test_rpc_codec.py、test_rpc_bridge.py、test_export_sorter.py、test_output_gerber.py、test_gold_area.py、test_liquid_theme.py 与 test_ui_smoke.py）
+├── tests/                             # 22 组单元测试（共 355 个用例，含 test_rpc_codec.py、test_rpc_bridge.py、test_export_sorter.py、test_output_gerber.py、test_gold_area.py、test_liquid_theme.py 与 test_ui_smoke.py）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.25.exe       # 最终单文件分发安装包（直接发给他人使用）
+    ├── XYTD_CAM_Setup_V1.26.exe       # 最终单文件分发安装包（直接发给他人使用）
     ├── XYTD_Recorder_V1.4.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -163,7 +164,7 @@ D:\XYTD_CAM/
 # 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（351 项，含从属 Step 同步、无头 RPC 桥接、自动分拣、算金面积回显解析、网络检测门禁、液体主题引擎与前端非模态回归）
+# 1. 运行全量单元测试（355 项，含从属 Step 同步、无头 RPC 桥接、自动分拣、算金面积回显解析、网络检测门禁、液体主题引擎与前端非模态回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 
@@ -209,13 +210,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V1.25.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.26.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V1.25.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V1.26.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

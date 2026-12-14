@@ -32,6 +32,9 @@ from xytd_cam.ui.base_dialog import (
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
     GerberLayerOption,
+    GoldAreaContext,
+    GoldAreaRequest,
+    GoldAreaResult,
     LayerMeta,
     NetlistCompareReport,
     NetlistMismatchGroup,
@@ -369,6 +372,54 @@ class UiSmokeTests(unittest.TestCase):
         dlg.btn_copy.click()
         self.assertIn("金面积", self._app.clipboard().text())
         self.assertIn(module_version("gold_area"), dlg.windowTitle())
+
+    def test_gold_area_missing_layers_skips_auto_compute_and_refresh_syncs_job_steps(self):
+        class _SwitchableGoldAreaService:
+            def __init__(self) -> None:
+                self.compute_calls = []
+                self.contexts = [
+                    GoldAreaContext("JOB_A", "pnl", ("edit", "pnl"), (), True, ("ct", "cb")),
+                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
+                    GoldAreaContext("JOB_B", "PNL", ("EDIT", "PNL"), (), True, ()),
+                ]
+                self.idx = 0
+
+            def load_context(self, step=None) -> GoldAreaContext:
+                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
+                self.idx += 1
+                return ctx
+
+            def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
+                self.compute_calls.append((request.job, request.step))
+                return GoldAreaResult(True, request.step, 2000.0, 0.2, "mm2", "2000 1.0", (),
+                                      f"{request.step} 裸露铜面积 0.2000 dm²（2,000.00 mm²）")
+
+        svc = _SwitchableGoldAreaService()
+        win = self._track(GoldAreaWindow(svc))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        # 缺层时打开不触发必败 compute RPC，直接给出补层刷新提示
+        self.assertEqual(svc.compute_calls, [])
+        self.assertEqual(dlg.area_value_label.text(), "—")
+        self.assertIn("缺少必需层", dlg.step_hint_label.text())
+
+        # 点击刷新切换到新工单 JOB_B：同步更新 JOB 徽章与 STEP 下拉列表并自动重算
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._header_job_badge.text(), "JOB: JOB_B")
+        combo_items = [dlg.step_combo.itemText(i) for i in range(dlg.step_combo.count())]
+        self.assertEqual(combo_items, ["EDIT", "PNL"])
+        self.assertEqual(dlg._current_step(), "PNL")
+        self.assertEqual(svc.compute_calls, [("JOB_B", "PNL")])
+        self.assertEqual(dlg.area_value_label.text(), "0.2000")
+
+        # 同工单切换到 EDIT 后再点刷新：保留当前选中的 EDIT
+        dlg.step_combo.setCurrentText("EDIT")
+        self.assertTrue(dlg.wait_for_idle())
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._current_step(), "EDIT")
+        self.assertEqual(svc.compute_calls[-1], ("JOB_B", "EDIT"))
 
     def test_animated_switch_and_segmented_control(self):
         sw = AnimatedSwitch(checked=False)
