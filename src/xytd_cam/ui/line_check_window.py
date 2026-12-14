@@ -610,8 +610,6 @@ class _LineCheckDialog(BaseToolDialog):
         self.btn_view_spacing.setEnabled(result.spacing_place.ready)
         self.btn_view_width.setEnabled(result.width_place.ready)
         detail = [f"{result.step}：{'、'.join(result.layers)}"]
-        if result.report_path:
-            detail.append(f"报告：{result.report_path}")
         if result.raw_text:
             detail.append("报告摘要：\n" + result.raw_text)
         for note in result.notes:

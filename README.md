@@ -140,9 +140,6 @@ D:\XYTD_CAM/
 ├── scripts/
 │   ├── check_release.py               # 架构适应度函数发版门禁（8 项静态检查 + 全量回归 + PE 校验）
 │   ├── build_installer.py             # 构建共享套件 + ZIP 载荷 + 单文件安装包（主入口）
-│   ├── build_recorder_exe.py          # 构建独立免安装 Trace 采集器
-│   ├── build_dock_exe.py              # 单独构建 XYTD_Dock.exe
-│   ├── build_runner_exe.py            # 单独构建 XYTD_Runner.exe
 │   └── build_genesis_kb.mjs           # 刷新本地 Genesis 参数速查库
 ├── src/xytd_cam/
 │   ├── app_{dock,runner,installer,recorder}.py  # 4 个可执行入口
@@ -176,7 +173,7 @@ py -3.8 scripts/build_installer.py
 py -3.8 scripts/check_release.py --check-dist
 
 # 3. 构建独立免安装需求采集器（产出 dist\XYTD_Recorder_<RECORDER_VERSION>.exe）
-py -3.8 scripts/build_recorder_exe.py
+py -3.8 scripts/build_installer.py --target recorder
 
 # 4. 离线预览界面（无需启动 Genesis）
 $env:PYTHONPATH = "src"
@@ -185,8 +182,8 @@ py -3.8 -m xytd_cam.ui.installer_window --preview
 py -3.8 -m xytd_cam.ui.recorder_window --preview
 
 # 5. 单独构建侧栏或执行器（本地调试）
-py -3.8 scripts/build_runner_exe.py
-py -3.8 scripts/build_dock_exe.py
+py -3.8 scripts/build_installer.py --target runner
+py -3.8 scripts/build_installer.py --target dock
 ```
 
 ### 可复用液体主题揭示模块独立接入示例（`src/xytd_cam/ui/liquid_theme.py`）

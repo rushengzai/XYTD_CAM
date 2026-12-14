@@ -198,12 +198,14 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
                                          error_message=f"工单 {job} 中不存在 Step {requested}。")
             target = step_map.get((requested or active_step).lower(), active_step)
             step_hint = target
+            tables = []
             infos: List[SlotLayerInfo] = []
             for layer in self._client.list_layers(job):
                 if layer.layer_type.strip().lower() != "drill":
                     continue
                 try:
                     rows = self._read_rows(job, target, layer.name)
+                    tables.append((layer.name, plan_increment([row.tool for row in rows])[0]))
                 except (OSError, RuntimeError, ValueError):
                     logger.warning("读取 %s/%s/%s 刀具表失败，按空表处理", job, target, layer.name,
                                    exc_info=True)
@@ -212,7 +214,7 @@ class SlotAddOneService(SlotAddOneServiceProtocol):
                     layer.name, len(rows), sum(1 for row in rows if row.tool.shape == SLOT_SHAPE),
                 ))
             return SlotAddOneContext(job, target, steps, tuple(infos),
-                                     tuple(info.name for info in infos if info.slot_count))
+                                     tuple(info.name for info in infos if info.slot_count), tools_by_layer=tuple(tables))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取槽孔尾数+1 上下文失败")
             return SlotAddOneContext(job, step_hint, error_message=str(exc))

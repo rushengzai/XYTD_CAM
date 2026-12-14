@@ -53,8 +53,9 @@ def _clip(text: str) -> str:
 
 class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
-                 step: Optional[str] = None) -> None:
+                 step: Optional[str] = None, *, metadata=None) -> None:
         self._client = client
+        self._metadata = metadata
         self._job = job
         self._step = step
 
@@ -101,19 +102,20 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
         raw = ""
         before: Set[str] = set()
         try:
-            step_map = {name.lower(): name for name in client.list_steps(job)}
+            steps, matrix = self._metadata or (client.list_steps(job), client.list_layers(job))
+            step_map = {name.lower(): name for name in steps}
             actual_step = step_map.get(step.lower())
             if actual_step is None:
                 return DeleteDupHoleResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             step = actual_step
-            known = set(drill_layers(client.list_layers(job)))
+            known = set(drill_layers(matrix))
             unknown = [name for name in layers if name not in known]
             if unknown:
                 return DeleteDupHoleResult(
                     False, step, message=f"Step {step} 中不存在钻孔层：{'、'.join(unknown)}。",
                 )
 
-            before = {layer.name.lower() for layer in client.list_layers(job)}
+            before = {layer.name.lower() for layer in matrix}
             client.open_step(job, step)
             status, answer = self._run_checklist(layers, unit_errors)
             raw = (answer or "").strip()

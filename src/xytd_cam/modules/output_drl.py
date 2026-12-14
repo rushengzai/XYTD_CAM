@@ -105,7 +105,7 @@ class OutputDrlService(OutputDrlServiceProtocol):
                 errors.extend(self._client.delete_layers_quietly((temp,)))
 
     def _dedup_before_output(self, job: str, steps: Sequence[str],
-                             wanted: Sequence[str]) -> Tuple[List[str], str]:
+                             wanted: Sequence[str], matrix=None) -> Tuple[List[str], str]:
         """钻带输出前，只对所选钻孔层在 edit / pnl 各跑一遍删除重孔；返回（执行记录, 失败原因）。
 
         只动用户勾选要导出的层，未勾选的钻孔层一律不碰。
@@ -113,11 +113,13 @@ class OutputDrlService(OutputDrlServiceProtocol):
         """
         notes: List[str] = []
         by_name = {name.strip().lower(): name.strip() for name in steps if name.strip()}
-        known = set(drill_layers(self._client.list_layers(job)))
+        if matrix is None:
+            matrix = self._client.list_layers(job)
+        known = set(drill_layers(matrix))
         layers = tuple(name.strip() for name in wanted if name and name.strip() in known)
         if not layers:
             return ["所选图层无钻孔层，跳过删除重孔"], ""
-        service = DeleteDupHoleService(self._client)
+        service = DeleteDupHoleService(self._client, metadata=(steps, matrix))
         for wanted_step in DEDUP_STEPS:
             step = by_name.get(wanted_step)
             if not step:
@@ -155,11 +157,12 @@ class OutputDrlService(OutputDrlServiceProtocol):
             steps = self._client.list_steps(job)
             if step not in steps:
                 return OutputDrlResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
-            available = {layer.name for layer in self._client.list_layers(job)}
+            matrix = self._client.list_layers(job)
+            available = {layer.name for layer in matrix}
             missing = [layer for layer in request.layers if layer not in available]
             if missing:
                 return OutputDrlResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
-            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers)
+            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers, matrix)
             if dedup_error:
                 return OutputDrlResult(False, output_dir, message=dedup_error)
             with run_staged_export(target, ".drl", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):

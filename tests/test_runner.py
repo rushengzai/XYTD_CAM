@@ -109,6 +109,8 @@ class RunnerTests(unittest.TestCase):
             tool = app_runner.TOOL_SPECS[tool_id]
             self.assertIs(tool.service, service_type)
             actions = {"load_context": (), **extra}
+            if mode:
+                actions["run_if_ready"] = ()
             if run_request is not None:
                 actions["run"] = (run_request,)
             self.assertEqual(set(tool.actions), set(actions))

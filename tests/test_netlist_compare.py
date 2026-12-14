@@ -45,7 +45,7 @@ class NetlistCompareCommandTests(unittest.TestCase):
         return [c.args[0] for c in self.genesis.calls.com.call_args_list]
 
     def test_native_chain_with_gko_preserves_layer_name(self):
-        result = self.service.run(NetlistCompareRequest("2p43217a0", ver="1.2"))
+        result = self.service.run(NetlistCompareRequest("2p43217a0"))
         self.assertTrue(result.ok, result.message)
         names = self._names()
         expected = [

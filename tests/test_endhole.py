@@ -90,7 +90,7 @@ class EndholeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_placements([100], direction="diagonal")
 
-    def test_context_has_no_default_layer_and_never_queries_tools_or_units(self):
+    def test_context_prefetches_tools_without_units_or_default_layer(self):
         with patch.dict(os.environ, {}, clear=True):
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
@@ -99,7 +99,10 @@ class EndholeTests(unittest.TestCase):
             call.get_active_context(),
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
             call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
+            *(call.do_info(f"-t layer -e JobX/pnl/{name} -d TOOL -o break_sr", units="mm")
+              for name in ("via", "f01")),
         ])
+        self.assertEqual(dict(context.tools_by_layer)["f01"], (200, 201, 400))
         self.genesis.tools = "250.5"
         self.assertEqual(self.service.load_tools("JobX", "pnl", "f01"), (250.5,))
 

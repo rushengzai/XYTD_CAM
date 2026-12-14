@@ -475,52 +475,28 @@ def _validate_request(request: StretchEdgeRequest) -> None:
 def _clip_range(seg: RefSegment, axis: str, lo: float, hi: float) -> Optional[Tuple[float, float]]:
     """返回段与 [lo, hi] 条带交集的 min/max 坐标（axis='x' 或 'y'）。"""
     if axis == "x":
-        y1, y2 = seg.ys, seg.ye
-        if max(y1, y2) < lo or min(y1, y2) > hi:
-            return None
-        if abs(y2 - y1) <= 1e-6 and abs(seg.xe - seg.xs) > 0.005:
-            return None
-        xs = []
-        if lo <= y1 <= hi:
-            xs.append(seg.xs)
-        if lo <= y2 <= hi:
-            xs.append(seg.xe)
-        if abs(y2 - y1) > 1e-6:
-            for y in (lo, hi):
-                t = (y - y1) / (y2 - y1)
-                if 0.0 <= t <= 1.0:
-                    xs.append(seg.xs + t * (seg.xe - seg.xs))
-        if not xs:
-            return None
-        return min(xs), max(xs)
-    x1, x2 = seg.xs, seg.xe
-    if max(x1, x2) < lo or min(x1, x2) > hi:
+        a, b, start, end = seg.ys, seg.ye, seg.xs, seg.xe
+    else:
+        a, b, start, end = seg.xs, seg.xe, seg.ys, seg.ye
+    if max(a, b) < lo or min(a, b) > hi:
         return None
-    if abs(x2 - x1) <= 1e-6 and abs(seg.ye - seg.ys) > 0.005:
+    values = [value for u, value in ((a, start), (b, end)) if lo <= u <= hi]
+    if abs(b - a) > 1e-6:
+        for bound in (lo, hi):
+            t = (bound - a) / (b - a)
+            if 0 <= t <= 1:
+                values.append(start + t * (end - start))
+    elif abs(end - start) > 0.005:
         return None
-    ys = []
-    if lo <= x1 <= hi:
-        ys.append(seg.ys)
-    if lo <= x2 <= hi:
-        ys.append(seg.ye)
-    if abs(x2 - x1) > 1e-6:
-        for x in (lo, hi):
-            t = (x - x1) / (x2 - x1)
-            if 0.0 <= t <= 1.0:
-                ys.append(seg.ys + t * (seg.ye - seg.ys))
-    if not ys:
-        return None
-    return min(ys), max(ys)
+    return (min(values), max(values)) if values else None
+
+
+_SIDES = {"left": ("x", -1), "right": ("x", 1), "bottom": ("y", -1), "top": ("y", 1)}
 
 
 def _edge_pos(box: ClosedBox, side: str) -> float:
-    if side == "left":
-        return box.xmin
-    if side == "right":
-        return box.xmax
-    if side == "top":
-        return box.ymax
-    return box.ymin
+    axis, sign = _SIDES[side]
+    return getattr(box, axis + ("max" if sign > 0 else "min"))
 
 
 def _strip(box: ClosedBox, side: str) -> Tuple[float, float]:
@@ -530,40 +506,15 @@ def _strip(box: ClosedBox, side: str) -> Tuple[float, float]:
 
 
 def _ref_val(seg: RefSegment, side: str, lo: float, hi: float) -> Optional[float]:
-    axis = "x" if side in ("left", "right") else "y"
-    rng = _clip_range(seg, axis, lo, hi)
-    if rng is None:
+    axis, sign = _SIDES[side]
+    bounds = _clip_range(seg, axis, lo, hi)
+    if bounds is None:
         return None
-    lo_v, hi_v = rng
-    if side == "left":
-        return lo_v - seg.radius
-    if side == "right":
-        return hi_v + seg.radius
-    if side == "top":
-        return hi_v + seg.radius
-    return lo_v - seg.radius
+    return bounds[int(sign > 0)] + sign * seg.radius
 
 
 def _target_value(side: str, ref_edge: float, direction: str, offset_mm: float) -> float:
-    if direction == "out":
-        if side == "left":
-            return ref_edge - offset_mm
-        if side == "right":
-            return ref_edge + offset_mm
-        if side == "top":
-            return ref_edge + offset_mm
-        return ref_edge - offset_mm
-    if side == "left":
-        return ref_edge + offset_mm
-    if side == "right":
-        return ref_edge - offset_mm
-    if side == "top":
-        return ref_edge - offset_mm
-    return ref_edge + offset_mm
-
-
-def _box_side_edges(box: ClosedBox, side: str) -> List[int]:
-    return [i for i, e in enumerate(box.edges) if e.side == side]
+    return ref_edge + _SIDES[side][1] * (offset_mm if direction == "out" else -offset_mm)
 
 
 def plan_stretch_boxes(boxes: Sequence[ClosedBox], ref_segments: Sequence[RefSegment], request: StretchEdgeRequest) -> StretchPlan:

@@ -19,7 +19,6 @@ from xytd_cam.modules.line_check import (
     min_width_place,
     parse_features,
     parse_category_catalog,
-    parse_report,
     place_from_snapshot,
     result_categories,
     size_from_snapshot,
@@ -84,6 +83,9 @@ class FakeGenesis(GenesisClient):
 
     def list_layers(self, job):
         return tuple(self.layers)
+
+    def do_info(self, args, units="mm"):
+        return {}
 
     def do_info_text(self, args, units="mm"):
         self.commands.append(("do_info_text", {"args": args, "units": units}))
@@ -464,24 +466,27 @@ class ParamsTests(unittest.TestCase):
         self.assertEqual(params.count("pp_layer="), 1)
 
 
-class ParseReportTests(unittest.TestCase):
-    def test_picks_minimum_and_counts_occurrences(self):
-        # 报告口径是 mil（ERF Outer (Mils)），统一折算成 mm 显示
-        text = "\n".join([
-            "Spacing 8.0",
-            "Spacing 6.0",
-            "Spacing 6.0",
-            "Width 5.0",
-            "Width 4.0",
-        ])
-        parsed = parse_report(text)
-        self.assertEqual(parsed["spacing"], ("0.152", 2))
-        self.assertEqual(parsed["width"], ("0.102", 1))
+class HistogramTests(unittest.TestCase):
+    def test_only_minimum_layer_needs_geometry(self):
+        class Client:
+            def do_info(self, args, units):
+                if args.endswith("FEAT_HIST"):
+                    return {"gFEAT_HISTtotal": "1", "gFEAT_HISTline": "1", "gFEAT_HISTarc": "0"}
+                return {"gSYMS_HISTsymbol": ["r2" if "gtl" in args else "r4"],
+                        "gSYMS_HISTline": ["1"], "gSYMS_HISTarc": ["0"]}
 
-    def test_returns_empty_when_no_metric_line(self):
-        parsed = parse_report("Nothing here")
-        self.assertEqual(parsed["spacing"], ("", 0))
-        self.assertEqual(parsed["width"], ("", 0))
+        service = lc.LineCheckService(Client())
+        with patch.object(service, "_query_layer_features", return_value="#L 0 0 1 1 r2 P 0") as query:
+            data = service._measure_layers("j", "s", ("gbl", "gtl"))
+        query.assert_called_once_with("j", "s", "gtl")
+        self.assertEqual(data["gtl"].min_symbol, "r2")
+        self.assertTrue(data["gtl"].x_mm)
+
+    def test_malformed_histogram_falls_back_to_live_geometry(self):
+        with patch.object(lc, "_histogram", side_effect=ValueError):
+            service = lc.LineCheckService(None)
+            with patch.object(service, "_query_layer_features", return_value="#L 0 1 2 3 r4 P 0"):
+                self.assertEqual(service._measure_layers("j", "s", ("gtl",))["gtl"].min_symbol, "r4")
 
 
 _FEATURES_SAMPLE = """#
@@ -555,9 +560,6 @@ class LineCheckServiceTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.report_dir = Path(scratch.name).resolve()
         self.genesis = FakeGenesis(self.report_dir)
-        self.patch_dir = patch.object(lc, "REPORT_DIRS", (self.report_dir,))
-        self.patch_dir.start()
-        self.addCleanup(self.patch_dir.stop)
         self.patch_probe = patch.object(lc, "PROBE_DIR", self.report_dir)
         self.patch_probe.start()
         self.addCleanup(self.patch_probe.stop)

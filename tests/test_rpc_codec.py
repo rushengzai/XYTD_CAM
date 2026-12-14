@@ -59,7 +59,7 @@ class RpcCodecTests(unittest.TestCase):
             dto.GoldAreaRequest(job, step),
             dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
             dto.NetlistCompareContext(job, "EDIT", ("ORIG", "EDIT")),
-            dto.NetlistCompareRequest(job, ver="1.2"),
+            dto.NetlistCompareRequest(job),
             dto.NetlistCompareResult(True, job, ("已跳过 gko",), "已打开对比窗口"),
             slot_layer, slot_tool,
             dto.SlotAddOneContext(job, step, (step,), (slot_layer,), ("drl",)),

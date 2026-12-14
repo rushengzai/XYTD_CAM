@@ -353,6 +353,7 @@ class EndholeContext:
     layers: Tuple[LayerMeta, ...] = ()
     default_drill_layer: str = ""
     tool_sizes_um: Tuple[float, ...] = ()
+    tools_by_layer: Tuple[Tuple[str, Tuple[float, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -437,7 +438,6 @@ class NetlistCompareContext:
 @dataclass(frozen=True)
 class NetlistCompareRequest:
     job: str
-    ver: str = ""
 
 
 @dataclass(frozen=True)
@@ -486,6 +486,7 @@ class SlotAddOneContext:
     layers: Tuple[SlotLayerInfo, ...] = ()
     default_layers: Tuple[str, ...] = ()
     error_message: str = ""
+    tools_by_layer: Tuple[Tuple[str, Tuple[SlotTool, ...]], ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -615,7 +616,6 @@ class LineCheckResult:
     min_spacing_count: int = 0
     min_width: str = ""
     min_width_count: int = 0
-    report_path: str = ""
     raw_text: str = ""
     notes: Tuple[str, ...] = ()
     message: str = ""
@@ -966,8 +966,8 @@ class ToolSpec(NamedTuple):
 _RUN_ACTIONS = ("load_context", "run")
 TOOL_SPECS = {
     "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg")),
-    "fengbian_2l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", _RUN_ACTIONS, {"mode": "2l"}),
-    "fengbian_4l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", _RUN_ACTIONS, {"mode": "4l"}),
+    "fengbian_2l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "2l"}),
+    "fengbian_4l": ToolSpec("xytd_cam.modules.fengbian", "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "4l"}),
     "output_tgz": ToolSpec("xytd_cam.modules.output_tgz", "OutputTgzService", _RUN_ACTIONS),
     "output_dxf": ToolSpec("xytd_cam.modules.output_dxf", "OutputDxfService", _RUN_ACTIONS),
     "output_gerber": ToolSpec("xytd_cam.modules.output_gerber", "OutputGerberService", _RUN_ACTIONS),

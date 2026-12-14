@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import struct
@@ -13,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from xytd_cam.ui.tokens import APP_VERSION
+from xytd_cam.ui.tokens import APP_VERSION, RECORDER_VERSION
 
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
@@ -146,7 +147,40 @@ def _zip_suite() -> None:
     print(f"共享套件 {total_size / 2**20:.2f} MiB，ZIP 载荷 {PAYLOAD.stat().st_size / 2**20:.2f} MiB", flush=True)
 
 
+def _standalone(target):
+    recorder = target == "recorder"
+    runner = target == "runner"
+    name = f"XYTD_Recorder_{RECORDER_VERSION}" if recorder else "XYTD_" + target.title()
+    exe = (DIST if recorder else DIST / name) / (name + ".exe")
+    for path in (exe, BUILD / name, BUILD / (name + ".spec")):
+        if path.resolve() != path:
+            raise RuntimeError(f"构建输出路径被重定向：{path}")
+    args = ["--onefile" if recorder else "--onedir", "--console" if runner else "--windowed"]
+    if runner:
+        from xytd_cam.ui.contracts import TOOL_SPECS
+        args += ["--exclude-module", "PyQt5"]
+        for module in sorted({spec.module for spec in TOOL_SPECS.values()}):
+            args += ["--hidden-import", module]
+    subprocess.run([
+        sys.executable, "-m", "PyInstaller", *args, "--noconfirm", "--clean", "--name", name,
+        "--specpath", str(BUILD), "--workpath", str(BUILD), "--distpath", str(DIST),
+        "--paths", str(ROOT / "src"), "--icon", str(ROOT / "assets/xytd_logo.ico"),
+        "--add-data", f"{ROOT / 'assets/xytd_logo.png'};assets",
+        "--add-data", f"{ROOT / 'assets/xytd_logo.ico'};assets",
+        "--exclude-module", "tkinter", "--exclude-module", "numpy", "--exclude-module", "matplotlib",
+        str(ROOT / f"src/xytd_cam/app_{target}.py"),
+    ], cwd=ROOT, check=True, env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(BUILD)})
+    data = _check_pe(exe, 3 if runner else 2)
+    if runner:
+        _smoke_runner(exe)
+    if recorder and (b"requireAdministrator" in data or b"asInvoker" not in data):
+        raise RuntimeError("采集器必须按启动者的权限运行。")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", choices=("all", "suite", "dock", "runner", "recorder"), default="all")
+    target = parser.parse_args().target
     if os.name != "nt" or sys.version_info[:2] != (3, 8) or struct.calcsize("P") != 8:
         raise RuntimeError("请在 Windows 上使用 Python 3.8 64 位构建。")
     setup = DIST / f"{SETUP}.exe"
@@ -154,16 +188,21 @@ def main() -> None:
         if path.resolve() != path:
             raise RuntimeError(f"构建输出路径被重定向：{path}")
     BUILD.mkdir(exist_ok=True)
+    if target not in ("suite", "all"):
+        return _standalone(target)
     _build("XYTD_CAM_Suite", _SUITE_SPEC)
     runner = SUITE / "XYTD_Runner.exe"
     _check_pe(SUITE / "XYTD_Dock.exe", 2)
     _check_pe(runner, 3)
     _smoke_runner(runner)
+    if target == "suite":
+        return
     _zip_suite()
     _build(SETUP, _SETUP_SPEC)
     data = _check_pe(setup, 2)
     if not re.search(rb'requestedExecutionLevel\s+level=["\']requireAdministrator["\']', data):
         raise RuntimeError("安装包缺少管理员权限清单。")
+    _standalone("recorder")
     print(f"已生成 {setup}，{len(data) / 2**20:.2f} MiB", flush=True)
 
 

@@ -27,18 +27,6 @@ NETLIST_COMPARE_PARAMS: Tuple[Tuple[str, object], ...] = (
     ("job2", ""),
 )
 
-# 录制的配置参数文本（随 netlist_compare 命令回显，仅存档，不作为命令参数发送）
-CONFIG_ECHO = (
-    "Configuration Parameter Values for Netlist Compare\n"
-    "==================================================\n"
-    " net_report_missing_extra - false\n"
-    " net_compare_ignore_inner_net_points - false\n"
-    " net_report_cad_net_point_with_no_copper - false\n"
-    " net_filter_short_broken_options - No Filter\n"
-    " net_enable_calculation_report - true\n"
-    " net_compare_to_consider_sm - false"
-)
-
 
 def compare_params(
     job: str, step1: str = STEP_ORIG, step2: str = STEP_EDIT,

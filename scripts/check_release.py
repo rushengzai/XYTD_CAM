@@ -116,18 +116,49 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
 
 def check_import_cycles(root: Path) -> CheckResult:
     pairs = discover_import_pairs(root)
-    failures = []
-    for ui_mod, biz_mod in pairs:
-        for first, second in ((ui_mod, biz_mod), (biz_mod, ui_mod)):
-            try:
-                proc = _run([sys.executable, "-c", f"import {first}, {second}"], root, timeout=60)
-            except subprocess.TimeoutExpired:
-                failures.append(f"{first},{second} 导入超时")
-                continue
-            if proc.returncode != 0:
-                failures.append(f"{first},{second}：{(proc.stderr or '').strip()[-200:]}")
-    if failures:
-        return CheckResult("import_cycles", False, "；".join(failures))
+    graph = {}
+    src = root / "src"
+    for path in (src / "xytd_cam").rglob("*.py"):
+        name = ".".join(path.relative_to(src).with_suffix("").parts)
+        edges = graph[name] = set()
+        for node in ast.parse(path.read_text("utf-8")).body:
+            if isinstance(node, ast.ImportFrom):
+                parent = resolve_name("." * node.level + (node.module or ""), name.rpartition(".")[0])
+                edges.add(parent)
+                edges.update(parent + "." + item.name for item in node.names)
+            elif isinstance(node, ast.Import):
+                edges.update(item.name for item in node.names)
+    visited, active = set(), []
+
+    def visit(name):
+        if name in active:
+            raise ValueError(" -> ".join(active[active.index(name):] + [name]))
+        if name in visited:
+            return
+        active.append(name)
+        for dependency in graph[name].intersection(graph):
+            visit(dependency)
+        active.pop()
+        visited.add(name)
+
+    code = """
+import importlib, sys
+pairs = %r
+for order in (pairs, [pair[::-1] for pair in pairs]):
+    for pair in order:
+        for name in pair:
+            sys.modules.pop(name, None)
+        for name in pair:
+            importlib.import_module(name)
+""" % (pairs,)
+    try:
+        for name in graph:
+            visit(name)
+        proc = _run([sys.executable, "-c", code], root, timeout=60)
+        if proc.returncode:
+            return CheckResult("import_cycles", False, proc.stderr[-500:])
+    except (ValueError, subprocess.TimeoutExpired) as exc:
+        return CheckResult("import_cycles", False, str(exc))
     return CheckResult("import_cycles", True, f"{len(pairs)} 对前后端模块正反导入无循环依赖")
 
 

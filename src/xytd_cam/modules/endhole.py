@@ -59,7 +59,15 @@ class EndholeService(EndholeServiceProtocol):
     def load_context(self) -> EndholeContext:
         client = self._client
         job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的加尾孔工单和 Step。")
-        return EndholeContext(job, step, client.list_steps(job), client.list_layers(job))
+        steps, layers = client.list_steps(job), client.list_layers(job)
+        tables = []
+        for layer in layers:
+            if layer.layer_type == "drill":
+                try:
+                    tables.append((layer.name, self.load_tools(job, step, layer.name)))
+                except (OSError, RuntimeError, ValueError):
+                    logger.warning("预读 %s 刀具失败，选层时重试", layer.name, exc_info=True)
+        return EndholeContext(job, step, steps, layers, tools_by_layer=tuple(tables))
 
     def apply(self, request: EndholeRequest) -> EndholeResult:
         job, step, layer = request.job.strip(), request.step.strip(), request.drill_layer.strip()
