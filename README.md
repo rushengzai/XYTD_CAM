@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-面向 **Genesis 2000** 的自主可控 CAM 自动化工具套件，提供常驻贴边工作台、16 个核心工艺模块、单文件图形化一键安装包与独立免安装需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
+面向闭源单线程桌面宿主 **Genesis 2000** 的**进程外自动化控制平面（Out-of-Process Control Plane）**与**绞杀者迁移平台（Strangler Fig Platform）**，集成 16 个核心工艺模块、单文件图形化安装包与独立 **Trace Artifact** 需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
 
 ---
 
@@ -8,13 +8,13 @@
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.51`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
-| **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏 + 非模态多窗体宿主，GUI `Subsystem=2`） + `XYTD_Runner.exe`（零 PyQt5 无头瞬态 RPC 执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库 |
-| **核心功能模块** | **16 个核心模块**（6 大分组：**原稿处理** 0 项「预留空分组占位」、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.51.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
-| **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免 UAC 提权，独立计版；启动首屏自动继承深浅记忆主题，导出三件套 `.zip`） |
-| **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **477 项单元测试全部通过**（含旋转/翻转从属 Step 自动同步、无头 RPC 62 个全量 DTO 编解码与同步桥接、通信协议、活跃日志上下文状态机、自动分拣引擎、16 大模块、沉镀金面积计算、槽孔尾数+1、删除重孔与钻带前置清洗、线宽线距检查与定位、原生网络对比、GBR 导出前网络检测门禁、液体主题揭示引擎、一键安装器、需求采集器、10 对循环导入与 `runner_no_qt` 发布门禁及 PyQt5 前端非模态异步回归测试） |
+| **当前版本** | 套件总版本 **`V1.51`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
+| **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.51.exe`（UAC 提权、自动探测 Genesis 根目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
+| **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
+| **门禁与测试** | `tests/` 共 **484 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **6 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`hiddenimports` 同步、Win7/Genesis 协议 AST 守卫） |
 
 ### 版本变更记录
 
@@ -98,23 +98,24 @@
 
 ---
 
-## 3. 核心架构与通信机制
+## 3. 核心架构与工程模式
 
 ```text
-用户按 F10 (C:\genesis\sys\bindings -> sys/scripts/xytd_dock.csh)
-  └─▶ 后台拉起常驻 XYTD_Dock.exe（GUI 进程，永不挂在 Genesis 管道上）
-        ├─▶ 非模态独立顶层窗体托管全部 16 个子功能页面（可多窗共存、实时同步主题）
-        └─▶ 仅在查询上下文 / 点击执行 / 点击导出瞬间，通过 GenesisRpcBridge（全局串行锁）
+F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
+  └─▶ Out-of-Process UI Host: XYTD_Dock.exe（常驻非模态 PyQt5 多窗体，永不挂在 Genesis 管道上）
+        └─▶ Claim-Check RPC: GenesisRpcBridge（进程内串行锁 + 纯 ASCII 临时 JSON 凭证 + Contract-First DTO）
               └─▶ gateway.exe ──▶ COM script_run,name=<dir>/XYTD_Runner.exe,params=--rpc <req> <res>
-                    └─▶ 无头 XYTD_Runner.exe（Console Subsystem=3，零 PyQt5）
-                          └─▶ PipeTransport 原子执行单个后端动作 → 写回 JSON → 立即退出释放 Genesis
+                    └─▶ Ephemeral Worker: XYTD_Runner.exe（PE Console，零 PyQt5）
+                          └─▶ Anti-Corruption Layer: GenesisClient（PipeTransport 原子执行 → 原子写回 JSON → 立即退出）
 ```
 
-关键设计点：
-- **上下文兜底**：通过 `gateway.exe` 触发脚本时 Genesis 不注入 `JOB`/`STEP` 环境变量，[genesis_client.py](src/xytd_cam/core/genesis_client.py) 的 `get_active_context()` 自动调用 `COM display_get_conf` 获取当前活动工单与 Step。
-- **单次矩阵查层与原始特征读取**：`GenesisClient.list_layers(job)` 严格 1 次 `DO_INFO -t matrix -e <job>/matrix -d ROW` 获取全层元数据；`GenesisClient.do_info_text()` 直接返回 `-d FEATURES -o feat_index` 等原始纯文本输出。
-- **跨机器路径自适应**：安装器会在程序目录写入 `install_config.json`（记录目标机器的 `genesis_dir`），[gateway_client.py](src/xytd_cam/core/gateway_client.py) 与 [genesis_client.py](src/xytd_cam/core/genesis_client.py) 自动兼容非 `C:\genesis` 路径及不同 `e*` 版本号。
-- **统一双主题工作台 UI**：所有窗体遵循 [design.md](design.md) 与 [tokens.py](src/xytd_cam/ui/tokens.py)（浅色护眼松绿 + 深色暗夜松林），侧栏集成 [liquid_theme.py](src/xytd_cam/ui/liquid_theme.py) 液体揭示切换；子窗体继承 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)（自适应撑开、高分屏 `PassThrough`、平滑滚轮、Win32 64 位前台唤醒）。
+核心模式与代码映射：
+- **Out-of-Process Extension Host & Claim-Check RPC**（[rpc_bridge.py](src/xytd_cam/core/rpc_bridge.py) / [rpc_codec.py](src/xytd_cam/core/rpc_codec.py) / [app_runner.py](src/xytd_cam/app_runner.py)）：UI 进程与瞬态无头执行器物理分离，通过零 GUI 契约 [contracts.py](src/xytd_cam/ui/contracts.py) 与临时 JSON 凭证交换载荷，窗体停留期间 Genesis 零锁死。
+- **Anti-Corruption Layer & Event-Sourced Active Context**（[genesis_client.py](src/xytd_cam/core/genesis_client.py) / [base_dialog.py](src/xytd_cam/ui/base_dialog.py)）：统一屏蔽公制微米符号陷阱、矩阵层名语义错位与跨机器路径差异；通过重放 `log-genflex*` 操作日志重建当前活动 `(job, step)`，纠正 `display_get_conf` 旧 `group` 漂移。
+- **Scoped Isolation、Compensating Transaction & DAG Topological Invalidation**：写操作通过重置前导隔离全局选中集与 `affected_layer`（模拟 DSA 防 State Bleed），`try...finally` 配合矩阵差集执行临时层与单位补偿清理；导出与预处理前按 `.rotated_of`/`.flipped_of` 依赖图拓扑同步从属 Step。
+- **Fail-Closed Pre-Flight Gate & Staging-and-Commit**（[export_sorter.py](src/xytd_cam/core/export_sorter.py) / `output_*`）：GBR 前置网络对比、DRL 前置删重孔、缺层/选区越界一律故障闭锁零输出；资料经纯英文临时目录导出后校验搬运至中文目标路径。
+- **Strangler Fig Migration & Architectural Fitness Functions**（[recorder.py](src/xytd_cam/modules/recorder.py) / [check_release.py](scripts/check_release.py)）：以只读日志采集器产出 Trace Artifact 逐步替换遗留闭源外挂，用发版门禁脚本中的 AST 与 PE 字节级适应度函数持续守卫架构边界。
+- **统一双主题工作台 UI**（[design.md](design.md) / [tokens.py](src/xytd_cam/ui/tokens.py) / [liquid_theme.py](src/xytd_cam/ui/liquid_theme.py)）：浅色护眼松绿 + 深色暗夜松林令牌单源驱动，支持四阶段 `QPainterPath` 液体主题揭示切换。
 
 ---
 
@@ -122,89 +123,52 @@
 
 ```text
 D:\XYTD_CAM/
-├── README.md                          # 本项目说明与交接维护文档
-├── design.md                          # 浅色工业工作台视觉与交互规范
-├── requirements.txt                   # Python 3.8 x64 依赖版本锁定清单（Win7 兼容红线）
-├── .gitignore                         # 忽略 build/、dist/、日志与 Python 缓存
-├── assets/
-│   ├── xytd_logo.png                  # 品牌 Logo
-│   └── xytd_logo.ico                  # 窗体与 EXE 图标
-├── specs/                             # 各工艺模块行为规格卡（14 份）+ genesis_pitfalls.md 实机红线库
+├── README.md                          # 项目说明、交付总览与版本记录
+├── AGENTS.md                          # 不可编码的常驻工程守则（精简版）
+├── design.md                          # 双主题工业工作台 Design Token 与交互规范
+├── requirements.txt                   # Python 3.8 x64 依赖锁文件
+├── assets/                            # xytd_logo.png / xytd_logo.ico
+├── specs/                             # 19 份规格与防坑文档（含 rpc_architecture.md、genesis_pitfalls.md、release_checklist.md）
 ├── genesis_kb/                        # 本地 Genesis 官方参数与 COM 指令速查库
 ├── scripts/
-│   ├── build_installer.py             # 一键构建共享套件 + 载荷 + 单文件安装包（主入口，读取 APP_VERSION）
-│   ├── build_recorder_exe.py          # 构建独立免安装需求采集器（读取 APP_VERSION）
+│   ├── check_release.py               # 架构适应度函数发版门禁（6 项静态检查 + 全量回归 + PE 校验）
+│   ├── build_installer.py             # 构建共享套件 + ZIP 载荷 + 单文件安装包（主入口）
+│   ├── build_recorder_exe.py          # 构建独立免安装 Trace 采集器
 │   ├── build_dock_exe.py              # 单独构建 XYTD_Dock.exe
-│   ├── build_runner_exe.py            # 单独构建 XYTD_Runner.exe（含 Subsystem=3 校验）
+│   ├── build_runner_exe.py            # 单独构建 XYTD_Runner.exe
 │   └── build_genesis_kb.mjs           # 刷新本地 Genesis 参数速查库
 ├── src/xytd_cam/
-│   ├── app_dock.py                    # 贴边侧栏与非模态多窗体宿主入口（单实例互斥锁 + 顶层异常兜底）
-│   ├── app_runner.py                  # 零 PyQt5 无头瞬态 RPC 执行器入口（--rpc / --self-check）
-│   ├── app_installer.py               # 安装向导入口（GUI / --preview / --silent）
-│   ├── app_recorder.py                # 独立需求采集器入口（单实例 / --preview）
-│   ├── core/
-│   │   ├── genesis_client.py          # Genesis 协议、DO_INFO / do_info_text 与公共会话原语
-│   │   ├── gateway_client.py          # Gateway 会话探测与脚本调度
-│   │   ├── rpc_codec.py               # 白名单类型化 JSON RPC 编解码器（零 GUI）
-│   │   ├── rpc_bridge.py              # 全局串行瞬态 RPC 桥接器与 16 模块透明代理
-│   │   ├── export_sorter.py           # 资料输出公共自动分拣引擎、防中文中转与同料号目录记忆
-│   │   └── logging_utils.py           # 按日落盘日志（logs/xytd_cam_YYYYMMDD.log）
-│   ├── modules/
-│   │   ├── dock.py                    # 侧栏工具目录与启动调度（16 项核心工具）
-│   │   ├── installer.py               # 安装/升级/卸载、纯 LF 脚本与 bindings 事务补丁
-│   │   ├── recorder.py                # Genesis 实时日志只读采集、防呆预警、同毫秒保序与 ZIP 导出
-│   │   ├── makedwg.py                 # 跑单体图业务逻辑
-│   │   ├── fengbian.py                # 2/4 层封边业务逻辑
-│   │   ├── align_frame.py             # 模板框对齐业务逻辑（竖线识别、上半区平移、精确拉伸）
-│   │   ├── add_mark_smt.py            # 加 MARK/SMT 业务逻辑（四角计算、9 层内置符号直写与防呆）
-│   │   ├── output_tgz.py              # TGZ 导出业务逻辑
-│   │   ├── output_dxf.py              # DXF 导出与 SR 子 Step 预处理逻辑
-│   │   ├── output_gerber.py           # Gerber 274X 导出业务逻辑
-│   │   ├── output_drl.py              # Excellon 钻带导出业务逻辑
-│   │   ├── endhole.py                 # 加尾孔排布与直写业务逻辑
-│   │   ├── gold_area.py               # 沉镀金面积计算 exposed_area 单事务与回显解析逻辑
-│   │   ├── slot_add_one.py            # 槽孔刀径尾数 +1：按层重建 tools_tab 与写后复核
-│   │   ├── delete_dup_hole.py         # 删除重孔：DFM 检查表驱动与零残留清理
-│   │   ├── line_check.py              # 线宽线距检查：信号层 DFM 快照、D 码统计与定位
-│   │   └── netlist_compare.py         # 原生 Genesis 网络对比命令链
-│   └── ui/
-│       ├── contracts.py               # 前后端共享数据契约与服务协议（零 GUI 依赖）
-│       ├── tokens.py                  # 全局版本真源（APP_VERSION）、深浅双主题色彩代理、圆角与 QSS
-│       ├── liquid_theme.py            # 可复用液体主题揭示引擎、控制器、可选音效接口与持久化管理器
-│       ├── window_utils.py            # 高分屏适配、单色矢量图标、Win32 前台置顶唤醒、平滑滚轮
-│       ├── base_dialog.py             # 统一弹窗基座、开关行、Step 下拉同步与层类型徽章工厂
-│       ├── export_widgets.py          # 通用目录选择卡片与资源管理器定位
-│       ├── dock_window.py             # 贴边侧栏主窗体（含液体主题切换入口）
-│       ├── installer_window.py        # 一键安装向导窗体
-│       ├── recorder_window.py         # 需求采集器窗体（目录防呆折叠 + 时间轴备注 + 实时监控）
-│       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
-│       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
-│       └── *_window.py                # 其余 12 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 26 组单元测试（共 477 个用例，覆盖 16 模块、62 个 RPC DTO、液体主题与前端非模态回归）
+│   ├── app_{dock,runner,installer,recorder}.py  # 4 个可执行入口
+│   ├── core/                          # genesis_client / gateway_client / rpc_codec / rpc_bridge / export_sorter / logging_utils
+│   ├── modules/                       # 16 个工艺服务 + dock / installer / recorder（零 GUI 后端）
+│   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / 18 个窗体
+├── tests/                             # 26 组自动化测试（共 484 项用例）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.51.exe       # 最终单文件分发安装包（直接发给他人使用）
-    ├── XYTD_Recorder_V1.4.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
+    ├── XYTD_CAM_Setup_V1.51.exe       # 单文件分发安装包
+    ├── XYTD_Recorder_V1.4.exe         # 独立免安装 Trace 采集器
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
 
 ---
 
-## 5. 开发、测试与打包命令（均在 `D:\XYTD_CAM` 运行）
+## 5. 开发、门禁与打包命令（均在 `D:\XYTD_CAM` 运行）
 
-**务必统一使用 `py -3.8`（64 位 Python 3.8）**，不要使用系统默认的 32 位 Python 3.11（不兼容 Win7）：
+统一使用 64 位 **`py -3.8`**：
 
 ```powershell
-# 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
+# 0. 按锁文件还原开发环境
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（477 项，含 16 模块、62 个 RPC DTO、自动分拣、从属 Step 同步、液体主题引擎与前端非模态回归）
+# 1. 运行全量单元测试（484 项）与架构适应度门禁
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
+py -3.8 scripts/check_release.py
 
-# 2. 一键构建单文件分发安装包（产出 dist\XYTD_CAM_Setup_<APP_VERSION>.exe）
+# 2. 构建单文件安装包并校验 PE 子系统与产物
 py -3.8 scripts/build_installer.py
+py -3.8 scripts/check_release.py --check-dist
 
-# 3. 构建独立免安装需求采集器（产出 dist\XYTD_Recorder_<APP_VERSION>.exe）
+# 3. 构建独立免安装需求采集器（产出 dist\XYTD_Recorder_<RECORDER_VERSION>.exe）
 py -3.8 scripts/build_recorder_exe.py
 
 # 4. 离线预览界面（无需启动 Genesis）
@@ -212,11 +176,8 @@ $env:PYTHONPATH = "src"
 py -3.8 -m xytd_cam.ui.dock_window --preview
 py -3.8 -m xytd_cam.ui.installer_window --preview
 py -3.8 -m xytd_cam.ui.recorder_window --preview
-py -3.8 -m xytd_cam.ui.align_frame_window --preview
-py -3.8 -m xytd_cam.ui.add_mark_smt_window --preview
-py -3.8 -m xytd_cam.ui.fengbian_window --preview --4l --missing
 
-# 5. 单独打包侧栏或执行器（本地快速调试用）
+# 5. 单独构建侧栏或执行器（本地调试）
 py -3.8 scripts/build_runner_exe.py
 py -3.8 scripts/build_dock_exe.py
 ```
@@ -259,29 +220,12 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 
 ---
 
-## 7. 维护红线与踩坑备忘（接手必读）
+## 7. 规范导航与已知待实机留意项
 
-1. **禁止中文/空格路径**：项目开发目录与用户安装目录必须为纯英文无空格路径（否则 Genesis `csh` 脚本与 PyInstaller 运行时会异常）。
-2. **严禁修改 `C:\genesis\e105\`**：Genesis 程序目录仅作只读参考；所有全局绑定仅操作 `<GENESIS_DIR>\sys\scripts\xytd_dock.csh` 与 `<GENESIS_DIR>\sys\bindings`。
-3. **PE 子系统绝对不能搞反**：
-   - Genesis 通过 `COM script_run` 管道拉起的执行器（`XYTD_Runner.exe`）**必须使用 `--console`（PE `Subsystem == 3`）**；若误用 `--windowed`（`Subsystem == 2`），Genesis 的 Windows `tcsh` 不等待子进程退出会直接导致管道死锁。
-   - 常驻贴边侧栏（`XYTD_Dock.exe`）使用 `--windowed`（`Subsystem == 2`），且 `xytd_dock.csh` 必须带 `&` 后台启动后 `exit` 以免阻塞 Genesis。
-4. **`.csh` 必须纯 LF 换行**：`xytd_dock.csh` 禁止含 `\r\n`，否则 Genesis `tcsh` 解析失败。
-5. **Win7 64 位兼容红线**：保持 Python 3.8 64-bit + PyQt5 5.15，不使用 `WA_TranslucentBackground` 无边框透明窗体（Win7 关闭 Aero 时会不可见），Win32 `ctypes` 调用必须显式声明 `wintypes.HWND` 防止 64 位句柄截断。
-6. **`app_runner.py` 延迟导入同步**：新增子窗体模块时，需同步将其加入 `scripts/build_installer.py` 的 `ui` / `modules` `hiddenimports` 列表，防止打包后运行时缺失模块。
-7. **版本变更与文档同步红线**：采用双层版本管理——凡有功能新增、行为变更、缺陷修复或重新打包，在 `src/xytd_cam/ui/tokens.py` 中仅递增**改动模块的 `MODULE_VERSIONS`** 与**套件总版本 `APP_VERSION`**（未改动模块与未改动独立工具 `RECORDER_VERSION` 保持原版不变），同步重打受影响安装包并更新本 `README.md`。
-
----
-
-## 8. 后续扩展新模块与 Git 协作标准流程
-
-1. **实机红线前置核查**：动工与写施工单前，先对照 [specs/genesis_pitfalls.md](specs/genesis_pitfalls.md) 逐条核查（公制微米符号、禁止索引拉伸、活动 Step 识别、层名语义、`Subsystem=3`、纯 LF 等）。
-2. **需求采集与行为定义**：使用 `XYTD_Recorder_V1.1.exe` 录制演示操作，在 `specs/<module>.md` 记录工艺参数、指令顺序与边界条件。
-3. **Git 协作与发版节奏**：
-   - 开工前确认 `git status` 工作区干净；
-   - 锁定 `contracts.py` 并完成前端窗体与 `tests/test_ui_smoke.py` 用例后，先做前端提交（便于 Codex 改动后用 `git diff` 逐行审阅）；
-   - Codex 按施工单完成后端、路由、单测与打包后，执行全量 `unittest discover`（含前端无头回归）与 PE 体检；
-   - 验收通过后递增受影响模块 `MODULE_VERSIONS` 与 `APP_VERSION`、校准本 `README.md`，统一 `git commit` 并打附注版本标签（`git tag -a V1.x -m "..."`），定期推送至私有远程仓库备份（`git push origin main --tags`）。
+- **不可编码守则与协作纪律**：[AGENTS.md](AGENTS.md)
+- **自动化发版门禁**：[scripts/check_release.py](scripts/check_release.py)
+- **标准研发与发版 SOP**：[.agents/skills/xytd-release/SKILL.md](.agents/skills/xytd-release/SKILL.md)
+- **Genesis 运行期隐式行为清单**：[specs/genesis_pitfalls.md](specs/genesis_pitfalls.md)
 
 ### 已知待实机留意项
 - 在真实 Genesis `pnl` 料号上完成 **模板框对齐（`align_frame`）** 的拉高、缩矮与二次微调实机复核。

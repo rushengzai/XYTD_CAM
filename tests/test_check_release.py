@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
-    check_dist_artifacts, check_forbidden_terms, check_runner_no_qt, check_version_sync, read_pe_subsystem,
+    check_code_guardrails, check_dist_artifacts, check_forbidden_terms, check_hiddenimports_sync,
+    check_runner_no_qt, check_version_sync, discover_import_pairs, read_pe_subsystem,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,122 @@ class CheckReleaseTests(unittest.TestCase):
         result = check_runner_no_qt(ROOT)
         self.assertEqual(result.name, "runner_no_qt")
         self.assertTrue(result.ok, result.detail)
+
+    def test_discover_import_pairs_covers_real_windows_and_modules(self):
+        package = ROOT / "src" / "xytd_cam"
+        window_stems = {path.stem.rsplit("_window", 1)[0] for path in (package / "ui").glob("*_window.py")}
+        module_stems = {path.stem for path in (package / "modules").glob("*.py")}
+        expected = tuple(sorted(
+            (f"xytd_cam.ui.{stem}_window", f"xytd_cam.modules.{stem}")
+            for stem in window_stems & module_stems
+        ))
+        self.assertIn(("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg"), expected)
+        self.assertEqual(discover_import_pairs(ROOT), expected)
+
+    def test_discover_import_pairs_excludes_unpaired_files_and_sorts_new_pairs(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            package = root / "src" / "xytd_cam"
+            for group, stems in (
+                ("ui", ("zeta_window", "alpha_window", "ui_only_window", "helper")),
+                ("modules", ("zeta", "alpha", "module_only", "helper")),
+            ):
+                (package / group).mkdir(parents=True)
+                for stem in stems:
+                    (package / group / f"{stem}.py").touch()
+            self.assertEqual(discover_import_pairs(root), (
+                ("xytd_cam.ui.alpha_window", "xytd_cam.modules.alpha"),
+                ("xytd_cam.ui.zeta_window", "xytd_cam.modules.zeta"),
+            ))
+
+    def test_hiddenimports_sync_passes_on_real_repo(self):
+        result = check_hiddenimports_sync(ROOT)
+        self.assertEqual(result.name, "hiddenimports_sync")
+        self.assertTrue(result.ok, result.detail)
+
+    def test_hiddenimports_sync_detects_missing_and_stale_entries(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            package = root / "src" / "xytd_cam"
+            for group, stems in (
+                ("ui", ("new_window", "__init__", "contracts", "installer_window", "recorder_window")),
+                ("modules", ("new_module", "__init__", "installer", "recorder")),
+                ("core", ("rpc_codec", "not_required")),
+            ):
+                (package / group).mkdir(parents=True)
+                for stem in stems:
+                    (package / group / f"{stem}.py").touch()
+            installer = root / "scripts" / "build_installer.py"
+            installer.parent.mkdir()
+            for ui, modules, core, diagnostics in (
+                (("new_window",), ("new_module",), ("rpc_codec",), ()),
+                ((), ("new_module",), ("rpc_codec",), ("ui 缺失项：new_window",)),
+                (("new_window",), (), ("rpc_codec",), ("modules 缺失项：new_module",)),
+                (("new_window", "deleted_window"), ("new_module", "deleted_module"), ("deleted_core",),
+                 ("ui 多余项（无对应源码）：deleted_window", "modules 多余项（无对应源码）：deleted_module",
+                  "core 多余项（无对应源码）：deleted_core")),
+            ):
+                with self.subTest(ui=ui, modules=modules, core=core):
+                    source = f"ui = {ui!r}\nmodules = {modules!r}\ncore = {core!r}\n"
+                    installer.write_text(
+                        f"_SHARED = 'import sys\\n'\n_SUITE_SPEC = _SHARED + ({source[:5]!r} + {source[5:]!r})\n",
+                        encoding="utf-8",
+                    )
+                    result = check_hiddenimports_sync(root)
+                    self.assertEqual(result.ok, not diagnostics, result.detail)
+                    if diagnostics:
+                        self.assertIn("scripts/build_installer.py 的 _SUITE_SPEC", result.detail)
+                        for diagnostic in diagnostics:
+                            self.assertIn(diagnostic, result.detail)
+
+    def test_code_guardrails_pass_on_real_repo(self):
+        result = check_code_guardrails(ROOT)
+        self.assertEqual(result.name, "code_guardrails")
+        self.assertTrue(result.ok, result.detail)
+
+    def test_code_guardrails_report_each_violation_with_location_and_fix(self):
+        cases = (
+            ("window.setAttribute(Qt.WA_TranslucentBackground)", "不透明窗体或 QPainterPath 裁剪"),
+            ("window.setAttribute(WA_TranslucentBackground)", "不透明窗体或 QPainterPath 裁剪"),
+            ('com("add_line", dcode=0)', "移除 dcode 参数，否则 Genesis 报 8007"),
+            ('com("ADD_LINE", dcode=0)', "移除 dcode 参数，否则 Genesis 报 8007"),
+            ('client.do_info(f"-t job -e {job}")', "显式指定 -d <FIELD>"),
+            ('do_info_text(args="-T JOB -e sample -dx EXISTS")', "显式指定 -d <FIELD>"),
+            ('com("add_pad", symbol="mjk")', "内置标准符号 donut_r3200x2900"),
+            ('com("add_pad", symbol="mk-1")', "内置标准符号 donut_r2000x1000"),
+            ('com("add_pad", symbol="MK-1")', "内置标准符号 donut_r2000x1000"),
+        )
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            source = root / "src" / "pkg" / "violations.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("\n".join(code for code, _ in cases), encoding="utf-8")
+            result = check_code_guardrails(root)
+            self.assertFalse(result.ok)
+            reports = result.detail.splitlines()
+            self.assertEqual(len(reports), len(cases), result.detail)
+            for line, ((_, fix), report) in enumerate(zip(cases, reports), 1):
+                self.assertTrue(report.startswith(f"src/pkg/violations.py:{line} "), report)
+                self.assertIn(fix, report)
+
+    def test_code_guardrails_allow_documentation_and_supported_calls(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            source = root / "src" / "valid.py"
+            source.parent.mkdir()
+            source.write_text(
+                '"""避免 WA_TranslucentBackground 和 com("add_line", dcode=0)。"""\n'
+                "# Qt.WA_TranslucentBackground\n"
+                'com("add_line", symbol="r2000")\n'
+                'client.do_info(f"-t job -e {job} -d STEPS_LIST")\n'
+                'do_info_text(args=f"-T JOB -e {job} -D {field}")\n'
+                'client.do_info_text("-t job -e sample -d EXISTS")\n'
+                'client.do_info("-t matrix -e sample/matrix")\n'
+                'com("add_pad", symbol="donut_r3200x2900")\n',
+                encoding="utf-8",
+            )
+            result = check_code_guardrails(root)
+            self.assertTrue(result.ok, result.detail)
 
     def test_runner_no_qt_detects_qualified_aliased_and_relative_imports(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:

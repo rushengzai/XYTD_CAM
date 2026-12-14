@@ -6,30 +6,18 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import struct
 import subprocess
 import sys
 from dataclasses import dataclass
 from importlib.util import resolve_name
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, Iterator, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 FORBIDDEN = "\u9632\u710a"  # "防焊"（转义常量，避免命中自身扫描）
-
-_IMPORT_PAIRS = (
-    ("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg"),
-    ("xytd_cam.ui.align_frame_window", "xytd_cam.modules.align_frame"),
-    ("xytd_cam.ui.add_mark_smt_window", "xytd_cam.modules.add_mark_smt"),
-    ("xytd_cam.ui.endhole_window", "xytd_cam.modules.endhole"),
-    ("xytd_cam.ui.dock_window", "xytd_cam.modules.dock"),
-    ("xytd_cam.ui.gold_area_window", "xytd_cam.modules.gold_area"),
-    ("xytd_cam.ui.slot_add_one_window", "xytd_cam.modules.slot_add_one"),
-    ("xytd_cam.ui.delete_dup_hole_window", "xytd_cam.modules.delete_dup_hole"),
-    ("xytd_cam.ui.line_check_window", "xytd_cam.modules.line_check"),
-    ("xytd_cam.ui.netlist_compare_window", "xytd_cam.modules.netlist_compare"),
-)
 
 
 @dataclass(frozen=True)
@@ -114,9 +102,21 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=timeout)
 
 
+def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
+    package = root / "src" / "xytd_cam"
+    suffix = "_window"
+    pairs = []
+    for path in (package / "ui").glob(f"*{suffix}.py"):
+        stem = path.stem[:-len(suffix)]
+        if path.is_file() and (package / "modules" / f"{stem}.py").is_file():
+            pairs.append((f"xytd_cam.ui.{path.stem}", f"xytd_cam.modules.{stem}"))
+    return tuple(sorted(pairs))
+
+
 def check_import_cycles(root: Path) -> CheckResult:
+    pairs = discover_import_pairs(root)
     failures = []
-    for ui_mod, biz_mod in _IMPORT_PAIRS:
+    for ui_mod, biz_mod in pairs:
         for first, second in ((ui_mod, biz_mod), (biz_mod, ui_mod)):
             try:
                 proc = _run([sys.executable, "-c", f"import {first}, {second}"], root, timeout=60)
@@ -127,7 +127,133 @@ def check_import_cycles(root: Path) -> CheckResult:
                 failures.append(f"{first},{second}：{(proc.stderr or '').strip()[-200:]}")
     if failures:
         return CheckResult("import_cycles", False, "；".join(failures))
-    return CheckResult("import_cycles", True, f"{len(_IMPORT_PAIRS)} 对前后端模块正反导入无循环依赖")
+    return CheckResult("import_cycles", True, f"{len(pairs)} 对前后端模块正反导入无循环依赖")
+
+
+def _suite_spec_text(node: ast.AST) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        # _SHARED 等引用只提供公共配置，清单从字面量提取。
+        return ""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _suite_spec_text(node.left) + _suite_spec_text(node.right)
+    raise ValueError("_SUITE_SPEC 须使用字符串字面量或其拼接")
+
+
+def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
+    tree = ast.parse(path.read_bytes(), filename=str(path))
+    spec_value = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "_SUITE_SPEC" for target in node.targets
+        ):
+            spec_value = node.value
+    if spec_value is None:
+        raise ValueError("缺少 _SUITE_SPEC 赋值")
+
+    spec = ast.parse(_suite_spec_text(spec_value))
+    assignments = {
+        target.id: node.value
+        for node in spec.body if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    hiddenimports = {}
+    for group in ("ui", "modules", "core"):
+        value = assignments.get(group)
+        if not isinstance(value, ast.Tuple):
+            raise ValueError(f"{group} 须赋值为字符串元组字面量")
+        names = ast.literal_eval(value)
+        if not all(isinstance(name, str) for name in names):
+            raise ValueError(f"{group} 须赋值为字符串元组字面量")
+        hiddenimports[group] = set(names)
+    return hiddenimports
+
+
+def check_hiddenimports_sync(root: Path) -> CheckResult:
+    installer = "scripts/build_installer.py"
+    target = f"{installer} 的 _SUITE_SPEC"
+    try:
+        hiddenimports = _read_hiddenimports(root / installer)
+    except (OSError, ValueError, SyntaxError) as exc:
+        return CheckResult("hiddenimports_sync", False, f"{target} 解析失败：{exc}")
+
+    package = root / "src" / "xytd_cam"
+    exclusions = {
+        "ui": {"__init__", "contracts", "installer_window", "recorder_window"},
+        "modules": {"__init__", "installer", "recorder"},
+    }
+    failures = []
+    for group, listed in hiddenimports.items():
+        existing = {path.stem for path in (package / group).glob("*.py") if path.is_file()}
+        if group in exclusions:
+            missing = existing - exclusions[group] - listed
+            if missing:
+                failures.append(f"{group} 缺失项：{', '.join(sorted(missing))}")
+        stale = listed - existing
+        if stale:
+            failures.append(f"{group} 多余项（无对应源码）：{', '.join(sorted(stale))}")
+    if failures:
+        return CheckResult("hiddenimports_sync", False, f"请修正 {target}\n" + "\n".join(failures))
+    return CheckResult("hiddenimports_sync", True, "套件 hiddenimports 清单与源码一致")
+
+
+def _info_args_text(node: Optional[ast.AST]) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+    return ""
+
+
+def _call_guardrail_failures(node: ast.Call) -> Iterator[str]:
+    keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+    first_arg = node.args[0] if node.args else None
+    if (isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str)
+            and first_arg.value.lower() == "add_line" and "dcode" in keywords):
+        yield "COM add_line 请移除 dcode 参数，否则 Genesis 报 8007"
+
+    func = node.func
+    if ((isinstance(func, ast.Attribute) and func.attr in ("do_info", "do_info_text"))
+            or (isinstance(func, ast.Name) and func.id in ("do_info", "do_info_text"))):
+        args = _info_args_text(first_arg if node.args else keywords.get("args"))
+        if re.search(r"(?<!\S)-t\s+job(?!\S)", args, re.IGNORECASE) and not re.search(
+            r"(?<!\S)-d\s+\S", args, re.IGNORECASE
+        ):
+            yield "DO_INFO -t job 必须显式指定 -d <FIELD>"
+
+    symbol = keywords.get("symbol")
+    if isinstance(symbol, ast.Constant) and isinstance(symbol.value, str):
+        replacement = {"mjk": "donut_r3200x2900", "mk-1": "donut_r2000x1000"}.get(symbol.value.lower())
+        if replacement:
+            yield f"mb 私有符号 {symbol.value!r} 请改用内置标准符号 {replacement}"
+
+
+def check_code_guardrails(root: Path) -> CheckResult:
+    failures = []
+    for path in sorted((root / "src").rglob("*.py")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(path.read_bytes(), filename=relative)
+        except (OSError, ValueError, SyntaxError) as exc:
+            failures.append(f"{relative}:{getattr(exc, 'lineno', None) or 1} 无法检查：{exc}")
+            continue
+
+        violations = []
+        for node in ast.walk(tree):
+            if ((isinstance(node, ast.Attribute) and node.attr == "WA_TranslucentBackground")
+                    or (isinstance(node, ast.Name) and node.id == "WA_TranslucentBackground")):
+                violations.append((
+                    node.lineno, "Win7 禁用 WA_TranslucentBackground，请改用不透明窗体或 QPainterPath 裁剪",
+                ))
+            if isinstance(node, ast.Call):
+                violations.extend((node.lineno, reason) for reason in _call_guardrail_failures(node))
+        failures.extend(f"{relative}:{line} {reason}" for line, reason in sorted(violations))
+    if failures:
+        return CheckResult("code_guardrails", False, "\n".join(failures))
+    return CheckResult("code_guardrails", True, "源码符合 Win7 与 Genesis 协议红线")
 
 
 def check_runner_no_qt(root: Path) -> CheckResult:
@@ -209,7 +335,7 @@ def check_git_clean(root: Path) -> CheckResult:
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
                skip_tests: bool = False) -> Tuple[CheckResult, ...]:
     results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
-               check_runner_no_qt(root)]
+               check_runner_no_qt(root), check_hiddenimports_sync(root), check_code_guardrails(root)]
     if not skip_tests:
         results.append(check_unit_tests(root))
     if check_dist:
