@@ -19,47 +19,70 @@ class DockTests(unittest.TestCase):
         self.gateway = Mock(spec=GatewayClient)
         self.service = DockService(self.gateway)
 
-    def test_all_eleven_core_tools_are_enabled(self):
+    def test_all_core_tools_are_enabled(self):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
-                          "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole"])
+                          "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area"])
         self.assertEqual(tools[0].name, "跑单体图")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
         tgz = next(tool for tool in tools if tool.tool_id == "output_tgz")
-        self.assertEqual((tgz.name, tgz.group), ("输出 TGZ", "出图与输出"))
+        self.assertEqual((tgz.name, tgz.group), ("输出 TGZ", "资料输出"))
         self.assertEqual(tgz.keywords, ("tgz", "odb", "export", "输出tgz"))
         dxf = next(tool for tool in tools if tool.tool_id == "output_dxf")
-        self.assertEqual((dxf.name, dxf.group), ("DXF 输出", "出图与输出"))
+        self.assertEqual((dxf.name, dxf.group), ("DXF 输出", "资料输出"))
         self.assertEqual(dxf.keywords, ("dxf", "output", "导出dxf", "dxf输出"))
         gerber = next(tool for tool in tools if tool.tool_id == "output_gerber")
-        self.assertEqual((gerber.name, gerber.group), ("输出 GBR", "出图与输出"))
+        self.assertEqual((gerber.name, gerber.group), ("输出 GBR", "资料输出"))
         self.assertEqual(gerber.keywords, ("gbr", "gerber", "output", "输出gbr", "菲林"))
         drl = next(tool for tool in tools if tool.tool_id == "output_drl")
-        self.assertEqual((drl.name, drl.group), ("钻带输出", "出图与输出"))
+        self.assertEqual((drl.name, drl.group), ("钻带输出", "资料输出"))
         self.assertEqual(drl.keywords, ("drl", "drill", "zd", "excellon", "钻带", "钻带输出"))
+        makedwg = next(tool for tool in tools if tool.tool_id == "makedwg")
+        self.assertEqual((makedwg.name, makedwg.group), ("跑单体图", "单只处理"))
         stretch_edge = next(tool for tool in tools if tool.tool_id == "stretch_edge")
-        self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "图形与编辑"))
+        self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "单只处理"))
         self.assertEqual(stretch_edge.keywords, ("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"))
         align_frame = next(tool for tool in tools if tool.tool_id == "align_frame")
-        self.assertEqual((align_frame.name, align_frame.group), ("模板框对齐", "拼板与封边"))
+        self.assertEqual((align_frame.name, align_frame.group), ("模板框对齐", "PNL处理"))
         self.assertEqual(align_frame.keywords, ("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"))
         add_mark_smt = next(tool for tool in tools if tool.tool_id == "add_mark_smt")
         self.assertEqual(
             (add_mark_smt.name, add_mark_smt.group, add_mark_smt.badge),
-            ("加 MARK/SMT", "拼板与封边", module_version("add_mark_smt")),
+            ("加 MARK/SMT", "SET处理", module_version("add_mark_smt")),
         )
         self.assertEqual(add_mark_smt.keywords, ("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt"))
         endhole = next(tool for tool in tools if tool.tool_id == "endhole")
-        self.assertEqual((endhole.name, endhole.group), ("加尾孔", "钻孔与外形"))
+        self.assertEqual((endhole.name, endhole.group), ("加尾孔", "PNL处理"))
         self.assertEqual(endhole.keywords, ("wk", "weikong", "endhole", "尾孔", "加尾孔"))
         self.assertEqual(endhole.description, "按钻孔刀径自动生成带 .drill_first_last=last 属性的尾孔")
+        gold_area = next(tool for tool in tools if tool.tool_id == "gold_area")
+        self.assertEqual((gold_area.name, gold_area.group, gold_area.badge),
+                         ("算金面积", "PNL处理", module_version("gold_area")))
+        self.assertIn("exposed_area", gold_area.description)
         for tool in tools:
             if tool.tool_id.startswith("fengbian_"):
                 self.assertIn("检查必需图层", tool.description)
 
+    def test_groups_follow_process_order(self):
+        self.assertEqual(self.service.list_groups(),
+                         ("原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出"))
+        self.assertEqual(
+            {group: [tool.name for tool in self.service.list_tools() if tool.group == group]
+             for group in self.service.list_groups()},
+            {
+                "原稿处理": [],
+                "单只处理": ["跑单体图", "批量拉边"],
+                "SET处理": ["加 MARK/SMT"],
+                "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "算金面积"],
+                "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],
+            },
+        )
+        for tool in self.service.list_tools():
+            self.assertIn(tool.group, self.service.list_groups())
+
     def test_rejects_unknown_and_disabled_tools(self):
-        planned = DockToolItem("planned", "规划工具", "出图与输出", enabled=False)
+        planned = DockToolItem("planned", "规划工具", "资料输出", enabled=False)
         with patch.object(self.service, "list_tools", return_value=(planned,)):
             for tool_id, message in (("missing", "未找到"), ("planned", "尚未启用")):
                 with self.subTest(tool_id=tool_id), self.assertRaisesRegex(ValueError, message):
@@ -136,7 +159,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 11)
+        self.assertEqual(len(tools), 12)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

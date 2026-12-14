@@ -92,6 +92,8 @@ class DockLaunchResult:
 class DockServiceProtocol(Protocol):
     def list_tools(self) -> Tuple[DockToolItem, ...]: ...
 
+    def list_groups(self) -> Tuple[str, ...]: ...
+
     def check_connection(self) -> GenesisConnectionStatus: ...
 
     def create_tool_service(self, tool_id: str) -> object: ...
@@ -378,6 +380,45 @@ class EndholeServiceProtocol(Protocol):
     def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]: ...
 
     def apply(self, request: EndholeRequest) -> EndholeResult: ...
+
+
+@dataclass(frozen=True)
+class GoldAreaContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = field(default_factory=tuple)
+    layers: Tuple[LayerMeta, ...] = field(default_factory=tuple)
+    pnl_available: bool = False
+    missing_layers: Tuple[str, ...] = field(default_factory=tuple)
+    error_message: str = ""
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.job and self.step and not self.missing_layers and not self.error_message)
+
+
+@dataclass(frozen=True)
+class GoldAreaRequest:
+    job: str
+    step: str
+
+
+@dataclass(frozen=True)
+class GoldAreaResult:
+    ok: bool
+    step: str = ""
+    area_mm2: float = 0.0
+    area_dm2: float = 0.0
+    unit_hint: str = ""
+    raw_text: str = ""
+    cleanup_notes: Tuple[str, ...] = field(default_factory=tuple)
+    message: str = ""
+
+
+class GoldAreaServiceProtocol(Protocol):
+    def load_context(self, step: Optional[str] = None) -> GoldAreaContext: ...
+
+    def compute(self, request: GoldAreaRequest) -> GoldAreaResult: ...
 
 
 @dataclass(frozen=True)

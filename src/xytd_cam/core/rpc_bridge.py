@@ -16,6 +16,7 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui.contracts import (
     EndholeContext, EndholeRequest, EndholeResult,
+    GoldAreaContext, GoldAreaRequest, GoldAreaResult,
     MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
 )
 
@@ -199,6 +200,11 @@ class _EndholeProxy(RpcServiceProxy[EndholeContext]):
         return cast(EndholeResult, self._bridge.call(self._tool_id, "apply", (request,)))
 
 
+class _GoldAreaProxy(_StepRunProxy[GoldAreaContext, GoldAreaRequest, GoldAreaResult]):
+    def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
+        return cast(GoldAreaResult, self._bridge.call(self._tool_id, "compute", (request,)))
+
+
 _PROXY_TYPES = {
     "makedwg": _MakeDwgProxy,
     "fengbian_2l": _RunProxy,
@@ -211,6 +217,7 @@ _PROXY_TYPES = {
     "align_frame": _StepRunProxy,
     "add_mark_smt": _StepRunProxy,
     "stretch_edge": _StepRunProxy,
+    "gold_area": _GoldAreaProxy,
 }
 
 

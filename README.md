@@ -1,25 +1,30 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-面向 **Genesis 2000** 的自主可控 CAM 自动化工具套件，提供常驻贴边工作台、11 个核心工艺模块、单文件图形化一键安装包与独立免安装需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
+面向 **Genesis 2000** 的自主可控 CAM 自动化工具套件，提供常驻贴边工作台、12 个核心工艺模块、单文件图形化一键安装包与独立免安装需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
 
 ---
 
-## 1. 当前状态与交付总览（V1.20）
+## 1. 当前状态与交付总览（V1.25）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V1.20`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V1.25`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.4`**（`RECORDER_VERSION`），单一真源均位于 `src/xytd_cam/ui/tokens.py` |
 | **运行架构** | `XYTD_Dock.exe`（常驻贴边侧栏 + 非模态多窗体宿主，GUI `Subsystem=2`） + `XYTD_Runner.exe`（零 PyQt5 无头瞬态 RPC 执行器，Console `Subsystem=3`），两者共用同一 `_internal/` 运行库 |
-| **核心功能模块** | **11 个核心模块**（4 大分组：出图与输出 5 项、图形与编辑 1 项、拼板与封边 4 项、钻孔与外形 1 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.20.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **核心功能模块** | **12 个核心模块**（5 大分组：**原稿处理** 0 项「预留空分组占位」、单只处理 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V1.25.exe`（带 UAC 提权、自动探测 Genesis 目录、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **需求采集工具** | 独立免安装单文件 `dist/XYTD_Recorder_V1.4.exe`（免 UAC 提权，独立计版；启动首屏自动继承深浅记忆主题，导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（依赖锁定见 [requirements.txt](requirements.txt)） |
-| **自动化测试** | `tests/` 共 **330 项单元测试全部通过**（含旋转/翻转从属 Step 自动同步、无头 RPC 编解码与桥接、通信协议、活跃日志上下文状态机、自动分拣引擎、11 大模块、GBR 导出前网络检测门禁、液体主题揭示引擎、一键安装器、需求采集器、发布门禁 `runner_no_qt` 及 PyQt5 前端非模态异步回归测试） |
+| **自动化测试** | `tests/` 共 **351 项单元测试全部通过**（含旋转/翻转从属 Step 自动同步、无头 RPC 编解码与桥接、通信协议、活跃日志上下文状态机、自动分拣引擎、12 大模块、算金面积回显解析与缺层拦截、GBR 导出前网络检测门禁、液体主题揭示引擎、一键安装器、需求采集器、发布门禁 `runner_no_qt` 及 PyQt5 前端非模态异步回归测试） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V1.25** | 2026-12-13 | **侧栏分组顺序定稿 + 预留空分组「原稿处理」（12 个模块功能与版本均不变）**：<br>1. **分组顺序改为现场制程流**：**原稿处理 → 单只处理 → SET处理 → PNL处理 → 资料输出**，由 `dock.py::GROUP_ORDER` 单一真源控制，未列出的分组按工具出现顺序兜底追加；<br>2. **原稿处理为预留空分组**：无工具时仍保留组头、计数 `0` 与「该分组功能待接入」占位，输入搜索词时自动让位给命中分组，不再出现分组凭空消失；<br>3. **合并归档与回归**：`feat/gold-area`（算金面积 `V1.2` + 分组重构）已合入 `main`；新增分组顺序与空分组占位 UI 回归测试，测试总数 350 → **351 项**。 |
+| **V1.24** | 2026-12-13 | **侧栏工具目录按现场制程口径重分组（12 个模块功能与版本均不变）**：<br>1. **5 组 → 4 组**：**单只处理**（跑单体图、批量拉边）、**SET处理**（加 MARK/SMT）、**PNL处理**（2 层封边、4 层封边、模板框对齐、加尾孔、算金面积）、**资料输出**（输出 TGZ、DXF 输出、输出 GBR、钻带输出）；<br>2. **仅改目录树显示口径**：`tool_id`、`F10` 绑定、模块版本与全部功能逻辑零改动，组内顺序即 `TOOLS` 书写顺序；<br>3. **回归加固**：`test_dock.py` 新增分组顺序与归并断言，测试总数 349 → **350 项**。 |
+| **V1.23** | 2026-12-13 | **算金面积（`gold_area` → `V1.2`）实机通过 + 主显单位改为 `dm²`**（其余 11 模块与采集器保持原版不变）：<br>1. **实机验证通过**：本机 Genesis（`JOB=2s41170a0-s`）`exposed_area` 返回 `status=0`、回显 `2004.56155 1.084`，整板 `pnl` = **2,004.56 mm²（0.2005 dm²）**、单片 `edit` = 13.48 mm²（约 148 拼），调用前后矩阵均 42 层、**零新增层**，单位自动还原；<br>2. **主显单位改为 `dm²`**：界面大号数字与「复制结果」均以 `dm²`（4 位小数）为主、`mm²`（2 位小数）为副，与工程/报价口径一致；<br>3. **端到端 RPC 打通**：主机编码 → `gateway script_run` → 统一执行器 → 服务 → Genesis → 解码，`load_context`/`compute` 双通道实测均成功。 |
+| **V1.22** | 2026-12-13 | **算金面积（`gold_area` → `V1.1`）实机报错修复：`area=yes` 语义误用导致 `214001`（其余 11 模块与采集器保持原版不变）**：<br>1. **根因**：`exposed_area` 的 `area` 参数控制「算整层还是算指定矩形（`x1/y1/x2/y2`）」，V1.21 误当作「是否输出面积值」改成 `area=yes` 却未给矩形坐标，Genesis 判参数非法并回报 `214001`（官方参数表见 `C:\genesis\e105\all\helps\line\editor` 第 275 条）；<br>2. **修复**：`area` 恢复录制值 `no`（整层统计），面积直接取命令 Response（官方语法 `ccccc ppppp` = 面积 + 铜占比）；解析器新增「二元响应取第一个数」规则，并在扫描前剔除 `key=value` 回显片段，避免把 `resolution_value=25.4` 误当面积；<br>3. **报错可读性**：非零状态码且回显为空时，提示直接点明「整板须 `area=no`，`area=yes` 需同时给 `x1/y1/x2/y2`」，不再只抛裸状态码。 |
+| **V1.21** | 2026-12-13 | **新增第 12 个核心模块「算金面积」（`gold_area` `V1.0`，新分组「检测与分析」；其余 11 模块与采集器保持原版不变）**：<br>1. **按阻焊开窗露铜口径统计沉金受镀面积**：`COM exposed_area,layer1=gtl,mask1=ct,layer2=gbl,mask2=cb,mask_mode=or,drills=yes,consider_rout=no,ignore_pth_no_pad=no,drills_source=matrix,thickness=0,resolution_value=25.4,x_boxes=3,y_boxes=3,area=no,dist_map=no`，与实机录制参数逐字一致，仅把 `dist_map` 改为 `no`（只取数值、不生成距离图）；<br>2. **单事务零残留**：调用前后各快照一次矩阵图层，Genesis 若自行建层（如 `dist_map`）在 `finally` 内删除并在状态行列出清理清单，不改动任何既有图层、不写属性、不保存料号；<br>3. **缺层即拦截（fail-closed）**：`gtl/ct/gbl/cb` 缺任一层直接列名拦截，不自动回退 `gts/gbs`（阻焊油墨层语义不同，回退会静默算错）；回显取不到唯一数值时报「未从回显解析到面积」并保留原文，绝不猜数；<br>4. **默认整板 pnl**：顶栏 `STEP` 下拉可切换，料号无 `pnl` 时明确提示按当前 Step 计算；界面只给一个大号 `mm²` 数字 + `dm²` 副值 + 一键复制。 |
 | **V1.20** | 2026-12-12 | **旋转/翻转从属 Step（Dependent Step）全导出链路兼容热修（`output_dxf` → `V1.9`、`output_gerber` → `V1.9`、`output_drl` → `V1.7`，其余 8 模块与采集器保持原版不变）**：<br>1. **公共从属 Step 识别与拓扑同步（`core/genesis_client.py`）**：新增 `list_related_steps`、`step_dependent_source`（读取 `.rotated_of`/`.flipped_of` 系统属性）、`resolve_dependent_steps` 与 `sync_dependent_steps`（按源在前的拓扑序调用 `COM update_dependent_step`）；<br>2. **彻底根治 GBR/DRL `48025`（`Dependent step error`）**：导出前自动检测并同步 S&R 树中的旋转/翻转从属 Step（如 `edit_rot10`），无从属步的普通工单零额外写操作；<br>3. **彻底根治 DXF `40025`（`Changing a dependent entity is not allowed`）**：开启轮廓预处理时不再直接修改只读从属 Step，而是自动对其源 Step（如 `edit`）执行完整轮廓预处理后再调用 `update_dependent_step` 将临时轮廓层按原角度旋转投影到从属 Step，删完临时层后再次同步不留过期态；直接对只读从属 Step 涨缩导出时给出明确中文提示。 |
 | **V1.19** | 2026-12-12 | **底层通信与窗体架构彻底重构：非阻塞 RPC 解耦 + Dock 同进程非模态多窗体（全 11 个业务模块同步递增小版本，采集器保持 `V1.4` 不变）**：<br>1. **UI 与 Genesis 脚本锁彻底剥离（`core/rpc_codec.py` + `core/rpc_bridge.py` + 无头 `app_runner.py`）**：彻底移除 `XYTD_Runner.exe` 中的全部 PyQt5 与 UI 依赖，纯化为按需拉起、执行单个原子事务后立即退出的无头 Console 执行器（`--rpc` / `--self-check`），冷启动降至百毫秒级；发版体检新增 `runner_no_qt` AST 静态门禁；<br>2. **全套件窗口常驻期间 Genesis 100% 自由操作**：全部 10 个子功能窗体改为在 `XYTD_Dock.exe` 内以**非模态独立顶层窗体**运行，彻底根治此前「跑单体图生成后无法回 Genesis 微调」「GBR 短路拦截后必须关窗才能修板」「批量拉边少选线框必须重开」等全链路锁死问题；<br>3. **防并发冲突、异步不卡顿与实时同步**：`GenesisRpcBridge` 内置全局串行互斥锁与纯 ASCII 交换目录兜底（含中文用户名自动回退 `C:/tmp/xytd_rpc`）；`BaseToolDialog` 统一封装后台异步执行、关窗安全清理信号与顶栏「刷新」按钮；多窗体共存时点击侧栏切换液体主题可实时同步换肤，同工具防重复多开。 |
 | **V1.18** | 2026-12-12 | **出图与输出组统一内置自动分拣 + 跑单体图两段式导出（`makedwg` → `V1.8`、`output_tgz` → `V1.3`、`output_dxf` → `V1.7`、`output_gerber` → `V1.7`、`output_drl` → `V1.5`，未改动模块与采集器保持原版）**：<br>1. **内置自动分拣与防中文路径中转（`core/export_sorter.py`）**：全量融合 `job-sorter` 规则并优化——Genesis 自动经纯英文临时目录导出后由 Python 原子校验搬运，彻底支持中文目标路径与中文子文件夹；选到料号目录自动定位/新建 `<版本>`（防 `A0/A0` 套娃），覆盖 `DWG` / `SMT\钢网` / `CAM` / `DRL`（放大 `+` 与缩小 `-` 涨缩均直入 `DRL`，1:1 入 `DRL\一比一`） / `JG`（`gko` 单多块自动去留与回补序号） / `EQ`（自动识别唯一子目录） / `飞针资料\生产稿` + 互斥复制 `GERBER\激光晒网`（`gko-` 去料号前缀）或 `GERBER`；<br>2. **同料号目录记忆与自动分拣开关**：通用 `OutputDirCard` 内置默认开启的「自动分拣」开关（关闭时直出所选目录），跨 5 个输出窗体持久化记住当前料号选过的目录、换新料号自动清空待手选；<br>3. **跑单体图（`makedwg`）两段式导出**：生成 `<STEP>-dwg` 后保持窗体不关闭并按需展开「导出单体图 DXF」区（按钮主次焦点平滑切换），方便在 Genesis 中检查微调后一键导出 AutoCAD 2002 DXF 并自动归档入 **`<版本>\DWG`**。 |
@@ -44,21 +49,22 @@
 
 ---
 
-## 2. 已落地功能清单（11 大模块）
+## 2. 已落地功能清单（12 大模块）
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| 出图与输出 | **跑单体图** | `makedwg` | **`V1.9`** | 默认 0 选中、顶栏支持切换 STEP 与一键刷新；生成 `<STEP>-dwg` 后立即释放 Genesis 控制权并展开「导出单体图 DXF」区，可在 Genesis 自由调整后多次导出并自动归档至 `<版本>\DWG` | [makedwg.md](specs/makedwg.md) |
-| 出图与输出 | **输出 TGZ** | `output_tgz` | **`V1.4`** | 全量 `tar_gzip` ODB++ 归档，支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
-| 出图与输出 | **DXF 输出** | `output_dxf` | **`V1.9`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持旋转/翻转从属 Step 自动源步预处理与同步、非 1:1 批量实体涨缩、自动分拣至 `<版本>\JG` | [output_dxf.md](specs/output_dxf.md) |
-| 出图与输出 | **输出 GBR** | `output_gerber` | **`V1.9`** | 默认 0 选中；内置默认开启的**导出前网络检测门禁**、旋转/翻转从属 Step 自动同步与**自动分拣**；检出开/短路后保留 Genesis 高亮页且不锁死 Genesis，支持现场修板后直接复检导出 | [output_gerber.md](specs/output_gerber.md) |
-| 出图与输出 | **钻带输出** | `output_drl` | **`V1.7`** | 默认 0 选中、**仅显示钻孔属性图层**；导出前自动同步旋转/翻转从属 Step，调用 `lt_excellon` 输出 Excellon `.DRL`，支持自动分拣与分段角度切换 | [output_drl.md](specs/output_drl.md) |
-| 图形与编辑 | **批量拉边** | `stretch_edge` | **`V1.4`** | 非模态读取当前工作层预选闭合线段框（支持顶栏一键刷新重拉新选区）；自动贴边/手动指定边，免保存实时读取异形 `Profile` 或参考层最边缘，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
-| 拼板与封边 | **2 层封边** | `fengbian_2l` | **`V1.3`** | **就绪一键直跑**（后台极速 RPC 零弹窗）；平铺 `t/b` 反向合并至 `gtl/gbl`；缺层时弹出非模态状态诊断窗 | [fengbian.md](specs/fengbian.md) |
-| 拼板与封边 | **4 层封边** | `fengbian_4l` | **`V1.3`** | **就绪一键直跑**；平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出非模态诊断窗 | [fengbian.md](specs/fengbian.md) |
-| 拼板与封边 | **模板框对齐** | `align_frame` | **`V1.7`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；自动对齐 `mk` 模板框高度，联动填入规格文字并打散顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
-| 拼板与封边 | **加 MARK/SMT** | `add_mark_smt` | **`V1.5`** | 顶栏支持切换 STEP 与一键刷新；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔 | [add_mark_smt.md](specs/add_mark_smt.md) |
-| 钻孔与外形 | **加尾孔** | `endhole` | **`V1.3`** | 默认不预选层、支持顶栏刷新；选钻孔层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔 | [endhole.md](specs/endhole.md) |
+| 单只处理 | **跑单体图** | `makedwg` | **`V1.9`** | 默认 0 选中、顶栏支持切换 STEP 与一键刷新；生成 `<STEP>-dwg` 后立即释放 Genesis 控制权并展开「导出单体图 DXF」区，可在 Genesis 自由调整后多次导出并自动归档至 `<版本>\DWG` | [makedwg.md](specs/makedwg.md) |
+| 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.4`** | 全量 `tar_gzip` ODB++ 归档，支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
+| 资料输出 | **DXF 输出** | `output_dxf` | **`V1.9`** | 默认 0 选中、`cb`/`ym-2` 等底层默认开启镜像；导出 AutoCAD 2002 (mm) DXF，支持旋转/翻转从属 Step 自动源步预处理与同步、非 1:1 批量实体涨缩、自动分拣至 `<版本>\JG` | [output_dxf.md](specs/output_dxf.md) |
+| 资料输出 | **输出 GBR** | `output_gerber` | **`V1.9`** | 默认 0 选中；内置默认开启的**导出前网络检测门禁**、旋转/翻转从属 Step 自动同步与**自动分拣**；检出开/短路后保留 Genesis 高亮页且不锁死 Genesis，支持现场修板后直接复检导出 | [output_gerber.md](specs/output_gerber.md) |
+| 资料输出 | **钻带输出** | `output_drl` | **`V1.7`** | 默认 0 选中、**仅显示钻孔属性图层**；导出前自动同步旋转/翻转从属 Step，调用 `lt_excellon` 输出 Excellon `.DRL`，支持自动分拣与分段角度切换 | [output_drl.md](specs/output_drl.md) |
+| 单只处理 | **批量拉边** | `stretch_edge` | **`V1.4`** | 非模态读取当前工作层预选闭合线段框（支持顶栏一键刷新重拉新选区）；自动贴边/手动指定边，免保存实时读取异形 `Profile` 或参考层最边缘，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
+| PNL处理 | **2 层封边** | `fengbian_2l` | **`V1.3`** | **就绪一键直跑**（后台极速 RPC 零弹窗）；平铺 `t/b` 反向合并至 `gtl/gbl`；缺层时弹出非模态状态诊断窗 | [fengbian.md](specs/fengbian.md) |
+| PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.3`** | **就绪一键直跑**；平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl`；缺层时弹出非模态诊断窗 | [fengbian.md](specs/fengbian.md) |
+| PNL处理 | **模板框对齐** | `align_frame` | **`V1.7`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；自动对齐 `mk` 模板框高度，联动填入规格文字并打散顶边 `-FK` 文字转焊盘 | [align_frame.md](specs/align_frame.md) |
+| SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.5`** | 顶栏支持切换 STEP 与一键刷新；读取 `set` 四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔 | [add_mark_smt.md](specs/add_mark_smt.md) |
+| PNL处理 | **加尾孔** | `endhole` | **`V1.3`** | 默认不预选层、支持顶栏刷新；选钻孔层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔 | [endhole.md](specs/endhole.md) |
+| PNL处理 | **算金面积** | `gold_area` | **`V1.2`** | 顶栏支持切换 STEP、默认整板 `pnl`；一次单事务调用 `exposed_area`（`gtl←ct` + `gbl←cb` 并集、孔计入）报出一个总面积，`dm²` 主值 + `mm²` 副值可一键复制；缺 `gtl/ct/gbl/cb` 即拦截、不生成 `dist_map`、零残留 | [gold_area.md](specs/gold_area.md) |
 
 ---
 
@@ -67,7 +73,7 @@
 ```text
 用户按 F10 (C:\genesis\sys\bindings -> sys/scripts/xytd_dock.csh)
   └─▶ 后台拉起常驻 XYTD_Dock.exe（GUI 进程，永不挂在 Genesis 管道上）
-        ├─▶ 非模态独立顶层窗体托管全部 10 个子功能页面（可多窗共存、实时同步主题）
+        ├─▶ 非模态独立顶层窗体托管全部 12 个子功能页面（可多窗共存、实时同步主题）
         └─▶ 仅在查询上下文 / 点击执行 / 点击导出瞬间，通过 GenesisRpcBridge（全局串行锁）
               └─▶ gateway.exe ──▶ COM script_run,name=<dir>/XYTD_Runner.exe,params=--rpc <req> <res>
                     └─▶ 无头 XYTD_Runner.exe（Console Subsystem=3，零 PyQt5）
@@ -93,7 +99,7 @@ D:\XYTD_CAM/
 ├── assets/
 │   ├── xytd_logo.png                  # 品牌 Logo
 │   └── xytd_logo.ico                  # 窗体与 EXE 图标
-├── specs/                             # 各工艺模块行为规格卡（9 份）+ genesis_pitfalls.md 实机红线库
+├── specs/                             # 各工艺模块行为规格卡（10 份）+ genesis_pitfalls.md 实机红线库
 ├── genesis_kb/                        # 本地 Genesis 官方参数与 COM 指令速查库
 ├── scripts/
 │   ├── build_installer.py             # 一键构建共享套件 + 载荷 + 单文件安装包（主入口，读取 APP_VERSION）
@@ -110,11 +116,11 @@ D:\XYTD_CAM/
 │   │   ├── genesis_client.py          # Genesis 协议、DO_INFO / do_info_text 与公共会话原语
 │   │   ├── gateway_client.py          # Gateway 会话探测与脚本调度
 │   │   ├── rpc_codec.py               # 白名单类型化 JSON RPC 编解码器（零 GUI）
-│   │   ├── rpc_bridge.py              # 全局串行瞬态 RPC 桥接器与 11 模块透明代理
-│   │   ├── export_sorter.py           # 出图与输出公共自动分拣引擎、防中文中转与同料号目录记忆
+│   │   ├── rpc_bridge.py              # 全局串行瞬态 RPC 桥接器与 12 模块透明代理
+│   │   ├── export_sorter.py           # 资料输出公共自动分拣引擎、防中文中转与同料号目录记忆
 │   │   └── logging_utils.py           # 按日落盘日志（logs/xytd_cam_YYYYMMDD.log）
 │   ├── modules/
-│   │   ├── dock.py                    # 侧栏工具目录与启动调度（10 项核心工具）
+│   │   ├── dock.py                    # 侧栏工具目录与启动调度（12 项核心工具）
 │   │   ├── installer.py               # 安装/升级/卸载、纯 LF 脚本与 bindings 事务补丁
 │   │   ├── recorder.py                # Genesis 实时日志只读采集、防呆预警、同毫秒保序与 ZIP 导出
 │   │   ├── makedwg.py                 # 跑单体图业务逻辑
@@ -125,7 +131,8 @@ D:\XYTD_CAM/
 │   │   ├── output_dxf.py              # DXF 导出与 SR 子 Step 预处理逻辑
 │   │   ├── output_gerber.py           # Gerber 274X 导出业务逻辑
 │   │   ├── output_drl.py              # Excellon 钻带导出业务逻辑
-│   │   └── endhole.py                 # 加尾孔排布与直写业务逻辑
+│   │   ├── endhole.py                 # 加尾孔排布与直写业务逻辑
+│   │   └── gold_area.py               # 算金面积 exposed_area 单事务与回显解析逻辑
 │   └── ui/
 │       ├── contracts.py               # 前后端共享数据契约与服务协议（零 GUI 依赖）
 │       ├── tokens.py                  # 全局版本真源（APP_VERSION）、深浅双主题色彩代理、圆角与 QSS
@@ -138,10 +145,10 @@ D:\XYTD_CAM/
 │       ├── recorder_window.py         # 需求采集器窗体（目录防呆折叠 + 时间轴备注 + 实时监控）
 │       ├── align_frame_window.py      # 模板框对齐轻量确认窗体
 │       ├── add_mark_smt_window.py     # 加 MARK/SMT 参数配置与四角实时预览窗体
-│       └── *_window.py                # 其余 7 个业务模块窗体（均支持 --preview 离线预览）
-├── tests/                             # 21 组单元测试（共 330 个用例，含 test_rpc_codec.py、test_rpc_bridge.py、test_export_sorter.py、test_output_gerber.py、test_liquid_theme.py 与 test_ui_smoke.py）
+│       └── *_window.py                # 其余 8 个业务模块窗体（均支持 --preview 离线预览）
+├── tests/                             # 22 组单元测试（共 351 个用例，含 test_rpc_codec.py、test_rpc_bridge.py、test_export_sorter.py、test_output_gerber.py、test_gold_area.py、test_liquid_theme.py 与 test_ui_smoke.py）
 └── dist/
-    ├── XYTD_CAM_Setup_V1.20.exe       # 最终单文件分发安装包（直接发给他人使用）
+    ├── XYTD_CAM_Setup_V1.25.exe       # 最终单文件分发安装包（直接发给他人使用）
     ├── XYTD_Recorder_V1.4.exe         # 独立免安装需求采集器（独立计版，发给同事录演示操作用）
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -156,7 +163,7 @@ D:\XYTD_CAM/
 # 0. 新机器按锁文件还原开发环境（必须使用 64 位 py -3.8）
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（330 项，含从属 Step 同步、无头 RPC 桥接、自动分拣、网络检测门禁、液体主题引擎与前端非模态回归）
+# 1. 运行全量单元测试（351 项，含从属 Step 同步、无头 RPC 桥接、自动分拣、算金面积回显解析、网络检测门禁、液体主题引擎与前端非模态回归）
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 
@@ -202,13 +209,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V1.20.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V1.25.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V1.20.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V1.25.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

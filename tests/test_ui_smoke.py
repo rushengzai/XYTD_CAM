@@ -48,6 +48,7 @@ from xytd_cam.ui.dock_window import (
 )
 from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
 from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
+from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
 from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
 from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
 from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
@@ -344,6 +345,31 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(dlg.btn_ok.isEnabled())
 
+    def test_gold_area_auto_compute_step_switch_and_copy(self):
+        win = self._track(GoldAreaWindow(_PreviewGoldAreaService()))
+        dlg = win.dialog
+        self.assertIn(module_version("gold_area"), dlg.windowTitle())
+        self.assertIsNotNone(dlg.step_combo)
+        self.assertEqual(dlg._current_step(), "pnl")
+
+        # 打开即自动算一次，大号 dm² 主值与 mm² 副值同时就位
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.area_unit_label.text(), "dm²")
+        self.assertEqual(dlg.area_value_label.text(), "1.2846")
+        self.assertIn("12,845.62 mm²", dlg.area_sub_label.text())
+        self.assertTrue(dlg.btn_copy.isEnabled())
+        self.assertIn("整板 pnl", dlg.step_hint_label.text())
+
+        # 切 Step 先清空旧结果再重算，并在提示行标注当前口径
+        dlg.step_combo.setCurrentText("edit")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertIn("按 edit 计算", dlg.step_hint_label.text())
+        self.assertEqual(dlg.area_value_label.text(), "1.2846")
+
+        dlg.btn_copy.click()
+        self.assertIn("金面积", self._app.clipboard().text())
+        self.assertIn(module_version("gold_area"), dlg.windowTitle())
+
     def test_animated_switch_and_segmented_control(self):
         sw = AnimatedSwitch(checked=False)
         self.assertFalse(sw.is_checked())
@@ -367,7 +393,7 @@ class UiSmokeTests(unittest.TestCase):
     def test_dock_recent_tools_prefs_and_no_raw_critical_dialogs(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {"APPDATA": tmp}):
-                payload = {"dock_side": "left", "group_collapsed": {"出图与输出": True}, "recent_tools": ["output_dxf"]}
+                payload = {"dock_side": "left", "group_collapsed": {"资料输出": True}, "recent_tools": ["output_dxf"]}
                 _save_dock_prefs(payload)
                 self.assertEqual(_load_dock_prefs(), payload)
 
@@ -380,6 +406,32 @@ class UiSmokeTests(unittest.TestCase):
         ui_dir = ROOT / "src" / "xytd_cam" / "ui"
         for path in ui_dir.glob("*_window.py"):
             self.assertNotIn("QMessageBox.critical", path.read_text(encoding="utf-8"), path.name)
+
+    def test_dock_empty_group_placeholder_and_group_order(self):
+        from PyQt5.QtWidgets import QLabel
+
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        widget = dock.widget
+        self.assertEqual(list(widget._group_sections),
+                         ["原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出"])
+
+        # 空分组「原稿处理」保留组头、计数 0 与待接入占位，且默认可见
+        empty = widget._group_sections["原稿处理"]
+        self.assertEqual(empty["buttons"], [])
+        self.assertEqual(empty["count_lbl"].text(), "0")
+        labels = [label.text() for label in empty["items_host"].findChildren(QLabel)]
+        self.assertTrue(any("待接入" in text for text in labels), labels)
+        self.assertFalse(empty["card"].isHidden())
+
+        # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
+        widget.search_input.setText("tgz")
+        widget._filter_groups()
+        hidden = {name: sec["card"].isHidden() for name, sec in widget._group_sections.items()}
+        self.assertTrue(hidden["原稿处理"] and hidden["单只处理"] and hidden["SET处理"])
+        self.assertFalse(hidden["资料输出"])
+        widget.search_input.setText("")
+        widget._filter_groups()
+        self.assertFalse(any(sec["card"].isHidden() for sec in widget._group_sections.values()))
 
     def test_ui_polish_interactions_and_vector_icons(self):
         # 1. 矢量图标与 QSS 下拉/微调箭头生成正常
@@ -404,7 +456,7 @@ class UiSmokeTests(unittest.TestCase):
         # 3. Dock 折叠严格收拢至 44px，且折叠分组/更新常用不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
-        dock.widget._toggle_group("出图与输出")
+        dock.widget._toggle_group("单只处理")
         dock.widget._record_recent("output_gerber")
         self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
         expanded_w = dock.widget.width()

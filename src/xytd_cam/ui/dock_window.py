@@ -27,7 +27,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.dock import TOOLS
+from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 
 from .add_mark_smt_window import AddMarkSmtWindow, _PreviewAddMarkSmtService
 from .align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
@@ -40,6 +40,7 @@ from .contracts import (
 )
 from .endhole_window import EndholeWindow, _PreviewEndholeService
 from .fengbian_window import FengbianWindow, _PreviewFengbianService
+from .gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
 from .liquid_theme import LiquidThemeController, get_theme_manager
 from .makedwg_window import MakeDwgWindow, _PreviewMockService
 from .output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
@@ -191,6 +192,8 @@ class _DockWidget(QWidget):
         self._preview_mode = preview_mode
         self._tools: Tuple[DockToolItem, ...] = service.list_tools()
         self._tools_by_id: Dict[str, DockToolItem] = {tool.tool_id: tool for tool in self._tools}
+        raw_group_order = getattr(service, "list_groups", None)
+        self._group_order: Tuple[str, ...] = tuple(raw_group_order()) if callable(raw_group_order) else ()
         self._collapsed = False
         prefs = {} if preview_mode else _load_dock_prefs()
         raw_side = prefs.get("dock_side")
@@ -504,12 +507,15 @@ class _DockWidget(QWidget):
         r_layout.addLayout(self._recent_grid)
         self.menu_layout.addWidget(self.recent_card)
 
-        # 2. 按分组常驻卡片
+        # 2. 按分组常驻卡片（顺序取服务显式目录；未列出的分组按工具出现顺序追加，空分组保留占位）
         grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
         for tool in self._tools:
             grouped.setdefault(tool.group, []).append(tool)
+        group_names: List[str] = [name for name in self._group_order]
+        group_names += [name for name in grouped if name not in group_names]
 
-        for group_name, items in grouped.items():
+        for group_name in group_names:
+            items = grouped.get(group_name, [])
             card = QFrame(self.menu_container)
             card.setProperty("card", True)
             card_layout = QVBoxLayout(card)
@@ -556,6 +562,12 @@ class _DockWidget(QWidget):
                     btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
                 items_layout.addWidget(btn)
                 buttons.append((tool, btn))
+            if not buttons:
+                # 空分组（如「原稿处理」待接入）保留组头，组内显示待接入占位，避免分组凭空消失
+                placeholder = QLabel("该分组功能待接入", items_host)
+                placeholder.setProperty("role", "muted")
+                placeholder.setContentsMargins(11, 2, 6, 4)
+                items_layout.addWidget(placeholder)
 
             card_layout.addWidget(items_host)
             self.menu_layout.addWidget(card)
@@ -629,6 +641,23 @@ class _DockWidget(QWidget):
                 if matched:
                     matched_count += 1
 
+            if not buttons:
+                # 空分组无工具可筛：无关键词时常驻显示，输入搜索词时让位给命中分组
+                card.setVisible(not keyword)
+                if not keyword:
+                    any_visible = True
+                    is_folded = self._group_collapsed.get(group_name, False)
+                    items_host.setVisible(not is_folded)
+                    header_btn.setIcon(
+                        make_vector_icon(
+                            "chevron_right" if is_folded else "chevron_down",
+                            size=13,
+                            color=COLORS.text_secondary,
+                            active_color=COLORS.brand_fg,
+                        )
+                    )
+                continue
+
             card.setVisible(matched_count > 0)
             if matched_count == 0:
                 continue
@@ -669,6 +698,7 @@ class _DockWidget(QWidget):
             "align_frame": AlignFrameWindow,
             "add_mark_smt": AddMarkSmtWindow,
             "endhole": EndholeWindow,
+            "gold_area": GoldAreaWindow,
         }
         return factories.get(tool_id)
 
@@ -1061,6 +1091,9 @@ class _PreviewDockService:
     def list_tools(self) -> Tuple[DockToolItem, ...]:
         return TOOLS
 
+    def list_groups(self) -> Tuple[str, ...]:
+        return GROUP_ORDER
+
     def check_connection(self) -> GenesisConnectionStatus:
         return GenesisConnectionStatus(
             connected=True,
@@ -1081,6 +1114,7 @@ class _PreviewDockService:
             "align_frame": _PreviewAlignFrameService,
             "add_mark_smt": _PreviewAddMarkSmtService,
             "endhole": _PreviewEndholeService,
+            "gold_area": _PreviewGoldAreaService,
         }
         factory = services.get(tool_id)
         if factory is None:
