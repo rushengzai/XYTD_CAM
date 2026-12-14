@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from math import isfinite
-from typing import List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
@@ -145,6 +145,10 @@ def _layer_names(layers: Sequence[LayerMeta]) -> List[str]:
     return [layer.name.strip() for layer in layers if layer.name.strip()]
 
 
+def _step_name_map(steps: Sequence[str]) -> Dict[str, str]:
+    return {name.lower(): name for name in map(str.strip, steps) if name}
+
+
 class GoldAreaService(GoldAreaServiceProtocol):
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None) -> None:
@@ -163,13 +167,17 @@ class GoldAreaService(GoldAreaServiceProtocol):
                 self._job, self._step, error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。"
             )
             steps = self._client.list_steps(job) or (active_step,)
-            lowered = {name.strip().lower() for name in steps}
-            pnl_available = PNL_STEP in lowered
+            step_map = _step_name_map(steps)
+            pnl_step = step_map.get(PNL_STEP)
+            pnl_available = pnl_step is not None
             requested = (step or "").strip()
-            if requested and requested.lower() not in lowered:
-                return GoldAreaContext(job, requested, steps, (), pnl_available,
-                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
-            target = requested or (PNL_STEP if pnl_available else active_step)
+            if requested:
+                target = step_map.get(requested.lower())
+                if target is None:
+                    return GoldAreaContext(job, requested, steps, (), pnl_available,
+                                           error_message=f"工单 {job} 中不存在 Step {requested}。")
+            else:
+                target = pnl_step or step_map.get(active_step.lower(), active_step)
             step_hint = target
             layers = self._client.list_layers(job)
             return GoldAreaContext(job, target, steps, layers, pnl_available, self._missing_layers(layers))
@@ -187,20 +195,21 @@ class GoldAreaService(GoldAreaServiceProtocol):
         unit_errors: List[str] = []
         raw = ""
         status = "0"
+        actual_step = None
         try:
-            steps = client.list_steps(job)
-            if step not in steps:
+            actual_step = _step_name_map(client.list_steps(job)).get(step.lower())
+            if actual_step is None:
                 return GoldAreaResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             layers = client.list_layers(job)
             missing = self._missing_layers(layers)
             if missing:
                 return GoldAreaResult(
-                    False, step,
+                    False, actual_step,
                     message=f"缺少必需层：{'、'.join(missing)}。算金面积需要 gtl/ct/gbl/cb 四层齐备，"
                             "不回退 gts/gbs（阻焊油墨层语义不同）。",
                 )
             before: Set[str] = {name.lower() for name in _layer_names(layers)}
-            client.open_step(job, step)
+            client.open_step(job, actual_step)
             try:
                 with client.metric_units(unit_errors):
                     status, answer = client.com("exposed_area", **dict(EXPOSED_AREA_PARAMS))
@@ -210,7 +219,7 @@ class GoldAreaService(GoldAreaServiceProtocol):
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("计算金面积失败")
             return GoldAreaResult(
-                False, step, raw_text=_clip(raw), cleanup_notes=tuple(notes + unit_errors),
+                False, actual_step or step, raw_text=_clip(raw), cleanup_notes=tuple(notes + unit_errors),
                 message=f"计算金面积失败：{exc}",
             )
 
@@ -222,7 +231,7 @@ class GoldAreaService(GoldAreaServiceProtocol):
                 detail = ("（回显为空，多为参数不被接受；整板计算须 area=no，"
                           "area=yes 仅用于指定矩形并需同时给出 x1/y1/x2/y2）")
             return GoldAreaResult(
-                False, step, raw_text=_clip(raw), cleanup_notes=tuple(notes),
+                False, actual_step, raw_text=_clip(raw), cleanup_notes=tuple(notes),
                 message=f"Genesis exposed_area 返回非零状态码 {status}{detail}",
             )
 
@@ -230,18 +239,18 @@ class GoldAreaService(GoldAreaServiceProtocol):
         if area_mm2 is None:
             detail = f"\n回显：{_clip(raw)}" if raw else "\n（Genesis 未返回任何文本）"
             return GoldAreaResult(
-                False, step, raw_text=_clip(raw), cleanup_notes=tuple(notes),
+                False, actual_step, raw_text=_clip(raw), cleanup_notes=tuple(notes),
                 message="未从 Genesis 回显解析到面积数值，请核对 exposed_area 参数。" + detail,
             )
 
         mm_text, dm_text = format_area_pair(area_mm2)
-        message = f"{step} 裸露铜面积 {dm_text} dm²（{mm_text} mm²）"
+        message = f"{actual_step} 裸露铜面积 {dm_text} dm²（{mm_text} mm²）"
         if unit and unit != "mm2":
             message += f"，回显单位 {unit} 已换算"
         if notes:
             message += "\n" + "\n".join(notes)
         return GoldAreaResult(
-            True, step, area_mm2, round(area_mm2 / 10000.0, 6), unit or "mm2", _clip(raw),
+            True, actual_step, area_mm2, round(area_mm2 / 10000.0, 6), unit or "mm2", _clip(raw),
             tuple(notes), message,
         )
 

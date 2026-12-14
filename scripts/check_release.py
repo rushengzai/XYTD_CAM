@@ -24,6 +24,7 @@ _IMPORT_PAIRS = (
     ("xytd_cam.ui.add_mark_smt_window", "xytd_cam.modules.add_mark_smt"),
     ("xytd_cam.ui.endhole_window", "xytd_cam.modules.endhole"),
     ("xytd_cam.ui.dock_window", "xytd_cam.modules.dock"),
+    ("xytd_cam.ui.gold_area_window", "xytd_cam.modules.gold_area"),
 )
 
 
@@ -122,7 +123,7 @@ def check_import_cycles(root: Path) -> CheckResult:
                 failures.append(f"{first},{second}：{(proc.stderr or '').strip()[-200:]}")
     if failures:
         return CheckResult("import_cycles", False, "；".join(failures))
-    return CheckResult("import_cycles", True, "5 对前后端模块正反导入无循环依赖")
+    return CheckResult("import_cycles", True, f"{len(_IMPORT_PAIRS)} 对前后端模块正反导入无循环依赖")
 
 
 def check_runner_no_qt(root: Path) -> CheckResult:

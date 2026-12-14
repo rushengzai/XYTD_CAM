@@ -13,7 +13,7 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import EndholeRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest
+from xytd_cam.ui.contracts import EndholeRequest, GoldAreaRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest
 
 
 def rpc_paths(params):
@@ -284,6 +284,19 @@ class RpcProxyTests(unittest.TestCase):
         bridge.call.assert_called_with("endhole", "load_tools", ("job", "pnl", "drl"))
         self.assertIs(endhole.apply(request=endhole_request), bridge.call.return_value)
         bridge.call.assert_called_with("endhole", "apply", (endhole_request,))
+
+    def test_gold_area_proxy_forwards_load_context_and_compute(self):
+        bridge = Mock(spec=GenesisRpcBridge)
+        proxy = create_rpc_service("gold_area", bridge)
+        request = GoldAreaRequest("job", "pnl")
+
+        self.assertIs(proxy.load_context(), bridge.call.return_value)
+        bridge.call.assert_called_with("gold_area", "load_context")
+        self.assertIs(proxy.load_context("pnl"), bridge.call.return_value)
+        bridge.call.assert_called_with("gold_area", "load_context", kwargs={"step": "pnl"})
+        self.assertIs(proxy.compute(request), bridge.call.return_value)
+        bridge.call.assert_called_with("gold_area", "compute", (request,))
+        self.assertFalse(hasattr(proxy, "run"))
 
     def test_factory_rejects_unknown_tool(self):
         with self.assertRaisesRegex(ValueError, "未知.*recorder"):

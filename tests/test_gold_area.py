@@ -108,6 +108,17 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertIn("1,234.56 mm²", result.message)
         self.assertIn("0.1235 dm²", result.message)
 
+    def test_compute_uses_listed_step_name_regardless_of_request_case(self):
+        self.genesis.steps = ("EDIT", "PNL")
+        for requested in ("pnl", "PNL"):
+            with self.subTest(requested=requested):
+                self.genesis.calls.open_step.reset_mock()
+                result = self.service.compute(GoldAreaRequest("JobX", requested))
+                self.assertTrue(result.ok, result.message)
+                self.genesis.calls.open_step.assert_called_once_with("JobX", "PNL")
+                self.assertEqual(result.step, "PNL")
+                self.assertTrue(result.message.startswith("PNL 裸露铜面积"))
+
     def test_multiple_numbers_without_label_fail_loudly(self):
         self.genesis.answer = "top 700.0 bottom 534.56"
         result = self.service.compute(self.request)
@@ -174,6 +185,24 @@ class GoldAreaGuardTests(unittest.TestCase):
             context = self.service.load_context()
         self.assertEqual(context.step, "edit")
         self.assertFalse(context.pnl_available)
+
+    def test_context_uses_listed_step_names_with_original_case(self):
+        self.genesis.steps = ("EDIT", "PNL")
+        with patch.dict(os.environ, {}, clear=True):
+            default = self.service.load_context()
+            selected = self.service.load_context("edit")
+            missing = self.service.load_context("pnl_rot")
+            self.genesis.steps = ("EdIt", "set")
+            fallback = self.service.load_context()
+
+        self.assertEqual((default.step, default.steps), ("PNL", ("EDIT", "PNL")))
+        self.assertTrue(default.pnl_available)
+        self.assertTrue(default.ready)
+        self.assertEqual(selected.step, "EDIT")
+        self.assertTrue(selected.ready)
+        self.assertEqual(missing.error_message, "工单 JobX 中不存在 Step pnl_rot。")
+        self.assertEqual(fallback.step, "EdIt")
+        self.assertFalse(fallback.pnl_available)
 
     def test_context_reports_missing_layers_and_error(self):
         self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name not in ("ct", "cb")]

@@ -47,6 +47,10 @@ class RpcCodecTests(unittest.TestCase):
             dto.AddMarkSmtRequest(job, step), dto.AddMarkSmtResult(True, corners=(corner,)),
             dto.StretchEdgeContext(job, step, layers=(layer,)), dto.StretchEdgeRequest(job, step, "ct"),
             dto.StretchEdgeResult(True, modified_boxes=2),
+            dto.GoldAreaContext(job, "PNL", ("edit", "PNL"), (layer,), pnl_available=True, missing_layers=("cb",)),
+            dto.GoldAreaRequest(job, "PNL"),
+            dto.GoldAreaResult(True, "PNL", 1234.56, 0.123456, "mm2", "1234.56 mm2",
+                               ("已清理本次新增图层：dist_map",), "PNL 裸露铜面积"),
         )
         for value in samples:
             with self.subTest(contract=type(value).__name__):

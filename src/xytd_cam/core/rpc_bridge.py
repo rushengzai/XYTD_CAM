@@ -200,7 +200,12 @@ class _EndholeProxy(RpcServiceProxy[EndholeContext]):
         return cast(EndholeResult, self._bridge.call(self._tool_id, "apply", (request,)))
 
 
-class _GoldAreaProxy(_StepRunProxy[GoldAreaContext, GoldAreaRequest, GoldAreaResult]):
+class _GoldAreaProxy(RpcServiceProxy[GoldAreaContext]):
+    def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
+        if step is None:
+            return super().load_context()
+        return cast(GoldAreaContext, self._bridge.call(self._tool_id, "load_context", kwargs={"step": step}))
+
     def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
         return cast(GoldAreaResult, self._bridge.call(self._tool_id, "compute", (request,)))
 
