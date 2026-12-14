@@ -24,6 +24,7 @@ _DATACLASSES = {
         contracts.MarkSmtCorner, contracts.MarkSmtLayerTarget,
         contracts.AddMarkSmtContext, contracts.AddMarkSmtRequest, contracts.AddMarkSmtResult,
         contracts.StretchEdgeContext, contracts.StretchEdgeRequest, contracts.StretchEdgeResult,
+        contracts.GoldAreaContext, contracts.GoldAreaRequest, contracts.GoldAreaResult,
     )
 }
 _FIELD_TYPES = {cls: get_type_hints(cls) for cls in _DATACLASSES.values()}

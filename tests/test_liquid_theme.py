@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.ui.align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
 from xytd_cam.ui.dock_window import DockWindow, _PreviewDockService
+from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
 from xytd_cam.ui.liquid_theme import (
     LiquidGeometryEngine,
     LiquidRevealConfig,
@@ -223,6 +224,7 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
             MakeDwgWindow(_PreviewMockService(), parent=w),
             StretchEdgeWindow(_PreviewStretchEdgeService(), parent=w),
             AlignFrameWindow(_PreviewAlignFrameService(), parent=w),
+            GoldAreaWindow(_PreviewGoldAreaService(), parent=w),
         )
 
         w._liquid_controller.set_config(LiquidRevealConfig(duration_ms=800, reduced_motion=False))
@@ -255,6 +257,8 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         w._liquid_controller.cancel_and_commit()
 
         for win in sub_windows:
+            if hasattr(win.dialog, "wait_for_idle"):
+                win.dialog.wait_for_idle()
             win.dialog.close()
         w.close()
 

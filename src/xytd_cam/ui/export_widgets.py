@@ -54,7 +54,7 @@ def format_file_size(size_bytes: int) -> str:
 
 
 class OutputDirCard(QFrame):
-    """通用输出目录选择卡片（输入框 + 浏览 + 可选自动分拣开关与同料号记忆），供出图与输出组复用。"""
+    """通用输出目录选择卡片（输入框 + 浏览 + 可选自动分拣开关与同料号记忆），供资料输出组复用。"""
 
     def __init__(
         self,

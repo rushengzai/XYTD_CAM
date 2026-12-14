@@ -11,63 +11,73 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service, find_
 from xytd_cam.ui.contracts import DockServiceProtocol, DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
 
+# 侧栏分组显示顺序的单一真源：按现场制程流程排列。
+# 允许分组暂不挂工具（如「原稿处理」待接入），目录树会保留空分组占位，不会因无工具而消失。
+GROUP_ORDER = ("原稿处理", "单只处理", "SET处理", "PNL处理", "资料输出")
+
 TOOLS = (
     DockToolItem(
-        tool_id="makedwg", name="跑单体图", group="出图与输出",
+        tool_id="makedwg", name="跑单体图", group="单只处理",
         keywords=("dt", "dantitu", "makedwg", "dwg"),
         description="按矩阵层顺序自动排版生成 <STEP>-dwg 单体图", badge=module_version("makedwg"),
     ),
     DockToolItem(
-        tool_id="output_tgz", name="输出 TGZ", group="出图与输出",
+        tool_id="output_tgz", name="输出 TGZ", group="资料输出",
         keywords=("tgz", "odb", "export", "输出tgz"),
         description="导出当前料号完整 ODB++ (.tgz) 归档文件", enabled=True, badge=module_version("output_tgz"),
     ),
     DockToolItem(
-        tool_id="output_dxf", name="DXF 输出", group="出图与输出",
+        tool_id="output_dxf", name="DXF 输出", group="资料输出",
         keywords=("dxf", "output", "导出dxf", "dxf输出"),
         description="按设定层与镜像/缩放参数导出 AutoCAD 2002 DXF 图档", enabled=True, badge=module_version("output_dxf"),
     ),
     DockToolItem(
-        tool_id="output_gerber", name="输出 GBR", group="出图与输出",
+        tool_id="output_gerber", name="输出 GBR", group="资料输出",
         keywords=("gbr", "gerber", "output", "输出gbr", "菲林"),
         description="输出 Gerber 274X (3.5 mm) 菲林资料，支持逐层涨缩/镜像/正负片", enabled=True,
         badge=module_version("output_gerber"),
     ),
     DockToolItem(
-        tool_id="output_drl", name="钻带输出", group="出图与输出",
+        tool_id="output_drl", name="钻带输出", group="资料输出",
         keywords=("drl", "drill", "zd", "excellon", "钻带", "钻带输出"),
         description="按 lt_excellon 机台与涨缩参数导出 Excellon 钻孔带文件", enabled=True,
         badge=module_version("output_drl"),
     ),
     DockToolItem(
-        tool_id="stretch_edge", name="批量拉边", group="图形与编辑",
+        tool_id="stretch_edge", name="批量拉边", group="单只处理",
         keywords=("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"),
         description="按 Profile 或参考层边缘批量精准拉伸当前层选中闭合线框的指定边",
         enabled=True, badge=module_version("stretch_edge"),
     ),
-    DockToolItem("fengbian_2l", "2 层封边", "拼板与封边",
+    DockToolItem("fengbian_2l", "2 层封边", "PNL处理",
                  keywords=("2l", "2c", "fb", "fengbian", "2层封边"),
                  description="检查必需图层并执行 2 层拼板封边", badge=module_version("fengbian_2l")),
-    DockToolItem("fengbian_4l", "4 层封边", "拼板与封边",
+    DockToolItem("fengbian_4l", "4 层封边", "PNL处理",
                  keywords=("4l", "4c", "fb", "fengbian", "4层封边"),
                  description="检查必需图层并执行 4 层拼板封边", badge=module_version("fengbian_4l")),
     DockToolItem(
-        tool_id="align_frame", name="模板框对齐", group="拼板与封边",
+        tool_id="align_frame", name="模板框对齐", group="PNL处理",
         keywords=("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"),
         description="自动对齐 PNL 模板框高度，并一键填入板宽/板高/PCS 与打散顶边文字",
         enabled=True, badge=module_version("align_frame"),
     ),
     DockToolItem(
-        tool_id="add_mark_smt", name="加 MARK/SMT", group="拼板与封边",
+        tool_id="add_mark_smt", name="加 MARK/SMT", group="SET处理",
         keywords=("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt"),
         description="在 set 四角自动生成标准 MARK 点与 SMT 定位孔（含右下防呆）",
         enabled=True, badge=module_version("add_mark_smt"),
     ),
     DockToolItem(
-        tool_id="endhole", name="加尾孔", group="钻孔与外形",
+        tool_id="endhole", name="加尾孔", group="PNL处理",
         keywords=("wk", "weikong", "endhole", "尾孔", "加尾孔"),
         description="按钻孔刀径自动生成带 .drill_first_last=last 属性的尾孔",
         enabled=True, badge=module_version("endhole"),
+    ),
+    DockToolItem(
+        tool_id="gold_area", name="算金面积", group="PNL处理",
+        keywords=("gold", "area", "jin", "mianji", "算金面积", "金面积", "沉金", "化金", "裸铜", "exposed"),
+        description="按阻焊开窗露铜口径统计整板金面积（Genesis exposed_area），只报数、零残留",
+        enabled=True, badge=module_version("gold_area"),
     ),
 )
 
@@ -83,6 +93,9 @@ class DockService(DockServiceProtocol):
 
     def list_tools(self) -> Tuple[DockToolItem, ...]:
         return TOOLS
+
+    def list_groups(self) -> Tuple[str, ...]:
+        return GROUP_ORDER
 
     def check_connection(self) -> GenesisConnectionStatus:
         try:

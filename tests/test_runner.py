@@ -74,6 +74,8 @@ class RunnerTests(unittest.TestCase):
             ("align_frame", app_runner.AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
             ("add_mark_smt", app_runner.AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
             ("stretch_edge", app_runner.StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
+            ("gold_area", app_runner.GoldAreaService, "", None,
+             {"compute": (dto.GoldAreaRequest(job, step),)}),
         )
         self.assertEqual(set(app_runner._TOOLS), {case[0] for case in cases})
         for tool_id, service_type, mode, run_request, extra in cases:

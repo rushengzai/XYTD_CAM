@@ -19,6 +19,7 @@ from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
+from xytd_cam.modules.gold_area import GoldAreaService
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
@@ -48,6 +49,7 @@ _TOOLS = {
     "align_frame": _Tool(AlignFrameService, _RUN_ACTIONS),
     "add_mark_smt": _Tool(AddMarkSmtService, _RUN_ACTIONS),
     "stretch_edge": _Tool(StretchEdgeService, _RUN_ACTIONS),
+    "gold_area": _Tool(GoldAreaService, ("load_context", "compute")),
 }
 
 

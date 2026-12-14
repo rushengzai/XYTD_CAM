@@ -1,7 +1,7 @@
-# 行为规格卡：出图与输出自动分拣引擎（ExportSorter V1.0）
+# 行为规格卡：资料输出自动分拣引擎（ExportSorter V1.0）
 
 - **来源依据**：`c:\Users\Administrator\job-sorter\job-sorter.ps1` 与实机录制单体图导出日志（`2s43517a0-s`）
-- **适用范围**：统一接入「出图与输出」分组全部 5 个模块：`makedwg`、`output_tgz`、`output_dxf`、`output_gerber`、`output_drl`。
+- **适用范围**：统一接入 5 个出图输出模块：`makedwg`（单只处理）、`output_tgz` / `output_dxf` / `output_gerber` / `output_drl`（资料输出）。
 - **公共单源模块**：`src/xytd_cam/core/export_sorter.py`（零 GUI 依赖，前后端共享）。
 
 ---
