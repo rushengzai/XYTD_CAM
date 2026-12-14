@@ -28,6 +28,8 @@ class FakeGenesis(GenesisClient):
 
     def __init__(self):
         self.units = "inch"
+        self.work_layer = "gko"
+        self.affected_layers = ["gbl", "gtl"]
         self.steps = ("edit", "pnl")
         self.layers = list(_ALL_LAYERS)
         self.extra_layers = ()
@@ -61,6 +63,17 @@ class FakeGenesis(GenesisClient):
         if command == "units":
             self.units = params["type"]
             return "0", ""
+        if command == "get_work_layer":
+            return "0", self.work_layer
+        if command == "get_affect_layer":
+            return "0", " ".join(self.affected_layers)
+        if command == "work_layer":
+            self.work_layer = params["name"]
+        if command == "affected_layer":
+            if params["mode"] == "all":
+                self.affected_layers.clear()
+            else:
+                self.affected_layers.append(params["name"])
         if command == "flatten_layer":
             # 现场 flatten 会生成同名加 "-" 的拍平层
             self.layers.append(LayerMeta(params["target_layer"], "board", "solder_mask", "none"))
@@ -74,6 +87,8 @@ class FakeGenesis(GenesisClient):
             return self.status, self.answer
         if command == "delete_layer":
             self.layers = [layer for layer in self.layers if layer.name != params["layer"]]
+            if self.work_layer == params["layer"]:
+                self.work_layer = ""
             return "0", ""
         return "0", ""
 
@@ -149,10 +164,42 @@ class GoldAreaCommandTests(unittest.TestCase):
             # 收尾复位紧随其后
             self.assertEqual(names[cut_i + 1:cut_i + 3], ["sel_clear_feat", "affected_layer"])
             self.assertEqual(calls[cut_i + 2].kwargs, {"affected": "no", "mode": "all"})
-        # 任何 affected_layer=yes / sel_all_feat 的目标都只能是 ct-/cb-，绝不含 gtl/gbl
-        for call in calls:
-            if call.args[0] == "affected_layer" and call.kwargs.get("affected") == "yes":
-                self.assertIn(call.kwargs.get("name"), expected_targets)
+        # 计算前只影响拍平层，辅助层删完后才恢复原有影响层。
+        self.assertEqual([
+            item.kwargs["name"] for item in calls[:names.index("exposed_area")]
+            if item.args[0] == "affected_layer" and item.kwargs["affected"] == "yes"
+        ], list(expected_targets))
+        self.assertEqual(calls[-5:], [
+            call("delete_layer", layer="cb-"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+            call("affected_layer", affected="yes", mode="single", name="gbl"),
+            call("affected_layer", affected="yes", mode="single", name="gtl"),
+        ])
+        self.assertEqual((self.genesis.work_layer, self.genesis.affected_layers), ("gko", ["gbl", "gtl"]))
+
+    def test_without_original_layers_does_not_force_gtl_as_work_layer(self):
+        self.genesis.work_layer = ""
+        self.genesis.affected_layers.clear()
+        result = self.service.compute(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertNotIn(call("work_layer", name="gtl"), self.genesis.calls.com.call_args_list)
+        self.assertEqual((self.genesis.work_layer, self.genesis.affected_layers), ("", []))
+
+    def test_failed_selection_blocks_fill_and_exposed_area(self):
+        original_com = self.genesis.com
+
+        def reject_selection(command, **params):
+            response = original_com(command, **params)
+            return ("9", "无法选中拍平层") if command == "sel_all_feat" else response
+
+        with patch.object(self.genesis, "com", side_effect=reject_selection), self.assertLogs(
+            "xytd_cam.modules.gold_area", "ERROR",
+        ):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("无法选中拍平层", result.message)
+        commands = {item.args[0] for item in self.genesis.calls.com.call_args_list}
+        self.assertTrue({"sel_cut_data", "exposed_area"}.isdisjoint(commands))
 
     def test_sel_cut_data_failure_aborts_before_exposed_area(self):
         """填铜失败必须中止，不能用错误口径的面积回报。"""
@@ -183,11 +230,12 @@ class GoldAreaCommandTests(unittest.TestCase):
         ])
         self.assertNotIn("exposed_area", [item.args[0] for item in calls])
         self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS)
+        self.assertEqual((self.genesis.work_layer, self.genesis.affected_layers), ("gko", ["gbl", "gtl"]))
 
     def test_only_expected_commands_and_units_restored(self):
         self.service.compute(self.request)
         issued = {call.args[0] for call in self.genesis.calls.com.call_args_list}
-        self.assertEqual(issued, {"get_units", "units", "display_layer", "work_layer",
+        self.assertEqual(issued, {"get_units", "units", "get_work_layer", "get_affect_layer", "display_layer", "work_layer",
                                   "flatten_layer", "affected_layer", "sel_clear_feat",
                                   "sel_all_feat", "sel_cut_data", "exposed_area", "delete_layer"})
         self.assertEqual(self.genesis.units, "inch")

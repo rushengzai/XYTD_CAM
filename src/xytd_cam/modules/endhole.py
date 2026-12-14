@@ -85,13 +85,12 @@ class EndholeService(EndholeServiceProtocol):
 
             client.open_step(job, step)
             com = client.checked_com
-            with client.metric_units(cleanup_errors):
+            with client.metric_units(cleanup_errors), client.isolated_layer_scope(
+                layer, work_layer=layer, clear_selection=False, restore_state=True, errors=cleanup_errors,
+            ):
                 try:
-                    com("affected_layer", affected="no", mode="all")
                     com("clear_layers")
                     com("display_layer", number=1, name=layer, display="yes")
-                    com("work_layer", name=layer)
-                    com("affected_layer", affected="yes", mode="single", name=layer)
                     com("cur_atr_reset")
                     com("cur_atr_set", attribute=".drill_first_last", option="last")
                     for p in placements:
@@ -99,14 +98,11 @@ class EndholeService(EndholeServiceProtocol):
                             angle=0, x=f"{p.x:g}", y=f"{p.y:g}", ny=1, dy=0, polarity="positive", attributes="yes")
                         written += 1
                 finally:
-                    for command, params in (
-                        ("cur_atr_reset", {}), ("affected_layer", {"affected": "no", "mode": "all"}),
-                    ):
-                        try:
-                            com(command, **params)
-                        except RuntimeError as exc:
-                            logger.exception("尾孔写入收尾失败")
-                            cleanup_errors.append(str(exc))
+                    try:
+                        com("cur_atr_reset")
+                    except (RuntimeError, OSError) as exc:
+                        logger.exception("尾孔写入收尾失败")
+                        cleanup_errors.append(str(exc))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("写入尾孔失败")
             failure = f"写入尾孔失败：{exc}"

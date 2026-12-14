@@ -31,7 +31,6 @@ _LAYER_SPECS = (
     ("outline", "gko", "r2000", "r1000", False),
     ("outline", "mk", "r2000", "r1000", False),
 )
-_CLEAR_AFFECTED = {"mode": "all", "affected": "no"}
 
 
 class _Label(NamedTuple):
@@ -192,40 +191,41 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
 
     def _write_layer(
         self, target: MarkSmtLayerTarget, corners: Tuple[MarkSmtCorner, ...], labels: Tuple[_Label, ...],
+        cleanup_errors: List[str],
     ) -> Iterator[None]:
         com = self._client.checked_com
-        com("affected_layer", **_CLEAR_AFFECTED)
-        com("clear_layers")
-        com("display_layer", number=1, name=target.layer_name, display="yes")
-        com("work_layer", name=target.layer_name)
-        com("affected_layer", mode="single", name=target.layer_name, affected="yes")
-        com("cur_atr_reset")
-
-        for symbol, points in (
-            (target.smt_symbol, ((corner.smt_x, corner.smt_y) for corner in corners)),
-            (target.mark_symbol, ((corner.mark_x, corner.mark_y) for corner in corners)),
+        with self._client.isolated_layer_scope(
+            target.layer_name, work_layer=target.layer_name, clear_selection=False, restore_state=False,
+            errors=cleanup_errors,
         ):
-            if not symbol:
-                continue
-            for x, y in points:
-                com("add_pad", attributes="no", x=_coord(x), y=_coord(y), symbol=symbol, polarity="positive",
-                    angle=0, mirror="no", nx=1, ny=1, dx=0, dy=0, xscale=1, yscale=1)
-                yield
-        if target.add_labels:
-            for label in labels:
-                com("add_text", attributes="no", type="string", x=_coord(label.x), y=_coord(label.y),
-                    text=label.text, x_size=_coord(label.x_size), y_size=_coord(label.y_size),
-                    w_factor=_coord(label.w_factor), polarity="positive", angle=label.angle,
-                    mirror="no", fontname="simple", ver=1)
-                yield
+            com("clear_layers")
+            com("display_layer", number=1, name=target.layer_name, display="yes")
+            com("cur_atr_reset")
+
+            for symbol, points in (
+                (target.smt_symbol, ((corner.smt_x, corner.smt_y) for corner in corners)),
+                (target.mark_symbol, ((corner.mark_x, corner.mark_y) for corner in corners)),
+            ):
+                if not symbol:
+                    continue
+                for x, y in points:
+                    com("add_pad", attributes="no", x=_coord(x), y=_coord(y), symbol=symbol, polarity="positive",
+                        angle=0, mirror="no", nx=1, ny=1, dx=0, dy=0, xscale=1, yscale=1)
+                    yield
+            if target.add_labels:
+                for label in labels:
+                    com("add_text", attributes="no", type="string", x=_coord(label.x), y=_coord(label.y),
+                        text=label.text, x_size=_coord(label.x_size), y_size=_coord(label.y_size),
+                        w_factor=_coord(label.w_factor), polarity="positive", angle=label.angle,
+                        mirror="no", fontname="simple", ver=1)
+                    yield
 
     def _cleanup(self, errors: List[str]) -> None:
-        for command, params in (("cur_atr_reset", {}), ("affected_layer", _CLEAR_AFFECTED)):
-            try:
-                self._client.checked_com(command, **params)
-            except (OSError, RuntimeError, ValueError) as exc:
-                logger.exception("MARK/SMT 收尾命令 %s 失败", command)
-                errors.append(f"{command}：{exc}")
+        try:
+            self._client.checked_com("cur_atr_reset")
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("MARK/SMT 收尾命令 cur_atr_reset 失败")
+            errors.append(f"cur_atr_reset：{exc}")
 
     def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult:
         job, step = request.job.strip(), request.step.strip()
@@ -255,13 +255,13 @@ class AddMarkSmtService(AddMarkSmtServiceProtocol):
         failure = ""
         try:
             client.open_step(job, step)
-            with client.metric_units(cleanup_errors):
+            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
                 try:
                     for target in context.targets:
                         if not target.exists:
                             continue
                         layer_name = target.layer_name
-                        for _ in self._write_layer(target, corners, labels):
+                        for _ in self._write_layer(target, corners, labels, cleanup_errors):
                             written_counts[layer_name] = written_counts.get(layer_name, 0) + 1
                 finally:
                     self._cleanup(cleanup_errors)

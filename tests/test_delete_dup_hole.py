@@ -66,6 +66,10 @@ class FakeGenesis(GenesisClient):
         if command == "units":
             self.units = str(params["type"])
             return "0", ""
+        if command == "get_work_layer":
+            return "0", "gtl"
+        if command == "get_affect_layer":
+            return "0", "gtl f01"
         if command == "chklist_run":
             self.layers.extend(
                 LayerMeta(name, "board", "misc", "none") for name in self.temp_layers
@@ -149,22 +153,20 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(
-            self.genesis.command_names()[:9],
-            ["open_step", "get_units", "units", "affected_layer", "clear_layers",
-             "affected_layer", "affected_layer", "chklist_single", "chklist_cupd"],
-        )
-        self.assertEqual(self.genesis.commands[3][1], {"affected": "no", "mode": "all"})
-        self.assertEqual(self.genesis.commands[4][1], {})
-        self.assertEqual(self.genesis.commands[5][1], {"affected": "yes", "mode": "single", "name": "1.txt"})
-        self.assertEqual(self.genesis.commands[6][1], {"affected": "yes", "mode": "single", "name": "f01"})
-        self.assertEqual(self.genesis.commands[7][1], {"show": "no", "action": CHECKLIST})
-        self.assertEqual(
-            self.genesis.commands[8][1],
-            {"params": DFM_PARAMS, "mode": "regular", "nact": "1", "chklist": CHECKLIST},
+            self.genesis.commands[:12], [
+                ("open_step", {"job": "JobX", "step": "edit"}),
+                ("get_units", {}), ("units", {"type": "mm"}),
+                ("get_work_layer", {}), ("get_affect_layer", {}),
+                ("affected_layer", {"affected": "no", "mode": "all"}),
+                ("affected_layer", {"affected": "yes", "mode": "single", "name": "1.txt"}),
+                ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
+                ("clear_layers", {}),
+                ("chklist_single", {"show": "no", "action": CHECKLIST}),
+                ("chklist_cupd", {"params": DFM_PARAMS, "mode": "regular", "nact": "1", "chklist": CHECKLIST}),
+                ("chklist_run", {"area": "global", "nact": "1", "chklist": CHECKLIST}),
+            ],
         )
         self.assertIn("(pp_delete=Duplicate)", DFM_PARAMS)
-        run = next(params for name, params in self.genesis.commands if name == "chklist_run")
-        self.assertEqual(run, {"area": "global", "nact": "1", "chklist": CHECKLIST})
 
     def test_context_and_run_preserve_listed_step_name(self):
         self.genesis.steps = ("EDIT", "PNL")
@@ -175,15 +177,14 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         self.assertEqual(result.step, "PNL")
         self.assertEqual(self.genesis.commands[0], ("open_step", {"job": "JobX", "step": "PNL"}))
 
-    def test_run_closes_checklist_and_clears_affected_flags(self):
+    def test_run_restores_editor_layers_and_closes_checklist(self):
         self.service.run(self.request)
-        commands = self.genesis.commands
-        close = next(params for name, params in commands if name == "chklist_close")
-        self.assertEqual(close, {"mode": "hide", "chklist": CHECKLIST})
-        cleared = [params for name, params in commands
-                   if name == "affected_layer" and params.get("affected") == "no"]
-        self.assertEqual(cleared[0], {"affected": "no", "mode": "all"})
-        self.assertEqual([item.get("name") for item in cleared[1:]], ["1.txt", "f01"])
+        self.assertEqual(self.genesis.commands[12:], [
+            ("affected_layer", {"affected": "no", "mode": "all"}), ("work_layer", {"name": "gtl"}),
+            ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
+            ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
+            ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
+        ])
 
     def test_run_removes_dfm_temp_layers_and_reports_cleanup(self):
         self.genesis.temp_layers = ("1.txt+++", "f01+++")
@@ -255,11 +256,12 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = DeleteDupHoleService(genesis).run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("58010", result.message)
-        names = genesis.command_names()
-        self.assertIn("chklist_close", names)
-        cleared = [params for name, params in genesis.commands
-                   if name == "affected_layer" and params.get("affected") == "no"]
-        self.assertEqual([item.get("name") for item in cleared[1:]], ["1.txt", "f01"])
+        self.assertEqual(genesis.commands[-6:], [
+            ("affected_layer", {"affected": "no", "mode": "all"}), ("work_layer", {"name": "gtl"}),
+            ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
+            ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
+            ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
+        ])
 
     def test_success_message_lists_layers(self):
         result = self.service.run(self.request)

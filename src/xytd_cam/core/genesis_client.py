@@ -10,7 +10,7 @@ import shlex
 import socket
 import sys
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import BinaryIO, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
@@ -324,6 +324,8 @@ class GenesisCommunicationError(RuntimeError):
 
 
 class GenesisClient:
+    _editor_restore_pending: Optional[bool] = None
+
     def __init__(self, transport: GenesisTransport | None = None, *,
                  host: str | None = None, port: int = 56753, allow_remote: bool = False,
                  log_dir: str | Path | None = None):
@@ -392,6 +394,93 @@ class GenesisClient:
                     logger.exception("恢复英寸单位失败")
                     if errors is not None:
                         errors.append(f"恢复英寸单位：{exc}")
+
+    def get_editor_layer_state(self) -> Tuple[str, Tuple[str, ...]]:
+        """读取当前工作层和按编辑器顺序排列的影响层。"""
+        def query(command: str) -> str:
+            try:
+                status, answer = self.com(command)
+                if status == "0":
+                    return answer
+                logger.warning("读取编辑器图层状态失败，%s 状态码 %s：%s", command, status, answer)
+            except (RuntimeError, OSError) as exc:
+                logger.warning("读取编辑器图层状态失败，%s：%s", command, exc)
+            return ""
+
+        work_layer = query("get_work_layer").strip()
+        affected_layers = tuple(dict.fromkeys(query("get_affect_layer").split()))
+        return work_layer, affected_layers
+
+    def _cleanup_editor_layers(self, action: str, commands: Iterable[Tuple[str, Dict[str, str]]],
+                               errors: Optional[List[str]]) -> None:
+        if self._editor_restore_pending is False:
+            return
+        for command, params in commands:
+            try:
+                self.checked_com(command, **params)
+            except (RuntimeError, OSError) as exc:
+                message = f"{action}（{command}）：{exc}"
+                logger.error("%s", message)
+                if errors is not None:
+                    errors.append(message)
+                if isinstance(exc, GenesisCommunicationError):
+                    if self._editor_restore_pending is not None:
+                        self._editor_restore_pending = False
+                    break
+
+    @contextmanager
+    def preserve_editor_state(self, errors: Optional[List[str]] = None) -> Iterator[None]:
+        """保存工作层和影响层，退出时尽力还原。"""
+        orig_work, orig_affected = self.get_editor_layer_state()
+        # 内层隔离在收尾时遇到断管，外层还原也跳过余下命令。
+        outermost = self._editor_restore_pending is None
+        if outermost:
+            self._editor_restore_pending = True
+        try:
+            yield
+        finally:
+            commands = [("affected_layer", {"affected": "no", "mode": "all"})]
+            if orig_work:
+                commands.append(("work_layer", {"name": orig_work}))
+            commands.extend(
+                ("affected_layer", {"affected": "yes", "mode": "single", "name": layer})
+                for layer in orig_affected
+            )
+            try:
+                self._cleanup_editor_layers("恢复编辑器图层状态", commands, errors)
+            finally:
+                if outermost:
+                    self._editor_restore_pending = None
+
+    @contextmanager
+    def isolated_layer_scope(self, layers: Union[str, Sequence[str]], *, work_layer: Optional[str] = None,
+                             clear_selection: bool = True, restore_state: bool = True,
+                             errors: Optional[List[str]] = None) -> Iterator[None]:
+        """将影响层限制为目标图层，并在退出时清理临时状态。"""
+        names = (layers,) if isinstance(layers, str) else layers
+        targets = tuple(dict.fromkeys(name for name in map(str.strip, names) if name))
+        if not targets:
+            raise ValueError("isolated_layer_scope 至少需要一个目标图层。")
+
+        with self.preserve_editor_state(errors) if restore_state else nullcontext():
+            selection_isolated = False
+            try:
+                self.checked_com("affected_layer", affected="no", mode="all")
+                if work_layer:
+                    self.checked_com("work_layer", name=work_layer)
+                for target in targets:
+                    self.checked_com("affected_layer", affected="yes", mode="single", name=target)
+                selection_isolated = True
+                if clear_selection:
+                    self.checked_com("sel_clear_feat")
+                yield
+            finally:
+                commands = []
+                if clear_selection and selection_isolated:
+                    commands.append(("sel_clear_feat", {}))
+                if not restore_state:
+                    commands.append(("affected_layer", {"affected": "no", "mode": "all"}))
+                self._cleanup_editor_layers("清理临时编辑器图层状态", commands, errors)
 
     def resolve_context(self, job: Optional[str] = None, step: Optional[str] = None, *,
                         error_message: str = "") -> Tuple[str, str]:

@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import (
-    GenesisClient, PipeTransport, _read_recent_genesis_log, parse_active_step_from_log, parse_csh_info,
+    GenesisClient, GenesisCommunicationError, PipeTransport, _read_recent_genesis_log,
+    parse_active_step_from_log, parse_csh_info,
 )
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.ui.contracts import LayerMeta
@@ -127,6 +128,138 @@ class GenesisTests(unittest.TestCase):
         self.assertEqual(self.transport.send_line.call_args_list, [
             call("@%#%@COM get_units"), call("@%#%@COM get_units"),
             call("@%#%@COM units,type=mm"), call("@%#%@COM units,type=inch"),
+        ])
+
+    def test_isolated_layer_scope_resets_then_restores_original_layers_in_order(self):
+        with patch.object(self.client, "com", side_effect=[("0", " gko "), ("0", " gbl\tgtl gbl ")]
+                          + [("0", "")] * 11) as com:
+            with self.client.isolated_layer_scope((" f01 ", "", "ct", "f01", " ct "), work_layer="f01"):
+                self.client.checked_com("sel_all_feat")
+        self.assertEqual(com.call_args_list, [
+            call("get_work_layer"), call("get_affect_layer"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name="f01"),
+            call("affected_layer", affected="yes", mode="single", name="f01"),
+            call("affected_layer", affected="yes", mode="single", name="ct"),
+            call("sel_clear_feat"), call("sel_all_feat"), call("sel_clear_feat"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+            call("affected_layer", affected="yes", mode="single", name="gbl"),
+            call("affected_layer", affected="yes", mode="single", name="gtl"),
+        ])
+
+    def test_isolated_layer_scope_keeps_body_exception_and_continues_after_cleanup_errors(self):
+        errors = []
+        failure = ValueError("业务失败")
+        replies = [
+            ("0", "gko"), ("0", "gtl gbl"),
+            ("0", ""), ("0", ""), ("0", ""),
+            ("9", "清选失败"), OSError("清除影响层失败"), ("0", ""), ("0", ""), ("0", ""),
+        ]
+        with patch.object(self.client, "com", side_effect=replies) as com, self.assertLogs(
+            "xytd_cam.core.genesis_client", "ERROR",
+        ):
+            with self.assertRaises(ValueError) as raised:
+                with self.client.isolated_layer_scope("f01", errors=errors):
+                    raise failure
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("清选失败", errors[0])
+        self.assertIn("清除影响层失败", errors[1])
+        self.assertEqual(com.call_args_list[-5:], [
+            call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+            call("work_layer", name="gko"),
+            call("affected_layer", affected="yes", mode="single", name="gtl"),
+            call("affected_layer", affected="yes", mode="single", name="gbl"),
+        ])
+
+    def test_preserve_editor_state_stops_at_first_disconnected_cleanup_command(self):
+        errors = []
+        with patch.object(self.client, "com", side_effect=[
+            ("0", "gko"), ("0", "gtl gbl"), ("0", ""), GenesisCommunicationError("管道中断"),
+        ]) as com, self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            with self.client.preserve_editor_state(errors):
+                pass
+        self.assertEqual(com.call_args_list, [
+            call("get_work_layer"), call("get_affect_layer"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+        ])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("管道中断", errors[0])
+
+    def test_isolated_layer_scope_disconnect_during_deselect_skips_remaining_cleanup(self):
+        for restore_state in (True, False):
+            with self.subTest(restore_state=restore_state):
+                errors = []
+                queries = [("0", "gko"), ("0", "gtl")] if restore_state else []
+                replies = queries + [("0", "")] * 3 + [GenesisCommunicationError("管道中断")]
+                with patch.object(self.client, "com", side_effect=replies) as com, self.assertLogs(
+                    "xytd_cam.core.genesis_client", "ERROR",
+                ):
+                    with self.assertRaisesRegex(ValueError, "业务失败"):
+                        with self.client.isolated_layer_scope("f01", restore_state=restore_state, errors=errors):
+                            raise ValueError("业务失败")
+                preamble = [call("get_work_layer"), call("get_affect_layer")] if restore_state else []
+                self.assertEqual(com.call_args_list, preamble + [
+                    call("affected_layer", affected="no", mode="all"),
+                    call("affected_layer", affected="yes", mode="single", name="f01"),
+                    call("sel_clear_feat"), call("sel_clear_feat"),
+                ])
+                self.assertEqual(len(errors), 1)
+                self.assertIn("管道中断", errors[0])
+
+    def test_isolated_layer_scope_rejects_empty_targets_before_sending_commands(self):
+        for layers in (" ", (), ("", "  ")):
+            with self.subTest(layers=layers), self.assertRaisesRegex(
+                ValueError, "isolated_layer_scope 至少需要一个目标图层。",
+            ):
+                with self.client.isolated_layer_scope(layers):
+                    self.fail("空图层不能进入隔离")
+        self.transport.send_line.assert_not_called()
+
+    def test_isolated_layer_scope_without_restore_skips_queries_and_clears_affected_layers(self):
+        with patch.object(self.client, "com", return_value=("0", "")) as com:
+            with self.client.isolated_layer_scope(" f01 ", restore_state=False):
+                pass
+        self.assertEqual(com.call_args_list, [
+            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="yes", mode="single", name="f01"),
+            call("sel_clear_feat"), call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+        ])
+
+    def test_isolated_layer_scope_runs_when_snapshot_queries_return_nonzero(self):
+        with patch.object(self.client, "com", side_effect=[("7", "gko"), ("9", "gtl")]
+                          + [("0", "")] * 4) as com, self.assertLogs(
+            "xytd_cam.core.genesis_client", "WARNING",
+        ) as logs:
+            with self.client.isolated_layer_scope("f01", clear_selection=False):
+                self.client.checked_com("chklist_run")
+        self.assertEqual(com.call_args_list, [
+            call("get_work_layer"), call("get_affect_layer"),
+            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="yes", mode="single", name="f01"),
+            call("chklist_run"), call("affected_layer", affected="no", mode="all"),
+        ])
+        self.assertEqual(len(logs.output), 2)
+
+    def test_get_editor_layer_state_degrades_only_the_failed_query(self):
+        for exc in (GenesisCommunicationError("断管"), RuntimeError("未打开编辑器"), OSError("读失败")):
+            with self.subTest(exc=exc), patch.object(self.client, "com", side_effect=[
+                exc, ("0", "gtl gbl gtl"),
+            ]), self.assertLogs("xytd_cam.core.genesis_client", "WARNING") as logs:
+                self.assertEqual(self.client.get_editor_layer_state(), ("", ("gtl", "gbl")))
+                self.assertIn("get_work_layer", logs.output[0])
+
+    def test_isolated_layer_scope_does_not_clear_original_selection_if_initial_reset_fails(self):
+        replies = [("0", "gko"), ("0", "gtl"), ("9", "无法清空影响层")] + [("0", "")] * 3
+        with patch.object(self.client, "com", side_effect=replies) as com:
+            with self.assertRaisesRegex(RuntimeError, "无法清空影响层"):
+                with self.client.isolated_layer_scope("f01"):
+                    self.fail("初始隔离失败后不能进入业务")
+        self.assertEqual(com.call_args_list, [
+            call("get_work_layer"), call("get_affect_layer"),
+            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="no", mode="all"),
+            call("work_layer", name="gko"),
+            call("affected_layer", affected="yes", mode="single", name="gtl"),
         ])
 
     def test_delete_layers_uses_snapshot_to_skip_missing_and_duplicates(self):

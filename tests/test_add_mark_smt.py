@@ -20,6 +20,12 @@ _STANDARDS = (
     ("outline", "r2000", "r1000", False),
 )
 _BOUNDS = (0, 0, 240, 635)
+_RESTORE_EDITOR_CALLS = [
+    call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="gko"),
+    call("affected_layer", affected="yes", mode="single", name="b"),
+    call("affected_layer", affected="yes", mode="single", name="T"),
+    call("units", type="inch"),
+]
 
 
 def profile(bounds=_BOUNDS):
@@ -139,7 +145,9 @@ class AddMarkSmtTests(unittest.TestCase):
 
     @staticmethod
     def com_reply(command, **params):
-        return "0", {"get_units": "inch", "open_entity": "12"}.get(command, "")
+        return "0", {
+            "get_units": "inch", "open_entity": "12", "get_work_layer": "gko", "get_affect_layer": "b T",
+        }.get(command, "")
 
     def test_load_context_fills_steps_and_switches_step(self):
         context = self.service.load_context()
@@ -206,12 +214,15 @@ class AddMarkSmtTests(unittest.TestCase):
             call("open_entity", name="set", type="step", iconic="no", job="board"),
             call("get_units"),
             call("units", type="mm"),
+            call("get_work_layer"),
+            call("get_affect_layer"),
         ]
         for name, (_, smt, mark, labels) in zip(_NAMES, _STANDARDS):
             expected.extend((
-                call("affected_layer", mode="all", affected="no"), call("clear_layers"),
-                call("display_layer", number=1, name=name, display="yes"), call("work_layer", name=name),
-                call("affected_layer", mode="single", name=name, affected="yes"), call("cur_atr_reset"),
+                call("affected_layer", affected="no", mode="all"), call("work_layer", name=name),
+                call("affected_layer", affected="yes", mode="single", name=name),
+                call("clear_layers"), call("display_layer", number=1, name=name, display="yes"),
+                call("cur_atr_reset"),
             ))
             for symbol, points in (
                 (smt, (("2.5", "2.5"), ("2.5", "632.5"), ("237.5", "632.5"), ("237.5", "2.5"))),
@@ -231,8 +242,8 @@ class AddMarkSmtTests(unittest.TestCase):
                         "add_text", attributes="no", type="string", x=x, y=y, text=text, x_size=size, y_size=size,
                         w_factor=factor, polarity="positive", angle=0, mirror="no", fontname="simple", ver=1,
                     ))
-        expected.extend((call("cur_atr_reset"), call("affected_layer", mode="all", affected="no"),
-                         call("units", type="inch")))
+            expected.append(call("affected_layer", affected="no", mode="all"))
+        expected.extend(_RESTORE_EDITOR_CALLS)
         self.assertEqual(self.calls.com.call_args_list, expected)
 
     def test_disabling_labels_writes_68_pads_only(self):
@@ -280,9 +291,7 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertIn("测试写入失败", result.message)
         self.assertIn("F01、T，共 6 个图元，请核对", result.message)
         self.assertNotIn(call("work_layer", name="b"), self.calls.com.call_args_list)
-        self.assertEqual(self.calls.com.call_args_list[-3:], [
-            call("cur_atr_reset"), call("affected_layer", mode="all", affected="no"), call("units", type="inch"),
-        ])
+        self.assertEqual(self.calls.com.call_args_list[-len(_RESTORE_EDITOR_CALLS):], _RESTORE_EDITOR_CALLS)
 
     def test_cleanup_failures_keep_counts_and_attempt_remaining_cleanup(self):
         def fail_cleanup(command, **params):
@@ -301,5 +310,4 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
         for message in ("收尾失败", "无法重置属性", "无法恢复单位", "共 84 个图元"):
             self.assertIn(message, result.message)
-        self.assertEqual(self.calls.com.call_args_list[-2:],
-                         [call("affected_layer", mode="all", affected="no"), call("units", type="inch")])
+        self.assertEqual(self.calls.com.call_args_list[-len(_RESTORE_EDITOR_CALLS):], _RESTORE_EDITOR_CALLS)

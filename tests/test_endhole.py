@@ -42,6 +42,10 @@ class FakeGenesis(GenesisClient):
             return "19", "test error"
         if command == "get_units":
             return "0", self.units
+        if command == "get_work_layer":
+            return "0", "via"
+        if command == "get_affect_layer":
+            return "0", "via f01"
         if command == "open_entity":
             self.step = params["name"]
             return "0", " 0 "
@@ -107,14 +111,17 @@ class EndholeTests(unittest.TestCase):
         self.assertEqual(calls, [
             call("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call("get_units"), call("units", type="mm"),
-            call("affected_layer", affected="no", mode="all"), call("clear_layers"),
-            call("display_layer", number=1, name="f01", display="yes"), call("work_layer", name="f01"),
+            call("get_work_layer"), call("get_affect_layer"),
+            call("affected_layer", affected="no", mode="all"), call("work_layer", name="f01"),
             call("affected_layer", affected="yes", mode="single", name="f01"),
+            call("clear_layers"), call("display_layer", number=1, name="f01", display="yes"),
             call("cur_atr_reset"), call("cur_atr_set", attribute=".drill_first_last", option="last"),
             *(call("add_pad", xscale=1, symbol=p.symbol, nx=1, yscale=1, mirror="no", dx=0,
                    angle=0, x=f"{p.x:g}", y=f"{p.y:g}", ny=1, dy=0, polarity="positive", attributes="yes")
               for p in result.placements),
-            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("units", type="inch"),
+            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="via"),
+            call("affected_layer", affected="yes", mode="single", name="via"),
+            call("affected_layer", affected="yes", mode="single", name="f01"), call("units", type="inch"),
         ])
         self.assertEqual(tuple(p.symbol for p in result.placements), ("r200", "r201", "r400"))
         self.assertEqual(len(self.genesis.pads), 3)
@@ -129,7 +136,7 @@ class EndholeTests(unittest.TestCase):
         self.assertIn("未检测到有效钻孔刀径", self.service.apply(self.request).message)
         self.genesis.calls.com.assert_not_called()
 
-    def test_write_failure_clears_attributes_and_restores_inches(self):
+    def test_write_failure_clears_attributes_and_restores_editor_layers_and_inches(self):
         com = self.genesis.com
 
         def fail_after_first_pad(command, **params):
@@ -144,6 +151,8 @@ class EndholeTests(unittest.TestCase):
         self.assertIn("19", result.message)
         self.assertIn("已确认写入 1 颗尾孔", result.message)
         self.assertEqual(self.genesis.units, "inch")
-        self.assertEqual(self.genesis.calls.com.call_args_list[-3:], [
-            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("units", type="inch"),
+        self.assertEqual(self.genesis.calls.com.call_args_list[-6:], [
+            call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"), call("work_layer", name="via"),
+            call("affected_layer", affected="yes", mode="single", name="via"),
+            call("affected_layer", affected="yes", mode="single", name="f01"), call("units", type="inch"),
         ])

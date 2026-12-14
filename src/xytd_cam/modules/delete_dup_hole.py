@@ -1,9 +1,9 @@
 """删除重孔（钻孔处理 · 自研重写，对标旧脚本 `deletedup.LT.exe`）。
 
 口径与实机录制逐条对齐（`specs/delete_dup_hole.md`）：
-`affected_layer -all` → `clear_layers` → 按矩阵 `layer_type=drill` 圈定钻孔层 →
+`affected_layer -all` → 锁定勾选的钻孔层 → `clear_layers` →
 `chklist_single` → `chklist_cupd(pp_delete=Duplicate, pp_work=Features, pp_in_selected=All)` →
-`chklist_run(area=global)` → `chklist_close` → 撤销 affected 标记 → 删除 DFM 留下的 `+++` 临时层。
+`chklist_run(area=global)` → 恢复工作层和影响层 → `chklist_close` → 删除 DFM 留下的 `+++` 临时层。
 
 旧 LT 只是把同一套 DFM 检查表包了一层壳，所以按录制顺序直接驱动 Genesis 的
 `chklist_*` 协议即可，不再依赖 `C:/genesis/AutoCAM.LT`。
@@ -119,9 +119,9 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
             raw = (answer or "").strip()
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("删除重孔失败")
-            # 中途失败（如检查表未就绪、通信中断）同样要收尾，否则 affected 标记与检查表窗口会残留在现场
+            # 中途失败也要关闭检查表并清理临时层。
             if before:
-                notes.extend(self._cleanup(job, layers, before))
+                notes.extend(self._cleanup(job, before))
             notes.extend(unit_errors)
             return DeleteDupHoleResult(
                 False, step, layers=layers, raw_text=_clip(raw),
@@ -129,7 +129,7 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
                 message=f"删除重孔失败：{exc}",
             )
 
-        notes.extend(self._cleanup(job, layers, before))
+        notes.extend(self._cleanup(job, before))
         notes.extend(unit_errors)
         if status != "0":
             detail = f"：{_clip(raw)}" if raw else "（回显为空）"
@@ -148,29 +148,23 @@ class DeleteDupHoleService(DeleteDupHoleServiceProtocol):
     def _run_checklist(self, layers: Sequence[str], unit_errors: List[str]) -> Tuple[str, str]:
         """按录制顺序驱动 DFM 检查表，返回 (chklist_run 状态码, 回显)。"""
         com = self._client.checked_com
-        with self._client.metric_units(unit_errors):
-            com("affected_layer", affected="no", mode="all")
+        with self._client.metric_units(unit_errors), self._client.isolated_layer_scope(
+            layers, clear_selection=False, restore_state=True, errors=unit_errors,
+        ):
             com("clear_layers")
-            for name in layers:
-                com("affected_layer", affected="yes", mode="single", name=name)
             com("chklist_single", show="no", action=CHECKLIST)
             com("chklist_cupd", params=DFM_PARAMS, mode="regular", nact="1", chklist=CHECKLIST)
             status, answer = self._client.com("chklist_run", area="global", nact="1", chklist=CHECKLIST)
         return status, answer
 
-    def _cleanup(self, job: str, layers: Sequence[str], before: Set[str]) -> List[str]:
-        """关闭检查表、撤销 affected 标记，并删除 DFM 新增的临时层（零残留）。"""
+    def _cleanup(self, job: str, before: Set[str]) -> List[str]:
+        """关闭检查表并删除 DFM 新增的临时层。"""
         client = self._client
         notes: List[str] = []
-        cleanup_commands: List[Tuple[str, dict]] = [("chklist_close", {"mode": "hide", "chklist": CHECKLIST})]
-        cleanup_commands.extend(
-            ("affected_layer", {"affected": "no", "mode": "single", "name": name}) for name in layers
-        )
-        for command, params in cleanup_commands:
-            try:
-                client.com(command, **params)
-            except (OSError, RuntimeError, ValueError):
-                logger.warning("清理命令 %s %s 失败", command, params, exc_info=True)
+        try:
+            client.com("chklist_close", mode="hide", chklist=CHECKLIST)
+        except (OSError, RuntimeError, ValueError):
+            logger.warning("关闭检查表失败", exc_info=True)
         try:
             after = [layer.name.strip() for layer in client.list_layers(job)]
         except (OSError, RuntimeError, ValueError):
