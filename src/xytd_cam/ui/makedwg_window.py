@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 import sys
 from typing import Any, Dict, List, Optional, Set
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -22,10 +24,17 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.makedwg_frame import (
+    DEFAULT_FRAME_CONFIG,
+    load_makedwg_frame_config,
+    save_makedwg_frame_config,
+)
+
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
     LayerSelectRow,
+    ToggleOptionRow,
     make_layer_type_badge,
     repolish,
 )
@@ -34,20 +43,146 @@ from .contracts import (
     MakeDwgContext,
     MakeDwgExportRequest,
     MakeDwgExportResult,
+    MakeDwgFrameConfig,
     MakeDwgRequest,
     MakeDwgResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import APP_TITLE_MAKEDWG, SPACING, module_version
-from .window_utils import ensure_qt_app
+from .tokens import APP_TITLE_MAKEDWG, COLORS, SPACING, module_version
+from .window_utils import ensure_qt_app, make_vector_icon
 
 __all__ = [
     "LayerMeta",
     "MakeDwgContext",
+    "MakeDwgFrameConfig",
+    "MakeDwgFrameDialog",
     "MakeDwgRequest",
     "MakeDwgResult",
     "MakeDwgWindow",
 ]
+
+
+class MakeDwgFrameDialog(BaseToolDialog):
+    """单体图标准图框字段设置弹窗：修改签核姓名与版本并持久保存。"""
+
+    _FIELDS = (
+        ("drawer", "绘图", "默认：冯威"),
+        ("reviewer", "审核", "默认：刘红军（联动右上角审批）"),
+        ("qae", "QAE", "默认：易娟娟"),
+        ("approver", "批准", "默认：郭辰升"),
+        ("revision", "版本", "默认：A0（联动更改标记）"),
+        ("change_note", "更改说明", "默认：首次打样"),
+    )
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        job: str = "",
+        config: Optional[MakeDwgFrameConfig] = None,
+    ) -> None:
+        self._app = ensure_qt_app()
+        super().__init__("图框信息设置", parent)
+        self._initial = config if config is not None else load_makedwg_frame_config()
+        self.saved_config: Optional[MakeDwgFrameConfig] = None
+        self._inputs: Dict[str, QLineEdit] = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        header = QFrame(self)
+        header.setProperty("headerCard", True)
+        h_layout = QHBoxLayout(header)
+        h_layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+        h_layout.setSpacing(SPACING.sm)
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        title = QLabel("图框信息设置", header)
+        title.setProperty("role", "pageTitle")
+        sub = QLabel("保存后永久沿用 · 产品号与日期自动生成", header)
+        sub.setProperty("role", "muted")
+        col.addWidget(title)
+        col.addWidget(sub)
+        h_layout.addLayout(col, 1)
+        root.addWidget(header)
+
+        card = QFrame(self)
+        card.setProperty("card", True)
+        c_layout = QVBoxLayout(card)
+        c_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        c_layout.setSpacing(SPACING.sm)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(SPACING.md)
+        form.setVerticalSpacing(SPACING.sm)
+        for key, label_text, placeholder in self._FIELDS:
+            lbl = QLabel(label_text, card)
+            lbl.setProperty("role", "secondary")
+            edit = QLineEdit(card)
+            edit.setPlaceholderText(placeholder)
+            self._inputs[key] = edit
+            form.addRow(lbl, edit)
+        c_layout.addLayout(form)
+
+        product_preview = f"{job.strip().upper()}-单体图" if job.strip() else "<当前料号>-单体图"
+        hint = QLabel(f"产品号自动填入「{product_preview}」，日期自动填入生成当天。", card)
+        hint.setProperty("role", "muted")
+        hint.setWordWrap(True)
+        c_layout.addWidget(hint)
+        root.addWidget(card)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(SPACING.sm)
+        self.btn_reset = QPushButton("恢复默认", self)
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset.clicked.connect(self._on_reset)
+        footer.addWidget(self.btn_reset)
+        footer.addStretch(1)
+
+        self.btn_cancel = QPushButton("取消", self)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.clicked.connect(self.reject)
+        footer.addWidget(self.btn_cancel)
+
+        self.btn_ok = QPushButton("保存", self)
+        self.btn_ok.setProperty("variant", "primary")
+        self.btn_ok.setDefault(True)
+        self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_ok.clicked.connect(self._on_save)
+        footer.addWidget(self.btn_ok)
+        root.addLayout(footer)
+
+        self._load_values(self._initial)
+        self.bind_standard_shortcuts(on_confirm=self._on_save, on_cancel=self.reject)
+        self.finalize_window(460, min_w=420, auto_height=True)
+
+    def _load_values(self, config: MakeDwgFrameConfig) -> None:
+        for key, _label, _placeholder in self._FIELDS:
+            self._inputs[key].setText(str(getattr(config, key, "")))
+
+    def _on_reset(self) -> None:
+        self._load_values(DEFAULT_FRAME_CONFIG)
+
+    def _on_save(self) -> None:
+        draft = MakeDwgFrameConfig(
+            enabled=self._initial.enabled,
+            drawer=self._inputs["drawer"].text(),
+            reviewer=self._inputs["reviewer"].text(),
+            qae=self._inputs["qae"].text(),
+            approver=self._inputs["approver"].text(),
+            revision=self._inputs["revision"].text(),
+            change_note=self._inputs["change_note"].text(),
+        )
+        try:
+            self.saved_config = save_makedwg_frame_config(draft)
+        except OSError as exc:
+            self.show_error("保存失败", f"无法保存图框配置：{exc}")
+            return
+        self.accept()
 
 
 class _LayerRowWidget(LayerSelectRow):
@@ -100,11 +235,12 @@ class MakeDwgWindow(BaseToolDialog):
         self._filter_btns: List[QPushButton] = []
         self._generated_step = ""
         self._generated_layer = ""
+        self._frame_config: MakeDwgFrameConfig = load_makedwg_frame_config()
 
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(620, 560, min_w=540, min_h=460)
+        self.finalize_window(620, 620, min_w=540, min_h=500)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -123,6 +259,7 @@ class MakeDwgWindow(BaseToolDialog):
         )
         root.addWidget(header)
         root.addWidget(self._build_layers_card(), 1)
+        root.addWidget(self._build_frame_card())
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
         root.addLayout(
@@ -133,6 +270,62 @@ class MakeDwgWindow(BaseToolDialog):
                 on_cancel=self._on_cancel,
             )
         )
+
+    def _frame_summary_text(self) -> str:
+        if not self._frame_config.enabled:
+            return "已关闭 · 仅按紧凑网格输出 1:1 单体图"
+        return f"绘图：{self._frame_config.drawer} · 版本：{self._frame_config.revision}"
+
+    def _build_frame_card(self) -> QFrame:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        row.setSpacing(SPACING.sm)
+
+        self.frame_toggle = ToggleOptionRow(
+            "添加标准图框",
+            subtitle=self._frame_summary_text(),
+            checked=self._frame_config.enabled,
+            tooltip="单体图保持 1:1 真实尺寸居中，按比例缩放 A0 标准图框并预留尺寸标注空间；产品号与日期自动填充。",
+            on_change=self._on_frame_toggled,
+            parent=card,
+        )
+        row.addWidget(self.frame_toggle, 1)
+
+        self.btn_frame_settings = QPushButton("图框设置", card)
+        self.btn_frame_settings.setProperty("variant", "ghost")
+        self.btn_frame_settings.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_frame_settings.setToolTip("修改绘图/审核/QAE/批准姓名、版本与更改说明")
+        self.btn_frame_settings.setIconSize(QSize(14, 14))
+        self.btn_frame_settings.setIcon(make_vector_icon("settings", 14, color=COLORS.text_secondary))
+        self.btn_frame_settings.clicked.connect(self._on_open_frame_settings)
+        row.addWidget(self.btn_frame_settings, 0, Qt.AlignVCenter)
+        return card
+
+    def _refresh_frame_summary(self) -> None:
+        if getattr(self.frame_toggle, "_sub", None) is not None:
+            self.frame_toggle._sub.setText(self._frame_summary_text())
+
+    def _on_frame_toggled(self, checked: bool) -> None:
+        self._frame_config = replace(self._frame_config, enabled=bool(checked))
+        self._refresh_frame_summary()
+        try:
+            self._frame_config = save_makedwg_frame_config(self._frame_config)
+        except OSError:
+            pass
+
+    def _on_open_frame_settings(self) -> None:
+        if self._busy:
+            return
+        dlg = MakeDwgFrameDialog(self, job=self._context.job, config=self._frame_config)
+        if dlg.show_modal() and dlg.saved_config is not None:
+            self._frame_config = dlg.saved_config
+            self.frame_toggle.set_checked(self._frame_config.enabled)
+            self._refresh_frame_summary()
+            self.status_label.setText(
+                f"已保存图框设置：绘图 {self._frame_config.drawer} · 版本 {self._frame_config.revision}"
+            )
 
     def _build_export_panel(self) -> QWidget:
         """生成单体图后按需展开的导出面板（方便先在 Genesis 检查/微调后再导出入 DWG）。"""
@@ -198,6 +391,8 @@ class MakeDwgWindow(BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._row_widgets.values():
             row._refresh_visual()
+        if hasattr(self, "btn_frame_settings"):
+            self.btn_frame_settings.setIcon(make_vector_icon("settings", 14, color=COLORS.text_secondary))
 
     def _toggle_layer(self, name: str) -> None:
         if self._busy:
@@ -263,6 +458,8 @@ class MakeDwgWindow(BaseToolDialog):
         if self.btn_refresh is not None:
             self.btn_refresh.setEnabled(not busy)
         self.btn_cancel.setEnabled(not busy)
+        self.frame_toggle.set_enabled(not busy)
+        self.btn_frame_settings.setEnabled(not busy)
         self.dir_card.set_enabled(not busy)
         self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
         if self.btn_ok is not None:
@@ -277,8 +474,8 @@ class MakeDwgWindow(BaseToolDialog):
     def _fit_height_for_export_panel(self) -> None:
         cur_w = self.width()
         screen = QApplication.primaryScreen()
-        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 760
-        target_h = min(max(self.height(), 680), max_h)
+        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 780
+        target_h = min(max(self.height(), 730), max_h)
         if target_h > self.height():
             self.resize(cur_w, target_h)
 
@@ -327,10 +524,14 @@ class MakeDwgWindow(BaseToolDialog):
         if not selected:
             return
         target_step = self._current_step()
+        add_frame = self.frame_toggle.is_checked()
+        frame_cfg = replace(self._frame_config, enabled=add_frame) if add_frame else None
         req = MakeDwgRequest(
             job=self._context.job,
             step=target_step,
             selected_layers=tuple(selected),
+            add_frame=add_frame,
+            frame_config=frame_cfg,
         )
         self.hide_result_banner()
         self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…")
@@ -351,7 +552,8 @@ class MakeDwgWindow(BaseToolDialog):
                 self.btn_ok.style().polish(self.btn_ok)
             self.btn_export_dwg.setDefault(True)
             self._fit_height_for_export_panel()
-            self._set_busy(False, f"已生成 {self._generated_layer}，可在 Genesis 自由调整后再点击下方导出")
+            frame_note = "（已套标准图框）" if result.frame_applied else ""
+            self._set_busy(False, f"已生成 {self._generated_layer}{frame_note}，可在 Genesis 自由调整后再点击下方导出")
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")

@@ -183,7 +183,7 @@ APP_TITLE_MAKEDWG = "跑单体图"
 APP_VERSION = "V2.6"
 RECORDER_VERSION = "V1.5"
 MODULE_VERSIONS = {
-    "makedwg": "V1.11",
+    "makedwg": "V1.12",
     "output_tgz": "V1.6",
     "output_dxf": "V1.12",
     "output_gerber": "V2.3",

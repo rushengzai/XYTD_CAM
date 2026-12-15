@@ -78,7 +78,7 @@ from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
 from xytd_cam.ui.installer_window import InstallerWindow
-from xytd_cam.ui.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import (
@@ -372,6 +372,57 @@ class UiSmokeTests(unittest.TestCase):
         dlg.search_input.setText("")
         dlg._toggle_layer("gtl")
         self.assertEqual(dlg.get_selected_layers(), ["gtl", "fr4-b"])
+
+    def test_makedwg_frame_toggle_settings_dialog_and_request_payload(self):
+        captured = []
+
+        class _CaptureService(_PreviewMockService):
+            def run(self, request):
+                captured.append(request)
+                return super().run(request)
+
+        service = _CaptureService()
+        win = self._track(MakeDwgWindow(service))
+        dlg = win.dialog
+        self.assertTrue(dlg.frame_toggle.is_checked())
+        self.assertIn("冯威", dlg.frame_toggle._sub.text())
+        self.assertIn("A0", dlg.frame_toggle._sub.text())
+
+        # 通过设置弹窗修改绘图姓名与版本并持久化
+        frame_dlg = self._track(MakeDwgFrameDialog(dlg, job="2s43600a0", config=dlg._frame_config))
+        frame_dlg._inputs["drawer"].setText("张三")
+        frame_dlg._inputs["revision"].setText("A1")
+        frame_dlg._inputs["change_note"].setText("二版修改")
+        frame_dlg._on_save()
+        self.assertIsNotNone(frame_dlg.saved_config)
+        self.assertEqual(frame_dlg.saved_config.drawer, "张三")
+        self.assertEqual(frame_dlg.saved_config.revision, "A1")
+
+        # 重开主窗体应自动恢复记忆配置，且生成请求携带最新图框配置
+        win2 = self._track(MakeDwgWindow(service))
+        dlg2 = win2.dialog
+        self.assertTrue(dlg2.frame_toggle.is_checked())
+        self.assertIn("张三", dlg2.frame_toggle._sub.text())
+        self.assertIn("A1", dlg2.frame_toggle._sub.text())
+        dlg2._toggle_layer("gtl")
+        dlg2._on_confirm()
+        self.assertTrue(dlg2.wait_for_idle())
+        self.assertEqual(len(captured), 1)
+        self.assertTrue(captured[0].add_frame)
+        self.assertIsNotNone(captured[0].frame_config)
+        self.assertEqual(captured[0].frame_config.drawer, "张三")
+        self.assertEqual(captured[0].frame_config.revision, "A1")
+        self.assertIn("已套标准图框", dlg2.status_label.text())
+
+        # 关闭开关后持久化并裸跑单体图
+        dlg2.frame_toggle._trigger_toggle()
+        self.assertFalse(dlg2.frame_toggle.is_checked())
+        self.assertIn("已关闭", dlg2.frame_toggle._sub.text())
+        dlg2._on_confirm()
+        self.assertTrue(dlg2.wait_for_idle())
+        self.assertEqual(len(captured), 2)
+        self.assertFalse(captured[1].add_frame)
+        self.assertIsNone(captured[1].frame_config)
 
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(

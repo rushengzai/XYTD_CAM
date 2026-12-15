@@ -148,6 +148,8 @@ class _PreviewMockService:
             output_layer=f"{request.step}-dwg",
             processed_layers=request.selected_layers,
             message="预览生成完成",
+            frame_applied=bool(request.add_frame),
+            frame_scale=0.65 if request.add_frame else 0.0,
         )
 
     def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
