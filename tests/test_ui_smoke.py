@@ -375,11 +375,16 @@ class UiSmokeTests(unittest.TestCase):
 
     def test_makedwg_frame_toggle_settings_dialog_and_request_payload(self):
         captured = []
+        exported = []
 
         class _CaptureService(_PreviewMockService):
             def run(self, request):
                 captured.append(request)
                 return super().run(request)
+
+            def export_dwg(self, request):
+                exported.append(request)
+                return super().export_dwg(request)
 
         service = _CaptureService()
         win = self._track(MakeDwgWindow(service))
@@ -398,7 +403,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(frame_dlg.saved_config.drawer, "张三")
         self.assertEqual(frame_dlg.saved_config.revision, "A1")
 
-        # 重开主窗体应自动恢复记忆配置，且生成请求携带最新图框配置
+        # 重开主窗体应自动恢复记忆配置，且生成/导出请求均携带最新图框配置
         win2 = self._track(MakeDwgWindow(service))
         dlg2 = win2.dialog
         self.assertTrue(dlg2.frame_toggle.is_checked())
@@ -412,9 +417,18 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(captured[0].frame_config)
         self.assertEqual(captured[0].frame_config.drawer, "张三")
         self.assertEqual(captured[0].frame_config.revision, "A1")
-        self.assertIn("已套标准图框", dlg2.status_label.text())
+        self.assertIn("参考框", dlg2.status_label.text())
 
-        # 关闭开关后持久化并裸跑单体图
+        dlg2.dir_card.path_input.setText(self._export_state_dir.name)
+        dlg2._on_export_dwg()
+        self.assertTrue(dlg2.wait_for_idle())
+        self.assertEqual(len(exported), 1)
+        self.assertTrue(exported[0].add_frame)
+        self.assertIsNotNone(exported[0].frame_config)
+        self.assertEqual(exported[0].frame_config.drawer, "张三")
+        self.assertEqual(exported[0].frame_config.revision, "A1")
+
+        # 关闭开关后持久化，生成与导出均走裸跑无框模式
         dlg2.frame_toggle._trigger_toggle()
         self.assertFalse(dlg2.frame_toggle.is_checked())
         self.assertIn("已关闭", dlg2.frame_toggle._sub.text())
@@ -423,6 +437,12 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(len(captured), 2)
         self.assertFalse(captured[1].add_frame)
         self.assertIsNone(captured[1].frame_config)
+
+        dlg2._on_export_dwg()
+        self.assertTrue(dlg2.wait_for_idle())
+        self.assertEqual(len(exported), 2)
+        self.assertFalse(exported[1].add_frame)
+        self.assertIsNone(exported[1].frame_config)
 
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(

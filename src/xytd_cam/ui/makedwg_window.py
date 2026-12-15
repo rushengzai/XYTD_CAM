@@ -287,7 +287,7 @@ class MakeDwgWindow(BaseToolDialog):
             "添加标准图框",
             subtitle=self._frame_summary_text(),
             checked=self._frame_config.enabled,
-            tooltip="单体图保持 1:1 真实尺寸居中，按比例缩放 A0 标准图框并预留尺寸标注空间；产品号与日期自动填充。",
+            tooltip="生成时在 Genesis 中显示独立参考框，导出 DXF 时合成原生粗线图框与实心宋体文字（打印清晰、可编辑）；产品号与日期自动填充。",
             on_change=self._on_frame_toggled,
             parent=card,
         )
@@ -552,7 +552,7 @@ class MakeDwgWindow(BaseToolDialog):
                 self.btn_ok.style().polish(self.btn_ok)
             self.btn_export_dwg.setDefault(True)
             self._fit_height_for_export_panel()
-            frame_note = "（已套标准图框）" if result.frame_applied else ""
+            frame_note = f"（已附参考框 {self._generated_layer}-frame，导出时自动合成原生高清图框）" if result.frame_applied else ""
             self._set_busy(False, f"已生成 {self._generated_layer}{frame_note}，可在 Genesis 自由调整后再点击下方导出")
 
         def _on_err(exc: Exception) -> None:
@@ -569,12 +569,16 @@ class MakeDwgWindow(BaseToolDialog):
             QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
             return
         self.dir_card.remember_current_dir()
+        add_frame = self.frame_toggle.is_checked()
+        frame_cfg = replace(self._frame_config, enabled=add_frame) if add_frame else None
         req = MakeDwgExportRequest(
             job=self._context.job,
             step=self._generated_step or self._current_step(),
             output_layer=self._generated_layer,
             output_dir=output_dir,
             auto_sort=self.dir_card.auto_sort_enabled(),
+            add_frame=add_frame,
+            frame_config=frame_cfg,
         )
         self.hide_result_banner()
         self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…")
