@@ -11,8 +11,10 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -105,6 +107,7 @@ class OutputDrlWindow(BaseToolDialog):
         self._update_filename_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(840, 600, min_w=720, min_h=500)
+        self.layout().setSizeConstraint(QLayout.SetMinimumSize)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -221,21 +224,24 @@ class OutputDrlWindow(BaseToolDialog):
         s_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(s_row)
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(SPACING.sm)
-        btn_orig = QPushButton("原大 1.0000", opt_card)
-        btn_orig.setProperty("variant", "pill")
-        btn_orig.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_orig.clicked.connect(lambda: self._apply_preset(1.0, 1.0))
-        btn_common = QPushButton("常用 X+1.0 / Y+3.0", opt_card)
-        btn_common.setProperty("variant", "pill")
-        btn_common.setCursor(QCursor(Qt.PointingHandCursor))
-        btn_common.clicked.connect(lambda: self._apply_preset(1.0001, 1.0003))
-        self._preset_btns = [btn_orig, btn_common]
+        preset_grid = QGridLayout()
+        preset_grid.setSpacing(SPACING.sm)
+        presets = (
+            ("原大 1.0000", 1.0, 1.0, "原大"),
+            ("常用 X+1 / Y+3", 1.0001, 1.0003, "400 mm 以内"),
+            ("X+1 / Y+4", 1.0001, 1.0004, "400–500 mm"),
+            ("X+2 / Y+5", 1.0002, 1.0005, "500 mm 以上"),
+        )
+        for index, (label, sx, sy, hint) in enumerate(presets):
+            btn = QPushButton(label, opt_card)
+            btn.setProperty("variant", "pill")
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setToolTip(f"{hint} · X {sx:.4f} / Y {sy:.4f}")
+            btn.clicked.connect(lambda _checked, x=sx, y=sy: self._apply_preset(x, y))
+            self._preset_btns.append(btn)
+            preset_grid.addWidget(btn, index // 2, index % 2)
         self._quick_btns.extend(self._preset_btns)
-        preset_row.addWidget(btn_orig)
-        preset_row.addWidget(btn_common, 1)
-        opt_layout.addLayout(preset_row)
+        opt_layout.addLayout(preset_grid)
 
         ang_row = QHBoxLayout()
         ang_row.setSpacing(SPACING.sm)

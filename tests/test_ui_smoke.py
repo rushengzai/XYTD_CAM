@@ -222,6 +222,28 @@ class UiSmokeTests(unittest.TestCase):
         for tool_id, win in simple_windows:
             self.assertIn(module_version(tool_id), win.dialog.windowTitle())
 
+    def test_drill_presets_update_preview_and_export(self):
+        service = _PreviewOutputDrlService()
+        service.run = mock.Mock(wraps=service.run)
+        dlg = self._track(OutputDrlWindow(service))
+        dlg.dir_card.path_input.setText(self._export_state_dir.name)
+        dlg._toggle_select("f01")
+        buttons = {btn.text(): btn for btn in dlg._preset_btns}
+        for label, x, y, suffix in (
+            ("常用 X+1 / Y+3", 1.0001, 1.0003, " X+1.0Y+3.0.DRL"),
+            ("X+1 / Y+4", 1.0001, 1.0004, " X+1.0Y+4.0.DRL"),
+            ("X+2 / Y+5", 1.0002, 1.0005, " X+2.0Y+5.0.DRL"),
+            ("原大 1.0000", 1.0, 1.0, "_.DRL"),
+        ):
+            with self.subTest(label=label):
+                buttons[label].click()
+                self.assertEqual((dlg.x_scale_spin.value(), dlg.y_scale_spin.value()), (x, y))
+                self.assertEqual(dlg.preview_label.text(), "4S43456A0 F01" + suffix)
+                dlg._on_export()
+                self.assertTrue(dlg.wait_for_idle())
+                request = service.run.call_args.args[0]
+                self.assertEqual((request.x_scale, request.y_scale), (x, y))
+
     def test_drl_filters_drill_only_and_dxf_mirrors_bottom_by_default(self):
         drl = self._track(OutputDrlWindow(_PreviewOutputDrlService()))
         self.assertTrue(all(layer.layer_type.lower() == "drill" for layer in drl.dialog._layers))
