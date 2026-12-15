@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from time import perf_counter
 from unittest.mock import patch
 
 from xytd_cam.core import makedwg_frame as frame
@@ -50,6 +51,18 @@ class FramePrefsTests(unittest.TestCase):
 
 
 class FrameGeometryTests(unittest.TestCase):
+    def test_scanline_counts_lower_endpoints_and_excludes_upper_endpoints(self):
+        outline = frame._rectangle((0, 0, 10, 9)) + frame._rectangle((3, 2.5, 7, 6.5))
+        spans = frame._scanline_spans(outline, pitch=1)
+        self.assertEqual([part for part in spans if part[2] == 2.5], [(0, 3, 2.5), (7, 10, 2.5)])
+        self.assertEqual([part for part in spans if part[2] == 6.5], [(0, 10, 6.5)])
+        self.assertEqual(sorted({y for _, _, y in spans}), [index + 0.5 for index in range(9)])
+
+    def test_frame_pen_width_uses_mil_with_minimum_and_maximum(self):
+        for scale, width in ((0.20, 4), (1.462479, 9), (4, 20)):
+            with self.subTest(scale=scale):
+                self.assertEqual(frame.frame_symbol_width_mil(scale), width)
+
     def test_net_area_centers_content_within_fill_limit_and_min_scale(self):
         for bounds in ((-100, 10, 20, 20), (-870, 100, 260, 125), (0, -1000, 20, 400), (23, 20, 23, 20)):
             with self.subTest(bounds=bounds):
@@ -87,6 +100,67 @@ class FrameGeometryTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "文字矢量化需要 Windows GDI")
 class FrameGlyphTests(unittest.TestCase):
+    @staticmethod
+    def _bounds(segments):
+        start_x, start_y, end_x, end_y = zip(*segments)
+        return (min(min(start_x), min(end_x)), min(min(start_y), min(end_y)),
+                max(max(start_x), max(end_x)), max(max(start_y), max(end_y)))
+
+    def test_large_text_has_contours_and_dense_internal_horizontal_spans(self):
+        box = (20, 30, 170, 75)
+        base_stroke = 0.16
+        for label in ("单体图", "RoHS2.0", "受控文件"):
+            with self.subTest(label=label):
+                contours = frame._fit_text(label, box, 28)
+                segments = frame._fit_text(label, box, 28, base_stroke=base_stroke)
+                self.assertEqual(segments[:len(contours)], contours)
+                fill = segments[len(contours):]
+                self.assertGreater(len(fill), 500)
+                glyph_boxes = []
+                offset = 0
+                for character in label:
+                    length = len(frame._glyph(character)[0])
+                    glyph_boxes.append(self._bounds(contours[offset:offset + length]))
+                    offset += length
+                left, bottom, right, top = box
+                for x0, y0, x1, y1 in fill:
+                    self.assertEqual(y0, y1)
+                    self.assertTrue(left < x0 < x1 < right and bottom < y0 < top)
+                    self.assertTrue(any(a < x0 < x1 < b and c < y0 < d for a, c, b, d in glyph_boxes))
+
+    def test_latin_counters_stay_open_and_bullet_center_is_filled(self):
+        box = (10, 10, 60, 60)
+        base_stroke = 0.16
+        for character in ("O", "0", "●"):
+            with self.subTest(character=character):
+                outline = frame._fit_text(character, box, 30)
+                fill = frame._fit_text(character, box, 30, base_stroke=base_stroke)[len(outline):]
+                left, bottom, right, top = self._bounds(outline)
+                cx, cy = (left + right) / 2, (bottom + top) / 2
+                if character == "●":
+                    self.assertTrue(any(x0 < cx < x1 and abs(y - cy) < base_stroke / 2 for x0, y, x1, _ in fill))
+                else:
+                    dx, dy = (right - left) * 0.08, (top - bottom) * 0.08
+                    center_rows = [(x0, x1) for x0, y, x1, _ in fill if abs(y - cy) <= dy]
+                    self.assertTrue(center_rows)
+                    self.assertTrue(all(x1 < cx - dx or x0 > cx + dx for x0, x1 in center_rows))
+
+    def test_cold_full_frame_fills_text_without_entering_clear_zone_in_under_one_second(self):
+        placement = frame.compute_frame_placement((0, 0, 1276.425, 732))
+        frame._glyph.cache_clear()
+        frame._glyph_scanlines.cache_clear()
+        start = perf_counter()
+        segments = frame.build_frame_segments("2s43600a0", frame.DEFAULT_FRAME_CONFIG, placement,
+                                              date_text="2026.12.16")
+        elapsed = perf_counter() - start
+        self.assertLess(elapsed, 1.0)
+        self.assertGreater(len(segments), 25000)
+        left, bottom, right, top = placement.clear_bounds
+        self.assertTrue(all(
+            max(a, c) < left or min(a, c) > right or max(b, d) < bottom or min(b, d) > top
+            for a, b, c, d in segments
+        ))
+
     def test_frame_draws_all_labels_with_finite_vectors_outside_clear_zone(self):
         rendered = {}
         fit_text = frame._fit_text
@@ -94,6 +168,7 @@ class FrameGlyphTests(unittest.TestCase):
         def capture(value, *args, **kwargs):
             segments = fit_text(value, *args, **kwargs)
             if value:
+                self.assertGreater(kwargs["base_stroke"], 0)
                 self.assertTrue(segments, value)
                 self.assertTrue(all(math.isfinite(coord) for line in segments for coord in line), value)
                 rendered[value] = segments

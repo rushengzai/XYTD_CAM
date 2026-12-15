@@ -15,7 +15,8 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.makedwg_frame import (
-    CLEAR_BOX_ASPECT, build_frame_segments, compute_frame_placement, load_makedwg_frame_config, write_r12_dxf,
+    CLEAR_BOX_ASPECT, build_frame_segments, compute_frame_placement, frame_symbol_width_mil,
+    load_makedwg_frame_config, write_r12_dxf,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
@@ -393,7 +394,7 @@ class MakeDwgService:
         if not imported_layers:
             raise RuntimeError("图框 DXF 导入后未检测到新图层。")
         self._clear()
-        width = max(4, min(20, round(placement.scale * 6)))
+        width = frame_symbol_width_mil(placement.scale)
         for layer in imported_layers:
             with client.isolated_layer_scope(layer, restore_state=False, errors=cleanup_errors):
                 com("sel_change_sym", symbol=f"r{width}", reset_angle="no")

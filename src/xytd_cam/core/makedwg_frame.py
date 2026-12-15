@@ -1,4 +1,4 @@
-"""单体图的 A0 工程图框、文字轮廓与偏好。"""
+"""单体图的 A0 工程图框、矢量文字与偏好。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
 from datetime import date
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
@@ -96,6 +96,10 @@ class FramePlacement:
     origin_y: float
     outer_bounds: Bounds
     clear_bounds: Bounds
+
+
+def frame_symbol_width_mil(scale: float) -> int:
+    return max(4, min(20, round(scale * 6)))
 
 
 def compute_frame_placement(
@@ -273,19 +277,59 @@ def _glyph(character: str) -> Tuple[Tuple[Segment, ...], float]:
     raise RuntimeError("无法从 SimHei、Microsoft YaHei 或 SimSun 提取文字轮廓。")
 
 
+def _scanline_spans(outline: Sequence[Segment], pitch: float) -> Tuple[Tuple[float, float, float], ...]:
+    """返回字形坐标中的水平区间 (左端, 右端, 高度)。"""
+    edges = []
+    for x0, y0, x1, y1 in outline:
+        if y0 == y1:
+            continue
+        if y1 < y0:
+            x0, y0, x1, y1 = x1, y1, x0, y0
+        edges.append((y0, y1, x0, (x1 - x0) / (y1 - y0)))
+    if not edges:
+        return ()
+
+    edges.sort()
+    start = edges[0][0] + pitch * 0.5
+    top = max(edge[1] for edge in edges)
+    active = []
+    spans = []
+    next_edge = 0
+    for index in range(math.ceil((top - start) / pitch)):
+        y = start + index * pitch
+        if y >= top:
+            break
+        while next_edge < len(edges) and edges[next_edge][0] <= y:
+            active.append(edges[next_edge])
+            next_edge += 1
+        active = [edge for edge in active if y < edge[1]]
+        hits = sorted(x + (y - lower) * slope for lower, _, x, slope in active)
+        pairs = iter(hits)
+        spans.extend((a, b, y) for a, b in zip(pairs, pairs) if b > a)
+    return tuple(spans)
+
+
+@lru_cache(maxsize=1024)
+def _glyph_scanlines(character: str, pitch: float) -> Tuple[Tuple[float, float, float], ...]:
+    return _scanline_spans(_glyph(character)[0], pitch)
+
+
 def _fit_text(
     value: str, box: Bounds, height: float, *, pad_x: float = 3.0, pad_y: float = 2.0,
-    left_align: bool = False,
+    left_align: bool = False, base_stroke: float = 0.0,
 ) -> Tuple[Segment, ...]:
     x0, y0, x1, y1 = box
     width, available_height = x1 - x0 - 2 * pad_x, y1 - y0 - 2 * pad_y
     if min(width, available_height, height) <= 0:
         return ()
     advance = 0.0
+    glyphs = []
     lines = []
     for character in value:
         glyph, step = _glyph(character)
-        lines.extend((a + advance, b, c + advance, d) for a, b, c, d in glyph)
+        if glyph:
+            glyphs.append((character, advance))
+            lines.extend((a + advance, b, c + advance, d) for a, b, c, d in glyph)
         advance += step
     if not lines:
         return ()
@@ -296,7 +340,21 @@ def _fit_text(
     scale = min(width / (right - left), min(height, available_height) / (top - bottom))
     x = x0 + pad_x - left * scale if left_align else (x0 + x1 - (left + right) * scale) / 2
     y = (y0 + y1 - (bottom + top) * scale) / 2
-    return tuple((x + a * scale, y + b * scale, x + c * scale, y + d * scale) for a, b, c, d in lines)
+    result = [(x + a * scale, y + b * scale, x + c * scale, y + d * scale) for a, b, c, d in lines]
+    if base_stroke > 0:
+        pitch = max(base_stroke * 0.70, 1e-4) / scale
+        # 向下量化到 GDI 字形单位的 1/1024，便于复用缓存并保留笔刷重叠。
+        pitch = max(1e-4 / scale, math.floor(pitch * 1024) / 1024 or pitch)
+        inset = base_stroke * 0.42
+        for character, offset in glyphs:
+            offset_x = x + offset * scale
+            for left, right, row in _glyph_scanlines(character, pitch):
+                lx = offset_x + left * scale + inset
+                rx = offset_x + right * scale - inset
+                if rx > lx:
+                    line_y = y + row * scale
+                    result.append((lx, line_y, rx, line_y))
+    return tuple(result)
 
 
 def _rectangle(box: Bounds) -> Tuple[Segment, ...]:
@@ -305,15 +363,19 @@ def _rectangle(box: Bounds) -> Tuple[Segment, ...]:
 
 
 def _draw_row(
-    lines: list[Segment], values: Sequence[str], xs: Sequence[float], top: float, bottom: float, height: float,
+    lines: list[Segment], fit_text: Callable[..., Tuple[Segment, ...]], values: Sequence[str],
+    xs: Sequence[float], top: float, bottom: float, height: float,
 ) -> None:
     for value, left, right in zip(values, xs, xs[1:]):
-        lines.extend(_fit_text(value, (left, bottom, right, top), height))
+        lines.extend(fit_text(value, (left, bottom, right, top), height))
 
 
 def build_frame_segments(
     job: str, config: MakeDwgFrameConfig, placement: FramePlacement, *, date_text: Optional[str] = None,
 ) -> Tuple[Segment, ...]:
+    scale, ox, oy = placement.scale, placement.origin_x, placement.origin_y
+    base_stroke = frame_symbol_width_mil(scale) * 0.0254 / scale
+    fit_text = partial(_fit_text, base_stroke=base_stroke)
     left, bottom, right, top = _INNER
     x_max, y_max = _OUTER[2:]
     lines = list(_rectangle(_OUTER) + _rectangle(_INNER))
@@ -323,9 +385,9 @@ def build_frame_segments(
         y1 = top - index * (top - bottom) / 4
         y0 = top - (index + 1) * (top - bottom) / 4
         for box in ((x0, top, x1, y_max), (x0, 0, x1, bottom)):
-            lines.extend(_fit_text(number, box, 15))
+            lines.extend(fit_text(number, box, 15))
         for box in ((0, y0, left, y1), (right, y0, x_max, y1)):
-            lines.extend(_fit_text(letter, box, 15))
+            lines.extend(fit_text(letter, box, 15))
         if index < 3:
             lines.extend(((x1, top, x1, y_max), (x1, 0, x1, bottom),
                           (0, y0, left, y0), (right, y0, x_max, y0)))
@@ -341,19 +403,20 @@ def build_frame_segments(
         lines.append((x0, y0, x1, y0))
         if x0 != left:
             lines.append((x0, y0, x0, y1))
-        lines.extend(_fit_text(label, box, height))
+        lines.extend(fit_text(label, box, height))
     lines.append((left + 230, top - _BADGE_HEIGHT, left + 230, top))
     change_y = tuple(top - row * _CHANGE_HEIGHT / 3 for row in range(4))
     lines.extend((x, change_y[-1], x, top) for x in change_x[:-1])
     lines.extend((change_x[0], y, right, y) for y in change_y[1:])
-    _draw_row(lines, ("更改标记", "更改说明", "日期", "审批"), change_x, *change_y[:2], 12)
+    _draw_row(lines, fit_text, ("更改标记", "更改说明", "日期", "审批"), change_x, *change_y[:2], 12)
     stamp = date.today().strftime("%Y.%m.%d") if date_text is None else date_text
-    _draw_row(lines, (config.revision, config.change_note, stamp, config.reviewer), change_x, *change_y[1:3], 10)
+    _draw_row(lines, fit_text, (config.revision, config.change_note, stamp, config.reviewer),
+              change_x, *change_y[1:3], 10)
 
     tolerance_top = bottom + len(_TOLERANCE_TEXT) * _TOLERANCE_ROW
     for index, value in enumerate(_TOLERANCE_TEXT):
         upper = tolerance_top - index * _TOLERANCE_ROW
-        lines.extend(_fit_text(value, (left, upper - _TOLERANCE_ROW, 500.0, upper), 11, left_align=True))
+        lines.extend(fit_text(value, (left, upper - _TOLERANCE_ROW, 500.0, upper), 11, left_align=True))
 
     title_y = tuple(bottom + (5 - row) * _TITLE_HEIGHT / 5 for row in range(6))
     names_x = (508.0, 550.0, 701.0)
@@ -372,17 +435,16 @@ def build_frame_segments(
         ("", "姓  名"), ("绘图", config.drawer), ("审核", config.reviewer),
         ("QAE", config.qae), ("批准", config.approver),
     )):
-        _draw_row(lines, values, names_x, title_y[row], title_y[row + 1], 14)
+        _draw_row(lines, fit_text, values, names_x, title_y[row], title_y[row + 1], 14)
     for row, values in enumerate((
         ("版本", config.revision), ("版次", ""), ("单位", "mm"), ("未注公差", "±0.1"), ("页次", "第1页 共1页"),
     )):
-        _draw_row(lines, values, units_x, title_y[row], title_y[row + 1], 13)
-    lines.extend(_fit_text("鑫盈通达电子科技有限公司", (labels_x[0], title_y[2], labels_x[-1], title_y[0]), 18))
-    _draw_row(lines, ("产品号", f"{job.upper()}-单体图"), labels_x, title_y[2], title_y[3], 15)
-    lines.extend(_fit_text("零件名称", (labels_x[0], bottom, labels_x[1], title_y[3]), 14))
-    lines.extend(_fit_text("单体图", (labels_x[1], bottom, labels_x[2], title_y[3]), 30))
+        _draw_row(lines, fit_text, values, units_x, title_y[row], title_y[row + 1], 13)
+    lines.extend(fit_text("鑫盈通达电子科技有限公司", (labels_x[0], title_y[2], labels_x[-1], title_y[0]), 18))
+    _draw_row(lines, fit_text, ("产品号", f"{job.upper()}-单体图"), labels_x, title_y[2], title_y[3], 15)
+    lines.extend(fit_text("零件名称", (labels_x[0], bottom, labels_x[1], title_y[3]), 14))
+    lines.extend(fit_text("单体图", (labels_x[1], bottom, labels_x[2], title_y[3]), 30))
 
-    scale, ox, oy = placement.scale, placement.origin_x, placement.origin_y
     return tuple((ox + a * scale, oy + b * scale, ox + c * scale, oy + d * scale) for a, b, c, d in lines)
 
 
