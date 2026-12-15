@@ -14,13 +14,13 @@
 | **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.6.exe`（UAC 提权、自动探测 Genesis 根目录、可选 Step 命名习惯预设、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.5.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
-| **门禁与测试** | `tests/` 共 **583 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
+| **门禁与测试** | `tests/` 共 **590 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
-| **V2.6** | 2026-12-15 | **统一 4 语义角色 Step 命名识别体系，开箱即用兼容 `ORIG/EDIT/SET/PNL` 与 `NET/PCS/SET/PNL` 并支持个人自定义（`netlist_compare` → `V1.5`、`add_mark_smt` → `V1.9`、`align_frame` → `V1.10`、`gold_area` → `V1.13`、`output_dxf` → `V1.12`、`output_gerber` → `V2.3`、`output_drl` → `V1.12`；其余模块与采集器保持原版不变）**：<br>1. **语义角色配置与安全匹配引擎（[step_naming.py](src/xytd_cam/core/step_naming.py)）**：抽象 `orig`/`edit`/`set`/`pnl` 4 语义角色，内置两套预设（`orig_edit` / `net_pcs`）与精简兼容别名（`orig/net`、`edit/pcs`、`set`、`pnl/panel`）；遵循「个人主名 → 个人扩展别名 → 内置兼容别名」精确匹配优先 + 安全分隔变体（`pnl1`/`pnl-2`/`pcs_a` 命中，杜绝 `offset`/`netlist` 误判与跨角色抢占）；采用 `%APPDATA%\XYTD_CAM\dock_prefs.json` ＞ `install_config.json` 分层持久化，规避 UAC 提权路径错位并实现 Dock 与独立 Runner 热更新共享；<br>2. **7 个业务模块全量去硬编码**：`netlist_compare` 自动识别原稿与单片并动态展示实际 Step 名；`output_drl` 前置删重孔升级为「关联单片 + 主拼板 + 当前导出 Step（去重）」，覆盖 `pcs` 及多拼板 `pnl-2`；`output_dxf` 按单片角色执行转锣/切图预处理；`output_gerber` 按角色自动加拼板前缀与预选网检 Step；`gold_area`/`align_frame`/`add_mark_smt` 同步改用角色判定与动态提示；<br>3. **工作台设置弹窗与安装器首屏预设（[dock_window.py](src/xytd_cam/ui/dock_window.py)、[installer_window.py](src/xytd_cam/ui/installer_window.py)）**：侧栏底栏新增矢量齿轮入口打开「Step 命名规范」弹窗（一键切预设、4 角色逗号别名编辑、恢复默认、保存即生效）；安装器首屏新增「Step 命名习惯」单选预设并支持重装自动回显；全量 **583 项单测**与发布门禁全绿。 |
+| **V2.6** | 2026-12-15 | **统一 4 语义角色 Step 命名识别体系，开箱即用兼容 `ORIG/EDIT/SET/PNL` 与 `NET/PCS/SET/PNL` 并支持个人自定义（`netlist_compare` → `V1.5`、`add_mark_smt` → `V1.9`、`align_frame` → `V1.10`、`gold_area` → `V1.13`、`output_dxf` → `V1.12`、`output_gerber` → `V2.3`、`output_drl` → `V1.12`；其余模块与采集器保持原版不变）**：<br>1. **语义角色配置与安全匹配引擎（[step_naming.py](src/xytd_cam/core/step_naming.py)）**：抽象 `orig`/`edit`/`set`/`pnl` 4 语义角色，内置两套预设（`orig_edit` / `net_pcs`）与精简兼容别名（`orig/net`、`edit/pcs`、`set`、`pnl/panel`）；遵循「个人主名 → 个人扩展别名 → 内置兼容别名」精确匹配优先 + 安全分隔变体（`pnl1`/`pnl-2`/`pcs_a` 命中，杜绝 `offset`/`netlist` 误判与跨角色抢占）；采用 `%APPDATA%\XYTD_CAM\dock_prefs.json` ＞ `install_config.json` 分层持久化，规避 UAC 提权路径错位并实现 Dock 与独立 Runner 热更新共享；<br>2. **7 个业务模块全量去硬编码**：`netlist_compare` 自动识别原稿与单片并动态展示实际 Step 名；`output_drl` 前置删重孔升级为「关联单片 + 主拼板 + 当前导出 Step（去重）」，覆盖 `pcs` 及多拼板 `pnl-2`；`output_dxf` 按单片角色执行转锣/切图预处理；`output_gerber` 按角色自动加拼板前缀与预选网检 Step；`gold_area`/`align_frame`/`add_mark_smt` 同步改用角色判定与动态提示；<br>3. **工作台设置弹窗与安装器首屏预设（[dock_window.py](src/xytd_cam/ui/dock_window.py)、[installer_window.py](src/xytd_cam/ui/installer_window.py)）**：侧栏底栏新增矢量齿轮入口打开「Step 命名规范」弹窗（一键切预设、4 角色逗号别名编辑、恢复默认、保存即生效）；安装器首屏新增「Step 命名习惯」单选预设并支持重装自动回显；<br>4. **免打包真机热调试模式（[app_runner.py](src/xytd_cam/app_runner.py)、[rpc_bridge.py](src/xytd_cam/core/rpc_bridge.py)、[dev_dock.cmd](scripts/dev_dock.cmd)）**：新增开发态 `--dev-src` 源码直通加载（冻结正式版完全隔离零影响），运行 `scripts\dev_dock.cmd` 即可零打包、免安装直连本机 Genesis 实时调试最新前后端源码；全量 **590 项单测**与发布门禁全绿。 |
 | **V2.5** | 2026-12-15 | **保留 V1.58 护眼松绿 QSS 视觉与液态水花动画前提下，无损吸纳 V2.0 前端性能、修复与架构收敛（`endhole` → `V1.9`、`output_gerber` → `V2.2`、`slot_add_one` → `V1.4`、`fengbian_2l/4l` → `V1.6`；其余模块与采集器保持原版不变）**：<br>1. **接回 3 项已保留后端优化与修复 2 项前端缺陷**：[dock_window.py](src/xytd_cam/ui/dock_window.py) 接回封边 `run_if_ready()` 单次 RPC 并改为子窗体按需延迟导入；[endhole_window.py](src/xytd_cam/ui/endhole_window.py) 与 [slot_add_one_window.py](src/xytd_cam/ui/slot_add_one_window.py) 接入 `tools_by_layer` 预取缓存（点选层免二次 RPC），并修复 `EndholeWindow` 顶栏刷新未重读工单与钻孔层；[output_gerber_window.py](src/xytd_cam/ui/output_gerber_window.py) 修复导出忙态漏锁常用涨缩按钮 `btn_common_scale`；<br>2. **缓存与自绘去抖动（像素级保真）**：[tokens.py](src/xytd_cam/ui/tokens.py) 缓存 QSS 拼接、[window_utils.py](src/xytd_cam/ui/window_utils.py) 缓存矢量图标与高分屏 Logo 并统一 `single_instance_guard()`；[base_dialog.py](src/xytd_cam/ui/base_dialog.py) 收敛 `LayerSelectCard`/`LayerSelectRow`/`ToggleOptionRow` 自绘渲染与 `CopyButton`/`StatusBanner`/`reload_step_context`，消除选层行悬停局部 `setStyleSheet` 重排；<br>3. **窗体基座收敛与预览解耦**：合并全部 18 个窗体双层壳类（保留 `.dialog`/`.widget` 兼容属性），全部离线预览夹具集中抽离至 [preview.py](src/xytd_cam/ui/preview.py)，全量 **554 项单测**与 8 项发布门禁通过。 |
 | **V2.4** | 2026-12-14 | 精简套件与安装器的 Qt 插件和翻译文件，安装向导复用套件内的 PyQt5 运行库与图标，移除未启用的主题音效。 |
 | **V2.3** | 2026-12-14 | 沉镀金面积计算 `V1.12` 修复 `1S` 单面板保留 `GBL`、缺少 `CB` 时无法计算的问题。顶面齐全时只算 `GTL/CT`，其他料号仍检查缺层。 |
@@ -163,13 +163,14 @@ D:\XYTD_CAM/
 ├── scripts/
 │   ├── check_release.py               # 架构适应度函数发版门禁（8 项静态检查 + 全量回归 + PE 校验）
 │   ├── build_installer.py             # 构建共享套件 + ZIP 载荷 + 单文件安装包（主入口）
+│   ├── dev_dock.cmd                   # 免打包真机热调试入口（直连本机 Genesis 实时加载 src/ 源码）
 │   └── build_genesis_kb.mjs           # 刷新本地 Genesis 参数速查库
 ├── src/xytd_cam/
 │   ├── app_{dock,runner,installer,recorder}.py  # 4 个可执行入口
 │   ├── core/                          # genesis_client / gateway_client / rpc_codec / rpc_bridge / export_sorter / step_naming / logging_utils
 │   ├── modules/                       # 16 个工艺服务 + dock / installer / recorder（零 GUI 后端）
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / preview / 18 个窗体
-├── tests/                             # 28 组自动化测试（共 583 项用例）
+├── tests/                             # 28 组自动化测试（共 590 项用例）
 └── dist/
     ├── XYTD_CAM_Setup_V2.6.exe       # 单文件分发安装包
     ├── XYTD_Recorder_V1.5.exe         # 独立免安装 Trace 采集器
@@ -186,7 +187,7 @@ D:\XYTD_CAM/
 # 0. 按锁文件还原开发环境
 py -3.8 -m pip install -r requirements.txt
 
-# 1. 运行全量单元测试（583 项）与架构适应度门禁
+# 1. 运行全量单元测试（590 项）与架构适应度门禁
 $env:PYTHONPATH = "src"
 py -3.8 -m unittest discover -s tests -v
 py -3.8 scripts/check_release.py
@@ -204,7 +205,10 @@ py -3.8 -m xytd_cam.ui.preview dock
 py -3.8 -m xytd_cam.ui.preview installer
 py -3.8 -m xytd_cam.ui.preview recorder
 
-# 5. 单独构建侧栏或执行器（本地调试）
+# 5. 免打包真机热调试（直连本机运行中的 Genesis，改后端保存即生效，无需打包安装）
+scripts\dev_dock.cmd
+
+# 6. 单独构建侧栏或执行器（本地调试）
 py -3.8 scripts/build_installer.py --target runner
 py -3.8 scripts/build_installer.py --target dock
 ```

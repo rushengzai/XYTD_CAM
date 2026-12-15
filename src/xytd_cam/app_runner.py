@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
+from importlib.machinery import PathFinder
 from typing import TYPE_CHECKING, Optional, Sequence
 
 if TYPE_CHECKING:
@@ -86,8 +88,42 @@ def _run_rpc(request: Path, response: Path) -> int:
     return 0
 
 
+def _activate_dev_src(src_dir: Path) -> None:
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"源码目录不存在：{src_dir}")
+    source = str(src_dir.resolve())
+    sys.path[:] = [entry for entry in sys.path if entry != source]
+    sys.path.insert(0, source)
+
+    if PathFinder in sys.meta_path:
+        sys.meta_path.remove(PathFinder)
+        sys.meta_path.insert(0, PathFinder)
+    for name in tuple(sys.modules):
+        if name == "xytd_cam" or name.startswith("xytd_cam."):
+            del sys.modules[name]
+    importlib.invalidate_caches()
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = tuple(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ("--dev-src",):
+        from pathlib import Path
+
+        if len(args) < 3 or not args[1] or args[2] not in ("--self-check", "--rpc"):
+            print("用法：XYTD_Runner --dev-src <源码目录> --self-check 或 --rpc <请求文件> <响应文件>", file=sys.stderr)
+            return 2
+
+        src_dir = Path(args[1])
+        try:
+            _activate_dev_src(src_dir)
+            live = importlib.import_module("xytd_cam.app_runner")
+            if Path(live.__file__).resolve() != (src_dir / "xytd_cam/app_runner.py").resolve():
+                raise ImportError(f"源码目录中未找到可导入的 xytd_cam.app_runner：{src_dir}")
+        except (OSError, ImportError) as exc:
+            print(f"--dev-src：{exc}", file=sys.stderr)
+            return 2
+        return live.main(args[2:])
+
     if args == ("--self-check",):
         return _self_check()
     if len(args) == 3 and args[0] == "--rpc" and all(arg and not arg.startswith("-") for arg in args[1:]):

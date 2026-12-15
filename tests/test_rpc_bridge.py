@@ -66,6 +66,52 @@ class GenesisRpcBridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.call("makedwg", "run", (request_value,), {"extra": True}), result_value)
         self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
+    def test_dev_source_prefix_uses_posix_path(self):
+        source = self.rpc_dir.parent / "src"
+        source.mkdir()
+
+        def exchange(script, params, timeout):
+            self.assertEqual(script, self.runner.as_posix())
+            flag, path, rpc_params = params.split(" ", 2)
+            self.assertEqual((flag, path), ("--dev-src", source.as_posix()))
+            request, response = rpc_paths(rpc_params)
+            self.assertEqual(request.parent, self.rpc_dir)
+            response.write_text(encode_response(True, "live source"), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        with patch.object(sys, "frozen", False, create=True), patch.dict(os.environ, {"XYTD_DEV_SRC": f" {source} "}):
+            self.assertEqual(self.bridge.call("makedwg", "load_context"), "live source")
+
+    def test_invalid_dev_source_directory_prevents_gateway_call(self):
+        with patch.object(sys, "frozen", False, create=True):
+            for name in ("中文", "with space", "with,comma", "missing"):
+                source = self.rpc_dir.parent / name
+                if name != "missing":
+                    source.mkdir()
+                with self.subTest(name=name), patch.dict(os.environ, {"XYTD_DEV_SRC": str(source)}):
+                    self.assert_rpc_error("protocol_error", "XYTD_DEV_SRC")
+        self.gateway.run_script.assert_not_called()
+
+    def test_frozen_bridge_ignores_both_dev_overrides(self):
+        folder = self.rpc_dir.parent
+        self.runner.touch()
+        override = folder / "custom.exe"
+        override.touch()
+        bridge = GenesisRpcBridge(self.gateway, rpc_dir=self.rpc_dir)
+
+        def exchange(script, params, timeout):
+            self.assertEqual(script, self.runner.as_posix())
+            _, response = rpc_paths(params)
+            response.write_text(encode_response(True, "frozen"), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        with patch.object(sys, "frozen", True, create=True), patch.object(
+            sys, "executable", str(folder / "XYTD_Dock.exe"),
+        ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": str(override), "XYTD_DEV_SRC": str(folder / "missing")}):
+            self.assertEqual(bridge.call("makedwg", "load_context"), "frozen")
+
     def test_query_action_and_explicit_timeouts(self):
         def exchange(script, params, timeout):
             _, response = rpc_paths(params)
@@ -248,6 +294,20 @@ class RpcDirectoryTests(unittest.TestCase):
                 suite.parent.mkdir()
                 suite.touch()
                 self.assertEqual(rpc_bridge.find_runner_executable(), suite)
+
+    def test_runner_override_prefers_existing_file_and_falls_back_to_suite(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp).resolve()
+            suite = root / "dist/XYTD_CAM_Suite/XYTD_Runner.exe"
+            suite.parent.mkdir(parents=True)
+            suite.touch()
+            override = root / "custom.exe"
+            with patch.object(sys, "frozen", False, create=True), patch.object(
+                rpc_bridge, "__file__", str(root / "src/xytd_cam/core/rpc_bridge.py"),
+            ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": str(override)}):
+                self.assertEqual(rpc_bridge.find_runner_executable(), suite)
+                override.touch()
+                self.assertEqual(rpc_bridge.find_runner_executable(), override)
 
 
 class RpcProxyTests(unittest.TestCase):

@@ -38,7 +38,7 @@ class RpcError(RuntimeError):
 
 
 def _valid_rpc_path(path: str) -> bool:
-    return path.isascii() and not any(char.isspace() for char in path)
+    return path.isascii() and "," not in path and not any(char.isspace() for char in path)
 
 
 def _prepare_rpc_dir(path: Path) -> Path:
@@ -47,7 +47,7 @@ def _prepare_rpc_dir(path: Path) -> Path:
     except (OSError, RuntimeError, ValueError) as exc:
         raise RpcError("protocol_error", f"无法解析 RPC 交换目录：{exc}") from exc
     if not _valid_rpc_path(path.as_posix()):
-        raise RpcError("protocol_error", f"RPC 交换目录必须仅含 ASCII 字符且无空白：{path}")
+        raise RpcError("protocol_error", f"RPC 交换目录必须仅含 ASCII 字符且无空白或逗号：{path}")
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -87,7 +87,33 @@ def find_executable(name: str, repo_root: Path) -> Optional[Path]:
 
 
 def find_runner_executable() -> Optional[Path]:
+    if not getattr(sys, "frozen", False):
+        override = os.environ.get("XYTD_RUNNER_EXE")
+        if override:
+            candidate = Path(override)
+            with suppress(OSError):
+                if candidate.is_file():
+                    return candidate
     return find_executable(_RUNNER_NAME, Path(__file__).resolve().parents[3])
+
+
+def _dev_src_dir() -> Optional[Path]:
+    if getattr(sys, "frozen", False):
+        return None
+    value = os.environ.get("XYTD_DEV_SRC", "").strip()
+    if not value:
+        return None
+
+    path = Path(value)
+    try:
+        path = path.absolute()
+        if not _valid_rpc_path(path.as_posix()):
+            raise RpcError("protocol_error", f"XYTD_DEV_SRC 必须仅含 ASCII 字符且无空白或逗号：{path}")
+        if not path.is_dir():
+            raise RpcError("protocol_error", f"XYTD_DEV_SRC 目录不存在：{path}")
+    except OSError as exc:
+        raise RpcError("protocol_error", f"无法访问 XYTD_DEV_SRC 目录：{exc}") from exc
+    return path
 
 
 class GenesisRpcBridge:
@@ -130,6 +156,9 @@ class GenesisRpcBridge:
 
     def _exchange(self, runner: Path, request: Path, response: Path, timeout: float, query: bool) -> object:
         params = f"--rpc {request.as_posix()} {response.as_posix()}"
+        dev_src = _dev_src_dir()
+        if dev_src is not None:
+            params = f"--dev-src {dev_src.as_posix()} {params}"
         try:
             options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
             status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)

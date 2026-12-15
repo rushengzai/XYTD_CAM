@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -28,6 +30,52 @@ from xytd_cam.modules.stretch_edge import StretchEdgeService
 from xytd_cam import app_runner
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui import contracts as dto
+
+
+class RunnerDevSourceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.src_dir = Path(tmp.name).resolve()
+
+    def run_runner(self, src_dir):
+        return subprocess.run(
+            [sys.executable, "-c", "from xytd_cam import app_runner; raise SystemExit(app_runner.main())",
+             "--dev-src", str(src_dir), "--self-check"],
+            env={**os.environ, "PYTHONPATH": str(Path(app_runner.__file__).resolve().parents[1]), "PYTHONUTF8": "1"},
+            capture_output=True, encoding="utf-8", timeout=15,
+        )
+
+    def test_self_check_delegates_to_disk_after_package_has_been_imported(self):
+        package = self.src_dir / "xytd_cam"
+        package.mkdir()
+        (package / "__init__.py").write_text("VERSION = 'live source'\n", encoding="utf-8")
+        (package / "app_runner.py").write_text(
+            "from xytd_cam import VERSION\n"
+            "def main(argv):\n"
+            "    assert tuple(argv) == ('--self-check',), argv\n"
+            "    print(VERSION)\n"
+            "    return 0\n", encoding="utf-8",
+        )
+
+        result = self.run_runner(self.src_dir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "live source\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_missing_source_directory_fails_on_stderr(self):
+        missing = self.src_dir / "missing"
+        result = self.run_runner(missing)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--dev-src", result.stderr)
+        self.assertIn(str(missing), result.stderr)
+
+    def test_empty_source_directory_cannot_fall_back_to_original_runner(self):
+        result = self.run_runner(self.src_dir)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("xytd_cam.app_runner", result.stderr)
 
 
 class RunnerTests(unittest.TestCase):

@@ -150,6 +150,8 @@ class UiSmokeTests(unittest.TestCase):
         for win in reversed(self._windows):
             widget = getattr(win, "dialog", None) or getattr(win, "widget", None)
             if widget is not None:
+                if hasattr(widget, "wait_for_idle"):
+                    widget.wait_for_idle()
                 if hasattr(widget, "_poll_timer"):
                     widget._poll_timer.stop()
                 widget.close()
@@ -1531,6 +1533,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("PANEL", gold.step_hint_label.text())
         self.assertNotIn("可切换至拼板", gold.step_hint_label.text())
         gold.step_combo.setCurrentText("pcs")
+        self.assertTrue(gold.wait_for_idle())
         gold._refresh_hint()
         self.assertIn("可切换至拼板", gold.step_hint_label.text())
 
