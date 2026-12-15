@@ -9,12 +9,22 @@ from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
-from xytd_cam.core.step_naming import ROLE_EDIT, is_step_role
+from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, is_step_role
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
 
 SCALE_EPSILON = 1e-9
+CHECKLIST_LINE = "valor_dfm_nflr"
+CHECKLIST_HOLE = "valor_dfm_nfpr"
+LINE_DEDUP_PARAMS = (
+    "((pp_layer=.affected)(pp_min_line=0)(pp_max_line=508)(pp_margin=0)"
+    "(pp_remove_item=Line\\;Arc)(pp_delete=Covered)(pp_work=Features)(pp_remove_mark=Remove))"
+)
+HOLE_DEDUP_PARAMS = (
+    "((pp_layer=.affected)(pp_delete=Duplicate\\;Drilled Over)(pp_work=Features)"
+    "(pp_drill=NPTH)(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove))"
+)
 
 
 def default_job_dxf_dir(job: str, export_root: Optional[str] = None) -> str:
@@ -128,20 +138,51 @@ class OutputDxfService(ExportService):
                 return center
         return 0.0, 0.0
 
-    def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str],
+    def _run_dedup_checklists(self, step: str, layer: str, errors: List[str]) -> None:
+        com = self._client.checked_com
+        for checklist, params in ((CHECKLIST_LINE, LINE_DEDUP_PARAMS), (CHECKLIST_HOLE, HOLE_DEDUP_PARAMS)):
+            com("chklist_single", action=checklist, show="yes")
+            completed = False
+            disconnected = False
+            try:
+                com("chklist_cupd", chklist=checklist, nact="1", params=params, mode="regular")
+                status, answer = self._client.com("chklist_run", chklist=checklist, nact="1", area="profile")
+                if status != "0":
+                    detail = (answer or "").strip()[:400]
+                    raise RuntimeError(f"{step}/{layer} 检查表 {checklist} 返回非零状态码 {status}"
+                                       + (f"：{detail}" if detail else ""))
+                completed = True
+            except (GenesisCommunicationError, BrokenPipeError):
+                disconnected = True
+                raise
+            finally:
+                if not disconnected:
+                    try:
+                        com("chklist_close", chklist=checklist, mode="hide")
+                    except Exception as exc:
+                        if completed:
+                            raise
+                        label = f"关闭检查表 {checklist}"
+                        if isinstance(exc, (GenesisCommunicationError, BrokenPipeError)):
+                            label += "通信失败"
+                        errors.append(f"{label}：{exc}")
+
+    def _preprocess_step(self, job: str, step: str, names: Tuple[str, ...], touched: List[str],
                          errors: List[str], suffix: str = "-") -> None:
         com = self._client.checked_com
         is_edit = is_step_role(step, ROLE_EDIT)
+        is_pnl = is_step_role(step, ROLE_PNL)
         for name in names:
             temp = f"{name}{suffix}"
             self._work_layer(name)
             touched.append(temp)
             if is_edit:
                 com("flatten_layer", target_layer=temp, source_layer=name)
-                com("display_layer", number=1, name=temp, display="yes")
+                com("clear_layers")
                 with self._client.isolated_layer_scope(
                     temp, work_layer=temp, clear_selection=True, restore_state=False, errors=errors,
                 ):
+                    self._run_dedup_checklists(step, temp, errors)
                     com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
                     touched.append(f"{temp}+++")
                     com("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
@@ -149,6 +190,19 @@ class OutputDxfService(ExportService):
                         rad_tol=0.1, delete_doubles="no", ignore_holes="none")
             else:
                 com("sel_copy_other", dest="layer_name", target_layer=temp, invert="no", size=0)
+
+        if is_pnl and not is_edit:
+            existing = {layer.name for layer in self._client.list_layers(job)}
+            for name in names:
+                temp = f"{name}{suffix}"
+                if temp not in existing:
+                    continue
+                com("clear_layers")
+                with self._client.isolated_layer_scope(
+                    temp, work_layer=temp, clear_selection=True, restore_state=False, errors=errors,
+                ):
+                    self._run_dedup_checklists(step, temp, errors)
+                    com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
 
     def _flatten_and_scale(self, job: str, step: str, names: Tuple[str, ...],
                            touched: List[str], request: OutputDxfRequest, errors: List[str]) -> None:
@@ -243,17 +297,20 @@ class OutputDxfService(ExportService):
                 target_active = True
                 with client.preserve_editor_state(errors):
                     had_stale_temps = bool(available.intersection(temps))
+                    baseline_layers = None
                     try:
                         stale = client.delete_layers_quietly(temps, known_existing=available)
                         if stale:
                             raise RuntimeError("临时层预清理失败：" + "、".join(stale))
+                        if request.outline_preprocess:
+                            baseline_layers = {name.casefold() for name in available.difference(temps)}
 
                         for current in preprocess_sub_steps:
                             target_active = False
                             client.open_step(job, current)
                             try:
                                 with client.metric_units(errors):
-                                    self._preprocess_step(current, names, touched, errors, pre_suffix)
+                                    self._preprocess_step(job, current, names, touched, errors, pre_suffix)
                             finally:
                                 self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
                             if errors:
@@ -267,7 +324,7 @@ class OutputDxfService(ExportService):
 
                         with client.metric_units(errors):
                             if request.outline_preprocess and not target_is_dependent:
-                                self._preprocess_step(step, names, touched, errors, pre_suffix)
+                                self._preprocess_step(job, step, names, touched, errors, pre_suffix)
                             if needs_scale:
                                 self._flatten_and_scale(job, step, names, touched, request, errors)
                             self._export(job, step, dir_path, request, needs_scale)
@@ -282,11 +339,20 @@ class OutputDxfService(ExportService):
                             self._cleanup(errors, "清除显示图层", client.checked_com, "clear_layers")
                             self._cleanup(errors, "清除影响层", client.checked_com, "affected_layer", affected="no", mode="all")
                             pending = tuple(dict.fromkeys(touched))
-                            if pending:
+                            include_new_layers = False
+                            if baseline_layers is not None:
+                                pending = tuple(name for name in pending if name.casefold() not in baseline_layers)
+                                include_new_layers = not communication_failed and not any(
+                                    "通信失败：" in error for error in errors
+                                )
+                            if pending or include_new_layers:
                                 try:
                                     existing = {layer.name for layer in client.list_layers(job)}
+                                    if include_new_layers:
+                                        pending += tuple(name for name in sorted(existing.difference(pending))
+                                                         if name.casefold() not in baseline_layers)
                                     errors.extend(client.delete_layers_quietly(pending, known_existing=existing))
-                                except RuntimeError as exc:
+                                except (OSError, RuntimeError) as exc:
                                     errors.append(f"查询临时层：{exc}")
                         if (dep_order and (touched or had_stale_temps) and not communication_failed
                                 and not any("通信失败：" in error for error in errors)):

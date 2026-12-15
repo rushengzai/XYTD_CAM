@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisCommunicationError
+from xytd_cam.core.step_naming import StepNamingConfig, save_step_naming_config
 if __package__:
     from .fakes import PanelFake, isolate_step_naming
 else:
@@ -34,6 +35,10 @@ class FakeGenesis(PanelFake):
         self.affected_layers = {step: ("ct", "cb") for step in self.steps}
         self.preselected_steps = set(self.steps)
         self.selection_writes = []
+        self.checklist_runs = []
+        self.checklist_replies = {}
+        self.checklist_layers = ()
+        self.skipped_copies = set()
         self.fail_command = ""
         self.fail_info = set()
         self.prof_limits = dict(EMPTY_PROF_LIMITS)
@@ -72,7 +77,7 @@ class FakeGenesis(PanelFake):
         if command == self.fail_command:
             return "29", "test error"
         if self.current_step in self.rotated_steps and command in (
-            "flatten_layer", "sel_copy_other", "sel_design2rout", "sel_cut_data", "sel_transform",
+            "flatten_layer", "sel_copy_other", "chklist_run", "sel_design2rout", "sel_cut_data", "sel_transform",
         ):
             return "40025", "Changing a dependent entity is not allowed"
         answer = ""
@@ -100,8 +105,16 @@ class FakeGenesis(PanelFake):
                 self.affected_layers[step] += (params["name"],)
         elif command == "sel_clear_feat":
             self.preselected_steps.discard(step)
+        elif command == "chklist_run":
+            checklist = params["chklist"]
+            self.checklist_runs.append((step, checklist, self.work_layers.get(step, ""),
+                                        self.affected_layers.get(step, ()), self.units))
+            self.layers[step].update(self.checklist_layers)
+            return self.checklist_replies.get(checklist, ("0", ""))
         elif command in ("flatten_layer", "sel_copy_other"):
-            self.layers[self.current_step].add(params["target_layer"])
+            target = params["target_layer"]
+            if command != "sel_copy_other" or (step, target) not in self.skipped_copies:
+                self.layers[step].add(target)
         elif command == "sel_cut_data":
             self.layers[step].add(f"{self.work_layers[step]}+++")
         elif command == "update_dependent_step":
@@ -228,8 +241,14 @@ class OutputDxfTests(unittest.TestCase):
         self.assertEqual(names.count("sel_copy_other"), 4)
         self.assertIn(call("flatten_layer", target_layer="ct-", source_layer="ct"), self.commands())
         self.assertEqual(self.genesis.selection_writes, [
-            ("edit", command, layer, (layer,), False)
-            for layer in ("ct-", "cb-") for command in ("sel_design2rout", "sel_cut_data")
+            (step, command, layer, (layer,), False)
+            for step, writes in (("edit", ("sel_design2rout", "sel_cut_data")), ("pnl", ("sel_design2rout",)))
+            for layer in ("ct-", "cb-") for command in writes
+        ])
+        self.assertEqual(self.genesis.checklist_runs, [
+            (step, checklist, layer, (layer,), "mm")
+            for step in ("edit", "pnl") for layer in ("ct-", "cb-")
+            for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
         ])
         for layer, mirror in (("ct-", "no"), ("cb-", "yes")):
             self.assertIn(call("output_layer_set", mirror=mirror, step_scale="no", angle=0, x_scale="1",
@@ -243,11 +262,13 @@ class OutputDxfTests(unittest.TestCase):
         deletes = [i for i, name in enumerate(names) if name == "delete_layer"]
         self.assertGreater(names.index("work_layer", max(deletes)), max(deletes))
 
-    def test_outline_preprocess_routes_pcs_and_copies_set_and_panel(self):
-        self.genesis.steps = ("net", "pcs", "set", "pnl")
+    def test_outline_preprocess_routes_custom_edit_and_panel_and_only_copies_set(self):
+        save_step_naming_config(StepNamingConfig.from_dict({"preset": "custom", "edit": ["pcs"], "pnl": ["panel"]}))
+        self.genesis.steps = ("net", "pcs", "set", "panel")
         self.genesis.layers["pcs"] = self.genesis.layers.pop("edit")
-        self.genesis.sr["set"] = "pcs"
-        request = replace(self.request, layers=(DxfLayerOption("ct"),))
+        self.genesis.layers["panel"] = self.genesis.layers.pop("pnl")
+        self.genesis.sr = {"panel": "set", "set": "pcs"}
+        request = replace(self.request, step="panel", layers=(DxfLayerOption("ct"),))
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
         preprocess = {}
@@ -255,12 +276,68 @@ class OutputDxfTests(unittest.TestCase):
             command = entry.args[0]
             if command == "open_entity":
                 step = entry.kwargs["name"]
-            if command in ("flatten_layer", "sel_design2rout", "sel_cut_data", "sel_copy_other"):
-                preprocess.setdefault(step, []).append(command)
+            if command in ("flatten_layer", "chklist_run", "sel_design2rout", "sel_cut_data", "sel_copy_other"):
+                preprocess.setdefault(step, []).append(entry.kwargs["chklist"] if command == "chklist_run" else command)
         self.assertEqual(preprocess, {
-            "pcs": ["flatten_layer", "sel_design2rout", "sel_cut_data"],
-            "set": ["sel_copy_other"], "pnl": ["sel_copy_other"],
+            "pcs": ["flatten_layer", "valor_dfm_nflr", "valor_dfm_nfpr", "sel_design2rout", "sel_cut_data"],
+            "set": ["sel_copy_other"],
+            "panel": ["sel_copy_other", "valor_dfm_nflr", "valor_dfm_nfpr", "sel_design2rout"],
         })
+        self.assertEqual(self.genesis.checklist_runs, [
+            (step, checklist, "ct-", ("ct-",), "mm")
+            for step in ("pcs", "panel") for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
+        ])
+        self.assertEqual([item.kwargs["target_layer"] for item in self.commands()
+                          if item.args[0] in ("flatten_layer", "sel_copy_other")], ["ct-"] * 3)
+
+    def test_single_edit_step_runs_recorded_checklists_and_cleans_only_new_layers(self):
+        self.genesis.steps = ("edit",)
+        originals = {"ct", "cb", "+++", "fixture+++"}
+        self.genesis.layers = {"edit": set(originals) | {"ct-", "ct-+++"}}
+        self.genesis.sr = {}
+        self.genesis.checklist_layers = ("+++", "dfm-extra")
+        result = self.service.run(replace(self.request, step="edit", layers=(DxfLayerOption("ct"),)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual([item.kwargs["name"] for item in self.commands() if item.args[0] == "open_entity"], ["edit"])
+        self.assertEqual(self.genesis.layers, {"edit": originals})
+        self.assertEqual([item.kwargs["layer"] for item in self.commands() if item.args[0] == "delete_layer"],
+                         ["ct-", "ct-+++", "ct-", "ct-+++", "dfm-extra"])
+        self.assertEqual(sum(" -d ROW " in arg for arg in self.info_args()), 2)
+        commands = self.commands()
+        flatten = commands.index(call("flatten_layer", source_layer="ct", target_layer="ct-"))
+        self.assertEqual(commands[flatten + 1], call("clear_layers"))
+        self.assertEqual([item for item in commands if item.args[0].startswith("chklist_")], [
+            call("chklist_single", action="valor_dfm_nflr", show="yes"),
+            call("chklist_cupd", chklist="valor_dfm_nflr", nact="1", mode="regular", params=(
+                "((pp_layer=.affected)(pp_min_line=0)(pp_max_line=508)(pp_margin=0)"
+                "(pp_remove_item=Line\\;Arc)(pp_delete=Covered)(pp_work=Features)(pp_remove_mark=Remove))"
+            )),
+            call("chklist_run", chklist="valor_dfm_nflr", nact="1", area="profile"),
+            call("chklist_close", chklist="valor_dfm_nflr", mode="hide"),
+            call("chklist_single", action="valor_dfm_nfpr", show="yes"),
+            call("chklist_cupd", chklist="valor_dfm_nfpr", nact="1", mode="regular", params=(
+                "((pp_layer=.affected)(pp_delete=Duplicate\\;Drilled Over)(pp_work=Features)"
+                "(pp_drill=NPTH)(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove))"
+            )),
+            call("chklist_run", chklist="valor_dfm_nfpr", nact="1", area="profile"),
+            call("chklist_close", chklist="valor_dfm_nfpr", mode="hide"),
+        ])
+
+    def test_panel_skips_temp_layer_missing_from_matrix(self):
+        self.genesis.sr = {}
+        self.genesis.skipped_copies.add(("pnl", "cb-"))
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.checklist_runs, [
+            ("pnl", checklist, "ct-", ("ct-",), "mm") for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
+        ])
+        self.assertEqual(self.genesis.selection_writes, [("pnl", "sel_design2rout", "ct-", ("ct-",), False)])
+        self.assertEqual([item for item in self.commands() if item.args[0] in ("sel_copy_other", "chklist_run")], [
+            call("sel_copy_other", dest="layer_name", target_layer="ct-", invert="no", size=0),
+            call("sel_copy_other", dest="layer_name", target_layer="cb-", invert="no", size=0),
+            call("chklist_run", chklist="valor_dfm_nflr", nact="1", area="profile"),
+            call("chklist_run", chklist="valor_dfm_nfpr", nact="1", area="profile"),
+        ])
 
     def test_one_to_one_without_preprocess_exports_original_layers(self):
         self.genesis.units = "mm"
@@ -273,7 +350,8 @@ class OutputDxfTests(unittest.TestCase):
         output = self.kwargs_of("output")
         self.assertEqual((output["output_files"], output["suffix"]), ("single", ".dxf"))
         self.assertFalse({"delete_layer", "sel_copy_other", "flatten_layer", "editor_page_close",
-                          "sel_transform"} & set(names))
+                          "sel_transform", "sel_design2rout", "sel_cut_data"} & set(names))
+        self.assertFalse(any(name.startswith("chklist_") for name in names))
         self.assertNotIn(call("units", type="inch"), self.commands())
         self.assertNotIn("delete_layer", names)
 
@@ -352,6 +430,63 @@ class OutputDxfTests(unittest.TestCase):
         self.assertIn("delete_layer", self.names())
         self.assertEqual(self.names().count("update_dependent_step"), 1)
 
+    def test_nonzero_checklist_status_closes_checklist_and_aborts_before_output(self):
+        checklists = ("valor_dfm_nflr", "valor_dfm_nfpr")
+        for index, checklist in enumerate(checklists):
+            with self.subTest(checklist=checklist):
+                self.genesis = FakeGenesis()
+                self.genesis.checklist_replies[checklist] = ("58001", "  " + "x" * 401 + "  ")
+                self.genesis.checklist_layers = ("ct-+++", "+++")
+                if index == 0:
+                    self.genesis.fail_command = "chklist_close"
+                with self.assertLogs("xytd_cam.modules.output_dxf", "ERROR"):
+                    result = OutputDxfService(self.genesis).run(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message.splitlines()[0],
+                                 f"DXF 导出失败：edit/ct- 检查表 {checklist} 返回非零状态码 58001：" + "x" * 400)
+                if index == 0:
+                    self.assertIn("chklist_close", result.message)
+                self.assertEqual([item for item in self.commands() if item.args[0] == "chklist_close"],
+                                 [call("chklist_close", chklist=name, mode="hide") for name in checklists[:index + 1]])
+                self.assertEqual(self.names().count("chklist_run"), index + 1)
+                self.assertFalse({"sel_design2rout", "sel_cut_data", "output"} & set(self.names()))
+                self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
+                self.assertEqual({item.kwargs["layer"] for item in self.commands() if item.args[0] == "delete_layer"},
+                                 {"ct-", "cb-", "ct-+++", "+++"})
+                self.assertEqual(self.genesis.current_step, "pnl")
+                self.assertEqual(self.genesis.units, "inch")
+
+    def test_checklist_update_failure_still_closes_checklist(self):
+        self.genesis.fail_command = "chklist_cupd"
+        with self.assertLogs("xytd_cam.modules.output_dxf", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("chklist_cupd", result.message)
+        self.assertIn(call("chklist_close", chklist="valor_dfm_nflr", mode="hide"), self.commands())
+        self.assertFalse({"chklist_run", "output"} & set(self.names()))
+
+    def test_checklist_run_exception_only_closes_while_connected(self):
+        for error in (RuntimeError, GenesisCommunicationError, BrokenPipeError):
+            with self.subTest(error=error):
+                self.genesis = FakeGenesis()
+                self.genesis.checklist_layers = ("+++",)
+                com = self.genesis.com
+
+                def reply(command, **params):
+                    result = com(command, **params)
+                    if command == "chklist_run":
+                        raise error("运行检查表失败")
+                    return result
+
+                with patch.object(self.genesis, "com", side_effect=reply), \
+                        self.assertLogs("xytd_cam.modules.output_dxf", "ERROR"):
+                    result = OutputDxfService(self.genesis).run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn("运行检查表失败", result.message)
+                self.assertEqual("chklist_close" in self.names(), error is RuntimeError)
+                self.assertEqual(call("delete_layer", layer="+++") in self.commands(), error is RuntimeError)
+                self.assertNotIn("output", self.names())
+
     def test_scale_with_preprocess_scales_all_layers_once(self):
         self.genesis.prof_limits = {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0",
                                     "gPROF_LIMITSxmax": "200", "gPROF_LIMITSymax": "100"}
@@ -364,6 +499,11 @@ class OutputDxfTests(unittest.TestCase):
         self.assertEqual(names.count("sel_copy_other"), 4)
         self.assertIn(call("flatten_layer", source_layer="ct--", target_layer="ct-", selective="no"), commands)
         self.assertIn(call("flatten_layer", source_layer="cb--", target_layer="cb-", selective="no"), commands)
+        self.assertEqual(self.genesis.checklist_runs, [
+            (step, checklist, layer, (layer,), "mm")
+            for step in ("edit", "pnl") for layer in ("ct--", "cb--")
+            for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
+        ])
         self.assertEqual(names.count("sel_transform"), 1)
         self.assertIn(call("sel_transform", mode="anchor", oper="scale", duplicate="no",
                            x_anchor="100", y_anchor="50", angle=0, x_scale="1", y_scale="1.0002",
@@ -396,6 +536,8 @@ class OutputDxfTests(unittest.TestCase):
         self.assertIn("-t step -e JobX/pnl -d SR", self.info_args())
         self.assertIn(call("flatten_layer", source_layer="ct", target_layer="ct-", selective="no"), commands)
         self.assertIn(call("flatten_layer", source_layer="cb", target_layer="cb-", selective="no"), commands)
+        self.assertFalse(any(name.startswith("chklist_") for name in self.names()))
+        self.assertFalse({"sel_design2rout", "sel_cut_data"} & set(self.names()))
         self.assertEqual(self.names().count("sel_transform"), 1)
         self.assertIn(call("sel_transform", mode="anchor", oper="scale", duplicate="no",
                            x_anchor="112", y_anchor="56", angle=0, x_scale="0.9995", y_scale="1.0003",
