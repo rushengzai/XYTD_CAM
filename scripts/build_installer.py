@@ -59,7 +59,7 @@ ui = (
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare')
-core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming')
+core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],
     datas=assets, excludes=excludes,

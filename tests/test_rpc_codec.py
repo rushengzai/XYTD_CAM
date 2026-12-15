@@ -47,7 +47,9 @@ class RpcCodecTests(unittest.TestCase):
         samples = (
             layer,
             dto.MakeDwgContext(job, step, (layer,), (step,)),
-            dto.MakeDwgRequest(job, step, ("ct",)), dto.MakeDwgResult(True, "pnl-dwg", ("ct",)),
+            dto.MakeDwgFrameConfig(drawer="王工程师"),
+            dto.MakeDwgRequest(job, step, ("ct",)),
+            dto.MakeDwgResult(True, "pnl-dwg", ("ct",), frame_applied=True, frame_scale=0.234567),
             dto.MakeDwgExportRequest(job, step, "pnl-dwg", directory), dto.MakeDwgExportResult(True, directory),
             pair, dto.FengbianContext(job, step, "2l", "封边", (pair,)),
             dto.FengbianRequest(job, step, "4l"), dto.FengbianResult(True, "4l", ("ct-pnl",)),
@@ -98,6 +100,18 @@ class RpcCodecTests(unittest.TestCase):
                 wire = json.loads(encode_response(True, value))
                 self.assertEqual(wire["result"]["__dc__"], type(value).__name__)
                 self.assertEqual(decode_response(json.dumps(wire)), (True, value, "", ""))
+
+    def test_makedwg_frame_config_survives_request_and_accepts_legacy_defaults(self):
+        config = dto.MakeDwgFrameConfig(False, "绘图员", "审核员", "品质员", "批准人", "B2", "变更说明")
+        for value in (config, None):
+            request = dto.MakeDwgRequest("2s43600a0", "edit", ("ct",), True, value)
+            wire = encode_request("makedwg", "run", (request,))
+            self.assertEqual(decode_request(wire), ("makedwg", "run", (request,), {}))
+        data = encode_value(dto.MakeDwgRequest("job", "edit", ("ct",)))
+        del data["fields"]["add_frame"], data["fields"]["frame_config"]
+        self.assertEqual(decode_value(data), dto.MakeDwgRequest("job", "edit", ("ct",), True, None))
+        self.assertEqual(decode_value({"__dc__": "MakeDwgResult", "fields": {"ok": True}}),
+                         dto.MakeDwgResult(True))
 
     def test_request_envelope_and_nested_containers_preserve_exact_types(self):
         values = (None, True, False, 1, 0, 2.5, ["文字", (False, 0)], {"k": (1, True)})

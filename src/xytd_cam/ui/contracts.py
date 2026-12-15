@@ -27,10 +27,18 @@ LayerMeta = _record("LayerMeta",
 )
 
 MakeDwgContext = _record("MakeDwgContext", *_JOB_STEP, _LAYERS, _STEPS)
-MakeDwgRequest = _record("MakeDwgRequest", *_JOB_STEP, ("selected_layers", "Tuple[str, ...]"))
+MakeDwgFrameConfig = _record("MakeDwgFrameConfig",
+    ("enabled", bool, True), ("drawer", str, "冯威"), ("reviewer", str, "刘红军"),
+    ("qae", str, "易娟娟"), ("approver", str, "郭辰升"), ("revision", str, "A0"),
+    ("change_note", str, "首次打样"),
+)
+MakeDwgRequest = _record("MakeDwgRequest",
+    *_JOB_STEP, ("selected_layers", "Tuple[str, ...]"), ("add_frame", bool, True),
+    ("frame_config", "Optional[MakeDwgFrameConfig]", None),
+)
 MakeDwgResult = _record("MakeDwgResult",
     ("ok", bool), ("output_layer", str, ""), ("processed_layers", "Tuple[str, ...]", ()), _MESSAGE,
-    ("rotated_90", bool, False),
+    ("rotated_90", bool, False), ("frame_applied", bool, False), ("frame_scale", float, 0.0),
 )
 MakeDwgExportRequest = _record("MakeDwgExportRequest",
     *_JOB_STEP, ("output_layer", str), ("output_dir", str), ("auto_sort", bool, True),
