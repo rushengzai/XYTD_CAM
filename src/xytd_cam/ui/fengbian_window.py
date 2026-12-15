@@ -18,6 +18,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import ROLE_PNL, primary_step_name
+
 from .base_dialog import BaseToolDialog
 from .contracts import (
     FengbianContext,
@@ -149,7 +151,7 @@ class FengbianWindow(BaseToolDialog):
         if self._missing:
             banner.setText(
                 f"当前 STEP ({self._context.step}) 缺少必需图层：{', '.join(self._missing)}。\n"
-                "请先切换到正确的拼板 Step（如 pnl）并补齐上述图层后再重新执行。"
+                f"请先切换到正确的拼板 Step（如 {primary_step_name(ROLE_PNL)}）并补齐上述图层后再重新执行。"
             )
             banner.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"

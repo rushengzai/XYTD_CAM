@@ -16,6 +16,13 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import (
+    ROLE_EDIT,
+    ROLE_ORIG,
+    load_step_naming_config,
+    primary_step_name,
+    resolve_step_by_role,
+)
 from xytd_cam.ui.contracts import (
     NetlistCompareContext,
     NetlistCompareRequest,
@@ -34,13 +41,13 @@ __all__ = [
 ]
 
 _RULE_TOOLTIP = (
-    "调用原生 Genesis 网络对比命令对比 orig（原稿）与 edit（编辑后），\n"
+    "调用原生 Genesis 网络对比命令对比原稿与单片（如 orig ↔ edit 或 net ↔ pcs），\n"
     "结果直接打开 Genesis 自带 Netlist Compare 窗口显示。"
 )
 
 
 class NetlistCompareWindow(BaseToolDialog):
-    """网络对比对话框：检测 orig/edit 就绪态并一键打开 Genesis 对比窗口。"""
+    """网络对比对话框：自动识别原稿与单片 Step 并一键打开 Genesis 对比窗口。"""
 
     def __init__(
         self,
@@ -60,7 +67,7 @@ class NetlistCompareWindow(BaseToolDialog):
 
         header, _ = self._build_header_card(
             "网络对比",
-            "orig ↔ edit",
+            "原稿 ↔ 单片",
             resolved_context.job,
             on_refresh=self._on_refresh,
         )
@@ -113,20 +120,35 @@ class NetlistCompareWindow(BaseToolDialog):
         repolish(badge, badge="board" if ok else "danger")
 
     def _refresh_state(self) -> None:
+        naming = load_step_naming_config()
         missing_set = {item.strip().lower() for item in self._context.missing_steps}
         has_job = bool(self._context.job) and not self._context.error_message
-        self._set_step_badge(self.orig_badge, "orig", has_job and "orig" not in missing_set)
-        self._set_step_badge(self.edit_badge, "edit", has_job and "edit" not in missing_set)
+        resolved_orig = (
+            self._context.orig_step.strip()
+            or (resolve_step_by_role(self._context.steps, ROLE_ORIG, naming) if self._context.steps else None)
+            or ""
+        )
+        resolved_edit = (
+            self._context.edit_step.strip()
+            or (resolve_step_by_role(self._context.steps, ROLE_EDIT, naming) if self._context.steps else None)
+            or ""
+        )
+        orig_label = resolved_orig or primary_step_name(ROLE_ORIG, naming)
+        edit_label = resolved_edit or primary_step_name(ROLE_EDIT, naming)
+        orig_ok = has_job and bool(resolved_orig) and orig_label.lower() not in missing_set
+        edit_ok = has_job and bool(resolved_edit) and edit_label.lower() not in missing_set
+        self._set_step_badge(self.orig_badge, orig_label, orig_ok)
+        self._set_step_badge(self.edit_badge, edit_label, edit_ok)
         if self._context.error_message:
             text, color = self._context.error_message, COLORS.status_danger_fg
         elif self._context.missing_steps:
             missing = "、".join(self._context.missing_steps)
-            text = f"缺少对比 Step：{missing}，补齐后点「刷新」"
+            text = f"缺少对比 Step：{missing}，补齐后点「刷新」，或在工作台设置中调整 Step 命名"
             color = COLORS.status_danger_fg
         elif not self._context.job:
             text, color = "未检测到工单，请先在 Genesis 打开料号后点「刷新」", COLORS.status_danger_fg
         else:
-            text, color = "orig 与 edit 已就绪，结果将在 Genesis 对比窗口显示", COLORS.text_secondary
+            text, color = f"{orig_label} 与 {edit_label} 已就绪，结果将在 Genesis 对比窗口显示", COLORS.text_secondary
         self.state_label.setText(text)
         self.state_label.setStyleSheet(
             f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"

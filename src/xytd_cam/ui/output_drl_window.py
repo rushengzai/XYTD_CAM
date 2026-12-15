@@ -23,6 +23,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
+
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
@@ -160,7 +162,13 @@ class OutputDrlWindow(BaseToolDialog):
         self.layer_list = card.layers
         self.empty_label = card.empty
 
-        self.dedup_hint = QLabel("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", card)
+        naming = load_step_naming_config()
+        edit_name = primary_step_name(ROLE_EDIT, naming)
+        pnl_name = primary_step_name(ROLE_PNL, naming)
+        self.dedup_hint = QLabel(
+            f"导出前只对已勾选的钻孔层，在单片（{edit_name}）、拼板（{pnl_name}）及当前导出 Step 执行删除重孔（不可撤销）",
+            card,
+        )
         self.dedup_hint.setProperty("role", "muted")
         self.dedup_hint.setWordWrap(True)
         card.insert_hint(self.dedup_hint)

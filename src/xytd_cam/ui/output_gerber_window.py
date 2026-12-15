@@ -23,6 +23,16 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import (
+    ROLE_EDIT,
+    ROLE_ORIG,
+    ROLE_PNL,
+    STEP_ROLES,
+    is_step_role,
+    load_step_naming_config,
+    primary_step_name,
+    resolve_step_by_role,
+)
 from xytd_cam.modules.output_gerber import (
     build_gerber_output_suffix,
     format_netlist_mismatch_lines,
@@ -67,8 +77,10 @@ COMMON_SCALE_LABEL = f"常用 {COMMON_SCALE_X:.4f}/{COMMON_SCALE_Y:.4f}"
 
 
 def _match_step_name(steps: Tuple[str, ...], preferred: str) -> str:
-    """不区分大小写匹配工单中的目标 Step 原名，未命中返回空串。"""
+    """按语义角色（orig/edit/set/pnl）或名称精确匹配工单中的目标 Step 原名，未命中返回空串。"""
     target = preferred.strip().lower()
+    if target in STEP_ROLES:
+        return resolve_step_by_role(steps, target) or ""
     for name in steps:
         if name.strip().lower() == target:
             return name
@@ -314,7 +326,7 @@ class OutputGerberWindow(BaseToolDialog):
         p_lbl = QLabel("文件前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
-        self.prefix_input.setPlaceholderText("pnl 默认 料号-，edit 默认空")
+        self.prefix_input.setPlaceholderText(f"拼板（如 {primary_step_name(ROLE_PNL)}）默认 料号-，其余默认空")
         self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
         self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
         p_row.addWidget(p_lbl)
@@ -411,8 +423,8 @@ class OutputGerberWindow(BaseToolDialog):
         self.netlist_cur_combo.setMinimumWidth(84)
 
         steps = tuple(self._context.steps) or ((self._context.step,) if self._context.step else ())
-        self._populate_netlist_combo(self.netlist_ref_combo, steps, "orig")
-        self._populate_netlist_combo(self.netlist_cur_combo, steps, "edit")
+        self._populate_netlist_combo(self.netlist_ref_combo, steps, ROLE_ORIG)
+        self._populate_netlist_combo(self.netlist_cur_combo, steps, ROLE_EDIT)
         self.netlist_ref_combo.currentTextChanged.connect(self._on_netlist_param_changed)
         self.netlist_cur_combo.currentTextChanged.connect(self._on_netlist_param_changed)
 
@@ -457,13 +469,16 @@ class OutputGerberWindow(BaseToolDialog):
             return
         ref_step = self.netlist_ref_combo.currentText().strip()
         cur_step = self.netlist_cur_combo.currentText().strip()
+        naming = load_step_naming_config()
+        orig_expected = primary_step_name(ROLE_ORIG, naming)
+        edit_expected = primary_step_name(ROLE_EDIT, naming)
         hint = ""
         if not ref_step and not cur_step:
-            hint = "未检测到 orig / edit，请手动选择比对 Step 或关闭检测"
+            hint = f"未检测到原稿（{orig_expected}）/ 单片（{edit_expected}），请手动选择比对 Step 或关闭检测"
         elif not ref_step:
-            hint = "未检测到 orig，请手动选择参考 Step 或关闭检测"
+            hint = f"未检测到原稿（{orig_expected}），请手动选择参考 Step 或关闭检测"
         elif not cur_step:
-            hint = "未检测到 edit，请手动选择目标 Step 或关闭检测"
+            hint = f"未检测到单片（{edit_expected}），请手动选择目标 Step 或关闭检测"
         elif ref_step == cur_step:
             hint = "参考与目标 Step 不能相同"
         self.netlist_hint_label.setText(hint)
@@ -480,7 +495,7 @@ class OutputGerberWindow(BaseToolDialog):
     def _on_step_changed(self, step: str) -> None:
         self.hide_result_banner()
         if not self._prefix_touched:
-            default_prefix = f"{self._context.job.upper()}-" if step.strip().lower() == "pnl" else ""
+            default_prefix = f"{self._context.job.upper()}-" if is_step_role(step, ROLE_PNL) else ""
             self.prefix_input.setText(default_prefix)
 
     def _rebuild_layer_list(self) -> None:

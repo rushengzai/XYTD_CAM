@@ -234,6 +234,18 @@ def _cached_vector_pixmap(
             x2 = 8.0 + 6.0 * math.cos(angle)
             y2 = 8.0 + 6.0 * math.sin(angle)
             painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+    elif name == "settings":
+        # 精密线性齿轮图标（工作台 Step 命名规范设置）
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QRectF(5.7, 5.7, 4.6, 4.6))
+        painter.drawEllipse(QRectF(3.9, 3.9, 8.2, 8.2))
+        for idx in range(8):
+            angle = idx * (math.pi / 4.0)
+            x1 = 8.0 + 4.4 * math.cos(angle)
+            y1 = 8.0 + 4.4 * math.sin(angle)
+            x2 = 8.0 + 6.2 * math.cos(angle)
+            y2 = 8.0 + 6.2 * math.sin(angle)
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
     painter.end()
     pix.setDevicePixelRatio(ratio)

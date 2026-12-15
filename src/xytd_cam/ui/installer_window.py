@@ -11,6 +11,7 @@ from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -19,9 +20,17 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
+)
+
+from xytd_cam.core.step_naming import (
+    PRESET_LABELS,
+    PRESET_NET_PCS,
+    PRESET_ORIG_EDIT,
+    normalize_preset_name,
 )
 
 from .base_dialog import BaseToolDialog
@@ -198,7 +207,38 @@ class InstallerWindow(BaseToolDialog):
         self.genesis_hint.setProperty("role", "secondary")
         layout.addWidget(self.genesis_hint)
 
-        # 3. 快捷键绑定提示条
+        # 3. Step 命名习惯预设
+        title3 = QLabel("Step 命名习惯", card)
+        title3.setProperty("role", "sectionTitle")
+        layout.addWidget(title3)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(SPACING.lg)
+        self.step_preset_group = QButtonGroup(self)
+        self.radio_preset_orig = QRadioButton(f"{PRESET_LABELS[PRESET_ORIG_EDIT]}（默认）", card)
+        self.radio_preset_net = QRadioButton(PRESET_LABELS[PRESET_NET_PCS], card)
+        for radio in (self.radio_preset_orig, self.radio_preset_net):
+            radio.setCursor(QCursor(Qt.PointingHandCursor))
+        self.step_preset_group.addButton(self.radio_preset_orig)
+        self.step_preset_group.addButton(self.radio_preset_net)
+        if normalize_preset_name(self._context.step_naming_preset) == PRESET_NET_PCS:
+            self.radio_preset_net.setChecked(True)
+        else:
+            self.radio_preset_orig.setChecked(True)
+        preset_row.addWidget(self.radio_preset_orig)
+        preset_row.addWidget(self.radio_preset_net)
+        preset_row.addStretch(1)
+        layout.addLayout(preset_row)
+
+        preset_hint = QLabel(
+            "内置自动兼容两套命名，所选方案作为冲突优先项；安装后可在工作台设置中随时自定义。",
+            card,
+        )
+        preset_hint.setWordWrap(True)
+        preset_hint.setProperty("role", "muted")
+        layout.addWidget(preset_hint)
+
+        # 4. 快捷键绑定提示条
         self.hotkey_banner = QLabel(card)
         self.hotkey_banner.setWordWrap(True)
         self.hotkey_banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
@@ -341,6 +381,8 @@ class InstallerWindow(BaseToolDialog):
             self.genesis_dir_input,
             self.btn_browse_install,
             self.btn_browse_genesis,
+            self.radio_preset_orig,
+            self.radio_preset_net,
             self.btn_uninstall,
             self.btn_cancel,
         ):
@@ -349,6 +391,9 @@ class InstallerWindow(BaseToolDialog):
             self.btn_ok.setEnabled((not busy) and self._install_valid and self._genesis_valid)
         self.status_label.setText(text or ("执行中…" if busy else "就绪"))
 
+    def _selected_step_naming_preset(self) -> str:
+        return PRESET_NET_PCS if self.radio_preset_net.isChecked() else PRESET_ORIG_EDIT
+
     def _start_worker(self, *, uninstall: bool) -> None:
         if self._busy:
             return
@@ -356,6 +401,7 @@ class InstallerWindow(BaseToolDialog):
             install_dir=self.install_dir_input.text().strip(),
             genesis_dir=self.genesis_dir_input.text().strip(),
             hotkey=self._context.hotkey,
+            step_naming_preset=self._selected_step_naming_preset(),
         )
         self.result_card.setVisible(False)
         self.progress_card.setVisible(True)

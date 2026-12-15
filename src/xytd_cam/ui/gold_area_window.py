@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name
 from xytd_cam.modules.gold_area import format_area_pair
 
 from .base_dialog import BaseToolDialog, CopyButton, make_help_badge
@@ -166,16 +167,18 @@ class GoldAreaWindow(BaseToolDialog):
         missing = self._context.missing_layers
         step = self._current_step()
         sides_summary = self._sides_summary()
+        naming = load_step_naming_config()
+        pnl_label = primary_step_name(ROLE_PNL, naming).upper()
         if missing:
             text, color = f"缺少必需层：{'、'.join(missing)}，无法计算。", COLORS.status_danger_fg
         elif self._context.error_message:
             text, color = self._context.error_message, COLORS.status_danger_fg
         elif not self._context.pnl_available:
-            text, color = f"未找到 PNL Step，按当前 Step 计算 · {sides_summary}", COLORS.status_warn_fg
-        elif step.lower() != "pnl":
-            text, color = f"当前按 {step} 计算 · {sides_summary}（可切换至 PNL）", COLORS.text_secondary
+            text, color = f"未找到拼板 Step（{pnl_label}），按当前 Step 计算 · {sides_summary}", COLORS.status_warn_fg
+        elif not is_step_role(step, ROLE_PNL, naming):
+            text, color = f"当前按 {step} 计算 · {sides_summary}（可切换至拼板 {pnl_label}）", COLORS.text_secondary
         else:
-            text, color = f"PNL · {sides_summary}（自动清理辅助层）", COLORS.text_muted
+            text, color = f"{step.upper()} · {sides_summary}（自动清理辅助层）", COLORS.text_muted
         self.step_hint_label.setText(text)
         self.step_hint_label.setStyleSheet(
             f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"

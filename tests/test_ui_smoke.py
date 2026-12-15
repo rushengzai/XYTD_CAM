@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -11,6 +12,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from xytd_cam.core.step_naming import (
+    PRESET_CUSTOM,
+    PRESET_NET_PCS,
+    PRESET_ORIG_EDIT,
+    StepNamingConfig,
+    load_step_naming_config,
+)
 from xytd_cam.modules.dock import TOOLS
 from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import (
@@ -39,6 +47,7 @@ from xytd_cam.ui.contracts import (
     GoldAreaContext,
     GoldAreaRequest,
     GoldAreaResult,
+    InstallerContext,
     LayerMeta,
     NetlistCompareContext,
     NetlistCompareReport,
@@ -55,6 +64,7 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.ui.dock_window import (
     DockWindow,
+    StepNamingDialog,
     _load_dock_prefs,
     _save_dock_prefs,
 )
@@ -1416,6 +1426,113 @@ class UiSmokeTests(unittest.TestCase):
         with mock.patch("xytd_cam.ui.window_utils.sys.platform", "linux"):
             with single_instance_guard("Local\\XYTD_TEST_MUTEX", "TEST") as first:
                 self.assertTrue(first)
+
+    def test_step_naming_dialog_preset_custom_save_and_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = Path(tmp) / "dock_prefs.json"
+            prefs.write_text(json.dumps({"theme": "dark", "dock_side": "left"}), encoding="utf-8")
+            with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(prefs)}):
+                dlg = self._track(StepNamingDialog())
+                self.assertEqual(dlg.preset_badge.text(), "ORIG / EDIT / SET / PNL")
+
+                dlg._apply_preset(PRESET_NET_PCS)
+                self.assertEqual(dlg.preset_badge.text(), "NET / PCS / SET / PNL")
+                self.assertEqual(dlg._role_inputs["orig"].text(), "net")
+                self.assertEqual(dlg._role_inputs["edit"].text(), "pcs")
+
+                dlg._role_inputs["orig"].setText("kh_orig, net")
+                self.assertEqual(dlg.preset_badge.text(), "自定义映射")
+                dlg._on_save()
+                self.assertIsNotNone(dlg.saved_config)
+                self.assertEqual(dlg.saved_config.preset, PRESET_CUSTOM)
+                self.assertEqual(dlg.saved_config.orig, ("kh_orig", "net"))
+
+                raw = json.loads(prefs.read_text(encoding="utf-8"))
+                self.assertEqual(raw["theme"], "dark")
+                self.assertEqual(raw["dock_side"], "left")
+                loaded = load_step_naming_config()
+                self.assertEqual(loaded.orig, ("kh_orig", "net"))
+                self.assertEqual(loaded.edit, ("pcs",))
+
+                dlg.btn_reset.click()
+                self.assertEqual(dlg.preset_badge.text(), "ORIG / EDIT / SET / PNL")
+                self.assertEqual(dlg.current_config().preset, PRESET_ORIG_EDIT)
+
+    def test_installer_window_step_naming_preset_selection(self):
+        ctx = InstallerContext(
+            app_name="鑫盈通达 CAM 套件",
+            version="V2.6",
+            default_install_dir="D:/XYTD_CAM",
+            detected_genesis_dir="C:/genesis",
+            detected_genesis_dirs=("C:/genesis",),
+            already_installed=True,
+            step_naming_preset=PRESET_NET_PCS,
+        )
+        inst = self._track(InstallerWindow(_PreviewInstallerService(), context=ctx))
+        self.assertTrue(inst.radio_preset_net.isChecked())
+        self.assertEqual(inst._selected_step_naming_preset(), PRESET_NET_PCS)
+        inst.radio_preset_orig.setChecked(True)
+        self.assertEqual(inst._selected_step_naming_preset(), PRESET_ORIG_EDIT)
+
+    def test_netlist_compare_window_net_pcs_badges_and_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = Path(tmp) / "dock_prefs.json"
+            prefs.write_text(
+                json.dumps({"step_naming": StepNamingConfig.from_preset(PRESET_NET_PCS).to_dict()}),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(prefs)}):
+                ok_ctx = NetlistCompareContext(
+                    "2P43217A0", "pcs", ("net", "pcs", "set", "pnl"), orig_step="net", edit_step="pcs",
+                )
+                win = self._track(NetlistCompareWindow(_PreviewNetlistCompareService(), context=ok_ctx))
+                self.assertEqual(win.orig_badge.text(), "net · 就绪")
+                self.assertEqual(win.edit_badge.text(), "pcs · 就绪")
+                self.assertIn("net 与 pcs 已就绪", win.state_label.text())
+                self.assertTrue(win.btn_ok.isEnabled())
+
+                miss_ctx = NetlistCompareContext(
+                    "2P43217A0", "pcs", ("pcs", "pnl"), missing_steps=("net",), orig_step="", edit_step="pcs",
+                )
+                win_miss = self._track(NetlistCompareWindow(_PreviewNetlistCompareService(), context=miss_ctx))
+                self.assertEqual(win_miss.orig_badge.text(), "net · 缺失")
+                self.assertEqual(win_miss.edit_badge.text(), "pcs · 就绪")
+                self.assertIn("缺少对比 Step：net", win_miss.state_label.text())
+                self.assertFalse(win_miss.btn_ok.isEnabled())
+
+    def test_gerber_and_gold_area_windows_with_net_pcs_and_panel(self):
+        gbr_ctx = OutputGerberContext(
+            job="2s43556a0",
+            step="panel",
+            steps=("net", "pcs", "set", "panel"),
+            layers=(LayerMeta("gtl", "board", "signal", "top"),),
+            default_output_dir="D:/job/2S43556A0/",
+            default_prefix="2S43556A0-",
+        )
+        gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService(), context=gbr_ctx))
+        self.assertEqual(gbr.netlist_ref_combo.currentText(), "net")
+        self.assertEqual(gbr.netlist_cur_combo.currentText(), "pcs")
+        self.assertTrue(gbr.netlist_hint_label.isHidden())
+        gbr._on_step_changed("pcs")
+        self.assertEqual(gbr.prefix_input.text(), "")
+        gbr._on_step_changed("panel")
+        self.assertEqual(gbr.prefix_input.text(), "2S43556A0-")
+
+        gold_ctx = GoldAreaContext(
+            job="2s43556a0",
+            step="panel",
+            steps=("net", "pcs", "panel"),
+            layers=(LayerMeta("gtl", "board", "signal", "top"), LayerMeta("ct", "board", "solder_mask", "top")),
+            pnl_available=True,
+            active_sides=(("gtl", "ct"),),
+        )
+        gold = self._track(GoldAreaWindow(_PreviewGoldAreaService(), context=gold_ctx))
+        self.assertTrue(gold.wait_for_idle())
+        self.assertIn("PANEL", gold.step_hint_label.text())
+        self.assertNotIn("可切换至拼板", gold.step_hint_label.text())
+        gold.step_combo.setCurrentText("pcs")
+        gold._refresh_hint()
+        self.assertIn("可切换至拼板", gold.step_hint_label.text())
 
 
 if __name__ == "__main__":

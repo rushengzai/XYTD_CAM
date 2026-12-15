@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
 from xytd_cam.modules.add_mark_smt import calculate_corners
 
 from .base_dialog import (
@@ -258,7 +259,8 @@ class AddMarkSmtWindow(BaseToolDialog):
             col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
             col.setSpacing(SPACING.sm)
 
-            msg = ctx.warning_message or f"当前 Step 为 {ctx.step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
+            expected_set = primary_step_name(ROLE_SET)
+            msg = ctx.warning_message or f"当前 Step 为 {ctx.step}（非连片 {expected_set}），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
             warn_lbl = QLabel(msg, box)
             warn_lbl.setWordWrap(True)
             warn_lbl.setStyleSheet(
@@ -270,7 +272,7 @@ class AddMarkSmtWindow(BaseToolDialog):
             self._non_set_guard = ToggleOptionRow(
                 f"确认在当前 Step（{ctx.step}）继续添加",
                 checked=False,
-                tooltip="默认仅推荐在 set 中执行",
+                tooltip=f"默认仅推荐在连片 Step（{expected_set}）中执行",
                 on_change=lambda _c: self._update_action_state(),
                 parent=box,
             )
@@ -604,7 +606,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         elif self._param_error:
             self.status_label.setText("参数越界，请调整后重试")
         elif self._non_set_guard is not None and not self._non_set_guard.is_checked():
-            self.status_label.setText(f"当前为非 set Step（{self._context.step}），勾选确认后可执行")
+            self.status_label.setText(f"当前为非连片 Step（{self._context.step}），勾选确认后可执行")
         else:
             self.status_label.setText("")
 

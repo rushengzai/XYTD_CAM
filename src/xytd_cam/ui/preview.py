@@ -691,7 +691,9 @@ class _PreviewNetlistCompareService:
     """无 Genesis 环境下的网络对比预览服务。"""
 
     def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
-        return NetlistCompareContext("2P43217A0", step or "edit", ("orig", "edit"))
+        return NetlistCompareContext(
+            "2P43217A0", step or "edit", ("orig", "edit"), orig_step="orig", edit_step="edit",
+        )
 
     def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
         return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")

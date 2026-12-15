@@ -14,6 +14,7 @@ from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor, QFontMetrics
 from PyQt5.QtWidgets import (
     QApplication,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -25,6 +26,21 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.step_naming import (
+    PRESET_CUSTOM,
+    PRESET_LABELS,
+    PRESET_NET_PCS,
+    PRESET_ORIG_EDIT,
+    ROLE_LABELS,
+    STEP_NAMING_PRESETS,
+    STEP_ROLES,
+    StepNamingConfig,
+    load_step_naming_config,
+    parse_alias_text,
+    save_step_naming_config,
+)
+
+from .base_dialog import BaseToolDialog, repolish
 from .contracts import (
     DockLaunchResult,
     DockToolItem,
@@ -61,6 +77,7 @@ __all__ = [
     "DockToolItem",
     "DockWindow",
     "GenesisConnectionStatus",
+    "StepNamingDialog",
 ]
 
 _EXPANDED_WIDTH = 296
@@ -86,6 +103,187 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "netlist_compare": (".netlist_compare_window", "NetlistCompareWindow"),
 }
 _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
+
+
+class StepNamingDialog(BaseToolDialog):
+    """Step 命名规范设置弹窗：一键切预设与 4 语义角色自定义别名。"""
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        config: Optional[StepNamingConfig] = None,
+    ) -> None:
+        self._app = ensure_qt_app()
+        super().__init__("Step 命名规范", parent)
+        self._initial_config = config if config is not None else load_step_naming_config()
+        self.saved_config: Optional[StepNamingConfig] = None
+        self._preset_buttons: Dict[str, QPushButton] = {}
+        self._role_inputs: Dict[str, QLineEdit] = {}
+        self._syncing = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        # 1. 顶部说明卡
+        header = QFrame(self)
+        header.setProperty("headerCard", True)
+        h_layout = QHBoxLayout(header)
+        h_layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+        h_layout.setSpacing(SPACING.sm)
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        title = QLabel("Step 命名规范", header)
+        title.setProperty("role", "pageTitle")
+        sub = QLabel("4 语义角色自动识别 · 个人偏好优先级", header)
+        sub.setProperty("role", "muted")
+        col.addWidget(title)
+        col.addWidget(sub)
+        h_layout.addLayout(col, 1)
+        self.preset_badge = QLabel("", header)
+        self.preset_badge.setProperty("badge", "brand")
+        h_layout.addWidget(self.preset_badge, 0, Qt.AlignVCenter)
+        root.addWidget(header)
+
+        # 2. 快捷预设卡
+        preset_card = QFrame(self)
+        preset_card.setProperty("card", True)
+        p_layout = QVBoxLayout(preset_card)
+        p_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        p_layout.setSpacing(SPACING.sm)
+        p_title = QLabel("快捷预设", preset_card)
+        p_title.setProperty("role", "sectionTitle")
+        p_layout.addWidget(p_title)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(SPACING.sm)
+        for preset_key in (PRESET_ORIG_EDIT, PRESET_NET_PCS):
+            btn = QPushButton(PRESET_LABELS[preset_key], preset_card)
+            btn.setProperty("variant", "pill")
+            btn.setCheckable(True)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.clicked.connect(lambda _checked=False, key=preset_key: self._apply_preset(key))
+            self._preset_buttons[preset_key] = btn
+            btn_row.addWidget(btn, 1)
+        p_layout.addLayout(btn_row)
+
+        p_hint = QLabel(
+            "内置兼容 orig/net、edit/pcs、set、pnl/panel；若同一工单存在多套命名，按下方顺序优先匹配。",
+            preset_card,
+        )
+        p_hint.setProperty("role", "muted")
+        p_hint.setWordWrap(True)
+        p_layout.addWidget(p_hint)
+        root.addWidget(preset_card)
+
+        # 3. 4 语义角色别名编辑卡
+        roles_card = QFrame(self)
+        roles_card.setProperty("card", True)
+        r_layout = QVBoxLayout(roles_card)
+        r_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        r_layout.setSpacing(SPACING.sm)
+        r_title = QLabel("角色映射（首位为主名，多个别名用逗号分隔）", roles_card)
+        r_title.setProperty("role", "sectionTitle")
+        r_layout.addWidget(r_title)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(SPACING.md)
+        form.setVerticalSpacing(SPACING.sm)
+        placeholders = {
+            "orig": "例如：orig, net",
+            "edit": "例如：edit, pcs",
+            "set": "例如：set",
+            "pnl": "例如：pnl, panel",
+        }
+        for role in STEP_ROLES:
+            lbl = QLabel(f"{ROLE_LABELS[role]} Step", roles_card)
+            lbl.setProperty("role", "secondary")
+            edit = QLineEdit(roles_card)
+            edit.setPlaceholderText(placeholders.get(role, ""))
+            edit.textChanged.connect(self._on_role_text_changed)
+            self._role_inputs[role] = edit
+            form.addRow(lbl, edit)
+        r_layout.addLayout(form)
+        root.addWidget(roles_card)
+
+        # 4. 底部操作栏
+        footer = QHBoxLayout()
+        footer.setSpacing(SPACING.sm)
+        self.btn_reset = QPushButton("恢复默认", self)
+        self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset.clicked.connect(lambda: self._apply_preset(PRESET_ORIG_EDIT))
+        footer.addWidget(self.btn_reset)
+        footer.addStretch(1)
+
+        self.btn_cancel = QPushButton("取消", self)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.clicked.connect(self.reject)
+        footer.addWidget(self.btn_cancel)
+
+        self.btn_ok = QPushButton("保存", self)
+        self.btn_ok.setProperty("variant", "primary")
+        self.btn_ok.setDefault(True)
+        self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_ok.clicked.connect(self._on_save)
+        footer.addWidget(self.btn_ok)
+        root.addLayout(footer)
+
+        self._load_into_inputs(self._initial_config)
+        self.bind_standard_shortcuts(on_confirm=self._on_save, on_cancel=self.reject)
+        self.finalize_window(500, min_w=460, auto_height=True)
+
+    def _load_into_inputs(self, config: StepNamingConfig) -> None:
+        self._syncing = True
+        try:
+            for role in STEP_ROLES:
+                self._role_inputs[role].setText(", ".join(config.aliases_for(role)))
+        finally:
+            self._syncing = False
+        self._refresh_preset_state()
+
+    def _apply_preset(self, preset: str) -> None:
+        self._load_into_inputs(StepNamingConfig.from_preset(preset))
+
+    def _detect_preset(self) -> str:
+        current = {role: parse_alias_text(self._role_inputs[role].text()) for role in STEP_ROLES}
+        for key, mapping in STEP_NAMING_PRESETS.items():
+            if all(current[role] == mapping[role] for role in STEP_ROLES):
+                return key
+        return PRESET_CUSTOM
+
+    def _on_role_text_changed(self, _text: str) -> None:
+        if not self._syncing:
+            self._refresh_preset_state()
+
+    def _refresh_preset_state(self) -> None:
+        active = self._detect_preset()
+        for key, btn in self._preset_buttons.items():
+            checked = key == active
+            btn.setChecked(checked)
+            repolish(btn, checked="true" if checked else "false")
+        self.preset_badge.setText(PRESET_LABELS.get(active, "自定义映射"))
+
+    def current_config(self) -> StepNamingConfig:
+        preset = self._detect_preset()
+        defaults = STEP_NAMING_PRESETS[PRESET_ORIG_EDIT]
+        values = {
+            role: parse_alias_text(self._role_inputs[role].text()) or defaults[role]
+            for role in STEP_ROLES
+        }
+        return StepNamingConfig(preset=preset, **values)
+
+    def _on_save(self) -> None:
+        config = self.current_config()
+        try:
+            save_step_naming_config(config)
+        except OSError as exc:
+            self.show_error("保存失败", f"无法写入 Step 命名配置：{exc}")
+            return
+        self.saved_config = config
+        self.accept()
 
 
 class _ToolCardButton(QPushButton):
@@ -341,6 +539,10 @@ class DockWindow(QWidget):
         self.status_text.setProperty("role", "secondary")
         self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st_layout.addWidget(self.status_text, 1)
+
+        self.btn_settings = self._make_icon_btn("settings", "Step 命名规范设置")
+        self.btn_settings.clicked.connect(self._open_step_naming_dialog)
+        st_layout.addWidget(self.btn_settings)
 
         self.btn_refresh = self._make_icon_btn("refresh", "重新检测 Genesis 连接")
         self.btn_refresh.clicked.connect(self._refresh_connection_async)
@@ -802,6 +1004,12 @@ class DockWindow(QWidget):
     def _on_toggle_theme(self) -> None:
         self._liquid_controller.toggle(origin_widget=self.btn_theme)
 
+    def _open_step_naming_dialog(self) -> None:
+        dlg = StepNamingDialog(parent=self)
+        if dlg.show_modal() and dlg.saved_config is not None:
+            summary = " / ".join(dlg.saved_config.primary_name(r).upper() for r in STEP_ROLES)
+            self._show_feedback(f"已更新 Step 命名规范：{summary}", error=False)
+
     def _apply_theme_from_controller(self, theme: str) -> None:
         get_theme_manager().apply_theme(theme, persist=True)
 
@@ -854,6 +1062,9 @@ class DockWindow(QWidget):
         )
         self.btn_close.setIcon(
             make_vector_icon("close", size=14, color=COLORS.text_secondary, active_color=COLORS.status_danger_fg)
+        )
+        self.btn_settings.setIcon(
+            make_vector_icon("settings", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
         )
         self.btn_refresh.setIcon(
             make_vector_icon("refresh", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
