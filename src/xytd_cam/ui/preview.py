@@ -416,7 +416,7 @@ class _PreviewAlignFrameService:
         )
         steps = ("orig", "edit", "set", "pnl")
         spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
-        break_layers = ("ct", "cb", "ym-1", "ym-2", "f01")
+        break_layers = ("ct", "cb", "ym-1", "ym-2")
         sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
 
         mode = "missing" if step == "edit" else ("grow" if step == "pnl" else self._mode)

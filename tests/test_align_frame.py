@@ -37,6 +37,7 @@ class AlignFrameFixture(unittest.TestCase):
         self.calls = Mock()
         self.layer_names = ["gtl", "gbl", "mk", "document"]
         self.layer_contexts = ["board", "board", "misc", "misc"]
+        self.layer_types = ["document"] * len(self.layer_names)
         self.original_editor_state = ("document", ("gtl", "document"))
         self.work_layer, self.affected_layers = self.original_editor_state
         self.write_layers = []
@@ -64,7 +65,8 @@ class AlignFrameFixture(unittest.TestCase):
     def _info(self, args, *, units):
         self.assertEqual(units, "mm")
         if args.endswith(" -d ROW -p name+context+layer_type+side"):
-            return {"gROWname": self.layer_names, "gROWcontext": self.layer_contexts}
+            return {"gROWname": self.layer_names, "gROWcontext": self.layer_contexts,
+                    "gROWlayer_type": self.layer_types}
         if args.endswith(" -d FEAT_HIST"):
             return {"gFEAT_HISTtext": "1" if hasattr(self, "spec_layers") else "0"}
         if args.endswith(" -d PROF_LIMITS"):
@@ -386,14 +388,16 @@ class AlignFrameTextFormatTests(unittest.TestCase):
 
 class AlignFrameTextTests(AlignFrameFixture):
     spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
-    break_layers = ("ct", "CB", "ym-1", "ym-2", "f01")
+    break_layers = ("ct", "CB", "ym-1", "ym-2")
+    marking_layers = (*break_layers, "f01")
     spec = "240*350*8PCS/PNL $$yyyy -$$mm -$$dd  FW"
 
     def setUp(self):
         super().setUp()
         self.profile = limits("gPROF_LIMITS", 0, 0, 250, 645)
-        self.layer_names = [*self.spec_layers, *self.break_layers, "mk", "notes"]
-        self.layer_contexts = ["board"] * 12 + ["misc"] * 3
+        self.layer_names = [*self.spec_layers, *self.marking_layers, "mk", "notes"]
+        self.layer_contexts = ["board"] * (len(self.spec_layers) + len(self.marking_layers)) + ["misc"] * 2
+        self.layer_types = ["drill" if layer == "f01" else "document" for layer in self.layer_names]
         self.sr = {"pnl": sr_info(("set", 1, 2)), "set": sr_info(("edit", 5, 1))}
         self.original_editor_state = ("notes", ("ct", "notes"))
         self.work_layer, self.affected_layers = self.original_editor_state
@@ -419,11 +423,11 @@ class AlignFrameTextTests(AlignFrameFixture):
             orientation = "270 Y" if slot % 2 else "0"
             y = 641 if self.moved else 346
             rows.append(f"#8 #T {12 + slot} {y} custom N {orientation} 3.5 4.75 .43 '{self.spec}' 1")
-        if layer in self.break_layers:
-            slot = self.break_layers.index(layer)
+        if layer in self.marking_layers:
+            slot = self.marking_layers.index(layer)
             x = 247 if slot % 2 else 3
             y = self.break_y[layer]
-            if self.moved and layer != "f01":
+            if self.moved:
                 y += 295
             rows.extend((f"#T {x} {y} simple P {4 if slot % 2 else 0} 2 5 .4 '$$job $$layer -fK' 1",
                          "#T 3 5 simple P 0 2 5 .4 '$$job $$layer -BK' 1"))
@@ -503,23 +507,25 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.lines_to_append["f01"] = self.lines_to_append["ct"]
         self.lines_to_append["notes"] = self.lines_to_append["ct"]
         context = self.service.load_context()
-        self.assertEqual(context.spec_text_layers, (*self.spec_layers, "ct"))
+        self.assertEqual(context.spec_text_layers, (*self.spec_layers, "ct", "f01"))
         self.assertEqual(context.break_text_layers, self.break_layers)
+        self.assertNotIn("f01", context.break_text_layers)
         self.assertEqual(context.current_spec_sample, self.spec)
         self.assertEqual(context.detected_pcs, 10)
         self.assertEqual(self.calls.features.call_args_list, [
             call("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm"),
             *(call(f"-t layer -e board/pnl/{layer} -d FEATURES", units="mm")
-              for layer in (*self.spec_layers, *self.break_layers)),
+              for layer in (*self.spec_layers, *self.marking_layers)),
         ])
         self.assert_no_editor_changes()
 
-    def test_alignment_then_eight_spec_layers_and_five_top_markings(self):
+    def test_alignment_then_eight_spec_layers_and_four_top_markings(self):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual((result.delta_y, result.stretched_lines), (295, 2))
         self.assertEqual(result.updated_text_layers, self.spec_layers)
         self.assertEqual(result.broken_text_layers, self.break_layers)
+        self.assertNotIn("f01", result.broken_text_layers)
         self.assertEqual(result.spec_text, "250*645*10PCS/PNL $$yyyy -$$mm -$$dd  FW")
 
         trace = self.calls.mock_calls
@@ -534,8 +540,9 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertLess(commands.index("sel_move"), commands.index("add_line"))
         self.assertLess(max(i for i, name in enumerate(commands) if name == "add_line"), commands.index("sel_change_txt"))
         self.assertLess(max(i for i, name in enumerate(commands) if name == "sel_change_txt"), commands.index("sel_break"))
-        self.assertEqual(commands.count("sel_break"), 5)
-        self.assertEqual(commands.count("sel_line2pad"), 5)
+        self.assertEqual(commands.count("sel_break"), 4)
+        self.assertEqual(commands.count("sel_line2pad"), 4)
+        self.assertEqual(self.write_layers[0], ("sel_move", "mk", (*self.spec_layers, *self.marking_layers, "mk")))
         self.assertEqual([(command, layer, affected) for command, layer, affected in self.write_layers
                           if command in ("sel_change_txt", "sel_break", "sel_line2pad")], [
             *(("sel_change_txt", layer, (layer,)) for layer in self.spec_layers),
@@ -551,12 +558,34 @@ class AlignFrameTextTests(AlignFrameFixture):
             next_convert = trace.index(call.com("sel_line2pad"), next_break)
             self.assertIn(call.com("filter_set", filter_name="popup", update_popup="no", feat_types="line"),
                           trace[next_break:next_convert])
+        self.assertEqual(trace.count(call.features("-t layer -e board/pnl/f01 -d FEATURES", units="mm")), 1)
         self.assertIn(call("filter_area_xy", x="2.7", y="642.7"), self.calls.com.call_args_list)
         self.assertIn(call("filter_area_xy", x="246.7", y="642.7"), self.calls.com.call_args_list)
-        self.assertIn(call("filter_area_xy", x="2.7", y="350.7"), self.calls.com.call_args_list)
+        self.assertNotIn(call("filter_area_xy", x="2.7", y="645.7"), self.calls.com.call_args_list)
         self.assertIn(call("filter_area_xy", x="255", y="651"), self.calls.com.call_args_list)
         self.assertIn(call("filter_area_xy", x="-5", y="641"), self.calls.com.call_args_list)
         self.assertNotIn(call("filter_area_xy", x="2.7", y="4.7"), self.calls.com.call_args_list)
+        self.assert_cleanup()
+
+    def test_drill_type_excludes_even_a_named_break_layer(self):
+        self.layer_types[self.layer_names.index("ct")] = "DRILL"
+        self.layer_types[self.layer_names.index("f01")] = "document"
+        expected_layers = self.break_layers[1:]
+        context = self.service.load_context()
+        self.assertEqual(context.break_text_layers, expected_layers)
+
+        self.calls.reset_mock()
+        self.profile = limits("gPROF_LIMITS", 0, 0, 250, 350)
+        result = self.service.run(replace(self.request, update_spec_text=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.broken_text_layers, expected_layers)
+        self.assertEqual(self.calls.features.call_args_list, [
+            call("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm"),
+            *(call(f"-t layer -e board/pnl/{layer} -d FEATURES", units="mm") for layer in expected_layers),
+        ])
+        self.assertEqual(self.write_layers, [
+            (command, layer, (layer,)) for layer in expected_layers for command in ("sel_break", "sel_line2pad")
+        ])
         self.assert_cleanup()
 
     def test_already_aligned_processes_selected_text_without_rereading_or_moving(self):

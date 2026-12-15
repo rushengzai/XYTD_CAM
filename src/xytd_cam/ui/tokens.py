@@ -190,7 +190,7 @@ MODULE_VERSIONS = {
     "output_drl": "V1.12",
     "fengbian_2l": "V1.6",
     "fengbian_4l": "V1.6",
-    "align_frame": "V1.10",
+    "align_frame": "V1.11",
     "add_mark_smt": "V1.9",
     "stretch_edge": "V1.6",
     "endhole": "V1.9",

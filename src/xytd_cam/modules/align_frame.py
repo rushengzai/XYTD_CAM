@@ -21,7 +21,7 @@ _TEXT = re.compile(r"^\s*(?:#\d+\s+)?#T\s+([^']+?)\s+'((?:\\.|[^'\\])*)'")
 _SPEC_RE = re.compile(r"\d+(?:\.\d+)?\*\d+(?:\.\d+)?\*\d+(?=\s*PCS/PNL\b)", re.IGNORECASE)
 _LINE_MARGIN = 0.1
 _TEXT_MARGIN = 0.3
-_BREAK_LAYERS = {"ct", "cb", "ym-1", "ym-2", "f01"}
+_BREAK_LAYERS = {"ct", "cb", "ym-1", "ym-2"}
 _NO_PROFILE = "当前 Step 未定义有效的拼板外形（Profile），无法计算目标高度。"
 
 
@@ -157,6 +157,10 @@ def _is_break_text(feature: _TextFeature) -> bool:
     return "-fk" in feature.text.lower()
 
 
+def _is_break_layer(layer: LayerMeta) -> bool:
+    return layer.name.lower() in _BREAK_LAYERS and (layer.layer_type or "").lower() != "drill"
+
+
 def _as_list(value: Optional[object]) -> List[str]:
     if isinstance(value, list):
         return value
@@ -222,7 +226,7 @@ class AlignFrameService:
         for layer in layers:
             name = layer.name.lower()
             allow_spec = layer.context == "board"
-            allow_break = name in _BREAK_LAYERS
+            allow_break = _is_break_layer(layer)
             if name in seen or not (allow_spec or allow_break):
                 continue
             seen.add(name)
@@ -286,7 +290,7 @@ class AlignFrameService:
         if request is not None:
             layers = tuple(item for item in layers if
                            (request.update_spec_text and item.context == "board") or
-                           (request.break_top_text and item.name.lower() in _BREAK_LAYERS))
+                           (request.break_top_text and _is_break_layer(item)))
         text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(job, step, layers)
         context = replace(context, template_height=round(template_ymax - profile.ymin, 6),
                           template_ymax=template_ymax, delta_y=delta_y, ready=True, already_aligned=aligned,
