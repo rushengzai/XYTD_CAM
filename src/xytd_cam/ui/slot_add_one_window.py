@@ -24,7 +24,11 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.slot_add_one import plan_increment
 
 from .base_dialog import (
-    BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge,
+    BaseToolDialog,
+    LayerSelectCard,
+    LayerSelectRow,
+    make_help_badge,
+    repolish,
 )
 from .contracts import (
     SlotAddOneContext,
@@ -33,15 +37,14 @@ from .contracts import (
     SlotLayerInfo,
     SlotTool,
 )
-from .tokens import COLORS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 __all__ = [
     "SlotAddOneContext",
     "SlotAddOneRequest",
     "SlotAddOneResult",
     "SlotAddOneWindow",
-    "_PreviewSlotAddOneService",
     "plan_increment",
 ]
 
@@ -52,33 +55,13 @@ _RULE_TOOLTIP = (
 )
 
 
-class _SlotLayerRow(QFrame):
+class _SlotLayerRow(LayerSelectRow):
     """钻孔层勾选行（左侧制程指示条 + 统一复选框 + 刀数徽标）。"""
 
     def __init__(self, info: SlotLayerInfo, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, info.name, checked, on_click, "slotRow")
         self.info = info
-        self._checked = checked
-        self._hovered = False
-        self._on_click = on_click
-        self.setObjectName("slotRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(info.name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
+        row = self.layout()
 
         self.slot_badge = QLabel("", self)
         self.slot_badge.setProperty("badge", "brand" if info.slot_count else "monoNeutral")
@@ -98,60 +81,22 @@ class _SlotLayerRow(QFrame):
         self.info = info
         self._refresh_badge()
 
-    def set_checked(self, checked: bool) -> None:
-        if self._checked != checked:
-            self._checked = checked
-            self._refresh()
 
-    def is_checked(self) -> bool:
-        return self._checked
-
-    def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#slotRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_click(self.info.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-
-class _SlotAddOneDialog(BaseToolDialog):
+class SlotAddOneWindow(BaseToolDialog):
     """槽孔尾数+1 对话框：勾层 → 预览 → 写入。"""
 
     def __init__(
         self,
         service: Any,
-        context: SlotAddOneContext,
+        context: Optional[SlotAddOneContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("槽孔尾数+1", parent, version=module_version("slot_add_one"))
         self._service = service
-        self._context = context
-        self._selected: Set[str] = set(context.default_layers)
+        self._context = resolved_context
+        self._selected: Set[str] = set(resolved_context.default_layers)
         self._rows: Dict[str, _SlotLayerRow] = {}
         self._preview_layer = ""
 
@@ -195,46 +140,18 @@ class _SlotAddOneDialog(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("钻孔层", card)
-        title.setProperty("role", "sectionTitle")
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        quick = QHBoxLayout()
-        quick.setSpacing(6)
-        for label, handler in (("只选槽孔层", self._select_slot_layers), ("清空", self._clear_selection)):
-            btn = QPushButton(label, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            quick.addWidget(btn)
-        quick.addStretch(1)
-        layout.addLayout(quick)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        self.layer_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("当前 Step 没有钻孔层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "钻孔层",
+            (
+                ("只选槽孔层", self._select_slot_layers),
+                ("清空", self._clear_selection),
+            ),
+            empty="当前 Step 没有钻孔层",
+        )
+        self.count_label = card.count
+        self.layer_list = card.layers
+        self.empty_label = card.empty
         return card
 
     def _build_right_card(self) -> QFrame:
@@ -281,19 +198,12 @@ class _SlotAddOneDialog(BaseToolDialog):
         return tuple(name for name in order if name in self._selected)
 
     def _rebuild_layer_list(self) -> None:
-        self._rows.clear()
-        self.layer_list.clear()
         infos = self._context.layers
         self._selected &= {info.name for info in infos}
-        for info in infos:
-            row_w = _SlotLayerRow(info, info.name in self._selected, self._on_toggle_layer, self.layer_list)
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(QSize(0, row_w.sizeHint().height()))
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row_w)
-            self._rows[info.name] = row_w
-        self.empty_label.setVisible(not infos)
-        self.layer_list.setVisible(bool(infos))
+        self._rows = self._layer_card.populate(
+            infos,
+            lambda info: _SlotLayerRow(info, info.name in self._selected, self._on_toggle_layer, self.layer_list),
+        )
         self._refresh_summary()
 
     def _refresh_summary(self) -> None:
@@ -351,10 +261,7 @@ class _SlotAddOneDialog(BaseToolDialog):
         self._refresh_summary()
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        for widget in (self.step_combo, self.btn_cancel, self.btn_refresh):
-            if widget is not None:
-                widget.setEnabled(not busy)
+        self.set_busy_controls(busy, self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh)
         for row in self._rows.values():
             row.setEnabled(not busy)
         if self.btn_ok is not None:
@@ -369,6 +276,11 @@ class _SlotAddOneDialog(BaseToolDialog):
         self._preview_layer = layer
         step = self._current_step()
         job = self._context.job
+        prefetched = dict(self._context.tools_by_layer)
+        if self._context.step == step and layer in prefetched:
+            self._render_preview(layer, tuple(prefetched[layer]))
+            self._refresh_summary()
+            return
         self._set_busy(True, f"正在读取 {layer} 刀具表…")
 
         def _on_ok(tools: Tuple[SlotTool, ...]) -> None:
@@ -386,9 +298,7 @@ class _SlotAddOneDialog(BaseToolDialog):
         self.preview_list.clear()
         changed = sum(1 for tool in tools if tool.changed)
         self.preview_badge.setText(f"{layer} · 改 {changed} 把" if tools else "无刀具")
-        self.preview_badge.setProperty("badge", "countActive" if changed else "count")
-        self.preview_badge.style().unpolish(self.preview_badge)
-        self.preview_badge.style().polish(self.preview_badge)
+        repolish(self.preview_badge, badge="countActive" if changed else "count")
         self.preview_list.setVisible(bool(tools))
         self.preview_empty.setVisible(not tools)
         if not tools:
@@ -446,35 +356,14 @@ class _SlotAddOneDialog(BaseToolDialog):
         self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
-        prev_job = self._context.job
-        prev_step = self._current_step()
-        self._set_busy(True, "正在读取钻孔层与刀具表…")
-
-        def _on_ok(context: SlotAddOneContext) -> None:
-            self._set_busy(False, "")
-            self._context = context
-            self.update_header_job(context.job)
-            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
-            if (
-                step is None
-                and prev_job
-                and context.job.strip().lower() == prev_job.strip().lower()
-                and prev_step.lower() in step_map
-            ):
-                chosen_step = step_map[prev_step.lower()]
-            else:
-                chosen_step = context.step
-            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
+        def _on_loaded(context: SlotAddOneContext) -> None:
             self._selected = set(context.default_layers)
             self._rebuild_layer_list()
             self.preview_list.clear()
             self._preview_layer = ""
             self._pick_initial_preview()
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, f"刷新失败：{exc}")
-
-        self.run_async(lambda: self._service.load_context(step or None), on_success=_on_ok, on_error=_on_err)
+        self.reload_step_context(step, "正在读取钻孔层与刀具表…", _on_loaded)
 
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._rows.values():
@@ -507,58 +396,8 @@ class _SlotAddOneDialog(BaseToolDialog):
         self.run_async(lambda: self._service.apply(request), on_success=_on_ok, on_error=_on_err)
 
 
-class SlotAddOneWindow:
-    """槽孔尾数+1 窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[SlotAddOneContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _SlotAddOneDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _SlotAddOneDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewSlotAddOneService:
-    """无 Genesis 环境下的槽孔尾数+1 预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
-        layers = (SlotLayerInfo("f01", 3, 1), SlotLayerInfo("1.txt", 1, 0), SlotLayerInfo("pth", 2, 0))
-        return SlotAddOneContext("2P43217A0", (step or "edit").strip() or "edit",
-                                 ("edit", "set", "pnl"), layers, ("f01",))
-
-    def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
-        if layer == "f01":
-            tools = (SlotTool(1, "hole", 200, 200), SlotTool(2, "hole", 0, 2000),
-                     SlotTool(3, "slot", 500, 500))
-        elif layer == "1.txt":
-            tools = (SlotTool(1, "hole", 0, 200),)
-        else:
-            tools = (SlotTool(1, "hole", 300, 300), SlotTool(2, "hole", 0, 1000))
-        planned, _ = plan_increment(tools)
-        return planned
-
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
-        details = tuple(f"{name} 刀3：500 → 501 µm" for name in request.layers)
-        return SlotAddOneResult(
-            ok=True, step=request.step, layers=tuple(request.layers), changed=len(details),
-            details=details,
-            message=f"{request.step}：{len(details)} 层 {len(details)} 把槽孔刀尾数已 +1 µm",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        SlotAddOneWindow(_PreviewSlotAddOneService()).show()
+        from .preview import _PreviewSlotAddOneService
+
+        SlotAddOneWindow(_PreviewSlotAddOneService()).show_modal()

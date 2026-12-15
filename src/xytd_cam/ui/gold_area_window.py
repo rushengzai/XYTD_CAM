@@ -6,36 +6,32 @@ import os
 import sys
 from typing import Any, Optional
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from xytd_cam.modules.gold_area import format_area_pair
 
-from .base_dialog import BaseToolDialog, make_help_badge
+from .base_dialog import BaseToolDialog, CopyButton, make_help_badge
 from .contracts import (
     GoldAreaContext,
     GoldAreaRequest,
     GoldAreaResult,
-    LayerMeta,
 )
 from .tokens import COLORS, FONTS, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "GoldAreaContext",
     "GoldAreaRequest",
     "GoldAreaResult",
     "GoldAreaWindow",
-    "_PreviewGoldAreaService",
 ]
 
 _RULE_TOOLTIP = (
@@ -45,23 +41,22 @@ _RULE_TOOLTIP = (
 )
 
 
-class _GoldAreaDialog(BaseToolDialog):
+class GoldAreaWindow(BaseToolDialog):
     """沉镀金面积计算对话框：单次、当前 Step、只报一个总面积数字。"""
 
     def __init__(
         self,
         service: Any,
-        context: GoldAreaContext,
+        context: Optional[GoldAreaContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("沉镀金面积计算", parent, version=module_version("gold_area"))
         self._service = service
-        self._context = context
+        self._context = resolved_context
         self._has_result = False
         self._last_result_text = ""
-        self._copy_reset_timer = QTimer(self)
-        self._copy_reset_timer.setSingleShot(True)
-        self._copy_reset_timer.timeout.connect(self._restore_copy_btn)
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_compute, on_cancel=self._on_cancel)
@@ -110,9 +105,8 @@ class _GoldAreaDialog(BaseToolDialog):
         title = QLabel("露铜总面积", card)
         title.setProperty("role", "sectionTitle")
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
-        self.btn_copy = QPushButton("复制结果", card)
+        self.btn_copy = CopyButton("复制结果", card)
         self.btn_copy.setProperty("variant", "pill")
-        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_copy.setEnabled(False)
         self.btn_copy.clicked.connect(self._on_copy)
         top.addWidget(title)
@@ -236,24 +230,8 @@ class _GoldAreaDialog(BaseToolDialog):
     def _on_refresh(self) -> None:
         if self._busy:
             return
-        prev_job = self._context.job
-        prev_step = self._current_step()
-        self._set_busy(True, "正在刷新上下文…")
 
-        def _on_ok(context: GoldAreaContext) -> None:
-            self._context = context
-            self.update_header_job(context.job)
-            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
-            if (
-                prev_job
-                and context.job.strip().lower() == prev_job.strip().lower()
-                and prev_step.lower() in step_map
-            ):
-                chosen_step = step_map[prev_step.lower()]
-            else:
-                chosen_step = context.step
-            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
-            self._set_busy(False, "")
+        def _on_loaded(context: GoldAreaContext) -> None:
             self._refresh_hint()
             if context.ready:
                 self._reset_display(f"{self._current_step()} 尚未计算")
@@ -261,10 +239,7 @@ class _GoldAreaDialog(BaseToolDialog):
             else:
                 self._show_not_ready_state()
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, f"刷新失败：{exc}")
-
-        self.run_async(lambda: self._service.load_context(), on_success=_on_ok, on_error=_on_err)
+        self.reload_step_context(None, "正在刷新上下文…", _on_loaded)
 
     def _on_compute(self) -> None:
         if self._busy:
@@ -304,73 +279,15 @@ class _GoldAreaDialog(BaseToolDialog):
     def _on_copy(self) -> None:
         if not self._last_result_text:
             return
-        clipboard = QApplication.clipboard()
-        if clipboard is not None:
-            clipboard.setText(self._last_result_text)
-        self.btn_copy.setText("已复制 ✓")
-        self._copy_reset_timer.start(1500)
-
-    def _restore_copy_btn(self) -> None:
-        if not self._closed and hasattr(self, "btn_copy"):
-            self.btn_copy.setText("复制结果")
+        self.btn_copy.copy(self._last_result_text)
 
     def on_theme_changed(self, _theme: str) -> None:
         self._apply_theme_styles()
         self._refresh_hint()
 
 
-class GoldAreaWindow:
-    """沉镀金面积计算窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[GoldAreaContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _GoldAreaDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _GoldAreaDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewGoldAreaService:
-    """无 Genesis 环境下的沉镀金面积计算预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "none"),
-            LayerMeta("gko", "board", "document", "none"),
-        )
-        return GoldAreaContext("2S41170A0", (step or "pnl").strip() or "pnl", ("edit", "set", "pnl"),
-                               layers, True, (), active_sides=(("gtl", "ct"), ("gbl", "cb")))
-
-    def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
-        area = 12845.62
-        mm_text, dm_text = format_area_pair(area)
-        return GoldAreaResult(
-            ok=True,
-            step=request.step,
-            area_mm2=area,
-            area_dm2=round(area / 10000.0, 6),
-            unit_hint="mm2",
-            raw_text=f"Exposed area = {area:g} mm2",
-            message=f"{request.step} 裸露铜面积 {dm_text} dm²（{mm_text} mm²）",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        GoldAreaWindow(_PreviewGoldAreaService()).show()
+        from .preview import _PreviewGoldAreaService
+
+        GoldAreaWindow(_PreviewGoldAreaService()).show_modal()

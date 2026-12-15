@@ -22,24 +22,29 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, make_checkbox_badge, make_help_badge, style_checkbox_badge
+from .base_dialog import (
+    BaseToolDialog,
+    CopyButton,
+    LayerSelectCard,
+    LayerSelectRow,
+    StatusBanner,
+    make_help_badge,
+)
 from .contracts import (
     LineCheckContext,
     LineCheckLocateRequest,
     LineCheckLocateResult,
-    LineCheckPlace,
     LineCheckRequest,
     LineCheckResult,
 )
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "LineCheckContext",
     "LineCheckRequest",
     "LineCheckResult",
     "LineCheckWindow",
-    "_PreviewLineCheckService",
 ]
 
 _RULE_TOOLTIP = (
@@ -51,35 +56,14 @@ _RULE_TOOLTIP = (
 _LAYER_TOOLTIP = "仅显示现场口径线路层：GTL、GBL、L2~L11；空层自动标记。"
 
 
-class _LineLayerRow(QFrame):
+class _LineLayerRow(LayerSelectRow):
     """线路层勾选行（制程指示条 + 统一复选框 + 层名 + 空层徽标 + 参与状态）。"""
 
     def __init__(self, name: str, checked: bool, on_click,
                  parent: Optional[QWidget] = None, *, empty: bool = False) -> None:
-        super().__init__(parent)
-        self.name = name
+        super().__init__(parent, name, checked, on_click, "lineLayerRow")
         self.empty = empty
-        self._checked = checked
-        self._hovered = False
-        self._on_click = on_click
-        self.setObjectName("lineLayerRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
+        row = self.layout()
 
         self.empty_badge = QLabel("空层", self)
         self.empty_badge.setProperty("badge", "warn")
@@ -93,62 +77,27 @@ class _LineLayerRow(QFrame):
 
         self._refresh()
 
-    def set_checked(self, checked: bool) -> None:
-        if self._checked != checked:
-            self._checked = checked
-            self._refresh()
-
-    def is_checked(self) -> bool:
-        return self._checked
-
     def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
         self.state_label.setText("参与检查" if self._checked else "不参与")
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#lineLayerRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_click(self.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
+        super()._refresh()
 
 
-class _LineCheckDialog(BaseToolDialog):
+class LineCheckWindow(BaseToolDialog):
     """线宽线距检查对话框：选层 → 检查 → 报最小值与数量。"""
 
     def __init__(
         self,
         service: Any,
-        context: LineCheckContext,
+        context: Optional[LineCheckContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("线宽线距检查", parent, version=module_version("line_check"))
         self._service = service
-        self._context = context
+        self._context = resolved_context
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
-        self._selected: Set[str] = set(context.layers)
+        self._selected: Set[str] = set(resolved_context.layers)
         self._rows: Dict[str, _LineLayerRow] = {}
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
@@ -197,51 +146,17 @@ class _LineCheckDialog(BaseToolDialog):
         )
 
     def _build_layer_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        top.setSpacing(6)
-        title = QLabel("参与检查的线路层", card)
-        title.setProperty("role", "sectionTitle")
-        self.layer_help_badge = make_help_badge(_LAYER_TOOLTIP, card)
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top.addWidget(title)
-        top.addWidget(self.layer_help_badge, 0, Qt.AlignVCenter)
-        top.addStretch(1)
-        top.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        quick = QHBoxLayout()
-        quick.setSpacing(6)
-        for label, handler in (("全选", self._select_all), ("清空", self._clear_selection)):
-            btn = QPushButton(label, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            quick.addWidget(btn)
-        quick.addStretch(1)
-        layout.addLayout(quick)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        self.layer_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("当前料号没有 GTL / GBL / L2~L11 线路层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setWordWrap(True)
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
-
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "参与检查的线路层",
+            (("全选", self._select_all), ("清空", self._clear_selection)),
+            empty="当前料号没有 GTL / GBL / L2~L11 线路层",
+            help_text=_LAYER_TOOLTIP,
+        )
+        self.layer_help_badge = card.help_badge
+        self.count_label = card.count
+        self.layer_list = card.layers
+        self.empty_label = card.empty
         self._rebuild_layer_list()
         return card
 
@@ -257,9 +172,8 @@ class _LineCheckDialog(BaseToolDialog):
         result_title = QLabel("检查结果", card)
         result_title.setProperty("role", "sectionTitle")
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
-        self.btn_copy = QPushButton("复制结果", card)
+        self.btn_copy = CopyButton("复制结果", card)
         self.btn_copy.setProperty("variant", "pill")
-        self.btn_copy.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_copy.setEnabled(False)
         self.btn_copy.clicked.connect(self._on_copy)
         top.addWidget(result_title)
@@ -268,15 +182,8 @@ class _LineCheckDialog(BaseToolDialog):
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
-        self.alert_banner = QFrame(card)
-        self.alert_banner.setObjectName("lineCheckAlert")
-        alert_layout = QHBoxLayout(self.alert_banner)
-        alert_layout.setContentsMargins(10, 8, 10, 8)
-        alert_layout.setSpacing(SPACING.sm)
-        self.alert_label = QLabel("", self.alert_banner)
-        self.alert_label.setWordWrap(True)
-        alert_layout.addWidget(self.alert_label, 1)
-        self.alert_banner.setVisible(False)
+        self.alert_banner = StatusBanner(card)
+        self.alert_label = self.alert_banner.label
         layout.addWidget(self.alert_banner)
 
         stats = QHBoxLayout()
@@ -369,20 +276,13 @@ class _LineCheckDialog(BaseToolDialog):
         empty_set = {name.lower() for name in self._context.empty_layers}
         # 刷新/换 Step 后只保留仍存在的层的勾选状态
         self._selected = {name for name in self._selected if name in layers}
-        self.layer_list.clear()
-        self._rows.clear()
-        for name in layers:
-            row = _LineLayerRow(
+        self._rows = self._layer_card.populate(
+            layers,
+            lambda name: _LineLayerRow(
                 name, name in self._selected, self._on_toggle_layer, self.layer_list,
                 empty=name.lower() in empty_set,
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(QSize(0, row.sizeHint().height()))
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[name] = row
-        self.empty_label.setVisible(not layers)
-        self.layer_list.setVisible(bool(layers))
+            ),
+        )
 
     # ---------- 勾选 ----------
 
@@ -443,10 +343,7 @@ class _LineCheckDialog(BaseToolDialog):
                 self.status_label.setText(f"请至少勾选一个线路层（共 {total} 层）")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        for widget in (self.step_combo, self.btn_cancel, self.btn_refresh):
-            if widget is not None:
-                widget.setEnabled(not busy)
+        self.set_busy_controls(busy, self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh)
         if self.btn_ok is not None:
             picked = len(self._selected_layers())
             self.btn_ok.setEnabled((not busy) and self._context.ready and picked > 0)
@@ -473,34 +370,13 @@ class _LineCheckDialog(BaseToolDialog):
         self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
-        prev_job = self._context.job
-        prev_step = self._current_step()
-        self._set_busy(True, "正在读取线路层…")
-
-        def _on_ok(context: LineCheckContext) -> None:
-            self._set_busy(False, "")
-            self._context = context
-            self.update_header_job(context.job)
-            step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
-            if (
-                step is None
-                and prev_job
-                and context.job.strip().lower() == prev_job.strip().lower()
-                and prev_step.lower() in step_map
-            ):
-                chosen_step = step_map[prev_step.lower()]
-            else:
-                chosen_step = context.step
-            self.sync_step_combo(self.step_combo, context.steps, chosen_step)
+        def _on_loaded(_context: LineCheckContext) -> None:
             self._last_result = None
             self._rebuild_layer_list()
             self._refresh_summary()
             self._sync_context_alert()
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, f"刷新失败：{exc}")
-
-        self.run_async(lambda: self._service.load_context(step or None), on_success=_on_ok, on_error=_on_err)
+        self.reload_step_context(step, "正在读取线路层…", _on_loaded)
 
     def _on_run(self) -> None:
         if self._busy or not self._context.ready:
@@ -537,9 +413,10 @@ class _LineCheckDialog(BaseToolDialog):
     def _set_alert(self, level: str, text: str) -> None:
         self._alert_level = level if text else ""
         self._alert_text = text.strip()
-        self.alert_label.setText(f"⚠ {self._alert_text}" if self._alert_text else "")
-        self.alert_banner.setVisible(bool(self._alert_text))
-        self._apply_alert_style()
+        self.alert_banner.set_banner(
+            "danger" if self._alert_level == "danger" else "warn",
+            f"⚠ {self._alert_text}" if self._alert_text else "",
+        )
 
     def _sync_context_alert(self) -> None:
         selected = self._selected_layers()
@@ -625,9 +502,7 @@ class _LineCheckDialog(BaseToolDialog):
         )
         if result.spacing_place.ready or result.width_place.ready:
             text += "\n位置可在「位置查看栏」点「查看」，在 Genesis 对应线路层显示"
-        clipboard = QApplication.clipboard()
-        if clipboard is not None:
-            clipboard.setText(text)
+        self.btn_copy.copy(text)
         self.status_label.setText("结果已复制到剪贴板")
 
     def _on_locate(self, kind: str) -> None:
@@ -661,18 +536,7 @@ class _LineCheckDialog(BaseToolDialog):
         self.run_async(lambda: self._service.locate(request), on_success=_on_ok, on_error=_on_err)
 
     def _apply_alert_style(self) -> None:
-        if self._alert_level == "danger":
-            bg, fg, border = COLORS.status_danger_bg, COLORS.status_danger_fg, COLORS.status_danger_border
-        else:
-            bg, fg, border = COLORS.status_warn_bg, COLORS.status_warn_fg, COLORS.status_warn_border
-        self.alert_banner.setStyleSheet(
-            f"QFrame#lineCheckAlert {{ background-color: {bg}; border: 1px solid {border};"
-            f" border-left: 4px solid {fg}; border-radius: {RADII.control}px; }}"
-        )
-        self.alert_label.setStyleSheet(
-            f"color: {fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
-            "background: transparent; border: none;"
-        )
+        self.alert_banner.refresh()
 
     def _style_stat_card(self, card: QFrame, value_lbl: QLabel, count_lbl: QLabel, tone: str) -> None:
         if tone == "danger":
@@ -738,74 +602,8 @@ class _LineCheckDialog(BaseToolDialog):
         self._refresh_summary()
 
 
-class LineCheckWindow:
-    """线宽线距检查窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[LineCheckContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _LineCheckDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _LineCheckDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewLineCheckService:
-    """无 Genesis 环境下的线宽线距检查预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> LineCheckContext:
-        return LineCheckContext(
-            "2P43217A0", (step or "edit").strip() or "edit",
-            ("orig", "edit", "set", "pnl"),
-            ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"),
-        )
-
-    def run(self, request: LineCheckRequest) -> LineCheckResult:
-        return LineCheckResult(
-            ok=True, step=request.step, layers=tuple(request.layers),
-            min_spacing="0.045", min_spacing_count=99,
-            min_width="0.070", min_width_count=81,
-            message=f"{request.step}：已检查 {'、'.join(request.layers)}\n"
-                    "最小线距 0.045 mm，出现 99 处\n"
-                    "最小线宽 0.070 mm（D 码 r2.754，gtl），出现 81 处\n"
-                    "最小线距取自结果窗口分类「Circuit to circuit」\n"
-                    "最小线宽取自全部线路层（gtl、gbl）的 D 码最小值：r2.754（gtl）\n"
-                    "位置查看栏已就绪：点「查看」即可在 Genesis 对应线路层显示该处\n"
-                    "各分类最小间距（mm）：Pad to pad 0.085、Pad to circuit 0.062、"
-                    "Circuit to circuit 0.045、Line to Line 0.045、Circuit to Line 0.130",
-            spacing_place=LineCheckPlace(
-                "Circuit to circuit", "gtl", "7.5498", "16.3389",
-                job="2P43217A0", step=request.step, size_mm="0.045", span_mm="0.045",
-            ),
-            width_place=LineCheckPlace(
-                "r2.754", "gtl", "6.3129", "16.8303",
-                job="2P43217A0", step=request.step, size_mm="0.070", span_mm="1.8000",
-            ),
-        )
-
-    def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
-        if not request.place.ready:
-            return LineCheckLocateResult(False, "没有可用的位置，请重新跑一次检查。")
-        step = request.step or request.place.step or "edit"
-        return LineCheckLocateResult(
-            True, f"预览模式：已在 {step} / {request.place.layer} 高亮定位，请到 Genesis 图形窗口查看")
-
-    def close_results(self, job: str = "", step: str = "") -> None:
-        return None
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        LineCheckWindow(_PreviewLineCheckService()).show()
+        from .preview import _PreviewLineCheckService
+
+        LineCheckWindow(_PreviewLineCheckService()).show_modal()

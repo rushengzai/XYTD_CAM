@@ -28,8 +28,8 @@ from .contracts import (
     AlignFrameRequest,
     AlignFrameResult,
 )
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "AlignFrameContext",
@@ -37,7 +37,6 @@ __all__ = [
     "AlignFrameRequest",
     "AlignFrameResult",
     "AlignFrameWindow",
-    "_PreviewAlignFrameService",
     "format_spec_preview",
 ]
 
@@ -66,23 +65,25 @@ def format_spec_preview(width: float, height: float, pcs: int, sample: str = "")
     return replace_spec_text(_DEFAULT_SPEC_TEMPLATE, width, height, target_pcs)
 
 
-class _AlignFrameDialog(BaseToolDialog):
+class AlignFrameWindow(BaseToolDialog):
     """模板框高度对齐、底边规格文字自动填入与顶边文字打散联动确认弹窗。"""
 
     def __init__(
         self,
         service: Any,
-        context: AlignFrameContext,
+        context: Optional[AlignFrameContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("模板框对齐", parent, version=module_version("align_frame"))
         self._service = service
-        self._context = context
+        self._context = resolved_context
         self._reloading = False
         self.step_combo = None
-        self._has_spec_layers = bool(context.spec_text_layers)
-        self._has_break_layers = bool(context.break_text_layers)
-        self._base_ready = context.ready and (not context.error_message)
+        self._has_spec_layers = bool(resolved_context.spec_text_layers)
+        self._has_break_layers = bool(resolved_context.break_text_layers)
+        self._base_ready = resolved_context.ready and (not resolved_context.error_message)
 
         self._build_layout()
         self._refresh_text_preview()
@@ -496,143 +497,13 @@ class _AlignFrameDialog(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
-class AlignFrameWindow:
-    """模板框对齐窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[AlignFrameContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _AlignFrameDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _AlignFrameDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewAlignFrameService:
-    """无 Genesis 环境下的模板框对齐预览服务。"""
-
-    def __init__(self, mode: str = "grow") -> None:
-        self._mode = mode
-
-    def load_context(self, step: Optional[str] = None) -> AlignFrameContext:
-        lines = (
-            AlignFrameLine(5, 0.0, 0.0, 350.0, False),
-            AlignFrameLine(7, 250.0, 0.0, 350.0, True),
-        )
-        steps = ("orig", "edit", "set", "pnl")
-        spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
-        break_layers = ("ct", "cb", "ym-1", "ym-2", "f01")
-        sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
-
-        mode = "missing" if step == "edit" else ("grow" if step == "pnl" else self._mode)
-        if mode == "missing":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "edit",
-                frame_layer="mk",
-                frame_layer_exists=False,
-                profile_width=120.0,
-                profile_height=80.0,
-                profile_ymin=0.0,
-                profile_ymax=80.0,
-                board_layer_count=8,
-                ready=False,
-                error_message=f"当前 Step（{step or 'edit'}）缺少 mk 图层，请先切换到 pnl 并导入模板框后再执行。",
-                steps=steps,
-            )
-        if mode == "aligned":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=250.0,
-                profile_height=350.0,
-                profile_ymin=0.0,
-                profile_ymax=350.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=0.0,
-                board_layer_count=10,
-                vertical_lines=lines,
-                ready=True,
-                already_aligned=True,
-                detected_pcs=10,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-            )
-        if mode == "shrink":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=250.0,
-                profile_height=280.0,
-                profile_ymin=0.0,
-                profile_ymax=280.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=-70.0,
-                board_layer_count=10,
-                vertical_lines=lines,
-                ready=True,
-                detected_pcs=8,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-            )
-        return AlignFrameContext(
-            job="2S43484A0",
-            step=step or "pnl",
-            frame_layer="mk",
-            frame_layer_exists=True,
-            profile_width=250.0,
-            profile_height=645.0,
-            profile_ymin=0.0,
-            profile_ymax=645.0,
-            template_height=350.0,
-            template_ymax=350.0,
-            delta_y=295.0,
-            board_layer_count=10,
-            vertical_lines=lines,
-            ready=True,
-            detected_pcs=10,
-            spec_text_layers=spec_layers,
-            break_text_layers=break_layers,
-            current_spec_sample=sample,
-            steps=steps,
-        )
-
-    def run(self, request: AlignFrameRequest) -> AlignFrameResult:
-        return AlignFrameResult(
-            ok=True,
-            delta_y=295.0,
-            stretched_lines=2,
-            message=f"预览执行成功：{request.job}/{request.step}",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
+        from .preview import _PreviewAlignFrameService
+
         mode_arg = "grow"
         for candidate in ("shrink", "aligned", "missing"):
             if f"--{candidate}" in sys.argv:
                 mode_arg = candidate
                 break
-        AlignFrameWindow(_PreviewAlignFrameService(mode_arg)).show()
+        AlignFrameWindow(_PreviewAlignFrameService(mode_arg)).show_modal()

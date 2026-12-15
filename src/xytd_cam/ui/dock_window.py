@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
+import importlib
 import os
 import sys
 import threading
 import time
 from collections import OrderedDict
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
@@ -26,30 +25,18 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
-
-from .add_mark_smt_window import AddMarkSmtWindow, _PreviewAddMarkSmtService
-from .align_frame_window import AlignFrameWindow, _PreviewAlignFrameService
 from .contracts import (
     DockLaunchResult,
     DockToolItem,
     FengbianRequest,
     GenesisConnectionStatus,
 )
-from .endhole_window import EndholeWindow, _PreviewEndholeService
-from .fengbian_window import FengbianWindow, _PreviewFengbianService
-from .gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
-from .line_check_window import LineCheckWindow, _PreviewLineCheckService
-from .liquid_theme import LiquidThemeController, get_theme_manager
-from .makedwg_window import MakeDwgWindow, _PreviewMockService
-from .netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
-from .output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
-from .output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
-from .output_gerber_window import OutputGerberWindow, _PreviewOutputGerberService
-from .output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
-from .delete_dup_hole_window import DeleteDupHoleWindow, _PreviewDeleteDupHoleService
-from .slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
-from .stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
+from .liquid_theme import (
+    LiquidThemeController,
+    get_theme_manager,
+    load_dock_prefs as _load_dock_prefs,
+    save_dock_prefs as _save_dock_prefs,
+)
 from .tokens import (
     APP_TITLE_DOCK,
     APP_VERSION,
@@ -74,40 +61,31 @@ __all__ = [
     "DockToolItem",
     "DockWindow",
     "GenesisConnectionStatus",
-    "_PreviewDockService",
 ]
 
 _EXPANDED_WIDTH = 296
 _COLLAPSED_WIDTH = 44
 _EDGE_MARGIN = 10
 
-
-def _dock_prefs_path() -> Path:
-    appdata = os.environ.get("APPDATA", "").strip()
-    if appdata:
-        return Path(appdata) / "XYTD_CAM" / "dock_prefs.json"
-    return Path.home() / ".xytd_cam_dock.json"
-
-
-def _load_dock_prefs() -> Dict[str, object]:
-    try:
-        path = _dock_prefs_path()
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
-
-
-def _save_dock_prefs(data: Dict[str, object]) -> None:
-    try:
-        path = _dock_prefs_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+_WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
+    "makedwg": (".makedwg_window", "MakeDwgWindow"),
+    "fengbian_2l": (".fengbian_window", "FengbianWindow"),
+    "fengbian_4l": (".fengbian_window", "FengbianWindow"),
+    "output_tgz": (".output_tgz_window", "OutputTgzWindow"),
+    "output_dxf": (".output_dxf_window", "OutputDxfWindow"),
+    "output_gerber": (".output_gerber_window", "OutputGerberWindow"),
+    "output_drl": (".output_drl_window", "OutputDrlWindow"),
+    "stretch_edge": (".stretch_edge_window", "StretchEdgeWindow"),
+    "align_frame": (".align_frame_window", "AlignFrameWindow"),
+    "add_mark_smt": (".add_mark_smt_window", "AddMarkSmtWindow"),
+    "endhole": (".endhole_window", "EndholeWindow"),
+    "gold_area": (".gold_area_window", "GoldAreaWindow"),
+    "slot_add_one": (".slot_add_one_window", "SlotAddOneWindow"),
+    "delete_dup_hole": (".delete_dup_hole_window", "DeleteDupHoleWindow"),
+    "line_check": (".line_check_window", "LineCheckWindow"),
+    "netlist_compare": (".netlist_compare_window", "NetlistCompareWindow"),
+}
+_WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
 
 
 class _ToolCardButton(QPushButton):
@@ -175,8 +153,8 @@ class _ToolCardButton(QPushButton):
         super().leaveEvent(event)
 
 
-class _DockWidget(QWidget):
-    """无边框贴边侧栏本体，支持折叠、左右贴边吸附、搜索与非模态多窗体调度。"""
+class DockWindow(QWidget):
+    """无边框贴边侧栏主窗口，支持折叠、左右贴边吸附、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
     launch_finished = pyqtSignal(object)
@@ -185,8 +163,10 @@ class _DockWidget(QWidget):
     def __init__(
         self,
         service: Any,
+        *,
         preview_mode: bool = False,
     ) -> None:
+        self._app = ensure_qt_app()
         super().__init__()
         self._service = service
         self._preview_mode = preview_mode
@@ -614,25 +594,17 @@ class _DockWidget(QWidget):
 
     @staticmethod
     def _window_factory(tool_id: str):
-        factories = {
-            "makedwg": MakeDwgWindow,
-            "fengbian_2l": FengbianWindow,
-            "fengbian_4l": FengbianWindow,
-            "output_tgz": OutputTgzWindow,
-            "output_dxf": OutputDxfWindow,
-            "output_gerber": OutputGerberWindow,
-            "output_drl": OutputDrlWindow,
-            "stretch_edge": StretchEdgeWindow,
-            "align_frame": AlignFrameWindow,
-            "add_mark_smt": AddMarkSmtWindow,
-            "endhole": EndholeWindow,
-            "gold_area": GoldAreaWindow,
-            "slot_add_one": SlotAddOneWindow,
-            "delete_dup_hole": DeleteDupHoleWindow,
-            "line_check": LineCheckWindow,
-            "netlist_compare": NetlistCompareWindow,
-        }
-        return factories.get(tool_id)
+        cached = _WINDOW_FACTORY_CACHE.get(tool_id)
+        if cached is not None:
+            return cached
+        spec = _WINDOW_FACTORY_SPECS.get(tool_id)
+        if spec is None:
+            return None
+        module_name, cls_name = spec
+        module = importlib.import_module(module_name, __package__)
+        factory = getattr(module, cls_name)
+        _WINDOW_FACTORY_CACHE[tool_id] = factory
+        return factory
 
     def wait_for_launches(self, timeout_ms: int = 5000) -> bool:
         """等待侧栏正在进行的工具上下文拉取完成（供单测使用）。"""
@@ -671,9 +643,17 @@ class _DockWidget(QWidget):
         def worker() -> None:
             try:
                 service = self._service.create_tool_service(tool.tool_id)
-                context = service.load_context()
-                if tool.tool_id in ("fengbian_2l", "fengbian_4l") and not getattr(context, "missing_layers", ()):
-                    res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                res = None
+                if tool.tool_id in ("fengbian_2l", "fengbian_4l"):
+                    if hasattr(service, "run_if_ready"):
+                        context, res = service.run_if_ready()
+                    else:
+                        context = service.load_context()
+                        if not getattr(context, "missing_layers", ()):
+                            res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                else:
+                    context = service.load_context()
+                if res is not None:
                     if res.ok:
                         msg = res.message or f"{context.title}已完成。"
                         self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(True, tool.tool_id, msg)))
@@ -994,63 +974,22 @@ class _DockWidget(QWidget):
         super().showEvent(event)
         if not self._brought_once:
             self._brought_once = True
-            QTimer.singleShot(0, lambda: bring_to_front(self, keep_on_top=self._pinned))
+            QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=self._pinned))
 
+    @property
+    def widget(self) -> "DockWindow":
+        """兼容历史 `DockWindow.widget` 访问方式。"""
+        return self
 
-class DockWindow:
-    """贴边侧栏主窗体封装。"""
-
-    def __init__(self, service: Any, *, preview_mode: bool = False) -> None:
-        self._app = ensure_qt_app()
-        self.widget = _DockWidget(service, preview_mode=preview_mode)
-
-    def show(self) -> int:
-        self.widget.show()
-        bring_to_front(self.widget, keep_on_top=True)
+    def run(self) -> int:
+        """显示贴边侧栏并进入 Qt 事件循环。"""
+        self.show()
+        bring_to_front(self, keep_on_top=True)
         return self._app.exec_()
-
-
-class _PreviewDockService:
-    """离线预览模式使用的模拟服务，直接复用后端 TOOLS 单一真源目录。"""
-
-    def list_tools(self) -> Tuple[DockToolItem, ...]:
-        return TOOLS
-
-    def list_groups(self) -> Tuple[str, ...]:
-        return GROUP_ORDER
-
-    def check_connection(self) -> GenesisConnectionStatus:
-        return GenesisConnectionStatus(
-            connected=True,
-            session_id="preview@local",
-            message="已连接（预览）",
-        )
-
-    def create_tool_service(self, tool_id: str) -> object:
-        services = {
-            "makedwg": _PreviewMockService,
-            "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
-            "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),
-            "output_tgz": _PreviewOutputTgzService,
-            "output_dxf": _PreviewOutputDxfService,
-            "output_gerber": _PreviewOutputGerberService,
-            "output_drl": _PreviewOutputDrlService,
-            "stretch_edge": _PreviewStretchEdgeService,
-            "align_frame": _PreviewAlignFrameService,
-            "add_mark_smt": _PreviewAddMarkSmtService,
-            "endhole": _PreviewEndholeService,
-            "gold_area": _PreviewGoldAreaService,
-            "slot_add_one": _PreviewSlotAddOneService,
-            "delete_dup_hole": _PreviewDeleteDupHoleService,
-            "line_check": _PreviewLineCheckService,
-            "netlist_compare": _PreviewNetlistCompareService,
-        }
-        factory = services.get(tool_id)
-        if factory is None:
-            raise ValueError(f"未找到预览工具：{tool_id}")
-        return factory()
 
 
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        DockWindow(_PreviewDockService(), preview_mode=True).show()
+        from .preview import _PreviewDockService
+
+        DockWindow(_PreviewDockService(), preview_mode=True).run()

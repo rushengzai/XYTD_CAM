@@ -25,12 +25,13 @@ from PyQt5.QtWidgets import (
 
 from .base_dialog import (
     BaseToolDialog,
+    LayerSelectCard,
+    LayerSelectRow,
     SegmentedControl,
     ToggleOptionRow,
-    make_checkbox_badge,
     make_layer_type_badge,
     make_scale_spin,
-    style_checkbox_badge,
+    repolish,
 )
 from .contracts import (
     LayerMeta,
@@ -39,15 +40,14 @@ from .contracts import (
     OutputDrlResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "OutputDrlContext",
     "OutputDrlRequest",
     "OutputDrlResult",
     "OutputDrlWindow",
-    "_PreviewOutputDrlService",
     "format_drill_filename",
 ]
 
@@ -62,7 +62,7 @@ def format_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) 
     return f"{base}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
-class _DrlLayerRow(QFrame):
+class _DrlLayerRow(LayerSelectRow):
     """钻带输出图层勾选行（含左侧松绿选中/悬停指示条）。"""
 
     def __init__(
@@ -72,29 +72,9 @@ class _DrlLayerRow(QFrame):
         on_toggle,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, layer.name, checked, on_toggle, "drlRow")
         self.layer = layer
-        self._checked = checked
-        self._hovered = False
-        self._on_toggle = on_toggle
-        self.setObjectName("drlRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(layer.name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
+        row = self.layout()
 
         if layer.layer_type.lower() == "drill":
             badge = QLabel("钻孔", self)
@@ -105,60 +85,23 @@ class _DrlLayerRow(QFrame):
             if badge is not None:
                 row.addWidget(badge)
 
-        self._refresh()
 
-    def set_checked(self, checked: bool) -> None:
-        if self._checked != checked:
-            self._checked = checked
-            self._refresh()
-
-    def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#drlRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_toggle(self.layer.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-
-class _OutputDrlDialog(BaseToolDialog):
+class OutputDrlWindow(BaseToolDialog):
     """钻带输出对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
 
     def __init__(
         self,
         service: Any,
-        context: OutputDrlContext,
+        context: Optional[OutputDrlContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("钻带输出", parent, version=module_version("output_drl"))
         self._service = service
-        self._context = context
+        self._context = resolved_context
         self._layers: List[LayerMeta] = [
-            item for item in context.layers if item.layer_type.lower() == "drill"
+            item for item in resolved_context.layers if item.layer_type.lower() == "drill"
         ]
         self._selected: Set[str] = set()
         self._rows: Dict[str, _DrlLayerRow] = {}
@@ -201,59 +144,26 @@ class _OutputDrlDialog(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("钻孔图层", card)
-        title.setProperty("role", "sectionTitle")
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
-        self.search_input = QLineEdit(card)
-        self.search_input.setPlaceholderText("筛选层名…")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._rebuild_layer_list)
-        filter_row.addWidget(self.search_input, 1)
-
-        for label, handler in (
-            ("全选", self._select_drill_layers),
-            ("清空", self._clear_selection),
-        ):
-            btn = QPushButton(label, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            filter_row.addWidget(btn)
-            self._quick_btns.append(btn)
-        layout.addLayout(filter_row)
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "钻孔图层",
+            (
+                ("全选", self._select_drill_layers),
+                ("清空", self._clear_selection),
+            ),
+            enable_search=True,
+            empty="未匹配到符合条件的钻孔图层",
+        )
+        self.count_label = card.count
+        self.search_input = card.search
+        self._quick_btns = list(card.buttons)
+        self.layer_list = card.layers
+        self.empty_label = card.empty
 
         self.dedup_hint = QLabel("导出前只对已勾选的钻孔层，在 edit、pnl 各执行一次删除重孔（不可撤销）", card)
         self.dedup_hint.setProperty("role", "muted")
         self.dedup_hint.setWordWrap(True)
-        layout.addWidget(self.dedup_hint)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("未匹配到符合条件的钻孔图层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
+        card.insert_hint(self.dedup_hint)
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -386,28 +296,20 @@ class _OutputDrlDialog(BaseToolDialog):
         self.preview_label.setText("\n".join(names))
 
     def _rebuild_layer_list(self) -> None:
-        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._rows.clear()
         if not self._layers:
+            self.layer_list.clear()
+            self._rows.clear()
+            self._layer_card.items = []
             self.layer_list.setVisible(False)
             self.empty_label.setText("当前工单未检测到钻孔属性图层")
             self.empty_label.setVisible(True)
             self._update_count()
             return
-        for layer in self._layers:
-            if kw and kw not in layer.name.lower():
-                continue
-            row = _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list)
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[layer.name] = row
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
         self.empty_label.setText("未匹配到符合条件的钻孔图层")
-        self.empty_label.setVisible(not has_rows)
+        self._rows = self._layer_card.populate(
+            self._layers,
+            lambda layer: _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list),
+        )
         self._update_count()
 
     def _toggle_select(self, name: str) -> None:
@@ -451,9 +353,7 @@ class _OutputDrlDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
+        repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
@@ -535,64 +435,8 @@ class _OutputDrlDialog(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
-class OutputDrlWindow:
-    """钻带输出窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[OutputDrlContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _OutputDrlDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _OutputDrlDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewOutputDrlService:
-    """无 Genesis 环境下的钻带输出预览服务。"""
-
-    def load_context(self) -> OutputDrlContext:
-        layers = (
-            LayerMeta("f01", "board", "drill", "none"),
-            LayerMeta("pth", "board", "drill", "none"),
-            LayerMeta("npth", "board", "drill", "none"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-        )
-        return OutputDrlContext(
-            job="4s43456a0",
-            step="pnl",
-            steps=("edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/4S43456A0/4S43456A0_DRILL/",
-            default_machine="lt_excellon",
-        )
-
-    def run(self, request: OutputDrlRequest) -> OutputDrlResult:
-        files = tuple(
-            format_drill_filename(request.job, layer, request.x_scale, request.y_scale)
-            for layer in request.layers
-        )
-        return OutputDrlResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        OutputDrlWindow(_PreviewOutputDrlService()).show()
+        from .preview import _PreviewOutputDrlService
+
+        OutputDrlWindow(_PreviewOutputDrlService()).show_modal()

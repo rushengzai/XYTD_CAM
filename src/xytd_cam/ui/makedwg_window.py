@@ -24,9 +24,10 @@ from PyQt5.QtWidgets import (
 
 from .base_dialog import (
     BaseToolDialog,
-    make_checkbox_badge,
+    LayerSelectCard,
+    LayerSelectRow,
     make_layer_type_badge,
-    style_checkbox_badge,
+    repolish,
 )
 from .contracts import (
     LayerMeta,
@@ -37,8 +38,8 @@ from .contracts import (
     MakeDwgResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import APP_TITLE_MAKEDWG, BRAND_NAME, COLORS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import APP_TITLE_MAKEDWG, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "LayerMeta",
@@ -46,11 +47,10 @@ __all__ = [
     "MakeDwgRequest",
     "MakeDwgResult",
     "MakeDwgWindow",
-    "_PreviewMockService",
 ]
 
 
-class _LayerRowWidget(QFrame):
+class _LayerRowWidget(LayerSelectRow):
     """单行图层勾选控件（含左侧松绿选中/悬停激活竖条）。"""
 
     def __init__(
@@ -60,29 +60,9 @@ class _LayerRowWidget(QFrame):
         on_toggle,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, layer.name, checked, on_toggle, "layerRow")
         self.layer = layer
-        self._checked = checked
-        self._hovered = False
-        self._on_toggle = on_toggle
-        self.setObjectName("layerRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_label = QLabel(layer.name, self)
-        name_label.setProperty("role", "mono")
-        name_label.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_label, 1)
+        row = self.layout()
 
         if layer.context.lower() == "board":
             b = QLabel("板层", self)
@@ -96,59 +76,25 @@ class _LayerRowWidget(QFrame):
             m.setProperty("badge", "mirror")
             row.addWidget(m)
 
-        self._refresh_visual()
-
-    def set_checked(self, checked: bool) -> None:
-        if self._checked != checked:
-            self._checked = checked
-            self._refresh_visual()
-
     def _refresh_visual(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#layerRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh_visual()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh_visual()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_toggle(self.layer.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
+        self._refresh()
 
 
-class _MakeDwgDialog(BaseToolDialog):
+class MakeDwgWindow(BaseToolDialog):
     """跑单体图对话框：清爽单栏、默认 0 选中、快捷一键勾层。"""
 
     def __init__(
         self,
         service: Any,
-        context: MakeDwgContext,
+        context: Optional[MakeDwgContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__(APP_TITLE_MAKEDWG, parent, version=module_version("makedwg"))
         self._service = service
-        self._context = context
-        self._layers: List[LayerMeta] = list(context.layers)
+        self._context = resolved_context
+        self._layers: List[LayerMeta] = list(resolved_context.layers)
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
         self._filter_btns: List[QPushButton] = []
@@ -224,77 +170,29 @@ class _MakeDwgDialog(BaseToolDialog):
         return self.export_panel
 
     def _build_layers_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top_row = QHBoxLayout()
-        title = QLabel("选择输出图层", card)
-        title.setProperty("role", "sectionTitle")
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top_row.addWidget(title)
-        top_row.addStretch(1)
-        top_row.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top_row)
-
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
-        self.search_input = QLineEdit(card)
-        self.search_input.setPlaceholderText("筛选层名…")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._rebuild_layer_list)
-        filter_row.addWidget(self.search_input, 1)
-
-        for text, handler in (
-            ("线路", self._select_signal_layers),
-            ("板层", self._select_board_layers),
-            ("清空", self._clear_selection),
-        ):
-            btn = QPushButton(text, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            filter_row.addWidget(btn)
-            self._filter_btns.append(btn)
-        layout.addLayout(filter_row)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("未匹配到符合条件的图层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "选择输出图层",
+            (
+                ("线路", self._select_signal_layers),
+                ("板层", self._select_board_layers),
+                ("清空", self._clear_selection),
+            ),
+            enable_search=True,
+            empty="未匹配到符合条件的图层",
+        )
+        self.count_label = card.count
+        self.search_input = card.search
+        self._filter_btns = card.buttons
+        self.layer_list = card.layers
+        self.empty_label = card.empty
         return card
 
     def _rebuild_layer_list(self) -> None:
-        keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._row_widgets.clear()
-
-        for layer in self._layers:
-            if keyword and keyword not in layer.name.lower():
-                continue
-            row_widget = _LayerRowWidget(
-                layer, layer.name in self._selected, self._toggle_layer, self.layer_list
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row_widget.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row_widget)
-            self._row_widgets[layer.name] = row_widget
-
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setVisible(not has_rows)
+        self._row_widgets = self._layer_card.populate(
+            self._layers,
+            lambda layer: _LayerRowWidget(layer, layer.name in self._selected, self._toggle_layer, self.layer_list),
+        )
         self._update_count_state()
 
     def on_theme_changed(self, _theme: str) -> None:
@@ -336,9 +234,7 @@ class _MakeDwgDialog(BaseToolDialog):
     def _update_count_state(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
+        repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
@@ -499,81 +395,8 @@ class _MakeDwgDialog(BaseToolDialog):
         self.run_async(lambda: self._service.export_dwg(req), on_success=_on_ok, on_error=_on_err)
 
 
-class MakeDwgWindow:
-    """跑单体图窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[MakeDwgContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _MakeDwgDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _MakeDwgDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewMockService:
-    """无 Genesis 环境下的本地预览模拟服务。"""
-
-    def load_context(self) -> MakeDwgContext:
-        return MakeDwgContext(
-            job="XYTD-2026-0088",
-            step="edit",
-            layers=(
-                LayerMeta("gbl", "board", "signal", "bottom"),
-                LayerMeta("steel", "misc", "document", "none"),
-                LayerMeta("gto", "board", "silk_screen", "top"),
-                LayerMeta("cb", "board", "solder_mask", "bottom"),
-                LayerMeta("gtl", "board", "signal", "top"),
-                LayerMeta("ym-2", "board", "solder_mask", "bottom"),
-                LayerMeta("gbs", "board", "solder_mask", "bottom"),
-                LayerMeta("tape", "misc", "document", "none"),
-                LayerMeta("ly2", "board", "solder_mask", "bottom"),
-                LayerMeta("drl", "board", "drill", "none"),
-                LayerMeta("gko", "board", "rout", "none"),
-                LayerMeta("ct", "board", "solder_mask", "top"),
-                LayerMeta("gts", "board", "solder_mask", "top"),
-                LayerMeta("gbo", "board", "silk_screen", "bottom"),
-                LayerMeta("l2", "board", "signal", "inner"),
-                LayerMeta("ly1", "board", "solder_mask", "top"),
-                LayerMeta("ym-1", "board", "solder_mask", "top"),
-                LayerMeta("fr4-b", "misc", "signal", "bottom"),
-            ),
-            steps=("orig", "edit", "set", "pnl"),
-        )
-
-    def run(self, request: MakeDwgRequest) -> MakeDwgResult:
-        return MakeDwgResult(
-            ok=True,
-            output_layer=f"{request.step}-dwg",
-            processed_layers=request.selected_layers,
-            message="预览生成完成",
-        )
-
-    def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
-        base = request.output_dir.rstrip("/\\")
-        dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
-        dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
-        return MakeDwgExportResult(
-            ok=True,
-            output_dir=dst_dir,
-            exported_file=dst_file,
-            sorted_paths=(dst_file,),
-            message="预览导出完成",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        MakeDwgWindow(_PreviewMockService()).show()
+        from .preview import _PreviewMockService
+
+        MakeDwgWindow(_PreviewMockService()).show_modal()

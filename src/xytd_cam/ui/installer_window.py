@@ -30,15 +30,14 @@ from .contracts import (
     InstallResult,
     InstallerContext,
 )
-from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
-from .window_utils import bring_to_front, ensure_qt_app, load_logo_pixmap
+from .tokens import COLORS, FONTS, RADII, SPACING
+from .window_utils import ensure_qt_app, load_logo_pixmap
 
 __all__ = [
     "InstallRequest",
     "InstallResult",
     "InstallerContext",
     "InstallerWindow",
-    "_PreviewInstallerService",
 ]
 
 
@@ -80,18 +79,20 @@ class _InstallWorker(QThread):
         self.finished_result.emit(result)
 
 
-class _InstallerDialog(BaseToolDialog):
+class InstallerWindow(BaseToolDialog):
     """一键安装 / 升级 / 卸载向导对话框。"""
 
     def __init__(
         self,
         service: Any,
-        context: InstallerContext,
+        context: Optional[InstallerContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(f"{context.app_name} 安装程序", parent)
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
+        super().__init__(f"{resolved_context.app_name} 安装程序", parent)
         self._service = service
-        self._context = context
+        self._context = resolved_context
         self._worker: Optional[_InstallWorker] = None
         self._genesis_valid = False
         self._install_valid = False
@@ -418,72 +419,8 @@ class _InstallerDialog(BaseToolDialog):
             self._start_worker(uninstall=True)
 
 
-class InstallerWindow:
-    """一键安装向导窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[InstallerContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _InstallerDialog(self._service, self._context, parent=parent)
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewInstallerService:
-    """无载荷环境下的安装向导离线预览服务。"""
-
-    def load_context(self) -> InstallerContext:
-        return InstallerContext(
-            app_name="鑫盈通达 CAM",
-            version=APP_VERSION,
-            default_install_dir="D:/XYTD_CAM",
-            detected_genesis_dir="C:/genesis",
-            detected_genesis_dirs=("C:/genesis",),
-            hotkey="F10",
-            existing_f10_script="",
-            already_installed=False,
-        )
-
-    def inspect_genesis_dir(self, genesis_dir: str) -> Tuple[bool, str]:
-        if not genesis_dir:
-            return False, "请选择包含 sys 子目录的 Genesis 根目录。"
-        return True, f"已检测到 Genesis 目录：{genesis_dir}/sys"
-
-    def install(self, request: InstallRequest, on_progress=None) -> InstallResult:
-        if on_progress:
-            on_progress(35, "预览：正在解压运行套件…")
-            on_progress(75, "预览：正在写入 xytd_dock.csh 与 F10 绑定…")
-            on_progress(100, "预览：安装完成")
-        return InstallResult(
-            ok=True,
-            install_dir=request.install_dir,
-            genesis_dir=request.genesis_dir,
-            csh_path=f"{request.genesis_dir}/sys/scripts/xytd_dock.csh",
-            bindings_path=f"{request.genesis_dir}/sys/bindings",
-            message="预览安装完成",
-        )
-
-    def uninstall(self, request: InstallRequest, on_progress=None) -> InstallResult:
-        if on_progress:
-            on_progress(50, "预览：正在还原 F10 绑定…")
-            on_progress(100, "预览：卸载完成")
-        return InstallResult(
-            ok=True,
-            install_dir=request.install_dir,
-            genesis_dir=request.genesis_dir,
-            message="预览卸载完成",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        InstallerWindow(_PreviewInstallerService()).show()
+        from .preview import _PreviewInstallerService
+
+        InstallerWindow(_PreviewInstallerService()).show_modal()

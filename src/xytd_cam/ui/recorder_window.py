@@ -25,7 +25,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog
+from .base_dialog import BaseToolDialog, repolish
 from .contracts import (
     RecorderContext,
     RecorderExportRequest,
@@ -33,8 +33,8 @@ from .contracts import (
     RecorderNote,
     RecorderSnapshot,
 )
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
-from .window_utils import bring_to_front, ensure_qt_app, load_logo_pixmap, set_window_topmost
+from .tokens import COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
+from .window_utils import ensure_qt_app, load_logo_pixmap, set_window_topmost
 
 __all__ = [
     "RecorderContext",
@@ -43,7 +43,6 @@ __all__ = [
     "RecorderNote",
     "RecorderSnapshot",
     "RecorderWindow",
-    "_PreviewRecorderService",
 ]
 
 
@@ -56,25 +55,27 @@ def _format_duration(seconds: int) -> str:
     return f"{mins:02d}:{rem:02d}"
 
 
-class _RecorderDialog(BaseToolDialog):
+class RecorderWindow(BaseToolDialog):
     """Genesis 操作与需求采集向导：点开始 → 演示操作 → 点停止并打包。"""
 
     def __init__(
         self,
         service: Any,
-        context: RecorderContext,
+        context: Optional[RecorderContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("Genesis 需求采集器", parent, version=RECORDER_VERSION)
         self._service = service
-        self._context = context
+        self._context = resolved_context
         self._recording = False
-        self._log_dir_valid = context.log_dir_valid
+        self._log_dir_valid = resolved_context.log_dir_valid
         self._log_dir_warning = False
-        self._default_log_dir = context.default_log_dir
-        self._log_dir = context.default_log_dir
-        self._output_dir = context.default_output_dir
-        self._log_editor_expanded = (not context.log_dir_valid) or (context.detected_log_count == 0)
+        self._default_log_dir = resolved_context.default_log_dir
+        self._log_dir = resolved_context.default_log_dir
+        self._output_dir = resolved_context.default_output_dir
+        self._log_editor_expanded = (not resolved_context.log_dir_valid) or (resolved_context.detected_log_count == 0)
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(800)
@@ -353,9 +354,7 @@ class _RecorderDialog(BaseToolDialog):
         else:
             self.state_badge.setText("待开始")
             self.state_badge.setStyleSheet("")
-            self.state_badge.setProperty("badge", "neutral")
-            self.state_badge.style().unpolish(self.state_badge)
-            self.state_badge.style().polish(self.state_badge)
+            repolish(self.state_badge, badge="neutral")
 
         self.note_input.setEnabled(snap.recording and not self._busy)
         self.btn_add_note.setEnabled(snap.recording and not self._busy)
@@ -534,96 +533,8 @@ class _RecorderDialog(BaseToolDialog):
         super().closeEvent(event)
 
 
-class RecorderWindow:
-    """Genesis 需求采集器窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[RecorderContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _RecorderDialog(self._service, self._context, parent=parent)
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewRecorderService:
-    """无 Genesis 环境下的需求采集器离线预览服务。"""
-
-    def __init__(self) -> None:
-        self._started_at: float = 0.0
-        self._notes: List[RecorderNote] = []
-
-    def load_context(self) -> RecorderContext:
-        desktop = (Path.home() / "Desktop").as_posix()
-        return RecorderContext(
-            default_log_dir="C:/tmp",
-            default_output_dir=desktop,
-            detected_log_count=2,
-            log_dir_valid=True,
-            status_message="预览模式 · 已检测到 2 份 Genesis 日志",
-        )
-
-    def inspect_log_dir(self, log_dir: str) -> Tuple[bool, str]:
-        if not log_dir:
-            return False, "请指定 Genesis 日志目录（默认 C:/tmp）。"
-        return True, f"已就绪：监听 {log_dir}/log-genflex*"
-
-    def start_recording(self, log_dir: str) -> None:
-        self._started_at = time.monotonic()
-        self._notes = []
-
-    def poll_snapshot(self) -> RecorderSnapshot:
-        elapsed = int(time.monotonic() - self._started_at) if self._started_at else 0
-        cmds = (
-            "open_entity,job=2s43462a0,type=step,name=edit,iconic=no",
-            "affected_layer,name=gtl,mode=single,affected=yes",
-            "dfm_teardrop,min_pad=0.3,length=0.5",
-        )
-        return RecorderSnapshot(
-            recording=bool(self._started_at),
-            elapsed_seconds=elapsed,
-            command_count=elapsed + 5,
-            clean_command_count=min(elapsed + 3, 18),
-            note_count=len(self._notes),
-            active_jobs=("2s43462a0",),
-            recent_commands=cmds,
-        )
-
-    def add_note(self, text: str) -> RecorderNote:
-        elapsed = int(time.monotonic() - self._started_at) if self._started_at else 0
-        note = RecorderNote("15:40:00", elapsed, text)
-        self._notes.append(note)
-        return note
-
-    def stop_and_export(self, request: RecorderExportRequest) -> RecorderExportResult:
-        self._started_at = 0.0
-        name = request.feature_name or "未命名需求"
-        zip_path = f"{request.output_dir.rstrip('/')}/需求采集_{name}_20261207_154000.zip"
-        return RecorderExportResult(
-            ok=True,
-            zip_path=zip_path,
-            output_dir=request.output_dir,
-            command_count=12,
-            clean_command_count=8,
-            note_count=len(self._notes),
-            jobs=("2s43462a0",),
-            steps=("edit",),
-            message="预览导出完成",
-        )
-
-    def cancel_recording(self) -> None:
-        self._started_at = 0.0
-        self._notes = []
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        RecorderWindow(_PreviewRecorderService()).show()
+        from .preview import _PreviewRecorderService
+
+        RecorderWindow(_PreviewRecorderService()).show_modal()

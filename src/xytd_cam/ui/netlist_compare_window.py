@@ -22,16 +22,15 @@ from xytd_cam.ui.contracts import (
     NetlistCompareResult,
 )
 from xytd_cam.ui.tokens import COLORS, FONTS, SPACING, module_version
-from xytd_cam.ui.window_utils import bring_to_front, ensure_qt_app
+from xytd_cam.ui.window_utils import ensure_qt_app
 
-from .base_dialog import BaseToolDialog, make_help_badge
+from .base_dialog import BaseToolDialog, make_help_badge, repolish
 
 __all__ = [
     "NetlistCompareContext",
     "NetlistCompareRequest",
     "NetlistCompareResult",
     "NetlistCompareWindow",
-    "_PreviewNetlistCompareService",
 ]
 
 _RULE_TOOLTIP = (
@@ -40,18 +39,20 @@ _RULE_TOOLTIP = (
 )
 
 
-class _NetlistCompareDialog(BaseToolDialog):
+class NetlistCompareWindow(BaseToolDialog):
     """网络对比对话框：检测 orig/edit 就绪态并一键打开 Genesis 对比窗口。"""
 
     def __init__(
         self,
         service: Any,
-        context: NetlistCompareContext,
+        context: Optional[NetlistCompareContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("网络对比", parent, version=module_version("netlist_compare"))
         self._service = service
-        self._context = context
+        self._context = resolved_context
 
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -60,7 +61,7 @@ class _NetlistCompareDialog(BaseToolDialog):
         header, _ = self._build_header_card(
             "网络对比",
             "orig ↔ edit",
-            context.job,
+            resolved_context.job,
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
@@ -109,9 +110,7 @@ class _NetlistCompareDialog(BaseToolDialog):
 
     def _set_step_badge(self, badge: QLabel, name: str, ok: bool) -> None:
         badge.setText(f"{name} · 就绪" if ok else f"{name} · 缺失")
-        badge.setProperty("badge", "board" if ok else "danger")
-        badge.style().unpolish(badge)
-        badge.style().polish(badge)
+        repolish(badge, badge="board" if ok else "danger")
 
     def _refresh_state(self) -> None:
         missing_set = {item.strip().lower() for item in self._context.missing_steps}
@@ -191,40 +190,8 @@ class _NetlistCompareDialog(BaseToolDialog):
         self._refresh_state()
 
 
-class NetlistCompareWindow:
-    """网络对比窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[NetlistCompareContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _NetlistCompareDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _NetlistCompareDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewNetlistCompareService:
-    """无 Genesis 环境下的网络对比预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
-        return NetlistCompareContext("2P43217A0", step or "edit", ("orig", "edit"))
-
-    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
-        return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        NetlistCompareWindow(_PreviewNetlistCompareService()).show()
+        from .preview import _PreviewNetlistCompareService
+
+        NetlistCompareWindow(_PreviewNetlistCompareService()).show_modal()

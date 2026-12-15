@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional
+from functools import lru_cache
+from typing import Dict, Optional, Tuple
 
 THEME_LIGHT = "light"
 THEME_DARK = "dark"
@@ -179,22 +180,22 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V2.4"
+APP_VERSION = "V2.5"
 RECORDER_VERSION = "V1.5"
 MODULE_VERSIONS = {
     "makedwg": "V1.11",
     "output_tgz": "V1.6",
     "output_dxf": "V1.11",
-    "output_gerber": "V2.1",
+    "output_gerber": "V2.2",
     "output_drl": "V1.11",
-    "fengbian_2l": "V1.5",
-    "fengbian_4l": "V1.5",
+    "fengbian_2l": "V1.6",
+    "fengbian_4l": "V1.6",
     "align_frame": "V1.9",
     "add_mark_smt": "V1.8",
     "stretch_edge": "V1.6",
-    "endhole": "V1.8",
+    "endhole": "V1.9",
     "gold_area": "V1.12",
-    "slot_add_one": "V1.3",
+    "slot_add_one": "V1.4",
     "delete_dup_hole": "V1.7",
     "line_check": "V1.14",
     "netlist_compare": "V1.4",
@@ -212,10 +213,21 @@ def build_app_stylesheet(
     theme: Optional[str] = None,
 ) -> str:
     """生成全局精密工作台 QSS（支持护眼松绿浅色与暗夜松林深色双主题），所有色彩、圆角、字号均源自 Token。"""
+    resolved_theme = get_active_theme() if theme is None else normalize_theme(theme)
+    arrow_items = tuple(sorted((arrows or {}).items()))
+    return _build_app_stylesheet_cached(float(scale), resolved_theme, arrow_items)
+
+
+@lru_cache(maxsize=16)
+def _build_app_stylesheet_cached(
+    scale: float,
+    theme: str,
+    arrow_items: Tuple[Tuple[str, str], ...],
+) -> str:
     c = get_theme_colors(theme)
     r = RADII
     f = FONTS
-    arr = arrows or {}
+    arr = dict(arrow_items)
 
     def px(value: int) -> int:
         return max(1, int(round(value * scale)))

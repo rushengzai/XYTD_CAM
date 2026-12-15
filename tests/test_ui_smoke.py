@@ -12,15 +12,15 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xytd_cam.modules.dock import TOOLS
-from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow, _PreviewAddMarkSmtService
+from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import (
     AlignFrameWindow,
-    _PreviewAlignFrameService,
     format_spec_preview,
 )
 from xytd_cam.ui.base_dialog import (
     LAYER_NAME_BADGES,
     AnimatedSwitch,
+    LayerSelectCard,
     SegmentedControl,
     ToggleOptionRow,
     build_error_dialog,
@@ -31,6 +31,10 @@ from xytd_cam.ui.base_dialog import (
 )
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
+    EndholeContext,
+    FengbianContext,
+    FengbianLayerStatus,
+    FengbianResult,
     GerberLayerOption,
     GoldAreaContext,
     GoldAreaRequest,
@@ -45,43 +49,75 @@ from xytd_cam.ui.contracts import (
     OutputGerberContext,
     OutputGerberRequest,
     OutputGerberResult,
+    SlotAddOneContext,
+    SlotLayerInfo,
+    SlotTool,
 )
 from xytd_cam.ui.dock_window import (
     DockWindow,
-    _PreviewDockService,
     _load_dock_prefs,
     _save_dock_prefs,
 )
-from xytd_cam.ui.endhole_window import EndholeWindow, _PreviewEndholeService
-from xytd_cam.ui.fengbian_window import FengbianWindow, _PreviewFengbianService
+from xytd_cam.ui.endhole_window import EndholeWindow
+from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QMessageBox
 
-from xytd_cam.ui.delete_dup_hole_window import (
-    DeleteDupHoleWindow,
-    _PreviewDeleteDupHoleService,
-)
-from xytd_cam.ui.line_check_window import (
-    LineCheckWindow,
-    _PreviewLineCheckService,
-)
-from xytd_cam.ui.gold_area_window import GoldAreaWindow, _PreviewGoldAreaService
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow, _PreviewNetlistCompareService
-from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow, _PreviewSlotAddOneService
-from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
-from xytd_cam.ui.makedwg_window import MakeDwgWindow, _PreviewMockService
-from xytd_cam.ui.output_drl_window import OutputDrlWindow, _PreviewOutputDrlService
-from xytd_cam.ui.output_dxf_window import OutputDxfWindow, _PreviewOutputDxfService
+from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.line_check_window import LineCheckWindow
+from xytd_cam.ui.gold_area_window import GoldAreaWindow
+from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
+from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+from xytd_cam.ui.installer_window import InstallerWindow
+from xytd_cam.ui.makedwg_window import MakeDwgWindow
+from xytd_cam.ui.output_drl_window import OutputDrlWindow
+from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import (
     COMMON_SCALE_X,
     COMMON_SCALE_Y,
     OutputGerberWindow,
-    _PreviewOutputGerberService,
 )
-from xytd_cam.ui.output_tgz_window import OutputTgzWindow, _PreviewOutputTgzService
-from xytd_cam.ui.recorder_window import RecorderWindow, _PreviewRecorderService
-from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow, _PreviewStretchEdgeService
-from xytd_cam.ui.tokens import APP_VERSION, MODULE_VERSIONS, RECORDER_VERSION, module_version
-from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
+from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.preview import (
+    _PreviewAddMarkSmtService,
+    _PreviewAlignFrameService,
+    _PreviewDeleteDupHoleService,
+    _PreviewDockService,
+    _PreviewEndholeService,
+    _PreviewFengbianService,
+    _PreviewGoldAreaService,
+    _PreviewInstallerService,
+    _PreviewLineCheckService,
+    _PreviewMockService,
+    _PreviewNetlistCompareService,
+    _PreviewOutputDrlService,
+    _PreviewOutputDxfService,
+    _PreviewOutputGerberService,
+    _PreviewOutputTgzService,
+    _PreviewRecorderService,
+    _PreviewSlotAddOneService,
+    _PreviewStretchEdgeService,
+)
+from xytd_cam.ui.recorder_window import RecorderWindow
+from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
+from xytd_cam.ui.tokens import (
+    APP_VERSION,
+    MODULE_VERSIONS,
+    RECORDER_VERSION,
+    _build_app_stylesheet_cached,
+    build_app_stylesheet,
+    module_version,
+)
+from xytd_cam.ui.window_utils import (
+    _cached_logo_pixmap,
+    _cached_vector_icon,
+    _cached_vector_pixmap,
+    ensure_qss_arrow_icons,
+    ensure_qt_app,
+    load_logo_pixmap,
+    make_vector_icon,
+    render_vector_pixmap,
+    single_instance_guard,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -313,7 +349,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg.layer_list.count(), len(expected_order))
 
         dlg.search_input.setText("fr4")
-        self.assertEqual(dlg.layer_list.count(), 1)
+        visible_items = [
+            dlg.layer_list.item(i) for i in range(dlg.layer_list.count()) if not dlg.layer_list.item(i).isHidden()
+        ]
+        self.assertEqual(len(visible_items), 1)
         dlg._toggle_layer("fr4-b")
         dlg.search_input.setText("")
         dlg._toggle_layer("gtl")
@@ -1204,6 +1243,179 @@ class UiSmokeTests(unittest.TestCase):
         dlg.close()
         self.assertTrue(closed.wait(timeout=2.0))
         self.assertEqual(recorded["close"], [("1S43579A0", "edit")])
+
+    def test_dock_fengbian_prefers_single_rpc_run_if_ready(self):
+        calls = []
+
+        class _SingleRpcFengbian:
+            def load_context(self):
+                calls.append("load_context")
+                raise AssertionError("应优先走 run_if_ready 单次 RPC")
+
+            def run(self, _req):
+                calls.append("run")
+                raise AssertionError("应优先走 run_if_ready 单次 RPC")
+
+            def run_if_ready(self):
+                calls.append("run_if_ready")
+                ctx = FengbianContext(
+                    "2S43456A0",
+                    "PNL",
+                    "2l",
+                    "2 层封边",
+                    (
+                        FengbianLayerStatus("t", "t++", "gtl", True, True),
+                        FengbianLayerStatus("b", "b++", "gbl", True, True),
+                    ),
+                )
+                return ctx, FengbianResult(True, "2l", ("gtl", "gbl"), "单次 RPC 封边完成")
+
+        class _DockSvc(_PreviewDockService):
+            def create_tool_service(self, tool_id: str) -> object:
+                if tool_id == "fengbian_2l":
+                    return _SingleRpcFengbian()
+                return super().create_tool_service(tool_id)
+
+        dock = self._track(DockWindow(_DockSvc(), preview_mode=True))
+        tool = next(t for t in TOOLS if t.tool_id == "fengbian_2l")
+        dock.widget._on_click_tool(tool)
+        self.assertTrue(dock.widget.wait_for_launches())
+        self.assertEqual(calls, ["run_if_ready"])
+        self.assertIn("单次 RPC 封边完成", dock.widget.feedback_label.text())
+
+    def test_endhole_prefetched_tools_cache_and_header_refresh_reloads_job_and_layers(self):
+        load_tools_calls = []
+        contexts = [
+            EndholeContext(
+                "JOB_A",
+                "pnl",
+                ("edit", "pnl"),
+                (LayerMeta("f01", "board", "drill", "none"), LayerMeta("gtl", "board", "signal", "top")),
+                tools_by_layer=(("f01", (300.0, 500.0)),),
+            ),
+            EndholeContext(
+                "JOB_B",
+                "pnl",
+                ("orig", "pnl"),
+                (LayerMeta("f02", "board", "drill", "none"),),
+                tools_by_layer=(("f02", (400.0, 800.0, 1200.0)),),
+            ),
+        ]
+
+        class _EndholeSvc:
+            def __init__(self):
+                self._idx = 0
+
+            def load_context(self):
+                ctx = contexts[min(self._idx, len(contexts) - 1)]
+                self._idx += 1
+                return ctx
+
+            def load_tools(self, job, step, layer):
+                load_tools_calls.append((job, step, layer))
+                return (500.0,)
+
+            def apply(self, req):
+                raise AssertionError("not called")
+
+        win = self._track(EndholeWindow(_EndholeSvc()))
+        dlg = win.dialog
+        # 首次点选 f01 直接命中预取缓存，零 load_tools RPC
+        dlg._on_select_layer("f01")
+        self.assertEqual(load_tools_calls, [])
+        self.assertEqual(dlg.tool_count_badge.text(), "共 2 把刀")
+
+        # 点顶栏刷新后应重读新工单与新钻孔层列表
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._header_job_badge.text(), "JOB: JOB_B")
+        self.assertEqual([item.name for item in dlg._layers], ["f02"])
+        self.assertEqual(dlg._selected_layer, "")
+        dlg._on_select_layer("f02")
+        self.assertEqual(load_tools_calls, [])
+        self.assertEqual(dlg.tool_count_badge.text(), "共 3 把刀")
+
+    def test_slot_add_one_prefetched_tools_skips_redundant_load_tools_rpc(self):
+        load_tools_calls = []
+
+        class _SlotSvc:
+            def load_context(self, step=None):
+                layers = (SlotLayerInfo("f01", 2, 1), SlotLayerInfo("1.txt", 1, 0))
+                tables = (
+                    ("f01", (SlotTool(1, "hole", 200, 200), SlotTool(2, "slot", 500, 500, 501))),
+                    ("1.txt", (SlotTool(1, "hole", 0, 200),)),
+                )
+                return SlotAddOneContext(
+                    "2P43217A0", step or "edit", ("edit", "pnl"), layers, ("f01",), tools_by_layer=tables
+                )
+
+            def load_tools(self, job, step, layer):
+                load_tools_calls.append((job, step, layer))
+                return ()
+
+            def apply(self, req):
+                raise AssertionError("not called")
+
+        win = self._track(SlotAddOneWindow(_SlotSvc()))
+        dlg = win.dialog
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(load_tools_calls, [])
+        self.assertIn("f01", dlg.preview_badge.text())
+        dlg._on_toggle_layer("1.txt")
+        self.assertEqual(load_tools_calls, [])
+        self.assertIn("1.txt", dlg.preview_badge.text())
+
+    def test_output_gerber_busy_locks_common_scale_button(self):
+        win = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
+        dlg = win.dialog
+        self.assertTrue(dlg.btn_common_scale.isEnabled())
+        dlg._set_busy(True, "导出中…")
+        self.assertFalse(dlg.btn_common_scale.isEnabled())
+        dlg._set_busy(False, "")
+        self.assertTrue(dlg.btn_common_scale.isEnabled())
+
+    def test_ui_caches_hit_for_stylesheet_vector_icons_and_logo(self):
+        _build_app_stylesheet_cached.cache_clear()
+        _cached_vector_pixmap.cache_clear()
+        _cached_vector_icon.cache_clear()
+        _cached_logo_pixmap.cache_clear()
+
+        arrows = ensure_qss_arrow_icons("light")
+        css1 = build_app_stylesheet(1.0, arrows=arrows, theme="light")
+        css2 = build_app_stylesheet(1.0, arrows=arrows, theme="light")
+        self.assertEqual(css1, css2)
+        self.assertEqual(_build_app_stylesheet_cached.cache_info().hits, 1)
+
+        p1 = render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2, dpr=1.0)
+        p2 = render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2, dpr=1.0)
+        self.assertFalse(p1.isNull())
+        self.assertEqual(p1.size(), p2.size())
+        self.assertGreaterEqual(_cached_vector_pixmap.cache_info().hits, 1)
+
+        i1 = make_vector_icon("pin", 15, color="#1F6E43", active_color="#175835")
+        i2 = make_vector_icon("pin", 15, color="#1F6E43", active_color="#175835")
+        self.assertFalse(i1.isNull())
+        self.assertFalse(i2.isNull())
+        self.assertGreaterEqual(_cached_vector_icon.cache_info().hits, 1)
+
+        l1 = load_logo_pixmap(28)
+        l2 = load_logo_pixmap(28)
+        self.assertIsNotNone(l1)
+        self.assertIsNotNone(l2)
+        self.assertGreaterEqual(_cached_logo_pixmap.cache_info().hits, 1)
+
+    def test_layer_select_card_without_search_and_single_instance_guard_non_win32(self):
+        card = LayerSelectCard(None, "无搜索选层卡", empty="暂无层")
+        self.assertIsNone(card.search)
+        rows = card.populate(("f01", "pth"), lambda name: QMessageBox(card))
+        self.assertEqual(set(rows.keys()), {"f01", "pth"})
+        card.set_enabled(False)
+        self.assertFalse(card.layers.isEnabled())
+        card.close()
+
+        with mock.patch("xytd_cam.ui.window_utils.sys.platform", "linux"):
+            with single_instance_guard("Local\\XYTD_TEST_MUTEX", "TEST") as first:
+                self.assertTrue(first)
 
 
 if __name__ == "__main__":

@@ -6,9 +6,12 @@ import ctypes
 import math
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from ctypes import wintypes
+from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -111,7 +114,19 @@ def render_vector_pixmap(
 ) -> QPixmap:
     """使用 QPainter 绘制高分屏抗锯齿单色矢量图标（零 QtSvg 依赖，Win7/Win10/Win11 一致）。"""
     resolved_color = color if color is not None else COLORS.text_secondary
-    ratio = dpr if dpr > 0 else _screen_dpr()
+    ratio = float(dpr) if dpr > 0 else _screen_dpr()
+    return QPixmap(_cached_vector_pixmap(name, int(size), resolved_color, bool(filled), float(stroke_width), ratio))
+
+
+@lru_cache(maxsize=256)
+def _cached_vector_pixmap(
+    name: str,
+    size: int,
+    resolved_color: str,
+    filled: bool,
+    stroke_width: float,
+    ratio: float,
+) -> QPixmap:
     px = max(8, int(round(size * ratio)))
     pix = QPixmap(px, px)
     pix.fill(Qt.transparent)
@@ -239,17 +254,35 @@ def make_vector_icon(
     base_c = color if color is not None else COLORS.text_secondary
     hover_c = active_color if active_color is not None else COLORS.brand_fg
     off_c = disabled_color if disabled_color is not None else COLORS.text_muted
+    return QIcon(
+        _cached_vector_icon(
+            name, int(size), base_c, hover_c, off_c, bool(filled_when_active), float(stroke_width), _screen_dpr()
+        )
+    )
+
+
+@lru_cache(maxsize=128)
+def _cached_vector_icon(
+    name: str,
+    size: int,
+    base_c: str,
+    hover_c: str,
+    off_c: str,
+    filled_when_active: bool,
+    stroke_width: float,
+    ratio: float,
+) -> QIcon:
     icon = QIcon()
-    normal_pix = render_vector_pixmap(name, size, base_c, filled=False, stroke_width=stroke_width)
+    normal_pix = render_vector_pixmap(name, size, base_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(normal_pix, QIcon.Normal, QIcon.Off)
-    active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width)
+    active_pix = render_vector_pixmap(name, size, hover_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(active_pix, QIcon.Active, QIcon.Off)
     on_pix = render_vector_pixmap(
-        name, size, hover_c, filled=filled_when_active, stroke_width=stroke_width
+        name, size, hover_c, filled=filled_when_active, stroke_width=stroke_width, dpr=ratio
     )
     icon.addPixmap(on_pix, QIcon.Normal, QIcon.On)
     icon.addPixmap(on_pix, QIcon.Active, QIcon.On)
-    disabled_pix = render_vector_pixmap(name, size, off_c, filled=False, stroke_width=stroke_width)
+    disabled_pix = render_vector_pixmap(name, size, off_c, filled=False, stroke_width=stroke_width, dpr=ratio)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.Off)
     icon.addPixmap(disabled_pix, QIcon.Disabled, QIcon.On)
     return icon
@@ -308,19 +341,23 @@ def _apply_app_defaults(app: QApplication) -> None:
     app.setProperty("_xytd_styled", True)
 
 
+@lru_cache(maxsize=16)
+def _cached_logo_pixmap(path_str: str, height: int, dpr: float) -> Optional[QPixmap]:
+    pix = QPixmap(path_str)
+    if pix.isNull():
+        return None
+    scaled = pix.scaledToHeight(max(1, int(round(height * dpr))), Qt.SmoothTransformation)
+    scaled.setDevicePixelRatio(dpr)
+    return scaled
+
+
 def load_logo_pixmap(height: int) -> Optional[QPixmap]:
     """按高分屏 DPR 采样加载品牌 Logo，保证 2K/4K 屏下锐利清晰。"""
     logo_path = resolve_asset_path("xytd_logo.png")
     if not logo_path.exists():
         return None
-    pix = QPixmap(str(logo_path))
-    if pix.isNull():
-        return None
-    screen = QApplication.primaryScreen()
-    dpr = max(1.0, float(screen.devicePixelRatio())) if screen is not None else 1.0
-    scaled = pix.scaledToHeight(max(1, int(round(height * dpr))), Qt.SmoothTransformation)
-    scaled.setDevicePixelRatio(dpr)
-    return scaled
+    cached = _cached_logo_pixmap(str(logo_path), int(height), _screen_dpr())
+    return QPixmap(cached) if cached is not None else None
 
 
 def _win32_set_topmost(hwnd: int, enabled: bool, activate: bool = False) -> None:
@@ -388,6 +425,60 @@ def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None
     box.show()
     bring_to_front(box, keep_on_top=True)
     box.exec_()
+
+
+def _wake_existing_window(window_title: str, timeout_s: float = 1.0) -> None:
+    if sys.platform != "win32" or not window_title:
+        return
+    user32 = ctypes.WinDLL("user32")
+    find_window = user32.FindWindowW
+    find_window.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+    find_window.restype = wintypes.HWND
+    show_window = user32.ShowWindowAsync
+    show_window.argtypes = (wintypes.HWND, ctypes.c_int)
+    show_window.restype = wintypes.BOOL
+    set_foreground = user32.SetForegroundWindow
+    set_foreground.argtypes = (wintypes.HWND,)
+    set_foreground.restype = wintypes.BOOL
+
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        hwnd = find_window(None, window_title)
+        if hwnd:
+            show_window(hwnd, _SW_RESTORE)
+            set_foreground(hwnd)
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.05)
+
+
+@contextmanager
+def single_instance_guard(mutex_name: str, window_title: str, *, wake_timeout_s: float = 1.0) -> Iterator[bool]:
+    """基于 Win32 命名互斥锁的单实例守卫；若已有实例运行则自动唤醒原窗口并返回 False。"""
+    if sys.platform != "win32":
+        yield True
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_mutex = kernel32.CreateMutexW
+    create_mutex.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create_mutex.restype = wintypes.HANDLE
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    ctypes.set_last_error(0)
+    handle = create_mutex(None, False, mutex_name)
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        already_exists = error == 183
+        if already_exists:
+            _wake_existing_window(window_title, timeout_s=wake_timeout_s)
+        yield not already_exists
+    finally:
+        close_handle(handle)
 
 
 class _SmoothScrollFilter(QObject):

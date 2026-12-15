@@ -27,14 +27,15 @@ from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
 
 from .base_dialog import (
     BaseToolDialog,
+    LayerSelectCard,
+    LayerSelectRow,
     SegmentedControl,
     ToggleOptionRow,
     is_bottom_layer,
     is_solder_mask_layer,
-    make_checkbox_badge,
     make_layer_type_badge,
     make_scale_spin,
-    style_checkbox_badge,
+    repolish,
 )
 from .contracts import (
     DxfLayerOption,
@@ -44,8 +45,8 @@ from .contracts import (
     OutputDxfResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "DxfLayerOption",
@@ -53,11 +54,10 @@ __all__ = [
     "OutputDxfRequest",
     "OutputDxfResult",
     "OutputDxfWindow",
-    "_PreviewOutputDxfService",
 ]
 
 
-class _DxfLayerRow(QFrame):
+class _DxfLayerRow(LayerSelectRow):
     """支持勾选、悬停反馈、左侧松绿激活条与单独镜像切换的 DXF 图层行。"""
 
     def __init__(
@@ -69,31 +69,11 @@ class _DxfLayerRow(QFrame):
         on_toggle_mirror,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, layer.name, checked, on_toggle_select, "dxfRow")
         self.layer = layer
-        self._checked = checked
         self._mirror = mirror
-        self._hovered = False
-        self._on_toggle_select = on_toggle_select
         self._on_toggle_mirror = on_toggle_mirror
-        self.setObjectName("dxfRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(SPACING.sm)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(layer.name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
+        row = self.layout()
 
         type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
         if type_badge is not None:
@@ -114,59 +94,26 @@ class _DxfLayerRow(QFrame):
         self._refresh()
 
     def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
-        if self._checked:
-            bg = COLORS.bg_selected
-            bar = COLORS.brand_primary
-        elif self._hovered:
-            bg = COLORS.bg_hover
-            bar = COLORS.border_brand
-        else:
-            bg = "transparent"
-            bar = "transparent"
-        self.setStyleSheet(
-            f"QFrame#dxfRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
         self._mirror_btn.setText("镜像" if self._mirror else "正向")
-        self._mirror_btn.setProperty("chipTone", "purple" if self._mirror else "neutral")
-        self._mirror_btn.style().unpolish(self._mirror_btn)
-        self._mirror_btn.style().polish(self._mirror_btn)
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_toggle_select(self.layer.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
+        repolish(self._mirror_btn, chipTone="purple" if self._mirror else "neutral")
+        super()._refresh()
 
 
-class _OutputDxfDialog(BaseToolDialog):
+class OutputDxfWindow(BaseToolDialog):
     """DXF 输出对话框：默认 0 选中、底层默认开启镜像，参数简洁直觉。"""
 
     def __init__(
         self,
         service: Any,
-        context: OutputDxfContext,
+        context: Optional[OutputDxfContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("DXF 输出", parent, version=module_version("output_dxf"))
         self._service = service
-        self._context = context
-        self._layers: List[LayerMeta] = list(context.layers)
+        self._context = resolved_context
+        self._layers: List[LayerMeta] = list(resolved_context.layers)
         self._selected: Set[str] = set()
         self._mirrors: Dict[str, bool] = {
             layer.name: is_bottom_layer(layer) for layer in self._layers
@@ -210,55 +157,22 @@ class _OutputDxfDialog(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("导出图层", card)
-        title.setProperty("role", "sectionTitle")
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
-        self.search_input = QLineEdit(card)
-        self.search_input.setPlaceholderText("筛选层名…")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._rebuild_layer_list)
-        filter_row.addWidget(self.search_input, 1)
-
-        for label, handler in (
-            ("阻焊", self._select_mask_layers),
-            ("板层", self._select_board_layers),
-            ("清空", self._clear_selection),
-        ):
-            btn = QPushButton(label, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            filter_row.addWidget(btn)
-            self._filter_btns.append(btn)
-        layout.addLayout(filter_row)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("未匹配到符合条件的图层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "导出图层",
+            (
+                ("阻焊", self._select_mask_layers),
+                ("板层", self._select_board_layers),
+                ("清空", self._clear_selection),
+            ),
+            enable_search=True,
+            empty="未匹配到符合条件的图层",
+        )
+        self.count_label = card.count
+        self.search_input = card.search
+        self._filter_btns = card.buttons
+        self.layer_list = card.layers
+        self.empty_label = card.empty
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -355,28 +269,17 @@ class _OutputDxfDialog(BaseToolDialog):
         return panel
 
     def _rebuild_layer_list(self) -> None:
-        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._rows.clear()
-        for layer in self._layers:
-            if kw and kw not in layer.name.lower():
-                continue
-            row = _DxfLayerRow(
+        self._rows = self._layer_card.populate(
+            self._layers,
+            lambda layer: _DxfLayerRow(
                 layer,
                 layer.name in self._selected,
                 self._mirrors.get(layer.name, False),
                 self._toggle_select,
                 self._toggle_mirror,
                 self.layer_list,
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[layer.name] = row
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setVisible(not has_rows)
+            ),
+        )
         self._update_count()
 
     def _on_scale_changed(self, *_args) -> None:
@@ -455,9 +358,7 @@ class _OutputDxfDialog(BaseToolDialog):
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
-        self.count_label.setProperty("badge", "countActive" if count > 0 else "count")
-        self.count_label.style().unpolish(self.count_label)
-        self.count_label.style().polish(self.count_label)
+        repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
@@ -540,73 +441,8 @@ class _OutputDxfDialog(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
-class OutputDxfWindow:
-    """DXF 输出窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[OutputDxfContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _OutputDxfDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _OutputDxfDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewOutputDxfService:
-    """无 Genesis 环境下的 DXF 输出预览服务。"""
-
-    def load_context(self) -> OutputDxfContext:
-        layers = (
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("ct", "board", "solder_mask", "top"),
-            LayerMeta("cb", "board", "solder_mask", "bottom"),
-            LayerMeta("gts", "board", "document", "top"),
-            LayerMeta("gbs", "board", "document", "bottom"),
-            LayerMeta("ly1", "board", "silk_screen", "top"),
-            LayerMeta("ly2", "board", "silk_screen", "bottom"),
-            LayerMeta("ym-1", "board", "solder_mask", "top"),
-            LayerMeta("ym-2", "board", "solder_mask", "bottom"),
-            LayerMeta("gto", "board", "silk_screen", "top"),
-            LayerMeta("f01", "board", "drill", "none"),
-        )
-        return OutputDxfContext(
-            job="1s43463a0",
-            step="pnl",
-            steps=("edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/1S43463A0/1S43463A0_DXF/",
-            default_prefix="1S43463A0-",
-        )
-
-    def run(self, request: OutputDxfRequest) -> OutputDxfResult:
-        use_temp = request.outline_preprocess or is_scale_active(request.x_scale, request.y_scale)
-        suffix = build_dxf_output_suffix(request.x_scale, request.y_scale)
-        files = tuple(
-            f"{request.prefix}{opt.name}{'-' if use_temp else ''}{suffix}"
-            for opt in request.layers
-        )
-        return OutputDxfResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成",
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        OutputDxfWindow(_PreviewOutputDxfService()).show()
+        from .preview import _PreviewOutputDxfService
+
+        OutputDxfWindow(_PreviewOutputDxfService()).show_modal()

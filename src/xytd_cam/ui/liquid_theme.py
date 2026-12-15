@@ -797,34 +797,43 @@ def _theme_prefs_path() -> Path:
     return Path.home() / ".xytd_cam_dock.json"
 
 
-def load_persisted_theme() -> ThemeMode:
-    """从本地偏好文件恢复持久化主题（读取失败时回退浅色主题）。"""
+def load_dock_prefs() -> Dict[str, object]:
+    """读取侧栏与主题共享的本地偏好 JSON（读取失败返回空字典）。"""
     try:
         path = _theme_prefs_path()
         if path.is_file():
             raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict) and "theme" in raw:
-                return normalize_theme(str(raw.get("theme")))
+            if isinstance(raw, dict):
+                return raw
     except Exception:
         pass
+    return {}
+
+
+def save_dock_prefs(data: Dict[str, object]) -> None:
+    """持久化写入侧栏与主题共享的本地偏好 JSON。"""
+    try:
+        path = _theme_prefs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def load_persisted_theme() -> ThemeMode:
+    """从本地偏好文件恢复持久化主题（读取失败时回退浅色主题）。"""
+    raw = load_dock_prefs()
+    if "theme" in raw:
+        return normalize_theme(str(raw.get("theme")))
     return THEME_LIGHT
 
 
 def save_persisted_theme(theme: ThemeMode) -> None:
-    """将当前主题合并写入本地偏好文件，保留 dock_side / recent_tools 等其他配置项。"""
+    """将当前主题合并写入本地偏好文件，保留 dock_side 等其他配置项。"""
     resolved = normalize_theme(theme)
-    try:
-        path = _theme_prefs_path()
-        existing: Dict[str, object] = {}
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                existing = data
-        existing["theme"] = resolved
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    existing = load_dock_prefs()
+    existing["theme"] = resolved
+    save_dock_prefs(existing)
 
 
 class ThemeManager(QObject):

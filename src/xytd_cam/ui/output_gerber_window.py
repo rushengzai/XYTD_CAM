@@ -31,25 +31,23 @@ from xytd_cam.modules.output_gerber import (
 
 from .base_dialog import (
     BaseToolDialog,
+    LayerSelectRow,
     ToggleOptionRow,
     is_solder_mask_layer,
-    make_checkbox_badge,
     make_layer_type_badge,
     make_scale_spin,
-    style_checkbox_badge,
+    repolish,
 )
 from .contracts import (
     GerberLayerOption,
     LayerMeta,
-    NetlistCompareReport,
-    NetlistMismatchGroup,
     OutputGerberContext,
     OutputGerberRequest,
     OutputGerberResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import BRAND_NAME, COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 __all__ = [
     "GerberLayerOption",
@@ -57,7 +55,6 @@ __all__ = [
     "OutputGerberRequest",
     "OutputGerberResult",
     "OutputGerberWindow",
-    "_PreviewOutputGerberService",
 ]
 
 
@@ -104,7 +101,7 @@ def _format_netlist_block_detail(result: OutputGerberResult) -> str:
     return "\n".join(lines)
 
 
-class _GerberLayerRow(QFrame):
+class _GerberLayerRow(LayerSelectRow):
     """支持勾选、悬停指示条、镜像切换、正/负片切换与单独涨缩标注的 GBR 图层行。"""
 
     def __init__(
@@ -118,33 +115,15 @@ class _GerberLayerRow(QFrame):
         on_toggle_polarity,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, layer.name, checked, on_toggle_select, "gbrRow")
         self.layer = layer
-        self._checked = checked
         self._option = option
         self._has_custom_scale = has_custom_scale
-        self._hovered = False
-        self._on_toggle_select = on_toggle_select
         self._on_toggle_mirror = on_toggle_mirror
         self._on_toggle_polarity = on_toggle_polarity
-        self.setObjectName("gbrRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
 
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
+        row = self.layout()
         row.setSpacing(6)
-
-        self._indicator = QLabel(self)
-        self._indicator.setFixedSize(3, 20)
-        row.addWidget(self._indicator)
-
-        self._check_box = make_checkbox_badge(self)
-        row.addWidget(self._check_box)
-
-        name_lbl = QLabel(layer.name, self)
-        name_lbl.setProperty("role", "mono")
-        name_lbl.setStyleSheet("background: transparent; border: none;")
-        row.addWidget(name_lbl, 1)
 
         self._scale_badge = QLabel("", self)
         self._scale_badge.setProperty("badge", "brand")
@@ -177,20 +156,6 @@ class _GerberLayerRow(QFrame):
         self._refresh()
 
     def _refresh(self) -> None:
-        style_checkbox_badge(self._check_box, self._checked)
-        if self._checked:
-            bg, bar = COLORS.bg_selected, COLORS.brand_primary
-        elif self._hovered:
-            bg, bar = COLORS.bg_hover, COLORS.border_brand
-        else:
-            bg, bar = "transparent", "transparent"
-        self.setStyleSheet(
-            f"QFrame#gbrRow {{ background-color: {bg}; border-radius: {RADII.badge}px; }}"
-        )
-        self._indicator.setStyleSheet(
-            f"background-color: {bar}; border-radius: 2px; border: none;"
-        )
-
         if self._has_custom_scale:
             self._scale_badge.setText(f"{self._option.x_scale:.4f}/{self._option.y_scale:.4f}")
             self._scale_badge.setVisible(True)
@@ -198,47 +163,29 @@ class _GerberLayerRow(QFrame):
             self._scale_badge.setVisible(False)
 
         self._mirror_btn.setText("镜像" if self._option.mirror else "正向")
-        self._mirror_btn.setProperty("chipTone", "purple" if self._option.mirror else "neutral")
-        self._mirror_btn.style().unpolish(self._mirror_btn)
-        self._mirror_btn.style().polish(self._mirror_btn)
+        repolish(self._mirror_btn, chipTone="purple" if self._option.mirror else "neutral")
 
         is_neg = self._option.polarity == "negative"
         self._polarity_btn.setText("负片" if is_neg else "正片")
-        self._polarity_btn.setProperty("chipTone", "warn" if is_neg else "neutral")
-        self._polarity_btn.style().unpolish(self._polarity_btn)
-        self._polarity_btn.style().polish(self._polarity_btn)
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self._on_toggle_select(self.layer.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
+        repolish(self._polarity_btn, chipTone="warn" if is_neg else "neutral")
+        super()._refresh()
 
 
-class _OutputGerberDialog(BaseToolDialog):
+class OutputGerberWindow(BaseToolDialog):
     """输出 GBR 对话框：默认 0 选中，右侧 X/Y 涨缩直接生效，也支持单层差异覆盖。"""
 
     def __init__(
         self,
         service: Any,
-        context: OutputGerberContext,
+        context: Optional[OutputGerberContext] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
+        self._app = ensure_qt_app()
+        resolved_context = context if context is not None else service.load_context()
         super().__init__("输出 GBR", parent, version=module_version("output_gerber"))
         self._service = service
-        self._context = context
-        self._layers: List[LayerMeta] = list(context.layers)
+        self._context = resolved_context
+        self._layers: List[LayerMeta] = list(resolved_context.layers)
         self._selected: Set[str] = set()
         self._options: Dict[str, GerberLayerOption] = {
             layer.name: GerberLayerOption(layer.name) for layer in self._layers
@@ -728,9 +675,9 @@ class _OutputGerberDialog(BaseToolDialog):
         return tuple(result)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        self.dir_card.set_enabled(not busy)
-        controls = [
+        self.set_busy_controls(
+            busy,
+            self.dir_card,
             self.search_input,
             self.layer_list,
             *self._filter_btns,
@@ -739,14 +686,12 @@ class _OutputGerberDialog(BaseToolDialog):
             self.x_scale_spin,
             self.y_scale_spin,
             self.btn_pin_scale,
+            self.btn_common_scale,
             self.btn_reset_scale,
             self.btn_cancel,
-        ]
-        if self.step_combo is not None:
-            controls.append(self.step_combo)
-        for w in controls:
-            w.setEnabled(not busy)
-        self.netlist_toggle.set_enabled(not busy)
+            self.step_combo,
+            self.netlist_toggle,
+        )
         self._refresh_netlist_controls()
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
@@ -823,94 +768,8 @@ class _OutputGerberDialog(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
 
-class OutputGerberWindow:
-    """输出 GBR 窗体封装。"""
-
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[OutputGerberContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        self._app = ensure_qt_app()
-        self._service = service
-        self._context = context if context is not None else service.load_context()
-        self.dialog = _OutputGerberDialog(self._service, self._context, parent=parent)
-
-    def open_modeless(self) -> _OutputGerberDialog:
-        self.dialog.open_modeless()
-        return self.dialog
-
-    def show(self) -> int:
-        self.dialog.show()
-        bring_to_front(self.dialog, keep_on_top=False)
-        return self.dialog.exec_()
-
-
-class _PreviewOutputGerberService:
-    """无 Genesis 环境下的输出 GBR 预览服务。"""
-
-    def load_context(self) -> OutputGerberContext:
-        layers = (
-            LayerMeta("gtl", "board", "signal", "top"),
-            LayerMeta("l2", "board", "signal", "inner"),
-            LayerMeta("l3", "board", "signal", "inner"),
-            LayerMeta("gbl", "board", "signal", "bottom"),
-            LayerMeta("gts", "board", "solder_mask", "top"),
-            LayerMeta("gbs", "board", "solder_mask", "bottom"),
-            LayerMeta("gto", "board", "silk_screen", "top"),
-            LayerMeta("gbo", "board", "silk_screen", "bottom"),
-            LayerMeta("gko", "board", "rout", "none"),
-            LayerMeta("f01", "board", "drill", "none"),
-        )
-        return OutputGerberContext(
-            job="4s43456a0",
-            step="pnl",
-            steps=("orig", "edit", "set", "pnl"),
-            layers=layers,
-            default_output_dir="D:/job/4S43456A0/4S43456A0/",
-            default_prefix="4S43456A0-",
-        )
-
-    def run(self, request: OutputGerberRequest) -> OutputGerberResult:
-        if request.netlist_check and os.environ.get("XYTD_PREVIEW_NETLIST_DEFECT") == "1":
-            report = NetlistCompareReport(
-                ref_step=request.netlist_ref_step,
-                target_step=request.netlist_cur_step,
-                short_count=3,
-                broken_count=0,
-                mismatches=(
-                    NetlistMismatchGroup("short", ("NET00000", "NET00004"), ("NET00000",)),
-                    NetlistMismatchGroup("short", ("NET00002", "NET00005"), ("NET00001",)),
-                    NetlistMismatchGroup("short", ("NET00001", "NET00003"), ("NET00002",)),
-                ),
-                genesis_page_opened=True,
-            )
-            return OutputGerberResult(
-                ok=False,
-                output_dir=request.output_dir,
-                exported_files=(),
-                message="网络检测阻断 GBR 导出：短路 3 处，开路 0 处。已在 Genesis 打开比对页。",
-                netlist_report=report,
-            )
-        files = tuple(
-            f"{request.prefix}{opt.name}{build_gerber_output_suffix(opt.x_scale, opt.y_scale, request.suffix)}"
-            for opt in request.layers
-        )
-        report = (
-            NetlistCompareReport(request.netlist_ref_step, request.netlist_cur_step, 0, 0)
-            if request.netlist_check
-            else None
-        )
-        return OutputGerberResult(
-            ok=True,
-            output_dir=request.output_dir,
-            exported_files=files,
-            message="预览导出完成（网络检测通过）" if report is not None else "预览导出完成",
-            netlist_report=report,
-        )
-
-
 if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        OutputGerberWindow(_PreviewOutputGerberService()).show()
+        from .preview import _PreviewOutputGerberService
+
+        OutputGerberWindow(_PreviewOutputGerberService()).show_modal()

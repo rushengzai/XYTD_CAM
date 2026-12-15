@@ -74,9 +74,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         directory = _prepare_gui_runtime()
         if directory is not None:
             scope.enter_context(directory)
-        from xytd_cam.ui.installer_window import InstallerWindow, _PreviewInstallerService
+        from xytd_cam.ui.installer_window import InstallerWindow
 
-        InstallerWindow(_PreviewInstallerService() if args.preview else InstallerService()).show()
+        if args.preview:
+            from xytd_cam.ui.preview import _PreviewInstallerService
+
+            service: object = _PreviewInstallerService()
+        else:
+            service = InstallerService()
+        InstallerWindow(service).show_modal()
     return 0
 
 
