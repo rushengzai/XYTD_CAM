@@ -40,7 +40,7 @@ from xytd_cam.core.step_naming import (
     save_step_naming_config,
 )
 
-from .base_dialog import BaseToolDialog, repolish
+from .base_dialog import BaseToolDialog, SegmentedControl, repolish
 from .contracts import (
     DockLaunchResult,
     DockToolItem,
@@ -80,7 +80,7 @@ __all__ = [
     "StepNamingDialog",
 ]
 
-_EXPANDED_WIDTH = 296
+_EXPANDED_WIDTH = 308
 _COLLAPSED_WIDTH = 44
 _EDGE_MARGIN = 10
 
@@ -156,17 +156,19 @@ class StepNamingDialog(BaseToolDialog):
         p_title.setProperty("role", "sectionTitle")
         p_layout.addWidget(p_title)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(SPACING.sm)
-        for preset_key in (PRESET_ORIG_EDIT, PRESET_NET_PCS):
-            btn = QPushButton(PRESET_LABELS[preset_key], preset_card)
-            btn.setProperty("variant", "pill")
-            btn.setCheckable(True)
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(lambda _checked=False, key=preset_key: self._apply_preset(key))
-            self._preset_buttons[preset_key] = btn
-            btn_row.addWidget(btn, 1)
-        p_layout.addLayout(btn_row)
+        self.preset_segment = SegmentedControl(
+            [
+                (PRESET_LABELS[PRESET_ORIG_EDIT], PRESET_ORIG_EDIT),
+                (PRESET_LABELS[PRESET_NET_PCS], PRESET_NET_PCS),
+            ],
+            preset_card,
+        )
+        self.preset_segment.changed.connect(self._on_preset_segment_changed)
+        self._preset_buttons = {
+            PRESET_ORIG_EDIT: self.preset_segment._buttons[0],
+            PRESET_NET_PCS: self.preset_segment._buttons[1],
+        }
+        p_layout.addWidget(self.preset_segment)
 
         p_hint = QLabel(
             "内置兼容 orig/net、edit/pcs、set、pnl/panel；若同一工单存在多套命名，按下方顺序优先匹配。",
@@ -258,13 +260,32 @@ class StepNamingDialog(BaseToolDialog):
         if not self._syncing:
             self._refresh_preset_state()
 
+    def _on_preset_segment_changed(self, preset: object) -> None:
+        if self._syncing or not isinstance(preset, str):
+            return
+        self._apply_preset(preset)
+
+    def _clear_preset_segment(self) -> None:
+        self.preset_segment._slide_anim.stop()
+        self.preset_segment._index = -1
+        self.preset_segment._pill_initialized = False
+        self.preset_segment._sync_styles()
+        self.preset_segment.update()
+
     def _refresh_preset_state(self) -> None:
         active = self._detect_preset()
-        for key, btn in self._preset_buttons.items():
-            checked = key == active
-            btn.setChecked(checked)
-            repolish(btn, checked="true" if checked else "false")
+        if active in (PRESET_ORIG_EDIT, PRESET_NET_PCS):
+            self.preset_segment.setCurrentData(active, animate=False, emit_signal=False)
+            repolish(self.preset_badge, badge="brand")
+        else:
+            self._clear_preset_segment()
+            repolish(self.preset_badge, badge="warn")
         self.preset_badge.setText(PRESET_LABELS.get(active, "自定义映射"))
+
+    def on_theme_changed(self, _theme: str) -> None:
+        self.preset_segment._sync_styles()
+        self.preset_segment.update()
+        repolish(self.preset_badge)
 
     def current_config(self) -> StepNamingConfig:
         preset = self._detect_preset()
@@ -449,10 +470,10 @@ class DockWindow(QWidget):
         top_card = QFrame(panel)
         top_card.setProperty("headerCard", True)
         top_layout = QHBoxLayout(top_card)
-        top_layout.setContentsMargins(8, 7, 6, 7)
-        top_layout.setSpacing(2)
+        top_layout.setContentsMargins(6, 6, 4, 6)
+        top_layout.setSpacing(1)
 
-        pix = load_logo_pixmap(20)
+        pix = load_logo_pixmap(18)
         if pix is not None:
             logo = QLabel(top_card)
             logo.setPixmap(pix)
@@ -603,7 +624,7 @@ class DockWindow(QWidget):
     ) -> QPushButton:
         btn = QPushButton("")
         btn.setProperty("variant", "iconDanger" if danger else "icon")
-        btn.setFixedSize(26, 26)
+        btn.setFixedSize(28, 28)
         btn.setIcon(
             make_vector_icon(
                 icon_name,
@@ -658,11 +679,18 @@ class DockWindow(QWidget):
 
         for group_name in group_names:
             items = grouped.get(group_name, [])
+            is_empty = not items
             card = QFrame(self.menu_container)
-            card.setProperty("card", True)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
-            card_layout.setSpacing(6)
+            if is_empty:
+                card.setObjectName("emptyGroupCard")
+                card_layout = QHBoxLayout(card)
+                card_layout.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
+                card_layout.setSpacing(SPACING.xs)
+            else:
+                card.setProperty("card", True)
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
+                card_layout.setSpacing(6)
 
             header_btn = QPushButton(card)
             header_btn.setProperty("variant", "groupHeader")
@@ -688,30 +716,34 @@ class DockWindow(QWidget):
             count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             hdr_inner.addWidget(name_lbl, 1)
             hdr_inner.addWidget(count_lbl)
-            header_btn.setFixedHeight(28)
-            card_layout.addWidget(header_btn)
+            header_btn.setFixedHeight(26 if is_empty else 28)
 
             items_host = QWidget(card)
             items_host.setStyleSheet("background: transparent;")
-            items_layout = QVBoxLayout(items_host)
-            items_layout.setContentsMargins(0, 0, 0, 0)
-            items_layout.setSpacing(6)
-
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
-            for tool in items:
-                btn = _ToolCardButton(tool, items_host)
-                if tool.enabled:
-                    btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-                items_layout.addWidget(btn)
-                buttons.append((tool, btn))
-            if not buttons:
-                # 空分组（如「原稿处理」待接入）保留组头，组内显示待接入占位，避免分组凭空消失
-                placeholder = QLabel("该分组功能待接入", items_host)
-                placeholder.setProperty("role", "muted")
-                placeholder.setContentsMargins(11, 2, 6, 4)
-                items_layout.addWidget(placeholder)
+            if is_empty:
+                # 空分组（如「原稿处理」待接入）收拢为单行轻量虚线占位，保留组头与待接入提示
+                items_layout = QHBoxLayout(items_host)
+                items_layout.setContentsMargins(0, 0, 0, 0)
+                items_layout.setSpacing(0)
+                placeholder = QLabel("待接入", items_host)
+                placeholder.setProperty("badge", "planned")
+                items_layout.addWidget(placeholder, 0, Qt.AlignVCenter)
+                card_layout.addWidget(header_btn, 1)
+                card_layout.addWidget(items_host, 0, Qt.AlignVCenter)
+            else:
+                items_layout = QVBoxLayout(items_host)
+                items_layout.setContentsMargins(0, 0, 0, 0)
+                items_layout.setSpacing(6)
+                for tool in items:
+                    btn = _ToolCardButton(tool, items_host)
+                    if tool.enabled:
+                        btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
+                    items_layout.addWidget(btn)
+                    buttons.append((tool, btn))
+                card_layout.addWidget(header_btn)
+                card_layout.addWidget(items_host)
 
-            card_layout.addWidget(items_host)
             self.menu_layout.addWidget(card)
             self._group_sections[group_name] = {
                 "card": card,
@@ -1102,6 +1134,12 @@ class DockWindow(QWidget):
                     active_color=COLORS.brand_fg,
                 )
             )
+            if not buttons:
+                card: QFrame = sec["card"]  # type: ignore[assignment]
+                card.setStyleSheet(
+                    f"QFrame#emptyGroupCard {{ background-color: {COLORS.bg_subtle};"
+                    f"border: 1px dashed {COLORS.border_strong}; border-radius: {RADII.control}px; }}"
+                )
             for _tool, btn in buttons:
                 btn._refresh_visuals()
         self._refresh_feedback_style()

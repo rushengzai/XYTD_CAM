@@ -6,8 +6,8 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
@@ -16,7 +16,6 @@ from PyQt5.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -26,7 +25,6 @@ from xytd_cam.modules.slot_add_one import plan_increment
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
-    LayerSelectRow,
     make_help_badge,
     repolish,
 )
@@ -37,8 +35,8 @@ from .contracts import (
     SlotLayerInfo,
     SlotTool,
 )
-from .tokens import COLORS, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll, render_vector_pixmap
 
 __all__ = [
     "SlotAddOneContext",
@@ -55,13 +53,100 @@ _RULE_TOOLTIP = (
 )
 
 
-class _SlotLayerRow(LayerSelectRow):
-    """钻孔层勾选行（左侧制程指示条 + 统一复选框 + 刀数徽标）。"""
+class _SlotCheckBox(QWidget):
+    """左侧独立勾选热区：仅切换该层勾选状态，不与行主体预览混淆。"""
 
-    def __init__(self, info: SlotLayerInfo, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent, info.name, checked, on_click, "slotRow")
+    def __init__(self, layer_name: str, checked: bool, on_toggle, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._layer_name = layer_name
+        self._checked = bool(checked)
+        self._hovered = False
+        self._on_toggle = on_toggle
+        self.setFixedSize(26, 26)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setToolTip("勾选或取消该层参与尾数 +1")
+
+    def set_checked(self, checked: bool) -> None:
+        checked = bool(checked)
+        if self._checked != checked:
+            self._checked = checked
+            self.update()
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self._on_toggle(self._layer_name)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        x = (float(self.width()) - 18.0) / 2.0
+        y = (float(self.height()) - 18.0) / 2.0
+        box = QRectF(x + 0.5, y + 0.5, 17.0, 17.0)
+        if self._checked:
+            fill = COLORS.brand_hover if (self._hovered and self.isEnabled()) else COLORS.brand_primary
+            painter.setPen(QPen(QColor(fill), 1.0))
+            painter.setBrush(QColor(fill))
+            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
+            check_pix = render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2)
+            painter.drawPixmap(int(round(x + 3.0)), int(round(y + 3.0)), check_pix)
+        else:
+            border = COLORS.brand_primary if (self._hovered and self.isEnabled()) else COLORS.border_strong
+            painter.setPen(QPen(QColor(border), 1.2 if self._hovered else 1.0))
+            painter.setBrush(QColor(COLORS.bg_surface))
+            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
+        painter.end()
+
+
+class _SlotLayerRow(QFrame):
+    """钻孔层解耦行：左侧独立勾选框切换执行范围，右侧行主体仅切换刀具预览。"""
+
+    def __init__(
+        self,
+        info: SlotLayerInfo,
+        checked: bool,
+        previewing: bool,
+        on_toggle,
+        on_preview,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.name = info.name
         self.info = info
-        row = self.layout()
+        self._checked = bool(checked)
+        self._previewing = bool(previewing)
+        self._hovered = False
+        self._on_toggle = on_toggle
+        self._on_preview = on_preview
+        self.setObjectName("slotRow")
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setMinimumHeight(34)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(15, 4, 10, 4)
+        row.setSpacing(6)
+
+        self.check_box = _SlotCheckBox(info.name, checked, on_toggle, self)
+        row.addWidget(self.check_box, 0, Qt.AlignVCenter)
+
+        self._name_label = QLabel(info.name, self)
+        self._name_label.setProperty("role", "mono")
+        row.addWidget(self._name_label, 1)
 
         self.slot_badge = QLabel("", self)
         self.slot_badge.setProperty("badge", "brand" if info.slot_count else "monoNeutral")
@@ -74,12 +159,87 @@ class _SlotLayerRow(LayerSelectRow):
         self._refresh_badge()
         self._refresh()
 
+    def set_checked(self, checked: bool) -> None:
+        checked = bool(checked)
+        if self._checked != checked:
+            self._checked = checked
+            self.check_box.set_checked(checked)
+            self._refresh()
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def set_previewing(self, previewing: bool) -> None:
+        previewing = bool(previewing)
+        if self._previewing != previewing:
+            self._previewing = previewing
+            self._refresh()
+
+    def is_previewing(self) -> bool:
+        return self._previewing
+
+    def setEnabled(self, enabled: bool) -> None:
+        super().setEnabled(enabled)
+        self.check_box.setEnabled(enabled)
+        self.update()
+
     def _refresh_badge(self) -> None:
         self.slot_badge.setText(f"槽孔 {self.info.slot_count}" if self.info.slot_count else "无槽孔刀")
 
     def set_info(self, info: SlotLayerInfo) -> None:
         self.info = info
         self._refresh_badge()
+
+    def _refresh(self) -> None:
+        self.check_box.update()
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self._on_preview(self.name)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+        rect = QRectF(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5))
+
+        if self._previewing:
+            bg = COLORS.bg_selected if self._checked else COLORS.bg_hover
+            painter.setPen(QPen(QColor(COLORS.brand_fg), 1.5))
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(rect, float(RADII.badge), float(RADII.badge))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(COLORS.brand_fg))
+            bar_h = min(22.0, max(14.0, h - 10.0))
+            painter.drawRoundedRect(QRectF(7.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+        elif self._checked:
+            painter.setPen(QPen(QColor(COLORS.border_brand), 1.0))
+            painter.setBrush(QColor(COLORS.bg_selected))
+            painter.drawRoundedRect(rect, float(RADII.badge), float(RADII.badge))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(COLORS.border_brand))
+            bar_h = min(18.0, max(12.0, h - 12.0))
+            painter.drawRoundedRect(QRectF(7.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+        elif self._hovered:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(COLORS.bg_hover))
+            painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), float(RADII.badge), float(RADII.badge))
+        painter.end()
 
 
 class SlotAddOneWindow(BaseToolDialog):
@@ -99,6 +259,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self._selected: Set[str] = set(resolved_context.default_layers)
         self._rows: Dict[str, _SlotLayerRow] = {}
         self._preview_layer = ""
+        self._preview_tools: Tuple[SlotTool, ...] = ()
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -182,7 +343,7 @@ class SlotAddOneWindow(BaseToolDialog):
         install_smooth_scroll(self.preview_list, step_px=38)
         layout.addWidget(self.preview_list, 1)
 
-        self.preview_empty = QLabel("点左侧层名查看该层刀具与改动", card)
+        self.preview_empty = QLabel("点左侧层名预览刀具，点左侧复选框勾选执行", card)
         self.preview_empty.setAlignment(Qt.AlignCenter)
         self.preview_empty.setProperty("role", "muted")
         layout.addWidget(self.preview_empty, 1)
@@ -202,7 +363,14 @@ class SlotAddOneWindow(BaseToolDialog):
         self._selected &= {info.name for info in infos}
         self._rows = self._layer_card.populate(
             infos,
-            lambda info: _SlotLayerRow(info, info.name in self._selected, self._on_toggle_layer, self.layer_list),
+            lambda info: _SlotLayerRow(
+                info,
+                info.name in self._selected,
+                info.name == self._preview_layer,
+                self._on_toggle_layer,
+                self._on_preview_layer,
+                self.layer_list,
+            ),
         )
         self._refresh_summary()
 
@@ -219,6 +387,10 @@ class SlotAddOneWindow(BaseToolDialog):
         elif not self._busy:
             self.status_label.setText(f"待改写 {total_slot} 把槽孔刀")
 
+    def _sync_preview_highlight(self) -> None:
+        for name, row in self._rows.items():
+            row.set_previewing(name == self._preview_layer)
+
     def _pick_initial_preview(self) -> None:
         defaults = [info.name for info in self._context.layers if info.name in self._selected] \
             or [info.name for info in self._context.layers]
@@ -226,10 +398,17 @@ class SlotAddOneWindow(BaseToolDialog):
             self._preview_layer = self._context.default_layers[0]
         elif defaults:
             self._preview_layer = defaults[0]
+        self._sync_preview_highlight()
         if self._preview_layer:
             self._load_preview(self._preview_layer)
 
     # ---------- 交互 ----------
+
+    def _on_preview_layer(self, name: str) -> None:
+        """点击行主体仅切换右侧刀具预览，不改动该层勾选状态。"""
+        if self._busy or not name:
+            return
+        self._load_preview(name)
 
     def _on_toggle_layer(self, name: str) -> None:
         if self._busy:
@@ -274,6 +453,7 @@ class SlotAddOneWindow(BaseToolDialog):
         if not layer:
             return
         self._preview_layer = layer
+        self._sync_preview_highlight()
         step = self._current_step()
         job = self._context.job
         prefetched = dict(self._context.tools_by_layer)
@@ -295,6 +475,12 @@ class SlotAddOneWindow(BaseToolDialog):
         self.run_async(lambda: self._service.load_tools(job, step, layer), on_success=_on_ok, on_error=_on_err)
 
     def _render_preview(self, layer: str, tools: Tuple[SlotTool, ...]) -> None:
+        self._preview_tools = tuple(tools)
+        for idx in range(self.preview_list.count()):
+            old_widget = self.preview_list.itemWidget(self.preview_list.item(idx))
+            if old_widget is not None:
+                old_widget.setParent(None)
+                old_widget.deleteLater()
         self.preview_list.clear()
         changed = sum(1 for tool in tools if tool.changed)
         self.preview_badge.setText(f"{layer} · 改 {changed} 把" if tools else "无刀具")
@@ -331,8 +517,8 @@ class SlotAddOneWindow(BaseToolDialog):
             if tool.changed:
                 arrow = QLabel(f"→ {tool.new_drill_size_um} µm", row_w)
                 arrow.setStyleSheet(
-                    f"color: {COLORS.brand_primary}; font-weight: 700;"
-                    "background: transparent; border: none;"
+                    f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', monospace; "
+                    "font-weight: 700; background: transparent; border: none;"
                 )
                 rl.addWidget(arrow, 0, Qt.AlignVCenter)
             elif tool.shape == "slot":
@@ -358,9 +544,10 @@ class SlotAddOneWindow(BaseToolDialog):
     def _reload_context(self, step: Optional[str]) -> None:
         def _on_loaded(context: SlotAddOneContext) -> None:
             self._selected = set(context.default_layers)
+            self._preview_layer = ""
+            self._preview_tools = ()
             self._rebuild_layer_list()
             self.preview_list.clear()
-            self._preview_layer = ""
             self._pick_initial_preview()
 
         self.reload_step_context(step, "正在读取钻孔层与刀具表…", _on_loaded)
@@ -368,6 +555,8 @@ class SlotAddOneWindow(BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._rows.values():
             row._refresh()
+        if self._preview_layer:
+            self._render_preview(self._preview_layer, self._preview_tools)
 
     def _on_apply(self) -> None:
         if self._busy:

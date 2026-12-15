@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Optional
+from typing import Any, List, Optional
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -20,15 +19,15 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.core.step_naming import ROLE_PNL, primary_step_name
 
-from .base_dialog import BaseToolDialog
+from .base_dialog import BaseToolDialog, StatusBanner, repolish
 from .contracts import (
     FengbianContext,
     FengbianLayerStatus,
     FengbianRequest,
     FengbianResult,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app
+from .tokens import COLORS, SPACING, module_version
+from .window_utils import ensure_qt_app, make_vector_icon
 
 __all__ = [
     "FengbianContext",
@@ -54,12 +53,12 @@ class FengbianWindow(BaseToolDialog):
         self._service = service
         self._context = resolved_context
         self._missing = resolved_context.missing_layers
+        self._header_step_badge: Optional[QLabel] = None
+        self._arrow_labels: List[QLabel] = []
 
         self._build_layout()
-        self.bind_standard_shortcuts(
-            on_confirm=None if self._missing else self._on_confirm,
-            on_cancel=self._on_cancel,
-        )
+        self._refresh_context_ui(resize_window=False)
+        self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
         self.finalize_window(520, min_w=460, auto_height=True)
 
     def _build_layout(self) -> None:
@@ -71,22 +70,30 @@ class FengbianWindow(BaseToolDialog):
             self._context.title,
             "",
             self._context.job,
-            step=self._context.step,
+            step=self._context.step or "—",
+            on_refresh=self._on_refresh,
         )
+        self._header_step_badge = next(
+            (lbl for lbl in header.findChildren(QLabel) if lbl.text().startswith("STEP:")),
+            None,
+        )
+        if self.btn_refresh is not None:
+            self.btn_refresh.setIconSize(QSize(13, 13))
+            self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
         root.addWidget(header)
+
+        self.notice_banner = StatusBanner(self)
+        root.addWidget(self.notice_banner)
+
         root.addWidget(self._build_layers_card())
-        root.addWidget(self._build_notice_banner())
         root.addLayout(
             self._build_footer(
                 f"开始{self._context.title}",
                 cancel_text="关闭" if self._missing else "取消",
                 on_ok=self._on_confirm,
                 on_cancel=self._on_cancel,
-                show_ok=not self._missing,
+                show_ok=True,
             )
-        )
-        self.status_label.setText(
-            f"缺失 {len(self._missing)} 个必需图层，无法执行" if self._missing else "全部图层就绪"
         )
 
     def _build_layers_card(self) -> QFrame:
@@ -100,32 +107,56 @@ class FengbianWindow(BaseToolDialog):
         top = QHBoxLayout()
         title = QLabel("源层 → 目标层状态检查", card)
         title.setProperty("role", "sectionTitle")
-        summary = QLabel(
-            f"共 {len(self._context.pairs)} 组 · "
-            + ("全部就绪" if not self._missing else f"缺失 {len(self._missing)} 层"),
-            card,
-        )
-        if not self._missing:
-            summary.setProperty("badge", "board")
-        else:
-            summary.setProperty("badge", "danger")
+        self._summary_badge = QLabel("", card)
         top.addWidget(title)
         top.addStretch(1)
-        top.addWidget(summary, 0, Qt.AlignVCenter)
+        top.addWidget(self._summary_badge, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
+        self._layers_card = card
+        self._rows_layout = QVBoxLayout()
+        self._rows_layout.setContentsMargins(0, 0, 0, 0)
+        self._rows_layout.setSpacing(SPACING.sm)
+        layout.addLayout(self._rows_layout)
+        return card
+
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+        self.status_label.setToolTip(text)
+
+    def _arrow_style(self) -> str:
+        return f"color: {COLORS.brand_fg}; font-weight: 700; background: transparent;"
+
+    def _rebuild_pair_rows(self) -> None:
+        while self._rows_layout.count():
+            item = self._rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self._arrow_labels = []
+
+        arrow_css = self._arrow_style()
         for pair in self._context.pairs:
-            row_frame = QFrame(card)
+            row_frame = QFrame(self._layers_card)
             row_frame.setProperty("ruleBox", True)
             row_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            row_frame.setMinimumHeight(40)
+            row_frame.setMinimumHeight(38)
             row = QHBoxLayout(row_frame)
             row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
             row.setSpacing(SPACING.sm)
 
-            mapping = QLabel(f"{pair.source_layer}  →  {pair.target_layer}", row_frame)
-            mapping.setProperty("role", "mono")
-            row.addWidget(mapping, 0, Qt.AlignVCenter)
+            src_lbl = QLabel(pair.source_layer, row_frame)
+            src_lbl.setProperty("role", "mono")
+            arrow_lbl = QLabel("→", row_frame)
+            arrow_lbl.setStyleSheet(arrow_css)
+            dst_lbl = QLabel(pair.target_layer, row_frame)
+            dst_lbl.setProperty("role", "mono")
+            self._arrow_labels.append(arrow_lbl)
+
+            row.addWidget(src_lbl, 0, Qt.AlignVCenter)
+            row.addWidget(arrow_lbl, 0, Qt.AlignVCenter)
+            row.addWidget(dst_lbl, 0, Qt.AlignVCenter)
             row.addStretch(1)
 
             if pair.source_exists and pair.target_exists:
@@ -140,42 +171,101 @@ class FengbianWindow(BaseToolDialog):
                 st = QLabel(" / ".join(parts), row_frame)
                 st.setProperty("badge", "danger")
             row.addWidget(st, 0, Qt.AlignVCenter)
-            layout.addWidget(row_frame)
+            self._rows_layout.addWidget(row_frame)
 
-        return card
+    def _fit_window_height(self) -> None:
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        screen = QApplication.primaryScreen()
+        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 760
+        hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height()) + 8
+        target_h = min(hint_h, max_h)
+        self.setMinimumHeight(target_h)
+        self.resize(self.width(), target_h)
 
-    def _build_notice_banner(self) -> QLabel:
-        banner = QLabel(self)
-        banner.setWordWrap(True)
-        banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+    def _refresh_context_ui(self, *, resize_window: bool = True) -> None:
+        self._missing = self._context.missing_layers
+        self.update_header_job(self._context.job)
+        if self._header_step_badge is not None:
+            step_txt = self._context.step.upper() if self._context.step else "—"
+            self._header_step_badge.setText(f"STEP: {step_txt}")
+            self._header_step_badge.setVisible(bool(self._context.step))
+
+        self._summary_badge.setText(
+            f"共 {len(self._context.pairs)} 组 · "
+            + ("全部就绪" if not self._missing else f"缺失 {len(self._missing)} 层")
+        )
+        repolish(self._summary_badge, badge="board" if not self._missing else "danger")
+        self._rebuild_pair_rows()
+
         if self._missing:
-            banner.setText(
+            self.notice_banner.set_banner(
+                "danger",
                 f"当前 STEP ({self._context.step}) 缺少必需图层：{', '.join(self._missing)}。\n"
-                f"请先切换到正确的拼板 Step（如 {primary_step_name(ROLE_PNL)}）并补齐上述图层后再重新执行。"
-            )
-            banner.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.control}px;"
-                f"padding: 10px 12px; font-size: {FONTS.small_size}px; line-height: 1.5;"
+                f"请先切换到拼板 Step（如 {primary_step_name(ROLE_PNL)}）并补齐上述图层后点「刷新」。",
             )
         else:
             targets = ", ".join(p.target_layer for p in self._context.pairs)
-            banner.setText(f"提示：执行前将清空目标层（{targets}）已有图形并重新生成封边。")
-            banner.setStyleSheet(
-                f"background-color: {COLORS.status_warn_bg}; color: {COLORS.status_warn_fg};"
-                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px;"
-                f"padding: 10px 12px; font-size: {FONTS.small_size}px;"
+            self.notice_banner.set_banner(
+                "warn",
+                f"提示：执行前将清空目标层（{targets}）已有图形并重新生成封边。",
             )
-        return banner
 
-    def _set_busy(self, busy: bool, text: str = "") -> None:
+        self.btn_cancel.setText("关闭" if self._missing else "取消")
+        if self.btn_ok is not None:
+            self.btn_ok.setText(f"开始{self._context.title}")
+            self.btn_ok.setVisible(not self._missing)
+            self.btn_ok.setEnabled((not self._busy) and (not self._missing))
+            self.btn_ok.setDefault(not self._missing)
+        self._set_status(
+            f"缺失 {len(self._missing)} 个必需图层，无法执行" if self._missing else "全部图层就绪"
+        )
+        if resize_window:
+            self._fit_window_height()
+
+    def on_theme_changed(self, _theme: str) -> None:
+        if self.btn_refresh is not None:
+            self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
+        arrow_css = self._arrow_style()
+        for lbl in self._arrow_labels:
+            lbl.setStyleSheet(arrow_css)
+        if hasattr(self, "notice_banner"):
+            self.notice_banner.refresh()
+        if hasattr(self, "_summary_badge"):
+            repolish(self._summary_badge)
+
+    def _set_busy(self, busy: bool, text: str = "", *, running: bool = False) -> None:
         self._busy = busy
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not busy)
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and (not self._missing))
-            self.btn_ok.setText("封边中…" if busy else f"开始{self._context.title}")
+            self.btn_ok.setText("封边中…" if (busy and running) else f"开始{self._context.title}")
         self.btn_cancel.setEnabled(not busy)
-        self.status_label.setText(text or ("处理中…" if busy else ""))
+        self._set_status(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
+
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True, "正在从 Genesis 刷新工单与图层状态…")
+
+        def _on_ok(new_ctx: FengbianContext) -> None:
+            self._context = new_ctx
+            self._refresh_context_ui(resize_window=True)
+            status = (
+                f"已刷新：缺失 {len(self._missing)} 个必需图层"
+                if self._missing
+                else f"已刷新：{new_ctx.job.upper()} / {new_ctx.step} 全部图层就绪"
+            )
+            self._set_busy(False, status)
+
+        def _on_err(exc: Exception) -> None:
+            self._set_busy(False, "刷新失败")
+            self.show_error("刷新失败", str(exc))
+
+        self.run_async(lambda: self._service.load_context(), on_success=_on_ok, on_error=_on_err)
 
     def _on_confirm(self) -> None:
         if self._busy or self._missing:
@@ -185,7 +275,7 @@ class FengbianWindow(BaseToolDialog):
             step=self._context.step,
             mode=self._context.mode,
         )
-        self._set_busy(True, f"正在执行{self._context.title}…")
+        self._set_busy(True, f"正在执行{self._context.title}…", running=True)
 
         def _on_ok(result: FengbianResult) -> None:
             self._set_busy(False, result.message or "完成")

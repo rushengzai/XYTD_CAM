@@ -1304,8 +1304,8 @@ class BaseToolDialog(QDialog):
 
         self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
-        footer.addWidget(self.status_label)
-        footer.addStretch(1)
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status_label, 1)
 
         self.btn_cancel = QPushButton(cancel_text, self)
         self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))

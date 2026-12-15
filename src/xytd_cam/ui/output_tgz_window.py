@@ -55,7 +55,7 @@ class OutputTgzWindow(BaseToolDialog):
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(540, min_w=460, auto_height=True)
+        self.finalize_window(560, min_w=520, auto_height=True)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -66,6 +66,7 @@ class OutputTgzWindow(BaseToolDialog):
             "输出 TGZ",
             f"归档 {self._context.archive_filename}",
             self._context.job,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -119,16 +120,59 @@ class OutputTgzWindow(BaseToolDialog):
         layout.addWidget(self.opt_save_first)
         return card
 
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self.hide_result_banner()
+        prev_job = self._context.job
+        self._set_busy(True, "正在刷新工单上下文…")
+
+        def _on_loaded(new_ctx: OutputTgzContext) -> None:
+            self._context = new_ctx
+            self.update_header_job(new_ctx.job)
+            subtitle_lbl = getattr(self, "_header_subtitle_label", None)
+            if subtitle_lbl is not None:
+                subtitle = f"归档 {new_ctx.archive_filename}" if new_ctx.archive_filename else ""
+                subtitle_lbl.setText(subtitle)
+                subtitle_lbl.setVisible(bool(subtitle))
+            job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            prev_default_dir = self.dir_card._default_dir
+            if new_ctx.default_output_dir:
+                self.dir_card._default_dir = new_ctx.default_output_dir
+            if job_changed:
+                self.dir_card.set_job(new_ctx.job)
+            if (
+                not self.dir_card.auto_sort_enabled()
+                and new_ctx.default_output_dir
+                and (not self.dir_card.output_dir() or self.dir_card.output_dir() == prev_default_dir)
+            ):
+                self.dir_card.reset_default()
+            self._set_busy(False, f"已刷新：{new_ctx.job.upper()} · {new_ctx.archive_filename}")
+
+        def _on_err(exc: Exception) -> None:
+            self._set_busy(False, f"刷新失败：{exc}")
+
+        self.run_async(self._service.load_context, on_success=_on_loaded, on_error=_on_err)
+
+    def on_theme_changed(self, _theme: str) -> None:
+        if self.dir_card.auto_sort_switch is not None:
+            self.dir_card.auto_sort_switch.update()
+
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        self.dir_card.set_enabled(not busy)
-        self.opt_overwrite.set_enabled(not busy)
-        self.opt_save_first.set_enabled(not busy)
-        self.btn_cancel.setEnabled(not busy)
+        self.set_busy_controls(
+            busy,
+            self.dir_card,
+            self.opt_overwrite,
+            self.opt_save_first,
+            self.btn_refresh,
+            self.btn_cancel,
+        )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy)
             self.btn_ok.setText("导出中…" if busy else "导出 TGZ")
-        self.status_label.setText(text or ("正在导出…" if busy else ""))
+        status_text = text or ("正在导出…" if busy else "")
+        self.status_label.setText(status_text)
+        self.status_label.setToolTip(status_text)
         QApplication.processEvents()
 
     def _on_export(self) -> None:

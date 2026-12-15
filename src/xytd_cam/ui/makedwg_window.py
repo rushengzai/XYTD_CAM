@@ -16,8 +16,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -239,7 +237,8 @@ class MakeDwgWindow(BaseToolDialog):
 
         self._build_layout()
         self._rebuild_layer_list()
-        self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
+        self._sync_stage_ui()
+        self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
         self.finalize_window(620, 620, min_w=540, min_h=500)
 
     def _build_layout(self) -> None:
@@ -257,19 +256,28 @@ class MakeDwgWindow(BaseToolDialog):
             on_step_changed=self._on_step_changed,
             on_refresh=self._on_refresh,
         )
+        if self.btn_refresh is not None:
+            self.btn_refresh.setIconSize(QSize(13, 13))
+            self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
         root.addWidget(header)
         root.addWidget(self._build_layers_card(), 1)
         root.addWidget(self._build_frame_card())
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
-        root.addLayout(
-            self._build_footer(
-                "生成单体图",
-                cancel_text="关闭",
-                on_ok=self._on_confirm,
-                on_cancel=self._on_cancel,
-            )
+        footer = self._build_footer(
+            "生成单体图",
+            cancel_text="关闭",
+            on_ok=self._on_confirm,
+            on_cancel=self._on_cancel,
         )
+        self.btn_export_dwg = QPushButton("导出为 DWG", self)
+        self.btn_export_dwg.setProperty("variant", "primary")
+        self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_export_dwg.setVisible(False)
+        self.btn_export_dwg.setEnabled(False)
+        self.btn_export_dwg.clicked.connect(self._on_export_dwg)
+        footer.addWidget(self.btn_export_dwg)
+        root.addLayout(footer)
 
     def _frame_summary_text(self) -> str:
         if not self._frame_config.enabled:
@@ -315,6 +323,10 @@ class MakeDwgWindow(BaseToolDialog):
         except OSError:
             pass
 
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+        self.status_label.setToolTip(text)
+
     def _on_open_frame_settings(self) -> None:
         if self._busy:
             return
@@ -323,17 +335,31 @@ class MakeDwgWindow(BaseToolDialog):
             self._frame_config = dlg.saved_config
             self.frame_toggle.set_checked(self._frame_config.enabled)
             self._refresh_frame_summary()
-            self.status_label.setText(
+            self._set_status(
                 f"已保存图框设置：绘图 {self._frame_config.drawer} · 版本 {self._frame_config.revision}"
             )
 
     def _build_export_panel(self) -> QWidget:
-        """生成单体图后按需展开的导出面板（方便先在 Genesis 检查/微调后再导出入 DWG）。"""
+        """生成单体图后紧凑展开的导出区：仅承载目标层徽章与导出路径卡，主按钮统一收敛至底栏。"""
         self.export_panel = QWidget(self)
         self.export_panel.setVisible(False)
         layout = QVBoxLayout(self.export_panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.xs)
+
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(2, 0, 2, 0)
+        meta_row.setSpacing(SPACING.sm)
+        meta_lbl = QLabel("已生成目标层", self.export_panel)
+        meta_lbl.setProperty("role", "secondary")
+        self.export_layer_badge = QLabel("", self.export_panel)
+        self.export_layer_badge.setProperty("badge", "brand")
+        export_hint = QLabel("可在 Genesis 中检查微调后导出", self.export_panel)
+        export_hint.setProperty("role", "muted")
+        meta_row.addWidget(meta_lbl, 0, Qt.AlignVCenter)
+        meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
+        meta_row.addWidget(export_hint, 1, Qt.AlignVCenter)
+        layout.addLayout(meta_row)
 
         self.dir_card = OutputDirCard(
             "",
@@ -344,22 +370,6 @@ class MakeDwgWindow(BaseToolDialog):
             on_changed=self.hide_result_banner,
         )
         layout.addWidget(self.dir_card)
-
-        action_row = QHBoxLayout()
-        action_row.setContentsMargins(2, 0, 2, 0)
-        action_row.setSpacing(SPACING.sm)
-        self.export_layer_badge = QLabel("", self.export_panel)
-        self.export_layer_badge.setProperty("badge", "brand")
-        export_hint = QLabel("可在 Genesis 中检查微调后导出", self.export_panel)
-        export_hint.setProperty("role", "muted")
-        self.btn_export_dwg = QPushButton("导出单体图", self.export_panel)
-        self.btn_export_dwg.setProperty("variant", "primary")
-        self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_export_dwg.clicked.connect(self._on_export_dwg)
-        action_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
-        action_row.addWidget(export_hint, 1, Qt.AlignVCenter)
-        action_row.addWidget(self.btn_export_dwg, 0, Qt.AlignVCenter)
-        layout.addLayout(action_row)
         return self.export_panel
 
     def _build_layers_card(self) -> QFrame:
@@ -393,6 +403,18 @@ class MakeDwgWindow(BaseToolDialog):
             row._refresh_visual()
         if hasattr(self, "btn_frame_settings"):
             self.btn_frame_settings.setIcon(make_vector_icon("settings", 14, color=COLORS.text_secondary))
+        if self.btn_refresh is not None:
+            self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
+        if hasattr(self, "count_label"):
+            repolish(self.count_label)
+        if hasattr(self, "export_layer_badge"):
+            repolish(self.export_layer_badge)
+        if self.btn_ok is not None:
+            repolish(self.btn_ok)
+        if hasattr(self, "btn_export_dwg"):
+            repolish(self.btn_export_dwg)
+        if hasattr(self, "dir_card") and self.dir_card.auto_sort_switch is not None:
+            self.dir_card.auto_sort_switch.update()
 
     def _toggle_layer(self, name: str) -> None:
         if self._busy:
@@ -433,7 +455,29 @@ class MakeDwgWindow(BaseToolDialog):
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
-            self.status_label.setText("")
+            self._set_status("")
+
+    def _sync_stage_ui(self) -> None:
+        """同步两阶段唯一主操作重心：生成前主按钮为「生成单体图」，生成后切换为「导出为 DWG」。"""
+        has_generated = bool(self._generated_layer)
+        self.export_panel.setVisible(has_generated)
+        if has_generated:
+            self.export_layer_badge.setText(self._generated_layer)
+        self.btn_export_dwg.setVisible(has_generated)
+        self.btn_export_dwg.setDefault(has_generated)
+        self.btn_export_dwg.setEnabled((not self._busy) and has_generated)
+        repolish(self.btn_export_dwg, variant="primary")
+        if self.btn_ok is not None:
+            self.btn_ok.setText("重新生成" if has_generated else "生成单体图")
+            self.btn_ok.setDefault(not has_generated)
+            self.btn_ok.setEnabled((not self._busy) and bool(self._selected))
+            repolish(self.btn_ok, variant="" if has_generated else "primary")
+
+    def _on_primary_action(self) -> None:
+        if self._generated_layer and self.btn_export_dwg.isVisible():
+            self._on_export_dwg()
+        else:
+            self._on_confirm()
 
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
@@ -447,7 +491,7 @@ class MakeDwgWindow(BaseToolDialog):
     def get_selected_layers(self) -> List[str]:
         return [layer.name for layer in self._layers if layer.name in self._selected]
 
-    def _set_busy(self, busy: bool, status_text: str = "") -> None:
+    def _set_busy(self, busy: bool, status_text: str = "", *, action: str = "") -> None:
         self._busy = busy
         self.search_input.setEnabled(not busy)
         self.layer_list.setEnabled(not busy)
@@ -462,22 +506,18 @@ class MakeDwgWindow(BaseToolDialog):
         self.btn_frame_settings.setEnabled(not busy)
         self.dir_card.set_enabled(not busy)
         self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
+        if busy and action == "export":
+            self.btn_export_dwg.setText("导出中…")
+        elif not busy:
+            self.btn_export_dwg.setText("导出为 DWG")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            if busy:
-                self.btn_ok.setText("处理中…")
-            else:
-                self.btn_ok.setText("重新生成单体图" if self._generated_layer else "生成单体图")
-        self.status_label.setText(status_text or ("处理中…" if busy else ""))
+            if busy and action == "generate":
+                self.btn_ok.setText("生成中…")
+            elif not busy:
+                self.btn_ok.setText("重新生成" if self._generated_layer else "生成单体图")
+        self._set_status(status_text or ("处理中…" if busy else ""))
         QApplication.processEvents()
-
-    def _fit_height_for_export_panel(self) -> None:
-        cur_w = self.width()
-        screen = QApplication.primaryScreen()
-        max_h = int(screen.availableGeometry().height() * 0.88) if screen is not None else 780
-        target_h = min(max(self.height(), 730), max_h)
-        if target_h > self.height():
-            self.resize(cur_w, target_h)
 
     def _on_refresh(self) -> None:
         if self._busy:
@@ -506,9 +546,9 @@ class MakeDwgWindow(BaseToolDialog):
             if old_job.lower() != new_ctx.job.lower():
                 self._generated_step = ""
                 self._generated_layer = ""
-                self.export_panel.setVisible(False)
                 self.dir_card.set_job(new_ctx.job)
             self._rebuild_layer_list()
+            self._sync_stage_ui()
             self._set_busy(False, f"已刷新：{new_ctx.job.upper()} / {new_ctx.step}（{len(self._layers)} 层）")
 
         def _on_err(exc: Exception) -> None:
@@ -534,7 +574,7 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
         )
         self.hide_result_banner()
-        self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…")
+        self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…", action="generate")
 
         def _on_ok(result: MakeDwgResult) -> None:
             if not result.ok:
@@ -543,17 +583,13 @@ class MakeDwgWindow(BaseToolDialog):
                 return
             self._generated_step = target_step
             self._generated_layer = result.output_layer or f"{target_step}-dwg"
-            self.export_layer_badge.setText(self._generated_layer)
-            self.export_panel.setVisible(True)
-            if self.btn_ok is not None:
-                self.btn_ok.setProperty("variant", "")
-                self.btn_ok.setDefault(False)
-                self.btn_ok.style().unpolish(self.btn_ok)
-                self.btn_ok.style().polish(self.btn_ok)
-            self.btn_export_dwg.setDefault(True)
-            self._fit_height_for_export_panel()
-            frame_note = f"（已附参考框 {self._generated_layer}-frame，导出时自动合成原生高清图框）" if result.frame_applied else ""
-            self._set_busy(False, f"已生成 {self._generated_layer}{frame_note}，可在 Genesis 自由调整后再点击下方导出")
+            self._sync_stage_ui()
+            frame_note = (
+                f"（已附参考框 {self._generated_layer}-frame，导出时自动合成原生高清图框）"
+                if result.frame_applied
+                else ""
+            )
+            self._set_busy(False, f"已生成 {self._generated_layer}{frame_note}，检查无误后点击右下角导出")
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
@@ -581,7 +617,7 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
         )
         self.hide_result_banner()
-        self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…")
+        self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…", action="export")
 
         def _on_ok(result: MakeDwgExportResult) -> None:
             self._set_busy(False, result.message or "导出完成")

@@ -912,10 +912,16 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(dir_card.btn_reset.isEnabled())
         dir_card.close()
 
-        # 5. 搜索无匹配显示空态提示，修改导出参数自动隐藏过期成功横幅
+        # 5. 搜索无匹配显示空态提示（零重建隐藏行），修改导出参数自动隐藏过期成功横幅
         gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
         gbr.dialog.search_input.setText("not_exist_layer_xyz")
-        self.assertEqual(gbr.dialog.layer_list.count(), 0)
+        visible_gbr = [
+            gbr.dialog.layer_list.item(i)
+            for i in range(gbr.dialog.layer_list.count())
+            if not gbr.dialog.layer_list.item(i).isHidden()
+        ]
+        self.assertEqual(len(visible_gbr), 0)
+        self.assertTrue(gbr.dialog.layer_list.isHidden())
         self.assertFalse(gbr.dialog.empty_label.isHidden())
         gbr.dialog.show_result_banner("导出成功", "D:/job/")
         self.assertFalse(gbr.dialog.result_card.isHidden())
@@ -1623,6 +1629,129 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(gold.wait_for_idle())
         gold._refresh_hint()
         self.assertIn("可切换至拼板", gold.step_hint_label.text())
+
+    def test_batch1_redesigned_windows_blueprints_controls_and_dark_theme(self):
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
+
+        mgr = get_theme_manager()
+        try:
+            # 1. 加 MARK/SMT：等比蓝图自绘 + 2x2 坐标矩阵 + 深色刷新无异常
+            mark = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))
+            self.assertEqual(len(mark._corner_views), 4)
+            self.assertFalse(mark.blueprint_canvas.grab().isNull())
+
+            # 2. 批量拉边：参考对象已升级为 SegmentedControl + 十字画布自绘
+            stretch = self._track(StretchEdgeWindow(_PreviewStretchEdgeService("ready")))
+            self.assertIsInstance(stretch.ref_type_combo, SegmentedControl)
+            self.assertFalse(stretch.edge_canvas.grab().isNull())
+
+            # 3. 线宽线距：消除嵌套 card、暗夜主数字走 brand_fg、报告摘要默认折叠
+            lc = self._track(LineCheckWindow(_PreviewLineCheckService()))
+            self.assertIsNone(lc.spacing_card.property("card"))
+            self.assertIsNone(lc.width_card.property("card"))
+            self.assertTrue(lc._detail_box.isHidden())
+            lc._toggle_detail()
+            self.assertFalse(lc._detail_box.isHidden())
+            mgr.apply_theme(THEME_DARK, persist=False)
+            self.assertIn(DARK_COLORS.brand_fg, lc.spacing_value.styleSheet())
+            self.assertIn(DARK_COLORS.brand_fg, lc.width_value.styleSheet())
+
+            # 4. 模板框对齐：横幅置于首位、视差标尺可渲染且关闭规格开关折叠子配置区
+            align = self._track(AlignFrameWindow(_PreviewAlignFrameService("aligned")))
+            self.assertFalse(align._diagram.grab().isNull())
+            first_item = align._body_layout.itemAt(0).widget()
+            self.assertEqual(first_item.objectName(), "statusBanner")
+            self.assertFalse(align._spec_detail_box.isHidden())
+            align.spec_toggle.set_checked(False)
+            align._on_option_changed()
+            self.assertTrue(align._spec_detail_box.isHidden())
+
+            # 5. 输出 GBR：顶栏热刷新 + 单层锁定涨缩芯片一键解除
+            gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
+            self.assertIsNotNone(gbr.btn_refresh)
+            gbr._toggle_select("gtl")
+            gbr.btn_common_scale.click()
+            self.assertIn("gtl", gbr._custom_scaled)
+            gbr._unpin_layer_scale("gtl")
+            self.assertNotIn("gtl", gbr._custom_scaled)
+            self.assertAlmostEqual(gbr._options["gtl"].x_scale, 1.0, places=6)
+            gbr._on_refresh()
+            self.assertTrue(gbr.wait_for_idle())
+        finally:
+            mgr.apply_theme(THEME_LIGHT, persist=False)
+
+    def test_batch2_redesigned_windows_controls_refresh_and_dark_theme(self):
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import DARK_COLORS, THEME_DARK, THEME_LIGHT
+
+        mgr = get_theme_manager()
+        try:
+            # 1. Step 命名弹窗与安装器：SegmentedControl 预设 + 采集器录制态备注行
+            step_dlg = self._track(StepNamingDialog())
+            self.assertIsInstance(step_dlg.preset_segment, SegmentedControl)
+            inst = self._track(InstallerWindow(_PreviewInstallerService()))
+            self.assertIsInstance(inst.preset_segment, SegmentedControl)
+            rec = self._track(RecorderWindow(_PreviewRecorderService()))
+            self.assertTrue(rec.note_row_widget.isHidden())
+
+            # 2. 沉镀金面积：单/双面芯片条 + 暗夜 brand_fg 高对比
+            gold = self._track(GoldAreaWindow(_PreviewGoldAreaService()))
+            self.assertTrue(gold.wait_for_idle())
+            self.assertIn("GTL / CT", gold.top_side_chip.text())
+            self.assertIn("GBL / CB", gold.bottom_side_chip.text())
+
+            # 3. 槽孔尾数+1：点行预览与勾选解耦（_on_preview_layer 不改变勾选集）
+            slot = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
+            self.assertTrue(slot.wait_for_idle())
+            before_selected = slot._selected_layers()
+            slot._on_preview_layer("pth")
+            self.assertTrue(slot.wait_for_idle())
+            self.assertEqual(slot._preview_layer, "pth")
+            self.assertEqual(slot._selected_layers(), before_selected)
+
+            # 4. 加尾孔：右卡尾孔排布示意图可渲染
+            endhole = self._track(EndholeWindow(_PreviewEndholeService()))
+            self.assertFalse(endhole.diagram_canvas.grab().isNull())
+
+            # 5. 跑单体图：生成前导出按钮隐藏，生成后底栏主操作切至导出按钮
+            dwg = self._track(MakeDwgWindow(_PreviewMockService()))
+            self.assertTrue(dwg.btn_export_dwg.isHidden())
+            self.assertEqual(dwg.btn_ok.property("variant"), "primary")
+            dwg._toggle_layer("gtl")
+            dwg._on_confirm()
+            self.assertTrue(dwg.wait_for_idle())
+            self.assertFalse(dwg.btn_export_dwg.isHidden())
+            self.assertEqual(dwg.btn_export_dwg.property("variant"), "primary")
+            self.assertNotEqual(dwg.btn_ok.property("variant"), "primary")
+
+            # 6. 封边与三类资料输出：顶栏刷新按钮 + StatusBanner + DRL 不可撤销徽标
+            fb = self._track(FengbianWindow(_PreviewFengbianService("2l")))
+            self.assertIsNotNone(fb.btn_refresh)
+            self.assertEqual(fb.notice_banner.objectName(), "statusBanner")
+            fb._on_refresh()
+            self.assertTrue(fb.wait_for_idle())
+
+            drl = self._track(OutputDrlWindow(_PreviewOutputDrlService()))
+            dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))
+            tgz = self._track(OutputTgzWindow(_PreviewOutputTgzService()))
+            self.assertIsNotNone(drl.btn_refresh)
+            self.assertIsNotNone(dxf.btn_refresh)
+            self.assertIsNotNone(tgz.btn_refresh)
+            self.assertIn("不可撤销", drl.warn_label.text())
+            drl._on_refresh()
+            dxf._on_refresh()
+            tgz._on_refresh()
+            self.assertTrue(drl.wait_for_idle())
+            self.assertTrue(dxf.wait_for_idle())
+            self.assertTrue(tgz.wait_for_idle())
+
+            # 7. 全组切换深色主题刷新无异常且关键主数值走 brand_fg
+            mgr.apply_theme(THEME_DARK, persist=False)
+            self.assertIn(DARK_COLORS.brand_fg, gold.area_value_label.styleSheet())
+            self.assertFalse(endhole.diagram_canvas.grab().isNull())
+        finally:
+            mgr.apply_theme(THEME_LIGHT, persist=False)
 
 
 if __name__ == "__main__":

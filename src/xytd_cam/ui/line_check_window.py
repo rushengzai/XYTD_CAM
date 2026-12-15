@@ -7,17 +7,17 @@ import sys
 import threading
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -51,7 +51,7 @@ _RULE_TOOLTIP = (
     "按顶栏选定 STEP 显式绑定并只读执行信号层分析检查表 valor_analysis_signal（ERF：Outer (Mils)）：\n"
     "• 最小线距：默认按 0.254 mm 阈值取五类不同网络间距最小值；若非空层无检出则自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测；\n"
     "• 最小线宽：实时读取 Genesis 内存图元（免存盘），取全部线路层的最小 D 码；\n"
-    "• 点击「查看」自动绑定结果所属 STEP、隔离该线路层并用原生高亮与自适应视野定位（关闭窗体时自动卸载清理，不改动任何图元）。"
+    "• 点击指标卡底部定位按钮自动绑定结果所属 STEP、隔离该线路层并用原生高亮与自适应视野定位（关闭窗体时自动卸载清理，不改动任何图元）。"
 )
 _LAYER_TOOLTIP = "仅显示现场口径线路层：GTL、GBL、L2~L11；空层自动标记。"
 
@@ -105,10 +105,12 @@ class LineCheckWindow(BaseToolDialog):
         self._alert_text: str = ""
         self._spacing_tone: str = "normal"
         self._width_tone: str = "normal"
+        self._detail_expanded: bool = False
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(840, 540, min_w=720, min_h=460)
+        self.finalize_window(860, 540, min_w=780, min_h=460)
+        self._apply_theme_styles()
         self._refresh_summary()
         self._sync_context_alert()
 
@@ -187,89 +189,146 @@ class LineCheckWindow(BaseToolDialog):
         layout.addWidget(self.alert_banner)
 
         stats = QHBoxLayout()
-        stats.setSpacing(SPACING.md)
-        self.spacing_card, self.spacing_value, self.spacing_count = self._build_stat(
-            stats, card, "最小线距（mm）", "等待检查…")
-        self.width_card, self.width_value, self.width_count = self._build_stat(
-            stats, card, "最小线宽（mm）", "等待检查…")
+        stats.setSpacing(SPACING.sm)
+        (
+            self.spacing_card,
+            self._spacing_title,
+            self._spacing_layer_badge,
+            self.spacing_value,
+            self.spacing_count,
+            self._spacing_divider,
+            self.spacing_place,
+            self.btn_view_spacing,
+        ) = self._build_stat_card(
+            stats, card, "最小线距（mm）", "最小线距", "spacing", "Genesis 定位线距",
+        )
+        (
+            self.width_card,
+            self._width_title,
+            self._width_layer_badge,
+            self.width_value,
+            self.width_count,
+            self._width_divider,
+            self.width_place,
+            self.btn_view_width,
+        ) = self._build_stat_card(
+            stats, card, "最小线宽（mm）", "最小线宽", "width", "Genesis 定位线宽",
+        )
         layout.addLayout(stats)
 
-        # 位置查看栏：不列坐标，点「查看」让 Genesis 在对应线路层把那一处显示出来
-        place_box = QFrame(card)
-        place_box.setProperty("card", True)
-        place_layout = QVBoxLayout(place_box)
-        place_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        place_layout.setSpacing(4)
-        place_top = QHBoxLayout()
-        place_title = QLabel("位置查看", place_box)
-        place_title.setProperty("role", "sectionTitle")
-        place_hint = QLabel("Genesis 图形定位", place_box)
-        place_hint.setProperty("role", "muted")
-        place_top.addWidget(place_title)
-        place_top.addStretch(1)
-        place_top.addWidget(place_hint)
-        place_layout.addLayout(place_top)
-        self.spacing_place, self.btn_view_spacing = self._build_place_row(
-            place_layout, place_box, "最小线距", "spacing")
-        self.width_place, self.btn_view_width = self._build_place_row(
-            place_layout, place_box, "最小线宽", "width")
-        layout.addWidget(place_box)
+        # 可折叠原始报告摘要：默认收起，避免原始长文本挤压核心仪表卡
+        self._btn_toggle_detail = QPushButton("展开原始报告摘要 ▾", card)
+        self._btn_toggle_detail.setProperty("variant", "groupHeader")
+        self._btn_toggle_detail.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_toggle_detail.clicked.connect(self._toggle_detail)
+        layout.addWidget(self._btn_toggle_detail)
 
-        self.detail_label = QLabel("尚未检查", card)
+        self._detail_box = QFrame(card)
+        self._detail_box.setProperty("ruleBox", True)
+        detail_layout = QVBoxLayout(self._detail_box)
+        detail_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        detail_layout.setSpacing(0)
+
+        self._detail_scroll = QScrollArea(self._detail_box)
+        self._detail_scroll.setFrameShape(QFrame.NoFrame)
+        self._detail_scroll.setWidgetResizable(True)
+        self._detail_scroll.setMaximumHeight(136)
+        self._detail_scroll.setMinimumHeight(72)
+        self._detail_scroll.viewport().setStyleSheet("background: transparent;")
+
+        self.detail_label = QLabel("尚未检查", self._detail_scroll)
         self.detail_label.setWordWrap(True)
+        self.detail_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.detail_label.setProperty("role", "muted")
         self.detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.detail_label, 1)
+        self._detail_scroll.setWidget(self.detail_label)
+        detail_layout.addWidget(self._detail_scroll)
+
+        self._detail_box.setVisible(False)
+        layout.addWidget(self._detail_box)
+        layout.addStretch(1)
         return card
 
-    def _build_place_row(self, parent_layout: QVBoxLayout, card: QWidget,
-                         label: str, kind: str) -> Tuple[QLabel, QPushButton]:
-        """一行：左侧只显示「分类/D 码 · 层」，右侧「查看」按钮驱动 Genesis 定位。"""
-        row = QHBoxLayout()
-        row.setSpacing(SPACING.sm)
-        text = QLabel(f"{label}：等待检查…", card)
-        text.setWordWrap(True)
-        text.setProperty("role", "muted")
-        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        row.addWidget(text, 1)
-        button = QPushButton("查看", card)
-        button.setProperty("variant", "pill")
-        button.setCursor(QCursor(Qt.PointingHandCursor))
-        button.setEnabled(False)
-        button.clicked.connect(lambda: self._on_locate(kind))
-        row.addWidget(button)
-        parent_layout.addLayout(row)
-        return text, button
-
-    @staticmethod
-    def _build_stat(parent_layout: QHBoxLayout, card: QWidget, title: str,
-                    placeholder: str) -> Tuple[QFrame, QLabel, QLabel]:
+    def _build_stat_card(
+        self,
+        parent_layout: QHBoxLayout,
+        card: QWidget,
+        title: str,
+        place_prefix: str,
+        kind: str,
+        locate_text: str,
+    ) -> Tuple[QFrame, QLabel, QLabel, QLabel, QLabel, QFrame, QLabel, QPushButton]:
+        """构建「指标 + 来源 + 定位」三位一体同心内圆角仪表卡（10px 内圆角，零卡片套卡片）。"""
         box = QFrame(card)
         box.setObjectName("lineCheckStatCard")
-        box.setProperty("card", True)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         column = QVBoxLayout(box)
-        column.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        column.setSpacing(2)
+        column.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        column.setSpacing(SPACING.sm)
 
+        # 1) 顶部行：指标标题 + 命中图层徽章
+        header_row = QHBoxLayout()
+        header_row.setSpacing(SPACING.xs)
         title_lbl = QLabel(title, box)
-        title_lbl.setProperty("role", "muted")
-        column.addWidget(title_lbl)
+        title_lbl.setProperty("role", "secondary")
+        layer_badge = QLabel("—", box)
+        layer_badge.setProperty("badge", "monoNeutral")
+        layer_badge.setToolTip("暂未命中线路层")
+        header_row.addWidget(title_lbl)
+        header_row.addStretch(1)
+        header_row.addWidget(layer_badge, 0, Qt.AlignVCenter)
+        column.addLayout(header_row)
 
+        # 2) 主数字行：大号 Consolas 数值 + 次数说明
+        kpi_box = QVBoxLayout()
+        kpi_box.setContentsMargins(0, 0, 0, 0)
+        kpi_box.setSpacing(2)
         value_lbl = QLabel("—", box)
-        value_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: 30px; font-weight: 700;"
-            f"color: {COLORS.brand_primary}; background: transparent; border: none;"
-        )
-        column.addWidget(value_lbl)
-
-        count_lbl = QLabel(placeholder, box)
+        count_lbl = QLabel("等待检查…", box)
         count_lbl.setWordWrap(True)
-        count_lbl.setStyleSheet(
-            f"color: {COLORS.text_muted}; background: transparent; border: none;"
-        )
-        column.addWidget(count_lbl)
+        kpi_box.addWidget(value_lbl)
+        kpi_box.addWidget(count_lbl)
+        column.addLayout(kpi_box)
+
+        # 3) 来源行：内嵌分类 / D 码与命中图层（不列坐标）
+        divider = QFrame(box)
+        divider.setFixedHeight(1)
+        column.addWidget(divider)
+
+        place_lbl = QLabel(f"{place_prefix}：等待检查…", box)
+        place_lbl.setWordWrap(True)
+        place_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        place_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        column.addWidget(place_lbl)
+
+        column.addStretch(1)
+
+        # 4) 行动行：底部通栏 Genesis 定位按钮
+        locate_btn = QPushButton(locate_text, box)
+        locate_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        locate_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        locate_btn.setEnabled(False)
+        locate_btn.clicked.connect(lambda: self._on_locate(kind))
+        column.addWidget(locate_btn)
+
         parent_layout.addWidget(box, 1)
-        return box, value_lbl, count_lbl
+        return box, title_lbl, layer_badge, value_lbl, count_lbl, divider, place_lbl, locate_btn
+
+    def _toggle_detail(self) -> None:
+        self._detail_expanded = not self._detail_expanded
+        self._detail_box.setVisible(self._detail_expanded)
+        self._btn_toggle_detail.setText(
+            "收起原始报告摘要 ▴" if self._detail_expanded else "展开原始报告摘要 ▾"
+        )
+
+    @staticmethod
+    def _set_layer_badge(badge: QLabel, layer: str) -> None:
+        text = (layer or "").strip()
+        badge.setText(text or "—")
+        badge.setProperty("badge", "brand" if text else "monoNeutral")
+        badge.setToolTip(f"命中线路层：{text}" if text else "暂未命中线路层")
+        badge.style().unpolish(badge)
+        badge.style().polish(badge)
 
     def _rebuild_layer_list(self) -> None:
         layers = self._context.layers
@@ -472,18 +531,26 @@ class LineCheckWindow(BaseToolDialog):
             self._width_tone = "danger"
 
         self._set_alert(result.warning_level, result.warning_banner)
-        self._apply_theme_styles()
+        self._set_layer_badge(self._spacing_layer_badge, result.spacing_place.layer)
+        self._set_layer_badge(self._width_layer_badge, result.width_place.layer)
 
-        self.spacing_place.setText(
+        spacing_place_text = (
             f"最小线距：{result.spacing_place.category or '—'} · "
             f"{result.spacing_place.layer or '—'}"
-            + ("" if result.spacing_place.ready else "（位置未取到）"))
-        self.width_place.setText(
+            + ("" if result.spacing_place.ready else "（位置未取到）")
+        )
+        width_place_text = (
             f"最小线宽：{result.width_place.category or '—'} · "
             f"{result.width_place.layer or '—'}"
-            + ("" if result.width_place.ready else "（位置未取到）"))
+            + ("" if result.width_place.ready else "（位置未取到）")
+        )
+        self.spacing_place.setText(spacing_place_text)
+        self.spacing_place.setToolTip(spacing_place_text)
+        self.width_place.setText(width_place_text)
+        self.width_place.setToolTip(width_place_text)
         self.btn_view_spacing.setEnabled(result.spacing_place.ready)
         self.btn_view_width.setEnabled(result.width_place.ready)
+        self._apply_theme_styles()
         detail = [f"{result.step}：{'、'.join(result.layers)}"]
         if result.raw_text:
             detail.append("报告摘要：\n" + result.raw_text)
@@ -501,7 +568,7 @@ class LineCheckWindow(BaseToolDialog):
             f"最小线宽 {result.min_width or '—'} mm（{result.min_width_count} 处）"
         )
         if result.spacing_place.ready or result.width_place.ready:
-            text += "\n位置可在「位置查看栏」点「查看」，在 Genesis 对应线路层显示"
+            text += "\n位置可在对应指标卡点「Genesis 定位」，在 Genesis 对应线路层显示"
         self.btn_copy.copy(text)
         self.status_label.setText("结果已复制到剪贴板")
 
@@ -538,40 +605,112 @@ class LineCheckWindow(BaseToolDialog):
     def _apply_alert_style(self) -> None:
         self.alert_banner.refresh()
 
-    def _style_stat_card(self, card: QFrame, value_lbl: QLabel, count_lbl: QLabel, tone: str) -> None:
+    def _style_stat_card(
+        self,
+        card: QFrame,
+        title_lbl: QLabel,
+        value_lbl: QLabel,
+        count_lbl: QLabel,
+        divider: QFrame,
+        place_lbl: QLabel,
+        locate_btn: QPushButton,
+        tone: str,
+    ) -> None:
         if tone == "danger":
-            bg, border, val_fg, cnt_fg = (
-                COLORS.status_danger_bg, COLORS.status_danger_border,
-                COLORS.status_danger_fg, COLORS.status_danger_fg,
-            )
+            bg, border = COLORS.status_danger_bg, COLORS.status_danger_border
+            val_fg = title_fg = cnt_fg = place_fg = COLORS.status_danger_fg
+            div_color = COLORS.status_danger_border
             font_px = 24 if len(value_lbl.text()) > 4 else 28
         elif tone == "warn":
-            bg, border, val_fg, cnt_fg = (
-                COLORS.status_warn_bg, COLORS.status_warn_border,
-                COLORS.status_warn_fg, COLORS.status_warn_fg,
-            )
+            bg, border = COLORS.status_warn_bg, COLORS.status_warn_border
+            val_fg = title_fg = cnt_fg = place_fg = COLORS.status_warn_fg
+            div_color = COLORS.status_warn_border
             font_px = 22 if len(value_lbl.text()) > 4 else 26
         else:
-            bg, border, val_fg, cnt_fg = (
-                COLORS.bg_surface, COLORS.border, COLORS.brand_primary, COLORS.text_muted,
-            )
+            bg, border = COLORS.bg_canvas, COLORS.border
+            val_fg = COLORS.brand_fg
+            title_fg = COLORS.text_secondary
+            cnt_fg = COLORS.text_muted
+            place_fg = COLORS.text_secondary
+            div_color = COLORS.border
             font_px = 30
         card.setStyleSheet(
             f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border};"
-            f" border-radius: {RADII.card}px; }}"
+            f" border-radius: {RADII.control}px; }}"
+        )
+        title_lbl.setStyleSheet(
+            f"color: {title_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            f" background: transparent; border: none;"
         )
         value_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {font_px}px; font-weight: 700;"
-            f"color: {val_fg}; background: transparent; border: none;"
+            f" color: {val_fg}; background: transparent; border: none;"
         )
         count_lbl.setStyleSheet(
-            f"color: {cnt_fg}; background: transparent; border: none;"
+            f"color: {cnt_fg}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
+        )
+        divider.setStyleSheet(f"background-color: {div_color}; border: none;")
+        place_lbl.setStyleSheet(
+            f"color: {place_fg}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
+        )
+        locate_btn.setStyleSheet(
+            f"QPushButton {{"
+            f" background-color: {COLORS.bg_selected};"
+            f" border: 1px solid {COLORS.border_brand};"
+            f" border-radius: {RADII.badge}px;"
+            f" padding: 6px 8px;"
+            f" color: {COLORS.brand_fg};"
+            f" font-size: {FONTS.small_size}px;"
+            f" font-weight: 600;"
+            f" outline: none;"
+            f"}}"
+            f"QPushButton:hover {{"
+            f" background-color: {COLORS.status_success_bg};"
+            f" border-color: {COLORS.brand_primary};"
+            f" color: {COLORS.brand_fg};"
+            f"}}"
+            f"QPushButton:pressed {{"
+            f" background-color: {COLORS.bg_selected};"
+            f" padding-top: 7px; padding-bottom: 5px;"
+            f"}}"
+            f"QPushButton:disabled {{"
+            f" background-color: {COLORS.bg_subtle};"
+            f" border-color: {COLORS.border};"
+            f" color: {COLORS.text_muted};"
+            f" font-weight: 500;"
+            f"}}"
         )
 
     def _apply_theme_styles(self) -> None:
         self._apply_alert_style()
-        self._style_stat_card(self.spacing_card, self.spacing_value, self.spacing_count, self._spacing_tone)
-        self._style_stat_card(self.width_card, self.width_value, self.width_count, self._width_tone)
+        self._style_stat_card(
+            self.spacing_card,
+            self._spacing_title,
+            self.spacing_value,
+            self.spacing_count,
+            self._spacing_divider,
+            self.spacing_place,
+            self.btn_view_spacing,
+            self._spacing_tone,
+        )
+        self._style_stat_card(
+            self.width_card,
+            self._width_title,
+            self.width_value,
+            self.width_count,
+            self._width_divider,
+            self.width_place,
+            self.btn_view_width,
+            self._width_tone,
+        )
+        self._detail_scroll.viewport().setStyleSheet("background: transparent;")
+        self.detail_label.setStyleSheet(
+            f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px;"
+            f" background: transparent; border: none;"
+        )
+        for badge in (self._spacing_layer_badge, self._width_layer_badge):
+            badge.style().unpolish(badge)
+            badge.style().polish(badge)
 
     def _release_cached_results(self) -> None:
         target = self._cached_results_target

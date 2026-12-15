@@ -10,13 +10,10 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -108,12 +105,14 @@ class OutputDrlWindow(BaseToolDialog):
         self._selected: Set[str] = set()
         self._rows: Dict[str, _DrlLayerRow] = {}
         self._quick_btns: List[QPushButton] = []
+        self._preset_btns: List[QPushButton] = []
+        self._machine_touched = False
 
         self._build_layout()
         self._rebuild_layer_list()
         self._update_filename_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(820, 600, min_w=680, min_h=500)
+        self.finalize_window(840, 600, min_w=720, min_h=500)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -126,12 +125,14 @@ class OutputDrlWindow(BaseToolDialog):
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
+            on_step_changed=lambda _s: self.hide_result_banner(),
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
-        body.addWidget(self._build_left_card(), 4)
+        body.addWidget(self._build_left_card(), 5)
         body.addWidget(self._build_right_panel(), 5)
         root.addLayout(body, 1)
 
@@ -146,6 +147,14 @@ class OutputDrlWindow(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
+        naming = load_step_naming_config()
+        edit_name = primary_step_name(ROLE_EDIT, naming)
+        pnl_name = primary_step_name(ROLE_PNL, naming)
+        dedup_tooltip = (
+            f"导出前只对已勾选的钻孔层，在单片（{edit_name}）、拼板（{pnl_name}）及当前导出 Step "
+            "自动执行删除重孔预处理。\n"
+            "该预处理会直接移除重叠钻孔且不可撤销，导出前请确认已保存工单。"
+        )
         card = self._layer_card = LayerSelectCard(
             self,
             "钻孔图层",
@@ -155,23 +164,16 @@ class OutputDrlWindow(BaseToolDialog):
             ),
             enable_search=True,
             empty="未匹配到符合条件的钻孔图层",
+            help_text=dedup_tooltip,
+            warning=dedup_tooltip,
         )
+        self.help_badge = card.help_badge
+        self.warn_label = card.warning
         self.count_label = card.count
         self.search_input = card.search
         self._quick_btns = list(card.buttons)
         self.layer_list = card.layers
         self.empty_label = card.empty
-
-        naming = load_step_naming_config()
-        edit_name = primary_step_name(ROLE_EDIT, naming)
-        pnl_name = primary_step_name(ROLE_PNL, naming)
-        self.dedup_hint = QLabel(
-            f"导出前只对已勾选的钻孔层，在单片（{edit_name}）、拼板（{pnl_name}）及当前导出 Step 执行删除重孔（不可撤销）",
-            card,
-        )
-        self.dedup_hint.setProperty("role", "muted")
-        self.dedup_hint.setWordWrap(True)
-        card.insert_hint(self.dedup_hint)
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -201,16 +203,18 @@ class OutputDrlWindow(BaseToolDialog):
         opt_layout.addWidget(title)
 
         m_row = QHBoxLayout()
+        m_row.setSpacing(SPACING.sm)
         m_lbl = QLabel("钻孔机台", opt_card)
         m_lbl.setProperty("role", "secondary")
         self.machine_input = QLineEdit(self._context.default_machine or "lt_excellon", opt_card)
+        self.machine_input.textEdited.connect(lambda _t: setattr(self, "_machine_touched", True))
         self.machine_input.textChanged.connect(lambda _t: self.hide_result_banner())
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.machine_input, 1)
         opt_layout.addLayout(m_row)
 
         s_row = QHBoxLayout()
-        s_row.setSpacing(6)
+        s_row.setSpacing(SPACING.sm)
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
         self.x_scale_spin = make_scale_spin(opt_card)
@@ -226,7 +230,7 @@ class OutputDrlWindow(BaseToolDialog):
         opt_layout.addLayout(s_row)
 
         preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
+        preset_row.setSpacing(SPACING.sm)
         btn_orig = QPushButton("原大 1.0000", opt_card)
         btn_orig.setProperty("variant", "pill")
         btn_orig.setCursor(QCursor(Qt.PointingHandCursor))
@@ -235,12 +239,14 @@ class OutputDrlWindow(BaseToolDialog):
         btn_common.setProperty("variant", "pill")
         btn_common.setCursor(QCursor(Qt.PointingHandCursor))
         btn_common.clicked.connect(lambda: self._apply_preset(1.0001, 1.0003))
-        self._quick_btns.extend((btn_orig, btn_common))
+        self._preset_btns = [btn_orig, btn_common]
+        self._quick_btns.extend(self._preset_btns)
         preset_row.addWidget(btn_orig)
         preset_row.addWidget(btn_common, 1)
         opt_layout.addLayout(preset_row)
 
         ang_row = QHBoxLayout()
+        ang_row.setSpacing(SPACING.sm)
         ang_lbl = QLabel("旋转角度", opt_card)
         ang_lbl.setProperty("role", "secondary")
         self.angle_combo = SegmentedControl(
@@ -264,15 +270,12 @@ class OutputDrlWindow(BaseToolDialog):
         prev_box.setProperty("ruleBox", True)
         p_layout = QVBoxLayout(prev_box)
         p_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        p_layout.setSpacing(4)
+        p_layout.setSpacing(SPACING.xs)
         p_head = QLabel("输出文件名预览", prev_box)
         p_head.setProperty("role", "secondary")
         self.preview_label = QLabel("", prev_box)
         self.preview_label.setWordWrap(True)
-        self.preview_label.setStyleSheet(
-            f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_fg}; font-weight: 600;"
-        )
+        self._refresh_preview_style(has_selection=False)
         p_layout.addWidget(p_head)
         p_layout.addWidget(self.preview_label)
         opt_layout.addWidget(prev_box)
@@ -280,6 +283,51 @@ class OutputDrlWindow(BaseToolDialog):
         layout.addWidget(opt_card)
         layout.addStretch(1)
         return panel
+
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self.hide_result_banner()
+        prev_job = self._context.job
+
+        def _on_loaded(new_ctx: OutputDrlContext) -> None:
+            job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            prev_default_dir = self.dir_card._default_dir
+            if new_ctx.default_output_dir:
+                self.dir_card._default_dir = new_ctx.default_output_dir
+            if job_changed:
+                self.dir_card.set_job(new_ctx.job)
+            if (
+                not self.dir_card.auto_sort_enabled()
+                and new_ctx.default_output_dir
+                and (not self.dir_card.output_dir() or self.dir_card.output_dir() == prev_default_dir)
+            ):
+                self.dir_card.reset_default()
+            if not self._machine_touched and new_ctx.default_machine:
+                self.machine_input.setText(new_ctx.default_machine)
+
+            self._layers = [
+                item for item in new_ctx.layers if item.layer_type.lower() == "drill"
+            ]
+            valid_names = {layer.name for layer in self._layers}
+            self._selected = set() if job_changed else (self._selected & valid_names)
+            self._rebuild_layer_list()
+            self._update_filename_preview()
+            msg = f"已刷新：{new_ctx.job.upper()} · {len(self._layers)} 个钻孔层"
+            self.status_label.setText(msg)
+            self.status_label.setToolTip(msg)
+
+        self.reload_step_context(None, "正在刷新工单与钻孔层…", _on_loaded)
+
+    def _refresh_preview_style(self, *, has_selection: Optional[bool] = None) -> None:
+        active = bool(self._selected) if has_selection is None else bool(has_selection)
+        color = COLORS.brand_fg if active else COLORS.text_muted
+        weight = "600" if active else "400"
+        self.preview_label.setStyleSheet(
+            f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif;"
+            f"font-size: {FONTS.small_size}px; color: {color};"
+            f"font-weight: {weight}; background: transparent;"
+        )
 
     def _on_param_changed(self, *_args) -> None:
         self.hide_result_banner()
@@ -296,8 +344,10 @@ class OutputDrlWindow(BaseToolDialog):
         sx = float(self.x_scale_spin.value())
         sy = float(self.y_scale_spin.value())
         if not selected:
+            self._refresh_preview_style(has_selection=False)
             self.preview_label.setText("请在左侧勾选钻孔图层")
             return
+        self._refresh_preview_style(has_selection=True)
         names = [format_drill_filename(self._context.job, layer, sx, sy) for layer in selected[:3]]
         if len(selected) > 3:
             names.append(f"… 共 {len(selected)} 个文件")
@@ -353,10 +403,10 @@ class OutputDrlWindow(BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._rows.values():
             row._refresh()
-        self.preview_label.setStyleSheet(
-            f"font-family: '{FONTS.mono}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.brand_fg}; font-weight: 600;"
-        )
+        self._refresh_preview_style()
+        self.angle_combo.update()
+        if self.dir_card.auto_sort_switch is not None:
+            self.dir_card.auto_sort_switch.update()
 
     def _update_count(self) -> None:
         count = len(self._selected)
@@ -366,32 +416,32 @@ class OutputDrlWindow(BaseToolDialog):
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
             self.status_label.setText("")
+            self.status_label.setToolTip("")
 
     def get_selected_layers(self) -> Tuple[str, ...]:
         return tuple(layer.name for layer in self._layers if layer.name in self._selected)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        self.dir_card.set_enabled(not busy)
-        self.opt_mirror.set_enabled(not busy)
-        controls = [
-            self.search_input,
-            self.layer_list,
-            *self._quick_btns,
+        self.set_busy_controls(
+            busy,
+            self.dir_card,
+            self._layer_card,
+            self.opt_mirror,
+            *self._preset_btns,
             self.machine_input,
             self.x_scale_spin,
             self.y_scale_spin,
             self.angle_combo,
+            self.btn_refresh,
             self.btn_cancel,
-        ]
-        if self.step_combo is not None:
-            controls.append(self.step_combo)
-        for w in controls:
-            w.setEnabled(not busy)
+            self.step_combo,
+        )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("导出中…" if busy else "导出钻带")
-        self.status_label.setText(text or ("正在导出…" if busy else ""))
+        status_text = text or ("正在导出…" if busy else "")
+        self.status_label.setText(status_text)
+        self.status_label.setToolTip(status_text)
         QApplication.processEvents()
 
     def _on_export(self) -> None:

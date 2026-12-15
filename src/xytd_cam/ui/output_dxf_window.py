@@ -1,4 +1,4 @@
-"""DXF 输出前端窗体（默认 0 选中、全层默认正向、清理冗余文案）。"""
+"""DXF 输出前端窗体（默认 0 选中、底层默认开启镜像、支持涨缩与轮廓去重预处理）。"""
 
 from __future__ import annotations
 
@@ -10,13 +10,10 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -120,11 +117,12 @@ class OutputDxfWindow(BaseToolDialog):
         }
         self._rows: Dict[str, _DxfLayerRow] = {}
         self._filter_btns: List[QPushButton] = []
+        self._prefix_touched = False
 
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(820, 620, min_w=680, min_h=520)
+        self.finalize_window(840, 620, min_w=720, min_h=520)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -137,6 +135,8 @@ class OutputDxfWindow(BaseToolDialog):
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
+            on_step_changed=lambda _s: self.hide_result_banner(),
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -202,10 +202,12 @@ class OutputDxfWindow(BaseToolDialog):
         opt_layout.addWidget(title)
 
         p_row = QHBoxLayout()
+        p_row.setSpacing(SPACING.sm)
         p_lbl = QLabel("文件前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
         self.prefix_input.setPlaceholderText("如：1S43463A0-")
+        self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
         self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
         p_row.addWidget(p_lbl)
         p_row.addWidget(self.prefix_input, 1)
@@ -241,12 +243,12 @@ class OutputDxfWindow(BaseToolDialog):
         opt_layout.addLayout(s_row)
 
         scale_meta_row = QHBoxLayout()
-        scale_meta_row.setSpacing(6)
+        scale_meta_row.setSpacing(SPACING.sm)
         self.scale_preview_label = QLabel("", opt_card)
         self.scale_preview_label.setWordWrap(False)
         self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
-        self.btn_reset_scale.setProperty("variant", "ghost")
+        self.btn_reset_scale.setProperty("variant", "pill")
         self.btn_reset_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset_scale.clicked.connect(self._reset_scale)
         scale_meta_row.addWidget(self.scale_preview_label)
@@ -267,6 +269,47 @@ class OutputDxfWindow(BaseToolDialog):
         layout.addWidget(opt_card)
         layout.addStretch(1)
         return panel
+
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self.hide_result_banner()
+        prev_job = self._context.job
+
+        def _on_loaded(new_ctx: OutputDxfContext) -> None:
+            job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            prev_default_dir = self.dir_card._default_dir
+            if new_ctx.default_output_dir:
+                self.dir_card._default_dir = new_ctx.default_output_dir
+            if job_changed:
+                self.dir_card.set_job(new_ctx.job)
+            if (
+                not self.dir_card.auto_sort_enabled()
+                and new_ctx.default_output_dir
+                and (not self.dir_card.output_dir() or self.dir_card.output_dir() == prev_default_dir)
+            ):
+                self.dir_card.reset_default()
+            if not self._prefix_touched:
+                self.prefix_input.setText(new_ctx.default_prefix)
+
+            self._layers = list(new_ctx.layers)
+            valid_names = {layer.name for layer in self._layers}
+            old_mirrors = self._mirrors
+            self._mirrors = {
+                layer.name: (
+                    old_mirrors[layer.name]
+                    if (not job_changed and layer.name in old_mirrors)
+                    else is_bottom_layer(layer)
+                )
+                for layer in self._layers
+            }
+            self._selected = set() if job_changed else (self._selected & valid_names)
+            self._rebuild_layer_list()
+            msg = f"已刷新：{new_ctx.job.upper()} · {len(self._layers)} 个图层"
+            self.status_label.setText(msg)
+            self.status_label.setToolTip(msg)
+
+        self.reload_step_context(None, "正在刷新工单与图层…", _on_loaded)
 
     def _rebuild_layer_list(self) -> None:
         self._rows = self._layer_card.populate(
@@ -344,7 +387,7 @@ class OutputDxfWindow(BaseToolDialog):
             self.scale_preview_label.setStyleSheet(
                 f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
                 f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
-                f"padding: 4px 9px; font-size: {FONTS.small_size}px;"
+                f"padding: 2px 8px; font-size: {FONTS.small_size}px;"
                 f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
             )
         else:
@@ -354,6 +397,9 @@ class OutputDxfWindow(BaseToolDialog):
         for row in self._rows.values():
             row._refresh()
         self._refresh_scale_preview()
+        self.mode_combo.update()
+        if self.dir_card.auto_sort_switch is not None:
+            self.dir_card.auto_sort_switch.update()
 
     def _update_count(self) -> None:
         count = len(self._selected)
@@ -363,6 +409,7 @@ class OutputDxfWindow(BaseToolDialog):
             self.btn_ok.setEnabled(count > 0)
         if not self._busy:
             self.status_label.setText("")
+            self.status_label.setToolTip("")
 
     def get_selected_options(self) -> Tuple[DxfLayerOption, ...]:
         return tuple(
@@ -372,28 +419,26 @@ class OutputDxfWindow(BaseToolDialog):
         )
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self._busy = busy
-        self.dir_card.set_enabled(not busy)
-        self.opt_preprocess.set_enabled(not busy)
-        controls = [
-            self.search_input,
-            self.layer_list,
-            *self._filter_btns,
+        self.set_busy_controls(
+            busy,
+            self.dir_card,
+            self._layer_card,
+            self.opt_preprocess,
             self.prefix_input,
             self.mode_combo,
             self.x_scale_spin,
             self.y_scale_spin,
             self.btn_reset_scale,
+            self.btn_refresh,
             self.btn_cancel,
-        ]
-        if self.step_combo is not None:
-            controls.append(self.step_combo)
-        for w in controls:
-            w.setEnabled(not busy)
+            self.step_combo,
+        )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
             self.btn_ok.setText("导出中…" if busy else "导出 DXF")
-        self.status_label.setText(text or ("正在导出…" if busy else ""))
+        status_text = text or ("正在导出…" if busy else "")
+        self.status_label.setText(status_text)
+        self.status_label.setToolTip(status_text)
         QApplication.processEvents()
 
     def _on_export(self) -> None:

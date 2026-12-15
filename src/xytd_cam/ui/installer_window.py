@@ -1,4 +1,4 @@
-"""鑫盈通达 CAM 一键安装向导窗体（浅色工业工作台风格 + 自动探测 Genesis + F10 绑定）。"""
+"""鑫盈通达 CAM 一键安装向导窗体（护眼松绿双主题工作台 + 自动探测 Genesis + F10 绑定）。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -20,7 +19,6 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QRadioButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -33,7 +31,7 @@ from xytd_cam.core.step_naming import (
     normalize_preset_name,
 )
 
-from .base_dialog import BaseToolDialog
+from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner
 from .contracts import (
     InstallRequest,
     InstallResult,
@@ -52,6 +50,24 @@ __all__ = [
 
 def _has_non_ascii_or_space(path_text: str) -> bool:
     return any(ord(ch) > 127 or ch.isspace() for ch in path_text)
+
+
+class _SegmentPresetProxy:
+    """兼容历史接口对 radio_preset_* 的 isChecked/setChecked/setEnabled 访问。"""
+
+    def __init__(self, segment: SegmentedControl, preset_key: str) -> None:
+        self._segment = segment
+        self._preset_key = preset_key
+
+    def isChecked(self) -> bool:
+        return self._segment.currentData() == self._preset_key
+
+    def setChecked(self, checked: bool) -> None:
+        if checked:
+            self._segment.setCurrentData(self._preset_key, animate=False)
+
+    def setEnabled(self, enabled: bool) -> None:
+        self._segment.setEnabled(enabled)
 
 
 class _InstallWorker(QThread):
@@ -108,6 +124,7 @@ class InstallerWindow(BaseToolDialog):
 
         self._build_layout()
         self._validate_inputs()
+        self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_confirm=self._on_install, on_cancel=self._on_cancel)
         self.finalize_window(580, min_w=500, auto_height=True)
 
@@ -212,23 +229,20 @@ class InstallerWindow(BaseToolDialog):
         title3.setProperty("role", "sectionTitle")
         layout.addWidget(title3)
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(SPACING.lg)
-        self.step_preset_group = QButtonGroup(self)
-        self.radio_preset_orig = QRadioButton(f"{PRESET_LABELS[PRESET_ORIG_EDIT]}（默认）", card)
-        self.radio_preset_net = QRadioButton(PRESET_LABELS[PRESET_NET_PCS], card)
-        for radio in (self.radio_preset_orig, self.radio_preset_net):
-            radio.setCursor(QCursor(Qt.PointingHandCursor))
-        self.step_preset_group.addButton(self.radio_preset_orig)
-        self.step_preset_group.addButton(self.radio_preset_net)
+        self.preset_segment = SegmentedControl(
+            [
+                (f"{PRESET_LABELS[PRESET_ORIG_EDIT]}（默认）", PRESET_ORIG_EDIT),
+                (PRESET_LABELS[PRESET_NET_PCS], PRESET_NET_PCS),
+            ],
+            card,
+        )
         if normalize_preset_name(self._context.step_naming_preset) == PRESET_NET_PCS:
-            self.radio_preset_net.setChecked(True)
+            self.preset_segment.setCurrentData(PRESET_NET_PCS, animate=False, emit_signal=False)
         else:
-            self.radio_preset_orig.setChecked(True)
-        preset_row.addWidget(self.radio_preset_orig)
-        preset_row.addWidget(self.radio_preset_net)
-        preset_row.addStretch(1)
-        layout.addLayout(preset_row)
+            self.preset_segment.setCurrentData(PRESET_ORIG_EDIT, animate=False, emit_signal=False)
+        self.radio_preset_orig = _SegmentPresetProxy(self.preset_segment, PRESET_ORIG_EDIT)
+        self.radio_preset_net = _SegmentPresetProxy(self.preset_segment, PRESET_NET_PCS)
+        layout.addWidget(self.preset_segment)
 
         preset_hint = QLabel(
             "内置自动兼容两套命名，所选方案作为冲突优先项；安装后可在工作台设置中随时自定义。",
@@ -238,23 +252,18 @@ class InstallerWindow(BaseToolDialog):
         preset_hint.setProperty("role", "muted")
         layout.addWidget(preset_hint)
 
-        # 4. 快捷键绑定提示条
-        self.hotkey_banner = QLabel(card)
-        self.hotkey_banner.setWordWrap(True)
-        self.hotkey_banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.hotkey_banner.setStyleSheet(
-            f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
-            f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.control}px;"
-            f"padding: 8px 10px; font-size: {FONTS.small_size}px;"
-        )
+        # 4. 快捷键绑定提示条（复用双主题 StatusBanner）
+        self.hotkey_banner = StatusBanner(card)
         if self._context.existing_f10_script and self._context.existing_f10_script != "xytd_dock.csh":
-            self.hotkey_banner.setText(
+            self.hotkey_banner.set_banner(
+                "warn",
                 f"检测到当前 Genesis 已将 {self._context.hotkey} 绑定为 {self._context.existing_f10_script}。"
-                "安装前将自动备份原 bindings，卸载时可一键还原。"
+                "安装前将自动备份原 bindings，卸载时可一键还原。",
             )
         else:
-            self.hotkey_banner.setText(
-                f"安装将自动写入 sys/scripts/xytd_dock.csh 并将 Genesis 全局快捷键绑定为 {self._context.hotkey}（不破坏其它快捷键）。"
+            self.hotkey_banner.set_banner(
+                "success",
+                f"安装将自动写入 sys/scripts/xytd_dock.csh 并将 Genesis 全局快捷键绑定为 {self._context.hotkey}（不破坏其它快捷键）。",
             )
         layout.addWidget(self.hotkey_banner)
         return card
@@ -283,11 +292,6 @@ class InstallerWindow(BaseToolDialog):
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setFixedHeight(10)
-        self.progress_bar.setStyleSheet(
-            f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
-            "border-radius: 5px; padding: 1px; }"
-            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 3px; }}"
-        )
         self.progress_bar.valueChanged.connect(lambda v: self.progress_pct_label.setText(f"{int(v)}%"))
         layout.addWidget(self.progress_bar)
         return self.progress_card
@@ -304,8 +308,8 @@ class InstallerWindow(BaseToolDialog):
 
         self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
-        footer.addWidget(self.status_label)
-        footer.addStretch(1)
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status_label, 1)
 
         self.btn_uninstall = QPushButton("卸载并还原", self)
         self.btn_uninstall.setProperty("variant", "ghost")
@@ -351,21 +355,17 @@ class InstallerWindow(BaseToolDialog):
         if not install_dir:
             self._install_valid = False
             self.install_hint.setText("请指定程序安装目录。")
-            self.install_hint.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-size: {FONTS.small_size}px;")
         elif _has_non_ascii_or_space(install_dir):
             self._install_valid = False
             self.install_hint.setText("安装路径不能包含中文字符或空格，请使用纯英文路径（如 D:/XYTD_CAM）。")
-            self.install_hint.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-size: {FONTS.small_size}px;")
         else:
             self._install_valid = True
             self.install_hint.setText("路径有效，将安装贴边侧栏、统一执行器与共享运行库。")
-            self.install_hint.setStyleSheet(f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px;")
 
         ok_gen, msg_gen = self._service.inspect_genesis_dir(genesis_dir)
         self._genesis_valid = ok_gen
         self.genesis_hint.setText(msg_gen)
-        color = COLORS.status_success_fg if ok_gen else COLORS.status_danger_fg
-        self.genesis_hint.setStyleSheet(f"color: {color}; font-size: {FONTS.small_size}px;")
+        self._refresh_hint_styles()
 
         if not self._busy:
             ready = self._install_valid and self._genesis_valid
@@ -374,6 +374,30 @@ class InstallerWindow(BaseToolDialog):
             self.btn_uninstall.setEnabled(self._genesis_valid)
             self.status_label.setText("" if ready else "请先修正标红路径")
 
+    def _refresh_hint_styles(self) -> None:
+        install_color = COLORS.status_success_fg if self._install_valid else COLORS.status_danger_fg
+        genesis_color = COLORS.status_success_fg if self._genesis_valid else COLORS.status_danger_fg
+        self.install_hint.setStyleSheet(
+            f"color: {install_color}; font-size: {FONTS.small_size}px; background: transparent;"
+        )
+        self.genesis_hint.setStyleSheet(
+            f"color: {genesis_color}; font-size: {FONTS.small_size}px; background: transparent;"
+        )
+
+    def _refresh_theme_styles(self) -> None:
+        self.progress_bar.setStyleSheet(
+            f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
+            "border-radius: 5px; padding: 1px; }"
+            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 3px; }}"
+        )
+        self._refresh_hint_styles()
+
+    def on_theme_changed(self, _theme: str) -> None:
+        self._refresh_theme_styles()
+        if hasattr(self, "preset_segment"):
+            self.preset_segment._sync_styles()
+            self.preset_segment.update()
+
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
         for w in (
@@ -381,8 +405,7 @@ class InstallerWindow(BaseToolDialog):
             self.genesis_dir_input,
             self.btn_browse_install,
             self.btn_browse_genesis,
-            self.radio_preset_orig,
-            self.radio_preset_net,
+            self.preset_segment,
             self.btn_uninstall,
             self.btn_cancel,
         ):
@@ -392,7 +415,7 @@ class InstallerWindow(BaseToolDialog):
         self.status_label.setText(text or ("执行中…" if busy else "就绪"))
 
     def _selected_step_naming_preset(self) -> str:
-        return PRESET_NET_PCS if self.radio_preset_net.isChecked() else PRESET_ORIG_EDIT
+        return PRESET_NET_PCS if self.preset_segment.currentData() == PRESET_NET_PCS else PRESET_ORIG_EDIT
 
     def _start_worker(self, *, uninstall: bool) -> None:
         if self._busy:

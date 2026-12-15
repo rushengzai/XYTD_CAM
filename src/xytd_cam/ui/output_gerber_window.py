@@ -15,8 +15,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -41,6 +39,7 @@ from xytd_cam.modules.output_gerber import (
 
 from .base_dialog import (
     BaseToolDialog,
+    LayerSelectCard,
     LayerSelectRow,
     ToggleOptionRow,
     is_solder_mask_layer,
@@ -57,7 +56,7 @@ from .contracts import (
 )
 from .export_widgets import OutputDirCard
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll
+from .window_utils import ensure_qt_app
 
 __all__ = [
     "GerberLayerOption",
@@ -114,7 +113,7 @@ def _format_netlist_block_detail(result: OutputGerberResult) -> str:
 
 
 class _GerberLayerRow(LayerSelectRow):
-    """支持勾选、悬停指示条、镜像切换、正/负片切换与单独涨缩标注的 GBR 图层行。"""
+    """支持勾选、悬停指示条、镜像切换、正/负片切换与可点击解绑单层涨缩的 GBR 图层行。"""
 
     def __init__(
         self,
@@ -125,6 +124,7 @@ class _GerberLayerRow(LayerSelectRow):
         on_toggle_select,
         on_toggle_mirror,
         on_toggle_polarity,
+        on_unpin_scale=None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent, layer.name, checked, on_toggle_select, "gbrRow")
@@ -133,12 +133,16 @@ class _GerberLayerRow(LayerSelectRow):
         self._has_custom_scale = has_custom_scale
         self._on_toggle_mirror = on_toggle_mirror
         self._on_toggle_polarity = on_toggle_polarity
+        self._on_unpin_scale = on_unpin_scale
 
         row = self.layout()
         row.setSpacing(6)
 
-        self._scale_badge = QLabel("", self)
-        self._scale_badge.setProperty("badge", "brand")
+        self._scale_badge = QPushButton("", self)
+        self._scale_badge.setProperty("variant", "inlineChip")
+        self._scale_badge.setCursor(QCursor(Qt.PointingHandCursor))
+        self._scale_badge.setToolTip("点击解除单层固定涨缩，恢复跟随右侧全局涨缩")
+        self._scale_badge.clicked.connect(self._handle_unpin_scale)
         row.addWidget(self._scale_badge)
 
         type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
@@ -161,6 +165,10 @@ class _GerberLayerRow(LayerSelectRow):
 
         self._refresh()
 
+    def _handle_unpin_scale(self) -> None:
+        if self._on_unpin_scale is not None:
+            self._on_unpin_scale(self.layer.name)
+
     def set_state(self, checked: bool, option: GerberLayerOption, has_custom_scale: bool) -> None:
         self._checked = checked
         self._option = option
@@ -169,7 +177,23 @@ class _GerberLayerRow(LayerSelectRow):
 
     def _refresh(self) -> None:
         if self._has_custom_scale:
-            self._scale_badge.setText(f"{self._option.x_scale:.4f}/{self._option.y_scale:.4f}")
+            x_ppm = round((self._option.x_scale - 1.0) * 10000.0, 1)
+            y_ppm = round((self._option.y_scale - 1.0) * 10000.0, 1)
+            x_txt = f"{x_ppm:+g}"
+            y_txt = f"{y_ppm:+g}"
+            self._scale_badge.setText(f"X{x_txt}/Y{y_txt} ×")
+            self._scale_badge.setToolTip(
+                f"已锁定单层涨缩：X={self._option.x_scale:.4f} / Y={self._option.y_scale:.4f}\n"
+                "点击解除锁定并恢复跟随右侧全局涨缩"
+            )
+            self._scale_badge.setStyleSheet(
+                f"QPushButton {{ background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
+                f"border: 1px solid {COLORS.border_brand}; border-radius: 11px;"
+                f"padding: 2px 7px; min-height: 18px; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600; }}"
+                f"QPushButton:hover {{ border-color: {COLORS.brand_primary}; background-color: {COLORS.bg_hover}; }}"
+                f"QPushButton:pressed {{ padding-top: 3px; padding-bottom: 1px; }}"
+            )
             self._scale_badge.setVisible(True)
         else:
             self._scale_badge.setVisible(False)
@@ -210,7 +234,7 @@ class OutputGerberWindow(BaseToolDialog):
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(860, 648, min_w=720, min_h=540)
+        self.finalize_window(880, 648, min_w=780, min_h=540)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -224,6 +248,7 @@ class OutputGerberWindow(BaseToolDialog):
             step=self._context.step,
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
+            on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -244,56 +269,23 @@ class OutputGerberWindow(BaseToolDialog):
         )
 
     def _build_left_card(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("card", True)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
-
-        top = QHBoxLayout()
-        title = QLabel("导出图层", card)
-        title.setProperty("role", "sectionTitle")
-        self.count_label = QLabel("", card)
-        self.count_label.setProperty("badge", "count")
-        top.addWidget(title)
-        top.addStretch(1)
-        top.addWidget(self.count_label, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
-
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
-        self.search_input = QLineEdit(card)
-        self.search_input.setPlaceholderText("筛选层名…")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._rebuild_layer_list)
-        filter_row.addWidget(self.search_input, 1)
-
-        for label, handler in (
-            ("线路", self._select_signal_layers),
-            ("阻焊", self._select_mask_layers),
-            ("板层", self._select_board_layers),
-            ("清空", self._clear_selection),
-        ):
-            btn = QPushButton(label, card)
-            btn.setProperty("variant", "pill")
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.clicked.connect(handler)
-            filter_row.addWidget(btn)
-            self._filter_btns.append(btn)
-        layout.addLayout(filter_row)
-
-        self.layer_list = QListWidget(card)
-        self.layer_list.setSelectionMode(QListWidget.NoSelection)
-        self.layer_list.setFocusPolicy(Qt.NoFocus)
-        self.layer_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
-        install_smooth_scroll(self.layer_list, step_px=38)
-        layout.addWidget(self.layer_list, 1)
-
-        self.empty_label = QLabel("未匹配到符合条件的图层", card)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setProperty("role", "muted")
-        self.empty_label.setVisible(False)
-        layout.addWidget(self.empty_label, 1)
+        card = self._layer_card = LayerSelectCard(
+            self,
+            "导出图层",
+            (
+                ("线路", self._select_signal_layers),
+                ("阻焊", self._select_mask_layers),
+                ("板层", self._select_board_layers),
+                ("清空", self._clear_selection),
+            ),
+            enable_search=True,
+            empty="未匹配到符合条件的图层",
+        )
+        self.count_label = card.count
+        self.search_input = card.search
+        self._filter_btns = card.buttons
+        self.layer_list = card.layers
+        self.empty_label = card.empty
         return card
 
     def _build_right_panel(self) -> QWidget:
@@ -318,29 +310,40 @@ class OutputGerberWindow(BaseToolDialog):
         opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         opt_layout.setSpacing(SPACING.sm)
 
+        title_row = QHBoxLayout()
+        title_row.setSpacing(SPACING.sm)
         title = QLabel("命名与涨缩设置", opt_card)
         title.setProperty("role", "sectionTitle")
-        opt_layout.addWidget(title)
+        self.scale_preview_label = QLabel("", opt_card)
+        self.scale_preview_label.setWordWrap(False)
+        self.scale_preview_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.scale_preview_label.setToolTip("非 1:1 涨缩时将自动附加万分比后缀；单层固定涨缩按各自涨缩生成后缀")
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        title_row.addWidget(self.scale_preview_label, 0, Qt.AlignVCenter)
+        opt_layout.addLayout(title_row)
 
-        p_row = QHBoxLayout()
-        p_lbl = QLabel("文件前缀", opt_card)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(6)
+        p_lbl = QLabel("前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
-        self.prefix_input.setPlaceholderText(f"拼板（如 {primary_step_name(ROLE_PNL)}）默认 料号-，其余默认空")
+        self.prefix_input.setPlaceholderText(f"拼板（{primary_step_name(ROLE_PNL)}）默认 料号-")
+        self.prefix_input.setToolTip(f"文件前缀：拼板（如 {primary_step_name(ROLE_PNL)}）默认 料号-，其余默认空")
         self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
         self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
-        p_row.addWidget(p_lbl)
-        p_row.addWidget(self.prefix_input, 1)
-        opt_layout.addLayout(p_row)
 
-        suf_row = QHBoxLayout()
-        suf_lbl = QLabel("文件后缀", opt_card)
+        suf_lbl = QLabel("后缀", opt_card)
         suf_lbl.setProperty("role", "secondary")
         self.suffix_input = QLineEdit(".gbr", opt_card)
+        self.suffix_input.setToolTip("输出文件后缀，默认 .gbr")
         self.suffix_input.textChanged.connect(self._on_param_changed)
-        suf_row.addWidget(suf_lbl)
-        suf_row.addWidget(self.suffix_input, 1)
-        opt_layout.addLayout(suf_row)
+
+        name_row.addWidget(p_lbl)
+        name_row.addWidget(self.prefix_input, 7)
+        name_row.addWidget(suf_lbl)
+        name_row.addWidget(self.suffix_input, 4)
+        opt_layout.addLayout(name_row)
 
         scale_row = QHBoxLayout()
         scale_row.setSpacing(6)
@@ -357,20 +360,12 @@ class OutputGerberWindow(BaseToolDialog):
         scale_row.addWidget(sy_lbl)
         scale_row.addWidget(self.y_scale_spin, 1)
         opt_layout.addLayout(scale_row)
-
-        self.scale_preview_label = QLabel("", opt_card)
-        self.scale_preview_label.setWordWrap(True)
-        self.scale_preview_label.setToolTip("非 1:1 涨缩时将自动附加万分比后缀；单层固定涨缩按各自涨缩生成后缀")
-        opt_layout.addWidget(self.scale_preview_label)
         self._refresh_scale_preview()
 
-        scale_btn_row = QHBoxLayout()
-        scale_btn_row.setSpacing(6)
-        self.btn_pin_scale = QPushButton("固定到已选层", opt_card)
-        self.btn_pin_scale.setToolTip("导出时默认应用上方涨缩；需单层差异涨缩时可勾选后点此固定")
-        self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(SPACING.sm)
         self.btn_common_scale = QPushButton(COMMON_SCALE_LABEL, opt_card)
+        self.btn_common_scale.setProperty("variant", "pill")
         self.btn_common_scale.setToolTip(
             f"一键填入现场常用涨缩 X={COMMON_SCALE_X:.4f} / Y={COMMON_SCALE_Y:.4f}，"
             "并应用到已选层/已固定层，免去手工输入"
@@ -378,13 +373,21 @@ class OutputGerberWindow(BaseToolDialog):
         self.btn_common_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_common_scale.clicked.connect(self._apply_common_scale)
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
-        self.btn_reset_scale.setProperty("variant", "ghost")
+        self.btn_reset_scale.setProperty("variant", "pill")
         self.btn_reset_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset_scale.clicked.connect(self._reset_scale)
-        scale_btn_row.addWidget(self.btn_pin_scale, 1)
-        scale_btn_row.addWidget(self.btn_common_scale, 1)
-        scale_btn_row.addWidget(self.btn_reset_scale)
-        opt_layout.addLayout(scale_btn_row)
+        preset_row.addWidget(self.btn_common_scale)
+        preset_row.addWidget(self.btn_reset_scale)
+        preset_row.addStretch(1)
+        opt_layout.addLayout(preset_row)
+
+        self.btn_pin_scale = QPushButton("锁定当前涨缩到已选层", opt_card)
+        self.btn_pin_scale.setToolTip(
+            "导出时默认跟随上方全局涨缩；需单层差异涨缩时可勾选后点此锁定，点击层内芯片 × 可一键解除"
+        )
+        self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
+        opt_layout.addWidget(self.btn_pin_scale)
 
         layout.addWidget(opt_card)
         layout.addWidget(self._build_netlist_card(panel))
@@ -498,14 +501,56 @@ class OutputGerberWindow(BaseToolDialog):
             default_prefix = f"{self._context.job.upper()}-" if is_step_role(step, ROLE_PNL) else ""
             self.prefix_input.setText(default_prefix)
 
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self.hide_result_banner()
+        prev_job = self._context.job
+
+        def _on_loaded(new_ctx: OutputGerberContext) -> None:
+            job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            if job_changed:
+                self.dir_card.set_job(new_ctx.job)
+            if not self._prefix_touched:
+                cur_step = self.current_step()
+                default_prefix = f"{new_ctx.job.upper()}-" if is_step_role(cur_step, ROLE_PNL) else ""
+                self.prefix_input.setText(default_prefix)
+
+            self._layers = list(new_ctx.layers)
+            valid_names = {layer.name for layer in self._layers}
+            old_options = self._options
+            self._options = {
+                layer.name: old_options.get(layer.name, GerberLayerOption(layer.name))
+                for layer in self._layers
+            }
+            self._selected &= valid_names
+            self._custom_scaled &= valid_names
+
+            steps = tuple(new_ctx.steps) or ((new_ctx.step,) if new_ctx.step else ())
+            prev_ref = self.netlist_ref_combo.currentText().strip()
+            prev_cur = self.netlist_cur_combo.currentText().strip()
+            ref_pref = prev_ref if (not job_changed and prev_ref in steps) else ROLE_ORIG
+            cur_pref = prev_cur if (not job_changed and prev_cur in steps) else ROLE_EDIT
+            for combo, preferred in (
+                (self.netlist_ref_combo, ref_pref),
+                (self.netlist_cur_combo, cur_pref),
+            ):
+                combo.blockSignals(True)
+                try:
+                    self._populate_netlist_combo(combo, steps, preferred)
+                finally:
+                    combo.blockSignals(False)
+            self._refresh_netlist_controls()
+
+            self._rebuild_layer_list()
+            self.status_label.setText(f"已刷新：{new_ctx.job.upper()} · {len(self._layers)} 个图层")
+
+        self.reload_step_context(None, "正在刷新工单与图层…", _on_loaded)
+
     def _rebuild_layer_list(self) -> None:
-        kw = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
-        self.layer_list.clear()
-        self._rows.clear()
-        for layer in self._layers:
-            if kw and kw not in layer.name.lower():
-                continue
-            row = _GerberLayerRow(
+        self._rows = self._layer_card.populate(
+            self._layers,
+            lambda layer: _GerberLayerRow(
                 layer,
                 layer.name in self._selected,
                 self._options[layer.name],
@@ -513,16 +558,10 @@ class OutputGerberWindow(BaseToolDialog):
                 self._toggle_select,
                 self._toggle_mirror,
                 self._toggle_polarity,
+                self._unpin_layer_scale,
                 self.layer_list,
-            )
-            item = QListWidgetItem(self.layer_list)
-            item.setSizeHint(row.sizeHint())
-            self.layer_list.addItem(item)
-            self.layer_list.setItemWidget(item, row)
-            self._rows[layer.name] = row
-        has_rows = self.layer_list.count() > 0
-        self.layer_list.setVisible(has_rows)
-        self.empty_label.setVisible(not has_rows)
+            ),
+        )
         self._update_count()
 
     def _refresh_row(self, name: str) -> None:
@@ -562,6 +601,16 @@ class OutputGerberWindow(BaseToolDialog):
         )
         self._refresh_row(name)
 
+    def _unpin_layer_scale(self, name: str) -> None:
+        if self._busy or name not in self._options:
+            return
+        self.hide_result_banner()
+        cur = self._options[name]
+        self._options[name] = GerberLayerOption(cur.name, cur.mirror, cur.polarity, 1.0, 1.0, cur.angle)
+        self._custom_scaled.discard(name)
+        self._refresh_row(name)
+        self.status_label.setText(f"已解除 {name} 单层固定涨缩，恢复跟随全局涨缩")
+
     def _pin_scale_to_selected(self) -> None:
         if self._busy or not self._selected:
             return
@@ -584,11 +633,11 @@ class OutputGerberWindow(BaseToolDialog):
         suffix = build_gerber_output_suffix(x_scale, y_scale, self.suffix_input.text())
         self.scale_preview_label.setVisible(active)
         if active:
-            self.scale_preview_label.setText(f"后缀 {suffix}")
+            self.scale_preview_label.setText(suffix)
             self.scale_preview_label.setStyleSheet(
                 f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
                 f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
-                f"padding: 4px 9px; font-size: {FONTS.small_size}px;"
+                f"padding: 2px 7px; font-size: {FONTS.small_size}px;"
                 f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
             )
         else:
@@ -693,9 +742,7 @@ class OutputGerberWindow(BaseToolDialog):
         self.set_busy_controls(
             busy,
             self.dir_card,
-            self.search_input,
-            self.layer_list,
-            *self._filter_btns,
+            self._layer_card,
             self.prefix_input,
             self.suffix_input,
             self.x_scale_spin,
@@ -703,6 +750,7 @@ class OutputGerberWindow(BaseToolDialog):
             self.btn_pin_scale,
             self.btn_common_scale,
             self.btn_reset_scale,
+            self.btn_refresh,
             self.btn_cancel,
             self.step_combo,
             self.netlist_toggle,

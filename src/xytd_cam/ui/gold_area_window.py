@@ -25,7 +25,7 @@ from .contracts import (
     GoldAreaRequest,
     GoldAreaResult,
 )
-from .tokens import COLORS, FONTS, SPACING, module_version
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
 
 __all__ = [
@@ -61,7 +61,7 @@ class GoldAreaWindow(BaseToolDialog):
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_compute, on_cancel=self._on_cancel)
-        self.finalize_window(620, 320, min_w=580, min_h=280)
+        self.finalize_window(620, 356, min_w=580, min_h=320)
         if self._context.ready:
             self._on_compute()
         else:
@@ -131,12 +131,26 @@ class GoldAreaWindow(BaseToolDialog):
         self.area_sub_label.setWordWrap(True)
         layout.addWidget(self.area_sub_label)
 
-        layout.addStretch(1)
+        self.sides_bar = QFrame(card)
+        self.sides_bar.setProperty("ruleBox", True)
+        sides_layout = QHBoxLayout(self.sides_bar)
+        sides_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
+        sides_layout.setSpacing(SPACING.sm)
+        self.side_mode_label = QLabel("", self.sides_bar)
+        self.side_mode_label.setProperty("role", "secondary")
+        self.top_side_chip = QLabel("", self.sides_bar)
+        self.bottom_side_chip = QLabel("", self.sides_bar)
+        sides_layout.addWidget(self.side_mode_label, 0, Qt.AlignVCenter)
+        sides_layout.addWidget(self.top_side_chip, 0, Qt.AlignVCenter)
+        sides_layout.addWidget(self.bottom_side_chip, 0, Qt.AlignVCenter)
+        sides_layout.addStretch(1)
+        layout.addWidget(self.sides_bar)
 
         self.step_hint_label = QLabel("", card)
         self.step_hint_label.setWordWrap(True)
         layout.addWidget(self.step_hint_label)
 
+        self._refresh_side_chips()
         self._refresh_hint()
         self._apply_theme_styles()
         return card
@@ -144,7 +158,7 @@ class GoldAreaWindow(BaseToolDialog):
     def _apply_theme_styles(self) -> None:
         self.area_value_label.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: 40px; font-weight: 700;"
-            f"color: {COLORS.brand_primary}; background: transparent; border: none;"
+            f"color: {COLORS.brand_fg}; background: transparent; border: none;"
         )
         self.area_unit_label.setStyleSheet(
             f"font-size: {FONTS.section_size}px; font-weight: 600; color: {COLORS.text_secondary};"
@@ -153,6 +167,56 @@ class GoldAreaWindow(BaseToolDialog):
         self.area_sub_label.setStyleSheet(
             f"color: {COLORS.text_muted}; background: transparent; border: none;"
         )
+
+    def _resolve_side_hits(self) -> tuple:
+        sides = getattr(self._context, "active_sides", ()) or ()
+        if sides:
+            pairs = {(copper.strip().lower(), mask.strip().lower()) for copper, mask in sides}
+            top_hit = any(copper == "gtl" or mask == "ct" for copper, mask in pairs)
+            bottom_hit = any(copper == "gbl" or mask == "cb" for copper, mask in pairs)
+            return top_hit, bottom_hit
+        layer_names = {
+            item.name.strip().lower() for item in (getattr(self._context, "layers", ()) or ())
+        }
+        if layer_names:
+            return (
+                "gtl" in layer_names and "ct" in layer_names,
+                "gbl" in layer_names and "cb" in layer_names,
+            )
+        if self._context.ready:
+            return True, True
+        return False, False
+
+    def _refresh_side_chips(self) -> None:
+        top_hit, bottom_hit = self._resolve_side_hits()
+        if top_hit and bottom_hit:
+            mode_text = "双面统计"
+        elif top_hit or bottom_hit:
+            mode_text = "单面统计"
+        else:
+            mode_text = "待检出"
+        self.side_mode_label.setText(mode_text)
+        self._style_side_chip(self.top_side_chip, "GTL / CT", top_hit)
+        self._style_side_chip(self.bottom_side_chip, "GBL / CB", bottom_hit)
+
+    @staticmethod
+    def _style_side_chip(label: QLabel, side_name: str, active: bool) -> None:
+        if active:
+            label.setText(f"● {side_name} · 已计入")
+            label.setStyleSheet(
+                f"background-color: {COLORS.status_success_bg}; color: {COLORS.status_success_fg};"
+                f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.badge}px;"
+                f"padding: 2px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"font-size: {FONTS.small_size}px; font-weight: 600;"
+            )
+        else:
+            label.setText(f"○ {side_name} · 未检出")
+            label.setStyleSheet(
+                f"background-color: {COLORS.bg_subtle}; color: {COLORS.text_muted};"
+                f"border: 1px solid {COLORS.border}; border-radius: {RADII.badge}px;"
+                f"padding: 2px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"font-size: {FONTS.small_size}px; font-weight: 500;"
+            )
 
     def _sides_summary(self) -> str:
         sides = getattr(self._context, "active_sides", ())
@@ -223,6 +287,7 @@ class GoldAreaWindow(BaseToolDialog):
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
             return
+        self._refresh_side_chips()
         self._refresh_hint()
         if self._context.ready:
             self._reset_display(f"{self._current_step()} 尚未计算")
@@ -235,6 +300,7 @@ class GoldAreaWindow(BaseToolDialog):
             return
 
         def _on_loaded(context: GoldAreaContext) -> None:
+            self._refresh_side_chips()
             self._refresh_hint()
             if context.ready:
                 self._reset_display(f"{self._current_step()} 尚未计算")
@@ -286,6 +352,7 @@ class GoldAreaWindow(BaseToolDialog):
 
     def on_theme_changed(self, _theme: str) -> None:
         self._apply_theme_styles()
+        self._refresh_side_chips()
         self._refresh_hint()
 
 

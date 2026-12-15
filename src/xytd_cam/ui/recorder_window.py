@@ -1,7 +1,8 @@
-"""Genesis 需求采集器前端窗体（免安装绿色工具，浅色工作台风 + 实时计数 + 时间轴备注）。"""
+"""Genesis 需求采集器前端窗体（免安装绿色工具，护眼松绿双主题 + 实时计数 + 时间轴备注）。"""
 
 from __future__ import annotations
 
+import html
 import os
 import sys
 import time
@@ -76,6 +77,11 @@ class RecorderWindow(BaseToolDialog):
         self._log_dir = resolved_context.default_log_dir
         self._output_dir = resolved_context.default_output_dir
         self._log_editor_expanded = (not resolved_context.log_dir_valid) or (resolved_context.detected_log_count == 0)
+        self._last_snapshot = RecorderSnapshot(recording=False)
+        self._recorded_notes: List[RecorderNote] = []
+        self._idle_monitor_message = (
+            "点击「开始录制」后，切到 Genesis 正常操作一遍（手工点击或运行老脚本均可），结束后点「停止并打包」。"
+        )
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(800)
@@ -84,6 +90,7 @@ class RecorderWindow(BaseToolDialog):
         self._build_layout()
         self._validate_log_dir()
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
+        self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_cancel=self._on_close_clicked)
         self.finalize_window(560, min_w=480, auto_height=True)
 
@@ -225,33 +232,28 @@ class RecorderWindow(BaseToolDialog):
         top.addWidget(self.metrics_label, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
-        self.recent_box = QLabel(
-            "点击「开始录制」后，切到 Genesis 正常操作一遍（手工点击或运行老脚本均可），结束后点「停止并打包」。",
-            card,
-        )
+        self.recent_box = QLabel(card)
+        self.recent_box.setTextFormat(Qt.RichText)
         self.recent_box.setWordWrap(True)
         self.recent_box.setMinimumHeight(56)
         self.recent_box.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.recent_box.setStyleSheet(
-            f"background-color: {COLORS.bg_canvas}; border: 1px solid {COLORS.border};"
-            f"border-radius: {RADII.control}px; padding: 8px 10px;"
-            f"font-family: '{FONTS.mono}', '{FONTS.ui}'; font-size: {FONTS.small_size}px;"
-            f"color: {COLORS.text_secondary};"
-        )
         layout.addWidget(self.recent_box)
 
-        # 录制中打时间轴备注
-        note_row = QHBoxLayout()
+        # 录制中展开时间轴备注输入行，空闲态收起减少视觉噪音
+        self.note_row_widget = QWidget(card)
+        note_row = QHBoxLayout(self.note_row_widget)
+        note_row.setContentsMargins(0, 0, 0, 0)
         note_row.setSpacing(6)
-        self.note_input = QLineEdit(card)
+        self.note_input = QLineEdit(self.note_row_widget)
         self.note_input.setPlaceholderText("录制中可随时输入关键说明，按回车钉到当前时间轴…")
         self.note_input.returnPressed.connect(self._on_add_note)
-        self.btn_add_note = QPushButton("记一笔", card)
+        self.btn_add_note = QPushButton("记一笔", self.note_row_widget)
         self.btn_add_note.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_add_note.clicked.connect(self._on_add_note)
         note_row.addWidget(self.note_input, 1)
         note_row.addWidget(self.btn_add_note)
-        layout.addLayout(note_row)
+        self.note_row_widget.setVisible(False)
+        layout.addWidget(self.note_row_widget)
         return card
 
     def _build_recorder_footer(self) -> QHBoxLayout:
@@ -260,8 +262,8 @@ class RecorderWindow(BaseToolDialog):
 
         self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "secondary")
-        footer.addWidget(self.status_label)
-        footer.addStretch(1)
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status_label, 1)
 
         self.btn_discard = QPushButton("放弃本次", self)
         self.btn_discard.setProperty("variant", "ghost")
@@ -318,13 +320,7 @@ class RecorderWindow(BaseToolDialog):
         self._log_dir = path_text
         self._log_dir_warning = ok and any(token in message for token in ("未发现", "等待 Genesis", "疑似 Genesis"))
         self.log_hint.setText(message)
-        if not ok:
-            color = COLORS.status_danger_fg
-        elif self._log_dir_warning:
-            color = COLORS.status_warn_fg
-        else:
-            color = COLORS.status_success_fg
-        self.log_hint.setStyleSheet(f"color: {color}; font-size: {FONTS.small_size}px;")
+        self._refresh_log_hint_style()
         self.btn_reset_log_dir.setVisible(
             bool(self._default_log_dir) and path_text.rstrip("/") != self._default_log_dir.rstrip("/")
         )
@@ -333,29 +329,105 @@ class RecorderWindow(BaseToolDialog):
         if not self._recording and not self._busy and self.btn_ok is not None:
             self.btn_ok.setEnabled(ok)
 
-    def _refresh_recording_ui(self, snap: RecorderSnapshot) -> None:
-        self.metrics_label.setText(
-            f"时长 {_format_duration(snap.elapsed_seconds)} · "
-            f"有效指令 {snap.clean_command_count} 条 · 备注 {snap.note_count} 条"
+    def _refresh_log_hint_style(self) -> None:
+        if not self._log_dir_valid:
+            color = COLORS.status_danger_fg
+        elif self._log_dir_warning:
+            color = COLORS.status_warn_fg
+        else:
+            color = COLORS.status_success_fg
+        self.log_hint.setStyleSheet(
+            f"color: {color}; font-size: {FONTS.small_size}px; background: transparent;"
         )
-        if snap.recording:
-            self.state_badge.setText(f"● 录制中 {_format_duration(snap.elapsed_seconds)}")
+
+    def _refresh_state_badge_style(self) -> None:
+        if self._last_snapshot.recording:
             self.state_badge.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
                 f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.badge}px;"
                 f"padding: 3px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
                 f"font-size: {FONTS.small_size}px; font-weight: 700;"
             )
-            if snap.recent_commands:
-                lines = [f"› {cmd}" for cmd in snap.recent_commands[-3:]]
-                self.recent_box.setText("\n".join(lines))
-            else:
-                self.recent_box.setText("正在监听 Genesis 后台指令… 请切换到 Genesis 演示您的操作。")
         else:
-            self.state_badge.setText("待开始")
             self.state_badge.setStyleSheet("")
             repolish(self.state_badge, badge="neutral")
 
+    def _refresh_recent_box_style(self) -> None:
+        self.recent_box.setStyleSheet(
+            f"background-color: {COLORS.bg_canvas}; border: 1px solid {COLORS.border};"
+            f"border-radius: {RADII.control}px; padding: 8px 10px;"
+            f"font-family: '{FONTS.mono}', '{FONTS.ui}'; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.text_secondary};"
+        )
+
+    def _format_note_lines(self) -> List[str]:
+        if not self._recorded_notes:
+            return []
+        lines: List[str] = []
+        max_show = 4
+        hidden = len(self._recorded_notes) - max_show
+        if hidden > 0:
+            lines.append(
+                f'<span style="color: {COLORS.text_muted};">… 另有 {hidden} 条较早备注（打包时全部保留）</span>'
+            )
+        for note in self._recorded_notes[-max_show:]:
+            elapsed = _format_duration(note.elapsed_seconds)
+            stamp = f"{elapsed} · {note.timestamp}" if note.timestamp else elapsed
+            safe_stamp = html.escape(stamp)
+            safe_text = html.escape(note.text)
+            lines.append(
+                f'<span style="color: {COLORS.status_warn_fg}; font-weight: 700;">[备注]</span> '
+                f'<span style="color: {COLORS.brand_fg};">[{safe_stamp}]</span> '
+                f'<span style="color: {COLORS.text_primary};">{safe_text}</span>'
+            )
+        return lines
+
+    def _refresh_monitor_box(self) -> None:
+        lines: List[str] = []
+        if self._last_snapshot.recording:
+            if self._last_snapshot.recent_commands:
+                for cmd in self._last_snapshot.recent_commands[-3:]:
+                    lines.append(
+                        f'<span style="color: {COLORS.text_secondary};">› {html.escape(cmd)}</span>'
+                    )
+            else:
+                lines.append(
+                    f'<span style="color: {COLORS.text_muted};">'
+                    "正在监听 Genesis 后台指令… 请切换到 Genesis 演示您的操作。</span>"
+                )
+        else:
+            lines.append(
+                f'<span style="color: {COLORS.text_secondary};">'
+                f"{html.escape(self._idle_monitor_message)}</span>"
+            )
+        lines.extend(self._format_note_lines())
+        self.recent_box.setText("<br>".join(lines))
+
+    def _refresh_theme_styles(self) -> None:
+        self._refresh_log_hint_style()
+        self._refresh_state_badge_style()
+        self._refresh_recent_box_style()
+        self._refresh_monitor_box()
+
+    def on_theme_changed(self, _theme: str) -> None:
+        self._refresh_theme_styles()
+
+    def _refresh_recording_ui(self, snap: RecorderSnapshot) -> None:
+        self._last_snapshot = snap
+        note_count = max(int(snap.note_count), len(self._recorded_notes))
+        self.metrics_label.setText(
+            f"时长 {_format_duration(snap.elapsed_seconds)} · "
+            f"有效指令 {snap.clean_command_count} 条 · 备注 {note_count} 条"
+        )
+        if snap.recording:
+            self.state_badge.setText(f"● 录制中 {_format_duration(snap.elapsed_seconds)}")
+        else:
+            self.state_badge.setText("待开始")
+        self._refresh_state_badge_style()
+        self._refresh_monitor_box()
+
+        note_was_visible = self.note_row_widget.isVisible()
+        self.note_row_widget.setVisible(bool(snap.recording))
         self.note_input.setEnabled(snap.recording and not self._busy)
         self.btn_add_note.setEnabled(snap.recording and not self._busy)
         self.log_dir_input.setEnabled((not snap.recording) and (not self._busy))
@@ -367,6 +439,8 @@ class RecorderWindow(BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setText("停止并打包" if snap.recording else "开始录制")
             self.btn_ok.setEnabled((not self._busy) and (snap.recording or self._log_dir_valid))
+        if note_was_visible != bool(snap.recording) and self.isVisible():
+            self._fit_height_keep_width()
 
     def _on_primary_clicked(self) -> None:
         if self._busy:
@@ -408,6 +482,10 @@ class RecorderWindow(BaseToolDialog):
             return
 
         self._recording = True
+        self._recorded_notes.clear()
+        self._idle_monitor_message = (
+            "点击「开始录制」后，切到 Genesis 正常操作一遍（手工点击或运行老脚本均可），结束后点「停止并打包」。"
+        )
         if not self._pinned:
             self.btn_pin.setChecked(True)
             set_window_topmost(self, True)
@@ -435,9 +513,13 @@ class RecorderWindow(BaseToolDialog):
         except Exception as exc:
             self.status_label.setText(f"记录备注失败：{exc}")
             return
+        self._recorded_notes.append(note)
         self.note_input.clear()
         self.status_label.setText(f"已记备注 [{_format_duration(note.elapsed_seconds)}]：{note.text}")
+        self._refresh_monitor_box()
         self._on_poll_tick()
+        if self.isVisible():
+            self._fit_height_keep_width()
 
     def _stop_and_export(self) -> None:
         self._poll_timer.stop()
@@ -464,6 +546,10 @@ class RecorderWindow(BaseToolDialog):
         self._busy = False
         self._recording = False
         self.btn_discard.setEnabled(True)
+        if result.ok:
+            self._idle_monitor_message = (
+                f"已完成打包：共采集 {result.clean_command_count} 条核心指令、{result.note_count} 条时间轴备注。"
+            )
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
 
         if not result.ok:
@@ -499,8 +585,9 @@ class RecorderWindow(BaseToolDialog):
         except Exception:
             pass
         self._recording = False
+        self._recorded_notes.clear()
         self.status_label.setText("已放弃本次录制")
-        self.recent_box.setText("已放弃本次录制，可随时重新点击「开始录制」。")
+        self._idle_monitor_message = "已放弃本次录制，可随时重新点击「开始录制」。"
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
 
     def _on_close_clicked(self) -> None:
