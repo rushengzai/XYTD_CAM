@@ -1,11 +1,14 @@
-"""使用原生 Genesis 命令对比 orig 与 edit，由 Genesis 窗口显示结果。"""
+"""使用原生 Genesis 命令对比原稿与单片，由 Genesis 窗口显示结果。"""
 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import StepService
+from xytd_cam.core.step_naming import (
+    ROLE_EDIT, ROLE_ORIG, load_step_naming_config, primary_step_name, resolve_step_by_role,
+)
 from xytd_cam.ui.contracts import (
     NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
 )
@@ -36,6 +39,15 @@ def compare_params(
     return tuple(params.items())
 
 
+def _compare_steps(steps: Sequence[str]) -> Tuple[str, str, Tuple[str, ...]]:
+    config = load_step_naming_config()
+    orig = resolve_step_by_role(steps, ROLE_ORIG, config) or ""
+    edit = resolve_step_by_role(steps, ROLE_EDIT, config) or ""
+    missing = tuple(primary_step_name(role, config) for role, name in ((ROLE_ORIG, orig), (ROLE_EDIT, edit))
+                    if not name)
+    return orig, edit, missing
+
+
 class NetlistCompareService(StepService):
     def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
         job = target = ""
@@ -47,8 +59,8 @@ class NetlistCompareService(StepService):
             steps = self._client.list_steps(job) or (target,)
             step_map = {name.lower(): name for name in steps}
             target = step_map.get((step or "").strip().lower(), step_map.get(target.lower(), target))
-            missing = tuple(name for name in (STEP_ORIG, STEP_EDIT) if name not in step_map)
-            return NetlistCompareContext(job, target, steps, missing)
+            orig, edit, missing = _compare_steps(steps)
+            return NetlistCompareContext(job, target, steps, missing, orig_step=orig, edit_step=edit)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取网络对比上下文失败")
             return NetlistCompareContext(job, target, error_message=str(exc))
@@ -61,14 +73,12 @@ class NetlistCompareService(StepService):
         client = self._client
         notes: List[str] = []
         try:
-            step_map = {name.lower(): name for name in client.list_steps(job)}
-            missing = [name for name in (STEP_ORIG, STEP_EDIT) if name not in step_map]
+            orig_step, edit_step, missing = _compare_steps(client.list_steps(job))
             if missing:
                 return NetlistCompareResult(
                     False, job,
-                    message=f"工单 {job} 缺少对比所需 Step：{'、'.join(missing)}（需要 orig 与 edit）。",
+                    message=f"工单 {job} 缺少对比所需 Step。期望名称：{'、'.join(missing)}。",
                 )
-            orig_step, edit_step = step_map[STEP_ORIG], step_map[STEP_EDIT]
             gko_layer = next(
                 (layer.name for layer in client.list_layers(job) if layer.name.lower() == MATRIX_CONTEXT_LAYER),
                 None,

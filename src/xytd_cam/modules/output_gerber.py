@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import ExportService
+from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
     GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,
@@ -104,7 +105,7 @@ class OutputGerberService(ExportService):
 
     def load_context(self) -> OutputGerberContext:
         data = self._export_context(default_job_gerber_dir)
-        return OutputGerberContext(*data, f"{data[0].upper()}-" if data[1].lower() == "pnl" else "")
+        return OutputGerberContext(*data, f"{data[0].upper()}-" if is_step_role(data[1], ROLE_PNL) else "")
 
     def _compare_netlists(self, job: str, ref_step: str, target_step: str, *, show_page: bool) -> None:
         client = self._client

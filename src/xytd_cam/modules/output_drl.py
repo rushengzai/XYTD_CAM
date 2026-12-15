@@ -1,4 +1,4 @@
-"""输出 Excellon 前对 edit、pnl 逐一删重孔，任一步失败即中止输出。"""
+"""输出 Excellon 前对单片、拼板及导出 Step 删重孔，任一步失败即中止输出。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import ExportService
+from xytd_cam.core.step_naming import (
+    ROLE_EDIT, ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name, resolve_step_by_role,
+)
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import is_scale_active
 from xytd_cam.ui.contracts import (
@@ -77,26 +80,45 @@ class OutputDrlService(ExportService):
                 errors.extend(self._client.delete_layers_quietly((temp,)))
 
     def _dedup_before_output(self, job: str, steps: Sequence[str],
-                             wanted: Sequence[str], matrix=None) -> Tuple[List[str], str]:
-        """钻带输出前，只对所选钻孔层在 edit / pnl 各跑一遍删除重孔；返回（执行记录, 失败原因）。
+                             wanted: Sequence[str], matrix=None, current_step: str = "") -> Tuple[List[str], str]:
+        """钻带输出前对目标 Step 的所选钻孔层删除重孔，返回执行记录和失败原因。
 
         只动用户勾选要导出的层，未勾选的钻孔层一律不碰。
         失败即中止（fail-closed）：宁可不输出钻带，也不把带重孔的钻带发出去。
         """
         notes: List[str] = []
-        by_name = {name.strip().lower(): name.strip() for name in steps if name.strip()}
         if matrix is None:
             matrix = self._client.list_layers(job)
         known = set(drill_layers(matrix))
         layers = tuple(name.strip() for name in wanted if name and name.strip() in known)
         if not layers:
             return ["所选图层无钻孔层，跳过删除重孔"], ""
+
+        config = load_step_naming_config()
+        edit_step = None
+        list_related = getattr(self._client, "list_related_steps", None)
+        if current_step and list_related is not None:
+            try:
+                edit_step = resolve_step_by_role(list_related(job, current_step), ROLE_EDIT, config)
+            except Exception:
+                logger.debug("读取导出 Step %s 的关联单片失败，改查全工单", current_step, exc_info=True)
+        edit_step = edit_step or resolve_step_by_role(steps, ROLE_EDIT, config)
+        pnl_step = resolve_step_by_role(steps, ROLE_PNL, config)
+        export_step = current_step if current_step in steps else None
+        targets = ((edit_step, ROLE_EDIT), (pnl_step, ROLE_PNL), (export_step, ""))
+
         service = DeleteDupHoleService(self._client, metadata=(steps, matrix))
-        for wanted_step in DEDUP_STEPS:
-            step = by_name.get(wanted_step)
+        seen = set()
+        for step, role in targets:
             if not step:
-                notes.append(f"{wanted_step}：工单无此 Step，跳过删除重孔")
+                if role and (role != ROLE_PNL or not is_step_role(current_step, ROLE_PNL, config)):
+                    expected = primary_step_name(role, config)
+                    notes.append(f"{expected}：工单无此 Step，跳过删除重孔")
                 continue
+            key = step.strip().lower()
+            if key in seen:
+                continue
+            seen.add(key)
             result = service.run(DeleteDupHoleRequest(job=job, step=step, layers=layers))
             if not result.ok:
                 detail = "；".join(notes + [f"{step} 删除重孔失败：{result.message}"])
@@ -134,7 +156,7 @@ class OutputDrlService(ExportService):
             missing = [layer for layer in request.layers if layer not in available]
             if missing:
                 return OutputDrlResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
-            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers, matrix)
+            dedup_notes, dedup_error = self._dedup_before_output(job, steps, request.layers, matrix, current_step=step)
             if dedup_error:
                 return OutputDrlResult(False, output_dir, message=dedup_error)
             with run_staged_export(target, ".drl", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):

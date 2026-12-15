@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.step_naming import PRESET_NET_PCS, StepNamingConfig
 from xytd_cam.modules.netlist_compare import NetlistCompareService, compare_params
 from xytd_cam.ui.contracts import LayerMeta, NetlistCompareRequest
 
@@ -89,6 +90,31 @@ class NetlistCompareCommandTests(unittest.TestCase):
                          [("ORIG", "cur"), ("EDIT", "cur")])
         compare = next(c for c in self.genesis.calls.com.call_args_list if c.args[0] == "netlist_compare")
         self.assertEqual((compare.kwargs["step1"], compare.kwargs["step2"]), ("ORIG", "EDIT"))
+
+    def test_net_and_pcs_are_detected_and_passed_to_genesis(self):
+        self.genesis.steps = ("NET", "PCS")
+        context = NetlistCompareService(self.genesis, "2p43217a0", "PCS").load_context()
+        self.assertTrue(context.ready, context.error_message)
+        self.assertEqual((context.orig_step, context.edit_step), ("NET", "PCS"))
+        result = self.service.run(NetlistCompareRequest("2p43217a0"))
+        self.assertTrue(result.ok, result.message)
+        compare = self.genesis.calls.com.call_args
+        self.assertEqual(compare.args[0], "netlist_compare")
+        self.assertEqual((compare.kwargs["step1"], compare.kwargs["step2"]), ("NET", "PCS"))
+
+    def test_missing_role_reports_the_configured_primary_name(self):
+        config = StepNamingConfig.from_preset(PRESET_NET_PCS)
+        with patch("xytd_cam.modules.netlist_compare.load_step_naming_config", return_value=config):
+            for steps, missing in ((("PCS",), ("net",)), (("NET",), ("pcs",)), (("set",), ("net", "pcs"))):
+                with self.subTest(steps=steps):
+                    self.genesis.steps = steps
+                    context = self.service.load_context()
+                    self.assertEqual(context.missing_steps, missing)
+                    self.assertFalse(context.ready)
+                    result = self.service.run(NetlistCompareRequest("2p43217a0"))
+                    self.assertFalse(result.ok)
+                    self.assertIn("期望名称：" + "、".join(missing), result.message)
+        self.assertEqual(self._names(), [])
 
     def test_compare_params_all_fixed_and_job_substituted(self):
         result = self.service.run(NetlistCompareRequest("2p43217a0"))

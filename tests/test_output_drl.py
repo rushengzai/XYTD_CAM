@@ -11,6 +11,7 @@ if __package__:
     from .fakes import PanelFake
 else:
     from fakes import PanelFake
+from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
 from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 
@@ -197,6 +198,34 @@ class OutputDrlTests(unittest.TestCase):
         self.assertLess(max(runs), export, "删除重孔必须全部早于钻带导出")
         self.assertEqual(result.message.splitlines()[0], "钻带导出完成")
 
+    def test_dedup_covers_pcs_main_panel_and_selected_export_step_once(self):
+        self.genesis.steps = {"pcs", "pnl", "pnl-2", "set"}
+        for step, dedup in (("pnl", ["pcs", "pnl"]), ("pnl-2", ["pcs", "pnl", "pnl-2"]),
+                            ("set", ["pcs", "pnl", "set"])):
+            with self.subTest(step=step):
+                self.genesis.calls.com.reset_mock()
+                result = self.service.run(replace(self.request, step=step, output_dir=str(self.target / step)))
+                self.assertTrue(result.ok, result.message)
+                commands = self.genesis.calls.com.call_args_list
+                opened = [entry.kwargs["name"] for entry in commands if entry.args[0] == "open_entity"]
+                self.assertEqual(opened, dedup + [step])
+                self.assertEqual(result.message.splitlines()[1:], [f"{name}：f01 已删除重孔" for name in dedup])
+
+    def test_dedup_prefers_related_single_piece_and_falls_back_on_missing_or_failed_tree(self):
+        self.genesis.steps = {"edit", "pcs-2", "pnl"}
+        for related, error, expected in (
+            (("pnl", "pcs-2"), None, "pcs-2"), (("pnl",), None, "edit"), (None, RuntimeError("SR 失败"), "edit"),
+        ):
+            with self.subTest(related=related, error=error), patch.object(
+                self.genesis, "list_related_steps", return_value=related, side_effect=error,
+            ) as list_related:
+                notes, failure = self.service._dedup_before_output(
+                    "JobX", tuple(sorted(self.genesis.steps)), ("f01",), current_step="pnl",
+                )
+                list_related.assert_called_once_with("JobX", "pnl")
+                self.assertEqual(failure, "")
+                self.assertEqual(notes, [f"{expected}：f01 已删除重孔", "pnl：f01 已删除重孔"])
+
     def test_dedup_preflight_reads_matrix_once_and_delegates_step_opening(self):
         with patch.object(self.genesis, "list_layers", wraps=self.genesis.list_layers) as list_layers, \
                 patch.object(self.genesis, "open_step") as open_step, \
@@ -229,6 +258,18 @@ class OutputDrlTests(unittest.TestCase):
         self.assertIn("edit：工单无此 Step，跳过删除重孔", result.message)
         names = [item.args[0] for item in self.genesis.calls.com.call_args_list]
         self.assertEqual(names.count("chklist_run"), 1)
+
+    def test_dedup_reports_configured_names_when_both_roles_are_missing(self):
+        self.genesis.steps = {"set"}
+        config = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "edit": ["unit"], "pnl": ["board"]})
+        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config):
+            result = self.service.run(replace(self.request, step="set"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.message.splitlines()[1:], [
+            "unit：工单无此 Step，跳过删除重孔",
+            "board：工单无此 Step，跳过删除重孔",
+            "set：f01 已删除重孔",
+        ])
 
     def test_dedup_only_touches_selected_layers(self):
         """未勾选的钻孔层（f02）不能被删重孔波及。"""

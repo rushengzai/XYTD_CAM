@@ -9,6 +9,7 @@ from math import isfinite
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, Info
+from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name
 from xytd_cam.ui.contracts import (
     AlignFrameContext, AlignFrameLine, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
@@ -277,8 +278,10 @@ class AlignFrameService:
         delta_y = round(profile.ymax - template_ymax, 6)
         aligned = abs(delta_y) < 0.01
         warning = ""
-        if "pnl" not in step.lower():
-            warning = f"当前 Step（{step}）名称不含 pnl，请确认是否需要在此 Step 执行模板框对齐。"
+        naming = load_step_naming_config()
+        if not is_step_role(step, ROLE_PNL, naming):
+            expected = primary_step_name(ROLE_PNL, naming)
+            warning = f"当前 Step（{step}）未识别为拼板 Step（{expected}），请确认是否需要在此 Step 执行模板框对齐。"
         pcs = self._count_step_pcs(job, step)
         if request is not None:
             layers = tuple(item for item in layers if

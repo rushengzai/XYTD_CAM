@@ -278,10 +278,19 @@ class AlignFrameTests(AlignFrameFixture):
         self.assert_no_editor_changes()
 
     def test_non_panel_step_warns_but_is_ready(self):
-        self.client.resolve_context.return_value = ("board", "edit")
+        self.client.resolve_context.return_value = ("board", "pcs")
         context = self.service.load_context()
         self.assertTrue(context.ready)
-        self.assertEqual(context.warning_message, "当前 Step（edit）名称不含 pnl，请确认是否需要在此 Step 执行模板框对齐。")
+        self.assertIn("当前 Step（pcs）未识别为拼板 Step（pnl）", context.warning_message)
+        self.assert_no_editor_changes()
+
+    def test_panel_alias_and_variant_are_ready_without_warning(self):
+        self.calls.list_steps.return_value = ("pcs", "panel", "pnl-2")
+        for step in ("panel", "pnl-2"):
+            with self.subTest(step=step):
+                context = self.service.load_context(step)
+                self.assertTrue(context.ready, context.error_message)
+                self.assertEqual(context.warning_message, "")
         self.assert_no_editor_changes()
 
     def test_disappearing_lines_after_move_are_reported_before_redraw(self):

@@ -8,6 +8,7 @@ from math import isfinite
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.step_naming import ROLE_PNL, resolve_step_by_role
 from xytd_cam.ui.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
@@ -201,7 +202,10 @@ class GoldAreaService(StepService):
             target, steps = self._client.resolve_step_context(
                 job, active_step, preferred=requested or PREFERRED_STEP, strict=True,
             )
-            pnl_available = any(s.lower() == PREFERRED_STEP for s in steps)
+            resolved_pnl = resolve_step_by_role(steps, ROLE_PNL)
+            pnl_available = bool(resolved_pnl)
+            if not requested:
+                target = resolved_pnl or target
             if requested and target.casefold() != requested.casefold():
                 return GoldAreaContext(job, requested, steps, (), pnl_available,
                                        error_message=f"工单 {job} 中不存在 Step {requested}。")

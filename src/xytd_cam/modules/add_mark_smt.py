@@ -8,6 +8,7 @@ from math import isfinite
 from typing import Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
 from xytd_cam.ui.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
@@ -161,7 +162,8 @@ class AddMarkSmtService:
             return replace(context, error_message=_NO_TARGETS)
         warning = ""
         if not context.is_set_step:
-            warning = f"当前 Step 为 {step}（非 set），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
+            expected = primary_step_name(ROLE_SET)
+            warning = f"当前 Step 为 {step}（非连片 {expected}），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
         return replace(context, ready=True, warning_message=warning)
 
     def load_context(self, step: Optional[str] = None) -> AddMarkSmtContext:

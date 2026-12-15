@@ -241,6 +241,25 @@ class OutputDxfTests(unittest.TestCase):
         deletes = [i for i, name in enumerate(names) if name == "delete_layer"]
         self.assertGreater(names.index("work_layer", max(deletes)), max(deletes))
 
+    def test_outline_preprocess_routes_pcs_and_copies_set_and_panel(self):
+        self.genesis.steps = ("net", "pcs", "set", "pnl")
+        self.genesis.layers["pcs"] = self.genesis.layers.pop("edit")
+        self.genesis.sr["set"] = "pcs"
+        request = replace(self.request, layers=(DxfLayerOption("ct"),))
+        result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        preprocess = {}
+        for entry in self.commands():
+            command = entry.args[0]
+            if command == "open_entity":
+                step = entry.kwargs["name"]
+            if command in ("flatten_layer", "sel_design2rout", "sel_cut_data", "sel_copy_other"):
+                preprocess.setdefault(step, []).append(command)
+        self.assertEqual(preprocess, {
+            "pcs": ["flatten_layer", "sel_design2rout", "sel_cut_data"],
+            "set": ["sel_copy_other"], "pnl": ["sel_copy_other"],
+        })
+
     def test_one_to_one_without_preprocess_exports_original_layers(self):
         self.genesis.units = "mm"
         result = self.service.run(replace(self.request, step="set", output_files="single", outline_preprocess=False))

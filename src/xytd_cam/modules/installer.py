@@ -17,6 +17,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Optional, Sequence, Tuple
 
 from xytd_cam.core.gateway_client import GENESIS_ROOTS, INSTALL_CONFIG_NAME, read_install_config
+from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, normalize_preset_name
 from xytd_cam.ui.contracts import InstallerContext, InstallRequest, InstallResult
 from xytd_cam.ui.tokens import APP_VERSION
 
@@ -285,8 +286,13 @@ class InstallerService:
             bindings = Path(genesis_dir) / "sys/bindings"
             if bindings.is_file():
                 existing = find_bound_script(_decode_bindings(bindings.read_bytes())[1])
-        return InstallerContext("鑫盈通达 CAM 套件", APP_VERSION, install_dir, genesis_dir, roots,
-                                existing_f10_script=existing, already_installed=(Path(install_dir) / _DOCK_EXE).is_file())
+        directory = Path(install_dir)
+        preset = normalize_preset_name(read_install_config(directory).get("step_naming_preset"))
+        return InstallerContext(
+            "鑫盈通达 CAM 套件", APP_VERSION, install_dir, genesis_dir, roots,
+            existing_f10_script=existing, already_installed=(directory / _DOCK_EXE).is_file(),
+            step_naming_preset=preset,
+        )
 
     def inspect_genesis_dir(self, genesis_dir: str) -> Tuple[bool, str]:
         try:
@@ -314,13 +320,15 @@ class InstallerService:
             if hotkey != "F10":
                 raise ValueError("安装器使用 F10 绑定。")
             progress(10, "已验证安装目录和 Genesis 目录")
-            return self._apply(root, install_dir, hotkey, progress, uninstall)
+            return self._apply(root, install_dir, hotkey, progress, uninstall,
+                               step_naming_preset=request.step_naming_preset)
         except PermissionError:
             return InstallResult(False, message="权限不足，请右键安装程序选择「以管理员身份运行」。")
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
             return InstallResult(False, message=str(exc))
 
-    def _apply(self, root: Path, install_dir: Path, hotkey: str, progress, uninstall: bool) -> InstallResult:
+    def _apply(self, root: Path, install_dir: Path, hotkey: str, progress, uninstall: bool,
+               step_naming_preset: str = PRESET_ORIG_EDIT) -> InstallResult:
         sys_dir = root / "sys"
         scripts = sys_dir / "scripts"
         bindings, backup = (sys_dir / name for name in ("bindings", BACKUP_FILENAME))
@@ -373,9 +381,12 @@ class InstallerService:
                 staged = suite_work / "suite"
                 _extract_payload(self._resolve_payload_zip(), staged)
                 progress(70, "共享套件校验完成")
+                new_config = {
+                    "genesis_dir": root.as_posix(), "version": APP_VERSION, "hotkey": hotkey,
+                    "step_naming_preset": normalize_preset_name(step_naming_preset),
+                }
                 (staged / INSTALL_CONFIG_NAME).write_text(
-                    json.dumps({"genesis_dir": root.as_posix(), "version": APP_VERSION, "hotkey": hotkey},
-                               ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                    json.dumps(new_config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                 )
 
             with ExitStack() as rollback:

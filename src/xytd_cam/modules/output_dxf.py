@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
+from xytd_cam.core.step_naming import ROLE_EDIT, is_step_role
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
@@ -130,11 +131,12 @@ class OutputDxfService(ExportService):
     def _preprocess_step(self, step: str, names: Tuple[str, ...], touched: List[str],
                          errors: List[str], suffix: str = "-") -> None:
         com = self._client.checked_com
+        is_edit = is_step_role(step, ROLE_EDIT)
         for name in names:
             temp = f"{name}{suffix}"
             self._work_layer(name)
             touched.append(temp)
-            if step.lower() == "edit":
+            if is_edit:
                 com("flatten_layer", target_layer=temp, source_layer=name)
                 com("display_layer", number=1, name=temp, display="yes")
                 with self._client.isolated_layer_scope(

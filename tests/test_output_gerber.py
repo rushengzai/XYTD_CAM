@@ -168,6 +168,13 @@ class OutputGerberTests(unittest.TestCase):
             call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
         ])
 
+    def test_panel_aliases_and_variants_default_to_job_prefix(self):
+        for step, expected in (("pnl-1", "JOBX-"), ("panel", "JOBX-"), ("panelize", "")):
+            with self.subTest(step=step):
+                self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pcs", step]}, {"gROWname": []}]
+                context = OutputGerberService(self.client, job="JobX", step=step).load_context()
+                self.assertEqual(context.default_prefix, expected)
+
     def test_context_edit_has_no_prefix_and_respects_explicit_job(self):
         self.client.com.return_value = ("0", "mm")
         self.client.do_info.side_effect = [{"gSTEPS_LIST": "edit"}, {"gROWname": []}]

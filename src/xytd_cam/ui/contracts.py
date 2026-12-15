@@ -6,6 +6,8 @@ from importlib import import_module
 from dataclasses import dataclass, field, make_dataclass
 from typing import NamedTuple, Optional, Tuple
 
+from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET, is_step_role
+
 
 def _record(name, *fields, **properties):
     """标准 dataclass 字段元组和只读属性。复杂计算保留显式类定义。"""
@@ -170,6 +172,7 @@ GoldAreaResult = _record("GoldAreaResult",
 
 NetlistCompareContext = _record("NetlistCompareContext",
     *_JOB_STEP, _STEPS, ("missing_steps", "Tuple[str, ...]", ()), ("error_message", str, ""),
+    ("orig_step", str, ""), ("edit_step", str, ""),
     ready=property(lambda self: bool(self.job and not self.missing_steps and not self.error_message)),
 )
 NetlistCompareRequest = _record("NetlistCompareRequest", ("job", str))
@@ -264,9 +267,12 @@ LineCheckLocateResult = _record("LineCheckLocateResult", ("ok", bool), _MESSAGE)
 InstallerContext = _record("InstallerContext",
     ("app_name", str), ("version", str), ("default_install_dir", str), ("detected_genesis_dir", str, ""),
     ("detected_genesis_dirs", "Tuple[str, ...]", ()), ("hotkey", str, "F10"), ("existing_f10_script", str, ""),
-    ("already_installed", bool, False),
+    ("already_installed", bool, False), ("step_naming_preset", str, PRESET_ORIG_EDIT),
 )
-InstallRequest = _record("InstallRequest", ("install_dir", str), ("genesis_dir", str), ("hotkey", str, "F10"))
+InstallRequest = _record("InstallRequest",
+    ("install_dir", str), ("genesis_dir", str), ("hotkey", str, "F10"),
+    ("step_naming_preset", str, PRESET_ORIG_EDIT),
+)
 InstallResult = _record("InstallResult",
     ("ok", bool), ("install_dir", str, ""), ("genesis_dir", str, ""), ("csh_path", str, ""),
     ("bindings_path", str, ""), ("backup_path", str, ""), _MESSAGE,
@@ -346,7 +352,7 @@ class AddMarkSmtContext:
 
     @property
     def is_set_step(self) -> bool:
-        return self.step.strip().lower() == "set"
+        return is_step_role(self.step, ROLE_SET)
 
     @property
     def matched_layers(self) -> Tuple[str, ...]:

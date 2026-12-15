@@ -5,10 +5,12 @@ import os
 import tempfile
 import unittest
 import zipfile
+from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, patch
 
 from xytd_cam import app_installer
+from xytd_cam.core.step_naming import PRESET_CUSTOM, PRESET_NET_PCS, PRESET_ORIG_EDIT
 from xytd_cam.modules import installer
 from xytd_cam.modules.installer import (
     BACKUP_FILENAME, CSH_FILENAME, INSTALL_CONFIG_NAME, InstallerService, build_dock_csh_content,
@@ -124,6 +126,20 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(context.detected_genesis_dir, self.genesis.as_posix())
         self.assertEqual(context.existing_f10_script, "existing.csh")
         self.assertFalse(context.already_installed)
+        self.assertEqual(context.step_naming_preset, PRESET_ORIG_EDIT)
+
+    def test_install_persists_and_reads_back_step_naming_preset(self):
+        with patch.object(installer, "default_install_dir", return_value=self.install_dir.as_posix()), \
+                patch.object(installer, "GENESIS_ROOTS", (self.genesis,)):
+            for preset, expected in ((PRESET_NET_PCS, PRESET_NET_PCS), (PRESET_CUSTOM, PRESET_ORIG_EDIT)):
+                with self.subTest(preset=preset):
+                    result = self.service.install(replace(self.request, step_naming_preset=preset))
+                    self.assertTrue(result.ok, result.message)
+                    config = installer.read_install_config(self.install_dir)
+                    self.assertEqual(config["step_naming_preset"], expected)
+                    context = self.service.load_context()
+                    self.assertTrue(context.already_installed)
+                    self.assertEqual(context.step_naming_preset, expected)
 
     def test_install_upgrade_and_uninstall_restore_original_bytes(self):
         original = b"\xef\xbb\xbf#\xe5\xae\x9a\xe5\x88\xb6\r\n" + (

@@ -453,6 +453,23 @@ class GoldAreaGuardTests(unittest.TestCase):
         self.assertEqual(context.step, "edit")
         self.assertFalse(context.pnl_available)
 
+    def test_context_prefers_panel_aliases_with_a_single_step_query(self):
+        service = GoldAreaService(self.genesis, "JobX", "pcs")
+        for panel in ("panel", "PNL-1"):
+            with self.subTest(panel=panel):
+                self.genesis.steps = ("pcs", panel)
+                self.genesis.calls.list_steps.reset_mock()
+                context = service.load_context()
+                self.assertTrue(context.ready, context.error_message)
+                self.assertEqual(context.step, panel)
+                self.assertTrue(context.pnl_available)
+                self.genesis.calls.list_steps.assert_called_once_with("JobX")
+                self.assertEqual(service.load_context("pcs").step, "pcs")
+                invalid = service.load_context("unknown")
+                self.assertFalse(invalid.ready)
+                self.assertIn("不存在 Step unknown", invalid.error_message)
+                self.assertTrue(invalid.pnl_available)
+
     def test_context_and_compute_preserve_listed_step_case(self):
         self.genesis.steps = ("EDIT", "PNL")
         self.assertEqual(self.service.load_context().step, "PNL")

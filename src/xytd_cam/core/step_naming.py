@@ -1,0 +1,188 @@
+"""Step 语义角色配置与匹配。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Dict, Iterable, Optional, Sequence, Tuple
+
+from xytd_cam.core.gateway_client import read_install_config
+
+ROLE_ORIG = "orig"
+ROLE_EDIT = "edit"
+ROLE_SET = "set"
+ROLE_PNL = "pnl"
+STEP_ROLES = (ROLE_ORIG, ROLE_EDIT, ROLE_SET, ROLE_PNL)
+ROLE_LABELS = {ROLE_ORIG: "原稿", ROLE_EDIT: "单片", ROLE_SET: "连片", ROLE_PNL: "拼板"}
+
+PRESET_ORIG_EDIT = "orig_edit"
+PRESET_NET_PCS = "net_pcs"
+PRESET_CUSTOM = "custom"
+STEP_NAMING_PRESETS = {
+    PRESET_ORIG_EDIT: {ROLE_ORIG: ("orig",), ROLE_EDIT: ("edit",), ROLE_SET: ("set",), ROLE_PNL: ("pnl",)},
+    PRESET_NET_PCS: {ROLE_ORIG: ("net",), ROLE_EDIT: ("pcs",), ROLE_SET: ("set",), ROLE_PNL: ("pnl",)},
+}
+PRESET_LABELS = {PRESET_ORIG_EDIT: "ORIG / EDIT / SET / PNL", PRESET_NET_PCS: "NET / PCS / SET / PNL"}
+BUILTIN_ROLE_ALIASES = {
+    ROLE_ORIG: ("orig", "net"),
+    ROLE_EDIT: ("edit", "pcs"),
+    ROLE_SET: ("set",),
+    ROLE_PNL: ("pnl", "panel"),
+}
+
+
+def _normalize_aliases(values: Iterable[object]) -> Tuple[str, ...]:
+    names = (value.strip().lower() for value in values if isinstance(value, str))
+    return tuple(dict.fromkeys(name for name in names if name))
+
+
+def parse_alias_text(text: str) -> Tuple[str, ...]:
+    return _normalize_aliases(re.split(r"[,、，;\s]+", text))
+
+
+def normalize_preset_name(value: object) -> str:
+    return value if isinstance(value, str) and value in STEP_NAMING_PRESETS else PRESET_ORIG_EDIT
+
+
+@dataclass(frozen=True)
+class StepNamingConfig:
+    preset: str = PRESET_ORIG_EDIT
+    orig: Tuple[str, ...] = ("orig",)
+    edit: Tuple[str, ...] = ("edit",)
+    set: Tuple[str, ...] = ("set",)
+    pnl: Tuple[str, ...] = ("pnl",)
+
+    def aliases_for(self, role: str) -> Tuple[str, ...]:
+        defaults = STEP_NAMING_PRESETS[normalize_preset_name(self.preset)]
+        return _normalize_aliases(getattr(self, role)) or defaults[role]
+
+    def candidates_for(self, role: str) -> Tuple[str, ...]:
+        return tuple(dict.fromkeys(self.aliases_for(role) + BUILTIN_ROLE_ALIASES[role]))
+
+    def primary_name(self, role: str) -> str:
+        return self.aliases_for(role)[0]
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"preset": self.preset, **{role: list(self.aliases_for(role)) for role in STEP_ROLES}}
+
+    @classmethod
+    def from_preset(cls, preset: str) -> StepNamingConfig:
+        preset = normalize_preset_name(preset)
+        return cls(preset, **STEP_NAMING_PRESETS[preset])
+
+    @classmethod
+    def from_dict(cls, raw: object, fallback_preset: str = PRESET_ORIG_EDIT) -> StepNamingConfig:
+        fallback_preset = normalize_preset_name(fallback_preset)
+        if not isinstance(raw, dict):
+            return cls.from_preset(fallback_preset)
+        preset = raw.get("preset")
+        if preset != PRESET_CUSTOM and (not isinstance(preset, str) or preset not in STEP_NAMING_PRESETS):
+            preset = fallback_preset
+        defaults = STEP_NAMING_PRESETS[fallback_preset if preset == PRESET_CUSTOM else preset]
+        aliases = {}
+        for role in STEP_ROLES:
+            values = raw.get(role)
+            if isinstance(values, str):
+                names = parse_alias_text(values)
+            elif isinstance(values, (tuple, list)):
+                names = _normalize_aliases(values)
+            else:
+                names = ()
+            aliases[role] = names or defaults[role]
+        return cls(preset, **aliases)
+
+
+def dock_prefs_path() -> Path:
+    override = os.environ.get("XYTD_THEME_PREFS_PATH", "").strip()
+    if override:
+        return Path(override)
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        return Path(appdata) / "XYTD_CAM" / "dock_prefs.json"
+    return Path.home() / ".xytd_cam_dock.json"
+
+
+def _read_dock_prefs(path: Path) -> Dict[str, object]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    return data if isinstance(data, dict) else {}
+
+
+@lru_cache(maxsize=1)
+def _read_cached_config(path: Path, mtime_ns: int, size: int) -> Optional[StepNamingConfig]:
+    # 文件时间和长度是缓存键。外部改写后按新键读取。
+    prefs = _read_dock_prefs(path)
+    return StepNamingConfig.from_dict(prefs["step_naming"]) if "step_naming" in prefs else None
+
+
+def load_step_naming_config(install_dir: Optional[Path] = None) -> StepNamingConfig:
+    try:
+        path = dock_prefs_path().absolute()
+        stat = path.stat()
+        config = _read_cached_config(path, stat.st_mtime_ns, stat.st_size)
+        if config is not None:
+            return config
+    except (OSError, RuntimeError, ValueError):
+        pass
+    preset = normalize_preset_name(read_install_config(install_dir).get("step_naming_preset"))
+    return StepNamingConfig.from_preset(preset)
+
+
+def save_step_naming_config(config: StepNamingConfig) -> None:
+    path = dock_prefs_path()
+    try:
+        existing = _read_dock_prefs(path)
+    except (FileNotFoundError, ValueError):
+        existing = {}
+    existing["step_naming"] = config.to_dict()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+    temp_path = Path(stream.name)
+    try:
+        with stream:
+            json.dump(existing, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    _read_cached_config.cache_clear()
+
+
+def _is_safe_variant(step_lower: str, alias_lower: str) -> bool:
+    if not step_lower.startswith(alias_lower):
+        return False
+    next_char = step_lower[len(alias_lower):len(alias_lower) + 1]
+    return next_char.isdigit() or next_char in ("-", "_")
+
+
+def resolve_step_by_role(
+    steps: Sequence[str], role: str, config: Optional[StepNamingConfig] = None,
+) -> Optional[str]:
+    config = config if config is not None else load_step_naming_config()
+    candidates = config.candidates_for(role)
+    names = {}
+    for step in steps:
+        names.setdefault(step.strip().lower(), step)
+    for alias in candidates:
+        if alias in names:
+            return names[alias]
+
+    other_aliases = {alias for other in STEP_ROLES if other != role for alias in config.candidates_for(other)}
+    for alias in candidates:
+        for name, step in names.items():
+            if name not in other_aliases and _is_safe_variant(name, alias):
+                return step
+    return None
+
+
+def is_step_role(step: str, role: str, config: Optional[StepNamingConfig] = None) -> bool:
+    return resolve_step_by_role((step,), role, config) is not None
+
+
+def primary_step_name(role: str, config: Optional[StepNamingConfig] = None) -> str:
+    config = config if config is not None else load_step_naming_config()
+    return config.primary_name(role)

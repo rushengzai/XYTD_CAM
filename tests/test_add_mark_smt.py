@@ -3,6 +3,7 @@ from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService, calculate_corners, calculate_labels, resolve_targets
 from xytd_cam.ui.contracts import AddMarkSmtRequest, LayerMeta
 
@@ -140,7 +141,8 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual(units, "mm")
         if args == "-t matrix -e board/matrix -d ROW -p name+context+layer_type+side":
             return {"gROWname": list(self.names)}
-        if args in ("-t step -e board/set -d PROF_LIMITS", "-t step -e board/pnl -d PROF_LIMITS"):
+        if args in tuple(f"-t step -e board/{step} -d PROF_LIMITS"
+                         for step in ("set", "pnl", "set-1", "array", "offset")):
             return self.profile
         self.fail(f"意外的 INFO 查询：{args}")
 
@@ -166,7 +168,22 @@ class AddMarkSmtTests(unittest.TestCase):
         self.calls.resolve_context.return_value = ("board", "pnl")
         alternate = self.service.load_context()
         self.assertTrue(alternate.ready)
-        self.assertIn("pnl（非 set）", alternate.warning_message)
+        self.assertIn("pnl（非连片 set）", alternate.warning_message)
+        self.calls.com.assert_not_called()
+
+    def test_set_variant_and_custom_alias_are_ready_and_offset_still_warns(self):
+        config = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "set": ["array"]})
+        with patch("xytd_cam.core.step_naming.load_step_naming_config", return_value=config):
+            for step in ("set-1", "array"):
+                with self.subTest(step=step):
+                    context = self.service.load_context(step)
+                    self.assertTrue(context.ready, context.error_message)
+                    self.assertTrue(context.is_set_step)
+                    self.assertEqual(context.warning_message, "")
+            context = self.service.load_context("offset")
+            self.assertTrue(context.ready)
+            self.assertFalse(context.is_set_step)
+            self.assertIn("offset（非连片 array）", context.warning_message)
         self.calls.com.assert_not_called()
 
     def test_rejects_absent_non_finite_and_degenerate_profile(self):
