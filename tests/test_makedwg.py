@@ -4,8 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from test_makedwg_frame import genesis_dxf
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.makedwg_frame import build_frame_segments, compute_frame_placement, save_makedwg_frame_config
+from xytd_cam.core.makedwg_frame import (
+    build_reference_frame_segments, compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame,
+    save_makedwg_frame_config,
+)
 from xytd_cam.modules.makedwg import MakeDwgService, build_adaptive_layout_plan
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS,
@@ -38,6 +42,7 @@ class FakeGenesis(GenesisClient):
         }
         self.errors = {}
         self.export_names = ()
+        self.export_data = {}
         self.list_steps_error = None
         self.input_params = {}
         self.input_dxf = None
@@ -83,7 +88,7 @@ class FakeGenesis(GenesisClient):
             self.input_params = params
         elif command == "output":
             for filename in self.export_names:
-                (Path(params["dir_path"]) / filename).write_bytes(filename.encode("ascii"))
+                (Path(params["dir_path"]) / filename).write_bytes(self.export_data.get(filename, filename.encode("ascii")))
         return "0", ""
 
     def aux(self, command, **params):
@@ -190,6 +195,48 @@ class MakeDwgTests(unittest.TestCase):
             self.assertEqual((target / "edit-dwg.dxf").read_bytes(), b"generated.dxf")
             self.assertEqual((target / "drawing.dxf").read_bytes(), b"old export")
             self.assertFalse((target / "generated.dxf").exists())
+
+    def test_export_with_frame_uses_latest_bounds_and_injects_before_archiving(self):
+        self.cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})
+        self.cam.export_names = ("edit-dwg.dxf",)
+        self.cam.export_data = {"edit-dwg.dxf": genesis_dxf()}
+        self.cam.output = dict(gLIMITSxmin=750, gLIMITSymin=-220, gLIMITSxmax=1950, gLIMITSymax=404)
+        save_makedwg_frame_config(MakeDwgFrameConfig(revision="A5"))
+        explicit = MakeDwgFrameConfig(revision="B3", drawer="张工")
+        target = self.scratch / "2S43600A0"
+        with patch.dict(os.environ, {"TEMP": str(self.scratch)}), patch(
+            "xytd_cam.modules.makedwg.inject_native_dxf_frame", wraps=inject_native_dxf_frame,
+        ) as inject:
+            result = self.service.export_dwg(
+                MakeDwgExportRequest("2S43600A0", "edit", "edit-dwg", str(target),
+                                     add_frame=True, frame_config=explicit),
+            )
+        self.assertTrue(result.ok, result.message)
+        staging = Path(self.cam.params("output")[0]["dir_path"])
+        self.assertEqual(self.cam.params("output_layer_set")[0]["layer"], "edit-dwg")
+        self.assertIn(("-t layer -e 2S43600A0/edit/edit-dwg -d LIMITS", "mm"), self.cam.params("info"))
+        inject.assert_called_once_with(staging / "edit-dwg.dxf", job="2S43600A0", config=explicit,
+                                      placement=compute_frame_placement((750, -220, 1950, 404)))
+        self.assertFalse(staging.exists())
+        self.assertEqual(result.exported_file, (target / "A0" / "DWG" / "edit-dwg.dxf").as_posix())
+        output = Path(result.exported_file).read_bytes()
+        for value in (b"XYTD_FRAME_BORDER", b"AcDbText", b"B3", encode_dxf_unicode("张工").encode("ascii")):
+            self.assertIn(value, output)
+        self.assertIn(b"91.25", output)
+
+    def test_export_without_frame_preserves_ac1015_byte_for_byte(self):
+        self.cam.special_layers.add("edit-dwg")
+        self.cam.export_names = ("edit-dwg.dxf",)
+        original = genesis_dxf()
+        self.cam.export_data = {"edit-dwg.dxf": original}
+        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame") as inject:
+            result = self.service.export_dwg(
+                MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False, add_frame=False),
+            )
+        self.assertTrue(result.ok, result.message)
+        inject.assert_not_called()
+        self.assertFalse(any(" -d LIMITS" in args for args, _ in self.cam.params("info")))
+        self.assertEqual(Path(result.exported_file).read_bytes(), original)
 
     def test_export_dwg_rejects_missing_layer_and_step_before_staging(self):
         for step, message in (("edit", "缺少单体图层"), ("unknown", "不存在 Step")):
@@ -523,7 +570,7 @@ class MakeDwgTests(unittest.TestCase):
         self.cam.cells = [bounds(504.5, 122) for _ in names]
         self.cam.output = None
         self.cam.import_suffixes = (".frame",)
-        with patch("xytd_cam.modules.makedwg.build_frame_segments", wraps=build_frame_segments) as render:
+        with patch("xytd_cam.modules.makedwg.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
             result = self.generate(*names, add_frame=True)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
@@ -539,7 +586,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertAlmostEqual(columns[1] - columns[0] - 504.5, 40.4 + 504.5 * 0.45)
         for lower, upper in zip(rows, rows[1:]):
             self.assertAlmostEqual(upper - lower - 122, 30.5)
-        placement = render.call_args.args[2]
+        placement = render.call_args.args[0]
         left, bottom, right, top = placement.clear_bounds
         fill_x = (max(rights) - min(xs)) / (right - left)
         fill_y = (max(tops) - min(ys)) / (top - bottom)
@@ -549,21 +596,22 @@ class MakeDwgTests(unittest.TestCase):
         self.assertAlmostEqual(fill_x, 0.781, places=3)
         self.assertAlmostEqual(fill_y, 0.86)
 
-    def test_imports_frame_using_output_limits_and_removes_temporary_resources(self):
+    def test_imports_reference_frame_separately_displays_both_layers_and_cleans_temporary_resources(self):
         config = MakeDwgFrameConfig(drawer="存档绘图员", revision="B1")
         save_makedwg_frame_config(config)
-        with patch("xytd_cam.modules.makedwg.build_frame_segments", wraps=build_frame_segments) as render:
+        with patch("xytd_cam.modules.makedwg.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
             result = self.service.run(MakeDwgRequest("2s43600a0", "edit", ("a",)))
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
         placement = compute_frame_placement((-10, 5, 590, 405))
         self.assertEqual(result.frame_scale, round(placement.scale, 6))
-        render.assert_called_once_with("2s43600a0", config, placement)
+        render.assert_called_once_with(placement)
         self.assertIn(("-t layer -e 2s43600a0/edit/edit-dwg -d LIMITS", "mm"), self.cam.params("info"))
         staging = Path(self.cam.input_params["path"])
         self.assertEqual(staging.name, "frame.dxf")
         self.assertFalse(staging.parent.exists())
-        self.assertIn("0\nLINE\n8\n42frm\n", self.cam.input_dxf)
+        self.assertEqual(self.cam.input_dxf.count("0\nLINE\n8\n42frm\n"), 44)
+        self.assertNotIn("TEXT", self.cam.input_dxf)
         self.assertEqual(self.cam.params("input_manual_set"), [dict(
             path=staging.as_posix(), job="2s43600a0", step="edit", format="DXF", data_type="ascii", units="mm",
             coordinates="absolute", zeroes="none", nf1=2, nf2=4, decimal="no", separator="*",
@@ -574,14 +622,21 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual([(command, params) for command, params in self.cam.calls if command.startswith("input_manual")],
                          [("input_manual_reset", {}), ("input_manual_set", self.cam.input_params),
                           ("input_manual", {"script_path": ""})])
-        self.assertEqual(self.cam.params("sel_change_sym")[-1],
-                         dict(symbol=f"r{round(placement.scale * 6)}", reset_angle="no"))
+        self.assertEqual(self.cam.params("sel_change_sym")[-1], dict(symbol="r10", reset_angle="no"))
+        self.assertEqual([move["target_layer"] for move in self.cam.params("sel_move_other")],
+                         ["edit-dwg", "edit-dwg-frame"])
         self.assertEqual(self.cam.params("sel_move_other")[-1], dict(
-            rotation=0, x_anchor=0, dy=0, mirror="none", target_layer="edit-dwg", dx=0, invert="no", y_anchor=0, size=0,
+            rotation=0, x_anchor=0, dy=0, mirror="none", target_layer="edit-dwg-frame",
+            dx=0, invert="no", y_anchor=0, size=0,
         ))
         self.assertEqual(self.cam.selection_writes[-1], ("sel_move_other", {"42frm"}))
         self.assertEqual(self.cam.params("delete_layer")[-1], {"layer": "42frm"})
-        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "edit-dwg-frame"})
+        self.assertEqual(self.cam.params("display_layer"), [
+            {"number": 1, "name": "edit-dwg", "display": "yes"},
+            {"number": 2, "name": "edit-dwg-frame", "display": "yes"},
+        ])
+        self.assertEqual(self.cam.calls[-2:], [("work_layer", {"name": "edit-dwg"}), ("zoom_home", {})])
 
     def test_merges_and_deletes_all_layers_created_with_dxf_suffixes(self):
         self.cam.import_suffixes = (".frame", ".part")
@@ -590,14 +645,14 @@ class MakeDwgTests(unittest.TestCase):
         result = self.generate("a", add_frame=True)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
-        self.assertEqual(self.cam.symbol_writes[-2:], [("r20", {"42frm.frame"}), ("r20", {"42frm.part"})])
+        self.assertEqual(self.cam.symbol_writes[-2:], [("r10", {"42frm.frame"}), ("r10", {"42frm.part"})])
         self.assertEqual(self.cam.selection_writes[-2:],
                          [("sel_move_other", {"42frm.frame"}), ("sel_move_other", {"42frm.part"})])
         for move in self.cam.params("sel_move_other")[-2:]:
-            self.assertEqual((move["target_layer"], move["dx"], move["dy"]), ("edit-dwg", 0, 0))
+            self.assertEqual((move["target_layer"], move["dx"], move["dy"]), ("edit-dwg-frame", 0, 0))
         self.assertEqual(self.cam.params("delete_layer")[:2], [{"layer": "42frm"}, {"layer": "42frm.frame"}])
         self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
-        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "other.frame"})
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "edit-dwg-frame", "other.frame"})
         self.assertFalse(Path(self.cam.input_params["path"]).exists())
 
     def test_skips_frame_when_request_or_saved_preference_disables_it(self):
@@ -605,12 +660,17 @@ class MakeDwgTests(unittest.TestCase):
         saved_result = self.generate("a", add_frame=True)
         self.assertTrue(saved_result.ok, saved_result.message)
         self.assertFalse(saved_result.frame_applied)
+        self.cam.special_layers.add("edit-dwg-frame")
+        self.cam.calls.clear()
         with patch("xytd_cam.modules.makedwg.load_makedwg_frame_config") as load:
             result = self.generate("a", add_frame=False, frame_config=MakeDwgFrameConfig())
             load.assert_not_called()
         self.assertTrue(result.ok, result.message)
         self.assertFalse(result.frame_applied)
         self.assertEqual(result.frame_scale, 0.0)
+        self.assertIn({"layer": "edit-dwg-frame"}, self.cam.params("delete_layer"))
+        self.assertNotIn("edit-dwg-frame", self.cam.special_layers)
+        self.assertEqual(self.cam.params("display_layer"), [{"number": 1, "name": "edit-dwg", "display": "yes"}])
         self.assertFalse(self.cam.params("input_manual_reset"))
         self.assertFalse(self.cam.params("input_manual_set"))
         self.assertFalse(any("edit-dwg -d LIMITS" in args for args, _ in self.cam.params("info")))
@@ -628,7 +688,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
         self.assertEqual(result.frame_scale, 0.20)
-        self.assertEqual(self.cam.params("sel_change_sym")[-1], {"symbol": "r4", "reset_angle": "no"})
+        self.assertEqual(self.cam.params("sel_change_sym")[-1], {"symbol": "r10", "reset_angle": "no"})
         directory = Path(self.cam.input_params["path"]).parent
         self.assertEqual(directory.parent, self.scratch)
         self.assertFalse(directory.exists())
@@ -664,12 +724,13 @@ class MakeDwgTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertFalse(result.frame_applied)
         self.assertIn("图框合层失败", result.message)
-        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
+        self.assertEqual({entry["layer"] for entry in self.cam.params("delete_layer")},
+                         {"42gko", "42", "edit-dwg-frame", "42frm.frame", "42frm.part"})
         self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
         self.assertFalse(self.cam.affected)
 
     def test_rejects_selected_frame_layer_before_deleting_it(self):
-        for name in ("42frm", "42frm.frame"):
+        for name in ("42frm", "42frm.frame", "edit-dwg-frame"):
             with self.subTest(layer=name):
                 self.cam.special_layers.add(name)
                 result = self.generate(name, add_frame=True)

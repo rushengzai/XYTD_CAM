@@ -1,25 +1,27 @@
-"""单体图的 A0 工程图框、矢量文字与偏好。"""
+"""A0 单体图参考框、原生 DXF 图框与偏好。"""
 
 from __future__ import annotations
 
 import ctypes
+import io
 import json
 import math
-import struct
 import tempfile
 from contextlib import contextmanager
 from ctypes import wintypes
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
-from functools import lru_cache, partial
+from itertools import chain, count
 from pathlib import Path
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Iterable, Iterator, NamedTuple, Optional, Sequence, Tuple
 
 from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
 
 Bounds = Tuple[float, float, float, float]
 Segment = Tuple[float, float, float, float]
+Point = Tuple[float, float]
+Tags = Tuple[Tuple[int, object], ...]
 DEFAULT_FRAME_CONFIG = MakeDwgFrameConfig()
 _PREFS_KEY = "makedwg_frame"
 
@@ -31,10 +33,39 @@ _CHANGE_HEIGHT = 55.0
 _TITLE_HEIGHT = 122.0
 _TOLERANCE_ROW = 17.0
 _TOLERANCE_TEXT = (
-    "● 一般公差:", "0--80:+/-0.10mm", "80--120:+/-0.15mm", "120以上:+/-0.2mm",
-    "● 覆盖膜贴合偏位公差: ±0.2mm", "● 丝印位置公差: +/-0.2mm",
-    "● 补强板、胶纸位置公差: +/-0.2mm", "● 钢片补强毛刺<=0.2mm",
+    (True, "一般公差:"),
+    (False, "0--30:+/-0.10mm"),
+    (False, "30—120:+/-0.15mm"),
+    (False, "120以上:+/-0.3mm"),
+    (True, "覆盖膜贴合偏位公差: ±0.2mm"),
+    (True, "丝印位置公差: +/-0.3mm"),
+    (True, "补强板、胶纸位置公差: +/-0.3mm"),
+    (True, "钢片补强毛刺≤0.03mm"),
 )
+_LEFT, _BOTTOM, _RIGHT, _TOP = _INNER
+_CHANGE_X = (716.0, 788.0, 1032.0, 1096.0, _RIGHT)
+_CHANGE_Y = tuple(_TOP - row * _CHANGE_HEIGHT / 3 for row in range(4))
+_TITLE_Y = tuple(_BOTTOM + (5 - row) * _TITLE_HEIGHT / 5 for row in range(6))
+_NAMES_X = (508.0, 550.0, 701.0)
+_PRODUCT_X = (701.0, 777.0, 1007.0)
+_UNITS_X = (1007.0, 1086.0, _RIGHT)
+_BADGES = (
+    ("RoHS2.0", (_LEFT, _TOP - _BADGE_HEIGHT, _LEFT + 114, _TOP), 23),
+    ("HF无卤", (_LEFT + 114, _TOP - _BADGE_HEIGHT, _LEFT + 230, _TOP), 27),
+    ("受控文件", (_CHANGE_X[0] - 133, _TOP - _CONTROL_HEIGHT, _CHANGE_X[0], _TOP), 28),
+)
+_CHANGE_BOX = (_CHANGE_X[0], _CHANGE_Y[-1], _RIGHT, _TOP)
+_TITLE_BOX = (_NAMES_X[0], _BOTTOM, _RIGHT, _TITLE_Y[0])
+_TOLERANCE_BOX = (_LEFT, _BOTTOM, 500.0, _BOTTOM + len(_TOLERANCE_TEXT) * _TOLERANCE_ROW)
+
+_BORDER = "XYTD_FRAME_BORDER"
+_TABLE = "XYTD_FRAME_TABLE"
+_TEXT = "XYTD_FRAME_TEXT"
+_RED = "XYTD_FRAME_RED"
+_GREEN = "XYTD_FRAME_GREEN"
+_TOL = "XYTD_FRAME_TOL"
+_STYLE = "XYTD_CN"
+_LAYERS = ((_BORDER, 7, 50), (_TABLE, 7, 35), (_TEXT, 7, 25), (_RED, 1, 35), (_GREEN, 3, 25), (_TOL, 6, 25))
 _CLEAR_INSET = 8.0
 CLEAR_BOX_BASE: Bounds = (
     _INNER[0] + _CLEAR_INSET,
@@ -98,10 +129,6 @@ class FramePlacement:
     clear_bounds: Bounds
 
 
-def frame_symbol_width_mil(scale: float) -> int:
-    return max(4, min(20, round(scale * 6)))
-
-
 def compute_frame_placement(
     content_bounds: Bounds, *, max_fill_ratio: float = 0.86, min_scale: float = 0.20,
 ) -> FramePlacement:
@@ -122,8 +149,51 @@ def compute_frame_placement(
     )
 
 
+def _corners(box: Bounds) -> Tuple[Point, ...]:
+    x0, y0, x1, y1 = box
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+
+def _placed_point(point: Point, placement: FramePlacement) -> Point:
+    x, y = point
+    return (placement.origin_x + x * placement.scale, placement.origin_y + y * placement.scale)
+
+
+def _zones() -> Iterator[Tuple[int, Bounds, Bounds]]:
+    for index in range(4):
+        left = _LEFT + index * (_RIGHT - _LEFT) / 4
+        right = _LEFT + (index + 1) * (_RIGHT - _LEFT) / 4
+        top = _TOP - index * (_TOP - _BOTTOM) / 4
+        bottom = _TOP - (index + 1) * (_TOP - _BOTTOM) / 4
+        yield index, (left, _TOP, right, _OUTER[3]), (0, bottom, _LEFT, top)
+
+
+def _ticks() -> Iterator[Segment]:
+    for index, (_, _, x, _), (_, y, _, _) in _zones():
+        if index < 3:
+            yield from ((x, _TOP, x, _OUTER[3]), (x, 0, x, _BOTTOM),
+                        (0, y, _LEFT, y), (_RIGHT, y, _OUTER[2], y))
+
+
+def build_reference_frame_segments(placement: FramePlacement) -> Tuple[Segment, ...]:
+    boxes = (_OUTER, _INNER, *(box for _, box, _ in _BADGES), _CHANGE_BOX, _TOLERANCE_BOX, _TITLE_BOX)
+    lines = list(_ticks())
+    for box in boxes:
+        points = _corners(box)
+        lines.extend((*a, *b) for a, b in zip(points, points[1:] + points[:1]))
+    return tuple((*_placed_point((x0, y0), placement), *_placed_point((x1, y1), placement))
+                 for x0, y0, x1, y1 in lines)
+
+
+def encode_dxf_unicode(text: str) -> str:
+    """将文字转换为 DXF 的 ASCII UTF-16 转义，保持单组单行。"""
+    utf16 = text.encode("utf-16-le", errors="surrogatepass")
+    units = (int.from_bytes(utf16[index:index + 2], "little") for index in range(0, len(utf16), 2))
+    return "".join(chr(unit) if 32 <= unit < 127 else f"\\U+{unit:04X}" for unit in units)
+
+
 class _Fixed(ctypes.Structure):
-    _fields_ = [("fract", wintypes.WORD), ("value", wintypes.SHORT)]
+    _fields_ = [("fraction", wintypes.WORD), ("value", wintypes.SHORT)]
 
 
 class _Mat2(ctypes.Structure):
@@ -132,39 +202,24 @@ class _Mat2(ctypes.Structure):
 
 class _GlyphMetrics(ctypes.Structure):
     _fields_ = [
-        ("gmBlackBoxX", wintypes.UINT), ("gmBlackBoxY", wintypes.UINT),
-        ("gmptGlyphOrigin", wintypes.POINT), ("gmCellIncX", wintypes.SHORT),
-        ("gmCellIncY", wintypes.SHORT),
+        ("width", wintypes.UINT), ("height", wintypes.UINT), ("origin", wintypes.POINT),
+        ("advance_x", wintypes.SHORT), ("advance_y", wintypes.SHORT),
     ]
 
 
-_FONT_FACES = (
-    ("SimHei", "黑体"), ("Microsoft YaHei", "微软雅黑"), ("SimSun", "宋体"),
-)
-_GDI_ERROR = 0xFFFFFFFF
-_GGO_NATIVE = 0x0002
-_GGO_GLYPH_INDEX = 0x0080
-_GGI_MARK_NONEXISTING_GLYPHS = 1
-_TT_POLYGON_TYPE = 24
-_TT_PRIM_LINE = 1
-_TT_PRIM_QSPLINE = 2
-
-
-@lru_cache(maxsize=1)
-def _gdi():
+@contextmanager
+def _simsun_measurement():
     if not hasattr(ctypes, "WinDLL"):
-        raise RuntimeError("单体图文字矢量化需要 Windows GDI。")
+        raise RuntimeError("原生图框文字测量需要 Windows GDI。")
     gdi = ctypes.WinDLL("gdi32", use_last_error=True)
-    hdc, font, obj = wintypes.HDC, wintypes.HFONT, wintypes.HGDIOBJ
+    hdc, hfont, obj = wintypes.HDC, wintypes.HFONT, wintypes.HGDIOBJ
     signatures = (
         ("CreateCompatibleDC", (hdc,), hdc),
         ("DeleteDC", (hdc,), wintypes.BOOL),
-        ("CreateFontW", (ctypes.c_int,) * 5 + (wintypes.DWORD,) * 8 + (wintypes.LPCWSTR,), font),
+        ("CreateFontW", (ctypes.c_int,) * 5 + (wintypes.DWORD,) * 8 + (wintypes.LPCWSTR,), hfont),
         ("SelectObject", (hdc, obj), obj),
         ("DeleteObject", (obj,), wintypes.BOOL),
-        ("GetTextFaceW", (hdc, ctypes.c_int, wintypes.LPWSTR), ctypes.c_int),
-        ("GetGlyphIndicesW", (hdc, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.WORD),
-                              wintypes.DWORD), wintypes.DWORD),
+        ("GetTextExtentPoint32W", (hdc, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.SIZE)), wintypes.BOOL),
         ("GetGlyphOutlineW", (hdc, wintypes.UINT, wintypes.UINT, ctypes.POINTER(_GlyphMetrics),
                               wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(_Mat2)), wintypes.DWORD),
     )
@@ -172,280 +227,355 @@ def _gdi():
         function = getattr(gdi, name)
         function.argtypes = argtypes
         function.restype = restype
-    return gdi
-
-
-@contextmanager
-def _selected_font(gdi, dc, face):
-    # 负高度指定字符高度，使用 TrueType 精度。
-    handle = gdi.CreateFontW(-1024, 0, 0, 0, 400, 0, 0, 0, 1, 7, 0, 0, 0, face)
-    if not handle:
-        yield False
-        return
-    try:
-        previous = gdi.SelectObject(dc, handle)
-        if not previous or previous == ctypes.c_void_p(-1).value:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            gdi.SelectObject(dc, previous)
-    finally:
-        gdi.DeleteObject(handle)
-
-
-def _curve_segments(data: bytes) -> Tuple[Segment, ...]:
-    segments = []
-    offset = 0
-    while offset < len(data):
-        size, kind, x, y = struct.unpack_from("<IIii", data, offset)
-        end = offset + size
-        if kind != _TT_POLYGON_TYPE or size < 16 or end > len(data):
-            raise RuntimeError("Windows GDI 返回了无效的文字轮廓。")
-        start = current = (x / 65536, y / 65536)
-        offset += 16
-        while offset < end:
-            kind, count = struct.unpack_from("<HH", data, offset)
-            offset += 4
-            if not count or offset + count * 8 > end:
-                raise RuntimeError("Windows GDI 返回了无效的文字曲线。")
-            points = [(x / 65536, y / 65536) for x, y in
-                      struct.iter_unpack("<ii", data[offset:offset + count * 8])]
-            offset += count * 8
-            if kind == _TT_PRIM_LINE:
-                for point in points:
-                    if current != point:
-                        segments.append((*current, *point))
-                    current = point
-            elif kind == _TT_PRIM_QSPLINE and count >= 2:
-                for index, control in enumerate(points[:-1]):
-                    following = points[index + 1]
-                    target = following if index == count - 2 else (
-                        (control[0] + following[0]) / 2, (control[1] + following[1]) / 2,
-                    )
-                    previous = current
-                    for t in (0.25, 0.5, 0.75, 1.0):
-                        u = 1.0 - t
-                        point = tuple(u * u * a + 2 * u * t * b + t * t * c
-                                      for a, b, c in zip(current, control, target))
-                        if previous != point:
-                            segments.append((*previous, *point))
-                        previous = point
-                    current = target
-            else:
-                raise RuntimeError(f"无法处理 Windows GDI 文字曲线类型 {kind}。")
-        if current != start:
-            segments.append((*current, *start))
-    return tuple(segments)
-
-
-@lru_cache(maxsize=1024)
-def _glyph(character: str) -> Tuple[Tuple[Segment, ...], float]:
-    gdi = _gdi()
     dc = gdi.CreateCompatibleDC(None)
     if not dc:
-        raise RuntimeError("无法创建 Windows GDI 文字设备上下文。")
+        raise RuntimeError("无法创建原生图框字体测量设备。")
+    font = None
+    previous = None
     try:
-        for face, localized in _FONT_FACES:
-            with _selected_font(gdi, dc, face) as selected:
-                actual_face = ctypes.create_unicode_buffer(32)
-                if (not selected or not gdi.GetTextFaceW(dc, len(actual_face), actual_face)
-                        or actual_face.value.casefold() not in (face.casefold(), localized)):
-                    continue
-                glyph_index = wintypes.WORD()
-                if (ord(character) > 0xFFFF or
-                        gdi.GetGlyphIndicesW(dc, character, 1, ctypes.byref(glyph_index),
-                                             _GGI_MARK_NONEXISTING_GLYPHS) == _GDI_ERROR or
-                        glyph_index.value == 0xFFFF):
-                    continue
-                metrics = _GlyphMetrics()
-                transform = _Mat2(_Fixed(0, 1), _Fixed(), _Fixed(), _Fixed(0, 1))
-                args = (dc, glyph_index.value, _GGO_NATIVE | _GGO_GLYPH_INDEX, ctypes.byref(metrics))
-                size = gdi.GetGlyphOutlineW(*args, 0, None, ctypes.byref(transform))
-                if size == 0:
-                    return (), metrics.gmCellIncX
-                if size != _GDI_ERROR:
-                    buffer = ctypes.create_string_buffer(size)
-                    written = gdi.GetGlyphOutlineW(*args, size, buffer, ctypes.byref(transform))
-                    if written == size:
-                        return _curve_segments(buffer.raw), metrics.gmCellIncX
+        font = gdi.CreateFontW(-1024, 0, 0, 0, 400, 0, 0, 0, 134, 7, 0, 0, 0, "SimSun")
+        previous = gdi.SelectObject(dc, font) if font else None
+        if not previous or previous == ctypes.c_void_p(-1).value:
+            raise RuntimeError("无法选用宋体进行 DXF 字宽测量。")
+        metrics = _GlyphMetrics()
+        identity = _Mat2(_Fixed(0, 1), _Fixed(), _Fixed(), _Fixed(0, 1))
+        # DXF 字高以大写字母高度为基准。GGO_METRICS 只读尺寸，不取轮廓。
+        if gdi.GetGlyphOutlineW(dc, ord("H"), 0, ctypes.byref(metrics), 0, None,
+                                ctypes.byref(identity)) == 0xFFFFFFFF or not metrics.height:
+            raise RuntimeError("无法取得宋体大写字高。")
+
+        def measure(value: str) -> Tuple[float, float]:
+            size = wintypes.SIZE()
+            length = len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+            if not gdi.GetTextExtentPoint32W(dc, value, length, ctypes.byref(size)):
+                raise RuntimeError("无法测量原生图框文字。")
+            return size.cx / metrics.height, size.cy / metrics.height
+
+        yield measure
     finally:
+        if previous and previous != ctypes.c_void_p(-1).value:
+            gdi.SelectObject(dc, previous)
+        if font:
+            gdi.DeleteObject(font)
         gdi.DeleteDC(dc)
-    if character != "?":
-        return _glyph("?")
-    raise RuntimeError("无法从 SimHei、Microsoft YaHei 或 SimSun 提取文字轮廓。")
 
 
-def _scanline_spans(outline: Sequence[Segment], pitch: float) -> Tuple[Tuple[float, float, float], ...]:
-    """返回字形坐标中的水平区间 (左端, 右端, 高度)。"""
-    edges = []
-    for x0, y0, x1, y1 in outline:
-        if y0 == y1:
-            continue
-        if y1 < y0:
-            x0, y0, x1, y1 = x1, y1, x0, y0
-        edges.append((y0, y1, x0, (x1 - x0) / (y1 - y0)))
-    if not edges:
-        return ()
-
-    edges.sort()
-    start = edges[0][0] + pitch * 0.5
-    top = max(edge[1] for edge in edges)
-    active = []
-    spans = []
-    next_edge = 0
-    for index in range(math.ceil((top - start) / pitch)):
-        y = start + index * pitch
-        if y >= top:
-            break
-        while next_edge < len(edges) and edges[next_edge][0] <= y:
-            active.append(edges[next_edge])
-            next_edge += 1
-        active = [edge for edge in active if y < edge[1]]
-        hits = sorted(x + (y - lower) * slope for lower, _, x, slope in active)
-        pairs = iter(hits)
-        spans.extend((a, b, y) for a, b in zip(pairs, pairs) if b > a)
-    return tuple(spans)
+@dataclass(frozen=True)
+class _TextCell:
+    value: str
+    box: Bounds
+    height: float
+    layer: str = _TEXT
+    left_align: bool = False
 
 
-@lru_cache(maxsize=1024)
-def _glyph_scanlines(character: str, pitch: float) -> Tuple[Tuple[float, float, float], ...]:
-    return _scanline_spans(_glyph(character)[0], pitch)
-
-
-def _fit_text(
-    value: str, box: Bounds, height: float, *, pad_x: float = 3.0, pad_y: float = 2.0,
-    left_align: bool = False, base_stroke: float = 0.0,
-) -> Tuple[Segment, ...]:
-    x0, y0, x1, y1 = box
-    width, available_height = x1 - x0 - 2 * pad_x, y1 - y0 - 2 * pad_y
-    if min(width, available_height, height) <= 0:
-        return ()
-    advance = 0.0
-    glyphs = []
-    lines = []
-    for character in value:
-        glyph, step = _glyph(character)
-        if glyph:
-            glyphs.append((character, advance))
-            lines.extend((a + advance, b, c + advance, d) for a, b, c, d in glyph)
-        advance += step
-    if not lines:
-        return ()
-    left = min(min(a, c) for a, _, c, _ in lines)
-    right = max(max(a, c) for a, _, c, _ in lines)
-    bottom = min(min(b, d) for _, b, _, d in lines)
-    top = max(max(b, d) for _, b, _, d in lines)
-    scale = min(width / (right - left), min(height, available_height) / (top - bottom))
-    x = x0 + pad_x - left * scale if left_align else (x0 + x1 - (left + right) * scale) / 2
-    y = (y0 + y1 - (bottom + top) * scale) / 2
-    result = [(x + a * scale, y + b * scale, x + c * scale, y + d * scale) for a, b, c, d in lines]
-    if base_stroke > 0:
-        pitch = max(base_stroke * 0.70, 1e-4) / scale
-        # 向下量化到 GDI 字形单位的 1/1024，便于复用缓存并保留笔刷重叠。
-        pitch = max(1e-4 / scale, math.floor(pitch * 1024) / 1024 or pitch)
-        inset = base_stroke * 0.42
-        for character, offset in glyphs:
-            offset_x = x + offset * scale
-            for left, right, row in _glyph_scanlines(character, pitch):
-                lx = offset_x + left * scale + inset
-                rx = offset_x + right * scale - inset
-                if rx > lx:
-                    line_y = y + row * scale
-                    result.append((lx, line_y, rx, line_y))
-    return tuple(result)
-
-
-def _rectangle(box: Bounds) -> Tuple[Segment, ...]:
-    x0, y0, x1, y1 = box
-    return ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0))
-
-
-def _draw_row(
-    lines: list[Segment], fit_text: Callable[..., Tuple[Segment, ...]], values: Sequence[str],
-    xs: Sequence[float], top: float, bottom: float, height: float,
-) -> None:
+def _text_row(values: Sequence[str], xs: Sequence[float], top: float, bottom: float,
+              height: float) -> Iterator[_TextCell]:
     for value, left, right in zip(values, xs, xs[1:]):
-        lines.extend(fit_text(value, (left, bottom, right, top), height))
+        if value:
+            yield _TextCell(value, (left, bottom, right, top), height)
 
 
-def build_frame_segments(
-    job: str, config: MakeDwgFrameConfig, placement: FramePlacement, *, date_text: Optional[str] = None,
-) -> Tuple[Segment, ...]:
-    scale, ox, oy = placement.scale, placement.origin_x, placement.origin_y
-    base_stroke = frame_symbol_width_mil(scale) * 0.0254 / scale
-    fit_text = partial(_fit_text, base_stroke=base_stroke)
-    left, bottom, right, top = _INNER
-    x_max, y_max = _OUTER[2:]
-    lines = list(_rectangle(_OUTER) + _rectangle(_INNER))
-    for index, (number, letter) in enumerate(zip("1234", "ABCD")):
-        x0 = left + index * (right - left) / 4
-        x1 = left + (index + 1) * (right - left) / 4
-        y1 = top - index * (top - bottom) / 4
-        y0 = top - (index + 1) * (top - bottom) / 4
-        for box in ((x0, top, x1, y_max), (x0, 0, x1, bottom)):
-            lines.extend(fit_text(number, box, 15))
-        for box in ((0, y0, left, y1), (right, y0, x_max, y1)):
-            lines.extend(fit_text(letter, box, 15))
-        if index < 3:
-            lines.extend(((x1, top, x1, y_max), (x1, 0, x1, bottom),
-                          (0, y0, left, y0), (right, y0, x_max, y0)))
+def _tolerance_rows() -> Iterator[Tuple[bool, str, float, float]]:
+    for index, (bullet, value) in enumerate(_TOLERANCE_TEXT):
+        top = _TOLERANCE_BOX[3] - index * _TOLERANCE_ROW
+        yield bullet, value, top - _TOLERANCE_ROW, top
 
-    change_x = (716.0, 788.0, 1032.0, 1096.0, right)
-    badges = (
-        ("RoHS2.0", (left, top - _BADGE_HEIGHT, left + 114, top), 23),
-        ("HF无卤", (left + 114, top - _BADGE_HEIGHT, left + 230, top), 27),
-        ("受控文件", (change_x[0] - 133, top - _CONTROL_HEIGHT, change_x[0], top), 28),
-    )
-    for label, box, height in badges:
-        x0, y0, x1, y1 = box
-        lines.append((x0, y0, x1, y0))
-        if x0 != left:
-            lines.append((x0, y0, x0, y1))
-        lines.extend(fit_text(label, box, height))
-    lines.append((left + 230, top - _BADGE_HEIGHT, left + 230, top))
-    change_y = tuple(top - row * _CHANGE_HEIGHT / 3 for row in range(4))
-    lines.extend((x, change_y[-1], x, top) for x in change_x[:-1])
-    lines.extend((change_x[0], y, right, y) for y in change_y[1:])
-    _draw_row(lines, fit_text, ("更改标记", "更改说明", "日期", "审批"), change_x, *change_y[:2], 12)
-    stamp = date.today().strftime("%Y.%m.%d") if date_text is None else date_text
-    _draw_row(lines, fit_text, (config.revision, config.change_note, stamp, config.reviewer),
-              change_x, *change_y[1:3], 10)
 
-    tolerance_top = bottom + len(_TOLERANCE_TEXT) * _TOLERANCE_ROW
-    for index, value in enumerate(_TOLERANCE_TEXT):
-        upper = tolerance_top - index * _TOLERANCE_ROW
-        lines.extend(fit_text(value, (left, upper - _TOLERANCE_ROW, 500.0, upper), 11, left_align=True))
-
-    title_y = tuple(bottom + (5 - row) * _TITLE_HEIGHT / 5 for row in range(6))
-    names_x = (508.0, 550.0, 701.0)
-    labels_x = (701.0, 777.0, 1007.0)
-    units_x = (1007.0, 1086.0, right)
-    lines.append((names_x[0], title_y[0], right, title_y[0]))
-    lines.extend((x, bottom, x, title_y[0]) for x in (*names_x, *units_x[:-1]))
-    for y in title_y[1:-1]:
-        lines.extend(((names_x[0], y, names_x[-1], y), (units_x[0], y, right, y)))
-    lines.extend(((names_x[0], title_y[0], names_x[1], title_y[1]),
-                  (units_x[1], title_y[1], right, title_y[2]),
-                  (labels_x[1], bottom, labels_x[1], title_y[2])))
-    lines.extend((labels_x[0], y, labels_x[-1], y) for y in title_y[2:4])
-
+def _labels(job: str, config: MakeDwgFrameConfig, date_text: str) -> Iterator[_TextCell]:
+    for index, (x0, _, x1, _), (_, y0, _, y1) in _zones():
+        for box in ((x0, _TOP, x1, _OUTER[3]), (x0, 0, x1, _BOTTOM)):
+            yield _TextCell(str(index + 1), box, 15)
+        for box in ((0, y0, _LEFT, y1), (_RIGHT, y0, _OUTER[2], y1)):
+            yield _TextCell("ABCD"[index], box, 15)
+    for (value, box, height), layer in zip(_BADGES, (_GREEN, _GREEN, _RED)):
+        yield _TextCell(value, box, height, layer)
+    yield from _text_row(("更改标记", "更改说明", "日期", "审批"), _CHANGE_X, *_CHANGE_Y[:2], 12)
+    yield from _text_row((config.revision, config.change_note, date_text, config.reviewer),
+                         _CHANGE_X, *_CHANGE_Y[1:3], 10)
+    for bullet, value, bottom, top in _tolerance_rows():
+        left = _LEFT + 13 if bullet else _LEFT
+        yield _TextCell(value, (left, bottom, _TOLERANCE_BOX[2], top), 11, _TOL, left_align=True)
     for row, values in enumerate((
-        ("", "姓  名"), ("绘图", config.drawer), ("审核", config.reviewer),
+        ("", "姓 名"), ("绘图", config.drawer), ("审核", config.reviewer),
         ("QAE", config.qae), ("批准", config.approver),
     )):
-        _draw_row(lines, fit_text, values, names_x, title_y[row], title_y[row + 1], 14)
+        yield from _text_row(values, _NAMES_X, *_TITLE_Y[row:row + 2], 14)
     for row, values in enumerate((
         ("版本", config.revision), ("版次", ""), ("单位", "mm"), ("未注公差", "±0.1"), ("页次", "第1页 共1页"),
     )):
-        _draw_row(lines, fit_text, values, units_x, title_y[row], title_y[row + 1], 13)
-    lines.extend(fit_text("鑫盈通达电子科技有限公司", (labels_x[0], title_y[2], labels_x[-1], title_y[0]), 18))
-    _draw_row(lines, fit_text, ("产品号", f"{job.upper()}-单体图"), labels_x, title_y[2], title_y[3], 15)
-    lines.extend(fit_text("零件名称", (labels_x[0], bottom, labels_x[1], title_y[3]), 14))
-    lines.extend(fit_text("单体图", (labels_x[1], bottom, labels_x[2], title_y[3]), 30))
+        yield from _text_row(values, _UNITS_X, *_TITLE_Y[row:row + 2], 13)
+    a, b, c = _PRODUCT_X
+    yield _TextCell("鑫盈通达电子科技有限公司", (a, _TITLE_Y[2], c, _TITLE_Y[0]), 18)
+    yield from _text_row(("产品号", f"{job.upper()}-单体图"), _PRODUCT_X, *_TITLE_Y[2:4], 15)
+    yield _TextCell("零件名称", (a, _BOTTOM, b, _TITLE_Y[3]), 14)
+    yield _TextCell("单体图", (b, _BOTTOM, c, _TITLE_Y[3]), 30)
 
-    return tuple((ox + a * scale, oy + b * scale, ox + c * scale, oy + d * scale) for a, b, c, d in lines)
+
+def _table_segments() -> Iterator[Segment]:
+    for x in _CHANGE_X[1:-1]:
+        yield x, _CHANGE_Y[-1], x, _TOP
+    for y in _CHANGE_Y[1:-1]:
+        yield _CHANGE_X[0], y, _RIGHT, y
+    for x in (_NAMES_X[1], _PRODUCT_X[0], _PRODUCT_X[-1], _UNITS_X[1]):
+        yield x, _BOTTOM, x, _TITLE_Y[0]
+    yield _PRODUCT_X[1], _BOTTOM, _PRODUCT_X[1], _TITLE_Y[2]
+    for y in _TITLE_Y[1:-1]:
+        if y in _TITLE_Y[2:4]:
+            yield _NAMES_X[0], y, _RIGHT, y
+        else:
+            yield _NAMES_X[0], y, _NAMES_X[-1], y
+            yield _UNITS_X[0], y, _RIGHT, y
+    yield _NAMES_X[0], _TITLE_Y[0], _NAMES_X[1], _TITLE_Y[1]
+    yield _UNITS_X[1], _TITLE_Y[1], _RIGHT, _TITLE_Y[2]
+
+
+def _entity_prefix(kind: str, handle: str, owner: str, layer: str, lineweight: int) -> Tags:
+    return ((0, kind), (5, handle), (330, owner), (100, "AcDbEntity"), (8, layer), (370, lineweight))
+
+
+def _polyline(handle: str, owner: str, layer: str, lineweight: int, width: float,
+              points: Sequence[Point], placement: FramePlacement, *, closed: bool = False,
+              bulge: float = 0.0) -> Tags:
+    tags = list(_entity_prefix("LWPOLYLINE", handle, owner, layer, lineweight))
+    tags.extend(((100, "AcDbPolyline"), (90, len(points)), (70, int(closed)),
+                 (43, round(width * placement.scale, 4))))
+    for point in points:
+        x, y = _placed_point(point, placement)
+        tags.extend(((10, round(x, 9)), (20, round(y, 9))))
+        if bulge:
+            tags.append((42, bulge))
+    return tuple(tags)
+
+
+def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlacement,
+                     stamp: str, handles: Iterator[str], owner: str) -> Iterator[Tags]:
+    for box, layer, lineweight, width in (
+        (_OUTER, _BORDER, 50, 1.8), (_INNER, _BORDER, 35, 1.2),
+        *((box, _RED, 35, 1.0) for _, box, _ in _BADGES),
+        (_CHANGE_BOX, _TABLE, 35, 1.1), (_TITLE_BOX, _TABLE, 35, 1.1),
+    ):
+        yield _polyline(next(handles), owner, layer, lineweight, width, _corners(box), placement, closed=True)
+    for x0, y0, x1, y1 in _ticks():
+        yield _polyline(next(handles), owner, _BORDER, 35, 1.2, ((x0, y0), (x1, y1)), placement)
+    for x0, y0, x1, y1 in _table_segments():
+        yield _polyline(next(handles), owner, _TABLE, 25, 0.75, ((x0, y0), (x1, y1)), placement)
+    for bullet, _, bottom, top in _tolerance_rows():
+        if bullet:
+            cx, cy = _LEFT + 7, (bottom + top) / 2
+            diameter = 6.5
+            radius = diameter / 4
+            # 圆环中心线直径和笔宽各为外径的一半，内径为零。
+            yield _polyline(next(handles), owner, _TOL, 25, diameter / 2,
+                            ((cx + radius, cy), (cx - radius, cy)), placement, closed=True, bulge=1.0)
+    with _simsun_measurement() as measure:
+        for cell in _labels(job, config, stamp):
+            x0, y0, x1, y1 = cell.box
+            value = "".join(ch if ord(ch) >= 32 else " " for ch in cell.value)
+            w_ratio, h_ratio = measure(value)
+            height = min(cell.height, (y1 - y0 - 4) / h_ratio)
+            width_factor = min(1.0, (x1 - x0 - 6) / (w_ratio * height * 1.03)) if w_ratio else 1.0
+            x, y = _placed_point((x0 + 3 if cell.left_align else (x0 + x1) / 2, (y0 + y1) / 2), placement)
+            x, y = round(x, 9), round(y, 9)
+            yield _entity_prefix("TEXT", next(handles), owner, cell.layer, 25) + (
+                (100, "AcDbText"), (10, x), (20, y), (30, 0.0), (40, round(height * placement.scale, 9)),
+                (1, encode_dxf_unicode(value)), (41, round(width_factor, 9)), (7, _STYLE),
+                (72, 0 if cell.left_align else 1), (11, x), (21, y), (31, 0.0), (100, "AcDbText"), (73, 2),
+            )
+
+
+class _Tag(NamedTuple):
+    code: int
+    value: bytes
+    start: int
+    end: int
+
+
+def _dxf_records(data: bytes) -> Iterator[Tuple[_Tag, Sequence[_Tag]]]:
+    """按组码 0 读取记录，保留原始字节位置供定点修改。"""
+    source = io.BytesIO(data)
+    marker = None
+    fields = []
+    while True:
+        start = source.tell()
+        code = source.readline()
+        if not code.strip():
+            break
+        value = source.readline()
+        if not value:
+            raise ValueError("DXF 组码缺少对应值。")
+        tag = _Tag(int(code), value.strip(), start, source.tell())
+        if tag.code == 0:
+            if marker is not None:
+                yield marker, fields
+            marker, fields = tag, []
+        elif marker is None:
+            if tag.code != 999:
+                raise ValueError("DXF 首个记录缺少组码 0。")
+        else:
+            fields.append(tag)
+    if marker is not None:
+        yield marker, fields
+
+
+def _tag_value(fields: Sequence[_Tag], code: int) -> bytes:
+    return next((item.value for item in fields if item.code == code), b"")
+
+
+@dataclass
+class _TableIndex:
+    handle: bytes
+    size_tag: Optional[_Tag]
+    names: set[bytes] = field(default_factory=set)
+    records: int = 0
+    end: Optional[int] = None
+
+
+@dataclass
+class _DxfIndex:
+    header: dict[bytes, _Tag] = field(default_factory=dict)
+    tables: dict[bytes, _TableIndex] = field(default_factory=dict)
+    max_handle: int = 0
+    header_end: Optional[int] = None
+    entities_end: Optional[int] = None
+    model_space: bytes = b""
+    first_entity_owner: Optional[bytes] = None
+    eof: bool = False
+
+
+def _inspect_dxf(data: bytes) -> _DxfIndex:
+    index = _DxfIndex()
+    section = b""
+    table = None
+    for marker, fields in _dxf_records(data):
+        kind = marker.value.upper()
+        if kind == b"SECTION":
+            section = _tag_value(fields, 2).upper()
+            if section == b"HEADER":
+                index.header = {name.value: value for name, value in zip(fields, fields[1:]) if name.code == 9}
+        elif kind == b"ENDSEC":
+            if section == b"HEADER":
+                index.header_end = marker.start
+            elif section == b"ENTITIES":
+                index.entities_end = marker.start
+            section = b""
+        elif kind == b"EOF":
+            index.eof = True
+        elif section == b"TABLES":
+            if kind == b"TABLE":
+                name = _tag_value(fields, 2).upper()
+                if name in (b"LTYPE", b"STYLE", b"LAYER", b"BLOCK_RECORD"):
+                    table = _TableIndex(_tag_value(fields, 5), next((tag for tag in fields if tag.code == 70), None))
+                    index.tables[name] = table
+            elif kind == b"ENDTAB":
+                if table is not None:
+                    table.end = marker.start
+                table = None
+            elif table is not None:
+                name = _tag_value(fields, 2).upper()
+                table.names.add(name)
+                table.records += 1
+                if kind == b"BLOCK_RECORD" and name == b"*MODEL_SPACE":
+                    index.model_space = _tag_value(fields, 5)
+        elif section == b"ENTITIES" and index.first_entity_owner is None:
+            depth = 0
+            index.first_entity_owner = b""
+            for tag in fields:
+                if tag.code == 102 and tag.value.startswith(b"{"):
+                    depth += 1
+                elif tag.code == 102 and tag.value == b"}":
+                    depth = max(0, depth - 1)
+                elif tag.code == 330 and depth == 0:
+                    index.first_entity_owner = tag.value
+                    break
+        seed = index.header.get(b"$HANDSEED")
+        for tag in fields:
+            if tag.code in (5, 105) and tag is not seed:
+                index.max_handle = max(index.max_handle, int(tag.value, 16))
+    return index
+
+
+def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str]) -> Iterator[Tags]:
+    owner = format(int(table.handle, 16), "X")
+    prefix = ((330, owner), (100, "AcDbSymbolTableRecord"))
+    if name == b"LTYPE" and b"CONTINUOUS" not in table.names:
+        yield ((0, "LTYPE"), (5, next(handles))) + prefix + (
+            (100, "AcDbLinetypeTableRecord"), (2, "CONTINUOUS"), (70, 0), (3, "Solid line"),
+            (72, 65), (73, 0), (40, 0.0),
+        )
+    elif name == b"STYLE" and _STYLE.encode("ascii") not in table.names:
+        yield ((0, "STYLE"), (5, next(handles))) + prefix + (
+            (100, "AcDbTextStyleTableRecord"), (2, _STYLE), (70, 0), (40, 0.0), (41, 1.0),
+            (50, 0.0), (71, 0), (42, 10.0), (3, "simsun.ttc"), (4, ""),
+            (1001, "ACAD"), (1000, "SimSun"), (1071, 34),
+        )
+    elif name == b"LAYER":
+        for layer, color, lineweight in _LAYERS:
+            if layer.encode("ascii") not in table.names:
+                yield ((0, "LAYER"), (5, next(handles))) + prefix + (
+                    (100, "AcDbLayerTableRecord"), (390, "0"), (2, layer), (70, 0),
+                    (62, color), (6, "CONTINUOUS"), (370, lineweight),
+                )
+
+
+def _dxf_bytes(tags: Iterable[Tuple[int, object]], newline: bytes) -> bytes:
+    return b"".join(f"{code:>3}".encode("ascii") + newline + str(value).encode("ascii") + newline
+                    for code, value in tags)
+
+
+def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameConfig,
+                            placement: FramePlacement, date_text: Optional[str] = None) -> Path:
+    data = dxf_path.read_bytes()
+    index = _inspect_dxf(data)
+    version = index.header.get(b"$ACADVER")
+    if version is None or version.value != b"AC1015":
+        raise ValueError("图框合成需要 Genesis 导出的 AC1015 DXF。")
+    if index.header_end is None or index.entities_end is None or not index.eof:
+        raise ValueError("DXF 缺少完整的 HEADER、ENTITIES 或 EOF。")
+    model_space = index.model_space or index.first_entity_owner
+    if not model_space or not int(model_space, 16):
+        raise ValueError("DXF 缺少模型空间句柄。")
+
+    newline = b"\r\n" if b"\r\n" in data[:data.index(b"\n") + 1] else b"\n"
+    seed = index.header.get(b"$HANDSEED")
+    first = max(int(seed.value, 16) if seed is not None else 0, index.max_handle + 1)
+    handles = (format(value, "X") for value in count(first))
+    edits = []
+    for name in (b"LTYPE", b"STYLE", b"LAYER"):
+        table = index.tables.get(name)
+        if table is None or not table.handle or table.size_tag is None or table.end is None:
+            raise ValueError(f"DXF 缺少完整的 {name.decode('ascii')} 表。")
+        records = tuple(_native_table_records(table, name, handles))
+        if records:
+            tag = table.size_tag
+            edits.append((tag.start, tag.end, _dxf_bytes(((70, table.records + len(records)),), newline)))
+            edits.append((table.end, table.end, _dxf_bytes(chain.from_iterable(records), newline)))
+
+    stamp = date.today().strftime("%Y.%m.%d") if date_text is None else date_text
+    owner = format(int(model_space, 16), "X")
+    entities = _native_entities(job, config, placement, stamp, handles, owner)
+    edits.append((index.entities_end, index.entities_end, _dxf_bytes(chain.from_iterable(entities), newline)))
+    for name, code, value in (("$HANDSEED", 5, next(handles)), ("$FILLMODE", 70, 1)):
+        tag = index.header.get(name.encode("ascii"))
+        if tag is None:
+            edits.append((index.header_end, index.header_end, _dxf_bytes(((9, name), (code, value)), newline)))
+        elif tag.value != str(value).encode("ascii"):
+            edits.append((tag.start, tag.end, _dxf_bytes(((code, value),), newline)))
+
+    stream = tempfile.NamedTemporaryFile("wb", prefix=".xytd_frame_", dir=dxf_path.parent, delete=False)
+    pending = Path(stream.name)
+    try:
+        with stream, memoryview(data) as original:
+            position = 0
+            for start, end, replacement in sorted(edits, key=lambda edit: edit[0]):
+                stream.write(original[position:start])
+                stream.write(replacement)
+                position = end
+            stream.write(original[position:])
+        pending.replace(dxf_path)
+    finally:
+        pending.unlink(missing_ok=True)
+    return dxf_path
 
 
 def write_r12_dxf(path: Path, segments: Sequence[Segment], layer_name: str) -> Path:

@@ -42,6 +42,7 @@ MakeDwgResult = _record("MakeDwgResult",
 )
 MakeDwgExportRequest = _record("MakeDwgExportRequest",
     *_JOB_STEP, ("output_layer", str), ("output_dir", str), ("auto_sort", bool, True),
+    ("add_frame", bool, False), ("frame_config", "Optional[MakeDwgFrameConfig]", None),
 )
 MakeDwgExportResult = _record("MakeDwgExportResult",
     ("ok", bool), ("output_dir", str, ""), ("exported_file", str, ""), _SORTED, _MESSAGE,

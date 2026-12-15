@@ -107,9 +107,17 @@ class RpcCodecTests(unittest.TestCase):
             request = dto.MakeDwgRequest("2s43600a0", "edit", ("ct",), True, value)
             wire = encode_request("makedwg", "run", (request,))
             self.assertEqual(decode_request(wire), ("makedwg", "run", (request,), {}))
+            export = dto.MakeDwgExportRequest("2s43600a0", "edit", "edit-dwg", "D:/out",
+                                              add_frame=True, frame_config=value)
+            wire = encode_request("makedwg", "export_dwg", (export,))
+            self.assertEqual(decode_request(wire), ("makedwg", "export_dwg", (export,), {}))
         data = encode_value(dto.MakeDwgRequest("job", "edit", ("ct",)))
         del data["fields"]["add_frame"], data["fields"]["frame_config"]
         self.assertEqual(decode_value(data), dto.MakeDwgRequest("job", "edit", ("ct",), True, None))
+        old_export = dto.MakeDwgExportRequest("job", "edit", "edit-dwg", "D:/out")
+        data = encode_value(old_export)
+        del data["fields"]["add_frame"], data["fields"]["frame_config"]
+        self.assertEqual(decode_value(data), old_export)
         self.assertEqual(decode_value({"__dc__": "MakeDwgResult", "fields": {"ok": True}}),
                          dto.MakeDwgResult(True))
 

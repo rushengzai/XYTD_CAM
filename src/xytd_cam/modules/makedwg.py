@@ -15,12 +15,12 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.makedwg_frame import (
-    CLEAR_BOX_ASPECT, build_frame_segments, compute_frame_placement, frame_symbol_width_mil,
+    CLEAR_BOX_ASPECT, build_reference_frame_segments, compute_frame_placement, inject_native_dxf_frame,
     load_makedwg_frame_config, write_r12_dxf,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
-    MakeDwgFrameConfig, MakeDwgResult,
+    MakeDwgResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ MAX_COLS_PER_GROUP_ROW = 4
 GAP_MM = 20.0
 GROUP_GAP_MM = 40.0
 GKO_SYMBOL = "r10"
+REFERENCE_FRAME_SYMBOL = "r10"
 _GENESIS_TEMP_ROOT = Path("C:/tmp")
 
 MAKEDWG_LAYER_GROUPS: Tuple[Tuple[str, str], ...] = (
@@ -363,13 +364,13 @@ class MakeDwgService:
                 raise RuntimeError("临时层隔离收尾失败")
         return rotate, tuple(layer.name for layer, _, _ in plan)
 
-    def _apply_frame(
-        self, request: MakeDwgRequest, output: str, frame_layer: str,
-        config: MakeDwgFrameConfig, frame_cleanup_layers: List[str], cleanup_errors: List[str],
+    def _apply_reference_frame(
+        self, request: MakeDwgRequest, output: str, reference_layer: str, frame_layer: str,
+        frame_cleanup_layers: List[str], cleanup_errors: List[str],
     ) -> float:
         xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
         placement = compute_frame_placement((xmin, ymin, xmax, ymax))
-        segments = build_frame_segments(request.job, config, placement)
+        segments = build_reference_frame_segments(placement)
         client = self._client
         com = client.checked_com
         with _frame_dxf_directory() as directory:
@@ -394,11 +395,11 @@ class MakeDwgService:
         if not imported_layers:
             raise RuntimeError("图框 DXF 导入后未检测到新图层。")
         self._clear()
-        width = frame_symbol_width_mil(placement.scale)
+        self._create(reference_layer)
         for layer in imported_layers:
             with client.isolated_layer_scope(layer, restore_state=False, errors=cleanup_errors):
-                com("sel_change_sym", symbol=f"r{width}", reset_angle="no")
-                self._move(output, 0, 0)
+                com("sel_change_sym", symbol=REFERENCE_FRAME_SYMBOL, reset_angle="no")
+                self._move(reference_layer, 0, 0)
             if cleanup_errors:
                 raise RuntimeError("图框层隔离收尾失败")
         return round(placement.scale, 6)
@@ -427,6 +428,7 @@ class MakeDwgService:
         if not request.selected_layers:
             return MakeDwgResult(ok=False, message="未选择任何图层。")
         output = f"{request.step}-dwg"
+        reference_layer = f"{output}-frame"
         outline, frame_layer = f"{self._pid}gko", f"{self._pid}frm"
         cell_layers = {
             name: str(self._pid) if index == 1 else f"{self._pid}_{index}"
@@ -434,7 +436,7 @@ class MakeDwgService:
         }
         layout_layers = (outline, *cell_layers.values())
         stale_frame_layers = (frame_layer, f"{frame_layer}.frame")
-        temp_layers = (*layout_layers, *stale_frame_layers)
+        incomplete_layers = (*layout_layers, *stale_frame_layers, reference_layer)
         client = self._client
         cleanup_errors = []
         frame_cleanup_layers = []
@@ -444,14 +446,15 @@ class MakeDwgService:
             missing = [name for name in ("gko", *request.selected_layers) if name not in layers]
             if missing:
                 return MakeDwgResult(False, output_layer=output, message=f"Step {request.step} 缺少图层：{', '.join(missing)}")
-            if {output, *temp_layers}.intersection(request.selected_layers):
+            if {output, *incomplete_layers}.intersection(request.selected_layers):
                 return MakeDwgResult(False, output_layer=output, message="所选图层与输出层或临时层重名。")
             config = (request.frame_config or load_makedwg_frame_config()) if request.add_frame else None
             client.open_step(request.job, request.step)
             with client.metric_units(cleanup_errors):
                 self._clear()
-                stale = client.delete_layers_quietly((*cell_layers.values(), outline, *stale_frame_layers, output),
-                                                     known_existing=layers)
+                stale = client.delete_layers_quietly(
+                    (*cell_layers.values(), outline, *stale_frame_layers, reference_layer, output), known_existing=layers,
+                )
                 if stale:
                     raise RuntimeError("图层预清理失败：" + "、".join(stale))
                 self._create(output)
@@ -459,17 +462,19 @@ class MakeDwgService:
                 try:
                     rotated, processed_layers = self._layout(request, output, cell_layers, outline, layers, cleanup_errors)
                     if config is not None and config.enabled:
-                        frame_scale = self._apply_frame(
-                            request, output, frame_layer, config, frame_cleanup_layers, cleanup_errors,
+                        frame_scale = self._apply_reference_frame(
+                            request, output, reference_layer, frame_layer, frame_cleanup_layers, cleanup_errors,
                         )
                         frame_applied = True
                     complete = True
                 finally:
                     cleanup_errors.extend(self._cleanup(
-                        request.job, layout_layers if complete else temp_layers, frame_cleanup_layers, complete,
+                        request.job, layout_layers if complete else incomplete_layers, frame_cleanup_layers, complete,
                     ))
                 if not cleanup_errors:
                     client.checked_com("display_layer", number=1, name=output, display="yes")
+                    if frame_applied:
+                        client.checked_com("display_layer", number=2, name=reference_layer, display="yes")
                     client.checked_com("work_layer", name=output)
                     client.checked_com("zoom_home")
             if cleanup_errors:
@@ -525,6 +530,11 @@ class MakeDwgService:
                 output = export_dir / f"{step}-dwg.dxf"
                 if found != output.name:
                     (export_dir / found).replace(output)
+                if request.add_frame:
+                    config = request.frame_config or load_makedwg_frame_config()
+                    xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
+                    placement = compute_frame_placement((xmin, ymin, xmax, ymax))
+                    inject_native_dxf_frame(output, job=job, config=config, placement=placement)
                 if staged:
                     result = sort_exported_files((output,), job=job, selected_dir=target,
                                                  kind="dwg", auto_sort=request.auto_sort)
@@ -532,6 +542,6 @@ class MakeDwgService:
                                                result.target_paths, "单体图 DXF 导出完成")
                 return MakeDwgExportResult(True, target.as_posix(), output.absolute().as_posix(),
                                            message="单体图 DXF 导出完成")
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("单体图 DXF 导出失败，工单 %s，Step %s", job, step)
             return MakeDwgExportResult(False, message=f"单体图 DXF 导出失败：{exc}")

@@ -1,15 +1,75 @@
 import json
-import math
 import os
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from time import perf_counter
 from unittest.mock import patch
 
 from xytd_cam.core import makedwg_frame as frame
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
+
+
+def genesis_dxf(*, seed="AA", continuous=False, model=True, existing_frame_layers=False, fillmode=1):
+    """紧凑的 Genesis AC1015 夹具，含前后模型空间引用和 DIMSTYLE 的 105 句柄。"""
+    pairs = [
+        (0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1015"), (9, "$MEASUREMENT"), (70, 1),
+        (9, "$HANDSEED"), (5, seed), (9, "$FILLMODE"), (70, fillmode),
+        (0, "ENDSEC"), (0, "SECTION"), (2, "TABLES"),
+    ]
+    tables = (
+        ("VPORT", "1", ()), ("LTYPE", "2", (
+            ((0, "LTYPE"), (5, "12"), (330, "2"), (2, "continuous"), (70, 0)),
+        ) if continuous else ()),
+        ("STYLE", "3", (((0, "STYLE"), (5, "13"), (330, "3"), (2, "STANDARD"), (3, "txt")),)),
+        ("VIEW", "4", ()), ("UCS", "5", ()),
+        ("APPID", "6", (((0, "APPID"), (5, "16"), (330, "6"), (2, "ACAD"), (70, 0)),)),
+        ("DIMSTYLE", "7", (((0, "DIMSTYLE"), (105, "1FF"), (330, "7"), (2, "STANDARD")),)),
+        ("LAYER", "8", (((0, "LAYER"), (5, "18"), (330, "8"), (2, "0"), (62, 7), (6, "CONTINUOUS")),) +
+         ((((0, "LAYER"), (5, "19"), (330, "8"), (2, "XYTD_FRAME_RED"), (62, 1), (6, "CONTINUOUS")),)
+          if existing_frame_layers else ())),
+        ("BLOCK_RECORD", "9", (((0, "BLOCK_RECORD"), (5, "30"), (330, "9"), (2, "*Model_Space")),) if model else ()),
+    )
+    for name, handle, records in tables:
+        pairs.extend(((0, "TABLE"), (2, name), (5, handle), (330, "0"), (100, "AcDbSymbolTable"), (70, len(records))))
+        for record in records:
+            pairs.extend(record)
+        pairs.append((0, "ENDTAB"))
+    pairs.extend((
+        (0, "ENDSEC"), (0, "SECTION"), (2, "BLOCKS"),
+        (0, "BLOCK"), (5, "31"), (330, "30"), (2, "*Model_Space"), (0, "ENDBLK"), (5, "32"), (330, "30"),
+        (0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES"),
+        (0, "LINE"), (5, "33"), (102, "{ACAD_REACTORS"), (330, "FE"), (102, "}"), (330, "30"),
+        (100, "AcDbEntity"), (8, "0"), (100, "AcDbLine"), (10, 91.25), (20, -0.5), (11, 103.25), (21, 2.1),
+        (0, "ENDSEC"), (0, "SECTION"), (2, "OBJECTS"), (0, "DICTIONARY"), (5, "FE"), (100, "AcDbDictionary"),
+        (0, "ENDSEC"), (0, "EOF"),
+    ))
+    return "".join(f"{code:>3}\r\n{value}\r\n" for code, value in pairs).encode("ascii")
+
+
+def _pairs(data):
+    lines = data.decode("ascii").splitlines()
+    return [(int(code), value) for code, value in zip(lines[::2], lines[1::2])]
+
+
+def _records(pairs):
+    records = []
+    for code, value in pairs:
+        if code == 0:
+            records.append([])
+        records[-1].append((code, value))
+    return records
+
+
+def _section(pairs, name):
+    start = pairs.index((2, name)) + 1
+    return pairs[start:pairs.index((0, "ENDSEC"), start)]
+
+
+def _table(pairs, name):
+    data = _section(pairs, "TABLES")
+    start = data.index((2, name)) - 1
+    return _records(data[start:data.index((0, "ENDTAB"), start)])
 
 
 class FramePrefsTests(unittest.TestCase):
@@ -51,17 +111,22 @@ class FramePrefsTests(unittest.TestCase):
 
 
 class FrameGeometryTests(unittest.TestCase):
-    def test_scanline_counts_lower_endpoints_and_excludes_upper_endpoints(self):
-        outline = frame._rectangle((0, 0, 10, 9)) + frame._rectangle((3, 2.5, 7, 6.5))
-        spans = frame._scanline_spans(outline, pitch=1)
-        self.assertEqual([part for part in spans if part[2] == 2.5], [(0, 3, 2.5), (7, 10, 2.5)])
-        self.assertEqual([part for part in spans if part[2] == 6.5], [(0, 10, 6.5)])
-        self.assertEqual(sorted({y for _, _, y in spans}), [index + 0.5 for index in range(9)])
+    def test_reference_only_has_44_line_segments_outside_clear_zone(self):
+        placement = frame.compute_frame_placement((-100, -75, 1176.425, 657))
+        segments = frame.build_reference_frame_segments(placement)
+        self.assertEqual(len(segments), 44)
+        left, bottom, right, top = placement.clear_bounds
+        self.assertTrue(all(max(a, c) < left or min(a, c) > right or max(b, d) < bottom or min(b, d) > top
+                            for a, b, c, d in segments))
+        x0, y0, x1, y1 = placement.outer_bounds
+        self.assertIn((x0, y0, x1, y0), segments)
 
-    def test_frame_pen_width_uses_mil_with_minimum_and_maximum(self):
-        for scale, width in ((0.20, 4), (1.462479, 9), (4, 20)):
-            with self.subTest(scale=scale):
-                self.assertEqual(frame.frame_symbol_width_mil(scale), width)
+    def test_dxf_unicode_escapes_non_ascii_and_keeps_one_group_per_line(self):
+        text = frame.encode_dxf_unicode("公差±≤— A")
+        self.assertEqual(text, r"\U+516C\U+5DEE\U+00B1\U+2264\U+2014 A")
+        self.assertTrue(text.isascii())
+        self.assertEqual(frame.encode_dxf_unicode("A\nB"), r"A\U+000AB")
+        self.assertEqual(frame.encode_dxf_unicode("\U00020000"), r"\U+D840\U+DC00")
 
     def test_net_area_centers_content_within_fill_limit_and_min_scale(self):
         for bounds in ((-100, 10, 20, 20), (-870, 100, 260, 125), (0, -1000, 20, 400), (23, 20, 23, 20)):
@@ -98,131 +163,130 @@ class FrameGeometryTests(unittest.TestCase):
             self.assertEqual(tuple(float(coordinates[key]) for key in ("10", "20", "11", "21")), segment)
 
 
-@unittest.skipUnless(os.name == "nt", "文字矢量化需要 Windows GDI")
-class FrameGlyphTests(unittest.TestCase):
-    @staticmethod
-    def _bounds(segments):
-        start_x, start_y, end_x, end_y = zip(*segments)
-        return (min(min(start_x), min(end_x)), min(min(start_y), min(end_y)),
-                max(max(start_x), max(end_x)), max(max(start_y), max(end_y)))
+@unittest.skipUnless(os.name == "nt", "原生 DXF 文字测量需要 Windows GDI")
+class NativeDxfTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "edit-dwg.dxf"
+        self.placement = frame.compute_frame_placement((-10, 5, 1266.425, 737))
 
-    def test_large_text_has_contours_and_dense_internal_horizontal_spans(self):
-        box = (20, 30, 170, 75)
-        base_stroke = 0.16
-        for label in ("单体图", "RoHS2.0", "受控文件"):
-            with self.subTest(label=label):
-                contours = frame._fit_text(label, box, 28)
-                segments = frame._fit_text(label, box, 28, base_stroke=base_stroke)
-                self.assertEqual(segments[:len(contours)], contours)
-                fill = segments[len(contours):]
-                self.assertGreater(len(fill), 500)
-                glyph_boxes = []
-                offset = 0
-                for character in label:
-                    length = len(frame._glyph(character)[0])
-                    glyph_boxes.append(self._bounds(contours[offset:offset + length]))
-                    offset += length
-                left, bottom, right, top = box
-                for x0, y0, x1, y1 in fill:
-                    self.assertEqual(y0, y1)
-                    self.assertTrue(left < x0 < x1 < right and bottom < y0 < top)
-                    self.assertTrue(any(a < x0 < x1 < b and c < y0 < d for a, c, b, d in glyph_boxes))
+    def inject(self, original=None, job="2s43600a0", config=frame.DEFAULT_FRAME_CONFIG, date_text="2026.12.16"):
+        self.path.write_bytes(genesis_dxf() if original is None else original)
+        result = frame.inject_native_dxf_frame(self.path, job=job, config=config, placement=self.placement,
+                                               date_text=date_text)
+        self.assertEqual(result, self.path)
+        return _pairs(self.path.read_bytes())
 
-    def test_latin_counters_stay_open_and_bullet_center_is_filled(self):
-        box = (10, 10, 60, 60)
-        base_stroke = 0.16
-        for character in ("O", "0", "●"):
-            with self.subTest(character=character):
-                outline = frame._fit_text(character, box, 30)
-                fill = frame._fit_text(character, box, 30, base_stroke=base_stroke)[len(outline):]
-                left, bottom, right, top = self._bounds(outline)
-                cx, cy = (left + right) / 2, (bottom + top) / 2
-                if character == "●":
-                    self.assertTrue(any(x0 < cx < x1 and abs(y - cy) < base_stroke / 2 for x0, y, x1, _ in fill))
-                else:
-                    dx, dy = (right - left) * 0.08, (top - bottom) * 0.08
-                    center_rows = [(x0, x1) for x0, y, x1, _ in fill if abs(y - cy) <= dy]
-                    self.assertTrue(center_rows)
-                    self.assertTrue(all(x1 < cx - dx or x0 > cx + dx for x0, x1 in center_rows))
+    def test_injects_ascii_native_print_entities_and_preserves_original_drawing(self):
+        original = genesis_dxf(fillmode=0)
+        pairs = self.inject(original)
+        self.assertTrue(self.path.read_bytes().isascii())
+        self.assertNotIn(b"\n", self.path.read_bytes().replace(b"\r\n", b""))
+        header = _section(pairs, "HEADER")
+        seed_index = header.index((9, "$HANDSEED")) + 1
+        seed = int(header.pop(seed_index)[1], 16)
+        all_handles = [int(value, 16) for code, value in header + pairs[pairs.index((0, "ENDSEC")):]
+                       if code in (5, 105)]
+        self.assertEqual(len(set(all_handles)), len(all_handles))
+        self.assertEqual(seed, max(all_handles) + 1)
+        self.assertEqual(header[header.index((9, "$FILLMODE")) + 1], (70, "1"))
+        self.assertEqual(_section(pairs, "BLOCKS"), _section(_pairs(original), "BLOCKS"))
+        self.assertEqual(_section(pairs, "OBJECTS"), _section(_pairs(original), "OBJECTS"))
+        ltype, style, layers = (_table(pairs, name) for name in ("LTYPE", "STYLE", "LAYER"))
+        for table in (ltype, style, layers):
+            self.assertEqual(int(dict(table[0])[70]), len(table) - 1)
+        self.assertEqual((dict(ltype[-1])[2], dict(ltype[-1])[330], dict(ltype[-1])[5]), ("CONTINUOUS", "2", "200"))
+        self.assertEqual((dict(style[-1])[2], dict(style[-1])[330], dict(style[-1])[3]), ("XYTD_CN", "3", "simsun.ttc"))
+        self.assertTrue(all(item in style[-1] for item in ((1001, "ACAD"), (1000, "SimSun"), (1071, "34"))))
+        self.assertEqual({dict(record)[2]: (dict(record)[62], dict(record)[370]) for record in layers[2:]}, {
+            "XYTD_FRAME_BORDER": ("7", "50"), "XYTD_FRAME_TABLE": ("7", "35"), "XYTD_FRAME_TEXT": ("7", "25"),
+            "XYTD_FRAME_RED": ("1", "35"), "XYTD_FRAME_GREEN": ("3", "25"), "XYTD_FRAME_TOL": ("6", "25"),
+        })
+        self.assertTrue(all(dict(record)[330] == "8" for record in layers[2:]))
 
-    def test_cold_full_frame_fills_text_without_entering_clear_zone_in_under_one_second(self):
-        placement = frame.compute_frame_placement((0, 0, 1276.425, 732))
-        frame._glyph.cache_clear()
-        frame._glyph_scanlines.cache_clear()
-        start = perf_counter()
-        segments = frame.build_frame_segments("2s43600a0", frame.DEFAULT_FRAME_CONFIG, placement,
-                                              date_text="2026.12.16")
-        elapsed = perf_counter() - start
-        self.assertLess(elapsed, 1.0)
-        self.assertGreater(len(segments), 25000)
-        left, bottom, right, top = placement.clear_bounds
-        self.assertTrue(all(
-            max(a, c) < left or min(a, c) > right or max(b, d) < bottom or min(b, d) > top
-            for a, b, c, d in segments
-        ))
+        records = _records(_section(pairs, "ENTITIES"))
+        self.assertEqual(records[0], _section(_pairs(original), "ENTITIES"))
+        added = records[1:]
+        self.assertLess(len(added), 250)
+        self.assertTrue(all(dict(record)[330] == "30" for record in added))
+        polygons = [record for record in added if record[0] == (0, "LWPOLYLINE")]
+        self.assertTrue(all(float(dict(record)[43]) > 0 and int(dict(record)[370]) >= 25 for record in polygons))
+        self.assertEqual((dict(polygons[0])[90], dict(polygons[0])[70], dict(polygons[0])[370]), ("4", "1", "50"))
+        self.assertAlmostEqual(float(dict(polygons[0])[43]), round(self.placement.scale * 1.8, 4))
+        dots = [record for record in polygons if dict(record)[8] == "XYTD_FRAME_TOL"]
+        self.assertEqual(len(dots), 5)
+        for dot in dots:
+            self.assertEqual((dict(dot)[90], dict(dot)[70]), ("2", "1"))
+            self.assertEqual([value for code, value in dot if code == 42], ["1.0", "1.0"])
+            a, b = (float(value) for code, value in dot if code == 10)
+            pen_width = float(dict(dot)[43])
+            self.assertAlmostEqual(a - b, pen_width, places=4)
+            self.assertAlmostEqual(a - b + pen_width, self.placement.scale * 6.5, places=4)
 
-    def test_frame_draws_all_labels_with_finite_vectors_outside_clear_zone(self):
-        rendered = {}
-        fit_text = frame._fit_text
+        letters = [record for record in added if record[0] == (0, "TEXT")]
+        self.assertTrue(all(record.count((100, "AcDbText")) == 2 for record in letters))
+        self.assertTrue(all(dict(record)[73] == "2" and dict(record)[7] == "XYTD_CN" for record in letters))
+        text_layers = {dict(record)[1]: dict(record)[8] for record in letters}
+        for label, layer in (("RoHS2.0", "XYTD_FRAME_GREEN"), ("HF无卤", "XYTD_FRAME_GREEN"),
+                             ("受控文件", "XYTD_FRAME_RED"), ("鑫盈通达电子科技有限公司", "XYTD_FRAME_TEXT"),
+                             ("2S43600A0-单体图", "XYTD_FRAME_TEXT"), ("单体图", "XYTD_FRAME_TEXT"),
+                             ("2026.12.16", "XYTD_FRAME_TEXT"), ("审批", "XYTD_FRAME_TEXT")):
+            self.assertEqual(text_layers[frame.encode_dxf_unicode(label)], layer)
+        tolerance = [dict(record) for record in letters if dict(record)[8] == "XYTD_FRAME_TOL"]
+        self.assertEqual([record[1] for record in tolerance], [frame.encode_dxf_unicode(label) for label in (
+            "一般公差:", "0--30:+/-0.10mm", "30—120:+/-0.15mm", "120以上:+/-0.3mm",
+            "覆盖膜贴合偏位公差: ±0.2mm", "丝印位置公差: +/-0.3mm",
+            "补强板、胶纸位置公差: +/-0.3mm", "钢片补强毛刺≤0.03mm",
+        )])
+        self.assertTrue(all(record[72] == "0" for record in tolerance))
 
-        def capture(value, *args, **kwargs):
-            segments = fit_text(value, *args, **kwargs)
-            if value:
-                self.assertGreater(kwargs["base_stroke"], 0)
-                self.assertTrue(segments, value)
-                self.assertTrue(all(math.isfinite(coord) for line in segments for coord in line), value)
-                rendered[value] = segments
-            return segments
+    def test_respects_existing_table_entries_and_high_seed_with_entity_owner_fallback(self):
+        pairs = self.inject(genesis_dxf(seed="ABC", continuous=True, model=False, existing_frame_layers=True),
+                            date_text=None)
+        ltype, layers = (_table(pairs, name) for name in ("LTYPE", "LAYER"))
+        self.assertEqual(len(ltype), 2)
+        self.assertEqual(dict(ltype[-1])[5], "12")
+        self.assertEqual(sum(dict(record)[2] == "XYTD_FRAME_RED" for record in layers[1:]), 1)
+        self.assertEqual(dict(layers[0])[70], "7")
+        self.assertEqual(dict(_table(pairs, "STYLE")[-1])[5], "ABC")
+        new_entities = _records(_section(pairs, "ENTITIES"))[1:]
+        self.assertTrue(all(dict(record)[330] == "30" for record in new_entities))
+        self.assertIn((1, date.today().strftime("%Y.%m.%d")), _section(pairs, "ENTITIES"))
 
-        placement = frame.compute_frame_placement((-25, -35, 600, 400))
-        with patch.object(frame, "_fit_text", side_effect=capture):
-            segments = frame.build_frame_segments("2s43600a0", frame.DEFAULT_FRAME_CONFIG, placement)
-        self.assertEqual(set(rendered), set((
-            "1", "2", "3", "4", "A", "B", "C", "D", "RoHS2.0", "HF无卤", "受控文件",
-            "更改标记", "更改说明", "日期", "审批", "A0", "首次打样", date.today().strftime("%Y.%m.%d"), "刘红军",
-            "● 一般公差:", "0--80:+/-0.10mm", "80--120:+/-0.15mm", "120以上:+/-0.2mm",
-            "● 覆盖膜贴合偏位公差: ±0.2mm", "● 丝印位置公差: +/-0.2mm",
-            "● 补强板、胶纸位置公差: +/-0.2mm", "● 钢片补强毛刺<=0.2mm",
-            "姓  名", "绘图", "冯威", "审核", "QAE", "易娟娟", "批准", "郭辰升",
-            "版本", "版次", "单位", "mm", "未注公差", "±0.1", "页次", "第1页 共1页",
-            "鑫盈通达电子科技有限公司", "产品号", "2S43600A0-单体图", "零件名称", "单体图",
-        )))
-        missing = frame._glyph("?")[0]
-        for label in rendered:
-            for character in set(label) - {" "}:
-                with self.subTest(character=character):
-                    outline = frame._glyph(character)[0]
-                    self.assertTrue(outline)
-                    self.assertNotEqual(outline, missing)
-        left, bottom, right, top = placement.clear_bounds
-        self.assertTrue(all(
-            max(a, c) < left or min(a, c) > right or max(b, d) < bottom or min(b, d) > top
-            for a, b, c, d in segments
-        ))
-        x0, y0, x1, y1 = placement.outer_bounds
-        self.assertEqual(segments[:4], ((x0, y0, x1, y0), (x1, y0, x1, y1),
-                                        (x1, y1, x0, y1), (x0, y1, x0, y0)))
+    def test_long_name_and_product_number_are_measured_and_fit_their_cells(self):
+        job = "2s43600a0-" * 12
+        drawer = "欧阳诸葛司马慕容尉迟东方令狐皇甫上官" * 4
+        pairs = self.inject(job=job, config=MakeDwgFrameConfig(drawer=drawer))
+        records = [dict(record) for record in _records(_section(pairs, "ENTITIES")) if record[0] == (0, "TEXT")]
+        with frame._simsun_measurement() as measure:
+            for value, left, right in ((job.upper() + "-单体图", 777.0, 1007.0), (drawer, 550.0, 701.0)):
+                with self.subTest(value=value):
+                    record = next(record for record in records if record[1] == frame.encode_dxf_unicode(value))
+                    factor = float(record[41])
+                    width = measure(value)[0] * float(record[40]) * factor
+                    a, b = (self.placement.origin_x + x * self.placement.scale for x in (left, right))
+                    center = float(record[11])
+                    self.assertGreater(factor, 0)
+                    self.assertLess(factor, 0.5)
+                    self.assertEqual(record[72], "1")
+                    self.assertAlmostEqual(center, (a + b) / 2)
+                    self.assertTrue(a < center - width / 2 < center + width / 2 < b)
 
-    def test_long_product_and_name_fit_their_actual_cells(self):
-        product = "2s43600a0-a-very-long-part-number-0123456789"
-        drawer = "欧阳诸葛司马慕容尉迟东方令狐皇甫上官"
-        config = MakeDwgFrameConfig(drawer=drawer)
-        fit_text = frame._fit_text
-        rendered = {}
+    def test_failed_replace_keeps_source_and_leaves_no_staged_file(self):
+        original = genesis_dxf()
+        self.path.write_bytes(original)
+        with patch.object(Path, "replace", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                frame.inject_native_dxf_frame(self.path, job="2s43600a0", config=frame.DEFAULT_FRAME_CONFIG,
+                                              placement=self.placement)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
-        def capture(value, box, *args, **kwargs):
-            segments = fit_text(value, box, *args, **kwargs)
-            rendered[value] = (box, segments)
-            return segments
-
-        placement = frame.compute_frame_placement((0, 0, 150, 60))
-        with patch.object(frame, "_fit_text", side_effect=capture):
-            frame.build_frame_segments(product, config, placement, date_text="2026.12.15")
-        self.assertIn("2026.12.15", rendered)
-        for value in (f"{product.upper()}-单体图", drawer):
-            with self.subTest(value=value):
-                (left, bottom, right, top), lines = rendered[value]
-                self.assertTrue(lines)
-                self.assertTrue(all(left < a < right and left < c < right and bottom < b < top and bottom < d < top
-                                    for a, b, c, d in lines))
-                self.assertAlmostEqual(max(max(a, c) for a, _, c, _ in lines), right - 3)
+    def test_rejects_other_dxf_versions_without_writing_to_source(self):
+        original = genesis_dxf().replace(b"AC1015", b"AC1009")
+        self.path.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "AC1015"):
+            frame.inject_native_dxf_frame(self.path, job="2s43600a0", config=frame.DEFAULT_FRAME_CONFIG,
+                                          placement=self.placement)
+        self.assertEqual(self.path.read_bytes(), original)
