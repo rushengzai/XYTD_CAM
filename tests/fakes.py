@@ -1,10 +1,34 @@
 """共享 Genesis 读接口与有序调用记录。"""
 
+import os
+import tempfile
 from collections import deque
 from pathlib import Path
+from unittest.mock import patch
 
+from xytd_cam.core.gateway_client import read_install_config
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import LayerMeta
+
+
+def isolate_step_naming(test_case, directory=None):
+    if directory is None:
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        test_case.addCleanup(scratch.cleanup)
+        directory = scratch.name
+    root = Path(directory).resolve()
+    prefs_env = {"XYTD_THEME_PREFS_PATH": str(root / "dock_prefs.json")}
+    prefs = patch.dict(os.environ, prefs_env)
+    prefs.start()
+    test_case.addCleanup(prefs.stop)
+
+    install_config = patch(
+        "xytd_cam.core.step_naming.read_install_config",
+        side_effect=lambda directory=None: read_install_config(directory or root),
+    )
+    install_config.start()
+    test_case.addCleanup(install_config.stop)
+    return prefs_env
 
 
 class _LayerReader(GenesisClient):

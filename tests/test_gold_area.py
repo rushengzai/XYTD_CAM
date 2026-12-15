@@ -4,6 +4,11 @@ import os
 import unittest
 from unittest.mock import Mock, call, patch
 
+if __package__:
+    from .fakes import isolate_step_naming
+else:
+    from fakes import isolate_step_naming
+
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.gold_area import (
     EXPOSED_AREA_PARAMS,
@@ -101,6 +106,7 @@ class FakeGenesis(GenesisClient):
 
 class GoldAreaCommandTests(unittest.TestCase):
     def setUp(self):
+        self.step_naming_env = isolate_step_naming(self)
         self.genesis = FakeGenesis()
         self.service = GoldAreaService(self.genesis)
         self.request = GoldAreaRequest("JobX", "pnl")
@@ -195,7 +201,7 @@ class GoldAreaCommandTests(unittest.TestCase):
                 self.genesis.layers = layers.copy()
                 self.genesis.affected_layers = [copper]
                 self.genesis.extra_layers = ("dist_map",)
-                with patch.dict(os.environ, {}, clear=True):
+                with patch.dict(os.environ, self.step_naming_env, clear=True):
                     context = self.service.load_context()
                 self.assertTrue(context.ready)
                 self.assertEqual(context.active_sides, ((copper, mask),))
@@ -384,11 +390,12 @@ class GoldAreaCommandTests(unittest.TestCase):
 
 class GoldAreaGuardTests(unittest.TestCase):
     def setUp(self):
+        self.step_naming_env = isolate_step_naming(self)
         self.genesis = FakeGenesis()
         self.service = GoldAreaService(self.genesis)
 
     def _assert_missing_layers_block(self, missing, requirement):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertFalse(context.ready)
         self.assertEqual(context.active_sides, ())
@@ -438,7 +445,7 @@ class GoldAreaGuardTests(unittest.TestCase):
         self.assertIn("请提供有效", self.service.compute(GoldAreaRequest(" ", "pnl")).message)
 
     def test_context_prefers_pnl_and_falls_back_to_active_step(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
         self.assertTrue(context.pnl_available)
@@ -448,7 +455,7 @@ class GoldAreaGuardTests(unittest.TestCase):
 
         self.genesis.steps = ("edit", "set")
         self.genesis.get_active_context = Mock(return_value=("JobX", "edit"))
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertEqual(context.step, "edit")
         self.assertFalse(context.pnl_available)
@@ -482,13 +489,13 @@ class GoldAreaGuardTests(unittest.TestCase):
 
     def test_context_reports_missing_layers_and_error(self):
         self.genesis.layers = [layer for layer in _ALL_LAYERS if layer.name not in ("ct", "cb")]
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertEqual(context.missing_layers, ("ct", "cb"))
         self.assertFalse(context.ready)
 
         self.genesis.get_active_context = Mock(side_effect=RuntimeError("未检测到当前打开的编辑器窗口"))
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertIn("未检测到当前打开的编辑器窗口", context.error_message)
         self.assertFalse(context.ready)

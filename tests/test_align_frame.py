@@ -2,6 +2,11 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
+if __package__:
+    from .fakes import isolate_step_naming
+else:
+    from fakes import isolate_step_naming
+
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.align_frame import AlignFrameService, _parse_text_features, replace_spec_text
 from xytd_cam.ui.contracts import AlignFrameLine, AlignFrameRequest
@@ -25,6 +30,7 @@ def sr_info(*rows):
 
 class AlignFrameFixture(unittest.TestCase):
     def setUp(self):
+        isolate_step_naming(self)
         self.client = GenesisClient(Mock())
         self.service = AlignFrameService(self.client)
         self.request = AlignFrameRequest("board", "pnl")

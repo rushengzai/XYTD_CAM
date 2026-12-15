@@ -2,6 +2,11 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
+if __package__:
+    from .fakes import isolate_step_naming
+else:
+    from fakes import isolate_step_naming
+
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService, calculate_corners, calculate_labels, resolve_targets
@@ -121,6 +126,7 @@ class GeometryTests(unittest.TestCase):
 
 class AddMarkSmtTests(unittest.TestCase):
     def setUp(self):
+        isolate_step_naming(self)
         self.client = GenesisClient(Mock())
         self.service = AddMarkSmtService(self.client)
         self.request = AddMarkSmtRequest("board", "set")

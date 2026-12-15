@@ -9,9 +9,9 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisCommunicationError
 if __package__:
-    from .fakes import PanelFake
+    from .fakes import PanelFake, isolate_step_naming
 else:
-    from fakes import PanelFake
+    from fakes import PanelFake, isolate_step_naming
 from xytd_cam.modules.output_dxf import (
     OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir, is_scale_active,
 )
@@ -123,6 +123,7 @@ class OutputDxfTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
+        self.step_naming_env = isolate_step_naming(self, self.target.parent)
         self.genesis = FakeGenesis()
         self.service = OutputDxfService(self.genesis)
         self.request = OutputDxfRequest("JobX", "pnl", str(self.target),
@@ -192,7 +193,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertEqual(build_dxf_output_suffix(1.0, 1.0002), "_X+0.0Y+2.0.dxf")
 
     def test_context_steps_matrix_defaults_and_default_path(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             self.assertEqual(default_job_dxf_dir(" JobX "), "D:/job/JOBX/JOBX_DXF/")
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", self.genesis.steps))
@@ -205,7 +206,8 @@ class OutputDxfTests(unittest.TestCase):
 
     def test_context_accepts_single_step_and_export_root_override(self):
         self.genesis.steps = "pnl"
-        with patch.dict(os.environ, {"JOB": "EnvJob", "STEP": "pnl", "XYTD_JOB_EXPORT_ROOT": "D:/test/"}, clear=True):
+        env = {**self.step_naming_env, "JOB": "EnvJob", "STEP": "pnl", "XYTD_JOB_EXPORT_ROOT": "D:/test/"}
+        with patch.dict(os.environ, env, clear=True):
             context = self.service.load_context()
             self.assertEqual(default_job_dxf_dir("EnvJob", "E:/explicit/"), "E:/explicit/ENVJOB/ENVJOB_DXF/")
         self.assertEqual((context.job, context.steps, context.default_output_dir),

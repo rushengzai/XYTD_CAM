@@ -142,7 +142,10 @@ class UiSmokeTests(unittest.TestCase):
         self._export_state_dir = tempfile.TemporaryDirectory()
         self._export_state_patch = mock.patch.dict(
             os.environ,
-            {"XYTD_EXPORT_STATE_PATH": str(Path(self._export_state_dir.name) / "export_dir_state.json")},
+            {
+                "XYTD_EXPORT_STATE_PATH": str(Path(self._export_state_dir.name) / "export_dir_state.json"),
+                "XYTD_THEME_PREFS_PATH": str(Path(self._export_state_dir.name) / "dock_prefs.json"),
+            },
         )
         self._export_state_patch.start()
 
@@ -1459,6 +1462,16 @@ class UiSmokeTests(unittest.TestCase):
                 dlg.btn_reset.click()
                 self.assertEqual(dlg.preset_badge.text(), "ORIG / EDIT / SET / PNL")
                 self.assertEqual(dlg.current_config().preset, PRESET_ORIG_EDIT)
+
+                dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+                saved = StepNamingConfig.from_preset(PRESET_NET_PCS)
+                with patch("xytd_cam.ui.dock_window.StepNamingDialog") as fake_cls:
+                    fake_dlg = fake_cls.return_value
+                    fake_dlg.show_modal.return_value = True
+                    fake_dlg.saved_config = saved
+                    dock._open_step_naming_dialog()
+                self.assertIn("NET / PCS / SET / PNL", dock.feedback_label.text())
+                self.assertFalse(dock._feedback_is_error)
 
     def test_installer_window_step_naming_preset_selection(self):
         ctx = InstallerContext(

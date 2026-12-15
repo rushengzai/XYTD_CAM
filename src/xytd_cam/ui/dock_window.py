@@ -1008,7 +1008,8 @@ class DockWindow(QWidget):
         dlg = StepNamingDialog(parent=self)
         if dlg.show_modal() and dlg.saved_config is not None:
             summary = " / ".join(dlg.saved_config.primary_name(r).upper() for r in STEP_ROLES)
-            self._show_feedback(f"已更新 Step 命名规范：{summary}", error=False)
+            self._show_feedback(f"已更新 Step 命名规范：{summary}", is_error=False)
+            QTimer.singleShot(3000, lambda: self.feedback_label.setVisible(False))
 
     def _apply_theme_from_controller(self, theme: str) -> None:
         get_theme_manager().apply_theme(theme, persist=True)

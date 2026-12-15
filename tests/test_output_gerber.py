@@ -7,6 +7,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+if __package__:
+    from .fakes import isolate_step_naming
+else:
+    from fakes import isolate_step_naming
+
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_gerber import (
     OutputGerberService, build_gerber_output_suffix, default_job_gerber_dir, format_netlist_mismatch_lines,
@@ -116,6 +121,7 @@ class OutputGerberTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
+        self.step_naming_env = isolate_step_naming(self, self.target.parent)
         self.transport = Mock()
         self.client = GenesisClient()
         self.client.com = self.transport.com
@@ -156,7 +162,7 @@ class OutputGerberTests(unittest.TestCase):
             {"gROWname": ["gto", "", "cb"], "gROWcontext": ["board", "", "board"],
              "gROWlayer_type": ["silk_screen", "", "solder_mask"], "gROWside": ["top"]},
         ]
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps, context.default_prefix),
                          ("JobX", "PNL", ("edit", "PNL"), "JOBX-"))
@@ -178,7 +184,8 @@ class OutputGerberTests(unittest.TestCase):
     def test_context_edit_has_no_prefix_and_respects_explicit_job(self):
         self.client.com.return_value = ("0", "mm")
         self.client.do_info.side_effect = [{"gSTEPS_LIST": "edit"}, {"gROWname": []}]
-        with patch.dict(os.environ, {"job": "Other", "step": " edit "}, clear=True):
+        env = {**self.step_naming_env, "job": "Other", "step": " edit "}
+        with patch.dict(os.environ, env, clear=True):
             context = OutputGerberService(self.client, job="JobX", export_root="E:/explicit").load_context()
         self.assertEqual((context.job, context.step, context.steps, context.default_prefix),
                          ("JobX", "edit", ("edit",), ""))

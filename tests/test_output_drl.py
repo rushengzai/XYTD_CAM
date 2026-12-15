@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 if __package__:
-    from .fakes import PanelFake
+    from .fakes import PanelFake, isolate_step_naming
 else:
-    from fakes import PanelFake
+    from fakes import PanelFake, isolate_step_naming
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
 from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
@@ -65,6 +65,7 @@ class OutputDrlTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
+        self.step_naming_env = isolate_step_naming(self, self.target.parent)
         self.genesis = FakeGenesis()
         self.service = OutputDrlService(self.genesis)
         self.request = OutputDrlRequest("JobX", "pnl", str(self.target), ("f01",))
@@ -106,7 +107,7 @@ class OutputDrlTests(unittest.TestCase):
         self.assertEqual(build_drill_filename("2s43456a0", "f01", 0.9998, 1), "2S43456A0 F01_X-2.0Y+0.0.DRL")
 
     def test_context_defaults_matrix_without_unit_changes(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, self.step_naming_env, clear=True):
             context = self.service.load_context()
         self.assertEqual((context.job, context.step, context.steps), ("JobX", "pnl", ("edit", "pnl")))
         self.assertEqual(context.layers, (LayerMeta("f01", "board", "drill", "none"),
@@ -116,7 +117,8 @@ class OutputDrlTests(unittest.TestCase):
 
     def test_context_prefers_explicit_and_environment_parameters(self):
         self.genesis.units = "mm"
-        with patch.dict(os.environ, {"job": "Ignore", "step": " edit "}, clear=True):
+        env = {**self.step_naming_env, "job": "Ignore", "step": " edit "}
+        with patch.dict(os.environ, env, clear=True):
             result = OutputDrlService(self.genesis, job=" JobX ").load_context()
         self.assertEqual((result.job, result.step), ("JobX", "edit"))
         self.genesis.calls.get_active_context.assert_not_called()

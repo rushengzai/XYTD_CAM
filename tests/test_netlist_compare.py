@@ -3,6 +3,11 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, patch
 
+if __package__:
+    from .fakes import isolate_step_naming
+else:
+    from fakes import isolate_step_naming
+
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import PRESET_NET_PCS, StepNamingConfig
 from xytd_cam.modules.netlist_compare import NetlistCompareService, compare_params
@@ -39,6 +44,7 @@ class _FakeGenesis(GenesisClient):
 
 class NetlistCompareCommandTests(unittest.TestCase):
     def setUp(self):
+        isolate_step_naming(self)
         self.genesis = _FakeGenesis()
         self.service = NetlistCompareService(self.genesis)
 
