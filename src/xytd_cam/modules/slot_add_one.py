@@ -1,4 +1,4 @@
-"""槽孔刀径增加 1 µm，保留 finish_size 和圆孔刀。重建刀具表前须完成全部层的冲突检查。"""
+"""槽孔刀径增加 2 µm，保留 finish_size 和圆孔刀。重建刀具表前须完成全部层的冲突检查。"""
 
 from __future__ import annotations
 
@@ -44,8 +44,8 @@ def _column(info: Mapping[str, object], key: str) -> List[str]:
 
 
 def bump_drill_size(value: int) -> int:
-    """槽孔刀径尾数 +1（µm）。"""
-    return int(value) + 1
+    """槽孔刀径增加 2 µm。"""
+    return int(value) + 2
 
 
 def effective_drill_size(tool: SlotTool) -> int:
@@ -200,7 +200,7 @@ class SlotAddOneService(StepService):
             return SlotAddOneContext(job, target, steps, tuple(infos),
                                      tuple(info.name for info in infos if info.slot_count), tools_by_layer=tuple(tables))
         except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("读取槽孔尾数+1 上下文失败")
+            logger.exception("读取槽孔+2 上下文失败")
             return SlotAddOneContext(job, step_hint, error_message=str(exc))
 
     # ---------- 写入 ----------
@@ -286,11 +286,11 @@ class SlotAddOneService(StepService):
                 return SlotAddOneResult(False, step, tuple(written), changed, tuple(details),
                                         tuple(skipped), "\n".join(messages))
         except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("槽孔尾数+1 失败")
+            logger.exception("槽孔+2 失败")
             return SlotAddOneResult(False, step, tuple(written), changed, tuple(details),
-                                    tuple(skipped), f"槽孔尾数+1 失败：{exc}")
+                                    tuple(skipped), f"槽孔+2 失败：{exc}")
 
-        message = f"{step}：{len(written)} 层 {changed} 把槽孔刀尾数已 +1 µm"
+        message = f"{step}：{len(written)} 层 {changed} 把槽孔刀的刀径已 +2 µm"
         if skipped:
             message += f"\n跳过（无槽孔刀）：{'、'.join(skipped)}"
         if details:

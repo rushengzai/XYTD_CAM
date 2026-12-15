@@ -180,7 +180,7 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V2.7"
+APP_VERSION = "V2.71"
 RECORDER_VERSION = "V1.6"
 MODULE_VERSIONS = {
     "makedwg": "V1.13",
@@ -195,7 +195,7 @@ MODULE_VERSIONS = {
     "stretch_edge": "V1.7",
     "endhole": "V1.10",
     "gold_area": "V1.14",
-    "slot_add_one": "V1.5",
+    "slot_add_one": "V1.51",
     "delete_dup_hole": "V1.7",
     "line_check": "V1.15",
     "netlist_compare": "V1.5",

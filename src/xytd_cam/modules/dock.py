@@ -80,10 +80,10 @@ TOOLS = (
         enabled=True, badge=module_version("gold_area"),
     ),
     DockToolItem(
-        tool_id="slot_add_one", name="槽孔尾数+1", group="钻孔处理",
-        keywords=("slot", "caokong", "weishu", "tail", "槽孔", "槽孔尾数", "槽孔尾数+1",
-                  "尾数+1", "尾数加一", "slotaddone", "slotaddone.lt"),
-        description="按层把槽孔刀（shape=slot）的 drill_size 末位 +1 µm（500→501），圆孔刀不动",
+        tool_id="slot_add_one", name="槽孔+2", group="钻孔处理",
+        keywords=("slot", "caokong", "weishu", "tail", "槽孔", "槽孔尾数", "槽孔+2",
+                  "槽孔加二", "尾数+2", "尾数加二", "slotaddone", "slotaddone.lt"),
+        description="按层把槽孔刀（shape=slot）的 drill_size 增加 2 µm（500→502），圆孔刀不动",
         enabled=True, badge=module_version("slot_add_one"),
     ),
     DockToolItem(

@@ -63,7 +63,7 @@ class DockTests(unittest.TestCase):
         self.assertIn("exposed_area", gold_area.description)
         slot = next(tool for tool in tools if tool.tool_id == "slot_add_one")
         self.assertEqual((slot.name, slot.group, slot.badge),
-                         ("槽孔尾数+1", "钻孔处理", module_version("slot_add_one")))
+                         ("槽孔+2", "钻孔处理", module_version("slot_add_one")))
         self.assertIn("shape=slot", slot.description)
         self.assertIn("槽孔", slot.keywords)
         line_check = next(tool for tool in tools if tool.tool_id == "line_check")
@@ -89,7 +89,7 @@ class DockTests(unittest.TestCase):
             {
                 "原稿处理": [],
                 "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比"],
-                "钻孔处理": ["槽孔尾数+1", "删除重孔"],
+                "钻孔处理": ["槽孔+2", "删除重孔"],
                 "SET处理": ["加 MARK/SMT"],
                 "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
                 "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],

@@ -1,4 +1,4 @@
-"""槽孔尾数+1 前端窗体：勾选钻孔层 → 预览槽孔刀改动 → 一步写回刀具表。"""
+"""槽孔+2 前端窗体：勾选钻孔层 → 预览槽孔刀改动 → 一步写回刀具表。"""
 
 from __future__ import annotations
 
@@ -47,9 +47,9 @@ __all__ = [
 ]
 
 _RULE_TOOLTIP = (
-    "仅修改 shape=slot 的槽孔刀：drill_size 末位 +1 µm（如 500 → 501），\n"
+    "仅修改 shape=slot 的槽孔刀：drill_size 增加 2 µm（如 500 → 502），\n"
     "finish_size 及其它刀具属性不变，层同步置 slots=yes；圆孔刀不动。\n"
-    "若 +1 后与同层已有刀径冲突，整批中止不写入。"
+    "若增加 2 µm 后与同层已有刀径冲突，整批中止不写入。"
 )
 
 
@@ -64,7 +64,7 @@ class _SlotCheckBox(QWidget):
         self._on_toggle = on_toggle
         self.setFixedSize(26, 26)
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setToolTip("勾选或取消该层参与尾数 +1")
+        self.setToolTip("选择是否对该层执行槽孔+2")
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
@@ -243,7 +243,7 @@ class _SlotLayerRow(QFrame):
 
 
 class SlotAddOneWindow(BaseToolDialog):
-    """槽孔尾数+1 对话框：勾层 → 预览 → 写入。"""
+    """槽孔+2 对话框：勾层 → 预览 → 写入。"""
 
     def __init__(
         self,
@@ -253,7 +253,7 @@ class SlotAddOneWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("槽孔尾数+1", parent, version=module_version("slot_add_one"))
+        super().__init__("槽孔+2", parent, version=module_version("slot_add_one"))
         self._service = service
         self._context = resolved_context
         self._selected: Set[str] = set(resolved_context.default_layers)
@@ -275,8 +275,8 @@ class SlotAddOneWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "槽孔尾数+1",
-            "shape=slot · +1 µm",
+            "槽孔+2",
+            "shape=slot · +2 µm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -293,7 +293,7 @@ class SlotAddOneWindow(BaseToolDialog):
 
         root.addLayout(
             self._build_footer(
-                "执行尾数 +1",
+                "执行槽孔+2",
                 cancel_text="关闭",
                 on_ok=self._on_apply,
                 on_cancel=self._on_cancel,
@@ -379,7 +379,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self.count_label.setText(f"已选 {len(self._selected)} 层")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not self._busy) and bool(self._selected) and total_slot > 0)
-            self.btn_ok.setText("执行尾数 +1" if not self._busy else "写入中…")
+            self.btn_ok.setText("执行槽孔+2" if not self._busy else "写入中…")
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif total_slot == 0:
@@ -445,7 +445,7 @@ class SlotAddOneWindow(BaseToolDialog):
             row.setEnabled(not busy)
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy and bool(self._selected))
-            self.btn_ok.setText("写入中…" if busy else "执行尾数 +1")
+            self.btn_ok.setText("写入中…" if busy else "执行槽孔+2")
         self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
@@ -571,11 +571,11 @@ class SlotAddOneWindow(BaseToolDialog):
             self._set_busy(False, "")
             if not result.ok:
                 self.status_label.setText((result.message or "改写失败").splitlines()[0])
-                self.show_error("改写失败", result.message or "槽孔尾数+1 失败。")
+                self.show_error("改写失败", result.message or "槽孔+2 失败。")
                 return
             first_line = (result.message or "完成").splitlines()[0]
             self.status_label.setText(first_line)
-            QMessageBox.information(self, "槽孔尾数+1 完成", result.message or "已改写槽孔刀径。")
+            QMessageBox.information(self, "槽孔+2 完成", result.message or "已改写槽孔刀径。")
             self._reload_context(self._current_step())
 
         def _on_err(exc: Exception) -> None:

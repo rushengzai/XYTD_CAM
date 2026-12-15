@@ -123,17 +123,17 @@ class SlotToolParsingTests(unittest.TestCase):
         planned, conflicts = plan_increment(tools)
         self.assertEqual(conflicts, ())
         self.assertEqual([tool.drill_size_um for tool in planned], [200, 500, 1200])
-        self.assertEqual([effective_drill_size(tool) for tool in planned], [200, 501, 1201])
+        self.assertEqual([effective_drill_size(tool) for tool in planned], [200, 502, 1202])
         self.assertEqual([tool.changed for tool in planned], [False, True, True])
-        self.assertEqual(bump_drill_size(2009), 2010)
+        self.assertEqual(bump_drill_size(2009), 2011)
 
     def test_collision_with_existing_size_is_reported(self):
-        tools = (SlotTool(1, "hole", 0, 300), SlotTool(2, "slot", 0, 299), SlotTool(3, "slot", 0, 500))
+        tools = (SlotTool(1, "hole", 0, 300), SlotTool(2, "slot", 0, 298), SlotTool(3, "slot", 0, 500))
         planned, conflicts = plan_increment(tools)
         self.assertEqual(len(conflicts), 1)
         self.assertIn("刀 2", conflicts[0])
         self.assertIn("300", conflicts[0])
-        self.assertEqual([effective_drill_size(tool) for tool in planned], [300, 299, 501])
+        self.assertEqual([effective_drill_size(tool) for tool in planned], [300, 298, 502])
         self.assertFalse(planned[1].changed)
         self.assertTrue(planned[2].changed)
 
@@ -183,22 +183,24 @@ class SlotAddOneServiceTests(unittest.TestCase):
     def test_load_tools_previews_new_sizes(self):
         tools = self.service.load_tools("JobX", "edit", "f01")
         self.assertEqual([tool.drill_size_um for tool in tools], [200, 2000, 501])
-        self.assertEqual([effective_drill_size(tool) for tool in tools], [200, 2000, 502])
-        self.assertEqual([tool.new_drill_size_um for tool in tools], [0, 0, 502])
+        self.assertEqual([effective_drill_size(tool) for tool in tools], [200, 2000, 503])
+        self.assertEqual([tool.new_drill_size_um for tool in tools], [0, 0, 503])
 
     def test_apply_rewrites_slot_tool_only(self):
         result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.layers, ("f01",))
         self.assertEqual(result.changed, 1)
-        self.assertEqual(self._planned("f01"), [200, 2000, 502])
+        self.assertEqual(self._planned("f01"), [200, 2000, 503])
         self.assertEqual(self._planned("1.txt"), [200])
-        self.assertIn("502", "\n".join(result.details))
+        self.assertIn("+2 µm", result.message)
+        self.assertIn("501 → 503 µm", "\n".join(result.details))
 
         adds = [params for name, params in self.client.commands if name == "tools_tab_add"]
         self.assertEqual([params["num"] for params in adds], [1, 2, 3])
         self.assertEqual([params["type"] for params in adds], ["plate", "plate", "plate"])
-        self.assertEqual([params["drill_size"] for params in adds], [200, 2000, 502])
+        self.assertEqual([params["drill_size"] for params in adds], [200, 2000, 503])
+        self.assertEqual([params["finish_size"] for params in adds], [200, 0, 500])
         self.assertEqual([params["shape"] for params in adds], ["hole", "hole", "slot"])
         sets = [params for name, params in self.client.commands if name == "tools_set"]
         self.assertEqual(sets, [{"layer": "f01", "thickness": 0, "slots": "yes", "user_params": ""}])
@@ -212,12 +214,12 @@ class SlotAddOneServiceTests(unittest.TestCase):
         self.assertFalse([name for name, _ in self.client.commands if name.startswith("tools_tab")])
 
     def test_conflict_anywhere_aborts_before_writing(self):
-        self.client.tables["1.txt"] = [_tool("hole", 503), _tool("slot", 502, 500)]
+        self.client.tables["1.txt"] = [_tool("hole", 504), _tool("slot", 502, 500)]
         result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("1.txt", "f01")))
         self.assertFalse(result.ok)
         self.assertIn("重复", result.message)
         self.assertEqual(self._planned("f01"), [200, 2000, 501])
-        self.assertEqual(self._planned("1.txt"), [503, 502])
+        self.assertEqual(self._planned("1.txt"), [504, 502])
         self.assertFalse([name for name, _ in self.client.commands if name.startswith("tools_tab")])
 
     def test_unknown_layer_is_rejected(self):
@@ -254,8 +256,8 @@ class SlotAddOneServiceTests(unittest.TestCase):
         result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("1.txt", "f01")))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.layers, ("1.txt", "f01"))
-        self.assertEqual(self._planned("1.txt"), [801])
-        self.assertEqual(self._planned("f01"), [200, 2000, 502])
+        self.assertEqual(self._planned("1.txt"), [802])
+        self.assertEqual(self._planned("f01"), [200, 2000, 503])
 
 
 if __name__ == "__main__":

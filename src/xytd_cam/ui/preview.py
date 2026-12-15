@@ -702,7 +702,7 @@ class _PreviewNetlistCompareService:
 
 
 class _PreviewSlotAddOneService:
-    """无 Genesis 环境下的槽孔尾数+1 预览服务。"""
+    """无 Genesis 环境下的槽孔+2 预览服务。"""
 
     def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
         target_step = (step or "edit").strip() or "edit"
@@ -732,14 +732,14 @@ class _PreviewSlotAddOneService:
         return planned
 
     def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
-        details = tuple(f"{name} 刀3：500 → 501 µm" for name in request.layers)
+        details = tuple(f"{name} 刀3：500 → 502 µm" for name in request.layers)
         return SlotAddOneResult(
             ok=True,
             step=request.step,
             layers=tuple(request.layers),
             changed=len(details),
             details=details,
-            message=f"{request.step}：{len(details)} 层 {len(details)} 把槽孔刀尾数已 +1 µm",
+            message=f"{request.step}：{len(details)} 层 {len(details)} 把槽孔刀的刀径已 +2 µm",
         )
 
 

@@ -712,6 +712,7 @@ class UiSmokeTests(unittest.TestCase):
     def test_slot_add_one_layer_selection_and_preview(self):
         win = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
         dlg = win.dialog
+        self.assertIn("槽孔+2", dlg.windowTitle())
         self.assertIn(module_version("slot_add_one"), dlg.windowTitle())
         self.assertIn("shape=slot", dlg.help_badge.toolTip())
         self.assertTrue(dlg.wait_for_idle())
@@ -720,7 +721,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._selected_layers(), ("f01",))
         self.assertEqual(dlg._preview_layer, "f01")
         rows = {label.text() for label in dlg.preview_list.findChildren(type(dlg.preview_badge))}
-        self.assertIn("→ 501 µm", rows)
+        self.assertIn("→ 502 µm", rows)
 
         # 勾选/取消按层独立生效，并切换该层刀具预览
         dlg._on_toggle_layer("pth")
@@ -888,9 +889,9 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(any("待接入" in text for text in labels), labels)
         self.assertFalse(empty["card"].isHidden())
 
-        # 「钻孔处理」已接入槽孔尾数+1，不再是空分组
+        # 「钻孔处理」已接入槽孔+2，不再是空分组
         drill = widget._group_sections["钻孔处理"]
-        self.assertEqual([button[0].name for button in drill["buttons"]], ["槽孔尾数+1", "删除重孔"])
+        self.assertEqual([button[0].name for button in drill["buttons"]], ["槽孔+2", "删除重孔"])
         self.assertEqual(drill["count_lbl"].text(), "2")
 
         # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
@@ -1473,7 +1474,7 @@ class UiSmokeTests(unittest.TestCase):
             def load_context(self, step=None):
                 layers = (SlotLayerInfo("f01", 2, 1), SlotLayerInfo("1.txt", 1, 0))
                 tables = (
-                    ("f01", (SlotTool(1, "hole", 200, 200), SlotTool(2, "slot", 500, 500, 501))),
+                    ("f01", (SlotTool(1, "hole", 200, 200), SlotTool(2, "slot", 500, 500, 502))),
                     ("1.txt", (SlotTool(1, "hole", 0, 200),)),
                 )
                 return SlotAddOneContext(
@@ -1737,7 +1738,7 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn("GTL / CT", gold.top_side_chip.text())
             self.assertIn("GBL / CB", gold.bottom_side_chip.text())
 
-            # 3. 槽孔尾数+1：点行预览与勾选解耦（_on_preview_layer 不改变勾选集）
+            # 3. 槽孔+2：点行预览与勾选解耦（_on_preview_layer 不改变勾选集）
             slot = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
             self.assertTrue(slot.wait_for_idle())
             before_selected = slot._selected_layers()
