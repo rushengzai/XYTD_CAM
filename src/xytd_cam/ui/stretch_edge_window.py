@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -613,6 +614,8 @@ class StretchEdgeWindow(BaseToolDialog):
         self._sync_mode_ui()
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
         self.finalize_window(760, 470, min_w=680, min_h=430)
+        # 提示条和参考图层行会动态展开，最小尺寸需随可见内容更新。
+        self.layout().setSizeConstraint(QLayout.SetMinimumSize)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)

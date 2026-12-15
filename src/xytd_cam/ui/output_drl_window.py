@@ -22,6 +22,8 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
 
+from xytd_cam.modules.output_drl import build_drill_filename as format_drill_filename
+
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
@@ -49,16 +51,6 @@ __all__ = [
     "OutputDrlWindow",
     "format_drill_filename",
 ]
-
-
-def format_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
-    """按料号、层名与万分比涨缩标识生成钻带文件名。"""
-    x_ppm = round((x_scale - 1.0) * 10000.0, 1)
-    y_ppm = round((y_scale - 1.0) * 10000.0, 1)
-    base = f"{job.strip().upper()} {layer.strip().upper()}_"
-    if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
-        return f"{base}.DRL"
-    return f"{base}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
 
 
 class _DrlLayerRow(LayerSelectRow):

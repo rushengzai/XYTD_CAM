@@ -10,7 +10,7 @@
 - **文件名自动规则（100% 对齐实测日志）**：
   - `x_ppm = round((x_scale - 1.0) * 10000.0, 1)`、`y_ppm = round((y_scale - 1.0) * 10000.0, 1)`
   - 无涨缩（`abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6`）：`f"{job.upper()} {layer.upper()}_.DRL"`（如 `2S43456A0 F01_.DRL`）
-  - 带涨缩：`f"{job.upper()} {layer.upper()}_X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"`（如 `2S43456A0 F01_X+1.0Y+3.0.DRL`）
+  - 带涨缩：`f"{job.upper()} {layer.upper()} X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"`（如 `2S43456A0 F01 X+1.0Y+3.0.DRL`）
 
 ---
 

@@ -139,13 +139,13 @@ class OutputGerberTests(unittest.TestCase):
         self.assertTrue(is_scale_active(1.0, 1.0002))
         self.assertEqual(build_gerber_output_suffix(1.0, 1.0), ".gbr")
         self.assertEqual(build_gerber_output_suffix(1.0, 1.0, "   "), ".gbr")
-        self.assertEqual(build_gerber_output_suffix(1.0, 1.0002), "_X+0.0Y+2.0.gbr")
-        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995), "_X-2.0Y-5.0.gbr")
-        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995, " .art "), "_X-2.0Y-5.0.art")
+        self.assertEqual(build_gerber_output_suffix(1.0, 1.0002), " X+0.0Y+2.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995), " X-2.0Y-5.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(0.9998, 0.9995, " .art "), " X-2.0Y-5.0.art")
         self.assertEqual(build_gerber_output_suffix(1.0, 1.0, " .art "), ".art")
         self.assertEqual(build_gerber_output_suffix(1.0000000001, 1.0), ".gbr")
-        self.assertEqual(build_gerber_output_suffix(1.0, 0.9998), "_X+0.0Y-2.0.gbr")
-        self.assertEqual(build_gerber_output_suffix(1.0002, 1.0003), "_X+2.0Y+3.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0, 0.9998), " X+0.0Y-2.0.gbr")
+        self.assertEqual(build_gerber_output_suffix(1.0002, 1.0003), " X+2.0Y+3.0.gbr")
 
     def test_output_directory_and_root_precedence(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -230,7 +230,7 @@ class OutputGerberTests(unittest.TestCase):
             call.com("output", x_offset=0, coordinates="absolute", break_sr="yes", override_online="yes",
                      break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=self.target.as_posix(),
                      film_size_along_scan=0, y_offset=0, line_units="mm", x_anchor=0, zeroes="leading", step="pnl",
-                     break_arc="no", suffix="_X-2.0Y-5.0.gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
+                     break_arc="no", suffix=" X-2.0Y-5.0.gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
                      scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
                      prefix="JOBX-", units="mm"),
             call.com("output_layer_reset"),
@@ -261,7 +261,7 @@ class OutputGerberTests(unittest.TestCase):
         ))
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.exported_files, ("layer_X+0.0Y+2.0.gbr",))
+        self.assertEqual(result.exported_files, ("layer X+0.0Y+2.0.gbr",))
         commands = [item for item in self.transport.mock_calls if item[0] == "com"]
         names = [item.args[0] for item in commands]
         self.assertEqual(names.count("output_layer_reset"), 1)
@@ -269,7 +269,7 @@ class OutputGerberTests(unittest.TestCase):
         self.assertEqual([item.kwargs["layer"] for item in commands if item.args[0] == "output_layer_set"],
                          ["gtl", "gbl"])
         self.assertEqual(next(item.kwargs["suffix"] for item in commands if item.args[0] == "output"),
-                         "_X+0.0Y+2.0.gbr")
+                         " X+0.0Y+2.0.gbr")
 
     def test_suffix_uses_default_when_blank_and_tracks_custom_extension(self):
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}] * 2
@@ -280,8 +280,8 @@ class OutputGerberTests(unittest.TestCase):
             return "0", ""
 
         self.client.com.side_effect = response
-        for suffix, expected in ((" ", ("layer.GBR", "layer_X-2.0Y-5.0.GBR")),
-                                 (" .art ", ("layer.ART", "layer_X-2.0Y-5.0.ART"))):
+        for suffix, expected in ((" ", ("layer X-2.0Y-5.0.GBR", "layer.GBR")),
+                                 (" .art ", ("layer X-2.0Y-5.0.ART", "layer.ART"))):
             with self.subTest(suffix=suffix):
                 result = self.service.run(replace(self.request, suffix=suffix))
                 self.assertEqual(result.exported_files, expected)
@@ -351,7 +351,7 @@ class OutputGerberTests(unittest.TestCase):
         request = replace(self.request, netlist_check=True, netlist_ref_step=" before ", netlist_cur_step=" after ")
         result = self.service.run(request)
         self.assertEqual(result, OutputGerberResult(
-            True, self.target.as_posix() + "/", ("layer.gbr", "layer_X-2.0Y-5.0.gbr"),
+            True, self.target.as_posix() + "/", ("layer X-2.0Y-5.0.gbr", "layer.gbr"),
             "GBR 导出完成（网络检测通过）", NetlistCompareReport("before", "after", raw_summary=report_text),
         ))
         path, = paths
@@ -527,7 +527,7 @@ class OutputGerberTests(unittest.TestCase):
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.message, "GBR 导出完成")
-        self.assertEqual(result.exported_files, ("layer.gbr", "layer_X-2.0Y-5.0.gbr"))
+        self.assertEqual(result.exported_files, ("layer X-2.0Y-5.0.gbr", "layer.gbr"))
         self.assertIsNone(result.netlist_report)
         self.assertEqual(paths, [])
         self.assertFalse(any(item.args[0].startswith("netlist_") for item in self.client.com.call_args_list))

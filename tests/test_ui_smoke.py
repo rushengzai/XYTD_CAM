@@ -242,10 +242,10 @@ class UiSmokeTests(unittest.TestCase):
 
         dxf.dialog.y_scale_spin.setValue(1.0002)
         self.assertFalse(dxf.dialog.scale_preview_label.isHidden())
-        self.assertIn("_X+0.0Y+2.0.dxf", dxf.dialog.scale_preview_label.text())
+        self.assertIn(" X+0.0Y+2.0.dxf", dxf.dialog.scale_preview_label.text())
         dxf.dialog.x_scale_spin.setValue(0.9995)
         dxf.dialog.y_scale_spin.setValue(1.0003)
-        self.assertIn("_X-5.0Y+3.0.dxf", dxf.dialog.scale_preview_label.text())
+        self.assertIn(" X-5.0Y+3.0.dxf", dxf.dialog.scale_preview_label.text())
         dxf.dialog._toggle_select("ct")
         preview_res = _PreviewOutputDxfService().run(
             OutputDxfRequest(
@@ -258,7 +258,7 @@ class UiSmokeTests(unittest.TestCase):
                 y_scale=1.0003,
             )
         )
-        self.assertEqual(preview_res.exported_files, ("1S43463A0-ct-_X-5.0Y+3.0.dxf",))
+        self.assertEqual(preview_res.exported_files, ("1S43463A0-ct- X-5.0Y+3.0.dxf",))
         dxf.dialog.btn_reset_scale.click()
         self.assertAlmostEqual(dxf.dialog.x_scale_spin.value(), 1.0, places=6)
         self.assertAlmostEqual(dxf.dialog.y_scale_spin.value(), 1.0, places=6)
@@ -272,10 +272,10 @@ class UiSmokeTests(unittest.TestCase):
 
         dlg.y_scale_spin.setValue(1.0002)
         self.assertFalse(dlg.scale_preview_label.isHidden())
-        self.assertIn("_X+0.0Y+2.0.gbr", dlg.scale_preview_label.text())
+        self.assertIn(" X+0.0Y+2.0.gbr", dlg.scale_preview_label.text())
 
         dlg.suffix_input.setText(".art")
-        self.assertIn("_X+0.0Y+2.0.art", dlg.scale_preview_label.text())
+        self.assertIn(" X+0.0Y+2.0.art", dlg.scale_preview_label.text())
 
         dlg.btn_reset_scale.click()
         self.assertAlmostEqual(dlg.x_scale_spin.value(), 1.0, places=6)
@@ -297,7 +297,7 @@ class UiSmokeTests(unittest.TestCase):
         )
         self.assertEqual(
             preview_res.exported_files,
-            ("4S43456A0-gtl_X+0.0Y+2.0.gbr", "4S43456A0-gbl.gbr"),
+            ("4S43456A0-gtl X+0.0Y+2.0.gbr", "4S43456A0-gbl.gbr"),
         )
 
     def test_gerber_common_scale_button(self):
@@ -512,6 +512,20 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn("关闭", texts)
         finally:
             box.close()
+
+    def test_stretch_edge_inputs_keep_height_when_banner_appears(self):
+        dlg = self._track(StretchEdgeWindow(_PreviewStretchEdgeService("ready"))).dialog
+        dlg.show()
+        dlg.ref_type_combo.setCurrentIndex(1)
+        self._app.processEvents()
+        dlg.step_combo.setCurrentText("pnl")
+        self.assertTrue(dlg.wait_for_idle())
+        self._app.processEvents()
+        dlg.resize(680, 430)
+        self._app.processEvents()
+        for field in (dlg.threshold_spin, dlg.ref_layer_combo):
+            self.assertTrue(field.isVisible())
+            self.assertGreaterEqual(field.height(), field.minimumSizeHint().height())
 
     def test_stretch_edge_modes_reference_and_validation(self):
         win = self._track(StretchEdgeWindow(_PreviewStretchEdgeService("ready")))

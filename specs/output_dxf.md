@@ -11,7 +11,7 @@
   - 前缀：`<JOB.upper()>-`。
   - 后缀：
     - 当 `x_scale == 1.0` 且 `y_scale == 1.0`（容差 `1e-9`）：固定 `.dxf`；
-    - 当存在涨缩（`is_scale_active(x_scale, y_scale)` 为真）：通过后端单源函数 `build_dxf_scale_suffix(x_scale, y_scale)` 生成万分比标识 `_X{x_ppm:+.1f}Y{y_ppm:+.1f}`（例如 `x_scale=1.0, y_scale=1.0002` → `_X+0.0Y+2.0`，消除 `-0.0`），拼接为 `_X+0.0Y+2.0.dxf` 传入 `COM output` 的 `suffix` 参数。
+    - 当存在涨缩（`is_scale_active(x_scale, y_scale)` 为真）：通过后端单源函数 `build_dxf_scale_suffix(x_scale, y_scale)` 生成万分比标识 ` X{x_ppm:+.1f}Y{y_ppm:+.1f}`（例如 `x_scale=1.0, y_scale=1.0002` → ` X+0.0Y+2.0`，消除 `-0.0`），拼接为 ` X+0.0Y+2.0.dxf` 传入 `COM output` 的 `suffix` 参数。
 
 ---
 

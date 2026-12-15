@@ -13,7 +13,7 @@ from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name, resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
-from xytd_cam.modules.output_dxf import is_scale_active
+from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
     DeleteDupHoleRequest, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
@@ -29,12 +29,8 @@ def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
 
 
 def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
-    x_ppm = round((x_scale - 1.0) * 10000.0, 1)
-    y_ppm = round((y_scale - 1.0) * 10000.0, 1)
-    prefix = f"{job.strip().upper()} {layer.strip().upper()}_"
-    if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
-        return f"{prefix}.DRL"
-    return f"{prefix}X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"
+    suffix = build_dxf_scale_suffix(x_scale, y_scale) or "_"
+    return f"{job.strip().upper()} {layer.strip().upper()}{suffix}.DRL"
 
 
 class OutputDrlService(ExportService):

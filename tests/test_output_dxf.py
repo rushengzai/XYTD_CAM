@@ -199,11 +199,11 @@ class OutputDxfTests(unittest.TestCase):
         self.assertTrue(is_scale_active(1.0, 1.0002))
         self.assertTrue(is_scale_active(0.9999, 1.0))
         self.assertEqual(build_dxf_scale_suffix(1.0, 1.0), "")
-        self.assertEqual(build_dxf_scale_suffix(1.0, 1.0002), "_X+0.0Y+2.0")
-        self.assertEqual(build_dxf_scale_suffix(0.9995, 1.0003), "_X-5.0Y+3.0")
-        self.assertEqual(build_dxf_scale_suffix(1.0, 0.9998), "_X+0.0Y-2.0")
+        self.assertEqual(build_dxf_scale_suffix(1.0, 1.0002), " X+0.0Y+2.0")
+        self.assertEqual(build_dxf_scale_suffix(0.9995, 1.0003), " X-5.0Y+3.0")
+        self.assertEqual(build_dxf_scale_suffix(1.0, 0.9998), " X+0.0Y-2.0")
         self.assertEqual(build_dxf_output_suffix(1.0, 1.0), ".dxf")
-        self.assertEqual(build_dxf_output_suffix(1.0, 1.0002), "_X+0.0Y+2.0.dxf")
+        self.assertEqual(build_dxf_output_suffix(1.0, 1.0002), " X+0.0Y+2.0.dxf")
 
     def test_context_steps_matrix_defaults_and_default_path(self):
         with patch.dict(os.environ, self.step_naming_env, clear=True):
@@ -518,7 +518,7 @@ class OutputDxfTests(unittest.TestCase):
             option = next(item.kwargs for item in commands
                           if item.args[0] == "output_layer_set" and item.kwargs["layer"] == layer)
             self.assertEqual((option["x_scale"], option["y_scale"]), ("1", "1"))
-        self.assertEqual(self.kwargs_of("output")["suffix"], "_X+0.0Y+2.0.dxf")
+        self.assertEqual(self.kwargs_of("output")["suffix"], " X+0.0Y+2.0.dxf")
         self.assertEqual({item.kwargs["layer"] for item in commands if item.args[0] == "delete_layer"},
                          {"ct-", "cb-", "ct--", "cb--", "ct--+++", "cb--+++"})
         self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
@@ -542,7 +542,7 @@ class OutputDxfTests(unittest.TestCase):
         self.assertIn(call("sel_transform", mode="anchor", oper="scale", duplicate="no",
                            x_anchor="112", y_anchor="56", angle=0, x_scale="0.9995", y_scale="1.0003",
                            x_offset=0, y_offset=0), commands)
-        self.assertEqual(self.kwargs_of("output")["suffix"], "_X-5.0Y+3.0.dxf")
+        self.assertEqual(self.kwargs_of("output")["suffix"], " X-5.0Y+3.0.dxf")
         self.assertEqual([item.kwargs["layer"] for item in commands if item.args[0] == "output_layer_set"],
                          ["ct-", "cb-"])
         self.assertEqual({item.kwargs["layer"] for item in commands if item.args[0] == "delete_layer"},
@@ -560,7 +560,7 @@ class OutputDxfTests(unittest.TestCase):
         infos = self.info_args()
         self.assertLess(next(i for i, arg in enumerate(infos) if "PROF_LIMITS" in arg),
                         next(i for i, arg in enumerate(infos) if " -d LIMITS" in arg))
-        self.assertEqual(self.kwargs_of("output")["suffix"], "_X+100.0Y+0.0.dxf")
+        self.assertEqual(self.kwargs_of("output")["suffix"], " X+100.0Y+0.0.dxf")
 
         for layers in self.genesis.layers.values():
             layers.clear()

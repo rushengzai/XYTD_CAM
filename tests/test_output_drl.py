@@ -103,8 +103,8 @@ class OutputDrlTests(unittest.TestCase):
             self.assertEqual(default_job_drill_dir("JobX"), "D:/test/JOBX/JOBX_DRILL/")
             self.assertEqual(default_job_drill_dir("JobX", "E:/explicit"), "E:/explicit/JOBX/JOBX_DRILL/")
         self.assertEqual(build_drill_filename(" 2s43456a0 ", " f01 ", 1, 1), "2S43456A0 F01_.DRL")
-        self.assertEqual(build_drill_filename("2s43456a0", "f01", 1.0001, 1.0003), "2S43456A0 F01_X+1.0Y+3.0.DRL")
-        self.assertEqual(build_drill_filename("2s43456a0", "f01", 0.9998, 1), "2S43456A0 F01_X-2.0Y+0.0.DRL")
+        self.assertEqual(build_drill_filename("2s43456a0", "f01", 1.0001, 1.0003), "2S43456A0 F01 X+1.0Y+3.0.DRL")
+        self.assertEqual(build_drill_filename("2s43456a0", "f01", 0.9998, 1), "2S43456A0 F01 X-2.0Y+0.0.DRL")
 
     def test_context_defaults_matrix_without_unit_changes(self):
         with patch.dict(os.environ, self.step_naming_env, clear=True):
@@ -175,7 +175,7 @@ class OutputDrlTests(unittest.TestCase):
         request = replace(self.request, layers=("f01", "f02"), x_scale=1.0001, y_scale=1.0003, angle=270, mirror=True)
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.exported_files, ("JOBX F01_X+1.0Y+3.0.DRL", "JOBX F02_X+1.0Y+3.0.DRL"))
+        self.assertEqual(result.exported_files, ("JOBX F01 X+1.0Y+3.0.DRL", "JOBX F02 X+1.0Y+3.0.DRL"))
         commands = self.genesis.calls.com.call_args_list
         regs = [item.kwargs for item in commands if item.args[0] == "ncd_register"]
         self.assertEqual([(p["xscale"], p["yscale"], p["mirror"], p["angle"]) for p in regs],

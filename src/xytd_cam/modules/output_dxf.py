@@ -54,7 +54,7 @@ def build_dxf_scale_suffix(x_scale: float, y_scale: float) -> str:
         x_ppm = 0.0
     if abs(y_ppm) < 1e-6:
         y_ppm = 0.0
-    return f"_X{x_ppm:+.1f}Y{y_ppm:+.1f}"
+    return f" X{x_ppm:+.1f}Y{y_ppm:+.1f}"
 
 
 def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:

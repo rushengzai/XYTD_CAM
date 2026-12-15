@@ -383,7 +383,7 @@ class OutputDxfWindow(BaseToolDialog):
         suffix = build_dxf_output_suffix(x_scale, y_scale)
         self.scale_preview_label.setVisible(active)
         if active:
-            self.scale_preview_label.setText(f"后缀 {suffix}")
+            self.scale_preview_label.setText(f"后缀{suffix}")
             self.scale_preview_label.setStyleSheet(
                 f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
                 f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
