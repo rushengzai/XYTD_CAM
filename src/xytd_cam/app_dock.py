@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from xytd_cam.ui.tokens import APP_TITLE_DOCK
 from xytd_cam.ui.window_utils import show_error_dialog, single_instance_guard
 
 _MUTEX_NAME = "Local\\XYTD_CAM_Dock"
+
+
+def _is_dev_mode() -> bool:
+    return not getattr(sys, "frozen", False) and bool(os.environ.get("XYTD_DEV_SRC", "").strip())
 
 
 def _install_excepthook() -> None:
@@ -40,13 +45,19 @@ def main() -> int:
         from xytd_cam.ui.preview import _PreviewDockService
 
         return DockWindow(_PreviewDockService(), preview_mode=True).run()
+    dev_mode = _is_dev_mode()
+    mutex_name = "Local\\XYTD_CAM_Dock_Dev" if dev_mode else _MUTEX_NAME
+    title = f"{APP_TITLE_DOCK} [DEV]" if dev_mode else APP_TITLE_DOCK
     try:
-        with single_instance_guard(_MUTEX_NAME, APP_TITLE_DOCK) as first_instance:
+        with single_instance_guard(mutex_name, title) as first_instance:
             if not first_instance:
                 return 0
             setup_logging()
             _install_excepthook()
-            return DockWindow(DockService()).run()
+            dock = DockWindow(DockService())
+            if dev_mode:
+                dock.setWindowTitle(title)
+            return dock.run()
     except Exception as exc:
         logging.getLogger(__name__).exception("鑫盈通达 CAM 启动失败")
         show_error_dialog("鑫盈通达 CAM 启动失败", str(exc))

@@ -13,6 +13,7 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
+from xytd_cam.modules import dock
 from xytd_cam.ui.contracts import (
     EndholeRequest, GoldAreaRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
     SlotAddOneRequest,
@@ -284,7 +285,7 @@ class RpcDirectoryTests(unittest.TestCase):
             root = Path(tmp).resolve()
             with patch.object(sys, "frozen", False, create=True), patch.object(
                 rpc_bridge, "__file__", str(root / "src/xytd_cam/core/rpc_bridge.py"),
-            ):
+            ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": ""}):
                 self.assertIsNone(rpc_bridge.find_runner_executable())
                 standalone = root / "dist/XYTD_Runner/XYTD_Runner.exe"
                 standalone.parent.mkdir(parents=True)
@@ -308,6 +309,35 @@ class RpcDirectoryTests(unittest.TestCase):
                 self.assertEqual(rpc_bridge.find_runner_executable(), suite)
                 override.touch()
                 self.assertEqual(rpc_bridge.find_runner_executable(), override)
+
+    def test_development_runner_override_applies_to_executable_lookup_and_dock_service(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp).resolve()
+            suite = root / "dist/XYTD_CAM_Suite/XYTD_Runner.exe"
+            standalone = root / "dist/XYTD_Runner/XYTD_Runner.exe"
+            for runner in (suite, standalone):
+                runner.parent.mkdir(parents=True)
+                runner.touch()
+            with patch.object(sys, "frozen", False, create=True), patch.object(
+                dock, "__file__", str(root / "src/xytd_cam/modules/dock.py"),
+            ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": str(standalone)}):
+                self.assertEqual(rpc_bridge.find_executable("XYTD_Runner", root), standalone)
+                self.assertEqual(dock.DockService()._find_runner(), standalone)
+                self.assertIsNone(rpc_bridge.find_executable("XYTD_Dock", root))
+
+    def test_frozen_runner_lookup_ignores_existing_override(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp).resolve()
+            dock_executable = root / "installed/XYTD_Dock.exe"
+            installed = dock_executable.with_name("XYTD_Runner.exe")
+            override = root / "override.exe"
+            installed.parent.mkdir()
+            installed.touch()
+            override.touch()
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", str(dock_executable),
+            ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": str(override)}):
+                self.assertEqual(rpc_bridge.find_executable("XYTD_Runner", root), installed)
 
 
 class RpcProxyTests(unittest.TestCase):

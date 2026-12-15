@@ -82,18 +82,17 @@ def find_executable(name: str, repo_root: Path) -> Optional[Path]:
         dist = repo_root / "dist"
         candidates = (dist / relative,)
         if name == _RUNNER_NAME:
+            override = os.environ.get("XYTD_RUNNER_EXE")
+            if override:
+                candidate = Path(override)
+                with suppress(OSError):
+                    if candidate.is_file():
+                        return candidate
             candidates = (dist / "XYTD_CAM_Suite" / filename, *candidates)
     return next((path for path in candidates if path.is_file()), None)
 
 
 def find_runner_executable() -> Optional[Path]:
-    if not getattr(sys, "frozen", False):
-        override = os.environ.get("XYTD_RUNNER_EXE")
-        if override:
-            candidate = Path(override)
-            with suppress(OSError):
-                if candidate.is_file():
-                    return candidate
     return find_executable(_RUNNER_NAME, Path(__file__).resolve().parents[3])
 
 
