@@ -24,9 +24,12 @@ class FakeGenesis(GenesisClient):
         self.work_layer = "a"
         self.affected = {"a", "b"}
         self.selection_writes = []
+        self.symbol_writes = []
         self.outline = bounds(100, 40)
         self.output = bounds(600, 400)
         self.cells = []
+        self.cell_limits = {}
+        self.moved_cells = []
         self.matrix = {
             "gROWname": ["a", "", "b", "mask", "pi-b", "c", "d", "e"],
             "gROWcontext": ["board", "", "misc"],
@@ -38,13 +41,14 @@ class FakeGenesis(GenesisClient):
         self.list_steps_error = None
         self.input_params = {}
         self.input_dxf = None
+        self.import_suffixes = ("",)
         self.get_active_context = Mock(side_effect=RuntimeError("未检测到当前打开的编辑器窗口"))
 
     def com(self, command, **params):
         self.calls.append((command, params))
         if command == "input_manual":
             self.input_dxf = Path(self.input_params["path"]).read_text(encoding="ascii")
-            self.special_layers.add(self.input_params["layer"])
+            self.special_layers.update(self.input_params["layer"] + suffix for suffix in self.import_suffixes)
         reply = self.errors.get((command, params.get("layer")))
         if reply:
             return reply
@@ -63,6 +67,14 @@ class FakeGenesis(GenesisClient):
             self.work_layer = params["name"]
         elif command in ("sel_transform", "sel_surf2outline", "sel_move_other"):
             self.selection_writes.append((command, set(self.affected)))
+            if (command == "sel_move_other" and params["target_layer"] == "edit-dwg" and self.output is None
+                    and len(self.affected) == 1 and self.affected <= self.cell_limits.keys()):
+                cell = self.cell_limits[next(iter(self.affected))]
+                dx, dy = params["dx"], params["dy"]
+                self.moved_cells.append((float(cell["gLIMITSxmin"]) + dx, float(cell["gLIMITSymin"]) + dy,
+                                         float(cell["gLIMITSxmax"]) + dx, float(cell["gLIMITSymax"]) + dy))
+        elif command == "sel_change_sym":
+            self.symbol_writes.append((params["symbol"], set(self.affected)))
         elif command == "delete_layer":
             self.special_layers.remove(params["layer"])
         elif command in ("create_layer", "sel_copy_other"):
@@ -94,8 +106,13 @@ class FakeGenesis(GenesisClient):
             if layer == "42gko":
                 return self.outline
             if layer == "edit-dwg":
-                return self.output
-            return self.cells.pop(0) if self.cells else bounds(101, 45)
+                if self.output is not None:
+                    return self.output
+                xs, ys, rights, tops = zip(*self.moved_cells)
+                return dict(gLIMITSxmin=min(xs), gLIMITSymin=min(ys), gLIMITSxmax=max(rights), gLIMITSymax=max(tops))
+            cell = self.cells.pop(0) if self.cells else bounds(101, 45)
+            self.cell_limits[layer] = cell
+            return cell
         raise AssertionError(args)
 
     def list_steps(self, job):
@@ -287,7 +304,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(self.cam.params("sel_move_other"), [
             dict(rotation=0, x_anchor=0, dy=dy, mirror="none", target_layer="edit-dwg",
                  dx=dx, invert="no", y_anchor=0, size=0)
-            for dx, dy in [(0, 0), (141, 0), (0, -65), (121, -65), (0, -130)]
+            for dx, dy in [(0, 0), (236, 0), (0, -70), (236, -70), (0, -140)]
         ])
         self.assertEqual(self.cam.selection_writes, [
             ("sel_transform", {"42_2"}), ("sel_surf2outline", {"42_3"}),
@@ -321,14 +338,15 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertFalse(self.cam.params("sel_transform"))
         self.assertEqual([(p["dx"], p["dy"]) for p in self.cam.params("sel_move_other")],
-                         [(0, 0), (30, -1), (0, -26), (38, -37)])
+                         [(0, 0), (76.677231, -1), (0, -31), (76.677231, -42)])
 
     def test_rebuild_existing_layers(self):
-        self.cam.special_layers.update({"edit-dwg", "42", "42gko", "42frm"})
+        self.cam.special_layers.update({"edit-dwg", "42", "42gko", "42frm", "42frm.frame"})
         self.assertTrue(self.generate("a").ok)
         self.assertEqual([(c, p.get("layer") or p.get("target_layer")) for c, p in self.cam.calls
-                          if c in {"create_layer", "delete_layer", "sel_copy_other"}][:7], [
+                          if c in {"create_layer", "delete_layer", "sel_copy_other"}][:8], [
             ("delete_layer", "42"), ("delete_layer", "42gko"), ("delete_layer", "42frm"),
+            ("delete_layer", "42frm.frame"),
             ("delete_layer", "edit-dwg"), ("create_layer", "edit-dwg"),
             ("sel_copy_other", "42gko"), ("create_layer", "42"),
         ])
@@ -448,7 +466,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(result.processed_layers,
                          ("gtl", "l2", "l3", "l4", "gbl", "gts", "gbs", "steel", "tape"))
         self.assertEqual([p["dy"] for p in self.cam.params("sel_move_other")],
-                         [0, 0, 0, -65, -65, -130, -130, -195, -195])
+                         [0, 0, 0, -70, -70, -140, -140, -210, -210])
 
     def test_disordered_selected_layers_end_to_end_correction(self):
         self.cam.matrix = {
@@ -461,16 +479,25 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.processed_layers, ("gtl", "gbl", "gts", "gbs", "gko"))
         self.assertEqual([p["dy"] for p in self.cam.params("sel_move_other")],
-                         [0, 0, -65, -65, -130])
+                         [0, 0, -70, -70, -140])
 
-    def test_adaptive_layout_joins_short_groups_with_exact_gaps(self):
+    def test_explicit_gaps_keep_original_offsets(self):
         layers = [LayerMeta(name) for name in ("gko", "gbs", "ct", "cb", "gtl", "drl", "gbl", "gts")]
         expected = [
             ("gtl", 0, 0), ("gbl", 120, 0), ("ct", 260, 0), ("cb", 380, 0),
             ("gts", 0, -75), ("gbs", 120, -75), ("drl", 260, -75), ("gko", 400, -75),
         ]
-        plan = build_adaptive_layout_plan(layers, 100, 55)
-        self.assertEqual([(layer.name, x, y) for layer, x, y in plan], expected)
+        for spacing in ({"gap_mm": 20}, {"group_gap_mm": 40}, {"gap_mm": 20, "group_gap_mm": 40}):
+            with self.subTest(spacing=spacing):
+                plan = build_adaptive_layout_plan(layers, 100, 55, **spacing)
+                self.assertEqual([(layer.name, x, y) for layer, x, y in plan], expected)
+
+    def test_auto_layout_joins_short_groups_with_aligned_columns_and_caps_vertical_gap(self):
+        layers = [LayerMeta(name) for name in ("gko", "gbs", "ct", "cb", "gtl", "drl", "gbl", "gts")]
+        expected = [
+            ("gtl", 0, 0), ("gbl", 125, 0), ("ct", 270, 0), ("cb", 415, 0),
+            ("gts", 0, -142.5), ("gbs", 125, -142.5), ("drl", 270, -142.5), ("gko", 415, -142.5),
+        ]
         self.cam.matrix["gROWname"] = [layer.name for layer in layers if layer.name != "gko"]
         self.cam.cells = [bounds(100, 55) for _ in layers]
         result = self.generate(*(layer.name for layer in layers))
@@ -478,6 +505,49 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(result.processed_layers, tuple(name for name, _, _ in expected))
         self.assertEqual([(p["dx"], p["dy"]) for p in self.cam.params("sel_move_other")],
                          [(x, y) for _, x, y in expected])
+
+    def test_auto_layout_spreads_moderate_extra_space_to_match_target_aspect(self):
+        layers = [LayerMeta(name) for name in ("gtl", "l2", "l3", "gbl")]
+        for cell_h, expected_gap_x, expected_gap_y in ((45, 30, 25), (35, 25, 42.5)):
+            with self.subTest(cell_height=cell_h):
+                plan = build_adaptive_layout_plan(layers, 100, cell_h, target_aspect=2)
+                offsets = [(x, y) for _, x, y in plan]
+                right, bottom = 100 + expected_gap_x, -(cell_h + expected_gap_y)
+                self.assertEqual(offsets, [(0, 0), (right, 0), (0, bottom), (right, bottom)])
+                self.assertAlmostEqual((right + 100) / (cell_h - bottom), 2)
+
+    def test_nine_long_boards_keep_true_size_and_fill_clear_area_with_annotation_gaps(self):
+        names = ("gtl", "gbl", "ct", "cb", "gts", "gbs", "gto", "gtp", "gbp")
+        self.cam.matrix["gROWname"] = list(names)
+        self.cam.outline = bounds(504.5, 122)
+        self.cam.cells = [bounds(504.5, 122) for _ in names]
+        self.cam.output = None
+        self.cam.import_suffixes = (".frame",)
+        with patch("xytd_cam.modules.makedwg.build_frame_segments", wraps=build_frame_segments) as render:
+            result = self.generate(*names, add_frame=True)
+        self.assertTrue(result.ok, result.message)
+        self.assertTrue(result.frame_applied)
+        self.assertEqual(result.processed_layers, names)
+        self.assertEqual(len(self.cam.moved_cells), len(names))
+        for x0, y0, x1, y1 in self.cam.moved_cells:
+            self.assertAlmostEqual(x1 - x0, 504.5)
+            self.assertAlmostEqual(y1 - y0, 122)
+        xs, ys, rights, tops = zip(*self.cam.moved_cells)
+        columns = sorted(set(xs))
+        rows = sorted(set(tops))
+        self.assertEqual((len(columns), len(rows)), (2, 5))
+        self.assertAlmostEqual(columns[1] - columns[0] - 504.5, 40.4 + 504.5 * 0.45)
+        for lower, upper in zip(rows, rows[1:]):
+            self.assertAlmostEqual(upper - lower - 122, 30.5)
+        placement = render.call_args.args[2]
+        left, bottom, right, top = placement.clear_bounds
+        fill_x = (max(rights) - min(xs)) / (right - left)
+        fill_y = (max(tops) - min(ys)) / (top - bottom)
+        for fill in (fill_x, fill_y):
+            self.assertGreaterEqual(fill, 0.72)
+            self.assertLessEqual(fill, 0.86 + 1e-10)
+        self.assertAlmostEqual(fill_x, 0.781, places=3)
+        self.assertAlmostEqual(fill_y, 0.86)
 
     def test_imports_frame_using_output_limits_and_removes_temporary_resources(self):
         config = MakeDwgFrameConfig(drawer="存档绘图员", revision="B1")
@@ -505,13 +575,30 @@ class MakeDwgTests(unittest.TestCase):
                          [("input_manual_reset", {}), ("input_manual_set", self.cam.input_params),
                           ("input_manual", {"script_path": ""})])
         self.assertEqual(self.cam.params("sel_change_sym")[-1],
-                         dict(symbol=f"r{round(placement.scale * 12)}", reset_angle="no"))
+                         dict(symbol=f"r{round(placement.scale * 6)}", reset_angle="no"))
         self.assertEqual(self.cam.params("sel_move_other")[-1], dict(
             rotation=0, x_anchor=0, dy=0, mirror="none", target_layer="edit-dwg", dx=0, invert="no", y_anchor=0, size=0,
         ))
         self.assertEqual(self.cam.selection_writes[-1], ("sel_move_other", {"42frm"}))
         self.assertEqual(self.cam.params("delete_layer")[-1], {"layer": "42frm"})
         self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+
+    def test_merges_and_deletes_all_layers_created_with_dxf_suffixes(self):
+        self.cam.import_suffixes = (".frame", ".part")
+        self.cam.special_layers.update({"42frm", "42frm.frame", "other.frame"})
+        self.cam.output = bounds(4200, 1800)
+        result = self.generate("a", add_frame=True)
+        self.assertTrue(result.ok, result.message)
+        self.assertTrue(result.frame_applied)
+        self.assertEqual(self.cam.symbol_writes[-2:], [("r20", {"42frm.frame"}), ("r20", {"42frm.part"})])
+        self.assertEqual(self.cam.selection_writes[-2:],
+                         [("sel_move_other", {"42frm.frame"}), ("sel_move_other", {"42frm.part"})])
+        for move in self.cam.params("sel_move_other")[-2:]:
+            self.assertEqual((move["target_layer"], move["dx"], move["dy"]), ("edit-dwg", 0, 0))
+        self.assertEqual(self.cam.params("delete_layer")[:2], [{"layer": "42frm"}, {"layer": "42frm.frame"}])
+        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "other.frame"})
+        self.assertFalse(Path(self.cam.input_params["path"]).exists())
 
     def test_skips_frame_when_request_or_saved_preference_disables_it(self):
         save_makedwg_frame_config(MakeDwgFrameConfig(enabled=False))
@@ -548,6 +635,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertFalse(list(preferred.iterdir()))
 
     def test_failed_frame_import_cleans_partial_layer_and_temporary_files(self):
+        self.cam.import_suffixes = (".frame", ".part")
         self.cam.errors["input_manual", None] = ("12", "invalid DXF")
         with self.assertLogs("xytd_cam.modules.makedwg", "ERROR"):
             result = self.generate("a", add_frame=True)
@@ -556,13 +644,45 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(result.frame_scale, 0.0)
         self.assertRegex(result.message, "input_manual.*12.*invalid DXF")
         self.assertFalse(Path(self.cam.input_params["path"]).parent.exists())
-        self.assertEqual(self.cam.params("delete_layer")[-1], {"layer": "42frm"})
+        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+        self.assertFalse(self.cam.affected)
+
+    def test_failed_frame_merge_cleans_every_detected_import_layer(self):
+        self.cam.import_suffixes = (".frame", ".part")
+        checked_com = self.cam.checked_com
+
+        def fail_frame_move(command, **params):
+            if command == "sel_move_other" and self.cam.affected == {"42frm.frame"}:
+                raise RuntimeError("图框合层失败")
+            return checked_com(command, **params)
+
+        with patch.object(self.cam, "checked_com", side_effect=fail_frame_move), self.assertLogs(
+            "xytd_cam.modules.makedwg", "ERROR",
+        ):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertFalse(result.frame_applied)
+        self.assertIn("图框合层失败", result.message)
+        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
         self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
         self.assertFalse(self.cam.affected)
 
     def test_rejects_selected_frame_layer_before_deleting_it(self):
-        self.cam.special_layers.add("42frm")
-        result = self.generate("42frm", add_frame=True)
+        for name in ("42frm", "42frm.frame"):
+            with self.subTest(layer=name):
+                self.cam.special_layers.add(name)
+                result = self.generate(name, add_frame=True)
+                self.assertFalse(result.ok)
+                self.assertIn("重名", result.message)
+                self.assertFalse(self.cam.params("delete_layer"))
+
+    def test_import_without_detectable_layer_reports_error(self):
+        self.cam.import_suffixes = ()
+        with self.assertLogs("xytd_cam.modules.makedwg", "ERROR"):
+            result = self.generate("a", add_frame=True)
         self.assertFalse(result.ok)
-        self.assertIn("重名", result.message)
-        self.assertFalse(self.cam.params("delete_layer"))
+        self.assertFalse(result.frame_applied)
+        self.assertIn("图框 DXF 导入后未检测到新图层。", result.message)
+        self.assertEqual(self.cam.symbol_writes, [("r10", {"42gko"})])
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})

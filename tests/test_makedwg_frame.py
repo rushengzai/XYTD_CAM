@@ -60,8 +60,10 @@ class FrameGeometryTests(unittest.TestCase):
                 self.assertAlmostEqual((left + right) / 2, (x0 + x1) / 2, delta=1e-4)
                 self.assertAlmostEqual((bottom + top) / 2, (y0 + y1) / 2, delta=1e-4)
                 self.assertTrue(left < x0 <= x1 < right and bottom < y0 <= y1 < top)
-                self.assertLessEqual((x1 - x0) / (right - left), 0.68 + 1e-10)
-                self.assertLessEqual((y1 - y0) / (top - bottom), 0.68 + 1e-10)
+                fill = max((x1 - x0) / (right - left), (y1 - y0) / (top - bottom))
+                self.assertLessEqual(fill, 0.86 + 1e-10)
+                if placement.scale > 0.20:
+                    self.assertAlmostEqual(fill, 0.86)
                 self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale, 1189)
                 self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale, 841)
         self.assertEqual(frame.compute_frame_placement((0, 0, 50, 50)).scale, 0.20)

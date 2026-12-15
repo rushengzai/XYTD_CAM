@@ -8,8 +8,9 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
+from itertools import zip_longest
 from pathlib import Path
-from typing import List, Mapping, Sequence, Tuple
+from typing import List, Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
 from xytd_cam.core.genesis_client import GenesisClient, Info
@@ -125,10 +126,37 @@ def build_layout_plan(layers: Sequence[LayerMeta], max_cols: int = MAX_COLS_PER_
     return tuple(plan)
 
 
+def _column_positions(
+    rows: Sequence[Sequence[Tuple[LayerMeta, float]]], sizes: Mapping[str, Tuple[float, float]],
+) -> Tuple[Tuple[float, ...], float]:
+    offsets = []
+    width = 0.0
+    for entries in zip_longest(*rows):
+        cells = [cell for cell in entries if cell is not None]
+        if offsets:
+            width += max(gap for _, gap in cells)
+        offsets.append(width)
+        width += max(sizes[layer.name][0] for layer, _ in cells)
+    return tuple(offsets), width
+
+
 def _adaptive_plan(
-    layers: Sequence[LayerMeta], sizes: Mapping[str, Tuple[float, float]],
-    gap_mm: float, group_gap_mm: float, target_aspect: float,
+    layers: Sequence[LayerMeta], sizes: Mapping[str, Tuple[float, float]], target_aspect: float,
+    *, gap_mm: Optional[float] = None, group_gap_mm: Optional[float] = None,
 ) -> Tuple[Tuple[LayerMeta, float, float], ...]:
+    if not layers:
+        return ()
+    automatic = gap_mm is None and group_gap_mm is None
+    if automatic:
+        avg_w = sum(sizes[layer.name][0] for layer in layers) / len(layers)
+        avg_h = sum(sizes[layer.name][1] for layer in layers) / len(layers)
+        col_gap = max(25.0, round(0.08 * avg_w, 1))
+        group_gap = max(45.0, round(col_gap * 1.5, 1))
+        row_gap = max(25.0, round(0.25 * avg_h, 1))
+    else:
+        col_gap = row_gap = GAP_MM if gap_mm is None else gap_mm
+        group_gap = GROUP_GAP_MM if group_gap_mm is None else group_gap_mm
+
     groups = group_layers_for_makedwg(layers)
     best_score = (math.inf, math.inf, math.inf)
     best_plan = ()
@@ -143,21 +171,26 @@ def _adaptive_plan(
                 if len(row) == cols:
                     rows.append(row)
                     row = []
-                row.append((layer, group_gap_mm if index == 0 else gap_mm))
+                row.append((layer, group_gap if index == 0 else col_gap))
         rows.append(row)
 
         plan = []
-        width = height = 0.0
+        column_x, width = _column_positions(rows, sizes) if automatic else ((), 0.0)
+        height = 0.0
         for row_index, row in enumerate(rows):
             if row_index:
-                height += gap_mm
+                height += row_gap
             row_width = row_height = 0.0
             for col, (layer, spacing) in enumerate(row):
                 cell_w, cell_h = sizes[layer.name]
-                if col:
-                    row_width += spacing
-                plan.append((layer, row_width, -height))
-                row_width += cell_w
+                if column_x:
+                    x = column_x[col]
+                else:
+                    if col:
+                        row_width += spacing
+                    x = row_width
+                    row_width += cell_w
+                plan.append((layer, x, -height, col, row_index))
                 row_height = max(row_height, cell_h)
             width = max(width, row_width)
             height += row_height
@@ -166,20 +199,33 @@ def _adaptive_plan(
         if score < best_score:
             best_score = score
             best_plan = tuple(plan)
-    return best_plan
+            raw_w, raw_h = width, height
+            col_count = max(map(len, rows))
+            row_count = len(rows)
+
+    extra_col = extra_row = 0.0
+    if automatic:
+        target_h = max(raw_w / target_aspect, raw_h)
+        target_w = target_h * target_aspect
+        if col_count > 1 and target_w > raw_w:
+            extra_col = min((target_w - raw_w) / (col_count - 1), max(group_gap * 2.0, avg_w * 0.45))
+        if row_count > 1 and target_h > raw_h:
+            extra_row = min((target_h - raw_h) / (row_count - 1), max(row_gap * 2.5, avg_h * 0.8))
+    return tuple((layer, x + col * extra_col, y - row * extra_row) for layer, x, y, col, row in best_plan)
 
 
 def build_adaptive_layout_plan(
-    layers: Sequence[LayerMeta], cell_w: float, cell_h: float, *, gap_mm: float = GAP_MM,
-    group_gap_mm: float = GROUP_GAP_MM, target_aspect: float = CLEAR_BOX_ASPECT,
+    layers: Sequence[LayerMeta], cell_w: float, cell_h: float, *, gap_mm: Optional[float] = None,
+    group_gap_mm: Optional[float] = None, target_aspect: float = CLEAR_BOX_ASPECT,
 ) -> Tuple[Tuple[LayerMeta, float, float], ...]:
-    """返回统一单元格左上角的图层与毫米偏移。"""
-    if not all(math.isfinite(value) and value >= 0 for value in (cell_w, cell_h, gap_mm, group_gap_mm)):
+    """返回单元格左上角的毫米偏移，显式间距沿用原排布。"""
+    values = (cell_w, cell_h, *(gap for gap in (gap_mm, group_gap_mm) if gap is not None))
+    if not all(math.isfinite(value) and value >= 0 for value in values):
         raise ValueError("排布单元尺寸和间距必须为有限非负数。")
     if not math.isfinite(target_aspect) or target_aspect <= 0:
         raise ValueError("排布目标宽高比必须为有限正数。")
-    return _adaptive_plan(layers, {layer.name: (cell_w, cell_h) for layer in layers},
-                          gap_mm, group_gap_mm, target_aspect)
+    return _adaptive_plan(layers, {layer.name: (cell_w, cell_h) for layer in layers}, target_aspect,
+                          gap_mm=gap_mm, group_gap_mm=group_gap_mm)
 
 
 @contextmanager
@@ -304,7 +350,7 @@ class MakeDwgService:
             sizes[name] = (right - left, top - bottom)
             if cleanup_errors:
                 raise RuntimeError("临时层隔离收尾失败")
-        plan = _adaptive_plan(ordered, sizes, GAP_MM, GROUP_GAP_MM, CLEAR_BOX_ASPECT)
+        plan = _adaptive_plan(ordered, sizes, CLEAR_BOX_ASPECT)
         anchor_x, anchor_y = cells[plan[0][0].name]
         for layer, x, y in plan:
             left, top = cells[layer.name]
@@ -318,7 +364,7 @@ class MakeDwgService:
 
     def _apply_frame(
         self, request: MakeDwgRequest, output: str, frame_layer: str,
-        config: MakeDwgFrameConfig, cleanup_errors: List[str],
+        config: MakeDwgFrameConfig, frame_cleanup_layers: List[str], cleanup_errors: List[str],
     ) -> float:
         xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
         placement = compute_frame_placement((xmin, ymin, xmax, ymax))
@@ -327,6 +373,7 @@ class MakeDwgService:
         com = client.checked_com
         with _frame_dxf_directory() as directory:
             dxf_path = write_r12_dxf(directory / "frame.dxf", segments, frame_layer)
+            before_layers = {layer.name for layer in client.list_layers(request.job)}
             com("input_manual_reset")
             com(
                 "input_manual_set", path=dxf_path.as_posix(), job=request.job, step=request.step, format="DXF",
@@ -335,15 +382,29 @@ class MakeDwgService:
                 multiplier=1, text_line_width=0.0024, signed_coords="no", break_sr="yes", drill_only="no",
                 merge_by_rule="no", threshold=200, resolution=3, layer=frame_layer,
             )
-            com("input_manual", script_path="")
+            try:
+                com("input_manual", script_path="")
+            finally:
+                after_layers = [layer.name for layer in client.list_layers(request.job)]
+                imported_layers = tuple(name for name in after_layers if name not in before_layers)
+                if not imported_layers and frame_layer in after_layers:
+                    imported_layers = (frame_layer,)
+                frame_cleanup_layers.extend(imported_layers)
+        if not imported_layers:
+            raise RuntimeError("图框 DXF 导入后未检测到新图层。")
         self._clear()
-        with client.isolated_layer_scope(frame_layer, restore_state=False, errors=cleanup_errors):
-            width = max(4, min(40, round(placement.scale * 12)))
-            com("sel_change_sym", symbol=f"r{width}", reset_angle="no")
-            self._move(output, 0, 0)
+        width = max(4, min(20, round(placement.scale * 6)))
+        for layer in imported_layers:
+            with client.isolated_layer_scope(layer, restore_state=False, errors=cleanup_errors):
+                com("sel_change_sym", symbol=f"r{width}", reset_angle="no")
+                self._move(output, 0, 0)
+            if cleanup_errors:
+                raise RuntimeError("图框层隔离收尾失败")
         return round(placement.scale, 6)
 
-    def _cleanup(self, job: str, layers: Sequence[str], layout_completed: bool) -> List[str]:
+    def _cleanup(
+        self, job: str, layers: Sequence[str], imported_layers: Sequence[str], layout_completed: bool,
+    ) -> List[str]:
         client = self._client
         errors = []
         for command, params in (("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {})):
@@ -351,11 +412,14 @@ class MakeDwgService:
                 client.checked_com(command, **params)
             except RuntimeError as exc:
                 errors.append(str(exc))
-        try:
-            existing = None if layout_completed else {layer.name for layer in client.list_layers(job)}
-            errors.extend(client.delete_layers_quietly(layers, known_existing=existing))
-        except RuntimeError as exc:
-            errors.append(f"查询临时层：{exc}")
+        if not layout_completed:
+            try:
+                existing = {layer.name for layer in client.list_layers(job)}
+                layers = tuple(name for name in layers if name in existing)
+            except (OSError, RuntimeError) as exc:
+                errors.append(f"查询临时层：{exc}")
+                layers = ()
+        errors.extend(client.delete_layers_quietly((*layers, *imported_layers)))
         return errors
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
@@ -367,9 +431,12 @@ class MakeDwgService:
             name: str(self._pid) if index == 1 else f"{self._pid}_{index}"
             for index, name in enumerate(dict.fromkeys(request.selected_layers), 1)
         }
-        temp_layers = (outline, *cell_layers.values(), frame_layer)
+        layout_layers = (outline, *cell_layers.values())
+        stale_frame_layers = (frame_layer, f"{frame_layer}.frame")
+        temp_layers = (*layout_layers, *stale_frame_layers)
         client = self._client
         cleanup_errors = []
+        frame_cleanup_layers = []
         frame_applied, frame_scale = False, 0.0
         try:
             layers = {layer.name: layer for layer in client.list_layers(request.job)}
@@ -382,7 +449,7 @@ class MakeDwgService:
             client.open_step(request.job, request.step)
             with client.metric_units(cleanup_errors):
                 self._clear()
-                stale = client.delete_layers_quietly((*cell_layers.values(), outline, frame_layer, output),
+                stale = client.delete_layers_quietly((*cell_layers.values(), outline, *stale_frame_layers, output),
                                                      known_existing=layers)
                 if stale:
                     raise RuntimeError("图层预清理失败：" + "、".join(stale))
@@ -391,12 +458,14 @@ class MakeDwgService:
                 try:
                     rotated, processed_layers = self._layout(request, output, cell_layers, outline, layers, cleanup_errors)
                     if config is not None and config.enabled:
-                        frame_scale = self._apply_frame(request, output, frame_layer, config, cleanup_errors)
+                        frame_scale = self._apply_frame(
+                            request, output, frame_layer, config, frame_cleanup_layers, cleanup_errors,
+                        )
                         frame_applied = True
                     complete = True
                 finally:
                     cleanup_errors.extend(self._cleanup(
-                        request.job, temp_layers if frame_applied or not complete else temp_layers[:-1], complete,
+                        request.job, layout_layers if complete else temp_layers, frame_cleanup_layers, complete,
                     ))
                 if not cleanup_errors:
                     client.checked_com("display_layer", number=1, name=output, display="yes")

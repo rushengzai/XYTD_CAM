@@ -99,7 +99,7 @@ class FramePlacement:
 
 
 def compute_frame_placement(
-    content_bounds: Bounds, *, max_fill_ratio: float = 0.68, min_scale: float = 0.20,
+    content_bounds: Bounds, *, max_fill_ratio: float = 0.86, min_scale: float = 0.20,
 ) -> FramePlacement:
     x0, y0, x1, y1 = content_bounds
     if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
