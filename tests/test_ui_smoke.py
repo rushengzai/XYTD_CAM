@@ -229,6 +229,9 @@ class UiSmokeTests(unittest.TestCase):
 
         dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))
         self.assertIn(module_version("output_dxf"), dxf.dialog.windowTitle())
+        self.assertTrue(dxf.dialog.opt_preprocess.is_checked())
+        self.assertEqual(dxf.dialog.opt_preprocess._title.text(), "轮廓与去重预处理")
+        self.assertIn("不修改原层", dxf.dialog.opt_preprocess.toolTip())
         self.assertTrue(dxf.dialog._mirrors.get("cb"))
         self.assertTrue(dxf.dialog._mirrors.get("ym-2"))
         self.assertFalse(dxf.dialog._mirrors.get("ct"))

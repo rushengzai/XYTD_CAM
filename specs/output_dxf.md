@@ -1,4 +1,4 @@
-# 行为规格卡：DXF 输出（OutputDxf V1.2）
+# 行为规格卡：DXF 输出（OutputDxf V1.13）
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutDxf.LT.exe`
 - **日志取证**：
@@ -35,12 +35,14 @@
    - `needs_scale=True, outline_preprocess=True`：预处理中间层 `<L>--`、`<L>--+++`，压平缩放层 `<L>-`，导出 `<L>-`。
 4. 创建输出目录 `Path(output_dir).mkdir(parents=True, exist_ok=True)`，规范化 `dir_path = Path(output_dir).as_posix().rstrip("/")`。
 5. 校验目标 Step 与所有选中层存在，打开目标 Step 并在 `VOF` 下预清理可能残留的临时层。
-6. **预处理阶段（仅当 `request.outline_preprocess` 为 `True`）**：
-   - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 `design2rout`/`cut_data`）：
+6. **轮廓与去重预处理阶段（仅当 `request.outline_preprocess` 为 `True`，全临时层无损执行，绝不修改原层）**：
+   - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 DFM 与转轮廓），并基于 `core/step_naming.py` 按 `ROLE_EDIT` / `ROLE_PNL` 识别语义角色（兼容 `edit`/`pcs`、`pnl`/`panel` 等别名与变体）：
      - 预处理目标临时层名 `pre_name`：未涨缩时为 `<L>-`，需涨缩时为 `<L>--`；
-     - `s.lower() == "edit"`：`flatten_layer(<L> -> pre_name)` → `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(...)`（同时追踪 `f"{pre_name}+++"` 供最终清理）；
-     - `s.lower() != "edit"`：`sel_copy_other(<L> -> pre_name)`。
-   - 遍历完辅助 Step 后切回目标 Step，对目标 Step 执行同样预处理。
+     - `ROLE_EDIT`（单片步骤）：`flatten_layer(<L> -> pre_name)` → 作用域外 `clear_layers` → 在 `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr`（`pp_layer=.affected`，删 `0..508 µm` 被覆盖线/弧）→ `valor_dfm_nfpr`（`pp_layer=.affected`，删重复/钻过 NPTH 孔）→ `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(...)`；
+     - `ROLE_PNL`（拼板步骤）：`sel_copy_other(<L> -> pre_name)` → 仅对实际生成的 `pre_name` 在作用域外 `clear_layers` + `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr` → `valor_dfm_nfpr` → `sel_design2rout`（不执行 `sel_cut_data`）；
+     - 其余中间 Step（如 `set`）：仅执行 `sel_copy_other(<L> -> pre_name)`；
+     - 每张检查表以双外层括号 `((...))` 下发并在 `finally` 中保证 `chklist_close(mode=hide)`；任一 `chklist_run` 返回非零状态码即刻中止并清理临时层，不导出缺陷 DXF。
+   - 遍历完辅助 Step 后切回目标 Step，对目标 Step 执行同样预处理；单只无 `PNL` 料号照常导出不报错。
 7. **压平与实体涨缩阶段（仅当 `needs_scale` 为 `True`）**：
    - 在目标 Step 中，将每个层的压平源层（预处理开启为 `<L>--`，关闭为 `<L>`）通过 `COM flatten_layer, source_layer=<src>, target_layer=<L>-, selective=no` 压平为纯图元临时层 `<L>-`（把 `pnl` 板边与 S&R 子板合并为实图元，避免遗漏子板且原层零污染）。
    - 计算统一共享锚点 `(cx, cy)`（保证多层导出或单文件合并时零错位）：
@@ -68,6 +70,6 @@
       ```
 9. **`finally` 安全清理**：
    - `COM clear_layers` + `COM affected_layer,affected=no,mode=all`
-   - 若创建了任何临时层（`<L>-` / `<L>-+++` / `<L>--` / `<L>--+++`），在 `VOF` 下逐个校验存在并 `delete_layer`，随后 `VON`；
+   - 若创建了任何临时层（`<L>-` / `<L>-+++` / `<L>--` / `<L>--+++` 及 DFM 检查表产生的非基线新增杂层），按预清理后矩阵快照差集在 `VOF` 下逐个校验存在并 `delete_layer`（严格过滤原基线层绝不误删），随后 `VON`；
    - 若原单位为 `inch`，恢复 `COM units,type=inch`。
 10. 统计输出目录内实际生成或更新的 `.dxf` 文件列表，返回 `OutputDxfResult`。

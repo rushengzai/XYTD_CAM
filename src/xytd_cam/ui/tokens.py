@@ -185,7 +185,7 @@ RECORDER_VERSION = "V1.5"
 MODULE_VERSIONS = {
     "makedwg": "V1.12",
     "output_tgz": "V1.6",
-    "output_dxf": "V1.12",
+    "output_dxf": "V1.13",
     "output_gerber": "V2.3",
     "output_drl": "V1.12",
     "fengbian_2l": "V1.6",

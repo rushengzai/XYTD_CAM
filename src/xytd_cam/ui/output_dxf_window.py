@@ -256,9 +256,9 @@ class OutputDxfWindow(BaseToolDialog):
         self._refresh_scale_preview()
 
         self.opt_preprocess = ToggleOptionRow(
-            "轮廓预处理",
+            "轮廓与去重预处理",
             checked=True,
-            tooltip="自动按子 Step 转轮廓并去重后再导出",
+            tooltip="在临时层执行删重线重孔、转轮廓与熔合后再导出，不修改原层",
             on_change=lambda _c: self.hide_result_banner(),
             parent=opt_card,
         )
