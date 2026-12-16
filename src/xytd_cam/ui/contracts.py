@@ -231,7 +231,7 @@ LineCheckContext = _record("LineCheckContext",
     ("empty_layers", "Tuple[str, ...]", ()),
     ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
 )
-LineCheckRequest = _record("LineCheckRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()))
+LineCheckRequest = _record("LineCheckRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()), ("check_job", bool, False))
 
 @dataclass(frozen=True)
 class LineCheckPlace:
@@ -397,6 +397,56 @@ StretchEdgeResult = _record("StretchEdgeResult",
 )
 
 
+@dataclass(frozen=True)
+class OriginContext:
+    job: str
+    step: str
+    steps: Tuple[str, ...] = ()
+    layers: Tuple[LayerMeta, ...] = ()
+    outline: str = ""
+    target: str = ""
+    target_exists: bool = False
+    work_layer: str = ""
+    error_message: str = ""
+
+    @property
+    def ready(self):
+        return bool(self.job and self.step and not self.error_message)
+
+
+@dataclass(frozen=True)
+class OriginRequest:
+    job: str
+    step: str
+    action: str
+    outline: str = ""
+    layers: Tuple[str, ...] = ()
+    target: str = ""
+    stages: Tuple[str, ...] = ()
+    token: str = ""
+    confirmed: bool = False
+    index: int = 0
+    completed: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OriginResult:
+    ok: bool
+    message: str = ""
+    token: str = ""
+    stale: bool = False
+    requires_confirmation: bool = False
+    completed: Tuple[str, ...] = ()
+    issues: Tuple[str, ...] = ()
+    points: Tuple[Tuple[float, float], ...] = ()
+    segments: Tuple[Tuple[float, float, float, float], ...] = ()
+    old_segments: Tuple[Tuple[float, float, float, float], ...] = ()
+    profile: Tuple[Tuple[float, float], ...] = ()
+    dx: float = 0.0
+    dy: float = 0.0
+    count: int = 0
+
+
 class ToolSpec(NamedTuple):
     module: str
     class_name: str
@@ -410,7 +460,16 @@ class ToolSpec(NamedTuple):
 
 _RUN_ACTIONS = ("load_context", "run")
 _TOOL_ACTIONS = ("load_context", "load_tools", "apply")
+GEOMETRY_TOOLS = ("prepare_origin", "zero_point", "tidy_outline", "build_profile")
+OPERATION_TOOLS = ("construct_pads", "select_pad", "delete_plus_layers", "copy_edit")
+_ORIGIN_ACTIONS = ("load_context", "preview", "run", "locate")
 TOOL_SPECS = {
+    **{name: ToolSpec("xytd_cam.modules.origin_geometry", "OriginGeometryService",
+                      _ORIGIN_ACTIONS, {"action": name}) for name in GEOMETRY_TOOLS},
+    **{name: ToolSpec("xytd_cam.modules.origin_operations", "OriginOperationsService",
+                      _ORIGIN_ACTIONS, {"action": name}) for name in OPERATION_TOOLS},
+    "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
+                                     (*_RUN_ACTIONS, "locate", "close_results"), {"origin": True}),
     "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg")),
     "fengbian_2l": ToolSpec("xytd_cam.modules.fengbian",
                              "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "2l"}),

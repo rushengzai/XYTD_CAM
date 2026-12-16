@@ -42,6 +42,7 @@ from xytd_cam.core.step_naming import (
 
 from .base_dialog import BaseToolDialog, SegmentedControl, repolish
 from .contracts import (
+    GEOMETRY_TOOLS, OPERATION_TOOLS, OriginRequest, OriginResult,
     DockLaunchResult,
     DockToolItem,
     FengbianRequest,
@@ -99,6 +100,9 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "gold_area": (".gold_area_window", "GoldAreaWindow"),
     "slot_add_one": (".slot_add_one_window", "SlotAddOneWindow"),
     "delete_dup_hole": (".delete_dup_hole_window", "DeleteDupHoleWindow"),
+    **{name: (".origin_window", "OriginWindow")
+       for name in (*GEOMETRY_TOOLS, *OPERATION_TOOLS) if name != "select_pad"},
+    "analyze_width_spacing": (".line_check_window", "LineCheckWindow"),
     "line_check": (".line_check_window", "LineCheckWindow"),
     "netlist_compare": (".netlist_compare_window", "NetlistCompareWindow"),
 }
@@ -887,12 +891,22 @@ class DockWindow(QWidget):
                             res = service.run(FengbianRequest(context.job, context.step, context.mode))
                 else:
                     context = service.load_context()
+                if tool.tool_id == "select_pad":
+                    if context.ready and context.work_layer:
+                        res = service.run(OriginRequest(context.job, context.step, tool.tool_id,
+                                                        layers=(context.work_layer,)))
+                    else:
+                        res = OriginResult(False, context.error_message or "请先指定工作层。")
+                if tool.tool_id == "delete_plus_layers" and context.ready:
+                    from xytd_cam.modules.origin_common import plus_layers
+                    if not plus_layers(context.layers):
+                        res = OriginResult(True, "当前料号没有以三个加号结尾的图层。")
                 if res is not None:
                     if res.ok:
-                        msg = res.message or f"{context.title}已完成。"
+                        msg = res.message or f"{tool.name}已完成。"
                         self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(True, tool.tool_id, msg)))
                     else:
-                        msg = res.message or f"{context.title}执行失败。"
+                        msg = res.message or f"{tool.name}执行失败。"
                         self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, msg)))
                     return
                 self.tool_ready.emit((tool.tool_id, service, context, None))
@@ -921,7 +935,12 @@ class DockWindow(QWidget):
             return
 
         try:
-            win = factory(service, context, parent=None)
+            options = {}
+            if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
+                options["action"] = tool_id
+            elif tool_id == "analyze_width_spacing":
+                options["origin"] = True
+            win = factory(service, context, parent=None, **options)
             dlg = win.open_modeless()
         except Exception as exc:
             self._on_launch_finished(DockLaunchResult(False, tool_id, f"打开「{tool_name}」窗体失败：{exc}"))

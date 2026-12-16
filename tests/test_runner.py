@@ -152,6 +152,16 @@ class RunnerTests(unittest.TestCase):
             ("netlist_compare", NetlistCompareService, "",
              dto.NetlistCompareRequest(job), {}),
         )
+        from xytd_cam.modules.origin_geometry import OriginGeometryService
+        from xytd_cam.modules.origin_operations import OriginOperationsService
+        cases += (("analyze_width_spacing", LineCheckService, "",
+                   dto.LineCheckRequest(job, step, ("top.art",)),
+                   {"locate": (dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace()),),
+                    "close_results": (job, step)}),)
+        for name in (*dto.GEOMETRY_TOOLS, *dto.OPERATION_TOOLS):
+            request = dto.OriginRequest(job, step, name)
+            cls = OriginGeometryService if name in dto.GEOMETRY_TOOLS else OriginOperationsService
+            cases += ((name, cls, "", request, {"preview": (request,), "locate": (request,)}),)
         self.assertEqual(set(app_runner.TOOL_SPECS), {case[0] for case in cases})
         for tool_id, service_type, mode, run_request, extra in cases:
             tool = app_runner.TOOL_SPECS[tool_id]
@@ -179,7 +189,12 @@ class RunnerTests(unittest.TestCase):
                         self.assertEqual(self.run_rpc(), 0)
                     self.assertEqual(self.read_response(), (True, result, "", ""))
                     self.setup_logging.assert_called_once_with()
-                    factory.assert_called_once_with(self.client.return_value, **({"mode": mode} if mode else {}))
+                    options = {"mode": mode} if mode else {}
+                    if tool_id in (*dto.GEOMETRY_TOOLS, *dto.OPERATION_TOOLS):
+                        options = {"action": tool_id}
+                    elif tool_id == "analyze_width_spacing":
+                        options = {"origin": True}
+                    factory.assert_called_once_with(self.client.return_value, **options)
                     method.assert_called_once_with(*args, **kwargs)
                     self.client.return_value.close.assert_called_once_with()
 

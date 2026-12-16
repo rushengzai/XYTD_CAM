@@ -15,6 +15,8 @@ from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tu
 from uuid import uuid4
 
 from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
+from xytd_cam.modules.origin_common import copper_layers, live_editor
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
     LineCheckPlace, LineCheckRequest, LineCheckResult,
@@ -27,10 +29,6 @@ ERF = "Outer (Mils)"
 DEFAULT_SPACING_UM = "254"
 # Genesis signal.erf 的 pp_spacing 上限为 20 mil = 508 µm。
 EXPANDED_SPACING_UM = "508"
-# 现场口径：只显示这些线路层，其他层不出现在可选列表里
-LINE_LAYER_WHITELIST: Tuple[str, ...] = (
-    "GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11",
-)
 # 录制原样（pp_layer 由所选层替换）。**必须整体再套一层外层括号**：
 # `chklist_cupd` 的 params 是一个「参数组」，少这层会返回 58010（见 genesis_pitfalls 第 14 条）。
 PARAM_TEMPLATE = (
@@ -159,18 +157,7 @@ def place_from_snapshot(text: str, category: str = "", index: int = 1) -> LineCh
 
 
 def line_layers(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    """按白名单筛出可检查的线路层，顺序固定为 GTL、GBL、L2…L11。"""
-    by_name: Dict[str, LayerMeta] = {}
-    for layer in layers:
-        name = layer.name.strip()
-        if name:
-            by_name.setdefault(name.upper(), layer)
-    picked: List[str] = []
-    for candidate in LINE_LAYER_WHITELIST:
-        layer = by_name.get(candidate.upper())
-        if layer is not None and layer.layer_type.strip().lower() in ("signal", "mixed"):
-            picked.append(layer.name.strip())
-    return tuple(picked)
+    return tuple(layer.name for layer in copper_layers(layers))
 
 
 def build_params(layers: Sequence[str], spacing_um: str = DEFAULT_SPACING_UM) -> str:
@@ -459,15 +446,19 @@ def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
 
 
 class LineCheckService(StepService):
+    def __init__(self, client, job=None, step=None, *, origin=False):
+        super().__init__(client, job, step)
+        self._role = ROLE_ORIG if origin else ROLE_EDIT
+
     # ---------- 读取 ----------
 
     def load_context(self, step: Optional[str] = None) -> LineCheckContext:
         job = step_hint = ""
         try:
-            job, active_step = self._client.resolve_context(
-                self._job, self._step,
-                error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
-            )
+            if self._job or self._step:
+                job, active_step = self._client.resolve_context(self._job, self._step)
+            else:
+                job, active_step = live_editor(self._client)
             requested = (step or "").strip()
             target, steps = self._client.resolve_step_context(
                 job, active_step, preferred=requested, strict=True,
@@ -475,12 +466,16 @@ class LineCheckService(StepService):
             if requested and target.casefold() != requested.casefold():
                 return LineCheckContext(job, requested, steps,
                                        error_message=f"工单 {job} 中不存在 Step {requested}。")
+            if not requested:
+                target = resolve_step_by_role(steps, self._role) or ""
             step_hint = target
             layers = line_layers(self._client.list_layers(job))
+            if not target:
+                return LineCheckContext(job, "", steps, layers, "未识别到对应的 Step，请手动选择。")
             if not layers:
                 return LineCheckContext(
                     job, target, steps, layers,
-                    error_message="当前料号没有可检查的线路层（GTL / GBL / L2~L11）。",
+                    error_message="当前料号没有可检查的线路层。",
                 )
             try:
                 empty_layers = tuple(
@@ -515,12 +510,16 @@ class LineCheckService(StepService):
         if not layers:
             return LineCheckResult(False, step, message="请至少勾选一个要检查的线路层。")
 
+        if any(re.search(r"[,;()=\s]", name) for name in layers):
+            return LineCheckResult(False, step, message="图层名含检查表参数分隔符，无法安全检查。")
         notes: List[str] = []
         unit_errors: List[str] = []
         raw = ""
         before: Optional[Set[str]] = None
         stamp = uuid4().hex
         try:
+            if request.check_job and live_editor(client)[0].casefold() != job.casefold():
+                return LineCheckResult(False, step, message="当前料号已变化，请刷新后重新确认。")
             step_map = {name.lower(): name for name in client.list_steps(job)}
             actual_step = step_map.get(step.lower())
             if actual_step is None:
@@ -535,7 +534,7 @@ class LineCheckService(StepService):
                     False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
                 )
 
-            features = self._measure_layers(job, step, all_layers)
+            features = self._measure_layers(job, step, layers)
             selected = [(layer, features[layer]) for layer in layers if layer in features]
             empty_layers = tuple(layer for layer, data in selected if data.total_features == 0)
             if len(empty_layers) == len(layers):
@@ -558,7 +557,7 @@ class LineCheckService(StepService):
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("线宽线距检查失败")
             if before is not None:
-                notes.extend(self._cleanup(job, before, stamp))
+                notes.extend(self._cleanup(job, before, stamp, layers))
             notes.extend(unit_errors)
             return LineCheckResult(
                 False, step, layers=layers, raw_text=_clip(raw), notes=tuple(notes),
@@ -566,7 +565,7 @@ class LineCheckService(StepService):
             )
 
         spacing, spacing_count, spacing_category, spacing_details, spacing_place = spacing_info
-        notes.extend(self._cleanup(job, before, stamp, keep_results=bool(spacing)))
+        notes.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(spacing)))
         notes.extend(unit_errors)
         spacing_place = replace(spacing_place, job=job, step=step, size_mm=spacing, span_mm=spacing)
         if spacing:
@@ -576,12 +575,10 @@ class LineCheckService(StepService):
         dcode_width, dcode, dcode_count, dcode_layer, dcode_x, dcode_y, dcode_span_mm = width_info
         width, width_count, width_place = result_width
         if dcode_width:
-            # 现场口径：最小线宽 = **全部线路层** Lines List 的最小 D 码（与特征直方图显示一致），
-            # 勾选与否都参与，保证跨层取到全局最小值。
             width, width_count = dcode_width, dcode_count
             width_place = LineCheckPlace(dcode, dcode_layer, dcode_x, dcode_y)
-            scope = "、".join(all_layers)
-            notes.append(f"最小线宽取自全部线路层（{scope}）的 D 码最小值：{dcode}（{dcode_layer}）")
+            scope = "、".join(layers)
+            notes.append(f"最小线宽取自所选线路层（{scope}）的 D 码最小值：{dcode}（{dcode_layer}）")
         elif width:
             notes.append("未读到 features 的 D 码，退回结果窗口分类「Conductor width」")
         width_place = replace(width_place, job=job, step=step, size_mm=width,
@@ -950,12 +947,23 @@ class LineCheckService(StepService):
         layer, data = best
         return data.min_mm_text, data.min_symbol, data.min_count, layer, data.x_mm, data.y_mm, data.span_mm
 
-    def _cleanup(self, job: str, before: Set[str], stamp: str, keep_results: bool = False) -> List[str]:
+    def _cleanup(self, job: str, before: Set[str], stamp: str, layers: Sequence[str],
+                 keep_results: bool = False) -> List[str]:
         """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
         client = self._client
         self._cleanup_probe_files(stamp)
         self._close_checklist_results("hide" if keep_results else "close")
-        return GenesisClient.cleanup_new_layers(client, job, before)
+        expected = {name.lower() + "+++" for name in layers} - before
+        try:
+            after = [layer.name for layer in client.list_layers(job)]
+            created = [name for name in after if name.lower() in expected]
+            if not created:
+                return []
+            if live_editor(client)[0].casefold() != job.casefold():
+                return ["料号已切换，跳过临时层清理。"]
+            return client.delete_layers_quietly(created, known_existing=after)
+        except (RuntimeError, ValueError, OSError) as exc:
+            return [f"未能确认检查临时层的清理状态：{exc}"]
 
     @staticmethod
     def _cleanup_probe_files(stamp: Optional[str] = None) -> None:

@@ -22,10 +22,11 @@ class DockTests(unittest.TestCase):
     def test_all_core_tools_are_enabled(self):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
+                         ['prepare_origin', 'zero_point', 'tidy_outline', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area",
                           "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare"])
-        self.assertEqual(tools[0].name, "跑单体图")
+        self.assertEqual(tools[0].name, "一键整理原稿")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
         tgz = next(tool for tool in tools if tool.tool_id == "output_tgz")
         self.assertEqual((tgz.name, tgz.group), ("输出 TGZ", "资料输出"))
@@ -87,7 +88,7 @@ class DockTests(unittest.TestCase):
             {group: [tool.name for tool in self.service.list_tools() if tool.group == group]
              for group in self.service.list_groups()},
             {
-                "原稿处理": [],
+                "原稿处理": ['一键整理原稿', '图形归零点', '整理外形', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
                 "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比"],
                 "钻孔处理": ["槽孔+2", "删除重孔"],
                 "SET处理": ["加 MARK/SMT"],
@@ -176,7 +177,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 16)
+        self.assertEqual(len(tools), 25)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

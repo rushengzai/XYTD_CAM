@@ -27,7 +27,7 @@ from .contracts import (
     DeleteDupHoleContext,
     DeleteDupHoleRequest,
     DeleteDupHoleResult,
-    DockToolItem,
+    DockToolItem, GEOMETRY_TOOLS, OPERATION_TOOLS, OriginContext, OriginResult,
     EndholeContext,
     EndholeRequest,
     EndholeResult,
@@ -766,10 +766,13 @@ class _PreviewDeleteDupHoleService:
 class _PreviewLineCheckService:
     """无 Genesis 环境下的线宽线距检查预览服务。"""
 
+    def __init__(self, default_step="edit"):
+        self.default_step = default_step
+
     def load_context(self, step: Optional[str] = None) -> LineCheckContext:
         return LineCheckContext(
             "2P43217A0",
-            (step or "edit").strip() or "edit",
+            (step or self.default_step).strip() or self.default_step,
             ("orig", "edit", "set", "pnl"),
             ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"),
         )
@@ -788,7 +791,7 @@ class _PreviewLineCheckService:
                 "最小线距 0.045 mm，出现 99 处\n"
                 "最小线宽 0.070 mm（D 码 r2.754，gtl），出现 81 处\n"
                 "最小线距取自结果窗口分类「Circuit to circuit」\n"
-                "最小线宽取自全部线路层（gtl、gbl）的 D 码最小值：r2.754（gtl）\n"
+                "最小线宽取自所选线路层的 D 码最小值：r2.754（gtl）\n"
                 "位置查看栏已就绪：点「查看」即可在 Genesis 对应线路层显示该处\n"
                 "各分类最小间距（mm）：Pad to pad 0.085、Pad to circuit 0.062、"
                 "Circuit to circuit 0.045、Line to Line 0.045、Circuit to Line 0.130"
@@ -944,6 +947,36 @@ class _PreviewRecorderService:
         self._notes = []
 
 
+class _PreviewOriginService:
+    def __init__(self, action):
+        self.action = action
+
+    def load_context(self, step=None):
+        layers = (
+            LayerMeta("gko"), LayerMeta("top.art", "board", "signal", "top"),
+            LayerMeta("inner", "board", "mixed", "inner"),
+            LayerMeta("bottom.art", "board", "signal", "bottom"),
+            LayerMeta("gko+++"), LayerMeta("top+++"),
+        )
+        return OriginContext("2P43217A0", step or "orig", ("orig", "set", "pnl"), layers,
+                             "gko", "edit", False, "top.art")
+
+    def preview(self, request):
+        points = ((12., 8.), (76., 8.), (76., 28.), (56., 28.), (56., 48.), (12., 48.), (12., 8.))
+        shape = tuple((*p, *q) for p, q in zip(points, points[1:]))
+        stages = request.stages or (self.action,)
+        offset = "zero_point" in stages
+        return OriginResult(True, "离线预览", token="preview", segments=shape,
+                            dx=-12. if offset else 0., dy=-8. if offset else 0.)
+
+    def run(self, request):
+        message = "top.art 已选中 18 个 PAD" if self.action == "select_pad" else "操作完成"
+        return OriginResult(True, "预览 · " + message, completed=request.stages)
+
+    def locate(self, request):
+        return OriginResult(True, "预览 · 已定位")
+
+
 class _PreviewDockService:
     """离线预览模式使用的模拟服务，直接复用后端 TOOLS 单一真源目录。"""
 
@@ -961,7 +994,10 @@ class _PreviewDockService:
         )
 
     def create_tool_service(self, tool_id: str) -> object:
+        if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
+            return _PreviewOriginService(tool_id)
         services = {
+            "analyze_width_spacing": lambda: _PreviewLineCheckService("orig"),
             "makedwg": _PreviewMockService,
             "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
             "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),

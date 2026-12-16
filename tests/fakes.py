@@ -50,7 +50,7 @@ class FakeGenesisClient(_LayerReader):
 
 
 class EditorFake(_LayerReader):
-    def get_active_context(self):
+    def get_active_context(self, *, live=False):
         return "JobX", "edit"
 
     def open_step(self, job, step):

@@ -472,6 +472,20 @@ class GenesisTests(unittest.TestCase):
         self.transport.send_line.assert_not_called()
         self.transport.recv_line.assert_not_called()
 
+    def test_live_context_ignores_launch_environment_and_previous_log(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+            os.environ, {"GENESIS_DIR": tmp, "JOB": "Old", "STEP": "edit"}, clear=True
+        ):
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            self.transport.recv_line.side_effect = ["0", ""]
+            self.transport.send_line.side_effect = lambda line: path.write_text(
+                "job=Current\nstep=NET\n", encoding="utf-8"
+            )
+            with patch.object(self.client, "_detect_active_step_from_logs") as logs:
+                self.assertEqual(self.client.get_active_context(live=True), ("Current", "NET"))
+                logs.assert_not_called()
+            self.assertFalse(path.exists())
+
     def test_active_context_reads_display_config_and_preserves_existing_environment(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"

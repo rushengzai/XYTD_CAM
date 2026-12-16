@@ -180,9 +180,18 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V2.71"
+APP_VERSION = "V2.72"
 RECORDER_VERSION = "V1.6"
 MODULE_VERSIONS = {
+    "prepare_origin": "V1.0",
+    "zero_point": "V1.0",
+    "tidy_outline": "V1.0",
+    "build_profile": "V1.0",
+    "construct_pads": "V1.0",
+    "select_pad": "V1.0",
+    "analyze_width_spacing": "V1.0",
+    "delete_plus_layers": "V1.0",
+    "copy_edit": "V1.0",
     "makedwg": "V1.13",
     "output_tgz": "V1.7",
     "output_dxf": "V1.14",
@@ -197,7 +206,7 @@ MODULE_VERSIONS = {
     "gold_area": "V1.14",
     "slot_add_one": "V1.51",
     "delete_dup_hole": "V1.7",
-    "line_check": "V1.15",
+    "line_check": "V1.16",
     "netlist_compare": "V1.5",
 }
 

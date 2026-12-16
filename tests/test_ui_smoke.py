@@ -873,7 +873,26 @@ class UiSmokeTests(unittest.TestCase):
         for path in ui_dir.glob("*_window.py"):
             self.assertNotIn("QMessageBox.critical", path.read_text(encoding="utf-8"), path.name)
 
-    def test_dock_empty_group_placeholder_and_group_order(self):
+    def test_origin_tools_launch_through_dock(self):
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True)).widget
+        for tool in dock._tools_by_id.values():
+            if tool.group != "原稿处理":
+                continue
+            with self.subTest(tool=tool.name):
+                dock._on_click_tool(tool)
+                self.assertTrue(dock.wait_for_launches())
+                if tool.tool_id == "select_pad":
+                    self.assertNotIn(tool.tool_id, dock._open_windows)
+                    self.assertIn("18 个 PAD", dock.feedback_label.text())
+                    continue
+                self.assertIn(tool.tool_id, dock._open_windows, dock.feedback_label.text())
+                dialog = dock._open_windows[tool.tool_id].dialog
+                self.assertTrue(dialog.wait_for_idle())
+                self.assertIn(tool.name, dialog.windowTitle())
+                self.assertEqual(dialog.step_combo.currentText(), "orig")
+                dialog.close()
+
+    def test_dock_group_counts_and_order(self):
         from PyQt5.QtWidgets import QLabel
 
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
@@ -881,13 +900,11 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(list(widget._group_sections),
                          ["原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"])
 
-        # 空分组「原稿处理」保留组头、计数 0 与待接入占位，且默认可见
-        empty = widget._group_sections["原稿处理"]
-        self.assertEqual(empty["buttons"], [])
-        self.assertEqual(empty["count_lbl"].text(), "0")
-        labels = [label.text() for label in empty["items_host"].findChildren(QLabel)]
-        self.assertTrue(any("待接入" in text for text in labels), labels)
-        self.assertFalse(empty["card"].isHidden())
+        origin = widget._group_sections["原稿处理"]
+        self.assertEqual(origin["count_lbl"].text(), "9")
+        self.assertEqual(origin["buttons"][0][0].name, "一键整理原稿")
+        self.assertEqual(origin["buttons"][-1][0].name, "拷贝单片")
+        self.assertFalse(origin["card"].isHidden())
 
         # 「钻孔处理」已接入槽孔+2，不再是空分组
         drill = widget._group_sections["钻孔处理"]
@@ -1169,13 +1186,13 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(dock2.widget.feedback_label.isHidden())
         self.assertIn("预览执行成功", dock2.widget.feedback_label.text())
 
-    def test_line_check_defaults_to_all_whitelisted_layers(self):
+    def test_line_check_defaults_to_all_matrix_copper_layers(self):
         win = self._track(LineCheckWindow(_PreviewLineCheckService()))
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
         self.assertIn(module_version("line_check"), dlg.windowTitle())
         self.assertIn("valor_analysis_signal", dlg.help_badge.toolTip())
-        self.assertIn("GTL", dlg.layer_help_badge.toolTip())
+        self.assertIn("勾选层", dlg.layer_help_badge.toolTip())
         self.assertEqual(len(dlg._context.layers), 12)
         self.assertEqual(dlg._context.layers[0], "GTL")
         # 只读检查，默认全选
@@ -1239,6 +1256,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(located[0].kind, "spacing")
         self.assertEqual(located[0].place.layer, "gtl")
         self.assertIn("gtl", dlg.status_label.text())
+        dlg._on_toggle_layer("GTL")
+        self.assertFalse(dlg.btn_copy.isEnabled())
+        self.assertFalse(dlg.btn_view_width.isEnabled())
+        self.assertEqual(dlg.width_value.text(), "—")
 
     def test_line_check_prominent_alerts_for_empty_and_over_threshold(self):
         from xytd_cam.ui.contracts import LineCheckContext, LineCheckResult

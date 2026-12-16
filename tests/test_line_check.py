@@ -14,7 +14,6 @@ from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     CHECKLIST,
     ERF,
-    LINE_LAYER_WHITELIST,
     LineCheckService,
     build_params,
     line_layers,
@@ -44,7 +43,7 @@ class FakeGenesis(ChecklistFake):
             LayerMeta("GTL", "board", _SIGNAL, "top"),
             LayerMeta("GBL", "board", _SIGNAL, "bottom"),
             LayerMeta("L2", "board", _SIGNAL, "inner"),
-            LayerMeta("f01", "board", _SIGNAL, "inner"),
+            LayerMeta("f01", "board", "drill", "none"),
             LayerMeta("GKO", "board", "document", "none"),
             LayerMeta("drl", "board", "drill", "none"),
         ]
@@ -138,23 +137,27 @@ class FakeGenesis(ChecklistFake):
 
 
 class LineLayerFilterTests(unittest.TestCase):
-    def test_keeps_only_whitelisted_signal_layers_in_fixed_order(self):
+    def test_keeps_board_signal_layers_in_matrix_order(self):
         layers = (
             LayerMeta("L12", "board", _SIGNAL, "inner"),
             LayerMeta("gbl", "board", _SIGNAL, "bottom"),
-            LayerMeta("f01", "board", _SIGNAL, "inner"),
+            LayerMeta("f01", "board", "drill", "none"),
             LayerMeta("GKO", "board", "document", "none"),
             LayerMeta("drl", "board", "drill", "none"),
             LayerMeta("L2", "board", _SIGNAL, "inner"),
             LayerMeta("GTL", "board", _SIGNAL, "top"),
         )
-        self.assertEqual(line_layers(layers), ("GTL", "gbl", "L2"))
+        self.assertEqual(line_layers(layers), ("L12", "gbl", "L2", "GTL"))
 
-    def test_whitelist_covers_gtl_gbl_and_l2_to_l11(self):
-        self.assertEqual(LINE_LAYER_WHITELIST,
-                         ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"))
+    def test_matrix_type_and_context_take_precedence_over_layer_names(self):
+        layers = (LayerMeta("art01-top.art", "board", "signal", "top"),
+                  LayerMeta("custom", "board", "mixed", "inner"),
+                  LayerMeta("gbl", "misc", "signal", "bottom"),
+                  LayerMeta("gtl+++", "board", "signal", "top"),
+                  LayerMeta("xytd_df_58ad", "board", "signal", "top"))
+        self.assertEqual(line_layers(layers), ("art01-top.art", "custom"))
 
-    def test_non_signal_layer_with_whitelisted_name_is_skipped(self):
+    def test_non_signal_layer_with_standard_name_is_skipped(self):
         layers = (LayerMeta("GTL", "board", "document", "none"),)
         self.assertEqual(line_layers(layers), ())
 
@@ -584,13 +587,13 @@ class LineCheckServiceTests(unittest.TestCase):
         for key, screen in (*lc.SPACING_CATEGORY_KEYS, lc.WIDTH_CATEGORY_KEY):
             self.genesis.categories[key] = (screen, 0, "")
 
-    def test_load_context_lists_only_whitelisted_layers(self):
+    def test_load_context_lists_only_copper_layers(self):
         context = self.service.load_context()
         self.assertTrue(context.ready, context.error_message)
         self.assertEqual((context.job, context.step), ("JobX", "edit"))
         self.assertEqual(context.layers, ("GTL", "GBL", "L2"))
 
-    def test_load_context_reports_live_empty_layers_in_whitelist_order(self):
+    def test_load_context_reports_live_empty_layers_in_matrix_order(self):
         self.genesis.layer_features = {"GTL": "", "GBL": "# #L 0 0 1 1 r10 P\n", "L2": "#P 1 2 r100 P"}
         context = self.service.load_context()
         self.assertTrue(context.ready, context.error_message)
@@ -641,7 +644,7 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertEqual(self.genesis.commands[0], ("do_info_text", {
             "args": "-t layer -e JobX/EDIT/GTL -d FEATURES", "units": "inch",
         }))
-        self.assertEqual(self.genesis.commands[3], ("open_step", {"job": "JobX", "step": "EDIT"}))
+        self.assertEqual(self.genesis.commands[2], ("open_step", {"job": "JobX", "step": "EDIT"}))
         self.assertLess(self._names().index("open_step"), self._names().index("chklist_single"))
         self.assertEqual(result.spacing_place, LineCheckPlace("Circuit to Line", "gtl", "3.1466", "199.1445",
                                                               job="JobX", step="EDIT", size_mm="0.095",
@@ -658,11 +661,11 @@ class LineCheckServiceTests(unittest.TestCase):
                 self.assertTrue(result.ok, result.message)
                 self.assertIn(("open_step", {"job": expected[0], "step": expected[1]}), self.genesis.commands)
 
-    def test_load_context_reports_missing_whitelisted_layers(self):
-        self.genesis.layers = [LayerMeta("f01", "board", _SIGNAL, "inner")]
+    def test_load_context_reports_missing_copper_layers(self):
+        self.genesis.layers = [LayerMeta("f01", "board", "drill", "none")]
         context = self.service.load_context()
         self.assertFalse(context.ready)
-        self.assertIn("GTL / GBL / L2~L11", context.error_message)
+        self.assertIn("没有可检查的线路层", context.error_message)
 
     def test_run_command_order_matches_recording(self):
         self.genesis.report_text = "Spacing 6.0\nWidth 4.0\n"
@@ -770,6 +773,26 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertEqual(commands["chklist_close"], {"mode": "hide", "chklist": CHECKLIST})
         self.assertEqual(names.count("units"), 2, "切 mm 与恢复各一次")
 
+    def test_origin_role_and_manual_step(self):
+        service = LineCheckService(self.genesis, origin=True)
+        self.genesis.steps = ("NET", "PCS")
+        self.assertEqual(service.load_context().step, "NET")
+        self.assertEqual(self.service.load_context().step, "PCS")
+        self.genesis.steps = ("custom", "PCS")
+        self.assertEqual(service.load_context().step, "")
+        self.assertFalse(service.load_context().ready)
+        self.assertEqual(service.load_context("custom").step, "custom")
+
+    def test_ui_request_rejects_new_job_before_check(self):
+        request = LineCheckRequest("jobY", "orig", ("GTL",), check_job=True)
+        self.assertFalse(self.service.run(request).ok)
+        self.assertNotIn("open_step", self._names())
+
+    def test_preserves_unrelated_layers_added_during_analysis(self):
+        self.genesis.temp_layers = ("GTL+++", "operator", "L2+++", "xytd_bk_abcdef01")
+        self.assertTrue(self.service.run(self.request).ok)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+
     def test_run_cleans_up_temp_layers_created_by_check(self):
         self.genesis.temp_layers = ("GTL+++",)
         self.genesis.report_text = "Spacing 6.0\n"
@@ -777,7 +800,7 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.genesis.deleted, ["GTL+++"])
 
-    def test_run_rejects_layer_outside_whitelist(self):
+    def test_run_rejects_layer_outside_copper_layers(self):
         result = self.service.run(LineCheckRequest("JobX", "edit", ("f01",)))
         self.assertFalse(result.ok)
         self.assertIn("不存在可检查的线路层", result.message)
@@ -918,11 +941,11 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertIn("空层无图元（gbl）", result.warning_banner)
         features_path.assert_not_called()
         self.assertEqual(
-            self.genesis.commands[:3],
+            self.genesis.commands[:2],
             [("do_info_text", {"args": f"-t layer -e JobX/edit/{layer} -d FEATURES", "units": "inch"})
-             for layer in ("GTL", "gbl", "L2")],
+             for layer in ("GTL", "gbl")],
         )
-        self.assertEqual(self._names().count("do_info_text"), 3)
+        self.assertEqual(self._names().count("do_info_text"), 2)
         self.assertTrue({"feat_hist_open", "feat_hist_close"}.isdisjoint(self._names()))
 
     def test_run_skips_checklist_when_all_selected_layers_are_empty(self):
@@ -933,7 +956,7 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertEqual((result.min_spacing, result.min_width, result.spacing_threshold_mm), ("", "", ""))
         self.assertEqual(result.warning_level, "danger")
         self.assertIn("所选线路层均为空层（GTL、GBL）", result.warning_banner)
-        self.assertEqual(self._names(), ["do_info_text"] * 3)
+        self.assertEqual(self._names(), ["do_info_text"] * 2)
 
     def test_run_reports_pads_and_surfaces_without_traces(self):
         self.genesis.layer_features = {"GTL": "#P 1 2 r100 P 0", "GBL": "", "L2": "#S P 0\n#T 0 0 std P"}
@@ -1023,8 +1046,8 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertTrue({"chklist_res_sel_category", "chklist_res_snapshot"}.isdisjoint(self._names()))
         self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "close")
 
-    def test_run_takes_width_from_dcode_across_all_line_layers(self):
-        """最小线宽取全部线路层的 D 码最小值（未勾选的 L2 也要参与）。"""
+    def test_run_takes_width_from_dcode_only_on_selected_layers(self):
+        """未勾选的 L2 线宽更小，只在勾选后参与。"""
         widths = {"GTL": ("$0 r2.754\nL 0 0 1 1 0 P 0\n" * 3), "L2": "$0 r2.36\nL 0 0 1 1 0 P 0\n",
                   "GBL": "$0 r4.334\nL 0 0 1 1 0 P 0\n"}
         with patch.object(lc, "layer_features_path",
@@ -1032,8 +1055,13 @@ class LineCheckServiceTests(unittest.TestCase):
             result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.min_spacing, "0.095")
-        self.assertEqual((result.min_width, result.min_width_count), ("0.060", 1), "L2 的 r2.36 最小")
-        self.assertIn("全部线路层（GTL、GBL、L2）", result.message)
+        self.assertEqual((result.min_width, result.min_width_count), ("0.070", 3))
+        self.assertIn("所选线路层（GTL、GBL）", result.message)
+        self.assertIn("r2.754（GTL）", result.message)
+        with patch.object(lc, "layer_features_path",
+                          side_effect=lambda _job, _step, layer: self._features_file(widths[layer])):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL", "GBL", "L2")))
+        self.assertEqual((result.min_width, result.min_width_count), ("0.060", 1))
         self.assertIn("r2.36（L2）", result.message)
 
     def test_run_prefers_dcode_over_result_window_width(self):

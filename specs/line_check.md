@@ -5,9 +5,9 @@
 
 ## 1. 可选层范围
 
-- 固定白名单：`GTL`、`GBL`、`L2` … `L11`（顺序即显示顺序），**其他层不显示**。
-- 同时要求矩阵 `layer_type` 为 `signal` 或 `mixed`；层名大小写不敏感，但回传用矩阵里的真实层名。
-- 默认全选（只读检查无风险，与「删除重孔」默认全不勾相反）。
+- 原稿分析和单只检查共用此服务，分别优先匹配原稿和单片角色。未命中时手动指定 Step。
+- 按矩阵顺序列出板内（`context=board`）信号层及混合层，排除内部临时层和以 `+++` 结尾的辅助层。
+- 默认全选，线宽、线距和定位均限勾选范围。
 
 ## 2. 命令序列（逐条对齐录制）
 
@@ -18,7 +18,7 @@ COM chklist_cupd,chklist=valor_analysis_signal,nact=1,params=((pp_layer=GTL;GBL;
 COM chklist_run,chklist=valor_analysis_signal,nact=1,area=profile
 # 必须先 res_show 打开结果窗口，结果才处于可读状态
 COM chklist_res_show,chklist=valor_analysis_signal,nact=1,x=0,y=0,w=0,h=0
-# 逐层取 D 码（打开直方图 → 读 features → 关掉；**全部线路层**，不只勾选的层）
+# 逐层取 D 码（打开直方图 → 读 features → 关掉；仅勾选层）
 COM feat_hist_open,layer=<层>,type=features
 COM feat_hist_close,layer=<层>,type=features
 # 取线距：先导分类清单，再逐分类取第一处测量
@@ -37,7 +37,7 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 要点：
 
 1. **`params` 必须整体再套一层外层括号**（`((pp_layer=…)…(pp_sm_spacing=No))`）。少这层 Genesis 返回 `58010`，见 `genesis_pitfalls.md` 第 14 条。
-2. **`pp_layer` 用层名分号列表**：Genesis 层过滤器语法允许 `comp;sold;il1;il2` 直接列层名，比 `.type=signal&context=board&side=top|bottom` 更精确——后者会把不在白名单里的 signal 层也查了。
+2. **`pp_layer` 用层名分号列表**：Genesis 层过滤器语法允许 `comp;sold;il1;il2` 直接列层名，比 `.type=signal&context=board&side=top|bottom` 更精确——后者会把未勾选的 signal 层也查了。
 3. `chklist_run` 的 `area` 用录制里的 `profile`（现场旧脚本 `CheckSig.csh` 用的是 `global`，本次以录制为准）。
 4. `chklist_single` 用 `show=no`：参数窗口不弹，结果窗口由 `chklist_res_show` 弹出。
 
@@ -86,10 +86,10 @@ Genesis 返错后会关管道，连环发命令只会全失败。
 
 报告格式随 Genesis 版本差异较大，解析不到时保留原始报告文本并在界面提示人工确认，不阻断检查本身。
 
-### 3.2 最小线宽：全部线路层的 D 码最小值（首选）
+### 3.2 最小线宽：所选线路层的 D 码最小值（首选）
 
-口径（现场 2026-12-13 定稿）：**最小线宽取全部线路层特征直方图 Lines List 的最小 D 码，跨层取最小**。
-勾选只决定 DFM 检查范围，不限制线宽取数范围（`width_layers` 恒为 `line_layers(job)`）。
+当前口径：**最小线宽取所选线路层特征直方图 Lines List 的最小 D 码，跨层取最小**。
+未勾选的内层即使有更小线宽，也不参与本轮统计。
 
 实测 `2p43217a0`/`edit`：
 

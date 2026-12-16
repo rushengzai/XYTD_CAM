@@ -1,26 +1,27 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-面向闭源单线程桌面宿主 **Genesis 2000** 的**进程外自动化控制平面（Out-of-Process Control Plane）**与**绞杀者迁移平台（Strangler Fig Platform）**，集成 16 个核心工艺模块、单文件图形化安装包与独立 **Trace Artifact** 需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
+面向闭源单线程桌面宿主 **Genesis 2000** 的**进程外自动化控制平面（Out-of-Process Control Plane）**与**绞杀者迁移平台（Strangler Fig Platform）**，集成 25 个工艺入口、单文件图形化安装包与独立 **Trace Artifact** 需求采集器，原生兼容 **Windows 7 64 位 / Windows 10 / Windows 11**。
 
 ---
 
-## 1. 当前状态与交付总览（V2.71）
+## 1. 当前状态与交付总览（V2.72 开发版）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V2.71`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.6`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V2.72`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.6`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **小改动发版规则** | 修复缺陷、微调界面或调整工艺参数时，套件及有改动的模块各自按十进制递增 **0.01**，保留两位小数。例如套件 V2.7 → V2.71 → V2.72，未改动的模块和采集器沿用原版本。 |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
-| **核心功能模块** | **16 个核心模块**（6 大制程分组：**原稿处理** 0 项占位、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.71.exe`（UAC 提权、自动探测 Genesis 根目录、可选 Step 命名习惯预设、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **核心功能模块** | **25 个工具入口**（6 大制程分组：**原稿处理** 9 项、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
+| **分发安装包** | 开发版构建目标 `dist/XYTD_CAM_Setup_V2.72.exe`（UAC 提权、自动探测 Genesis 根目录、可选 Step 命名习惯预设、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.6.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
-| **门禁与测试** | `tests/` 共 **637 项单元测试全绿** + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
+| **门禁与测试** | `tests/` 使用 Python 3.8 执行全量单元测试 + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
 
 ### 版本变更记录
 
 | 版本 | 日期 | 主要变更 |
 | :--- | :--- | :--- |
+| **V2.72** | 开发中 | 新增原稿处理九个入口。原稿和单只检查共用 `line_check` V1.16，线宽与线距仅统计勾选层。待 Genesis 实机验收。请在测试料号验证归零和 Profile 同步、多外框选区、断点续作、焊盘铜面差异定位和回滚，再合入主分支。 |
 | **V2.71** | 2026-12-15 | **槽孔+2**（`slot_add_one` `V1.51`）每次将所选层的槽孔刀径增加 2 µm，保留成品孔径、圆孔刀、冲突拦截和写后复核。 |
 | **V2.7** | 2026-12-15 | **沉淀统一界面布局与交互直觉准则（[design.md](design.md) §4–§5）+ 全站两批次 16 窗体视觉与交互重构（`add_mark_smt` → `V1.10`、`stretch_edge` → `V1.7`、`line_check` → `V1.15`、`align_frame` → `V1.12`、`output_gerber` → `V2.4`、`makedwg` → `V1.13`、`fengbian_2l/4l` → `V1.7`、`gold_area` → `V1.14`、`slot_add_one` → `V1.5`、`endhole` → `V1.10`、`output_drl` → `V1.13`、`output_dxf` → `V1.14`、`output_tgz` → `V1.7`、`RECORDER_VERSION` → `V1.6`；未改动的 `delete_dup_hole` `V1.7` 与 `netlist_compare` `V1.5` 保持原版不变）**：<br>1. **设计规范升级与底栏防撑宽（[design.md](design.md)、[base_dialog.py](src/xytd_cam/ui/base_dialog.py)）**：新增空间几何直觉优先、接近性聚合、零嵌套卡片（`14 → 10 → 6` 同心圆角）、控件语义解耦与暗夜 `brand_fg` 对比度红线；统一底栏 `status_label` 截断防撑宽；<br>2. **第一批 5 大核心工艺窗体重构**：[add_mark_smt_window.py](src/xytd_cam/ui/add_mark_smt_window.py)（`QPainter` 等比板框空间蓝图 + 2×2 坐标矩阵 + 2 列层芯片零滚动）、[stretch_edge_window.py](src/xytd_cam/ui/stretch_edge_window.py)（十字可点击四边画布 + 自动吸附带 + `SegmentedControl`）、[line_check_window.py](src/xytd_cam/ui/line_check_window.py)（三位一体同心内圆角仪表卡 + `brand_fg` 主值 + 折叠报告摘要）、[align_frame_window.py](src/xytd_cam/ui/align_frame_window.py)（高度契合视差标尺图 + 置顶 `StatusBanner` + 父子折叠规格联动）、[output_gerber_window.py](src/xytd_cam/ui/output_gerber_window.py)（顶栏热刷新 + `LayerSelectCard` 零重建筛选 + 单层涨缩 `×` 芯片 + 两行呼吸涨缩按钮）；<br>3. **第二批全站规范与暗夜主题收口（11 窗体）**：[dock_window.py](src/xytd_cam/ui/dock_window.py) 与 [installer_window.py](src/xytd_cam/ui/installer_window.py) 将 Step 命名预设升级为 `SegmentedControl`，侧栏图标扩至 `28×28` 并收拢空分组占位；[recorder_window.py](src/xytd_cam/ui/recorder_window.py) 仅录制中展开「记一笔」并在监控区回显时间轴备注；[gold_area_window.py](src/xytd_cam/ui/gold_area_window.py) 改用 `brand_fg` 主值并新增 `GTL/CT`、`GBL/CB` 单/双面状态芯片条；[slot_add_one_window.py](src/xytd_cam/ui/slot_add_one_window.py) 解耦点勾选与点行预览并补齐深色箭头刷新；[endhole_window.py](src/xytd_cam/ui/endhole_window.py) 钻孔单选行改用单选圆点并在右卡新增 `QPainter` 尾孔排布示意图；[makedwg_window.py](src/xytd_cam/ui/makedwg_window.py) 收敛两阶段唯一主操作重心至底栏消除双绿色按钮冲突；[fengbian_window.py](src/xytd_cam/ui/fengbian_window.py) 与 [output_drl_window.py](src/xytd_cam/ui/output_drl_window.py) / [output_dxf_window.py](src/xytd_cam/ui/output_dxf_window.py) / [output_tgz_window.py](src/xytd_cam/ui/output_tgz_window.py) 全面补齐顶栏热刷新、双主题收口、移除无效 `line-height` 并以 `不可撤销` 徽标 + `?` 提示取代常驻多行说明；<br>4. 批量拉边窗口随可见内容调整最小尺寸，避免贴边范围和参考图层被压扁。GBR、DXF 和钻带的涨缩尾缀前统一使用一个空格。钻带输出新增 X+1/Y+4、X+2/Y+5 两组涨缩预设。全量 **637 项单测**与发布门禁全绿。 |
 | **V2.6** | 2026-12-15 | **统一 4 语义角色 Step 命名识别体系 + 跑单体图自适应紧凑排版与标准 A0 矢量图框 + DXF 轮廓与无损删重线重孔融合（`makedwg` → `V1.12`、`netlist_compare` → `V1.5`、`add_mark_smt` → `V1.9`、`align_frame` → `V1.11`、`gold_area` → `V1.13`、`output_dxf` → `V1.13`、`output_gerber` → `V2.3`、`output_drl` → `V1.12`；其余模块与采集器保持原版不变）**：<br>1. **语义角色配置与安全匹配引擎（[step_naming.py](src/xytd_cam/core/step_naming.py)）**：抽象 `orig`/`edit`/`set`/`pnl` 4 语义角色，内置两套预设（`orig_edit` / `net_pcs`）与精简兼容别名（`orig/net`、`edit/pcs`、`set`、`pnl/panel`）；遵循「个人主名 → 个人扩展别名 → 内置兼容别名」精确匹配优先 + 安全分隔变体（`pnl1`/`pnl-2`/`pcs_a` 命中，杜绝 `offset`/`netlist` 误判与跨角色抢占）；采用 `%APPDATA%\XYTD_CAM\dock_prefs.json` ＞ `install_config.json` 分层持久化，规避 UAC 提权路径错位并实现 Dock 与独立 Runner 热更新共享；<br>2. **7 个业务模块全量去硬编码**：`netlist_compare` 自动识别原稿与单片并动态展示实际 Step 名；`output_drl` 前置删重孔升级为「关联单片 + 主拼板 + 当前导出 Step（去重）」，覆盖 `pcs` 及多拼板 `pnl-2`；`output_dxf` 按单片与拼板角色执行预处理；`output_gerber` 按角色自动加拼板前缀与预选网检 Step；`gold_area`/`align_frame`/`add_mark_smt` 同步改用角色判定与动态提示（`align_frame` 同步排除 `f01` 及 `drill` 类型钻孔层，不再对钻孔层执行顶边 `-FK` 文字打散）；<br>3. **工作台设置弹窗与安装器首屏预设（[dock_window.py](src/xytd_cam/ui/dock_window.py)、[installer_window.py](src/xytd_cam/ui/installer_window.py)）**：侧栏底栏新增矢量齿轮入口打开「Step 命名规范」弹窗（一键切预设、4 角色逗号别名编辑、恢复默认、保存即生效）；安装器首屏新增「Step 命名习惯」单选预设并支持重装自动回显；<br>4. **跑单体图分组同行拼接与原生高清 CAD 图框（[makedwg_frame.py](src/xytd_cam/core/makedwg_frame.py)、[makedwg.py](src/xytd_cam/modules/makedwg.py)、[makedwg_window.py](src/xytd_cam/ui/makedwg_window.py)）**：保留 10 大工艺分组顺序（同组不拆散），允许多个短分组同行拼接，按板子尺寸自适应计算标注间距并将净空区富余空间均匀分配给行列间距撑满图框（四边各留约 7% 余量）；生成阶段将纯净 1:1 单体图置于 `{step}-dwg`、极简参考框置于独立层 `{step}-dwg-frame` 同屏预览；导出阶段直接向 Genesis `AC1015` DXF 注入原生 `LWPOLYLINE` 粗框（等比物理宽 + 打印线宽双保险）、实心 `DONUT` 圆点、6 层经典配色与原生 TrueType 宋体 `TEXT`（`\U+XXXX` 防乱码、防溢出、高清打印可编辑），自动填入 `<料号>-单体图` 与当天日期；窗体新增「添加标准图框」开关与「图框设置」弹窗持久化绘图/审核/QAE/批准/版本/更改说明；<br>5. **DXF 输出无损删重线重孔融合（[output_dxf.py](src/xytd_cam/modules/output_dxf.py)、[output_dxf_window.py](src/xytd_cam/ui/output_dxf_window.py)）**：将 `valor_dfm_nflr`（删 `0..508 µm` 被覆盖线/弧）与 `valor_dfm_nfpr`（删重复/钻过 NPTH 孔）无损融入单一默认开启开关「轮廓与去重预处理」；仅作用于勾选要导出的层，全部在临时层上经 `isolated_layer_scope` + `pp_layer=.affected` 隔离执行（单片 `ROLE_EDIT` 顺序跑去重+转轮廓+熔合，拼板 `ROLE_PNL` 跑板边去重+转轮廓，单只无拼板照常导出），原层零修改，检查表非零即中止并按矩阵差集彻底清理临时层；<br>6. **免打包真机热调试模式（[app_runner.py](src/xytd_cam/app_runner.py)、[rpc_bridge.py](src/xytd_cam/core/rpc_bridge.py)、[dev_dock.cmd](scripts/dev_dock.cmd)、[bind_dev_hotkey.py](scripts/bind_dev_hotkey.py)）**：新增开发态 `--dev-src` 源码直通加载（冻结正式版完全隔离零影响），支持通过 `scripts/bind_dev_hotkey.py` 绑定 `F11` 开发快捷键或运行 `scripts\dev_dock.cmd` 零打包直连本机 Genesis 实时调试最新前后端源码；全量 **633 项单测**与发布门禁全绿。 |
@@ -108,13 +109,22 @@
 
 ---
 
-## 2. 已落地功能清单（16 大模块）
+## 2. 已落地功能清单（25 个工具入口）
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
+| 原稿处理 | **一键整理原稿** | `prepare_origin` | **`V1.0`** | 归零、整理外形、建立 Profile，异常时暂停 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **图形归零点** | `zero_point` | **`V1.0`** | 以外形中心线左下角为原点，图形与 Profile 同步移动 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **整理外形** | `tidy_outline` | **`V1.0`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **建立 Profile** | `build_profile` | **`V1.0`** | 从外围闭合轮廓生成板边界 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **线路焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **选择 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **分析原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 检查原稿中勾选线路层的最小线宽和最小线距 | [实现](src/xytd_cam/modules/line_check.py) |
+| 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **拷贝单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.13`** | 默认 0 选中、顶栏支持切换 STEP 与一键刷新，两阶段唯一主操作重心收敛至底栏（生成后自动切换主按钮为「导出为 DWG」）；保留 10 大工艺分组顺序允许短组同行拼接并自动撑满图框；生成阶段输出纯净 1:1 `<STEP>-dwg` 与独立参考框 `<STEP>-dwg-frame` 同屏微调，导出阶段原生注入 `AC1015` 粗 `LWPOLYLINE` 图框、实心 `DONUT` 圆点、6 层配色与 TrueType 宋体 `TEXT`（高清打印可编辑、自动填 `<料号>-单体图` 与当天日期），并自动归档至 `<版本>\DWG` | [makedwg.md](specs/makedwg.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 非模态读取当前工作层预选闭合线段框（支持顶栏一键刷新重拉新选区）；`QPainter` 十字方位可点击矩形画布 + 自动贴边容差感知带 + `SegmentedControl` 参考对象切换，免保存实时读取异形 `Profile` 或参考层最边缘，经 `isolated_layer_scope` 保留预选并还原现场，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单只处理 | **线宽线距检查** | `line_check` | **`V1.15`** | 显式绑定顶栏所选 STEP 只读执行（杜绝 `edit`/`pnl` 错位）；可选层固定为 GTL / GBL / L2~L11（自动标记 `空层`）；三位一体同心内圆角交互仪表卡（大号 `brand_fg` 数值 + 命中层徽章 + 来源 + 底部直达「Genesis 定位」按钮）+ 折叠报告摘要；使用 FEAT_HIST 和 SYMS_HIST 统计最小线宽，线距默认 `0.254 mm`、无检出放大至 `0.508 mm`（20 mil）复测，关窗自动卸载清理 | [line_check.md](specs/line_check.md) |
+| 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 显式绑定顶栏所选 STEP 只读执行（杜绝 `edit`/`pnl` 错位）；按矩阵识别板内信号层及混合层，线宽、线距只取勾选层（自动标记 `空层`）；三位一体同心内圆角交互仪表卡（大号 `brand_fg` 数值 + 命中层徽章 + 来源 + 底部直达「Genesis 定位」按钮）+ 折叠报告摘要；使用 FEAT_HIST 和 SYMS_HIST 统计最小线宽，线距默认 `0.254 mm`、无检出放大至 `0.508 mm`（20 mil）复测，关窗自动卸载清理 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 使用纯原生 Genesis COM 命令（零外部脚本与多余单位切换依赖）自动识别原稿与单片（如 `orig ↔ edit` 或 `net ↔ pcs`）并打开 Genesis Netlist Compare 窗口展示结果；有 `gko` 时自动置 `misc`、无 `gko` 自动跳过；紧凑只读就绪徽标与缺 Step 拦截 | [netlist_compare.md](specs/netlist_compare.md) |
 | 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.51`** | 左侧独立勾选框与行主体点击预览解耦（当前预览行高亮，暗夜 `brand_fg` 变换箭头，复用 `tools_by_layer` 预取缓存零重复 RPC）；只把 `shape=slot` 的槽孔刀 `drill_size` 增加 2 µm（`finish_size` 与其它属性原样保留，层置 `slots=yes`），圆孔刀不动；撞车即整体中止并写后复核，口径折入 `?` 悬浮提示 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 列当前料号全部钻孔层（矩阵 `layer_type=drill`）并**逐层勾选**参与范围（**默认全不勾**，需显式指定）、二次确认；驱动 DFM 检查表 `valor_dfm_nfpr` 删除重复孔，结束后关闭检查表、通过 `preserve_editor_state` 还原显示/工作/影响层并删除 `+++` 临时层，零残留、不可撤销 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
@@ -172,11 +182,11 @@ D:\XYTD_CAM/
 ├── src/xytd_cam/
 │   ├── app_{dock,runner,installer,recorder}.py  # 4 个可执行入口
 │   ├── core/                          # genesis_client / gateway_client / rpc_codec / rpc_bridge / export_sorter / step_naming / logging_utils
-│   ├── modules/                       # 16 个工艺服务 + dock / installer / recorder（零 GUI 后端）
+│   ├── modules/                       # 工艺服务 + dock / installer / recorder（零 GUI 后端）
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / preview / 18 个窗体
 ├── tests/                             # 29 组自动化测试（共 635 项用例）
 └── dist/
-    ├── XYTD_CAM_Setup_V2.71.exe       # 单文件分发安装包
+    ├── XYTD_CAM_Setup_V2.72.exe       # 单文件分发安装包
     ├── XYTD_Recorder_V1.6.exe         # 独立免安装 Trace 采集器
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -240,13 +250,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V2.71.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V2.72.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，选择 Step 命名习惯（`ORIG / EDIT / SET / PNL` 或 `NET / PCS / SET / PNL`），点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台（底栏齿轮入口可随时自定义 Step 命名映射）。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V2.71.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V2.72.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

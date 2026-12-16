@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
-from typing import BinaryIO, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
+from typing import BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
 from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
 from xytd_cam.ui.contracts import LayerMeta
@@ -368,6 +368,7 @@ class GenesisCommunicationError(RuntimeError):
 
 class GenesisClient:
     _editor_restore_pending: Optional[bool] = None
+    _restore_guard: Optional[Callable[[], None]] = None
 
     def __init__(self, transport: GenesisTransport | None = None, *,
                  host: str | None = None, port: int = 56753, allow_remote: bool = False,
@@ -465,6 +466,14 @@ class GenesisClient:
         pending = tuple(commands)
         if not pending:
             return
+        if self._restore_guard is not None:
+            try:
+                self._restore_guard()
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._editor_restore_pending = False
+                if errors is not None:
+                    errors.append(f"跳过{action}，无法确认原编辑页面：{exc}")
+                return
         vof_active = False
         disconnected = False
         try:
@@ -507,7 +516,8 @@ class GenesisClient:
                         self._editor_restore_pending = False
 
     @contextmanager
-    def preserve_editor_state(self, errors: Optional[List[str]] = None) -> Iterator[None]:
+    def preserve_editor_state(self, errors: Optional[List[str]] = None, *,
+                              guard: Optional[Callable[[], None]] = None) -> Iterator[None]:
         """保存显示层、工作层和影响层，退出时尽力还原。"""
         orig_work, orig_affected = self.get_editor_layer_state()
         orig_displayed = self.get_displayed_layers()
@@ -515,6 +525,7 @@ class GenesisClient:
         outermost = self._editor_restore_pending is None
         if outermost:
             self._editor_restore_pending = True
+            self._restore_guard = guard
         try:
             yield
         finally:
@@ -539,6 +550,7 @@ class GenesisClient:
             finally:
                 if outermost:
                     self._editor_restore_pending = None
+                    self._restore_guard = None
 
     @contextmanager
     def isolated_layer_scope(self, layers: Union[str, Sequence[str]], *, work_layer: Optional[str] = None,
@@ -773,10 +785,12 @@ class GenesisClient:
     def mouse(self, text: str) -> tuple[str, str, str]:
         return self._interactive("MOUSE", text)
 
-    def get_active_context(self) -> Tuple[str, str]:
-        """获取当前工单和 Step：环境变量优先，其次 display_get_conf，再用活跃日志纠偏。"""
+    def get_active_context(self, *, live: bool = False) -> Tuple[str, str]:
+        """读当前工单和 Step。写入前的 live 校验只信任当前编辑页面，忽略环境和历史日志。"""
         job = (os.getenv("JOB") or os.getenv("job") or "").strip()
         step = (os.getenv("STEP") or os.getenv("step") or "").strip()
+        if live:
+            job = step = ""
         if job and step:
             return job, step
 
@@ -798,7 +812,7 @@ class GenesisClient:
         conf_job = settings.get("job", "")
         conf_step = settings.get("step", "")
 
-        if self._log_dirs:
+        if self._log_dirs and not live:
             log_pair = self._detect_active_step_from_logs()
             if log_pair is not None and log_pair != (conf_job, conf_step):
                 log_job, log_step = log_pair

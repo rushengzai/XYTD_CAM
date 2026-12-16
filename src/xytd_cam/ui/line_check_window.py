@@ -50,10 +50,10 @@ __all__ = [
 _RULE_TOOLTIP = (
     "按顶栏选定 STEP 显式绑定并只读执行信号层分析检查表 valor_analysis_signal（ERF：Outer (Mils)）：\n"
     "• 最小线距：默认按 0.254 mm 阈值取五类不同网络间距最小值；若非空层无检出则自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测；\n"
-    "• 最小线宽：实时读取 Genesis 内存图元（免存盘），取全部线路层的最小 D 码；\n"
+    "• 最小线宽：实时读取 Genesis 内存图元（免存盘），取所选线路层的最小 D 码；\n"
     "• 点击指标卡底部定位按钮自动绑定结果所属 STEP、隔离该线路层并用原生高亮与自适应视野定位（关闭窗体时自动卸载清理，不改动任何图元）。"
 )
-_LAYER_TOOLTIP = "仅显示现场口径线路层：GTL、GBL、L2~L11；空层自动标记。"
+_LAYER_TOOLTIP = "按矩阵识别板内信号层与混合层，线宽和线距均只统计勾选层。"
 
 
 class _LineLayerRow(LayerSelectRow):
@@ -90,10 +90,12 @@ class LineCheckWindow(BaseToolDialog):
         service: Any,
         context: Optional[LineCheckContext] = None,
         parent: Optional[QWidget] = None,
+        *, origin: bool = False,
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("线宽线距检查", parent, version=module_version("line_check"))
+        self._tool_title = "分析原稿线宽线距" if origin else "线宽线距检查"
+        super().__init__(self._tool_title, parent, version=module_version("analyze_width_spacing" if origin else "line_check"))
         self._service = service
         self._context = resolved_context
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
@@ -122,7 +124,7 @@ class LineCheckWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "线宽线距检查",
+            self._tool_title,
             "DFM · mm",
             self._context.job,
             step=self._context.step,
@@ -130,6 +132,10 @@ class LineCheckWindow(BaseToolDialog):
             on_step_changed=self._on_step_changed,
             on_refresh=self._on_refresh,
         )
+        if not self._context.step and self.step_combo is not None:
+            self.step_combo.blockSignals(True)
+            self.step_combo.setCurrentIndex(-1)
+            self.step_combo.blockSignals(False)
         root.addWidget(header)
 
         body = QHBoxLayout()
@@ -152,7 +158,7 @@ class LineCheckWindow(BaseToolDialog):
             self,
             "参与检查的线路层",
             (("全选", self._select_all), ("清空", self._clear_selection)),
-            empty="当前料号没有 GTL / GBL / L2~L11 线路层",
+            empty="当前料号没有可检查的线路层",
             help_text=_LAYER_TOOLTIP,
         )
         self.layer_help_badge = card.help_badge
@@ -273,6 +279,8 @@ class LineCheckWindow(BaseToolDialog):
         title_lbl.setProperty("role", "secondary")
         layer_badge = QLabel("—", box)
         layer_badge.setProperty("badge", "monoNeutral")
+        layer_badge.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        layer_badge.setMaximumWidth(140)
         layer_badge.setToolTip("暂未命中线路层")
         header_row.addWidget(title_lbl)
         header_row.addStretch(1)
@@ -324,7 +332,7 @@ class LineCheckWindow(BaseToolDialog):
     @staticmethod
     def _set_layer_badge(badge: QLabel, layer: str) -> None:
         text = (layer or "").strip()
-        badge.setText(text or "—")
+        badge.setText(badge.fontMetrics().elidedText(text, Qt.ElideMiddle, 112) or "—")
         badge.setProperty("badge", "brand" if text else "monoNeutral")
         badge.setToolTip(f"命中线路层：{text}" if text else "暂未命中线路层")
         badge.style().unpolish(badge)
@@ -387,7 +395,24 @@ class LineCheckWindow(BaseToolDialog):
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
 
+    def _invalidate_results(self):
+        self._last_result = None
+        self.btn_copy.setEnabled(False)
+        self.detail_label.setText("尚未检查")
+        self._spacing_tone = self._width_tone = "normal"
+        for kind in ("spacing", "width"):
+            getattr(self, kind + "_value").setText("—")
+            getattr(self, kind + "_count").setText("等待检查…")
+            self._set_layer_badge(getattr(self, "_" + kind + "_layer_badge"), "")
+            place = getattr(self, kind + "_place")
+            place.setText("等待检查…")
+            place.setToolTip("")
+            getattr(self, "btn_view_" + kind).setEnabled(False)
+        self._apply_theme_styles()
+
     def _refresh_summary(self) -> None:
+        if self._last_result is not None and self._last_result.layers != self._selected_layers():
+            self._invalidate_results()
         total = len(self._context.layers)
         picked = len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
@@ -429,8 +454,16 @@ class LineCheckWindow(BaseToolDialog):
         self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
+        previous_job = self._context.job
+
         def _on_loaded(_context: LineCheckContext) -> None:
-            self._last_result = None
+            if _context.job != previous_job:
+                self._selected = set(_context.layers)
+            if not _context.step and self.step_combo is not None:
+                self.step_combo.blockSignals(True)
+                self.step_combo.setCurrentIndex(-1)
+                self.step_combo.blockSignals(False)
+            self._invalidate_results()
             self._rebuild_layer_list()
             self._refresh_summary()
             self._sync_context_alert()
@@ -445,12 +478,13 @@ class LineCheckWindow(BaseToolDialog):
             QMessageBox.warning(self, "未选择线路层", "请至少勾选一个要检查的线路层。")
             return
         step = self._current_step()
-        request = LineCheckRequest(job=self._context.job, step=step, layers=layers)
+        request = LineCheckRequest(job=self._context.job, step=step, layers=layers, check_job=True)
+        self._invalidate_results()
         self._set_busy(True, f"正在检查 {len(layers)} 个线路层…")
 
         def _on_ok(result: LineCheckResult) -> None:
             self._set_busy(False, "")
-            self._last_result = result
+            self._last_result = result if result.ok else None
             if not result.ok:
                 self._cached_results_target = None
                 self.status_label.setText((result.message or "检查失败").splitlines()[0])
