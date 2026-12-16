@@ -7,10 +7,10 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-if not getattr(sys, "frozen", False):
-    _local = Path(__file__).resolve().parents[3] / ".line_deps"
-    if _local.is_dir() and str(_local) not in sys.path:
-        sys.path.append(str(_local))
+# 开发版由冻结的 Runner 通过 --dev-src 加载这里的源码，同样需要项目内依赖目录。
+_local = Path(__file__).resolve().parents[3] / ".line_deps"
+if _local.is_dir() and str(_local) not in sys.path:
+    sys.path.append(str(_local))
 
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box

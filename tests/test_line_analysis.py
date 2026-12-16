@@ -1,4 +1,7 @@
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from xytd_cam.modules.line_analysis import Inspection, _vias
@@ -25,6 +28,24 @@ def result(run):
 
 
 class LineAnalysisTests(unittest.TestCase):
+    def test_frozen_dev_src_imports_local_shapely(self):
+        root = Path(__file__).resolve().parents[1]
+        deps = root / ".line_deps"
+        if not deps.is_dir():
+            self.skipTest(".line_deps 未安装")
+        script = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(root / 'src')!r})\n"
+            "sys.frozen = True\n"
+            "import xytd_cam.modules.line_geometry\n"
+            f"assert {str(deps)!r} in sys.path, sys.path\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", script],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_polarity_order_and_negative_plane(self):
         text = "#P 0 0 s100 P 0\n#P 0 0 s50 N 0\n#P 0 0 s10 P 0"
         top = build_layer("t", text)
