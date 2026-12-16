@@ -173,7 +173,7 @@ class OriginWindow(BaseToolDialog):
         else:
             info, layout = _card(self.body)
             row.addWidget(info, 5)
-            layout.addLayout(_heading("铜面对比", "在临时层转换并比较铜面，默认只接受零差异。"))
+            layout.addLayout(_heading("铜面对比", "铜面比较容差 0.03 mil，差异为零时可写回。"))
             self.diff = _label("等待检查", badge="count")
             layout.addWidget(self.diff, 0, Qt.AlignLeft)
             instruction = _label("先检查转换结果，再决定是否写回。")
@@ -346,8 +346,10 @@ class OriginWindow(BaseToolDialog):
         elif self.action == "construct_pads":
             if not self._preview or not self._preview.ok:
                 caption = "检查转换结果"
-            elif self._preview.requires_confirmation:
-                caption = "确认差异并写回"
+            elif self._preview.count or not self._preview.added_pads:
+                caption = "重新检查"
+            else:
+                caption = f"写回 {self._preview.added_pads} 个"
         elif self._geometry and (not self._preview or not self._preview.ok):
             caption = "重新检查并继续" if self._completed else "重新检查"
         self.btn_ok.setEnabled(bool(ready))
@@ -367,7 +369,12 @@ class OriginWindow(BaseToolDialog):
                 toggle.setToolTip("已完成" if done else "")
                 toggle._title.setText(_TITLES[stage][0] + ("  ✓ 已完成" if done else ""))
         if self.action == "construct_pads":
-            self.diff.setText(f"铜面差异  {result.count} 处" if result and result.ok else "等待检查")
+            if result and result.ok and result.added_pads:
+                self.diff.setText(f"新增 {result.added_pads} 个 PAD · 差异 {result.count} 处")
+            elif result and result.ok and not result.count:
+                self.diff.setText("无新增 PAD")
+            else:
+                self.diff.setText("等待检查")
         if self._geometry or self.action == "construct_pads":
             self._show_issue(result)
 
@@ -411,7 +418,8 @@ class OriginWindow(BaseToolDialog):
         req = self._request()
         if self._busy or self._reason(req):
             return
-        if not self._preview or not self._preview.ok:
+        if (not self._preview or not self._preview.ok
+                or (self.action == "construct_pads" and (self._preview.count or not self._preview.added_pads))):
             self._check(req, immediate=self.action in ("copy_edit", "delete_plus_layers"))
         else:
             self._write(req)
@@ -440,8 +448,6 @@ class OriginWindow(BaseToolDialog):
             if self.action == "delete_plus_layers":
                 detail = (f"将从整个料号删除 {len(req.layers)} 层，不可撤销。\n"
                           + "、".join(req.layers))
-            elif self.action == "construct_pads":
-                detail = f"检测到 {self._preview.count} 处铜面差异。已核对差异并接受写回？"
             else:
                 detail = self._preview.message + "\n确认执行此操作？"
             if QMessageBox.question(self, _TITLES[self.action][0], f"{req.job} / {req.step}\n{detail}",
@@ -464,7 +470,7 @@ class OriginWindow(BaseToolDialog):
         self._completed = result.completed
         self._display(result)
         if result.ok and self.action == "construct_pads":
-            self.diff.setText("已完成写回复核")
+            self.diff.setText(f"已写回 {result.added_pads} 个 PAD")
         self._blocked = self.action in ("copy_edit", "delete_plus_layers")
         self._set_busy(False, "请刷新料号后再操作" if self._blocked else
                        ("已完成" if result.ok else "请检查提示后再试"))

@@ -38,13 +38,19 @@ class RunnerDevSourceTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.src_dir = Path(tmp.name).resolve()
 
-    def run_runner(self, src_dir):
+    def run_runner(self, src_dir, *, prelude=""):
         return subprocess.run(
-            [sys.executable, "-c", "from xytd_cam import app_runner; raise SystemExit(app_runner.main())",
+            [sys.executable, "-c", prelude + "from xytd_cam import app_runner; raise SystemExit(app_runner.main())",
              "--dev-src", str(src_dir), "--self-check"],
             env={**os.environ, "PYTHONPATH": str(Path(app_runner.__file__).resolve().parents[1]), "PYTHONUTF8": "1"},
             capture_output=True, encoding="utf-8", timeout=15,
         )
+
+    def test_current_sources_load_without_secrets_in_legacy_runner(self):
+        src = Path(app_runner.__file__).resolve().parents[1]
+        result = self.run_runner(src, prelude="import sys; sys.modules['secrets'] = None; ")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "OK")
 
     def test_self_check_delegates_to_disk_after_package_has_been_imported(self):
         package = self.src_dir / "xytd_cam"

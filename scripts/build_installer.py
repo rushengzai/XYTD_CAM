@@ -59,10 +59,11 @@ ui = (
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare',
-           'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations')
+           'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
+           'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame')
 a = Analysis(
-    [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src)],
+    [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src), str(root / '.line_deps')],
     datas=assets, excludes=excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in ui]
                   + ['xytd_cam.modules.' + name for name in modules]
@@ -176,7 +177,7 @@ def _standalone(target):
     args = ["--onefile" if recorder else "--onedir", "--console" if runner else "--windowed"]
     if runner:
         from xytd_cam.ui.contracts import TOOL_SPECS
-        args += ["--exclude-module", "PyQt5"]
+        args += ["--exclude-module", "PyQt5", "--paths", str(ROOT / ".line_deps")]
         for module in sorted({spec.module for spec in TOOL_SPECS.values()}):
             args += ["--hidden-import", module]
     subprocess.run([

@@ -68,6 +68,37 @@ class GenesisTests(unittest.TestCase):
         self.transport = Mock()
         self.client = GenesisClient(self.transport)
 
+    def test_command_scope_keeps_pipe_open_for_cleanup_after_rejection(self):
+        self.transport.recv_line.side_effect = ["8007", "Field does not exist", "0", ""]
+        notes = []
+        with self.assertRaisesRegex(RuntimeError, "add_arc.*8007"):
+            with self.client.command_scope(notes):
+                try:
+                    self.client.checked_com("add_arc", clockwise="no")
+                finally:
+                    self.assertEqual(self.client.delete_layers_quietly(["temp"]), [])
+        self.assertEqual(notes, [])
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@VOF "), call("@%#%@COM add_arc,clockwise=no"),
+            call("@%#%@COM delete_layer,layer=temp"), call("@%#%@VON ")])
+
+    def test_command_scope_preserves_first_error_when_restore_fails(self):
+        self.transport.send_line.side_effect = [None, OSError("pipe")]
+        notes = []
+        with self.assertRaisesRegex(RuntimeError, "original"):
+            with self.client.command_scope(notes):
+                with self.client.command_scope(notes):
+                    raise RuntimeError("original")
+        self.assertIn("VON", notes[0])
+        self.assertFalse(self.client._command_scope_active)
+
+    def test_communication_failure_does_not_report_missing_editor(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            self.transport.send_line.side_effect = OSError("broken pipe")
+            with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+                with self.assertRaisesRegex(GenesisCommunicationError, "display_get_conf.*通信失败"):
+                    self.client.get_active_context(live=True)
+
     def test_list_layers_uses_one_matrix_read_when_sides_are_blank(self):
         with patch.object(self.client, "do_info", return_value={
             "gROWname": [" gtl ", "", "f01"], "gROWcontext": [" BOARD ", "", ""],

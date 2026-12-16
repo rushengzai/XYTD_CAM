@@ -1,8 +1,8 @@
 """原稿工具共用的工单校验、矩阵筛选及临时层命名。"""
 
 import hashlib
+import os
 import re
-import secrets
 from typing import Sequence, Tuple
 
 from xytd_cam.core.step_naming import (
@@ -28,7 +28,7 @@ def temporary_name(client, job: str, kind: str) -> str:
         raise ValueError("临时层用途无效。")
     names = {layer.name.casefold() for layer in client.list_layers(job)}
     for _ in range(16):
-        name = f"xytd_{kind}_{secrets.token_hex(4)}"
+        name = f"xytd_{kind}_{os.urandom(4).hex()}"
         if name not in names:
             return name
     raise RuntimeError("无法分配独立的临时层名称。")

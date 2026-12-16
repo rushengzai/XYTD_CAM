@@ -258,6 +258,16 @@ class LineCheckPlace:
         return f"{self.layer}  ({self.x}, {self.y}) mm"
 
 
+@dataclass(frozen=True)
+class LineFinding:
+    kind: str
+    category: str
+    place: LineCheckPlace
+    source: str
+    note: str = ""
+    count: int = 1
+
+
 LineCheckResult = _record("LineCheckResult",
     ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()), ("min_spacing", str, ""),
     ("min_spacing_count", int, 0), ("min_width", str, ""), ("min_width_count", int, 0), ("raw_text", str, ""),
@@ -266,6 +276,7 @@ LineCheckResult = _record("LineCheckResult",
     ("width_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
     ("empty_layers", "Tuple[str, ...]", ()), ("no_trace_layers", "Tuple[str, ...]", ()),
     ("spacing_threshold_mm", str, ""), ("warning_banner", str, ""), ("warning_level", str, ""),
+    ("findings", "Tuple[LineFinding, ...]", ()), ("states", "Tuple[str, ...]", ()),
 )
 LineCheckLocateRequest = _record("LineCheckLocateRequest",
     ("kind", str), ("place", LineCheckPlace, field(default_factory=LineCheckPlace)), ("index", int, 1),
@@ -445,6 +456,7 @@ class OriginResult:
     dx: float = 0.0
     dy: float = 0.0
     count: int = 0
+    added_pads: int = 0
 
 
 class ToolSpec(NamedTuple):

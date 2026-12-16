@@ -204,6 +204,24 @@ class CheckReleaseTests(unittest.TestCase):
         self.assertEqual(result.name, "code_guardrails")
         self.assertTrue(result.ok, result.detail)
 
+    def test_origin_commands_reject_invalid_e105_fields_values_and_unpacking(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            path = root / "src" / "origin_geometry.py"
+            path.parent.mkdir()
+            path.write_text(
+                'client.checked_com("add_arc", clockwise="no")\n'
+                'com("add_arc", direction="yes", xs=0,ys=0,xe=1,ye=1,xc=1,yc=0,'
+                'attributes="no",polarity="positive",symbol="r1")\n'
+                'com("compare_layers", tol=0)\n'
+                'com("sel_change_sym", **params)\n'
+                'com("sel_surf2outline", size=1)\n'
+                'com("unknown_command")\n', encoding="utf-8")
+            report = check_code_guardrails(root)
+            self.assertFalse(report.ok)
+            for expected in ("clockwise", "direction=cw/ccw", "0.03 mil", "**", "size", "unknown_command"):
+                self.assertIn(expected, report.detail)
+
     def test_code_guardrails_report_each_violation_with_location_and_fix(self):
         cases = (
             ("window.setAttribute(Qt.WA_TranslucentBackground)", "不透明窗体或 QPainterPath 裁剪"),

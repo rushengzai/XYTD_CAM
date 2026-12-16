@@ -367,6 +367,7 @@ class GenesisCommunicationError(RuntimeError):
 
 
 class GenesisClient:
+    _command_scope_active = False
     _editor_restore_pending: Optional[bool] = None
     _restore_guard: Optional[Callable[[], None]] = None
 
@@ -395,10 +396,32 @@ class GenesisClient:
         self._transport.send_line(f"@%#%@{kind} {payload}")
 
     def vof(self) -> None:
-        self._send("VOF")
+        if not self._command_scope_active:
+            self._send("VOF")
 
     def von(self) -> None:
-        self._send("VON")
+        if not self._command_scope_active:
+            self._send("VON")
+
+    @contextmanager
+    def command_scope(self, notes: List[str]) -> Iterator[None]:
+        """让非零状态交给 checked_com 处理，内层清理不得提前恢复 VON。"""
+        if self._command_scope_active:
+            yield
+            return
+        try:
+            self.vof()
+        except (OSError, RuntimeError) as exc:
+            raise GenesisCommunicationError(f"Genesis 通信失败，无法开启 VOF：{exc}") from exc
+        self._command_scope_active = True
+        try:
+            yield
+        finally:
+            self._command_scope_active = False
+            try:
+                self.von()
+            except (OSError, RuntimeError) as exc:
+                notes.append(f"Genesis 通信失败，无法恢复 VON：{exc}")
 
     def su_on(self) -> None:
         self._send("SU_ON")
@@ -425,19 +448,39 @@ class GenesisClient:
 
     @contextmanager
     def metric_units(self, errors: Optional[List[str]] = None) -> Iterator[None]:
-        original = self.get_units()
-        try:
-            if original != "mm":
-                self.checked_com("units", type="mm")
+        with self.working_units("mm", errors, verify=False):
             yield
+
+    @contextmanager
+    def working_units(self, target: str, errors: Optional[List[str]] = None, *,
+                      verify: bool = True) -> Iterator[None]:
+        """按当前编辑器单位嵌套切换，退出时恢复本次进入前的单位。"""
+        if target not in ("mm", "inch"):
+            raise ValueError("工作单位仅支持 mm 或 inch。")
+        original = self.get_units()
+        if verify and not original:
+            raise RuntimeError("无法读取 Genesis 当前单位，已停止操作。")
+        failed = True
+        try:
+            if original != target:
+                self.checked_com("units", type=target)
+                if verify and self.get_units() != target:
+                    raise RuntimeError(f"Genesis 未切换到 {target}，已停止操作。")
+            yield
+            failed = False
         finally:
-            if original == "inch":
-                try:
-                    self.checked_com("units", type="inch")
-                except RuntimeError as exc:
-                    logger.exception("恢复英寸单位失败")
-                    if errors is not None:
-                        errors.append(f"恢复英寸单位：{exc}")
+            try:
+                if original and (original != target or (verify and self.get_units() != original)):
+                    self.checked_com("units", type=original)
+                    if verify and self.get_units() != original:
+                        raise RuntimeError("回读单位不一致")
+            except (RuntimeError, OSError) as exc:
+                message = f"恢复 Genesis 单位 {original} 失败：{exc}"
+                logger.exception(message)
+                if not failed and verify:
+                    raise RuntimeError(message) from exc
+                if errors is not None:
+                    errors.append(message)
 
     def _query_editor_value(self, command: str) -> str:
         try:
@@ -799,6 +842,8 @@ class GenesisClient:
         try:
             status, _ = self.com("display_get_conf", file=path.as_posix())
             text = _read_genesis_text(path) if status == "0" else ""
+        except GenesisCommunicationError:
+            raise
         except (FileNotFoundError, RuntimeError) as exc:
             raise RuntimeError(_NO_ACTIVE_EDITOR) from exc
         finally:

@@ -101,17 +101,33 @@ class OriginWindowTests(unittest.TestCase):
         self.assertEqual(self.service.preview.call_count, 1)
         self.assertIn("变化", window.banner.label.text())
 
-    def test_manual_release_for_pad_differences(self):
+    def test_pad_differences_only_allow_recheck(self):
         window = self.window("construct_pads")
-        self.service.preview.return_value = replace(self.preview, requires_confirmation=True, count=2)
+        self.service.preview.return_value = replace(self.preview, count=2)
         self.click(window)
         self.assertEqual(self.service.preview.call_args.args[0].layers, ("top.art", "bot"))
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
-            self.click(window)
+        self.assertEqual(window.btn_ok.text(), "重新检查")
+        self.click(window)
+        self.assertEqual(self.service.preview.call_count, 2)
         self.service.run.assert_not_called()
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
-            self.click(window)
-        self.assertTrue(self.service.run.call_args.args[0].confirmed)
+
+    def test_no_new_pads_only_allows_recheck(self):
+        window = self.window("construct_pads")
+        self.click(window)
+        self.assertEqual(window.diff.text(), "无新增 PAD")
+        self.click(window)
+        self.service.run.assert_not_called()
+
+    def test_added_pad_count_survives_rpc_and_controls_button(self):
+        from xytd_cam.core.rpc_codec import decode_value, encode_value
+        result = replace(self.preview, added_pads=12)
+        self.service.preview.return_value = decode_value(encode_value(result))
+        self.service.run.return_value = result
+        window = self.window("construct_pads")
+        self.click(window)
+        self.assertEqual(window.btn_ok.text(), "写回 12 个")
+        self.click(window)
+        self.assertEqual(window.diff.text(), "已写回 12 个 PAD")
 
     def test_copy_blocks_existing_pcs(self):
         self.ctx = replace(self.ctx, target_exists=True)

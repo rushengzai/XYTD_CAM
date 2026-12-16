@@ -49,6 +49,7 @@ from .contracts import (
     LineCheckPlace,
     LineCheckRequest,
     LineCheckResult,
+    LineFinding,
     MakeDwgContext,
     MakeDwgExportRequest,
     MakeDwgExportResult,
@@ -778,20 +779,39 @@ class _PreviewLineCheckService:
         )
 
     def run(self, request: LineCheckRequest) -> LineCheckResult:
+        def sample(kind, category, value, x, y, note="", layer="gtl"):
+            place = LineCheckPlace(category, layer, x, y, 0, request.job, request.step, value, "0.8")
+            return LineFinding(kind, category, place, "自主几何", note)
+
         return LineCheckResult(
+            states=("制程异常", "待复核", "网络短路"),
+            notes=("未建立 Profile，按整层图形检查",),
+            findings=(
+                sample("spacing", "p2p", "0.085", "7.6482", "3.1000"),
+                sample("spacing", "p2c", "0.062", "2.1000", "3.6320"),
+                sample("spacing", "c2c", "0.045", "7.5498", "16.3389"),
+                sample("spacing", "l2l", "0.045", "6.0010", "1.3250"),
+                sample("spacing", "c2l", "0.130", "3.2700", "2.1510"),
+                sample("limit", "p2p", "0.032", "7.1182", "5.1040"),
+                sample("limit", "p2p", "0.038", "3.1025", "8.6610", layer="gbl"),
+                sample("same_limit", "l2l", "0.036", "1.1620", "4.6680"),
+                sample("review", "p2c", "0.039999", "5.6215", "3.3700", "临界值需复核"),
+                sample("short", "unknown", "0.000", "1.6081", "3.5172", "不同网络接触"),
+                sample("neck", "Surface", "0.056", "7.1250", "1.1080"),
+            ),
             ok=True,
             step=request.step,
             layers=tuple(request.layers),
             min_spacing="0.045",
-            min_spacing_count=99,
+            min_spacing_count=2,
             min_width="0.070",
             min_width_count=81,
             message=(
                 f"{request.step}：已检查 {'、'.join(request.layers)}\n"
-                "最小线距 0.045 mm，出现 99 处\n"
+                "正常最小线距 0.045 mm，出现 2 处\n"
                 "最小线宽 0.070 mm（D 码 r2.754，gtl），出现 81 处\n"
                 "最小线距取自结果窗口分类「Circuit to circuit」\n"
-                "最小线宽取自所选线路层的 D 码最小值：r2.754（gtl）\n"
+                "最小线宽取自有效走线（gtl）\n"
                 "位置查看栏已就绪：点「查看」即可在 Genesis 对应线路层显示该处\n"
                 "各分类最小间距（mm）：Pad to pad 0.085、Pad to circuit 0.062、"
                 "Circuit to circuit 0.045、Line to Line 0.045、Circuit to Line 0.130"

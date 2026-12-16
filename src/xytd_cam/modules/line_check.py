@@ -1,4 +1,4 @@
-"""按线路层直方图取最小线宽，使用实时图元定位。线距只比较五类异网络测量结果。"""
+"""由最终铜面计算线宽和线距，并核对 Genesis 五类原生测量。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from uuid import uuid4
 from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import copper_layers, live_editor
+from .line_analysis import Inspection
+from .line_geometry import Finding
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
     LineCheckPlace, LineCheckRequest, LineCheckResult,
@@ -48,9 +50,6 @@ SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
     ("l2l", "Line to Line"),
     ("c2l", "Circuit to Line"),
 )
-# 线宽：DFM 的导体宽度分类，第一处即最小线宽。
-# 口径与「特征直方图 → Lines List」的最小值一致（都是补偿后的实际线宽，
-# features 文件里的原始 D 码还差一个 construct 增量，不能直接用）。
 WIDTH_CATEGORY_KEY: Tuple[str, str] = ("conductor_width", "Conductor width")
 # 结果快照/分类清单的落盘目录（Genesis 现场可写目录）
 _DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
@@ -207,7 +206,7 @@ def _scan_disk(text, *, locate=False):
         if locate:
             record = _record_kind(fields)
             total += record is not None
-            traces += record in _SYMBOL_FIELD
+            traces += record == "L"
         # ODB++ 的末列是 D 码，符号列由线段、圆弧各自的坐标数决定。
         column = _SYMBOL_FIELD.get(kind[0])
         if column is None or len(fields) <= column:
@@ -219,7 +218,7 @@ def _scan_disk(text, *, locate=False):
         used[index] = used.get(index, 0) + 1
         if kind[0] == "L":
             lines[index] = lines.get(index, 0) + 1
-        if locate and index not in positions and kind in _SYMBOL_FIELD:
+        if locate and index not in positions and kind == "L":
             point = _feature_position(kind, fields[1:column])
             if point[0]:
                 positions[index] = point
@@ -239,7 +238,7 @@ def min_width_from_features(text: str) -> Tuple[str, str, int]:
 
 
 def _disk_minimum(symbols, used, lines):
-    candidates = ((size, symbols[i], lines.get(i) or count) for i, count in used.items()
+    candidates = ((size, symbols[i], count) for i, count in lines.items()
                   if (size := symbol_size_mil(symbols.get(i, ""))) is not None)
     best = min(candidates, key=lambda row: row[0], default=None)
     return (mil_to_mm_text(best[0]), best[1], best[2]) if best else ("", "", 0)
@@ -277,7 +276,7 @@ def min_width_place(text: str) -> Tuple[str, str, int, str, str, str]:
 
 class _LayerFeatures(NamedTuple):
     total_features: int
-    line_or_arc_count: int
+    line_count: int
     min_mm_text: str
     min_symbol: str
     min_count: int
@@ -292,8 +291,8 @@ def _histogram(client, entity: str, *, count_only=False) -> _LayerFeatures:
     total, lines, arcs = (int(info["gFEAT_HIST" + key]) for key in ("total", "line", "arc"))
     if min(lines, arcs) < 0 or total < lines + arcs:
         raise ValueError("图元统计不一致")
-    if count_only or not (lines or arcs):
-        return _LayerFeatures(total, lines + arcs, "", "", 0, "", "")
+    if count_only or not lines:
+        return _LayerFeatures(total, lines, "", "", 0, "", "")
     hist = client.do_info(args + "SYMS_HIST", units="inch")
     names, straight, curved = (hist["gSYMS_HIST" + key] for key in ("symbol", "line", "arc"))
     if not all(isinstance(col, list) and len(col) == len(names) for col in (names, straight, curved)):
@@ -301,12 +300,12 @@ def _histogram(client, entity: str, *, count_only=False) -> _LayerFeatures:
     counts = [(int(n), int(a)) for n, a in zip(straight, curved)]
     if tuple(map(sum, zip(*counts))) != (lines, arcs) or any(min(pair) < 0 for pair in counts):
         raise ValueError("符号与图元统计不一致")
-    sizes = [(size, name, n or a) for name, (n, a) in zip(names, counts)
-             if (n or a) and (size := symbol_size_mil(name)) is not None]
+    sizes = [(size, name, n) for name, (n, _) in zip(names, counts)
+             if n and (size := symbol_size_mil(name)) is not None]
     if not sizes:
         raise ValueError("非标准符号")
     size, name, count = min(sizes)
-    return _LayerFeatures(total, lines + arcs, mil_to_mm_text(size), name, count, "", "")
+    return _LayerFeatures(total, lines, mil_to_mm_text(size), name, count, "", "")
 
 
 def _record_kind(fields):
@@ -329,7 +328,7 @@ def _feature_records(text: str) -> Iterator[Tuple[str, List[str]]]:
 
 def _trace_symbol(kind, fields):
     # 短记录省略线段终点或圆弧圆心。
-    if kind in _SYMBOL_FIELD:
+    if kind == "L":
         column = _SYMBOL_FIELD[kind]
         for index in (column, column - 2):
             if len(fields) > index and (size := symbol_size_mil(fields[index])) is not None:
@@ -350,12 +349,12 @@ def _locate_histogram_minimum(text: str, summary: _LayerFeatures) -> _LayerFeatu
 
 
 def _parse_live_features(text: str) -> _LayerFeatures:
-    total = traces = lines = arcs = 0
+    total = traces = lines = 0
     best_size: Optional[float] = None
     best_symbol = x_mm = y_mm = span_mm = ""
     for kind, fields in _feature_records(text):
         total += 1
-        if kind not in _SYMBOL_FIELD:
+        if kind != "L":
             continue
         traces += 1
         symbol_at, symbol, size = _trace_symbol(kind, fields)
@@ -363,37 +362,14 @@ def _parse_live_features(text: str) -> _LayerFeatures:
             continue
         if best_size is None or size < best_size:
             best_size, best_symbol = size, symbol
-            lines = arcs = 0
+            lines = 0
             x_mm = y_mm = span_mm = ""
         if symbol == best_symbol:
             if not x_mm:
                 x_mm, y_mm, span_mm = _feature_position(kind, fields[1:symbol_at])
-            if kind == "L":
-                lines += 1
-            else:
-                arcs += 1
+            lines += 1
     width = mil_to_mm_text(best_size) if best_size is not None else ""
-    return _LayerFeatures(total, traces, width, best_symbol, lines or arcs, x_mm, y_mm, span_mm)
-
-
-def _result_warning(spacing: str, width: str, spacing_zero: bool, threshold: str,
-                    no_traces: bool, empty_layers: Sequence[str]) -> Tuple[str, str]:
-    empty_note = f"；空层：{'、'.join(empty_layers)}" if empty_layers else ""
-    if not spacing and not width:
-        if no_traces and spacing_zero:
-            return "warn", f"所选层无走线图元（仅焊盘/铜皮），且 {threshold} mm 阈值内无间距检出{empty_note}"
-        return "danger", "本轮未取到线距与线宽数据，请在 Genesis 中人工核对检查表与结果窗口"
-    if not spacing:
-        if spacing_zero:
-            return "warn", f"未检出 ≤ {threshold} mm 的不同网络间距（实际间距大于 {threshold} mm 或仅单网络）{empty_note}"
-        return "danger", "未能取到最小线距，请在 Genesis 结果窗口人工核对"
-    if not width:
-        if no_traces:
-            return "warn", f"所选线路层无走线图元（仅焊盘/铜皮），无最小线宽{empty_note}"
-        return "danger", "未能取到最小线宽，请在 Genesis 中核对特征直方图"
-    if empty_layers:
-        return "warn", f"空层无图元（{'、'.join(empty_layers)}），结果仅基于非空线路层"
-    return "", ""
+    return _LayerFeatures(total, traces, width, best_symbol, lines, x_mm, y_mm, span_mm)
 
 
 def genesis_roots() -> Tuple[Path, ...]:
@@ -512,10 +488,6 @@ class LineCheckService(StepService):
 
         if any(re.search(r"[,;()=\s]", name) for name in layers):
             return LineCheckResult(False, step, message="图层名含检查表参数分隔符，无法安全检查。")
-        notes: List[str] = []
-        unit_errors: List[str] = []
-        raw = ""
-        before: Optional[Set[str]] = None
         stamp = uuid4().hex
         try:
             if request.check_job and live_editor(client)[0].casefold() != job.casefold():
@@ -534,81 +506,42 @@ class LineCheckService(StepService):
                     False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
                 )
 
-            features = self._measure_layers(job, step, layers)
-            selected = [(layer, features[layer]) for layer in layers if layer in features]
-            empty_layers = tuple(layer for layer, data in selected if data.total_features == 0)
-            if len(empty_layers) == len(layers):
+            check = Inspection(job, step, layers)
+            for layer in layers:
+                try:
+                    check.raw[layer] = self._query_layer_features(job, step, layer)
+                except (RuntimeError, OSError, ValueError) as exc:
+                    check.errors.append(f"{layer} 实时图元不可用（{exc}）")
+                    check.raw[layer] = None
+            if all(text is not None and not any(_feature_records(text)) and
+                   all(not r.strip() or r.startswith("# ") or r == "#" for r in text.splitlines())
+                   for text in check.raw.values()):
                 banner = f"所选线路层均为空层（{'、'.join(layers)}），无图元可检查"
-                notes.append("已跳过 Genesis DFM 检查表")
-                return LineCheckResult(
-                    True, step, layers, notes=tuple(notes), message=f"{step}：{banner}",
-                    empty_layers=layers, warning_banner=banner, warning_level="danger",
-                )
-            no_trace_layers = tuple(
-                layer for layer, data in selected if data.total_features and data.line_or_arc_count == 0
-            )
-            has_features = len(selected) > len(empty_layers)
-            width_info = self._min_width_by_dcode(features)
+                return LineCheckResult(True, step, layers, message=f"{step}：{banner}",
+                                       notes=("已跳过 Genesis DFM 检查表",), empty_layers=layers,
+                                       states=("检查不完整",), warning_banner=banner, warning_level="danger")
             client.open_step(job, step)
-            before = {layer.name.lower() for layer in matrix_layers}
-            raw, threshold, spacing_zero, spacing_info, result_width = self._run_checklist(
-                layers, has_features, notes, unit_errors, stamp,
-            )
+            vias = check.read(client, matrix_layers)
         except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("线宽线距检查失败")
-            if before is not None:
-                notes.extend(self._cleanup(job, before, stamp, layers))
-            notes.extend(unit_errors)
-            return LineCheckResult(
-                False, step, layers=layers, raw_text=_clip(raw), notes=tuple(notes),
-                message=f"线宽线距检查失败：{exc}",
-            )
+            logger.exception("读取线宽线距检查上下文失败")
+            return LineCheckResult(False, step, layers=layers, message=f"线宽线距检查失败：{exc}")
 
-        spacing, spacing_count, spacing_category, spacing_details, spacing_place = spacing_info
-        notes.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(spacing)))
-        notes.extend(unit_errors)
-        spacing_place = replace(spacing_place, job=job, step=step, size_mm=spacing, span_mm=spacing)
-        if spacing:
-            notes.append(f"最小线距取自结果窗口分类「{spacing_category}」")
-        if spacing_details:
-            notes.append("各分类最小间距（mm）：" + "、".join(spacing_details))
-        dcode_width, dcode, dcode_count, dcode_layer, dcode_x, dcode_y, dcode_span_mm = width_info
-        width, width_count, width_place = result_width
-        if dcode_width:
-            width, width_count = dcode_width, dcode_count
-            width_place = LineCheckPlace(dcode, dcode_layer, dcode_x, dcode_y)
-            scope = "、".join(layers)
-            notes.append(f"最小线宽取自所选线路层（{scope}）的 D 码最小值：{dcode}（{dcode_layer}）")
-        elif width:
-            notes.append("未读到 features 的 D 码，退回结果窗口分类「Conductor width」")
-        width_place = replace(width_place, job=job, step=step, size_mm=width,
-                              span_mm=dcode_span_mm if dcode_width else width)
-        if spacing_place.ready or width_place.ready:
-            notes.append("位置查看栏已就绪：点「查看」即可在 Genesis 对应线路层显示该处")
-
-        no_traces = len(no_trace_layers) == len(layers) - len(empty_layers)
-        warning_level, banner = _result_warning(
-            spacing, width, spacing_zero, threshold, no_traces, empty_layers,
-        )
-        message = f"{step}：已检查 {'、'.join(layers)}"
-        if spacing:
-            message += f"\n最小线距 {spacing} mm，出现 {spacing_count} 处"
-        if width:
-            suffix = f"（D 码 {dcode}，{dcode_layer}）" if dcode_width else ""
-            message += f"\n最小线宽 {width} mm{suffix}，出现 {width_count} 处"
-        if banner:
-            message += f"\n{banner}"
-        if raw:
-            message += f"\nGenesis 回显：{_clip(raw)}"
-        if notes:
-            message += "\n" + "\n".join(notes)
-
-        return LineCheckResult(
-            True, step, layers, spacing, spacing_count, width, width_count,
-            notes=tuple(notes), message=message, spacing_place=spacing_place, width_place=width_place,
-            empty_layers=empty_layers, no_trace_layers=no_trace_layers, spacing_threshold_mm=threshold,
-            warning_banner=banner, warning_level=warning_level,
-        )
+        before = {layer.name.lower() for layer in matrix_layers}
+        raw = threshold = ""
+        try:
+            raw, threshold = self._run_checklist(check, stamp)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("Genesis 检查表执行失败")
+            check.errors.append(f"Genesis 检查失败：{exc}")
+        finally:
+            check.errors.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(check.dfm)))
+        check.calculate(vias)
+        result = check.result(dict(SPACING_CATEGORY_KEYS), threshold, _clip(raw))
+        logger.info("线宽线距 %s/%s %s 宽=%s 距=%s 结果=%s %s", job, step, result.states,
+                    result.min_width, result.min_spacing, len(result.findings), result.notes[:10])
+        if not result.findings and not check.boards.keys() & set(layers):
+            return replace(result, ok=False)
+        return result
 
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
         """绑定结果所属 Step，隔离目标线路层并高亮测量位置。"""
@@ -646,7 +579,7 @@ class LineCheckService(StepService):
                     span = width_locate_half_span(size_mm, _measurement_mm(place.span_mm))
                     marker = self._mark_width(place, x, y, size_mm)
                 else:
-                    span = spacing_locate_half_span(size_mm)
+                    span = max(spacing_locate_half_span(size_mm), _measurement_mm(place.span_mm) * 0.65)
                     marker = self._mark_spacing(request, x, y, size_mm)
                 com("zoom_area", x1=f"{x - span:.4f}", y1=f"{y - span:.4f}",
                     x2=f"{x + span:.4f}", y2=f"{y + span:.4f}")
@@ -665,12 +598,12 @@ class LineCheckService(StepService):
         try:
             com("affected_layer", mode="single", name=place.layer, affected="yes")
             with self._vof_scope():
-                if symbol_size_mil(place.category) is not None:
+                if place.index > 0 and symbol_size_mil(place.category) is not None:
                     try:
                         highlighted = (
                             self._try_com("filter_reset", filter_name="popup")
                             and self._try_com("filter_set", filter_name="popup", update_popup="no", active="yes",
-                                              feat_types="line;arc", include_syms=place.category)
+                                              feat_types="line", include_syms=place.category)
                             and self._try_com("filter_highlight", layer=place.layer, filter_name="popup")
                         )
                     finally:
@@ -688,7 +621,7 @@ class LineCheckService(StepService):
         place = request.place
         with self._vof_scope():
             index = str(max(1, request.index or place.index or 1))
-            if (self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
+            if (place.index > 0 and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
                     and place.category
                     and self._try_com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=place.category)
                     and self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=index)):
@@ -750,20 +683,18 @@ class LineCheckService(StepService):
         self._try_com("clear_highlight")
         self._try_com("sel_clear_feat")
 
-    def _run_checklist(self, layers: Sequence[str], has_features: bool, notes: List[str],
-                       unit_errors: List[str], stamp: str
-                       ) -> Tuple[str, str, bool,
-                                  Tuple[str, int, str, List[str], LineCheckPlace],
-                                  Tuple[str, int, LineCheckPlace]]:
+    def _run_checklist(self, check, stamp):
         com = self._client.checked_com
-        with self._client.metric_units(unit_errors):
+        layers, notes = check.selected, check.notes
+        area = "global" if check.no_profile else "profile"
+        with self._client.metric_units(check.errors):
             com("chklist_single", show="no", action=CHECKLIST)
             com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
             spacing_um = DEFAULT_SPACING_UM
             com("chklist_cupd", params=build_params(layers, spacing_um), mode="regular", nact="1", chklist=CHECKLIST)
-            answer, catalog = self._run_spacing_check(stamp)
+            answer, catalog = self._run_spacing_check(stamp, area)
             spacing_zero = self._spacing_counts_are_zero(catalog)
-            if has_features and spacing_zero:
+            if spacing_zero and any(not b.copper.is_empty for name, b in check.boards.items() if name in layers):
                 self._client.vof()
                 try:
                     status, _ = self._client.com(
@@ -780,13 +711,12 @@ class LineCheckService(StepService):
                 else:
                     spacing_um = EXPANDED_SPACING_UM
                     notes.append("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
-                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded")
-                    spacing_zero = self._spacing_counts_are_zero(catalog)
-            spacing_info, result_width = self._read_results(notes, stamp, catalog)
-        return answer, f"{int(spacing_um) / 1000:.3f}", spacing_zero, spacing_info, result_width
+                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area)
+            self._read_results(check, stamp, catalog)
+        return answer, f"{int(spacing_um) / 1000:.3f}"
 
-    def _run_spacing_check(self, stamp: str) -> Tuple[str, str]:
-        status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area="profile")
+    def _run_spacing_check(self, stamp: str, area: str) -> Tuple[str, str]:
+        status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area=area)
         if status != "0":
             detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
             raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
@@ -798,62 +728,43 @@ class LineCheckService(StepService):
         counts = {key: total for key, _, total in parse_category_catalog(catalog)}
         return all(counts.get(key) == 0 for key, _ in SPACING_CATEGORY_KEYS)
 
-    def _read_results(self, notes: List[str], stamp: str, catalog: str
-                      ) -> Tuple[Tuple[str, int, str, List[str], LineCheckPlace],
-                                 Tuple[str, int, LineCheckPlace]]:
-        """每个分类读取最严重的首条测量，返回最小间距、线宽及其定位。"""
+    def _read_results(self, check, stamp, catalog):
         com = self._client.com
         directory = _resolve_probe_dir()
-        best: Tuple[str, int, str] = ("", 0, "")
-        best_place = LineCheckPlace()
-        width = ("", 0, LineCheckPlace())
-        details: List[str] = []
-        for order, (key, screen, total) in enumerate(self._result_targets(catalog), 1):
-            status, _ = com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
-            logger.info("选择结果分类 %r(%s) status=%s", screen, key, status)
-            if status != "0":
-                notes.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
-                break
-            status, _ = com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind="1")
-            if status != "0":
-                logger.info("跳转 %s 第一处测量失败 status=%s", screen, status)
-                continue
-            stem = directory / f"xytd_snap_{stamp}_{order}"
-            status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
-                            mode="txt", note="xytd", dir_path=stem.as_posix())
-            if status != "0":
-                # 快照失败通常意味着管道已被 Genesis 关闭，继续发命令只会连环失败
-                logger.info("导出 %s 测量快照失败 status=%s", screen, status)
-                notes.append(f"测量快照导出失败（状态码 {status}）")
-                break
-            got_key, value, place = self._read_snapshot(stem, screen)
-            if got_key and got_key != key:
-                # 空分类会残留上一次的选择，快照里是别的分类——必须丢弃，否则张冠李戴
-                logger.warning("快照分类 %s 与目标 %s 不符，丢弃该值", got_key, key)
-                continue
-            if not value:
-                continue
-            logger.info("分类 %s(%s) 最小 %s mm，共 %s 处，位置 %s",
-                        screen, key, value, total, place.text)
-            if key == WIDTH_CATEGORY_KEY[0]:
-                width = value, total, place
-                continue
-            details.append(f"{screen} {value}")
-            if not best[0] or float(value) < float(best[0]):
-                best = (value, total, screen)
-                best_place = place
-        return (*best, details, best_place), width
-
-    @staticmethod
-    def _result_targets(catalog: str) -> List[Tuple[str, str, int]]:
-        """本次要读的分类：5 个间距类 + 导体宽度类，只保留清单里真有测量的。"""
-        spacing, width = result_categories(catalog)
+        selected = {n.casefold(): n for n in check.selected}
+        targets = result_categories(catalog)[0]
+        if not set(dict(SPACING_CATEGORY_KEYS)).issubset({k for k, _, _ in parse_category_catalog(catalog)}):
+            check.errors.append("Genesis 分类清单不完整")
         if not catalog:
-            spacing = [(key, screen, 0) for key, screen in SPACING_CATEGORY_KEYS]
-            width = (*WIDTH_CATEGORY_KEY, 0)
-        if width[0]:
-            spacing.append(width)
-        return spacing
+            targets = [(k, screen, 1) for k, screen in SPACING_CATEGORY_KEYS]
+        for order, (key, screen, total) in enumerate(targets, 1):
+            status, _ = com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
+            if status != "0":
+                check.errors.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
+                break
+            seen = set()
+            # 导出超限前缀及首条正常测量。其余连续区域由自主引擎统计。
+            for index in range(1, min(total, 128) + 1):
+                status, _ = com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(index))
+                if status != "0":
+                    check.errors.append(f"{screen} 第 {index} 处无法读取（{status}）")
+                    break
+                stem = directory / f"xytd_snap_{stamp}_{order}_{index}"
+                status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
+                                mode="txt", note="xytd", dir_path=stem.as_posix())
+                if status != "0":
+                    check.errors.append(f"测量快照导出失败（状态码 {status}）")
+                    return
+                native = self._read_snapshot(stem, key, selected, index)
+                if native is None or (native.layer, native.x, native.y, native.value) in seen:
+                    check.errors.append(f"{screen} 第 {index} 处快照重复或无效")
+                    break
+                seen.add((native.layer, native.x, native.y, native.value))
+                check.dfm.append(native)
+                if native.value >= 0.040:
+                    break
+                if index == 128 and total > index:
+                    check.errors.append(f"{screen} 超限测量超过 128 处，原生核对未完成")
 
     def _category_catalog(self, stamp: str) -> str:
         """用 `chklist_report_cat` 导出分类清单文本；失败返回空串。"""
@@ -871,21 +782,21 @@ class LineCheckService(StepService):
         return text
 
     @staticmethod
-    def _read_snapshot(stem: Path, screen: str = "") -> Tuple[str, str, LineCheckPlace]:
-        """读快照（Genesis 会建同名目录，文件在目录里）。
-
-        返回 (分类内部名, mm 文本, 具体位置)，取不到时位置为空。
-        """
+    def _read_snapshot(stem, key, selected, index):
         path = stem / f"{stem.name}.txt"
         try:
             text = path.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            return "", "", LineCheckPlace()
-        if not text:
-            return "", "", LineCheckPlace()
-        logger.info("快照内容 %s: %s", path.name, text[:300])
-        got_key, value = size_from_snapshot(text)
-        return got_key, value, place_from_snapshot(text, screen)
+            logger.info("快照内容 %s: %s", path.name, text[:300])
+            fields = text.splitlines()[0].split()
+            if fields[3] != key:
+                return None
+            layer = selected[fields[4].casefold()]
+            x, y, microns = map(float, fields[5:8])
+            if microns >= 0 and all(math.isfinite(v) for v in (x, y, microns)):
+                return Finding("spacing", key, layer, microns / 1000, x, y, source="Genesis", index=index)
+        except (OSError, ValueError, IndexError, KeyError):
+            return None
+        return None
 
     def _empty_layer(self, job, step, layer):
         try:

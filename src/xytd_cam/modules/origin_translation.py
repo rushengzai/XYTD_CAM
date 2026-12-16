@@ -1,0 +1,329 @@
+"""原稿图层快照、轮廓和位移复核。面内轮廓有序，独立图元可换序。"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
+import logging
+import math
+import re
+
+from .origin_common import fingerprint
+from .origin_contours import Edge, bounds, read_edges
+
+logger = logging.getLogger(__name__)
+_TOL = 0.0001  # mm
+_FEATURE = re.compile(r"^(?:#\d+\s+)?(?:#([A-Z]+)|(L|A|P|T|B|S|OB|OS|OC|OE|SE))(?=\s|;|$)")
+_LENGTHS = {"L": 4, "A": 6, "P": 2, "T": 2, "B": 2, "OB": 2, "OS": 2, "OC": 4,
+            "S": 0, "OE": 0, "SE": 0}
+_BOUNDARY = {"OB", "OS", "OC", "OE", "SE"}
+
+
+def _records(text, extras=False):
+    rows = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        m = _FEATURE.match(line)
+        if not m:
+            continue
+        kind = m[1] or m[2]
+        if extras and kind in _BOUNDARY | {"L", "A", "S"}:
+            continue
+        tail = line[m.end():].strip()
+        rows.append((kind + " " + tail).rstrip())
+    return tuple(rows)
+
+
+def _groups(records):
+    """OE 结束一条边界。面可含多个边界，SE、下一图元或文件末尾结束整个面。"""
+    surface = []
+    opened = False
+    for number, row in enumerate(records, 1):
+        kind = row.split(None, 1)[0]
+        if kind not in _LENGTHS:
+            raise ValueError(f"第 {number} 条为未知图元 {kind}")
+        if kind not in _BOUNDARY:
+            if opened:
+                raise ValueError(f"第 {number} 条前的面边界缺少 OE")
+            if surface:
+                yield tuple(surface)
+                surface = []
+            if kind == "S":
+                surface.append(row)
+            else:
+                yield (row,)
+            continue
+        if not surface:
+            raise ValueError(f"第 {number} 条 {kind} 缺少面起点 S")
+        if kind == "SE":
+            if opened:
+                raise ValueError(f"第 {number} 条 SE 前缺少 OE")
+            yield tuple(surface)
+            surface = []
+            continue
+        if kind == "OB":
+            if opened:
+                raise ValueError(f"第 {number} 条面边界重复开始")
+            opened = True
+        elif not opened:
+            raise ValueError(f"第 {number} 条 {kind} 缺少 OB")
+        elif kind == "OE":
+            if surface[-1].split()[0] == "OB":
+                raise ValueError(f"第 {number} 条为空面边界")
+            opened = False
+        surface.append(row)
+    if opened:
+        raise ValueError("最后一条面边界缺少 OE")
+    if surface:
+        yield tuple(surface)
+
+
+def revision(records):
+    """原稿版本不放宽坐标，仅忽略独立图元的输出次序。"""
+    try:
+        return fingerprint(sorted(_groups(records)))
+    except ValueError:
+        # 预览保留原始版本，写入前由完整解析报告具体图层及错误。
+        return fingerprint(records)
+
+
+def profile_edges(text):
+    rows = _records(text)
+    if not rows or any(row.split()[0] not in ("L", "A") for row in rows):
+        raise ValueError("Profile 临时层缺少轮廓或含无法核对的图元")
+    return read_edges("\n".join("#" + row for row in rows))
+
+
+def _geometry(group):
+    signature, coords = [], []
+    for row in group:
+        kind = row.split(None, 1)[0]
+        n = _LENGTHS[kind]
+        fields = row.split(None, n+1)
+        if len(fields) < n + 1:
+            raise ValueError(f"{kind} 图元坐标不完整")
+        signature.append((kind, *fields[n+1:]))
+        coords.extend(map(float, fields[1:n+1]))
+    if not coords or not all(map(math.isfinite, coords)):
+        raise ValueError("图元坐标无效")
+    return tuple(signature), tuple(coords)
+
+
+@dataclass(frozen=True)
+class LayerSnapshot:
+    count: int
+    geometry: tuple
+    headers: tuple = ()
+
+    @classmethod
+    def parse(cls, records):
+        features, headers = [], []
+        for group in _groups(records):
+            if len(group) == 1 and group[0].split()[0] == "S":
+                headers.append(group[0])
+            else:
+                features.append(_geometry(group))
+        return cls(len(features) + len(headers), tuple(features), tuple(sorted(headers)))
+
+    def expanded(self, outline):
+        # 摘要没有坐标，必须从临时副本取得实际轮廓，且原有普通图元不能消失。
+        if outline.headers or Counter(self.geometry) - Counter(outline.geometry):
+            raise ValueError("临时展开未保留原图元或仍有面摘要")
+        extra = Counter(outline.geometry) - Counter(self.geometry)
+        if sum(extra.values()) < len(self.headers) or any(k[0][0][0] not in ("L", "A") for k in extra):
+            raise ValueError("临时展开缺少面轮廓")
+        return LayerSnapshot(self.count, outline.geometry, self.headers)
+
+    def digest(self):
+        return fingerprint(self.count, self.headers, sorted(self.geometry))
+
+    @classmethod
+    def complete(cls, records):
+        snapshot = cls.parse(records)
+        if snapshot.headers:
+            raise ValueError("面图元缺少完整边界，无法安全复核")
+        return snapshot
+
+    def matches(self, other, stage=""):
+        try:
+            if self.headers != other.headers or self.count != other.count:
+                raise ValueError(f"图元数量或面属性变化，预期 {self.count}，实际 {other.count}")
+            try:
+                _match(self.geometry, other.geometry)
+            except ValueError:
+                _match(_direction_independent(self.geometry), _direction_independent(other.geometry))
+        except ValueError as exc:
+            if stage:
+                logger.error("%s：%s", stage, exc)
+            return False
+        return True
+
+
+def _direction_independent(geometry):
+    """独立线弧允许反向，保留符号和属性。面边界按原有顺序复核。"""
+    records = []
+    for key, coords in geometry:
+        kind = key[0][0]
+        if kind == "L":
+            records.append((key, coords[2:] + coords[:2]))
+        elif kind == "A" and len(key[0]) == 2:
+            fields, sep, attrs = key[0][1].partition(";")
+            prefix, space, direction = fields.rstrip().rpartition(" ")
+            if direction == "N":
+                key = (("A", prefix + space + "Y" + sep + attrs),)
+                coords = coords[2:4] + coords[:2] + coords[4:]
+            elif direction == "Y":
+                key = (("A", fields.rstrip() + sep + attrs),)
+        records.append((key, coords))
+    return records
+
+
+def _error(a, b):
+    return max(abs(x-y) for x, y in zip(a, b))
+
+
+def _match(expected, actual, *, before=None):
+    """同属性图元按首点分区，候选重叠时用增广路径重新分配，避免贪心误判。"""
+    if len(expected) != len(actual):
+        raise ValueError(f"图元数量变化，预期 {len(expected)}，实际 {len(actual)}")
+    def eligible(i, j):
+        return ((before is None or before[i] != actual[j])
+                and _error(expected[i][1], actual[j][1]) <= _TOL + 1e-12)
+
+    if all(k == m and eligible(i, i)
+           for i, ((k, _), (m, _)) in enumerate(zip(expected, actual))):
+        return dict(enumerate(range(len(actual))))
+    wanted, found = Counter(k for k, _ in expected), Counter(k for k, _ in actual)
+    if wanted != found:
+        missing = next(iter(wanted - found))
+        raise ValueError(f"图元 {missing[0][0]} 类型、符号、极性、属性或面边界结构变化，"
+                         f"同属性预期 {wanted[missing]}，实际 {found[missing]}")
+
+    def cell(point):
+        return math.floor(point[0]/(2*_TOL)), math.floor(point[1]/(2*_TOL))
+
+    bins = defaultdict(list)
+    for j, (key, point) in enumerate(actual):
+        bins[(key, *cell(point))].append(j)
+    def candidates(key, p):
+        x, y = cell(p)
+        for u in range(x-1, x+2):
+            for v in range(y-1, y+2):
+                yield from bins.get((key, u, v), ())
+
+    owner, match = {}, {}
+    for start, (key, point) in enumerate(expected):
+        queue, parent = deque([start]), {}
+        while queue:
+            i = queue.popleft()
+            p = expected[i][1]
+            for j in candidates(key, p):
+                if j in parent or not eligible(i, j):
+                    continue
+                parent[j] = i
+                if j in owner:
+                    queue.append(owner[j])
+                    continue
+                while j is not None:
+                    i = parent[j]
+                    previous = match.get(i)
+                    owner[j], match[i] = i, j
+                    j = previous
+                break
+            else:
+                continue
+            break
+        else:
+            if before is not None and before[start] in actual:
+                raise ValueError(f"图元 {start+1} 未移动或无法一一匹配")
+            closest = min((q for k, q in actual if k == key), key=lambda q: _error(point, q))
+            axis = max(range(len(point)), key=lambda a: abs(point[a]-closest[a]))
+            raise ValueError(f"图元 {start+1} ({key[0][0]}) 无法一一匹配，坐标项 {axis+1} "
+                             f"预期 {point[axis]:.9f}，最近候选 {closest[axis]:.9f}，"
+                             f"最大偏差 {_error(point, closest):.9f} mm，容差 {_TOL} mm")
+    return match
+
+
+def verify_translation(layer, source, result, dx, dy):
+    before, actual = source.geometry, result.geometry
+    expected = [(k, tuple(v + (dx if i % 2 == 0 else dy) for i, v in enumerate(p)))
+                for k, p in before]
+    try:
+        if source.count != result.count:
+            raise ValueError(f"图元数量变化，预期 {source.count}，实际 {result.count}")
+        if source.headers != result.headers:
+            raise ValueError("面数量或面属性发生变化")
+        if source.headers and not before:
+            raise ValueError("面摘要缺少可复核的轮廓")
+        if max(abs(dx), abs(dy)) <= _TOL and Counter(before) == Counter(actual):
+            raise ValueError("图元未移动")
+        match = _match(expected, actual, before=before)
+        maximum = 0.
+        for i, j in match.items():
+            maximum = max(maximum, _error(expected[i][1], actual[j][1]))
+    except ValueError as exc:
+        logger.error("归零复核失败 图层=%s 移动前=%d 移动后=%d dx=%.9f dy=%.9f %s",
+                     layer, source.count, result.count, dx, dy, exc)
+        raise RuntimeError(f"{layer} {exc}") from exc
+    logger.info("归零复核通过 图层=%s 移动前=%d 移动后=%d 最大偏差=%.9f mm",
+                layer, source.count, result.count, maximum)
+
+
+def _merge_lines(edges):
+    """只消除两条同极性直线之间的共线分点，保留分叉、折返及重复边。"""
+    links = defaultdict(set)
+    live = dict(enumerate(edges))
+    for i, edge in live.items():
+        links[edge.a].add(i)
+        links[edge.b].add(i)
+    for point, ids in links.items():
+        if len(ids) != 2:
+            continue
+        i, j = ids
+        a, b = live[i], live[j]
+        if a.center or b.center or a.negative != b.negative:
+            continue
+        start = a.b if point == a.a else a.a
+        end = b.b if point == b.a else b.a
+        x, y = point[0]-start[0], point[1]-start[1]
+        u, v = end[0]-point[0], end[1]-point[1]
+        if x*u + y*v <= 0 or abs(x*v-y*u) > 1e-9 * math.dist(start, end):
+            continue
+        links[end].remove(j)
+        links[end].add(i)
+        live[i] = Edge(start, end, negative=a.negative)
+        del live[j]
+    return tuple(live.values())
+
+
+def _edge_geometry(edge):
+    return ((("A" if edge.center else "L", edge.cw, edge.negative),),
+            edge.a + edge.b + (edge.center or ()))
+
+
+def _profile_records(edges):
+    records = []
+    for edge in edges:
+        if edge.center and edge.a == edge.b:
+            records.append(((("circle", edge.negative),), edge.center + (math.dist(edge.a, edge.center),)))
+        elif edge.center:
+            key, points = _edge_geometry(edge if edge.cw else edge.reverse())
+            records.append((key, points + bounds((edge,))))
+        else:
+            # 近垂直线的端点按 x 排序时会因舍入反转，双向匹配避免误判。
+            records.extend((_edge_geometry(edge), _edge_geometry(edge.reverse())))
+    return records
+
+
+def _profile_matches(actual, expected, stage="", log=logger):
+    try:
+        _match(_profile_records(expected), _profile_records(actual))
+        return True
+    except ValueError:
+        pass
+    try:
+        _match(_profile_records(_merge_lines(expected)), _profile_records(_merge_lines(actual)))
+    except ValueError as exc:
+        if stage:
+            log.error("%s：预期 %d 条边，实际 %d 条边，%s", stage, len(expected), len(actual), exc)
+        return False
+    return True

@@ -27,3 +27,5 @@ Desktop.ini
 # Local editor settings
 .vscode/
 .idea/
+
+.line_deps/

@@ -2,8 +2,10 @@ import unittest
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
+from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.origin_contours import bounds, distinct, outer_profile, read_edges
 from xytd_cam.modules.origin_geometry import OriginGeometryService
+from xytd_cam.modules.origin_translation import LayerSnapshot, verify_translation
 from xytd_cam.ui.contracts import LayerMeta, OriginRequest
 
 
@@ -41,12 +43,89 @@ class Contours(unittest.TestCase):
         self.assertFalse(outer_profile(edges)[1])
 
 
-class Fake:
+def _verify_move(layer, before, after, dx, dy):
+    verify_translation(layer, LayerSnapshot.parse(before), LayerSnapshot.parse(after), dx, dy)
+
+
+class MoveVerification(unittest.TestCase):
+    def test_layer_copy_preserves_multiplicity_attributes_and_arc_path(self):
+        line = "L 1 2 3 4 r1 P 0"
+        arc = "A 1 0 -1 0 0 0 r1 P 0 Y ;net=2"
+        reverse = "A -1 0 1 0 0 0 r1 P 0 N ;net=2"
+        expected = LayerSnapshot.complete((line, line, arc))
+        self.assertTrue(expected.matches(LayerSnapshot.complete(
+            (reverse, "L 3 4 1 2 r1 P 0", line))))
+        for records in ((line, reverse), (line, line, reverse.replace(" N ", " Y ")),
+                        (line, line, reverse.replace("net=2", "net=3")),
+                        (line, line.replace(" P ", " N "), reverse)):
+            self.assertFalse(expected.matches(LayerSnapshot.complete(records)))
+
+    def test_multiple_rings_and_implicit_surface_end(self):
+        surface = ("S P 0", "OB 0 0 I", "OS 4 0", "OS 4 4", "OE",
+                   "OB 1 1 H", "OS 2 1", "OS 2 2", "OE")
+        pad = ("P 1 1 r100 P 0",)
+        explicit = LayerSnapshot.parse(surface + ("SE",) + pad + surface + ("SE",))
+        implicit = LayerSnapshot.parse(surface + pad + surface)
+        self.assertEqual(explicit, implicit)
+        self.assertEqual(implicit.count, 3)
+        self.assertEqual(LayerSnapshot.parse(surface + surface).count, 2)
+
+    def test_truncated_or_orphan_boundaries_are_rejected(self):
+        for rows in (("S P", "OB 1 2 I", "OS 3 4"), ("S P", "OE"),
+                     ("S P", "OB 1 2 I", "SE"), ("OS 3 4",), ("S P", "OB 1 2 I", "OE")):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                LayerSnapshot.parse(rows)
+
+    def test_tolerance_and_duplicate_pads_across_cells(self):
+        pads = ("P 0 0 r100 P 0",) * 2 + ("P 2 2 r100 P 0",)
+        moved = ("P 3 -1 r100 P 0", "P 0.9999 -3.0001 r100 P 0", "P 1.00005 -3 r100 P 0")
+        with self.assertLogs("xytd_cam.modules.origin_translation", "INFO") as logs:
+            _verify_move("1.gpt", pads, moved, 1, -3)
+        self.assertIn("最大偏差=0.000100000", logs.output[0])
+        with self.assertRaisesRegex(RuntimeError, "一一匹配"):
+            _verify_move("1.gpt", pads, (moved[0], moved[0], moved[1]), 1, -3)
+        with self.assertRaisesRegex(RuntimeError, "数量变化"):
+            _verify_move("1.gpt", pads, moved[1:], 1, -3)
+
+    def test_overlap_requires_reassignment(self):
+        _verify_move("pads", ("P 0 0 r1", "P 0.00015 0 r1"),
+                     ("P 1.00008 0 r1", "P 0.99992 0 r1"), 1, 0)
+
+    def test_arc_center_and_attributes(self):
+        arc = ("A 0 0 2 0 1 0 r1 P 0 Y",)
+        for row in ("A 1 0 3 0 2.000101 0 r1 P 0 Y", "A 1 0 3 0 2 0 r2 P 0 Y",
+                    "A 1 0 3 0 2 0 r1 N 0 Y", "A 1 0 3 0 2 0 r1 P 0 N"):
+            with self.subTest(row=row), self.assertRaises(RuntimeError):
+                _verify_move("arc", arc, (row,), 1, 0)
+
+    def test_surface_moves_as_unit(self):
+        before = ("S P 0", "OB 0 0 I", "OS 1 0", "OC 0 1 0 0 Y", "OE", "SE", "P 0 0 r1")
+        after = ("P 1 1 r1", "S P 0", "OB 1 1 I", "OS 2 1", "OC 1 2 1 1 Y", "OE", "SE")
+        _verify_move("surface", before, after, 1, 1)
+        with self.assertRaises(RuntimeError):
+            _verify_move("surface", before, after[:3] + (after[4], after[3]) + after[5:], 1, 1)
+
+    def test_small_move_must_not_be_ignored(self):
+        pads = ("P 0 0 r1", "P 1 1 r1")
+        with self.assertRaisesRegex(RuntimeError, "未移动"):
+            _verify_move("pads", pads, ("P 0 0 r1", "P 1.00005 1 r1"), .00005, 0)
+
+    def test_small_move_reassigns_reordered_neighbours(self):
+        _verify_move("pads", ("P 0 0 r1", "P 0.00005 0 r1"),
+                     ("P 0.0001 0 r1", "P 0.00005 0 r1"), .00005, 0)
+
+
+class Fake(GenesisClient):
     def __init__(self):
         self.data = {"gko": rectangle(), "top": rectangle(5)}
         self.selected = self.profile = ""
         self.fail_move = self.fail_copy = ""
         self.log = []
+        self.moves = []
+        self.arcs = []
+
+    def _send(self, kind, payload=""):
+        self.log.append(kind)
 
     def get_active_context(self, live=False):
         return "job", "orig"
@@ -68,7 +147,8 @@ class Fake:
 
     @contextmanager
     def isolated_layer_scope(self, layer, **kwargs):
-        self.layer = layer
+        self.targets = (layer,) if isinstance(layer, str) else tuple(layer)
+        self.layer = kwargs.get("work_layer") or self.targets[0]
         self.selected = ""
         yield
 
@@ -97,15 +177,20 @@ class Fake:
         elif cmd == "sel_create_profile":
             self.profile = self.data[self.layer]
         elif cmd == "get_select_count":
-            return str(len(read_edges(self.data[self.layer])))
+            return str(sum(len(read_edges(self.data[name])) for name in self.targets))
         elif cmd == "sel_move":
-            if self.layer == self.fail_move:
-                raise RuntimeError("移动出错")
-            out = []
-            for e in read_edges(self.data[self.layer]):
-                edge = e.shift(float(p["dx"]), float(p["dy"]))
-                out.append("#L " + " ".join(map(str, (*edge.a, *edge.b))) + " r100 P 0")
-            self.data[self.layer] = "\n".join(out)
+            self.moves.append((self.targets, self.layer, p))
+            for name in self.targets:
+                if name == self.fail_move:
+                    raise RuntimeError("移动出错")
+                out = []
+                for e in read_edges(self.data[name]):
+                    edge = e.shift(float(p["dx"]), float(p["dy"]))
+                    points = (*edge.a, *edge.b, *(edge.center or ()))
+                    kind = "#A " if edge.center else "#L "
+                    direction = (" Y" if edge.cw else " N") if edge.center else ""
+                    out.append(kind + " ".join(map(str, points)) + " r100 P 0" + direction)
+                self.data[name] = "\n".join(out)
         elif cmd == "sel_copy_other":
             if self.fail_copy == p["target_layer"]:
                 self.fail_copy = ""
@@ -113,8 +198,58 @@ class Fake:
             self.data[p["target_layer"]] = self.data[self.layer]
         elif cmd == "sel_delete":
             self.data[self.layer] = ""
+        elif cmd == "sel_change_sym":
+            assert self.layer.startswith("xytd_ol_") and self.targets == (self.layer,)
+            assert p == {"symbol": "r1", "reset_angle": "no"}
+            self.data[self.layer] = self.data[self.layer].replace(" r100 ", " r1 ")
+        elif cmd == "sel_surf2outline":
+            out = []
+            for e in read_edges(self.data[self.layer]):
+                out.append("#L " + " ".join(map(str, (*e.a, *e.b))) + " r100 P 0")
+            self.data[self.layer] = "\n".join(out)
         elif cmd == "add_line":
             self.data[self.layer] += "\n#L {xs} {ys} {xe} {ye} r1 P 0".format(**p)
+        elif cmd == "add_arc":
+            assert set(p) == set("xs ys xe ye xc yc direction polarity symbol attributes".split())
+            self.arcs.append(p)
+            direction = {"cw": "Y", "ccw": "N"}[p["direction"]]
+            self.data[self.layer] += "\n#A {xs} {ys} {xe} {ye} {xc} {yc} r1 P 0 ".format(**p) + direction
+
+
+class SurfaceClient(Fake):
+    """同一块面，底层保存矩形，FEATURES 可返回摘要或完整边界。"""
+    def __init__(self, mode):
+        super().__init__()
+        self.mode = mode
+        self.data["1.gbs"] = rectangle(10, 8)
+        self.surfaces = {"1.gbs"}
+        self.conversions = []
+
+    def do_info_text(self, args, units):
+        raw = super().do_info_text(args, units)
+        name = args.split()[3].split("/")[-1]
+        if name not in self.surfaces or not raw:
+            return raw
+        if self.mode == "summary":
+            return "#S P 0"
+        x, y, u, v = bounds(read_edges(raw))
+        rows = f"#S P 0\n#OB {x} {y} I\n#OS {u} {y}\n#OS {u} {v}\n#OS {x} {v}"
+        return rows if self.mode == "truncated" else rows + "\n#OE"
+
+    def do_info(self, args, units):
+        if args.endswith("1.gbs -d FEAT_HIST"):
+            return {"gFEAT_HISTtotal": 1}
+        return super().do_info(args, units)
+
+    def checked_com(self, cmd, **params):
+        if cmd == "sel_surf2outline":
+            self.conversions.append((self.layer, self.targets))
+            self.surfaces.remove(self.layer)
+        if cmd == "sel_copy_other" and self.layer in self.surfaces:
+            self.surfaces.add(params["target_layer"])
+        if cmd == "get_select_count" and "1.gbs" in self.targets:
+            return str(int(super().checked_com(cmd, **params)) - 3)
+        return super().checked_com(cmd, **params)
 
 
 class Workflow(unittest.TestCase):
@@ -137,6 +272,134 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(self.client.data), {"gko", "top"})
         self.assertNotIn("script_run", self.client.log)
 
+    def test_arcs_use_native_copy_in_tidy_and_profile(self):
+        self.client.data["gko"] = "#A 3 2 1 2 2 2 r100 P 0 Y\n#A 1 2 3 2 2 2 r100 P 0 Y"
+        service, req = self.prepare("prepare_origin")
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertIn("sel_change_sym", self.client.log)
+        self.assertNotIn("add_arc", self.client.log)
+        self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 2, 2))
+        self.assertEqual(self.client.data["gko"], self.client.profile)
+
+    def test_duplicate_arc_redraw_uses_e105_direction_and_center(self):
+        arc = "#A 22.6013 18.85375 23.6013 19.85375 22.6013 19.85375 r100 P 0 N"
+        self.client.data["gko"] = "\n".join([arc, arc, arc[:-1] + "Y"])
+        service, req = self.prepare("tidy_outline")
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual([p["direction"] for p in self.client.arcs], ["ccw", "cw"])
+        self.assertEqual(self.client.arcs[0]["xc"], "22.6013")
+        self.assertEqual(self.client.arcs[0]["yc"], "19.85375")
+
+    def test_tidy_surface_uses_native_outline_on_copy(self):
+        self.client.data["gko"] = "#S P 0\n#OB 1 2 I\n#OS 5 2\n#OS 5 6\n#OS 1 6\n#OE"
+        service, req = self.prepare("tidy_outline")
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertIn("sel_surf2outline", self.client.log)
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (1, 2, 5, 6))
+
+    def test_native_failure_does_not_overwrite_and_cleans_temp_layers(self):
+        original = self.client.data.copy()
+        service, req = self.prepare("tidy_outline")
+        native = self.client.checked_com
+
+        def reject(cmd, **params):
+            if cmd == "sel_change_sym":
+                self.assertTrue(self.client._command_scope_active)
+                raise RuntimeError("sel_change_sym 8007")
+            return native(cmd, **params)
+
+        self.client.checked_com = reject
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("8007", result.message)
+        self.assertEqual(self.client.log[-1], "VON")
+        self.assertEqual(self.client.data, original)
+
+    def test_surface_layer_in_both_workflows(self):
+        for action in ("zero_point", "prepare_origin"):
+            for mode in ("summary", "implicit"):
+                with self.subTest(action=action, mode=mode):
+                    self.client = SurfaceClient(mode)
+                    service, req = self.prepare(action)
+                    result = service.run(req)
+                    self.assertTrue(result.ok, result)
+                    self.assertEqual(len(self.client.moves), 1)
+                    self.assertEqual(bounds(read_edges(self.client.data["1.gbs"])), (9, 6, 13, 10))
+                    self.assertEqual(set(self.client.data), {"gko", "top", "1.gbs"})
+                    self.assertEqual(bool(self.client.conversions), mode == "summary")
+                    for name, targets in self.client.conversions:
+                        self.assertTrue(name.startswith("xytd_chk_"))
+                        self.assertEqual(targets, (name,))
+
+    def test_bad_surface_stops_before_backups_and_identifies_layer(self):
+        self.client = SurfaceClient("truncated")
+        service, req = self.prepare("zero_point")
+        with self.assertLogs("xytd_cam.modules.origin_geometry", "ERROR") as logs:
+            result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("1.gbs", result.message)
+        self.assertIn("缺少 OE", result.message)
+        self.assertIn("OB=1 OE=0", logs.output[0])
+        self.assertNotIn("create_layer", self.client.log)
+        self.assertNotIn("sel_move", self.client.log)
+
+    def test_unmoved_summary_surface_rolls_back_other_layers(self):
+        self.client = SurfaceClient("summary")
+        original = self.client.data.copy()
+        service, req = self.prepare("zero_point")
+        native = self.client.checked_com
+
+        def missed(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_move":
+                self.client.data["1.gbs"] = original["1.gbs"]
+            return answer
+
+        self.client.checked_com = missed
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("1.gbs", result.message)
+        self.assertIn("已复核恢复", result.message)
+        self.assertEqual(self.client.data, original)
+
+    def test_pipeline_uses_verified_outline_after_rounding(self):
+        service, req = self.prepare("prepare_origin")
+        native = self.client.checked_com
+
+        def rounded(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_move":
+                self.client.data["gko"] = "\n".join(reversed(rectangle(.00005, 0).splitlines()))
+            return answer
+
+        self.client.checked_com = rounded
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(bounds(read_edges(self.client.profile)), (.00005, 0, 4.00005, 4))
+
+    def test_outside_tolerance_logs_and_restores_all(self):
+        original = self.client.data.copy()
+        service, req = self.prepare("zero_point")
+        native = self.client.checked_com
+
+        def shifted(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_move":
+                self.client.data["top"] = rectangle(4.000101, 0)
+            return answer
+
+        self.client.checked_com = shifted
+        with self.assertLogs("xytd_cam.modules.origin_translation", "ERROR") as logs:
+            result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("已复核恢复", result.message)
+        self.assertIn("图层=top", logs.output[0])
+        self.assertIn("0.000101000", logs.output[0])
+        self.assertEqual(self.client.data, original)
+
     def test_existing_profile_moves(self):
         self.client.profile = rectangle()
         service, req = self.prepare("zero_point")
@@ -144,11 +407,81 @@ class Workflow(unittest.TestCase):
         self.assertTrue(result.ok, result)
         self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
 
+    def test_already_moved_profile_with_rounding_is_not_moved_twice(self):
+        self.client.profile = rectangle()
+        service, req = self.prepare("zero_point")
+        native = self.client.checked_com
+
+        def auto_profile(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_move":
+                self.client.profile = rectangle(.00005, 0)
+            return answer
+
+        self.client.checked_com = auto_profile
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertNotIn("sel_create_profile", self.client.log)
+        self.assertEqual(self.client.profile, rectangle(.00005, 0))
+
+    def test_selected_outline_sets_offset_for_one_move_of_all_originals(self):
+        self.client.selected = rectangle(12)
+        self.client.data["gko"] += "\n" + self.client.selected
+        self.client.data["1.gpt"] = rectangle(20)
+        self.client.data["empty"] = ""
+        service, req = self.prepare("zero_point")
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(self.client.moves, [(("gko", "top", "1.gpt"), "gko", {"dx": "-12", "dy": "-2"})])
+        self.assertEqual(bounds(read_edges(self.client.data["1.gpt"])), (8, 0, 12, 4))
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (-11, 0, 4, 4))
+
+    def test_partial_selection_stops_before_move(self):
+        original = self.client.data.copy()
+        service, req = self.prepare("zero_point")
+        native = self.client.checked_com
+        self.client.checked_com = lambda cmd, **p: "4" if cmd == "get_select_count" else native(cmd, **p)
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("实际选中 4", result.message)
+        self.assertNotIn("sel_move", self.client.log)
+        self.assertEqual(self.client.data, original)
+
     def test_rollback_move(self):
         self.client.fail_move = "top"
         service, req = self.prepare("zero_point")
         self.assertFalse(service.run(req).ok)
         self.assertEqual(bounds(read_edges(self.client.data["gko"])), (1, 2, 5, 6))
+
+    def test_summary_with_duplicate_lines_blocks_outline_writes(self):
+        self.client.data["gko"] += "\n#L 1 2 5 2 r100 P 0\n#S P 0"
+        original = self.client.data.copy()
+        for action in ("tidy_outline", "build_profile", "prepare_origin"):
+            service = OriginGeometryService(self.client, action=action)
+            result = service.preview(OriginRequest("job", "orig", action, outline="gko"))
+            self.assertFalse(result.ok)
+            self.assertIn("完整边界", result.message)
+        self.assertEqual(self.client.data, original)
+        self.assertNotIn("sel_delete", self.client.log)
+
+    def test_tidy_accepts_reordered_copy_and_rounded_candidate(self):
+        native = self.client.checked_com
+
+        def reordered(cmd, **params):
+            result = native(cmd, **params)
+            if cmd == "sel_copy_other":
+                name = params["target_layer"]
+                self.client.data[name] = "\n".join(reversed(self.client.data[name].splitlines()))
+            if cmd == "sel_change_sym":
+                self.client.data[self.client.layer] = rectangle(1.00005).replace("r100", "r1")
+            return result
+
+        self.client.checked_com = reordered
+        service, req = self.prepare("tidy_outline")
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.client.log.count("sel_delete"), 1)
+        self.assertEqual(set(self.client.data), {"gko", "top"})
 
     def test_rollback_tidy(self):
         self.client.fail_copy = "gko"
@@ -156,6 +489,24 @@ class Workflow(unittest.TestCase):
         result = service.run(req)
         self.assertFalse(result.ok)
         self.assertEqual(self.client.data["gko"], rectangle())
+
+    def test_tidy_restore_accepts_reordered_original(self):
+        self.client.fail_copy = "gko"
+        native = self.client.checked_com
+
+        def reordered(cmd, **params):
+            result = native(cmd, **params)
+            if cmd == "sel_copy_other" and params["target_layer"] == "gko":
+                self.client.data["gko"] = "\n".join(reversed(self.client.data["gko"].splitlines()))
+            return result
+
+        self.client.checked_com = reordered
+        service, req = self.prepare("tidy_outline")
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("已复核原始数据", result.message)
+        self.assertCountEqual(self.client.data["gko"].splitlines(), rectangle().splitlines())
+        self.assertEqual(set(self.client.data), {"gko", "top"})
 
     def test_selected_only_and_stale(self):
         self.client.data["gko"] += "\n" + rectangle(12)
@@ -172,6 +523,85 @@ class Workflow(unittest.TestCase):
         self.assertTrue(service.run(req).requires_confirmation)
         self.assertEqual(self.client.profile, rectangle(20))
         self.assertTrue(service.run(replace(req, confirmed=True)).ok)
+        self.assertEqual(self.client.profile, self.client.data["gko"])
+
+    def _simulate_profile_readback(self, first, fail_restore=False):
+        native = self.client.checked_com
+        writes = []
+
+        def simulate(cmd, **params):
+            if cmd == "sel_create_profile":
+                writes.append(self.client.layer)
+                if len(writes) == 2 and fail_restore:
+                    raise RuntimeError("恢复写入失败")
+            result = native(cmd, **params)
+            if cmd == "sel_create_profile" and len(writes) == 1:
+                self.client.profile = first
+            return result
+
+        self.client.checked_com = simulate
+        return writes
+
+    def test_confirmed_profile_accepts_rounded_new_outline(self):
+        self.client.profile = rectangle(20)
+        service, req = self.prepare("build_profile")
+        rounded = rectangle(1.00005)
+        writes = self._simulate_profile_readback(rounded)
+        result = service.run(replace(req, confirmed=True))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.client.profile, rounded)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(set(self.client.data), {"gko", "top"})
+
+    def test_profile_accepts_reversed_rounded_arcs(self):
+        self.client.data["gko"] = "#A 3 2 1 2 2 2 r1 P 0 Y\n#A 1 2 3 2 2 2 r1 P 0 Y"
+        service, req = self.prepare("build_profile")
+        writes = self._simulate_profile_readback(
+            "#A 1 2.00005 3 2 2 2 r1 P 0 N\n#A 3 2 1 2.00005 2 2 r1 P 0 N")
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(len(writes), 1)
+
+    def test_equivalent_profile_does_not_prompt_or_rewrite(self):
+        self.client.profile = rectangle(1.00005)
+        service, req = self.prepare("build_profile")
+        self.assertFalse(service.preview(req).requires_confirmation)
+        self.assertTrue(service.run(req).ok)
+        self.assertNotIn("sel_create_profile", self.client.log)
+
+    def test_split_collinear_readback_is_accepted_but_bend_is_not(self):
+        split = rectangle().replace("#L 1 2 5 2 r100 P 0",
+                                    "#L 3 2 5 2 r100 P 0\n#L 3 2 1 2 r100 P 0")
+        service, req = self.prepare("build_profile")
+        self._simulate_profile_readback(split)
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(service.preview(req).requires_confirmation)
+        self.client.profile = split.replace("#L 3 2 ", "#L 3 2.01 ")
+        self.assertTrue(service.preview(req).requires_confirmation)
+
+    def test_wrong_profile_is_restored_directly_from_backup(self):
+        self.client.profile = rectangle(20)
+        service, req = self.prepare("build_profile")
+        writes = self._simulate_profile_readback(rectangle(1.001))
+        with self.assertLogs("xytd_cam.modules.origin_geometry", level="ERROR") as logs:
+            result = service.run(replace(req, confirmed=True))
+        self.assertFalse(result.ok)
+        self.assertIn("最大偏差", " ".join(logs.output))
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[1].startswith("xytd_bk_"))
+        self.assertNotIn("add_line", self.client.log)
+        self.assertEqual(self.client.profile, rectangle(20))
+        self.assertEqual(set(self.client.data), {"gko", "top"})
+
+    def test_failed_restore_keeps_original_backup(self):
+        self.client.profile = rectangle(20)
+        service, req = self.prepare("build_profile")
+        writes = self._simulate_profile_readback(rectangle(3), fail_restore=True)
+        result = service.run(replace(req, confirmed=True))
+        self.assertFalse(result.ok)
+        self.assertIn(writes[1], result.message)
+        self.assertEqual(self.client.data[writes[1]], rectangle(20))
 
     def test_paused_flow(self):
         self.client.data["gko"] += "\n#L 3 8 4 9 r100 P 0"
@@ -224,7 +654,7 @@ class Workflow(unittest.TestCase):
 
         def partial(cmd, **params):
             answer = native(cmd, **params)
-            if cmd == "sel_move" and self.client.layer == "top":
+            if cmd == "sel_move" and "top" in self.client.targets:
                 self.client.data["top"] = self.client.data["top"].rsplit("\n", 1)[0] + "\n#L 6 3 7 4 r100 P 0"
             return answer
 

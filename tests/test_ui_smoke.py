@@ -1231,7 +1231,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(seen, [dlg._context.layers])
         self.assertEqual(dlg.spacing_value.text(), "0.045")
-        self.assertEqual(dlg.spacing_count.text(), "该分类共 99 处")
+        self.assertEqual(dlg.spacing_count.text(), "最小值出现 2 处")
         self.assertEqual(dlg.width_value.text(), "0.070")
         self.assertEqual(dlg.width_count.text(), "出现 81 处")
         self.assertEqual(dlg.spacing_place.text(), "最小线距：Circuit to circuit · gtl")
@@ -1260,6 +1260,49 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(dlg.btn_copy.isEnabled())
         self.assertFalse(dlg.btn_view_width.isEnabled())
         self.assertEqual(dlg.width_value.text(), "—")
+
+    def test_line_check_finding_locations_and_reset(self):
+        service = _PreviewLineCheckService("orig")
+        service.locate = mock.Mock(wraps=service.locate)
+        dlg = self._track(LineCheckWindow(service, origin=True)).dialog
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.alert_banner.level, "danger")
+        self.assertIn("待复核", dlg.alert_label.text())
+        self.assertIn("未建立 Profile", dlg.alert_label.text())
+        self.assertEqual(len(dlg._category_rows), 5)
+        minimum, count, locate = dlg._category_rows["p2p"]
+        self.assertEqual((minimum.text(), count.text()), ("0.085", "2 处"))
+        locate.click()
+        self.assertTrue(dlg.wait_for_idle())
+        request = service.locate.call_args.args[0]
+        self.assertEqual((request.place.size_mm, request.index, request.step), ("0.085", 0, "orig"))
+        dlg._next.click()
+        dlg._locate_btn.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(service.locate.call_args.args[0].place.layer, "gbl")
+        dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("review"))
+        self.assertIn("0.039999", dlg._finding_text.text())
+        dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("neck"))
+        dlg._locate_btn.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(service.locate.call_args.args[0].kind, "width")
+        dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("short"))
+        self.assertIn("网络短路", dlg._kind_combo.currentText())
+        dlg._locate_btn.click()
+        self.assertTrue(dlg.wait_for_idle())
+        req = service.locate.call_args.args[0]
+        self.assertEqual((req.kind, req.index, req.place.index), ("spacing", 0, 0))
+        from dataclasses import replace
+        dlg._render_result(replace(dlg._last_result, states=("检查不完整",),
+                                   notes=("GTL 铜面解析失败", "GBL 网络未知")))
+        self.assertIn("GTL 铜面解析失败", dlg.alert_label.text())
+        self.assertIn("GBL 网络未知", dlg.detail_label.text())
+        self.assertFalse(dlg._detail_box.isHidden())
+        dlg._clear_selection()
+        self.assertFalse(locate.isEnabled())
+        self.assertTrue(dlg._finding_bar.isHidden())
+        self.assertIsNone(dlg._finding)
 
     def test_line_check_prominent_alerts_for_empty_and_over_threshold(self):
         from xytd_cam.ui.contracts import LineCheckContext, LineCheckResult
@@ -1323,12 +1366,12 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._alert_level, "danger")
         self.assertFalse(dlg.alert_banner.isHidden())
 
-        # 无走线层（仅焊盘/铜皮）：线宽卡显示“无走线”琥珀态
+        # 无直线层（Line）：线宽卡显示“无直线”琥珀态
         svc.result = LineCheckResult(
             True, "edit", ("gtl", "gbl"),
             empty_layers=("gbl",), no_trace_layers=("gtl",),
             spacing_threshold_mm="0.508",
-            warning_banner="所选层无走线图元（仅焊盘/铜皮），且 0.508 mm 阈值内无间距检出；空层：gbl",
+            warning_banner="所选层无直线图元（Line），且 0.508 mm 阈值内无间距检出；空层：gbl",
             warning_level="warn",
             message="edit：已检查 gtl、gbl",
         )
