@@ -117,6 +117,7 @@ class MoveVerification(unittest.TestCase):
 
 class Fake(GenesisClient):
     def __init__(self):
+        super().__init__(transport=self)
         self.data = {"gko": rectangle(), "top": rectangle(5)}
         self.selected = self.profile = ""
         self.fail_move = self.fail_copy = ""
@@ -124,8 +125,8 @@ class Fake(GenesisClient):
         self.moves = []
         self.arcs = []
 
-    def _send(self, kind, payload=""):
-        self.log.append(kind)
+    def send_line(self, line):
+        self.log.append({"@%#%@VOF ": "VOF", "@%#%@VON ": "VON"}[line])
 
     def get_active_context(self, live=False):
         return "job", "orig"
@@ -184,12 +185,15 @@ class Fake(GenesisClient):
                 if name == self.fail_move:
                     raise RuntimeError("移动出错")
                 out = []
-                for e in read_edges(self.data[name]):
-                    edge = e.shift(float(p["dx"]), float(p["dy"]))
+                for row in self.data[name].splitlines():
+                    if not row.strip():
+                        continue
+                    original, = read_edges(row)
+                    edge = original.shift(float(p["dx"]), float(p["dy"]))
                     points = (*edge.a, *edge.b, *(edge.center or ()))
-                    kind = "#A " if edge.center else "#L "
-                    direction = (" Y" if edge.cw else " N") if edge.center else ""
-                    out.append(kind + " ".join(map(str, points)) + " r100 P 0" + direction)
+                    fields = row.split()
+                    fields[1:1 + len(points)] = map(str, points)
+                    out.append(" ".join(fields))
                 self.data[name] = "\n".join(out)
         elif cmd == "sel_copy_other":
             if self.fail_copy == p["target_layer"]:
@@ -267,10 +271,49 @@ class Workflow(unittest.TestCase):
         service, req = self.prepare("prepare_origin")
         result = service.run(req)
         self.assertTrue(result.ok, result)
+        self.assertEqual(result.completed, ("tidy_outline", "zero_point", "build_profile"))
+        self.assertLess(self.client.log.index("sel_change_sym"), self.client.log.index("sel_move"))
+        self.assertLess(self.client.log.index("sel_move"), self.client.log.index("sel_create_profile"))
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
         self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
+        self.assertEqual(result.dx, -1)
+        self.assertEqual(result.dy, -2)
+        self.assertEqual(result.old_segments, ())
+        self.assertEqual(min(x for x, y, u, v in result.segments), 0)
+        self.assertEqual(min(y for x, y, u, v in result.segments), 0)
         self.assertEqual(bounds(read_edges(self.client.data["top"])), (4, 0, 8, 4))
+        self.assertEqual(self.client.data["gko"].count(" r1 "), 4)
+        self.assertEqual(self.client.data["top"].count(" r100 "), 4)
         self.assertEqual(set(self.client.data), {"gko", "top"})
         self.assertNotIn("script_run", self.client.log)
+
+    def test_larger_layer_extending_below_gko_never_sets_origin(self):
+        for action in ("zero_point", "prepare_origin"):
+            with self.subTest(action=action):
+                self.client = Fake()
+                self.client.data["top"] = rectangle(-9, -10, 50)
+                service, req = self.prepare(action)
+                result = service.run(req)
+                self.assertTrue(result.ok, result)
+                self.assertEqual(self.client.moves, [(("gko", "top"), "gko", {"dx": "-1", "dy": "-2"})])
+                self.assertEqual(bounds(read_edges(self.client.data["gko"])), (0, 0, 4, 4))
+                self.assertEqual(bounds(read_edges(self.client.data["top"])), (-10, -12, 40, 38))
+
+    def test_pipeline_uses_outline_read_back_after_tidy(self):
+        service, req = self.prepare("prepare_origin")
+        native = self.client.checked_com
+
+        def rounded(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_change_sym":
+                self.client.data[self.client.layer] = rectangle(1.00005).replace("r100", "r1")
+            return answer
+
+        self.client.checked_com = rounded
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(self.client.moves, [(("gko", "top"), "gko", {"dx": "-1.00005", "dy": "-2"})])
+        self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
 
     def test_arcs_use_native_copy_in_tidy_and_profile(self):
         self.client.data["gko"] = "#A 3 2 1 2 2 2 r100 P 0 Y\n#A 1 2 3 2 2 2 r100 P 0 Y"
@@ -372,13 +415,33 @@ class Workflow(unittest.TestCase):
         def rounded(cmd, **params):
             answer = native(cmd, **params)
             if cmd == "sel_move":
-                self.client.data["gko"] = "\n".join(reversed(rectangle(.00005, 0).splitlines()))
+                moved = rectangle(.00005, 0).replace("r100", "r1")
+                self.client.data["gko"] = "\n".join(reversed(moved.splitlines()))
             return answer
 
         self.client.checked_com = rounded
         result = service.run(req)
         self.assertTrue(result.ok, result)
         self.assertEqual(bounds(read_edges(self.client.profile)), (.00005, 0, 4.00005, 4))
+
+    def test_pipeline_gap_in_readback_stops_profile_even_within_move_tolerance(self):
+        service, req = self.prepare("prepare_origin")
+        native = self.client.checked_com
+
+        def introduce_gap(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_move":
+                moved = rectangle(0, 0).replace("r100", "r1")
+                self.client.data["gko"] = moved.replace("#L 0 0 4 0", "#L .00005 0 4 0")
+            return answer
+
+        self.client.checked_com = introduce_gap
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertEqual(len(self.client.moves), 1)
+        self.assertNotIn("sel_create_profile", self.client.log)
+        self.assertEqual(self.client.data, {"gko": rectangle().replace("r100", "r1"), "top": rectangle(5)})
 
     def test_outside_tolerance_logs_and_restores_all(self):
         original = self.client.data.copy()
@@ -407,22 +470,39 @@ class Workflow(unittest.TestCase):
         self.assertTrue(result.ok, result)
         self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
 
-    def test_already_moved_profile_with_rounding_is_not_moved_twice(self):
-        self.client.profile = rectangle()
-        service, req = self.prepare("zero_point")
-        native = self.client.checked_com
-
-        def auto_profile(cmd, **params):
-            answer = native(cmd, **params)
-            if cmd == "sel_move":
-                self.client.profile = rectangle(.00005, 0)
-            return answer
-
-        self.client.checked_com = auto_profile
-        result = service.run(req)
+    def test_pipeline_without_build_moves_existing_profile_without_replacing_its_outline(self):
+        self.client.profile = rectangle(20, 4, 2)
+        service = OriginGeometryService(self.client, action="prepare_origin")
+        req = OriginRequest("job", "orig", "prepare_origin", outline="gko",
+                            stages=("tidy_outline", "zero_point"))
+        preview = service.preview(req)
+        self.assertTrue(preview.ok, preview)
+        self.assertFalse(preview.requires_confirmation)
+        result = service.run(replace(req, token=preview.token))
         self.assertTrue(result.ok, result)
-        self.assertNotIn("sel_create_profile", self.client.log)
-        self.assertEqual(self.client.profile, rectangle(.00005, 0))
+        self.assertEqual(result.completed, req.stages)
+        self.assertEqual(bounds(read_edges(self.client.profile)), (19, 2, 21, 4))
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+
+    def test_already_moved_profile_with_rounding_is_not_moved_twice(self):
+        for action in ("zero_point", "prepare_origin"):
+            with self.subTest(action=action):
+                self.client = Fake()
+                self.client.profile = rectangle()
+                service, req = self.prepare(action)
+                native = self.client.checked_com
+
+                def auto_profile(cmd, **params):
+                    answer = native(cmd, **params)
+                    if cmd == "sel_move":
+                        self.client.profile = rectangle(.00005, 0)
+                    return answer
+
+                self.client.checked_com = auto_profile
+                result = service.run(req)
+                self.assertTrue(result.ok, result)
+                self.assertNotIn("sel_create_profile", self.client.log)
+                self.assertEqual(self.client.profile, rectangle(.00005, 0))
 
     def test_selected_outline_sets_offset_for_one_move_of_all_originals(self):
         self.client.selected = rectangle(12)
@@ -435,6 +515,36 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.client.moves, [(("gko", "top", "1.gpt"), "gko", {"dx": "-12", "dy": "-2"})])
         self.assertEqual(bounds(read_edges(self.client.data["1.gpt"])), (8, 0, 12, 4))
         self.assertEqual(bounds(read_edges(self.client.data["gko"])), (-11, 0, 4, 4))
+
+    def test_pipeline_retains_selected_independent_outline_through_tidy(self):
+        self.client.selected = rectangle(12, 8, 2)
+        self.client.data["gko"] += "\n" + self.client.selected
+        service, req = self.prepare("prepare_origin")
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(self.client.moves, [(("gko", "top"), "gko", {"dx": "-12", "dy": "-8"})])
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (-11, -6, 2, 2))
+        self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 2, 2))
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+
+    def test_zero_rejects_stray_line_ambiguous_outer_and_invalid_selection(self):
+        hole = rectangle(2, 3, 1)
+        for extra, selection in (("#L -3 -4 -2 -3 r100 P 0", ""),
+                                 (rectangle(12), ""),
+                                 ("", rectangle().splitlines()[1]),
+                                 (hole, hole)):
+            with self.subTest(extra=extra, selection=selection):
+                self.client = Fake()
+                self.client.data["gko"] += "\n" + extra
+                self.client.selected = selection
+                original = self.client.data.copy()
+                service = OriginGeometryService(self.client, action="zero_point")
+                req = OriginRequest("job", "orig", "zero_point", outline="gko")
+                preview = service.preview(req)
+                self.assertFalse(preview.ok, preview)
+                self.assertFalse(service.run(replace(req, token=preview.token)).ok)
+                self.assertNotIn("sel_move", self.client.log)
+                self.assertEqual(self.client.data, original)
 
     def test_partial_selection_stops_before_move(self):
         original = self.client.data.copy()
@@ -484,11 +594,17 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(self.client.data), {"gko", "top"})
 
     def test_rollback_tidy(self):
-        self.client.fail_copy = "gko"
-        service, req = self.prepare("tidy_outline")
-        result = service.run(req)
-        self.assertFalse(result.ok)
-        self.assertEqual(self.client.data["gko"], rectangle())
+        for action in ("tidy_outline", "prepare_origin"):
+            with self.subTest(action=action):
+                self.client = Fake()
+                self.client.fail_copy = "gko"
+                service, req = self.prepare(action)
+                result = service.run(req)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.completed, ())
+                self.assertEqual(self.client.data, {"gko": rectangle(), "top": rectangle(5)})
+                self.assertNotIn("sel_move", self.client.log)
+                self.assertNotIn("sel_create_profile", self.client.log)
 
     def test_tidy_restore_accepts_reordered_original(self):
         self.client.fail_copy = "gko"
@@ -524,6 +640,29 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.client.profile, rectangle(20))
         self.assertTrue(service.run(replace(req, confirmed=True)).ok)
         self.assertEqual(self.client.profile, self.client.data["gko"])
+
+    def test_pipeline_replaces_different_profile_once_after_confirmation(self):
+        self.client.profile = rectangle(20)
+        original = self.client.data.copy()
+        service, req = self.prepare("prepare_origin")
+        self.assertTrue(service.run(req).requires_confirmation)
+        self.assertEqual(self.client.data, original)
+        self.assertEqual(self.client.profile, rectangle(20))
+        result = service.run(replace(req, confirmed=True))
+        self.assertTrue(result.ok, result)
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+        self.assertLess(self.client.log.index("sel_move"), self.client.log.index("sel_create_profile"))
+        self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
+
+    def test_pipeline_skips_profile_already_at_final_position(self):
+        self.client.profile = rectangle(0, 0)
+        service, req = self.prepare("prepare_origin")
+        self.assertFalse(service.preview(req).requires_confirmation)
+        result = service.run(req)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (0, 0, 4, 4))
+        self.assertEqual(self.client.profile, rectangle(0, 0))
+        self.assertNotIn("sel_create_profile", self.client.log)
 
     def _simulate_profile_readback(self, first, fail_restore=False):
         native = self.client.checked_com
@@ -594,6 +733,55 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.client.profile, rectangle(20))
         self.assertEqual(set(self.client.data), {"gko", "top"})
 
+    def test_pipeline_failed_profile_restores_pre_move_layers_and_original_profile(self):
+        self.client.profile = rectangle(20)
+        service, req = self.prepare("prepare_origin")
+        writes = self._simulate_profile_readback(rectangle(.001, 0))
+        result = service.run(replace(req, confirmed=True))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertEqual(len(self.client.moves), 1)
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[1].startswith("xytd_bk_"))
+        self.assertEqual(self.client.profile, rectangle(20))
+        self.assertEqual(self.client.data, {"gko": rectangle().replace("r100", "r1"), "top": rectangle(5)})
+
+    def test_pipeline_failed_first_profile_requires_manual_check_after_layer_restore(self):
+        service, req = self.prepare("prepare_origin")
+        writes = self._simulate_profile_readback(rectangle(.001, 0))
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertIn("人工", result.message)
+        self.assertIn("Profile", result.message)
+        self.assertNotIn("已复核恢复", result.message)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self.client.data, {"gko": rectangle().replace("r100", "r1"), "top": rectangle(5)})
+
+    def test_existing_profile_with_subtolerance_gap_is_rebuilt(self):
+        self.client.data["gko"] = rectangle(0, 0)
+        self.client.profile = rectangle(0, 0).replace("#L 0 0 4 0", "#L .00005 0 4 0")
+        service, req = self.prepare("prepare_origin")
+        self.assertTrue(service.preview(req).requires_confirmation)
+        result = service.run(replace(req, confirmed=True))
+        self.assertTrue(result.ok, result)
+        self.assertNotIn("sel_move", self.client.log)
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+        self.assertEqual(self.client.profile, self.client.data["gko"])
+
+    def test_profile_readback_with_subtolerance_gap_restores_layers_and_old_profile(self):
+        self.client.profile = rectangle()
+        service, req = self.prepare("prepare_origin")
+        writes = self._simulate_profile_readback(rectangle(0, 0).replace("#L 0 0 4 0", "#L .00005 0 4 0"))
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("Profile 写后复核不一致", result.message)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[1].startswith("xytd_bk_"))
+        self.assertEqual(self.client.profile, rectangle())
+        self.assertEqual(self.client.data, {"gko": rectangle().replace("r100", "r1"), "top": rectangle(5)})
+
     def test_failed_restore_keeps_original_backup(self):
         self.client.profile = rectangle(20)
         service, req = self.prepare("build_profile")
@@ -604,13 +792,33 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.client.data[writes[1]], rectangle(20))
 
     def test_paused_flow(self):
-        self.client.data["gko"] += "\n#L 3 8 4 9 r100 P 0"
+        self.client.data["gko"] += "\n#L -3 -4 -2 -3 r100 P 0"
+        original = self.client.data["gko"]
         service, req = self.prepare("prepare_origin")
         result = service.run(req)
         self.assertFalse(result.ok)
-        self.assertEqual(result.completed, ("zero_point", "tidy_outline"))
+        self.assertEqual(result.completed, ("tidy_outline",))
         self.assertTrue(result.points)
+        paused = replace(req, completed=result.completed, token=result.token)
+        self.assertTrue(service.locate(paused).ok)
+        self.assertEqual(result.points[0], (-3, -4))
+        self.assertEqual(self.client.data["gko"], original.replace("r100", "r1"))
+        self.assertEqual(self.client.data["top"], rectangle(5))
+        self.assertFalse(service.preview(replace(req, completed=result.completed)).ok)
+        self.assertNotIn("sel_move", self.client.log)
+        self.assertNotIn("sel_create_profile", self.client.log)
         self.assertFalse(self.client.profile)
+
+    def test_pipeline_does_not_move_from_residual_single_edge_selection(self):
+        self.client.selected = rectangle().splitlines()[1]
+        self.client.profile = rectangle()
+        service, req = self.prepare("prepare_origin")
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertNotIn("sel_move", self.client.log)
+        self.assertNotIn("sel_create_profile", self.client.log)
+        self.assertEqual(self.client.profile, rectangle())
 
     def test_inner_cutout_is_not_outer_profile(self):
         self.client.selected = rectangle(2, 3, 1)
@@ -626,6 +834,50 @@ class Workflow(unittest.TestCase):
         self.assertTrue(service.run(req).stale)
         self.assertNotIn("sel_move", self.client.log)
 
+    def test_other_layer_changed_during_tidy_stops_before_move(self):
+        service, req = self.prepare("prepare_origin")
+        native = self.client.checked_com
+
+        def change_other_layer(cmd, **params):
+            answer = native(cmd, **params)
+            if cmd == "sel_change_sym":
+                self.client.data["top"] = rectangle(7)
+            return answer
+
+        self.client.checked_com = change_other_layer
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, ("tidy_outline",))
+        self.assertNotIn("sel_move", self.client.log)
+        self.assertNotIn("sel_create_profile", self.client.log)
+        self.assertEqual(self.client.data["top"], rectangle(7))
+
+    def test_profile_created_or_changed_during_tidy_is_never_overwritten(self):
+        for x in (0, 10):
+            for existing in (False, True):
+                with self.subTest(x=x, existing=existing):
+                    self.client = Fake()
+                    self.client.data["gko"] = rectangle(x, 0)
+                    if existing:
+                        self.client.profile = self.client.data["gko"]
+                    service, req = self.prepare("prepare_origin")
+                    native = self.client.checked_com
+
+                    def change_profile(cmd, **params):
+                        answer = native(cmd, **params)
+                        if cmd == "sel_change_sym":
+                            self.client.profile = rectangle(20)
+                        return answer
+
+                    self.client.checked_com = change_profile
+                    result = service.run(req)
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.completed, ("tidy_outline",))
+                    self.assertIn("Profile", result.message)
+                    self.assertNotIn("sel_move", self.client.log)
+                    self.assertNotIn("sel_create_profile", self.client.log)
+                    self.assertEqual(self.client.profile, rectangle(20))
+
     def test_recheck_after_manual_repair(self):
         self.client.data["gko"] += "\n#L 3 8 4 9 r100 P 0"
         service, req = self.prepare("prepare_origin")
@@ -638,6 +890,29 @@ class Workflow(unittest.TestCase):
         self.assertTrue(service.run(replace(req, token=preview.token)).ok)
         self.assertNotIn("sel_move", self.client.log)
         self.assertNotIn("sel_delete", self.client.log)
+
+    def test_repair_stray_to_left_of_board_rechecks_tidy_then_moves_once(self):
+        for symbol in ("r1", "r100"):
+            with self.subTest(symbol=symbol):
+                self.client = Fake()
+                self.client.data["gko"] += "\n#L -3 -4 -2 -3 r100 P 0"
+                service, req = self.prepare("prepare_origin")
+                failed = service.run(req)
+                self.assertFalse(failed.ok)
+                self.assertEqual(failed.completed, ("tidy_outline",))
+                self.assertFalse(self.client.moves)
+                self.client.data["gko"] = rectangle().replace("r100", symbol)
+                req = replace(req, completed=failed.completed)
+                preview = service.preview(req)
+                self.assertTrue(preview.ok, preview)
+                self.assertEqual((preview.dx, preview.dy), (-1, -2))
+                self.client.log.clear()
+                result = service.run(replace(req, token=preview.token))
+                self.assertTrue(result.ok, result)
+                self.assertEqual(self.client.log.count("sel_change_sym"), int(symbol != "r1"))
+                self.assertEqual(self.client.moves, [(("gko", "top"), "gko", {"dx": "-1", "dy": "-2"})])
+                self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 4, 4))
+                self.assertEqual(self.client.log.count("sel_create_profile"), 1)
 
     def test_preview_does_not_reopen_same_step(self):
         self.client.selected = rectangle()
@@ -681,10 +956,10 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("sel_delete", self.client.log)
 
     def test_reselect_on_resume_when_origin_lost(self):
-        self.client.data["gko"] = rectangle(-9) + "\n" + rectangle(0, 0)
+        self.client.data["gko"] = (rectangle(-9) + "\n" + rectangle(0, 0)).replace("r100", "r1")
         service = OriginGeometryService(self.client, action="prepare_origin")
         result = service.preview(OriginRequest("job", "orig", "prepare_origin", outline="gko",
-                                               completed=("zero_point",)))
+                                               completed=("tidy_outline", "zero_point")))
         self.assertFalse(result.ok)
         self.assertIn("重新选择", result.message)
         self.assertNotIn("sel_move", self.client.log)

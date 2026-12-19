@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import QApplication, QMessageBox
 
 from xytd_cam.ui.contracts import LayerMeta, OriginContext, OriginResult
@@ -48,6 +49,7 @@ class OriginWindowTests(unittest.TestCase):
 
     def test_narrow_screens_and_both_themes(self):
         self.addCleanup(set_active_theme, get_active_theme())
+        self.service.preview.return_value = replace(self.preview, dx=-1234.5678, dy=2025.901234)
         for theme in ("light", "dark"):
             set_active_theme(theme)
             for action in _TITLES:
@@ -61,6 +63,23 @@ class OriginWindowTests(unittest.TestCase):
                     self.assertLessEqual(window.minimumSizeHint().width(), width)
                     self.assertGreaterEqual(window.btn_ok.width(), window.btn_ok.sizeHint().width())
                     self.assertFalse(window.grab().isNull())
+                    if action in ("prepare_origin", "zero_point"):
+                        self.assertEqual(window.width(), width)
+                        stages = window._request().stages or (action,)
+                        self.service.run.return_value = replace(self.service.preview.return_value, completed=stages)
+                        self.click(window)
+                        self.app.processEvents()
+                        self.app.sendPostedEvents(None, QEvent.LayoutRequest)
+                        self.assertLessEqual(window.minimumSizeHint().width(), width)
+                        self.assertEqual(window.width(), width)
+                        self.assertIn("-1234.567800", window.offset.text())
+                        self.assertIn("+2025.901234", window.offset.text())
+                        offset = window.offset
+                        self.assertGreaterEqual(offset.height(), offset.heightForWidth(offset.width()))
+                        for toggle in window._stages.values():
+                            title = toggle._title
+                            self.assertIn("已完成", title.text())
+                            self.assertGreaterEqual(title.width(), title.fontMetrics().horizontalAdvance(title.text()))
                     window.close()
 
     def test_blank_role_does_not_silently_pick_first_step(self):
@@ -72,28 +91,78 @@ class OriginWindowTests(unittest.TestCase):
 
     def test_outline_memory_and_stage_preview(self):
         window = self.window("zero_point")
+        self.assertEqual(window.outline_combo.currentText(), "gko")
         window.outline_combo.setCurrentText("customer-outline")
         window.wait_for_idle()
         combined = self.window("prepare_origin")
         self.assertEqual(combined.outline_combo.currentText(), "customer-outline")
+        request = self.service.preview.call_args.args[0]
+        self.assertEqual(request.outline, "customer-outline")
+        self.assertEqual(request.stages, ("tidy_outline", "zero_point", "build_profile"))
         self.assertEqual(combined.diagram.bounds, (0, 0, 5, 1))
+        self.ctx = replace(self.ctx, step="PCS")
+        self.assertEqual(self.window("prepare_origin").outline_combo.currentText(), "gko")
+        self.ctx = replace(self.ctx, step="NET")
         self.ctx = replace(self.ctx, job="other")
         self.assertEqual(self.window("build_profile").outline_combo.currentText(), "gko")
 
     def test_resume_and_locate(self):
         window = self.window("prepare_origin")
-        done = ("zero_point", "tidy_outline")
-        self.service.run.return_value = OriginResult(False, "需修复", token="x", completed=done,
-                                                    issues=("缺口", "交叉"), points=((1, 2), (3, 4)))
+        done = ("tidy_outline",)
+        self.service.run.return_value = replace(self.preview, ok=False, message="需修复", token="x",
+                                                completed=done, issues=("缺口", "交叉"), points=((1, 2), (3, 4)))
         self.click(window)
+        self.assertFalse(window._stages["tidy_outline"].isEnabled())
+        self.assertTrue(window._stages["zero_point"].isEnabled())
+        self.assertEqual(window.btn_ok.text(), "重新检查并继续")
+        self.assertEqual(window.offset.text(), "")
         window.next.click()
-        window.wait_for_idle()
-        self.assertEqual(self.service.locate.call_args.args[0].index, 1)
-        self.service.preview.return_value = replace(self.preview, completed=done)
+        self.assertTrue(window.wait_for_idle())
+        located = self.service.locate.call_args.args[0]
+        self.assertEqual((located.index, located.completed, located.token), (1, done, "x"))
+        self.service.preview.return_value = replace(self.preview, completed=done, token="fixed", dx=-12, dy=-8)
         self.click(window)
         self.assertEqual(self.service.preview.call_args.args[0].completed, done)
+        self.assertEqual(self.service.preview.call_args.args[0].token, "")
+        self.assertEqual(self.service.run.call_count, 1)
+        self.assertIn("-12.000000", window.offset.text())
+        self.service.run.return_value = replace(self.preview, completed=window._request().stages,
+                                                segments=((0, 0, 5, 1),), old_segments=(), dx=-12, dy=-8)
         self.click(window)
         self.assertEqual(self.service.run.call_args.args[0].completed, done)
+        self.assertEqual(self.service.run.call_args.args[0].token, "fixed")
+        self.assertEqual(window.diagram.bounds, (0, 0, 5, 1))
+        self.assertIn("-12.000000", window.offset.text())
+
+    def test_recheck_reopens_tidy_after_outline_repair(self):
+        window = self.window("prepare_origin")
+        self.service.run.return_value = OriginResult(False, "待修复", token="paused", completed=("tidy_outline",))
+        self.click(window)
+        self.service.preview.return_value = replace(self.preview, token="replan", completed=())
+        self.click(window)
+        self.assertEqual(self.service.run.call_count, 1)
+        self.assertTrue(window._stages["tidy_outline"].isEnabled())
+        self.assertTrue(window._stages["tidy_outline"].is_checked())
+        self.click(window)
+        request = self.service.run.call_args.args[0]
+        self.assertEqual(request.completed, ())
+        self.assertEqual(request.stages, ("tidy_outline", "zero_point", "build_profile"))
+        self.assertEqual(request.token, "replan")
+
+    def test_failed_locate_requires_fresh_preview(self):
+        self.service.preview.return_value = replace(self.preview, issues=("缺口",), points=((1, 2),))
+        window = self.window("prepare_origin")
+        self.service.locate.return_value = OriginResult(False, "位置已变化")
+        window.position.click()
+        self.assertTrue(window.wait_for_idle())
+        self.assertTrue(window.position.isHidden())
+        self.assertIsNone(window.diagram.marker)
+        self.service.preview.return_value = replace(self.preview, token="v2")
+        self.click(window)
+        self.assertEqual(self.service.preview.call_count, 2)
+        self.service.run.assert_not_called()
+        self.click(window)
+        self.assertEqual(self.service.run.call_args.args[0].token, "v2")
 
     def test_stale_does_not_retry_in_loop(self):
         self.service.preview.return_value = OriginResult(False, "已变化", stale=True)

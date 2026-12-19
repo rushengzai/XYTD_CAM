@@ -16,9 +16,9 @@ GROUP_ORDER = ("原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL
 
 TOOLS = (
     DockToolItem("prepare_origin", "一键整理原稿", "原稿处理",
-                 description="归零、整理外形、建立 Profile，异常时暂停", badge=module_version("prepare_origin")),
+                 description="整理外形、归零、建立 Profile，外形异常时在归零前暂停", badge=module_version("prepare_origin")),
     DockToolItem("zero_point", "图形归零点", "原稿处理",
-                 description="以外形中心线左下角为原点，图形与 Profile 同步移动", badge=module_version("zero_point")),
+                 description="按闭合外框中心线的最小 X、Y 归零，所有图层与已有 Profile 同步移动", badge=module_version("zero_point")),
     DockToolItem("tidy_outline", "整理外形", "原稿处理",
                  description="统一 r1 线宽，检查并定位异常轮廓", badge=module_version("tidy_outline")),
     DockToolItem("build_profile", "建立 Profile", "原稿处理",

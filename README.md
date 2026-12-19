@@ -113,8 +113,8 @@
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| 原稿处理 | **一键整理原稿** | `prepare_origin` | **`V1.0`** | 归零、整理外形、建立 Profile，异常时暂停 | [实现](src/xytd_cam/modules/origin_geometry.py) |
-| 原稿处理 | **图形归零点** | `zero_point` | **`V1.0`** | 以外形中心线左下角为原点，图形与 Profile 同步移动 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **一键整理原稿** | `prepare_origin` | **`V1.0`** | 整理外形、归零、建立 Profile，外形异常时在归零前暂停，修复后重新检查并继续 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **图形归零点** | `zero_point` | **`V1.0`** | 按外形层（默认 GKO）闭合外框中心线的最小 X、Y 归零，所有图层与已有 Profile 同步移动。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **整理外形** | `tidy_outline` | **`V1.0`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.0`** | 从外围闭合轮廓生成板边界 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **线路焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |

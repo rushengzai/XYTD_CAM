@@ -27,7 +27,7 @@ _TITLES = {
     "delete_plus_layers": ("删除+++层", "删除"),
     "copy_edit": ("拷贝单片", "创建单片"),
 }
-_STAGES = ("zero_point", "tidy_outline", "build_profile")
+_STAGES = ("tidy_outline", "zero_point", "build_profile")
 _OUTLINES = {}
 
 
@@ -131,11 +131,15 @@ class OriginWindow(BaseToolDialog):
         self.diagram = OriginDiagram(card)
         layout.addWidget(self.diagram, 1)
         self.offset = _label("", "mono")
+        self.offset.setWordWrap(True)
         layout.addWidget(self.offset)
 
         controls, layout = _card(self.body)
         row.addWidget(controls, 5)
-        layout.addLayout(_heading("外形图层", "默认使用 GKO，可指定其他图层。同一料号、Step 共享选择。", True))
+        help_text = "默认使用 GKO，可指定其他图层。同一料号、Step 共享选择。"
+        if self.action in ("prepare_origin", "zero_point", "build_profile"):
+            help_text += "\n有多个外框时，请在该层选中一个完整的独立闭合外框。"
+        layout.addLayout(_heading("外形图层", help_text, True))
         self.outline_combo = QComboBox()
         self.outline_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.outline_combo.currentTextChanged.connect(self._outline_changed)
@@ -147,7 +151,7 @@ class OriginWindow(BaseToolDialog):
                 layout.addWidget(toggle)
         else:
             text = {
-                "zero_point": "优先使用选区中心线边界，同步移动全部图层和已有 Profile。",
+                "zero_point": "以闭合外框中心线的最小 X、Y 归零，同步移动全部图层和已有 Profile。",
                 "tidy_outline": "外形线宽统一为 r1，检查缺口、孤立线及交叉。",
                 "build_profile": "只取外围闭合轮廓，保留内部镂空图形。",
             }[self.action]
@@ -359,9 +363,10 @@ class OriginWindow(BaseToolDialog):
         if self.diagram:
             self.diagram.display(result.segments if result else (), result.old_segments if result else ())
             self.old_legend.setVisible(bool(result and result.old_segments))
-            self.offset.setText(f"ΔX {result.dx:+.6f}   ΔY {result.dy:+.6f} mm"
-                                if result and (self.action == "zero_point" or
-                                               "zero_point" in self._request().stages) else "")
+            zero = self.action == "zero_point" or "zero_point" in self._request().stages
+            # 窄窗只在两个坐标之间换行，轴名、读数与单位保持相邻。
+            self.offset.setText(f"ΔX\u00a0{result.dx:+.6f}   ΔY\u00a0{result.dy:+.6f}\u00a0mm"
+                                if zero and result and result.segments and not result.issues else "")
             for stage, toggle in self._stages.items():
                 done = stage in self._completed
                 toggle.set_enabled(not done)
@@ -379,7 +384,7 @@ class OriginWindow(BaseToolDialog):
             self._show_issue(result)
 
     def _show_issue(self, result):
-        n = len(result.points) if result else 0
+        n = len(result.points) if result and (not self._geometry or result.token) else 0
         self._index %= max(1, n)
         if self.diagram:
             self.diagram.marker = result.points[self._index] if n else None
@@ -401,11 +406,16 @@ class OriginWindow(BaseToolDialog):
     def _locate(self, delta):
         if self._busy or not self._preview or not self._preview.points:
             return
+        if self._geometry and not self._preview.token:
+            return
         self._index += delta
         self._show_issue(self._preview)
         request = replace(self._request(), index=self._index)
 
         def located(result):
+            if self._geometry and not result.ok:
+                self._preview = None
+                self._display(None)
             self._set_busy(False, result.message)
             if result.stale:
                 self._stale(result)
@@ -425,6 +435,9 @@ class OriginWindow(BaseToolDialog):
             self._write(req)
 
     def _check(self, req, immediate=False):
+        if self._geometry:
+            req = replace(req, token="")
+
         def checked(result):
             if result.stale:
                 self._stale(result)

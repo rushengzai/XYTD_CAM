@@ -162,7 +162,7 @@ def _crossings(edges):
         active.append(item)
 
 
-def outer_profile(edges, selection=()):
+def outer_profile(edges, selection=(), *, matches=None):
     """端点必须严格闭合，不吸附缺口。返回唯一外框或待定位的问题点。"""
     edges = distinct(edges)
     links = defaultdict(list)
@@ -199,10 +199,15 @@ def outer_profile(edges, selection=()):
     outer = [ring for ring, _ in contours if not any(
         _inside(ring[0].a, shape) for other, shape in contours if other is not ring)]
     if selection:
-        requested = set(distinct(selection))
-        for ring in outer:
-            if requested == set(ring):
-                return ring, ()
+        requested = distinct(selection)
+        if matches is None:
+            wanted = set(requested)
+            candidates = [ring for ring in outer if wanted == set(ring)]
+        else:
+            # 写回后 Genesis 可能反向、重排或舍入坐标，仍须唯一对应预检的完整外框。
+            candidates = [ring for ring in outer if matches(ring, requested)]
+        if len(candidates) == 1:
+            return candidates[0], ()
         return (), (("选中图形不是独立外框，请重选", *selection[0].a),)
     if len(outer) != 1:
         return (), tuple(("多个独立外框，请选中目标外框", *r[0].a) for r in outer)

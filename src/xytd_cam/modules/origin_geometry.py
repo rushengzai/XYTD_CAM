@@ -10,12 +10,12 @@ from xytd_cam.ui.contracts import OriginResult
 from .origin_common import (
     fingerprint, live_editor, load_origin_context, require_active, temporary_name, validate_origin,
 )
-from .origin_translation import (LayerSnapshot, _edge_geometry, _match, _profile_matches,
-                                 _records, _TOL, profile_edges, revision, verify_translation)
+from .origin_translation import (LayerSnapshot, _profile_matches, _records, _TOL, profile_edges,
+                                 revision, verify_translation)
 from .origin_contours import bounds, distinct, outer_profile, read_edges, segments
 
 logger = logging.getLogger(__name__)
-_STAGES = ("zero_point", "tidy_outline", "build_profile")
+_STAGES = ("tidy_outline", "zero_point", "build_profile")
 _ERRORS = (ValueError, RuntimeError, OSError, TypeError, KeyError, IndexError, OverflowError)
 
 
@@ -27,15 +27,24 @@ def _same(a, b):
     return set(distinct(e.shift(0, 0) for e in a)) == set(distinct(e.shift(0, 0) for e in b))
 
 
-def _moved_target(plan, outline, dx, dy):
-    """按复核后的实际坐标找回预览时指定的外框，不重新猜选区。"""
-    if not plan.target:
-        return ()
+def _offset(target):
+    x, y, _, _ = bounds(target)
+    return round(-x, 6), round(-y, 6)
 
-    expected = [_edge_geometry(e.shift(dx, dy)) for e in plan.edges]
-    pairs = _match(expected, [_edge_geometry(e) for e in outline])
-    moved = {e.normalized(): outline[pairs[i]].normalized() for i, e in enumerate(plan.edges)}
-    return tuple(moved[e.normalized()] for e in plan.target)
+
+def _at_origin(target):
+    x, y, _, _ = bounds(target)
+    return max(abs(x), abs(y)) <= _TOL + 1e-12
+
+
+def _matches_frame(profile, target, stage=""):
+    """几何对比允许 Genesis 舍入，但不能把小于坐标容差的缺口当作闭合。"""
+    if not _profile_matches(profile, target, stage, logger):
+        return False
+    frame, issues = outer_profile(profile)
+    if issues and stage:
+        logger.error("%s：%s，位置 %s", stage, issues[0][0], issues[0][1:])
+    return bool(frame and not issues)
 
 
 def _is_tidy(text, edges):
@@ -154,94 +163,115 @@ class OriginGeometryService:
             raise ValueError("选区包含非外形图元，请重新选择外形线、圆弧或面")
         if not set(distinct(selection)).issubset(set(distinct(edges))):
             raise ValueError("选区已变化，请重新选择外形")
-        focus = selection or edges
-        x, y, _, _ = bounds(focus)
+        if not edges:
+            raise ValueError("未检测到外形线、圆弧或面边界")
+        use_frame = "zero_point" in chosen or "build_profile" in chosen
+        target, issues = outer_profile(edges, selection if use_frame else ())
         done = list(r.completed)
-        if "zero_point" in done and (abs(x) > _TOL or abs(y) > _TOL):
+        if "zero_point" in done and (not target or not _at_origin(target)):
             raise RuntimeError("上次归零的基准选区已变化，请重新选择已归零的外框。需要重新归零时请先刷新。")
-        if "tidy_outline" in done and not _is_tidy(raw, edges):
+        tidy = _is_tidy(raw, edges)
+        if "tidy_outline" in done and not tidy:
             done = done[:done.index("tidy_outline")]
         todo = chosen[len(done):]
-        dx, dy = (round(-x, 6), round(-y, 6)) if "zero_point" in todo else (0., 0.)
-        target, issues = (), ()
-        inspect_tidy = "tidy_outline" in todo or (not todo and "tidy_outline" in done)
-        if "build_profile" in todo or inspect_tidy:
-            target, issues = outer_profile(focus if "build_profile" in todo else edges)
-            if "build_profile" in todo and selection and target and len(target) != len(distinct(selection)):
-                raise ValueError("请选择单一闭合外框")
-            if "build_profile" in todo and not target and not issues:
-                raise ValueError("无法确定有效外框")
-        if "build_profile" in todo and selection and target:
-            target, all_issues = outer_profile(edges, selection)
-            issues = all_issues
-        else:
-            all_issues = issues
-        if inspect_tidy:
-            if selection:
-                all_issues = tuple(i for i in all_issues if not i[0].startswith("多个独立"))
-            issues = tuple(dict.fromkeys(issues + all_issues))
-        profile = self._profile(r.job) if ("build_profile" in todo or dx or dy) else ()
-        changed = bool(profile and target and "build_profile" in todo and not _profile_matches(profile, target))
+        zero = bool(target and "zero_point" in todo)
+        dx, dy = _offset(target) if zero else (0., 0.)
+        # 整理时的坐标舍入也可能让原先为零的偏移变为非零。提前锁定其余原层的版本。
+        may_move = zero and (bool(dx or dy) or ("tidy_outline" in todo and not tidy))
+        profile = self._profile(r.job) if target and ("build_profile" in todo or may_move) else ()
+        build = "build_profile" in todo
+        final = tuple(e.shift(dx, dy) for e in target) if build and (dx or dy) else target
+        already_matches = bool(build and profile and _matches_frame(profile, final))
+        changed = bool(build and profile and not already_matches and not _matches_frame(profile, target))
         layers = tuple(row.name for row in ctx.layers)
         revisions = {r.outline: revision(_records(raw))}
-        if dx or dy:
+        if may_move:
             revisions.update((layer, revision(_records(self._features(layer))))
                              for layer in layers if layer != r.outline)
         key = fingerprint(self.base, r.action, r.outline, chosen, done, ctx.layers, revisions,
                           revision(_records(selected)), sorted(repr(e.normalized()) for e in profile))
-        display = target if target and "build_profile" in todo else focus
-        ready = not issues or any(s != "build_profile" for s in todo)
+        display = target if target and use_frame else edges
+        ready = not issues or "tidy_outline" in todo
         msg = "选中外形" if selection else "全部外形"
         if issues:
             msg += f" · {len(issues)} 处异常，请定位检查"
+            if "zero_point" in todo:
+                msg += "，暂停归零"
+            elif build:
+                msg += "，暂停建立 Profile"
         elif changed:
             msg += " · 将更新已有 Profile"
-        elif profile and target and "build_profile" in todo:
+        elif already_matches:
             msg += " · Profile 一致，无需更新"
+        elif build and profile:
+            msg += " · 归零后同步 Profile"
         result = OriginResult(ready, msg, key, completed=tuple(done), dx=dx, dy=dy,
                               requires_confirmation=changed, issues=tuple(i[0] for i in issues),
                               points=tuple(i[1:] for i in issues), segments=tuple(segments(display)),
                               old_segments=tuple(segments(profile)))
         return _Plan(result, todo, edges, target, profile, revisions, layers)
 
+    def _tidied_plan(self, r, plan):
+        raw = self._features(r.outline)
+        if revision(_records(raw)) != plan.revisions[r.outline]:
+            raise RuntimeError("外形数据已变化，已暂停")
+        if not _is_tidy(raw, plan.edges):
+            self._tidy(r, raw, distinct(plan.edges))
+            raw = self._features(r.outline)
+        records = _records(raw)
+        LayerSnapshot.complete(records)
+        edges = read_edges(raw)
+        if self.notes or not _is_tidy(raw, edges) or not _profile_matches(edges, distinct(plan.edges)):
+            raise RuntimeError("整理后的外形复核失败，已暂停")
+        # 整理会清空 Genesis 选区。只接受先前确认的外框，按回读坐标重新计算偏移。
+        target, issues = outer_profile(edges, plan.target, matches=_profile_matches)
+        if issues or plan.result.issues:
+            return None
+        dx, dy = _offset(target) if "zero_point" in plan.stages else (0., 0.)
+        return replace(plan, edges=edges, target=target, result=replace(plan.result, dx=dx, dy=dy),
+                       revisions={**plan.revisions, r.outline: revision(records)})
+
     def _execute(self, r, plan, done):
-        result = plan.result
-        done[:] = result.completed
-        dx, dy = result.dx, result.dy
-        profile, edges = plan.profile, plan.edges
-        target = plan.target
+        done[:] = plan.result.completed
         messages = []
-        for stage in plan.stages:
-            if stage == "zero_point":
-                if dx or dy:
-                    edges, target = self._move(r, plan)
-                    profile = tuple(e.shift(dx, dy) for e in profile)
-                    messages.append("已归零")
-                else:
-                    messages.append("已在原点")
-            elif stage == "tidy_outline":
-                raw = self._features(r.outline)
-                if not _same(read_edges(raw), edges):
-                    raise RuntimeError("外形数据已变化，已暂停")
-                if not _is_tidy(raw, edges):
-                    self._tidy(r, raw, distinct(edges))
-                messages.append("外形已整理")
+        if "tidy_outline" in plan.stages:
+            updated = self._tidied_plan(r, plan)
+            done.append("tidy_outline")
+            messages.append("外形已整理")
+            if updated is None:
+                # 定位及继续使用整理后的数据版本，异常时绝不进入平移阶段。
+                latest = self._plan(replace(r, completed=tuple(done)), validate_origin(self.client, r))
+                reason = latest.result.issues or plan.result.issues or ("外框已变化",)
+                return replace(latest.result, ok=False, requires_confirmation=False,
+                               message=f"外形已整理，{reason[0]}，请修复或重新选择后再检查")
+            plan = updated
+
+        result, target = plan.result, plan.target
+        build = "build_profile" in plan.stages
+        moved = bool(result.dx or result.dy)
+        if "tidy_outline" in plan.stages and (build or moved):
+            # 整理可能耗时。预览时还没有 Profile 的情况也必须复核，禁止覆盖新建的轮廓。
+            if not _same(self._profile(r.job), plan.profile) or self.notes:
+                raise RuntimeError("整理期间 Profile 已变化或临时层清理失败，请重新检查")
+        created = False
+        if "zero_point" in plan.stages:
+            if moved:
+                # 平移和最终建框共用同一组备份，全部复核通过后才记为已完成。
+                target, created = self._move(r, plan)
+                messages.append("已归零")
             else:
-                if result.issues:
-                    break
-                if not _profile_matches(profile, target) and not _profile_matches(plan.profile, plan.target):
-                    self._replace_profile(r.job, profile, target, r.outline)
-                    messages.append("Profile 已建立")
-                else:
-                    messages.append("Profile 一致，已跳过")
-            done.append(stage)
-        if result.issues:
-            messages.append("存在异常，请修复后重新检查")
-            latest = self._plan(replace(r, completed=tuple(done)), validate_origin(self.client, r))
-            result = latest.result
-            return replace(result, ok=False, message="，".join(messages))
+                messages.append("已在原点")
+            done.append("zero_point")
+        if build:
+            if not moved and not _matches_frame(plan.profile, target):
+                self._replace_profile(r.job, plan.profile, target, r.outline)
+                created = True
+            messages.append("Profile 已建立" if created else "Profile 一致，已跳过")
+            done.append("build_profile")
+        display = target if build or "zero_point" in plan.stages else plan.edges
         return replace(result, ok=True, message="，".join(messages) or "所有步骤已完成",
-                       completed=tuple(done), requires_confirmation=False)
+                       completed=tuple(done), requires_confirmation=False,
+                       segments=tuple(segments(display)), old_segments=())
 
     def _features(self, layer, selected=False):
         option = " -o select" if selected else ""
@@ -291,10 +321,12 @@ class OriginGeometryService:
                     self.client.checked_com("add_line", xs=xs, ys=ys, xe=xe, ye=ye,
                                             polarity=polarity, symbol="r1", attributes="no")
 
-    def _apply_profile_layer(self, job, layer, edges):
+    def _apply_profile_layer(self, job, layer, edges, *, building=False):
         self._active()
         layer_edges = profile_edges(self._features(layer))
-        if not _profile_matches(layer_edges, edges, f"Profile 层 {layer}"):
+        # 新建板框须完整闭合，移动或恢复旧 Profile 则原样校验其全部轮廓。
+        matches = _matches_frame if building else _profile_matches
+        if not matches(layer_edges, edges, f"Profile 层 {layer}"):
             raise RuntimeError("临时轮廓校验失败")
         with self.client.isolated_layer_scope(layer, work_layer=layer, errors=self.notes):
             self.client.checked_com("sel_reverse")
@@ -302,7 +334,7 @@ class OriginGeometryService:
                 raise RuntimeError("Profile 选中数量不一致")
             self._active()
             self.client.checked_com("sel_create_profile")
-        if not _profile_matches(self._profile(job), edges, f"{self.base} Profile 写后复核", logger):
+        if not matches(self._profile(job), edges, f"{self.base} Profile 写后复核"):
             raise RuntimeError("Profile 写后复核不一致")
 
     def _set_profile(self, job, edges, *, source=None):
@@ -314,7 +346,7 @@ class OriginGeometryService:
                 self._copy(source, layer)
             else:
                 self._draw(layer, edges)
-            self._apply_profile_layer(job, layer, edges)
+            self._apply_profile_layer(job, layer, edges, building=bool(source))
 
     def _replace_profile(self, job, old, new, source):
         if old:
@@ -389,6 +421,8 @@ class OriginGeometryService:
 
     def _move(self, r, plan):
         dx, dy = plan.result.dx, plan.result.dy
+        if tuple(layer.name for layer in self.client.list_layers(r.job)) != plan.layers:
+            raise RuntimeError("图层列表已变化，请重新预览")
         revisions, total = self._preflight_move(plan)
         with ExitStack() as stack:
             backups = {}
@@ -423,6 +457,8 @@ class OriginGeometryService:
 
     def _move_verified(self, r, plan, backups, dx, dy, profile_backup, total):
         attempted = []
+        building = "build_profile" in plan.stages
+        created = False
         try:
             for layer, (_, before) in backups.items():
                 if self._snapshot(layer, "写入前检查").digest() != before.digest() or self.notes:
@@ -440,15 +476,24 @@ class OriginGeometryService:
                 verify_translation(layer, before, actual, dx, dy)
                 if layer == r.outline:
                     outline = read_edges(text)
-            target = _moved_target(plan, outline, dx, dy)
-            if plan.profile:
+            expected_frame = tuple(e.shift(dx, dy) for e in plan.target)
+            target, issues = outer_profile(outline, expected_frame, matches=_profile_matches)
+            if issues or not target or not _at_origin(target):
+                raise RuntimeError("平移后未找到原点处的完整闭合外框")
+            if plan.profile or building:
                 current = self._profile(r.job)
                 expected = tuple(e.shift(dx, dy) for e in plan.profile)
-                if _same(current, plan.profile):
-                    self._set_profile(r.job, expected)
-                elif not _profile_matches(current, expected, "归零 Profile 复核"):
+                unchanged = _same(current, plan.profile)
+                if not unchanged and not _profile_matches(current, expected, "归零 Profile 复核"):
                     raise RuntimeError("Profile 出现非预期变化")
-            return outline, target
+                if building:
+                    # 一键处理直接写入归零后的真实外框；不先重建平移后的旧 Profile。
+                    if not _matches_frame(current, target):
+                        self._set_profile(r.job, target, source=r.outline)
+                        created = True
+                elif unchanged:
+                    self._set_profile(r.job, expected)
+            return target, created
         except _ERRORS as exc:
             logger.error("归零异常 %s %s", self.base, exc)
             if not attempted:
@@ -479,6 +524,13 @@ class OriginGeometryService:
                 except _ERRORS:
                     self.keep.add(profile_backup)
                     failed.append(f"Profile 保留备份 {profile_backup}")
+            elif building:
+                try:
+                    self._active()
+                    if self._profile(r.job):
+                        failed.append("新建前无 Profile，请人工检查新建结果")
+                except _ERRORS:
+                    failed.append("未确认新建 Profile 的状态")
             state = "已复核恢复" if not failed else "请人工核查：" + "、".join(failed)
             raise RuntimeError(f"归零失败（{exc}），偏移 {dx:g}, {dy:g} mm，{state}") from exc
 
