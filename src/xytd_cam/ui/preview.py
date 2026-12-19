@@ -717,6 +717,9 @@ class _PreviewNetlistCompareService:
 class _PreviewSlotAddOneService:
     """无 Genesis 环境下的槽孔+2 预览服务。"""
 
+    def __init__(self) -> None:
+        self._slot_sizes = {}
+
     def load_context(self, step: Optional[str] = None) -> SlotAddOneContext:
         target_step = (step or "edit").strip() or "edit"
         layers = (SlotLayerInfo("f01", 3, 1), SlotLayerInfo("1.txt", 1, 0), SlotLayerInfo("pth", 2, 0))
@@ -735,7 +738,7 @@ class _PreviewSlotAddOneService:
             tools = (
                 SlotTool(1, "hole", 200, 200),
                 SlotTool(2, "hole", 0, 2000),
-                SlotTool(3, "slot", 500, 500),
+                SlotTool(3, "slot", 500, self._slot_sizes.get(step, 500)),
             )
         elif layer == "1.txt":
             tools = (SlotTool(1, "hole", 0, 200),)
@@ -744,15 +747,20 @@ class _PreviewSlotAddOneService:
         planned, _ = plan_increment(tools)
         return planned
 
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
-        details = tuple(f"{name} 刀3：500 → 502 µm" for name in request.layers)
+    def apply(self, request: SlotAddOneRequest, *, preview=None) -> SlotAddOneResult:
+        if "f01" not in request.layers:
+            return SlotAddOneResult(False, request.step, message="所选层没有槽孔刀。")
+        slot = self.load_tools(request.job, request.step, "f01")[-1]
+        self._slot_sizes[request.step] = slot.new_drill_size_um
+        details = (f"f01 刀3：{slot.drill_size_um} → {slot.new_drill_size_um} µm",)
         return SlotAddOneResult(
             ok=True,
             step=request.step,
-            layers=tuple(request.layers),
+            layers=("f01",),
+            skipped=tuple(layer for layer in request.layers if layer != "f01"),
             changed=len(details),
             details=details,
-            message=f"{request.step}：{len(details)} 层 {len(details)} 把槽孔刀的刀径已 +2 µm",
+            message=f"离线预览 {request.step}：{details[0]}",
         )
 
 

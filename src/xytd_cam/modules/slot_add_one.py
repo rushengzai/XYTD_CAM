@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import StepService
@@ -31,7 +33,7 @@ def _to_um(value: object) -> int:
         number = float(str(value).strip())
     except (TypeError, ValueError):
         return 0
-    return int(round(number)) if number > 0 else 0
+    return int(round(number)) if math.isfinite(number) and number > 0 else 0
 
 
 def _column(info: Mapping[str, object], key: str) -> List[str]:
@@ -74,6 +76,44 @@ def plan_increment(tools: Sequence[SlotTool]) -> Tuple[Tuple[SlotTool, ...], Tup
             continue
         planned.append(replace(tool, new_drill_size_um=target))
     return tuple(planned), tuple(conflicts)
+
+
+def verify_slot_table(path: str, planned: Sequence[SlotTool], actual: Sequence[SlotTool],
+                      phase: str) -> None:
+    """复核本次计划。刷新得到的 new_drill_size_um 属于下一次预览，不能当成实测值。"""
+    if len(actual) != len(planned):
+        raise ValueError(f"{path} {phase}刀具数量不一致，期望 {len(planned)}，实际 {len(actual)}。")
+    for before, read in zip(planned, actual):
+        target = effective_drill_size(before)
+        if (before.number, before.shape, before.finish_size_um, target) != (
+                read.number, read.shape, read.finish_size_um, read.drill_size_um):
+            raise ValueError(
+                f"{path} {phase}刀{before.number} 不一致，原 drill_size={before.drill_size_um} µm。"
+                f"期望 {before.shape} finish_size={before.finish_size_um} drill_size={target} µm，"
+                f"实际刀{read.number} {read.shape} finish_size={read.finish_size_um} "
+                f"drill_size={read.drill_size_um} µm。"
+            )
+        if before.changed:
+            logger.info("槽孔+2 %s %s 刀%d %s finish_size=%d drill_size 原值=%d 期望=%d 实际=%d µm",
+                        phase, path, before.number, read.shape, read.finish_size_um,
+                        before.drill_size_um, target, read.drill_size_um)
+
+
+def _check_dimensions(info: Mapping[str, object], tools: Sequence[SlotTool]) -> None:
+    """刀具表写入只支持整数 µm，不能让通用解析器的缺省值或取整掩盖回读异常。"""
+    for field in ("finish_size", "drill_size"):
+        values = _column(info, "gTOOL" + field)
+        if len(values) > len(tools):
+            raise ValueError(f"{field} 数量不一致，期望 {len(tools)}，实际 {len(values)}。")
+        for index, tool in enumerate(tools):
+            text = (values[index] if index < len(values) else "") or "缺失"
+            try:
+                value = Decimal(text)
+            except InvalidOperation:
+                value = None
+            if value is None or not value.is_finite() or value < 0 or value != value.to_integral_value():
+                expected = tool.finish_size_um if field == "finish_size" else effective_drill_size(tool)
+                raise ValueError(f"刀{tool.number} {field} 不一致，期望 {expected} µm（整数），实际 {text}。")
 
 
 @dataclass(frozen=True)
@@ -156,11 +196,17 @@ def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
 class SlotAddOneService(StepService):
     # ---------- 读取 ----------
 
-    def _read_rows(self, job: str, step: str, layer: str) -> Tuple[_Row, ...]:
+    def _read_rows(self, job: str, step: str, layer: str,
+                   planned: Optional[Sequence[SlotTool]] = None) -> Tuple[_Row, ...]:
         info = self._client.do_info(
             f"-t layer -e {job}/{step}/{layer} -d TOOL -o break_sr", units="mm"
         )
-        return parse_tool_rows(info)
+        rows = parse_tool_rows(info)
+        tools = tuple(row.tool for row in rows)
+        _check_dimensions(info, planned if planned is not None else tools)
+        if planned is not None:
+            verify_slot_table(f"{job}/{step}/{layer}", planned, tools, "写后复核")
+        return rows
 
     def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
         rows = self._read_rows((job or "").strip(), (step or "").strip(), (layer or "").strip())
@@ -191,8 +237,8 @@ class SlotAddOneService(StepService):
                     rows = self._read_rows(job, target, layer.name)
                     tables.append((layer.name, plan_increment([row.tool for row in rows])[0]))
                 except (OSError, RuntimeError, ValueError):
-                    logger.warning("读取 %s/%s/%s 刀具表失败，按空表处理", job, target, layer.name,
-                                   exc_info=True)
+                    # 不向 tools_by_layer 填入空表，窗口据此区分读取失败和确实没有刀具。
+                    logger.warning("槽孔+2 读取 %s/%s/%s 刀具表失败", job, target, layer.name, exc_info=True)
                     rows = ()
                 infos.append(SlotLayerInfo(
                     layer.name, len(rows), sum(1 for row in rows if row.tool.shape == SLOT_SHAPE),
@@ -205,7 +251,8 @@ class SlotAddOneService(StepService):
 
     # ---------- 写入 ----------
 
-    def apply(self, request: SlotAddOneRequest) -> SlotAddOneResult:
+    def apply(self, request: SlotAddOneRequest, *,
+              preview: Optional[Mapping[str, Tuple[SlotTool, ...]]] = None) -> SlotAddOneResult:
         job, step = (request.job or "").strip(), (request.step or "").strip()
         layers = tuple(name.strip() for name in request.layers if name and name.strip())
         if not job or not step:
@@ -218,6 +265,7 @@ class SlotAddOneService(StepService):
         written: List[str] = []
         details: List[str] = []
         changed = 0
+        current = ""
         try:
             step_map = {name.lower(): name for name in client.list_steps(job)}
             actual_step = step_map.get(step.lower())
@@ -235,41 +283,56 @@ class SlotAddOneService(StepService):
             # 1) 全量预读 + 校验：任何冲突都在写入前中止，保证零残留
             plans: List[Tuple[str, Tuple[_Row, ...], Tuple[SlotTool, ...]]] = []
             conflicts: List[str] = []
+            logger.info("槽孔+2 写前检查 %s/%s 层=%s", job, step, layers)
             for name in layers:
+                current = name
                 rows = self._read_rows(job, step, name)
                 planned, layer_conflicts = plan_increment([row.tool for row in rows])
+                if preview is not None and preview.get(name) != planned:
+                    logger.warning("槽孔+2 %s/%s/%s 写前刀具表已变化 预览=%s 实际=%s",
+                                   job, step, name, preview.get(name), planned)
+                    return SlotAddOneResult(False, step, message=(
+                        f"{job}/{step}/{name} 刀具表已变化，未写入任何层。请刷新并核对最新刀径。"))
                 if layer_conflicts:
                     conflicts.extend(f"{name} {text}" for text in layer_conflicts)
                     continue
                 if not any(tool.changed for tool in planned):
                     skipped.append(name)
                     continue
+                for row, tool in zip(rows, planned):
+                    _add_params(row, tool)  # 任一层属性不可写时，先于首层 tools_tab_reset 中止。
                 plans.append((name, rows, planned))
             if conflicts:
+                logger.warning("槽孔+2 %s/%s 写前检查未通过 %s", job, step, conflicts)
                 return SlotAddOneResult(
                     False, step, skipped=tuple(skipped),
                     message="刀径改写后会与同层已有刀径重复，已中止且未写入任何层：\n"
                             + "\n".join(conflicts),
                 )
             if not plans:
+                logger.warning("槽孔+2 %s/%s 未找到槽孔刀，跳过层=%s", job, step, skipped)
                 return SlotAddOneResult(
                     False, step, skipped=tuple(skipped),
                     message="所选钻孔层内没有 shape=slot 的槽孔刀，未做任何改写。",
                 )
 
-            # 2) 逐层重建刀具表
+            # 2) 在写下一层前确认上一层，异常时不重试非幂等的 +2 操作。
             client.open_step(job, step)
             unit_errors: List[str] = []
             failure = ""
             with client.metric_units(unit_errors):
                 for name, rows, planned in plans:
+                    current = name
+                    phase = "重建刀具表"
                     try:
                         self._write_table(name, rows, planned)
+                        written.append(name)
+                        phase = "写后复核"
+                        self._read_rows(job, step, name, planned)
                     except (OSError, RuntimeError, ValueError) as exc:
-                        logger.exception("重建 %s 刀具表失败", name)
-                        failure = f"重建 {name} 刀具表失败：{exc}"
+                        failure = f"{job}/{step}/{name} {phase}失败：{exc}"
+                        logger.exception("槽孔+2 %s，已下发层=%s", failure, written)
                         break
-                    written.append(name)
                     for row, tool in zip(rows, planned):
                         if tool.changed:
                             details.append(
@@ -278,25 +341,24 @@ class SlotAddOneService(StepService):
                             )
                             changed += 1
 
-            notes = self._verify(job, step, plans, written)
-            messages = [text for text in (failure, *unit_errors, *notes) if text]
-            if failure or notes or unit_errors:
+            messages = [text for text in (failure, *unit_errors) if text]
+            if messages:
                 if written:
-                    messages.append(f"已完成的层：{'、'.join(written)}，其余层未改动。")
+                    messages.append(f"已下发写入的层：{'、'.join(written)}。")
+                messages.append("已停止后续操作。请先核对 Genesis 刀具表，不要重复执行。")
                 return SlotAddOneResult(False, step, tuple(written), changed, tuple(details),
                                         tuple(skipped), "\n".join(messages))
         except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("槽孔+2 失败")
+            logger.exception("槽孔+2 %s/%s/%s 失败，已下发层=%s", job, step, current, written)
+            warning = "请先核对 Genesis 刀具表，不要重复执行。" if written else ""
             return SlotAddOneResult(False, step, tuple(written), changed, tuple(details),
-                                    tuple(skipped), f"槽孔+2 失败：{exc}")
+                                    tuple(skipped), f"槽孔+2 {job}/{step}/{current} 刀具表处理失败：{exc}。{warning}")
 
-        message = f"{step}：{len(written)} 层 {changed} 把槽孔刀的刀径已 +2 µm"
+        message = f"{job}/{step}：{len(written)} 层 {changed} 把槽孔刀的刀径已 +2 µm"
         if skipped:
             message += f"\n跳过（无槽孔刀）：{'、'.join(skipped)}"
         if details:
             message += "\n" + "\n".join(details)
-        if unit_errors:
-            message += "\n" + "\n".join(unit_errors)
         return SlotAddOneResult(True, step, tuple(written), changed, tuple(details),
                                 tuple(skipped), message)
 
@@ -307,22 +369,3 @@ class SlotAddOneService(StepService):
         for row, tool in zip(rows, planned):
             com("tools_tab_add", **_add_params(row, tool))
         com("tools_set", layer=layer, thickness=0, slots="yes", user_params="")
-
-    def _verify(self, job: str, step: str,
-                plans: Sequence[Tuple[str, Tuple[_Row, ...], Tuple[SlotTool, ...]]],
-                written: Sequence[str]) -> List[str]:
-        """复读刀具表确认落盘结果，返回异常说明（成功时为空）。"""
-        notes: List[str] = []
-        for name, _, planned in plans:
-            if name not in written:
-                continue
-            try:
-                actual = [row.tool.drill_size_um for row in self._read_rows(job, step, name)]
-            except (OSError, RuntimeError, ValueError) as exc:
-                logger.warning("复核 %s 刀具表失败", name, exc_info=True)
-                notes.append(f"{name} 刀具表复核失败：{exc}")
-                continue
-            expected = [effective_drill_size(tool) for tool in planned]
-            if actual != expected:
-                notes.append(f"{name} 刀具表与预期不一致：期望 {expected}，实际 {actual}。")
-        return notes

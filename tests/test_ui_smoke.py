@@ -59,6 +59,8 @@ from xytd_cam.ui.contracts import (
     OutputGerberRequest,
     OutputGerberResult,
     SlotAddOneContext,
+    SlotAddOneRequest,
+    SlotAddOneResult,
     SlotLayerInfo,
     SlotTool,
 )
@@ -766,6 +768,89 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._selected_layers(), ())
         self.assertFalse(dlg.btn_ok.isEnabled())
         self.assertIn("没有 shape=slot", dlg.status_label.text())
+
+    @staticmethod
+    def _slot_readback_context(drill, *, job="JobX", step="edit", layer="f01"):
+        tools = (SlotTool(1, "hole", 200, 200), SlotTool(2, "slot", 500, drill, drill + 2))
+        return SlotAddOneContext(
+            job, step, ("edit", "pnl"), (SlotLayerInfo(layer, 2, 1),), (layer,),
+            tools_by_layer=((layer, tools),),
+        )
+
+    def _apply_slot_with_readback(self, readback):
+        service = mock.Mock()
+        service.apply.return_value = SlotAddOneResult(True, "edit", layers=("f01",), changed=1)
+        service.load_context.side_effect = [readback]
+        dlg = self._track(SlotAddOneWindow(service, context=self._slot_readback_context(500))).dialog
+        with patch.object(QMessageBox, "information", return_value=QMessageBox.Ok) as success, \
+             patch.object(dlg, "show_error", return_value=0) as error:
+            service.attach_mock(success, "success")
+            service.attach_mock(error, "error")
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+        request = SlotAddOneRequest("JobX", "edit", ("f01",))
+        preview = dict(self._slot_readback_context(500).tools_by_layer)
+        service.apply.assert_called_once_with(request, preview=preview)
+        service.load_context.assert_called_once_with("edit")
+        self.assertEqual(service.method_calls[:2], [mock.call.apply(request, preview=preview),
+                                                   mock.call.load_context("edit")])
+        return dlg, success, error
+
+    def test_slot_add_one_verifies_current_diameter_before_success_and_refreshes_preview(self):
+        dlg, success, error = self._apply_slot_with_readback(self._slot_readback_context(502))
+        success.assert_called_once()
+        error.assert_not_called()
+        # 本次实际刀径为 502，下一次的预览目标是 504。
+        labels = {label.text() for label in dlg.preview_list.findChildren(type(dlg.preview_badge))}
+        self.assertIn("finish 500 / drill 502 µm", labels)
+        self.assertIn("→ 504 µm", labels)
+
+    def _assert_slot_readback_warning(self, readback):
+        dlg, success, error = self._apply_slot_with_readback(readback)
+        success.assert_not_called()
+        error.assert_called_once()
+        self.assertIn("不要重复执行", error.call_args.args[1])
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._on_apply()
+        self.assertEqual(dlg._service.apply.call_count, 1)
+
+    def test_slot_add_one_warns_when_readback_still_has_old_diameter(self):
+        self._assert_slot_readback_warning(self._slot_readback_context(500))
+
+    def test_slot_add_one_rejects_matching_diameter_from_wrong_job_step_or_layer(self):
+        for override in ({"job": "JobY"}, {"step": "pnl"}, {"layer": "f02"}):
+            with self.subTest(**override):
+                self._assert_slot_readback_warning(self._slot_readback_context(502, **override))
+
+    def test_slot_add_one_warns_when_independent_readback_fails(self):
+        self._assert_slot_readback_warning(RuntimeError("刀具表读取失败"))
+
+    def test_slot_add_one_recovers_unread_layer_without_selecting_it(self):
+        from dataclasses import replace
+
+        service = mock.Mock()
+        context = self._slot_readback_context(500)
+        service.load_tools.return_value = (SlotTool(1, "slot", 700, 700, 702),)
+        context = replace(context, layers=context.layers + (SlotLayerInfo("other"),))
+        dlg = self._track(SlotAddOneWindow(service, context=context)).dialog
+        self.assertIn("读取失败", dlg._rows["other"].slot_badge.text())
+        dlg._on_preview_layer("other")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._rows["other"].slot_badge.text(), "槽孔 1")
+        self.assertEqual(dlg._selected_layers(), ("f01",))
+        self.assertEqual(dict(dlg._context.tools_by_layer)["other"], service.load_tools.return_value)
+
+    def test_slot_add_one_refresh_reads_the_step_retained_in_combo(self):
+        service = mock.Mock()
+        service.load_context.side_effect = [self._slot_readback_context(600, step="pnl"),
+                                            self._slot_readback_context(510)]
+        dlg = self._track(SlotAddOneWindow(service, context=self._slot_readback_context(500))).dialog
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._current_step(), "edit")
+        self.assertEqual(dlg._context.step, "edit")
+        self.assertEqual(dlg._preview_tools[-1].drill_size_um, 510)
+        service.apply.assert_not_called()
 
     def test_delete_dup_hole_lists_drill_layers_and_requires_confirm(self):
         win = self._track(DeleteDupHoleWindow(_PreviewDeleteDupHoleService()))

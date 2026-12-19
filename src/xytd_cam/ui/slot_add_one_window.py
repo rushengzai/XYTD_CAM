@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QRectF, QSize, Qt
@@ -20,7 +22,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.slot_add_one import plan_increment
+from xytd_cam.modules.slot_add_one import plan_increment, verify_slot_table
 
 from .base_dialog import (
     BaseToolDialog,
@@ -45,6 +47,8 @@ __all__ = [
     "SlotAddOneWindow",
     "plan_increment",
 ]
+
+logger = logging.getLogger(__name__)
 
 _RULE_TOOLTIP = (
     "仅修改 shape=slot 的槽孔刀：drill_size 增加 2 µm（如 500 → 502），\n"
@@ -152,9 +156,9 @@ class _SlotLayerRow(QFrame):
         self.slot_badge.setProperty("badge", "brand" if info.slot_count else "monoNeutral")
         row.addWidget(self.slot_badge)
 
-        total = QLabel(f"{info.tool_count} 把刀", self)
-        total.setProperty("badge", "monoNeutral")
-        row.addWidget(total)
+        self.total = QLabel(f"{info.tool_count} 把刀", self)
+        self.total.setProperty("badge", "monoNeutral")
+        row.addWidget(self.total)
 
         self._refresh_badge()
         self._refresh()
@@ -189,6 +193,12 @@ class _SlotLayerRow(QFrame):
     def set_info(self, info: SlotLayerInfo) -> None:
         self.info = info
         self._refresh_badge()
+        self.total.setText(f"{info.tool_count} 把刀")
+        repolish(self.slot_badge, badge="brand" if info.slot_count else "monoNeutral")
+
+    def show_unread(self) -> None:
+        self.slot_badge.setText("读取失败")
+        self.total.setText("请刷新")
 
     def _refresh(self) -> None:
         self.check_box.update()
@@ -260,6 +270,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self._rows: Dict[str, _SlotLayerRow] = {}
         self._preview_layer = ""
         self._preview_tools: Tuple[SlotTool, ...] = ()
+        self._needs_refresh = False
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -372,16 +383,22 @@ class SlotAddOneWindow(BaseToolDialog):
                 self.layer_list,
             ),
         )
+        tables = dict(self._context.tools_by_layer)
+        for name, row in self._rows.items():
+            if name not in tables:
+                row.show_unread()
         self._refresh_summary()
 
     def _refresh_summary(self) -> None:
         total_slot = sum(info.slot_count for info in self._context.layers if info.name in self._selected)
         self.count_label.setText(f"已选 {len(self._selected)} 层")
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not self._busy) and bool(self._selected) and total_slot > 0)
+            self.btn_ok.setEnabled(not self._busy and not self._needs_refresh and total_slot > 0)
             self.btn_ok.setText("执行槽孔+2" if not self._busy else "写入中…")
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
+        elif self._needs_refresh:
+            self.status_label.setText("请核对 Genesis 刀具表后刷新，不要重复执行。")
         elif total_slot == 0:
             self.status_label.setText("所选层没有 shape=slot 的槽孔刀")
         elif not self._busy:
@@ -444,7 +461,7 @@ class SlotAddOneWindow(BaseToolDialog):
         for row in self._rows.values():
             row.setEnabled(not busy)
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled(not busy and bool(self._selected))
+            self.btn_ok.setEnabled(not busy and not self._needs_refresh and bool(self._selected))
             self.btn_ok.setText("写入中…" if busy else "执行槽孔+2")
         self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
@@ -464,6 +481,11 @@ class SlotAddOneWindow(BaseToolDialog):
         self._set_busy(True, f"正在读取 {layer} 刀具表…")
 
         def _on_ok(tools: Tuple[SlotTool, ...]) -> None:
+            info = SlotLayerInfo(layer, len(tools), sum(t.shape == "slot" for t in tools))
+            prefetched[layer] = tools
+            self._context = replace(self._context, tools_by_layer=tuple(prefetched.items()),
+                                    layers=tuple(info if t.name == layer else t for t in self._context.layers))
+            self._rows[layer].set_info(info)
             self._set_busy(False, "")
             self._render_preview(layer, tools)
             self._refresh_summary()
@@ -543,14 +565,23 @@ class SlotAddOneWindow(BaseToolDialog):
 
     def _reload_context(self, step: Optional[str]) -> None:
         def _on_loaded(context: SlotAddOneContext) -> None:
-            self._selected = set(context.default_layers)
-            self._preview_layer = ""
-            self._preview_tools = ()
-            self._rebuild_layer_list()
-            self.preview_list.clear()
-            self._pick_initial_preview()
+            # 公共刷新会保留同料号的下拉选项，刀具表也必须取自该 Step。
+            if not step and context.ready and self._current_step() != context.step:
+                self._reload_context(self._current_step())
+                return
+            self._display_context(context)
 
         self.reload_step_context(step, "正在读取钻孔层与刀具表…", _on_loaded)
+
+    def _display_context(self, context: SlotAddOneContext) -> None:
+        self._context = context
+        self._needs_refresh = not context.ready
+        self._selected = set(context.default_layers)
+        self._preview_layer = ""
+        self._preview_tools = ()
+        self._rebuild_layer_list()
+        self.preview_list.clear()
+        self._pick_initial_preview()
 
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._rows.values():
@@ -559,30 +590,61 @@ class SlotAddOneWindow(BaseToolDialog):
             self._render_preview(self._preview_layer, self._preview_tools)
 
     def _on_apply(self) -> None:
-        if self._busy:
+        if self._busy or self._needs_refresh:
             return
         layers = self._selected_layers()
         if not layers:
             return
         request = SlotAddOneRequest(job=self._context.job, step=self._current_step(), layers=layers)
+        preview = {name: table for name, table in self._context.tools_by_layer if name in layers}
+        if request.step != self._context.step or any(name not in preview for name in layers):
+            self.show_error("刀具表未就绪", "当前 Step 或所选层的刀具表未完整读取，请刷新后重新确认。")
+            return
         self._set_busy(True, f"正在改写 {len(layers)} 层的槽孔刀径…")
 
-        def _on_ok(result: SlotAddOneResult) -> None:
-            self._set_busy(False, "")
+        def _apply_and_read_back():
+            result = self._service.apply(request, preview=preview)
             if not result.ok:
-                self.status_label.setText((result.message or "改写失败").splitlines()[0])
+                return result, None
+            # 等写入 Runner 退出，再用原有的刷新 RPC 读取实际刀具表。
+            fresh = self._service.load_context(request.step)
+            if not fresh.ready:
+                raise ValueError(fresh.error_message or "未读取到工单和 Step。")
+            if (fresh.job.casefold(), fresh.step.casefold()) != (request.job.casefold(), request.step.casefold()):
+                raise ValueError(f"刷新后工单或 Step 不一致，实际 {fresh.job}/{fresh.step}。")
+            tables = dict(fresh.tools_by_layer)
+            expected_layers = tuple(name for name in layers if any(t.changed for t in preview[name]))
+            if (result.step.casefold() != request.step.casefold() or not expected_layers
+                    or result.layers != expected_layers):
+                raise ValueError(f"写入范围与预览不一致，期望 {request.step} {expected_layers}，"
+                                 f"实际 {result.step} {result.layers}。")
+            for name in result.layers:
+                if name not in tables:
+                    raise ValueError(f"刷新后未读到 {name} 刀具表。")
+                verify_slot_table(f"{request.job}/{request.step}/{name}", preview[name], tables[name], "刷新复核")
+            return result, fresh
+
+        def _on_ok(response) -> None:
+            result, fresh = response
+            if not result.ok:
+                self._needs_refresh = bool(result.layers)
+                self._set_busy(False, (result.message or "改写失败").splitlines()[0])
                 self.show_error("改写失败", result.message or "槽孔+2 失败。")
                 return
-            first_line = (result.message or "完成").splitlines()[0]
-            self.status_label.setText(first_line)
-            QMessageBox.information(self, "槽孔+2 完成", result.message or "已改写槽孔刀径。")
-            self._reload_context(self._current_step())
+            self._display_context(fresh)
+            self._set_busy(False, "刀具表已复核")
+            message = (result.message or "已改写槽孔刀径。") + "\n已重新读取并核对刀具表。"
+            QMessageBox.information(self, "槽孔+2 完成", message)
 
         def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "改写失败")
-            self.show_error("改写失败", str(exc))
+            self._needs_refresh = True
+            message = (f"{request.job}/{request.step} 层 {'、'.join(layers)}：{exc}\n"
+                       "刀具表可能已写入。请先在 Genesis 核对 Drill Size，再刷新，不要重复执行。")
+            logger.error("槽孔+2 复核未通过 %s", message)
+            self._set_busy(False, "写入结果未确认，请核对后刷新")
+            self.show_error("写入结果未确认", message)
 
-        self.run_async(lambda: self._service.apply(request), on_success=_on_ok, on_error=_on_err)
+        self.run_async(_apply_and_read_back, on_success=_on_ok, on_error=_on_err)
 
 
 if __name__ == "__main__":
