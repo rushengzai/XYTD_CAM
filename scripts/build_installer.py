@@ -57,7 +57,8 @@ ui = (
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
 )
 modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
-           'output_dxf', 'output_gerber', 'output_drl', 'align_frame', 'add_mark_smt', 'stretch_edge',
+           'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
+           'add_mark_smt', 'stretch_edge',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')

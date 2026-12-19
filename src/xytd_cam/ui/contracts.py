@@ -328,6 +328,8 @@ AlignFrameContext = _record("AlignFrameContext",
     ("ready", bool, False), ("already_aligned", bool, False), ("warning_message", str, ""),
     ("error_message", str, ""), ("detected_pcs", int, 0), ("spec_text_layers", "Tuple[str, ...]", ()),
     ("break_text_layers", "Tuple[str, ...]", ()), ("current_spec_sample", str, ""), _STEPS,
+    ("all_layer_count", int, 0), ("frame_layers", "Tuple[str, ...]", ()),
+    ("reference_layers", "Tuple[str, ...]", ()),
 )
 AlignFrameRequest = _record("AlignFrameRequest",
     *_JOB_STEP, ("frame_layer", str, "mk"), ("update_spec_text", bool, True),

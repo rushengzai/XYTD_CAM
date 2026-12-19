@@ -485,6 +485,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.step, "edit")
         self.assertFalse(dlg._base_ready)
+        self.assertNotIn("mk", dlg._context.error_message.lower())
         dlg.step_combo.setCurrentText("pnl")
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg._context.step, "pnl")
@@ -497,6 +498,27 @@ class UiSmokeTests(unittest.TestCase):
         adlg.break_toggle.set_checked(False)
         adlg._on_option_changed()
         self.assertFalse(adlg.btn_ok.isEnabled())
+
+    def test_align_frame_all_layers_with_and_without_frame_lines(self):
+        from dataclasses import replace
+        from PyQt5.QtWidgets import QLabel
+
+        service = _PreviewAlignFrameService("shrink")
+        ctx = service.load_context()
+        self.assertFalse(ctx.frame_layer_exists)
+        for lines, layers, label in (
+            (ctx.vertical_lines, ctx.frame_layers, "12 条竖框线"),
+            ((), (), "无竖框线"),
+        ):
+            with self.subTest(label=label):
+                current = replace(ctx, vertical_lines=lines, frame_layers=layers)
+                dlg = self._track(AlignFrameWindow(service, current))
+                self.assertTrue(dlg.btn_ok.isEnabled())
+                labels = {item.text(): item for item in dlg.findChildren(QLabel)}
+                self.assertIn("全部 31 层", labels)
+                self.assertIn("f01", labels[f"五点定位 · {len(ctx.reference_layers)} 层"].toolTip())
+                self.assertEqual(labels[label].property("badge"), "neutral")
+                self.assertIn("、".join(layers) if lines else "不新增框线", labels[label].toolTip())
 
     def test_add_mark_smt_margins_linkage_and_non_set_guard(self):
         win = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))

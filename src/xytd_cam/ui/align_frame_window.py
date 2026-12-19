@@ -76,7 +76,6 @@ class _AlignHeightDiagram(QWidget):
         self._delta_y = 0.0
         self._already_aligned = False
         self._error = False
-        self._frame_layer = "mk"
         self.setFixedWidth(174)
         self.setMinimumHeight(118)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
@@ -89,14 +88,12 @@ class _AlignHeightDiagram(QWidget):
         delta_y: float,
         already_aligned: bool,
         error: bool,
-        frame_layer: str = "mk",
     ) -> None:
         self._profile_height = float(profile_height)
         self._template_height = float(template_height)
         self._delta_y = float(delta_y)
         self._already_aligned = bool(already_aligned)
         self._error = bool(error)
-        self._frame_layer = frame_layer or "mk"
         self.update()
 
     def _draw_arrow(self, painter: QPainter, x: float, y_from: float, y_to: float, color: QColor) -> None:
@@ -174,7 +171,7 @@ class _AlignHeightDiagram(QWidget):
             painter.end()
             return
 
-        # 情况 2：异常或缺少模板框（柔和红态）
+        # 情况 2：异常或无法确定模板高度（柔和红态）
         if invalid_data:
             pnl_h = max_bar_h * 0.74
             pnl_rect = QRectF(left_x, base_y - pnl_h, bar_w, pnl_h)
@@ -190,7 +187,7 @@ class _AlignHeightDiagram(QWidget):
             painter.drawRoundedRect(miss_rect, 3.0, 3.0)
             painter.setPen(QColor(COLORS.status_danger_fg))
             painter.setFont(QFont(FONTS.ui, 8, QFont.Bold))
-            miss_text = f"缺 {self._frame_layer}" if self._template_height <= 0 else "异常"
+            miss_text = "未识别" if self._template_height <= 0 else "异常"
             painter.drawText(miss_rect, Qt.AlignCenter, miss_text)
             painter.end()
             return
@@ -501,7 +498,21 @@ class AlignFrameWindow(BaseToolDialog):
             self.state_badge.setText("待对齐")
             self.state_badge.setProperty("badge", "signal")
         top.addWidget(title)
+        if self._base_ready:
+            if ctx.reference_layers:
+                source = QLabel(f"五点定位 · {len(ctx.reference_layers)} 层", card)
+                source.setToolTip("五点定位图层：" + "、".join(ctx.reference_layers))
+            else:
+                source = QLabel("框线定位", card)
+                source.setToolTip("框线定位图层：" + "、".join(ctx.frame_layers or (ctx.frame_layer,)))
+            source.setProperty("badge", "neutral")
+            top.addWidget(source, 0, Qt.AlignVCenter)
         top.addStretch(1)
+        layers_pill_text = f"全部 {ctx.all_layer_count} 层" if ctx.all_layer_count else "全部图层"
+        layers_pill = QLabel(layers_pill_text, card)
+        layers_pill.setProperty("badge", "neutral")
+        layers_pill.setToolTip("当前 Step 全部图层参与移动，包括钻孔层和辅助层。识别到的中部孔组随顶边整体移动。")
+        top.addWidget(layers_pill, 0, Qt.AlignVCenter)
         top.addWidget(self.state_badge, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
@@ -517,7 +528,6 @@ class AlignFrameWindow(BaseToolDialog):
             delta_y=ctx.delta_y,
             already_aligned=ctx.already_aligned,
             error=bool(ctx.error_message),
-            frame_layer=ctx.frame_layer,
         )
         body.addWidget(self._diagram, 0)
 
@@ -560,7 +570,7 @@ class AlignFrameWindow(BaseToolDialog):
         kpi_col.addStretch(1)
         right.addWidget(kpi_box, 1)
 
-        # 下方紧凑状态胶囊行（拼板外形、受影响图层数、贯穿竖线数，完整 X 坐标收进 Tooltip）
+        # 下方紧凑状态胶囊行（拼板外形、贯穿竖线数，完整 X 坐标收进 Tooltip）
         pills_row = QHBoxLayout()
         pills_row.setContentsMargins(0, 0, 0, 0)
         pills_row.setSpacing(6)
@@ -579,33 +589,25 @@ class AlignFrameWindow(BaseToolDialog):
         pnl_pill.setProperty("badge", "monoNeutral" if ctx.profile_height > 0 else "danger")
         pnl_pill.setToolTip(pnl_tip)
 
-        layers_pill_text = (
-            f"{ctx.board_layer_count} 层 + {ctx.frame_layer}"
-            if ctx.frame_layer_exists
-            else f"缺 {ctx.frame_layer} 层"
-        )
-        layers_tip = (
-            f"受影响图层：全部 board 层（{ctx.board_layer_count} 层）+ {ctx.frame_layer} 层"
-            if ctx.frame_layer_exists
-            else f"当前 Step 缺少 {ctx.frame_layer} 图层（已检出 {ctx.board_layer_count} 个 board 层）"
-        )
-        layers_pill = QLabel(layers_pill_text, card)
-        layers_pill.setProperty("badge", "neutral" if ctx.frame_layer_exists else "danger")
-        layers_pill.setToolTip(layers_tip)
-
         lines_count = len(ctx.vertical_lines)
-        lines_pill_text = f"{lines_count} 条竖线" if lines_count > 0 else "无竖线"
-        lines_tip = (
-            f"贯穿竖线（{lines_count} 条）：X = {', '.join(_fmt_mm(item.x) for item in ctx.vertical_lines)} mm"
-            if lines_count > 0
-            else f"{ctx.frame_layer} 层未识别到贯穿竖线"
-        )
+        if lines_count:
+            lines_pill_text = f"{lines_count} 条竖框线"
+            frame_layers = "、".join(ctx.frame_layers or (ctx.frame_layer,))
+            xs = ", ".join(_fmt_mm(x) for x in sorted({item.x for item in ctx.vertical_lines}))
+            lines_tip = f"框线图层：{frame_layers}\n贯穿竖框线 X = {xs} mm"
+            if self._want_align():
+                lines_tip += f"\n将 {lines_count} 条竖框线调整至 PNL 顶边。"
+        elif self._base_ready:
+            lines_pill_text = "无竖框线"
+            lines_tip = "调整高度时移动顶部图元和已识别的中部孔组，不新增框线。"
+        else:
+            lines_pill_text = "框线待确认"
+            lines_tip = ctx.error_message
         lines_pill = QLabel(lines_pill_text, card)
-        lines_pill.setProperty("badge", "neutral" if lines_count > 0 else "warn")
+        lines_pill.setProperty("badge", "neutral")
         lines_pill.setToolTip(lines_tip)
 
         pills_row.addWidget(pnl_pill)
-        pills_row.addWidget(layers_pill)
         pills_row.addWidget(lines_pill)
         pills_row.addStretch(1)
         right.addLayout(pills_row)

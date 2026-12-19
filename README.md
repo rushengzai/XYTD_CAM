@@ -4,15 +4,15 @@
 
 ---
 
-## 1. 当前状态与交付总览（V2.8）
+## 1. 当前状态与交付总览（V2.81）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前版本** | 套件总版本 **`V2.8`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.6`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
+| **当前版本** | 套件总版本 **`V2.81`**（`APP_VERSION`）· 各业务模块独立计版（`MODULE_VERSIONS`）· 需求采集器独立版本 **`V1.6`**（`RECORDER_VERSION`），单一真源：`src/xytd_cam/ui/tokens.py` |
 | **小改动发版规则** | 修复缺陷、微调界面或调整工艺参数时，套件及有改动的模块各自按十进制递增 **0.01**，保留两位小数。例如套件 V2.7 → V2.71 → V2.72，未改动的模块和采集器沿用原版本。 |
 | **运行架构** | **Out-of-Process Extension Host** + **Claim-Check RPC**：`XYTD_Dock.exe`（常驻非模态 UI 宿主，PE GUI）与 `XYTD_Runner.exe`（零 PyQt5 瞬态无头执行宿主，PE Console）共享 `_internal/` 运行库 |
 | **核心功能模块** | **25 个工具入口**（6 大制程分组：**原稿处理** 9 项、单只处理 4 项、**钻孔处理** 2 项、SET处理 1 项、PNL处理 5 项、资料输出 4 项） |
-| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.8.exe`（UAC 提权、自动探测 Genesis 根目录、可选 Step 命名习惯预设、绑定 `F10`、支持覆盖升级与一键卸载还原） |
+| **分发安装包** | 单文件图形安装包 `dist/XYTD_CAM_Setup_V2.81.exe`（UAC 提权、自动探测 Genesis 根目录、可选 Step 命名习惯预设、绑定 `F10`、支持覆盖升级与一键卸载还原） |
 | **Trace 采集器** | 独立免安装单文件 `dist/XYTD_Recorder_V1.6.exe`（免提权、独立计版、继承深浅记忆主题，旁路采集 `log-genflex*` 导出三件套 `.zip`） |
 | **技术栈** | **Python 3.8.10 64-bit**（`py -3.8`） + **PyQt5 5.15.11** + **PyInstaller 6.22.3**（锁文件：[requirements.txt](requirements.txt)） |
 | **门禁与测试** | `tests/` 使用 Python 3.8 执行全量单元测试 + [scripts/check_release.py](scripts/check_release.py) **8 项架构适应度函数（Architectural Fitness Functions）**（禁用词、版本单源同步、18 对循环导入自动发现、零 Qt Runner AST 门禁、`ui/modules/core` `hiddenimports` 同步、`README.md` 本地死链检查、Runner/代理/动作白名单 契约一致性、Win7/Genesis 与高危选区写命令隔离 AST 守卫） |
@@ -131,7 +131,7 @@
 | SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | PNL处理 | **2 层封边** | `fengbian_2l` | **`V1.7`** | **就绪一键直跑**（`run_if_ready` 单次极速 RPC 零弹窗）；缺层诊断窗支持顶栏一键热刷新与统一 `StatusBanner`；经 `preserve_editor_state`/`isolated_layer_scope` 平铺 `t/b` 反向合并至 `gtl/gbl` 并还原现场 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.7`** | **就绪一键直跑**（`run_if_ready` 单次 RPC）；缺层诊断窗支持顶栏一键热刷新与统一 `StatusBanner`；经 `preserve_editor_state`/`isolated_layer_scope` 平铺 `t/2/3/b` 反向合并至 `gtl/l2/l3/gbl` 并还原现场 | [fengbian.md](specs/fengbian.md) |
-| PNL处理 | **模板框对齐** | `align_frame` | **`V1.12`** | 非模态确认窗、顶栏支持切换 STEP 与一键刷新；`QPainter` 高度契合视差标尺图 + 置顶 `StatusBanner` + 父子折叠规格文字联动区；按拼板 Step 角色校验并自动对齐 `mk` 模板框高度，联动填入规格文字并对非钻孔层（`ct`/`cb`/`ym-1`/`ym-2`，排除 `f01` 及 `drill` 类型）打散顶边 `-FK` 文字转焊盘，竖线重绘与文字处理受 `isolated_layer_scope` 保护并还原现场 | [align_frame.md](specs/align_frame.md) |
+| PNL处理 | **模板框对齐** | `align_frame` | **`V1.13`** | 五点定位兼容 `mb` 和 `mb+4`，无 `mk` 也可全层平移，保持中部孔组与顶边的距离。逐层核验并修复完整框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
 | PNL处理 | **加尾孔** | `endhole` | **`V1.10`** | 目标钻孔层采用仅列 DRILL 属性层的单选圆点行（深浅双主题联动）；右卡附 `QPainter` 尾孔排布方向微缩示意图；默认不预选层、顶栏刷新重读工单与钻孔层列表、复用 `tools_by_layer` 预取缓存；选层后按微米刀径实时计算中心坐标，一步直接写入 `.drill_first_last=last` 尾孔并在退出后还原显示/工作/影响层 | [endhole.md](specs/endhole.md) |
 | PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.14`** | 顶栏支持切换 STEP 与刷新同步、自动优先定位拼板角色 Step（兼容 `pnl`/`panel` 等别名与大小写）；**自适应单/双面板**（双面 `gtl/ct`+`gbl/cb` 或单面仅 `gtl/ct` / `gbl/cb`，`1S` 料号顶面齐全时只算顶面，其余半边缺层仍拦截），实际存在的阻焊层拍平后经 `isolated_layer_scope` 填实心铜（**只改 CT/CB、绝不碰 GTL/GBL**）再跑 `exposed_area`；算完零残留删层并恢复现场，结果卡采用 `brand_fg` 主值、`GTL/CT` 与 `GBL/CB` 单/双面状态芯片条及 `?` 悬浮口径 | [gold_area.md](specs/gold_area.md) |
 | 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.7`** | 顶栏支持一键热刷新工单与默认目录；全量 `tar_gzip` ODB++ 归档（纯 Job 级命令不触碰编辑器单位），支持自动分拣至 `<版本>\CAM`（中文路径中转）、同料号目录记忆、覆盖与导出前保存 | [output_tgz.md](specs/output_tgz.md) |
@@ -186,7 +186,7 @@ D:\XYTD_CAM/
 │   └── ui/                            # contracts（零 GUI DTO）/ tokens / liquid_theme / base_dialog / export_widgets / window_utils / preview / 18 个窗体
 ├── tests/                             # 36 组自动化测试（共 783 项用例）
 └── dist/
-    ├── XYTD_CAM_Setup_V2.8.exe        # 单文件分发安装包
+    ├── XYTD_CAM_Setup_V2.81.exe        # 单文件分发安装包
     ├── XYTD_Recorder_V1.6.exe         # 独立免安装 Trace 采集器
     └── XYTD_CAM_Suite/                # 共享运行库套件（XYTD_Dock + XYTD_Runner + _internal）
 ```
@@ -250,13 +250,13 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ## 6. 分发安装与排障说明
 
 ### 给其他工程师安装
-1. 发送单文件 `dist\XYTD_CAM_Setup_V2.8.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
+1. 发送单文件 `dist\XYTD_CAM_Setup_V2.81.exe` 给对方，**双击运行**（UAC 提权提示点“是”）。
 2. 向导自动检测 Genesis 根目录（支持 `C:\genesis`、`D:\genesis` 等）并默认安装至纯英文路径 `D:/XYTD_CAM`，选择 Step 命名习惯（`ORIG / EDIT / SET / PNL` 或 `NET / PCS / SET / PNL`），点击**「一键安装」**。
 3. **重启 Genesis**，按 **`F10`** 即可唤起鑫盈通达 CAM 工作台（底栏齿轮入口可随时自定义 Step 命名映射）。
 4. 后续版本更新直接双击新安装包点「覆盖升级」；如需移除，点「卸载并还原」即可自动清理脚本并从 `bindings.xytd.bak` 还原原 `F10` 绑定。
 5. 静默部署命令（可选）：
    ```powershell
-   XYTD_CAM_Setup_V2.8.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
+   XYTD_CAM_Setup_V2.81.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
 ### 日志与故障排查路径

@@ -79,11 +79,33 @@ class AlignFrameFixture(unittest.TestCase):
 
     def _features(self, args, *, units):
         self.assertEqual(units, "mm")
+        data = self.post_features if self.moved else self.features
         if args.endswith(" -o feat_index"):
-            return self.post_features if self.moved else self.features
+            return data if "/mk -d FEATURES" in args else ""
+        if args.endswith(" -o select"):
+            self.assertEqual(self.affected_layers, ("mk",))
+            rows = []
+            for row in data.splitlines():
+                if "#L " not in row:
+                    continue
+                try:
+                    x1, y1, x2, y2 = map(float, row.split("#L ")[1].split()[:4])
+                except ValueError:
+                    continue
+                if all(self.box_left <= x <= self.box_right and self.box_bottom <= y <= self.box_top
+                       for x, y in ((x1, y1), (x2, y2))):
+                    rows.append(row)
+            return "\n".join(rows)
         return ""
 
     def _com(self, command, /, **params):
+        if command == "filter_area_strt":
+            self.box_left = None
+        if command == "filter_area_xy":
+            if self.box_left is None:
+                self.box_left, self.box_bottom = float(params["x"]), float(params["y"])
+            else:
+                self.box_right, self.box_top = float(params["x"]), float(params["y"])
         if command == "get_units":
             return "0", "inch"
         if command == "open_entity":
@@ -165,48 +187,52 @@ class AlignFrameTests(AlignFrameFixture):
         features = call.features("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm")
         select_area = call.com("filter_area_end", layer="", filter_name="popup", operation="select",
                                area_type="rectangle", inside_area="yes", intersect_area="no")
+        selected = call.features("-t layer -e board/pnl/mk -d FEATURES -o select", units="mm")
+        only_mk = [
+            call.com("affected_layer", affected="no", mode="all"),
+            call.com("display_layer", number=1, name="mk", display="yes"),
+            call.com("work_layer", name="mk"),
+            call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
+        ]
+        def check_line(x1, x2):
+            return [
+                call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
+                call.com("filter_set", filter_name="popup", update_popup="no", feat_types="line"),
+                call.com("filter_area_strt"), call.com("filter_area_xy", x=x1, y="-0.1"),
+                call.com("filter_area_xy", x=x2, y="350.1"), select_area, call.com("get_select_count"), selected,
+            ]
+        left = check_line("-0.1", "0.1")
+        right = check_line("249.9", "250.1")
+        finish = [call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all")]
         self.assertEqual(self.calls.mock_calls[:-8], [
             call.info("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.list_steps("board"),
-            call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"), features,
+            call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"),
+            *(call.features(f"-t layer -e board/pnl/{name} -d FEATURES -o feat_index", units="mm")
+              for name in self.layer_names),
             call.info("-t step -e board/pnl -d SR", units="mm"),
             call.info("-t layer -e board/pnl/gtl -d FEAT_HIST", units="mm"),
             call.info("-t layer -e board/pnl/gbl -d FEAT_HIST", units="mm"),
-            call.info("-t layer -e board/pnl/mk -d LIMITS", units="mm"),
+            *(call.info(f"-t layer -e board/pnl/{name} -d LIMITS", units="mm") for name in self.layer_names),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),
             call.com("get_work_layer"), call.com("get_affect_layer"), call.com("get_disp_layers"),
-            call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
+            *only_mk, *left, *right, *finish,
             call.com("affected_layer", mode="all", affected="no"),
-            call.com("affected_layer", mode="board", affected="yes"),
             call.com("display_layer", name="mk", display="yes", number=1), call.com("work_layer", name="mk"),
-            call.com("affected_layer", name="mk", mode="single", affected="yes"),
+            *(call.com("affected_layer", name=name, mode="single", affected="yes") for name in self.layer_names),
+            call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
             call.com("filter_area_strt"), call.com("filter_area_xy", x="-630", y="175"),
-            call.com("filter_area_xy", x="1015", y="914"), select_area,
-            call.com("sel_move", dx=0, dy="360"), call.com("sel_clear_feat"),
-            features, call.com("filter_reset", filter_name="popup"),
-            call.com("filter_set", filter_name="popup", update_popup="no", feat_types="line"),
-            call.com("affected_layer", affected="no", mode="all"),
-            call.com("display_layer", number=1, name="mk", display="yes"),
-            call.com("work_layer", name="mk"),
-            call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
-            call.com("filter_area_strt"), call.com("filter_area_xy", x="-0.1", y="-0.1"),
-            call.com("filter_area_xy", x="0.1", y="350.1"), select_area,
-            call.com("get_select_count"), call.com("sel_delete"),
+            call.com("filter_area_xy", x="1015", y="914"), select_area, call.com("get_select_count"),
+            call.com("sel_move", dx=0, dy="360"), *finish,
+            features, *only_mk, *left, call.com("sel_delete"),
             call.com("add_line", attributes="no", xs="0", ys="0", xe="0", ye="710", symbol="r50.8", polarity="positive"),
-            call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
-            call.com("affected_layer", affected="no", mode="all"),
-            call.com("display_layer", number=1, name="mk", display="yes"),
-            call.com("work_layer", name="mk"),
-            call.com("affected_layer", affected="yes", mode="single", name="mk"), call.com("sel_clear_feat"),
-            call.com("filter_area_strt"),
-            call.com("filter_area_xy", x="249.9", y="-0.1"), call.com("filter_area_xy", x="250.1", y="350.1"),
-            select_area, call.com("get_select_count"), call.com("sel_delete"),
+            *right, call.com("sel_delete"),
             call.com("add_line", attributes="no", xs="250", ys="710", xe="250", ye="0", symbol="r2", polarity="negative"),
             call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
         ])
         self.assertEqual(self.write_layers, [
-            ("sel_move", "mk", ("gtl", "gbl", "mk")),
+            ("sel_move", "mk", ("gtl", "gbl", "mk", "document")),
             *((command, "mk", ("mk",)) for command in ("sel_delete", "add_line") * 2),
         ])
         self.assert_cleanup()
@@ -259,7 +285,8 @@ class AlignFrameTests(AlignFrameFixture):
         self.layer_names = ["gtl", "gbl"]
         context = self.service.load_context()
         self.assertFalse(context.ready or context.frame_layer_exists)
-        self.assertIn("缺少必需图层 mk", self.service.run(self.request).message)
+        self.assertIn("未识别到五点定位孔", self.service.run(self.request).message)
+        self.calls.features.reset_mock()
         self.layer_names.append("mk")
         invalid_profiles = [{}] + [
             limits("gPROF_LIMITS", 0, 0, width, height) for width, height in ((0, 350), (250, 0), (250, -1), (250, "inf"))
@@ -324,7 +351,8 @@ class AlignFrameTests(AlignFrameFixture):
                 self.calls.reset_mock()
                 with self.assertLogs("xytd_cam.modules.align_frame", "ERROR"):
                     result = self.service.run(self.request)
-                self.assertEqual((result.ok, result.delta_y, result.stretched_lines), (False, 360, 0))
+                self.assertEqual((result.ok, result.delta_y, result.stretched_lines), (False, 0, 0))
+                self.assertEqual(self.write_layers, [])
                 self.assertIn(message, result.message)
                 self.calls.com.assert_any_call("get_select_count")
                 commands = [item.args[0] for item in self.calls.com.call_args_list]
@@ -411,7 +439,7 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.break_y = {"ct": 348, "CB": 348, "ym-1": 348, "ym-2": 348, "f01": 351}
 
     def _features(self, args, *, units):
-        if args.endswith(" -o feat_index"):
+        if args.endswith((" -o feat_index", " -o select")):
             return super()._features(args, units=units)
         self.assertEqual(units, "mm")
         layer = args.split(" -d FEATURES")[0].rsplit("/", 1)[-1]
@@ -513,7 +541,8 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertEqual(context.current_spec_sample, self.spec)
         self.assertEqual(context.detected_pcs, 10)
         self.assertEqual(self.calls.features.call_args_list, [
-            call("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm"),
+            *(call(f"-t layer -e board/pnl/{layer} -d FEATURES -o feat_index", units="mm")
+              for layer in self.layer_names),
             *(call(f"-t layer -e board/pnl/{layer} -d FEATURES", units="mm")
               for layer in (*self.spec_layers, *self.marking_layers)),
         ])
@@ -542,7 +571,7 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertLess(max(i for i, name in enumerate(commands) if name == "sel_change_txt"), commands.index("sel_break"))
         self.assertEqual(commands.count("sel_break"), 4)
         self.assertEqual(commands.count("sel_line2pad"), 4)
-        self.assertEqual(self.write_layers[0], ("sel_move", "mk", (*self.spec_layers, *self.marking_layers, "mk")))
+        self.assertEqual(self.write_layers[0], ("sel_move", "mk", (*self.spec_layers, *self.marking_layers, "mk", "notes")))
         self.assertEqual([(command, layer, affected) for command, layer, affected in self.write_layers
                           if command in ("sel_change_txt", "sel_break", "sel_line2pad")], [
             *(("sel_change_txt", layer, (layer,)) for layer in self.spec_layers),
@@ -580,7 +609,8 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.broken_text_layers, expected_layers)
         self.assertEqual(self.calls.features.call_args_list, [
-            call("-t layer -e board/pnl/mk -d FEATURES -o feat_index", units="mm"),
+            *(call(f"-t layer -e board/pnl/{layer} -d FEATURES -o feat_index", units="mm")
+              for layer in self.layer_names),
             *(call(f"-t layer -e board/pnl/{layer} -d FEATURES", units="mm") for layer in expected_layers),
         ])
         self.assertEqual(self.write_layers, [
@@ -595,7 +625,7 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertEqual((result.delta_y, result.stretched_lines, result.updated_text_layers, result.broken_text_layers),
                          (0, 0, self.spec_layers, self.break_layers))
         self.assertEqual(result.spec_text, "250.5*350*12PCS/PNL $$yyyy -$$mm -$$dd  FW")
-        self.assertEqual(self.calls.features.call_count, 14)
+        self.assertEqual(self.calls.features.call_count, len(self.layer_names) + 13)
         self.assertNotIn("sel_move", self.command_names())
         self.assertNotIn("add_line", self.command_names())
         self.assert_cleanup()

@@ -419,6 +419,7 @@ class _PreviewAlignFrameService:
         spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
         break_layers = ("ct", "cb", "ym-1", "ym-2")
         sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
+        reference_layers = ("f01", "gko", *spec_layers, *break_layers)
 
         mode = "missing" if step == "edit" else ("grow" if step == "pnl" else self._mode)
         if mode == "missing":
@@ -432,8 +433,9 @@ class _PreviewAlignFrameService:
                 profile_ymin=0.0,
                 profile_ymax=80.0,
                 board_layer_count=8,
+                all_layer_count=8,
                 ready=False,
-                error_message=f"当前 Step（{step or 'edit'}）缺少 mk 图层，请先切换到 pnl 并导入模板框后再执行。",
+                error_message=f"当前 Step（{step or 'edit'}）未识别到模板定位点或框线，请检查所选 Step。",
                 steps=steps,
             )
         if mode == "aligned":
@@ -450,6 +452,9 @@ class _PreviewAlignFrameService:
                 template_ymax=350.0,
                 delta_y=0.0,
                 board_layer_count=10,
+                all_layer_count=18,
+                reference_layers=reference_layers,
+                frame_layers=("mk",),
                 vertical_lines=lines,
                 ready=True,
                 already_aligned=True,
@@ -460,11 +465,12 @@ class _PreviewAlignFrameService:
                 steps=steps,
             )
         if mode == "shrink":
+            frame_layers = ("0", "2", "3", "b", "gko", "t")
             return AlignFrameContext(
                 job="2S43484A0",
                 step=step or "pnl",
                 frame_layer="mk",
-                frame_layer_exists=True,
+                frame_layer_exists=False,
                 profile_width=250.0,
                 profile_height=280.0,
                 profile_ymin=0.0,
@@ -473,7 +479,10 @@ class _PreviewAlignFrameService:
                 template_ymax=350.0,
                 delta_y=-70.0,
                 board_layer_count=10,
-                vertical_lines=lines,
+                all_layer_count=31,
+                reference_layers=reference_layers,
+                frame_layers=frame_layers,
+                vertical_lines=lines * len(frame_layers),
                 ready=True,
                 detected_pcs=8,
                 spec_text_layers=spec_layers,
@@ -494,6 +503,9 @@ class _PreviewAlignFrameService:
             template_ymax=350.0,
             delta_y=295.0,
             board_layer_count=10,
+            all_layer_count=18,
+            reference_layers=reference_layers,
+            frame_layers=("mk",),
             vertical_lines=lines,
             ready=True,
             detected_pcs=10,
