@@ -1631,6 +1631,31 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(dlg.btn_view_width.isEnabled())
         self.assertEqual(dlg.width_value.text(), "—")
 
+    def test_line_check_timing_for_both_tools_and_failures(self):
+        from xytd_cam.ui.contracts import LineCheckResult
+
+        module = "xytd_cam.ui.line_check_window"
+        for origin, status in ((False, "ok"), (True, "ok"), (False, "failed"), (True, "error")):
+            with self.subTest(origin=origin, status=status):
+                service = _PreviewLineCheckService()
+                if status == "failed":
+                    service.run = lambda req: LineCheckResult(False, req.step, req.layers, message="失败原文")
+                elif status == "error":
+                    service.run = mock.Mock(side_effect=RuntimeError("异常原文"))
+                dlg = self._track(LineCheckWindow(service, origin=origin)).dialog
+                # 点击、工作线程开始、服务返回、收到主线程信号、界面更新完成。
+                with patch(module + ".perf_counter", side_effect=(1., 1.1, 1.6, 1.65, 1.68)), \
+                        patch.object(dlg, "show_error") as error, self.assertLogs(module, "INFO") as logs:
+                    dlg.btn_ok.click()
+                    self.assertTrue(dlg.wait_for_idle())
+                self.assertEqual(error.call_count, int(status != "ok"))
+                tool = "analyze_width_spacing" if origin else "line_check"
+                self.assertEqual([record.getMessage() for record in logs.records], [
+                    f"线宽线距计时 tool={tool} service=_PreviewLineCheckService status={status} "
+                    "layers=12 service_ms=500.000 click_to_return_ms=650.000 dispatch_ms=50.000 "
+                    "ui_ms=30.000 total_ms=680.000"
+                ])
+
     def test_line_check_finding_locations_and_reset(self):
         service = _PreviewLineCheckService("orig")
         service.locate = mock.Mock(wraps=service.locate)

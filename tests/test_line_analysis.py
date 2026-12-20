@@ -5,9 +5,10 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from xytd_cam.modules.line_analysis import Inspection, _vias
-from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon
+from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, symbol_outline, TOL
 from xytd_cam.modules.origin_contours import Edge
 from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
+from xytd_cam.ui.contracts import LayerMeta
 from shapely.geometry import Point
 
 
@@ -28,6 +29,40 @@ def result(run):
 
 
 class LineAnalysisTests(unittest.TestCase):
+    def test_live_custom_pad_origin_mirror_rotation_and_polarity(self):
+        # 本地轮廓偏离符号原点，顺时针旋转 90° 再将 X 取反。末尾 OE 即结束。
+        for name in ("construct+31_inc_1.969", "construct+32_inc_1.969",
+                     "i274x.freepoly0-d18.d26", "i274x.freepoly1-d19.d27"):
+            with self.subTest(name=name):
+                source = (f"### Symbol - {name} features data ###\n"
+                          "#S P 0\n#OB 0 0 I\n#OS .02 0\n#OS 0 .01\n#OE")
+                run = Inspection("job", "edit", ("t",))
+                run._symbols[name] = source
+                pad = f"#P .1 .2 {name} P 26 90 Y ;.net_name=TEST"
+                run.raw["t"] = pad
+                layer = run._build("t")
+                f, = layer.features
+                self.assertEqual((f.kind, f.symbol, f.net), ("P", name, "TEST"))
+                self.assertAlmostEqual(f.geom.area, .508 * .254 / 2)
+                inside, outside = Point(2.5, 4.9), Point(2.32, 4.65)
+                self.assertTrue(layer.copper.contains(inside))
+                self.assertFalse(layer.copper.contains(outside))
+                self.assertFalse(layer.copper.contains(Point(2.58, 4.9)))
+                run.raw["t"] = "#P .1 .2 s100 P 0\n" + pad.replace(" P 26", " N 26")
+                cut = run._build("t").copper
+                self.assertFalse(cut.contains(inside))
+                self.assertTrue(cut.contains(outside))
+
+    def test_custom_symbol_rejects_missing_stale_partial_and_nested_outlines(self):
+        header = "### Symbol - part features data ###\n"
+        for source in (None, "", header, "### Layer - part features data ###\n#P 0 0 r8 P 0",
+                       header.replace("part", "other") + "#P 0 0 r8 P 0",
+                       header + "#P 0 0 s8 P 0\n#X bad", header + "#P 0 0 part P 0",
+                       header + "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OS 1 1",
+                       header + "#P 0 0 r8 N 0"):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                symbol_outline("part", source, TOL)
+
     def test_frozen_dev_src_imports_local_shapely(self):
         root = Path(__file__).resolve().parents[1]
         deps = root / ".line_deps"
@@ -79,6 +114,25 @@ class LineAnalysisTests(unittest.TestCase):
                 self.assertEqual(bool(report.min_spacing), gap >= .04)
                 self.assertAlmostEqual(float(report.findings[0].place.size_mm), gap, places=8)
 
+    def test_mesh_exits_are_independent_of_feature_segmentation(self):
+        def line(x, y, u, v):
+            return f"#L {x/25.4:.15f} {y/25.4:.15f} {u/25.4:.15f} {v/25.4:.15f} r2 P 0"
+
+        for split in (True, False):
+            with self.subTest(split=split):
+                rows = [line(x, 0, x, .18) for x in (0., .09, .18)]
+                rows += [line(0, y, .18 if split or not y else 1.4, y) for y in (0., .09, .18)]
+                if split:
+                    rows += [line(.18, y, 1.4, y) for y in (.09, .18)]
+                report = result(inspection("\n".join(rows)))
+                self.assertEqual(report.states, ("制程异常",))
+                self.assertEqual((report.min_width_count, report.no_trace_layers), (2, ()))
+                self.assertEqual((report.min_spacing, report.min_spacing_count), ("", 0))
+                self.assertEqual([(f.kind, f.place.size_mm) for f in report.findings],
+                                 [("same_limit", "0.039200000"), ("width", "0.050800000"),
+                                  ("width", "0.050800000")])
+                self.assertTrue(all(.18 < float(f.place.x) < 1.4 for f in report.findings))
+
     def test_both_network_types_and_short(self):
         run = inspection(pairs(.1))
         run.findings.extend([Finding("same", "l2l", "t", .02, 4, 5),
@@ -102,6 +156,33 @@ class LineAnalysisTests(unittest.TestCase):
         self.assertEqual(report.findings[0].place.index, 2)
         self.assertEqual(report.min_spacing, "")
 
+    def test_pair_native_round_pad_by_exact_midpoint_and_unique_support(self):
+        circles = "#P 0 0 r25.591 P 0\n#P .0161417 -.0287008 r25.591 P 0"
+        corner = ("#P 0 0 rect37.402x11.811 P 0\n"
+                  f"#P {.675/25.4} {-.530/25.4} r21.654 P 0")
+        for text, x, y, size, expected in ((circles, .205, -.3645, .18638, .186374154),
+                                           (corner, .51096, -.218325, .15442, .154410162)):
+            with self.subTest(text=text):
+                run = inspection(text)
+                gap, = run.findings
+                native = Finding("spacing", "p2p", "t", size, x, y, index=1)
+                self.assertFalse(run._paired(gap, native))
+                run.dfm.append(native)
+                report = result(run)
+                self.assertEqual(report.states, ("检查通过",))
+                self.assertEqual(report.spacing_place.index, 1)
+                self.assertAlmostEqual(float(report.spacing_place.size_mm), expected, places=8)
+                self.assertEqual(len(report.findings), 1)
+
+        for text, y, duplicate in ((circles, -.3641, False),
+                                   (circles + "\n#P 0 0 r25.591 P 0", -.3645, False),
+                                   (circles, -.3645, True)):
+            run = inspection(text)
+            if duplicate:
+                run.findings.extend(list(run.findings))
+            run.dfm.append(Finding("spacing", "p2p", "t", .18638, .205, y, index=1))
+            self.assertIn("待复核", result(run).states)
+
     def test_unpaired_native_or_partial_report_cannot_pass(self):
         run = inspection(pairs(.1))
         run.dfm.append(Finding("spacing", "p2p", "t", .001, 9, 9, index=1))
@@ -124,3 +205,124 @@ class LineAnalysisTests(unittest.TestCase):
         tools["gTOOLtype"] = ["unknown"]
         with self.assertRaises(ValueError):
             _vias(*args)
+
+    def test_oval_drills_match_slot_width_and_declared_span(self):
+        client = Mock()
+        matrix = {"gROWname": ["f01"], "gROWdrill_start": ["L2"], "gROWdrill_end": ["T"]}
+        args = client, "j", "edit", "f01", matrix, ("t", "l2", "b")
+        client.do_info_text.return_value = (
+            "#P 0 0 oval64.961x25.591 P 0 0 N\n#P .1 .2 oval76.772x25.591 P 0 90 Y\n"
+            "#P 0 0 oval25.591x64.961 P 0 45 N\n#P 0 0 oval25.591x64.961 P 0 45 Y\n"
+            "#P .2 .1 r25.591 P 0")
+        tools = {"gTOOLshape": ["slot", "hole"], "gTOOLtype": ["via", "non-plated"],
+                 "gTOOLdrill_size": ["652", "650"], "gTOOLfinish_size": ["650", "650"]}
+        client.do_info.return_value = tools
+        first, second, third, mirrored = _vias(*args)
+        self.assertEqual(first.layers, ("t", "l2"))
+        self.assertAlmostEqual(first.diameter, .6500114)
+        self.assertAlmostEqual(first.axis.length, .999998)
+        self.assertAlmostEqual(first.axis.bounds[3], 0.)
+        self.assertAlmostEqual(second.axis.length, (76.772 - 25.591) * .0254)
+        self.assertAlmostEqual(second.axis.bounds[0], 2.54)
+        self.assertAlmostEqual(second.axis.bounds[2], 2.54)
+        self.assertAlmostEqual(second.axis.centroid.y, 5.08)
+        self.assertAlmostEqual(third.axis.length, .999998)
+        self.assertGreater(third.axis.coords[1][0], 0.)
+        self.assertAlmostEqual(third.axis.coords[1][1], third.axis.coords[1][0])
+        self.assertAlmostEqual(mirrored.axis.coords[1][0], -third.axis.coords[1][0])
+        self.assertAlmostEqual(mirrored.axis.coords[1][1], third.axis.coords[1][1])
+        tools["gTOOLtype"] = ["nplate", "plate"]
+        self.assertEqual(_vias(*args), [(5.08, 2.54, .6500114, ("t", "l2"))])
+
+    def test_f01_round_and_slot_patterns_with_mask_endpoints(self):
+        client = Mock()
+        matrix = {"gROWname": ["", "f01", "ct", "gtl", "", "", "gbl", "cb"],
+                  "gROWdrl_start": ["", "ct"], "gROWdrl_end": ["", "cb"]}
+        stack = ("gtl", "gbl")
+        for step, symbol, size, finish in (("orig", "r4.724", "120", ["120", "550", "0"]),
+                                           ("edit", "r3.937", "100", ["0", "0", "0"])):
+            with self.subTest(step=step):
+                client.do_info.return_value = {
+                    "gTOOLshape": ["hole", "hole", "slot"], "gTOOLtype": ["plated"] * 3,
+                    "gTOOLdrill_size": [size, "550", "650"], "gTOOLfinish_size": finish}
+                rows = [f"#P {i} 0 {symbol} P 1 0 N" for i in range(10)]
+                rows += [f"#P {i} 1 r21.654 P 2 0 N" for i in range(2)]
+                rows += [f"#P {i} {j} oval{length}x25.591 P 3 0 N"
+                         for i in range(2) for j, length in enumerate(("64.961", "76.772"), 2)]
+                client.do_info_text.return_value = "\n".join(rows)
+                holes = _vias(client, "j", step, "f01", matrix, stack)
+                self.assertEqual(len(holes), 16)
+                self.assertEqual([round(hole[2] * 1000) for hole in holes[:12]],
+                                 [int(size)] * 10 + [550] * 2)
+                self.assertEqual([v.layers for v in holes[12:]], [stack] * 4)
+                self.assertEqual([round(v.axis.length, 3) for v in holes[12:]], [1., 1.3] * 2)
+
+    def test_drill_matrix_range_uses_only_enclosed_copper_and_rejects_conflicts(self):
+        client = Mock()
+        client.do_info_text.return_value = "#P 0 0 oval30x10 P 0 0 N"
+        client.do_info.return_value = {
+            "gTOOLshape": ["slot"], "gTOOLtype": ["plate"], "gTOOLdrill_size": ["254"]}
+        matrix = {"gROWname": ["f01", "gto", "gtl", "", "l2", "gbl", "cb"],
+                  "gROWdrl_start": ["L2"], "gROWdrl_end": ["GTO"]}
+        args = client, "j", "edit", "f01", matrix
+        self.assertEqual(_vias(*args, ("gtl", "l2", "gbl"))[0].layers, ("gtl", "l2"))
+        with self.assertRaisesRegex(ValueError, "起止层"):
+            _vias(*args, ("gtl", "gbl", "l2"))
+        matrix.update(gROWdrill_start=["gtl"], gROWdrill_end=["gbl"])
+        with self.assertRaisesRegex(ValueError, "起止层"):
+            _vias(*args, ("gtl", "l2", "gbl"))
+        matrix["gROWdrl_start"] = ["other"]
+        with self.assertRaisesRegex(ValueError, "起止层"):
+            _vias(*args, ("gtl", "gbl"))
+
+    def test_oval_requires_consistent_tool_evidence_and_valid_span(self):
+        client = Mock()
+        matrix = {"gROWname": ["f01"], "gROWdrill_start": ["t"], "gROWdrill_end": ["b"]}
+        args = client, "j", "edit", "f01", matrix, ("t", "l2", "b")
+        client.do_info_text.return_value = "#P 0 0 oval30x10 P 0"
+        tools = {"gTOOLshape": ["slot", "slot"], "gTOOLtype": ["plate", "nplate"],
+                 "gTOOLdrill_size": ["254", "254"]}
+        client.do_info.return_value = tools
+        for shapes in (["slot", "slot"], ["hole", "hole"], []):
+            tools["gTOOLshape"] = shapes
+            with self.assertRaisesRegex(ValueError, "金属化"):
+                _vias(*args)
+        tools["gTOOLshape"] = ["slot", "hole"]
+        for end in ("", "t", "other"):
+            matrix["gROWdrill_end"] = [end]
+            with self.assertRaisesRegex(ValueError, "起止层"):
+                _vias(*args)
+        matrix["gROWdrill_end"] = ["b"]
+        for data in ("rect10x20 P 0", "oval10x10 P 0", "oval30x10 N 0", "oval30x10 P 0 nan N"):
+            client.do_info_text.return_value = "#P 0 0 " + data
+            with self.assertRaises(ValueError):
+                _vias(*args)
+
+    def test_slot_and_round_hole_bridge_through_unselected_copper(self):
+        layers = (LayerMeta("gtl", "board", "signal", "top"),
+                  LayerMeta("gbl", "board", "signal", "bottom"),
+                  LayerMeta("f01", "board", "drill", "none"))
+        matrix = {"gROWname": ["gtl", "gbl", "f01"], "gROWpolarity": ["positive"] * 3}
+        # 底层横条只有经竖向槽和圆孔两处金属化孔才能连通顶层两块铜。
+        for angle, plating, kind, count in ((90, "plated", "same", 2), (0, "plated", "spacing", 2),
+                                            (90, "non-plated", "spacing", 1), (90, "unknown", "review", 1)):
+            with self.subTest(angle=angle, plating=plating):
+                client = Mock()
+                client.do_info.side_effect = [{"gPROF_LENGTH": "0"}, matrix, {
+                    "gTOOLshape": ["slot", "hole"], "gTOOLtype": [plating, "plated"],
+                    "gTOOLdrill_size": ["254", "406"]}]
+                client.do_info_text.side_effect = [
+                    "#P 0 0 s20 P 0\n#P .024 0 s20 P 0", "#P .012 .028 rect50x12 P 0",
+                    f"#P 0 .018 oval34x10 P 0 {angle} N\n#P .024 .015 r16 P 0"]
+                run = Inspection("j", "edit", ("gtl",))
+                run.calculate(run.read(client, layers))
+                report = result(run)
+                self.assertEqual(run.stats["via_count"], count)
+                self.assertEqual([(v.kind, v.place.layer, v.place.size_mm) for v in report.findings],
+                                 [(kind, "gtl", "0.101600000")])
+                self.assertEqual(report.min_spacing, "0.102" if kind == "spacing" else "")
+                if kind == "review":
+                    self.assertEqual(report.states, ("待复核", "检查不完整"))
+                    self.assertIn("oval34x10", report.message)
+                else:
+                    self.assertEqual(report.states, ("检查通过",))

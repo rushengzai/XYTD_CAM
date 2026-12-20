@@ -119,12 +119,12 @@
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.0`** | 从外围闭合轮廓生成板边界 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **线路焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **选择 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **分析原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 检查原稿中勾选线路层的最小线宽和最小线距 | [实现](src/xytd_cam/modules/line_check.py) |
+| 原稿处理 | **分析原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距，与单只检查共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **拷贝单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.13`** | 默认 0 选中、顶栏支持切换 STEP 与一键刷新，两阶段唯一主操作重心收敛至底栏（生成后自动切换主按钮为「导出为 DWG」）；保留 10 大工艺分组顺序允许短组同行拼接并自动撑满图框；生成阶段输出纯净 1:1 `<STEP>-dwg` 与独立参考框 `<STEP>-dwg-frame` 同屏微调，导出阶段原生注入 `AC1015` 粗 `LWPOLYLINE` 图框、实心 `DONUT` 圆点、6 层配色与 TrueType 宋体 `TEXT`（高清打印可编辑、自动填 `<料号>-单体图` 与当天日期），并自动归档至 `<版本>\DWG` | [makedwg.md](specs/makedwg.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 非模态读取当前工作层预选闭合线段框（支持顶栏一键刷新重拉新选区）；`QPainter` 十字方位可点击矩形画布 + 自动贴边容差感知带 + `SegmentedControl` 参考对象切换，免保存实时读取异形 `Profile` 或参考层最边缘，经 `isolated_layer_scope` 保留预选并还原现场，零 `feat_index` 重绘且幂等 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 显式绑定顶栏所选 STEP 只读执行（杜绝 `edit`/`pnl` 错位）；按矩阵识别板内信号层及混合层，线宽、线距只取勾选层（自动标记 `空层`）；三位一体同心内圆角交互仪表卡（大号 `brand_fg` 数值 + 命中层徽章 + 来源 + 底部直达「Genesis 定位」按钮）+ 折叠报告摘要；使用 FEAT_HIST 和 SYMS_HIST 统计最小线宽，线距默认 `0.254 mm`、无检出放大至 `0.508 mm`（20 mil）复测，关窗自动卸载清理 | [line_check.md](specs/line_check.md) |
+| 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，单列同网间距及两类超限，支持逐处定位 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 使用纯原生 Genesis COM 命令（零外部脚本与多余单位切换依赖）自动识别原稿与单片（如 `orig ↔ edit` 或 `net ↔ pcs`）并打开 Genesis Netlist Compare 窗口展示结果；有 `gko` 时自动置 `misc`、无 `gko` 自动跳过；紧凑只读就绪徽标与缺 Step 拦截 | [netlist_compare.md](specs/netlist_compare.md) |
 | 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 勾选与预览分离。只把 `shape=slot` 的刀具 `drill_size` 增加 2 µm，保留 `finish_size` 和圆孔刀。写前核对预览与刀径冲突，逐层写后复核，重新读取刀具表确认后才提示完成。 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 列当前料号全部钻孔层（矩阵 `layer_type=drill`）并**逐层勾选**参与范围（**默认全不勾**，需显式指定）、二次确认；驱动 DFM 检查表 `valor_dfm_nfpr` 删除重复孔，结束后关闭检查表、通过 `preserve_editor_state` 还原显示/工作/影响层并删除 `+++` 临时层，零残留、不可撤销 | [delete_dup_hole.md](specs/delete_dup_hole.md) |

@@ -17,8 +17,8 @@ from uuid import uuid4
 from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import copper_layers, live_editor
-from .line_analysis import Inspection
-from .line_geometry import Finding
+from .line_analysis import Inspection, LIMIT, timed
+from .line_geometry import Finding, TOL
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
     LineCheckPlace, LineCheckRequest, LineCheckResult,
@@ -42,7 +42,7 @@ PARAM_TEMPLATE = (
 )
 # 结果窗口的间距类分类（截图红框那 5 项）：内部名 → 屏幕名。
 # `chklist_report_cat` 会列出 60+ 个分类，只有这几个属于「线距」。
-# `self_spacing`（Same Net Spacing）是同网络内部间距（实测 3.43 micron），不是制程线距，不取。
+# `self_spacing` 不参与五类异网快照核对。同网间距另由几何测量，仍按 LIMIT 判定超限。
 SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
     ("p2p", "Pad to pad"),
     ("p2c", "Pad to circuit"),
@@ -51,6 +51,7 @@ SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
     ("c2l", "Circuit to Line"),
 )
 WIDTH_CATEGORY_KEY: Tuple[str, str] = ("conductor_width", "Conductor width")
+_MAX_MEASURES = 128
 # 结果快照/分类清单的落盘目录（Genesis 现场可写目录）
 _DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
 PROBE_DIR = _DEFAULT_PROBE_DIR
@@ -87,9 +88,11 @@ _CATEGORY_LINE = re.compile(r"^\.category\s+['\"]([^'\"]*)['\"]\s+['\"]([^'\"]*)
 _SIZE_FIELD = re.compile(r"([-+]?\d+(?:\.\d+)?)")
 
 
-def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:
-    """解析单引号分类名，并汇总五个严重度范围的测量数。"""
-    items: List[Tuple[str, str, int]] = []
+def _location(item):
+    return item.layer, item.x, item.y, item.value
+
+
+def _category_rows(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
     for raw_line in (text or "").splitlines():
         match = _CATEGORY_LINE.match(raw_line.strip())
         if not match:
@@ -98,9 +101,14 @@ def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:
         screen = match.group(2).strip()
         if not key or not screen:
             continue
-        counts = [int(number) for number in re.findall(r"\d+", match.group(3))]
-        items.append((key, screen, sum(counts)))
-    return items
+        fields = match.group(3).split()
+        if fields and all(value.isascii() and value.isdecimal() for value in fields):
+            yield key, screen, tuple(map(int, fields))
+
+
+def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:
+    """汇总各档计数。损坏的分类行按缺失处理，不得将其当成零处。"""
+    return [(key, screen, sum(counts)) for key, screen, counts in _category_rows(text)]
 
 
 def result_categories(text: str) -> Tuple[List[Tuple[str, str, int]], Tuple[str, str, int]]:
@@ -478,6 +486,17 @@ class LineCheckService(StepService):
 
     def run(self, request: LineCheckRequest) -> LineCheckResult:
         """在请求指定的 Step 读取图元并执行检查表。"""
+        stats = {"ok": False}
+        try:
+            with timed(stats, "total"):
+                result = self._run(request, stats)
+            stats.update(ok=result.ok, states=result.states, findings=len(result.findings),
+                         min_width=result.min_width, min_spacing=result.min_spacing)
+            return result
+        finally:
+            logger.info("线宽线距检查统计 %s", stats)
+
+    def _run(self, request: LineCheckRequest, stats: dict) -> LineCheckResult:
         client = self._client
         job, step = self._target_context(request.job.strip(), request.step.strip())
         layers = tuple(name.strip() for name in request.layers if name and name.strip())
@@ -507,9 +526,11 @@ class LineCheckService(StepService):
                 )
 
             check = Inspection(job, step, layers)
+            check.stats = stats
             for layer in layers:
                 try:
-                    check.raw[layer] = self._query_layer_features(job, step, layer)
+                    with timed(check.layer_stats(layer), "features"):
+                        check.raw[layer] = self._query_layer_features(job, step, layer)
                 except (RuntimeError, OSError, ValueError) as exc:
                     check.errors.append(f"{layer} 实时图元不可用（{exc}）")
                     check.raw[layer] = None
@@ -534,11 +555,11 @@ class LineCheckService(StepService):
             logger.exception("Genesis 检查表执行失败")
             check.errors.append(f"Genesis 检查失败：{exc}")
         finally:
-            check.errors.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(check.dfm)))
+            stats["valid_snapshots"] = len(check.dfm)
+            with timed(stats, "cleanup"):
+                check.errors.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(check.dfm)))
         check.calculate(vias)
         result = check.result(dict(SPACING_CATEGORY_KEYS), threshold, _clip(raw))
-        logger.info("线宽线距 %s/%s %s 宽=%s 距=%s 结果=%s %s", job, step, result.states,
-                    result.min_width, result.min_spacing, len(result.findings), result.notes[:10])
         if not result.findings and not check.boards.keys() & set(layers):
             return replace(result, ok=False)
         return result
@@ -567,7 +588,7 @@ class LineCheckService(StepService):
         com = client.checked_com
         try:
             client.open_step(job, step)
-            with client.metric_units(unit_errors):
+            with client.working_units("mm", unit_errors):
                 com("affected_layer", mode="all", affected="no")
                 com("clear_layers")
                 com("display_layer", name=place.layer, display="yes", number="1")
@@ -619,15 +640,22 @@ class LineCheckService(StepService):
 
     def _mark_spacing(self, request: LineCheckLocateRequest, x: float, y: float, size_mm: float) -> str:
         place = request.place
+        com = self._client.checked_com
         with self._vof_scope():
-            index = str(max(1, request.index or place.index or 1))
-            if (place.index > 0 and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
-                    and place.category
-                    and self._try_com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=place.category)
-                    and self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=index)):
-                return "用 DFM 原生箭标高亮最小线距"
+            target = next(((k, s) for k, s in SPACING_CATEGORY_KEYS if place.category in (k, s)), None)
+            # 旧请求的 index 默认为 1，也可传 0 表示沿用位置序号。其余冲突不尝试原生跳转。
+            if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
+                    and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)):
+                key, screen = target
+                if self._verify_spacing_marker(place, key, screen, x, y, size_mm):
+                    return "用 DFM 原生箭标高亮最小线距"
+                # 命令成功也可能停留在其他分类或层，先撤掉旧箭标再按目标坐标框选。
+                self._close_checklist_results("hide")
+                self._clear_markers()
+                com("clear_layers")
+                com("display_layer", name=place.layer, display="yes", number="1")
+                com("work_layer", name=place.layer)
 
-            com = self._client.checked_com
             box = max(size_mm * 2.5, 0.35)
             try:
                 com("affected_layer", mode="single", name=place.layer, affected="yes")
@@ -637,11 +665,92 @@ class LineCheckService(StepService):
                     and self._try_com("filter_area_xy", x=f"{x - box:.4f}", y=f"{y - box:.4f}")
                     and self._try_com("filter_area_xy", x=f"{x + box:.4f}", y=f"{y + box:.4f}")
                     and self._try_com("filter_area_end", layer="", filter_name="popup", operation="select",
-                                      area_type="rectangle", inside_area="no", intersect_area="yes")
+                                      area_type="rectangle", inside_area="yes", intersect_area="yes")
                 )
+                if selected:
+                    try:
+                        selected = int(com("get_select_count")) > 0
+                    except (OSError, RuntimeError, TypeError, ValueError):
+                        selected = False
             finally:
                 com("affected_layer", mode="all", affected="no")
         return "选中最小线距附近图元作局部高亮" if selected else "定位到最小线距位置"
+
+    def _verify_spacing_marker(self, place: LineCheckPlace, key: str, screen: str,
+                               x: float, y: float, size_mm: float) -> bool:
+        """按当前箭标重新导出快照。快照没有序号，核对该序号应对应的测量位置和尺寸。"""
+        stamp = uuid4().hex
+        try:
+            offset = 0
+            spacing_keys = dict(SPACING_CATEGORY_KEYS)
+            for name, _, bands in _category_rows(self._category_catalog(stamp)):
+                if name == key:
+                    break
+                if name in spacing_keys:
+                    offset += sum(bands)
+            else:
+                return False
+            if place.index > sum(bands):
+                return False
+            severity = self._severity_for(bands, place.index)
+            if not (self._set_severity(severity)
+                    and self._try_com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
+                    and self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(place.index))):
+                return False
+            directory = _resolve_probe_dir()
+
+            def read(attempt):
+                stem = directory / f"xytd_snap_{stamp}_locate_{attempt}"
+                if not self._try_com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
+                                     mode="txt", note="xytd", dir_path=stem.as_posix()):
+                    return None
+                return self._read_snapshot(stem, key, None, place.index, severity=severity)
+
+            def matches(native):
+                # Inspection.result 保留原生坐标至 7 位小数，尺寸则来自几何核验。
+                return (native.layer.casefold() == place.layer.casefold()
+                        and round(native.x, 7) == round(x, 7) and round(native.y, 7) == round(y, 7)
+                        and abs(native.value - size_mm) <= 3 * TOL and (native.value < LIMIT) == (size_mm < LIMIT))
+
+            direct = read(0)
+            if direct is None:
+                return False
+            if matches(direct):
+                return True
+            if not 1 < place.index <= _MAX_MEASURES:
+                return False
+            # 单一红档长列表的 Index 有时包含前面分类的测量数。只试一次短偏移，
+            # 必须由目标快照独立证实。读取检查结果时没有目标坐标，不能这样跳读。
+            if bands[0] == sum(bands) and 0 < offset < place.index:
+                if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1",
+                                     ind=str(place.index + offset)):
+                    return False
+                candidate = read("offset")
+                if candidate is None:
+                    return False
+                if matches(candidate):
+                    return True
+            # Index 可能在筛选后保留偏移。按可见顺序重放，最终仍须独立核对快照。
+            if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind="1"):
+                return False
+            mixed = severity == "0" and bands[0] > 0
+            visited = set()
+            for rank in range(1, place.index + 1):
+                if rank > 1 and not self._try_com("chklist_next_meas"):
+                    return False
+                native = read(rank)
+                if native is None or _location(native) in visited:
+                    return False
+                visited.add(_location(native))
+                # 全档的非红项可能排在已读红档前。其他情况下须依次读到目标项。
+                if matches(native):
+                    return mixed or rank == place.index
+            return False
+        except (OSError, RuntimeError, ValueError):
+            logger.debug("校验 Genesis 线距箭标失败", exc_info=True)
+            return False
+        finally:
+            self._cleanup_probe_files(stamp)
 
     def close_results(self, job: str = "", step: str = "") -> None:
         try:
@@ -687,12 +796,12 @@ class LineCheckService(StepService):
         com = self._client.checked_com
         layers, notes = check.selected, check.notes
         area = "global" if check.no_profile else "profile"
-        with self._client.metric_units(check.errors):
+        with self._client.working_units("mm", check.errors):
             com("chklist_single", show="no", action=CHECKLIST)
             com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
             spacing_um = DEFAULT_SPACING_UM
             com("chklist_cupd", params=build_params(layers, spacing_um), mode="regular", nact="1", chklist=CHECKLIST)
-            answer, catalog = self._run_spacing_check(stamp, area)
+            answer, catalog = self._run_spacing_check(stamp, area, spacing_um, check.stats)
             spacing_zero = self._spacing_counts_are_zero(catalog)
             if spacing_zero and any(not b.copper.is_empty for name, b in check.boards.items() if name in layers):
                 self._client.vof()
@@ -711,92 +820,197 @@ class LineCheckService(StepService):
                 else:
                     spacing_um = EXPANDED_SPACING_UM
                     notes.append("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
-                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area)
-            self._read_results(check, stamp, catalog)
+                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area, spacing_um, check.stats)
+            with timed(check.stats, "snapshots"):
+                self._read_results(check, stamp, catalog)
         return answer, f"{int(spacing_um) / 1000:.3f}"
 
-    def _run_spacing_check(self, stamp: str, area: str) -> Tuple[str, str]:
-        status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area=area)
+    def _run_spacing_check(self, stamp: str, area: str, spacing_um: str, stats: dict) -> Tuple[str, str]:
+        current = stats[f"dfm_{spacing_um}um"] = {"area": area}
+        with timed(current, "chklist_run"):
+            status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area=area)
+        current["status"] = status
         if status != "0":
             detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
             raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
         self._client.checked_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
-        return (answer or "").strip(), self._category_catalog(stamp)
+        with timed(current, "catalog"):
+            catalog = self._category_catalog(stamp)
+        bands = {key: counts for key, _, counts in _category_rows(catalog)}
+        current["categories"] = len(bands)
+        current["severity_counts"] = {key: bands.get(key) for key, _ in SPACING_CATEGORY_KEYS}
+        current["counts"] = {key: sum(bands[key]) if key in bands else None for key, _ in SPACING_CATEGORY_KEYS}
+        return (answer or "").strip(), catalog
 
     @staticmethod
     def _spacing_counts_are_zero(catalog: str) -> bool:
         counts = {key: total for key, _, total in parse_category_catalog(catalog)}
         return all(counts.get(key) == 0 for key, _ in SPACING_CATEGORY_KEYS)
 
-    def _read_results(self, check, stamp, catalog):
-        com = self._client.com
+    @staticmethod
+    def _severity_for(bands, index):
+        # E105 Signal Layer Checks 的 Sv=3 只显示红档，Sv=0 显示全部。
+        # 全部档位下顶层黄档可能排在底层红档前。只看红档又无法选中没有红档的分类。
+        return "3" if bands and index <= bands[0] else "0"
+
+    def _set_severity(self, severity: str) -> bool:
+        return self._try_com("chklist_res_set_severity", chklist=CHECKLIST, nact="1", severity=severity)
+
+    def _read_band(self, check, stamp, key, screen, selected, severity, count, known_red):
+        """读一个筛选档。返回 True 仅表示该档全部读完且仍需后续档。"""
+        com, stats = self._client.com, check.stats
         directory = _resolve_probe_dir()
+        prefix = []
+        visited = {}
+        rank = 0
+        stepping = False
+        index = len(known_red or ()) + 1
+        while rank < count and index <= min(_MAX_MEASURES, count):
+            rank += 1
+            if stepping and rank > 1:
+                # E105 要求当前编辑器只有一个已选分类的结果窗，每移动一次均重读快照。
+                stats["next"] += 1
+                with self._vof_scope():
+                    status, _ = com("chklist_next_meas")
+            else:
+                stats["goto"] += 1
+                status, _ = com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(rank))
+            if status != "0":
+                check.errors.append(f"{screen} 第 {index} 处无法读取（{status}）")
+                return False
+            stats["snapshots"] += 1
+            stem = directory / f"xytd_snap_{stamp}_{stats['snapshots']}"
+            status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
+                            mode="txt", note="xytd", dir_path=stem.as_posix())
+            if status != "0":
+                raise RuntimeError(f"测量快照导出失败（状态码 {status}）")
+            issues = []
+            native = self._read_snapshot(stem, key, selected, index, issues, severity=severity,
+                                         known_red=known_red)
+            if native is not None:
+                location = _location(native)
+                if rank <= len(prefix):
+                    if location == prefix[rank - 1]:
+                        continue
+                    issues.append("逐条重放时已读位置发生变化")
+                elif location in visited:
+                    if not stepping:
+                        # 有些筛选结果的 Index 并非从 1 开始，goto(1)、goto(2) 会落到同一条。
+                        # 回首条并核对已读前缀，防止从重复点直接前进而跳过真正重复的测量。
+                        stepping = True
+                        rank = 0
+                        continue
+                    issues.append(f"与第 {visited[location]} 处的图层、位置和尺寸重复")
+            if issues:
+                stats.setdefault("snapshot_errors", {})[key] = (index, issues[0])
+                check.errors.append(f"{screen} 第 {index} 处快照重复或无效（{issues[0]}）")
+                return False
+            prefix.append(location)
+            visited[location] = known_red.get(location, index) if known_red else index
+            if known_red and location in known_red:
+                continue
+            check.dfm.append(native)
+            if native.value >= LIMIT:
+                return False
+            index += 1
+        return True
+
+    def _read_results(self, check, stamp, catalog):
+        check.stats.update(goto=0, next=0, snapshots=0)
         selected = {n.casefold(): n for n in check.selected}
         targets = result_categories(catalog)[0]
-        if not set(dict(SPACING_CATEGORY_KEYS)).issubset({k for k, _, _ in parse_category_catalog(catalog)}):
+        bands = {key: counts for key, _, counts in _category_rows(catalog)}
+        if not set(dict(SPACING_CATEGORY_KEYS)).issubset(bands):
             check.errors.append("Genesis 分类清单不完整")
         if not catalog:
             targets = [(k, screen, 1) for k, screen in SPACING_CATEGORY_KEYS]
+        current = None
         for order, (key, screen, total) in enumerate(targets, 1):
-            status, _ = com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
-            if status != "0":
-                check.errors.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
-                break
-            seen = set()
-            # 导出超限前缀及首条正常测量。其余连续区域由自主引擎统计。
-            for index in range(1, min(total, 128) + 1):
-                status, _ = com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(index))
+            red = bands[key][0] if key in bands else 0
+            start = len(check.dfm)
+            # 逻辑序号按红档优先计数。切到全部后从头找未读项，不能假设红档排在最前。
+            for severity, count in (("3", red), ("0", total)):
+                if not count or len(check.dfm) - start == total:
+                    continue
+                if severity != current:
+                    with self._vof_scope():
+                        if not self._set_severity(severity):
+                            check.errors.append(f"结果分类「{screen}」严重度切换失败（Sv={severity}）")
+                            return
+                    current = severity
+                status, _ = self._client.com("chklist_res_sel_category", chklist=CHECKLIST,
+                                             nact="1", category=screen)
                 if status != "0":
-                    check.errors.append(f"{screen} 第 {index} 处无法读取（{status}）")
-                    break
-                stem = directory / f"xytd_snap_{stamp}_{order}_{index}"
-                status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
-                                mode="txt", note="xytd", dir_path=stem.as_posix())
-                if status != "0":
-                    check.errors.append(f"测量快照导出失败（状态码 {status}）")
+                    check.errors.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
                     return
-                native = self._read_snapshot(stem, key, selected, index)
-                if native is None or (native.layer, native.x, native.y, native.value) in seen:
-                    check.errors.append(f"{screen} 第 {index} 处快照重复或无效")
+                known_red = None
+                if severity == "0" and key in bands:
+                    known_red = {_location(f): f.index for f in check.dfm[start:]}
+                if not self._read_band(check, f"{stamp}_{order}", key, screen, selected,
+                                       severity, count, known_red):
                     break
-                seen.add((native.layer, native.x, native.y, native.value))
-                check.dfm.append(native)
-                if native.value >= 0.040:
+                if len(check.dfm) - start >= _MAX_MEASURES:
+                    if total > _MAX_MEASURES:
+                        check.errors.append(f"{screen} 已核对 {_MAX_MEASURES} 处超限测量，原生核对未完成")
                     break
-                if index == 128 and total > index:
-                    check.errors.append(f"{screen} 超限测量超过 128 处，原生核对未完成")
 
     def _category_catalog(self, stamp: str) -> str:
         """用 `chklist_report_cat` 导出分类清单文本；失败返回空串。"""
         path = _resolve_probe_dir() / f"xytd_cat_{stamp}.txt"
         try:
             status, _ = self._client.com("chklist_report_cat", chklist=CHECKLIST, out_file=path.as_posix())
-            logger.info("导出分类清单 status=%s path=%s", status, path)
             if status != "0":
                 return ""
             text = path.read_text(encoding="utf-8", errors="replace").strip()
         except (OSError, RuntimeError, ValueError):
             logger.debug("读取分类清单失败 %s", path, exc_info=True)
             return ""
-        logger.info("分类清单内容:\n%s", text[:3000])
         return text
 
     @staticmethod
-    def _read_snapshot(stem, key, selected, index):
+    def _read_snapshot(stem, key, selected, index, issues=None, *, severity="0", known_red=None):
+        def invalid(reason):
+            if issues is not None:
+                issues.append(reason)
+            return None
+
         path = stem / f"{stem.name}.txt"
         try:
             text = path.read_text(encoding="utf-8", errors="replace").strip()
-            logger.info("快照内容 %s: %s", path.name, text[:300])
-            fields = text.splitlines()[0].split()
-            if fields[3] != key:
-                return None
-            layer = selected[fields[4].casefold()]
-            x, y, microns = map(float, fields[5:8])
-            if microns >= 0 and all(math.isfinite(v) for v in (x, y, microns)):
-                return Finding("spacing", key, layer, microns / 1000, x, y, source="Genesis", index=index)
-        except (OSError, ValueError, IndexError, KeyError):
-            return None
-        return None
+        except OSError:
+            return invalid("快照文件无法读取")
+        fields = text.partition("\n")[0].split()
+        if len(fields) < 8:
+            return invalid("快照首行字段不足")
+        if fields[3] != key:
+            actual = fields[3] if fields[3] in dict(SPACING_CATEGORY_KEYS) else "其他分类"
+            return invalid(f"分类不符，期望 {key}，实际 {actual}")
+        layer = selected.get(fields[4].casefold()) if selected is not None else fields[4]
+        if not layer:
+            return invalid("图层不在勾选范围")
+        try:
+            x, y = map(float, fields[5:7])
+            if not math.isfinite(x) or not math.isfinite(y):
+                return invalid("坐标非有限值")
+        except ValueError:
+            return invalid("坐标格式无效")
+        # 第 8 项仅接受已核实的裸值微米，不根据小数大小猜单位。
+        if len(fields) > 8 and fields[8].casefold() in (
+                "mm", "mil", "mils", "inch", "inches", "in", "micron", "microns", "um", "μm", "nm"):
+            return invalid("尺寸单位未确认")
+        if severity == "3" and len(fields) > 8 and fields[8] in ("Y", "G"):
+            return invalid("严重度不符，红档返回了非红档测量")
+        try:
+            microns = float(fields[7])
+        except ValueError:
+            return invalid("尺寸格式或单位未确认")
+        if not math.isfinite(microns) or microns < 0:
+            return invalid("尺寸非有限值或为负数")
+        native = Finding("spacing", key, layer, microns / 1000, x, y, source="Genesis", index=index)
+        if known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G"):
+            if (fields[8] == "R") != (_location(native) in known_red):
+                return invalid("切换档位后红档测量与已读记录不符")
+        return native
 
     def _empty_layer(self, job, step, layer):
         try:

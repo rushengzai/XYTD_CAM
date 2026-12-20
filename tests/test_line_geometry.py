@@ -1,0 +1,151 @@
+import math
+import unittest
+
+from xytd_cam.modules.line_analysis import Inspection
+from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
+from xytd_cam.modules.line_geometry import TOL, aperture, build_layer
+from xytd_cam.modules.line_spacing import analyze_spacing
+from shapely.geometry import Point, box
+
+
+class RoundedRectangleTests(unittest.TestCase):
+    symbol = "rect44.291x39.37xr9.35"
+    w, h, r = 44.291 * .0254, 39.37 * .0254, 9.35 * .0254
+
+    def test_inch_features_and_clockwise_rotation(self):
+        for symbol, w, h in ((self.symbol, self.w, self.h),
+                             ("rect42.323x37.402xr9.35", 42.323 * .0254, 37.402 * .0254),
+                             ("rect39.37x44.291xr9.35", self.h, self.w)):
+            for angle, mirror in ((0, "N"), (90, "N"), (37, "N"), (37, "Y")):
+                with self.subTest(symbol=symbol, angle=angle, mirror=mirror):
+                    layer = build_layer("gtl", f"#P .1 -.2 {symbol} P 0 {angle} {mirror}")
+                    copper = layer.copper
+                    self.assertEqual(aperture(symbol), ("roundrect", w, h))
+                    self.assertEqual(layer.features[0].symbol, symbol)
+                    self.assertAlmostEqual(copper.area, w*h - (4-math.pi)*self.r**2,
+                                           delta=math.tau*self.r*TOL)
+                    # 以解析的直边、圆角中点及外接矩形角点核对轮廓和旋转方向。
+                    t = math.radians(angle)
+                    def at(x, y):
+                        dx = x*math.cos(t)+y*math.sin(t)
+                        return Point(2.54 + (-dx if mirror == "Y" else dx),
+                                     -5.08+y*math.cos(t)-x*math.sin(t))
+                    inset = self.r * (1 - 1/math.sqrt(2))
+                    for x, y in ((w/2, 0), (0, h/2), (w/2-inset, h/2-inset)):
+                        self.assertLessEqual(copper.boundary.distance(at(x, y)), TOL)
+                    self.assertFalse(copper.covers(at(w/2, h/2)))
+
+    def test_radius_limits_and_unknown_variants(self):
+        for symbol, expected in (("rect20x10xr5", "oval20x10"), ("rect10x10xr5", "r10")):
+            a, b = (build_layer("t", f"#P 0 0 {s} P 0").copper for s in (symbol, expected))
+            self.assertTrue(a.equals(b))
+        for symbol in ("rect20x10xr0", "rect20x10xr5.01", "rect20x10xr2x13",
+                       "oval20x10xr2", "s20xr2", "rect20xr2"):
+            with self.subTest(symbol=symbol), self.assertRaises(ValueError):
+                build_layer("t", f"#P 0 0 {symbol} P 0")
+
+    def test_negative_pad_and_negative_layer_leave_real_corners(self):
+        plane = box(-1.27, -1.27, 1.27, 1.27)
+        pad = f"#P 0 0 {self.symbol}"
+        cut = build_layer("gtl", f"#P 0 0 s100 P 0\n{pad} N 0").copper
+        negative = build_layer("gtl", pad+" P 0", plane, negative=True).copper
+        self.assertTrue(negative.equals(cut))
+        self.assertFalse(cut.contains(Point(0, 0)))
+        self.assertTrue(cut.contains(Point(self.w/2-.01, self.h/2-.01)))
+
+    def test_fixed_aperture_sweep(self):
+        w, h, r = self.w, self.h, self.r
+        for x, y in ((.1, 0), (0, -.1), (.1, .05)):
+            with self.subTest(x=x, y=y):
+                line = build_layer("t", f"#L 0 0 {x} {y} {self.symbol} P 0").copper
+                dx, dy = abs(x)*25.4, abs(y)*25.4
+                length = math.hypot(dx, dy)
+                expected = w*h - (4-math.pi)*r*r + dx*(h-2*r) + dy*(w-2*r) + length*2*r
+                self.assertAlmostEqual(line.area, expected, delta=(math.tau*r + 2*length)*TOL)
+        arc = build_layer("t", f"#A .1 0 0 .1 0 0 {self.symbol} P 0 N").copper
+        self.assertTrue(arc.contains(Point(2.54/math.sqrt(2), 2.54/math.sqrt(2))))
+        self.assertFalse(arc.contains(Point(1, 1)))
+        self.assertFalse(arc.contains(Point(2.54+w/2-.01, -h/2+.01)))
+
+    def _pair(self, dx, dy, angle=0):
+        text = (f"#P 0 0 {self.symbol} P 0 {angle} N\n"
+                f"#P {dx/25.4:.15f} {dy/25.4:.15f} {self.symbol} P 0 {angle} N")
+        check = Inspection("j", "edit", ("gtl",))
+        check.raw["gtl"] = text
+        check.boards["gtl"] = build_layer("gtl", text)
+        check.calculate([])
+        report = check.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+        self.assertEqual(len(report.findings), 1)
+        self.assertEqual(report.findings[0].category, "p2p")
+        return report.findings[0]
+
+    def test_parallel_spacing_uses_only_straight_span(self):
+        for angle, w, h in ((0, self.w, self.h), (90, self.h, self.w)):
+            for gap, kind in ((.0396, "limit"), (.039999, "review"),
+                              (.04, "spacing"), (.0405, "spacing")):
+                with self.subTest(angle=angle, gap=gap):
+                    finding = self._pair(w + gap, 0, angle)
+                    self.assertEqual(finding.kind, kind)
+                    self.assertAlmostEqual(float(finding.place.size_mm), gap, places=8)
+                    self.assertAlmostEqual(float(finding.place.span_mm), h-2*self.r)
+
+    def test_diagonal_corner_gap_even_when_bounding_boxes_overlap(self):
+        for gap, kind in ((.0396, "limit"), (.03998, "limit"), (.039999, "review"), (.0405, "spacing")):
+            with self.subTest(gap=gap):
+                offset = (2*self.r + gap)/math.sqrt(2) - 2*self.r
+                finding = self._pair(self.w+offset, self.h+offset)
+                self.assertEqual(finding.kind, kind)
+                self.assertAlmostEqual(float(finding.place.size_mm), gap, delta=2*TOL)
+
+    def test_local_recheck_respects_profile_hole_and_keeps_distant_limit(self):
+        offset = (2*self.r+.03998)/math.sqrt(2)-2*self.r
+        x, y = (self.w+offset)/2, (self.h+offset)/2
+        text = (f"#P 0 0 {self.symbol} P 0\n#P {2*x/25.4:.15f} {2*y/25.4:.15f} {self.symbol} P 0\n"
+                f"#P .5 0 s10 P 0\n#P {.5+.264/25.4:.15f} 0 s10 P 0")
+        for clipped in (False, True):
+            with self.subTest(clipped=clipped):
+                profile = box(-3, -3, 15, 4)
+                if clipped:
+                    profile = profile.difference(box(x-.001, y-.001, x+.001, y+.001))
+                check = Inspection("j", "edit", ("t",), profile=profile)
+                check.raw["t"] = text
+                check.boards["t"] = build_layer("t", text, profile)
+                check.calculate([])
+                report = check.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+                near = [f for f in report.findings if float(f.place.x) < 1]
+                self.assertEqual([f.kind for f in near], ["review" if clipped else "limit"])
+                if not clipped:
+                    p = near[0].place
+                    self.assertLess(math.dist((float(p.x), float(p.y)), (x, y)), .001)
+                far = [f for f in report.findings if float(f.place.x) > 12]
+                self.assertEqual([(f.kind, f.place.size_mm) for f in far], [("limit", "0.010000000")])
+
+    def test_tangent_chord_counts_once_unless_clearance_is_interrupted(self):
+        angle = math.radians(89)
+        dx = .6096 + (.254+.03998)*math.cos(angle)
+        dy = 1.0668 + (.254+.03998)*math.sin(angle)
+        x, y = dx/2, dy/2
+        text = ("#P 0 0 rect34x52xr5 P 0\n"
+                f"#P {dx/25.4:.15f} {dy/25.4:.15f} rect34x52xr5 P 0")
+        bottom = build_layer("b", f"#L 0 0 {dx/25.4:.15f} {dy/25.4:.15f} r8 P 0")
+        vias = [(0, 0, .1, ("t", "b")), (dx, dy, .1, ("t", "b"))]
+        for case in ("direct", "connected", "profile", "copper"):
+            with self.subTest(case=case):
+                profile = box(-5, -5, 5, 5)
+                if case == "profile":
+                    profile = profile.difference(box(x-.0005, y-.002, x+.0005, y+.002))
+                obstacle = f"\n#P {x/25.4:.15f} {y/25.4:.15f} r0.05 P 0" if case == "copper" else ""
+                boards = {"t": build_layer("t", text+obstacle, profile), "b": bottom}
+                rows, errors = analyze_spacing(boards, ("t",), {}, vias if case == "connected" else [])
+                self.assertEqual(errors, [])
+                pair = [r for r in rows if abs(r.value-.03998) < 2*TOL]
+                if case in ("profile", "copper"):
+                    self.assertEqual(len(pair), 2)
+                    self.assertLess(min(r.x for r in pair), x-.0005)
+                    self.assertGreater(max(r.x for r in pair), x+.0005)
+                else:
+                    self.assertEqual(len(pair), 1)
+                    self.assertEqual(pair[0].kind, "same" if case == "connected" else "spacing")
+                    self.assertEqual(pair[0].span, 0)
+                    self.assertAlmostEqual(pair[0].x, x)
+                    self.assertAlmostEqual(pair[0].y, y)

@@ -12,7 +12,7 @@ _local = Path(__file__).resolve().parents[3] / ".line_deps"
 if _local.is_dir() and str(_local) not in sys.path:
     sys.path.append(str(_local))
 
-from shapely.affinity import rotate, translate
+from shapely.affinity import rotate, scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize_full, unary_union
 
@@ -87,36 +87,68 @@ def profile_polygon(edges):
     return result
 
 
-def aperture(symbol):
-    match = re.fullmatch(r"(r|s|rect|oval)(\d+(?:\.\d+)?)(?:x(\d+(?:\.\d+)?))?", symbol.lower())
+class _UnknownSymbol(ValueError):
+    pass
+
+
+def _aperture_dimensions(symbol):
+    # FEATURES 按 inch 读取，标准符号的外形尺寸和 xr 圆角半径均为 mil。
+    match = re.fullmatch(r"(r|s|rect|oval)(\d+(?:\.\d+)?)(?:x(\d+(?:\.\d+)?))?"
+                         r"(?:xr(\d+(?:\.\d+)?))?", symbol.lower())
     if not match:
-        raise ValueError(f"不支持的符号 {symbol}")
-    shape, w, h = match.groups()
+        raise _UnknownSymbol(f"不支持的符号 {symbol}")
+    shape, w, h, radius = match.groups()
     if bool(h) != (shape in ("rect", "oval")):
         raise ValueError(f"符号尺寸缺失 {symbol}")
     width, height = float(w) * MIL, float(h or w) * MIL
     if not (0 < min(width, height) <= max(width, height) < 10000):
         raise ValueError(f"无效尺寸 {symbol}")
-    return shape, width, height
+    if radius is not None:
+        r = float(radius) * MIL
+        if shape != "rect" or not 0 < 2*r <= min(width, height):
+            raise ValueError(f"无效圆角 {symbol}")
+        return "roundrect", width, height, r
+    return shape, width, height, None
 
 
-def _pad(x, y, shape, w, h, angle, tol):
-    r = min(w, h) / 2
+def aperture(symbol):
+    return _aperture_dimensions(symbol)[:3]
+
+
+def _pad_angle(row):
+    args = row[5:]
+    mirror = row[-1] == "Y"
+    if args and args[-1] in ("Y", "N"):
+        args = args[:-1]
+    angle = float(args[-1]) if args else 0.
+    if not math.isfinite(angle):
+        raise ValueError("焊盘角度无效")
+    # Genesis 先顺时针旋转再将 X 取反，等价于先镜像本地轮廓再反向旋转。
+    return -angle if mirror else angle
+
+
+def _pad(x, y, shape, w, h, angle, tol, radius=None):
     if shape in ("rect", "s"):
         geom = box(-w/2, -h/2, w/2, h/2)
-    elif w == h:
-        geom = Point(0, 0).buffer(r, resolution=_resolution(r, tol))
     else:
+        # 圆角矩形用内缩矩形外扩；半径达到短边一半时退化为长圆或圆。
+        r = radius if shape == "roundrect" else min(w, h) / 2
         dx, dy = w/2 - r, h/2 - r
-        geom = LineString([(-dx, -dy), (dx, dy)]).buffer(r, resolution=_resolution(r, tol))
+        if dx and dy:
+            core = box(-dx, -dy, dx, dy)
+        elif dx or dy:
+            core = LineString([(-dx, -dy), (dx, dy)])
+        else:
+            core = Point(0, 0)
+        geom = core.buffer(r, resolution=_resolution(r, tol))
     return translate(rotate(geom, -angle, origin=(0, 0)), x, y)
 
 
-def _sweep(path, shape, w, h, tol):
+def _sweep(path, shape, w, h, tol, radius=None):
     if shape == "r":
         return path.buffer(w / 2, resolution=_resolution(w/2, tol))
     # 固定方向光圈沿每段平移的扫掠区域。
-    stamps = [_pad(x, y, shape, w, h, 0, tol) for x, y in path.coords]
+    stamps = [_pad(x, y, shape, w, h, 0, tol, radius) for x, y in path.coords]
     return unary_union([a.union(b).convex_hull for a, b in zip(stamps, stamps[1:])])
 
 
@@ -170,7 +202,22 @@ def _surface(rows, tol):
     return area
 
 
-def _read_features(text, tol):
+def symbol_outline(symbol, text, tol):
+    """只接受指定符号的实时 FEATURES，避免把残留的图层或其他符号当作轮廓。"""
+    lines = text.strip().splitlines() if isinstance(text, str) else []
+    if not lines or lines[0].strip() != f"### Symbol - {symbol} features data ###":
+        raise ValueError(f"自定义焊盘 {symbol} 的轮廓来源未确认")
+    # 符号内不允许静默忽略未知记录，也不递归展开其他私有符号。
+    for line in lines[1:]:
+        if line.strip() and not re.match(r"^#(?:P|L|A|S|OB|OS|OC|OE|SE)(?:\s|$)", line.strip()):
+            raise ValueError(f"自定义焊盘 {symbol} 含未识别的轮廓记录")
+    copper = build_layer(symbol, text, tol=tol).copper
+    if copper.is_empty or not copper.area:
+        raise ValueError(f"自定义焊盘 {symbol} 缺少有效轮廓")
+    return copper
+
+
+def _read_features(text, tol, outline=None):
     rows = iter(_rows(text))
     for i, (kind, row) in enumerate(rows):
         path = None
@@ -181,31 +228,35 @@ def _read_features(text, tol):
             raise ValueError(f"暂不支持图元 {kind}")
         col = {"P": 3, "L": 5, "A": 7}[kind]
         symbol, polarity = row[col], row[col+1]
-        shape, w, h = aperture(symbol)
         a = _xy(row)
+        try:
+            shape, w, h, radius = _aperture_dimensions(symbol)
+        except _UnknownSymbol:
+            if kind != "P" or outline is None:
+                raise
+            geom = outline(symbol)
+            if row[-1] == "Y":
+                geom = scale(geom, xfact=-1, origin=(0, 0))
+            geom = translate(rotate(geom, -_pad_angle(row), origin=(0, 0)), *a)
+            yield polarity, Feature(kind, geom, None, 0., symbol, i)
+            continue
         if kind == "P":
-            args = row[5:]
-            if args and args[-1] in ("Y", "N"):
-                args = args[:-1]
-            angle = float(args[-1]) if args else 0.
-            if not math.isfinite(angle):
-                raise ValueError("焊盘角度无效")
-            geom = _pad(*a, shape, w, h, angle, tol)
+            geom = _pad(*a, shape, w, h, _pad_angle(row), tol, radius)
         else:
             b = _xy(row, 3)
             if kind == "A" and row[-1] not in ("Y", "N"):
                 raise ValueError("圆弧缺少方向")
             coords = [a, b] if kind == "L" else _arc(a, b, _xy(row, 5), row[-1] == "Y", tol)
             path = LineString(coords)
-            geom = _sweep(path, shape, w, h, tol)
+            geom = _sweep(path, shape, w, h, tol, radius)
         yield polarity, Feature(kind, geom, path, min(w, h), symbol, i)
 
 
-def build_layer(name, text, profile=None, negative=False, tol=TOL):
+def build_layer(name, text, profile=None, negative=False, tol=TOL, *, outline=None):
     """反向累计后续擦除区，避免早期负片误删后绘制的正片。"""
     features = []
     erased = Polygon()
-    records = list(_read_features(text, tol))
+    records = list(_read_features(text, tol, outline))
     names = []
     for raw in text.splitlines():
         if re.match(r"^(?:#\d+\s+)?#?[PLAS]\s", raw.strip(), re.I):

@@ -1,15 +1,20 @@
-# 线宽线距检查（`line_check`）
+# 线宽线距检查与原稿分析
 
-单只处理 · 自研重写。按现场录制（2026-12-13 20:24）驱动 Genesis 的**信号层分析检查表**
-`valor_analysis_signal`，跑完导出 DFM 报告，解析并并列显示**最小线距**与**最小线宽**及其出现处数。
+2026-12-20 核对两入口的[检查服务](../src/xytd_cam/modules/line_check.py)、[结果界面](../src/xytd_cam/ui/line_check_window.py)、本地回归及两份 Genesis 副本。工具版本见[工具清单](../README.md)。覆盖范围、计时及尚需复核的项目见[实机核验记录](../docs/context/history/line_check_20261220.md)。
+
+主卡显示勾选层的**最小有效线宽**和**正常异网络最小线距**。同网间距单列。已确认的同网、异网间距低于 `0.040 mm` 均超限，线宽不设此下限。即使主卡有正常线距，也需查看超限数量和检查状态。
 
 ## 1. 可选层范围
 
-- 原稿分析和单只检查共用此服务，分别优先匹配原稿和单片角色。未命中时手动指定 Step。
+- 原稿处理的 `analyze_width_spacing` 优先匹配原稿角色，单只处理的 `line_check` 优先匹配单片角色。未命中时手动指定 Step。检查时核对料号和顶栏选定的 Step。
 - 按矩阵顺序列出板内（`context=board`）信号层及混合层，排除内部临时层和以 `+++` 结尾的辅助层。
-- 默认全选，线宽、线距和定位均限勾选范围。
+- 默认全选。只统计并定位勾选层。更换 Step 或改选图层后，界面清空旧测量结果。
+- 点击检查后按指定料号、Step 和层读取实时 `FEATURES`，无需先存盘。所选层经确认全空时跳过 DFM，提示空层和「检查不完整」。直方图可用于打开窗口时探测空层。
+- [跨层核对](../src/xytd_cam/modules/line_analysis.py)还读取其他板内铜层及钻孔信息。依据实际铜岛、孔径、金属化属性及起止层判断连接。跨层归属不确定时，缺少原生测量佐证的异网结果转待复核。
 
-## 2. 命令序列（逐条对齐录制）
+## 2. Genesis 检查表
+
+绑定目标 Step 后，检查表期间使用毫米单位。以下为主要命令，图层和阈值按本轮请求填写。
 
 ```text
 COM chklist_single,action=valor_analysis_signal,show=no
@@ -18,51 +23,37 @@ COM chklist_cupd,chklist=valor_analysis_signal,nact=1,params=((pp_layer=GTL;GBL;
 COM chklist_run,chklist=valor_analysis_signal,nact=1,area=profile
 # 必须先 res_show 打开结果窗口，结果才处于可读状态
 COM chklist_res_show,chklist=valor_analysis_signal,nact=1,x=0,y=0,w=0,h=0
-# 逐层取 D 码（打开直方图 → 读 features → 关掉；仅勾选层）
-COM feat_hist_open,layer=<层>,type=features
-COM feat_hist_close,layer=<层>,type=features
-# 取线距：先导分类清单，再逐分类取第一处测量
+# 每轮检查后读取分类，必要时更新参数复测，再逐分类读取快照
 COM chklist_report_cat,chklist=valor_analysis_signal,out_file=<分类清单路径>
+COM chklist_res_set_severity,chklist=valor_analysis_signal,nact=1,severity=<3 或 0>
 COM chklist_res_sel_category,chklist=valor_analysis_signal,nact=1,category=<分类屏幕名>
-COM chklist_res_goto_measure,chklist=valor_analysis_signal,nact=1,ind=1
+COM chklist_res_goto_measure,chklist=valor_analysis_signal,nact=1,ind=<序号>
+# 同一筛选档内绝对序号落到重复位置时，回到首条，改用窗口的下一处命令逐条复核
+COM chklist_next_meas
 COM chklist_res_snapshot,chklist=valor_analysis_signal,nact=1,mode=txt,note=xytd,dir_path=<快照路径>
-COM chklist_res_close,chklist=valor_analysis_signal,nact=1,mode=close
+COM chklist_res_close,chklist=valor_analysis_signal,nact=1,mode=<hide 或 close>
 COM chklist_close,chklist=valor_analysis_signal,mode=hide
 ```
 
-> **`chklist_res_exp` 现场走不通**：两次实机都返回 `58001`（先 `res_show` 也一样）。
-> 错误码会让 Genesis 关闭 `script_run` 管道，后续所有命令（含 `chklist_close`、图层复核）
-> 都会变成 `[Errno 22] Invalid argument`。**不要再用报告导出这条路**。
-
-要点：
-
-1. **`params` 必须整体再套一层外层括号**（`((pp_layer=…)…(pp_sm_spacing=No))`）。少这层 Genesis 返回 `58010`，见 `genesis_pitfalls.md` 第 14 条。
-2. **`pp_layer` 用层名分号列表**：Genesis 层过滤器语法允许 `comp;sold;il1;il2` 直接列层名，比 `.type=signal&context=board&side=top|bottom` 更精确——后者会把未勾选的 signal 层也查了。
-3. `chklist_run` 的 `area` 用录制里的 `profile`（现场旧脚本 `CheckSig.csh` 用的是 `global`，本次以录制为准）。
-4. `chklist_single` 用 `show=no`：参数窗口不弹，结果窗口由 `chklist_res_show` 弹出。
+- `params` 保留外层括号，形如 `((pp_layer=…)…(pp_sm_spacing=No))`。少一层有 `58010` 风险。`pp_layer` 仅列勾选层，以分号分隔。`pp_tests` 沿用包括 `Spacing` 在内的十项检查。
+- 已建 Profile 时按其范围检查，明确未建立时使用 `area=global` 并提示整层检查。Profile 读取失败时提示检查不完整，整层几何结果仅供参考。
+- 首轮 `pp_spacing=254`（0.254 mm）。五类计数齐全且均为零、勾选层存在非空铜面时，尝试更新至 `508`（0.508 mm，20 mil）复测。更新参数以 `VOF` / `VON` 保护，Genesis 拒绝时保留首轮结果并提示。此阈值只控制 DFM 搜索。
+- [版本档案](../README.md#版本变更记录)的 V1.38 记载，`chklist_res_exp` 两次返回 `58001`，即使先打开结果窗口也失败，随后可能断管。当前走分类清单和快照。V1.56 另记录了 `pp_spacing` 超出 ERF 上限导致的 `58006`。
 
 ## 3. 结果来源
 
-### 3.1 最小线距：DFM 报告
+### 3.1 原生分类和快照
 
-**不再导出报告**。线距从结果窗口的分类里取：
+`chklist_report_cat` 按内部名、屏幕名和各严重度计数列出分类。汇总各档数量后，取 `p2p`（Pad to pad）、`p2c`（Pad to circuit）、`c2c`（Circuit to circuit）、`l2l`（Line to Line）、`c2l`（Circuit to Line）五类。原生 `self_spacing` 不参与这五类核对，同网结果由铜面几何判定。
 
-1. `chklist_report_cat` 导出分类清单，格式 `.category "<int_name>" "<screen_name>" n1 n2 n3 n4 n5`，
-   取 `screen_name` 作为可选分类（清单取不到时退回内置的六个分类名）。
-2. 对每个分类：`chklist_res_sel_category` 选中 → `chklist_res_goto_measure(ind=1)`
-   跳到第一处（结果列表按严重度排序，第一处即该分类最小间距）→
-   `chklist_res_snapshot(mode=txt)` 导出该处详情。
-3. 快照 txt 一行字段：`chklist,act#,act name,category,layer,x/y,size,sev level,ERF value`，
-   取第 7 个字段（`size`，现场形如 `84.86micron`）折算成 mm。
-4. **最小线距 = 各分类里的最小值**，同时记录来源分类名，并把各分类的值全部列进结果说明。
-5. **同网络间距完全不取**：`Same Net Spacing`（内部名 `self_spacing`）是同一网络内部的间距
-   （实测 `2p43217a0`/`edit` 只有 `3.43 micron`），不是不同网络之间的线距，
-   **既不参与最小值，也不列进结果**（现场明确要求）。
+1. 只选择非空分类。每类保留低于 0.040 mm 的前缀和首条正常测量。有红档时优先读红档（`Sv=3`）。红档为空或全部超限且还有其他档位时，切到全部（`Sv=0`），重新选类并从首条开始，按图层、坐标和尺寸识别已读红档。顶层黄档可能排在底层红档前。每类最多保留 128 处不同测量。若第 128 处仍低于阈值且还有后续测量，标记核对未完成。
+2. 各档计数只接受非负十进制整数。行损坏或五类中有缺项时提示检查不完整。完全读不到清单时尝试在全部档位下读内置五类的第一处。严重度切换、分类选择或快照导出失败时停止取数，仍执行收尾。跳转失败、跨档红档记录不符、重放不一致或无效快照会中止当前分类并记录原因。
+3. 读取 `<快照目录>/<同名>.txt` 首行，按空白分列，从 1 开始计数。第 4 项须为目标分类，第 5 项须匹配勾选层。[公英制实测](../docs/context/history/line_check_20261220.md#连续超限实机复测)表明第 6、7 项坐标及第 8 项尺寸随工作单位改变。毫米模式分别是 mm 和 µm，英寸模式分别是 inch 和 mil。同一处净距 0.508 µm 的尺寸字段分别为 `0.51` 和 `0.02`。检查和定位均在确认毫米模式后读取，不按数值大小猜单位。分级使用核实后的几何值。
+4. [服务测试](../tests/test_line_check.py)覆盖实际调用的 `_read_snapshot`。模拟裸值 `0.1499` 读作 `0.0001499 mm`，`0.1499mm` 和 `149.89micron` 判无效。旧辅助函数 `size_from_snapshot` 对小于 1 的值另行处理，检查流程不调用它。其他现场格式需用原始快照及同位置的已知尺寸核实。
+5. 分类内序号按红档优先的读取顺序保存。窗口 Index 可能带有偏移。同档中两个序号落在同层、同坐标、同尺寸时，只允许从首条重放一次。用 `chklist_next_meas` 前进，每次单独导出快照，核对已读前缀，重放后仍重复则提示首次出现的序号。E105 帮助要求当前编辑器只有一个结果窗口且已选分类。跨档和重放会增加命令与快照次数。
+6. 检查表与定位用 `get_units` 回读单位。无法确认毫米单位时终止对应操作，不将英寸坐标用于毫米定位。无效快照按分类和逻辑序号记录原因，区分文件不可读、首行缺列、分类残留、未选层、坐标、尺寸、单位及严重度不符。日志 `snapshot_errors` 不保存原文。分类不符时不得借用其他分类的尺寸或箭标。
 
-参与最小值的分类（截图红框那 5 项）：`p2p` Pad to pad、`p2c` Pad to circuit、
-`c2c` Circuit to circuit、`l2l` Line to Line、`c2l` Circuit to Line。
-
-**实测样例**（`2p43217a0` / `edit` / `gtl+gbl`，单位 micron）：
+下表保留早期 `edit`、`gtl+gbl` 的原生分类样例，用于核对读取范围。第一处尺寸单位为 µm，分类总数与几何连续段计数分开理解。
 
 | 分类 | 处数 | 第一处 |
 |:--|--:|--:|
@@ -71,126 +62,66 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 | Circuit to circuit | 97 | 45.00 |
 | Line to Line | 83 | 45.00 |
 | Circuit to Line | 18 | 129.59 |
-| Same Net Spacing | 49 | 3.43（不计入） |
+| Same Net Spacing | 49 | 3.43（不进入五类） |
 
-→ 最小线距 `0.045 mm`（Circuit to circuit 与 Line to Line 并列）。
+### 3.2 有效线宽
 
-失败处理：分类选择或快照导出返回非 0 即**停止后续命令**并如实回报状态码——
-Genesis 返错后会关管道，连环发命令只会全失败。
+[建铜](../src/xytd_cam/modules/line_geometry.py)按图元顺序处理正负片，将 `FEATURES` 英寸坐标转换为毫米。[线宽计算](../src/xytd_cam/modules/line_width.py)沿有效走线取实际铜面截面，合并同宽连通段，按最小值对应的连续区域计数。孤立图元、纯网格及单列的铜面颈缩不进入主线宽。密集扫描填充按成片铜面分析。
 
-解析口径（`parse_report`）：
+- [圆角矩形](../tests/test_line_geometry.py)的 `rect宽x高xr半径` 三项均按 mil 换算。由内缩矩形外扩圆角半径，半径等于短边一半时按长圆或圆处理。焊盘绕符号原点顺时针旋转，镜像标志 `Y` 再将 X 取反，最后平移到图元位置。线段与圆弧按固定方向的光圈扫掠。
+- 遇到自定义焊盘时，以英寸查询 `-t symbol -e <Job>/<符号> -d FEATURES`，核实符号名后按内部图元顺序还原实铜，再应用外层焊盘的变换和极性。单次检查复用同一份符号原文，临界复算重新细分曲线。读取失败、空轮廓、未知记录或嵌套私有符号均提示所在层检查不完整，不从名称推算尺寸。
+- 复杂 Surface 以方向和投影筛选相对边，保留原铜面截面复核，按内孔和 Profile 切分连续区域。同一 Surface 被切成多块时复用合并后的实铜。探点超出包围盒可排除端部扩张，恰在边界仍按铜面复核。邻接图元较多时复用空间索引，分别查询轴线和两侧铜边，保留仅与侧边相交的覆盖物。单个多边形粗筛超过 1,000,000 对，或合并共线分段后仍超过 512 边且有效投影超过 20,000 对时，该区域提示线宽与颈缩未完整检查。
+- 线宽和同网间距共用已确认的网格区间。网格外引线继续参与测量，原图元是否在出口拆分不应改变结果。[网格回归](../tests/test_line_analysis.py)中，两种表示都得到两条 0.0508 mm 引线和一处 0.0392 mm 同网超限。
+- 负片擦过原中心线时，从与相邻图元相连的原线余铜测至实际铜边，定位点随余铜偏移。完全切断的两侧分别处理，多条余铜路径归属不清时转待复核。[缺口回归](../tests/test_line_width.py)中，4 mil 走线浅、深缺口分别剩余 0.0762 和 0.0254 mm。
+- 历史样例中 `Conductor width` 首条为 45.07 µm，Lines List 最小符号 `r2.754` 为 69.95 µm。当前检查直接测量实时铜面。实时数据不可用时报告原因，不以磁盘 D 码、直方图或 `Conductor width` 填补缺失结果。
 
-- 逐行扫描，含 `spacing` / `间距` / `线距` 的行归入线距桶，含 `width` / `线宽` 的行归入线宽桶；
-- 每行取第一个数值；
-- 桶内最小值即「最小线距 / 最小线宽」，与该最小值相等的行数即「出现处数」。
+### 3.3 线距搜索和网络
 
-报告格式随 Genesis 版本差异较大，解析不到时保留原始报告文本并在界面提示人工确认，不阻断检查本身。
+[线距计算](../src/xytd_cam/modules/line_spacing.py)按真实铜边测量，Profile 裁剪线不作为新铜边。连续等距段按区域计数。同网间距只排除两侧均属网格的区间，保留出口处引线。存在网络名时，同一连通铜岛上的不同网络名提示短路，同名但未确认连通的铜岛提示复核。
 
-### 3.2 最小线宽：所选线路层的 D 码最小值（首选）
+圆孔与长圆槽孔分别依照 TOOL 的 `hole` 与 `slot` 核对刀径和镀性，长圆短边为刀径，两端圆心间距为长短边之差。仅按实际孔壁接触连接铜岛。非金属化孔不连接，同形同径刀具镀性冲突或属性缺失时保留已确认的孔，提示跨层归属不完整。按矩阵 `gROWdrl_start/end`（兼容 `gROWdrill_start/end`）区间取板内铜层，起止层可为阻焊、丝印等非铜层。仅在没有起止字段且恰有两层铜时沿用双层范围。未勾选铜层仍参与网络判断。
 
-当前口径：**最小线宽取所选线路层特征直方图 Lines List 的最小 D 码，跨层取最小**。
-未勾选的内层即使有更小线宽，也不参与本轮统计。
+按半径逐轮扩大搜索，近处超限与远处正常值可以同时保留。生成边并记录接触、锐角及短路后，若没有可测的异网类别和同网边，则跳过该层的距离扫描。先按包围盒距离下界排除不必要的精算。保留平行重叠段后，共端点或已确认超出本轮半径的候选可跳过最近点求解。投影筛选仅用于满足凹角及邻近实铜条件的水平或垂直走线直边与异网焊盘曲边，内孔、斜线及同网等情形保留原测距。每层上限仍为 150,000 次候选测量，触发后保留已得结果，提示远距搜索未完成。
 
-实测 `2p43217a0`/`edit`：
+两条等径直线共用圆头时，两个不同方向的离散轮廓可能产生两条极近的异网间距。仅当两条测量都能追溯到同一端圆、同一对侧图元，且能以完整圆头直线或圆焊盘证明唯一最短连线时，按解析净距和中点计一处。Profile 中断、遮挡、负片切削、接近 0.040 mm 或原图元归属不清时保留候选。[间距测试](../tests/test_line_spacing.py)同时覆盖独立相邻线端和同一焊盘旁的另一处真实间距。
 
-| 层 | Lines List（符号 → 条数） | 最小 |
-|:--|:--|:--|
-| gtl | `r2.754` 81 / `r4.334` 135 / `r6.304` 18 / `r7.874` 5 | `r2.754` = 69.95 micron = **0.070 mm** |
-| gbl | `r4.334` 139 / `r6.304` 17 / `r7.874` 3 | `r4.334` = 110.1 micron = 0.110 mm |
+同层查询框覆盖整层铜面时，复用本次空间索引完整命中的原遍历顺序。两条曲边仅在横纵投影均严格分离且最近的两个包围盒角点恰好都是实际端点时，才可直接取该点对。其他候选按原精度求解。搜索轮次、上限和临界复算规则不变。
 
-→ 最小线宽 **0.070 mm，出现 81 处**（gtl）。
+### 3.4 核对和分级
 
-**为什么不用结果窗口的 `Conductor width`**：同一份结果窗口里它的第一处测量是 `45.07 micron`
-（4826 处），与该层 Lines List 的最小值 `69.95 micron` 对不上——它不是「线条本身的宽度」，
-只能当兜底。旧版把它当首选，现场就报出了 0.045 mm 的错误值（2026-12-13 截图）。
+原生快照必须与同层同位置的唯一间距配对。圆焊盘的离散弦可能使测量中点偏移。若 `p2p` 未配对，可用同一对焊盘的圆心、半径和对侧轮廓求解析最近点，仍要求中点在原 0.0002 mm 容差内、候选唯一且连线未被阻挡。实铜内部的无效点可排除，其余无法唯一配对或同异网判断冲突的测量单列待复核。尺寸或超限判断冲突时，按原始图元提高精度复算。临界点间距在原位置两侧的局部铜边上重新求最短距离，无法确认时转待复核。
 
-**旧版「features 是补偿前值」的结论作废**：那次读到的是 `layers/1.gtl`（`<矩阵行>.<层名>` 的旧目录，
-符号是 `r2.36`），不是当前层目录 `layers/gtl`。当前目录里符号已经是 `r2.754`，
-与特征直方图显示值一致。定位顺序必须是**先同名目录，再取带前缀目录中最新修改的那个**。
+分级使用未舍入尺寸。以回归样例为例，0.0396 mm 为制程异常，0.039999 mm 落入复核范围，0.040 和 0.0405 mm 进入正常间距。无正常异网间距时主卡显示「—」，有效线宽缺失时区分「无走线」与「空层」。制程异常、网络短路、待复核和检查不完整可以并存。
 
-### 3.3 D 码（特征符号）表的解析
+### 3.5 Genesis 定位
 
-`feat_hist_open(layer, type=features)` 打开的是**特征直方图**，界面上按 D 码（符号）统计。
-程序不去读窗口，而是直接解析该层的 ODB++ features 文件：
+指标卡和明细均可定位。缺少层或坐标时定位不可用。`LineCheckPlace` 携带料号、Step、图层、毫米坐标、尺寸、连续段长度和原生测量序号。后端 `locate` 重新绑定结果所属 Step，清理旧标记，显示目标层并设为工作层，按尺寸及连续段长度调整缩放范围。
 
-```
-<数据根>/fw/jobs/<job>/steps/<step>/layers/<layer>/features
-```
+- 线宽按测量点尝试选中图元。线距有原生序号和尺寸时重新读清单，按同一严重度规则、分类与保存的序号跳转，再独立导出快照。快照没有独立测量序号，须核对分类、图层、保留七位小数的毫米坐标、尺寸差不超过 0.00006 mm 且超限判断一致。
+- 若快照有效但落点不符，且目标分类仅有红档，当前清单中排在它之前的其他间距类总数大于零且小于目标序号，可将该总数加到目标序号上试跳一次。试跳也须独立核对快照。该方式只用于定位已有坐标的明细，检查取数仍逐项核对。若没有可用偏移或仍落在其他有效位置，从首条逐项重放至保存的序号。红档和其他档位混排时，目标可能更早出现。重放重复、快照无效或命令失败时停止，隐藏结果、清除旧标记并回到目标层。
+- 无法核实原生箭标时，以测量坐标为中心框选框内及相交图元（`inside_area=yes`、`intersect_area=yes`）。仅在 `get_select_count` 确认选中数大于零时报告局部高亮，否则只报告坐标定位和缩放。
+- 定位改变显示层、工作层、影响层、选中状态和视野，不改写图元。定位期间使用毫米单位，退出时尝试恢复原单位。
 
-`<数据根>` 是 `fw/jobs` 所在目录（现场 `C:/genesis`）。**不能直接用 `GENESIS_EDIR`**：
-它指的是程序目录 `C:/genesis/e105`，拼出来是 `e105/fw/jobs/...`，永远找不到。
-`genesis_roots()` 依次尝试 `GENESIS_DIR`、`GENESIS_EDIR` 及其上一级、`C:/genesis`、`D:/genesis`、`E:/genesis`。
+## 4. 收尾与失败处理
 
-文件结构：
+- 检查表结束后恢复原单位，清理本次运行标识对应的分类清单和快照目录。读到有效原生测量时用 `chklist_res_close(mode=hide)` 隐藏结果以便定位，否则用 `mode=close` 卸载。检查表用 `chklist_close(mode=hide)` 收起。
+- 复查矩阵，仅对检查前不存在、名称为本次勾选层加 `+++` 的新增层尝试清理。若当前料号已切换，跳过删层并提示。检查表失败也进入收尾，能独立确认的几何结果继续保留。
+- 关窗时如有缓存的定位目标，后台调用 `close_results` 关闭原生结果并清除高亮与选中。断管、手动关闭结果等情况下需现场核对实际清理状态。
 
-```
-$0 r2.754                    # 符号表：索引 0 = 圆，直径 2.754 mil
-$10 rect12.204x45.669        # 矩形，短边 12.204 mil
-L x1 y1 x2 y2 <sym> P <dcode>              # 线段：符号在第 6 列
-A x1 y1 x2 y2 xc yc <sym> P <dcode>        # 圆弧：符号在第 8 列
-```
+## 5. 计时与复核
 
-取法：
+两入口使用 `perf_counter`，日志中的 `*_ms` 均以毫秒计。核对同一次检查的前后端记录时，固定样本副本、Step、Profile、选层和版本。以下阶段有包含关系，不能直接相加。
 
-1. 只统计 `L`（线段）与 `A`（圆弧）引用的符号，`P`（pad）等不计入线宽；
-   **行尾 `<dcode>` 是孔径 D 码编号，不是符号索引**，取错会算出完全不同的线宽；
-2. 符号尺寸：`r<d>`/`s<d>` 取 d，`rect<w>x<h>` 取短边，`construct+…` 与认不出的厂商符号
-   （如 `i274x.rotatedrectd15.d15`）跳过；
-3. 所有线路层里最小尺寸即**最小线宽**，同时给出符号名与**线段**条数
-   （线段条数对齐 Lines List 的计数，圆弧同符号时不计入；该符号只有圆弧时才退回圆弧条数）；
-4. 单位：features 符号名是 **mil**，界面统一折算成 **mm**（×0.0254，三位小数）。
+| 日志或字段 | 含义 |
+| --- | --- |
+| 界面「线宽线距计时」 | `tool` 区分入口。`service_ms` 是工作线程的服务调用耗时，使用 RPC 时包含往返和后端执行。`click_to_return_ms` 从点击到主线程收到结果，含回到主线程的 `dispatch_ms`。`ui_ms` 为收到结果后的界面处理，`total_ms` 截至界面处理结束。 |
+| 后端「线宽线距检查统计」 | `total_ms` 覆盖检查服务执行。`ok` 表示调用结果，工艺结论看 `states`，`findings` 为明细数。仅汇总已执行的阶段。 |
+| `layers` | 每层记录是否勾选、读取 `features_ms`、建铜 `build_ms` 及建铜后保留的图元数 `copper_features`。参与线宽计算的层另有 `width_ms`。 |
+| `vias_ms`、`via_count` | 钻孔读取及起止层、金属化属性核对的耗时和可参与跨层判断的孔数。实际铜岛跨层连接计入 `spacing_ms`。 |
+| `dfm_254um`、`dfm_508um` | 每轮记录 `chklist_run_ms`、返回状态、清单导出与读取 `catalog_ms`、分类数 `categories`、五类测量数 `counts` 和各档原始计数 `severity_counts`。 |
+| `snapshots_ms` | 选类、跳转、导出和读取快照的合计耗时。`goto`、`next`、`snapshots`、`valid_snapshots` 分别统计按序号跳转尝试、逐条前进尝试、导出尝试和保留的有效快照数。 |
+| `cleanup_ms`、`spacing_ms`、`reconcile_ms` | 检查表及临时数据清理、铜面间距计算、原生与几何结果核对及临界复算。 |
 
-读不到任何一层的 features 文件时，才退回结果窗口的 `Conductor width`，再退回 DFM 报告解析值，
-并在结果里注明来源。
+本地排查搜索时可为 `analyze_spacing` 传入空列表 `stats`，逐轮采集半径、尚缺类别、索引命中、距离计算、测量、新增和上限触发情况。净耗时比较时省略该参数。合成图形的几何耗时不含 Genesis 和界面。
 
-### 3.4 单位
-
-- 界面与回显统一 **mm**，三位小数（如 `0.152`、`0.060`）。
-- 报告按 ERF `Outer (Mils)` 口径视为 mil 折算；行内显式带 `mm` 的不再折算。
-
-### 3.5 位置查看栏：在 Genesis 线路层显示具体位置
-
-现场要求「不需要显示坐标，要显示在线路层的具体位置，这样才好查看」——
-界面**不摊坐标**，两栏各给一个「查看」按钮，点一下让 Genesis 图形窗口切到对应线路层、
-缩放到那一处，直接看到那根线/那处间距，用来判定 `chklist_cupd` 层范围、
-快照分类与取数口径是否跑对。
-
-点「查看」时后端 `LineCheckService.locate` 发的命令（`display_layer` → `zoom_area`）：
-
-```
-COM units,type=mm                                  # metric_units 上下文，退出自动恢复原单位
-COM display_layer,name=<层>,display=yes,number=1     # 把所在线路层显示到图形平面 1
-COM zoom_area,x1=<x-0.5>,y1=<y-0.5>,x2=<x+0.5>,y2=<y+0.5>
-```
-
-- 半窗 `LOCATE_HALF_SPAN_MM = 0.5`，即 1mm × 1mm 窗口：0.045mm 间距 / 0.070mm 线宽
-  看得清，又保留一点周边走线作参照；
-- 整段放在 `metric_units` 里（快照 x/y 是 mm），退出恢复原单位；
-- **只读**：只改显示状态与视图，不改图元、不动检查表结果；检查表收尾仍是 `mode=close`。
-
-| 项 | 位置来源 | 坐标口径 |
-|:--|:--|:--|
-| 最小线距 | 该最小值所属分类的 `chklist_res_snapshot` 首行（字段 4=层、5=x、6=y） | **mm**（检查表期间单位切到 mm） |
-| 最小线宽 | 最小 D 码对应符号的**第一条线段/圆弧**起始坐标（features 文件） | features 是 **inch**，×25.4 转 mm |
-
-`LineCheckPlace(category, layer, x, y)` 随 `LineCheckResult` 一起过 RPC，坐标只作内部定位用；
-`ready` 要求层与坐标齐全，取不到时「查看」按钮置灰。`LineCheckLocateRequest(kind, place)` /
-`LineCheckLocateResult` 走同一套 RPC 编解码与执行器动作表（`locate`）。
-
-现场实测（`2p43217a0`/`edit`）：最小线距 `Circuit to circuit` → `gtl` 层；最小线宽
-`r2.754` → `gtl` 层。两处都在同一层、相距约 1.3 mm，
-与特征直方图里该板上方密集走线区域一致。
-
-## 4. 收尾与零残留
-
-- 先 `chklist_res_close(mode=close)` 关结果窗口，再 `chklist_close(mode=hide)` 关检查表；
-- 检查前后对比矩阵图层，删除本次新增的临时层（如 `GTL+++`）；
-- 删掉本次导出的 `xytd_cat_*.txt` 与 `xytd_snap_*` 快照目录；
-- 恢复原始单位（进检查前切 `mm`，结束时恢复）；
-- 检查过程**不修改任何图元**，只读。
-
-## 5. 已知待确认
-
-- features 文件是 ODB++ 落盘数据，若 Genesis 有未保存的改动，读到的可能是上一次保存的状态。
-- 同一层目录可能有多份（`gtl` 与 `1.gtl`），当前策略是「同名优先，带前缀取最新」，
-  若现场出现同名目录也是旧数据的情况，需要再按 `st_mtime` 复核。
+现场验收需分别核对两入口的选层、主值、同异网超限、定位、切换 Step、关窗、单位恢复和临时数据清理。出现「检查不完整」时，主值仅代表已确认的部分，不能据此判定全板通过。

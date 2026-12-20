@@ -69,6 +69,7 @@ class FakeGenesis(ChecklistFake):
         self.expanded_cupd_status = "0"
         self.selected_key = ""
         self.goto_index = 0
+        self.selection_count = "4"
         # 模拟「空分类残留」：设为非空时，快照会返回这个分类（而不是目标分类）
         self.snapshot_override = ""
         self.run_status = "0"
@@ -97,6 +98,8 @@ class FakeGenesis(ChecklistFake):
 
     # --- 写入面 ---
     def reply(self, command, params):
+        if command == "get_select_count":
+            return "0", self.selection_count
         if command == "chklist_cupd" and "(pp_spacing=508)" in params["params"]:
             if self.expanded_cupd_status != "0":
                 return self.expanded_cupd_status, "Floating parameter out of range"
@@ -267,32 +270,148 @@ class SeamTests(unittest.TestCase):
 
 class LocateTests(unittest.TestCase):
     def setUp(self):
-        self.genesis = FakeGenesis(Path("."))
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.report_dir = Path(scratch.name).resolve()
+        probe = patch.object(lc, "PROBE_DIR", self.report_dir)
+        probe.start()
+        self.addCleanup(probe.stop)
+        self.genesis = FakeGenesis(self.report_dir)
         self.service = LineCheckService(self.genesis)
         self.place = LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389", 4,
                                     job="JobX", step="EDIT", size_mm="0.064", span_mm="0.064")
 
+    def _locate_with_snapshot(self, request, row):
+        original = self.genesis.reply
+
+        def reply(command, params):
+            if command != "chklist_res_snapshot":
+                return original(command, params)
+            if row is not None:
+                stem = Path(params["dir_path"])
+                stem.mkdir()
+                (stem / f"{stem.name}.txt").write_text(f"{CHECKLIST} 1 {CHECKLIST} {row} R 200", encoding="utf-8")
+            return "0", ""
+
+        with patch.object(self.genesis, "reply", side_effect=reply):
+            return self.service.locate(request)
+
     def test_locate_spacing_uses_native_marker_then_zooms_and_restores_units(self):
         with patch.object(self.genesis, "get_active_context") as active_context:
-            result = self.service.locate(LineCheckLocateRequest("spacing", self.place, index=0))
+            result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", self.place, index=0),
+                                                "c2c GTL 7.54980002 16.33889996 64.01")
         active_context.assert_not_called()
         self.assertTrue(result.ok, result.message)
         names = [name for name, _ in self.genesis.commands]
-        self.assertEqual(names, ["open_step", "get_units", "units", "affected_layer", "clear_layers",
+        self.assertEqual(names, ["open_step", "get_units", "units", "get_units", "affected_layer", "clear_layers",
                                  "display_layer", "work_layer", "VOF", "clear_highlight", "sel_clear_feat", "VON",
-                                 "VOF", "chklist_res_show", "chklist_res_sel_category", "chklist_res_goto_measure",
-                                 "VON", "zoom_area", "units"])
+                                 "VOF", "chklist_res_show", "chklist_report_cat", "chklist_res_set_severity",
+                                 "chklist_res_sel_category", "chklist_res_goto_measure",
+                                 "chklist_res_snapshot", "VON", "zoom_area", "units", "get_units"])
         commands = dict(self.genesis.commands)
         self.assertEqual(commands["open_step"], {"job": "JobX", "step": "EDIT"})
         self.assertEqual(commands["display_layer"], {"name": "gtl", "display": "yes", "number": "1"})
         self.assertEqual(commands["work_layer"], {"name": "gtl"})
+        self.assertEqual(commands["chklist_res_set_severity"],
+                         {"chklist": CHECKLIST, "nact": "1", "severity": "3"})
         self.assertEqual(commands["chklist_res_sel_category"]["category"], "Circuit to circuit")
         self.assertEqual(commands["chklist_res_goto_measure"]["ind"], "4")
+        self.assertEqual(commands["chklist_res_snapshot"]["mode"], "txt")
+        self.assertEqual(list(self.report_dir.iterdir()), [])
         self.assertEqual(commands["zoom_area"], {"x1": "6.0498", "y1": "14.8389",
                                                 "x2": "9.0498", "y2": "17.8389"})
         self.assertEqual(self.genesis.units, "inch", "定位结束恢复原单位")
         self.assertIn("EDIT / gtl 用 DFM 原生箭标高亮最小线距", result.message)
         self.assertIn("3.0 × 3.0 mm", result.message)
+
+    def test_locate_spacing_keeps_native_index_when_request_defaults_to_one(self):
+        place = lc.replace(self.place, category="c2c")
+        result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", place),
+                                            "c2c gtl 7.5498 16.3389 64")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("DFM 原生箭标", result.message)
+        commands = dict(self.genesis.commands)
+        self.assertEqual(commands["chklist_res_sel_category"]["category"], "Circuit to circuit")
+        self.assertEqual(commands["chklist_res_goto_measure"]["ind"], "4")
+
+    def test_locate_spacing_hides_unverified_marker_before_local_selection(self):
+        for row in ("p2p gtl 7.5498 16.3389 64", "c2c gbl 7.5498 16.3389 64",
+                    "c2c gtl 7.549871 16.3389 64", "c2c gtl 7.5498 16.3389001 64",
+                    "c2c gtl 7.5498 16.3389 64.061", "c2c gtl 7.5498 16.3389 64mm", None):
+            with self.subTest(row=row):
+                self.genesis.commands.clear()
+                result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", self.place, 4), row)
+                self.assertTrue(result.ok, result.message)
+                self.assertIn("局部高亮", result.message)
+                self.assertNotIn("原生箭标", result.message)
+                names = [name for name, _ in self.genesis.commands]
+                hide = names.index("chklist_res_close")
+                self.assertEqual(self.genesis.commands[hide][1]["mode"], "hide")
+                self.assertLess(names.index("chklist_res_snapshot"), hide)
+                selected = names.index("filter_area_end")
+                self.assertLess(names.index("clear_highlight", hide), selected)
+                work = names.index("work_layer", hide)
+                self.assertEqual(self.genesis.commands[work][1], {"name": self.place.layer})
+                self.assertLess(work, selected)
+                self.assertLess(selected, names.index("zoom_area"))
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertEqual(list(self.report_dir.iterdir()), [])
+
+    def test_locate_spacing_rejects_marker_across_process_limit_even_within_size_tolerance(self):
+        place = lc.replace(self.place, size_mm="0.040")
+        result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", place, 4),
+                                            "c2c gtl 7.5498 16.3389 39.999")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("局部高亮", result.message)
+
+    def test_locate_spacing_never_guesses_missing_size_or_conflicting_index(self):
+        for request in (LineCheckLocateRequest("spacing", lc.replace(self.place, size_mm="")),
+                        LineCheckLocateRequest("spacing", lc.replace(self.place, index=0)),
+                        LineCheckLocateRequest("spacing", self.place, index=3)):
+            with self.subTest(request=request):
+                self.genesis.commands.clear()
+                result = self.service.locate(request)
+                self.assertTrue(result.ok, result.message)
+                self.assertIn("局部高亮", result.message)
+                self.assertNotIn("chklist_res_show", dict(self.genesis.commands))
+
+    def test_locate_spacing_cleans_only_its_own_partial_snapshot_on_error(self):
+        other = self.report_dir / "xytd_snap_other_locate"
+        other.mkdir()
+        original = self.genesis.reply
+
+        def fail(command, params):
+            answer = original(command, params)
+            if command == "chklist_res_snapshot":
+                raise OSError("快照导出中断")
+            return answer
+
+        with patch.object(self.genesis, "reply", side_effect=fail):
+            result = self.service.locate(LineCheckLocateRequest("spacing", self.place, 4))
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("局部高亮", result.message)
+        self.assertIn("chklist_res_snapshot", dict(self.genesis.commands))
+        self.assertEqual(list(self.report_dir.iterdir()), [other])
+        self.assertEqual(self.genesis.units, "inch")
+
+    def test_locate_spacing_does_not_read_stale_measurement_when_select_or_goto_fails(self):
+        original = self.genesis.reply
+        for failed in ("chklist_report_cat", "chklist_res_set_severity", "chklist_res_sel_category",
+                       "chklist_res_goto_measure"):
+            with self.subTest(failed=failed):
+                self.genesis.commands.clear()
+
+                def fail(command, params):
+                    return ("8002", "") if command == failed else original(command, params)
+
+                with patch.object(self.genesis, "reply", side_effect=fail):
+                    result = self.service.locate(LineCheckLocateRequest("spacing", self.place, 4))
+                self.assertTrue(result.ok, result.message)
+                self.assertIn("局部高亮", result.message)
+                commands = dict(self.genesis.commands)
+                self.assertIn(failed, commands)
+                self.assertNotIn("chklist_res_snapshot", commands)
+                self.assertEqual(commands["chklist_res_close"]["mode"], "hide")
 
     def test_locate_spacing_falls_back_to_rectangle_when_result_is_gone(self):
         self.genesis.result_show_status = "58001"
@@ -308,15 +427,33 @@ class LocateTests(unittest.TestCase):
             ("filter_area_xy", {"x": "9.5000", "y": "19.5000"}),
             ("filter_area_xy", {"x": "10.5000", "y": "20.5000"}),
             ("filter_area_end", {"layer": "", "filter_name": "popup", "operation": "select",
-                                 "area_type": "rectangle", "inside_area": "no", "intersect_area": "yes"}),
+                                 "area_type": "rectangle", "inside_area": "yes", "intersect_area": "yes"}),
+            ("get_select_count", {}),
             ("affected_layer", {"mode": "all", "affected": "no"}),
             ("VON", {}),
             ("zoom_area", {"x1": "6.0000", "y1": "16.0000", "x2": "14.0000", "y2": "24.0000"}),
+            ("units", {"type": "inch"}), ("get_units", {}),
         ]
         self.assertEqual(self.genesis.commands[0], ("open_step", {"job": "JobY", "step": "pnl"}))
-        self.assertEqual(self.genesis.commands[-12:-1], expected)
+        self.assertEqual(self.genesis.commands[-len(expected):], expected)
         self.assertIn("pnl / gtl 选中最小线距附近图元作局部高亮", result.message)
         self.assertIn("8.0 × 8.0 mm", result.message)
+
+    def test_local_selection_never_reports_highlight_without_selected_features(self):
+        place = lc.replace(self.place, index=0)
+        for count in ("0", "", "invalid"):
+            with self.subTest(count=count):
+                self.genesis.commands.clear()
+                self.genesis.selection_count = count
+                result = self.service.locate(LineCheckLocateRequest("spacing", place))
+                self.assertTrue(result.ok, result.message)
+                self.assertIn("定位到最小线距位置", result.message)
+                self.assertNotIn("局部高亮", result.message)
+                commands = dict(self.genesis.commands)
+                self.assertEqual(commands["filter_area_end"]["inside_area"], "yes")
+                self.assertEqual(commands["filter_area_end"]["intersect_area"], "yes")
+                self.assertIn("zoom_area", commands)
+                self.assertEqual(self.genesis.units, "inch")
 
     def test_locate_width_highlights_dcode_and_zooms_for_thin_and_wide_lines(self):
         for size, length, symbol, half_span, tolerance, view in (
@@ -331,11 +468,11 @@ class LocateTests(unittest.TestCase):
                 result = self.service.locate(request)
                 self.assertTrue(result.ok, result.message)
                 names = [name for name, _ in self.genesis.commands]
-                self.assertEqual(names, ["open_step", "get_units", "units", "affected_layer", "clear_layers",
+                self.assertEqual(names, ["open_step", "get_units", "units", "get_units", "affected_layer", "clear_layers",
                                          "display_layer", "work_layer", "VOF", "clear_highlight", "sel_clear_feat",
                                          "VON", "affected_layer", "VOF", "filter_reset", "filter_set",
                                          "filter_highlight", "filter_reset", "sel_single_feat", "VON",
-                                         "affected_layer", "zoom_area", "units"])
+                                         "affected_layer", "zoom_area", "units", "get_units"])
                 commands = dict(self.genesis.commands)
                 self.assertEqual(commands["open_step"], {"job": "JobX", "step": "edit"})
                 self.assertEqual(commands["display_layer"], {"name": "gbl", "display": "yes", "number": "1"})
@@ -373,12 +510,13 @@ class LocateTests(unittest.TestCase):
             result = self.service.locate(LineCheckLocateRequest("width", place))
         self.assertTrue(result.ok, result.message)
         self.assertIn("定位到最小线宽位置", result.message)
-        self.assertEqual(self.genesis.commands[-5:-1], [
+        self.assertEqual(self.genesis.commands[-6:], [
             ("sel_single_feat", {"operation": "select", "x": "10.0000", "y": "20.0000",
                                  "tol": "0.0500", "cyclic": "no"}),
             ("VON", {}),
             ("affected_layer", {"mode": "all", "affected": "no"}),
             ("zoom_area", {"x1": "8.5000", "y1": "18.5000", "x2": "11.5000", "y2": "21.5000"}),
+            ("units", {"type": "inch"}), ("get_units", {}),
         ])
 
     def test_view_scales_with_feature_span_and_caps_at_maximum(self):
@@ -685,7 +823,7 @@ class LineCheckServiceTests(unittest.TestCase):
         expected = [
             "do_info_text", "open_step", "chklist_single", "chklist_erf", "chklist_cupd", "chklist_run",
             "chklist_res_show",
-            "chklist_report_cat", "chklist_res_sel_category",
+            "chklist_report_cat", "chklist_res_set_severity", "chklist_res_sel_category",
             "chklist_res_goto_measure", "chklist_res_snapshot", "chklist_close",
         ]
         positions = [names.index(name) for name in expected]
@@ -751,12 +889,55 @@ class LineCheckServiceTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(any(i.kind == "limit" and float(i.place.size_mm) < 0.002 for i in result.findings))
 
-    def test_full_run_inch_input_no_profile_and_native_index(self):
+    def _prepare_gtl_without_profile(self):
         self.genesis.layers = self.genesis.layers[:1]
         self.genesis.do_info = lambda query, **kw: (
             {"gPROF_LENGTH": "0"} if query.endswith("PROF_LENGTH") else
             {"gROWname": ["GTL"], "gROWpolarity": ["positive"]})
         self._clear_spacing_and_width_counts()
+
+    def test_live_symbol_read_once_and_reused_for_critical_spacing(self):
+        self._prepare_gtl_without_profile()
+        symbol = "construct+31_inc_1.969"
+        self.genesis.layer_features = {
+            "GTL": (f"#P 0 0 {symbol} P 26 0 N\n"
+                    f"#P {(.254 + .04)/25.4:.15f} 0 {symbol} P 26 0 N"),
+            symbol: (f"### Symbol - {symbol} features data ###\n"
+                     "#S P 0\n#OB -.005 -.003 I\n#OS .005 -.003\n"
+                     "#OS .005 .003\n#OS -.005 .003\n#OE"),
+        }
+        result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertEqual(result.states, ("检查通过",), result.message)
+        self.assertEqual((result.min_spacing, result.min_spacing_count), ("0.040", 1))
+        gap, = result.findings
+        self.assertEqual((gap.kind, gap.category, gap.place.span_mm), ("spacing", "p2p", "0.1524000"))
+        self.assertEqual(gap.place.x, "0.1470000")
+        queries = [p for cmd, p in self.genesis.commands if cmd == "do_info_text"
+                   and p["args"].startswith("-t symbol")]
+        self.assertEqual(queries, [{"args": f"-t symbol -e JobX/{symbol} -d FEATURES", "units": "inch"}])
+        self.assertEqual(self.genesis.units, "inch")
+        self.assertEqual(self._names().count("VOF"), self._names().count("VON"))
+
+    def test_unresolved_custom_pad_cannot_disappear_or_use_a_stale_symbol(self):
+        self._prepare_gtl_without_profile()
+        for symbol in ("missing", "i274x.freepoly0-d18.d26", "../other", "bad,units=mm"):
+            with self.subTest(symbol=symbol):
+                self.genesis.commands.clear()
+                self.genesis.layer_features = {
+                    "GTL": f"#P 0 0 s8 P 0\n#P .01 0 {symbol} N 27 0 N",
+                    "i274x.freepoly0-d18.d26": "### Symbol - other features data ###\n#P 0 0 r8 P 0",
+                }
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                self.assertIn("检查不完整", result.states)
+                self.assertIn("GTL 铜面读取失败", result.message)
+                self.assertFalse(result.findings)
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertEqual(self._names().count("VOF"), self._names().count("VON"))
+                if "/" in symbol or "," in symbol:
+                    self.assertEqual(self._names().count("do_info_text"), 1)
+
+    def test_full_run_inch_input_no_profile_and_native_index(self):
+        self._prepare_gtl_without_profile()
         self.genesis.categories["p2p"] = ("Pad to pad", 1, "50.00")
         self.genesis.layer_features = {"GTL": "\n".join(
             f"#P {x/25.4} {199.1445/25.4} s10 P 0" for x in (3.1466-.152, 3.1466+.152))}
@@ -767,6 +948,54 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertIn("未建立 Profile", result.message)
         self.assertEqual(dict(self.genesis.commands)["chklist_run"]["area"], "global")
         self.assertEqual(self.genesis.units, "inch")
+
+    def test_run_reads_bare_snapshot_sizes_in_microns_even_below_one(self):
+        """模拟快照与铜面无法配对，直接核对原生复核项的尺寸和定位。"""
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        for size, expected in (("149.89", "0.149890000"), ("0.1499", "0.000149900")):
+            with self.subTest(size=size):
+                self.genesis.categories["c2c"] = ("Circuit to circuit", 1, size)
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                self.assertEqual(result.states, ("待复核",), result.message)
+                self.assertEqual(result.min_spacing, "")
+                self.assertEqual(len(result.findings), 1)
+                item = result.findings[0]
+                self.assertEqual((item.kind, item.category, item.source), ("review", "c2c", "Genesis"))
+                place = item.place
+                self.assertEqual((place.layer, place.index, place.size_mm), ("GTL", 1, expected))
+                self.assertEqual((place.x, place.y), ("3.1466000", "199.1445000"))
+
+    def test_run_marks_unrecognized_snapshot_units_incomplete_and_cleans_up(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        for size in ("0.1499mm", "149.89micron", "0.25 mils", "0.25 µm", "0.25 inch", "0.25 nm"):
+            with self.subTest(size=size):
+                self.genesis.commands.clear()
+                self.genesis.categories["c2c"] = ("Circuit to circuit", 1, size)
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                self.assertEqual(result.states, ("检查不完整",), result.message)
+                self.assertIn("Circuit to circuit 第 1 处快照重复或无效", result.message)
+                self.assertFalse(result.findings)
+                self.assertEqual(result.min_spacing, "")
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "close")
+                self.assertIn("chklist_close", self._names())
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_unconfirmed_metric_units_stop_check_and_location_before_coordinates_are_used(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features["GTL"] = "#P 0 0 s10 P 0\n#P 0 .012 s10 P 0"
+        with patch.object(self.genesis, "get_units", return_value="inch"):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+            self.assertIn("检查不完整", result.states)
+            self.assertIn("未切换到 mm", result.message)
+            self.assertNotIn("chklist_single", self._names())
+            self.assertEqual(result.spacing_place.size_mm, "0.050800000")
+            located = self.service.locate(LineCheckLocateRequest("spacing", result.spacing_place))
+            self.assertFalse(located.ok)
+            self.assertNotIn("zoom_area", self._names())
+            self.assertEqual(self.genesis.units, "inch")
 
     def test_run_reads_only_spacing_categories_with_measures(self):
         """60+ 个分类里只读间距类，且跳过 0 处的空分类（空分类会读到别的分类数据）。"""
@@ -783,6 +1012,305 @@ class LineCheckServiceTests(unittest.TestCase):
                  if name == "chklist_res_goto_measure"]
         self.assertEqual(set(gotos), {"1"}, "每个分类都跳到第一处（最严重）")
 
+    def test_all_severities_are_selected_before_reading_yellow_and_green_measurements(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        catalog = """.category 'p2p' 'Pad to pad' 0 2 24 0 0 0
+.category 'p2c' 'Pad to circuit' 0 37 3 0 0 0
+.category 'c2c' 'Circuit to circuit' 0 0 0 0 0 0
+.category 'l2l' 'Line to Line' 0 0 1 0 0 0
+.category 'c2l' 'Circuit to Line' 0 0 0 0 0 0"""
+        rows = {"p2p": "25.19501 27.0145 236.38 Y 250", "p2c": "64.6463425 18.123665 200 Y 250",
+                "l2l": "63.64126 26.95025 199.52 G 200"}
+        original = self.genesis.reply
+        show_all = False
+
+        def reply(command, params):
+            nonlocal show_all
+            status = original(command, params)
+            if command == "chklist_report_cat":
+                Path(params["out_file"]).write_text(catalog, encoding="utf-8")
+            elif command == "chklist_res_set_severity":
+                show_all = params == {"chklist": CHECKLIST, "nact": "1", "severity": "0"}
+            elif command == "chklist_res_snapshot":
+                # 只看红档时选类和跳转仍返回成功，快照却停留在第一类。
+                key = self.genesis.selected_key if show_all else "p2p"
+                stem = Path(params["dir_path"])
+                (stem / (stem.name + ".txt")).write_text(
+                    f"{CHECKLIST} 1 {CHECKLIST} {key} gtl {rows[key]}", encoding="utf-8")
+            return status
+
+        with patch.object(self.genesis, "reply", side_effect=reply), self.assertLogs(lc.logger, "INFO") as logs:
+            result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+        self.assertNotIn("检查不完整", result.states)
+        self.assertEqual(self._names().count("chklist_res_set_severity"), 1)
+        self.assertEqual({f.category: (f.place.index, f.place.layer, f.place.x, f.place.y, f.place.size_mm)
+                          for f in result.findings}, {
+            "p2p": (1, "GTL", "25.1950100", "27.0145000", "0.236380000"),
+            "p2c": (1, "GTL", "64.6463425", "18.1236650", "0.200000000"),
+            "l2l": (1, "GTL", "63.6412600", "26.9502500", "0.199520000"),
+        })
+        stats = logs.records[0].args
+        self.assertEqual(stats["dfm_254um"]["severity_counts"]["p2c"], (0, 37, 3, 0, 0, 0))
+        self.assertEqual(stats["dfm_254um"]["counts"], {"p2p": 26, "p2c": 40, "c2c": 0, "l2l": 1, "c2l": 0})
+        self.assertEqual((stats["goto"], stats["snapshots"], stats["valid_snapshots"]), (3, 3, 3))
+
+    def test_red_bottom_layer_keeps_priority_over_yellow_top_and_next_class_can_switch_back(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layers.append(LayerMeta("GBL", "board", _SIGNAL, "bottom"))
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "#P 2 2 r8 P 0"}
+        original = self.genesis.reply
+        severity = None
+        catalog = """.category 'p2p' 'Pad to pad' 0 1 0 0 0 0
+.category 'p2c' 'Pad to circuit' 1 2 0 0 0 0
+.category 'c2c' 'Circuit to circuit' 0 0 0 0 0 0
+.category 'l2l' 'Line to Line' 0 0 1 0 0 0
+.category 'c2l' 'Circuit to Line' 0 0 0 0 0 0"""
+
+        def reply(command, params):
+            nonlocal severity
+            status = original(command, params)
+            if command == "chklist_report_cat":
+                Path(params["out_file"]).write_text(catalog, encoding="utf-8")
+            elif command == "chklist_res_set_severity":
+                severity = params["severity"]
+            elif command == "chklist_res_snapshot":
+                key = self.genesis.selected_key
+                row = {"p2p": "gtl 25 27 236.38 Y 250", "l2l": "gtl 63 26 199.52 G 200",
+                       "p2c": "gbl 616.105 3.95 170 R 200" if severity == "3" else "gtl 618.75 7.16 240 Y 250"}
+                stem = Path(params["dir_path"])
+                (stem / (stem.name + ".txt")).write_text(f"a 1 b {key} {row[key]}", encoding="utf-8")
+            return status
+
+        with patch.object(self.genesis, "reply", side_effect=reply):
+            result = self.service.run(self.request)
+            p = next(item.place for item in result.findings if item.category == "p2c")
+            self.assertEqual((p.layer, p.size_mm, p.index), ("GBL", "0.170000000", 1))
+            self.assertEqual([args["severity"] for name, args in self.genesis.commands
+                              if name == "chklist_res_set_severity"], ["0", "3", "0"])
+            located = self.service.locate(LineCheckLocateRequest("spacing", p))
+            self.assertIn("原生箭标", located.message)
+            self.assertEqual(severity, "3")
+        self.assertEqual(list(self.report_dir.iterdir()), [])
+
+    def test_failed_severity_switch_preserves_geometry_and_stops_native_reads(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.categories["p2p"] = ("Pad to pad", 1, "177.8")
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0\n#P 0 .015 r8 P 0"}
+        original = self.genesis.reply
+
+        def reply(command, params):
+            if command == "chklist_res_set_severity":
+                return "8002", ""
+            return original(command, params)
+
+        with patch.object(self.genesis, "reply", side_effect=reply):
+            result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+        self.assertIn("检查不完整", result.states)
+        self.assertIn("严重度切换失败", result.message)
+        self.assertEqual(result.spacing_place.size_mm, "0.177800000")
+        self.assertNotIn("chklist_res_sel_category", self._names())
+        self.assertNotIn("chklist_res_snapshot", self._names())
+        self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "close")
+        self.assertEqual(self.genesis.units, "inch")
+        self.assertEqual(list(self.report_dir.iterdir()), [])
+
+    def test_red_prefix_switches_to_all_and_reselects_category_for_next_index(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        self.genesis.categories["p2p"] = ("Pad to pad", 1, "30")
+        original = self.genesis.reply
+
+        def reply(command, params):
+            status = original(command, params)
+            if command == "chklist_report_cat":
+                path = Path(params["out_file"])
+                path.write_text(path.read_text().replace("'Pad to pad' 1 0", "'Pad to pad' 1 1"))
+            elif command == "chklist_res_set_severity":
+                self.genesis.selected_key = ""
+            elif command == "chklist_res_snapshot" and self.genesis.goto_index == 2:
+                stem = Path(params["dir_path"])
+                (stem / (stem.name + ".txt")).write_text(
+                    f"a 1 b {self.genesis.selected_key} gtl 3 4 200 Y 250", encoding="utf-8")
+            return status
+
+        with patch.object(self.genesis, "reply", side_effect=reply):
+            result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+            self.assertEqual([(f.place.index, f.place.size_mm) for f in result.findings],
+                             [(1, "0.030000000"), (2, "0.200000000")])
+            self.assertEqual([args["severity"] for name, args in self.genesis.commands
+                              if name == "chklist_res_set_severity"], ["3", "0"])
+            self.assertEqual(self._names().count("chklist_res_sel_category"), 2)
+            p = result.findings[1].place
+            located = self.service.locate(LineCheckLocateRequest("spacing", p))
+            self.assertIn("原生箭标", located.message)
+            self.assertEqual(dict(self.genesis.commands)["chklist_res_set_severity"]["severity"], "0")
+            self.assertEqual(self.genesis.goto_index, 2)
+
+    def _filtered_viewer(self, rows, *, first=1, next_status="0", all_rows=None, key="p2p"):
+        """模拟结果窗口的 Index 有偏移，筛选后仍由箭头逐条移动。"""
+        original = self.genesis.reply
+        red = [row for row in rows if " R " in row]
+        screen = dict(lc.SPACING_CATEGORY_KEYS)[key]
+        self.genesis.categories[key] = (screen, len(red), "1")
+        visible = rows
+        cursor = 0
+
+        def reply(command, params):
+            nonlocal visible, cursor
+            status = original(command, params)
+            if command == "chklist_report_cat":
+                path = Path(params["out_file"])
+                prefix = f"'{screen}' {len(red)} "
+                path.write_text(path.read_text().replace(prefix + "0", prefix + str(len(rows)-len(red))))
+            elif command == "chklist_res_set_severity":
+                visible = red if params["severity"] == "3" else (all_rows or rows)
+            elif command == "chklist_res_sel_category":
+                cursor = 0
+            elif command == "chklist_res_goto_measure":
+                cursor = min(len(visible)-1, max(0, int(params["ind"])-first))
+            elif command == "chklist_next_meas":
+                self.assertEqual(params, {})
+                if next_status != "0":
+                    return next_status, ""
+                cursor = (cursor + 1) % len(visible)
+            elif command == "chklist_res_snapshot":
+                self.assertEqual(self.genesis.units, "mm")
+                stem = Path(params["dir_path"])
+                (stem / (stem.name + ".txt")).write_text(
+                    f"{CHECKLIST} 1 {CHECKLIST} {key} {visible[cursor]}", encoding="utf-8")
+            return status
+
+        return patch.object(self.genesis, "reply", side_effect=reply)
+
+    def test_locate_verifies_offset_and_replays_if_catalog_does_not_predict_index(self):
+        self.genesis.categories["p2p"] = ("Pad to pad", 1, "25.4")
+        rows = [f"gtl 2.67208 {y} 10.16 R 200" for y in range(1, 130)]
+        place = LineCheckPlace("Pad to circuit", "gtl", "2.67208", "128", 128,
+                               job="JobX", step="edit", size_mm="0.01016")
+        for first, gotos, steps in ((2, ["128", "129"], 0), (8, ["128", "129", "1"], 127)):
+            with self.subTest(first=first), self._filtered_viewer(rows, first=first, key="p2c"):
+                self.genesis.commands.clear()
+                result = self.service.locate(LineCheckLocateRequest("spacing", place, 128))
+                self.assertIn("原生箭标", result.message)
+                self.assertEqual([p["ind"] for cmd, p in self.genesis.commands
+                                  if cmd == "chklist_res_goto_measure"], gotos)
+                self.assertEqual(self._names().count("chklist_next_meas"), steps)
+                self.assertEqual(self._names().count("chklist_res_snapshot"), len(gotos) + steps)
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_locate_invalid_offset_snapshot_clears_arrow_and_uses_local_selection(self):
+        self.genesis.categories["p2p"] = ("Pad to pad", 1, "25.4")
+        place = LineCheckPlace("Pad to circuit", "gtl", "2.67208", "4.572", 2,
+                               job="JobX", step="edit", size_mm="0.01016")
+        rows = ["gtl 2.67208 67.564 10.16 R 200", "gtl 2.67208 4.572 10.16mil R 200"]
+        with self._filtered_viewer(rows, first=2, key="p2c"):
+            result = self.service.locate(LineCheckLocateRequest("spacing", place, 2))
+        self.assertIn("局部高亮", result.message)
+        self.assertEqual(self._names().count("chklist_res_snapshot"), 2)
+        self.assertNotIn("chklist_next_meas", self._names())
+        self.assertLess(self._names().index("chklist_res_close"), self._names().index("filter_area_end"))
+        self.assertEqual(self.genesis.units, "inch")
+        self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_real_metric_round_pad_rows_match_submicron_gap_and_restore_units(self):
+        self._prepare_gtl_without_profile()
+        # E105 的 r10 圆焊盘，中心距按英寸回读。同一处快照在 inch 下为 0.02 mil。
+        self.genesis.layer_features["GTL"] = "\n".join(
+            f"#P {x} {y} r10 P 0 0 N" for y, right in
+            (("0.1", "0.11002"), ("0.2", "0.1104"), ("0.3", "0.1112"), ("0.4", "0.119"))
+            for x in ("0.1", right))
+        rows = ["gtl 2.6672525 2.54 0.51 R 200", "gtl 2.67208 5.08 10.16 R 200",
+                "gtl 2.68224 7.62 30.5 R 200", "gtl 2.7813 10.16 228.6 Y 250"]
+        for units in ("inch", "mm"):
+            with self.subTest(units=units), self._filtered_viewer(rows):
+                self.genesis.units = units
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                self.assertEqual(result.states, ("制程异常",), result.message)
+                self.assertEqual([(f.kind, f.place.index, f.place.size_mm) for f in result.findings],
+                                 [("limit", 1, "0.000508000"), ("limit", 2, "0.010160000"),
+                                  ("limit", 3, "0.030480000"), ("spacing", 4, "0.228600000")])
+                self.assertEqual(self.genesis.units, units)
+                located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[0].place))
+                self.assertIn("原生箭标", located.message)
+                self.assertEqual(self.genesis.units, units)
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_filtered_indices_preserve_consecutive_limits_and_locate_out_of_order(self):
+        self._prepare_gtl_without_profile()
+        gaps = (0.508, 10.16, 30.48, 50.8, 76.2)
+        self.genesis.layer_features["GTL"] = "\n".join(
+            f"#P {x / 25.4:.15f} {y / 25.4:.15f} s10 P 0"
+            for y, gap in enumerate(gaps, 1)
+            for x in (3 - .127 - gap / 2000, 3 + .127 + gap / 2000))
+        rows = [f"gtl 3 {y} {gap:.2f} R 200" for y, gap in enumerate(gaps, 1)]
+        with self._filtered_viewer(rows, first=27):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+            self.assertEqual(result.states, ("制程异常",), result.message)
+            verified = [f for f in result.findings if f.place.index]
+            self.assertEqual([(f.kind, f.place.index, f.place.size_mm) for f in verified],
+                             [("limit", 1, "0.000508000"), ("limit", 2, "0.010160000"),
+                              ("limit", 3, "0.030480000"), ("spacing", 4, "0.050800000")])
+            self.assertEqual(result.spacing_place, verified[3].place)
+            for i in (3, 2, 4, 1, 2):
+                p = verified[i-1].place
+                located = self.service.locate(LineCheckLocateRequest("spacing", p))
+                self.assertIn("原生箭标", located.message)
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_switch_to_all_does_not_skip_yellow_before_red(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layers.append(LayerMeta("GBL", "board", _SIGNAL, "bottom"))
+        self.genesis.do_info = lambda query, **kw: (
+            {"gPROF_LENGTH": "0"} if query.endswith("PROF_LENGTH") else
+            {"gROWname": ["GTL", "GBL"], "gROWpolarity": ["positive", "positive"]})
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "#P 2 2 r8 P 0"}
+        rows = ["gtl 3 5 225 Y 250", "gbl 3 1 20 R 200", "gbl 3 2 30 R 200"]
+        with self._filtered_viewer(rows):
+            result = self.service.run(self.request)
+            self.assertEqual(result.states, ("待复核",), result.message)
+            self.assertEqual([(f.place.index, f.place.layer, f.place.y) for f in result.findings],
+                             [(1, "GBL", "1.0000000"), (2, "GBL", "2.0000000"), (3, "GTL", "5.0000000")])
+            located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[2].place))
+            self.assertIn("原生箭标", located.message)
+        self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_failed_advance_or_true_duplicate_never_skips_to_later_measurement(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features["GTL"] = "#P 0 0 r8 P 0"
+        rows = ["gtl 3 1 20 R 200", "gtl 3 1 20 R 200", "gtl 3 2 50 R 200"]
+        for status, reason in (("8002", "8002"), ("0", "与第 1 处")):
+            with self.subTest(status=status), self._filtered_viewer(rows, first=27, next_status=status):
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                self.assertIn("检查不完整", result.states)
+                self.assertIn(reason, result.message)
+                self.assertEqual([f.place.index for f in result.findings], [1])
+                self.assertEqual(self.genesis.units, "inch")
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_consecutive_limit_prefix_still_stops_at_128(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features["GTL"] = "#P 0 0 r8 P 0"
+        rows = [f"gtl 3 {y} 20 R 200" for y in range(1, 130)]
+        with self._filtered_viewer(rows, first=27):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertIn("检查不完整", result.states)
+        self.assertIn("128", result.message)
+        self.assertEqual([f.place.index for f in result.findings], list(range(1, 129)))
+        self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_changed_red_result_cannot_replace_first_yellow_after_switch(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features["GTL"] = "#P 0 0 r8 P 0"
+        rows = ["gtl 3 1 20 R 200", "gtl 3 3 225 Y 250"]
+        with self._filtered_viewer(rows, all_rows=["gtl 3 2 30 R 200", rows[1]]):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertIn("检查不完整", result.states)
+        self.assertIn("切换档位后红档测量与已读记录不符", result.message)
+        self.assertEqual([f.place.index for f in result.findings], [1])
+        self.assertFalse(list(self.report_dir.iterdir()))
+
     def test_run_discards_snapshot_from_stale_category(self):
         """快照里的分类与目标不符时丢弃（空分类会残留上一次选择）。"""
         self.genesis.snapshot_override = "c2c"
@@ -791,6 +1319,40 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertEqual([i.category for i in result.findings], ["c2c"])
         self.assertEqual(result.min_spacing, "")
         self.assertIn("检查不完整", result.states)
+        self.assertIn("分类不符，期望 p2c，实际 c2c", result.message)
+
+    def test_snapshot_diagnostics_distinguish_field_and_index_without_raw_data(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        self.genesis.categories["p2c"] = ("Pad to circuit", 2, "1")
+        original = self.genesis.reply
+        def snapshot(command, params):
+            status = original(command, params)
+            if command == "chklist_res_snapshot":
+                stem = Path(params["dir_path"])
+                (stem / (stem.name + ".txt")).write_text("private 1 b " + row, encoding="utf-8")
+            return status
+
+        for row, index, reason in (
+                ("p2p gtl 1 2 236.38 Y 250", 1, "分类不符，期望 p2c，实际 p2p"),
+                ("p2c gtl 1 2 236.38 Y 250", 1, "严重度不符"),
+                ("p2c gbl 1 2 236.38", 1, "图层不在勾选范围"),
+                ("p2c gtl x 2 236.38", 1, "坐标格式无效"),
+                ("p2c gtl nan 2 236.38", 1, "坐标非有限值"),
+                ("p2c gtl 1 2", 1, "字段不足"),
+                ("p2c gtl 1 2 -2", 1, "尺寸非有限值或为负数"),
+                ("p2c gtl 1 2 .23638 mm", 1, "尺寸单位未确认"),
+                ("p2c gtl 1 2 236.38micron", 1, "尺寸格式或单位未确认"),
+                ("p2c gtl 1 2 1", 2, "与第 1 处的图层、位置和尺寸重复")):
+            with self.subTest(row=row), patch.object(self.genesis, "reply", side_effect=snapshot), \
+                    self.assertLogs(lc.logger, "INFO") as logs:
+                result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+                self.assertIn("检查不完整", result.states)
+                self.assertIn(f"Pad to circuit 第 {index} 处", result.message)
+                self.assertIn(reason, result.message)
+                self.assertNotIn("private", result.message + str(logs.output))
+                self.assertEqual(len(result.findings), index - 1)
+                self.assertFalse(list(self.report_dir.iterdir()))
 
     def test_run_stops_reading_categories_when_select_fails(self):
         original = self.genesis.com
@@ -864,16 +1426,18 @@ class LineCheckServiceTests(unittest.TestCase):
         self.assertIn("至少勾选一个", result.message)
 
     def test_run_closes_checklist_when_check_raises(self):
+        original = self.genesis.com
+
         def boom(command, **params):
             if command == "chklist_run":
                 raise RuntimeError("管道断了")
-            self.genesis.commands.append((command, params))
-            return "0", ""
+            return original(command, **params)
 
         self.genesis.com = boom
         result = self.service.run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("管道断了", result.message)
+        self.assertEqual(self.genesis.units, "inch")
         names = [name for name, _ in self.genesis.commands]
         self.assertIn("chklist_close", names, "中途失败也必须关检查表")
         self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "close")
@@ -945,6 +1509,20 @@ class LineCheckServiceTests(unittest.TestCase):
             [("l2l", "Line to Line", 18), ("p2p", "Pad to pad", 6)],
         )
         self.assertEqual(parse_category_catalog(""), [])
+
+    def test_invalid_severity_counts_are_missing_and_cannot_trigger_retest(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        for invalid in ("N/A", "0 0 0 0 ?", "0 -1 0 0 0", "1.5"):
+            catalog = "\n".join(f".category '{key}' '{screen}' " + (invalid if key == "p2c" else "0 0 0 0 0")
+                                for key, screen in lc.SPACING_CATEGORY_KEYS)
+            with self.subTest(invalid=invalid), patch.object(self.service, "_category_catalog", return_value=catalog):
+                self.genesis.commands.clear()
+                result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+                self.assertEqual(self._names().count("chklist_run"), 1)
+                self.assertIn("检查不完整", result.states)
+                self.assertIn("分类清单不完整", result.message)
+                self.assertNotIn("chklist_res_set_severity", self._names())
 
     def test_result_categories_pick_spacing_and_width_only(self):
         text = "\n".join([
@@ -1024,13 +1602,64 @@ class LineCheckServiceTests(unittest.TestCase):
         params = [args["params"] for name, args in self.genesis.commands if name == "chklist_cupd"]
         self.assertEqual(params, [build_params(self.request.layers, spacing) for spacing in ("254", "508")])
         steps = {"chklist_single", "chklist_erf", "chklist_cupd", "chklist_run",
-                 "chklist_res_show", "chklist_report_cat", "chklist_res_sel_category", "VOF", "VON"}
+                 "chklist_res_show", "chklist_report_cat", "chklist_res_set_severity",
+                 "chklist_res_sel_category", "VOF", "VON"}
         self.assertEqual([name for name in self._names() if name in steps], [
             "chklist_single", "chklist_erf", "chklist_cupd", "chklist_run", "chklist_res_show",
             "chklist_report_cat", "VOF", "chklist_cupd", "VON", "chklist_run", "chklist_res_show",
-            "chklist_report_cat", "chklist_res_sel_category",
+            "chklist_report_cat", "VOF", "chklist_res_set_severity", "VON", "chklist_res_sel_category",
         ])
         self.assertEqual(list(self.report_dir.iterdir()), [])
+
+    def test_run_logs_one_timing_summary_without_feature_or_snapshot_text(self):
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "", "L2": "", "f01": "", "drl": ""}
+        self._clear_spacing_and_width_counts()
+        self.genesis.expanded_categories = dict(self.genesis.categories, c2c=("Circuit to circuit", 3, "149.89"))
+        with self.assertLogs(lc.logger, "INFO") as logs:
+            result = self.service.run(self.request)
+        self.assertEqual(len(logs.records), 1)
+        stats = logs.records[0].args
+        self.assertEqual((stats["ok"], stats["states"]), (result.ok, result.states))
+        self.assertEqual(stats["dfm_254um"]["counts"]["c2c"], 0)
+        self.assertEqual(stats["dfm_508um"]["counts"]["c2c"], 3)
+        for key in ("dfm_254um", "dfm_508um"):
+            self.assertGreaterEqual(stats[key]["chklist_run_ms"], 0)
+            self.assertEqual(stats[key]["categories"], len(self.genesis.categories))
+        self.assertEqual((stats["goto"], stats["snapshots"], stats["valid_snapshots"]), (1, 1, 1))
+        for name, layer in stats["layers"].items():
+            self.assertEqual(layer["selected"], name in self.request.layers)
+            self.assertEqual(layer["copper_features"], int(name == "GTL"))
+            self.assertGreaterEqual(layer["features_ms"], 0)
+            self.assertGreaterEqual(layer["build_ms"], 0)
+        self.assertEqual(set(stats["layers"]), {"GTL", "GBL", "L2"})
+        self.assertGreaterEqual(stats["layers"]["GTL"]["width_ms"], 0)
+        for phase in ("vias", "snapshots", "cleanup", "spacing", "reconcile"):
+            self.assertGreaterEqual(stats[phase + "_ms"], 0)
+            self.assertLessEqual(stats[phase + "_ms"], stats["total_ms"])
+        for private in ("#P 0 0", ".category ", "199.1445 149.89", "xytd_snap_"):
+            self.assertNotIn(private, logs.output[0])
+
+    def test_run_logs_failed_snapshot_attempt_and_cleanup(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        self.genesis.categories["c2c"] = ("Circuit to circuit", 1, "149.89")
+        reply = self.genesis.reply
+
+        def fail_snapshot(command, params):
+            if command == "chklist_res_snapshot":
+                raise RuntimeError("模拟通信中断")
+            return reply(command, params)
+
+        with patch.object(self.genesis, "reply", side_effect=fail_snapshot), self.assertLogs(lc.logger, "INFO") as logs:
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertIn("检查不完整", result.states)
+        stats = logs.records[-1].args
+        self.assertEqual((stats["goto"], stats["snapshots"], stats["valid_snapshots"]), (1, 1, 0))
+        self.assertGreaterEqual(stats["snapshots_ms"], 0)
+        self.assertGreaterEqual(stats["cleanup_ms"], 0)
+        self.assertEqual(stats["states"], result.states)
+        self.assertEqual(self.genesis.units, "inch")
+        self.assertFalse(list(self.report_dir.iterdir()))
 
     def test_run_keeps_first_results_when_genesis_rejects_expanded_spacing(self):
         self.genesis.layer_features = {"GTL": "#P 1 2 r100 P 0", "GBL": "", "L2": ""}

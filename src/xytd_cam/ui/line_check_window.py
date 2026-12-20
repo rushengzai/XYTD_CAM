@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
 from dataclasses import replace
+from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
 
 from PyQt5.QtCore import Qt, QTimer
@@ -50,6 +52,8 @@ __all__ = [
     "LineCheckResult",
     "LineCheckWindow",
 ]
+
+logger = logging.getLogger(__name__)
 
 _CATEGORIES = {
     "p2p": "Pad to Pad", "p2c": "Pad to Circuit", "c2c": "Circuit to Circuit",
@@ -108,7 +112,8 @@ class LineCheckWindow(BaseToolDialog):
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
         self._tool_title = "分析原稿线宽线距" if origin else "线宽线距检查"
-        super().__init__(self._tool_title, parent, version=module_version("analyze_width_spacing" if origin else "line_check"))
+        self._tool_id = "analyze_width_spacing" if origin else "line_check"
+        super().__init__(self._tool_title, parent, version=module_version(self._tool_id))
         self._service = service
         self._context = resolved_context
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
@@ -649,6 +654,7 @@ class LineCheckWindow(BaseToolDialog):
     def _on_run(self) -> None:
         if self._busy or not self._context.ready:
             return
+        clicked = perf_counter()
         layers = self._selected_layers()
         if not layers:
             QMessageBox.warning(self, "未选择线路层", "请至少勾选一个要检查的线路层。")
@@ -657,13 +663,36 @@ class LineCheckWindow(BaseToolDialog):
         request = LineCheckRequest(job=self._context.job, step=step, layers=layers, check_job=True)
         self._invalidate_results()
         self._set_busy(True, f"正在检查 {len(layers)} 个线路层…")
+        service_started = service_returned = clicked
+
+        def _run() -> LineCheckResult:
+            nonlocal service_started, service_returned
+            service_started = perf_counter()
+            try:
+                return self._service.run(request)
+            finally:
+                service_returned = perf_counter()
+
+        def _log_timing(received: float, status: str) -> None:
+            # service_ms 含服务执行及可能的 RPC 往返，dispatch_ms 为回到主线程的排队时间。
+            updated = perf_counter()
+            logger.info(
+                "线宽线距计时 tool=%s service=%s status=%s layers=%d service_ms=%.3f "
+                "click_to_return_ms=%.3f dispatch_ms=%.3f ui_ms=%.3f total_ms=%.3f",
+                self._tool_id, type(self._service).__name__, status, len(layers),
+                (service_returned - service_started) * 1000, (received - clicked) * 1000,
+                (received - service_returned) * 1000, (updated - received) * 1000,
+                (updated - clicked) * 1000,
+            )
 
         def _on_ok(result: LineCheckResult) -> None:
+            received = perf_counter()
             self._set_busy(False, "")
             self._last_result = result if result.ok else None
             if not result.ok:
                 self._cached_results_target = None
                 self.status_label.setText((result.message or "检查失败").splitlines()[0])
+                _log_timing(received, "failed")
                 self.show_error("线宽线距检查失败", result.message or "线宽线距检查失败。")
                 return
             has_native = result.min_spacing or any(f.place.index > 0 for f in result.findings)
@@ -671,12 +700,15 @@ class LineCheckWindow(BaseToolDialog):
             self._render_result(result)
             self.status_label.setText((result.message or "检查完成").splitlines()[0])
             self.btn_copy.setEnabled(True)
+            _log_timing(received, "ok")
 
         def _on_err(exc: Exception) -> None:
+            received = perf_counter()
             self._set_busy(False, "检查失败")
+            _log_timing(received, "error")
             self.show_error("线宽线距检查失败", str(exc))
 
-        self.run_async(lambda: self._service.run(request), on_success=_on_ok, on_error=_on_err)
+        self.run_async(_run, on_success=_on_ok, on_error=_on_err)
 
     def _set_alert(self, level: str, text: str) -> None:
         self.alert_banner.setToolTip("")
