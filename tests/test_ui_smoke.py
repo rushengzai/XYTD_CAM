@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 from unittest.mock import patch
@@ -49,6 +50,8 @@ from xytd_cam.ui.contracts import (
     GoldAreaResult,
     InstallerContext,
     LayerMeta,
+    MakeDwgExportResult,
+    MakeDwgResult,
     NetlistCompareContext,
     NetlistCompareReport,
     NetlistCompareRequest,
@@ -117,7 +120,9 @@ from xytd_cam.ui.tokens import (
     RECORDER_VERSION,
     _build_app_stylesheet_cached,
     build_app_stylesheet,
+    get_active_theme,
     module_version,
+    set_active_theme,
 )
 from xytd_cam.ui.window_utils import (
     _cached_logo_pixmap,
@@ -470,6 +475,204 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(len(exported), 2)
         self.assertFalse(exported[1].add_frame)
         self.assertIsNone(exported[1].frame_config)
+
+    def test_makedwg_resume_export_after_failure_then_clear_on_success(self):
+        progress = {}
+        ctx = _PreviewMockService().load_context()
+        service = mock.Mock(wraps=_PreviewMockService())
+        first = self._track(MakeDwgWindow(service, ctx, progress=progress))
+        first._toggle_layer("gtl")
+        first.btn_ok.click()
+        self.assertTrue(first.wait_for_idle())
+        first.dir_card.path_input.setText(self._export_state_dir.name)
+        first.dir_card.set_auto_sort(False)
+        first.close()
+
+        # 工作台再次启动同一工具会新建服务对象。仅允许使用新矩阵核实过的目标层。
+        live = replace(ctx, job=ctx.job.lower(), layers=ctx.layers + (LayerMeta("edit-dwg"),))
+        reopened_service = mock.Mock(wraps=_PreviewMockService())
+        reopened_service.load_context.return_value = live
+        resumed = self._track(MakeDwgWindow(reopened_service, progress=progress))
+        reopened_service.load_context.assert_called_once_with(resume_keys=((ctx.job.lower(), "edit"),))
+        self.assertEqual(resumed.get_selected_layers(), ["gtl"])
+        self.assertEqual(resumed.dir_card.output_dir(), self._export_state_dir.name)
+        self.assertFalse(resumed.dir_card.auto_sort_enabled())
+        self.assertFalse(resumed.btn_export_dwg.isHidden())
+        self.assertIn("已恢复", resumed.status_label.text())
+        reopened_service.run.assert_not_called()
+        reopened_service.export_dwg.assert_not_called()
+        reopened_service.export_dwg.return_value = MakeDwgExportResult(False, message="目录不可写")
+        with patch.object(resumed, "show_error") as error:
+            resumed._on_primary_action()
+            self.assertTrue(resumed.wait_for_idle())
+            error.assert_called_once()
+        request = reopened_service.export_dwg.call_args.args[0]
+        self.assertEqual((request.job, request.step, request.output_layer), (live.job, "edit", "edit-dwg"))
+        self.assertFalse(request.auto_sort)
+        resumed.close()
+
+        retry = self._track(MakeDwgWindow(service, live, progress=progress))
+        self.assertFalse(retry.export_panel.isHidden())
+        for _ in range(2):
+            retry._on_primary_action()
+            self.assertTrue(retry.wait_for_idle())
+            self.assertEqual(progress, {})
+        self.assertEqual(service.export_dwg.call_count, 2)
+        self.assertEqual(service.run.call_count, 1)
+        retry.close()
+        fresh = self._track(MakeDwgWindow(service, live, progress=progress))
+        self.assertTrue(fresh.export_panel.isHidden())
+        self.assertEqual(fresh.get_selected_layers(), [])
+        self.assertTrue(fresh.btn_restart.isHidden())
+
+    def test_makedwg_step_refresh_and_restart_are_isolated(self):
+        service = mock.Mock(wraps=_PreviewMockService())
+        ctx = _PreviewMockService().load_context()
+        dlg = self._track(MakeDwgWindow(service, ctx))
+        dlg._toggle_layer("gtl")
+        dlg._on_confirm()
+        self.assertTrue(dlg.wait_for_idle())
+        dlg.step_combo.setCurrentText("set")
+        self.assertTrue(dlg.export_panel.isHidden())
+        self.assertEqual(dlg.get_selected_layers(), [])
+        dlg._on_export_dwg()
+        service.export_dwg.assert_not_called()
+        dlg._toggle_layer("gbl")
+        live = replace(ctx, layers=ctx.layers + (LayerMeta("edit-dwg"),))
+        service.load_context.return_value = replace(live, step="set")
+        dlg.step_combo.setCurrentText("edit")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.get_selected_layers(), ["gtl"])
+        self.assertFalse(dlg.export_panel.isHidden())
+
+        service.load_context.return_value = replace(live, job="other")
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertTrue(dlg.export_panel.isHidden())
+        self.assertEqual(dlg.get_selected_layers(), [])
+        service.load_context.return_value = live
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg.export_panel.isHidden())
+        dlg.btn_restart.click()
+        self.assertTrue(dlg.export_panel.isHidden())
+        self.assertEqual(dlg.get_selected_layers(), [])
+        dlg.close()
+        fresh = self._track(MakeDwgWindow(service, live))
+        self.assertTrue(fresh.export_panel.isHidden())
+        fresh.step_combo.setCurrentText("set")
+        self.assertEqual(fresh.get_selected_layers(), ["gbl"])
+        self.assertEqual(service.run.call_count, 1)
+
+    def test_makedwg_missing_output_or_failed_regeneration_invalidates_export(self):
+        service = mock.Mock(wraps=_PreviewMockService())
+        ctx = _PreviewMockService().load_context()
+        live = replace(ctx, layers=ctx.layers + (LayerMeta("edit-dwg"),))
+        for failure in ("missing", "result", "exception"):
+            with self.subTest(failure=failure):
+                progress = {}
+                dlg = self._track(MakeDwgWindow(service, live, progress=progress))
+                self.assertTrue(dlg.export_panel.isHidden())
+                dlg._toggle_layer("gtl")
+                dlg._toggle_layer("gbl")
+                dlg._on_confirm()
+                self.assertTrue(dlg.wait_for_idle())
+                self.assertFalse(dlg.export_panel.isHidden())
+                if failure == "missing":
+                    service.load_context.return_value = replace(
+                        ctx, layers=tuple(layer for layer in ctx.layers if layer.name != "gbl"),
+                    )
+                    dlg._on_refresh()
+                    self.assertTrue(dlg.wait_for_idle())
+                    self.assertEqual(dlg.get_selected_layers(), ["gtl"])
+                    self.assertIn("失效", dlg.status_label.text())
+                else:
+                    reason = (RuntimeError("超时") if failure == "exception"
+                              else lambda _: MakeDwgResult(False, "edit-dwg", message="生成中断"))
+                    with patch.object(service, "run", side_effect=reason), patch.object(dlg, "show_error") as error:
+                        dlg._on_confirm()
+                        self.assertTrue(dlg.wait_for_idle())
+                        error.assert_called_once()
+                self.assertTrue(dlg.export_panel.isHidden())
+                dlg.close()
+                retry = self._track(MakeDwgWindow(service, live, progress=progress))
+                self.assertTrue(retry.export_panel.isHidden())
+                self.assertIn("gtl", retry.get_selected_layers())
+                self.assertTrue(retry.btn_ok.isEnabled())
+                retry.close()
+        service.export_dwg.assert_not_called()
+
+    def test_makedwg_preserves_frame_and_distinguishes_pending_selection_from_output(self):
+        from xytd_cam.core.makedwg_frame import load_makedwg_frame_config, save_makedwg_frame_config
+
+        service = mock.Mock(wraps=_PreviewMockService())
+        first = self._track(MakeDwgWindow(service))
+        frame = first._frame_config
+        first._toggle_layer("gtl")
+        first._on_confirm()
+        self.assertTrue(first.wait_for_idle())
+        first._toggle_layer("gbl")
+        first.close()
+        changed = save_makedwg_frame_config(replace(frame, enabled=False, drawer="李工", revision="A2"))
+        resumed = self._track(MakeDwgWindow(service))
+        self.assertEqual(resumed._frame_config, frame)
+        self.assertTrue(resumed.frame_toggle.is_checked())
+        self.assertEqual(load_makedwg_frame_config(), changed)
+        self.assertEqual(resumed.get_selected_layers(), ["gbl", "gtl"])
+        self.assertIn("选层已变", resumed.export_hint.text())
+        self.assertIn("gtl", resumed.export_hint.toolTip())
+        self.assertNotIn("gbl", resumed.export_hint.toolTip())
+        resumed.dir_card.path_input.setText(self._export_state_dir.name)
+        resumed._on_export_dwg()
+        self.assertTrue(resumed.wait_for_idle())
+        self.assertEqual(service.run.call_count, 1)
+        self.assertEqual(service.export_dwg.call_args.args[0].frame_config, frame)
+
+    def test_makedwg_refresh_failure_blocks_old_actions_until_successful_refresh(self):
+        service = mock.Mock(wraps=_PreviewMockService())
+        dlg = self._track(MakeDwgWindow(service))
+        dlg._toggle_layer("gtl")
+        dlg._on_confirm()
+        self.assertTrue(dlg.wait_for_idle())
+        dlg.dir_card.path_input.setText(self._export_state_dir.name)
+        with patch.object(dlg, "show_error"), patch.object(service, "load_context", side_effect=RuntimeError("离线")):
+            dlg._on_refresh()
+            self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg.btn_export_dwg.isEnabled())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._on_primary_action()
+        dlg._on_confirm()
+        self.assertEqual(service.run.call_count, 1)
+        service.export_dwg.assert_not_called()
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertTrue(dlg.btn_export_dwg.isEnabled())
+        self.assertEqual(dlg.dir_card.output_dir(), self._export_state_dir.name)
+
+    def test_makedwg_resume_narrow_themes(self):
+        self.addCleanup(set_active_theme, get_active_theme())
+        ctx = _PreviewMockService().load_context()
+        live = replace(ctx, layers=ctx.layers + (LayerMeta("edit-dwg"),))
+        service = _PreviewMockService()
+        first = self._track(MakeDwgWindow(service, ctx))
+        first._toggle_layer("gtl")
+        first._on_confirm()
+        self.assertTrue(first.wait_for_idle())
+        first.close()
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                set_active_theme(theme)
+                dlg = self._track(MakeDwgWindow(service, live))
+                dlg.setStyleSheet(build_app_stylesheet(theme=theme))
+                dlg.resize(540, dlg.height())
+                dlg.show()
+                self._app.processEvents()
+                self.assertEqual(dlg.width(), 540)
+                self.assertFalse(dlg.grab().isNull())
+                for control in (dlg.status_label, dlg.btn_restart, dlg.btn_ok, dlg.btn_export_dwg):
+                    self.assertTrue(control.isVisible())
+                    self.assertGreaterEqual(control.width(), control.sizeHint().width())
+                dlg.close()
 
     def test_align_frame_step_switch_and_text_controls(self):
         self.assertEqual(
@@ -1237,6 +1440,66 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertFalse(dlg.result_card.isHidden())
         self.assertIn("DWG", dlg.result_text.text())
+
+    def test_dock_reopens_paused_origin_with_a_new_service_and_live_geometry(self):
+        from test_origin_geometry import Fake, rectangle
+        from xytd_cam.modules.origin_geometry import OriginGeometryService
+
+        cam = Fake()
+        cam.data["gko"] += "\n#L -3 -4 -2 -3 r100 P 0"
+        service = _PreviewDockService()
+        service.create_tool_service = lambda action: OriginGeometryService(cam, action=action)
+        dock = self._track(DockWindow(service, preview_mode=True)).widget
+
+        def launch():
+            dock._on_click_tool(dock._tools_by_id["prepare_origin"])
+            self.assertTrue(dock.wait_for_launches())
+            dlg = dock._open_windows["prepare_origin"]
+            self.assertTrue(dlg.wait_for_idle())
+            return dlg
+
+        first = launch()
+        first.btn_ok.click()
+        self.assertTrue(first.wait_for_idle())
+        self.assertEqual(first._request().completed, ("tidy_outline",))
+        self.assertTrue(first.close())
+        cam.data["gko"] = rectangle().replace("r100", "r1")
+        resumed = launch()
+        self.assertIsNot(resumed._service, first._service)
+        self.assertEqual(resumed._request().completed, ("tidy_outline",))
+        self.assertEqual(resumed.btn_ok.text(), "继续执行")
+        self.assertFalse(cam.moves)
+        self.assertFalse(cam.profile)
+        resumed.btn_ok.click()
+        self.assertTrue(resumed.wait_for_idle())
+        self.assertEqual(cam.log.count("sel_change_sym"), 1)
+        self.assertEqual(cam.log.count("sel_create_profile"), 1)
+        self.assertTrue(resumed.close())
+        self.assertEqual(launch()._request().completed, ())
+
+    def test_dock_dwg_resume_only_lasts_for_the_current_workbench(self):
+        service = _PreviewDockService()
+
+        def launch(dock):
+            dock._on_click_tool(dock._tools_by_id["makedwg"])
+            self.assertTrue(dock.wait_for_launches())
+            return dock._open_windows["makedwg"]
+
+        dock = self._track(DockWindow(service, preview_mode=True)).widget
+        first = launch(dock)
+        first._toggle_layer("gtl")
+        first.btn_ok.click()
+        self.assertTrue(first.wait_for_idle())
+        self.assertTrue(first.close())
+        resumed = launch(dock)
+        self.assertFalse(resumed.export_panel.isHidden())
+        self.assertEqual(resumed.get_selected_layers(), ["gtl"])
+        dock.close()
+        # 相同的模拟料号仍保留生成层，新工作台不能把它误判成未导出的任务。
+        fresh = launch(self._track(DockWindow(service, preview_mode=True)).widget)
+        self.assertIn("edit-dwg", fresh._row_widgets)
+        self.assertTrue(fresh.export_panel.isHidden())
+        self.assertEqual(fresh.get_selected_layers(), [])
 
     def test_modeless_multi_window_theme_sync_and_async_lifecycle(self):
         from xytd_cam.ui.liquid_theme import get_theme_manager

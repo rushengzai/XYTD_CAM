@@ -48,7 +48,7 @@ def require_active(client, job: str, step: str) -> None:
         raise RuntimeError("活动料号或 Step 已切换，已停止操作，请检查并刷新。")
 
 
-def load_origin_context(client, job=None, step=None, preferred=None, action="") -> OriginContext:
+def load_origin_context(client, job=None, step=None, preferred=None, action="", *, resume_keys=()) -> OriginContext:
     steps = ()
     try:
         job, active = (client.resolve_context(job, step) if job or step else live_editor(client))
@@ -59,6 +59,13 @@ def load_origin_context(client, job=None, step=None, preferred=None, action="") 
             preferred = active
         source = (names.get(preferred.casefold(), "") if preferred
                   else resolve_step_by_role(steps, ROLE_ORIG, config) or "")
+        if action == "prepare_origin" and not preferred and resume_keys:
+            # 原稿默认按角色定位，可能与编辑器当前 Step 不同。不要因自动预览切回旧进度。
+            key = job.strip().casefold(), active.strip().casefold()
+            if key in resume_keys:
+                source = names.get(key[1], "")
+            elif (key[0], source.casefold()) in resume_keys:
+                source = ""
         layers = tuple(client.list_layers(job))
         outline = next((l.name for l in layers if l.name.casefold() == "gko"), "")
         existing = resolve_step_by_role(steps, ROLE_EDIT, config)

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import os
 import sys
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.export_sorter import load_remembered_job_dir
 from xytd_cam.core.makedwg_frame import (
     DEFAULT_FRAME_CONFIG,
     load_makedwg_frame_config,
@@ -34,7 +35,9 @@ from .base_dialog import (
     LayerSelectRow,
     ToggleOptionRow,
     make_layer_type_badge,
+    progress_key,
     repolish,
+    tool_progress,
 )
 from .contracts import (
     LayerMeta,
@@ -213,6 +216,16 @@ class _LayerRowWidget(LayerSelectRow):
         self._refresh()
 
 
+@dataclass(frozen=True)
+class _DwgProgress:
+    selected: FrozenSet[str]
+    output_layer: str
+    generated_from: FrozenSet[str]
+    output_dir: str
+    auto_sort: bool
+    frame_config: MakeDwgFrameConfig
+
+
 class MakeDwgWindow(BaseToolDialog):
     """跑单体图对话框：清爽单栏、默认 0 选中、快捷一键勾层。"""
 
@@ -221,23 +234,27 @@ class MakeDwgWindow(BaseToolDialog):
         service: Any,
         context: Optional[MakeDwgContext] = None,
         parent: Optional[QWidget] = None,
+        *,
+        progress: Optional[Dict[Tuple[str, str], _DwgProgress]] = None,
     ) -> None:
         self._app = ensure_qt_app()
-        resolved_context = context if context is not None else service.load_context()
         super().__init__(APP_TITLE_MAKEDWG, parent, version=module_version("makedwg"))
         self._service = service
-        self._context = resolved_context
-        self._layers: List[LayerMeta] = list(resolved_context.layers)
+        self._progress = tool_progress(service, progress)
+        self._context = context if context is not None else self._load_context()
+        self._layers: List[LayerMeta] = list(self._context.layers)
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
         self._filter_btns: List[QPushButton] = []
-        self._generated_step = ""
         self._generated_layer = ""
-        self._frame_config: MakeDwgFrameConfig = load_makedwg_frame_config()
+        self._generated_from: FrozenSet[str] = frozenset()
+        self._exported = False
+        self._blocked = False
+        self._frame_config = DEFAULT_FRAME_CONFIG
 
         self._build_layout()
-        self._rebuild_layer_list()
-        self._sync_stage_ui()
+        self._set_status(self._restore_progress())
+        self.window_closed.connect(self._save_progress)
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
         self.finalize_window(620, 620, min_w=540, min_h=500)
 
@@ -270,6 +287,13 @@ class MakeDwgWindow(BaseToolDialog):
             on_ok=self._on_confirm,
             on_cancel=self._on_cancel,
         )
+        self.btn_restart = QPushButton("重新开始", self)
+        self.btn_restart.setProperty("variant", "pill")
+        self.btn_restart.setAutoDefault(False)
+        self.btn_restart.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_restart.setToolTip("放弃此料号和 STEP 的进度，保留 Genesis 中的图层")
+        self.btn_restart.clicked.connect(self._restart)
+        footer.insertWidget(1, self.btn_restart)
         self.btn_export_dwg = QPushButton("导出为 DWG", self)
         self.btn_export_dwg.setProperty("variant", "primary")
         self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
@@ -354,11 +378,11 @@ class MakeDwgWindow(BaseToolDialog):
         meta_lbl.setProperty("role", "secondary")
         self.export_layer_badge = QLabel("", self.export_panel)
         self.export_layer_badge.setProperty("badge", "brand")
-        export_hint = QLabel("可在 Genesis 中检查微调后导出", self.export_panel)
-        export_hint.setProperty("role", "muted")
+        self.export_hint = QLabel(self.export_panel)
+        self.export_hint.setProperty("role", "muted")
         meta_row.addWidget(meta_lbl, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
-        meta_row.addWidget(export_hint, 1, Qt.AlignVCenter)
+        meta_row.addWidget(self.export_hint, 1, Qt.AlignVCenter)
         layout.addLayout(meta_row)
 
         self.dir_card = OutputDirCard(
@@ -452,14 +476,21 @@ class MakeDwgWindow(BaseToolDialog):
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
         repolish(self.count_label, badge="countActive" if count > 0 else "count")
+        self._update_export_hint()
         if self.btn_ok is not None and not self._busy:
-            self.btn_ok.setEnabled(count > 0)
+            self.btn_ok.setEnabled(count > 0 and not self._blocked)
         if not self._busy:
             self._set_status("")
+
+    def _update_export_hint(self) -> None:
+        changed = self._generated_layer and self._generated_from != self._selected
+        self.export_hint.setText("选层已变，导出仍使用现有图" if changed else "可在 Genesis 中检查微调后导出")
+        self.export_hint.setToolTip("生成时的图层：" + "、".join(sorted(self._generated_from)) if changed else "")
 
     def _sync_stage_ui(self) -> None:
         """同步两阶段唯一主操作重心：生成前主按钮为「生成单体图」，生成后切换为「导出为 DWG」。"""
         has_generated = bool(self._generated_layer)
+        self._update_export_hint()
         self.export_panel.setVisible(has_generated)
         if has_generated:
             self.export_layer_badge.setText(self._generated_layer)
@@ -474,7 +505,7 @@ class MakeDwgWindow(BaseToolDialog):
             repolish(self.btn_ok, variant="" if has_generated else "primary")
 
     def _on_primary_action(self) -> None:
-        if self._generated_layer and self.btn_export_dwg.isVisible():
+        if self._generated_layer:
             self._on_export_dwg()
         else:
             self._on_confirm()
@@ -482,36 +513,108 @@ class MakeDwgWindow(BaseToolDialog):
     def _current_step(self) -> str:
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
 
+    def _load_context(self) -> MakeDwgContext:
+        if self._progress:
+            return self._service.load_context(resume_keys=tuple(self._progress))
+        return self._service.load_context()
+
+    def _save_progress(self) -> None:
+        # 切换 STEP 的信号触发时下拉框已经改变，旧进度始终使用页面原先的上下文。
+        key = progress_key(self._context.job, self._context.step)
+        if not all(key) or self._exported:
+            return
+        if not self._selected and not self._generated_layer:
+            self._progress.pop(key, None)
+            return
+        self._progress[key] = _DwgProgress(
+            frozenset(self._selected), self._generated_layer, self._generated_from,
+            self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
+        )
+
+    def _restore_progress(self) -> str:
+        ctx = self._context
+        saved = self._progress.get(progress_key(ctx.job, ctx.step))
+        self._exported = False
+        self._generated_layer = ""
+        self._generated_from = frozenset()
+        self._selected.clear()
+        self.hide_result_banner()
+        self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}-dwg")
+        # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
+        self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
+        self.frame_toggle.set_checked(self._frame_config.enabled)
+        self._refresh_frame_summary()
+        self.dir_card.set_job(ctx.job)
+        self.dir_card.set_auto_sort(saved.auto_sort if saved else True)
+        self.dir_card.path_input.setText(saved.output_dir if saved else load_remembered_job_dir(ctx.job))
+        self.dir_card.path_input.setCursorPosition(0)
+        message = ""
+        if saved:
+            names = {layer.name.casefold(): layer.name for layer in self._layers}
+            self._selected = {names[name.casefold()] for name in saved.selected if name.casefold() in names}
+            message = "已恢复选层，待生成" if self._selected else "原选层已失效，请重新选择"
+            if self._selected and len(self._selected) != len(saved.selected):
+                message = "部分原选层已失效，请核对"
+            if saved.output_layer:
+                # 仅认可本次工作台已生成且本次读取仍存在的目标层，避免误导出历史图层。
+                target = f"{ctx.step}-dwg".casefold()
+                if saved.output_layer.casefold() == target and target in names:
+                    self._generated_layer = names[target]
+                    self._generated_from = saved.generated_from
+                    message = "已恢复，待导出"
+                else:
+                    message = "目标层已失效，请重新生成"
+            self._save_progress()
+        self._rebuild_layer_list()
+        self._sync_stage_ui()
+        self.btn_restart.setVisible(bool(self._selected or self._generated_layer))
+        return message
+
+    def _restart(self) -> None:
+        if self._busy or self._blocked:
+            return
+        self._progress.pop(progress_key(self._context.job, self._context.step), None)
+        self.search_input.clear()
+        self._restore_progress()
+        self._set_status("请重新选择输出图层")
+
     def _on_step_changed(self, step: str) -> None:
-        clean = step.strip()
-        sub = getattr(self, "_header_subtitle_label", None)
-        if clean and sub is not None:
-            sub.setText(f"输出 {clean.lower()}-dwg")
+        self._save_progress()
+        step = step.strip()
+        saved = self._progress.get(progress_key(self._context.job, step))
+        if saved and saved.output_layer:
+            # 在本窗口生成后，初始矩阵未包含新图层。切回时重新向 Genesis 核实。
+            self._refresh_context(step)
+            return
+        self._context = replace(self._context, step=step)
+        self._set_status(self._restore_progress())
 
     def get_selected_layers(self) -> List[str]:
         return [layer.name for layer in self._layers if layer.name in self._selected]
 
     def _set_busy(self, busy: bool, status_text: str = "", *, action: str = "") -> None:
         self._busy = busy
-        self.search_input.setEnabled(not busy)
-        self.layer_list.setEnabled(not busy)
+        ready = not busy and not self._blocked
+        self.search_input.setEnabled(ready)
+        self.layer_list.setEnabled(ready)
         for btn in self._filter_btns:
-            btn.setEnabled(not busy)
+            btn.setEnabled(ready)
         if self.step_combo is not None:
-            self.step_combo.setEnabled(not busy)
+            self.step_combo.setEnabled(ready)
         if self.btn_refresh is not None:
             self.btn_refresh.setEnabled(not busy)
         self.btn_cancel.setEnabled(not busy)
-        self.frame_toggle.set_enabled(not busy)
-        self.btn_frame_settings.setEnabled(not busy)
-        self.dir_card.set_enabled(not busy)
-        self.btn_export_dwg.setEnabled((not busy) and bool(self._generated_layer))
+        self.btn_restart.setEnabled(ready)
+        self.frame_toggle.set_enabled(ready)
+        self.btn_frame_settings.setEnabled(ready)
+        self.dir_card.set_enabled(ready)
+        self.btn_export_dwg.setEnabled(ready and bool(self._generated_layer))
         if busy and action == "export":
             self.btn_export_dwg.setText("导出中…")
         elif not busy:
             self.btn_export_dwg.setText("导出为 DWG")
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and bool(self._selected))
+            self.btn_ok.setEnabled(ready and bool(self._selected))
             if busy and action == "generate":
                 self.btn_ok.setText("生成中…")
             elif not busy:
@@ -522,43 +625,35 @@ class MakeDwgWindow(BaseToolDialog):
     def _on_refresh(self) -> None:
         if self._busy:
             return
+        self._save_progress()
+        self._refresh_context()
+
+    def _refresh_context(self, preferred_step: str = "") -> None:
         self.hide_result_banner()
         self._set_busy(True, "正在从 Genesis 刷新工单与图层列表…")
 
         def _on_ok(new_ctx: MakeDwgContext) -> None:
-            old_job = self._context.job
+            self._blocked = False
+            if (preferred_step and new_ctx.job.casefold() == self._context.job.casefold()
+                    and preferred_step in new_ctx.steps):
+                new_ctx = replace(new_ctx, step=preferred_step)
             self._context = new_ctx
             self._layers = list(new_ctx.layers)
-            valid_names = {layer.name for layer in self._layers}
-            self._selected &= valid_names
             self.update_header_job(new_ctx.job)
-            if self.step_combo is not None:
-                self.step_combo.blockSignals(True)
-                self.step_combo.clear()
-                steps = list(new_ctx.steps) or ([new_ctx.step] if new_ctx.step else [])
-                if new_ctx.step and new_ctx.step not in steps:
-                    steps.insert(0, new_ctx.step)
-                self.step_combo.addItems(steps)
-                if new_ctx.step in steps:
-                    self.step_combo.setCurrentText(new_ctx.step)
-                self.step_combo.blockSignals(False)
-                self._on_step_changed(self._current_step())
-            if old_job.lower() != new_ctx.job.lower():
-                self._generated_step = ""
-                self._generated_layer = ""
-                self.dir_card.set_job(new_ctx.job)
-            self._rebuild_layer_list()
-            self._sync_stage_ui()
-            self._set_busy(False, f"已刷新：{new_ctx.job.upper()} / {new_ctx.step}（{len(self._layers)} 层）")
+            self.sync_step_combo(self.step_combo, new_ctx.steps, new_ctx.step)
+            message = self._restore_progress()
+            self._set_busy(False, message or f"已刷新：{new_ctx.job.upper()} / {new_ctx.step}（{len(self._layers)} 层）")
 
         def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "刷新失败")
+            self._blocked = True
+            self.sync_step_combo(self.step_combo, self._context.steps, self._context.step)
+            self._set_busy(False, "请重新刷新料号")
             self.show_error("刷新失败", str(exc))
 
-        self.run_async(self._service.load_context, on_success=_on_ok, on_error=_on_err)
+        self.run_async(self._load_context, on_success=_on_ok, on_error=_on_err)
 
     def _on_confirm(self) -> None:
-        if self._busy:
+        if self._busy or self._blocked or self._current_step() != self._context.step:
             return
         selected = self.get_selected_layers()
         if not selected:
@@ -574,6 +669,13 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
         )
         self.hide_result_banner()
+        # 生成会先清理旧输出层。即使后续执行或通信失败，也不能沿用旧的导出资格。
+        self._exported = False
+        self._generated_layer = ""
+        self._generated_from = frozenset()
+        self._save_progress()
+        self._sync_stage_ui()
+        self.btn_restart.show()
         self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…", action="generate")
 
         def _on_ok(result: MakeDwgResult) -> None:
@@ -581,8 +683,9 @@ class MakeDwgWindow(BaseToolDialog):
                 self._set_busy(False, result.message or "执行失败")
                 self.show_error("执行失败", result.message or "生成单体图失败。")
                 return
-            self._generated_step = target_step
             self._generated_layer = result.output_layer or f"{target_step}-dwg"
+            self._generated_from = frozenset(req.selected_layers)
+            self._save_progress()
             self._sync_stage_ui()
             frame_note = (
                 f"（已附参考框 {self._generated_layer}-frame，导出时自动合成原生高清图框）"
@@ -598,7 +701,7 @@ class MakeDwgWindow(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
     def _on_export_dwg(self) -> None:
-        if self._busy or not self._generated_layer:
+        if self._busy or self._blocked or not self._generated_layer or self._current_step() != self._context.step:
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
@@ -609,7 +712,7 @@ class MakeDwgWindow(BaseToolDialog):
         frame_cfg = replace(self._frame_config, enabled=add_frame) if add_frame else None
         req = MakeDwgExportRequest(
             job=self._context.job,
-            step=self._generated_step or self._current_step(),
+            step=self._context.step,
             output_layer=self._generated_layer,
             output_dir=output_dir,
             auto_sort=self.dir_card.auto_sort_enabled(),
@@ -617,9 +720,15 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
         )
         self.hide_result_banner()
+        self._exported = False
+        self._save_progress()
         self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…", action="export")
 
         def _on_ok(result: MakeDwgExportResult) -> None:
+            if result.ok:
+                self._exported = True
+                self._progress.pop(progress_key(req.job, req.step), None)
+                self.btn_restart.hide()
             self._set_busy(False, result.message or "导出完成")
             if not result.ok:
                 self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")

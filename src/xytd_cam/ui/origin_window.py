@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.modules.origin_common import copper_layers, plus_layers
 from .base_dialog import (
     BaseToolDialog, LayerSelectCard, LayerSelectRow, StatusBanner, ToggleOptionRow,
-    make_help_badge,
+    make_help_badge, progress_key, tool_progress,
 )
 from .contracts import OriginRequest
 from .origin_diagram import OriginDiagram
@@ -68,11 +68,14 @@ def _heading(text, help_text, warn=False):
 
 
 class OriginWindow(BaseToolDialog):
-    def __init__(self, service, context=None, parent=None, *, action):
+    def __init__(self, service, context=None, parent=None, *, action, progress=None):
         title, self._verb = _TITLES[action]
         super().__init__(title, parent, version=module_version(action))
         self.action = action
         self._service = service
+        self._progress = tool_progress(service, progress) if action == "prepare_origin" else {}
+        if context is None and self._progress:
+            context = service.load_context(resume_keys=tuple(self._progress))
         self._context = ctx = context or service.load_context()
         self._geometry = action in (*_STAGES, "prepare_origin")
         self._preview = None
@@ -109,7 +112,13 @@ class OriginWindow(BaseToolDialog):
             self._build_copy(row)
         else:
             self._build_layers(row)
-        root.addLayout(self._build_footer(self._verb, on_ok=self._execute))
+        footer = self._build_footer(self._verb, on_ok=self._execute)
+        self.btn_restart = None
+        if self._stages:
+            self.btn_restart = _button("重新开始", self._restart)
+            self.btn_restart.setToolTip("清除当前料号和 Step 的进度，重新检查全部步骤。已写入的图形不会撤销。")
+            footer.insertWidget(1, self.btn_restart)
+        root.addLayout(footer)
         self.status_label.setTextFormat(Qt.PlainText)
         self.bind_standard_shortcuts(on_confirm=self.btn_ok.click)
         self._populate(ctx)
@@ -222,13 +231,31 @@ class OriginWindow(BaseToolDialog):
         if not self._busy:
             self._blocked = True
             self._preview = None
-            self.reload_step_context(step, "读取料号…", self._populate)
+            self.reload_step_context(step, "读取料号…", self._populate, resume_keys=tuple(self._progress))
+
+    @property
+    def _progress_key(self):
+        return progress_key(self._context.job, self._context.step)
+
+    def _remember(self):
+        if not self._stages or self._blocked or not self._context.ready:
+            return
+        req = self._request()
+        if req.step == self._context.step and req.outline:
+            # 只保留选择和已完成的步骤。下次继续必须取得新的预览令牌和覆盖确认。
+            self._progress[self._progress_key] = replace(req, token="", confirmed=False)
+
+    def _restart(self):
+        if not self._busy and not self._blocked:
+            self._progress.pop(self._progress_key, None)
+            self._populate(self._context)
 
     def _populate(self, ctx):
         self._blocked = False
         self._completed = ()
         self._preview = None
         self._context = ctx
+        self._resuming = False
         job = f"JOB: {ctx.job.upper() or '—'}"
         self._header_job_badge.setTextFormat(Qt.PlainText)
         self._header_job_badge.setToolTip(job)
@@ -246,6 +273,18 @@ class OriginWindow(BaseToolDialog):
             if _OUTLINES.get(key) not in names:
                 _OUTLINES.pop(key, None)
             outline = _OUTLINES.get(key, ctx.outline)
+            if self._stages:
+                saved = self._progress.get(self._progress_key) if ctx.ready else None
+                if saved and saved.outline not in names:
+                    self._progress.pop(self._progress_key)
+                    self._refresh_notice = "上次使用的外形图层已不存在，请重新选择。"
+                    saved, outline = None, ""
+                if saved:
+                    self._resuming = True
+                    outline = saved.outline
+                    self._completed = saved.completed
+                for stage, toggle in self._stages.items():
+                    toggle.set_checked(saved is None or stage in saved.stages)
             with QSignalBlocker(self.outline_combo):
                 self.outline_combo.clear()
                 self.outline_combo.addItems(names)
@@ -273,7 +312,7 @@ class OriginWindow(BaseToolDialog):
             for field, name in ((self.source, ctx.step), (self.destination, ctx.target)):
                 field.setToolTip(name)
                 field.setText(field.fontMetrics().elidedText(name or "—", Qt.ElideMiddle, 180))
-        self._changed()
+        self._changed(loaded=True)
 
     def _toggle(self, name):
         row = self._rows[name]
@@ -287,6 +326,8 @@ class OriginWindow(BaseToolDialog):
 
     def _outline_changed(self, name):
         self.outline_combo.setToolTip(name)
+        self._completed = ()
+        self._resuming = False
         if name and self._context.ready:
             _OUTLINES[self._context.job, self._context.step] = name
         self._changed()
@@ -320,9 +361,12 @@ class OriginWindow(BaseToolDialog):
                 return "目标单片已存在或无效，禁止覆盖"
         return ""
 
-    def _changed(self, *_):
-        self._completed = ()
+    def _changed(self, *_, loaded=False):
         self._preview = None
+        if not loaded:
+            if self._completed and self._request().stages[:len(self._completed)] != self._completed:
+                self._completed = ()
+            self._remember()
         self._index = 0
         self._display(None)
         req = self._request()
@@ -337,13 +381,16 @@ class OriginWindow(BaseToolDialog):
             self._check(req)
 
     def _set_busy(self, busy, text):
-        self.set_busy_controls(busy, self.body, self.btn_refresh, self.btn_cancel)
+        self.set_busy_controls(busy, self.body, self.btn_refresh, self.btn_cancel, self.btn_restart)
         self.step_combo.setEnabled(not busy and self.action != "delete_plus_layers")
         self.status_label.setToolTip(text)
         self.status_label.setText(self.status_label.fontMetrics().elidedText(
             text.split("\n")[0], Qt.ElideRight, max(180, self.width() - 300)))
         req = self._request()
         ready = not busy and not self._reason(req)
+        if self.btn_restart is not None:
+            self.btn_restart.setVisible(bool(self._completed) or self._progress_key in self._progress)
+            self.btn_restart.setEnabled(not busy and not self._blocked)
         caption = self._verb
         if self.action == "delete_plus_layers":
             caption = f"删除 {len(req.layers)} 层"
@@ -354,8 +401,13 @@ class OriginWindow(BaseToolDialog):
                 caption = "重新检查"
             else:
                 caption = f"写回 {self._preview.added_pads} 个"
+        elif self._stages and req.completed and req.completed == req.stages and self._progress_key not in self._progress:
+            caption = "已完成"
+            ready = False
         elif self._geometry and (not self._preview or not self._preview.ok):
             caption = "重新检查并继续" if self._completed else "重新检查"
+        elif self._stages and (self._resuming or self._completed):
+            caption = "继续执行"
         self.btn_ok.setEnabled(bool(ready))
         self.btn_ok.setText("处理中…" if busy else caption)
 
@@ -445,8 +497,18 @@ class OriginWindow(BaseToolDialog):
             self._completed = result.completed
             self._preview = result
             self._index = 0
+            status = "已核对当前数据" if result.ok else "等待重新检查"
+            if self._stages:
+                pending = req.stages[len(self._completed):]
+                if result.ok and not pending:
+                    self._progress.pop(self._progress_key, None)
+                    status = "已完成"
+                elif self._progress_key in self._progress or not result.ok or result.issues:
+                    self._remember()
+                if self._resuming and pending:
+                    status = f"已恢复上次进度 · 待执行{_TITLES[pending[0]][0]}"
             self._display(result)
-            self._set_busy(False, "已核对当前数据" if result.ok else "等待重新检查")
+            self._set_busy(False, status)
             if immediate and result.ok:
                 self._write(self._request())
                 return
@@ -467,6 +529,9 @@ class OriginWindow(BaseToolDialog):
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
         request = replace(req, confirmed=needs_confirmation)
+        if self._stages:
+            self._remember()
+            self._preview = None
         self.exec_service("执行中…", lambda: self._service.run(request), self._finished)
 
     def _stale(self, result):
@@ -481,6 +546,12 @@ class OriginWindow(BaseToolDialog):
         self._index = 0
         self._preview = result if not result.ok else None
         self._completed = result.completed
+        if self._stages:
+            if result.ok:
+                self._progress.pop(self._progress_key, None)
+                self._resuming = False
+            else:
+                self._remember()
         self._display(result)
         if result.ok and self.action == "construct_pads":
             self.diff.setText(f"已写回 {result.added_pads} 个 PAD")

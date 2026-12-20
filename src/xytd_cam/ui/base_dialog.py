@@ -939,6 +939,17 @@ class ToggleOptionRow(QFrame):
         super().mousePressEvent(event)
 
 
+def tool_progress(service: Any, progress: Optional[dict]) -> dict:
+    """工作台注入工具专属进度，独立打开时仅在同一个服务实例内共享。"""
+    if progress is not None:
+        return progress
+    return getattr(service, "__dict__", {}).setdefault("_xytd_tool_progress", {})
+
+
+def progress_key(job: str, step: str) -> Tuple[str, str]:
+    return job.strip().casefold(), step.strip().casefold()
+
+
 class _AsyncTaskBridge(QObject):
     """跨线程将后台 RPC 任务结果安全派发回 Qt 主线程。"""
 
@@ -1042,6 +1053,8 @@ class BaseToolDialog(QDialog):
         step: Optional[str],
         message: str,
         on_loaded: Callable[[Any], None],
+        *,
+        resume_keys: Tuple[Tuple[str, str], ...] = (),
     ) -> None:
         prev_job = self._context.job
         prev_step = self.current_step()
@@ -1061,11 +1074,14 @@ class BaseToolDialog(QDialog):
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, f"刷新失败：{exc}")
 
-        self.run_async(
-            lambda: self._service.load_context(step) if step else self._service.load_context(),
-            on_success=_loaded,
-            on_error=_on_err,
-        )
+        def _load():
+            if step:
+                return self._service.load_context(step)
+            if resume_keys:
+                return self._service.load_context(resume_keys=resume_keys)
+            return self._service.load_context()
+
+        self.run_async(_load, on_success=_loaded, on_error=_on_err)
 
     def open_modeless(self) -> "BaseToolDialog":
         """以非模态独立顶层窗体打开，不阻塞侧栏与 Genesis 交互。"""

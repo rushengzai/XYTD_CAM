@@ -35,10 +35,11 @@ class OriginWindowTests(unittest.TestCase):
         self.service.preview.return_value = self.preview
         self.service.run.return_value = OriginResult(True, "完成")
         self.service.locate.return_value = OriginResult(True, "已定位")
+        self.progress = {}
         self.addCleanup(_OUTLINES.clear)
 
     def window(self, action):
-        window = OriginWindow(self.service, self.ctx, action=action)
+        window = OriginWindow(self.service, self.ctx, action=action, progress=self.progress)
         self.addCleanup(window.close)
         self.assertTrue(window.wait_for_idle())
         return window
@@ -148,6 +149,155 @@ class OriginWindowTests(unittest.TestCase):
         self.assertEqual(request.completed, ())
         self.assertEqual(request.stages, ("tidy_outline", "zero_point", "build_profile"))
         self.assertEqual(request.token, "replan")
+
+    def test_reopen_resumes_checked_stages_with_fresh_preview_and_confirmation(self):
+        window = self.window("prepare_origin")
+        window.outline_combo.setCurrentText("customer-outline")
+        self.assertTrue(window.wait_for_idle())
+        window._stages["build_profile"]._trigger_toggle()
+        self.assertTrue(window.wait_for_idle())
+        done = ("tidy_outline",)
+        self.service.run.return_value = OriginResult(False, "有缺口", token="old", completed=done)
+        self.click(window)
+        window.close()
+        _OUTLINES.clear()
+        saved = self.progress["job", "net"]
+        self.assertEqual((saved.completed, saved.token, saved.confirmed), (done, "", False))
+
+        self.service = Mock()
+        self.service.load_context.return_value = replace(self.ctx, job="JOB", step="net", steps=("net", "PCS"))
+        self.service.preview.return_value = replace(
+            self.preview, token="fresh", completed=done, requires_confirmation=True)
+        reopened = OriginWindow(self.service, action="prepare_origin", progress=self.progress)
+        self.addCleanup(reopened.close)
+        self.assertTrue(reopened.wait_for_idle())
+        self.service.load_context.assert_called_once_with(resume_keys=(("job", "net"),))
+        check = self.service.preview.call_args.args[0]
+        self.assertEqual((check.job, check.step, check.outline), ("JOB", "net", "customer-outline"))
+        self.assertEqual(check.stages, ("tidy_outline", "zero_point"))
+        self.assertEqual((check.completed, check.token, check.confirmed), (done, "", False))
+        self.assertFalse(reopened._stages["tidy_outline"].isEnabled())
+        self.assertIn("图形归零点", reopened.status_label.text())
+        self.assertEqual(reopened.btn_ok.text(), "继续执行")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.click(reopened)
+        self.service.run.assert_not_called()
+        self.service.run.return_value = OriginResult(True, "已完成", completed=check.stages)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.click(reopened)
+        self.service.run.assert_called_once_with(replace(check, token="fresh", confirmed=True))
+        self.assertEqual(self.progress, {})
+        self.assertFalse(reopened.btn_ok.isEnabled())
+
+    def test_step_switch_refresh_and_repair_update_only_the_matching_progress(self):
+        window = self.window("prepare_origin")
+        done = ("tidy_outline",)
+        self.service.run.return_value = OriginResult(False, "待修复", completed=done)
+        self.click(window)
+        self.service.load_context.return_value = replace(self.ctx, step="PCS")
+        window.step_combo.setCurrentText("PCS")
+        self.assertTrue(window.wait_for_idle())
+        self.assertEqual(self.service.preview.call_args.args[0].completed, ())
+        window._stages["zero_point"]._trigger_toggle()
+        self.assertTrue(window.wait_for_idle())
+        self.service.load_context.return_value = self.ctx
+        window.step_combo.setCurrentText("NET")
+        self.assertTrue(window.wait_for_idle())
+        # 后端发现修复后的线宽需要重新整理，退回的步骤也要记入下次进度。
+        self.assertEqual(self.service.preview.call_args.args[0].completed, done)
+        self.assertEqual(self.progress["job", "net"].completed, ())
+        self.assertTrue(window._stages["tidy_outline"].isEnabled())
+        self.assertTrue(window._stages["zero_point"].is_checked())
+        window.btn_refresh.click()
+        self.assertTrue(window.wait_for_idle())
+        self.assertEqual(self.service.preview.call_args.args[0].completed, ())
+        window.btn_restart.click()
+        self.assertTrue(window.wait_for_idle())
+        self.assertEqual(set(self.progress), {("job", "pcs")})
+        self.assertEqual(self.progress["job", "pcs"].stages, ("tidy_outline", "build_profile"))
+        self.ctx = replace(self.ctx, job="other", step="PCS")
+        self.assertTrue(self.window("prepare_origin")._stages["zero_point"].is_checked())
+        self.assertEqual(self.service.run.call_count, 1)
+
+    def test_missing_outline_does_not_apply_progress_to_another_layer(self):
+        window = self.window("prepare_origin")
+        window.outline_combo.setCurrentText("customer-outline")
+        self.assertTrue(window.wait_for_idle())
+        self.service.run.return_value = OriginResult(False, "待修复", completed=("tidy_outline",))
+        self.click(window)
+        window.close()
+        self.ctx = replace(self.ctx, layers=self.ctx.layers[:1])
+        self.service.preview.reset_mock()
+        reopened = self.window("prepare_origin")
+        self.service.preview.assert_not_called()
+        self.assertFalse(reopened.btn_ok.isEnabled())
+        self.assertIn("已不存在", reopened.banner.label.text())
+        self.assertEqual(self.progress, {})
+        reopened.outline_combo.setCurrentText("gko")
+        self.assertTrue(reopened.wait_for_idle())
+        self.assertEqual(self.service.preview.call_args.args[0].completed, ())
+
+    def test_stale_and_restart_require_fresh_checks_without_writing(self):
+        window = self.window("prepare_origin")
+        done = ("tidy_outline",)
+        self.service.run.return_value = OriginResult(False, "待修复", completed=done)
+        self.click(window)
+        window.close()
+        self.service.preview.return_value = OriginResult(False, "已变化", stale=True)
+        reopened = self.window("prepare_origin")
+        self.assertIn("已变化", reopened.banner.label.text())
+        self.assertEqual(self.progress["job", "net"].completed, done)
+        self.assertEqual(reopened._request().token, "")
+        self.service.preview.return_value = replace(self.preview, token="new")
+        reopened.btn_restart.click()
+        self.assertTrue(reopened.wait_for_idle())
+        self.assertEqual(self.progress, {})
+        self.assertEqual(self.service.preview.call_args.args[0].completed, ())
+        self.assertEqual(reopened._request().token, "new")
+        self.assertEqual(self.service.run.call_count, 1)
+
+    def test_conflicting_active_step_waits_for_manual_selection_before_restore(self):
+        self.service.preview.return_value = OriginResult(False, "选区无效")
+        window = self.window("prepare_origin")
+        window._stages["zero_point"]._trigger_toggle()
+        self.assertTrue(window.wait_for_idle())
+        window.close()
+        self.ctx = replace(self.ctx, step="", error_message="请选择要处理的 Step。")
+        self.service.preview.reset_mock()
+        reopened = self.window("prepare_origin")
+        self.service.preview.assert_not_called()
+        self.assertEqual(reopened.current_step(), "")
+        self.assertFalse(reopened.btn_ok.isEnabled())
+        self.service.preview.return_value = self.preview
+        reopened.step_combo.setCurrentText("NET")
+        self.assertTrue(reopened.wait_for_idle())
+        check = self.service.preview.call_args.args[0]
+        self.assertEqual(check.stages, ("tidy_outline", "build_profile"))
+        self.assertEqual(check.completed, ())
+        self.assertIn("已恢复", reopened.status_label.text())
+        self.service.run.assert_not_called()
+
+    def test_resume_controls_fit_both_themes_at_minimum_width(self):
+        self.addCleanup(set_active_theme, get_active_theme())
+        done = ("tidy_outline", "zero_point")
+        window = self.window("prepare_origin")
+        self.service.run.return_value = OriginResult(False, "建立失败", completed=done)
+        self.click(window)
+        window.close()
+        self.service.preview.return_value = replace(self.preview, completed=done)
+        for theme in ("light", "dark"):
+            set_active_theme(theme)
+            reopened = self.window("prepare_origin")
+            reopened.setStyleSheet(build_app_stylesheet(theme=theme))
+            reopened.resize(680, reopened.height())
+            reopened.show()
+            self.app.processEvents()
+            self.assertEqual(reopened.width(), 680)
+            self.assertIn("建立 Profile", reopened.status_label.text())
+            for widget in (reopened.btn_restart, reopened.btn_ok, reopened.status_label):
+                self.assertTrue(widget.isVisible())
+                self.assertGreaterEqual(widget.width(), widget.fontMetrics().horizontalAdvance(widget.text()))
+            reopened.close()
 
     def test_failed_locate_requires_fresh_preview(self):
         self.service.preview.return_value = replace(self.preview, issues=("缺口",), points=((1, 2),))

@@ -259,6 +259,15 @@ theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
    XYTD_CAM_Setup_V2.82.exe --silent --install-dir D:/XYTD_CAM --genesis-dir C:/genesis
    ```
 
+### 误关页面后继续
+
+保持工作台打开，回到同一料号、同一 Step 后重开工具。工作台按工具、料号和 Step 分别记住未完成的进度。重开不会自动执行剩余步骤。
+
+- **一键整理原稿**会恢复外形图层和勾选步骤，重新检查当前图形、选区和 Profile。复核仍有效的步骤显示「已完成」。修复后如果线宽等条件已变，会重新开放需要返工的步骤。核对预览后点击「继续执行」。当前 Step 与有进度的默认原稿 Step 不同时，在顶栏选择要处理的 Step。
+- **跑单体图**会恢复选层与图框设置。已生成且目标层仍在时可直接「导出为 DWG」，保留在 Genesis 中的手动微调。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)。
+
+「重新开始」只放弃当前工具、料号和 Step 的进度，不撤销已经写入 Genesis 的内容。整理成功或单体图导出成功后自动清除该项进度。退出工作台会清除全部未完成进度。
+
 ### 日志与故障排查路径
 - **程序运行日志**：`<安装目录>\logs\xytd_cam_YYYYMMDD.log`（或开发环境 `D:\XYTD_CAM\dist\XYTD_Runner\logs\`）
 - **Genesis 实时指令日志**：`C:\tmp\log-genflex*`、`C:\genesis\logs\GFX.*`

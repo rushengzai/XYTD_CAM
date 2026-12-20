@@ -267,6 +267,29 @@ class Workflow(unittest.TestCase):
         self.assertTrue(result.ok, result)
         return service, replace(request, token=result.token)
 
+    def test_pending_origin_uses_active_step_and_never_switches_to_old_progress(self):
+        service = OriginGeometryService(self.client, action="prepare_origin")
+        self.client.list_steps = lambda job: ("orig", "Custom")
+        self.client.get_active_context = lambda *, live: ("Job", "CUSTOM") if live else ("other", "orig")
+        self.assertEqual(service.load_context().step, "orig")
+        self.assertEqual(service.load_context(resume_keys=(("job", "custom"),)).step, "Custom")
+        self.assertEqual(service.load_context(resume_keys=(("other", "orig"),)).step, "orig")
+        pending = (("job", "orig"),)
+        context = service.load_context(resume_keys=pending)
+        self.assertFalse(context.ready)
+        self.assertEqual(context.step, "")
+        self.assertEqual(service.load_context("orig", resume_keys=pending).step, "orig")
+
+    def test_failed_context_recheck_keeps_progress_without_authorizing_write(self):
+        service = OriginGeometryService(self.client, action="prepare_origin")
+        request = OriginRequest("job", "orig", "prepare_origin", outline="gko", completed=("tidy_outline",))
+        self.client.get_active_context = lambda **_: ("other", "orig")
+        result = service.preview(request)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.completed, request.completed)
+        self.assertFalse(result.token)
+        self.assertFalse(self.client.moves)
+
     def test_pipeline(self):
         service, req = self.prepare("prepare_origin")
         result = service.run(req)

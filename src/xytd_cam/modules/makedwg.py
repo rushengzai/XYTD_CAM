@@ -273,19 +273,37 @@ class MakeDwgService:
         self._step = step
         self._pid = os.getpid() if pid is None else pid
 
-    def load_context(self) -> MakeDwgContext:
+    def load_context(self, *, resume_keys=()) -> MakeDwgContext:
         client = self._client
-        job, step = client.resolve_context(
-            self._job, self._step,
-            error_message="未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。",
-        )
-        client.checked_com("delete_unused_sym", job=job)
+        if resume_keys and self._job is None and self._step is None:
+            # 恢复时只读当前编辑器，避免环境变量或历史日志将进度指向旧页面。
+            job, step = client.get_active_context(live=True)
+        else:
+            job, step = client.resolve_context(
+                self._job, self._step,
+                error_message="未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。",
+            )
+        if not resume_keys:
+            client.checked_com("delete_unused_sym", job=job)
         layers = client.list_layers(job)
-        if not any(layer.name == "gko" for layer in layers):
+        # gko 用于生成，已有画布的导出不依赖原始外形层。生成前 run 仍逐项检查。
+        names = {layer.name for layer in layers}
+        resuming = (job.strip().casefold(), step.strip().casefold()) in resume_keys
+        if "gko" not in names and not (resuming and any(
+                name.casefold() == f"{step}-dwg".casefold() for name in names)):
             raise RuntimeError("当前 STEP 缺少外形层 gko，无法生成单体图。")
-        _, steps = GenesisClient.resolve_step_context(self._client, job, step)
+        resolved, steps = GenesisClient.resolve_step_context(self._client, job, step)
+        if resume_keys:
+            step = resolved
         return MakeDwgContext(job, step, layers, steps)
 
+
+    def _check_job(self, job: str) -> None:
+        # 工作台允许手动指定同料号的其它 Step，但失去当前料号后不能再写旧图。
+        if self._job is None and self._step is None:
+            active_job, _ = self._client.get_active_context(live=True)
+            if active_job.casefold() != job.casefold():
+                raise RuntimeError("活动料号已切换，请刷新后再操作。")
 
     def _create(self, layer: str) -> None:
         self._client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
@@ -449,6 +467,7 @@ class MakeDwgService:
             if {output, *incomplete_layers}.intersection(request.selected_layers):
                 return MakeDwgResult(False, output_layer=output, message="所选图层与输出层或临时层重名。")
             config = (request.frame_config or load_makedwg_frame_config()) if request.add_frame else None
+            self._check_job(request.job)
             client.open_step(request.job, request.step)
             with client.metric_units(cleanup_errors):
                 self._clear()
@@ -502,7 +521,16 @@ class MakeDwgService:
                 return MakeDwgExportResult(False, message=f"工单 {job} 中不存在 Step {step}。")
             if layer not in {meta.name for meta in client.list_layers(job)}:
                 return MakeDwgExportResult(False, message=f"Step {step} 缺少单体图层：{layer}")
+            # 矩阵只证明料号有同名层。微调后可继续导出，但禁止导出已清空的 Step 图层。
+            histogram = client.do_info(f"-t layer -e {job}/{step}/{layer} -d FEAT_HIST", units="mm")
+            try:
+                count = int(histogram["gFEAT_HISTtotal"])
+            except (KeyError, TypeError, ValueError):
+                return MakeDwgExportResult(False, message=f"无法核实 {step} 的 {layer} 图元数量，请刷新后重试。")
+            if count <= 0:
+                return MakeDwgExportResult(False, message=f"Step {step} 的 {layer} 为空，请检查或重新生成单体图。")
 
+            self._check_job(job)
             client.open_step(job, step)
             with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
                 com = client.checked_com

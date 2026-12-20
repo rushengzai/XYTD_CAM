@@ -43,6 +43,7 @@ class FakeGenesis(GenesisClient):
         self.errors = {}
         self.export_names = ()
         self.export_data = {}
+        self.drawing_features = "5"
         self.list_steps_error = None
         self.input_params = {}
         self.input_dxf = None
@@ -107,6 +108,8 @@ class FakeGenesis(GenesisClient):
         layer = entity.split("/")[-1]
         if field == "ROW":
             return dict(self.matrix, gROWname=self.matrix["gROWname"] + sorted(self.special_layers))
+        if field == "FEAT_HIST":
+            return {"gFEAT_HISTtotal": self.drawing_features}
         if field == "LIMITS":
             if layer == "42gko":
                 return self.outline
@@ -247,6 +250,54 @@ class MakeDwgTests(unittest.TestCase):
                 self.assertEqual(self.cam.params("open_entity"), [])
                 self.assertEqual(self.cam.params("output"), [])
                 staging.assert_not_called()
+
+    def test_export_checks_step_content_even_if_matrix_has_the_drawing(self):
+        self.cam.special_layers.add("edit-dwg")
+        self.cam.drawing_features = "0"
+        with patch("xytd_cam.modules.makedwg.run_staged_export") as staging:
+            result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "edit-dwg", "output"))
+        self.assertFalse(result.ok)
+        self.assertIn("为空", result.message)
+        self.assertIn(("-t layer -e JobX/edit/edit-dwg -d FEAT_HIST", "mm"), self.cam.params("info"))
+        self.assertFalse(self.cam.params("open_entity"))
+        staging.assert_not_called()
+
+    def test_resume_uses_live_editor_instead_of_stale_environment_without_cleanup(self):
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("JobX", "SET")
+        with patch.dict(os.environ, {"JOB": "other", "STEP": "edit"}):
+            ctx = MakeDwgService(self.cam).load_context(resume_keys=(("other", "edit"),))
+        self.assertEqual((ctx.job, ctx.step), ("JobX", "set"))
+        self.cam.get_active_context.assert_called_once_with(live=True)
+        self.assertFalse(self.cam.params("delete_unused_sym"))
+
+    def test_resume_existing_drawing_without_outline_never_regenerates_it(self):
+        self.cam.special_layers = {"edit-dwg"}
+        ctx = self.service.load_context(resume_keys=(("jobx", "edit"),))
+        self.assertIn("edit-dwg", [layer.name for layer in ctx.layers])
+        with self.assertRaisesRegex(RuntimeError, "gko"):
+            self.service.load_context(resume_keys=(("jobx", "set"),))
+        self.assertFalse(self.generate("a").ok)
+        self.assertFalse(self.cam.params("delete_layer"))
+        self.cam.drawing_features = None
+        result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "edit-dwg", "output"))
+        self.assertFalse(result.ok)
+        self.assertIn("无法核实", result.message)
+        self.assertFalse(self.cam.params("output"))
+
+    def test_active_job_switch_blocks_both_generation_and_export(self):
+        self.cam.special_layers.add("edit-dwg")
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("AnotherJob", "edit")
+        service = MakeDwgService(self.cam)
+        generated = service.run(MakeDwgRequest("JobX", "edit", ("a",)))
+        exported = service.export_dwg(MakeDwgExportRequest("JobX", "edit", "edit-dwg", "output"))
+        for result in (generated, exported):
+            self.assertFalse(result.ok)
+            self.assertIn("活动料号已切换", result.message)
+        self.assertFalse(self.cam.params("open_entity"))
+        self.assertFalse(self.cam.params("delete_layer"))
+        self.assertFalse(self.cam.params("output"))
 
     def test_context_contract_order_and_matrix_defaults(self):
         self.assertIs(TOOL_SPECS["makedwg"].service, type(self.service))

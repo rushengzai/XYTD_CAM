@@ -74,8 +74,9 @@ class OriginGeometryService:
         self.notes = []
         self.keep = set()
 
-    def load_context(self, step=None):
-        return load_origin_context(self.client, self.job, self.step, step, self.action)
+    def load_context(self, step=None, *, resume_keys=()):
+        return load_origin_context(self.client, self.job, self.step, step, self.action,
+                                   resume_keys=resume_keys)
 
     def preview(self, request):
         return self._dispatch(request, "preview")
@@ -96,7 +97,7 @@ class OriginGeometryService:
                 try:
                     ctx = validate_origin(self.client, r)
                 except ValueError as exc:
-                    return OriginResult(False, str(exc), stale=mode != "preview")
+                    return OriginResult(False, str(exc), completed=tuple(done), stale=mode != "preview")
                 if not r.outline or r.outline not in [item.name for item in ctx.layers]:
                     raise ValueError("请重新指定有效的外形层")
                 self.base = f"{r.job}/{r.step}"
@@ -169,7 +170,8 @@ class OriginGeometryService:
         target, issues = outer_profile(edges, selection if use_frame else ())
         done = list(r.completed)
         if "zero_point" in done and (not target or not _at_origin(target)):
-            raise RuntimeError("上次归零的基准选区已变化，请重新选择已归零的外框。需要重新归零时请先刷新。")
+            retry = "点击「重新开始」" if r.action == "prepare_origin" else "先刷新"
+            raise RuntimeError(f"上次归零的基准选区已变化，请重新选择已归零的外框。需要重新归零时请{retry}。")
         tidy = _is_tidy(raw, edges)
         if "tidy_outline" in done and not tidy:
             done = done[:done.index("tidy_outline")]

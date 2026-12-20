@@ -405,6 +405,8 @@ class DockWindow(QWidget):
         self._launching = False
         self._loading_tools: Set[str] = set()
         self._open_windows: Dict[str, Any] = {}
+        # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
+        self._tool_progress = {"prepare_origin": {}, "makedwg": {}}
         self._closed = False
         self._brought_once = False
         self._last_connected = False
@@ -877,6 +879,7 @@ class DockWindow(QWidget):
         self._loading_tools.add(tool.tool_id)
         self._launching = bool(self._loading_tools)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
+        resume_keys = tuple(self._tool_progress.get(tool.tool_id, ()))
 
         def worker() -> None:
             try:
@@ -889,6 +892,8 @@ class DockWindow(QWidget):
                         context = service.load_context()
                         if not getattr(context, "missing_layers", ()):
                             res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                elif resume_keys:
+                    context = service.load_context(resume_keys=resume_keys)
                 else:
                     context = service.load_context()
                 if tool.tool_id == "select_pad":
@@ -936,6 +941,8 @@ class DockWindow(QWidget):
 
         try:
             options = {}
+            if tool_id in self._tool_progress:
+                options["progress"] = self._tool_progress[tool_id]
             if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
                 options["action"] = tool_id
             elif tool_id == "analyze_width_spacing":
@@ -1195,6 +1202,8 @@ class DockWindow(QWidget):
             except RuntimeError:
                 pass
         self._open_windows.clear()
+        for progress in self._tool_progress.values():
+            progress.clear()
         if hasattr(self, "_liquid_controller"):
             self._liquid_controller.cleanup()
         super().closeEvent(event)

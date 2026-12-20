@@ -116,10 +116,14 @@ __all__ = [
 class _PreviewMockService:
     """无 Genesis 环境下的跑单体图预览服务。"""
 
-    def load_context(self) -> MakeDwgContext:
+    def __init__(self):
+        self._step = "edit"
+        self._outputs = set()
+
+    def load_context(self, *, resume_keys=()) -> MakeDwgContext:
         return MakeDwgContext(
             job="XYTD-2026-0088",
-            step="edit",
+            step=self._step,
             layers=(
                 LayerMeta("gbl", "board", "signal", "bottom"),
                 LayerMeta("steel", "misc", "document", "none"),
@@ -139,11 +143,14 @@ class _PreviewMockService:
                 LayerMeta("ly1", "board", "solder_mask", "top"),
                 LayerMeta("ym-1", "board", "solder_mask", "top"),
                 LayerMeta("fr4-b", "misc", "signal", "bottom"),
+                *(LayerMeta(name, "misc", "signal") for name in sorted(self._outputs)),
             ),
             steps=("orig", "edit", "set", "pnl"),
         )
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
+        self._step = request.step
+        self._outputs.add(f"{request.step}-dwg")
         return MakeDwgResult(
             ok=True,
             output_layer=f"{request.step}-dwg",
@@ -990,23 +997,26 @@ class _PreviewRecorderService:
 class _PreviewOriginService:
     def __init__(self, action):
         self.action = action
+        self._step = "orig"
 
-    def load_context(self, step=None):
+    def load_context(self, step=None, *, resume_keys=()):
         layers = (
             LayerMeta("gko"), LayerMeta("top.art", "board", "signal", "top"),
             LayerMeta("inner", "board", "mixed", "inner"),
             LayerMeta("bottom.art", "board", "signal", "bottom"),
             LayerMeta("gko+++"), LayerMeta("top+++"),
         )
-        return OriginContext("2P43217A0", step or "orig", ("orig", "set", "pnl"), layers,
+        return OriginContext("2P43217A0", step or self._step, ("orig", "set", "pnl"), layers,
                              "gko", "edit", False, "top.art")
 
     def preview(self, request):
+        self._step = request.step
         points = ((12., 8.), (76., 8.), (76., 28.), (56., 28.), (56., 48.), (12., 48.), (12., 8.))
         shape = tuple((*p, *q) for p, q in zip(points, points[1:]))
         stages = request.stages or (self.action,)
-        offset = "zero_point" in stages
+        offset = "zero_point" in stages and "zero_point" not in request.completed
         return OriginResult(True, "离线预览", token="preview", segments=shape,
+                            completed=request.completed,
                             dx=-12. if offset else 0., dy=-8. if offset else 0.)
 
     def run(self, request):
@@ -1019,6 +1029,10 @@ class _PreviewOriginService:
 
 class _PreviewDockService:
     """离线预览模式使用的模拟服务，直接复用后端 TOOLS 单一真源目录。"""
+
+    def __init__(self):
+        self._dwg = _PreviewMockService()
+        self._origin = _PreviewOriginService("prepare_origin")
 
     def list_tools(self) -> Tuple[DockToolItem, ...]:
         return TOOLS
@@ -1034,11 +1048,14 @@ class _PreviewDockService:
         )
 
     def create_tool_service(self, tool_id: str) -> object:
+        if tool_id == "prepare_origin":
+            return self._origin
+        if tool_id == "makedwg":
+            return self._dwg
         if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
             return _PreviewOriginService(tool_id)
         services = {
             "analyze_width_spacing": lambda: _PreviewLineCheckService("orig"),
-            "makedwg": _PreviewMockService,
             "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
             "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),
             "output_tgz": _PreviewOutputTgzService,
