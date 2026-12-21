@@ -1822,10 +1822,17 @@ class UiSmokeTests(unittest.TestCase):
                 dialog.close()
 
     def test_dock_group_counts_and_order(self):
-        from PyQt5.QtWidgets import QLabel
+        from PyQt5.QtCore import QEvent
 
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         widget = dock.widget
+
+        # tearDown 关闭侧栏后，在 Qt 事件循环退出前释放搜索控件和分组动画。
+        def dispose_dock():
+            widget.deleteLater()
+            self._app.sendPostedEvents(widget, QEvent.DeferredDelete)
+
+        self.addCleanup(dispose_dock)
         self.assertEqual(list(widget._group_sections),
                          ["原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"])
 
@@ -1835,13 +1842,18 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(origin["buttons"][-1][0].name, "拷贝单片")
         self.assertFalse(origin["card"].isHidden())
 
-        # 「钻孔处理」已接入槽孔+2、删除重孔与钻孔三件套
+        # 孔径、孔距和补整共用一个入口。
         drill = widget._group_sections["钻孔处理"]
         self.assertEqual(
             [button[0].name for button in drill["buttons"]],
-            ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔检查与补整"],
+            ["槽孔+2", "删除重孔", "钻孔检查与补整"],
         )
-        self.assertEqual(drill["count_lbl"].text(), "4")
+        self.assertEqual(drill["count_lbl"].text(), "3")
+        for term in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔"):
+            widget.search_input.setText(term)
+            widget._filter_groups()
+            self.assertEqual([tool.tool_id for tool, button in drill["buttons"] if not button.isHidden()],
+                             ["drill_resize"])
 
         # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
         widget.search_input.setText("tgz")

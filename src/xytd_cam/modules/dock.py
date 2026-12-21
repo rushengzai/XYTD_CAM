@@ -119,16 +119,11 @@ TOOLS = (
         enabled=True, badge=module_version("delete_dup_hole"),
     ),
     DockToolItem(
-        tool_id="drill_big_small", name="检测最大孔和最小孔", group="钻孔处理",
-        keywords=("drill", "big", "small", "diameter", "最大孔", "最小孔", "孔径", "检测最大孔", "最大最小孔"),
-        description="读取所选钻孔层本层刀具表，统计实际在用钻孔刀（count>0）的最大与最小孔径（mm）",
-        enabled=True, badge=module_version("drill_big_small"),
-    ),
-    DockToolItem(
         tool_id="drill_resize", name="钻孔检查与补整", group="钻孔处理",
         keywords=("drill", "resize", "compensate", "analysis", "spacing", "check", "钻孔补整", "钻孔补偿",
-                  "钻孔分析检查", "孔距", "最小孔距", "取整", "0.05"),
-        description="先检查孔距，按 0.05 mm 就近取整圆孔刀，跳过间距不足的刀具",
+                  "钻孔分析检查", "孔距", "最小孔距", "取整", "0.05", "big", "small", "diameter",
+                  "最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "最大最小孔"),
+        description="查看最大、最小孔径和孔距，按 0.05 mm 就近取整圆孔刀，跳过间距不足的刀具",
         enabled=True, badge=module_version("drill_resize"),
     ),
     DockToolItem(

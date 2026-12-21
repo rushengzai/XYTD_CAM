@@ -6,7 +6,9 @@ import logging
 from dataclasses import replace
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
+from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_analysis import DrillAnalysisService
+from xytd_cam.modules.drill_big_small import holes_in_layer
 from xytd_cam.modules.drill_clearance import (
     GRID as COMPENSATION_GRID_UM, clearances, compensated_size, needs_compensation, parse_holes, select_safe,
     write_order,
@@ -92,7 +94,7 @@ class DrillResizeService(DrillTableService):
                     error_message=f"工单 {job} 中不存在 Step {requested}。",
                 )
             step_hint = target
-            return self._inspect(job, target, steps)[0]
+            return self._inspect(job, target, steps, include_diameters=True)[0]
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
             logger.exception("读取钻孔检查上下文失败")
             return DrillResizeContext(job, step_hint, error_message=str(exc))
@@ -101,10 +103,42 @@ class DrillResizeService(DrillTableService):
         text = self._client.do_info_text(f"-t layer -e {job}/{step}/{layer} -d FEATURES", units="mm")
         return parse_holes(layer, rows, text)
 
-    def _inspect(self, job, target, steps):
+    def _with_diameters(self, context, rows_by_layer, matrix=None):
+        """仅供界面加载。复用板内读数，其他钻孔层不进入写入快照和选刀范围。"""
+        job, step = context.job, context.step
+        diameters = []
+        try:
+            if matrix is None:
+                # 孔距检查未通过时，只在同一活动工单、Step 下独立读取刀径。
+                require_active(self._client, job, step)
+                matrix = self._client.list_layers(job, strict_types=True)
+            for name in drill_layers(matrix):
+                rows = rows_by_layer.get(name)
+                if rows is None and name not in context.unread_layers:
+                    try:
+                        rows = self._read_rows(job, step, name)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        logger.warning("统计孔径读取 %s/%s/%s 失败：%s", job, step, name, exc)
+                values = None if rows is None else tuple(
+                    (number, size) for _, number, _, size in holes_in_layer(name, rows)
+                )
+                diameters.append((name, values))
+            if not context.ready or len(diameters) != len(rows_by_layer):
+                require_active(self._client, job, step)
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
+            logger.exception("未能确认 %s/%s 的孔径统计", job, step)
+            if context.ready:
+                # 单层读取失败已单独记录。会话中断或编辑页已切换时，原检查快照失效。
+                return replace(context, snapshot="", error_message=f"请核对工单和 Step 后刷新：{exc}")
+            return context
+        return replace(context, diameters=tuple(diameters))
+
+    def _inspect(self, job, target, steps, *, include_diameters=False):
         analysis = DrillAnalysisService(self._client).run(DrillAnalysisRequest(job, target))
         context = DrillResizeContext(job, target, steps, analysis=analysis)
         if not analysis.ok or analysis.incomplete:
+            if include_diameters:
+                context = self._with_diameters(context, {})
             return replace(context, error_message=analysis.message or "检查不完整，请刷新。"), {}, {}
         require_active(self._client, job, target)
         matrix = self._client.list_layers(job, strict_metadata=True)
@@ -153,6 +187,8 @@ class DrillResizeService(DrillTableService):
             context = replace(context, clearances=edges, counts=counts, snapshot=snapshot)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
             context = replace(context, error_message=str(exc), snapshot="")
+        if include_diameters:
+            context = self._with_diameters(context, rows_by_layer, matrix)
         return context, rows_by_layer, geometry
 
     # ---------- 写入 ----------

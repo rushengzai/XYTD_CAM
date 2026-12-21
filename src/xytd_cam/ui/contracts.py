@@ -346,6 +346,8 @@ DrillResizeContext = _record("DrillResizeContext",
     ("clearances", "Tuple[DrillClearance, ...]", ()),
     ("counts", "Tuple[Tuple[str, int, int], ...]", ()),
     ("snapshot", str, ""),
+    # 只读统计按矩阵层序保存实际在用的 (刀号, 刀径 µm)。None 表示读表失败，空元组表示空层。
+    ("diameters", "Tuple[Tuple[str, Optional[Tuple[Tuple[int, int], ...]]], ...]", ()),
     ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message
                                      and self.snapshot and not self.unread_layers and self.analysis
                                      and self.analysis.ok and not self.analysis.incomplete)),
@@ -677,7 +679,6 @@ TOOL_SPECS = {
     "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
-    "drill_big_small": ToolSpec("xytd_cam.modules.drill_big_small", "DrillBigSmallService", _RUN_ACTIONS),
     "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results")),

@@ -1183,7 +1183,6 @@ class _PreviewDockService:
             "gold_area": _PreviewGoldAreaService,
             "slot_add_one": _PreviewSlotAddOneService,
             "delete_dup_hole": _PreviewDeleteDupHoleService,
-            "drill_big_small": _PreviewDrillBigSmallService,
             "drill_resize": _PreviewDrillResizeService,
             "line_check": _PreviewLineCheckService,
             "netlist_compare": _PreviewNetlistCompareService,
@@ -1290,6 +1289,8 @@ class _PreviewDrillResizeService:
             tables,
             analysis=_PreviewDrillAnalysisService().run(DrillAnalysisRequest("2P43217A0", step or "edit")),
             snapshot="preview",
+            diameters=tuple((name, tuple((t.number, t.drill_size_um) for t in tools if t.drill_size_um > 0))
+                            for name, tools in tables),
         )
 
     def load_tools(self, _job: str, _step: str, layer: str) -> Tuple[SlotTool, ...]:

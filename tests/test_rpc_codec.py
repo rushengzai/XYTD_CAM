@@ -97,6 +97,7 @@ class RpcCodecTests(unittest.TestCase):
             dto.DrillResizeContext(job, step, (step,), (dto.DrillResizeLayerInfo("drl", 3, 2),), (("drl", (slot_tool,)),),
                                    analysis=dto.DrillAnalysisResult(True, step), snapshot="snap",
                                    counts=(("drl", 3, 8),),
+                                   diameters=(("drl", ((3, 300),)), ("aux", None), ("empty", ())),
                                    clearances=(dto.DrillClearance(("drl", 3), ("drl", 7), 102.5, "x=1"),)),
             dto.DrillResizePick("drl", 3),
             dto.DrillResizeRequest(job, step, (dto.DrillResizePick("drl", 3),)),

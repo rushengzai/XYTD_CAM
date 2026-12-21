@@ -16,7 +16,6 @@ from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.char_edit import CharEditService
 from xytd_cam.modules.copper_script import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
-from xytd_cam.modules.drill_big_small import DrillBigSmallService
 from xytd_cam.modules.drill_resize import DrillResizeService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
@@ -161,8 +160,6 @@ class RunnerTests(unittest.TestCase):
               "apply": (dto.SlotAddOneRequest(job, step, ("f01",)),)}),
             ("delete_dup_hole", DeleteDupHoleService, "",
              dto.DeleteDupHoleRequest(job, step, ("f01",)), {}),
-            ("drill_big_small", DrillBigSmallService, "",
-             dto.DrillBigSmallRequest(job, step, ("f01",)), {}),
             ("drill_resize", DrillResizeService, "", None,
              {"load_tools": (job, step, "f01"),
               "apply": (dto.DrillResizeRequest(job, step, (dto.DrillResizePick("f01", 1),)),)}),
@@ -264,6 +261,7 @@ class RunnerTests(unittest.TestCase):
     def test_unknown_tools_and_actions_are_rejected_before_starting_genesis(self):
         for tool_id, action, message in (
             ("recorder", "load_context", "未知的 RPC 工具"),
+            ("drill_big_small", "run", "未知的 RPC 工具"),
             ("makedwg", "__getattribute__", "不支持 RPC 动作"),
             ("endhole", "run", "不支持 RPC 动作"),
             ("output_dxf", "export_dwg", "不支持 RPC 动作"),

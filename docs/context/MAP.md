@@ -8,7 +8,7 @@
 | --- | --- |
 | 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py) |
 | 工艺执行 | [app_runner.py](../../src/xytd_cam/app_runner.py) 分派请求。[modules](../../src/xytd_cam/modules/) 放业务服务，[core](../../src/xytd_cam/core/) 放宿主、通信和输出等共用逻辑。[ui/contracts.py](../../src/xytd_cam/ui/contracts.py) 定义交互数据。 |
-| 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与[钻孔检查与补整](../../specs/drill_resize.md)分别生成计划，最大最小孔只读本层表。线检只使用汇总解析，汇总行号不能写回。 |
+| 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与[钻孔检查与补整](../../specs/drill_resize.md)分别生成计划。补整窗口内的[最大最小孔](../../specs/drill_big_small.md)只读全部钻孔层。线检只使用汇总解析，汇总行号不能写回。 |
 | 铜皮写回 | [copper_common.py](../../src/xytd_cam/modules/copper_common.py) 校验层和作用域。[copper_writeback.py](../../src/xytd_cam/modules/copper_writeback.py) 核对选区、快照及产物。[互转](../../src/xytd_cam/modules/copper_mesh.py) 与[圆滑](../../src/xytd_cam/modules/copper_smooth.py) 各自管理加工和备份。 |
 | 安装与采集 | [安装入口](../../src/xytd_cam/app_installer.py) → [安装服务](../../src/xytd_cam/modules/installer.py) · [采集入口](../../src/xytd_cam/app_recorder.py) → [日志采集与导出](../../src/xytd_cam/modules/recorder.py) |
 | 行为与验证 | [规格](../../specs/) 按功能组织。[tests](../../tests/) 按模块或场景组织。原稿几何、图层操作和界面分别查 `test_origin_geometry`、`test_origin_operations`、`test_origin_ui`。 |

@@ -25,7 +25,7 @@ class DockTests(unittest.TestCase):
                          ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "makedwg_smt", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_pnl", "fengbian_set", "align_frame", "add_mark_smt", "endhole", "gold_area",
-                          "slot_add_one", "delete_dup_hole", "drill_big_small", "drill_resize",
+                          "slot_add_one", "delete_dup_hole", "drill_resize",
                           "line_check", "netlist_compare",
                           "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
                           "fill_gap", "teardrop", "chamfer", "smooth_copper", "char_edit"])
@@ -84,12 +84,11 @@ class DockTests(unittest.TestCase):
                          ("删除重孔", "钻孔处理", module_version("delete_dup_hole")))
         self.assertIn("重复孔", dup.keywords)
         self.assertIn("DFM", dup.description)
-        for tool_id, name in (
-            ("drill_big_small", "检测最大孔和最小孔"),
-            ("drill_resize", "钻孔检查与补整"),
-        ):
-            item = next(tool for tool in tools if tool.tool_id == tool_id)
-            self.assertEqual((item.name, item.group, item.badge), (name, "钻孔处理", module_version(tool_id)))
+        resize = next(tool for tool in tools if tool.tool_id == "drill_resize")
+        self.assertEqual((resize.name, resize.group, resize.badge),
+                         ("钻孔检查与补整", "钻孔处理", module_version("drill_resize")))
+        for keyword in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "孔距"):
+            self.assertIn(keyword, resize.keywords)
         for tool in tools:
             if tool.tool_id.startswith("fengbian_"):
                 self.assertIn("自动封边", tool.description)
@@ -105,7 +104,7 @@ class DockTests(unittest.TestCase):
                 "单只处理": ["跑单体图", "跑贴片图", "批量拉边", "线宽线距检查", "网络对比",
                              "线性铜皮分离", "Surface铜皮分离", "铜皮转网格", "网格转铜皮", "快速填充网络间隙",
                              "加泪滴", "倒角", "圆滑铜皮", "字符编辑"],
-                "钻孔处理": ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔检查与补整"],
+                "钻孔处理": ["槽孔+2", "删除重孔", "钻孔检查与补整"],
                 "SET处理": ["SET封边", "加 MARK/SMT"],
                 "PNL处理": ["PNL封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
                 "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],
@@ -192,7 +191,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 37)
+        self.assertEqual(len(tools), 36)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

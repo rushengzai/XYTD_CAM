@@ -11,7 +11,9 @@ from PyQt5.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -35,6 +37,7 @@ from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
     StatusBanner,
+    _ElidedStatusLabel,
     make_help_badge,
     repolish,
 )
@@ -86,6 +89,10 @@ class _ToolIndex:
         self.needs = {layer: _need_numbers(tools) for layer, tools in self.tables.items()}
         self.empty = {(layer, n) for layer, n, count in context.counts if count <= 0}
         self.eligible = {(layer, number) for layer in self.order for number in self.needs.get(layer, ())} - self.empty
+        self.diameters = dict(context.diameters)
+        self.failed = tuple(name for name, values in context.diameters if values is None)
+        self.all_sizes = tuple((name, number, size) for name, values in context.diameters
+                               for number, size in values or ())
 
 
 class _ResizeCheckBox(DrillLayerCheckBox):
@@ -393,13 +400,15 @@ class DrillResizeWindow(BaseToolDialog):
         self._preview_tools: Tuple[SlotTool, ...] = ()
         self._preview_rows: List[_ResizePreviewRow] = []
         self._needs_refresh = not resolved_context.ready
+        self._diameters_stale = False
         self._confirming = False
 
         self._build_layout()
         self._rebuild_layer_list()
         self._sync_context_banner()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        self.finalize_window(880, 580, min_w=800, min_h=480)
+        extra_height = self.diameter_card.sizeHint().height() + SPACING.md
+        self.finalize_window(880, 580 + extra_height, min_w=800, min_h=480 + extra_height)
         self._pick_initial_preview()
         if self._needs_refresh:
             self._set_busy(False, self._context.error_message)
@@ -424,7 +433,9 @@ class DrillResizeWindow(BaseToolDialog):
 
         self.feedback_banner = StatusBanner(self)
         root.addWidget(self.feedback_banner)
-        self.analysis_label = QLabel(self)
+        self.diameter_card = self._build_diameters()
+        root.addWidget(self.diameter_card)
+        self.analysis_label = _ElidedStatusLabel(parent=self)
         self.analysis_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.analysis_label.setTextFormat(Qt.PlainText)
         root.addWidget(self.analysis_label)
@@ -445,6 +456,76 @@ class DrillResizeWindow(BaseToolDialog):
                 on_cancel=self._on_cancel,
             )
         )
+
+    def _build_diameters(self) -> QFrame:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        grid = QGridLayout(card)
+        grid.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        grid.setHorizontalSpacing(SPACING.sm)
+        grid.setVerticalSpacing(SPACING.xs)
+        for col, title in enumerate(("孔径 (mm)", "最小孔径 · 当前 → 预计", "最大孔径 · 当前 → 预计")):
+            label = QLabel(title, card)
+            label.setProperty("role", "sectionTitle")
+            grid.addWidget(label, 0, col)
+            grid.setColumnStretch(col, 1 if not col else 2)
+        self.diameter_scope = QLabel("全部钻孔层", card)
+        grid.addWidget(self.diameter_scope, 1, 0)
+        self.diameter_layer = QComboBox(card)
+        self.diameter_layer.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.diameter_layer.currentTextChanged.connect(self._update_diameters)
+        grid.addWidget(self.diameter_layer, 2, 0)
+        self.diameter_labels = []
+        for row in (1, 2):
+            labels = []
+            for col in (1, 2):
+                value = _ElidedStatusLabel(parent=card)
+                value.setProperty("role", "mono")
+                value.setTextFormat(Qt.PlainText)
+                value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                grid.addWidget(value, row, col)
+                labels.append(value)
+            self.diameter_labels.append(labels)
+        return card
+
+    def _update_diameters(self):
+        index = self._tool_index
+        layer = self.diameter_layer.currentText()
+        self.diameter_layer.setToolTip(layer)
+        self.diameter_layer.setEnabled(bool(layer) and not self._diameters_stale)
+        incomplete = bool(index.failed) or not index.diameters or self._diameters_stale
+        self.diameter_scope.setText("全层未确认" if incomplete else "全部钻孔层")
+        repolish(self.diameter_scope, badge="warn" if incomplete else "monoNeutral")
+        reason = "读取失败：" + "、".join(index.failed) if index.failed else "未取得刀径，请刷新"
+        if self._diameters_stale:
+            reason = "刀径待重新核对，请刷新"
+        self.diameter_scope.setToolTip(reason if incomplete else "全部钻孔层的在用圆孔刀和槽刀，勾选只影响预计值")
+        local = index.diameters.get(layer)
+        single = tuple((layer, n, d) for n, d in local or ())
+        for labels, sizes, error in (
+            (self.diameter_labels[0], index.all_sizes, reason if incomplete else ""),
+            (self.diameter_labels[1], single, "读取失败" if layer and local is None else ""),
+        ):
+            if self._diameters_stale or error or not sizes:
+                for label in labels:
+                    label.setText("—" if self._diameters_stale or error or not layer else "无在用刀具")
+                    label.setToolTip(reason if self._diameters_stale else error)
+                continue
+            # 极值可能换刀，必须把未选刀、槽刀和辅助层一起重新比较。
+            projected = tuple((name, n, compensated_size(d) if (name, n) in self._picked else d)
+                              for name, n, d in sizes) if self._picked else sizes
+            for label, extreme in zip(labels, (min, max)):
+                name, n, before = extreme(sizes, key=lambda item: item[2])
+                dest, num, after = extreme(projected, key=lambda item: item[2])
+                value = format_mm(before)
+                source = f"{name} #{n}"
+                if self._picked:
+                    value += f" → {format_mm(after)}"
+                    if (name, n) != (dest, num):
+                        source += f" → {dest} #{num}"
+                label.setText(f"{value}   {source}")
+                label.setToolTip(f"当前 {format_mm(before)} mm（{name} 刀{n}）\n"
+                                 f"预计 {format_mm(after)} mm（{dest} 刀{num}）")
 
     def _build_left_card(self) -> QFrame:
         card = self._layer_card = LayerSelectCard(
@@ -598,6 +679,10 @@ class DrillResizeWindow(BaseToolDialog):
 
     def _rebuild_layer_list(self) -> None:
         infos = self._context.layers
+        self.diameter_layer.blockSignals(True)
+        self.diameter_layer.clear()
+        self.diameter_layer.addItems(list(self._tool_index.diameters))
+        self.diameter_layer.blockSignals(False)
         self._picked.intersection_update(self._tool_index.eligible)
         self._rows = self._layer_card.populate(
             infos,
@@ -647,6 +732,7 @@ class DrillResizeWindow(BaseToolDialog):
             self._render_preview("", ())
             return
         self._preview_layer = layer
+        self.diameter_layer.setCurrentText(layer)
         self._sync_preview_highlight()
         step = self._current_step()
         if self._context.step == step and not self._is_unread(layer):
@@ -815,6 +901,7 @@ class DrillResizeWindow(BaseToolDialog):
 
     def _refresh_summary(self) -> None:
         self._update_analysis()
+        self._update_diameters()
         picked = len(self._picked & self._tool_index.eligible)
         selected_layers = self._selected_layers()
         self.count_label.setText(f"已选 {len({k[0] for k in self._picked})} 层")
@@ -850,6 +937,9 @@ class DrillResizeWindow(BaseToolDialog):
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         locked = busy or self._needs_refresh
+        if busy or (self._needs_refresh and self._context.ready):
+            self._diameters_stale = True
+            self._update_diameters()
         self.set_busy_controls(busy, self.btn_cancel, self.btn_refresh)
         self._layer_card.setEnabled(not locked)
         if self.step_combo is not None:
@@ -899,6 +989,7 @@ class DrillResizeWindow(BaseToolDialog):
 
     def _display_context(self, context: DrillResizeContext) -> None:
         self._context = context
+        self._diameters_stale = False
         self._needs_refresh = not context.ready
         self._confirming = False
         self.confirm_bar.setVisible(False)

@@ -527,6 +527,71 @@ class DrillTableRegressionTests(CheckedCase):
 
 
 class DrillResizeTests(CheckedCase):
+    def test_all_drill_diameters_reuse_board_rows_without_changing_snapshot_or_writes(self):
+        client = CheckedGenesis()
+        client.layers.append(LayerMeta("aux", "misc", "drill"))
+        client.tables["aux"] = [_tool("hole", 91, num=5, count=1)]
+        client.tables["f01"] = [
+            _tool("hole", 135, 120, num=7, count=1),
+            _tool("slot", 1800, num=25, count=3, slot_len="900"),
+            _tool("hole", 6000, num=30, count=0),
+        ]
+        client.tables["1.txt"] = [_tool("hole", 10, num=33, count=0)]
+        service = DrillResizeService(client)
+        ctx = service.load_context()
+        self.assertTrue(ctx.ready, ctx.error_message)
+        self.assertEqual(ctx.diameters, (("f01", ((7, 135), (25, 1800))), ("1.txt", ()), ("aux", ((5, 91),))))
+        self.assertEqual([i.name for i in ctx.layers], ["f01", "1.txt"])
+        self.assertEqual(set(dict(ctx.tools_by_layer)), {"f01", "1.txt"})
+        self.assertEqual(len([arg for arg in client.info_args if arg.endswith("-d TOOL")]), 3)
+        self.assertNotIn("tools_tab_reset", client.command_names())
+        self.assertEqual(client.units, "inch")
+        client.fail_layers.add("aux")
+        partial = service.load_context()
+        self.assertTrue(partial.ready, partial.error_message)
+        self.assertIsNone(dict(partial.diameters)["aux"])
+        self.assertEqual(ctx.snapshot, partial.snapshot)
+        client.info_args.clear()
+        result = service.apply(DrillResizeRequest("JobX", "edit", (DrillResizePick("f01", 7),), ctx.snapshot),
+                               preview=dict(ctx.tools_by_layer))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.layers, ("f01",))
+        self.assertFalse(any("/aux " in arg for arg in client.info_args))
+        self.assertEqual([row["drill_size"] for row in client.tables["f01"]], ["150", "1800", "6000"])
+
+    def test_switch_during_aux_read_invalidates_both_diameters_and_snapshot(self):
+        client = CheckedGenesis()
+        client.layers.append(LayerMeta("aux", "misc", "drill"))
+        client.tables["aux"] = [_tool("hole", 91, num=5)]
+        read = client.do_info
+
+        def switch_editor(args, units="mm"):
+            result = read(args, units)
+            if "/aux -d TOOL" in args:
+                client.get_active_context = lambda **kwargs: ("JobX", "pnl")
+            return result
+
+        with patch.object(client, "do_info", side_effect=switch_editor):
+            ctx = DrillResizeService(client).load_context()
+        self.assertFalse(ctx.ready)
+        self.assertFalse(ctx.snapshot)
+        self.assertFalse(ctx.diameters)
+        self.assertIn("已切换", ctx.error_message)
+
+    def test_incomplete_analysis_still_reports_diameters_without_enabling_resize(self):
+        client = CheckedGenesis()
+        client.categories.clear()
+        client.tables["1.txt"] = [_tool("hole", 125, num=10, count=1)]
+        service = DrillResizeService(client)
+        ctx = service.load_context()
+        self.assertFalse(ctx.ready)
+        self.assertFalse(ctx.snapshot)
+        self.assertFalse(ctx.tools_by_layer)
+        self.assertEqual(dict(ctx.diameters)["1.txt"], ((10, 125),))
+        with patch.object(client, "get_active_context", return_value=("JobX", "pnl")):
+            self.assertFalse(service.load_context("edit").diameters)
+        self.assertNotIn("tools_tab_reset", client.command_names())
+
     def test_nearest_grid_and_same_diameter_preserves_numbers(self):
         self.assertEqual(COMPENSATION_GRID_UM, 50)
         self.assertEqual(compensated_size(220), 200)
@@ -562,6 +627,7 @@ class DrillResizeTests(CheckedCase):
         self.assertFalse(context.ready)
         self.assertIn("未读全", context.error_message)
         self.assertEqual(context.unread_layers, ("1.txt",))
+        self.assertIsNone(dict(context.diameters)["1.txt"])
         self.assertIn("1.txt", context.warning_message)
         tables = dict(context.tools_by_layer)
         self.assertIn("f01", tables)
@@ -636,6 +702,8 @@ class ClearanceTests(CheckedCase):
             "JobX", "edit", ("edit",), (DrillResizeLayerInfo("f01", len(tools), len(tools)),),
             (("f01", tools),), analysis=DrillAnalysisResult(True, "edit"), snapshot="ok",
             counts=tuple(("f01", n, c) for n, c in enumerate(counts, 1)),
+            diameters=(("f01", tuple((n, size) for n, size in enumerate(sizes, 1)
+                                     if not counts or counts[n - 1] > 0)),),
             clearances=tuple(DrillClearance(("f01", a), ("f01", b), gap, "xy")
                              for a, b, gap in edges))
 
@@ -1075,6 +1143,52 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(fail_win.alert_banner.isHidden())
         self.assertEqual(fail_win.max_value_label.text(), "—")
 
+    def test_diameter_projection_recomputes_extremes_and_browsing_preserves_picks(self):
+        from dataclasses import replace
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        ctx = ClearanceTests()._context((135, 165), [])
+        ctx = replace(ctx, diameters=ctx.diameters + (("aux", ((7, 140), (9, 160))), ("empty", ())))
+        win = self._track(DrillResizeWindow(object(), ctx))
+        (low, high), (local_low, local_high) = win.diameter_labels
+        self.assertIn("0.135 → 0.140", low.text())
+        self.assertIn("f01 #1 → aux #7", low.text())
+        self.assertIn("0.165 → 0.160", high.text())
+        self.assertIn("f01 #2 → aux #9", high.text())
+        self.assertIn("0.135 → 0.150", local_low.text())
+        self.assertIn("0.165 → 0.150", local_high.text())
+        win.diameter_layer.setCurrentText("aux")
+        self.assertIn("0.140", local_low.text())
+        self.assertEqual(win._picked, {("f01", 1), ("f01", 2)})
+        win.diameter_layer.setCurrentText("empty")
+        self.assertIn("无在用刀具", local_high.text())
+        win._on_preview_layer("f01")
+        self.assertEqual(win.diameter_layer.currentText(), "f01")
+        win._clear_selection()
+        self.assertIn("0.135", low.text())
+        self.assertIn("0.165", high.text())
+        self.assertNotIn("→", high.text())
+        win._display_context(replace(ctx, diameters=ctx.diameters + (("failed", None),)))
+        self.assertEqual(low.text(), "—")
+        self.assertIn("failed", win.diameter_scope.toolTip())
+        self.assertIn("0.135", local_low.text())
+        self.assertTrue(win.btn_ok.isEnabled())
+        win._lock_after_failure("写后结果未知", "请刷新")
+        self.assertEqual(local_low.text(), "—")
+        self.assertFalse(win.diameter_layer.isEnabled())
+
+    def test_resize_diameter_browsing_available_with_failed_spacing(self):
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        ctx = DrillResizeContext("JobX", "edit", ("edit",), error_message="检查不完整",
+                                 analysis=DrillAnalysisResult(False, "edit", incomplete=True),
+                                 diameters=(("f01", ((7, 100),)), ("aux", ((25, 1600),))))
+        win = self._track(DrillResizeWindow(object(), ctx))
+        self.assertTrue(win.diameter_layer.isEnabled())
+        win.diameter_layer.setCurrentText("aux")
+        self.assertIn("1.600", win.diameter_labels[1][1].text())
+        self.assertIn("0.100", win.diameter_labels[0][0].text())
+        self.assertFalse(win.btn_ok.isEnabled())
+        self.assertFalse(win._picked)
+
     def test_resize_index_reuses_context_and_preserves_matrix_and_numeric_order(self):
         from xytd_cam.ui import drill_resize_window as resize
 
@@ -1129,6 +1243,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         win = self._track(DrillResizeWindow(svc))
         self.assertTrue(win.wait_for_idle())
         self.assertEqual(len(win._picked_picks()), 2)
+        self.assertIn("0.125 → 0.150", win.diameter_labels[0][0].text())
         self.assertTrue(win.btn_ok.isEnabled())
         win._clear_selection()
         self.assertFalse(win.btn_ok.isEnabled())
@@ -1155,6 +1270,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win._needs_refresh)
         self.assertEqual(win.feedback_banner.level, "success")
         self.assertEqual(len(win._picked_picks()), 0)
+        self.assertIn("0.150", win.diameter_labels[0][0].text())
+        self.assertNotIn("0.125", win.diameter_labels[0][0].text())
         self.assertEqual(win._need_numbers("f01"), ())
         self.assertEqual(win._need_numbers("1.txt"), ())
         self.assertEqual([tool.drill_size_um for tool in win._tools_of("f01")], [200, 2000, 270])
@@ -1247,6 +1364,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win.btn_ok.isEnabled())
         row = win._preview_rows[0]
         self.assertIn("92.5000", row.toolTip())
+        self.assertNotIn("→", win.diameter_labels[0][0].text())
+        self.assertIn("0.135", win.diameter_labels[0][0].text())
         self.assertFalse(row.check_box.isEnabled())
         self.addCleanup(set_active_theme, get_active_theme())
         for theme in ("light", "dark"):
