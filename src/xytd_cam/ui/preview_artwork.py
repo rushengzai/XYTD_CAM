@@ -8,7 +8,7 @@ from .add_mark_smt_window import compute_mark_smt_corners
 from .contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
     AlignFrameRequest, AlignFrameResult, GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
-    MarkSmtLayerTarget, NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
+    MarkSmtLayerTarget,
     StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult,
 )
 
@@ -309,15 +309,3 @@ class _PreviewGoldAreaService:
             raw_text=f"Exposed area = {area:g} mm2",
             message=f"{request.step} 裸露铜面积 {dm_text} dm²（{mm_text} mm²）",
         )
-
-
-class _PreviewNetlistCompareService:
-    """无 Genesis 环境下的网络对比预览服务。"""
-
-    def load_context(self, step: Optional[str] = None) -> NetlistCompareContext:
-        return NetlistCompareContext(
-            "2P43217A0", step or "edit", ("orig", "edit"), orig_step="orig", edit_step="edit",
-        )
-
-    def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
-        return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")

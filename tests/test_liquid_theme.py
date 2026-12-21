@@ -28,7 +28,6 @@ from xytd_cam.ui.liquid_theme import (
     save_persisted_theme,
 )
 from xytd_cam.ui.makedwg_window import MakeDwgWindow
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow
@@ -40,7 +39,6 @@ from xytd_cam.ui.preview import (
     _PreviewGoldAreaService,
     _PreviewLineCheckService,
     _PreviewMockService,
-    _PreviewNetlistCompareService,
     _PreviewOutputDrlService,
     _PreviewOutputDxfService,
     _PreviewOutputGerberService,
@@ -226,7 +224,6 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
             SlotAddOneWindow(_PreviewSlotAddOneService(), parent=w),
             DeleteDupHoleWindow(_PreviewDeleteDupHoleService(), parent=w),
             LineCheckWindow(_PreviewLineCheckService(), parent=w),
-            NetlistCompareWindow(_PreviewNetlistCompareService(), parent=w),
         )
 
         w._liquid_controller.set_config(LiquidRevealConfig(duration_ms=800, reduced_motion=False))

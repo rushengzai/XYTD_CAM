@@ -216,7 +216,6 @@ MODULE_VERSIONS = {
     "delete_dup_hole": "V1.7",
     "drill_resize": "V1.2",
     "line_check": "V1.17",
-    "netlist_compare": "V1.5",
     "linear_separate": "V1.0",
     "surface_separate": "V1.0",
     "copper_to_mesh": "V1.0",

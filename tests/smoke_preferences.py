@@ -13,17 +13,16 @@ from xytd_cam.core.step_naming import (
 )
 from xytd_cam.ui.base_dialog import LayerSelectCard
 from xytd_cam.ui.contracts import (
-    GoldAreaContext, InstallerContext, LayerMeta, NetlistCompareContext, OutputGerberContext,
+    GoldAreaContext, InstallerContext, LayerMeta, OutputGerberContext,
 )
 from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
 from PyQt5.QtWidgets import QMessageBox
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.installer_window import InstallerWindow
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow
 from xytd_cam.ui.preview import (
     _PreviewDockService, _PreviewGoldAreaService, _PreviewInstallerService,
-    _PreviewNetlistCompareService, _PreviewOutputGerberService,
+    _PreviewOutputGerberService,
 )
 from xytd_cam.ui.tokens import build_app_stylesheet, _build_app_stylesheet_cached
 from xytd_cam.ui.window_utils import (
@@ -165,32 +164,6 @@ class _SmokePreferences:
         self.assertFalse(inst.uninstall_confirm_card.isHidden())
         inst._hide_uninstall_confirm()
         self.assertTrue(inst.uninstall_confirm_card.isHidden())
-
-    def test_netlist_compare_window_net_pcs_badges_and_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            prefs = Path(tmp) / "dock_prefs.json"
-            prefs.write_text(
-                json.dumps({"step_naming": StepNamingConfig.from_preset(PRESET_NET_PCS).to_dict()}),
-                encoding="utf-8",
-            )
-            with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(prefs)}):
-                ok_ctx = NetlistCompareContext(
-                    "2P43217A0", "pcs", ("net", "pcs", "set", "pnl"), orig_step="net", edit_step="pcs",
-                )
-                win = self._track(NetlistCompareWindow(_PreviewNetlistCompareService(), context=ok_ctx))
-                self.assertEqual(win.orig_badge.text(), "net · 就绪")
-                self.assertEqual(win.edit_badge.text(), "pcs · 就绪")
-                self.assertIn("net 与 pcs 已就绪", win.state_label.text())
-                self.assertTrue(win.btn_ok.isEnabled())
-
-                miss_ctx = NetlistCompareContext(
-                    "2P43217A0", "pcs", ("pcs", "pnl"), missing_steps=("net",), orig_step="", edit_step="pcs",
-                )
-                win_miss = self._track(NetlistCompareWindow(_PreviewNetlistCompareService(), context=miss_ctx))
-                self.assertEqual(win_miss.orig_badge.text(), "net · 缺失")
-                self.assertEqual(win_miss.edit_badge.text(), "pcs · 就绪")
-                self.assertIn("缺少对比 Step：net", win_miss.state_label.text())
-                self.assertFalse(win_miss.btn_ok.isEnabled())
 
     def test_gerber_and_gold_area_windows_with_net_pcs_and_panel(self):
         gbr_ctx = OutputGerberContext(

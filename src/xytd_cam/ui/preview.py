@@ -77,10 +77,7 @@ from .contracts import (
     MakeDwgRequest,
     MakeDwgResult,
     MarkSmtLayerTarget,
-    NetlistCompareContext,
     NetlistCompareReport,
-    NetlistCompareRequest,
-    NetlistCompareResult,
     NetlistMismatchGroup,
     OutputDrlContext,
     OutputDrlRequest,
@@ -117,7 +114,7 @@ from .preview_exports import (
 )
 from .preview_artwork import (
     _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewGoldAreaService,
-    _PreviewNetlistCompareService, _PreviewStretchEdgeService,
+    _PreviewStretchEdgeService,
 )
 from .preview_checks import (
     _PreviewDeleteDupHoleService, _PreviewInstallerService, _PreviewLineCheckService,
@@ -146,7 +143,6 @@ __all__ = [
     "_PreviewInstallerService",
     "_PreviewLineCheckService",
     "_PreviewMockService",
-    "_PreviewNetlistCompareService",
     "_PreviewOutputDrlService",
     "_PreviewOutputDxfService",
     "_PreviewOutputGerberService",
@@ -346,7 +342,6 @@ class _PreviewDockService:
             "delete_dup_hole": _PreviewDeleteDupHoleService,
             "drill_resize": _PreviewDrillResizeService,
             "line_check": _PreviewLineCheckService,
-            "netlist_compare": _PreviewNetlistCompareService,
             **{name: (lambda a=name: _PreviewCopperScriptService(a)) for name in COPPER_TOOLS},
         }
         factory = services.get(tool_id)

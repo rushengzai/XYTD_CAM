@@ -90,9 +90,6 @@ class RpcCodecTests(unittest.TestCase):
             dto.GoldAreaContext(job, step, (step,), (layer,), True, active_sides=(("gtl", "ct"),)),
             dto.GoldAreaRequest(job, step),
             dto.GoldAreaResult(True, step, 1234.56, 0.123456, "mm2", "1234.56", ("已清理辅助层",)),
-            dto.NetlistCompareContext(job, "EDIT", ("ORIG", "EDIT")),
-            dto.NetlistCompareRequest(job),
-            dto.NetlistCompareResult(True, job, ("已跳过 gko",), "已打开对比窗口"),
             slot_layer, slot_tool,
             dto.SlotAddOneContext(job, step, (step,), (slot_layer,), ("drl",)),
             dto.SlotAddOneRequest(job, step, ("drl",)),
@@ -267,11 +264,10 @@ class RpcCodecTests(unittest.TestCase):
         self.assertEqual((place.job, place.step, place.size_mm, place.span_mm), ("", "", "", ""))
 
     def test_legacy_and_nested_tool_fields(self):
-        for value, name in ((dto.LineCheckResult(True, "edit"), "report_path"),
-                            (dto.NetlistCompareRequest("job"), "ver")):
-            data = encode_value(value)
-            data["fields"][name] = "old"
-            self.assertEqual(decode_value(data), value)
+        value = dto.LineCheckResult(True, "edit")
+        data = encode_value(value)
+        data["fields"]["report_path"] = "old"
+        self.assertEqual(decode_value(data), value)
         context = dto.EndholeContext("job", "pnl", tools_by_layer=(("f01", (120.0, 300.0)),))
         self.assertEqual(decode_value(encode_value(context)), context)
         for pair in (("f01",), ("f01", (True,)), (1, (300,))):

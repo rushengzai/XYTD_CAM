@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -54,7 +54,6 @@ XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按表格和产品等比套框。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.17`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，异网低于 `0.040 mm` 报制程异常，同网细缝仅作低优先级提示不阻断放行，支持逐处定位 | [line_check.md](specs/line_check.md) |
-| 单片处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
 | 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.0`** | 默认不选层，列非钻孔/非外形板层。支持整板（仅 `surface`，不动走线焊盘）与局部（单选当前工作层预选），在隔离临时层转为 45° 交叉网格（校验步距 > 线宽）并安全写回 | [copper_to_mesh.md](specs/copper_to_mesh.md) |

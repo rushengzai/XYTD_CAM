@@ -336,13 +336,3 @@ GoldAreaResult = _record("GoldAreaResult",
     ("ok", bool), ("step", str, ""), ("area_mm2", float, 0.0), ("area_dm2", float, 0.0),
     ("unit_hint", str, ""), ("raw_text", str, ""), ("cleanup_notes", "Tuple[str, ...]", ()), _MESSAGE,
 )
-
-NetlistCompareContext = _record("NetlistCompareContext",
-    *_JOB_STEP, _STEPS, ("missing_steps", "Tuple[str, ...]", ()), ("error_message", str, ""),
-    ("orig_step", str, ""), ("edit_step", str, ""),
-    ready=property(lambda self: bool(self.job and not self.missing_steps and not self.error_message)),
-)
-NetlistCompareRequest = _record("NetlistCompareRequest", ("job", str))
-NetlistCompareResult = _record("NetlistCompareResult",
-    ("ok", bool), ("job", str, ""), ("cleanup_notes", "Tuple[str, ...]", ()), _MESSAGE,
-)

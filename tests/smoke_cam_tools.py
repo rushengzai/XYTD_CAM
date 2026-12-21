@@ -14,12 +14,10 @@ from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import AlignFrameWindow, format_spec_preview
 from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog, resolve_log_dir
 from xytd_cam.ui.contracts import (
-    GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta, NetlistCompareContext,
-    NetlistCompareRequest, NetlistCompareResult,
+    GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 from PyQt5.QtWidgets import QLabel
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.preview import (
     _PreviewAddMarkSmtService, _PreviewAlignFrameService, _PreviewGoldAreaService,
     _PreviewStretchEdgeService,
@@ -283,42 +281,3 @@ class _SmokeCamTools:
         self.assertIn("单面 gtl/ct 开窗", single_dlg.step_hint_label.text())
         self.assertEqual(single_svc.compute_calls, [("1S43586A0", "pnl")])
         self.assertEqual(single_dlg.area_value_label.text(), "0.2000")
-
-    def test_netlist_compare_window_opens_guards_missing_steps_and_runs(self):
-        class _SwitchableNetlistService:
-            def __init__(self) -> None:
-                self.runs = []
-                self.contexts = [
-                    NetlistCompareContext("JOB_MISS", "edit", ("edit",), ("orig",)),
-                    NetlistCompareContext("2P43217A0", "edit", ("orig", "edit"), ()),
-                ]
-                self.idx = 0
-
-            def load_context(self, step=None) -> NetlistCompareContext:
-                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
-                self.idx += 1
-                return ctx
-
-            def run(self, request: NetlistCompareRequest) -> NetlistCompareResult:
-                self.runs.append(request.job)
-                return NetlistCompareResult(True, request.job, message="已打开 Genesis 网络对比窗口（orig ↔ edit）。")
-
-        svc = _SwitchableNetlistService()
-        win = self._track(NetlistCompareWindow(svc))
-        dlg = win.dialog
-        self.assertIn(module_version("netlist_compare"), dlg.windowTitle())
-        self.assertFalse(dlg.btn_ok.isEnabled())
-        self.assertIn("orig", dlg.state_label.text())
-        self.assertIn("缺失", dlg.orig_badge.text())
-        self.assertIn("就绪", dlg.edit_badge.text())
-        self.assertIn("Netlist Compare", dlg.help_badge.toolTip())
-
-        dlg.btn_refresh.click()
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._context.job, "2P43217A0")
-        self.assertIn("就绪", dlg.orig_badge.text())
-        self.assertTrue(dlg.btn_ok.isEnabled())
-        dlg.btn_ok.click()
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(svc.runs, ["2P43217A0"])
-        self.assertIn("网络对比窗口", dlg.status_label.text())

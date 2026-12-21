@@ -22,7 +22,6 @@ from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
 from xytd_cam.modules.line_check import LineCheckService
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.modules.netlist_compare import NetlistCompareService
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
 from xytd_cam.modules.output_gerber import OutputGerberService
@@ -168,8 +167,6 @@ class RunnerTests(unittest.TestCase):
              {"locate": (dto.LineCheckLocateRequest(
                  "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),),
               "close_results": (job, step)}),
-            ("netlist_compare", NetlistCompareService, "",
-             dto.NetlistCompareRequest(job), {}),
         )
         from xytd_cam.modules.origin_geometry import OriginGeometryService
         from xytd_cam.modules.origin_operations import OriginOperationsService
@@ -262,6 +259,7 @@ class RunnerTests(unittest.TestCase):
         for tool_id, action, message in (
             ("recorder", "load_context", "未知的 RPC 工具"),
             ("drill_big_small", "run", "未知的 RPC 工具"),
+            ("netlist_compare", "run", "未知的 RPC 工具"),
             ("makedwg", "__getattribute__", "不支持 RPC 动作"),
             ("endhole", "run", "不支持 RPC 动作"),
             ("output_dxf", "export_dwg", "不支持 RPC 动作"),

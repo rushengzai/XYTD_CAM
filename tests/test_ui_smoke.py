@@ -60,10 +60,7 @@ from xytd_cam.ui.contracts import (
     LayerMeta,
     MakeDwgExportResult,
     MakeDwgResult,
-    NetlistCompareContext,
     NetlistCompareReport,
-    NetlistCompareRequest,
-    NetlistCompareResult,
     NetlistMismatchGroup,
     OutputDxfRequest,
     OutputGerberContext,
@@ -91,7 +88,6 @@ from xytd_cam.ui.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
-from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
 from xytd_cam.ui.installer_window import InstallerWindow
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
@@ -116,7 +112,6 @@ from xytd_cam.ui.preview import (
     _PreviewInstallerService,
     _PreviewLineCheckService,
     _PreviewMockService,
-    _PreviewNetlistCompareService,
     _PreviewOutputDrlService,
     _PreviewOutputDxfService,
     _PreviewOutputGerberService,

@@ -134,13 +134,6 @@ TOOLS = (
         enabled=True, badge=module_version("line_check"),
     ),
     DockToolItem(
-        tool_id="netlist_compare", name="网络对比", group="单片处理",
-        keywords=("net", "netlist", "compare", "wangluo", "duibi", "网络", "网络对比",
-                  "网表对比", "netlist compare"),
-        description="按录制命令链打开 Genesis Netlist Compare 窗口对比 orig 与 edit 网络",
-        enabled=True, badge=module_version("netlist_compare"),
-    ),
-    DockToolItem(
         tool_id="linear_separate", name="分离线性铜皮", group="单片处理",
         keywords=("linear", "separate", "xianxing", "线性", "铜皮分离", "fill_to_outline", "线性铜皮分离"),
         description="通过 Genesis DFM 自动识别线性铺铜分离至独立后缀层并清理原层被包络线弧",

@@ -21,7 +21,6 @@ from .contract_records import (
     NetlistCompareReport, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
     OutputDrlContext, OutputDrlRequest, OutputDrlResult, EndholePlacement, EndholeContext,
     EndholeRequest, EndholeResult, GoldAreaContext, GoldAreaRequest, GoldAreaResult,
-    NetlistCompareContext, NetlistCompareRequest, NetlistCompareResult,
 )
 
 
@@ -424,7 +423,6 @@ TOOL_SPECS = {
     "stretch_edge": ToolSpec("xytd_cam.modules.stretch_edge", "StretchEdgeService", _RUN_ACTIONS),
     "char_edit": ToolSpec("xytd_cam.modules.char_edit", "CharEditService", _RUN_ACTIONS),
     "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
-    "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
     "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
