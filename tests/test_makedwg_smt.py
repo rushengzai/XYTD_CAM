@@ -1,0 +1,352 @@
+"""跑贴片图（makedwg_smt）后端服务与前端窗体回归测试。"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5.QtWidgets import QMessageBox
+
+from test_makedwg import FakeGenesis, bounds
+from test_makedwg_frame import _pairs, _records, _section, _table, genesis_dxf
+from xytd_cam.core.makedwg_frame import (
+    clear_box,
+    compute_frame_placement,
+    encode_dxf_unicode,
+    inspect_makedwg_dxf,
+)
+from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.ui.contracts import (
+    LayerMeta,
+    MakeDwgContext,
+    MakeDwgExportRequest,
+    MakeDwgFrameConfig,
+    MakeDwgRequest,
+    TOOL_SPECS,
+)
+from xytd_cam.ui.liquid_theme import get_theme_manager
+from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
+from xytd_cam.ui.preview import _PreviewMockService
+from xytd_cam.ui.tokens import APP_TITLE_MAKEDWG_SMT, THEME_DARK, THEME_LIGHT, get_active_theme, module_version
+from xytd_cam.ui.window_utils import ensure_qt_app
+
+
+def _smt_cam(names=("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"), *, sides=None) -> FakeGenesis:
+    cam = FakeGenesis()
+    side_list = list(sides) if sides is not None else ["none"] * len(names)
+    cam.matrix = {
+        "gROWname": list(names),
+        "gROWcontext": ["misc"] * len(names),
+        "gROWlayer_type": [
+            "solder_paste" if n.lower().endswith(("gtp", "gbp")) else "silk_screen"
+            for n in names
+        ],
+        "gROWside": side_list,
+    }
+    for idx, name in enumerate(names, 1):
+        cam.contents[name] = [f"#P {idx} {idx} r100 P 0 0 N"]
+    return cam
+
+
+class MakeDwgSmtServiceTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name).absolute()
+        prefs = patch.dict(
+            os.environ,
+            {
+                "XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
+                "TEMP": str(self.scratch),
+            },
+        )
+        staging = patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.scratch)
+        for setting in (prefs, staging):
+            setting.start()
+            self.addCleanup(setting.stop)
+
+    def test_merges_two_groups_mirrors_bottom_and_isolates_smt_canvas(self):
+        cam = _smt_cam(("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"))
+        # 预先存在同 Step 的单体图画布和参考框，验证跑贴片图绝不覆盖。
+        cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})
+        cam.contents["edit-dwg"] = ["#L 1 2 3 4 r10 P 0"]
+        cam.contents["edit-dwg-frame"] = ["#L 0 0 100 0 r10 P 0"]
+        cam.cells = [bounds(100, 40), bounds(100, 40)]
+
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        req = MakeDwgRequest(
+            "2s43600a0", "edit", ("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"),
+            add_frame=True, frame_config=MakeDwgFrameConfig(drawer="测试员", revision="B1"),
+            frame_variant="smt",
+        )
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.output_layer, "edit-smt")
+        self.assertEqual(result.processed_layers, ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"))
+        self.assertTrue(result.frame_applied)
+        self.assertTrue(result.canvas_digest)
+        self.assertTrue(result.frame_digest)
+
+        # 独立画布已生成，且单体图画布及参考框原封不动。
+        self.assertIn("edit-smt", cam.special_layers)
+        self.assertIn("edit-smt-frame", cam.special_layers)
+        self.assertEqual(cam.contents["edit-dwg"], ["#L 1 2 3 4 r10 P 0"])
+        self.assertEqual(cam.contents["edit-dwg-frame"], ["#L 0 0 100 0 r10 P 0"])
+
+        # 两组合并：仅产生 2 个单元临时层（42 和 42_2）及 2 次移入 draft（42new）。
+        draft_moves = [p for p in cam.params("sel_move_other") if p["target_layer"] == "42new"]
+        self.assertEqual(len(draft_moves), 2)
+        # 底层组即使 side=none 也默认按 request.mirror_mode 镜像一次；顶层组不镜像。
+        mirror_ops = [p for p in cam.params("sel_transform") if p["oper"] == "mirror"]
+        self.assertEqual(len(mirror_ops), 1)
+        # 画布内包含四层全部图元 + 两份外形线。
+        self.assertEqual(len(cam.contents["edit-smt"]), 6)
+        # 参考框使用贴片图左半净空区计算缩放。
+        expected_scale = round(compute_frame_placement((-10, 5, 590, 405), variant="smt").scale, 6)
+        self.assertEqual(result.frame_scale, expected_scale)
+
+    def test_skips_missing_layers_and_errors_when_all_four_missing_or_invalid(self):
+        # 缺两层：仅存在 gw-gtp 与 gw-gbo，大小写不敏感匹配并跳过缺失层。
+        cam = _smt_cam(("gw-gtp", "gw-gbo"))
+        cam.cells = [bounds(100, 40), bounds(100, 40)]
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        res = service.run(MakeDwgRequest(
+            "2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
+            add_frame=False, frame_variant="smt",
+        ))
+        self.assertTrue(res.ok, res.message)
+        self.assertEqual(res.output_layer, "edit-smt")
+        self.assertEqual(res.processed_layers, ("gw-gtp", "gw-gbo"))
+
+        # 四层全缺：明确报错，不创建任何临时层或画布。
+        empty_cam = _smt_cam(("gtl", "gbl"))
+        empty_svc = MakeDwgService(empty_cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        failed = empty_svc.run(MakeDwgRequest(
+            "2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
+            add_frame=False, frame_variant="smt",
+        ))
+        self.assertFalse(failed.ok)
+        self.assertIn("缺少贴片图固定源层", failed.message)
+        self.assertNotIn("edit-smt", empty_cam.special_layers)
+
+        # 传入非固定四层：明确拒绝。
+        bad = empty_svc.run(MakeDwgRequest(
+            "2s43600a0", "edit", ("gtl",), add_frame=False, frame_variant="smt",
+        ))
+        self.assertFalse(bad.ok)
+        self.assertIn("固定源层", bad.message)
+
+    def test_preview_layout_merges_groups_and_uses_smt_left_half_frame(self):
+        cam = _smt_cam(("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"))
+        cam.outline = bounds(100, 40)
+        cam.cells = [bounds(120, 50), bounds(100, 45), bounds(110, 40), bounds(105, 55)]
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        req = MakeDwgRequest(
+            "2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
+            add_frame=True, clip_outside=False, mirror_mode="y_mirror", frame_variant="smt",
+        )
+        preview = service.preview_layout(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertEqual(len(preview.cells), 2)
+        self.assertEqual([c.name for c in preview.cells], ["gw-gtp + gw-gto", "gw-gbp + gw-gbo"])
+        self.assertEqual([c.mirrored for c in preview.cells], [False, True])
+        self.assertEqual([c.group for c in preview.cells], ["顶层贴片", "底层贴片"])
+        self.assertTrue(preview.frame_applied)
+        expected_scale = round(
+            compute_frame_placement((0.0, 0.0, preview.width, preview.height), variant="smt").scale, 6,
+        )
+        self.assertEqual(preview.frame_scale, expected_scale)
+        # 预览绝不写层。
+        self.assertFalse(cam.params("create_layer"))
+
+    def test_export_smt_dxf_naming_sorting_native_frame_and_cleanup(self):
+        cam = _smt_cam(("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"))
+        cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})
+        cam.contents["edit-dwg"] = ["#L 1 1 9 9 r10 P 0"]
+        cam.contents["edit-dwg-frame"] = ["#L 0 0 10 0 r10 P 0"]
+        cam.cells = [bounds(100, 40), bounds(100, 40)]
+
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        gen = service.run(MakeDwgRequest(
+            "2s43600a0", "edit", ("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"),
+            add_frame=True, frame_variant="smt",
+        ))
+        self.assertTrue(gen.ok, gen.message)
+
+        cam.export_names = ("edit-smt.dxf",)
+        cam.export_data = {"edit-smt.dxf": genesis_dxf()}
+        target = self.scratch / "2S43600A0"
+        exp = service.export_dwg(MakeDwgExportRequest(
+            job="2s43600a0", step="edit", output_layer="edit-smt", output_dir=str(target),
+            auto_sort=True, add_frame=True, frame_config=MakeDwgFrameConfig(drawer="王工", revision="A2"),
+            cleanup_after_export=True, canvas_digest=gen.canvas_digest, frame_digest=gen.frame_digest,
+            frame_variant="smt",
+        ))
+        self.assertTrue(exp.ok, exp.message)
+        self.assertTrue(exp.cleaned)
+        expected_file = target / "A0" / "SMT" / "2S43600A0-贴片图.dxf"
+        self.assertEqual(exp.exported_file, expected_file.as_posix())
+        self.assertEqual(exp.output_dir, expected_file.parent.as_posix())
+        self.assertTrue(expected_file.is_file())
+        self.assertFalse((target / "A0" / "DWG").exists())
+
+        # 导出后清理仅清空 edit-smt 与 edit-smt-frame，不触碰 edit-dwg 与 edit-dwg-frame。
+        self.assertEqual(cam.contents["edit-smt"], [])
+        self.assertEqual(cam.contents["edit-smt-frame"], [])
+        self.assertEqual(cam.contents["edit-dwg"], ["#L 1 1 9 9 r10 P 0"])
+        self.assertEqual(cam.contents["edit-dwg-frame"], ["#L 0 0 10 0 r10 P 0"])
+
+        # 核验原生 AC1015 贴片图框内容与结构完整性。
+        raw = expected_file.read_bytes()
+        self.assertTrue(raw.isascii())
+        self.assertTrue(inspect_makedwg_dxf(raw).eof)
+        pairs = _pairs(raw)
+        layers = {dict(rec)[2] for rec in _table(pairs, "LAYER")[1:]}
+        self.assertIn("XYTD_FRAME_NOTE", layers)
+        texts = {dict(rec)[1] for rec in _records(_section(pairs, "ENTITIES")) if rec[0] == (0, "TEXT")}
+        for label in ("2S43600A0-贴片图", "贴片图", "焊盘上锡", "连接器、IC客供", "注意事项：测试点不上锡"):
+            self.assertIn(encode_dxf_unicode(label), texts)
+        self.assertNotIn(encode_dxf_unicode("单体图"), texts)
+
+        # 关闭自动分拣时落到所选目录，同样命名为 <JOB>-贴片图.dxf。
+        cam.contents["edit-smt"] = ["#L 0 0 50 0 r10 P 0"]
+        direct = self.scratch / "direct_out"
+        exp_direct = service.export_dwg(MakeDwgExportRequest(
+            job="2s43600a0", step="edit", output_layer="edit-smt", output_dir=str(direct),
+            auto_sort=False, add_frame=False, frame_variant="smt",
+        ))
+        self.assertTrue(exp_direct.ok, exp_direct.message)
+        self.assertEqual(exp_direct.exported_file, (direct / "2S43600A0-贴片图.dxf").as_posix())
+        self.assertTrue((direct / "2S43600A0-贴片图.dxf").is_file())
+
+    def test_load_context_resumes_smt_canvas_without_gko(self):
+        cam = _smt_cam(("gw-gtp",))
+        cam.special_layers = {"edit-smt"}
+        service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        ctx = service.load_context(resume_keys=(("2s43600a0", "edit"),))
+        self.assertEqual((ctx.job, ctx.step), ("2s43600a0", "edit"))
+
+        with self.assertRaisesRegex(RuntimeError, "贴片图"):
+            service.load_context()
+
+    def test_tool_spec_binds_makedwg_service_with_smt_variant(self):
+        spec = TOOL_SPECS["makedwg_smt"]
+        self.assertIs(spec.service, MakeDwgService)
+        self.assertEqual(spec.options, {"frame_variant": "smt"})
+        self.assertEqual(set(spec.actions), {"load_context", "run", "export_dwg", "preview_layout"})
+
+
+class MakeDwgSmtWindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._app = ensure_qt_app()
+
+    def setUp(self) -> None:
+        self._windows = []
+        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._env = patch.dict(
+            os.environ,
+            {
+                "XYTD_EXPORT_STATE_PATH": str(Path(self._tmp.name) / "export_dir_state.json"),
+                "XYTD_THEME_PREFS_PATH": str(Path(self._tmp.name) / "dock_prefs.json"),
+            },
+        )
+        self._env.start()
+
+    def tearDown(self) -> None:
+        for win in reversed(self._windows):
+            if hasattr(win, "wait_for_idle"):
+                win.wait_for_idle()
+            win.close()
+        self._windows.clear()
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def _track(self, win):
+        self._windows.append(win)
+        return win
+
+    def test_window_filters_four_fixed_layers_and_uses_no_qmessagebox(self):
+        # 源码层面杜绝 QMessageBox
+        source = (Path(__file__).resolve().parents[1] / "src/xytd_cam/ui/makedwg_smt_window.py").read_text("utf-8")
+        self.assertNotIn("QMessageBox", source)
+
+        captured_run = []
+        captured_export = []
+
+        class _CaptureSmt(_PreviewMockService):
+            def run(self, request):
+                captured_run.append(request)
+                return super().run(request)
+
+            def export_dwg(self, request):
+                captured_export.append(request)
+                return super().export_dwg(request)
+
+        service = _CaptureSmt(frame_variant="smt")
+        dlg = self._track(MakeDwgSmtWindow(service))
+        self.assertIn(APP_TITLE_MAKEDWG_SMT, dlg.windowTitle())
+        self.assertIn(module_version("makedwg_smt"), dlg.windowTitle())
+        self.assertEqual(dlg._header_subtitle_label.text(), "输出 edit-smt")
+        self.assertEqual([layer.name for layer in dlg._visible_layers()],
+                         ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
+        self.assertEqual(dlg.layer_list.count(), 4)
+        self.assertEqual(dlg.btn_ok.text(), "生成贴片图")
+
+        # 选层并生成
+        dlg._select_all_visible()
+        self.assertEqual(dlg.get_selected_layers(), ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
+        dlg._on_confirm()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(len(captured_run), 1)
+        self.assertEqual(captured_run[0].frame_variant, "smt")
+        self.assertEqual(dlg._generated_layer, "edit-smt")
+
+        # 未选目录时使用内联横幅与状态栏提示，严禁调用 QMessageBox.warning
+        dlg.dir_card.path_input.setText("")
+        with mock.patch.object(QMessageBox, "warning") as warn_box:
+            dlg._on_export_dwg()
+            warn_box.assert_not_called()
+        self.assertFalse(dlg.warning_banner.isHidden())
+        self.assertIn("请先选择", dlg.warning_banner.label.text())
+        self.assertIn("请先选择", dlg.status_label.text())
+        self.assertEqual(len(captured_export), 0)
+
+        # 填入目录后自动清除横幅并携带 frame_variant="smt" 导出
+        dlg.dir_card.path_input.setText(self._tmp.name)
+        self.assertTrue(dlg.warning_banner.isHidden())
+        dlg._on_export_dwg()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(len(captured_export), 1)
+        self.assertEqual(captured_export[0].frame_variant, "smt")
+        self.assertEqual(captured_export[0].output_layer, "edit-smt")
+
+        # 双主题切换不抛异常
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, get_active_theme(), persist=False)
+        for theme in (THEME_DARK, THEME_LIGHT):
+            manager.apply_theme(theme, persist=False)
+            self._app.processEvents()
+
+    def test_window_warns_inline_when_all_four_fixed_layers_missing(self):
+        ctx = MakeDwgContext(
+            "2S43600A0", "edit",
+            (LayerMeta("gko", "board", "rout", "none"), LayerMeta("gtl", "board", "signal", "top")),
+            ("edit",),
+        )
+        dlg = self._track(MakeDwgSmtWindow(_PreviewMockService(frame_variant="smt"), ctx))
+        self.assertEqual(dlg.layer_list.count(), 0)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertFalse(dlg.warning_banner.isHidden())
+        self.assertIn("固定源层", dlg.warning_banner.label.text())
+
+
+if __name__ == "__main__":
+    unittest.main()

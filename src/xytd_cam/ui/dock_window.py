@@ -87,6 +87,7 @@ _EDGE_MARGIN = 10
 
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),
+    "makedwg_smt": (".makedwg_smt_window", "MakeDwgSmtWindow"),
     "fengbian_pnl": (".fengbian_window", "FengbianWindow"),
     "fengbian_set": (".fengbian_window", "FengbianWindow"),
     "output_tgz": (".output_tgz_window", "OutputTgzWindow"),
@@ -616,7 +617,7 @@ class DockWindow(QWidget):
         self._loading_tools: Set[str] = set()
         self._open_windows: Dict[str, Any] = {}
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
-        self._tool_progress = {"prepare_origin": {}, "makedwg": {}}
+        self._tool_progress = {"prepare_origin": {}, "makedwg": {}, "makedwg_smt": {}}
         self._closed = False
         self._brought_once = False
         self._last_connected = False

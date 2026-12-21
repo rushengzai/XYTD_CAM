@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 37 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -27,7 +27,7 @@ XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻
 保持工作台打开，回到同一料号、同一 Step 后重开工具。工作台按工具、料号和 Step 分别记住未完成的进度。重开不会自动执行剩余步骤。
 
 - **一键整理原稿**会恢复外形图层和勾选步骤，重新检查当前图形、选区和 Profile。复核仍有效的步骤显示「已完成」。修复后如果线宽等条件已变，会重新开放需要返工的步骤。核对预览后点击「继续执行」。当前 Step 与有进度的默认原稿 Step 不同时，在顶栏选择要处理的 Step。
-- **跑单体图**会恢复选层、排版、镜像、裁剪及图框设置。「导出后清理」恢复时保持关闭。已生成且目标层仍在时可直接「导出为 DWG」，保留在 Genesis 中的手动微调。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)。
+- **跑单体图 / 跑贴片图**会分别恢复选层、排版、镜像、裁剪及图框设置。「导出后清理」恢复时保持关闭。已生成且目标层仍在时可直接「导出为 DWG」，保留在 Genesis 中的手动微调。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)与[贴片图规格](specs/makedwg_smt.md)。
 
 「重新开始」只放弃当前工具、料号和 Step 的进度，不撤销已经写入 Genesis 的内容。整理成功或单体图导出成功后自动清除该项进度。退出工作台会清除全部未完成进度。
 
@@ -51,6 +51,7 @@ XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **拷贝单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.26`** | 按矩阵顺序选层，在「排版与预览」调整间距、列数、旋转、底层镜像和图框填充率。默认裁剪板外图元。生成 1:1 画布后可微调，「导出为 DWG」交付 `<STEP>-dwg.dxf`，可分拣至 `DWG`。默认保留画布与参考框 | [makedwg.md](specs/makedwg.md) |
+| 单只处理 | **跑贴片图** | `makedwg_smt` | **`V1.0`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层（缺层自动跳过），按顶底两组合并生成独立 `<STEP>-smt` 画布与左半净空贴片图框，「导出为 DWG」交付 `<JOB>-贴片图.dxf` 并可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，单列同网间距及两类超限，支持逐处定位 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |

@@ -85,6 +85,7 @@ class MakeDwgFrameDialog(BaseToolDialog):
         *,
         job: str = "",
         config: Optional[MakeDwgFrameConfig] = None,
+        title_suffix: str = "单体图",
     ) -> None:
         self._app = ensure_qt_app()
         super().__init__("图框信息设置", parent)
@@ -132,7 +133,7 @@ class MakeDwgFrameDialog(BaseToolDialog):
             form.addRow(lbl, edit)
         c_layout.addLayout(form)
 
-        product_preview = f"{job.strip().upper()}-单体图" if job.strip() else "<当前料号>-单体图"
+        product_preview = f"{job.strip().upper()}-{title_suffix}" if job.strip() else f"<当前料号>-{title_suffix}"
         hint = QLabel(f"产品号自动填入「{product_preview}」，日期自动填入生成当天。", card)
         hint.setProperty("role", "muted")
         hint.setWordWrap(True)
@@ -199,6 +200,8 @@ class _LayerRowWidget(LayerSelectRow):
         checked: bool,
         on_toggle,
         parent: Optional[QWidget] = None,
+        *,
+        force_mirror: bool = False,
     ) -> None:
         super().__init__(parent, layer.name, checked, on_toggle, "layerRow")
         row = self.layout()
@@ -210,7 +213,7 @@ class _LayerRowWidget(LayerSelectRow):
         type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
         if type_badge is not None:
             row.addWidget(type_badge)
-        if layer.side.lower() == "bottom":
+        if force_mirror or layer.side.lower() == "bottom":
             m = QLabel("镜像", self)
             m.setProperty("badge", "mirror")
             row.addWidget(m)
@@ -242,7 +245,7 @@ class MakeDwgWindow(BaseToolDialog):
         progress: Optional[Dict[Tuple[str, str], _DwgProgress]] = None,
     ) -> None:
         self._app = ensure_qt_app()
-        super().__init__(APP_TITLE_MAKEDWG, parent, version=module_version("makedwg"))
+        super().__init__(self._title_text(), parent, version=module_version(self._tool_id()))
         self._service = service
         self._progress = tool_progress(service, progress)
         self._context = context if context is not None else self._load_context()
@@ -263,14 +266,57 @@ class MakeDwgWindow(BaseToolDialog):
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
         self.finalize_window(640, 710, min_w=540, min_h=620)
 
+    def _tool_id(self) -> str:
+        return "makedwg"
+
+    def _title_text(self) -> str:
+        return APP_TITLE_MAKEDWG
+
+    def _drawing_label(self) -> str:
+        return "单体图"
+
+    def _frame_variant(self) -> str:
+        return "dwg"
+
+    def _output_suffix(self) -> str:
+        return "-dwg"
+
+    def _export_dir_title(self) -> str:
+        return "导出单体图 DXF（→ DWG）"
+
+    def _enable_layer_search(self) -> bool:
+        return True
+
+    def _layer_empty_text(self) -> str:
+        return "未匹配到符合条件的图层"
+
+    def _layer_card_actions(self):
+        return (
+            ("线路", self._select_signal_layers),
+            ("板层", self._select_board_layers),
+            ("清空", self._clear_selection),
+        )
+
+    def _visible_layers(self) -> List[LayerMeta]:
+        return list(self._layers)
+
+    def _make_layer_row(self, layer: LayerMeta) -> _LayerRowWidget:
+        return _LayerRowWidget(layer, layer.name in self._selected, self._toggle_layer, self.layer_list)
+
+    def _on_dir_changed(self) -> None:
+        self.hide_result_banner()
+
+    def _warn_missing_output_dir(self) -> None:
+        QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
+
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.sm)
 
-        output_name = f"{self._context.step.lower()}-dwg"
+        output_name = f"{self._context.step.lower()}{self._output_suffix()}"
         header, self.step_combo = self._build_header_card(
-            APP_TITLE_MAKEDWG,
+            self._title_text(),
             f"输出 {output_name}",
             self._context.job,
             step=self._context.step,
@@ -299,7 +345,7 @@ class MakeDwgWindow(BaseToolDialog):
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
         footer = self._build_footer(
-            "生成单体图",
+            f"生成{self._drawing_label()}",
             cancel_text="关闭",
             on_ok=self._on_confirm,
             on_cancel=self._on_cancel,
@@ -322,7 +368,7 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _frame_summary_text(self) -> str:
         if not self._frame_config.enabled:
-            return "已关闭 · 仅按紧凑网格输出 1:1 单体图"
+            return f"已关闭 · 仅按紧凑网格输出 1:1 {self._drawing_label()}"
         return f"绘图：{self._frame_config.drawer} · 版本：{self._frame_config.revision}"
 
     def _build_frame_card(self) -> QFrame:
@@ -371,7 +417,9 @@ class MakeDwgWindow(BaseToolDialog):
     def _on_open_frame_settings(self) -> None:
         if self._busy:
             return
-        dlg = MakeDwgFrameDialog(self, job=self._context.job, config=self._frame_config)
+        dlg = MakeDwgFrameDialog(
+            self, job=self._context.job, config=self._frame_config, title_suffix=self._drawing_label(),
+        )
         if dlg.show_modal() and dlg.saved_config is not None:
             self._frame_config = dlg.saved_config
             self.frame_toggle.set_checked(self._frame_config.enabled)
@@ -410,11 +458,11 @@ class MakeDwgWindow(BaseToolDialog):
 
         self.dir_card = OutputDirCard(
             "",
-            title="导出单体图 DXF（→ DWG）",
+            title=self._export_dir_title(),
             parent=self.export_panel,
             job=self._context.job,
             enable_auto_sort=True,
-            on_changed=self.hide_result_banner,
+            on_changed=self._on_dir_changed,
         )
         layout.addWidget(self.dir_card)
         return self.export_panel
@@ -423,13 +471,9 @@ class MakeDwgWindow(BaseToolDialog):
         card = self._layer_card = LayerSelectCard(
             self,
             "选择输出图层",
-            (
-                ("线路", self._select_signal_layers),
-                ("板层", self._select_board_layers),
-                ("清空", self._clear_selection),
-            ),
-            enable_search=True,
-            empty="未匹配到符合条件的图层",
+            self._layer_card_actions(),
+            enable_search=self._enable_layer_search(),
+            empty=self._layer_empty_text(),
         )
         self.count_label = card.count
         self.search_input = card.search
@@ -438,8 +482,8 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _rebuild_layer_list(self) -> None:
         self._row_widgets = self._layer_card.populate(
-            self._layers,
-            lambda layer: _LayerRowWidget(layer, layer.name in self._selected, self._toggle_layer, self.layer_list),
+            self._visible_layers(),
+            self._make_layer_row,
         )
         self._update_count_state()
 
@@ -476,7 +520,7 @@ class MakeDwgWindow(BaseToolDialog):
     def _apply_selection(self, predicate) -> None:
         if self._busy:
             return
-        self._selected = {layer.name for layer in self._layers if predicate(layer)}
+        self._selected = {layer.name for layer in self._visible_layers() if predicate(layer)}
         for name, widget in self._row_widgets.items():
             widget.set_checked(name in self._selected)
         self._update_count_state()
@@ -495,7 +539,7 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _update_count_state(self) -> None:
         count = len(self._selected)
-        self.count_label.setText(f"已选 {count} / {len(self._layers)}")
+        self.count_label.setText(f"已选 {count} / {len(self._visible_layers())}")
         repolish(self.count_label, badge="countActive" if count > 0 else "count")
         self._update_export_hint()
         if not self._busy:
@@ -518,7 +562,7 @@ class MakeDwgWindow(BaseToolDialog):
         self.btn_export_dwg.setText("导出中…" if exporting else "导出为 DWG")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(ready and bool(self._selected))
-            label = "重新生成" if self._generated_layer else "生成单体图"
+            label = "重新生成" if self._generated_layer else f"生成{self._drawing_label()}"
             self.btn_ok.setText("生成中…" if generating else label)
 
     def _sync_stage_ui(self) -> None:
@@ -572,7 +616,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._generated_from = frozenset()
         self._selected.clear()
         self.hide_result_banner()
-        self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}-dwg")
+        self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}{self._output_suffix()}")
         # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
         self._options = saved.options if saved else _LayoutOptions()
         self._generated_options = saved.generated_options if saved else _LayoutOptions()
@@ -589,16 +633,17 @@ class MakeDwgWindow(BaseToolDialog):
         self.dir_card.path_input.setCursorPosition(0)
         message = ""
         if saved:
-            names = {layer.name.casefold(): layer.name for layer in self._layers}
-            self._selected = {names[name.casefold()] for name in saved.selected if name.casefold() in names}
+            all_names = {layer.name.casefold(): layer.name for layer in self._layers}
+            visible_names = {layer.name.casefold(): layer.name for layer in self._visible_layers()}
+            self._selected = {visible_names[name.casefold()] for name in saved.selected if name.casefold() in visible_names}
             message = "已恢复选层，待生成" if self._selected else "原选层已失效，请重新选择"
             if self._selected and len(self._selected) != len(saved.selected):
                 message = "部分原选层已失效，请核对"
             if saved.output_layer:
                 # 仅认可本次工作台已生成且本次读取仍存在的目标层，避免误导出历史图层。
-                target = f"{ctx.step}-dwg".casefold()
-                if saved.output_layer.casefold() == target and target in names:
-                    self._generated_layer = names[target]
+                target = f"{ctx.step}{self._output_suffix()}".casefold()
+                if saved.output_layer.casefold() == target and target in all_names:
+                    self._generated_layer = all_names[target]
                     self._generated_from = saved.generated_from
                     message = "已恢复，待导出"
                 else:
@@ -613,7 +658,8 @@ class MakeDwgWindow(BaseToolDialog):
         if self._busy or self._blocked:
             return
         self._progress.pop(progress_key(self._context.job, self._context.step), None)
-        self.search_input.clear()
+        if self.search_input is not None:
+            self.search_input.clear()
         self._restore_progress()
         self._set_status("请重新选择输出图层")
 
@@ -629,7 +675,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._set_status(self._restore_progress())
 
     def get_selected_layers(self) -> List[str]:
-        return [layer.name for layer in self._layers if layer.name in self._selected]
+        return [layer.name for layer in self._visible_layers() if layer.name in self._selected]
 
     def _set_busy(self, busy: bool, status_text: str = "", *, action: str = "") -> None:
         self._busy = busy
@@ -697,7 +743,7 @@ class MakeDwgWindow(BaseToolDialog):
         enabled = self.frame_toggle.is_checked()
         return MakeDwgRequest(self._context.job, self._context.step, tuple(selected), enabled,
                               replace(self._frame_config, enabled=True) if enabled else None,
-                              **asdict(self._options))
+                              **asdict(self._options), frame_variant=self._frame_variant())
 
     def _on_preview_layout(self):
         if self._busy or self._blocked or self._current_step() != self._context.step:
@@ -725,7 +771,7 @@ class MakeDwgWindow(BaseToolDialog):
                     return
                 self._options = dialog.layout_options()
                 config = dialog.preview_request.frame_config
-                note = "已应用排版参数，请生成单体图"
+                note = f"已应用排版参数，请生成{self._drawing_label()}"
                 if config and config.max_fill_ratio != self._frame_config.max_fill_ratio:
                     self._frame_config = config
                     try:
@@ -761,14 +807,14 @@ class MakeDwgWindow(BaseToolDialog):
         self._save_progress()
         self._sync_stage_ui()
         self.btn_restart.show()
-        self._set_busy(True, f"正在生成 {target_step} 单体图（{len(selected)} 层）…", action="generate")
+        self._set_busy(True, f"正在生成 {target_step} {self._drawing_label()}（{len(selected)} 层）…", action="generate")
 
         def _on_ok(result: MakeDwgResult) -> None:
             if not result.ok:
                 self._set_busy(False, result.message or "执行失败")
-                self.show_error("执行失败", result.message or "生成单体图失败。")
+                self.show_error("执行失败", result.message or f"生成{self._drawing_label()}失败。")
                 return
-            self._generated_layer = result.output_layer or f"{target_step}-dwg"
+            self._generated_layer = result.output_layer or f"{target_step}{self._output_suffix()}"
             self._generated_from = frozenset(req.selected_layers)
             self._generated_options = self._options
             self._canvas_digest = result.canvas_digest
@@ -788,7 +834,7 @@ class MakeDwgWindow(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
+            self._warn_missing_output_dir()
             return
         self.dir_card.remember_current_dir()
         add_frame = self.frame_toggle.is_checked()
@@ -803,8 +849,9 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
             cleanup_after_export=self.cleanup_toggle.is_checked(),
             canvas_digest=self._canvas_digest, frame_digest=self._frame_digest,
+            frame_variant=self._frame_variant(),
         )
-        self.hide_result_banner()
+        self._on_dir_changed()
         self._exported = False
         self._save_progress()
         self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…", action="export")
@@ -822,13 +869,13 @@ class MakeDwgWindow(BaseToolDialog):
                 self.btn_restart.hide()
             self._set_busy(False, result.message or "导出完成")
             if not result.ok:
-                self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
+                self.show_error("导出失败", result.message or f"{self._drawing_label()} DXF 导出失败。")
                 return
             if req.cleanup_after_export and not result.cleaned:
                 self.show_error("DXF 已导出，请核对画布清理情况", result.message)
             target_open = result.exported_file or result.output_dir or output_dir
             self.show_result_banner(
-                f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",
+                f"{self._drawing_label()}已导出 → {result.exported_file or result.output_dir or output_dir}",
                 target_open,
             )
 

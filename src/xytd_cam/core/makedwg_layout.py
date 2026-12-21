@@ -8,7 +8,8 @@ from itertools import zip_longest
 from typing import Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.makedwg_frame import (
-    CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, build_reference_frame_segments, compute_frame_placement,
+    CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, build_reference_frame_segments, clear_box_aspect,
+    compute_frame_placement, validate_frame_variant,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest,
@@ -20,6 +21,59 @@ _Plan = Tuple[Tuple[LayerMeta, float, float], ...]
 MAX_COLS_PER_GROUP_ROW = 4
 GAP_MM = 20.0
 GROUP_GAP_MM = 40.0
+
+# 贴片图固定四层与两组合并规则：顶层 GW-GTP+GW-GTO 为一组，底层 GW-GBP+GW-GBO 为一组。
+SMT_FIXED_LAYERS: Tuple[str, ...] = ("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo")
+SMT_MERGE_PAIRS: Tuple[Tuple[str, ...], ...] = (
+    ("gw-gtp", "gw-gto"),
+    ("gw-gbp", "gw-gbo"),
+)
+_SMT_BOTTOM_LAYERS = frozenset(("gw-gbp", "gw-gbo"))
+
+
+def filter_smt_layers(layers: Sequence[LayerMeta]) -> Tuple[LayerMeta, ...]:
+    """按固定四层顺序筛选贴片图源层（大小写不敏感）。"""
+    by_key = {}
+    for layer in layers:
+        key = layer.name.strip().lower()
+        if key not in by_key:
+            by_key[key] = layer
+    return tuple(by_key[key] for key in SMT_FIXED_LAYERS if key in by_key)
+
+
+def smt_cell_groups(names: Sequence[str]) -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
+    """按贴片图两组合并口径分组，返回 (代表层名, 成员层名元组)。"""
+    lowered = {}
+    for name in names:
+        key = name.strip().lower()
+        if key not in lowered:
+            lowered[key] = name
+    groups = []
+    for pair in SMT_MERGE_PAIRS:
+        members = tuple(lowered[key] for key in pair if key in lowered)
+        if members:
+            groups.append((members[0], members))
+    used = {name for _, members in groups for name in members}
+    for name in names:
+        if name not in used:
+            groups.append((name, (name,)))
+    return tuple(groups)
+
+
+def is_smt_group_mirrored(members: Sequence[LayerMeta]) -> bool:
+    """组内任一层为底层（side=bottom 或属于 GW-GBP/GW-GBO）则整组镜像。"""
+    return any(
+        member.side.strip().lower() == "bottom" or member.name.strip().lower() in _SMT_BOTTOM_LAYERS
+        for member in members
+    )
+
+
+def smt_group_title(members: Sequence[LayerMeta]) -> str:
+    return "底层贴片" if is_smt_group_mirrored(members) else "顶层贴片"
+
+
+def smt_group_label(members: Sequence[str]) -> str:
+    return " + ".join(members)
 
 MAKEDWG_LAYER_GROUPS: Tuple[Tuple[str, str], ...] = (
     ("signal", "线路层"),
@@ -254,22 +308,75 @@ def build_layout_preview(
     target_aspect: float = CLEAR_BOX_ASPECT,
     outline_offsets: Optional[Mapping[str, Tuple[float, float]]] = None,
     add_frame: bool = False, frame_config: Optional[MakeDwgFrameConfig] = None,
+    variant: str = "dwg",
 ) -> MakeDwgLayoutPreview:
     """按当前排板规则生成只读预览：单元左上角归一化到 (0, 0)，单位毫米。"""
-    if not math.isfinite(target_aspect) or target_aspect <= 0:
+    validate_frame_variant(variant)
+    aspect = clear_box_aspect(variant) if variant == "smt" and target_aspect == CLEAR_BOX_ASPECT else target_aspect
+    if not math.isfinite(aspect) or aspect <= 0:
         raise ValueError("排布目标宽高比必须为有限正数。")
-    for layer in layers:
-        try:
-            width, height = sizes[layer.name]
-            valid = all(math.isfinite(value) and value > 0 for value in (width, height))
-        except (KeyError, ValueError, TypeError, OverflowError):
-            valid = False
-        if not valid:
-            raise ValueError(f"{layer.name} 排布单元尺寸必须为有限正数。")
-    groups = group_layers_for_makedwg(layers)
-    titles = {layer.name: title for _, title, members in groups for layer in members}
+    display_names = {}
+    mirrored_map = {}
+    if variant == "smt":
+        by_name = {layer.name: layer for layer in layers}
+        unit_defs = smt_cell_groups(tuple(layer.name for layer in layers))
+        merged_sizes = {}
+        merged_offsets = {} if outline_offsets is not None else None
+        merged_layers = []
+        titles = {}
+        for rep, members in unit_defs:
+            member_metas = tuple(by_name[name] for name in members)
+            for name in members:
+                if name not in sizes and rep not in sizes:
+                    raise ValueError(f"{name} 排布单元尺寸必须为有限正数。")
+            if rep in sizes and all(name not in sizes for name in members if name != rep):
+                unit_size = sizes[rep]
+                if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                           and math.isfinite(v) and v > 0 for v in unit_size):
+                    raise ValueError(f"{rep} 排布单元尺寸必须为有限正数。")
+                merged_sizes[rep] = unit_size
+                if merged_offsets is not None:
+                    merged_offsets[rep] = outline_offsets.get(rep, (0.0, 0.0))
+            else:
+                widths = []
+                heights = []
+                for name in members:
+                    try:
+                        w_val, h_val = sizes[name]
+                        valid = all(math.isfinite(v) and v > 0 for v in (w_val, h_val))
+                    except (KeyError, ValueError, TypeError, OverflowError):
+                        valid = False
+                    if not valid:
+                        raise ValueError(f"{name} 排布单元尺寸必须为有限正数。")
+                    widths.append(w_val)
+                    heights.append(h_val)
+                merged_sizes[rep] = (max(widths), max(heights))
+                if merged_offsets is not None:
+                    merged_offsets[rep] = (
+                        max(outline_offsets.get(name, (0.0, 0.0))[0] for name in members),
+                        max(outline_offsets.get(name, (0.0, 0.0))[1] for name in members),
+                    )
+            rep_meta = by_name[rep]
+            merged_layers.append(rep_meta)
+            display_names[rep] = smt_group_label(members)
+            mirrored_map[rep] = is_smt_group_mirrored(member_metas)
+            titles[rep] = smt_group_title(member_metas)
+        groups = (("smt", "贴片图", tuple(merged_layers)),) if merged_layers else ()
+        sizes = merged_sizes
+        outline_offsets = merged_offsets
+    else:
+        for layer in layers:
+            try:
+                width, height = sizes[layer.name]
+                valid = all(math.isfinite(value) and value > 0 for value in (width, height))
+            except (KeyError, ValueError, TypeError, OverflowError):
+                valid = False
+            if not valid:
+                raise ValueError(f"{layer.name} 排布单元尺寸必须为有限正数。")
+        groups = group_layers_for_makedwg(layers)
+        titles = {layer.name: title for _, title, members in groups for layer in members}
     plan = _adaptive_plan(
-        groups, sizes, target_aspect, col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols,
+        groups, sizes, aspect, col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols,
     )
     rotated = rotation_deg % 180 == 90
     outline_w, outline_h = (round(float(value), 4) for value in outline_size)
@@ -286,8 +393,8 @@ def build_layout_preview(
         left = round(x - min_x, 4)
         top = round(-y, 4)
         cells.append(MakeDwgPreviewCell(
-            layer.name, left, top, round(float(width), 4), round(float(height), 4),
-            rotated=rotated, mirrored=layer.side.strip().lower() == "bottom",
+            display_names.get(layer.name, layer.name), left, top, round(float(width), 4), round(float(height), 4),
+            rotated=rotated, mirrored=mirrored_map.get(layer.name, layer.side.strip().lower() == "bottom"),
             group=titles[layer.name],
             outline_x=outline_offsets[layer.name][0] if outline_offsets else 0.0,
             outline_y=outline_offsets[layer.name][1] if outline_offsets else 0.0,
@@ -300,7 +407,7 @@ def build_layout_preview(
     if add_frame and (frame_config is None or frame_config.enabled):
         # 与生成阶段同一 A0 图框口径：以图纸内容 (0,0)-(W,H) 居中求净空区缩放，再换算到预览向下坐标系。
         ratio = frame_config.max_fill_ratio if frame_config is not None else DEFAULT_FILL_RATIO
-        placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio)
+        placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio, variant=variant)
         outer = placement.outer_bounds
         frame = dict(
             frame_applied=True,

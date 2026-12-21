@@ -53,9 +53,10 @@ _ROTATION_CHOICES = (
 )
 
 
-def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str) -> str:
+def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str, *, variant: str = "dwg") -> str:
+    unit = "组" if variant == "smt" else "层"
     return (
-        f"共 {len(preview.cells)} 层 · {preview.columns} 列 × {preview.rows} 行"
+        f"共 {len(preview.cells)} {unit} · {preview.columns} 列 × {preview.rows} 行"
         f" · 旋转 {preview.rotation_deg}° · {job.upper()} / {step}"
     )
 
@@ -207,7 +208,9 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         preview_fn: Callable[[MakeDwgRequest], MakeDwgLayoutPreview],
     ) -> None:
         self._app = ensure_qt_app()
-        super().__init__("排版预览", parent, version=module_version("makedwg"))
+        self._variant = getattr(request, "frame_variant", "dwg")
+        tool_id = "makedwg_smt" if self._variant == "smt" else "makedwg"
+        super().__init__("排版预览", parent, version=module_version(tool_id))
         self._base_request = request
         self.preview_request = request
         self._preview_fn = preview_fn
@@ -220,7 +223,9 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.sm)
 
-        self.summary_label = QLabel(_layout_summary_title(preview, request.job, request.step), self)
+        self.summary_label = QLabel(
+            _layout_summary_title(preview, request.job, request.step, variant=self._variant), self,
+        )
         self.summary_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.summary_label.setToolTip(self.summary_label.text())
         root.addWidget(self.summary_label)
@@ -390,7 +395,9 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
                 return
             self.preview_request = request
             self.canvas.set_preview(result)
-            self.summary_label.setText(_layout_summary_title(result, request.job, request.step))
+            self.summary_label.setText(
+                _layout_summary_title(result, request.job, request.step, variant=self._variant)
+            )
             self.summary_label.setToolTip(self.summary_label.text())
             self.details_label.setText(_layout_summary_details(result))
             self.status_label.setText("预览已更新")

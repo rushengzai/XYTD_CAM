@@ -67,8 +67,33 @@ _TEXT = "XYTD_FRAME_TEXT"
 _RED = "XYTD_FRAME_RED"
 _GREEN = "XYTD_FRAME_GREEN"
 _TOL = "XYTD_FRAME_TOL"
+_NOTE = "XYTD_FRAME_NOTE"
 _STYLE = "XYTD_CN"
 _LAYERS = ((_BORDER, 7, 50), (_TABLE, 7, 35), (_TEXT, 7, 25), (_RED, 1, 35), (_GREEN, 3, 25), (_TOL, 6, 25))
+_SMT_LAYERS = _LAYERS + ((_NOTE, 7, 25),)
+_VALID_VARIANTS = ("dwg", "smt")
+
+# 贴片图专属工艺说明与注意事项（原生可编辑 AC1015 TEXT，落于 XYTD_FRAME_NOTE 层）。
+_SMT_ASSEMBLY_NOTE = (
+    "209 华佳彩项目锡膏用千住",
+    "元件客供 036客户 不接收锡珠/助焊剂/气泡小于25%",
+    "焊盘上锡",
+)
+_SMT_SOURCE_NOTE = (
+    "连接器、IC客供",
+    "本厂贴件小料自购",
+)
+_SMT_CAUTION_NOTE = (
+    "注意事项：测试点不上锡",
+    "注意事项：",
+    "1.电容客户如果无制定要求请使用村田或三星，如果有制定需要按制定品牌",
+    "2.电容替代关系是以25V替代10V，高V可以代替低V，但低不能代替高",
+    "3.电阻替代关系是以精度高的可替换精度低的，如：以±1%替代±5%的电阻",
+)
+_SMT_ASSEMBLY_BOX = (625.0, 350.0, 1150.0, 480.0)
+_SMT_SOURCE_BOX = (625.0, 175.0, 1150.0, 285.0)
+_SMT_CAUTION_BOX = (_LEFT, _BOTTOM, 500.0, 162.0)
+
 _CLEAR_INSET = 8.0
 CLEAR_BOX_BASE: Bounds = (
     _INNER[0] + _CLEAR_INSET,
@@ -77,6 +102,26 @@ CLEAR_BOX_BASE: Bounds = (
     _INNER[3] - max(_BADGE_HEIGHT, _CONTROL_HEIGHT, _CHANGE_HEIGHT) - _CLEAR_INSET,
 )
 CLEAR_BOX_ASPECT = (CLEAR_BOX_BASE[2] - CLEAR_BOX_BASE[0]) / (CLEAR_BOX_BASE[3] - CLEAR_BOX_BASE[1])
+
+
+def validate_frame_variant(variant: str) -> str:
+    if variant not in _VALID_VARIANTS:
+        raise ValueError(f"不支持的图框类型：{variant}")
+    return variant
+
+
+def clear_box(variant: str = "dwg") -> Bounds:
+    """图框净空区：单体图占整幅净空，贴片图占左半净空（右半留给工艺说明）。"""
+    validate_frame_variant(variant)
+    left, bottom, right, top = CLEAR_BOX_BASE
+    if variant == "smt":
+        return (left, bottom, (left + right) / 2.0, top)
+    return CLEAR_BOX_BASE
+
+
+def clear_box_aspect(variant: str = "dwg") -> float:
+    box = clear_box(variant)
+    return (box[2] - box[0]) / (box[3] - box[1])
 
 
 def _clean_config(raw: object) -> MakeDwgFrameConfig:
@@ -142,13 +187,14 @@ class FramePlacement:
 
 def compute_frame_placement(
     content_bounds: Bounds, *, max_fill_ratio: float = DEFAULT_FILL_RATIO, min_scale: float = 0.01,
+    variant: str = "dwg",
 ) -> FramePlacement:
     x0, y0, x1, y1 = content_bounds
     if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
         raise ValueError("单体图内容边界无效。")
     if not 0 < max_fill_ratio <= 1 or not math.isfinite(min_scale) or min_scale <= 0:
         raise ValueError("图框填充率或最小缩放系数无效。")
-    left, bottom, right, top = CLEAR_BOX_BASE
+    left, bottom, right, top = clear_box(variant)
     scale = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio),
                 (y1 - y0) / ((top - bottom) * max_fill_ratio))
     ox = (x0 + x1 - (left + right) * scale) / 2
@@ -293,7 +339,17 @@ def _tolerance_rows() -> Iterator[Tuple[bool, str, float, float]]:
         yield bullet, value, top - _TOLERANCE_ROW, top
 
 
-def _labels(job: str, config: MakeDwgFrameConfig, date_text: str) -> Iterator[_TextCell]:
+def _stacked_rows(values: Sequence[str], box: Bounds, height: float,
+                  *, gap: float = 2.0, layer: str = _NOTE) -> Iterator[_TextCell]:
+    """在 box 内自上而下逐行排放左对齐文字。"""
+    x0, _y0, x1, y1 = box
+    step = height + gap
+    for index, value in enumerate(values):
+        top = y1 - index * step
+        yield _TextCell(value, (x0, top - height, x1, top), height, layer, left_align=True)
+
+
+def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: str = "dwg") -> Iterator[_TextCell]:
     for index, (x0, _, x1, _), (_, y0, _, y1) in _zones():
         for box in ((x0, _TOP, x1, _OUTER[3]), (x0, 0, x1, _BOTTOM)):
             yield _TextCell(str(index + 1), box, 15)
@@ -304,9 +360,14 @@ def _labels(job: str, config: MakeDwgFrameConfig, date_text: str) -> Iterator[_T
     yield from _text_row(("更改标记", "更改说明", "日期", "审批"), _CHANGE_X, *_CHANGE_Y[:2], 12)
     yield from _text_row((config.revision, config.change_note, date_text, config.reviewer),
                          _CHANGE_X, *_CHANGE_Y[1:3], 10)
-    for bullet, value, bottom, top in _tolerance_rows():
-        left = _LEFT + 13 if bullet else _LEFT
-        yield _TextCell(value, (left, bottom, _TOLERANCE_BOX[2], top), 11, _TOL, left_align=True)
+    if variant == "smt":
+        yield _TextCell(_SMT_CAUTION_NOTE[0], (_SMT_CAUTION_BOX[0], 128.0, _SMT_CAUTION_BOX[2], 162.0),
+                        22, _NOTE, left_align=True)
+        yield from _stacked_rows(_SMT_CAUTION_NOTE[1:], (_LEFT, _BOTTOM, 500.0, 126.0), 13, gap=5)
+    else:
+        for bullet, value, bottom, top in _tolerance_rows():
+            left = _LEFT + 13 if bullet else _LEFT
+            yield _TextCell(value, (left, bottom, _TOLERANCE_BOX[2], top), 11, _TOL, left_align=True)
     for row, values in enumerate((
         ("", "姓 名"), ("绘图", config.drawer), ("审核", config.reviewer),
         ("QAE", config.qae), ("批准", config.approver),
@@ -317,10 +378,14 @@ def _labels(job: str, config: MakeDwgFrameConfig, date_text: str) -> Iterator[_T
     )):
         yield from _text_row(values, _UNITS_X, *_TITLE_Y[row:row + 2], 13)
     a, b, c = _PRODUCT_X
+    title = "贴片图" if variant == "smt" else "单体图"
     yield _TextCell("鑫盈通达电子科技有限公司", (a, _TITLE_Y[2], c, _TITLE_Y[0]), 18)
-    yield from _text_row(("产品号", f"{job.upper()}-单体图"), _PRODUCT_X, *_TITLE_Y[2:4], 15)
+    yield from _text_row(("产品号", f"{job.upper()}-{title}"), _PRODUCT_X, *_TITLE_Y[2:4], 15)
     yield _TextCell("零件名称", (a, _BOTTOM, b, _TITLE_Y[3]), 14)
-    yield _TextCell("单体图", (b, _BOTTOM, c, _TITLE_Y[3]), 30)
+    yield _TextCell(title, (b, _BOTTOM, c, _TITLE_Y[3]), 30)
+    if variant == "smt":
+        yield from _stacked_rows(_SMT_ASSEMBLY_NOTE, _SMT_ASSEMBLY_BOX, 28, gap=10)
+        yield from _stacked_rows(_SMT_SOURCE_NOTE, _SMT_SOURCE_BOX, 30, gap=12)
 
 
 def _table_segments() -> Iterator[Segment]:
@@ -360,7 +425,7 @@ def _polyline(handle: str, owner: str, layer: str, lineweight: int, width: float
 
 
 def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlacement,
-                     stamp: str, handles: Iterator[str], owner: str) -> Iterator[Tags]:
+                     stamp: str, handles: Iterator[str], owner: str, *, variant: str = "dwg") -> Iterator[Tags]:
     for box, layer, lineweight, width in (
         (_OUTER, _BORDER, 50, 1.8), (_INNER, _BORDER, 35, 1.2),
         *((box, _RED, 35, 1.0) for _, box, _ in _BADGES),
@@ -371,7 +436,7 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
         yield _polyline(next(handles), owner, _BORDER, 35, 1.2, ((x0, y0), (x1, y1)), placement)
     for x0, y0, x1, y1 in _table_segments():
         yield _polyline(next(handles), owner, _TABLE, 25, 0.75, ((x0, y0), (x1, y1)), placement)
-    for bullet, _, bottom, top in _tolerance_rows():
+    for bullet, _, bottom, top in () if variant == "smt" else _tolerance_rows():
         if bullet:
             cx, cy = _LEFT + 7, (bottom + top) / 2
             diameter = 6.5
@@ -380,7 +445,7 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
             yield _polyline(next(handles), owner, _TOL, 25, diameter / 2,
                             ((cx + radius, cy), (cx - radius, cy)), placement, closed=True, bulge=1.0)
     with _simsun_measurement() as measure:
-        for cell in _labels(job, config, stamp):
+        for cell in _labels(job, config, stamp, variant=variant):
             x0, y0, x1, y1 = cell.box
             value = "".join(ch if ord(ch) >= 32 else " " for ch in cell.value)
             w_ratio, h_ratio = measure(value)
@@ -636,7 +701,8 @@ def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
     return index
 
 
-def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str]) -> Iterator[Tags]:
+def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str],
+                          *, variant: str = "dwg") -> Iterator[Tags]:
     owner = format(int(table.handle, 16), "X")
     prefix = ((330, owner), (100, "AcDbSymbolTableRecord"))
     if name == b"LTYPE" and b"CONTINUOUS" not in table.names:
@@ -651,7 +717,7 @@ def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str
             (1001, "ACAD"), (1000, "SimSun"), (1071, 34),
         )
     elif name == b"LAYER":
-        for layer, color, lineweight in _LAYERS:
+        for layer, color, lineweight in (_SMT_LAYERS if variant == "smt" else _LAYERS):
             if layer.encode("ascii") not in table.names:
                 yield ((0, "LAYER"), (5, next(handles))) + prefix + (
                     (100, "AcDbLayerTableRecord"), (390, "0"), (2, layer), (70, 0),
@@ -665,7 +731,9 @@ def _dxf_bytes(tags: Iterable[Tuple[int, object]], newline: bytes) -> bytes:
 
 
 def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameConfig,
-                            placement: FramePlacement, date_text: Optional[str] = None) -> Path:
+                            placement: FramePlacement, date_text: Optional[str] = None,
+                            variant: str = "dwg") -> Path:
+    validate_frame_variant(variant)
     data = dxf_path.read_bytes()
     index = inspect_makedwg_dxf(data)
     model_space = index.model_space or index.first_entity_owner
@@ -681,7 +749,7 @@ def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameCon
         table = index.tables.get(name)
         if table is None or not table.handle or table.size_tag is None or table.end is None:
             raise ValueError(f"DXF 缺少完整的 {name.decode('ascii')} 表。")
-        records = tuple(_native_table_records(table, name, handles))
+        records = tuple(_native_table_records(table, name, handles, variant=variant))
         if records:
             tag = table.size_tag
             edits.append((tag.start, tag.end, _dxf_bytes(((70, table.records + len(records)),), newline)))
@@ -689,7 +757,7 @@ def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameCon
 
     stamp = date.today().strftime("%Y.%m.%d") if date_text is None else date_text
     owner = format(int(model_space, 16), "X")
-    entities = _native_entities(job, config, placement, stamp, handles, owner)
+    entities = _native_entities(job, config, placement, stamp, handles, owner, variant=variant)
     edits.append((index.entities_end, index.entities_end, _dxf_bytes(chain.from_iterable(entities), newline)))
     for name, code, value in (("$HANDSEED", 5, next(handles)), ("$FILLMODE", 70, 1)):
         tag = index.header.get(name.encode("ascii"))

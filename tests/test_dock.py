@@ -23,7 +23,7 @@ class DockTests(unittest.TestCase):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
-                         ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
+                         ["makedwg", "makedwg_smt", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_pnl", "fengbian_set", "align_frame", "add_mark_smt", "endhole", "gold_area",
                           "slot_add_one", "delete_dup_hole", "drill_big_small", "drill_resize", "drill_analysis",
                           "line_check", "netlist_compare",
@@ -45,6 +45,10 @@ class DockTests(unittest.TestCase):
         self.assertEqual(drl.keywords, ("drl", "drill", "zd", "excellon", "钻带", "钻带输出"))
         makedwg = next(tool for tool in tools if tool.tool_id == "makedwg")
         self.assertEqual((makedwg.name, makedwg.group), ("跑单体图", "单只处理"))
+        makedwg_smt = next(tool for tool in tools if tool.tool_id == "makedwg_smt")
+        self.assertEqual((makedwg_smt.name, makedwg_smt.group, makedwg_smt.badge),
+                         ("跑贴片图", "单只处理", module_version("makedwg_smt")))
+        self.assertIn("贴片图", makedwg_smt.keywords)
         stretch_edge = next(tool for tool in tools if tool.tool_id == "stretch_edge")
         self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "单只处理"))
         self.assertEqual(stretch_edge.keywords, ("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"))
@@ -99,7 +103,7 @@ class DockTests(unittest.TestCase):
              for group in self.service.list_groups()},
             {
                 "原稿处理": ['一键整理原稿', '整理外形', '图形归零点', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
-                "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比",
+                "单只处理": ["跑单体图", "跑贴片图", "批量拉边", "线宽线距检查", "网络对比",
                              "线性铜皮分离", "Surface铜皮分离", "铜皮转网格", "网格转铜皮", "快速填充网络间隙",
                              "加泪滴", "倒角", "圆滑铜皮"],
                 "钻孔处理": ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔补整", "钻孔分析检查"],
@@ -189,7 +193,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 37)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

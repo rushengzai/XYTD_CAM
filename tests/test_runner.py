@@ -136,6 +136,10 @@ class RunnerTests(unittest.TestCase):
              dto.MakeDwgRequest(job, step, ("ct",)),
              {"export_dwg": (dto.MakeDwgExportRequest(job, step, "dwg", output),),
               "preview_layout": (dto.MakeDwgRequest(job, step, ("ct",)),)}),
+            ("makedwg_smt", MakeDwgService, "",
+             dto.MakeDwgRequest(job, step, ("gw-gtp",), frame_variant="smt"),
+             {"export_dwg": (dto.MakeDwgExportRequest(job, step, "pnl-smt", output, frame_variant="smt"),),
+              "preview_layout": (dto.MakeDwgRequest(job, step, ("gw-gtp",), frame_variant="smt"),)}),
             ("fengbian_pnl", FengbianService, "pnl", dto.FengbianRequest(job, step, "pnl"), {}),
             ("fengbian_set", FengbianService, "set", dto.FengbianRequest(job, step, "set"), {}),
             ("output_tgz", OutputTgzService, "", dto.OutputTgzRequest(job, output), {}),
@@ -216,6 +220,8 @@ class RunnerTests(unittest.TestCase):
                         options = {"action": tool_id}
                     elif tool_id == "analyze_width_spacing":
                         options = {"origin": True}
+                    elif tool_id == "makedwg_smt":
+                        options = {"frame_variant": "smt"}
                     factory.assert_called_once_with(self.client.return_value, **options)
                     method.assert_called_once_with(*args, **kwargs)
                     self.client.return_value.close.assert_called_once_with()

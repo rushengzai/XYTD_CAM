@@ -331,3 +331,22 @@ class ExportSorterTests(unittest.TestCase):
             self.assertEqual(load_remembered_job_dir("2s00000a0"), self.root.as_posix())
             state_file.write_text("{", encoding="utf-8")
             self.assertEqual(load_remembered_job_dir(self.job), "")
+
+    def test_smt_sorting_and_direct_delivery(self):
+        filename = f"{self.job}-贴片图.dxf"
+        res = self.submit("smt", filename)
+        expected = self.version / "SMT" / filename
+        self.assertEqual(res.base_dir, expected.parent.as_posix())
+        self.assert_delivery(res.deliveries[0], filename, expected)
+
+        direct_src = self.source / filename
+        direct_src.write_text("smt-direct", encoding="utf-8")
+        direct = self.root / "direct_smt"
+        res_direct = sort_exported_files(
+            (direct_src,), job=self.job, selected_dir=direct, kind="smt", auto_sort=False,
+        )
+        expected_direct = direct / filename
+        self.assertEqual(res_direct.base_dir, direct.as_posix())
+        self.assertEqual(res_direct.target_paths, (expected_direct.as_posix(),))
+        self.assertEqual(expected_direct.read_text(encoding="utf-8"), "smt-direct")
+        self.assertFalse(direct_src.exists())

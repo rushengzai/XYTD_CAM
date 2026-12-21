@@ -288,7 +288,8 @@ class DrawingPublisher:
             delivered = Path(result.exported_file)
             if not delivered.is_file() or not delivered.stat().st_size:
                 raise RuntimeError("未确认交付文件")
-            output = f"{request.step}-dwg"
+            suffix = "-smt" if getattr(request, "frame_variant", "dwg") == "smt" else "-dwg"
+            output = f"{request.step}{suffix}"
             if request.output_layer != output or not request.canvas_digest:
                 raise RuntimeError("未核实本次生成记录")
             self.verify_editor(context)

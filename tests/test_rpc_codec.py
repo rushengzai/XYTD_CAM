@@ -161,8 +161,24 @@ class RpcCodecTests(unittest.TestCase):
         del legacy_wire["fields"]["rotation_deg"]
         del legacy_wire["fields"]["clip_outside"]
         del legacy_wire["fields"]["mirror_mode"]
+        del legacy_wire["fields"]["frame_variant"]
         self.assertEqual(decode_value(legacy_wire),
                          dto.MakeDwgRequest("job", "edit", ("ct",), False, None))
+        smt_req = dto.MakeDwgRequest("2s43600a0", "edit", ("gw-gtp", "gw-gto"), frame_variant="smt")
+        self.assertEqual(
+            decode_request(encode_request("makedwg_smt", "run", (smt_req,))),
+            ("makedwg_smt", "run", (smt_req,), {}),
+        )
+        smt_export = dto.MakeDwgExportRequest(
+            "2s43600a0", "edit", "edit-smt", "D:/out", add_frame=True, frame_variant="smt",
+        )
+        self.assertEqual(
+            decode_request(encode_request("makedwg_smt", "export_dwg", (smt_export,))),
+            ("makedwg_smt", "export_dwg", (smt_export,), {}),
+        )
+        legacy_export = encode_value(smt_export)
+        del legacy_export["fields"]["frame_variant"]
+        self.assertEqual(decode_value(legacy_export).frame_variant, "dwg")
 
     def test_request_envelope_and_nested_containers_preserve_exact_types(self):
         values = (None, True, False, 1, 0, 2.5, ["文字", (False, 0)], {"k": (1, True)})

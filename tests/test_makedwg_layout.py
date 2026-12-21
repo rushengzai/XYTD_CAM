@@ -63,3 +63,26 @@ class MakeDwgLayoutTests(unittest.TestCase):
                 with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "gtl.*尺寸"):
                     layout.build_layout_preview(layers, sizes)
             score.assert_not_called()
+
+    def test_smt_groups_merge_and_preview_left_half_frame(self):
+        layers = [
+            LayerMeta("gtl", "board", "signal", "top"),
+            LayerMeta("GW-GBO", "misc", "silk_screen", "none"),
+            LayerMeta("gw-gtp", "misc", "solder_paste", "top"),
+            LayerMeta("GW-GTO", "misc", "silk_screen", "none"),
+            LayerMeta("gw-gbp", "misc", "solder_paste", "none"),
+        ]
+        filtered = layout.filter_smt_layers(layers)
+        self.assertEqual([m.name for m in filtered], ["gw-gtp", "GW-GTO", "gw-gbp", "GW-GBO"])
+        self.assertEqual(
+            layout.smt_cell_groups([m.name for m in filtered]),
+            (("gw-gtp", ("gw-gtp", "GW-GTO")), ("gw-gbp", ("gw-gbp", "GW-GBO"))),
+        )
+        sizes = {"gw-gtp": (100, 40), "GW-GTO": (120, 35), "gw-gbp": (90, 50), "GW-GBO": (95, 45)}
+        preview = layout.build_layout_preview(filtered, sizes, add_frame=True, variant="smt")
+        self.assertEqual(len(preview.cells), 2)
+        self.assertEqual([(c.name, c.width, c.height, c.mirrored, c.group) for c in preview.cells], [
+            ("gw-gtp + GW-GTO", 120.0, 40.0, False, "顶层贴片"),
+            ("gw-gbp + GW-GBO", 95.0, 50.0, True, "底层贴片"),
+        ])
+        self.assertTrue(preview.frame_applied)

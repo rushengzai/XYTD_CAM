@@ -54,7 +54,7 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 entry_points = ('app_dock', 'app_runner')
 ui = (
-    'dock_window', 'makedwg_window', 'makedwg_preview', 'fengbian_window', 'endhole_window',
+    'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',

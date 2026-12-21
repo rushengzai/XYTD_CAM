@@ -150,7 +150,7 @@ class FakeGenesis(GenesisClient):
         if field == "LIMITS":
             if layer.endswith("gko"):
                 return self.outline
-            if layer == "edit-dwg" or layer.endswith("new"):
+            if layer in ("edit-dwg", "edit-smt") or layer.endswith("new"):
                 if self.output is not None:
                     return self.output
                 xs, ys, rights, tops = zip(*self.moved_cells)
@@ -1763,3 +1763,13 @@ class MakeDwgTests(unittest.TestCase):
         self.assertIn("图框 DXF 导入后未检测到新图层。", result.message)
         self.assertEqual(self.cam.symbol_writes, [("r10", {"42gko"})])
         self.assertEqual(self.cam.special_layers, {"gko"})
+
+    def test_default_request_uses_dwg_variant_without_touching_smt_canvas(self):
+        self.cam.special_layers.add("edit-smt")
+        self.cam.contents["edit-smt"] = ["#L 5 5 15 5 r10 P 0"]
+        req = MakeDwgRequest("JobX", "edit", ("a",), False)
+        self.assertEqual(req.frame_variant, "dwg")
+        result = self.service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.output_layer, "edit-dwg")
+        self.assertEqual(self.cam.contents["edit-smt"], ["#L 5 5 15 5 r10 P 0"])

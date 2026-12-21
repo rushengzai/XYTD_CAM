@@ -400,7 +400,7 @@ def sort_exported_files(
     if not auto_sort:
         plans = [(path, root / path.name, "move") for path in files]
         return ExportSortResult(root.as_posix(), _publish(plans, (), overwrite))
-    if kind not in ("dwg", "dxf", "drl", "tgz", "gbr"):
+    if kind not in ("dwg", "smt", "dxf", "drl", "tgz", "gbr"):
         raise ValueError(f"不支持的输出类型：{kind}")
 
     classified = [(path, has_part_prefix(path.stem, job)) for path in files]
@@ -415,6 +415,8 @@ def sort_exported_files(
     for path, prefixed in classified:
         if kind == "dwg":
             target = root / "DWG" / path.name
+        elif kind == "smt":
+            target = root / "SMT" / path.name
         elif path in stencils:
             target = root / "SMT" / "钢网" / path.name
         elif kind == "tgz":

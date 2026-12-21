@@ -180,6 +180,21 @@ class FrameGeometryTests(unittest.TestCase):
             coordinates = dict(entities[start:start + 8])
             self.assertEqual(tuple(float(coordinates[key]) for key in ("10", "20", "11", "21")), segment)
 
+    def test_smt_clear_box_uses_left_half_and_rejects_invalid_variant(self):
+        dwg_box = frame.clear_box("dwg")
+        smt_box = frame.clear_box("smt")
+        self.assertEqual(dwg_box, frame.CLEAR_BOX_BASE)
+        self.assertAlmostEqual(smt_box[0], dwg_box[0])
+        self.assertAlmostEqual(smt_box[1], dwg_box[1])
+        self.assertAlmostEqual(smt_box[2], (dwg_box[0] + dwg_box[2]) / 2.0)
+        self.assertAlmostEqual(smt_box[3], dwg_box[3])
+        self.assertAlmostEqual(frame.clear_box_aspect("smt"), frame.CLEAR_BOX_ASPECT / 2.0)
+        smt_place = frame.compute_frame_placement((0, 0, 500, 100), variant="smt")
+        dwg_place = frame.compute_frame_placement((0, 0, 500, 100), variant="dwg")
+        self.assertAlmostEqual(smt_place.scale, dwg_place.scale * 2.0, places=9)
+        with self.assertRaisesRegex(ValueError, "图框类型"):
+            frame.clear_box("unknown")
+
 
 class DxfEntityTests(unittest.TestCase):
     @staticmethod
@@ -377,3 +392,43 @@ class NativeDxfTests(unittest.TestCase):
             frame.inject_native_dxf_frame(self.path, job="2s43600a0", config=frame.DEFAULT_FRAME_CONFIG,
                                           placement=self.placement)
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_smt_variant_injects_title_notes_layer_and_valid_handseed(self):
+        self.path.write_bytes(genesis_dxf(fillmode=0))
+        smt_placement = frame.compute_frame_placement((0, 0, 400, 300), variant="smt")
+        frame.inject_native_dxf_frame(
+            self.path, job="2s43600a0", config=MakeDwgFrameConfig(drawer="李工", revision="B0"),
+            placement=smt_placement, date_text="2026.12.21", variant="smt",
+        )
+        raw = self.path.read_bytes()
+        self.assertTrue(raw.isascii())
+        self.assertTrue(frame.inspect_makedwg_dxf(raw).eof)
+        pairs = _pairs(raw)
+        header = _section(pairs, "HEADER")
+        seed = int(header.pop(header.index((9, "$HANDSEED")) + 1)[1], 16)
+        all_handles = [int(value, 16) for code, value in header + pairs[pairs.index((0, "ENDSEC")):]
+                       if code in (5, 105)]
+        self.assertEqual(len(set(all_handles)), len(all_handles))
+        self.assertEqual(seed, max(all_handles) + 1)
+
+        layers = _table(pairs, "LAYER")
+        self.assertEqual(int(dict(layers[0])[70]), len(layers) - 1)
+        layer_map = {dict(rec)[2]: (dict(rec)[62], dict(rec)[370]) for rec in layers[2:]}
+        self.assertIn("XYTD_FRAME_NOTE", layer_map)
+        self.assertEqual(layer_map["XYTD_FRAME_NOTE"], ("7", "25"))
+
+        added = _records(_section(pairs, "ENTITIES"))[1:]
+        # 贴片图不含公差表圆点
+        self.assertFalse([r for r in added if r[0] == (0, "LWPOLYLINE") and dict(r)[8] == "XYTD_FRAME_TOL"])
+        letters = [dict(r) for r in added if r[0] == (0, "TEXT")]
+        text_layers = {rec[1]: rec[8] for rec in letters}
+        for label, expected_layer in (
+            ("2S43600A0-贴片图", "XYTD_FRAME_TEXT"),
+            ("贴片图", "XYTD_FRAME_TEXT"),
+            ("209 华佳彩项目锡膏用千住", "XYTD_FRAME_NOTE"),
+            ("连接器、IC客供", "XYTD_FRAME_NOTE"),
+            ("注意事项：测试点不上锡", "XYTD_FRAME_NOTE"),
+        ):
+            self.assertEqual(text_layers[frame.encode_dxf_unicode(label)], expected_layer)
+        self.assertNotIn(frame.encode_dxf_unicode("一般公差:"), text_layers)
+        self.assertNotIn(frame.encode_dxf_unicode("单体图"), text_layers)

@@ -39,6 +39,12 @@ TOOLS = (
         description="按矩阵层顺序自动排版生成 <STEP>-dwg 单体图", badge=module_version("makedwg"),
     ),
     DockToolItem(
+        tool_id="makedwg_smt", name="跑贴片图", group="单只处理",
+        keywords=("smt", "tp", "tiepian", "tiepiantu", "makedwg_smt", "贴片图", "跑贴片图"),
+        description="合并 GW-GTP/GW-GTO 与 GW-GBP/GW-GBO 两组成图生成 <STEP>-smt 并导出 <JOB>-贴片图.dxf",
+        badge=module_version("makedwg_smt"),
+    ),
+    DockToolItem(
         tool_id="output_tgz", name="输出 TGZ", group="资料输出",
         keywords=("tgz", "odb", "export", "输出tgz"),
         description="导出当前料号完整 ODB++ (.tgz) 归档文件", enabled=True, badge=module_version("output_tgz"),

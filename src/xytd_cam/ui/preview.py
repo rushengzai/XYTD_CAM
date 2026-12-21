@@ -135,17 +135,26 @@ __all__ = [
 
 
 class _PreviewMockService:
-    """无 Genesis 环境下的跑单体图预览服务。"""
+    """无 Genesis 环境下的跑单体图 / 跑贴片图预览服务。"""
 
-    def __init__(self):
+    def __init__(self, *, frame_variant: str = "dwg"):
         self._step = "edit"
         self._outputs = set()
+        self._frame_variant = frame_variant
 
     def load_context(self, *, resume_keys=()) -> MakeDwgContext:
-        return MakeDwgContext(
-            job="XYTD-2026-0088",
-            step=self._step,
-            layers=(
+        base_layers = (
+            (
+                LayerMeta("gw-gtp", "misc", "solder_paste", "top"),
+                LayerMeta("gw-gto", "misc", "silk_screen", "top"),
+                LayerMeta("gw-gbp", "misc", "solder_paste", "bottom"),
+                LayerMeta("gw-gbo", "misc", "silk_screen", "bottom"),
+                LayerMeta("gko", "board", "rout", "none"),
+                LayerMeta("gtl", "board", "signal", "top"),
+                LayerMeta("gbl", "board", "signal", "bottom"),
+            )
+            if self._frame_variant == "smt"
+            else (
                 LayerMeta("gbl", "board", "signal", "bottom"),
                 LayerMeta("steel", "misc", "document", "none"),
                 LayerMeta("gto", "board", "silk_screen", "top"),
@@ -164,6 +173,13 @@ class _PreviewMockService:
                 LayerMeta("ly1", "board", "solder_mask", "top"),
                 LayerMeta("ym-1", "board", "solder_mask", "top"),
                 LayerMeta("fr4-b", "misc", "signal", "bottom"),
+            )
+        )
+        return MakeDwgContext(
+            job="XYTD-2026-0088",
+            step=self._step,
+            layers=(
+                *base_layers,
                 *(LayerMeta(name, "misc", "signal") for name in sorted(self._outputs)),
             ),
             steps=("orig", "edit", "set", "pnl"),
@@ -176,6 +192,7 @@ class _PreviewMockService:
         names = tuple(dict.fromkeys(request.selected_layers))
         if not names:
             return MakeDwgLayoutPreview(False, message="未选择任何图层。")
+        variant = getattr(request, "frame_variant", self._frame_variant)
         context = self.load_context()
         layers = {layer.name: layer for layer in context.layers}
         missing = [name for name in names if name not in layers]
@@ -205,6 +222,7 @@ class _PreviewMockService:
                 row_gap_mm=request.row_gap_mm if request.row_gap_mm > 0 else None,
                 max_cols=request.max_cols, rotation_deg=angle, outline_size=outline,
                 add_frame=frame_enabled, frame_config=request.frame_config,
+                variant=variant,
             ), message="离线模拟尺寸", mirror_mode=request.mirror_mode,
                 outline_segments=((0.0, 0.0, 0.8, 0.0), (0.8, 0.0, 0.8, 0.25),
                                   (0.8, 0.25, 1.0, 0.25), (1.0, 0.25, 1.0, 1.0),
@@ -213,11 +231,13 @@ class _PreviewMockService:
             return MakeDwgLayoutPreview(False, message=f"排版预览失败：{exc}")
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
+        variant = getattr(request, "frame_variant", self._frame_variant)
+        output_layer = f"{request.step}-smt" if variant == "smt" else f"{request.step}-dwg"
         self._step = request.step
-        self._outputs.add(f"{request.step}-dwg")
+        self._outputs.add(output_layer)
         return MakeDwgResult(
             ok=True,
-            output_layer=f"{request.step}-dwg",
+            output_layer=output_layer,
             processed_layers=request.selected_layers,
             message="预览生成完成",
             frame_applied=bool(request.add_frame),
@@ -225,9 +245,14 @@ class _PreviewMockService:
         )
 
     def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
+        variant = getattr(request, "frame_variant", self._frame_variant)
         base = request.output_dir.rstrip("/\\")
-        dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
-        dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
+        if variant == "smt":
+            dst_dir = f"{base}/A0/SMT" if request.auto_sort else base
+            dst_file = f"{dst_dir}/{request.job.upper()}-贴片图.dxf"
+        else:
+            dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
+            dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
         return MakeDwgExportResult(
             ok=True,
             output_dir=dst_dir,
@@ -1106,6 +1131,7 @@ class _PreviewDockService:
 
     def __init__(self):
         self._dwg = _PreviewMockService()
+        self._smt = _PreviewMockService(frame_variant="smt")
         self._origin = _PreviewOriginService("prepare_origin")
 
     def list_tools(self) -> Tuple[DockToolItem, ...]:
@@ -1126,6 +1152,8 @@ class _PreviewDockService:
             return self._origin
         if tool_id == "makedwg":
             return self._dwg
+        if tool_id == "makedwg_smt":
+            return self._smt
         if tool_id in GEOMETRY_TOOLS or tool_id in OPERATION_TOOLS:
             return _PreviewOriginService(tool_id)
         services = {

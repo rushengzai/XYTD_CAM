@@ -86,6 +86,7 @@ from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
 from xytd_cam.ui.installer_window import InstallerWindow
+from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgLayoutPreviewDialog, MakeDwgWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow
@@ -227,6 +228,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(rec.dialog.log_editor_row.isVisible())
 
         simple_windows = (
+            ("makedwg_smt", self._track(MakeDwgSmtWindow(_PreviewMockService(frame_variant="smt")))),
             ("output_tgz", self._track(OutputTgzWindow(_PreviewOutputTgzService()))),
             ("output_gerber", self._track(OutputGerberWindow(_PreviewOutputGerberService()))),
             ("endhole", self._track(EndholeWindow(_PreviewEndholeService()))),
