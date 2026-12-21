@@ -300,6 +300,57 @@ DeleteDupHoleResult = _record("DeleteDupHoleResult",
     ("cleanup_notes", "Tuple[str, ...]", ()), _MESSAGE,
 )
 
+DrillBigSmallContext = _record("DrillBigSmallContext",
+    ("job", str), ("step", str), _STEPS, ("layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
+    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
+)
+DrillBigSmallRequest = _record("DrillBigSmallRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()))
+DrillBigSmallResult = _record("DrillBigSmallResult",
+    ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()),
+    ("max_um", int, 0), ("min_um", int, 0),
+    ("max_layer", str, ""), ("max_tool", int, 0),
+    ("min_layer", str, ""), ("min_tool", int, 0),
+    ("tool_count", int, 0), ("details", "Tuple[str, ...]", ()),
+    ("failed_layers", "Tuple[str, ...]", ()), _MESSAGE,
+)
+
+DrillResizeLayerInfo = _record("DrillResizeLayerInfo",
+    ("name", str), ("tool_count", int, 0), ("drill_count", int, 0),
+)
+DrillResizeContext = _record("DrillResizeContext",
+    *_JOB_STEP, _STEPS, ("layers", "Tuple[DrillResizeLayerInfo, ...]", ()),
+    ("tools_by_layer", "Tuple[Tuple[str, Tuple[SlotTool, ...]], ...]", ()),
+    ("error_message", str, ""),
+    ("unread_layers", "Tuple[str, ...]", ()),
+    ("warning_message", str, ""),
+    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
+)
+DrillResizePick = _record("DrillResizePick", ("layer", str), ("tool_number", int))
+DrillResizeRequest = _record("DrillResizeRequest",
+    *_JOB_STEP, ("picks", "Tuple[DrillResizePick, ...]", ()),
+)
+DrillResizeResult = _record("DrillResizeResult",
+    ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()), ("changed", int, 0),
+    ("details", "Tuple[str, ...]", ()), ("skipped", "Tuple[str, ...]", ()), _MESSAGE,
+)
+
+DrillSpacingFinding = _record("DrillSpacingFinding",
+    ("category", str), ("screen", str, ""), ("layer", str, ""),
+    ("x", str, ""), ("y", str, ""), ("distance_um", int, 0), ("index", int, 1),
+)
+DrillAnalysisContext = _record("DrillAnalysisContext",
+    ("job", str), ("step", str), _STEPS, ("layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
+    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
+)
+DrillAnalysisRequest = _record("DrillAnalysisRequest", *_JOB_STEP)
+DrillAnalysisResult = _record("DrillAnalysisResult",
+    ("ok", bool), ("step", str, ""), ("min_distance_um", int, 0),
+    ("category", str, ""), ("screen", str, ""), ("layer", str, ""), ("x", str, ""), ("y", str, ""),
+    ("finding_count", int, 0), ("findings", "Tuple[DrillSpacingFinding, ...]", ()),
+    ("raw_text", str, ""), ("notes", "Tuple[str, ...]", ()),
+    ("incomplete", bool, False), _MESSAGE,
+)
+
 LineCheckContext = _record("LineCheckContext",
     ("job", str), ("step", str), _STEPS, ("layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
     ("empty_layers", "Tuple[str, ...]", ()),
@@ -575,6 +626,9 @@ TOOL_SPECS = {
     "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
+    "drill_big_small": ToolSpec("xytd_cam.modules.drill_big_small", "DrillBigSmallService", _RUN_ACTIONS),
+    "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
+    "drill_analysis": ToolSpec("xytd_cam.modules.drill_analysis", "DrillAnalysisService", _RUN_ACTIONS),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results")),
     **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",

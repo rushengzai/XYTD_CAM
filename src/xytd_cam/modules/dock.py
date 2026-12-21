@@ -113,6 +113,24 @@ TOOLS = (
         enabled=True, badge=module_version("delete_dup_hole"),
     ),
     DockToolItem(
+        tool_id="drill_big_small", name="检测最大孔和最小孔", group="钻孔处理",
+        keywords=("drill", "big", "small", "diameter", "最大孔", "最小孔", "孔径", "检测最大孔", "最大最小孔"),
+        description="读取所选钻孔层本层刀具表，统计实际在用钻孔刀（count>0）的最大与最小孔径（mm）",
+        enabled=True, badge=module_version("drill_big_small"),
+    ),
+    DockToolItem(
+        tool_id="drill_resize", name="钻孔补整", group="钻孔处理",
+        keywords=("drill", "resize", "compensate", "钻孔补整", "钻孔补偿", "补整", "补偿", "0.05"),
+        description="按 0.05 mm 进制向上补整勾选钻孔刀径，同层撞径整批中止，写后全字段复核",
+        enabled=True, badge=module_version("drill_resize"),
+    ),
+    DockToolItem(
+        tool_id="drill_analysis", name="钻孔分析检查", group="钻孔处理",
+        keywords=("drill", "analysis", "spacing", "check", "钻孔分析", "钻孔分析检查", "孔距", "最小孔距"),
+        description="驱动 valor_analysis_brd_drill 检查 9 项长度间距分类并报出两孔最小距离（mm）",
+        enabled=True, badge=module_version("drill_analysis"),
+    ),
+    DockToolItem(
         tool_id="line_check", name="线宽线距检查", group="单只处理",
         keywords=("line", "spacing", "width", "xiankuan", "xianju", "线宽", "线距",
                   "线宽线距", "线宽线距检查", "最小线宽", "最小线距", "signal"),

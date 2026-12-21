@@ -1606,10 +1606,13 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(origin["buttons"][-1][0].name, "拷贝单片")
         self.assertFalse(origin["card"].isHidden())
 
-        # 「钻孔处理」已接入槽孔+2，不再是空分组
+        # 「钻孔处理」已接入槽孔+2、删除重孔与钻孔三件套
         drill = widget._group_sections["钻孔处理"]
-        self.assertEqual([button[0].name for button in drill["buttons"]], ["槽孔+2", "删除重孔"])
-        self.assertEqual(drill["count_lbl"].text(), "2")
+        self.assertEqual(
+            [button[0].name for button in drill["buttons"]],
+            ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔补整", "钻孔分析检查"],
+        )
+        self.assertEqual(drill["count_lbl"].text(), "5")
 
         # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
         widget.search_input.setText("tgz")

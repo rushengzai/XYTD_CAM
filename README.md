@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 31 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 34 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -62,6 +62,9 @@ XYTD_CAM 为 Genesis 2000 提供 31 个 CAM 工具，覆盖原稿、单只、钻
 | 单只处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
 | 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
+| 钻孔处理 | **检测最大孔和最小孔** | `drill_big_small` | **`V1.0`** | 读取所选钻孔层本层刀具表（不带 `break_sr`），绑定真实刀号并过滤未钻空刀（`count<=0`），统计最大与最小孔径（mm）。任一层读表失败整体判失败，避免缺层误报 | [drill_big_small.md](specs/drill_big_small.md) |
+| 钻孔处理 | **钻孔补整** | `drill_resize` | **`V1.0`** | 默认不选刀，支持左卡整层与右卡逐刀预览并按 0.05 mm 进制向上补整。内联确认、同层撞径整批中止，写后全字段复核并在失败后锁定要求核对刷新 | [drill_resize.md](specs/drill_resize.md) |
+| 钻孔处理 | **钻孔分析检查** | `drill_analysis` | **`V1.0`** | 零 `shapely` 依赖，驱动 `valor_analysis_brd_drill` 仅读取 9 项长度间距分类（排除百分比项），报出两孔最小距离（mm）。截断或读异常时标示结果不完整并清理临时探针目录 | [drill_analysis.md](specs/drill_analysis.md) |
 | SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | SET处理 | **SET封边** | `fengbian_set` | **`V1.0`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **PNL封边** | `fengbian_pnl` | **`V1.0`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.3 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |

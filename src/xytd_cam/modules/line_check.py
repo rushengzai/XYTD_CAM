@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from uuid import uuid4
 
+from xytd_cam.core.chklist_utils import (
+    DEFAULT_PROBE_DIR as _DEFAULT_PROBE_DIR,
+    category_rows as _category_rows,
+    genesis_roots as _core_genesis_roots,
+    parse_category_catalog,
+    resolve_probe_dir,
+)
 from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import copper_layers, live_editor, require_active
@@ -53,7 +60,6 @@ SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
 WIDTH_CATEGORY_KEY: Tuple[str, str] = ("conductor_width", "Conductor width")
 _MAX_MEASURES = 128
 # 结果快照/分类清单的落盘目录（Genesis 现场可写目录）
-_DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
 PROBE_DIR = _DEFAULT_PROBE_DIR
 RAW_TEXT_LIMIT = 2000
 
@@ -84,31 +90,11 @@ def _measurement_mm(value: str) -> float:
     return mm if math.isfinite(mm) and mm > 0 else 0.0
 
 
-_CATEGORY_LINE = re.compile(r"^\.category\s+['\"]([^'\"]*)['\"]\s+['\"]([^'\"]*)['\"]\s+(.+)$", re.I)
 _SIZE_FIELD = re.compile(r"([-+]?\d+(?:\.\d+)?)")
 
 
 def _location(item):
     return item.layer, item.x, item.y, item.value
-
-
-def _category_rows(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
-    for raw_line in (text or "").splitlines():
-        match = _CATEGORY_LINE.match(raw_line.strip())
-        if not match:
-            continue
-        key = match.group(1).strip()
-        screen = match.group(2).strip()
-        if not key or not screen:
-            continue
-        fields = match.group(3).split()
-        if fields and all(value.isascii() and value.isdecimal() for value in fields):
-            yield key, screen, tuple(map(int, fields))
-
-
-def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:
-    """汇总各档计数。损坏的分类行按缺失处理，不得将其当成零处。"""
-    return [(key, screen, sum(counts)) for key, screen, counts in _category_rows(text)]
 
 
 def result_categories(text: str) -> Tuple[List[Tuple[str, str, int]], Tuple[str, str, int]]:
@@ -381,34 +367,12 @@ def _parse_live_features(text: str) -> _LayerFeatures:
 
 
 def genesis_roots() -> Tuple[Path, ...]:
-    """猜 Genesis 的**数据根**（`fw/jobs` 所在目录）。
-
-    现场 `GENESIS_EDIR` 指的是程序目录（`C:/genesis/e105`），数据其实在上一级
-    `C:/genesis`，直接用它会拼出 `e105/fw/jobs/...` 这种不存在的路径。
-    """
-    roots: List[Path] = []
-    for value in (os.environ.get("GENESIS_DIR"), os.environ.get("GENESIS_EDIR")):
-        text = (value or "").strip()
-        if not text:
-            continue
-        base = Path(text)
-        for candidate in (base, base.parent):
-            if candidate not in roots:
-                roots.append(candidate)
-    for candidate in (Path("C:/genesis"), Path("D:/genesis"), Path("E:/genesis")):
-        if candidate not in roots:
-            roots.append(candidate)
-    return tuple(roots)
+    """猜 Genesis 的**数据根**（`fw/jobs` 所在目录）。"""
+    return _core_genesis_roots()
 
 
 def _resolve_probe_dir() -> Path:
-    if PROBE_DIR != _DEFAULT_PROBE_DIR:
-        return PROBE_DIR
-    for root in genesis_roots():
-        for candidate in (root / "share" / "tmp", root / "tmp"):
-            if candidate.is_dir():
-                return candidate
-    return PROBE_DIR
+    return resolve_probe_dir(PROBE_DIR, default_dir=_DEFAULT_PROBE_DIR, roots=genesis_roots())
 
 
 def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:

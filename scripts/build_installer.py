@@ -57,18 +57,21 @@ ui = (
     'dock_window', 'makedwg_window', 'makedwg_preview', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
-    'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window', 'line_check_window', 'origin_window', 'origin_diagram',
+    'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
+    'drill_big_small_window', 'drill_resize_window', 'drill_analysis_window',
+    'line_check_window', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
     'copper_script_window',
 )
 modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge',
-           'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare',
+           'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_big_small', 'drill_resize', 'drill_analysis',
+           'line_check', 'netlist_compare',
            'copper_common', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
-core = ('access_code', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
+core = ('access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
         'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')
 a = Analysis(
