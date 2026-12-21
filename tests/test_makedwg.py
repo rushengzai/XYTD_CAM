@@ -607,7 +607,7 @@ class MakeDwgTests(unittest.TestCase):
                     rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
                 )
                 self.assertAlmostEqual(tight.frame_outer_width, (200 + col_gap) * 1189 / (1117 * 0.86), places=3)
-                self.assertAlmostEqual(tight.frame_outer_height, (110 + row_gap) * 841 / (582 * 0.86), places=3)
+                self.assertAlmostEqual(tight.frame_outer_height, (110 + row_gap) * 841 / (522 * 0.86), places=3)
         # 内容应落在图框净空区内
         clear_x0, clear_y0, clear_x1, clear_y1 = placement.clear_bounds
         self.assertGreaterEqual(0.0, clear_x0 - 1e-6)
@@ -700,7 +700,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(preview.ok, preview.message)
         self.assertTrue(preview.outline_segments)
         self.assertEqual((preview.width, preview.height), (40, 100))
-        self.assertEqual(preview.frame_scale, round(100 / (582 * 0.72), 6))
+        self.assertEqual(preview.frame_scale, round(100 / (522 * 0.72), 6))
         other = self.service.preview_layout(replace(req, clip_outside=False))
         self.assertEqual((other.width, other.height), (45, 140))
         self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))
@@ -1788,7 +1788,7 @@ class MakeDwgTests(unittest.TestCase):
             result = self.generate("a", add_frame=True, frame_config=config)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
-        self.assertAlmostEqual(result.frame_scale, 8 / (582 * 0.86), places=6)
+        self.assertAlmostEqual(result.frame_scale, 8 / (522 * 0.86), places=6)
         self.assertEqual(self.cam.params("sel_change_sym")[-1], {"symbol": "r10", "reset_angle": "no"})
         directory = Path(self.cam.input_params["path"]).parent
         self.assertEqual(directory.parent, self.scratch)

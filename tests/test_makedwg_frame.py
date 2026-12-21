@@ -10,6 +10,17 @@ from xytd_cam.core import makedwg_frame as frame
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
 
 
+# 文字、图层及各自可用的 A0 区域。上下两排分别避开标识、公差和标题栏。
+DWG_NOTES = (
+    ("XYTD_FRAME_TEXT", (28, 700, 268, 775), ("细手指：", "菲林线宽：0.07MM", "蚀刻线宽：0.07±0.02MM")),
+    ("XYTD_FRAME_TEXT", (268, 700, 583, 815), (
+        "最小线宽：0.050±0.02", "最小线距：0.050±0.02", "补偿后：", "最小线宽：0.054", "最小线距：0.045",
+    )),
+    ("XYTD_FRAME_GREEN", (248, 100, 508, 162), ("钢片地阻值小于3欧姆", "钢片地阻值小于10欧姆")),
+    ("XYTD_FRAME_RED", (248, 26, 508, 100), ("覆盖膜颜色：黄色、黑色、白色", "有周期")),
+)
+
+
 def genesis_dxf(*, seed="AA", continuous=False, model=True, existing_frame_layers=False, fillmode=1):
     """紧凑的 Genesis AC1015 夹具，含前后模型空间引用和 DIMSTYLE 的 105 句柄。"""
     pairs = [
@@ -154,16 +165,16 @@ class FrameGeometryTests(unittest.TestCase):
                 self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale_x, 1189)
                 self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale_y, 841)
                 self.assertAlmostEqual(right - left, max(11.17, (x1 - x0) / 0.86))
-                self.assertAlmostEqual(top - bottom, max(5.82, (y1 - y0) / 0.86))
+                self.assertAlmostEqual(top - bottom, max(5.22, (y1 - y0) / 0.86))
         self.assertAlmostEqual(
-            frame.compute_frame_placement((0, 0, 50, 50)).scale, 50 / (582 * 0.86), places=9)
+            frame.compute_frame_placement((0, 0, 50, 50)).scale, 50 / (522 * 0.86), places=9)
 
     def test_small_layout_shrinks_frame_below_old_floor_to_follow_content(self):
         placement = frame.compute_frame_placement((0, 0, 82.2, 75.6))
-        self.assertAlmostEqual(placement.scale, 75.6 / (582 * 0.86), places=9)
+        self.assertAlmostEqual(placement.scale, 75.6 / (522 * 0.86), places=9)
         x0, y0, x1, y1 = placement.outer_bounds
         self.assertAlmostEqual(x1 - x0, 1189 * 82.2 / (1117 * 0.86), places=6)
-        self.assertAlmostEqual(y1 - y0, 841 * 75.6 / (582 * 0.86), places=6)
+        self.assertAlmostEqual(y1 - y0, 841 * 75.6 / (522 * 0.86), places=6)
         self.assertLess(x1 - x0, 1189 * 0.20)  # 不再被旧的 0.20 最小缩放锁死
 
     def test_dxf_r12_entities_are_ascii_lines_on_target_layer(self):
@@ -185,11 +196,13 @@ class FrameGeometryTests(unittest.TestCase):
     def test_smt_clear_box_uses_left_half_and_rejects_invalid_variant(self):
         dwg_box = frame.clear_box("dwg")
         smt_box = frame.clear_box("smt")
-        self.assertEqual(dwg_box, frame.CLEAR_BOX_BASE)
+        self.assertEqual(dwg_box, (36, 170, 1153, 692))
+        self.assertAlmostEqual(frame.clear_box_aspect("dwg"), 1117 / 522)
+        self.assertAlmostEqual(frame.CLEAR_BOX_ASPECT, 1117 / 582)
         self.assertAlmostEqual(smt_box[0], dwg_box[0])
         self.assertAlmostEqual(smt_box[1], dwg_box[1])
         self.assertAlmostEqual(smt_box[2], (dwg_box[0] + dwg_box[2]) / 2.0)
-        self.assertAlmostEqual(smt_box[3], dwg_box[3])
+        self.assertEqual(smt_box[3], 752)
         self.assertAlmostEqual(frame.clear_box_aspect("smt"), frame.CLEAR_BOX_ASPECT / 2.0)
         smt_place = frame.compute_frame_placement((0, 0, 500, 100), variant="smt")
         dwg_place = frame.compute_frame_placement((0, 0, 500, 100), variant="dwg")
@@ -370,13 +383,47 @@ class NativeDxfTests(unittest.TestCase):
             xs = [float(v) for k, v in border if k == 10]
             ys = [float(v) for k, v in border if k == 20]
             self.assertAlmostEqual(max(xs) - min(xs), 1189 * w / (1117 * 0.86))
-            self.assertAlmostEqual(max(ys) - min(ys), 841 * h / (582 * 0.86))
+            self.assertAlmostEqual(max(ys) - min(ys), 841 * h / (522 * 0.86))
             reference = frame.build_reference_frame_segments(self.placement)
             for value, expected in zip((min(xs), min(ys), max(xs), min(ys)), reference[12]):
                 self.assertAlmostEqual(value, expected)
             text = next(dict(row) for row in records if row[0] == (0, "TEXT") and dict(row)[1] == "RoHS2.0")
             self.assertAlmostEqual(float(text[41]), template_factor)
             self.assertAlmostEqual(float(text[40]), 23 * self.placement.detail_scale)
+
+    def test_dwg_notes_scale_with_frame_and_stay_clear_of_content_and_existing_labels(self):
+        template_heights = {}
+        with frame._simsun_measurement() as measure:
+            for ratio in (1.0, 0.86, 0.30):
+                for width, height in ((1117, 522), (450, 40), (30, 250), (6, 4)):
+                    with self.subTest(ratio=ratio, width=width, height=height):
+                        self.placement = p = frame.compute_frame_placement(
+                            (-10, 5, width - 10, height + 5), max_fill_ratio=ratio,
+                        )
+                        rows = [dict(r) for r in _records(_section(self.inject(), "ENTITIES"))
+                                if r[0] == (0, "TEXT")]
+                        for layer, (left, bottom, right, top), labels in DWG_NOTES:
+                            previous = top
+                            for label in labels:
+                                matches = [r for r in rows if r[1] == frame.encode_dxf_unicode(label)]
+                                self.assertEqual(len(matches), 1, label)
+                                row = matches[0]
+                                self.assertEqual((row[8], row[72], row[73]), (layer, "0", "2"))
+                                size = float(row[40])
+                                self.assertGreater(size, 0)
+                                base = template_heights.setdefault(label, size)
+                                self.assertAlmostEqual(size, base * p.detail_scale)
+                                w, h = measure(label)
+                                x = (float(row[11]) - p.origin_x) / p.scale_x
+                                y = (float(row[21]) - p.origin_y) / p.scale_y
+                                half_h = h * size / (2 * p.scale_y)
+                                self.assertTrue(left < x < x + w * size * float(row[41]) / p.scale_x < right, label)
+                                self.assertTrue(bottom < y - half_h < y + half_h < previous, label)
+                                previous = y - half_h
+                        for _, label in frame._TOLERANCE_TEXT:
+                            row = next(r for r in rows if r[1] == frame.encode_dxf_unicode(label))
+                            end = float(row[11]) + measure(label)[0] * float(row[40]) * float(row[41])
+                            self.assertLess(end, p.origin_x + 248 * p.scale_x)
 
     def test_long_name_and_product_number_are_measured_and_fit_their_cells(self):
         job = "2s43600a0-" * 12
@@ -454,3 +501,6 @@ class NativeDxfTests(unittest.TestCase):
             self.assertEqual(text_layers[frame.encode_dxf_unicode(label)], expected_layer)
         self.assertNotIn(frame.encode_dxf_unicode("一般公差:"), text_layers)
         self.assertNotIn(frame.encode_dxf_unicode("单体图"), text_layers)
+        for _, _, labels in DWG_NOTES:
+            for label in labels:
+                self.assertNotIn(frame.encode_dxf_unicode(label), text_layers)

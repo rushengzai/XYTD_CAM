@@ -75,6 +75,22 @@ _LAYERS = ((_BORDER, 7, 50), (_TABLE, 7, 35), (_TEXT, 7, 25), (_RED, 1, 35), (_G
 _SMT_LAYERS = _LAYERS + ((_NOTE, 7, 25),)
 _VALID_VARIANTS = ("dwg", "smt")
 
+# 单体图固定模板，导出后按料号在 CAD 中编辑。两组白字底部对齐。
+_DWG_FINGER_NOTE = ("细手指：", "菲林线宽：0.07MM", "蚀刻线宽：0.07±0.02MM")
+_DWG_LINE_NOTE = (
+    "最小线宽：0.050±0.02",
+    "最小线距：0.050±0.02",
+    "补偿后：",
+    "最小线宽：0.054",
+    "最小线距：0.045",
+)
+_DWG_GROUND_NOTE = ("钢片地阻值小于3欧姆", "钢片地阻值小于10欧姆")
+_DWG_COVER_NOTE = ("覆盖膜颜色：黄色、黑色、白色", "有周期")
+_DWG_NOTE_ROW = 22.0
+_DWG_NOTE_TOP = _TOP - 5.0
+_DWG_NOTE_BOTTOM = _DWG_NOTE_TOP - len(_DWG_LINE_NOTE) * _DWG_NOTE_ROW
+_DWG_TOLERANCE_RIGHT = 248.0
+
 # 贴片图专属工艺说明与注意事项（原生可编辑 AC1015 TEXT，落于 XYTD_FRAME_NOTE 层）。
 _SMT_ASSEMBLY_NOTE = (
     "209 华佳彩项目锡膏用千住",
@@ -103,6 +119,7 @@ CLEAR_BOX_BASE: Bounds = (
     _INNER[2] - _CLEAR_INSET,
     _INNER[3] - max(_BADGE_HEIGHT, _CONTROL_HEIGHT, _CHANGE_HEIGHT) - _CLEAR_INSET,
 )
+# 单元排版沿用原始长宽比。单体图仅在套框时为顶部工艺文字增加留白。
 CLEAR_BOX_ASPECT = (CLEAR_BOX_BASE[2] - CLEAR_BOX_BASE[0]) / (CLEAR_BOX_BASE[3] - CLEAR_BOX_BASE[1])
 
 
@@ -113,12 +130,12 @@ def validate_frame_variant(variant: str) -> str:
 
 
 def clear_box(variant: str = "dwg") -> Bounds:
-    """图框净空区：单体图占整幅净空，贴片图占左半净空（右半留给工艺说明）。"""
+    """单体图避开顶端工艺文字，贴片图沿用原模板左半净空。"""
     validate_frame_variant(variant)
     left, bottom, right, top = CLEAR_BOX_BASE
     if variant == "smt":
         return (left, bottom, (left + right) / 2.0, top)
-    return CLEAR_BOX_BASE
+    return (left, bottom, right, min(top, _DWG_NOTE_BOTTOM - _CLEAR_INSET))
 
 
 def clear_box_aspect(variant: str = "dwg") -> float:
@@ -402,9 +419,17 @@ def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: st
                         22, _NOTE, left_align=True)
         yield from _stacked_rows(_SMT_CAUTION_NOTE[1:], (_LEFT, _BOTTOM, 500.0, 126.0), 13, gap=5)
     else:
+        finger_top = _DWG_NOTE_BOTTOM + len(_DWG_FINGER_NOTE) * _DWG_NOTE_ROW
+        yield from _stacked_rows(_DWG_FINGER_NOTE, (56, _DWG_NOTE_BOTTOM, 268, finger_top),
+                                 _DWG_NOTE_ROW, gap=0, layer=_TEXT)
+        yield from _stacked_rows(_DWG_LINE_NOTE, (282, _DWG_NOTE_BOTTOM, 560, _DWG_NOTE_TOP),
+                                 _DWG_NOTE_ROW, gap=0, layer=_TEXT)
+        yield from _stacked_rows(_DWG_GROUND_NOTE, (320, 114, _TITLE_BOX[0], 150), 18, gap=0, layer=_GREEN)
+        yield from _stacked_rows(_DWG_COVER_NOTE, (_DWG_TOLERANCE_RIGHT, 34, _TITLE_BOX[0], 78),
+                                 _DWG_NOTE_ROW, gap=0, layer=_RED)
         for bullet, value, bottom, top in _tolerance_rows():
             left = _LEFT + 13 if bullet else _LEFT
-            yield _TextCell(value, (left, bottom, _TOLERANCE_BOX[2], top), 11, _TOL, left_align=True)
+            yield _TextCell(value, (left, bottom, _DWG_TOLERANCE_RIGHT, top), 11, _TOL, left_align=True)
     for row, values in enumerate((
         ("", "姓 名"), ("绘图", config.drawer), ("审核", config.reviewer),
         ("QAE", config.qae), ("批准", config.approver),
