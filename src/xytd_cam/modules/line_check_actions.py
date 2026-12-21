@@ -1,0 +1,365 @@
+"""线宽线距的内部检查表操作、测量读取与定位标记。"""
+
+from __future__ import annotations
+
+import math
+import re
+from contextlib import contextmanager
+from dataclasses import replace
+from typing import Iterator, Tuple
+from uuid import uuid4
+from xytd_cam.core.chklist_utils import category_rows as _category_rows, parse_category_catalog
+from xytd_cam.modules.origin_common import live_editor
+from .line_analysis import Inspection, timed
+from .line_geometry import Finding
+from xytd_cam.ui.contracts import (
+    line_check_level, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult,
+)
+from .line_measurements import (
+    build_params, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF, EXPANDED_SPACING_UM,
+    _feature_records, line_layers, _location, logger, _MAX_MEASURES, result_categories,
+    SPACING_CATEGORY_KEYS, symbol_size_mil,
+)
+
+
+class _LineCheckActions:
+    def _target_context(self, job: str, step: str) -> Tuple[str, str]:
+        if job and step:
+            return job, step
+        try:
+            active_job, active_step = self._client.get_active_context()
+        except (OSError, RuntimeError, ValueError):
+            logger.warning("无法补齐工单与 Step", exc_info=True)
+            return job, step
+        return job or active_job.strip(), step or active_step.strip()
+
+    def _mark_width(self, place: LineCheckPlace, x: float, y: float, size_mm: float) -> str:
+        com = self._client.checked_com
+        highlighted = False
+        try:
+            com("affected_layer", mode="single", name=place.layer, affected="yes")
+            with self._vof_scope():
+                if place.index > 0 and symbol_size_mil(place.category) is not None:
+                    try:
+                        highlighted = (
+                            self._try_com("filter_reset", filter_name="popup")
+                            and self._try_com("filter_set", filter_name="popup", update_popup="no", active="yes",
+                                              feat_types="line", include_syms=place.category)
+                            and self._try_com("filter_highlight", layer=place.layer, filter_name="popup")
+                        )
+                    finally:
+                        self._try_com("filter_reset", filter_name="popup")
+                tol = max(size_mm * 0.6, 0.05)
+                selected = self._try_com("sel_single_feat", operation="select", x=f"{x:.4f}", y=f"{y:.4f}",
+                                         tol=f"{tol:.4f}", cyclic="no")
+        finally:
+            com("affected_layer", mode="all", affected="no")
+        if highlighted:
+            return f"高亮最小线宽（{place.category}）"
+        return "选中最小线宽图元" if selected else "定位到最小线宽位置"
+
+    def _mark_spacing(self, request: LineCheckLocateRequest, x: float, y: float, size_mm: float) -> str:
+        place = request.place
+        com = self._client.checked_com
+        with self._vof_scope():
+            target = next(((k, s) for k, s in SPACING_CATEGORY_KEYS if place.category in (k, s)), None)
+            # 旧请求的 index 默认为 1，也可传 0 表示沿用位置序号。其余冲突不尝试原生跳转。
+            if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
+                    and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)):
+                key, screen = target
+                if self._verify_spacing_marker(place, key, screen, x, y, size_mm):
+                    return "用 DFM 原生箭标高亮最小线距"
+                # 命令成功也可能停留在其他分类或层，先撤掉旧箭标再按目标坐标框选。
+                self._close_checklist_results("hide")
+                self._clear_markers()
+                com("clear_layers")
+                com("display_layer", name=place.layer, display="yes", number="1")
+                com("work_layer", name=place.layer)
+
+            box = max(size_mm * 2.5, 0.35)
+            try:
+                com("affected_layer", mode="single", name=place.layer, affected="yes")
+                selected = (
+                    self._try_com("filter_reset", filter_name="popup")
+                    and self._try_com("filter_area_strt")
+                    and self._try_com("filter_area_xy", x=f"{x - box:.4f}", y=f"{y - box:.4f}")
+                    and self._try_com("filter_area_xy", x=f"{x + box:.4f}", y=f"{y + box:.4f}")
+                    and self._try_com("filter_area_end", layer="", filter_name="popup", operation="select",
+                                      area_type="rectangle", inside_area="yes", intersect_area="yes")
+                )
+                if selected:
+                    try:
+                        selected = int(com("get_select_count")) > 0
+                    except (OSError, RuntimeError, TypeError, ValueError):
+                        selected = False
+            finally:
+                com("affected_layer", mode="all", affected="no")
+        return "选中最小线距附近图元作局部高亮" if selected else "定位到最小线距位置"
+
+    @contextmanager
+    def _vof_scope(self) -> Iterator[None]:
+        try:
+            self._client.vof()
+            yield
+        finally:
+            try:
+                self._client.von()
+            except Exception:
+                logger.warning("恢复 Genesis VON 失败", exc_info=True)
+
+    def _try_com(self, command: str, **params: object) -> bool:
+        try:
+            status, _ = self._client.com(command, **params)
+        except Exception:
+            logger.debug("Genesis 命令 %s 通信失败", command, exc_info=True)
+            return False
+        if status != "0":
+            logger.debug("Genesis 命令 %s 失败，状态码 %s", command, status)
+        return status == "0"
+
+    def _close_checklist_results(self, mode: str) -> None:
+        self._try_com("chklist_res_close", chklist=CHECKLIST, nact="1", mode=mode)
+        self._try_com("chklist_close", mode="hide", chklist=CHECKLIST)
+
+    def _clear_markers(self) -> None:
+        self._try_com("clear_highlight")
+        self._try_com("sel_clear_feat")
+
+    def _run_checklist(self, check, stamp, execution: _ChecklistRun):
+        com = self._client.checked_com
+        layers, notes = check.selected, check.notes
+        area = "global" if check.no_profile else "profile"
+        with self._client.working_units("mm", check.errors):
+            com("chklist_single", show="no", action=CHECKLIST)
+            execution.opened = True
+            com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
+            spacing_um = DEFAULT_SPACING_UM
+            com("chklist_cupd", params=build_params(layers, spacing_um), mode="regular", nact="1", chklist=CHECKLIST)
+            answer, catalog = self._run_spacing_check(stamp, area, spacing_um, check, execution)
+            spacing_zero = self._spacing_counts_are_zero(catalog)
+            if spacing_zero and any(not b.copper.is_empty for name, b in check.boards.items() if name in layers):
+                self._client.vof()
+                try:
+                    status, _ = self._client.com(
+                        "chklist_cupd", params=build_params(layers, EXPANDED_SPACING_UM),
+                        mode="regular", nact="1", chklist=CHECKLIST,
+                    )
+                finally:
+                    try:
+                        self._client.von()
+                    except (OSError, RuntimeError, ValueError):
+                        logger.warning("复测参数更新后恢复 Genesis VON 失败", exc_info=True)
+                if status != "0":
+                    notes.append(f"自动放大至 0.508 mm 复测被 Genesis 拒绝（状态码 {status}），保留 0.254 mm 阈值结果")
+                else:
+                    spacing_um = EXPANDED_SPACING_UM
+                    notes.append("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
+                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area, spacing_um, check, execution)
+            with timed(check.stats, "snapshots"):
+                self._read_results(check, stamp, catalog)
+        return answer, f"{int(spacing_um) / 1000:.3f}"
+
+    def _run_spacing_check(self, stamp: str, area: str, spacing_um: str, check: Inspection,
+                           execution: _ChecklistRun) -> Tuple[str, str]:
+        # 只认本次 chklist_run 前后新增的层。首轮产生的同名层可供复测使用。
+        expected = {name.casefold() + "+++" for name in check.selected}
+        matrix = self._client.list_layers(check.job)
+        if not set(check.selected).issubset(line_layers(matrix)):
+            raise RuntimeError("线路层在检查准备期间发生变化，请刷新。")
+        execution.created.intersection_update(matrix)
+        before = {layer.name.casefold() for layer in matrix}
+        occupied = [layer.name for layer in matrix
+                    if layer.name.casefold() in expected and layer not in execution.created]
+        if occupied:
+            raise RuntimeError("临时层已被占用，保留原层并停止 DFM：" + "、".join(sorted(occupied)))
+        current = check.stats[f"dfm_{spacing_um}um"] = {"area": area}
+        with timed(current, "chklist_run"):
+            execution.started = True
+            status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area=area)
+        current["status"] = status
+        try:
+            after = self._client.list_layers(check.job)
+            execution.created.intersection_update(after)
+            candidates = expected - before
+            execution.created.update(layer for layer in after if layer.name.casefold() in candidates)
+        except (OSError, RuntimeError, ValueError) as exc:
+            execution.created.clear()
+            check.errors.append(f"无法核实 DFM 新增临时层，需人工检查：{exc}")
+        if status != "0":
+            detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
+            raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
+        self._client.checked_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)
+        with timed(current, "catalog"):
+            catalog = self._category_catalog(stamp)
+        bands = {key: counts for key, _, counts in _category_rows(catalog)}
+        current["categories"] = len(bands)
+        current["severity_counts"] = {key: bands.get(key) for key, _ in SPACING_CATEGORY_KEYS}
+        current["counts"] = {key: sum(bands[key]) if key in bands else None for key, _ in SPACING_CATEGORY_KEYS}
+        return (answer or "").strip(), catalog
+
+    @staticmethod
+    def _spacing_counts_are_zero(catalog: str) -> bool:
+        counts = {key: total for key, _, total in parse_category_catalog(catalog)}
+        return all(counts.get(key) == 0 for key, _ in SPACING_CATEGORY_KEYS)
+
+    @staticmethod
+    def _severity_for(bands, index):
+        # E105 Signal Layer Checks 的 Sv=3 只显示红档，Sv=0 显示全部。
+        # 全部档位下顶层黄档可能排在底层红档前。只看红档又无法选中没有红档的分类。
+        return "3" if bands and index <= bands[0] else "0"
+
+    def _set_severity(self, severity: str) -> bool:
+        return self._try_com("chklist_res_set_severity", chklist=CHECKLIST, nact="1", severity=severity)
+
+    @staticmethod
+    def _read_snapshot(stem, key, selected, index, issues=None, *, severity="0", known_red=None):
+        def invalid(reason):
+            if issues is not None:
+                issues.append(reason)
+            return None
+
+        path = stem / f"{stem.name}.txt"
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return invalid("快照文件无法读取")
+        fields = text.partition("\n")[0].split()
+        if len(fields) < 8:
+            return invalid("快照首行字段不足")
+        if fields[3] != key:
+            actual = fields[3] if fields[3] in dict(SPACING_CATEGORY_KEYS) else "其他分类"
+            return invalid(f"分类不符，期望 {key}，实际 {actual}")
+        layer = selected.get(fields[4].casefold()) if selected is not None else fields[4]
+        if not layer:
+            return invalid("图层不在勾选范围")
+        try:
+            x, y = map(float, fields[5:7])
+            if not math.isfinite(x) or not math.isfinite(y):
+                return invalid("坐标非有限值")
+        except ValueError:
+            return invalid("坐标格式无效")
+        # 第 8 项仅接受已核实的裸值微米，不根据小数大小猜单位。
+        if len(fields) > 8 and fields[8].casefold() in (
+                "mm", "mil", "mils", "inch", "inches", "in", "micron", "microns", "um", "μm", "nm"):
+            return invalid("尺寸单位未确认")
+        if severity == "3" and len(fields) > 8 and fields[8] in ("Y", "G"):
+            return invalid("严重度不符，红档返回了非红档测量")
+        try:
+            microns = float(fields[7])
+        except ValueError:
+            return invalid("尺寸格式或单位未确认")
+        if not math.isfinite(microns) or microns < 0:
+            return invalid("尺寸非有限值或为负数")
+        native = Finding("spacing", key, layer, microns / 1000, x, y, source="Genesis", index=index)
+        if known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G"):
+            if (fields[8] == "R") != (_location(native) in known_red):
+                return invalid("切换档位后红档测量与已读记录不符")
+        return native
+
+    def _run(self, request: LineCheckRequest, stats: dict) -> LineCheckResult:
+        client = self._client
+        job, step = self._target_context(request.job.strip(), request.step.strip())
+        layers = tuple(name.strip() for name in request.layers if name and name.strip())
+        if not job or not step:
+            return LineCheckResult(False, step, message="请提供有效的工单与 Step。")
+        if not layers:
+            return LineCheckResult(False, step, message="请至少勾选一个要检查的线路层。")
+
+        if any(re.search(r"[,;()=\s]", name) for name in layers):
+            return LineCheckResult(False, step, message="图层名含检查表参数分隔符，无法安全检查。")
+        stamp = uuid4().hex
+        try:
+            if request.check_job and live_editor(client)[0].casefold() != job.casefold():
+                return LineCheckResult(False, step, message="当前料号已变化，请刷新后重新确认。")
+            step_map = {name.lower(): name for name in client.list_steps(job)}
+            actual_step = step_map.get(step.lower())
+            if actual_step is None:
+                return LineCheckResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
+            step = actual_step
+            matrix_layers = client.list_layers(job)
+            all_layers = line_layers(matrix_layers)
+            known = set(all_layers)
+            unknown = [name for name in layers if name not in known]
+            if unknown:
+                return LineCheckResult(
+                    False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
+                )
+
+            check = Inspection(job, step, layers)
+            check.stats = stats
+            for layer in layers:
+                try:
+                    with timed(check.layer_stats(layer), "features"):
+                        check.raw[layer] = self._query_layer_features(job, step, layer)
+                except (RuntimeError, OSError, ValueError) as exc:
+                    check.errors.append(f"{layer} 实时图元不可用（{exc}）")
+                    check.raw[layer] = None
+            if all(text is not None and not any(_feature_records(text)) and
+                   all(not r.strip() or r.startswith("# ") or r == "#" for r in text.splitlines())
+                   for text in check.raw.values()):
+                banner = f"所选线路层均为空层（{'、'.join(layers)}），无图元可检查"
+                states = ("检查不完整",)
+                return LineCheckResult(True, step, layers, message=f"{step}：{banner}",
+                                       notes=("已跳过 Genesis DFM 检查表",), empty_layers=layers,
+                                       states=states, warning_banner=banner, warning_level=line_check_level(states))
+            client.open_step(job, step)
+            vias = check.read(client, matrix_layers)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("读取线宽线距检查上下文失败")
+            return LineCheckResult(False, step, layers=layers, message=f"线宽线距检查失败：{exc}")
+
+        execution = _ChecklistRun()
+        raw = threshold = ""
+        try:
+            raw, threshold = self._run_checklist(check, stamp, execution)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("Genesis 检查表执行失败")
+            check.errors.append(f"Genesis 检查失败：{exc}")
+        finally:
+            stats["valid_snapshots"] = len(check.dfm)
+            with timed(stats, "cleanup"):
+                check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=bool(check.dfm)))
+        check.calculate(vias)
+        result = check.result(dict(SPACING_CATEGORY_KEYS), threshold, _clip(raw))
+        if not result.findings and not check.boards.keys() & set(layers):
+            return replace(result, ok=False)
+        return result
+
+    def _read_results(self, check, stamp, catalog):
+        check.stats.update(goto=0, next=0, snapshots=0)
+        selected = {n.casefold(): n for n in check.selected}
+        targets = result_categories(catalog)[0]
+        bands = {key: counts for key, _, counts in _category_rows(catalog)}
+        if not set(dict(SPACING_CATEGORY_KEYS)).issubset(bands):
+            check.errors.append("Genesis 分类清单不完整")
+        if not catalog:
+            targets = [(k, screen, 1) for k, screen in SPACING_CATEGORY_KEYS]
+        current = None
+        for order, (key, screen, total) in enumerate(targets, 1):
+            red = bands[key][0] if key in bands else 0
+            start = len(check.dfm)
+            # 逻辑序号按红档优先计数。切到全部后从头找未读项，不能假设红档排在最前。
+            for severity, count in (("3", red), ("0", total)):
+                if not count or len(check.dfm) - start == total:
+                    continue
+                if severity != current:
+                    with self._vof_scope():
+                        if not self._set_severity(severity):
+                            check.errors.append(f"结果分类「{screen}」严重度切换失败（Sv={severity}）")
+                            return
+                    current = severity
+                status, _ = self._client.com("chklist_res_sel_category", chklist=CHECKLIST,
+                                             nact="1", category=screen)
+                if status != "0":
+                    check.errors.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
+                    return
+                known_red = None
+                if severity == "0" and key in bands:
+                    known_red = {_location(f): f.index for f in check.dfm[start:]}
+                if not self._read_band(check, f"{stamp}_{order}", key, screen, selected,
+                                       severity, count, known_red):
+                    break
+                if len(check.dfm) - start >= _MAX_MEASURES:
+                    if total > _MAX_MEASURES:
+                        check.errors.append(f"{screen} 已核对 {_MAX_MEASURES} 处超限测量，原生核对未完成")
+                    break

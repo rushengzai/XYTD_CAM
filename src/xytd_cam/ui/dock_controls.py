@@ -1,0 +1,336 @@
+"""Dock controls."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+from PyQt5.QtCore import QEasingCurve, QPoint, QPointF, Qt, QVariantAnimation
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from .contracts import DockToolItem
+from .tokens import COLORS, FONTS, RADII, SPACING
+
+
+class _ChevronIcon(QWidget):
+    """抗锯齿平滑旋转分组箭头：跟随抽屉进度 t (0=折叠 -90°, 1=展开 0°) 同步旋转。"""
+
+    def __init__(self, expanded: bool = True, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._progress = 1.0 if expanded else 0.0
+        self._hovered = False
+        self.setFixedSize(16, 16)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def set_progress(self, progress: float) -> None:
+        clamped = max(0.0, min(1.0, float(progress)))
+        if clamped != self._progress and (clamped in (0.0, 1.0) or abs(clamped - self._progress) > 1e-4):
+            self._progress = clamped
+            self.update()
+
+    def set_hovered(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if self._hovered != hovered:
+            self._hovered = hovered
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(-90.0 * (1.0 - self._progress))
+        color = QColor(COLORS.brand_fg if self._hovered else COLORS.text_secondary)
+        pen = QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(-3.6, -1.7))
+        path.lineTo(QPointF(0.0, 2.0))
+        path.lineTo(QPointF(3.6, -1.7))
+        painter.drawPath(path)
+        painter.end()
+
+
+class _GroupHeaderButton(QPushButton):
+    """分组标题栏按钮：把悬停状态同步给内部平滑旋转箭头，避免整块跳变。"""
+
+    def __init__(self, chevron: _ChevronIcon, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._chevron = chevron
+
+    def enterEvent(self, event) -> None:
+        self._chevron.set_hovered(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._chevron.set_hovered(False)
+        super().leaveEvent(event)
+
+
+class _CollapsibleSection(QWidget):
+    """零闪烁、零字体挤压的双层原生裁剪抽屉：内层真控件锁死完整高度，外层平滑裁切可见高度。"""
+
+    def __init__(self, parent: Optional[QWidget] = None, on_progress: Optional[Any] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        self._on_progress = on_progress
+        self._expanded = True
+        self._progress = 1.0
+        self._full_h = 0
+        self._content = QWidget(self)
+        self._content.setStyleSheet("background: transparent;")
+        self.content_layout = QVBoxLayout(self._content)
+        # 顶部的 4px 间距收进抽屉内部，折叠到 0px 隐藏时消除外层布局最后一帧 4px 跳变
+        self.content_layout.setContentsMargins(0, 4, 0, 0)
+        self.content_layout.setSpacing(3)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.valueChanged.connect(self._on_anim_step)
+        self._anim.finished.connect(self._on_anim_finished)
+
+    @property
+    def content_widget(self) -> QWidget:
+        return self._content
+
+    def _calc_content_height(self) -> int:
+        self.content_layout.activate()
+        return max(0, int(self._content.sizeHint().height()))
+
+    def _resolve_target_width(self) -> int:
+        if self.width() > 20:
+            return self.width()
+        parent = self.parentWidget()
+        if parent is not None and parent.width() > 20:
+            return max(20, parent.width() - SPACING.sm * 2)
+        return max(180, self._content.sizeHint().width())
+
+    def _lock_inner_geometry(self, full_h: int) -> None:
+        w = self._resolve_target_width()
+        if self._content.width() != w or self._content.height() != full_h or self._content.pos() != QPoint(0, 0):
+            self._content.setGeometry(0, 0, w, full_h)
+
+    def sync_static_state(self, *, expanded: bool) -> None:
+        """立即同步静态展开/折叠高度（用于初始化、搜索过滤与取消动画）。"""
+        self._anim.stop()
+        self._expanded = bool(expanded)
+        self._progress = 1.0 if self._expanded else 0.0
+        full_h = self._calc_content_height()
+        self._full_h = full_h
+        if self._expanded and full_h > 0:
+            self._lock_inner_geometry(full_h)
+            self._content.setVisible(True)
+            self.setFixedHeight(full_h)
+            self.setVisible(True)
+        else:
+            self._content.setVisible(False)
+            self.setFixedHeight(0)
+            self.setVisible(False)
+        if self._on_progress is not None:
+            self._on_progress(self._progress)
+
+    def set_expanded(self, expanded: bool, *, animate: bool = True) -> None:
+        expanded = bool(expanded)
+        if not animate:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        full_h = self._calc_content_height()
+        if full_h <= 0:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        self._expanded = expanded
+        self._full_h = full_h
+        self._anim.stop()
+
+        start_t = self._progress
+        end_t = 1.0 if expanded else 0.0
+        if abs(end_t - start_t) < 1e-3:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        # 全程保持真实 ClearType 子控件可见且几何锁死在 (0, 0, w, full_h)，由父容器原生裁切，零快照切换零闪烁
+        self._lock_inner_geometry(full_h)
+        self._content.setVisible(True)
+        self.setVisible(True)
+
+        if expanded:
+            base_dur = max(210, min(285, int(185 + full_h * 0.22)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuint)
+        else:
+            base_dur = max(180, min(235, int(160 + full_h * 0.16)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuart)
+        self._anim.setDuration(max(100, int(round(base_dur * abs(end_t - start_t)))))
+        self._anim.setStartValue(start_t)
+        self._anim.setEndValue(end_t)
+        self._on_anim_step(start_t)
+        self._anim.start()
+
+    def _on_anim_step(self, value: object) -> None:
+        t = max(0.0, min(1.0, float(value)))
+        self._progress = t
+        cur_h = max(0, int(round(self._full_h * t)))
+        self.setFixedHeight(cur_h)
+        if self._on_progress is not None:
+            self._on_progress(t)
+
+    def _on_anim_finished(self) -> None:
+        if self._expanded:
+            full_h = self._calc_content_height()
+            self._full_h = full_h
+            self._progress = 1.0
+            self._lock_inner_geometry(full_h)
+            self._content.setVisible(True)
+            self.setFixedHeight(full_h)
+            self.setVisible(True)
+        else:
+            self._progress = 0.0
+            self._content.setVisible(False)
+            self.setFixedHeight(0)
+            self.setVisible(False)
+        if self._on_progress is not None:
+            self._on_progress(self._progress)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.width() > 0 and self._full_h > 0:
+            self._lock_inner_geometry(self._full_h)
+
+
+class _ToolCardButton(QPushButton):
+    """侧栏单项功能项：无外框套娃、悬停稳不抖动（仅松绿竖条平滑伸展与柔底点亮）。"""
+
+    def __init__(self, tool: DockToolItem, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.tool = tool
+        self._hovered = False
+        self._keyboard_active = False
+        self._opened = False
+        self._loading = False
+        self.setProperty("variant", "toolItem")
+        self.setProperty("keyboardActive", "false")
+        self.setEnabled(tool.enabled)
+        self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
+        self.setFixedHeight(38)
+        tip_parts = [f"{tool.name} {tool.badge}".strip()]
+        if tool.description:
+            tip_parts.append(tool.description)
+        self.setToolTip("\n".join(tip_parts))
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(SPACING.sm)
+
+        self._accent_bar = QLabel(self)
+        self._accent_bar.setFixedSize(3, 14)
+        layout.addWidget(self._accent_bar, 0, Qt.AlignVCenter)
+
+        self._bar_anim = QVariantAnimation(self)
+        self._bar_anim.setDuration(130)
+        self._bar_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._bar_anim.valueChanged.connect(self._on_bar_height)
+
+        self._name_lbl = QLabel(tool.name, self)
+        self._name_lbl.setWordWrap(True)
+        layout.addWidget(self._name_lbl, 1)
+
+        self._loading_lbl = QLabel("…", self)
+        self._loading_lbl.setProperty("role", "monoSmall")
+        self._loading_lbl.setAlignment(Qt.AlignCenter)
+        self._loading_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._loading_lbl.setVisible(False)
+        layout.addWidget(self._loading_lbl, 0, Qt.AlignVCenter)
+
+        self._open_dot = QLabel(self)
+        self._open_dot.setFixedSize(6, 6)
+        self._open_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._open_dot.setVisible(False)
+        layout.addWidget(self._open_dot, 0, Qt.AlignVCenter)
+
+        self._planned_badge: Optional[QLabel] = None
+        if not tool.enabled and tool.badge:
+            badge = QLabel(tool.badge, self)
+            badge.setProperty("badge", "planned")
+            layout.addWidget(badge, 0, Qt.AlignVCenter)
+            self._planned_badge = badge
+
+        self._refresh_visuals()
+
+    def set_keyboard_active(self, active: bool) -> None:
+        target = bool(active) if self.tool.enabled else False
+        if self._keyboard_active == target:
+            return
+        self._keyboard_active = target
+        self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(20 if (self._hovered or self._keyboard_active) else 14)
+
+    def set_runtime_state(self, *, opened: bool = False, loading: bool = False) -> None:
+        self._opened = bool(opened) if self.tool.enabled else False
+        self._loading = bool(loading) if self.tool.enabled else False
+        self._loading_lbl.setVisible(self._loading)
+        self._open_dot.setVisible(self._opened and not self._loading)
+        self._refresh_visuals()
+
+    def _on_bar_height(self, value: object) -> None:
+        h = max(8, min(22, int(round(float(value)))))
+        self._accent_bar.setFixedHeight(h)
+
+    def _animate_bar(self, target_h: int) -> None:
+        self._bar_anim.stop()
+        if self.isVisible():
+            self._bar_anim.setStartValue(float(self._accent_bar.height()))
+            self._bar_anim.setEndValue(float(target_h))
+            self._bar_anim.start()
+        else:
+            self._accent_bar.setFixedHeight(target_h)
+
+    def _refresh_visuals(self) -> None:
+        is_active = self.tool.enabled and (self._hovered or self._keyboard_active)
+        if not self.tool.enabled:
+            bar_color = COLORS.border
+            name_color = COLORS.text_muted
+            weight = "400"
+        elif is_active:
+            bar_color = COLORS.brand_primary
+            name_color = COLORS.brand_fg
+            weight = "700"
+        else:
+            bar_color = COLORS.border_brand
+            name_color = COLORS.text_primary
+            weight = "600"
+
+        self.setProperty("keyboardActive", "true" if self._keyboard_active else "false")
+        if self._keyboard_active:
+            self.setStyleSheet(
+                f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
+                f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 8px 12px; }}'
+                f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
+            )
+        else:
+            self.setStyleSheet("")
+
+        self._accent_bar.setStyleSheet(
+            f"background-color: {bar_color}; border-radius: 2px; border: none;"
+        )
+        self._name_lbl.setStyleSheet(
+            f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;"
+        )
+        self._open_dot.setStyleSheet(
+            f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;"
+        )
+        self._loading_lbl.setStyleSheet(
+            f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.brand_fg}; background: transparent; border: none;"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(20)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(20 if self._keyboard_active else 14)
+        super().leaveEvent(event)

@@ -1,0 +1,324 @@
+"""Genesis log cases."""
+
+import logging
+import os
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import Mock, patch
+from xytd_cam.core.genesis_client import GenesisClient, parse_active_step_from_log, _read_recent_genesis_log
+from xytd_cam.core.logging_utils import setup_logging
+
+
+class _GenesisLogCases:
+    def test_live_context_ignores_launch_environment_and_previous_log(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+            os.environ, {"GENESIS_DIR": tmp, "JOB": "Old", "STEP": "edit"}, clear=True
+        ):
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            self.transport.recv_line.side_effect = ["0", ""]
+            self.transport.send_line.side_effect = lambda line: path.write_text(
+                "job=Current\nstep=NET\n", encoding="utf-8"
+            )
+            with patch.object(self.client, "_detect_active_step_from_logs") as logs:
+                self.assertEqual(self.client.get_active_context(live=True), ("Current", "NET"))
+                logs.assert_not_called()
+            self.assertFalse(path.exists())
+
+    def test_active_context_reads_display_config_and_preserves_existing_environment(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            for env, expected in (
+                ({}, ("JobX", "Edit")),
+                ({"JOB": " EnvJob "}, ("EnvJob", "Edit")),
+                ({"STEP": " EnvStep "}, ("JobX", "EnvStep")),
+            ):
+                with self.subTest(env=env), patch.dict(os.environ, {"GENESIS_DIR": tmp, **env}, clear=True):
+                    self.transport.recv_line.side_effect = ["0", ""]
+                    self.transport.send_line.side_effect = lambda line: path.write_text(
+                        "job = JobX\nignored\nstep= Edit \nlayers=top=bottom\n", encoding="utf-8-sig"
+                    )
+                    self.assertEqual(self.client.get_active_context(), expected)
+                    self.transport.send_line.assert_called_with(f"@%#%@COM display_get_conf,file={path.as_posix()}")
+                    self.assertFalse(path.exists())
+
+    def test_active_context_reports_no_editor_and_removes_temp_file(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+            path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
+            path.parent.mkdir(parents=True)
+            for status, text in (("8008", "job=J\nstep=S"), ("0", "job=J"), ("0", None)):
+                with self.subTest(status=status, text=text):
+                    path.write_text("job=Stale\nstep=Stale", encoding="utf-8")
+                    self.transport.recv_line.side_effect = [status, ""]
+                    self.transport.send_line.side_effect = (
+                        None if text is None else lambda line: path.write_text(text, encoding="utf-8")
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "未检测到当前打开的编辑器窗口"):
+                        self.client.get_active_context()
+                    self.assertFalse(path.exists())
+
+    def test_info_file_lifecycle(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
+            for data, status, units, error in [
+                ("set gEXISTS = yes", "0", "mm", None),
+                ("set gROWname = ('bad)", "0", None, ValueError),
+                ("set gEXISTS = yes", "17", "mm", RuntimeError),
+            ]:
+                with self.subTest(data=data, status=status):
+                    self.transport.send_line.side_effect = lambda line: path.write_text(data)
+                    self.transport.recv_line.side_effect = [status, ""]
+                    if error:
+                        with self.assertRaises(error):
+                            self.client.do_info("-d EXISTS", units=units)
+                    else:
+                        self.assertEqual(self.client.do_info("-d EXISTS"), {"gEXISTS": "yes"})
+                    unit_part = ",units=mm" if units else ""
+                    self.transport.send_line.assert_called_with(
+                        f"@%#%@COM info,out_file={path.as_posix()},write_mode=replace"
+                        f"{unit_part},args= -d EXISTS"
+                    )
+                    self.assertFalse(path.exists())
+
+    def test_info_text_returns_raw_indexed_features_and_cleans_up(self):
+        args = "-t layer -e job/pnl/mk -d FEATURES -o feat_index"
+        raw = "#5   #L 0 0 0 350 r100 P 0\r\n#7\t#L 250 350 250 0 r100 P 0\r\n"
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
+            self.transport.send_line.side_effect = lambda line: path.write_bytes(raw.encode("utf-8-sig"))
+            self.transport.recv_line.side_effect = ["0", ""]
+            self.assertEqual(self.client.do_info_text(args), raw)
+            self.transport.send_line.assert_called_once_with(
+                f"@%#%@COM info,out_file={path.as_posix()},write_mode=replace,units=mm,args= {args}"
+            )
+            self.assertFalse(path.exists())
+
+    def test_daily_log(self):
+        log = logging.getLogger("xytd_cam")
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+                patch.object(log, "handlers", []), patch.object(log, "level", logging.NOTSET):
+            setup_logging()
+            setup_logging()
+            self.transport.recv_line.side_effect = ["9", "bad"]
+            self.client.com("delete_layer", layer="123")
+            path = Path(tmp) / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count("COM delete_layer,layer=123 status=9"), 1)
+            self.assertIn("INFO xytd_cam.core.genesis_client", text)
+
+    def test_daily_log_recovers_if_directory_removed_after_startup(self):
+        log = logging.getLogger("xytd_cam")
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(log, "handlers", []), \
+                patch.object(log, "level", logging.NOTSET):
+            directory = Path(tmp) / "logs"
+            with patch.dict(os.environ, {"XYTD_LOG_DIR": str(directory)}):
+                setup_logging()
+                directory.rmdir()
+                log.error("目录清理后的首次报错")
+            path = directory / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+            self.assertIn("目录清理后的首次报错", path.read_text(encoding="utf-8"))
+
+    def _log_text(self, *commands):
+        lines = []
+        for command in commands:
+            lines.append("***********COMMAND 28Nov2026 GFX 1 1 1 Windows")
+            lines.append(command)
+        return "\n".join(lines)
+
+    def test_parse_active_step_log_core_reproduction(self):
+        text = self._log_text(
+            "open_entity,job=job,type=step,name=pnl,iconic=no (-1)",
+            "set_group,group=4 (-1)",
+            " script_run,name=C:/x.exe,env1=job=job,env2=step=pnl (-1)",
+            "editor_page_close (4)",
+            "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+        )
+        self.assertEqual(parse_active_step_from_log(text), ("job", "edit"))
+
+    def test_parse_active_step_log_multi_window_switch(self):
+        base = (
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=4 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=2 (-1)",
+        )
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base, "zoom_out (4)")), ("job", "pnl"))
+        self.assertEqual(
+            parse_active_step_from_log(self._log_text(*base, "zoom_out (4)", "display_layer,number=1,name=a (2)")),
+            ("job", "edit"),
+        )
+
+    def test_parse_active_step_log_group_zero_lifecycle(self):
+        base = (
+            "open_entity,job=J1,type=step,name=pnl (-1)", "set_group,group=0 (-1)",
+            "open_entity,job=J2,type=step,name=edit (-1)", "set_group,group=5 (-1)",
+        )
+        for command in ("set_group,group=0 (-1)", "sel_copy_other (0)"):
+            with self.subTest(command=command):
+                self.assertEqual(parse_active_step_from_log(self._log_text(*base, command)), ("J1", "pnl"))
+
+        active = (*base, "sel_copy_other (0)")
+        for command in ("editor_page_close (0)", "close_job,job=j1 (0)"):
+            with self.subTest(command=command):
+                text = self._log_text(*active, command, "zoom_area (0)")
+                self.assertEqual(parse_active_step_from_log(text), ("J2", "edit"))
+
+    def test_parse_active_step_log_interaction_on_reopened_group_clears_pending(self):
+        text = self._log_text(
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=5 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=1 (-1)",
+            "open_entity,job=job,type=step,name=pnl (1)", "zoom_area (5)",
+            "zoom_area (718001)", "set_group,group=1 (-1)", "zoom_area (718001)",
+        )
+        self.assertEqual(parse_active_step_from_log(text), ("job", "edit"))
+
+    def test_parse_active_step_log_unregistered_group_preserves_active_windows(self):
+        base = (
+            "open_entity,job=job,type=step,name=pnl (-1)", "set_group,group=5 (-1)",
+            "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=1 (-1)",
+            "set_group,group=718001 (-1)", "zoom_area (718001)",
+        )
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base)), ("job", "edit"))
+        text = self._log_text(*base, "editor_page_close (1)")
+        self.assertEqual(parse_active_step_from_log(text), ("job", "pnl"))
+        text = self._log_text(*base, "editor_page_close (1)", "editor_page_close (5)")
+        self.assertIsNone(parse_active_step_from_log(text))
+
+    def test_parse_active_step_log_lazy_binding(self):
+        commands = ("open_entity,job=job,type=step,name=edit (-1)", "zoom_area (2)")
+        self.assertEqual(parse_active_step_from_log(self._log_text(*commands)), ("job", "edit"))
+        self.assertIsNone(parse_active_step_from_log(self._log_text(*commands, "editor_page_close (2)")))
+
+    def test_parse_active_step_log_close_job_clears(self):
+        text = self._log_text(
+            "open_entity,job=J1,type=step,name=pnl (-1)", "set_group,group=4 (-1)", "close_job,job=J1 (4)",
+        )
+        self.assertIsNone(parse_active_step_from_log(text))
+
+    def test_read_recent_genesis_log_joins_same_prefix_tail(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            archive = log_dir / "log-genflex9.9.20261128.1616"
+            active = log_dir / "log-genflex9.9"
+            archive.write_text("A" * 300000 + "TAIL_ARCHIVE", encoding="latin1")
+            active.write_text("TAIL_ACTIVE", encoding="latin1")
+            now = time.time()
+            os.utime(archive, (now - 100, now - 100))
+            os.utime(active, (now, now))
+            text = _read_recent_genesis_log(log_dir)
+            self.assertTrue(text.endswith("TAIL_ACTIVE"))
+            self.assertIn("TAIL_ARCHIVE", text)
+
+    def test_read_recent_genesis_log_empty_for_missing_or_stale(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            self.assertEqual(_read_recent_genesis_log(log_dir), "")
+            self.assertEqual(_read_recent_genesis_log(Path(tmp) / "nope"), "")
+            stale = log_dir / "log-genflex9.9"
+            stale.write_text("old", encoding="latin1")
+            os.utime(stale, (time.time() - 90000, time.time() - 90000))
+            self.assertEqual(_read_recent_genesis_log(log_dir), "")
+
+    def _conf_client(self, tmp, log_dir=None, *, job="job"):
+        client = GenesisClient(Mock(), log_dir=log_dir)
+        path = Path(tmp) / "share" / "tmp" / f"disp_conf.{os.getpid()}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def fake_com(command, **params):
+            if command == "display_get_conf":
+                Path(params["file"]).write_text(f"job={job}\nstep=pnl\n", encoding="utf-8-sig")
+            return ("0", "")
+        client.com = Mock(side_effect=fake_com)
+        return client
+
+    def test_active_context_stays_on_pnl_after_dxf_outline_preprocessing(self):
+        job = "2s43572a0-s"
+        text = self._log_text(
+            f"open_entity,name=pnl,type=step,iconic=no,job={job} (-1)",
+            "set_group,group=5 (-1)",
+            f"open_entity,name=set,type=step,iconic=no,job={job} (5)",
+            "set_group,group=4 (-1)",
+            "editor_page_close (4)",
+            f"open_entity,name=edit,type=step,iconic=no,job={job} (4)",
+            "set_group,group=1 (-1)",
+            "editor_page_close (1)",
+            f"open_entity,name=pnl,type=step,iconic=no,job={job} (1)",
+            "set_group,group=5 (-1)",
+            "output,step=pnl (5)",
+            "delete_layer (5)",
+        )
+        with self.subTest(source="parse_active_step_from_log"):
+            self.assertEqual(parse_active_step_from_log(text), (job, "pnl"))
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(text, encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir, job=job)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), (job, "pnl"))
+                    exists.assert_not_called()
+
+    def test_active_context_corrects_stale_step_via_log(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=pnl,iconic=no (-1)",
+                "set_group,group=4 (-1)",
+                " script_run,name=x (-1)",
+                "editor_page_close (4)",
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "edit"))
+                    exists.assert_called_once_with("step", "job/edit")
+
+    def test_active_context_uses_display_conf_when_log_missing(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            client = self._conf_client(tmp, log_dir=Path(tmp))
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=True) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "pnl"))
+                    exists.assert_not_called()
+
+    def test_active_context_keeps_display_conf_when_log_step_absent(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            (log_dir / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = self._conf_client(tmp, log_dir=log_dir)
+            with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+                with patch.object(client, "exists", return_value=False) as exists:
+                    self.assertEqual(client.get_active_context(), ("job", "pnl"))
+                    exists.assert_called_once_with("step", "job/edit")
+
+    def test_mock_transport_does_not_read_real_log_dir(self):
+        self.assertEqual(GenesisClient(Mock())._log_dirs, ())
+        self.assertIsNone(GenesisClient(Mock())._log_dir)
+        self.assertEqual(GenesisClient(Mock(), log_dir="C:/nowhere")._log_dirs, (Path("C:/nowhere"),))
+
+    def test_default_log_dirs_falls_back_to_tmp_and_temp(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"TMP": "C:/tempdir", "TEMP": "C:/tempdir2"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/tmp"), Path("C:/tempdir"), Path("C:/tempdir2")))
+
+    def test_default_log_dirs_env_override_excludes_tmp(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": "C:/override", "TMP": "C:/tempdir", "TEMP": "C:/tempdir2"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/override"),))
+
+    def test_default_log_dirs_dedupes_duplicates(self):
+        from xytd_cam.core.genesis_client import _default_genesis_log_dirs
+        with patch.dict(os.environ, {"TMP": "C:/tmp", "TEMP": "C:/TMP"}, clear=True):
+            self.assertEqual(_default_genesis_log_dirs(), (Path("C:/tmp"),))
+
+    def test_detect_active_step_scans_tmp_fallback(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            (Path(tmp) / "log-genflex9.9").write_text(self._log_text(
+                "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
+            ), encoding="latin1")
+            client = GenesisClient(Mock())
+            client._log_dirs = (Path("C:/__no_such_dir__"), Path(tmp))
+            self.assertEqual(client._detect_active_step_from_logs(), ("job", "edit"))

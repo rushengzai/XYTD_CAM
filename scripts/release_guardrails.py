@@ -1,0 +1,159 @@
+"""Release guardrails."""
+
+from __future__ import annotations
+
+import ast
+import re
+from typing import Iterator, Optional, Tuple
+
+
+def _info_args_text(node: Optional[ast.AST]) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+    return ""
+
+
+# E105 all/helps/line/editor、get 中原稿处理所用的 COM 字段。新增调用须先核对手册。
+_ORIGIN_SOURCES = {
+    "origin_common.py", "origin_geometry.py", "origin_move.py",
+    "origin_operations.py", "origin_pad_batch.py",
+    "line_check.py", "line_check_actions.py", "line_measurements.py",
+}
+_E105_FIELDS = {
+    "add_arc": "attributes direction polarity symbol xc xe xs yc ye ys",
+    "add_line": "attributes polarity symbol xe xs ye ys",
+    "affected_layer": "affected mode name",
+    "chklist_close": "chklist mode",
+    "chklist_cupd": "chklist mode nact params",
+    "chklist_erf": "chklist erf nact",
+    "chklist_next_meas": "",
+    "chklist_report_cat": "chklist out_file",
+    "chklist_res_close": "chklist mode nact",
+    "chklist_res_goto_measure": "chklist ind nact",
+    "chklist_res_sel_category": "category chklist nact",
+    "chklist_res_set_severity": "chklist nact severity",
+    "chklist_res_show": "chklist h nact w x y",
+    "chklist_res_snapshot": "chklist dir_path measurement mode nact note",
+    "chklist_run": "area chklist nact",
+    "chklist_single": "action show",
+    "clear_highlight": "",
+    "clear_layers": "",
+    "compare_layers": "area consider_sr ignore_attr job2 layer1 layer2 layer2_ext map_layer map_layer_res step2 tol",
+    "copy_entity": "dest_database dest_job dest_name remove_from_sr source_job source_name type",
+    "create_layer": "context ins_layer layer location polarity type",
+    "delete_layer": "layer",
+    "display_get_conf": "file",
+    "display_layer": "display name number",
+    "filter_area_end": "area_type filter_name inside_area intersect_area layer lines_only max_angle max_len min_angle min_len operation ovals_only",
+    "filter_area_strt": "",
+    "filter_area_xy": "x y",
+    "filter_highlight": "filter_name layer lines_only max_angle max_len min_angle min_len ovals_only",
+    "filter_reset": "filter_name",
+    "filter_set": "active dcode exclude_syms feat_types filter_name include_syms len_by_edges max_angle max_len min_angle min_len polarity profile slot slot_by text update_popup",
+    "get_affect_layer": "",
+    "get_disp_layers": "",
+    "get_select_count": "",
+    "get_units": "",
+    "get_work_layer": "",
+    "info": "angle_direction args out_file units write_mode",
+    "matrix_move_col": "col ins_col job matrix",
+    "open_entity": "iconic job name type",
+    "profile_to_rout": "layer width",
+    "sel_change_sym": "reset_angle symbol",
+    "sel_clear_feat": "",
+    "sel_copy_other": "dest dx dy invert mirror rotation size target_layer x_anchor y_anchor",
+    "sel_create_profile": "",
+    "sel_delete": "",
+    "sel_move": "dx dy",
+    "sel_reverse": "",
+    "sel_single_feat": "cyclic operation tol x y",
+    "sel_surf2outline": "width",
+    "units": "type",
+    "work_layer": "name",
+    "zoom_area": "x1 x2 y1 y2",
+    "zoom_home": "",
+}
+
+
+def _protocol_failures(node: ast.Call, origin: bool) -> Iterator[str]:
+    name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+    if name not in ("com", "checked_com", "_try_com", "_write") or not node.args:
+        return
+    first = node.args[0]
+    if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+        return
+    command = first.value.lower()
+    if not origin and command != "add_arc":
+        return
+    if command not in _E105_FIELDS:
+        yield f"请先核对 E105 手册并登记 COM {command} 的字段"
+        return
+    params = {kw.arg: kw.value for kw in node.keywords}
+    allowed = set(_E105_FIELDS[command].split())
+    bad = set(params) - allowed
+    if bad:
+        fields = ", ".join(sorted(k or "**" for k in bad))
+        yield f"E105 COM {command} 未知或未展开字段 {fields}"
+        return
+    if command == "add_arc":
+        direction = params.get("direction")
+        values = (direction.body, direction.orelse) if isinstance(direction, ast.IfExp) else (direction,)
+        if set(params) != allowed or any(_info_args_text(v) not in ("cw", "ccw") for v in values):
+            yield "E105 add_arc 需要完整起点、终点、圆心和 direction=cw/ccw"
+    if command == "compare_layers":
+        tol = params.get("tol")
+        if not isinstance(tol, ast.Constant) or tol.value != 0.03:
+            yield "原稿铜面比较必须使用 E105 最小容差 0.03 mil"
+
+
+_ISOLATED_WRITE_COMMANDS = frozenset({"sel_cut_data", "sel_delete", "sel_line2pad", "sel_transform"})
+
+
+def _call_guardrail_failures(node: ast.Call, isolated: bool) -> Iterator[str]:
+    keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+    first_arg = node.args[0] if node.args else None
+    command = first_arg.value.lower() if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str) else ""
+    if command == "add_line" and "dcode" in keywords:
+        yield "COM add_line 请移除 dcode 参数，否则 Genesis 报 8007"
+    if command in _ISOLATED_WRITE_COMMANDS and not isolated:
+        yield (f"高危选区命令 {command} 必须置于 with client.isolated_layer_scope(...) 作用域内，"
+               "防止影响层状态泄露")
+
+    func = node.func
+    if ((isinstance(func, ast.Attribute) and func.attr in ("do_info", "do_info_text"))
+            or (isinstance(func, ast.Name) and func.id in ("do_info", "do_info_text"))):
+        args = _info_args_text(first_arg if node.args else keywords.get("args"))
+        if re.search(r"(?<!\S)-t\s+job(?!\S)", args, re.IGNORECASE) and not re.search(
+            r"(?<!\S)-d\s+\S", args, re.IGNORECASE
+        ):
+            yield "DO_INFO -t job 必须显式指定 -d <FIELD>"
+
+    symbol = keywords.get("symbol")
+    if isinstance(symbol, ast.Constant) and isinstance(symbol.value, str):
+        replacement = {"mjk": "donut_r3200x2900", "mk-1": "donut_r2000x1000"}.get(symbol.value.lower())
+        if replacement:
+            yield f"mb 私有符号 {symbol.value!r} 请改用内置标准符号 {replacement}"
+
+
+def _is_layer_scope(expr: ast.AST) -> bool:
+    if not isinstance(expr, ast.Call):
+        return False
+    return ((isinstance(expr.func, ast.Attribute) and expr.func.attr == "isolated_layer_scope")
+            or (isinstance(expr.func, ast.Name) and expr.func.id == "isolated_layer_scope"))
+
+
+def _walk_guardrail_nodes(node: ast.AST, isolated: bool = False) -> Iterator[Tuple[ast.AST, bool]]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        isolated = False
+    yield node, isolated
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        for item in node.items:
+            yield from _walk_guardrail_nodes(item, isolated)
+        body_isolated = isolated or any(_is_layer_scope(item.context_expr) for item in node.items)
+        for statement in node.body:
+            yield from _walk_guardrail_nodes(statement, body_isolated)
+    else:
+        for child in ast.iter_child_nodes(node):
+            yield from _walk_guardrail_nodes(child, isolated)

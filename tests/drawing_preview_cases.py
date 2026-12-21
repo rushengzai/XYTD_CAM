@@ -1,0 +1,303 @@
+"""Drawing preview cases."""
+
+import os
+from dataclasses import replace
+from unittest.mock import patch
+from xytd_cam.core.makedwg_frame import build_reference_frame_segments, compute_frame_placement
+from xytd_cam.modules.makedwg import build_adaptive_layout_plan, build_layout_preview, MakeDwgService
+from xytd_cam.ui.contracts import LayerMeta, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS
+
+if __package__:
+    from .drawing_fake import bounds
+else:
+    from drawing_fake import bounds
+
+
+class _DrawingPreviewCases:
+    def test_context_contract_order_and_matrix_defaults(self):
+        self.assertIs(TOOL_SPECS["makedwg"].service, type(self.service))
+        context = self.service.load_context()
+        self.assertEqual((context.job, context.step), ("JobX", "edit"))
+        self.assertEqual(context.steps, ("edit", "set"))
+        self.assertEqual([layer.name for layer in context.layers],
+                         ["a", "b", "mask", "pi-b", "c", "d", "e", "gko"])
+        self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "JobX"}))
+        self.assertEqual(self.cam.params("info"), [
+            ("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", "mm"),
+        ])
+        del self.cam.matrix["gROWcontext"]
+        with patch.dict(os.environ, {"job": "Test", "step": "Edit"}, clear=True):
+            context = MakeDwgService(self.cam).load_context()
+            self.assertEqual((context.job, context.step), ("Test", "Edit"))
+            self.assertEqual(context.layers[1].context, "misc")
+
+    def test_no_environment(self):
+        for env in ({}, {"JOB": "job"}, {"STEP": "edit"}, {"JOB": " ", "STEP": "edit"}):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "未检测到当前打开的编辑器窗口"):
+                    MakeDwgService(self.cam).load_context()
+        self.assertFalse(self.cam.calls)
+        self.assertEqual(self.cam.get_active_context.call_count, 4)
+
+    def test_missing_environment_loads_active_context(self):
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("1s42843a0", "edit")
+        with patch.dict(os.environ, {}, clear=True):
+            context = MakeDwgService(self.cam).load_context()
+        self.assertEqual((context.job, context.step), ("1s42843a0", "edit"))
+        self.cam.get_active_context.assert_called_once_with()
+        self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "1s42843a0"}))
+
+    def test_explicit_context_takes_precedence_and_empty_values_fail(self):
+        with patch.dict(os.environ, {"STEP": " EnvStep "}, clear=True):
+            context = MakeDwgService(self.cam, job="ExplicitJob").load_context()
+        self.assertEqual((context.job, context.step), ("ExplicitJob", "EnvStep"))
+        with patch.dict(os.environ, {}, clear=True):
+            for kwargs in ({"job": ""}, {"step": " "}):
+                with self.subTest(kwargs=kwargs):
+                    with self.assertRaisesRegex(RuntimeError, "未检测到 Genesis 环境变量 JOB/STEP"):
+                        MakeDwgService(self.cam, **kwargs).load_context()
+        self.cam.get_active_context.assert_not_called()
+
+    def test_no_gko(self):
+        self.cam.special_layers.clear()
+        with self.assertRaisesRegex(RuntimeError, "当前 STEP 缺少外形层 gko"):
+            self.service.load_context()
+        self.assertEqual(len(self.cam.calls), 2)
+
+    def test_load_context_fills_steps_and_falls_back_on_list_error(self):
+        context = self.service.load_context()
+        self.assertEqual(context.steps, ("edit", "set"))
+        self.cam.list_steps_error = RuntimeError("boom")
+        context = self.service.load_context()
+        self.assertEqual(context.steps, ("edit",))
+
+    def test_no_selection(self):
+        self.assertEqual(self.generate(), MakeDwgResult(False, message="未选择任何图层。"))
+        self.assertFalse(self.cam.calls)
+
+    def test_set_group_follows_open_entity(self):
+        self.cam.errors["open_entity", None] = ("0", "  17  ")
+        self.assertTrue(self.generate("a").ok)
+        self.assertEqual([name for name, _ in self.cam.calls[:4]], [
+            "info", "open_entity", "AUX set_group", "get_units",
+        ])
+        self.assertEqual(self.cam.params("AUX set_group"), [{"group": "17"}])
+
+    def test_blank_group_skips_aux(self):
+        self.cam.errors["open_entity", None] = ("0", "  ")
+        self.assertTrue(self.generate("a").ok)
+        self.assertFalse(self.cam.params("AUX set_group"))
+
+    def test_group_selection_failure_leaves_layers_untouched(self):
+        self.cam.errors["open_entity", None] = ("0", "17")
+        self.cam.errors["AUX set_group", None] = ("12", "invalid group")
+        with self.assertLogs("xytd_cam.modules.makedwg", "ERROR"):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, "AUX set_group.*12.*invalid group")
+        self.assertEqual([name for name, _ in self.cam.calls], ["info", "open_entity", "AUX set_group"])
+
+    def test_custom_gaps_and_max_cols_keep_exact_offsets_without_auto_stretch(self):
+        layers = [LayerMeta(name) for name in ("gko", "gbs", "ct", "cb", "gtl", "drl", "gbl", "gts")]
+        plan = build_adaptive_layout_plan(layers, 100, 55, col_gap_mm=10, row_gap_mm=20, max_cols=4)
+        self.assertEqual([(layer.name, x, y) for layer, x, y in plan], [
+            ("gtl", 0, 0), ("gbl", 110, 0), ("ct", 220, 0), ("cb", 330, 0),
+            ("gts", 0, -75), ("gbs", 110, -75), ("drl", 220, -75), ("gko", 330, -75),
+        ])
+        plan = build_adaptive_layout_plan(layers, 100, 55, col_gap_mm=5, row_gap_mm=10, max_cols=2)
+        self.assertEqual([(layer.name, x, y) for layer, x, y in plan], [
+            ("gtl", 0, 0), ("gbl", 105, 0), ("ct", 0, -65), ("cb", 105, -65),
+            ("gts", 0, -130), ("gbs", 105, -130), ("drl", 0, -195), ("gko", 105, -195),
+        ])
+        # 仅锁定列数、间距留自动时仍按板尺寸自适应
+        auto_cols = build_adaptive_layout_plan(layers, 100, 55, max_cols=4)
+        self.assertEqual([layer.name for layer, _, _ in auto_cols][:4], ["gtl", "gbl", "ct", "cb"])
+        with self.assertRaisesRegex(ValueError, "列数"):
+            build_adaptive_layout_plan(layers, 100, 55, max_cols=-1)
+
+    def test_layout_preview_cells_follow_custom_parameters_and_metadata(self):
+        metas = (
+            LayerMeta("gko", "board", "rout", "none"),
+            LayerMeta("gbs", "board", "solder_mask", "bottom"),
+            LayerMeta("ct", "board", "solder_mask", "top"),
+            LayerMeta("cb", "board", "solder_mask", "bottom"),
+            LayerMeta("gtl", "board", "signal", "top"),
+            LayerMeta("drl", "board", "drill", "none"),
+            LayerMeta("gbl", "board", "signal", "bottom"),
+            LayerMeta("gts", "board", "solder_mask", "top"),
+        )
+        sizes = {layer.name: (100.0, 55.0) for layer in metas}
+        preview = build_layout_preview(
+            metas, sizes, col_gap_mm=10.0, row_gap_mm=20.0, max_cols=4,
+            rotation_deg=90, outline_size=(100.0, 55.0),
+        )
+        self.assertTrue(preview.ok)
+        self.assertEqual(preview.rotation_deg, 90)
+        self.assertEqual((preview.width, preview.height), (430.0, 130.0))
+        self.assertEqual((preview.columns, preview.rows), (4, 2))
+        self.assertEqual((preview.outline_width, preview.outline_height), (100.0, 55.0))
+        self.assertEqual(
+            [(cell.name, cell.x, cell.y) for cell in preview.cells],
+            [("gtl", 0.0, 0.0), ("gbl", 110.0, 0.0), ("ct", 220.0, 0.0), ("cb", 330.0, 0.0),
+             ("gts", 0.0, 75.0), ("gbs", 110.0, 75.0), ("drl", 220.0, 75.0), ("gko", 330.0, 75.0)],
+        )
+        by_name = {cell.name: cell for cell in preview.cells}
+        self.assertTrue(all(cell.rotated for cell in preview.cells))
+        self.assertTrue(by_name["gbl"].mirrored)
+        self.assertFalse(by_name["gtl"].mirrored)
+        self.assertEqual(by_name["gtl"].group, "线路层")
+        self.assertEqual(by_name["gts"].group, "阻焊油墨")
+        empty = build_layout_preview((), {}, rotation_deg=0, outline_size=(10.0, 20.0))
+        self.assertTrue(empty.ok)
+        self.assertEqual(empty.cells, ())
+        self.assertEqual((empty.width, empty.height, empty.outline_width, empty.outline_height),
+                         (0.0, 0.0, 10.0, 20.0))
+        self.assertFalse(preview.frame_applied)
+        self.assertEqual(preview.frame_segments, ())
+
+    def test_layout_preview_includes_scaled_standard_frame_around_content(self):
+        metas = (
+            LayerMeta("gko", "board", "rout", "none"),
+            LayerMeta("gtl", "board", "signal", "top"),
+            LayerMeta("gts", "board", "solder_mask", "top"),
+        )
+        sizes = {layer.name: (100.0, 55.0) for layer in metas}
+        framed = build_layout_preview(
+            metas, sizes, col_gap_mm=10.0, row_gap_mm=20.0, max_cols=2,
+            rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
+        )
+        self.assertEqual((framed.width, framed.height), (210.0, 130.0))
+        self.assertTrue(framed.frame_applied)
+        placement = compute_frame_placement((0.0, 0.0, 210.0, 130.0))
+        self.assertEqual(framed.frame_scale, round(placement.scale, 6))
+        self.assertEqual(framed.frame_outer_width, round(placement.outer_bounds[2] - placement.outer_bounds[0], 4))
+        self.assertEqual(framed.frame_outer_height, round(placement.outer_bounds[3] - placement.outer_bounds[1], 4))
+        self.assertEqual(len(framed.frame_segments), len(build_reference_frame_segments(placement)))
+        xs = [x for seg in framed.frame_segments for x in seg[::2]]
+        ys = [y for seg in framed.frame_segments for y in seg[1::2]]
+        self.assertAlmostEqual(min(xs), placement.outer_bounds[0], places=3)
+        self.assertAlmostEqual(max(xs), placement.outer_bounds[2], places=3)
+        self.assertAlmostEqual(min(ys), 130.0 - placement.outer_bounds[3], places=3)
+        self.assertAlmostEqual(max(ys), 130.0 - placement.outer_bounds[1], places=3)
+        for col_gap, row_gap in ((3, 20), (10, 3)):
+            with self.subTest(col_gap=col_gap, row_gap=row_gap):
+                tight = build_layout_preview(
+                    metas, sizes, col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=2,
+                    rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
+                )
+                self.assertAlmostEqual(tight.frame_outer_width, (200 + col_gap) * 1189 / (1117 * 0.86), places=3)
+                self.assertAlmostEqual(tight.frame_outer_height, (110 + row_gap) * 841 / (522 * 0.86), places=3)
+        # 内容应落在图框净空区内
+        clear_x0, clear_y0, clear_x1, clear_y1 = placement.clear_bounds
+        self.assertGreaterEqual(0.0, clear_x0 - 1e-6)
+        self.assertLessEqual(210.0, clear_x1 + 1e-6)
+        self.assertGreaterEqual(0.0, 130.0 - clear_y1 - 1e-6)
+        self.assertLessEqual(130.0, 130.0 - clear_y0 + 1e-6)
+        disabled = build_layout_preview(
+            metas, sizes, add_frame=True, frame_config=MakeDwgFrameConfig(enabled=False),
+        )
+        self.assertFalse(disabled.frame_applied)
+        self.assertEqual(disabled.frame_segments, ())
+        custom = build_layout_preview(
+            metas, sizes, col_gap_mm=10.0, row_gap_mm=20.0, max_cols=2,
+            rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
+            frame_config=MakeDwgFrameConfig(max_fill_ratio=0.72),
+        )
+        self.assertEqual(custom.frame_scale, round(
+            compute_frame_placement((0.0, 0.0, 210.0, 130.0), max_fill_ratio=0.72).scale, 6))
+
+    def test_profile_clipped_once_per_cell_before_combined_mirror_and_rotation(self):
+        self.cam.profile_length = 280.0
+        self.cam.cells = [bounds(40, 100)] * 3
+        req = MakeDwgRequest("JobX", "edit", ("a", "b", "mask"), False, col_gap_mm=12, row_gap_mm=8,
+                             max_cols=2, rotation_deg=270, mirror_mode="y_mirror")
+        result = self.service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(result.rotated_90)
+        self.assertEqual(self.cam.params("profile_to_rout"), [{"layer": "42gko", "width": 1}])
+        self.assertFalse(self.cam.params("sel_change_sym"))
+        self.assertEqual(self.cam.params("lyr_profile_create"),
+                         [dict(apply_to="layers", layers="42gko", oper="replace")])
+        for name in ("42_2", "42", "42_3"):
+            self.assertIn(dict(apply_to="layers", layers=name, from_layer="42gko"),
+                          self.cam.params("lyr_profile_copy"))
+            self.assertIn(dict(layers_mode="layer_name", layer=name, area="lyr_profile", area_type="rectangle",
+                               inout="outside", contour_cut="no", margin=0), self.cam.params("clip_area_end"))
+        self.assertEqual(len(self.cam.params("clip_area_end")), 3)
+        self.assertEqual([(p["oper"], p["angle"]) for p in self.cam.params("sel_transform")],
+                         [("y_mirror", 0), ("rotate", 270), ("rotate", 270), ("rotate", 270)])
+        self.assertEqual([(p["dx"], p["dy"]) for p in self.cam.params("sel_move_other")],
+                         [(0, 0), (0, -108), (52, -108)])
+        operations = [c for c, _ in self.cam.calls]
+        self.assertLess(operations.index("clip_area_end"), operations.index("sel_transform"))
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+
+    def test_clip_disabled_retains_profile_and_uses_manual_rotation(self):
+        self.cam.profile_length = 280
+        result = self.service.run(MakeDwgRequest("JobX", "edit", ("a",), False,
+                                                rotation_deg=180, clip_outside=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.cam.params("sel_transform")[0]["angle"], 180)
+        self.assertTrue(self.cam.params("profile_to_rout"))
+        for command in ("clip_area_end", "lyr_profile_copy", "lyr_profile_create"):
+            self.assertFalse(self.cam.params(command))
+        self.assertIn("#L 0 0 100 0 r1 P 0", self.cam.contents["edit-dwg"])
+
+    def test_bad_parameters_rejected_before_any_write(self):
+        req = MakeDwgRequest("JobX", "edit", ("a",))
+        for fields in (dict(rotation_deg=45), dict(max_cols=True), dict(col_gap_mm=float("nan")),
+                       dict(mirror_mode="x"), dict(clip_outside=1), dict(row_gap_mm=-1),
+                       dict(frame_config=MakeDwgFrameConfig(max_fill_ratio=0.15))):
+            with self.subTest(fields=fields):
+                value = replace(req, **fields)
+                self.assertFalse(self.service.preview_layout(value).ok)
+                self.assertFalse(self.service.run(value).ok)
+        self.assertFalse(self.cam.calls)
+
+    def test_invalid_profile_or_clip_failure_preserves_previous_canvas(self):
+        previous = self._manually_adjusted()
+        for value in (None, -1, float("nan"), "bad", float("inf")):
+            self.cam.profile_length = value
+            result = self.generate("a")
+            self.assertFalse(result.ok)
+            self.assertIn("PROFILE", result.message)
+        self.assertFalse(self.cam.params("sel_change_sym"))
+        self.cam.profile_length = 0
+        self.cam.errors["clip_area_end", "42"] = ("13", "clip failed")
+        result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("clip failed", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        for layer, content in previous.items():
+            self.assertEqual(self.cam.contents[layer], content)
+
+    def test_preview_read_only_matches_clipped_bounds_and_shows_unclipped_offsets(self):
+        req = MakeDwgRequest("JobX", "edit", ("b",), True, MakeDwgFrameConfig(max_fill_ratio=0.72),
+                             rotation_deg=90, mirror_mode="y_mirror")
+        self.cam.cells = [bounds(140, 45)]
+        preview = self.service.preview_layout(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertTrue(preview.outline_segments)
+        self.assertEqual((preview.width, preview.height), (40, 100))
+        self.assertEqual(preview.frame_scale, round(100 / (522 * 0.72), 6))
+        other = self.service.preview_layout(replace(req, clip_outside=False))
+        self.assertEqual((other.width, other.height), (45, 140))
+        self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))
+        self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info", "features"})
+
+    def test_preview_only_uses_saved_profile_with_matching_extents_and_length(self):
+        self.cam.profile_length = 280
+        path = self.scratch / "profile"
+        path.write_text("UNITS=MM\nOB -10 5 I\nOS 90 5\nOS 90 45\nOS -10 45\nOE\n", encoding="ascii")
+        req = MakeDwgRequest("JobX", "edit", ("a",), False)
+        with patch("xytd_cam.modules.stretch_edge._find_profile_path", return_value=path):
+            result = self.service.preview_layout(req)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual(len(result.outline_segments), 4)
+            self.cam.profile_length = 300
+            result = self.service.preview_layout(req)
+            self.assertTrue(result.ok)
+            self.assertFalse(result.outline_segments)
+            self.assertIn("外接矩形", result.message)
+        self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info"})

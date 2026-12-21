@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import re
 import stat
 from contextlib import ExitStack
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -21,16 +19,23 @@ from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
-from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient, GenesisCommunicationError, Info
+from xytd_cam.core.genesis_client import (
+    ENCODING, ExportService, GenesisClient, GenesisCommunicationError, Info,
+)
 from xytd_cam.core.step_naming import (
-    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, STEP_ROLES, is_step_role, load_step_naming_config, primary_step_name,
-    resolve_step_by_role,
+    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config,
+    primary_step_name, resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.ui.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
+from xytd_cam.modules.output_drl_checks import (
+    _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column,
+    _source_step, _sr_children,
+)
+
 
 logger = logging.getLogger(__name__)
 _DEFAULT_MACHINE = "lt_excellon"
@@ -54,133 +59,6 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
     # 文件名按注册值生成，避免高精度请求在两处独立舍入。
     suffix = build_dxf_scale_suffix(float(format_drill_scale(x_scale)), float(format_drill_scale(y_scale))) or "_"
     return f"{job.strip().upper()} {layer.strip().upper()}{suffix}.DRL"
-
-
-def _check_export_slot(path: Path) -> None:
-    """只接受本层导出后才出现的文件，避免前一层迟到的文件冒充本层输出。"""
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        # 本地目录检查失败仍需通过原连接恢复工作层和单位。
-        raise RuntimeError(f"无法检查中转文件 {path.name}：{exc}") from exc
-    raise RuntimeError(f"本层尚未导出，中转目录已有同名文件：{path.name}")
-
-
-def _check_manifest(directory: Path, expected: Sequence[str]) -> None:
-    """每层只能新增自己的成品，日志不参与交付。按目录项核对原始大小写。"""
-    actual = set()
-    for path in directory.iterdir():
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
-            raise RuntimeError(f"钻带清单异常，非独立普通文件：{path.name}")
-        if path.suffix.lower() != ".log":
-            actual.add(path.name)
-    missing = set(expected) - actual
-    extra = actual.difference(expected)
-    issues = []
-    if missing:
-        issues.append("缺少文件：" + "、".join(sorted(missing)))
-    if extra:
-        issues.append("多余文件：" + "、".join(sorted(extra)))
-    if issues:
-        raise RuntimeError("钻带清单不符，" + "；".join(issues))
-
-
-@dataclass(frozen=True)
-class _DrillEvidence:
-    job: str
-    features: str
-    table: str
-    inch_features: Optional[str]
-    source_tools: str
-    font: bytes
-
-
-def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
-                  evidence: Optional[_DrillEvidence], read_repeat=None) -> bytes:
-    # 同一份原始字节用于回读和交付核验，不对换行或坐标做任何转换。
-    data = path.read_bytes()
-    digest = hashlib.sha256(data)
-    try:
-        drl = parse_drl(data, path.name)
-        if registration is not None:
-            if evidence is None:
-                raise ValueError("缺少同批钻层核验数据。")
-            verify_drl(drl, temp, evidence.features, evidence.table, registration,
-                       inch_features=evidence.inch_features, source_tools=evidence.source_tools,
-                       job=evidence.job, font=evidence.font, read_repeat=read_repeat)
-    except ValueError:
-        if evidence is not None:
-            logger.error("钻带核验失败 %s 注册=%s DRL SHA256=%s NC刀表=%s",
-                         path.name, registration, digest.hexdigest(), evidence.table)
-        raise
-    return digest.digest()
-
-
-def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
-                  expected: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    available = {row.name: row.layer_type for row in matrix}
-    missing = [name for name in layers if name not in available]
-    if missing:
-        raise RuntimeError(f"Step {step} 缺少图层：{', '.join(missing)}")
-    for name in layers:
-        if not available[name]:
-            raise RuntimeError(f"Step {step} 图层 {name} 缺少 gROWlayer_type，无法确认层类型。")
-        if expected is not None and expected.get(name) != available[name]:
-            raise RuntimeError(f"Step {step} 图层 {name} 类型已变化（{expected.get(name) or '未知'} → "
-                               f"{available[name]}），请刷新后重新选层。")
-    occupied = {name.casefold(): name for name in available}
-    drilling = set(drill_layers(matrix))
-    conflicts = [occupied[(name + suffix).casefold()] for name in layers for suffix in ("_", "+++")
-                 if (suffix == "_" or name in drilling) and (name + suffix).casefold() in occupied]
-    if conflicts:
-        raise RuntimeError(f"临时层名已被占用：{'、'.join(conflicts)}。请核对图层归属，未删除已有层。")
-    ambiguous = [name for name in layers if name.endswith("_") and name[:-1].casefold() in occupied]
-    if ambiguous:
-        raise RuntimeError(f"所选层 {'、'.join(ambiguous)} 与原层同时存在，可能是上次导出的临时层，请核对后再选层。")
-    return {name: available[name] for name in layers}
-
-
-def _step_column(info: Info, field: str, step: str) -> List[str]:
-    if not isinstance(info, dict) or field not in info:
-        raise RuntimeError(f"Step {step} 的 {field} 读取失败。")
-    values = info[field]
-    if isinstance(values, str):
-        values = [values]
-    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
-        raise RuntimeError(f"Step {step} 的 {field} 数据无效。")
-    return [value.strip() for value in values]
-
-
-def _source_step(client: GenesisClient, job: str, step: str, *, direct_panel: bool = False) -> str:
-    info = client.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm")
-    names = _step_column(info, "gATTRname", step)
-    values = _step_column(info, "gATTRval", step)
-    # 截断的 CSH 数组可能被解析为单个字符串，不能当成普通属性略过。
-    if len(names) != len(values) or any(
-            not name or any(c.isspace() or c in "()'\"" for c in name) for name in names):
-        raise RuntimeError(f"Step {step} 属性名称与值不完整，无法判断从属关系。")
-    source_fields = (".rotated_of", ".flipped_of")
-    references = [value for name, value in zip(names, values) if name in source_fields]
-    # 普通拼板可保留空的系统属性。空值与实际源并存时仍不能确定从属关系。
-    if direct_panel and not any(references) and all(names.count(field) <= 1 for field in source_fields):
-        return ""
-    sources = {value.casefold(): value for value in references}
-    if "" in sources or len(sources) > 1:
-        raise RuntimeError(f"Step {step} 的旋转或翻转源为空或冲突，无法判断从属关系。")
-    return next(iter(sources.values()), "")
-
-
-def _sr_children(info: Info, step: str) -> List[str]:
-    children = _step_column(info, "gSRstep", step)
-    for field in ("gSRnx", "gSRny"):
-        if field in info and len(_step_column(info, field, step)) != len(children):
-            raise RuntimeError(f"Step {step} 的 S&R 引用与 {field} 行数不一致。")
-    if any(not child for child in children):
-        raise RuntimeError(f"Step {step} 的 S&R 子 Step 名称为空。")
-    return children
 
 
 def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], current: str,
@@ -220,10 +98,12 @@ def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], cur
         if related:
             sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
             children = _sr_children(sr, step)
-        # 只接受直接导出的拼板名，不把 pnl-90 等变体、子板或回退目标当作普通拼板。
-        direct_panel = (step == current and step.lower() in config.candidates_for(ROLE_PNL)
-                        and role_of(step) == ROLE_PNL)
-        source = _source_step(client, job, step, direct_panel=direct_panel)
+        # 仅认可导出树内的精确角色名，拼板只限直接导出。命名回退和后缀变体均不放宽。
+        blank_roles = (ROLE_EDIT, ROLE_SET, ROLE_PNL) if step == current else (ROLE_EDIT, ROLE_SET)
+        allow_blank = related and any(
+            step.lower() in config.candidates_for(role) and role_of(step) == role for role in blank_roles
+        )
+        source = _source_step(client, job, step, allow_blank_source=allow_blank)
         if source:
             # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
             root = visit(source, related)

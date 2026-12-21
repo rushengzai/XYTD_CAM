@@ -6,15 +6,17 @@
 
 | 对象 | 定位 |
 | --- | --- |
-| 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py) |
+| 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py)。侧栏内部按[布局](../../src/xytd_cam/ui/dock_layout.py)、[菜单](../../src/xytd_cam/ui/dock_menu.py)、[控件](../../src/xytd_cam/ui/dock_controls.py)和[状态](../../src/xytd_cam/ui/dock_status.py)组织。 |
+| Genesis 通信 | 2026-12-21 核对拆分后的入口。[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 保留原导入路径。传输和命令计时见 [genesis_transport.py](../../src/xytd_cam/core/genesis_transport.py)，日志与 CSH 解析见 [genesis_log.py](../../src/xytd_cam/core/genesis_log.py)，编辑器状态与 Step 操作见 [genesis_editor.py](../../src/xytd_cam/core/genesis_editor.py)。 |
 | 工艺执行 | [app_runner.py](../../src/xytd_cam/app_runner.py) 分派请求。[modules](../../src/xytd_cam/modules/) 放业务服务，[core](../../src/xytd_cam/core/) 放宿主、通信和输出等共用逻辑。[ui/contracts.py](../../src/xytd_cam/ui/contracts.py) 统一导出交互数据和工具登记，部分数据类型定义在 [contract_records.py](../../src/xytd_cam/ui/contract_records.py)，保留原 RPC 模块名。 |
 | 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与[钻孔检查与取整](../../specs/drill_resize.md)分别生成计划。取整窗口内的[最大最小孔](../../specs/drill_big_small.md)只读全部钻孔层。线检只使用汇总解析，汇总行号不能写回。 |
 | 铜皮写回 | [copper_common.py](../../src/xytd_cam/modules/copper_common.py) 校验层和作用域。[copper_writeback.py](../../src/xytd_cam/modules/copper_writeback.py) 核对选区、快照及产物。[互转](../../src/xytd_cam/modules/copper_mesh.py) 与[圆滑](../../src/xytd_cam/modules/copper_smooth.py) 各自管理加工和备份。 |
 | 安装与采集 | [安装入口](../../src/xytd_cam/app_installer.py) → [安装服务](../../src/xytd_cam/modules/installer.py) · [采集入口](../../src/xytd_cam/app_recorder.py) → [日志采集与导出](../../src/xytd_cam/modules/recorder.py) |
-| 行为与验证 | [规格](../../specs/) 按功能组织。[tests](../../tests/) 按模块或场景组织。原稿几何、图层操作和界面分别查 `test_origin_geometry`、`test_origin_operations`、`test_origin_ui`。 |
+| 行为与验证 | [规格](../../specs/) 按功能组织。[tests](../../tests/) 保留原有测试发现入口。界面冒烟用例由 [test_ui_smoke.py](../../tests/test_ui_smoke.py) 组合各组 `smoke_*.py`，业务回归用例按场景拆入 `*_cases.py`。原稿几何、图层操作和界面分别查 `test_origin_geometry`、`test_origin_operations`、`test_origin_ui`。 |
 | 界面资源 | [assets](../../assets/) 提供标志和图标。[ui](../../src/xytd_cam/ui/) 放窗体、预览、公共组件和设计变量。 |
-| 选层与预览 | [base_dialog.py](../../src/xytd_cam/ui/base_dialog.py) 提供当前 Step 读取和选层组件。铜皮处理与删除重孔共用 `LayerSelectionDialog` 的多选及刷新锁定逻辑。[drill_widgets.py](../../src/xytd_cam/ui/drill_widgets.py) 为「槽刀 +2μm」和「钻孔检查与取整」提供独立勾选框和行预览，各窗口自行处理勾选范围与读取失败状态。 |
-| Genesis 参数 | [知识库索引](../../genesis_kb/INDEX.md) 由 [build_genesis_kb.mjs](../../scripts/build_genesis_kb.mjs) 生成。项目级导航维护在项目索引中。 |
+| 工具窗 | 2026-12-21 核对拆分后的入口。[base_dialog.py](../../src/xytd_cam/ui/base_dialog.py) 保留窗口基类和组件导入路径。顶栏、底栏见 [dialog_layout.py](../../src/xytd_cam/ui/dialog_layout.py)，后台任务见 [dialog_tasks.py](../../src/xytd_cam/ui/dialog_tasks.py)，确认与提示见 [dialog_prompts.py](../../src/xytd_cam/ui/dialog_prompts.py)，开关和分段选择见 [choice_controls.py](../../src/xytd_cam/ui/choice_controls.py)。 |
+| 选层与预览 | [layer_controls.py](../../src/xytd_cam/ui/layer_controls.py) 提供选层组件和徽章。铜皮处理与删除重孔共用 `LayerSelectionDialog` 的多选及刷新锁定逻辑。[drill_widgets.py](../../src/xytd_cam/ui/drill_widgets.py) 为「槽刀 +2μm」和「钻孔检查与取整」提供独立勾选框和行预览，各窗口自行处理勾选范围与读取失败状态。 |
+| Genesis 参数 | [知识库索引](../../genesis_kb/INDEX.md) 由 [build_genesis_kb.mjs](../../scripts/build_genesis_kb.mjs) 生成，帮助页和 ERF 解析见 [genesis_kb_parsers.mjs](../../scripts/genesis_kb_parsers.mjs)。项目级导航维护在项目索引中。 |
 
 ## 调用链
 

@@ -54,6 +54,14 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 entry_points = ('app_dock', 'app_runner')
 ui = (
+    'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
+    'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
+    'align_frame_diagram', 'align_frame_layout', 'dock_controls', 'dock_layout', 'dock_menu', 'dock_status',
+    'endhole_diagram', 'endhole_layout', 'line_check_layout', 'line_check_report', 'makedwg_controls',
+    'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram', 'mark_smt_layout', 'output_dxf_layout',
+    'preview_artwork', 'preview_checks', 'preview_drills', 'preview_edits', 'preview_exports',
+    'slot_add_one_layout', 'step_naming_dialog', 'stretch_edge_canvas', 'stretch_edge_layout',
+    'stretch_edge_paint',
     'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
     'smt_bom_dialog', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
@@ -64,18 +72,27 @@ ui = (
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls',
     'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
-    'drill_resize_layout', 'drill_resize_rows',
+    'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
     'copper_script_window', 'char_edit_window',
 )
-modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
+modules = (
+    'char_boxes', 'char_features', 'installer_bindings', 'origin_move', 'origin_pad_batch',
+    'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
+    'align_frame_plan', 'line_check_actions', 'line_measurements', 'stretch_plan',
+    'makedwg_drawing',
+    'dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge', 'char_edit',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_table', 'drill_big_small', 'drill_resize', 'drill_analysis', 'drill_clearance',
-           'drill_spacing', 'line_check', 'netlist_compare',
+           'drill_spacing', 'output_drl_checks', 'line_check', 'netlist_compare',
            'copper_common', 'copper_writeback', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_smooth', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
-core = ('access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
+core = (
+    'makedwg_groups',
+    'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_log',
+    'genesis_transport',
+    'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
         'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')

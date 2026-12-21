@@ -34,11 +34,19 @@ from xytd_cam.ui.window_utils import ensure_qt_app
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TARGET_UI_FILES = (
     "src/xytd_cam/ui/output_gerber_window.py",
+    "src/xytd_cam/ui/output_gerber_layout.py",
     "src/xytd_cam/ui/output_dxf_window.py",
+    "src/xytd_cam/ui/output_dxf_layout.py",
     "src/xytd_cam/ui/output_drl_window.py",
+    "src/xytd_cam/ui/output_drl_layout.py",
     "src/xytd_cam/ui/output_tgz_window.py",
     "src/xytd_cam/ui/makedwg_window.py",
+    "src/xytd_cam/ui/makedwg_controls.py",
+    "src/xytd_cam/ui/makedwg_panels.py",
+    "src/xytd_cam/ui/makedwg_progress.py",
     "src/xytd_cam/ui/line_check_window.py",
+    "src/xytd_cam/ui/line_check_layout.py",
+    "src/xytd_cam/ui/line_check_report.py",
 )
 
 
@@ -123,6 +131,63 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         self.assertTrue(row._scale_badge.isHidden())
         self.assertNotEqual(row._scale_badge.property("chipTone"), "brand")
         self.assertEqual(row._scale_badge.styleSheet(), "")
+
+    def test_gerber_scale_preview_keeps_controls_and_netlist_in_place(self) -> None:
+        ctx = OutputGerberContext("job1", "edit", ("orig", "edit"), (LayerMeta("gtl"),), "", "")
+        win = self._track(OutputGerberWindow(Mock(), ctx))
+        win.resize(780, 648)
+        win.show()
+
+        def geometry():
+            self.app.processEvents()
+            return tuple(widget.geometry() for widget in (
+                win.prefix_input, win.x_scale_spin, win.btn_common_scale, win.btn_pin_scale,
+                win.netlist_toggle.parentWidget(),
+            ))
+
+        initial = geometry()
+        for change in (
+            win.btn_common_scale.click,
+            lambda: win.x_scale_spin.setValue(0.9995),
+            lambda: win.y_scale_spin.setValue(1.0001),
+        ):
+            change()
+            self.assertEqual(geometry(), initial)
+            self.assertTrue(win.scale_preview_label.isVisible())
+            win.btn_reset_scale.click()
+            self.assertEqual(geometry(), initial)
+            self.assertTrue(win.scale_preview_label.isHidden())
+            self.assertEqual(win.scale_preview_label.text(), "")
+
+    def test_drl_presets_keep_one_preview_line_per_filename(self) -> None:
+        layers = tuple(LayerMeta(f"drill-plated-through-hole-{i:02}", "board", "drill") for i in range(4))
+        ctx = OutputDrlContext("4s43456a0", "edit", ("edit",), layers, "", "lt_excellon")
+        win = self._track(OutputDrlWindow(Mock(), ctx))
+        win.resize(720, 600)
+        win.show()
+        label = win.preview_label
+
+        def geometry():
+            self.app.processEvents()
+            return (win.size(), win.x_scale_spin.parentWidget().geometry(), label.geometry())
+
+        for count in (1, 4):
+            win._apply_selection(lambda layer: layer in layers[:count])
+            initial = geometry()
+            for btn in win._preset_btns[1:] + win._preset_btns[:1]:
+                with self.subTest(count=count, preset=btn.text()):
+                    btn.click()
+                    self.assertEqual(geometry(), initial)
+                    self.assertFalse(label.wordWrap())
+                    self.assertEqual(label.toolTip(), label.text())
+                    self.assertIn(layers[0].name.upper(), label.text())
+                    self.assertGreater(label.fontMetrics().horizontalAdvance(label.text().splitlines()[0]),
+                                       label.contentsRect().width())
+                    self.assertEqual(len(label.text().splitlines()), count)
+                    if count == 4:
+                        self.assertTrue(label.text().endswith("… 共 4 个文件"))
+        win._clear_selection()
+        self.assertEqual(label.toolTip(), "")
 
     def test_output_dxf_empty_dir_uses_inline_banner(self) -> None:
         svc = Mock()

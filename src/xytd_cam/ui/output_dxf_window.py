@@ -45,6 +45,9 @@ from .export_widgets import OutputDirCard
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app, shake_widget
 
+from .output_dxf_layout import _DxfLayerRow, _OutputDxfLayout
+
+
 __all__ = [
     "DxfLayerOption",
     "OutputDxfContext",
@@ -54,49 +57,7 @@ __all__ = [
 ]
 
 
-class _DxfLayerRow(LayerSelectRow):
-    """支持勾选、悬停反馈、左侧松绿激活条与单独镜像切换的 DXF 图层行。"""
-
-    def __init__(
-        self,
-        layer: LayerMeta,
-        checked: bool,
-        mirror: bool,
-        on_toggle_select,
-        on_toggle_mirror,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent, layer.name, checked, on_toggle_select, "dxfRow")
-        self.layer = layer
-        self._mirror = mirror
-        self._on_toggle_mirror = on_toggle_mirror
-        row = self.layout()
-
-        type_badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
-        if type_badge is not None:
-            row.addWidget(type_badge)
-
-        self._mirror_btn = QPushButton(self)
-        self._mirror_btn.setProperty("variant", "inlineChip")
-        self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
-        self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
-        row.addWidget(self._mirror_btn)
-
-        self._refresh()
-
-    def set_state(self, checked: bool, mirror: bool) -> None:
-        self._checked = checked
-        self._mirror = mirror
-        self._refresh()
-
-    def _refresh(self) -> None:
-        self._mirror_btn.setText("镜像" if self._mirror else "正向")
-        repolish(self._mirror_btn, chipTone="purple" if self._mirror else "neutral")
-        super()._refresh()
-
-
-class OutputDxfWindow(BaseToolDialog):
+class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
     """导出 DXF对话框：默认 0 选中、底层默认开启镜像，参数简洁直觉。"""
 
     def __init__(
@@ -123,155 +84,6 @@ class OutputDxfWindow(BaseToolDialog):
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(840, 620, min_w=720, min_h=520)
-
-    def _build_layout(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
-
-        header, self.step_combo = self._build_header_card(
-            "导出 DXF",
-            "AutoCAD 2002 · mm",
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=lambda _s: self.hide_result_banner(),
-            on_refresh=self._on_refresh,
-        )
-        root.addWidget(header)
-
-        self.validation_banner = StatusBanner(self)
-        root.addWidget(self.validation_banner)
-
-        body = QHBoxLayout()
-        body.setSpacing(SPACING.md)
-        body.addWidget(self._build_left_card(), 5)
-        body.addWidget(self._build_right_panel(), 4)
-        root.addLayout(body, 1)
-
-        root.addWidget(self._build_result_banner())
-        root.addLayout(
-            self._build_footer(
-                "导出 DXF",
-                cancel_text="关闭",
-                on_ok=self._on_export,
-                on_cancel=self._on_cancel,
-            )
-        )
-
-    def _build_left_card(self) -> QFrame:
-        card = self._layer_card = LayerSelectCard(
-            self,
-            "导出图层",
-            (
-                ("阻焊", self._select_mask_layers),
-                ("板层", self._select_board_layers),
-                ("清空", self._clear_selection),
-            ),
-            enable_search=True,
-            empty="未匹配到符合条件的图层",
-        )
-        self.count_label = card.count
-        self.search_input = card.search
-        self._filter_btns = card.buttons
-        self.layer_list = card.layers
-        self.empty_label = card.empty
-        return card
-
-    def _build_right_panel(self) -> QWidget:
-        panel = QWidget(self)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING.md)
-
-        self.dir_card = OutputDirCard(
-            self._context.default_output_dir,
-            title="DXF 输出目录",
-            parent=panel,
-            job=self._context.job,
-            enable_auto_sort=True,
-            on_changed=self.hide_result_banner,
-        )
-        layout.addWidget(self.dir_card)
-
-        opt_card = QFrame(panel)
-        opt_card.setProperty("card", True)
-        opt_layout = QVBoxLayout(opt_card)
-        opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        opt_layout.setSpacing(SPACING.sm)
-
-        title = QLabel("输出参数", opt_card)
-        title.setProperty("role", "sectionTitle")
-        opt_layout.addWidget(title)
-
-        p_row = QHBoxLayout()
-        p_row.setSpacing(SPACING.sm)
-        p_lbl = QLabel("文件前缀", opt_card)
-        p_lbl.setProperty("role", "secondary")
-        self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
-        self.prefix_input.setPlaceholderText("如：1S43463A0-")
-        self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
-        self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
-        p_row.addWidget(p_lbl)
-        p_row.addWidget(self.prefix_input, 1)
-        opt_layout.addLayout(p_row)
-
-        m_row = QHBoxLayout()
-        m_row.setSpacing(SPACING.sm)
-        m_lbl = QLabel("文件模式", opt_card)
-        m_lbl.setProperty("role", "secondary")
-        self.mode_combo = SegmentedControl(
-            (("每层单独", "multiple"), ("合并单文件", "single")),
-            opt_card,
-        )
-        self.mode_combo.changed.connect(lambda _v: self.hide_result_banner())
-        m_row.addWidget(m_lbl)
-        m_row.addWidget(self.mode_combo, 1)
-        opt_layout.addLayout(m_row)
-
-        s_row = QHBoxLayout()
-        s_row.setSpacing(SPACING.sm)
-        sx_lbl = QLabel("X 涨缩", opt_card)
-        sx_lbl.setProperty("role", "secondary")
-        self.x_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
-        sy_lbl = QLabel("Y 涨缩", opt_card)
-        sy_lbl.setProperty("role", "secondary")
-        self.y_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
-        self.x_scale_spin.valueChanged.connect(self._on_scale_changed)
-        self.y_scale_spin.valueChanged.connect(self._on_scale_changed)
-        s_row.addWidget(sx_lbl)
-        s_row.addWidget(self.x_scale_spin, 1)
-        s_row.addWidget(sy_lbl)
-        s_row.addWidget(self.y_scale_spin, 1)
-        opt_layout.addLayout(s_row)
-
-        scale_meta_row = QHBoxLayout()
-        scale_meta_row.setSpacing(SPACING.sm)
-        self.scale_preview_label = QLabel("", opt_card)
-        self.scale_preview_label.setWordWrap(False)
-        self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
-        self.btn_reset_scale = QPushButton("重置 1.0", opt_card)
-        self.btn_reset_scale.setProperty("variant", "pill")
-        self.btn_reset_scale.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_reset_scale.clicked.connect(self._reset_scale)
-        scale_meta_row.addWidget(self.scale_preview_label)
-        scale_meta_row.addStretch(1)
-        scale_meta_row.addWidget(self.btn_reset_scale)
-        opt_layout.addLayout(scale_meta_row)
-        self._refresh_scale_preview()
-
-        self.opt_preprocess = ToggleOptionRow(
-            "轮廓与去重预处理",
-            checked=True,
-            tooltip="在临时层执行删重线重孔、转轮廓与熔合后再导出，不修改原层",
-            on_change=lambda _c: self.hide_result_banner(),
-            parent=opt_card,
-        )
-        opt_layout.addWidget(self.opt_preprocess)
-
-        layout.addWidget(opt_card)
-        layout.addStretch(1)
-        return panel
 
     def _on_refresh(self) -> None:
         if self._busy:

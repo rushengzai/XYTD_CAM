@@ -16,6 +16,14 @@ py -3.8 scripts/check_release.py
 
 查看用例汇总及退出码。[发布检查](../../scripts/check_release.py) 默认还会分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位 [对应测试](../../tests/test_check_release.py)。
 
+## 保存与提交检查
+
+2026-12-21 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，最多 500 个物理行，含注释、空行和末行。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。行尾空白、缺少末尾换行、疑似合并冲突标记以及 Python 3.8 编译错误均报错。检查不改写文件。
+
+- [保存监听](../../scripts/lint_watch.py)使用已有 PyQt5。运行 `py -3.8 -B scripts/lint_watch.py start`，本次登录期间在后台检查当前工作树新建或改写的代码文件。保存落盘后弹窗，不阻止写盘。Git 忽略的未跟踪文件不检查。使用 `status` 查询、`stop` 停止。重新登录或修改检查脚本后需重新启动。
+- [提交钩子](../../.githooks/pre-commit)仅检查本次暂存的新增、修改或改名后代码，读取暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
+- 手动预检用 `py -3.8 scripts/lint.py --staged`，全仓盘点用 `py -3.8 scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
+
 ## 文档核验
 
 2026-12-21 起，开发助手在交付前按以下流程核对。无需安装 Git 钩子。[同步脚本](../../scripts/sync_docs.py)使用 Python 3.8 标准库，不加载 Qt 或运行 CAM 服务。

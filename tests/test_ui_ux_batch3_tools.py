@@ -51,7 +51,12 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
             "src/xytd_cam/ui/drill_resize_layout.py",
             "src/xytd_cam/ui/drill_resize_rows.py",
             "src/xytd_cam/ui/add_mark_smt_window.py",
+            "src/xytd_cam/ui/mark_smt_diagram.py",
+            "src/xytd_cam/ui/mark_smt_layout.py",
             "src/xytd_cam/ui/stretch_edge_window.py",
+            "src/xytd_cam/ui/stretch_edge_canvas.py",
+            "src/xytd_cam/ui/stretch_edge_layout.py",
+            "src/xytd_cam/ui/stretch_edge_paint.py",
         )
         for rel in targets:
             source = (_REPO_ROOT / rel).read_text(encoding="utf-8")

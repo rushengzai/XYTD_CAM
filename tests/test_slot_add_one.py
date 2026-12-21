@@ -17,96 +17,14 @@ from xytd_cam.modules.slot_add_one import (
 )
 from xytd_cam.ui.contracts import LayerMeta, SlotAddOneRequest, SlotTool
 
-_DRILL = "drill"
-
-
-def _tool(shape: str, drill: int, finish: int = 0, type_: str = "plated",
-          type2: str = "standard", bit: str = "", slot_len: int = 0) -> dict:
-    return {
-        "shape": shape, "type": type_, "type2": type2, "min_tol": "0", "max_tol": "0",
-        "bit": bit, "user_des": "", "finish_size": str(finish),
-        "drill_size": str(drill), "slot_len": str(slot_len),
-    }
-
-
-class FakeGenesis(EditorFake):
-    """按 Genesis 刀具表语义模拟 info 回显与 tools_tab_* 写入。"""
-
-    def __init__(self) -> None:
-        self.units = "inch"
-        self.steps = ("edit", "pnl")
-        self.layers = (
-            LayerMeta("f01", "board", _DRILL, "none"),
-            LayerMeta("1.txt", "board", _DRILL, "none"),
-            LayerMeta("gtl", "board", "signal", "top"),
-        )
-        self.tables = {
-            "f01": [_tool("hole", 200, 200), _tool("hole", 2000), _tool("slot", 501, 500)],
-            "1.txt": [_tool("hole", 200)],
-        }
-        self.buffer = []
-        self.commands = []
-        self.ignore_set = False
-
-    # --- 读取面 ---
-    def list_layers(self, job):
-        return self.layers
-
-    def do_info(self, args: str, units="mm"):
-        layer = args.split("-e ")[1].split(" ")[0].split("/")[-1]
-        rows = self.tables.get(layer, [])
-        return {
-            "gTOOLnum": [str(row.get("num", i)) for i, row in enumerate(rows, 1)],
-            "gTOOLcount": [str(row.get("count", 1)) for row in rows],
-            "gTOOLshape": [row["shape"] for row in rows],
-            "gTOOLtype": [row["type"] for row in rows],
-            "gTOOLtype2": [row["type2"] for row in rows],
-            "gTOOLmin_tol": [row["min_tol"] for row in rows],
-            "gTOOLmax_tol": [row["max_tol"] for row in rows],
-            "gTOOLbit": [row["bit"] for row in rows],
-            "gTOOLuser_des": [row["user_des"] for row in rows],
-            "gTOOLfinish_size": [row["finish_size"] for row in rows],
-            "gTOOLdrill_size": [row["drill_size"] for row in rows],
-            "gTOOLslot_len": [row["slot_len"] for row in rows],
-        }
-
-    # --- 写入面 ---
-    def com(self, command, **params):
-        self.commands.append((command, params))
-        if command == "get_units":
-            return "0", self.units
-        if command == "units":
-            self.units = params["type"]
-            return "0", ""
-        if command == "tools_tab_reset":
-            self.buffer = []
-            return "0", ""
-        if command == "tools_tab_add":
-            self.buffer.append({
-                "num": params["num"],
-                "shape": params["shape"], "type": params["type"],
-                "type2": params.get("type2", "standard"),
-                "min_tol": params["min_tol"], "max_tol": params["max_tol"],
-                "bit": params.get("bit", ""), "user_des": params.get("user_des", ""),
-                "finish_size": str(params["finish_size"]),
-                "drill_size": str(params["drill_size"]),
-                "slot_len": str(params.get("slot_len", "0")),
-            })
-            return "0", ""
-        if command == "tools_set":
-            if not self.ignore_set:
-                counts = {row.get("num", i): row.get("count", 1)
-                          for i, row in enumerate(self.tables[params["layer"]], 1)}
-                self.tables[params["layer"]] = [
-                    {"num": row["num"], "count": counts.get(row["num"], 0),
-                     "shape": row["shape"], "type": "plated" if row["type"] == "plate" else row["type"],
-                     "type2": row["type2"], "min_tol": row["min_tol"], "max_tol": row["max_tol"],
-                     "bit": row["bit"], "user_des": row["user_des"], "finish_size": row["finish_size"],
-                     "drill_size": row["drill_size"], "slot_len": row["slot_len"]}
-                    for row in self.buffer
-                ]
-            return "0", ""
-        return "0", ""
+if __package__:
+    from .slot_tool_fake import _DRILL, FakeGenesis, _tool
+else:
+    from slot_tool_fake import _DRILL, FakeGenesis, _tool
+if __package__:
+    from .slot_readback_cases import _SlotReadbackCases
+else:
+    from slot_readback_cases import _SlotReadbackCases
 
 
 class SlotToolParsingTests(unittest.TestCase):
@@ -150,7 +68,7 @@ class SlotToolParsingTests(unittest.TestCase):
         self.assertIn("drill_size", conflicts[0])
 
 
-class SlotAddOneServiceTests(unittest.TestCase):
+class SlotAddOneServiceTests(_SlotReadbackCases, unittest.TestCase):
     def setUp(self):
         self.client = FakeGenesis()
         self.service = SlotAddOneService(self.client)
@@ -486,173 +404,6 @@ class SlotAddOneServiceTests(unittest.TestCase):
                 result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
                 self.assertFalse(result.ok)
                 self.assertFalse(any(cmd.startswith("tools_") for cmd, _ in self.client.commands))
-
-    def test_conflict_anywhere_aborts_before_writing(self):
-        self.client.tables["1.txt"] = [_tool("hole", 504), _tool("slot", 502, 500)]
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("1.txt", "f01")))
-        self.assertFalse(result.ok)
-        self.assertIn("重复", result.message)
-        self.assertEqual(self._planned("f01"), [200, 2000, 501])
-        self.assertEqual(self._planned("1.txt"), [504, 502])
-        self.assertFalse([name for name, _ in self.client.commands if name.startswith("tools_tab")])
-
-    def test_unknown_layer_is_rejected(self):
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("gtl",)))
-        self.assertFalse(result.ok)
-        self.assertIn("不存在钻孔层", result.message)
-
-    def test_empty_selection_is_rejected(self):
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ()))
-        self.assertFalse(result.ok)
-        self.assertIn("至少勾选", result.message)
-
-    def test_unsafe_attribute_fails_closed(self):
-        self.client.tables["f01"] = [_tool("slot", 500, 500, bit="ab c")]
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
-        self.assertFalse(result.ok)
-        self.assertIn("刀具表", result.message)
-        self.assertEqual(self._planned("f01"), [500])
-
-    def test_unknown_tool_type_fails_closed(self):
-        self.client.tables["f01"] = [_tool("slot", 500, 500, type_="mystery")]
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
-        self.assertFalse(result.ok)
-        self.assertEqual(self._planned("f01"), [500])
-
-    def test_readback_mismatch_is_reported(self):
-        self.client.ignore_set = True
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
-        self.assertFalse(result.ok)
-        self.assertIn("不一致", result.message)
-
-    def test_preview_round_trip_rejects_stale_repeat_before_any_write(self):
-        from xytd_cam.core.rpc_codec import decode_request, encode_request
-
-        preview = dict(self.service.load_context().tools_by_layer)
-        request = SlotAddOneRequest("JobX", "edit", ("f01",))
-        _, _, args, kwargs = decode_request(encode_request("slot_add_one", "apply", (request,),
-                                                          {"preview": preview}))
-        result = self.service.apply(*args, **kwargs)
-        self.assertTrue(result.ok, result.message)
-        self.client.commands.clear()
-        duplicate = self.service.apply(*args, **kwargs)
-        self.assertFalse(duplicate.ok)
-        self.assertIn("刷新", duplicate.message)
-        self.assertEqual(self._planned("f01")[-1], 503)
-        self.assertFalse(any(cmd.startswith("tools_") for cmd, _ in self.client.commands))
-
-    def test_incomplete_second_table_is_not_prefetched_as_empty_or_written(self):
-        self.client.tables["1.txt"] = [_tool("slot", 800, 800)]
-        self.client.tables["1.txt"][0]["finish_size"] = ""
-        with self.assertLogs("xytd_cam.modules.slot_add_one", "WARNING"):
-            context = self.service.load_context()
-            result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01", "1.txt")))
-        self.assertIn("f01", dict(context.tools_by_layer))
-        self.assertNotIn("1.txt", dict(context.tools_by_layer))
-        self.assertFalse(result.ok)
-        self.assertIn("1.txt", result.message)
-        self.assertFalse(any(cmd.startswith("tools_") for cmd, _ in self.client.commands))
-
-    def _apply_with_readback(self, field, value):
-        """仅改变 tools_set 后的 TOOL 回显，不影响写前计划。"""
-        original = self.client.do_info
-
-        def read(args, units="mm"):
-            info = original(args, units)
-            if any(name == "tools_set" for name, _ in self.client.commands):
-                if value is None:
-                    del info[field]
-                else:
-                    info[field][-1] = value
-            return info
-
-        with patch.object(self.client, "do_info", side_effect=read):
-            result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)))
-        self.assertEqual(self._planned("f01")[-1], 503)
-        return result
-
-    def _assert_readback_failure(self, result, number, expected, actual):
-        self.assertFalse(result.ok, result.message)
-        self.assertIn("f01", result.message)
-        self.assertRegex(result.message, rf"(?:刀号?|#)\s*{number}(?!\d)")
-        self.assertRegex(result.message, "期望|预期")
-        self.assertIn("实际", result.message)
-        self.assertRegex(result.message, rf"(?<!\d){expected}(?!\d)")
-        self.assertIn(actual, result.message)
-        self.assertIn("不要重复执行", result.message)
-
-    def test_readback_rejects_wrong_shape_even_when_drill_size_matches(self):
-        result = self._apply_with_readback("gTOOLshape", "hole")
-        self._assert_readback_failure(result, 3, "slot", "hole")
-
-    def test_readback_rejects_reassigned_number_with_matching_sizes(self):
-        result = self._apply_with_readback("gTOOLnum", "26")
-        self._assert_readback_failure(result, 3, "503", "26")
-
-    def test_swapped_round_counts_stop_next_layer_even_if_sizes_match(self):
-        self.client.tables["f01"][0]["count"] = 17
-        self.client.tables["1.txt"] = [_tool("slot", 800, 800)]
-        original = self.client.do_info
-
-        def read(args, units="mm"):
-            info = original(args, units)
-            if "/f01 " in args and any(c == "tools_set" for c, _ in self.client.commands):
-                info["gTOOLcount"][:2] = ["1", "17"]
-            return info
-
-        with patch.object(self.client, "do_info", side_effect=read):
-            result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01", "1.txt")))
-        self._assert_readback_failure(result, 1, "17", "实际 1")
-        self.assertIn("加工数", result.message)
-        self.assertEqual(result.layers, ("f01",))
-        self.assertEqual([p["layer"] for c, p in self.client.commands if c == "tools_set"], ["f01"])
-        self.assertEqual(self.client.units, "inch")
-
-    def test_readback_rejects_changed_finish_size(self):
-        result = self._apply_with_readback("gTOOLfinish_size", "501")
-        self._assert_readback_failure(result, 3, "500", "501")
-
-    def test_missing_readback_column_is_not_a_verified_zero(self):
-        self.client.tables["f01"] = [_tool("slot", 501, 0)]
-        result = self._apply_with_readback("gTOOLfinish_size", None)
-        self._assert_readback_failure(result, 1, "0", "finish_size")
-        self.assertRegex(result.message, "缺失|缺少|未返回")
-
-    def test_readback_rejects_fractional_drill_size_before_rounding(self):
-        result = self._apply_with_readback("gTOOLdrill_size", "502.6")
-        self._assert_readback_failure(result, 3, "503", "502.6")
-
-    def test_failed_readback_stops_before_rebuilding_the_next_layer(self):
-        self.client.tables["1.txt"] = [_tool("slot", 800, 800)]
-        self.client.ignore_set = True
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01", "1.txt")))
-        self.assertEqual([p["layer"] for cmd, p in self.client.commands if cmd == "tools_set"], ["f01"])
-        self.assertEqual(sum(cmd == "tools_tab_reset" for cmd, _ in self.client.commands), 1)
-        self.assertEqual(self.client.units, "inch")
-        self._assert_readback_failure(result, 3, "503", "501")
-
-    def test_success_and_failure_log_job_step_layer_and_readback_sizes(self):
-        for actual, ok in (("503", True), ("502.6", False)):
-            with self.subTest(actual=actual):
-                self.client = FakeGenesis()
-                self.service = SlotAddOneService(self.client)
-                with self.assertLogs("xytd_cam.modules.slot_add_one", "INFO") as logs:
-                    result = self._apply_with_readback("gTOOLdrill_size", actual)
-                self.assertEqual(result.ok, ok, result.message)
-                text = "\n".join(logs.output)
-                for value in ("JobX", "edit", "f01", "503", actual):
-                    self.assertIn(value, text)
-                self.assertRegex(text, "期望|预期|expected")
-                self.assertRegex(text, "实际|actual")
-
-    def test_multiple_layers_are_written_in_selection_order(self):
-        self.client.tables["1.txt"] = [_tool("slot", 800, 800)]
-        result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("1.txt", "f01")))
-        self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.layers, ("1.txt", "f01"))
-        self.assertEqual(self._planned("1.txt"), [802])
-        self.assertEqual(self._planned("f01"), [200, 2000, 503])
-
 
 if __name__ == "__main__":
     unittest.main()

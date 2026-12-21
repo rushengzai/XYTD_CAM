@@ -1,0 +1,180 @@
+"""Makedwg preview params."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QCursor
+from PyQt5.QtWidgets import (
+    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+)
+from xytd_cam.core.makedwg_frame import (
+    FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, load_makedwg_frame_config,
+)
+from .base_dialog import SegmentedControl, ToggleOptionRow
+from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
+from .tokens import SPACING
+
+
+@dataclass(frozen=True)
+class _LayoutOptions:
+    col_gap_mm: float = 0.0
+    row_gap_mm: float = 0.0
+    max_cols: int = 0
+    rotation_deg: int = -1
+    clip_outside: bool = True
+    mirror_mode: str = "mirror"
+    show_labels: bool = True
+    label_height_mm: float = 0.0
+    label_gap_mm: float = 0.0
+
+
+def _layout_field_box(parent: QWidget, label_text: str, field: QWidget, tooltip: str) -> QWidget:
+    box = QWidget(parent)
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(SPACING.xs)
+    label = QLabel(label_text, box)
+    label.setProperty("role", "secondary")
+    label.setToolTip(tooltip)
+    field.setToolTip(tooltip)
+    layout.addWidget(label)
+    layout.addWidget(field)
+    return box
+
+
+_ROTATION_CHOICES = (
+    ("自动", -1),
+    ("0°", 0),
+    ("90°", 90),
+    ("180°", 180),
+    ("270°", 270),
+)
+
+
+def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str, *, variant: str = "dwg") -> str:
+    unit = "组" if variant == "smt" else ("个图形" if preview.units else "层")
+    return (
+        f"共 {len(preview.cells)} {unit} · {preview.columns} 列 × {preview.rows} 行"
+        f" · 旋转 {preview.rotation_deg}° · {job.upper()} / {step}"
+    )
+
+
+def _layout_summary_details(preview):
+    text = f"预计排版 {preview.width:g} × {preview.height:g} mm"
+    if preview.frame_applied:
+        text += f"  ·  图框 {preview.frame_outer_width:.1f} × {preview.frame_outer_height:.1f} mm"
+    return text + "\n" + preview.message
+
+
+class _MakedwgPreviewParams:
+    def _build_params_card(self, request: MakeDwgRequest) -> QFrame:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        outer.setSpacing(SPACING.xs)
+
+        head = QHBoxLayout()
+        self.clip_toggle = ToggleOptionRow(
+            "裁剪外形以外图元", checked=request.clip_outside, parent=card,
+            tooltip="仅裁剪临时副本。如需保留板外补强或定位标记，请关闭。",
+            on_change=self._on_param_changed,
+        )
+        self.mirror = SegmentedControl((("原方向", "mirror"), ("左右翻转", "y_mirror")), card)
+        self.mirror.setToolTip("底层先镜像再旋转。原方向使用 mirror，左右翻转使用 y_mirror。")
+        self.mirror.setCurrentIndex(int(request.mirror_mode == "y_mirror"), animate=False)
+        self.mirror.changed.connect(self._on_param_changed)
+        head.addWidget(self.clip_toggle, 1)
+        head.addWidget(QLabel("底层镜像", card))
+        head.addWidget(self.mirror)
+        outer.addLayout(head)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING.sm)
+
+        self.col_gap_spin = QDoubleSpinBox(card)
+        self.col_gap_spin.setDecimals(1)
+        self.col_gap_spin.setRange(0.0, LAYOUT_GAP_MAX_MM)
+        self.col_gap_spin.setSingleStep(1.0)
+        self.col_gap_spin.setSuffix(" mm")
+        self.col_gap_spin.setSpecialValueText("自动")
+        self.col_gap_spin.setValue(max(0.0, float(request.col_gap_mm)))
+
+        self.row_gap_spin = QDoubleSpinBox(card)
+        self.row_gap_spin.setDecimals(1)
+        self.row_gap_spin.setRange(0.0, LAYOUT_GAP_MAX_MM)
+        self.row_gap_spin.setSingleStep(1.0)
+        self.row_gap_spin.setSuffix(" mm")
+        self.row_gap_spin.setSpecialValueText("自动")
+        self.row_gap_spin.setValue(max(0.0, float(request.row_gap_mm)))
+
+        self.max_cols_spin = QSpinBox(card)
+        self.max_cols_spin.setRange(0, LAYOUT_COLS_MAX)
+        self.max_cols_spin.setSpecialValueText("自动")
+        self.max_cols_spin.setValue(max(0, int(request.max_cols)))
+
+        self.rotation_combo = QComboBox(card)
+        for label, angle in _ROTATION_CHOICES:
+            self.rotation_combo.addItem(label, angle)
+        rotation_index = self.rotation_combo.findData(int(request.rotation_deg))
+        self.rotation_combo.setCurrentIndex(rotation_index if rotation_index >= 0 else 0)
+
+        row.addWidget(_layout_field_box(
+            card, "列间距", self.col_gap_spin, "相邻两列之间的水平间距（mm）；自动 = 按板宽与列数自适应",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "行间距", self.row_gap_spin, "相邻两行之间的垂直间距（mm）；自动 = 按板高与行数自适应",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "列数", self.max_cols_spin, "每行最多排列的列数；自动 = 从 1 到总层数中择优",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "旋转角度", self.rotation_combo, "单体图整体旋转角度；自动 = 外形高大于宽时旋转 90°，否则不旋转",
+        ), 1)
+        self.fill_ratio_spin = QDoubleSpinBox(card)
+        self.fill_ratio_spin.setDecimals(2)
+        self.fill_ratio_spin.setRange(FILL_RATIO_MIN, FILL_RATIO_MAX)
+        self.fill_ratio_spin.setSingleStep(0.01)
+        base_config = request.frame_config or load_makedwg_frame_config()
+        self.fill_ratio_spin.setValue(float(base_config.max_fill_ratio))
+        ratio_tip = "标准图框填充率，默认 0.86；数值越大图框越贴近图形、留白越少，可调范围 0.30~1.00"
+        if not self._frame_ratio_enabled:
+            ratio_tip += "；未勾选「添加标准图框」或图框已关闭，暂不生效"
+        self.fill_ratio_spin.setEnabled(self._frame_ratio_enabled)
+        row.addWidget(_layout_field_box(card, "图框填充率", self.fill_ratio_spin, ratio_tip), 1)
+        outer.addLayout(row)
+        tools = QHBoxLayout()
+        legend = QLabel("加深底色表示底层，虚线表示外形参考", card)
+        legend.setProperty("role", "muted")
+        tools.addWidget(legend, 1)
+        self.reset_btn = QPushButton("恢复自动排版", card)
+        self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
+        self.reset_btn.clicked.connect(self._reset_layout)
+        self.reset_btn.setProperty("variant", "ghost")
+        self.reset_btn.setAutoDefault(False)
+        self.reset_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        tools.addWidget(self.reset_btn)
+        outer.addLayout(tools)
+        return card
+
+    def _reset_layout(self):
+        for spin in (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin):
+            spin.setValue(0)
+        self.rotation_combo.setCurrentIndex(0)
+
+    def layout_options(self):
+        return _LayoutOptions(self.col_gap_spin.value(), self.row_gap_spin.value(), self.max_cols_spin.value(),
+                              self.rotation_combo.currentData(), self.clip_toggle.is_checked(), self.mirror.currentData(),
+                              self.editor.toggle.is_checked() if self.editor else True,
+                              self.editor.height_spin.value() if self.editor else 0.0,
+                              self.editor.gap_spin.value() if self.editor else 0.0)
+
+    def _build_request(self):
+        request = replace(self._base_request, **asdict(self.layout_options()))
+        if self.editor:
+            request = replace(request, overrides=tuple(self.editor.edits.values()))
+        if self._frame_ratio_enabled:
+            config = request.frame_config or load_makedwg_frame_config()
+            request = replace(request, frame_config=replace(config, max_fill_ratio=self.fill_ratio_spin.value()))
+        return request
