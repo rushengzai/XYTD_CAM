@@ -1,4 +1,4 @@
-# 行为规格卡：Surface铜皮分离（`surface_separate`）
+# 行为规格卡：分离面铜（`surface_separate`）
 
 - **版本**：`V1.0`
 - **核验日期**：2026-12-21

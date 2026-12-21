@@ -1,4 +1,4 @@
-"""模板框对齐与模板文字联动窗体（视差标尺图 + 高度对齐 + 父子折叠规格文字 + 顶边打散）。"""
+"""对齐模板框与模板文字联动窗体（视差标尺图 + 高度对齐 + 父子折叠规格文字 + 顶边打散）。"""
 
 from __future__ import annotations
 
@@ -305,7 +305,7 @@ class AlignFrameWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("模板框对齐", parent, version=module_version("align_frame"))
+        super().__init__("对齐模板框", parent, version=module_version("align_frame"))
         self._service = service
         self._context = resolved_context
         self._reloading = False
@@ -338,7 +338,7 @@ class AlignFrameWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "模板框对齐",
+            "对齐模板框",
             "高度 · 规格 · 打散",
             self._context.job,
             step=self._context.step,
@@ -880,12 +880,12 @@ class AlignFrameWindow(BaseToolDialog):
         if not self._can_run():
             return
         req = self._build_request()
-        self._set_busy(True, "正在执行模板框对齐与文字处理…")
+        self._set_busy(True, "正在对齐模板框并处理文字…")
 
         def _on_ok(result: AlignFrameResult) -> None:
             self._set_busy(False, result.message or "完成")
             if not result.ok:
-                self.show_error("执行失败", result.message or "模板框对齐失败。")
+                self.show_error("执行失败", result.message or "对齐模板框失败。")
                 return
             self.accept()
 

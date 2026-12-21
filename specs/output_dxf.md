@@ -1,4 +1,4 @@
-# 行为规格卡：DXF 输出（OutputDxf）
+# 行为规格卡：导出 DXF（OutputDxf）
 
 2026-12-21 核对[DXF 服务](../src/xytd_cam/modules/output_dxf.py)和[窗口](../src/xytd_cam/ui/output_dxf_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 

@@ -29,54 +29,54 @@ class DockTests(unittest.TestCase):
                           "line_check", "netlist_compare",
                           "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
                           "fill_gap", "teardrop", "chamfer", "smooth_copper", "char_edit"])
-        self.assertEqual(tools[0].name, "一键整理原稿")
+        self.assertEqual(tools[0].name, "一键整理")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
         tgz = next(tool for tool in tools if tool.tool_id == "output_tgz")
-        self.assertEqual((tgz.name, tgz.group), ("输出 TGZ", "资料输出"))
-        self.assertEqual(tgz.keywords, ("tgz", "odb", "export", "输出tgz"))
+        self.assertEqual((tgz.name, tgz.group), ("导出 TGZ", "资料导出"))
+        self.assertEqual(tgz.keywords, ("tgz", "odb", "export", "输出tgz", "输出 TGZ"))
         dxf = next(tool for tool in tools if tool.tool_id == "output_dxf")
-        self.assertEqual((dxf.name, dxf.group), ("DXF 输出", "资料输出"))
-        self.assertEqual(dxf.keywords, ("dxf", "output", "导出dxf", "dxf输出"))
+        self.assertEqual((dxf.name, dxf.group), ("导出 DXF", "资料导出"))
+        self.assertEqual(dxf.keywords, ("dxf", "output", "导出dxf", "dxf输出", "DXF 输出"))
         gerber = next(tool for tool in tools if tool.tool_id == "output_gerber")
-        self.assertEqual((gerber.name, gerber.group), ("输出 GBR", "资料输出"))
-        self.assertEqual(gerber.keywords, ("gbr", "gerber", "output", "输出gbr", "菲林"))
+        self.assertEqual((gerber.name, gerber.group), ("导出 GBR", "资料导出"))
+        self.assertEqual(gerber.keywords, ("gbr", "gerber", "output", "输出gbr", "菲林", "输出 GBR"))
         drl = next(tool for tool in tools if tool.tool_id == "output_drl")
-        self.assertEqual((drl.name, drl.group), ("钻带输出", "资料输出"))
+        self.assertEqual((drl.name, drl.group), ("导出钻带", "资料导出"))
         self.assertEqual(drl.keywords, ("drl", "drill", "zd", "excellon", "钻带", "钻带输出"))
         makedwg = next(tool for tool in tools if tool.tool_id == "makedwg")
-        self.assertEqual((makedwg.name, makedwg.group), ("跑单体图", "单只处理"))
+        self.assertEqual((makedwg.name, makedwg.group), ("生成单体图", "单片处理"))
         makedwg_smt = next(tool for tool in tools if tool.tool_id == "makedwg_smt")
         self.assertEqual((makedwg_smt.name, makedwg_smt.group, makedwg_smt.badge),
-                         ("跑贴片图", "单只处理", module_version("makedwg_smt")))
+                         ("生成贴片图", "单片处理", module_version("makedwg_smt")))
         self.assertIn("贴片图", makedwg_smt.keywords)
         stretch_edge = next(tool for tool in tools if tool.tool_id == "stretch_edge")
-        self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "单只处理"))
+        self.assertEqual((stretch_edge.name, stretch_edge.group), ("批量拉边", "单片处理"))
         self.assertEqual(stretch_edge.keywords, ("stretch", "edge", "lb", "labian", "kaichuang", "批量拉边", "拉边", "开窗", "拉伸"))
         align_frame = next(tool for tool in tools if tool.tool_id == "align_frame")
-        self.assertEqual((align_frame.name, align_frame.group), ("模板框对齐", "PNL处理"))
-        self.assertEqual(align_frame.keywords, ("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs"))
+        self.assertEqual((align_frame.name, align_frame.group), ("对齐模板框", "PNL 处理"))
+        self.assertEqual(align_frame.keywords, ("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs", "模板框对齐"))
         add_mark_smt = next(tool for tool in tools if tool.tool_id == "add_mark_smt")
         self.assertEqual(
             (add_mark_smt.name, add_mark_smt.group, add_mark_smt.badge),
-            ("加 MARK/SMT", "SET处理", module_version("add_mark_smt")),
+            ("加 MARK 点与定位孔", "SET 处理", module_version("add_mark_smt")),
         )
-        self.assertEqual(add_mark_smt.keywords, ("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt"))
+        self.assertEqual(add_mark_smt.keywords, ("mark", "smt", "fiducial", "set", "定位孔", "光学点", "加mark", "加smt", "加 MARK/SMT"))
         endhole = next(tool for tool in tools if tool.tool_id == "endhole")
-        self.assertEqual((endhole.name, endhole.group), ("加尾孔", "PNL处理"))
+        self.assertEqual((endhole.name, endhole.group), ("加尾孔", "PNL 处理"))
         self.assertEqual(endhole.keywords, ("wk", "weikong", "endhole", "尾孔", "加尾孔"))
         self.assertEqual(endhole.description, "按钻孔刀径自动生成带 .drill_first_last=last 属性的尾孔")
         gold_area = next(tool for tool in tools if tool.tool_id == "gold_area")
         self.assertEqual((gold_area.name, gold_area.group, gold_area.badge),
-                         ("沉镀金面积计算", "PNL处理", module_version("gold_area")))
+                         ("计算金面积", "PNL 处理", module_version("gold_area")))
         self.assertIn("exposed_area", gold_area.description)
         slot = next(tool for tool in tools if tool.tool_id == "slot_add_one")
         self.assertEqual((slot.name, slot.group, slot.badge),
-                         ("槽孔+2", "钻孔处理", module_version("slot_add_one")))
+                         ("槽刀 +2μm", "钻孔处理", module_version("slot_add_one")))
         self.assertIn("shape=slot", slot.description)
         self.assertIn("槽孔", slot.keywords)
         line_check = next(tool for tool in tools if tool.tool_id == "line_check")
         self.assertEqual((line_check.name, line_check.group, line_check.badge),
-                         ("线宽线距检查", "单只处理", module_version("line_check")))
+                         ("单片线宽线距", "单片处理", module_version("line_check")))
         self.assertIn("线距", line_check.keywords)
         self.assertIn("最小线宽", line_check.description)
         dup = next(tool for tool in tools if tool.tool_id == "delete_dup_hole")
@@ -86,7 +86,7 @@ class DockTests(unittest.TestCase):
         self.assertIn("DFM", dup.description)
         resize = next(tool for tool in tools if tool.tool_id == "drill_resize")
         self.assertEqual((resize.name, resize.group, resize.badge),
-                         ("钻孔检查与补整", "钻孔处理", module_version("drill_resize")))
+                         ("钻孔检查与取整", "钻孔处理", module_version("drill_resize")))
         for keyword in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "孔距"):
             self.assertIn(keyword, resize.keywords)
         for tool in tools:
@@ -95,26 +95,26 @@ class DockTests(unittest.TestCase):
 
     def test_groups_follow_process_order(self):
         self.assertEqual(self.service.list_groups(),
-                         ("原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"))
+                         ("原稿处理", "单片处理", "钻孔处理", "SET 处理", "PNL 处理", "资料导出"))
         self.assertEqual(
             {group: [tool.name for tool in self.service.list_tools() if tool.group == group]
              for group in self.service.list_groups()},
             {
-                "原稿处理": ['一键整理原稿', '整理外形', '图形归零点', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
-                "单只处理": ["跑单体图", "跑贴片图", "批量拉边", "线宽线距检查", "网络对比",
-                             "线性铜皮分离", "Surface铜皮分离", "铜皮转网格", "网格转铜皮", "快速填充网络间隙",
-                             "加泪滴", "倒角", "圆滑铜皮", "字符编辑"],
-                "钻孔处理": ["槽孔+2", "删除重孔", "钻孔检查与补整"],
-                "SET处理": ["SET封边", "加 MARK/SMT"],
-                "PNL处理": ["模板框对齐", "加尾孔", "PNL封边", "沉镀金面积计算"],
-                "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],
+                "原稿处理": ['一键整理', '整理外形', '图形归零', '建立 Profile', '焊盘转 PAD', '全选 PAD', '原稿线宽线距', '删除+++层', '创建单片'],
+                "单片处理": ["生成单体图", "生成贴片图", "批量拉边", "单片线宽线距", "网络对比",
+                             "分离线性铜皮", "分离面铜", "铜皮转网格", "网格转铜皮", "填充网络间隙",
+                             "加泪滴", "倒角", "铜皮平滑", "转圆点字"],
+                "钻孔处理": ["槽刀 +2μm", "删除重孔", "钻孔检查与取整"],
+                "SET 处理": ["SET封边", "加 MARK 点与定位孔"],
+                "PNL 处理": ["对齐模板框", "加尾孔", "PNL封边", "计算金面积"],
+                "资料导出": ["导出 TGZ", "导出 DXF", "导出 GBR", "导出钻带"],
             },
         )
         for tool in self.service.list_tools():
             self.assertIn(tool.group, self.service.list_groups())
 
     def test_rejects_unknown_and_disabled_tools(self):
-        planned = DockToolItem("planned", "规划工具", "资料输出", enabled=False)
+        planned = DockToolItem("planned", "规划工具", "资料导出", enabled=False)
         with patch.object(self.service, "list_tools", return_value=(planned,)):
             for tool_id, message in (("missing", "未找到"), ("planned", "尚未启用")):
                 with self.subTest(tool_id=tool_id), self.assertRaisesRegex(ValueError, message):

@@ -1,4 +1,4 @@
-"""钻孔检查与补整前端窗体：左侧选钻孔层，右侧按层预览补偿前后孔径（mm），内联二次确认后安全写回并复核。"""
+"""钻孔检查与取整前端窗体：左侧选钻孔层，右侧按层预览补偿前后孔径（mm），内联二次确认后安全写回并复核。"""
 
 from __future__ import annotations
 
@@ -380,7 +380,7 @@ class _ResizePreviewRow(QFrame):
 
 
 class DrillResizeWindow(BaseToolDialog):
-    """钻孔检查与补整对话框：选层预览 → 内联确认 → 安全写回并全字段复核。"""
+    """钻孔检查与取整对话框：选层预览 → 内联确认 → 安全写回并全字段复核。"""
 
     def __init__(
         self,
@@ -390,7 +390,7 @@ class DrillResizeWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("钻孔检查与补整", parent, version=module_version("drill_resize"))
+        super().__init__("钻孔检查与取整", parent, version=module_version("drill_resize"))
         self._service = service
         self._context = resolved_context
         self._index = _ToolIndex(resolved_context)
@@ -421,7 +421,7 @@ class DrillResizeWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "钻孔检查与补整",
+            "钻孔检查与取整",
             "50 µm 取整 · 孔距 ≥ 100 µm",
             self._context.job,
             step=self._context.step,
@@ -1089,14 +1089,14 @@ class DrillResizeWindow(BaseToolDialog):
         def _on_ok(response) -> None:
             result, fresh = response
             if not result.ok:
-                detail = (result.message or "钻孔检查与补整失败。").strip()
+                detail = (result.message or "钻孔检查与取整失败。").strip()
                 self._lock_after_failure(
                     detail,
                     "请核对 Genesis 刀具表后点击「刷新」，不要重复执行。",
                 )
                 return
             self._display_context(fresh)
-            summary = (result.message or "已完成钻孔检查与补整。").strip()
+            summary = (result.message or "已完成钻孔检查与取整。").strip()
             self.feedback_banner.set_banner("success", f"{summary}\n已重新读取并核对刀具表。")
             self._set_status(summary.splitlines()[0], summary)
 

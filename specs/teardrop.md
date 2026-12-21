@@ -41,7 +41,7 @@
 
 ## 4. 安全边界与异常处理
 
-加泪滴和快速填充网络间隙共用 [run_profile_checklist](../src/xytd_cam/modules/copper_dfm.py)，遵循[通用写入保护](mesh_to_copper.md#通用写入保护)。
+加泪滴和填充网络间隙共用 [run_profile_checklist](../src/xytd_cam/modules/copper_dfm.py)，遵循[通用写入保护](mesh_to_copper.md#通用写入保护)。
 
 - 参数非法时不启动检查表。预检或配置期间发现任一同名备份层即中止，保留已有层。多层一次执行，不能用批次回执推断每层的实际修复数量。
 - 只有准备发出 `chklist_run` 时才设置 `attempted=True`。运行失败或未收到回执时保留该状态，提示核对现场，禁止盲目重试。

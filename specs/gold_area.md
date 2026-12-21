@@ -1,4 +1,4 @@
-# 行为规格卡：沉镀金面积计算（Gold Area）
+# 行为规格卡：计算金面积（Gold Area）
 
 2026-12-21 核对[面积服务](../src/xytd_cam/modules/gold_area.py)和[窗口](../src/xytd_cam/ui/gold_area_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
@@ -147,7 +147,7 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 
 ## 6. 界面
 
-- 头部：标题「沉镀金面积计算」+ `JOB` 徽章 + `STEP` 下拉 + 刷新。
+- 头部：标题「计算金面积」+ `JOB` 徽章 + `STEP` 下拉 + 刷新。
 - 主体显示参与面、Step 提示和口径说明，主值为 `dm²`（4 位小数），副值为 `mm²`（2 位小数），支持「复制结果」。
 - 底部：`计算面积` / `关闭`（`Ctrl+Enter` 计算、`Esc` 关闭）；忙时全控件置灰。
 - 打开窗体、切换 Step 或刷新后，上下文就绪即自动计算。缺层时先提示补齐。

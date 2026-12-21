@@ -1,4 +1,4 @@
-"""跑单体图前端窗体（默认 0 选中、单栏极简选层、平滑滚轮）。"""
+"""生成单体图前端窗体（默认 0 选中、单栏极简选层、平滑滚轮）。"""
 
 from __future__ import annotations
 
@@ -239,7 +239,7 @@ class _DwgProgress:
 
 
 class MakeDwgWindow(BaseToolDialog):
-    """跑单体图对话框：清爽单栏、默认 0 选中、快捷一键勾层。"""
+    """生成单体图对话框：清爽单栏、默认 0 选中、快捷一键勾层。"""
 
     def __init__(
         self,

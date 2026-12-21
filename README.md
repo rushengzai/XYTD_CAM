@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单片、钻孔、SET、PNL 处理和资料导出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -26,8 +26,8 @@ XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻
 
 保持工作台打开，回到同一料号、同一 Step 后重开工具。工作台按工具、料号和 Step 分别记住未完成的进度。重开不会自动执行剩余步骤。
 
-- **一键整理原稿**会恢复外形图层和勾选步骤，重新检查当前图形、选区和 Profile。复核仍有效的步骤显示「已完成」。修复后如果线宽等条件已变，会重新开放需要返工的步骤。核对预览后点击「继续执行」。当前 Step 与有进度的默认原稿 Step 不同时，在顶栏选择要处理的 Step。
-- **跑单体图 / 跑贴片图**会分别恢复选层、排版、镜像、裁剪及图框设置。已生成且目标层仍在时可直接「导出为 DWG」。DXF 包含画布微调，交付成功后自动删除本任务新建的画布和未改动的参考框层。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)与[贴片图规格](specs/makedwg_smt.md)。
+- **一键整理**会恢复外形图层和勾选步骤，重新检查当前图形、选区和 Profile。复核仍有效的步骤显示「已完成」。修复后如果线宽等条件已变，会重新开放需要返工的步骤。核对预览后点击「继续执行」。当前 Step 与有进度的默认原稿 Step 不同时，在顶栏选择要处理的 Step。
+- **生成单体图 / 生成贴片图**会分别恢复选层、排版、镜像、裁剪及图框设置。已生成且目标层仍在时可直接「导出为 DWG」。DXF 包含画布微调，交付成功后自动删除本任务新建的画布和未改动的参考框层。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)与[贴片图规格](specs/makedwg_smt.md)。
 
 「重新开始」只放弃当前工具、料号和 Step 的进度，不撤销已经写入 Genesis 的内容。整理成功或单体图导出成功后自动清除该项进度。退出工作台会清除全部未完成进度。
 
@@ -37,43 +37,43 @@ XYTD_CAM 为 Genesis 2000 提供 36 个 CAM 工具，覆盖原稿、单只、钻
 
 ## 工具清单
 
-按工具名称或 `tool_id` 搜索。最后一列链接到行为规格，暂未单列规格的工具链接到实现。
+工作台支持按新旧工具名、新旧分组名或 `tool_id` 搜索。最后一列链接到行为规格，暂未单列规格的工具链接到实现。
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| 原稿处理 | **一键整理原稿** | `prepare_origin` | **`V1.0`** | 按勾选步骤先整理外形，再归零、建立 Profile。外形异常时在归零前暂停，修复后重检再继续 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **一键整理** | `prepare_origin` | **`V1.0`** | 按勾选步骤先整理外形，再归零、建立 Profile。外形异常时在归零前暂停，修复后重检再继续 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **整理外形** | `tidy_outline` | **`V1.0`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin_geometry.py) |
-| 原稿处理 | **图形归零点** | `zero_point` | **`V1.0`** | 以外形层（默认 GKO）闭合外框中心线的实际最低点归零，同高取最左点，含圆弧极值。所有图层与已有 Profile 同步移动，允许负 X。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin_geometry.py) |
+| 原稿处理 | **图形归零** | `zero_point` | **`V1.0`** | 以外形层（默认 GKO）闭合外框中心线的实际最低点归零，同高取最左点，含圆弧极值。所有图层与已有 Profile 同步移动，允许负 X。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.0`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin_geometry.py) · [复核](src/xytd_cam/modules/origin_translation.py) |
-| 原稿处理 | **线路焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **选择 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **分析原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距，与单只检查共用测量和定位口径 | [line_check.md](specs/line_check.md) |
+| 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **全选 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距，与单片检查共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **拷贝单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 单只处理 | **跑单体图** | `makedwg` | **`V1.27`** | 按矩阵顺序选层，在「排版与预览」调整间距、列数、旋转、底层镜像和图框填充率。默认裁剪板外图元。生成 1:1 画布后可微调，「导出为 DWG」交付 `<STEP>-dwg.dxf`，可分拣至 `DWG`。交付后自动删除经核实的新建层 | [makedwg.md](specs/makedwg.md) |
-| 单只处理 | **跑贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按表格和产品等比套框。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
-| 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单只处理 | **线宽线距检查** | `line_check` | **`V1.17`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，异网低于 `0.040 mm` 报制程异常，同网细缝仅作低优先级提示不阻断放行，支持逐处定位 | [line_check.md](specs/line_check.md) |
-| 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |
-| 单只处理 | **线性铜皮分离** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
-| 单只处理 | **Surface铜皮分离** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
-| 单只处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.0`** | 默认不选层，列非钻孔/非外形板层。支持整板（仅 `surface`，不动走线焊盘）与局部（单选当前工作层预选），在隔离临时层转为 45° 交叉网格（校验步距 > 线宽）并安全写回 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
-| 单只处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.0`** | 默认不选层，列非钻孔/非外形板层。支持整板与局部（单选当前工作层预选），在隔离临时层轮廓化、分离岛孔并按最大填孔阈值保留大开窗，整板替换或局部追加写回 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
-| 单只处理 | **快速填充网络间隙** | `fill_gap` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定间隙阈值（µm，上限 5080）调用 `valor_dfm_clean_holes` 填充碎缝，自动预检并清理 `+++` 备份层，失败必关检查表 | [fill_gap.md](specs/fill_gap.md) |
-| 单只处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
-| 单只处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
-| 单只处理 | **圆滑铜皮** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
-| 单只处理 | **字符编辑** | `char_edit` | **`V1.0`** | 按活动工单、Step 和工作层连续框选。隔离打散并按 X/Y 方向排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
-| 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
+| 原稿处理 | **创建单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 单片处理 | **生成单体图** | `makedwg` | **`V1.27`** | 按矩阵顺序选层，在「排版与预览」调整间距、列数、旋转、底层镜像和图框填充率。默认裁剪板外图元。生成 1:1 画布后可微调，「导出为 DWG」交付 `<STEP>-dwg.dxf`，可分拣至 `DWG`。交付后自动删除经核实的新建层 | [makedwg.md](specs/makedwg.md) |
+| 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按表格和产品等比套框。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
+| 单片处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
+| 单片处理 | **单片线宽线距** | `line_check` | **`V1.17`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，异网低于 `0.040 mm` 报制程异常，同网细缝仅作低优先级提示不阻断放行，支持逐处定位 | [line_check.md](specs/line_check.md) |
+| 单片处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |
+| 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
+| 单片处理 | **分离面铜** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
+| 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.0`** | 默认不选层，列非钻孔/非外形板层。支持整板（仅 `surface`，不动走线焊盘）与局部（单选当前工作层预选），在隔离临时层转为 45° 交叉网格（校验步距 > 线宽）并安全写回 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
+| 单片处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.0`** | 默认不选层，列非钻孔/非外形板层。支持整板与局部（单选当前工作层预选），在隔离临时层轮廓化、分离岛孔并按最大填孔阈值保留大开窗，整板替换或局部追加写回 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
+| 单片处理 | **填充网络间隙** | `fill_gap` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定间隙阈值（µm，上限 5080）调用 `valor_dfm_clean_holes` 填充碎缝，自动预检并清理 `+++` 备份层，失败必关检查表 | [fill_gap.md](specs/fill_gap.md) |
+| 单片处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
+| 单片处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
+| 单片处理 | **铜皮平滑** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
+| 单片处理 | **转圆点字** | `char_edit` | **`V1.0`** | 按活动工单、Step 和工作层连续框选。隔离打散并按 X/Y 方向排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
+| 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
-| 钻孔处理 | **钻孔检查与补整** | `drill_resize` | **`V1.2`** | [钻孔分析](specs/drill_analysis.md)后显示全部钻孔层和单层的[最大最小孔径](specs/drill_big_small.md)及预计值。板内圆孔就近取整，自动勾选取整后孔距 ≥ 0.100 mm 的可改刀，确认后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
-| SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
-| SET处理 | **SET封边** | `fengbian_set` | **`V1.0`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
-| PNL处理 | **模板框对齐** | `align_frame` | **`V1.13`** | 五点定位兼容 `mb` 和 `mb+4`，无 `mk` 也可全层平移，保持中部孔组与顶边的距离。逐层核验并修复完整框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
-| PNL处理 | **加尾孔** | `endhole` | **`V1.10`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
-| PNL处理 | **PNL封边** | `fengbian_pnl` | **`V1.0`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.3 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
-| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。参与面的 `ct-`、`cb-` 或 `dist_map` 已占用时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
-| 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.7`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
-| 资料输出 | **DXF 输出** | `output_dxf` | **`V1.14`** | 默认不选层，底层默认镜像。可在临时层预处理，遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
-| 资料输出 | **输出 GBR** | `output_gerber` | **`V2.4`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
-| 资料输出 | **钻带输出** | `output_drl` | **`V1.13`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，对勾选层**不可撤销**地清重孔，失败即停。同步从属 Step 后逐层核验钻带内容，整批通过才交付 | [output_drl.md](specs/output_drl.md) |
+| 钻孔处理 | **钻孔检查与取整** | `drill_resize` | **`V1.2`** | [钻孔分析](specs/drill_analysis.md)后显示全部钻孔层和单层的[最大最小孔径](specs/drill_big_small.md)及预计值。板内圆孔就近取整，自动勾选取整后孔距 ≥ 0.100 mm 的可改刀，确认后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
+| SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
+| SET 处理 | **SET封边** | `fengbian_set` | **`V1.0`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
+| PNL 处理 | **对齐模板框** | `align_frame` | **`V1.13`** | 五点定位兼容 `mb` 和 `mb+4`，无 `mk` 也可全层平移，保持中部孔组与顶边的距离。逐层核验并修复完整框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
+| PNL 处理 | **加尾孔** | `endhole` | **`V1.10`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
+| PNL 处理 | **PNL封边** | `fengbian_pnl` | **`V1.0`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.3 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
+| PNL 处理 | **计算金面积** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。参与面的 `ct-`、`cb-` 或 `dist_map` 已占用时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
+| 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.7`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
+| 资料导出 | **导出 DXF** | `output_dxf` | **`V1.14`** | 默认不选层，底层默认镜像。可在临时层预处理，遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
+| 资料导出 | **导出 GBR** | `output_gerber` | **`V2.4`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
+| 资料导出 | **导出钻带** | `output_drl` | **`V1.13`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，对勾选层**不可撤销**地清重孔，失败即停。同步从属 Step 后逐层核验钻带内容，整批通过才交付 | [output_drl.md](specs/output_drl.md) |

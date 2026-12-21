@@ -19,13 +19,13 @@ from .origin_diagram import OriginDiagram
 from .tokens import SPACING, module_version
 
 _TITLES = {
-    "prepare_origin": ("一键整理原稿", "执行整理"),
-    "zero_point": ("图形归零点", "执行归零"),
+    "prepare_origin": ("一键整理", "执行整理"),
+    "zero_point": ("图形归零", "执行归零"),
     "tidy_outline": ("整理外形", "执行整理"),
     "build_profile": ("建立 Profile", "建立 Profile"),
-    "construct_pads": ("线路焊盘转 PAD", "写回焊盘"),
+    "construct_pads": ("焊盘转 PAD", "写回焊盘"),
     "delete_plus_layers": ("删除+++层", "删除"),
-    "copy_edit": ("拷贝单片", "创建单片"),
+    "copy_edit": ("创建单片", "创建单片"),
 }
 _STAGES = ("tidy_outline", "zero_point", "build_profile")
 _OUTLINES = {}

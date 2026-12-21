@@ -1,4 +1,4 @@
-# 行为规格卡：输出 GBR（OutputGerber）
+# 行为规格卡：导出 GBR（OutputGerber）
 
 2026-12-21 核对[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 

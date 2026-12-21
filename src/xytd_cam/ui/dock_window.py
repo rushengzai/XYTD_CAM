@@ -85,6 +85,14 @@ _EXPANDED_WIDTH = 308
 _COLLAPSED_HEIGHT = 40
 _EDGE_MARGIN = 10
 
+# 旧分组名也用于侧栏搜索和已保存的折叠状态。
+_PREVIOUS_GROUP_NAMES = {
+    "单片处理": "单只处理",
+    "SET 处理": "SET处理",
+    "PNL 处理": "PNL处理",
+    "资料导出": "资料输出",
+}
+
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),
     "makedwg_smt": (".makedwg_smt_window", "MakeDwgSmtWindow"),
@@ -528,6 +536,7 @@ class _ToolCardButton(QPushButton):
         self._bar_anim.valueChanged.connect(self._on_bar_height)
 
         self._name_lbl = QLabel(tool.name, self)
+        self._name_lbl.setWordWrap(True)
         layout.addWidget(self._name_lbl, 1)
 
         self._loading_lbl = QLabel("…", self)
@@ -686,6 +695,9 @@ class DockWindow(QWidget):
         self._group_collapsed: Dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
         )
+        for group, previous in _PREVIOUS_GROUP_NAMES.items():
+            if previous in self._group_collapsed:
+                self._group_collapsed.setdefault(group, self._group_collapsed.pop(previous))
 
         self.setWindowTitle(APP_TITLE_DOCK)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
@@ -1062,11 +1074,12 @@ class DockWindow(QWidget):
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
 
             matched_count = 0
+            previous_group = _PREVIOUS_GROUP_NAMES.get(group_name, "").lower()
             for tool, btn in buttons:
                 matched = True
                 if keyword:
                     haystack = " ".join((tool.name, tool.tool_id, tool.group, *tool.keywords)).lower()
-                    matched = keyword in haystack
+                    matched = keyword in haystack or keyword in previous_group
                 btn.setVisible(matched)
                 if matched:
                     matched_count += 1

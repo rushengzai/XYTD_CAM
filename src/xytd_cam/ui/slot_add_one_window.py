@@ -1,4 +1,4 @@
-"""槽孔+2 前端窗体：勾选钻孔层 → 预览槽孔刀改动 → 一步写回刀具表。"""
+"""槽刀 +2μm 前端窗体：勾选钻孔层 → 预览槽孔刀改动 → 一步写回刀具表。"""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ _RULE_TOOLTIP = (
 
 class _SlotCheckBox(DrillLayerCheckBox):
     # 槽孔窗口在两套主题下均使用白色对勾。
-    tooltip = "选择是否对该层执行槽孔+2"
+    tooltip = "选择是否对该层执行槽刀 +2μm"
     check_colors = LIGHT_COLORS
     hover_when_disabled = True
 
@@ -106,7 +106,7 @@ class _SlotLayerRow(DrillLayerRow):
 
 
 class SlotAddOneWindow(BaseToolDialog):
-    """槽孔+2 对话框：勾层 → 预览 → 写入。"""
+    """槽刀 +2μm 对话框：勾层 → 预览 → 写入。"""
 
     def __init__(
         self,
@@ -116,7 +116,7 @@ class SlotAddOneWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("槽孔+2", parent, version=module_version("slot_add_one"))
+        super().__init__("槽刀 +2μm", parent, version=module_version("slot_add_one"))
         self._service = service
         self._context = resolved_context
         self._selected: Set[str] = set(resolved_context.default_layers)
@@ -140,7 +140,7 @@ class SlotAddOneWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "槽孔+2",
+            "槽刀 +2μm",
             "shape=slot · +2 µm",
             self._context.job,
             step=self._context.step,
@@ -160,7 +160,7 @@ class SlotAddOneWindow(BaseToolDialog):
 
         root.addLayout(
             self._build_footer(
-                "执行槽孔+2",
+                "执行槽刀 +2μm",
                 cancel_text="关闭",
                 on_ok=self._on_apply,
                 on_cancel=self._on_cancel,
@@ -248,7 +248,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self.count_label.setText(f"已选 {len(self._selected)} 层")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not self._busy and not self._needs_refresh and total_slot > 0)
-            self.btn_ok.setText("执行槽孔+2" if not self._busy else "写入中…")
+            self.btn_ok.setText("执行槽刀 +2μm" if not self._busy else "写入中…")
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif self._needs_refresh:
@@ -319,7 +319,7 @@ class SlotAddOneWindow(BaseToolDialog):
             row.setEnabled(not busy)
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy and not self._needs_refresh and bool(self._selected))
-            self.btn_ok.setText("写入中…" if busy else "执行槽孔+2")
+            self.btn_ok.setText("写入中…" if busy else "执行槽刀 +2μm")
         self.status_label.setText(text or ("处理中…" if busy else ""))
         QApplication.processEvents()
 
@@ -530,7 +530,7 @@ class SlotAddOneWindow(BaseToolDialog):
                 # 首层 tools_set 丢失回执时，已确认层也为空。失败后须重新读取刀具表。
                 self._needs_refresh = True
                 self._set_busy(False, "请核对 Genesis 刀具表后刷新，不要重复执行。")
-                self.show_error("改写失败", result.message or "槽孔+2 失败。")
+                self.show_error("改写失败", result.message or "槽刀 +2μm 失败。")
                 return
             self._display_context(fresh)
             self._set_busy(False, "刀具表已复核")

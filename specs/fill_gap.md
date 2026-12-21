@@ -1,4 +1,4 @@
-# 快速填充网络间隙（铜皮工具 · `fill_gap` · V1.0）
+# 填充网络间隙（铜皮工具 · `fill_gap` · V1.0）
 
 > 实现位置：[copper_dfm.py](../src/xytd_cam/modules/copper_dfm.py) · 公共校验：[copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 单测：[test_copper_dfm.py](../tests/test_copper_dfm.py)
 

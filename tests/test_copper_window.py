@@ -392,7 +392,7 @@ class CopperScriptWindowTests(unittest.TestCase):
             win._on_run()
             self.assertTrue(win.wait_for_idle())
         err.assert_called_once()
-        self.assertEqual(err.call_args.args[0], "线性铜皮分离失败")
+        self.assertEqual(err.call_args.args[0], "分离线性铜皮失败")
         self.assertEqual(err.call_args.args[1].count("已清理临时层：xytd_tmp"), 1)
         self.assertIn("输出层已存在", win.status_label.text())
 
@@ -402,7 +402,7 @@ class CopperScriptWindowTests(unittest.TestCase):
             win._on_run()
             self.assertTrue(win.wait_for_idle())
         err.assert_called_once()
-        self.assertEqual(err.call_args.args[0], "线性铜皮分离失败")
+        self.assertEqual(err.call_args.args[0], "分离线性铜皮失败")
         self.assertIn("Genesis 通信中断", err.call_args.args[1])
 
     def test_light_and_dark_theme_switch_at_minimum_size(self) -> None:

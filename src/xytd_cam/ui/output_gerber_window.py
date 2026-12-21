@@ -1,4 +1,4 @@
-"""输出 GBR 前端窗体（默认 0 选中、涨缩所见即所得、逐层镜像与正/负片）。"""
+"""导出 GBR 前端窗体（默认 0 选中、涨缩所见即所得、逐层镜像与正/负片）。"""
 
 from __future__ import annotations
 
@@ -202,7 +202,7 @@ class _GerberLayerRow(LayerSelectRow):
 
 
 class OutputGerberWindow(BaseToolDialog):
-    """输出 GBR 对话框：默认 0 选中，右侧 X/Y 涨缩直接生效，也支持单层差异覆盖。"""
+    """导出 GBR 对话框：默认 0 选中，右侧 X/Y 涨缩直接生效，也支持单层差异覆盖。"""
 
     def __init__(
         self,
@@ -212,7 +212,7 @@ class OutputGerberWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("输出 GBR", parent, version=module_version("output_gerber"))
+        super().__init__("导出 GBR", parent, version=module_version("output_gerber"))
         self._service = service
         self._context = resolved_context
         self._layers: List[LayerMeta] = list(resolved_context.layers)
@@ -236,7 +236,7 @@ class OutputGerberWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "输出 GBR",
+            "导出 GBR",
             "Gerber 274X · mm",
             self._context.job,
             step=self._context.step,

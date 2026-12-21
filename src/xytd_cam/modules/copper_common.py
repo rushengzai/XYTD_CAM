@@ -1,4 +1,4 @@
-"""单只处理铜皮/DFM 八入口的公共校验、层筛选与安全辅助。"""
+"""单片处理铜皮/DFM 八入口的公共校验、层筛选与安全辅助。"""
 
 from __future__ import annotations
 
@@ -34,10 +34,10 @@ class _ToolDefinition(TypedDict):
 
 TOOL_DEFS: Dict[str, _ToolDefinition] = {
     "linear_separate": {
-        "title": "线性铜皮分离", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
+        "title": "分离线性铜皮", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
     },
     "surface_separate": {
-        "title": "Surface铜皮分离", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
+        "title": "分离面铜", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
     },
     "copper_to_mesh": {
         "title": "铜皮转网格", "kind": "mesh", "modes": (MODE_WHOLE, MODE_PARTIAL), "pool": "interchange",
@@ -46,7 +46,7 @@ TOOL_DEFS: Dict[str, _ToolDefinition] = {
         "title": "网格转铜皮", "kind": "mesh", "modes": (MODE_WHOLE, MODE_PARTIAL), "pool": "interchange",
     },
     "fill_gap": {
-        "title": "快速填充网络间隙", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
+        "title": "填充网络间隙", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
     },
     "teardrop": {
         "title": "加泪滴", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
@@ -55,7 +55,7 @@ TOOL_DEFS: Dict[str, _ToolDefinition] = {
         "title": "倒角", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
     },
     "smooth_copper": {
-        "title": "圆滑铜皮", "kind": "smooth", "modes": (MODE_WHOLE,), "pool": "signal",
+        "title": "铜皮平滑", "kind": "smooth", "modes": (MODE_WHOLE,), "pool": "signal",
     },
 }
 

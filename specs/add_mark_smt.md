@@ -1,4 +1,4 @@
-# 加 MARK/SMT（`add_mark_smt`）行为规格
+# 加 MARK 点与定位孔（`add_mark_smt`）行为规格
 
 > 基于 `C:\Users\Administrator\Desktop\需求采集_一键加MARK点和SMT孔_20261208_145850` 录制操作，并结合本机 `C:\genesis\fw\jobs\mb\steps\set` 标准模板图层数据核验确认。
 

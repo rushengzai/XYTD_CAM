@@ -1,4 +1,4 @@
-"""钻带输出前端窗体（默认 0 选中、仅显示钻孔属性图层、涨缩预设与文件名实时预览）。"""
+"""导出钻带前端窗体（默认 0 选中、仅显示钻孔属性图层、涨缩预设与文件名实时预览）。"""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ __all__ = [
 
 
 class _DrlLayerRow(LayerSelectRow):
-    """钻带输出图层勾选行（含左侧松绿选中/悬停指示条）。"""
+    """导出钻带图层勾选行（含左侧松绿选中/悬停指示条）。"""
 
     def __init__(
         self,
@@ -82,7 +82,7 @@ class _DrlLayerRow(LayerSelectRow):
 
 
 class OutputDrlWindow(BaseToolDialog):
-    """钻带输出对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
+    """导出钻带对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
 
     def __init__(
         self,
@@ -92,7 +92,7 @@ class OutputDrlWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("钻带输出", parent, version=module_version("output_drl"))
+        super().__init__("导出钻带", parent, version=module_version("output_drl"))
         self._service = service
         self._context = resolved_context
         self._layers: List[LayerMeta] = [
@@ -117,7 +117,7 @@ class OutputDrlWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "钻带输出",
+            "导出钻带",
             "Excellon NC · mm",
             self._context.job,
             step=self._context.step,

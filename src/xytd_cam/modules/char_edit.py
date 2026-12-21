@@ -1020,7 +1020,7 @@ class CharEditService:
                 work_layer=work,
                 processed_chars=processed,
                 symbol=symbol,
-                message=f"字符编辑失败：{exc}{suffix}",
+                message=f"转圆点字失败：{exc}{suffix}",
                 cleanup_notes=notes,
             )
 
@@ -1041,5 +1041,5 @@ class CharEditService:
             work_layer=work,
             processed_chars=processed,
             symbol=symbol,
-            message=f"字符编辑完成（{work}），已处理 {processed} 个字符，圆点符号 {symbol}。",
+            message=f"转圆点字完成（{work}），已处理 {processed} 个字符，圆点符号 {symbol}。",
         )

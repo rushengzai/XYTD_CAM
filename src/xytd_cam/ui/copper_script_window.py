@@ -1,4 +1,4 @@
-"""单只处理铜皮/DFM 八工具共享前端窗体。"""
+"""单片处理铜皮/DFM 八工具共享前端窗体。"""
 
 from __future__ import annotations
 
@@ -48,10 +48,10 @@ __all__ = ["CopperScriptWindow", "COPPER_WINDOW_DEFS"]
 _MODE_LABELS = {MODE_WHOLE: "整板", MODE_PARTIAL: "局部（先选图元）"}
 _SMOOTH_OPTIONS = (("较小 100", "small"), ("适中 200", "medium"), ("较大 300", "large"))
 _SUBTITLES = {
-    "separate": "单只处理 · 铜皮分离",
-    "mesh": "单只处理 · 铜皮/网格互转",
-    "dfm": "单只处理 · DFM 优化",
-    "smooth": "单只处理 · 铜皮优化",
+    "separate": "单片处理 · 铜皮分离",
+    "mesh": "单片处理 · 铜皮/网格互转",
+    "dfm": "单片处理 · DFM 优化",
+    "smooth": "单片处理 · 铜皮优化",
 }
 _EMPTY_TEXT = {
     "interchange": "当前料号没有可用的非钻孔/非外形板层",
@@ -172,7 +172,7 @@ class _CopperLayerRow(LayerSelectRow):
 
 
 class CopperScriptWindow(LayerSelectionDialog):
-    """单只处理铜皮/DFM 共享弹窗：左卡选层 + 右卡参数 + 底栏异步执行反馈。"""
+    """单片处理铜皮/DFM 共享弹窗：左卡选层 + 右卡参数 + 底栏异步执行反馈。"""
 
     def __init__(
         self,
@@ -349,7 +349,7 @@ class CopperScriptWindow(LayerSelectionDialog):
             layout.addWidget(smooth_label)
 
             self.smooth_mode_control = SegmentedControl(_SMOOTH_OPTIONS, parent=card)
-            self.smooth_mode_control.setToolTip("选择圆滑铜皮档位：较小=100 µm、适中=200 µm、较大=300 µm")
+            self.smooth_mode_control.setToolTip("选择铜皮平滑档位：较小=100 µm、适中=200 µm、较大=300 µm")
             layout.addWidget(self.smooth_mode_control)
             self._param_controls.append(self.smooth_mode_control)
 

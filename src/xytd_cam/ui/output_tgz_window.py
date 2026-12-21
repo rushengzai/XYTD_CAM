@@ -1,4 +1,4 @@
-"""输出 TGZ 前端窗体（紧凑自适应、去除冗余静态盒）。"""
+"""导出 TGZ 前端窗体（紧凑自适应、去除冗余静态盒）。"""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class OutputTgzWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("输出 TGZ", parent, version=module_version("output_tgz"))
+        super().__init__("导出 TGZ", parent, version=module_version("output_tgz"))
         self._service = service
         self._context = resolved_context
 
@@ -62,7 +62,7 @@ class OutputTgzWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, _ = self._build_header_card(
-            "输出 TGZ",
+            "导出 TGZ",
             f"归档 {self._context.archive_filename}",
             self._context.job,
             on_refresh=self._on_refresh,

@@ -1,4 +1,4 @@
-"""字符编辑前端窗体：紧凑参数设置 + 右上角置顶悬浮连续框选栏。"""
+"""转圆点字前端窗体：紧凑参数设置 + 右上角置顶悬浮连续框选栏。"""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ class _SelectionBar(QWidget):
         super().__init__(parent)
         self._on_closed = on_closed
         self._closing_silently = False
-        self.setWindowTitle("字符编辑 · 框选栏")
+        self.setWindowTitle("转圆点字 · 框选栏")
         self.setWindowFlags(Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setProperty("canvas", True)
         self.setObjectName("charEditSelectionBar")
@@ -74,7 +74,7 @@ class _SelectionBar(QWidget):
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(SPACING.sm)
-        title = QLabel("连续框选 · 字符编辑", self._card)
+        title = QLabel("连续框选 · 转圆点字", self._card)
         title.setProperty("role", "sectionTitle")
         head.addWidget(title)
         head.addStretch(1)
@@ -175,7 +175,7 @@ class _SelectionBar(QWidget):
 
 
 class CharEditWindow(BaseToolDialog):
-    """字符编辑主窗体：参数配置 + 单次确定 / 右上角悬浮连续框选模式。"""
+    """转圆点字主窗体：参数配置 + 单次确定 / 右上角悬浮连续框选模式。"""
 
     def __init__(
         self,
@@ -185,7 +185,7 @@ class CharEditWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved = context if context is not None else service.load_context()
-        super().__init__("字符编辑", parent, version=module_version("char_edit"))
+        super().__init__("转圆点字", parent, version=module_version("char_edit"))
         self._service = service
         self._context: CharEditContext = resolved
         self._selection_bar: Optional[_SelectionBar] = None
@@ -216,7 +216,7 @@ class CharEditWindow(BaseToolDialog):
         root.setSpacing(SPACING.sm)
 
         header, self.step_combo = self._build_header_card(
-            "字符编辑",
+            "转圆点字",
             self._subtitle_text(),
             self._context.job,
             step=self._context.step,
@@ -498,13 +498,13 @@ class CharEditWindow(BaseToolDialog):
             if result.work_layer:
                 self._sync_work_layer_display(result.work_layer)
             raw_msg = (result.message or "").strip()
-            first_line = raw_msg.splitlines()[0] if raw_msg else ("字符编辑完成" if result.ok else "字符编辑失败")
+            first_line = raw_msg.splitlines()[0] if raw_msg else ("转圆点字完成" if result.ok else "转圆点字失败")
             self._set_busy(False, first_line)
             self.status_label.setToolTip(raw_msg or first_line)
             if result.ok:
-                self.show_result_banner(raw_msg or "字符编辑完成", "")
+                self.show_result_banner(raw_msg or "转圆点字完成", "")
             elif on_done is None:
-                self.feedback_banner.set_banner("danger", raw_msg or "字符编辑失败。")
+                self.feedback_banner.set_banner("danger", raw_msg or "转圆点字失败。")
             if on_done is not None:
                 on_done(result, "")
 
@@ -521,14 +521,14 @@ class CharEditWindow(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
     def _on_confirm(self) -> None:
-        """主窗体「确定」：按当前参数执行单次字符编辑。"""
+        """主窗体「确定」：按当前参数执行单次转圆点字。"""
         self._run_char_edit()
 
     def _on_about(self) -> None:
         self.hide_result_banner()
         self.feedback_banner.set_banner(
             "info",
-            f"字符编辑 {module_version('char_edit')} · 将当前活动工作层选中文字打散为圆点阵列，"
+            f"转圆点字 {module_version('char_edit')} · 将当前活动工作层选中文字打散为圆点阵列，"
             "按高度 / D码 / 间距 / 方向逐字符精确缩放与重排。",
         )
 

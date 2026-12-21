@@ -1,6 +1,6 @@
 # 行为规格卡：钻孔分析检查
 
-- **目标**：作为[钻孔检查与补整](drill_resize.md)的只读检查阶段，驱动 Genesis 钻孔分析检查表 `valor_analysis_brd_drill` 并报出两孔之间最小距离（mm，三位小数）。
+- **目标**：作为[钻孔检查与取整](drill_resize.md)的只读检查阶段，驱动 Genesis 钻孔分析检查表 `valor_analysis_brd_drill` 并报出两孔之间最小距离（mm，三位小数）。
 - **依赖边界**：仅依赖零 `shapely`、零 Qt 的公共辅助模块 `core/chklist_utils.py`，严禁跨模块导入 `line_check.py`。
 
 ## 1. 检查表与分类口径
@@ -24,7 +24,7 @@
 
 ## 3. 界面
 
-2026-12-21 起工作台只显示合并入口，补整窗口显示测量摘要和不完整告警。下列规则适用于保留的独立分析窗体组件。
+2026-12-21 起工作台只显示合并入口，取整窗口显示测量摘要和不完整告警。下列规则适用于保留的独立分析窗体组件。
 
 - 继承 `BaseToolDialog`，双主题联动，零 `QMessageBox`。
 - 所有 `result_badge` 状态变更均调用 `repolish`。

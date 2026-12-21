@@ -9,7 +9,7 @@
 ## 文档同步与验证
 
 - [单体图](../../specs/makedwg.md)支持排版预览、PROFILE 外形与可选裁剪、底层镜像方向和图框填充率。保留工作台进度恢复、旧图备份和失败回滚。先在独立目录核实 DXF，交付成功后按[新建层删除规则](../../specs/makedwg.md#3-生成后导出单体图-dxfv15-新增)核实并自动删除图层。
-- [钻带](../../specs/output_drl.md)在清孔前拒绝不完整的 Step 回显。[槽孔+2](../../specs/slot_add_one.md)执行失败后需核对实表并刷新。
+- [钻带](../../specs/output_drl.md)在清孔前拒绝不完整的 Step 回显。[槽刀 +2μm](../../specs/slot_add_one.md)执行失败后需核对实表并刷新。
 - [毫米操作](../../src/xytd_cam/core/genesis_client.py)复核切换与恢复结果。[金面积](../../specs/gold_area.md)按登记及实读属性清理辅助层，整条解析面积回显。
 
 单体图开发阶段已核对浅色与深色主题下的最窄窗口。合并后在 Python 3.8.10 x64 上通过全部 1,711 项测试，其中单体图及图框 89 项。[文档核验](RUNBOOK.md#文档核验)未发现 README 确定性差异。未打包、安装、操作真实 Genesis 或发布。

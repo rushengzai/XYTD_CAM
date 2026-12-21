@@ -1,7 +1,7 @@
 # 网格转铜皮（`mesh_to_copper` · V1.0）
 
 - **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
-- **所属分组**：单只处理 · 网格互转组
+- **所属分组**：单片处理 · 网格互转组
 - **版本**：`V1.0`
 
 ---

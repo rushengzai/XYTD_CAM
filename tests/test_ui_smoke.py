@@ -1431,7 +1431,7 @@ class UiSmokeTests(unittest.TestCase):
     def test_slot_add_one_layer_selection_and_preview(self):
         win = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
         dlg = win.dialog
-        self.assertIn("槽孔+2", dlg.windowTitle())
+        self.assertIn("槽刀 +2μm", dlg.windowTitle())
         self.assertIn(module_version("slot_add_one"), dlg.windowTitle())
         self.assertIn("shape=slot", dlg.help_badge.toolTip())
         self.assertTrue(dlg.wait_for_idle())
@@ -1834,19 +1834,19 @@ class UiSmokeTests(unittest.TestCase):
 
         self.addCleanup(dispose_dock)
         self.assertEqual(list(widget._group_sections),
-                         ["原稿处理", "单只处理", "钻孔处理", "SET处理", "PNL处理", "资料输出"])
+                         ["原稿处理", "单片处理", "钻孔处理", "SET 处理", "PNL 处理", "资料导出"])
 
         origin = widget._group_sections["原稿处理"]
         self.assertEqual(origin["count_lbl"].text(), "9")
-        self.assertEqual(origin["buttons"][0][0].name, "一键整理原稿")
-        self.assertEqual(origin["buttons"][-1][0].name, "拷贝单片")
+        self.assertEqual(origin["buttons"][0][0].name, "一键整理")
+        self.assertEqual(origin["buttons"][-1][0].name, "创建单片")
         self.assertFalse(origin["card"].isHidden())
 
         # 孔径、孔距和补整共用一个入口。
         drill = widget._group_sections["钻孔处理"]
         self.assertEqual(
             [button[0].name for button in drill["buttons"]],
-            ["槽孔+2", "删除重孔", "钻孔检查与补整"],
+            ["槽刀 +2μm", "删除重孔", "钻孔检查与取整"],
         )
         self.assertEqual(drill["count_lbl"].text(), "3")
         for term in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔"):
@@ -1859,9 +1859,9 @@ class UiSmokeTests(unittest.TestCase):
         widget.search_input.setText("tgz")
         widget._filter_groups()
         hidden = {name: sec["card"].isHidden() for name, sec in widget._group_sections.items()}
-        self.assertTrue(hidden["原稿处理"] and hidden["单只处理"]
-                        and hidden["钻孔处理"] and hidden["SET处理"])
-        self.assertFalse(hidden["资料输出"])
+        self.assertTrue(hidden["原稿处理"] and hidden["单片处理"]
+                        and hidden["钻孔处理"] and hidden["SET 处理"])
+        self.assertFalse(hidden["资料导出"])
         widget.search_input.setText("")
         widget._filter_groups()
         self.assertFalse(any(sec["card"].isHidden() for sec in widget._group_sections.values()))
@@ -1932,7 +1932,7 @@ class UiSmokeTests(unittest.TestCase):
         # 3. Dock 向上隐身收起至 40px 顶部细条，展开恢复原高度，且折叠分组不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
-        dock.widget._toggle_group("单只处理")
+        dock.widget._toggle_group("单片处理")
         self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
         expanded_w, expanded_h = dock.widget.width(), dock.widget.height()
         dock.widget._set_collapsed(True)
@@ -2113,7 +2113,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(card_b.btn_browse.isEnabled())
         card_b.close()
 
-        # 2. 跑单体图两段式：生成前隐藏导出区，生成后不关窗并展开导出区，可导出入 DWG
+        # 2. 生成单体图两段式：生成前隐藏导出区，生成后不关窗并展开导出区，可导出入 DWG
         dwg = self._track(MakeDwgWindow(_PreviewMockService()))
         dlg = dwg.dialog
         self.assertTrue(dlg.export_panel.isHidden())
@@ -2884,7 +2884,7 @@ class UiSmokeTests(unittest.TestCase):
 
         mgr = get_theme_manager()
         try:
-            # 1. 加 MARK/SMT：等比蓝图自绘 + 2x2 坐标矩阵 + 深色刷新无异常
+            # 1. 加 MARK 点与定位孔：等比蓝图自绘 + 2x2 坐标矩阵 + 深色刷新无异常
             mark = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))
             self.assertEqual(len(mark._corner_views), 4)
             self.assertFalse(mark.blueprint_canvas.grab().isNull())
@@ -2905,7 +2905,7 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn(DARK_COLORS.brand_fg, lc.spacing_value.styleSheet())
             self.assertIn(DARK_COLORS.brand_fg, lc.width_value.styleSheet())
 
-            # 4. 模板框对齐：横幅置于首位、视差标尺可渲染且关闭规格开关折叠子配置区
+            # 4. 对齐模板框：横幅置于首位、视差标尺可渲染且关闭规格开关折叠子配置区
             align = self._track(AlignFrameWindow(_PreviewAlignFrameService("aligned")))
             self.assertFalse(align._diagram.grab().isNull())
             first_item = align._body_layout.itemAt(0).widget()
@@ -2915,7 +2915,7 @@ class UiSmokeTests(unittest.TestCase):
             align._on_option_changed()
             self.assertTrue(align._spec_detail_box.isHidden())
 
-            # 5. 输出 GBR：顶栏热刷新 + 单层锁定涨缩芯片一键解除
+            # 5. 导出 GBR：顶栏热刷新 + 单层锁定涨缩芯片一键解除
             gbr = self._track(OutputGerberWindow(_PreviewOutputGerberService()))
             self.assertIsNotNone(gbr.btn_refresh)
             gbr._toggle_select("gtl")
@@ -2949,7 +2949,7 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn("GTL / CT", gold.top_side_chip.text())
             self.assertIn("GBL / CB", gold.bottom_side_chip.text())
 
-            # 3. 槽孔+2：点行预览与勾选解耦（_on_preview_layer 不改变勾选集）
+            # 3. 槽刀 +2μm：点行预览与勾选解耦（_on_preview_layer 不改变勾选集）
             slot = self._track(SlotAddOneWindow(_PreviewSlotAddOneService()))
             self.assertTrue(slot.wait_for_idle())
             before_selected = slot._selected_layers()
@@ -2962,7 +2962,7 @@ class UiSmokeTests(unittest.TestCase):
             endhole = self._track(EndholeWindow(_PreviewEndholeService()))
             self.assertFalse(endhole.diagram_canvas.grab().isNull())
 
-            # 5. 跑单体图：生成前导出按钮隐藏，生成后底栏主操作切至导出按钮
+            # 5. 生成单体图：生成前导出按钮隐藏，生成后底栏主操作切至导出按钮
             dwg = self._track(MakeDwgWindow(_PreviewMockService()))
             self.assertTrue(dwg.btn_export_dwg.isHidden())
             self.assertEqual(dwg.btn_ok.property("variant"), "primary")
@@ -2973,7 +2973,7 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(dwg.btn_export_dwg.property("variant"), "primary")
             self.assertNotEqual(dwg.btn_ok.property("variant"), "primary")
 
-            # 6. 封边与三类资料输出：顶栏刷新按钮 + StatusBanner + DRL 不可撤销徽标
+            # 6. 封边与三类资料导出：顶栏刷新按钮 + StatusBanner + DRL 不可撤销徽标
             fb = self._track(FengbianWindow(_PreviewFengbianService("2l")))
             self.assertIsNotNone(fb.btn_refresh)
             self.assertEqual(fb.notice_banner.objectName(), "statusBanner")

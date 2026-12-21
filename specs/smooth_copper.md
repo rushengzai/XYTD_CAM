@@ -1,4 +1,4 @@
-# 圆滑铜皮（铜皮工具 · `smooth_copper` · V1.0）
+# 铜皮平滑（铜皮工具 · `smooth_copper` · V1.0）
 
 > 实现位置：[copper_smooth.py](../src/xytd_cam/modules/copper_smooth.py) · 公共校验：[copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) · 单测：[test_copper_smooth.py](../tests/test_copper_smooth.py)
 
@@ -40,7 +40,7 @@
 
 ## 4. 验证状态与待实机验证点
 
-- **2026-12-21 离线核验**：[圆滑铜皮单测](../tests/test_copper_smooth.py)、[分派单测](../tests/test_copper_script.py) 与 [窗体单测](../tests/test_copper_window.py) 通过，覆盖三档模式映射、非法模式拦截、0 `surface` 跳过、加工异常原层零丢失、写回异常保留备份层不删除、清理失败不返回 `ok=True` 与双主题窗体交互。尚未在真实 Genesis E105 上验收。
+- **2026-12-21 离线核验**：[铜皮平滑单测](../tests/test_copper_smooth.py)、[分派单测](../tests/test_copper_script.py) 与 [窗体单测](../tests/test_copper_window.py) 通过，覆盖三档模式映射、非法模式拦截、0 `surface` 跳过、加工异常原层零丢失、写回异常保留备份层不删除、清理失败不返回 `ok=True` 与双主题窗体交互。尚未在真实 Genesis E105 上验收。
 - **待实机验证项**（须在授权隔离料号副本按 [实机清单](release_checklist.md) 核验）：
   1. E105 公制单位下 `fill_params` + `sel_fill` + `sel_resize(+S)` + `sel_contourize` + `sel_resize(-S)` 在三种档位（100/200/300 µm）的实际圆滑效果；
   2. 多层大面积铜皮与带负片挖孔铜皮经 `sel_move_other` 备份与 `sel_copy_other` 写回后的极性与层序一致性；

@@ -1,7 +1,7 @@
-# 行为规格卡：资料输出自动分拣引擎（ExportSorter V1.0）
+# 行为规格卡：资料导出自动分拣引擎（ExportSorter V1.0）
 
 - **来源依据**：`c:\Users\Administrator\job-sorter\job-sorter.ps1` 与实机录制单体图导出日志（`2s43517a0-s`）
-- **适用范围**：统一接入 5 个出图输出模块：`makedwg`（单只处理）、`output_tgz` / `output_dxf` / `output_gerber` / `output_drl`（资料输出）。
+- **适用范围**：统一接入 5 个出图输出模块：`makedwg`（单片处理）、`output_tgz` / `output_dxf` / `output_gerber` / `output_drl`（资料导出）。
 - **公共单源模块**：`src/xytd_cam/core/export_sorter.py`（零 GUI 依赖，前后端共享）。
 
 ---
@@ -18,7 +18,7 @@
    - 当 `auto_sort=True` 或 `target_dir` 的 POSIX 路径含非 ASCII 字符、空格或逗号时，创建纯英文无空格临时目录（优先 `%TEMP%` 若为纯 ASCII 且无空格/逗号，否则回退 `C:/tmp`）；Genesis 导出至该临时目录后，由 Python 安全搬运至最终目标目录，并在 `finally` 清理临时目录。
    - 2026-12-21 核对，TGZ、普通 [DXF](output_dxf.md) 和 [GBR](output_gerber.md) 无论分拣开关、目标路径为何，都先在本批独立英文目录生成文件。DXF 和 GBR 在该目录内按各自规格补回涨缩标记前缺失的空格。只有预期文件齐全、非空、可读且无多余同扩展名文件，才按分拣开关交付。旧件不参与本次产物判定。关闭分拣时保留核验后的文件名和原目录返回格式。
    - [单体图](makedwg.md)同样逐批隔离，按目标层名优先匹配，未命中时要求唯一候选。图框合成及 DXF 结构校验均在交付前完成。
-   - [钻带输出](output_drl.md)单独使用 `genesis_export_tempdir()` 隔离每一批，校验通过后按分拣开关确定正式目录，采用钻带专用的批量交付与恢复流程。
+   - [导出钻带](output_drl.md)单独使用 `genesis_export_tempdir()` 隔离每一批，校验通过后按分拣开关确定正式目录，采用钻带专用的批量交付与恢复流程。
 4. **安全搬运原语**：
    - 先计算所有主件及附加副本的最终路径。不同来源映射到同一目标（大小写不敏感）时，改名或移动之前整批停止，例如同批 `gko.dxf` 与 `gko1.dxf` 均映射到 `gko.dxf`。跨批同名重导仍可覆盖，TGZ 禁止覆盖时例外。
    - 在目标目录准备临时副本，比较字节数和 SHA256。全部通过后才迁移无编号旧件、备份待覆盖文件、写回并整批复查。若同组旧无编号件须改回 1 号且本批同时重导 1、2 号，则先备份旧件，交付新 1、2 号。

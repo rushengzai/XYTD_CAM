@@ -1,4 +1,4 @@
-"""加 MARK/SMT 前端窗体（等比板框空间蓝图、2 列目标层芯片矩阵、非 set 确认防呆）。"""
+"""加 MARK 点与定位孔 前端窗体（等比板框空间蓝图、2 列目标层芯片矩阵、非 set 确认防呆）。"""
 
 from __future__ import annotations
 
@@ -323,7 +323,7 @@ class _MarkSmtBlueprintCanvas(QWidget):
 
 
 class AddMarkSmtWindow(BaseToolDialog):
-    """加 MARK/SMT 参数配置与等比空间蓝图实时预览弹窗。"""
+    """加 MARK 点与定位孔 参数配置与等比空间蓝图实时预览弹窗。"""
 
     def __init__(
         self,
@@ -335,7 +335,7 @@ class AddMarkSmtWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("加 MARK/SMT", parent, version=module_version("add_mark_smt"))
+        super().__init__("加 MARK 点与定位孔", parent, version=module_version("add_mark_smt"))
         self._service = service
         self._context = resolved_context
         self._initial_edge_side = initial_edge_side
@@ -359,7 +359,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "加 MARK/SMT",
+            "加 MARK 点与定位孔",
             "",
             self._context.job,
             step=self._context.step,

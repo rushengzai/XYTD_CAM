@@ -1,7 +1,7 @@
-# 字符编辑（`char_edit` · V1.0）
+# 转圆点字（`char_edit` · V1.0）
 
 - **模块实现**：[char_edit.py](../src/xytd_cam/modules/char_edit.py)（前端窗体见 [char_edit_window.py](../src/xytd_cam/ui/char_edit_window.py)）
-- **所属分组**：单只处理
+- **所属分组**：单片处理
 - **版本**：`V1.0`
 
 ---

@@ -1,4 +1,4 @@
-"""DXF 输出前端窗体（默认 0 选中、底层默认开启镜像、支持涨缩与轮廓去重预处理）。"""
+"""导出 DXF前端窗体（默认 0 选中、底层默认开启镜像、支持涨缩与轮廓去重预处理）。"""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ class _DxfLayerRow(LayerSelectRow):
 
 
 class OutputDxfWindow(BaseToolDialog):
-    """DXF 输出对话框：默认 0 选中、底层默认开启镜像，参数简洁直觉。"""
+    """导出 DXF对话框：默认 0 选中、底层默认开启镜像，参数简洁直觉。"""
 
     def __init__(
         self,
@@ -107,7 +107,7 @@ class OutputDxfWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("DXF 输出", parent, version=module_version("output_dxf"))
+        super().__init__("导出 DXF", parent, version=module_version("output_dxf"))
         self._service = service
         self._context = resolved_context
         self._layers: List[LayerMeta] = list(resolved_context.layers)
@@ -130,7 +130,7 @@ class OutputDxfWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "DXF 输出",
+            "导出 DXF",
             "AutoCAD 2002 · mm",
             self._context.job,
             step=self._context.step,

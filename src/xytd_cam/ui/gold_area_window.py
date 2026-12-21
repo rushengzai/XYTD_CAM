@@ -1,4 +1,4 @@
-"""沉镀金面积计算前端窗体：顶栏 STEP + 一个「计算面积」按钮 + 一个大号面积数字。"""
+"""计算金面积前端窗体：顶栏 STEP + 一个「计算面积」按钮 + 一个大号面积数字。"""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ _RULE_TOOLTIP = (
 
 
 class GoldAreaWindow(BaseToolDialog):
-    """沉镀金面积计算对话框：单次、当前 Step、只报一个总面积数字。"""
+    """计算金面积对话框：单次、当前 Step、只报一个总面积数字。"""
 
     def __init__(
         self,
@@ -53,7 +53,7 @@ class GoldAreaWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("沉镀金面积计算", parent, version=module_version("gold_area"))
+        super().__init__("计算金面积", parent, version=module_version("gold_area"))
         self._service = service
         self._context = resolved_context
         self._has_result = False
@@ -75,7 +75,7 @@ class GoldAreaWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "沉镀金面积计算",
+            "计算金面积",
             "阻焊开窗露铜",
             self._context.job,
             step=self._context.step,
@@ -322,7 +322,7 @@ class GoldAreaWindow(BaseToolDialog):
             if not result.ok:
                 self._reset_display("未取得结果")
                 self.status_label.setText((result.message or "计算失败").splitlines()[0])
-                self.show_error("计算失败", result.message or "沉镀金面积计算失败。")
+                self.show_error("计算失败", result.message or "计算金面积失败。")
                 return
             mm_text, dm_text = format_area_pair(result.area_mm2)
             self.area_value_label.setText(dm_text)

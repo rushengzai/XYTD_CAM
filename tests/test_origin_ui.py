@@ -206,7 +206,7 @@ class OriginWindowTests(unittest.TestCase):
         self.assertEqual(check.stages, ("tidy_outline", "zero_point"))
         self.assertEqual((check.completed, check.token, check.confirmed), (done, "", False))
         self.assertFalse(reopened._stages["tidy_outline"].isEnabled())
-        self.assertIn("图形归零点", reopened.status_label.text())
+        self.assertIn("图形归零", reopened.status_label.text())
         self.assertEqual(reopened.btn_ok.text(), "继续执行")
         with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=False):
             self.click(reopened)

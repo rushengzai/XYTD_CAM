@@ -1,4 +1,4 @@
-# 行为规格卡：输出 TGZ（OutputTgz）
+# 行为规格卡：导出 TGZ（OutputTgz）
 
 2026-12-21 核对[TGZ 服务](../src/xytd_cam/modules/output_tgz.py)和[窗口](../src/xytd_cam/ui/output_tgz_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 

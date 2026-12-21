@@ -128,6 +128,69 @@ class DockUxTests(unittest.TestCase):
             DockToolItem("t_c", "输出TGZ", "资料输出", keywords=("tgz", "export"), enabled=True, badge="V1.2"),
         )
 
+    def test_previous_tool_names_find_the_same_tools(self) -> None:
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        previous_names = {
+            "prepare_origin": "一键整理原稿", "zero_point": "图形归零点",
+            "construct_pads": "线路焊盘转 PAD", "select_pad": "选择 PAD",
+            "analyze_width_spacing": "分析原稿线宽线距", "copy_edit": "拷贝单片",
+            "makedwg": "跑单体图", "makedwg_smt": "跑贴片图", "line_check": "线宽线距检查",
+            "linear_separate": "线性铜皮分离", "surface_separate": "Surface铜皮分离",
+            "fill_gap": "快速填充网络间隙", "smooth_copper": "圆滑铜皮", "char_edit": "字符编辑",
+            "slot_add_one": "槽孔+2", "drill_resize": "钻孔检查与补整",
+            "add_mark_smt": "加 MARK/SMT", "align_frame": "模板框对齐", "gold_area": "沉镀金面积计算",
+            "output_tgz": "输出 TGZ", "output_dxf": "DXF 输出",
+            "output_gerber": "输出 GBR", "output_drl": "钻带输出",
+        }
+        for tool_id, previous in previous_names.items():
+            tool = dock._tools_by_id[tool_id]
+            self.assertIn(previous, tool.keywords)
+            for term in (previous, tool.name):
+                with self.subTest(term=term):
+                    dock.search_input.setText(term)
+                    self.assertEqual([key for key, btn in dock._tool_buttons.items() if not btn.isHidden()],
+                                     [tool_id])
+
+    def test_long_tool_name_fits_narrow_dock_with_status_indicator(self) -> None:
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.show()
+        dock.setFixedWidth(215)
+        button = dock._tool_buttons["add_mark_smt"]
+        label = button._name_lbl
+        for theme in (THEME_LIGHT, THEME_DARK):
+            self._theme_mgr.apply_theme(theme, persist=False)
+            for state in ("normal", "opened", "loading"):
+                with self.subTest(theme=theme, state=state):
+                    button.set_runtime_state(opened=state == "opened", loading=state == "loading")
+                    self._app.processEvents()
+                    bounds = label.fontMetrics().boundingRect(
+                        label.contentsRect(), Qt.TextWordWrap if label.wordWrap() else Qt.TextSingleLine, label.text()
+                    )
+                    self.assertLessEqual(bounds.width(), label.width())
+                    self.assertLessEqual(bounds.height(), label.height())
+
+    def test_previous_group_names_keep_search_and_fold_state(self) -> None:
+        groups = {"单只处理": "单片处理", "SET处理": "SET 处理", "PNL处理": "PNL 处理", "资料输出": "资料导出"}
+        prefs = {"group_collapsed": {old: True for old in groups}}
+        with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value=prefs), \
+             mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save:
+            dock = self._track(DockWindow(_PreviewDockService()))
+            for old, new in groups.items():
+                with self.subTest(group=new):
+                    host = dock._group_sections[new]["items_host"]
+                    self.assertTrue(host.isHidden())
+                    dock.search_input.setText(old)
+                    self.assertEqual([key for key, sec in dock._group_sections.items()
+                                      if not sec["card"].isHidden()], [new])
+                    self.assertFalse(host.isHidden())
+                    dock.search_input.clear()
+                    self.assertTrue(host.isHidden())
+            dock._toggle_group("单片处理")
+            folded = save.call_args.args[0]["group_collapsed"]
+            self.assertFalse(folded["单片处理"])
+            self.assertTrue(folded["资料导出"])
+            self.assertNotIn("单只处理", folded)
+
     def test_search_keyboard_navigation_enter_escape_and_theme(self) -> None:
         dock = self._track(DockWindow(_ControlledDockService(self._make_sample_tools()), preview_mode=True))
         dock.show()

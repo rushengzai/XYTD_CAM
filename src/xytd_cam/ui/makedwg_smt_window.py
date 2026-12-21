@@ -1,4 +1,4 @@
-"""跑贴片图前端窗体：继承 MakeDwgWindow，仅展示四个固定 GW 源层，采用内联横幅与状态栏反馈。"""
+"""生成贴片图前端窗体：继承 MakeDwgWindow，仅展示四个固定 GW 源层，采用内联横幅与状态栏反馈。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ _SMT_BOTTOM_NAMES = frozenset(("gw-gbp", "gw-gbo"))
 
 
 class MakeDwgSmtWindow(MakeDwgWindow):
-    """跑贴片图对话框：仅展示 GW-GTP/GW-GTO/GW-GBP/GW-GBO，输出 {step}-smt 并导出 <JOB>-贴片图.dxf。"""
+    """生成贴片图对话框：仅展示 GW-GTP/GW-GTO/GW-GBP/GW-GBO，输出 {step}-smt 并导出 <JOB>-贴片图.dxf。"""
 
     def __init__(
         self,

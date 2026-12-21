@@ -111,7 +111,7 @@ class LineCheckWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        self._tool_title = "分析原稿线宽线距" if origin else "线宽线距检查"
+        self._tool_title = "原稿线宽线距" if origin else "单片线宽线距"
         self._tool_id = "analyze_width_spacing" if origin else "line_check"
         super().__init__(self._tool_title, parent, version=module_version(self._tool_id))
         self._service = service

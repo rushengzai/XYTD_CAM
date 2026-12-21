@@ -140,7 +140,7 @@ __all__ = [
 
 
 class _PreviewMockService:
-    """无 Genesis 环境下的跑单体图 / 跑贴片图预览服务。"""
+    """无 Genesis 环境下的生成单体图 / 生成贴片图预览服务。"""
 
     def __init__(self, *, frame_variant: str = "dwg"):
         self._step = "edit"
@@ -316,7 +316,7 @@ class _PreviewFengbianService:
 
 
 class _PreviewOutputTgzService:
-    """无 Genesis 环境下的输出 TGZ 预览服务。"""
+    """无 Genesis 环境下的导出 TGZ 预览服务。"""
 
     def load_context(self) -> OutputTgzContext:
         return OutputTgzContext(
@@ -338,7 +338,7 @@ class _PreviewOutputTgzService:
 
 
 class _PreviewOutputDxfService:
-    """无 Genesis 环境下的 DXF 输出预览服务。"""
+    """无 Genesis 环境下的 导出 DXF预览服务。"""
 
     def load_context(self) -> OutputDxfContext:
         layers = (
@@ -381,7 +381,7 @@ class _PreviewOutputDxfService:
 
 
 class _PreviewOutputGerberService:
-    """无 Genesis 环境下的输出 GBR 预览服务。"""
+    """无 Genesis 环境下的导出 GBR 预览服务。"""
 
     def load_context(self) -> OutputGerberContext:
         layers = (
@@ -445,7 +445,7 @@ class _PreviewOutputGerberService:
 
 
 class _PreviewOutputDrlService:
-    """无 Genesis 环境下的钻带输出预览服务。"""
+    """无 Genesis 环境下的导出钻带预览服务。"""
 
     def load_context(self) -> OutputDrlContext:
         layers = (
@@ -521,7 +521,7 @@ class _PreviewEndholeService:
 
 
 class _PreviewAlignFrameService:
-    """无 Genesis 环境下的模板框对齐预览服务。"""
+    """无 Genesis 环境下的对齐模板框预览服务。"""
 
     def __init__(self, mode: str = "grow") -> None:
         self._mode = mode
@@ -641,7 +641,7 @@ class _PreviewAlignFrameService:
 
 
 class _PreviewAddMarkSmtService:
-    """无 Genesis 环境下的加 MARK/SMT 预览服务。"""
+    """无 Genesis 环境下的加 MARK 点与定位孔 预览服务。"""
 
     def __init__(self, mode: str = "set") -> None:
         self._mode = mode
@@ -784,7 +784,7 @@ class _PreviewStretchEdgeService:
 
 
 class _PreviewGoldAreaService:
-    """无 Genesis 环境下的沉镀金面积计算预览服务。"""
+    """无 Genesis 环境下的计算金面积预览服务。"""
 
     def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
         layers = (
@@ -831,7 +831,7 @@ class _PreviewNetlistCompareService:
 
 
 class _PreviewSlotAddOneService:
-    """无 Genesis 环境下的槽孔+2 预览服务。"""
+    """无 Genesis 环境下的槽刀 +2μm 预览服务。"""
 
     def __init__(self) -> None:
         self._slot_sizes = {}
@@ -901,7 +901,7 @@ class _PreviewDeleteDupHoleService:
 
 
 class _PreviewLineCheckService:
-    """无 Genesis 环境下的线宽线距检查预览服务。"""
+    """无 Genesis 环境下的单片线宽线距预览服务。"""
 
     def __init__(self, default_step="edit"):
         self.default_step = default_step
@@ -1379,7 +1379,7 @@ class _PreviewDrillAnalysisService:
 
 
 class _PreviewCopperScriptService:
-    """无 Genesis 环境下的单只处理铜皮/DFM 预览服务。"""
+    """无 Genesis 环境下的单片处理铜皮/DFM 预览服务。"""
 
     def __init__(self, action: str) -> None:
         self.action = action
@@ -1418,7 +1418,7 @@ class _PreviewCopperScriptService:
 
 
 class _PreviewCharEditService:
-    """无 Genesis 环境下的字符编辑离线预览服务。"""
+    """无 Genesis 环境下的转圆点字离线预览服务。"""
 
     def load_context(self, step: Optional[str] = None) -> CharEditContext:
         layers = (
@@ -1449,7 +1449,7 @@ class _PreviewCharEditService:
             work_layer=work,
             processed_chars=4,
             symbol=symbol,
-            message=f"预览 · 字符编辑完成（{work}），已处理 4 个字符，圆点符号 {symbol}。",
+            message=f"预览 · 转圆点字完成（{work}），已处理 4 个字符，圆点符号 {symbol}。",
         )
 
 
