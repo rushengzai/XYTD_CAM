@@ -15,6 +15,9 @@ from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.copper_script import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
+from xytd_cam.modules.drill_analysis import DrillAnalysisService
+from xytd_cam.modules.drill_big_small import DrillBigSmallService
+from xytd_cam.modules.drill_resize import DrillResizeService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
@@ -153,6 +156,13 @@ class RunnerTests(unittest.TestCase):
               "apply": (dto.SlotAddOneRequest(job, step, ("f01",)),)}),
             ("delete_dup_hole", DeleteDupHoleService, "",
              dto.DeleteDupHoleRequest(job, step, ("f01",)), {}),
+            ("drill_big_small", DrillBigSmallService, "",
+             dto.DrillBigSmallRequest(job, step, ("f01",)), {}),
+            ("drill_resize", DrillResizeService, "", None,
+             {"load_tools": (job, step, "f01"),
+              "apply": (dto.DrillResizeRequest(job, step, (dto.DrillResizePick("f01", 1),)),)}),
+            ("drill_analysis", DrillAnalysisService, "",
+             dto.DrillAnalysisRequest(job, step), {}),
             ("line_check", LineCheckService, "",
              dto.LineCheckRequest(job, step, ("GTL",)),
              {"locate": (dto.LineCheckLocateRequest(
