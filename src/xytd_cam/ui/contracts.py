@@ -324,17 +324,27 @@ DrillBigSmallResult = _record("DrillBigSmallResult",
 DrillResizeLayerInfo = _record("DrillResizeLayerInfo",
     ("name", str), ("tool_count", int, 0), ("drill_count", int, 0),
 )
+DrillClearance = _record("DrillClearance",
+    ("first", "Tuple[str, int]"), ("second", "Tuple[str, int]"),
+    ("gap_um", float), ("location", str),
+)
 DrillResizeContext = _record("DrillResizeContext",
     *_JOB_STEP, _STEPS, ("layers", "Tuple[DrillResizeLayerInfo, ...]", ()),
     ("tools_by_layer", "Tuple[Tuple[str, Tuple[SlotTool, ...]], ...]", ()),
     ("error_message", str, ""),
     ("unread_layers", "Tuple[str, ...]", ()),
     ("warning_message", str, ""),
-    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
+    ("analysis", "Optional[DrillAnalysisResult]", None),
+    ("clearances", "Tuple[DrillClearance, ...]", ()),
+    ("counts", "Tuple[Tuple[str, int, int], ...]", ()),
+    ("snapshot", str, ""),
+    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message
+                                     and self.snapshot and not self.unread_layers and self.analysis
+                                     and self.analysis.ok and not self.analysis.incomplete)),
 )
 DrillResizePick = _record("DrillResizePick", ("layer", str), ("tool_number", int))
 DrillResizeRequest = _record("DrillResizeRequest",
-    *_JOB_STEP, ("picks", "Tuple[DrillResizePick, ...]", ()),
+    *_JOB_STEP, ("picks", "Tuple[DrillResizePick, ...]", ()), ("snapshot", str, ""),
 )
 DrillResizeResult = _record("DrillResizeResult",
     ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()), ("changed", int, 0),
@@ -661,7 +671,6 @@ TOOL_SPECS = {
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
     "drill_big_small": ToolSpec("xytd_cam.modules.drill_big_small", "DrillBigSmallService", _RUN_ACTIONS),
     "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
-    "drill_analysis": ToolSpec("xytd_cam.modules.drill_analysis", "DrillAnalysisService", _RUN_ACTIONS),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results")),
     **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",

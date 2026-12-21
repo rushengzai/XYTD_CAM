@@ -1,12 +1,11 @@
-"""钻孔补整前端窗体：左侧选钻孔层，右侧按层预览补偿前后孔径（mm），内联二次确认后安全写回并复核。"""
+"""钻孔检查与补整前端窗体：左侧选钻孔层，右侧按层预览补偿前后孔径（mm），内联二次确认后安全写回并复核。"""
 
 from __future__ import annotations
 
 import logging
 import os
 import sys
-from dataclasses import replace
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
@@ -18,10 +17,12 @@ from PyQt5.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from xytd_cam.modules.drill_clearance import select_safe, write_order
 from xytd_cam.modules.drill_resize import (
     compensated_size,
     format_mm,
@@ -60,10 +61,9 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _RULE_TOOLTIP = (
-    "钻孔孔径按 0.05 mm 进制向上取整：补偿后取大于原孔径的最小 0.05 mm 整数倍\n"
-    "（例如 0.220 → 0.250 mm、0.270 → 0.300 mm）；已经是 0.05 mm 整数倍的刀无需补偿、保持原值。\n"
-    "左侧勾选钻孔层可一次选中该层所有可补偿的刀；右侧逐刀显示补偿前 → 补偿后（mm）并单独勾选。\n"
-    "只改 drill_size，finish_size/形状/加工数/公差等属性全字段写后复核；撞径时整批中止不写。"
+    "圆孔按 50 µm 就近取整，余数 25 µm 进一档。槽孔参与间距检查，不改径。\n"
+    "先缩径，再按扩径量从小到大、加工数从多到少选刀。成品径和原刀号保持不变。\n"
+    "取整后孔壁间距须 ≥ 100 µm。取消勾选后重新计算，悬停风险行可查孔位。"
 )
 
 
@@ -73,7 +73,7 @@ def _valid_tools(tools: Tuple[SlotTool, ...]) -> Tuple[SlotTool, ...]:
 
 
 def _need_numbers(tools: Tuple[SlotTool, ...]) -> Tuple[int, ...]:
-    return tuple(tool.number for tool in _valid_tools(tools) if needs_compensation(tool.drill_size_um))
+    return tuple(tool.number for tool in _valid_tools(tools) if tool.shape == "hole" and needs_compensation(tool.drill_size_um))
 
 
 class _ToolIndex:
@@ -84,7 +84,8 @@ class _ToolIndex:
         self.tables = dict(context.tools_by_layer)
         self.order = {info.name: index for index, info in enumerate(context.layers)}
         self.needs = {layer: _need_numbers(tools) for layer, tools in self.tables.items()}
-        self.eligible = {(layer, number) for layer in self.order for number in self.needs.get(layer, ())}
+        self.empty = {(layer, n) for layer, n, count in context.counts if count <= 0}
+        self.eligible = {(layer, number) for layer in self.order for number in self.needs.get(layer, ())} - self.empty
 
 
 class _ResizeCheckBox(DrillLayerCheckBox):
@@ -125,21 +126,21 @@ class _ResizeLayerRow(DrillLayerRow):
         if self._unread:
             self.need_badge.setText("读取失败")
             repolish(self.need_badge, badge="danger")
-            self.need_badge.setToolTip("该层刀具表读取失败，请点击查看或刷新重试")
+            self.need_badge.setToolTip("该层刀具表读取失败，请刷新重试")
             self.total_badge.setText("请刷新")
             self.setToolTip("该层刀具表读取失败，无法勾选补偿")
         elif self._need_count:
             self.need_badge.setText(f"需补偿 {self._need_count}")
             repolish(self.need_badge, badge="brand")
-            self.need_badge.setToolTip("该层有非 0.05 mm 整数倍的钻孔刀需要向上补偿")
+            self.need_badge.setToolTip("该层有非 0.05 mm 整数倍的钻孔刀需要就近取整")
             self.total_badge.setText(f"{self._valid_count} 把刀")
             self.setToolTip("")
         else:
             self.need_badge.setText("无需补偿")
             repolish(self.need_badge, badge="monoNeutral")
-            self.need_badge.setToolTip("该层没有非 0.05 mm 整数倍的钻孔刀")
+            self.need_badge.setToolTip("该层没有可安全取整的圆孔刀")
             self.total_badge.setText(f"{self._valid_count} 把刀" if self._valid_count else "无钻刀")
-            self.setToolTip("该层没有需要补偿的钻孔刀（drill_size 已是 0.05 mm 整数倍）")
+            self.setToolTip("该层没有可安全取整的圆孔刀，点击行查看各刀状态")
         self.check_box.setEnabled(self.isEnabled() and self._can_check())
 
     def set_metrics(self, info: DrillResizeLayerInfo, need_count: int, valid_count: int, unread: bool = False) -> None:
@@ -286,11 +287,12 @@ class _ResizePreviewRow(QFrame):
         super().__init__(parent)
         self.layer = layer
         self.tool = tool
-        self._needs = needs_compensation(tool.drill_size_um)
+        self._needs = tool.shape == "hole" and needs_compensation(tool.drill_size_um)
         self._on_toggle = on_toggle
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(SPACING.sm, 5, SPACING.sm, 5)
+        row.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+        self.setMinimumHeight(SPACING.lg * 2 + SPACING.xs)
         row.setSpacing(SPACING.sm)
 
         self.number_label = QLabel(f"#{tool.number}", self)
@@ -298,33 +300,35 @@ class _ResizePreviewRow(QFrame):
         self.number_label.setMinimumWidth(30)
         row.addWidget(self.number_label)
 
-        self.shape_label = QLabel(tool.shape or "-", self)
+        self.shape_label = QLabel("槽孔" if tool.shape == "slot" else "圆孔", self)
         self.shape_label.setProperty("badge", "brand" if tool.shape == "slot" else "monoNeutral")
         row.addWidget(self.shape_label)
 
-        self.before_label = QLabel(f"drill {format_mm(tool.drill_size_um)} mm", self)
+        self.before_label = QLabel(format_mm(tool.drill_size_um), self)
         self.before_label.setProperty("role", "mono")
         row.addWidget(self.before_label, 1)
 
         self.after_label = QLabel("", self)
         if self._needs:
             self.after_label.setText(f"→ {format_mm(compensated_size(tool.drill_size_um))} mm")
-            self.after_label.setToolTip(
-                f"按 0.05 mm 进制向上取整：{format_mm(tool.drill_size_um)} → "
-                f"{format_mm(compensated_size(tool.drill_size_um))} mm"
-            )
             row.addWidget(self.after_label, 0, Qt.AlignVCenter)
         else:
             self.after_label.setVisible(False)
-            skip_badge = QLabel("无需补偿", self)
+            skip = "槽孔不改" if tool.shape == "slot" else (
+                "目标为零" if compensated_size(tool.drill_size_um) == 0 else "整档")
+            skip_badge = QLabel(skip, self)
             skip_badge.setProperty("badge", "monoNeutral")
-            skip_badge.setToolTip("已是 0.05 mm 整数倍，保持原值")
+            skip_badge.setToolTip(skip + "，保持原值")
             row.addWidget(skip_badge, 0, Qt.AlignVCenter)
 
+        self.reason = QLabel(self)
+        self.reason.setProperty("badge", "warn")
+        self.reason.hide()
+        row.addWidget(self.reason)
         self.check_box = _ToolCheckBox(bool(checked) and self._needs, self)
         self.check_box.setEnabled(self._needs)
         self.check_box.setToolTip(
-            "勾选该刀按 0.05 mm 进制向上补偿" if self._needs
+            "勾选该刀按 0.05 mm 就近取整" if self._needs
             else "已是 0.05 mm 整数倍，无需补偿"
         )
         self.check_box.setVisible(self._needs)
@@ -339,6 +343,16 @@ class _ResizePreviewRow(QFrame):
                 "font-weight: 700; background: transparent; border: none;"
             )
         self.check_box.update()
+
+    def set_reason(self, reason: str) -> None:
+        self.reason.setText(reason.split(" · ")[0] if reason else "")
+        self.reason.setVisible(bool(reason))
+        self.setToolTip(reason)
+        self.reason.setToolTip(reason)
+        self.check_box.setEnabled(self._needs and not reason)
+        self.check_box.setVisible(self._needs and not reason)
+        delta = compensated_size(self.tool.drill_size_um) - self.tool.drill_size_um
+        self.after_label.setToolTip(reason or f"变化 {delta:+d} µm")
 
     def _on_toggled(self, checked: bool) -> None:
         self._on_toggle(self.layer, self.tool.number, bool(checked))
@@ -359,7 +373,7 @@ class _ResizePreviewRow(QFrame):
 
 
 class DrillResizeWindow(BaseToolDialog):
-    """钻孔补整对话框：选层预览 → 内联确认 → 安全写回并全字段复核。"""
+    """钻孔检查与补整对话框：选层预览 → 内联确认 → 安全写回并全字段复核。"""
 
     def __init__(
         self,
@@ -369,12 +383,11 @@ class DrillResizeWindow(BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("钻孔补整", parent, version=module_version("drill_resize"))
+        super().__init__("钻孔检查与补整", parent, version=module_version("drill_resize"))
         self._service = service
         self._context = resolved_context
         self._index = _ToolIndex(resolved_context)
-        # 默认不勾选任何刀：改写孔径不可撤销，须由用户显式勾选并确认
-        self._picked: Set[Tuple[str, int]] = set()
+        self._reset_selection()
         self._rows: Dict[str, _ResizeLayerRow] = {}
         self._preview_layer = ""
         self._preview_tools: Tuple[SlotTool, ...] = ()
@@ -386,8 +399,10 @@ class DrillResizeWindow(BaseToolDialog):
         self._rebuild_layer_list()
         self._sync_context_banner()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        self.finalize_window(780, 560, min_w=680, min_h=460)
+        self.finalize_window(880, 580, min_w=800, min_h=480)
         self._pick_initial_preview()
+        if self._needs_refresh:
+            self._set_busy(False, self._context.error_message)
 
     # ---------- 布局 ----------
 
@@ -397,8 +412,8 @@ class DrillResizeWindow(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         header, self.step_combo = self._build_header_card(
-            "钻孔补整",
-            "钻孔补偿 · 0.05 mm 进制向上取整",
+            "钻孔检查与补整",
+            "50 µm 取整 · 孔距 ≥ 100 µm",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -409,11 +424,15 @@ class DrillResizeWindow(BaseToolDialog):
 
         self.feedback_banner = StatusBanner(self)
         root.addWidget(self.feedback_banner)
+        self.analysis_label = QLabel(self)
+        self.analysis_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.analysis_label.setTextFormat(Qt.PlainText)
+        root.addWidget(self.analysis_label)
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
         body.addWidget(self._build_left_card(), 4)
-        body.addWidget(self._build_right_card(), 5)
+        body.addWidget(self._build_right_card(), 6)
         root.addLayout(body, 1)
 
         root.addWidget(self._build_confirm_bar())
@@ -505,7 +524,7 @@ class DrillResizeWindow(BaseToolDialog):
 
     @property
     def _tool_index(self) -> _ToolIndex:
-        # 基类刷新、重试单层和写后独立刷新都会替换上下文，同名工单或 Step 也必须重建。
+        # 基类刷新和写后独立刷新都会替换上下文，同名工单或 Step 也必须重建。
         if self._index.context is not self._context:
             self._index = _ToolIndex(self._context)
         return self._index
@@ -520,7 +539,8 @@ class DrillResizeWindow(BaseToolDialog):
         return tuple(self._tool_index.tables.get(layer, ()))
 
     def _need_numbers(self, layer: str) -> Tuple[int, ...]:
-        return self._tool_index.needs.get(layer, ())
+        return tuple(n for n in self._tool_index.needs.get(layer, ())
+                     if (layer, n) in self._tool_index.eligible and (layer, n) not in self._reasons)
 
     def _layer_fully_selected(self, layer: str) -> bool:
         needs = self._need_numbers(layer)
@@ -538,6 +558,33 @@ class DrillResizeWindow(BaseToolDialog):
         index = self._tool_index
         picked = sorted(self._picked & index.eligible, key=lambda item: (index.order[item[0]], item[1]))
         return tuple(DrillResizePick(layer, number) for layer, number in picked)
+
+    def _reset_selection(self):
+        self._wanted = self._tool_index.eligible.copy() if self._context.ready else set()
+        self._picked, self._reasons = select_safe(self._context, self._wanted)
+
+    def _update_analysis(self):
+        result = self._context.analysis
+        if not result or not result.ok or result.incomplete:
+            text = "检查不完整，禁止写入"
+            if result and result.finding_count:
+                text += f" · 局部最小值 {format_mm(result.min_distance_um)} mm"
+        else:
+            distance = f"{format_mm(result.min_distance_um)} mm" if result.finding_count else "未检出测量"
+            text = f"Genesis 最小孔距  {distance}"
+            if result.finding_count:
+                text += f"  ·  {result.screen}  {result.layer}"
+        original = [e for e in self._context.clearances if e.gap_um < 100]
+        if original:
+            text += f"  ·  原稿异常 {len(original)} 组"
+        text += f"  ·  风险跳过 {len(self._reasons)} 把"
+        details = [result.message if result else self._context.error_message]
+        details.extend(f"{e.location} 原距 {e.gap_um:.4f} µm" for e in original)
+        details.extend(self._reasons.values())
+        self.analysis_label.setText(text)
+        self.analysis_label.setToolTip("\n".join(details))
+        warning = original or self._reasons or not self._context.ready
+        repolish(self.analysis_label, badge="warn" if warning else "monoNeutral")
 
     def _sync_context_banner(self) -> None:
         if self._context.error_message:
@@ -566,7 +613,16 @@ class DrillResizeWindow(BaseToolDialog):
                 self.layer_list,
             ),
         )
+        self._mark_risks()
         self._refresh_summary()
+
+    def _mark_risks(self):
+        for layer, row in self._rows.items():
+            reasons = [v for (name, n), v in self._reasons.items() if layer == name]
+            if reasons:
+                row.need_badge.setText(f"跳过 {len(reasons)}")
+                row.need_badge.setToolTip("\n".join(reasons))
+                repolish(row.need_badge, badge="warn")
 
     def _sync_layer_rows(self) -> None:
         for name, row in self._rows.items():
@@ -597,46 +653,8 @@ class DrillResizeWindow(BaseToolDialog):
             self._render_preview(layer, self._tools_of(layer))
             self._refresh_summary()
             return
-        if not hasattr(self._service, "load_tools"):
-            self._render_preview(layer, (), unread=True)
-            self._refresh_summary()
-            return
-        tables = self._tables_map()
-        self._set_busy(True, f"正在读取 {layer} 刀具表…")
-
-        def _on_ok(tools: Tuple[SlotTool, ...]) -> None:
-            tools = tuple(tools)
-            valid = _valid_tools(tools)
-            info = DrillResizeLayerInfo(layer, len(tools), len(valid))
-            tables[layer] = tools
-            unread = tuple(name for name in self._context.unread_layers if name != layer)
-            warning = self._context.warning_message if unread else ""
-            self._context = replace(
-                self._context,
-                tools_by_layer=tuple(tables.items()),
-                layers=tuple(info if item.name == layer else item for item in self._context.layers),
-                unread_layers=unread,
-                warning_message=warning,
-            )
-            row = self._rows.get(layer)
-            if row is not None:
-                row.set_metrics(info, len(self._need_numbers(layer)), len(valid), unread=False)
-            self._set_busy(False, "")
-            self._sync_context_banner()
-            self._render_preview(layer, tools)
-            self._refresh_summary()
-
-        def _on_err(exc: Exception) -> None:
-            detail = f"读取 {layer} 刀具表失败：{exc}"
-            self._set_busy(False, detail)
-            self.feedback_banner.set_banner("danger", detail)
-            self._render_preview(layer, (), unread=True)
-
-        self.run_async(
-            lambda: self._service.load_tools(self._context.job, step, layer),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
+        self._render_preview(layer, (), unread=True)
+        self._refresh_summary()
 
     def _clear_preview_list(self) -> None:
         for idx in range(self.preview_list.count()):
@@ -682,6 +700,7 @@ class DrillResizeWindow(BaseToolDialog):
                 self._on_toggle_tool,
                 self.preview_list,
             )
+            row_w.set_reason(self._reason(layer, tool.number))
             row_w.setEnabled(not self._busy and not self._needs_refresh)
             item = QListWidgetItem(self.preview_list)
             item.setSizeHint(QSize(0, row_w.sizeHint().height()))
@@ -689,9 +708,15 @@ class DrillResizeWindow(BaseToolDialog):
             self.preview_list.setItemWidget(item, row_w)
             self._preview_rows.append(row_w)
 
+    def _reason(self, layer, number):
+        if (layer, number) in self._tool_index.empty:
+            return "空刀"
+        return self._reasons.get((layer, number), "")
+
     def _sync_preview_checks(self, layer: str) -> None:
         for row in self._preview_rows:
             row.set_checked((layer, row.tool.number) in self._picked)
+            row.set_reason(self._reason(layer, row.tool.number))
 
     # ---------- 确认态 ----------
 
@@ -707,7 +732,7 @@ class DrillResizeWindow(BaseToolDialog):
         layers = tuple(dict.fromkeys(pick.layer for pick in picks))
         self._confirming = True
         self.confirm_label.setText(
-            f"即将在 {self._current_step()} 对 {'、'.join(layers)} 共 {len(picks)} 把钻孔刀按 0.05 mm 进制向上补偿，"
+            f"即将在 {self._current_step()} 对 {'、'.join(layers)} 共 {len(picks)} 把钻孔刀按 0.05 mm 就近取整，"
             "写入后不可撤销。请再次点击「确认写入」执行。"
         )
         self.confirm_bar.setVisible(True)
@@ -728,48 +753,46 @@ class DrillResizeWindow(BaseToolDialog):
         if not needs:
             return
         self._cancel_confirm()
-        if all((name, number) in self._picked for number in needs):
-            for number in needs:
-                self._picked.discard((name, number))
+        keys = {key for key in self._tool_index.eligible if key[0] == name}
+        if self._layer_fully_selected(name):
+            self._wanted.difference_update(keys)
         else:
-            for number in needs:
-                self._picked.add((name, number))
-        self._sync_layer_rows()
-        if name == self._preview_layer:
-            self._apply_selection_to_preview()
-            self._refresh_summary()
-        else:
+            self._wanted.update(keys)
+        self._recalculate()
+        if name != self._preview_layer:
             self._load_preview(name)
 
     def _on_toggle_tool(self, layer: str, number: int, checked: bool) -> None:
         if self._busy or self._needs_refresh:
             return
         self._cancel_confirm()
+        key = layer, number
         if checked:
-            self._picked.add((layer, number))
+            self._wanted.add(key)
         else:
-            self._picked.discard((layer, number))
-        row = self._rows.get(layer)
-        if row is not None:
-            row.set_checked(self._layer_fully_selected(layer))
-        if layer == self._preview_layer:
-            self._update_preview_badge(layer, self._layer_selected_count(layer))
-        self._refresh_summary()
+            self._wanted.discard(key)
+        self._recalculate()
 
     def _select_all(self) -> None:
         if self._busy or self._needs_refresh:
             return
         self._cancel_confirm()
-        self._picked = self._tool_index.eligible.copy()
-        self._sync_layer_rows()
-        self._apply_selection_to_preview()
-        self._refresh_summary()
+        self._wanted = self._tool_index.eligible.copy()
+        self._recalculate()
 
     def _clear_selection(self) -> None:
         if self._busy:
             return
         self._cancel_confirm()
-        self._picked.clear()
+        self._wanted.clear()
+        self._recalculate()
+
+    def _recalculate(self):
+        self._picked, self._reasons = select_safe(self._context, self._wanted)
+        for name, row in self._rows.items():
+            row.set_metrics(row.info, len(self._need_numbers(name)),
+                            len(_valid_tools(self._tools_of(name))), self._is_unread(name))
+        self._mark_risks()
         self._sync_layer_rows()
         self._apply_selection_to_preview()
         self._refresh_summary()
@@ -791,9 +814,10 @@ class DrillResizeWindow(BaseToolDialog):
         self.status_label.setToolTip(text if tooltip is None else tooltip)
 
     def _refresh_summary(self) -> None:
+        self._update_analysis()
         picked = len(self._picked & self._tool_index.eligible)
         selected_layers = self._selected_layers()
-        self.count_label.setText(f"已选 {len(selected_layers)} 层")
+        self.count_label.setText(f"已选 {len({k[0] for k in self._picked})} 层")
         locked = self._busy or self._needs_refresh
         can_apply = (not locked) and self._context.ready and picked > 0
         if self.btn_ok is not None:
@@ -812,7 +836,7 @@ class DrillResizeWindow(BaseToolDialog):
             if self._confirming and picked:
                 self._set_status(f"待确认：将补偿 {picked} 把钻孔刀（点击「确认写入」立即写回）")
             elif picked:
-                self._set_status(f"待补偿 {picked} 把刀（按 0.05 mm 进制向上取整）")
+                self._set_status(f"待补偿 {picked} 把刀（按 0.05 mm 就近取整）")
             else:
                 self._set_status("请勾选需要补偿的刀（左侧勾选整层或右侧逐刀勾选）")
         repolish(self.count_label, badge="countActive" if selected_layers else "count")
@@ -829,7 +853,7 @@ class DrillResizeWindow(BaseToolDialog):
         self.set_busy_controls(busy, self.btn_cancel, self.btn_refresh)
         self._layer_card.setEnabled(not locked)
         if self.step_combo is not None:
-            self.step_combo.setEnabled(not locked)
+            self.step_combo.setEnabled(not busy and (not locked or not self._context.ready))
         for row in self._rows.values():
             row.setEnabled(not locked)
         for row in self._preview_rows:
@@ -850,7 +874,7 @@ class DrillResizeWindow(BaseToolDialog):
     # ---------- 刷新与执行 ----------
 
     def _on_step_changed(self, _step: str = "") -> None:
-        if self._busy or self._needs_refresh:
+        if self._busy or (self._needs_refresh and self._context.ready):
             return
         self._picked.clear()
         self._cancel_confirm()
@@ -871,14 +895,14 @@ class DrillResizeWindow(BaseToolDialog):
             self._display_context(context)
             self._sync_context_banner()
 
-        self.reload_step_context(step, "正在读取钻孔层与刀具表…", _on_loaded)
+        self.reload_step_context(step, "正在检查孔距并核对刀具表…", _on_loaded)
 
     def _display_context(self, context: DrillResizeContext) -> None:
         self._context = context
         self._needs_refresh = not context.ready
         self._confirming = False
         self.confirm_bar.setVisible(False)
-        self._picked.clear()
+        self._reset_selection()
         self._preview_layer = ""
         self._preview_tools = ()
         self._clear_preview_list()
@@ -915,6 +939,12 @@ class DrillResizeWindow(BaseToolDialog):
             self._set_status("刀具表未就绪，请先刷新")
             return
 
+        try:
+            layers = write_order(self._context, self._picked, layers)
+        except ValueError as exc:
+            self._cancel_confirm()
+            self.feedback_banner.set_banner("warn", str(exc))
+            return
         preview = {name: tables_before[name] for name in layers}
         expected_plans: Dict[str, Tuple[SlotTool, ...]] = {}
         by_layer: Dict[str, List[int]] = {}
@@ -924,7 +954,7 @@ class DrillResizeWindow(BaseToolDialog):
             planned, _ = plan_compensation(preview[name], by_layer[name])
             expected_plans[name] = planned
 
-        request = DrillResizeRequest(job=self._context.job, step=step, picks=picks)
+        request = DrillResizeRequest(job=self._context.job, step=step, picks=picks, snapshot=self._context.snapshot)
         self._confirming = False
         self.confirm_bar.setVisible(False)
         self._set_busy(True, f"正在补偿 {len(picks)} 把钻孔刀…")
@@ -939,6 +969,10 @@ class DrillResizeWindow(BaseToolDialog):
                 raise ValueError(fresh.error_message or "刷新后未读取到工单和 Step。")
             if (fresh.job.casefold(), fresh.step.casefold()) != (request.job.casefold(), request.step.casefold()):
                 raise ValueError(f"刷新后工单或 Step 不一致，实际 {fresh.job}/{fresh.step}。")
+            changed_keys = {(pick.layer, pick.tool_number) for pick in picks}
+            for edge in fresh.clearances:
+                if edge.gap_um < 100 and changed_keys.intersection((edge.first, edge.second)):
+                    raise ValueError(f"写后孔距不足 {edge.gap_um:.4f} µm，{edge.location}。")
             fresh_tables = dict(fresh.tools_by_layer)
             expected_layers = tuple(name for name in layers if any(t.changed for t in expected_plans[name]))
             if (
@@ -964,14 +998,14 @@ class DrillResizeWindow(BaseToolDialog):
         def _on_ok(response) -> None:
             result, fresh = response
             if not result.ok:
-                detail = (result.message or "钻孔补整失败。").strip()
+                detail = (result.message or "钻孔检查与补整失败。").strip()
                 self._lock_after_failure(
                     detail,
                     "请核对 Genesis 刀具表后点击「刷新」，不要重复执行。",
                 )
                 return
             self._display_context(fresh)
-            summary = (result.message or "已完成钻孔补整。").strip()
+            summary = (result.message or "已完成钻孔检查与补整。").strip()
             self.feedback_banner.set_banner("success", f"{summary}\n已重新读取并核对刀具表。")
             self._set_status(summary.splitlines()[0], summary)
 
@@ -980,7 +1014,7 @@ class DrillResizeWindow(BaseToolDialog):
                 f"{request.job}/{request.step} 层 {'、'.join(layers)}：{exc}\n"
                 "刀具表可能已写入。请先在 Genesis 核对 Drill Size，再点击「刷新」，不要重复执行。"
             )
-            logger.error("钻孔补整复核未通过 %s", message)
+            logger.error("钻孔检查与补整复核未通过 %s", message)
             self._lock_after_failure(message, "写入结果未确认，请核对后刷新")
 
         self.run_async(_apply_and_read_back, on_success=_on_ok, on_error=_on_err)

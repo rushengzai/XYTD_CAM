@@ -125,16 +125,11 @@ TOOLS = (
         enabled=True, badge=module_version("drill_big_small"),
     ),
     DockToolItem(
-        tool_id="drill_resize", name="钻孔补整", group="钻孔处理",
-        keywords=("drill", "resize", "compensate", "钻孔补整", "钻孔补偿", "补整", "补偿", "0.05"),
-        description="按 0.05 mm 进制向上补整勾选钻孔刀径，同层撞径整批中止，写后全字段复核",
+        tool_id="drill_resize", name="钻孔检查与补整", group="钻孔处理",
+        keywords=("drill", "resize", "compensate", "analysis", "spacing", "check", "钻孔补整", "钻孔补偿",
+                  "钻孔分析检查", "孔距", "最小孔距", "取整", "0.05"),
+        description="先检查孔距，按 0.05 mm 就近取整圆孔刀，跳过间距不足的刀具",
         enabled=True, badge=module_version("drill_resize"),
-    ),
-    DockToolItem(
-        tool_id="drill_analysis", name="钻孔分析检查", group="钻孔处理",
-        keywords=("drill", "analysis", "spacing", "check", "钻孔分析", "钻孔分析检查", "孔距", "最小孔距"),
-        description="驱动 valor_analysis_brd_drill 检查 9 项长度间距分类并报出两孔最小距离（mm）",
-        enabled=True, badge=module_version("drill_analysis"),
     ),
     DockToolItem(
         tool_id="line_check", name="线宽线距检查", group="单只处理",

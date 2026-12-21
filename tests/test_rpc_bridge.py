@@ -148,6 +148,8 @@ class GenesisRpcBridgeTests(unittest.TestCase):
         bridge = GenesisRpcBridge(self.gateway, lambda: self.runner, self.rpc_dir, 7, 19)
         self.assertEqual(bridge.call("endhole", "load_tools"), 7)
         self.assertEqual(bridge.call("endhole", "apply"), 19)
+        self.assertEqual(bridge.call("drill_resize", "load_context"), 19)
+        self.assertEqual(bridge.call("drill_resize", "load_tools"), 7)
         self.assertEqual(bridge.call("makedwg", "export_dwg", timeout=2.5), 2.5)
 
     def test_concurrent_calls_serialize_across_bridges(self):

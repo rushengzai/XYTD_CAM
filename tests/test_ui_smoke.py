@@ -1810,9 +1810,9 @@ class UiSmokeTests(unittest.TestCase):
         drill = widget._group_sections["钻孔处理"]
         self.assertEqual(
             [button[0].name for button in drill["buttons"]],
-            ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔补整", "钻孔分析检查"],
+            ["槽孔+2", "删除重孔", "检测最大孔和最小孔", "钻孔检查与补整"],
         )
-        self.assertEqual(drill["count_lbl"].text(), "5")
+        self.assertEqual(drill["count_lbl"].text(), "4")
 
         # 搜索命中期只显示有命中的分组，空分组自动让位；清空搜索后恢复常驻
         widget.search_input.setText("tgz")

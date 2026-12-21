@@ -291,7 +291,7 @@ class DrillTableService(StepService):
             raise RuntimeError(f"{layer} 的 tools_set 未收到完整回复，写入结果未知：{exc}") from exc
 
     def _write_plans(
-        self, job: str, step: str, plans: Sequence[ToolTablePlan],
+        self, job: str, step: str, plans: Sequence[ToolTablePlan], *, check_positions=None,
     ) -> Tuple[Tuple[str, ...], Tuple[str, ...], str]:
         """分别返回收到写入回执的层、已复核的改动明细及失败信息。未知结果不重试。"""
         written: List[str] = []
@@ -309,12 +309,16 @@ class DrillTableService(StepService):
                     # 打开编辑器或处理前一层后，原表可能已变，绝不能用旧快照覆盖。
                     if self._read_rows(job, step, current) != plan.rows:
                         raise ValueError("本层刀具表已变化，未重建该层。请刷新并核对。")
+                    if check_positions:
+                        check_positions(current, plan.rows)
                     phase = "重建刀具表"
                     self._write_table(current, plan.rows, plan.tools)
                     written.append(current)
                     phase = "写后复核"
                     actual = self._read_rows(job, step, current, plan.tools)
                     _verify_preserved_fields(plan.rows, actual)
+                    if check_positions:
+                        check_positions(current, actual)
                     details.extend(self._change_detail(current, tool) for tool in plan.tools if tool.changed)
                 phase = "单位恢复"
         except (OSError, RuntimeError, ValueError, EOFError) as exc:

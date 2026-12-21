@@ -16,7 +16,6 @@ from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.char_edit import CharEditService
 from xytd_cam.modules.copper_script import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
-from xytd_cam.modules.drill_analysis import DrillAnalysisService
 from xytd_cam.modules.drill_big_small import DrillBigSmallService
 from xytd_cam.modules.drill_resize import DrillResizeService
 from xytd_cam.modules.endhole import EndholeService
@@ -167,8 +166,6 @@ class RunnerTests(unittest.TestCase):
             ("drill_resize", DrillResizeService, "", None,
              {"load_tools": (job, step, "f01"),
               "apply": (dto.DrillResizeRequest(job, step, (dto.DrillResizePick("f01", 1),)),)}),
-            ("drill_analysis", DrillAnalysisService, "",
-             dto.DrillAnalysisRequest(job, step), {}),
             ("line_check", LineCheckService, "",
              dto.LineCheckRequest(job, step, ("GTL",)),
              {"locate": (dto.LineCheckLocateRequest(

@@ -176,9 +176,11 @@ class GenesisRpcBridge:
                         stream.write(text)
                 except (OSError, ValueError, RecursionError) as exc:
                     raise RpcError("protocol_error", f"无法写入 RPC 请求：{exc}") from exc
+                # 合并入口加载时即运行 Genesis 检查表，含临时层清理，不能按普通查询重发。
+                query = action in _QUERY_ACTIONS and (tool_id, action) != ("drill_resize", "load_context")
                 if timeout is None:
-                    timeout = self._query_timeout if action in _QUERY_ACTIONS else self._action_timeout
-                return self._exchange(runner, request, response, timeout, action in _QUERY_ACTIONS)
+                    timeout = self._query_timeout if query else self._action_timeout
+                return self._exchange(runner, request, response, timeout, query)
             finally:
                 if created:
                     for path in paths:

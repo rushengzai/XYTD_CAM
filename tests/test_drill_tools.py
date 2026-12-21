@@ -39,6 +39,7 @@ from xytd_cam.modules.drill_big_small import (
     holes_in_layer,
     read_tool_rows,
 )
+from xytd_cam.modules.drill_clearance import Hole, clearances, select_safe, write_order
 from xytd_cam.modules.drill_resize import (
     COMPENSATION_GRID_UM,
     DrillResizeService,
@@ -53,6 +54,7 @@ from xytd_cam.ui.contracts import (
     DrillBigSmallContext,
     DrillBigSmallRequest,
     DrillBigSmallResult,
+    DrillClearance,
     DrillResizeContext,
     DrillResizeLayerInfo,
     DrillResizePick,
@@ -412,13 +414,57 @@ class DrillBigSmallTests(unittest.TestCase):
         self.assertEqual(holes_in_layer("f01", rows), (("f01", 12, "hole", 450),))
 
 
-class DrillTableRegressionTests(unittest.TestCase):
+class CheckedGenesis(FakeDrillGenesis):
+    def __init__(self):
+        super().__init__()
+        self.categories = {"via2via": ("Via to Via", 0)}
+        self.features = {}
+
+    def list_layers(self, job, **kwargs):
+        return super().list_layers(job)
+
+    def do_info(self, args, units="mm"):
+        if args.endswith("-d SR"):
+            return {"gSRstep": []}
+        return super().do_info(args, units)
+
+    def do_info_text(self, args, units="mm"):
+        layer = args.split("-e ")[1].split(" ")[0].split("/")[-1]
+        if layer in self.features:
+            return self.features[layer]
+        lines = []
+        x = 0 if layer == "f01" else 500
+        for row in self.tables[layer]:
+            for i in range(int(row["count"])):
+                x += 5
+                pos = f"#L {x} 0 {x} 2" if row["shape"] == "slot" else f"#P {x} 0"
+                lines.append(f"{pos} r{row['drill_size']} P {row['num']}")
+        return "\n".join(lines)
+
+
+class CheckedCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(temp.cleanup)
+        probe = patch.object(da, "PROBE_DIR", Path(temp.name))
+        probe.start()
+        self.addCleanup(probe.stop)
+
+    def _apply(self, genesis, picks, preview=None):
+        service = DrillResizeService(genesis)
+        ctx = service.load_context()
+        self.assertTrue(ctx.ready, ctx.error_message)
+        request = DrillResizeRequest("JobX", "edit", picks, ctx.snapshot)
+        return service.apply(request, preview=preview or dict(ctx.tools_by_layer))
+
+
+class DrillTableRegressionTests(CheckedCase):
     def _batch(self, slot):
-        client = FakeDrillGenesis()
+        client = CheckedGenesis()
         layers = ("f01", "1.txt")
         for name in layers:
             client.tables[name] = [
-                _tool("slot", 321, 300, num=7, count=5, slot_len="123.45"),
+                _tool("slot" if slot else "hole", 321, 300, num=7, count=5, slot_len="123.45"),
                 _tool("hole", 400, 400, num=23, count=3, type_="non_plated"),
             ]
         if slot:
@@ -426,12 +472,13 @@ class DrillTableRegressionTests(unittest.TestCase):
             request = SlotAddOneRequest("JobX", "edit", layers)
         else:
             service = DrillResizeService(client)
-            request = DrillResizeRequest("JobX", "edit", tuple(DrillResizePick(name, 7) for name in layers))
+            request = DrillResizeRequest("JobX", "edit", tuple(DrillResizePick(name, 7) for name in layers),
+                                         service.load_context().snapshot)
         preview = {name: service.load_tools("JobX", "edit", name) for name in layers}
         return client, service, request, preview
 
     def test_each_tool_keeps_its_preview_and_changes_only_the_planned_diameter(self):
-        for slot, target in ((True, 323), (False, 350)):
+        for slot, target in ((True, 323), (False, 300)):
             with self.subTest(slot=slot):
                 client, service, request, preview = self._batch(slot)
                 self.assertEqual(preview["f01"][0].new_drill_size_um, 323 if slot else 0)
@@ -479,11 +526,11 @@ class DrillTableRegressionTests(unittest.TestCase):
                     self.assertEqual(client.units, "inch")
 
 
-class DrillResizeTests(unittest.TestCase):
-    def test_plan_rounds_up_to_50_um_grid_and_detects_collisions(self):
+class DrillResizeTests(CheckedCase):
+    def test_nearest_grid_and_same_diameter_preserves_numbers(self):
         self.assertEqual(COMPENSATION_GRID_UM, 50)
-        self.assertEqual(compensated_size(220), 250)
-        self.assertEqual(compensated_size(270), 300)
+        self.assertEqual(compensated_size(220), 200)
+        self.assertEqual(compensated_size(270), 250)
         self.assertEqual(compensated_size(125), 150)
         self.assertEqual(compensated_size(200), 200)
         self.assertTrue(needs_compensation(220))
@@ -496,26 +543,24 @@ class DrillResizeTests(unittest.TestCase):
         )
         planned, conflicts = plan_compensation(tools, (10,))
         self.assertEqual(conflicts, ())
-        self.assertEqual(planned[0].new_drill_size_um, 250)
+        self.assertEqual(planned[0].new_drill_size_um, 200)
         self.assertTrue(planned[0].changed)
         self.assertFalse(planned[2].changed)
 
-        # 与已有刀撞径
-        _, conflicts_hit = plan_compensation(
-            (SlotTool(1, "hole", 0, 220), SlotTool(2, "hole", 0, 250)), (1,)
-        )
-        self.assertEqual(len(conflicts_hit), 1)
-        # 多刀同档撞径
-        _, conflicts_both = plan_compensation(
-            (SlotTool(1, "hole", 0, 220), SlotTool(2, "hole", 0, 240)), (1, 2)
-        )
-        self.assertEqual(len(conflicts_both), 2)
+        for a, b in ((135, 150), (135, 145)):
+            planned, errors = plan_compensation(
+                (SlotTool(7, "hole", 0, a), SlotTool(26, "hole", 0, b)), (7, 26))
+            self.assertEqual(errors, ())
+            self.assertEqual([(t.number, t.new_drill_size_um or t.drill_size_um) for t in planned],
+                             [(7, 150), (26, 150)])
+        self.assertTrue(plan_compensation(tools, (30,))[1])
 
     def test_load_context_exposes_unread_layer_errors_instead_of_empty_table(self):
-        genesis = FakeDrillGenesis()
+        genesis = CheckedGenesis()
         genesis.fail_layers.add("1.txt")
         context = DrillResizeService(genesis).load_context()
-        self.assertTrue(context.ready)
+        self.assertFalse(context.ready)
+        self.assertIn("未读全", context.error_message)
         self.assertEqual(context.unread_layers, ("1.txt",))
         self.assertIn("1.txt", context.warning_message)
         tables = dict(context.tools_by_layer)
@@ -528,7 +573,7 @@ class DrillResizeTests(unittest.TestCase):
         self.assertIn("读取钻孔层刀具表失败", all_failed.error_message)
 
     def test_apply_preserves_all_fields_real_numbers_and_non_plated_type(self):
-        genesis = FakeDrillGenesis()
+        genesis = CheckedGenesis()
         genesis.tables["f01"] = [
             _tool(
                 "hole", 220, 220, num=10, count=33, type_="non_plated",
@@ -536,13 +581,12 @@ class DrillResizeTests(unittest.TestCase):
             ),
             _tool("slot", 500, 500, num=22, count=5, type_="plated", slot_len="1250.5"),
         ]
-        service = DrillResizeService(genesis)
-        result = service.apply(DrillResizeRequest("JobX", "edit", (DrillResizePick("f01", 10),)))
+        result = self._apply(genesis, (DrillResizePick("f01", 10),))
         self.assertTrue(result.ok, result.message)
         self.assertTrue(all("-o break_sr" not in arg for arg in genesis.info_args))
         self.assertEqual(result.changed, 1)
         self.assertEqual(genesis.tables["f01"][0]["num"], "10")
-        self.assertEqual(genesis.tables["f01"][0]["drill_size"], "250")
+        self.assertEqual(genesis.tables["f01"][0]["drill_size"], "200")
         self.assertEqual(genesis.tables["f01"][0]["finish_size"], "220")
         self.assertEqual(genesis.tables["f01"][0]["type"], "non_plated")
         self.assertEqual(genesis.tables["f01"][0]["count"], "33")
@@ -552,46 +596,111 @@ class DrillResizeTests(unittest.TestCase):
         self.assertEqual(add_calls[0]["type"], "nplate")
         self.assertEqual(genesis.units, "inch")
 
-    def test_apply_aborts_entire_batch_on_collision_with_zero_writes(self):
-        genesis = FakeDrillGenesis()
+    def test_apply_aborts_entire_batch_on_unsafe_clearance_with_zero_writes(self):
+        genesis = CheckedGenesis()
         genesis.tables["1.txt"] = [_tool("hole", 125, 125, num=1, count=4)]
-        genesis.tables["f01"] = [
-            _tool("hole", 220, 220, num=1, count=4),
-            _tool("hole", 250, 250, num=2, count=4),
-        ]
-        result = DrillResizeService(genesis).apply(
-            DrillResizeRequest("JobX", "edit", (DrillResizePick("1.txt", 1), DrillResizePick("f01", 1)))
-        )
+        genesis.tables["f01"] = [_tool("hole", 135, 135, num=1, count=2)]
+        genesis.features["f01"] = "#P 0 0 r135 P 1\n#P .240 0 r135 P 1"
+        result = self._apply(genesis, (DrillResizePick("1.txt", 1), DrillResizePick("f01", 1)))
         self.assertFalse(result.ok)
-        self.assertIn("重复", result.message)
+        self.assertIn("孔距不足", result.message)
         self.assertNotIn("tools_tab_reset", genesis.command_names())
         self.assertNotIn("tools_set", genesis.command_names())
         self.assertEqual(genesis.tables["1.txt"][0]["drill_size"], "125")
 
     def test_apply_detects_preserved_field_corruption_after_write(self):
-        genesis = FakeDrillGenesis()
+        genesis = CheckedGenesis()
         genesis.tables["f01"] = [
             _tool("hole", 220, 220, num=1, count=15, type_="non_plated", min_tol="10"),
         ]
         genesis.mutate_after_set = lambda _layer, rows: rows[0].__setitem__("count", "14")
-        result = DrillResizeService(genesis).apply(
-            DrillResizeRequest("JobX", "edit", (DrillResizePick("f01", 1),))
-        )
+        result = self._apply(genesis, (DrillResizePick("f01", 1),))
         self.assertFalse(result.ok)
         self.assertIn("加工数", result.message)
         self.assertIn("不要重复执行", result.message)
 
     def test_apply_rejects_stale_preview_before_writing(self):
-        genesis = FakeDrillGenesis()
+        genesis = CheckedGenesis()
         genesis.tables["f01"] = [_tool("hole", 220, 220, num=1, count=10)]
         stale_preview = {"f01": (SlotTool(1, "hole", 220, 210),)}
-        result = DrillResizeService(genesis).apply(
-            DrillResizeRequest("JobX", "edit", (DrillResizePick("f01", 1),)),
-            preview=stale_preview,
-        )
+        result = self._apply(genesis, (DrillResizePick("f01", 1),), stale_preview)
         self.assertFalse(result.ok)
         self.assertIn("刀具表已变化", result.message)
         self.assertNotIn("tools_set", genesis.command_names())
+
+
+class ClearanceTests(CheckedCase):
+    def _context(self, sizes, edges, counts=()):
+        tools = tuple(SlotTool(n, "hole", size, size) for n, size in enumerate(sizes, 1))
+        return DrillResizeContext(
+            "JobX", "edit", ("edit",), (DrillResizeLayerInfo("f01", len(tools), len(tools)),),
+            (("f01", tools),), analysis=DrillAnalysisResult(True, "edit"), snapshot="ok",
+            counts=tuple(("f01", n, c) for n, c in enumerate(counts, 1)),
+            clearances=tuple(DrillClearance(("f01", a), ("f01", b), gap, "xy")
+                             for a, b, gap in edges))
+
+    def test_priority_exact_boundary_and_exclusions(self):
+        cases = (
+            ((135, 185), 110, (1, 2), {2}),
+            ((135, 185), 110, (2, 2), {1}),
+            ((135, 195), 108, (999, 1), {2}),
+            ((135, 185), 115, (1, 1), {1, 2}),
+            ((135, 185), 114.9999, (1, 1), {1}),
+            ((135, 165), 100, (1, 1), {1, 2}),
+            ((110, 210), 90, (1, 1), {1, 2}),
+            ((110, 210), 89, (1, 1), set()),
+            ((24, 135), 120, (1, 0), set()),
+        )
+        for sizes, gap, counts, expected in cases:
+            with self.subTest(sizes=sizes, gap=gap, counts=counts):
+                ctx = self._context(sizes, [(1, 2, gap)], counts)
+                selected, _ = select_safe(ctx, {("f01", 1), ("f01", 2)})
+                self.assertEqual(selected, {("f01", n) for n in expected})
+
+    def test_rejected_shrink_cascades_and_unrelated_tool_still_changes(self):
+        ctx = self._context((110, 210, 310, 135), [(1, 2, 89), (2, 3, 90)])
+        picked, reasons = select_safe(ctx, {("f01", n) for n in range(1, 5)})
+        self.assertEqual(picked, {("f01", 4)})
+        self.assertEqual(len(reasons), 3)
+        self.assertIn("原稿异常", reasons[("f01", 3)])
+
+    def test_cross_layer_order_and_slot_to_circle_minimum(self):
+        a, b = ("f01", 1), ("1.txt", 1)
+        holes = [Hole(a, 0, 0, 135), Hole(b, 250, 0, 165),
+                 Hole(("f01", 2), -220, 0, 100, 0, 500)]
+        edges = clearances(holes)
+        self.assertEqual(sorted(e.gap_um for e in edges), [100., 102.5])
+        ctx = DrillResizeContext("J", "edit", tools_by_layer=(
+            ("f01", (SlotTool(1, "hole", 135, 135),)),
+            ("1.txt", (SlotTool(1, "hole", 165, 165),))), clearances=edges)
+        self.assertEqual(write_order(ctx, {a, b}, ("f01", "1.txt")), ("1.txt", "f01"))
+
+    def test_same_diameter_preserves_real_numbers_and_slot_on_write(self):
+        client = CheckedGenesis()
+        client.tables["f01"] = [_tool("hole", v, v, num=n, count=1)
+                                for n, v in ((7, 135), (9, 145), (26, 150), (33, 165))]
+        client.tables["f01"].append(_tool("slot", 502, 500, num=77, count=1, slot_len="1700"))
+        result = self._apply(client, tuple(DrillResizePick("f01", n) for n in (7, 9, 33)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual([(r["num"], r["drill_size"], r["finish_size"]) for r in client.tables["f01"]],
+                         [("7", "150", "135"), ("9", "150", "145"), ("26", "150", "150"),
+                          ("33", "150", "165"), ("77", "502", "500")])
+        self.assertLess(client.command_names().index("chklist_run"), client.command_names().index("tools_set"))
+
+    def test_missing_analysis_wrong_count_or_shifted_geometry_blocks_batch(self):
+        client = CheckedGenesis()
+        client.tables["f01"] = [_tool("hole", 135, 135, num=1, count=1)]
+        service = DrillResizeService(client)
+        ctx = service.load_context()
+        request = DrillResizeRequest("JobX", "edit", (DrillResizePick("f01", 1),), ctx.snapshot)
+        for feature in ("", "#P 2 3 r135 P 1", "#P 5 0 r135 P 0", "#P 5 0 r135 N 1"):
+            client.features["f01"] = feature
+            self.assertFalse(service.apply(request, preview=dict(ctx.tools_by_layer)).ok)
+        client.features.clear()
+        client.categories.clear()
+        self.assertFalse(service.load_context().ready)
+        self.assertFalse(service.apply(request, preview=dict(ctx.tools_by_layer)).ok)
+        self.assertNotIn("tools_tab_reset", client.command_names())
 
 
 class DrillAnalysisTests(unittest.TestCase):
@@ -891,6 +1000,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         ):
             with self.subTest(window=type(dialog).__name__):
                 self.assertTrue(dialog.wait_for_idle())
+                if isinstance(dialog, DrillResizeWindow):
+                    dialog._clear_selection()
                 row = dialog._rows[name]
                 self.assertEqual(dialog._selected_layers(), initial)
                 QTest.mouseClick(row, Qt.LeftButton)
@@ -969,7 +1080,8 @@ class DrillWindowsUiTests(unittest.TestCase):
 
         layers = (DrillResizeLayerInfo("b", 3, 3), DrillResizeLayerInfo("a", 1, 1))
         tools = tuple(SlotTool(n, "hole", 200, size) for n, size in ((25, 201), (9, 200), (3, 245)))
-        context = DrillResizeContext("J", "edit", ("edit",), layers, (("a", tools[:1]), ("b", tools)))
+        context = DrillResizeContext("J", "edit", ("edit",), layers, (("a", tools[:1]), ("b", tools)),
+                                     analysis=DrillAnalysisResult(True, "edit"), snapshot="preview")
         win = self._track(resize.DrillResizeWindow(object(), context))
         win._select_all()
         with patch.object(resize, "_need_numbers", wraps=resize._need_numbers) as scan:
@@ -979,33 +1091,35 @@ class DrillWindowsUiTests(unittest.TestCase):
                                                        DrillResizePick("a", 25)))
             self.assertEqual(scan.call_count, 0)
         win._display_context(DrillResizeContext("J", "edit", ("edit",), layers,
-                                               (("b", tools[1:2]), ("a", ()))))
+                                               (("b", tools[1:2]), ("a", ())),
+                                               analysis=DrillAnalysisResult(True, "edit"), snapshot="fresh"))
         win._select_all()
         self.assertEqual(win._picked_picks(), ())
         self.assertFalse(win.btn_ok.isEnabled())
         self.assertFalse(win._is_unread("a"))
         self.assertEqual(win._tools_of("b"), tools[1:2])
 
-    def test_resize_retry_updates_only_the_recovered_table_and_does_not_read_again(self):
+    def test_resize_partial_read_requires_full_recheck_before_write(self):
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
         from xytd_cam.ui.preview import _PreviewDrillResizeService
 
         service = _PreviewDrillResizeService()
         ctx = service.load_context()
         partial = DrillResizeContext(ctx.job, ctx.step, ctx.steps, ctx.layers,
-                                     ctx.tools_by_layer[:1], unread_layers=("1.txt",))
+                                     ctx.tools_by_layer[:1], "未读全", unread_layers=("1.txt",))
         win = self._track(DrillResizeWindow(service, partial))
         self.assertTrue(win._is_unread("1.txt"))
-        with patch.object(service, "load_tools", wraps=service.load_tools) as rpc:
-            win._on_preview_layer("1.txt")
+        self.assertFalse(win.btn_ok.isEnabled())
+        with patch.object(service, "load_context", wraps=service.load_context) as rpc:
+            win._on_refresh()
             self.assertTrue(win.wait_for_idle())
             self.assertFalse(win._is_unread("1.txt"))
             self.assertEqual(win._need_numbers("1.txt"), (1,))
             win._on_preview_layer("f01")
-            self.assertEqual(win._need_numbers("f01"), (1, 3))
+            self.assertEqual(win._need_numbers("f01"), (1,))
             win._on_preview_layer("1.txt")
             self.assertTrue(win.wait_for_idle())
-            rpc.assert_called_once_with(ctx.job, ctx.step, "1.txt")
+            rpc.assert_called_once()
 
     def test_drill_resize_window_inline_confirm_failure_lock_and_step_reset(self):
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
@@ -1014,12 +1128,14 @@ class DrillWindowsUiTests(unittest.TestCase):
         svc = _PreviewDrillResizeService()
         win = self._track(DrillResizeWindow(svc))
         self.assertTrue(win.wait_for_idle())
-        self.assertEqual(len(win._picked_picks()), 0)
+        self.assertEqual(len(win._picked_picks()), 2)
+        self.assertTrue(win.btn_ok.isEnabled())
+        win._clear_selection()
         self.assertFalse(win.btn_ok.isEnabled())
 
         # 全选可补偿 -> 首次点执行进入内联确认态（不直接写入）
         win._select_all()
-        self.assertEqual(len(win._picked_picks()), 3)
+        self.assertEqual(len(win._picked_picks()), 2)
         self.assertTrue(win.btn_ok.isEnabled())
         win._on_apply()
         self.assertTrue(win._confirming)
@@ -1041,7 +1157,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(len(win._picked_picks()), 0)
         self.assertEqual(win._need_numbers("f01"), ())
         self.assertEqual(win._need_numbers("1.txt"), ())
-        self.assertEqual([tool.drill_size_um for tool in win._tools_of("f01")], [250, 2000, 300])
+        self.assertEqual([tool.drill_size_um for tool in win._tools_of("f01")], [200, 2000, 270])
         win.on_theme_changed("dark")
 
         # 写入失败后必须锁定按钮与勾选，直到用户点击刷新解锁
@@ -1055,6 +1171,7 @@ class DrillWindowsUiTests(unittest.TestCase):
                 return DrillResizeContext(
                     "JobX", step or "edit", ("edit", "pnl"),
                     (DrillResizeLayerInfo("f01", 1, 1),), tables,
+                    analysis=DrillAnalysisResult(True, step or "edit"), snapshot="test",
                 )
 
             def apply(self, _req, *, preview=None):
@@ -1070,11 +1187,11 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(lock_win.btn_ok.isEnabled())
         self.assertEqual(lock_win.feedback_banner.level, "danger")
 
-        # 点刷新后解锁并清空 _picked
+        # 点刷新后解锁并重新自动勾选
         lock_win._on_refresh()
         self.assertTrue(lock_win.wait_for_idle())
         self.assertFalse(lock_win._needs_refresh)
-        self.assertEqual(len(lock_win._picked), 0)
+        self.assertEqual(lock_win._picked, {("f01", 1)})
 
         # TypeError 也可能在写入之后抛出，禁止去掉预览快照再次写入。
         with patch.object(fail_svc, "apply", side_effect=TypeError("写入后异常")) as apply:
@@ -1089,12 +1206,64 @@ class DrillWindowsUiTests(unittest.TestCase):
         lock_win._on_refresh()
         self.assertTrue(lock_win.wait_for_idle())
 
-        # 切 Step 清空 _picked
+        # 切 Step 后重新检查与勾选
         lock_win._select_all()
         self.assertEqual(len(lock_win._picked), 1)
         lock_win.step_combo.setCurrentText("pnl")
         self.assertTrue(lock_win.wait_for_idle())
-        self.assertEqual(len(lock_win._picked), 0)
+        self.assertEqual(lock_win._picked, {("f01", 1)})
+
+    def test_post_write_spacing_regression_locks_window(self):
+        from dataclasses import replace
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.preview import _PreviewDrillResizeService
+        service = _PreviewDrillResizeService()
+        win = self._track(DrillResizeWindow(service))
+        read = service.load_context
+
+        def drift(step):
+            edge = DrillClearance(("f01", 1), ("f01", 2), 99.99, "f01")
+            return replace(read(step), clearances=(edge,))
+
+        with patch.object(service, "load_context", side_effect=drift):
+            win._on_apply()
+            win._on_apply()
+            self.assertTrue(win.wait_for_idle())
+            self.assertTrue(win._needs_refresh)
+            self.assertIn("写后孔距不足", win.feedback_banner.label.text())
+
+    def test_cancel_shrink_rechecks_neighbors_and_cancels_confirmation(self):
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.tokens import get_active_theme, set_active_theme
+        from PyQt5.QtWidgets import QApplication
+        ctx = ClearanceTests()._context((135, 165), [(1, 2, 100)])
+        win = self._track(DrillResizeWindow(object(), ctx))
+        win.show()
+        self.assertEqual(len(win._picked), 2)
+        win._on_apply()
+        win._on_toggle_tool("f01", 2, False)
+        self.assertFalse(win._confirming)
+        self.assertFalse(win._picked)
+        self.assertFalse(win.btn_ok.isEnabled())
+        row = win._preview_rows[0]
+        self.assertIn("92.5000", row.toolTip())
+        self.assertFalse(row.check_box.isEnabled())
+        self.addCleanup(set_active_theme, get_active_theme())
+        for theme in ("light", "dark"):
+            set_active_theme(theme)
+            win.on_theme_changed(theme)
+            win.resize(win.minimumWidth(), win.minimumHeight())
+            QApplication.processEvents()
+            self.assertGreaterEqual(row.width(), row.minimumSizeHint().width())
+            self.assertTrue(row.reason.isVisible())
+        win._on_toggle_tool("f01", 2, True)
+        self.assertEqual(len(win._picked), 2)
+        self.assertTrue(row.check_box.isEnabled())
+        win.close()
+        win.deleteLater()
+        self._tracked.remove(win)
+        from PyQt5.QtCore import QEvent
+        QApplication.sendPostedEvents(win, QEvent.DeferredDelete)
 
     def test_drill_analysis_window_incomplete_warning_and_repolish(self):
         from xytd_cam.ui.drill_analysis_window import DrillAnalysisWindow

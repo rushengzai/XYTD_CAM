@@ -104,7 +104,6 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "delete_dup_hole": (".delete_dup_hole_window", "DeleteDupHoleWindow"),
     "drill_big_small": (".drill_big_small_window", "DrillBigSmallWindow"),
     "drill_resize": (".drill_resize_window", "DrillResizeWindow"),
-    "drill_analysis": (".drill_analysis_window", "DrillAnalysisWindow"),
     **{name: (".origin_window", "OriginWindow")
        for name in (*GEOMETRY_TOOLS, *OPERATION_TOOLS) if name != "select_pad"},
     "analyze_width_spacing": (".line_check_window", "LineCheckWindow"),

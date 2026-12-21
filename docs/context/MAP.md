@@ -8,12 +8,12 @@
 | --- | --- |
 | 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py) |
 | 工艺执行 | [app_runner.py](../../src/xytd_cam/app_runner.py) 分派请求。[modules](../../src/xytd_cam/modules/) 放业务服务，[core](../../src/xytd_cam/core/) 放宿主、通信和输出等共用逻辑。[ui/contracts.py](../../src/xytd_cam/ui/contracts.py) 定义交互数据。 |
-| 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与钻孔补整分别生成计划，最大最小孔只读本层表。线检只使用汇总解析，汇总行号不能写回。 |
+| 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与[钻孔检查与补整](../../specs/drill_resize.md)分别生成计划，最大最小孔只读本层表。线检只使用汇总解析，汇总行号不能写回。 |
 | 铜皮写回 | [copper_common.py](../../src/xytd_cam/modules/copper_common.py) 校验层和作用域。[copper_writeback.py](../../src/xytd_cam/modules/copper_writeback.py) 核对选区、快照及产物。[互转](../../src/xytd_cam/modules/copper_mesh.py) 与[圆滑](../../src/xytd_cam/modules/copper_smooth.py) 各自管理加工和备份。 |
 | 安装与采集 | [安装入口](../../src/xytd_cam/app_installer.py) → [安装服务](../../src/xytd_cam/modules/installer.py) · [采集入口](../../src/xytd_cam/app_recorder.py) → [日志采集与导出](../../src/xytd_cam/modules/recorder.py) |
 | 行为与验证 | [规格](../../specs/) 按功能组织。[tests](../../tests/) 按模块或场景组织。原稿几何、图层操作和界面分别查 `test_origin_geometry`、`test_origin_operations`、`test_origin_ui`。 |
 | 界面资源 | [assets](../../assets/) 提供标志和图标。[ui](../../src/xytd_cam/ui/) 放窗体、预览、公共组件和设计变量。 |
-| 选层与预览 | [base_dialog.py](../../src/xytd_cam/ui/base_dialog.py) 提供当前 Step 读取和选层组件。铜皮处理与删除重孔共用 `LayerSelectionDialog` 的多选及刷新锁定逻辑。[drill_widgets.py](../../src/xytd_cam/ui/drill_widgets.py) 提供槽孔加量与钻孔补整的独立勾选框和行预览，各窗口自行处理勾选范围与读取失败状态。 |
+| 选层与预览 | [base_dialog.py](../../src/xytd_cam/ui/base_dialog.py) 提供当前 Step 读取和选层组件。铜皮处理与删除重孔共用 `LayerSelectionDialog` 的多选及刷新锁定逻辑。[drill_widgets.py](../../src/xytd_cam/ui/drill_widgets.py) 为「槽孔+2」和「钻孔检查与补整」提供独立勾选框和行预览，各窗口自行处理勾选范围与读取失败状态。 |
 | Genesis 参数 | [知识库索引](../../genesis_kb/INDEX.md) 由 [build_genesis_kb.mjs](../../scripts/build_genesis_kb.mjs) 生成。项目级导航维护在项目索引中。 |
 
 ## 调用链
@@ -28,7 +28,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 ```
 
 核心模式与代码映射：
-- **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。2026-12-21 核对了请求独占创建和回执处理。Gateway 返回 10004 时仅 `load_context`、`load_tools` 可重试，最多三次，等待前后均须确认本次正式和临时回执均不存在。其他动作只下发一次，缺少可信回执时提示核对现场。超时或异常只核对本次正式回执。[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。见[通信测试](../../tests/test_rpc_bridge.py)。
+- **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。2026-12-21 核对了请求独占创建和回执处理。[钻孔检查与补整](../../specs/drill_resize.md)的 `load_context` 会启动检查表，按动作超时处理且不重试。Gateway 返回 10004 时仅其余 `load_context` 和 `load_tools` 查询可重试，最多三次，等待前后均须确认本次正式和临时回执均不存在。其他动作只下发一次，缺少可信回执时提示核对现场。超时或异常只核对本次正式回执。[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。见[通信测试](../../tests/test_rpc_bridge.py)。
 - **编辑器状态**　[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 与[窗口基类](../../src/xytd_cam/ui/base_dialog.py)结合 `log-genflex*` 操作日志识别当前工单和 Step，校正旧组号。2026-12-21 起，确认原无显示层时恢复前清空显示。读取失败时严格模式提前停止，宽松模式跳过显示层恢复。见[状态测试](../../tests/test_genesis_client.py)。
 - **Scoped Isolation、Compensating Transaction & DAG Topological Invalidation**：写操作通过重置前导隔离全局选中集与 `affected_layer`（模拟 DSA 防 State Bleed），`try...finally` 配合矩阵差集执行临时层与单位补偿清理；导出与预处理前按 `.rotated_of`/`.flipped_of` 依赖图拓扑同步从属 Step。
 - **Fail-Closed Pre-Flight Gate & Staging-and-Commit**（[export_sorter.py](../../src/xytd_cam/core/export_sorter.py) / `output_*`）：GBR 前置网络对比、DRL 前置删重孔、缺层/选区越界一律故障闭锁零输出；资料经纯英文临时目录导出后校验搬运至中文目标路径。

@@ -129,6 +129,8 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
             self.assertTrue(need_rows)
             row = need_rows[0]
             self.assertIsInstance(row.check_box, _ToolCheckBox)
+            self.assertTrue(row.check_box.isChecked())
+            QTest.mouseClick(row.check_box, Qt.LeftButton, Qt.NoModifier, QPoint(14, 14))
             self.assertFalse(row.check_box.isChecked())
 
             QTest.mouseClick(row.check_box, Qt.LeftButton, Qt.NoModifier, QPoint(14, 14))

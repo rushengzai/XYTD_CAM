@@ -1185,7 +1185,6 @@ class _PreviewDockService:
             "delete_dup_hole": _PreviewDeleteDupHoleService,
             "drill_big_small": _PreviewDrillBigSmallService,
             "drill_resize": _PreviewDrillResizeService,
-            "drill_analysis": _PreviewDrillAnalysisService,
             "line_check": _PreviewLineCheckService,
             "netlist_compare": _PreviewNetlistCompareService,
             **{name: (lambda a=name: _PreviewCopperScriptService(a)) for name in COPPER_TOOLS},
@@ -1272,7 +1271,7 @@ _PREVIEW_RESIZE_TABLES: Tuple[Tuple[str, Tuple[SlotTool, ...]], ...] = (
 
 
 class _PreviewDrillResizeService:
-    """无 Genesis 环境下的钻孔补整预览服务（0.05 mm 进制向上取整，支持写后复核闭环）。"""
+    """无 Genesis 环境下的钻孔补整预览服务（0.05 mm 就近取整，支持写后复核闭环）。"""
 
     def __init__(self) -> None:
         self._tables = {name: list(tools) for name, tools in _PREVIEW_RESIZE_TABLES}
@@ -1289,6 +1288,8 @@ class _PreviewDrillResizeService:
             ("orig", "edit", "set", "pnl"),
             infos,
             tables,
+            analysis=_PreviewDrillAnalysisService().run(DrillAnalysisRequest("2P43217A0", step or "edit")),
+            snapshot="preview",
         )
 
     def load_tools(self, _job: str, _step: str, layer: str) -> Tuple[SlotTool, ...]:
@@ -1303,7 +1304,7 @@ class _PreviewDrillResizeService:
             if tool is None:
                 continue
             after = compensate_drill_um(tool.drill_size_um)
-            if after == tool.drill_size_um:
+            if tool.shape != "hole" or after <= 0 or after == tool.drill_size_um:
                 continue
             self._tables[pick.layer] = [
                 SlotTool(item.number, item.shape, item.finish_size_um, after)
@@ -1323,7 +1324,7 @@ class _PreviewDrillResizeService:
                 message="所选刀具均已是 0.05 mm 整数倍或没有可补偿的有效孔径（drill_size>0），未做任何改写。",
             )
         message = (
-            f"{request.step}：{len(written)} 层 {len(details)} 把钻孔刀已按 0.05 mm 进制向上补偿"
+            f"{request.step}：{len(written)} 层 {len(details)} 把钻孔刀已按 0.05 mm 就近取整"
             f"（补偿后均为 0.05 mm 整数倍）"
         )
         message += "\n" + "\n".join(details)

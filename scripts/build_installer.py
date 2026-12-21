@@ -66,7 +66,7 @@ ui = (
 modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge', 'char_edit',
-           'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_table', 'drill_big_small', 'drill_resize', 'drill_analysis',
+           'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_table', 'drill_big_small', 'drill_resize', 'drill_analysis', 'drill_clearance',
            'line_check', 'netlist_compare',
            'copper_common', 'copper_writeback', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_smooth', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
