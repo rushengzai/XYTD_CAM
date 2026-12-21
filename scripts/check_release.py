@@ -77,15 +77,27 @@ def check_version_sync(root: Path) -> CheckResult:
     missing = [name for name in artifacts if name not in readme]
     if app_version not in readme:
         missing.append(f"套件版本 {app_version}")
-    missing.extend(f"{tool}={version}" for tool, version in module_versions.items() if version not in readme)
+    rows = {}
+    for line in readme.splitlines():
+        columns = line.split("|")
+        if len(columns) < 6 or columns[0].strip():
+            continue
+        tool = columns[3].strip().strip("`")
+        version = columns[4].strip().strip("*`")
+        if re.fullmatch(r"[a-z][a-z0-9_]*", tool) and version.startswith("V"):
+            rows.setdefault(tool, []).append(version)
+    missing.extend(f"{tool}={version}" for tool, version in module_versions.items() if rows.get(tool) != [version])
+    missing.extend(f"未登记工具 {tool}" for tool in sorted(rows.keys() - module_versions.keys()))
     if missing:
-        return CheckResult("version_sync", False, "README.md 缺失：" + "、".join(missing))
+        return CheckResult("version_sync", False, "README.md 缺项、重复或版本不符：" + "、".join(missing))
     return CheckResult("version_sync", True, f"README.md 与 tokens.py 版本一致（{app_version}）")
 
 
 def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": str(root / "src"), "QT_QPA_PLATFORM": "offscreen"}
-    return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=timeout)
+    # 父进程的 -X utf8 不会自动传给 Python 子进程，统一管道编码以保留中文诊断。
+    env = {**os.environ, "PYTHONPATH": str(root / "src"), "QT_QPA_PLATFORM": "offscreen",
+           "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
 
 
 def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:

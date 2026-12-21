@@ -14,7 +14,7 @@ from typing import Callable, Mapping, Optional, Sequence
 
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_codec import decode_response, encode_request
-from xytd_cam.ui.contracts import TOOL_SPECS
+from xytd_cam.ui.contracts import TOOL_SPECS, OutputDrlContext, OutputDrlRequest
 
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
@@ -25,8 +25,8 @@ class RpcError(RuntimeError):
     _MESSAGES = {
         "runner_missing": "未找到统一执行器 XYTD_Runner.exe，请先执行打包。",
         "no_session": "未检测到运行中的 Genesis 会话。",
-        "timeout": "Genesis 响应超时，请确认 Genesis 中没有未关闭的交互弹窗后重试。",
-        "gateway_busy": "Genesis 当前忙，请先完成或取消当前操作后重试。",
+        "timeout": "Genesis 响应超时，请检查是否存在未关闭的交互弹窗。",
+        "gateway_busy": "Genesis 当前忙，请先检查当前操作。",
         "remote_error": "Genesis 执行工具时发生错误。",
         "protocol_error": "无法交换 Genesis RPC 数据。",
     }
@@ -140,51 +140,67 @@ class GenesisRpcBridge:
             suffix = f"{os.getpid()}_{uuid.uuid4().hex[:8]}.json"
             request = directory / f"req_{suffix}"
             response = directory / f"res_{suffix}"
+            paths = (request, response, request.with_suffix(".json.tmp"), response.with_suffix(".json.tmp"))
+            # 旧响应或尚在写入的同名临时文件都不能算作本次凭证。
+            for path in paths:
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise RpcError("protocol_error", f"无法检查 RPC 交换文件：{exc}") from exc
+                raise RpcError("protocol_error", "RPC 交换文件重名，未发送请求。")
+            created = False
             try:
                 try:
-                    request.write_text(encode_request(tool_id, action, args, kwargs), encoding="utf-8")
+                    text = encode_request(tool_id, action, args, kwargs)
+                    with request.open("x", encoding="utf-8") as stream:
+                        created = True
+                        stream.write(text)
                 except (OSError, ValueError, RecursionError) as exc:
                     raise RpcError("protocol_error", f"无法写入 RPC 请求：{exc}") from exc
                 if timeout is None:
                     timeout = self._query_timeout if action in _QUERY_ACTIONS else self._action_timeout
                 return self._exchange(runner, request, response, timeout, action in _QUERY_ACTIONS)
             finally:
-                for path in (request, response, request.with_suffix(".json.tmp"), response.with_suffix(".json.tmp")):
-                    with suppress(OSError):
-                        path.unlink(missing_ok=True)
+                if created:
+                    for path in paths:
+                        with suppress(OSError):
+                            path.unlink(missing_ok=True)
 
     def _exchange(self, runner: Path, request: Path, response: Path, timeout: float, query: bool) -> object:
         params = f"--rpc {request.as_posix()} {response.as_posix()}"
         dev_src = _dev_src_dir()
         if dev_src is not None:
             params = f"--dev-src {dev_src.as_posix()} {params}"
+        gateway_error = None
         try:
             options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
             status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
-        except subprocess.TimeoutExpired as exc:
-            raise RpcError("timeout", RpcError._MESSAGES["timeout"]) from exc
+            if status != 0:
+                detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
+                gateway_error = RpcError("gateway_busy", detail + (output if query else ""))
+        except subprocess.TimeoutExpired:
+            gateway_error = RpcError("timeout")
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             if isinstance(exc, RuntimeError) and "未检测到运行中的 Genesis 会话" in str(exc):
                 raise RpcError("no_session", str(exc)) from exc
-            raise RpcError("gateway_busy", f"调用 Genesis 失败：{exc}") from exc
+            gateway_error = RpcError("gateway_busy", f"调用 Genesis 失败：{exc}")
 
+        # Runner 先写临时文件再原子发布。Gateway 超时不代表本次动作没有执行完毕。
+        # 只读对应的最终响应一次，不等待、不重发，也不使用其他请求或 .tmp 文件。
         try:
             text = response.read_text(encoding="utf-8")
-        except FileNotFoundError as exc:
-            if status != 0:
-                raise RpcError(
-                    "gateway_busy",
-                    f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}），"
-                    f"请先在 Genesis 中完成或取消当前操作后重试。{output}",
-                ) from exc
-            raise RpcError("protocol_error", "统一执行器未写入 RPC 响应。") from exc
-        except (OSError, ValueError, RecursionError) as exc:
-            raise RpcError("protocol_error", f"无法读取统一执行器的 RPC 响应：{exc}") from exc
-
-        try:
             ok, result, _, message = decode_response(text)
-        except (ValueError, RecursionError) as exc:
-            raise RpcError("protocol_error", f"无法读取统一执行器的 RPC 响应：{exc}") from exc
+        except (OSError, ValueError, RecursionError) as exc:
+            error = gateway_error
+            if error is None or (not isinstance(exc, FileNotFoundError) and error.code != "timeout"):
+                detail = ("统一执行器未写入 RPC 响应。" if isinstance(exc, FileNotFoundError)
+                          else f"无法读取统一执行器的 RPC 响应：{exc}")
+                error = RpcError("protocol_error", detail)
+            if not query:
+                error = RpcError(error.code, f"{error}\n执行结果未确认，操作可能已生效。请先核对 Genesis 现场和输出文件，不要重复执行。")
+            raise error from exc
         if not ok:
             raise RpcError("remote_error", message)
         return result
@@ -209,8 +225,32 @@ class RpcServiceProxy:
         return invoke
 
 
+class _OutputDrlRpcProxy(RpcServiceProxy):
+    """选层与导出分属两次 Runner 调用，保留本窗口最近一次成功加载的矩阵。"""
+
+    _context: Optional[OutputDrlContext] = None
+
+    def __getattr__(self, action):
+        invoke = super().__getattr__(action)
+
+        def with_context(*args, **kwargs):
+            context = self._context
+            request = args[0] if args else kwargs.get("request")
+            if (action == "run" and context is not None and isinstance(request, OutputDrlRequest)
+                    and request.job.strip().casefold() == context.job.strip().casefold()):
+                types = {layer.name: layer.layer_type for layer in context.layers}
+                kwargs["expected_layer_types"] = {name: types.get(name, "") for name in request.layers}
+            result = invoke(*args, **kwargs)
+            if action == "load_context" and isinstance(result, OutputDrlContext):
+                self._context = result
+            return result
+
+        return with_context
+
+
 def create_rpc_service(tool_id: str, bridge: GenesisRpcBridge) -> RpcServiceProxy:
     spec = TOOL_SPECS.get(tool_id)
     if spec is None:
         raise ValueError(f"未知的 RPC 工具：{tool_id}")
-    return RpcServiceProxy(tool_id, bridge, spec.actions)
+    proxy = _OutputDrlRpcProxy if tool_id == "output_drl" else RpcServiceProxy
+    return proxy(tool_id, bridge, spec.actions)

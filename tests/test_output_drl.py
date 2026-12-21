@@ -23,31 +23,85 @@ _DRL = (b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\nT01C0.201\r\n"
         b"DETECT,ON\r\nATC,ON\r\n%\r\nG93X0Y0\r\n"
         b"T01\nX0.000Y1.000\nX1.000Y2.000G85X3.000Y2.000\nM30\r\n")
 _OLD_DRL = _DRL.replace(b"X0.000", b"X4.000")
+_FEATURES = "#P 0 1 r201 P 0 0 N\n#L 1 2 3 2 r201 P 0\n"
+_TABLE = """set ncrepTOOL=(1 1)
+set ncrepSIZE=(201 201)
+set ncrepHITS=(1 1)
+set ncrepSHAPE=(hole slot)
+set ncrepTYPE=(Plate Plate)
+set ncrepFINISH_SIZE=(-1 -1)
+set ncrepSTEP=(.overlay .overlay)
+"""
 
 
 class FakeGenesis(PanelFake):
     def __init__(self):
         self.layers = {"f01", "f02"}
         self.steps = {"pnl", "edit"}
+        self.sr_steps = {}
         self.rotated_steps = {}
+        self.flipped_steps = {}
         self.units = "inch"
         self.work_layer = ""
         self.calls = Mock()
         self.failure = ""
+        self.profile = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="250", gPROF_LIMITSymax="300")
+        self.features = _FEATURES
+        self.table = _TABLE
+        self.output = _DRL
+        self.nc = ""
+
+    def do_info_text(self, args, units="mm"):
+        self.calls.do_info_text(args, units=units)
+        if units != "mm" or not args.endswith(" -d FEATURES"):
+            raise AssertionError(args)
+        layer = args.split()[3].split("/")[-1]
+        return f"### Layer - {layer} features data ###\n{self.features}"
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
         _, _, _, entity, _, field = args.split()[:6]
         if field == "STEPS_LIST":
             return {"gSTEPS_LIST": sorted(self.steps)}
+        if field == "PROF_LIMITS":
+            return self.profile
         if field == "ROW":
             return {"gROWname": sorted(self.layers), "gROWcontext": ["board", "misc"],
                     "gROWlayer_type": ["drill"] * len(self.layers), "gROWside": ["none"]}
+        step = entity.rsplit("/", 1)[-1]
         if field == "SR":
-            return {"gSRstep": list(self.rotated_steps) if entity.endswith("/pnl") else []}
+            return {"gSRstep": list(self.sr_steps.get(step, ()))}
         if field == "ATTR":
-            return {"gATTRname": ".rotated_of", "gATTRval": self.rotated_steps.get(entity.rsplit("/", 1)[-1], "")}
+            if step in self.rotated_steps:
+                return {"gATTRname": ".rotated_of", "gATTRval": self.rotated_steps[step]}
+            if step in self.flipped_steps:
+                return {"gATTRname": [".flipped_of"], "gATTRval": [self.flipped_steps[step]]}
+            return {"gATTRname": [], "gATTRval": []}
         raise AssertionError(args)
+
+    def drill_events(self):
+        """按实际命令还原每次清孔的对象，以及同步和展平的先后顺序。"""
+        job = step = None
+        affected = set()
+        events = []
+        for item in self.calls.com.call_args_list:
+            command, params = item.args[0], item.kwargs
+            if command == "open_entity":
+                job, step = params["job"], params["name"]
+                affected.clear()
+            elif command == "affected_layer":
+                layers = self.layers if params["mode"] == "all" else {params["name"]}
+                if params["affected"] == "yes":
+                    affected.update(layers)
+                else:
+                    affected.difference_update(layers)
+            elif command == "chklist_run":
+                events.append((command, job, step, tuple(sorted(affected))))
+            elif command == "update_dependent_step":
+                events.append((command, params["job"], params["step"]))
+            elif command == "flatten_layer":
+                events.append((command, job, step, params["source_layer"]))
+        return events
 
     def com(self, command, **params):
         self.calls.com(command, **params)
@@ -67,14 +121,20 @@ class FakeGenesis(PanelFake):
             self.layers.add(params["layer"])
         elif command == "delete_layer":
             self.layers.remove(params["layer"])
+        elif command == "ncset_cur":
+            self.nc = " ".join(params[key] for key in ("job", "step", "layer", "ncset"))
+        elif command == "ncd_get_current":
+            return "0", self.nc
+        elif command == "ncd_tools_table":
+            Path(params["path"]).write_text(self.table, encoding="ascii")
         elif command == "ncd_ncf_export":
             path = Path(params["dir"])
-            (path / params["name"]).write_bytes(_DRL)
+            (path / params["name"]).write_bytes(self.output)
             (path / "output.log").touch()
         return "0", ""
 
 
-class OutputDrlTests(unittest.TestCase):
+class OutputDrlCase(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
@@ -113,6 +173,99 @@ class OutputDrlTests(unittest.TestCase):
         for item in self.genesis.calls.com.call_args_list:
             if item.args[0] == "ncd_ncf_export":
                 self.assertFalse(Path(item.kwargs["dir"]).exists())
+
+
+class OutputDrlTests(OutputDrlCase):
+    def test_valid_excellon_with_wrong_content_cannot_replace_a_batch(self):
+        hole = b"X0.000Y1.000\n"
+        corrupt = (_DRL.replace(hole, hole * 2), _DRL.replace(hole, b""),
+                   _DRL.replace(b"0.201", b"1.201"), _DRL.replace(b"Y1.000", b"Y1.001"),
+                   _DRL.replace(b"G85X3.000", b"G85X3.001"))
+        com = self.genesis.com
+
+        def damage(command, **params):
+            reply = com(command, **params)
+            if command == "ncd_ncf_export" and " F02" in params["name"]:
+                (Path(params["dir"]) / params["name"]).write_bytes(payload)
+            return reply
+
+        for payload in corrupt:
+            with self.subTest(payload=payload), patch.object(self.genesis, "com", side_effect=damage):
+                request, previous = next(self._delivery_cases())
+                result = self.service.run(request)
+                self._assert_no_delivery(result, request, previous)
+                self.assertIn("f02", result.message)
+                self.assertIn("核验", result.message)
+                self.assertIn("未回滚", result.message)
+
+    def test_nonzero_or_uncertain_profile_stops_before_dedup(self):
+        original = self.genesis.profile
+        for limits in ({}, dict(original, gPROF_LIMITSxmax="NaN"), dict(original, gPROF_LIMITSymax="0"),
+                       dict(original, gPROF_LIMITSxmin="-0.001"), dict(original, gPROF_LIMITSymin="1")):
+            with self.subTest(limits=limits):
+                self.genesis.profile = limits
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn("未核验", result.message)
+                self.genesis.calls.com.assert_not_called()
+
+    def test_changed_profile_after_sync_cannot_use_preflight_dimensions(self):
+        self.genesis.rotated_steps = {"pnl-90": "pnl"}
+        self.genesis.steps.add("pnl-90")
+        com = self.genesis.com
+
+        def change(command, **params):
+            if command == "update_dependent_step":
+                self.genesis.profile["gPROF_LIMITSxmax"] = "251"
+            return com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=change):
+            result = self.service.run(replace(self.request, step="pnl-90", mirror=True))
+        self.assertFalse(result.ok)
+        self.assertIn("边界已变化", result.message)
+        self.assertIn("未回滚", result.message)
+        self.assertNotIn("create_layer", [c.args[0] for c in self.genesis.calls.com.call_args_list])
+
+    def test_nc_reports_must_belong_to_current_export_and_be_fresh(self):
+        com = self.genesis.com
+
+        def disrupt(command, **params):
+            if command == "ncd_tools_table":
+                if case == "missing":
+                    return "0", ""
+                if case == "error":
+                    return "19", "report error"
+                if case == "switch after table":
+                    self.genesis.nc = "JobB pnl f01_ f01_"
+            reply = com(command, **params)
+            if command == "ncd_ncf_export":
+                if case == "stale":
+                    (Path(params["dir"]) / "xytd_nc_0.txt").write_text(_TABLE, encoding="ascii")
+                if case == "switch after export":
+                    self.genesis.nc = "JobX pnl f01_ f01_+1"
+            return reply
+
+        for case in ("missing", "stale", "error", "switch after export", "switch after table"):
+            with self.subTest(case=case), patch.object(self.genesis, "com", side_effect=disrupt):
+                request, previous = next(self._delivery_cases())
+                self.genesis.units = "mm"
+                result = self.service.run(request)
+                self._assert_no_delivery(result, request, previous)
+                self.assertIn("未核验", result.message)
+                self.assertEqual(self.genesis.units, "mm")
+                self.assertEqual(self.genesis.calls.mock_calls[-1], call.von())
+                self.assertEqual(sum(c.args[0] == "ncd_ncf_export" for c in self.genesis.calls.com.call_args_list), 1)
+                if case == "stale":
+                    self.assertNotIn("ncd_tools_table", [c.args[0] for c in self.genesis.calls.com.call_args_list])
+
+    def test_unavailable_or_unsupported_source_is_not_delivered(self):
+        for features in ("", "#T 0 1 canned_57", "#P 0 1 r201 P 0 0 N ;.drill_first_last=last\n#L 1 2 3 2 r201 P 0"):
+            with self.subTest(features=features):
+                request, previous = next(self._delivery_cases())
+                self.genesis.features = features
+                result = self.service.run(request)
+                self._assert_no_delivery(result, request, previous)
+                self.assertIn("未核验", result.message)
 
     def test_staged_drl_routes_by_request_scale_even_without_filename_marker(self):
         job = "2S43556A0"
@@ -190,20 +343,25 @@ class OutputDrlTests(unittest.TestCase):
         expected = [
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call.aux("set_group", group="0"), call.com("get_units"),
-            call.com("get_work_layer"), matrix_read,
+            call.com("get_work_layer"), call.do_info("-t step -e JobX/pnl -d PROF_LIMITS", units="mm"), matrix_read,
             call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
             call.com("create_layer", ins_layer="", layer="f01_", context="misc", polarity="positive", type="signal"),
             call.com("matrix_layer_type", layer="f01_", type="drill", matrix="matrix", job="JobX"),
             call.com("flatten_layer", target_layer="f01_", source_layer="f01"),
             call.com("display_layer", number=1, name="f01_", display="yes"), call.com("work_layer", name="f01_"),
+            call.do_info_text("-t layer -e JobX/pnl/f01_ -d FEATURES", units="mm"),
             call.com("ncset_cur", ncset="", layer="f01_", step="pnl", job="JobX"),
             call.com("ncset_cur", ncset="f01_", layer="f01_", step="pnl", job="JobX"),
+            call.com("ncd_get_current"),
             call.com("ncd_set_machine", thickness=0, machine="lt_excellon"), call.com("ncset_units", units="mm"),
             call.com("ncd_auto_all", create_drill="no"),
             call.com("ncd_register", xscale="1.0000", yorigin=0, yoff=0, yscale_o=0, xorigin=0, xoff=0,
                      yscale="1.0000", version=1, mirror="no", angle=0, xscale_o=0),
             call.com("ncd_cre_drill"),
             call.com("ncd_ncf_export", stage=1, name="JOBX F01_.DRL", dir=staging.as_posix(), split=1),
+            call.com("ncd_get_current"),
+            call.com("ncd_tools_table", stage=1, split=1, path=(staging / "xytd_nc_0.txt").as_posix()),
+            call.com("ncd_get_current"),
             call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
             call.com("get_work_layer"), call.com("delete_layer", layer="f01_"), matrix_read, call.von(),
         ]
@@ -213,9 +371,16 @@ class OutputDrlTests(unittest.TestCase):
 
     def test_syncs_rotated_step_before_opening_panel_and_flattening_drill_layer(self):
         self.genesis.steps.add("edit_rot10")
+        self.genesis.sr_steps["pnl"] = ("edit_rot10",)
         self.genesis.rotated_steps["edit_rot10"] = "edit"
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "edit", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("update_dependent_step", "JobX", "edit_rot10"),
+            ("flatten_layer", "JobX", "pnl", "f01"),
+        ])
         commands = self.genesis.calls.com.call_args_list
         sync = call("update_dependent_step", job="JobX", step="edit_rot10")
         self.assertEqual(commands.count(sync), 1)
@@ -223,8 +388,132 @@ class OutputDrlTests(unittest.TestCase):
         self.assertEqual(commands[idx + 1], call("open_entity", name="pnl", type="step", iconic="no", job="JobX"))
         self.assertLess(idx, commands.index(call("flatten_layer", target_layer="f01_", source_layer="f01")))
 
+    def test_dedup_follows_related_writable_source_once_before_dependent_sync(self):
+        for children, rotated, flipped, sync in (
+            (("pcs-2",), {}, {}, ()),
+            (("rotated",), {"rotated": "pcs-2"}, {}, ("rotated",)),
+            (("edit-90",), {"edit-90": "pcs-2"}, {}, ("edit-90",)),
+            (("flipped",), {}, {"flipped": "pcs-2"}, ("flipped",)),
+            (("outer",), {"inner": "pcs-2"}, {"outer": "inner"}, ("inner", "outer")),
+            (("left", "right"), {"left": "pcs-2"}, {"right": "pcs-2"}, ("left", "right")),
+        ):
+            with self.subTest(children=children):
+                self.genesis.calls.reset_mock()
+                self.genesis.steps = {"pnl", "edit", "pcs-2", *rotated, *flipped}
+                self.genesis.sr_steps["pnl"] = children
+                self.genesis.rotated_steps = rotated
+                self.genesis.flipped_steps = flipped
+                result = self.service.run(replace(self.request, output_dir=str(self.target / children[0])))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.genesis.drill_events(), [
+                    ("chklist_run", "JobX", "pcs-2", ("f01",)),
+                    ("chklist_run", "JobX", "pnl", ("f01",)),
+                    *(("update_dependent_step", "JobX", name) for name in sync),
+                    ("flatten_layer", "JobX", "pnl", "f01"),
+                ])
+                self.assertEqual(self.genesis.layers, {"f01", "f02"})
+
+    def test_dedup_mixed_panel_cleans_all_unique_related_sources_in_sr_order(self):
+        self.genesis.steps = {"pnl", "edit", "pcs", "pcs-2", "left", "right"}
+        self.genesis.sr_steps["pnl"] = ("left", "edit", "right", "pcs-2")
+        self.genesis.rotated_steps["left"] = "pcs-2"
+        self.genesis.flipped_steps["right"] = "pcs-2"
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "pcs-2", ("f01",)),
+            ("chklist_run", "JobX", "edit", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("update_dependent_step", "JobX", "left"),
+            ("update_dependent_step", "JobX", "right"),
+            ("flatten_layer", "JobX", "pnl", "f01"),
+        ])
+
+    def test_dedup_dependent_export_follows_source_panel_sr_and_syncs_inner_first(self):
+        self.genesis.steps = {"pnl-90", "pnl", "edit", "rotated", "pcs-2"}
+        self.genesis.sr_steps["pnl"] = ("rotated",)
+        self.genesis.rotated_steps = {"pnl-90": "pnl", "rotated": "pcs-2"}
+        result = self.service.run(replace(self.request, step="pnl-90"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "pcs-2", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("update_dependent_step", "JobX", "rotated"),
+            ("update_dependent_step", "JobX", "pnl-90"),
+            ("flatten_layer", "JobX", "pnl-90", "f01"),
+        ])
+
+    def test_dedup_ignores_stale_sr_of_dependent_export(self):
+        self.genesis.steps = {"pnl-90", "pnl", "edit", "pcs-2"}
+        self.genesis.sr_steps = {"pnl-90": ("edit",), "pnl": ("pcs-2",)}
+        self.genesis.rotated_steps["pnl-90"] = "pnl"
+        result = self.service.run(replace(self.request, step="pnl-90"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "pcs-2", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("update_dependent_step", "JobX", "pnl-90"),
+            ("flatten_layer", "JobX", "pnl-90", "f01"),
+        ])
+
+    def test_dedup_uses_actual_source_and_panel_names_with_custom_aliases(self):
+        config = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "edit": ["unit"], "pnl": ["board"]})
+        self.genesis.steps = {"UNIT", "Unit-2", "Unit_90", "BOARD", "Board-2"}
+        self.genesis.sr_steps = {"Board-2": ("BOARD",), "BOARD": ("Unit_90",)}
+        self.genesis.rotated_steps["Unit_90"] = "unit-2"
+        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config):
+            result = self.service.run(replace(self.request, step="Board-2"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "Unit-2", ("f01",)),
+            ("chklist_run", "JobX", "BOARD", ("f01",)),
+            ("chklist_run", "JobX", "Board-2", ("f01",)),
+            ("update_dependent_step", "JobX", "Unit_90"),
+            ("flatten_layer", "JobX", "Board-2", "f01"),
+        ])
+
+    def test_dependent_export_does_not_edit_an_independent_main_panel_or_piece(self):
+        self.genesis.steps = {"pnl", "pnl-2", "pnl-90", "edit", "pcs-2"}
+        self.genesis.sr_steps["pnl-2"] = ("pcs-2",)
+        self.genesis.rotated_steps["pnl-90"] = "pnl-2"
+        result = self.service.run(replace(self.request, step="pnl-90"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "pcs-2", ("f01",)),
+            ("chklist_run", "JobX", "pnl-2", ("f01",)),
+            ("update_dependent_step", "JobX", "pnl-90"),
+            ("flatten_layer", "JobX", "pnl-90", "f01"),
+        ])
+
+    def test_unconfigured_dependent_source_takes_precedence_over_unrelated_edit(self):
+        self.genesis.steps = {"pnl", "edit", "edit-90", "real", "rotate"}
+        self.genesis.sr_steps["pnl"] = ("edit-90", "rotate")
+        self.genesis.rotated_steps = {"edit-90": "real", "rotate": "real"}
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "real", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("update_dependent_step", "JobX", "edit-90"),
+            ("update_dependent_step", "JobX", "rotate"),
+            ("flatten_layer", "JobX", "pnl", "f01"),
+        ])
+
+    def test_dependent_single_piece_clears_only_its_unconfigured_source(self):
+        self.genesis.steps.update(("edit-90", "real"))
+        self.genesis.rotated_steps = {"edit-90": "real"}
+        result = self.service.run(replace(self.request, step="edit-90"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "real", ("f01",)),
+            ("update_dependent_step", "JobX", "edit-90"),
+            ("flatten_layer", "JobX", "edit-90", "f01"),
+        ])
+
     def test_multilayer_scale_mirror_angle_and_snapshot(self):
         self.genesis.units = "mm"
+        # 先涨缩，再顺时针 270° 并镜像 X，相当于交换涨缩后的两轴。
+        self.genesis.features = "#P 1 0 r201 P 0 0 N\n#L 1.9998 .9997 1.9998 2.9991 r201 P 0\n"
         self.target.mkdir()
         (self.target / "unchanged.drl").touch()
         request = replace(self.request, layers=("f01", "f02"), x_scale=1.0001, y_scale=1.0003, angle=270, mirror=True)
@@ -246,9 +535,14 @@ class OutputDrlTests(unittest.TestCase):
         transport = FakeTransport(self.genesis.layers)
         client = GenesisClient(transport)
         send = transport.send_line
+        self.genesis.features = _FEATURES.replace(" 2 ", " 1.9994 ")
 
         def emit_drl(line):
             send(line)
+            if line == "@%#%@COM ncd_get_current":
+                transport.replies[-1] = f"{job} pnl f01_ f01_"
+            if line.startswith("@%#%@COM ncd_tools_table,"):
+                Path(line.split("path=")[1]).write_text(_TABLE, encoding="ascii")
             if line.startswith("@%#%@COM ncd_ncf_export,"):
                 params = dict(pair.split("=", 1) for pair in line.split(",")[1:])
                 (Path(params["dir"]) / params["name"]).write_bytes(_DRL)
@@ -256,6 +550,7 @@ class OutputDrlTests(unittest.TestCase):
         job = "2S42931A0-S"
         request = replace(self.request, job=job, x_scale=1.00001, y_scale=1.0003, auto_sort=True)
         with patch.object(client, "do_info", self.genesis.do_info), \
+                patch.object(client, "do_info_text", self.genesis.do_info_text), \
                 patch.object(transport, "send_line", side_effect=emit_drl):
             result = OutputDrlService(client).run(request)
         self.assertTrue(result.ok, result.message)
@@ -271,6 +566,9 @@ class OutputDrlTests(unittest.TestCase):
         # 程序调用可多于五位。0.998085 直接换算万分比会得到 -19.1，与 NC 注册值不符。
         for x_scale, nc_scale, suffix in ((0.998085, "0.99808", "X-19.2"), (0.00001, "0.00001", "X-9999.9")):
             with self.subTest(x_scale=x_scale):
+                self.genesis.features = _FEATURES.replace("1 2 3 2", "100 2 200 2")
+                ends = b"X99.808Y2.000G85X199.616" if nc_scale == "0.99808" else b"X0.001Y2.000G85X0.002"
+                self.genesis.output = _DRL.replace(b"X1.000Y2.000G85X3.000", ends)
                 self.genesis.calls.com.reset_mock()
                 result = self.service.run(replace(self.request, x_scale=x_scale, y_scale=0.99999))
                 self.assertTrue(result.ok, result.message)
@@ -399,19 +697,47 @@ class OutputDrlTests(unittest.TestCase):
                 self.assertFalse(self.target.exists())
 
     def test_related_tree_is_resolved_once_and_read_failure_stops_before_dedup(self):
-        with patch.object(self.genesis, "list_related_steps", side_effect=RuntimeError("SR 19")) as read:
-            result = self.service.run(self.request)
-            self.assertFalse(result.ok)
-            self.assertIn("SR 19", result.message)
-            self.genesis.calls.com.assert_not_called()
-            read.assert_called_once_with("JobX", "pnl")
         self.genesis.steps.add("pcs-2")
-        with patch.object(self.genesis, "list_related_steps", return_value=("pnl", "pcs-2")) as read:
-            result = self.service.run(self.request)
-            self.assertTrue(result.ok, result.message)
-            read.assert_called_once_with("JobX", "pnl")
-            self.assertIn("pcs-2：f01 已删除重孔", result.message)
-            self.assertNotIn("edit：", result.message)
+        self.genesis.sr_steps["pnl"] = ("pcs-2", "pcs-2")
+        read = self.genesis.do_info
+        for query in ("-t step -e JobX/pnl -d SR", "-t step -e JobX/pcs-2 -d ATTR"):
+            def fail_read(args, units="mm"):
+                if args == query:
+                    raise RuntimeError(f"{query} 19")
+                return read(args, units=units)
+
+            with self.subTest(query=query), patch.object(self.genesis, "do_info", side_effect=fail_read) as info:
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn(f"{query} 19", result.message)
+                self.genesis.calls.com.assert_not_called()
+                self.assertEqual(info.call_args_list.count(call(query, units="mm")), 1)
+        self.genesis.calls.reset_mock()
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        queries = [item.args[0] for item in self.genesis.calls.do_info.call_args_list
+                   if item.args[0].startswith("-t step ")]
+        self.assertCountEqual(queries, [f"-t step -e JobX/{step} -d {field}"
+                                        for step in ("pnl", "pcs-2") for field in ("SR", "ATTR")]
+                              + ["-t step -e JobX/pnl -d PROF_LIMITS"] * 2)
+        self.assertIn("pcs-2：f01 已删除重孔", result.message)
+        self.assertNotIn("edit：", result.message)
+
+    def test_sr_and_mixed_dependency_cycles_stop_before_writing(self):
+        self.genesis.steps.add("set")
+        self.target.mkdir()
+        previous = self.target / "JOBX F01_.DRL"
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed):
+                previous.write_bytes(_OLD_DRL)
+                self.genesis.calls.reset_mock()
+                self.genesis.sr_steps = {"pnl": ("set",)}
+                self.genesis.rotated_steps = {"set": "pnl"} if mixed else {}
+                if not mixed:
+                    self.genesis.sr_steps["set"] = ("pnl",)
+                result = self.service.run(self.request)
+                self._assert_no_delivery(result, self.request, previous)
+                self.genesis.calls.com.assert_not_called()
 
     def test_newly_occupied_temp_is_never_claimed_or_deleted(self):
         def concurrent_change(*args, **kwargs):
@@ -495,10 +821,10 @@ class OutputDrlTests(unittest.TestCase):
         self.genesis.units = "mm"
         read = self.genesis.list_layers
 
-        def busy_file(job):
+        def busy_file(job, **kwargs):
             if call("delete_layer", layer="f01_") in self.genesis.calls.com.call_args_list:
                 raise PermissionError("info file busy")
-            return read(job)
+            return read(job, **kwargs)
 
         for request, previous in self._delivery_cases():
             with self.subTest(target=request.output_dir), patch.object(self.genesis, "list_layers", side_effect=busy_file):
@@ -652,6 +978,19 @@ class OutputDrlTests(unittest.TestCase):
         first, second = self.target / "JOBX F01_.DRL", self.target / "JOBX F02_.DRL"
         first.write_bytes(_OLD_DRL)
         sample = sample_drl()
+        # 两个独立原径在三位毫米成品中均显示 0.254，由同次报告区分刀号。
+        self.genesis.features = ("#P 50.8 25.4 r254 P 0 0 N ;.drill_first_last=last\n"
+                                 "#L -25.400254 50.8 76.200254 101.6 r254 P 0\n"
+                                 "#P 25.4 -25.4 r254.1 P 0 0 N ;.drill_first_last=last\n"
+                                 "#P 12.7 0 r254 P 0 0 N\n")
+        self.genesis.table = """set ncrepTOOL=(1 1 2)
+set ncrepSIZE=(254 254 254.1)
+set ncrepHITS=(2 1 1)
+set ncrepSHAPE=(hole slot hole)
+set ncrepTYPE=(Plate Plate Plate)
+set ncrepFINISH_SIZE=(-1 -1 -1)
+set ncrepSTEP=(.overlay .overlay .overlay)
+"""
         payloads = {first.name: sample, second.name: sample[:-5]}
         com = self.genesis.com
 
@@ -903,30 +1242,39 @@ class OutputDrlTests(unittest.TestCase):
                 self.assertEqual(opened, dedup + [step])
                 self.assertEqual(result.message.splitlines()[1:], [f"{name}：f01 已删除重孔" for name in dedup])
 
-    def test_dedup_prefers_related_single_piece_and_falls_back_on_missing_or_failed_tree(self):
+    def test_dedup_prefers_related_single_piece_and_falls_back_on_empty_tree(self):
         self.genesis.steps = {"edit", "pcs-2", "pnl"}
-        for related, error, expected in (
-            (("pnl", "pcs-2"), None, "pcs-2"), (("pnl",), None, "edit"), (None, RuntimeError("SR 失败"), "edit"),
-        ):
-            with self.subTest(related=related, error=error), patch.object(
-                self.genesis, "list_related_steps", return_value=related, side_effect=error,
-            ) as list_related:
-                notes, failure = self.service._dedup_before_output(
-                    "JobX", tuple(sorted(self.genesis.steps)), ("f01",), current_step="pnl",
-                )
-                list_related.assert_called_once_with("JobX", "pnl")
-                self.assertEqual(failure, "")
-                self.assertEqual(notes, [f"{expected}：f01 已删除重孔", "pnl：f01 已删除重孔"])
+        for children, expected in ((("pcs-2",), "pcs-2"), ((), "edit")):
+            with self.subTest(children=children):
+                self.genesis.calls.reset_mock()
+                self.genesis.sr_steps["pnl"] = children
+                result = self.service.run(replace(self.request, output_dir=str(self.target / expected)))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.message.splitlines()[1:], [f"{expected}：f01 已删除重孔", "pnl：f01 已删除重孔"])
+                self.assertEqual(self.genesis.drill_events(), [
+                    ("chklist_run", "JobX", expected, ("f01",)),
+                    ("chklist_run", "JobX", "pnl", ("f01",)),
+                    ("flatten_layer", "JobX", "pnl", "f01"),
+                ])
 
     def test_dedup_preflight_reads_matrix_once_and_delegates_step_opening(self):
-        with patch.object(self.genesis, "list_layers", wraps=self.genesis.list_layers) as list_layers, \
+        self.genesis.steps = {"EDIT", "PNL"}
+        matrix = (LayerMeta("f01", "board", "drill"), LayerMeta("gko", "board", "document"))
+        request = replace(self.request, step="PNL", layers=("f01", "gko"))
+
+        def before_sync(*args, **kwargs):
+            list_layers.assert_called_once_with("JobX", strict_types=True)
+            open_step.assert_not_called()
+
+        with patch.object(self.genesis, "list_layers", return_value=matrix) as list_layers, \
                 patch.object(self.genesis, "open_step") as open_step, \
+                patch.object(self.genesis, "sync_dependent_steps", side_effect=before_sync) as sync, \
                 patch("xytd_cam.modules.output_drl.DeleteDupHoleService") as service_type:
             service_type.return_value.run.return_value.ok = True
-            _, error = self.service._dedup_before_output("JobX", ("EDIT", "PNL"), ("f01", "gko"))
-        self.assertEqual(error, "")
-        list_layers.assert_called_once_with("JobX")
-        open_step.assert_not_called()
+            result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        sync.assert_called_once_with("JobX", "PNL", dependent_steps=())
+        open_step.assert_called_once_with("JobX", "PNL")
         self.assertEqual(service_type.return_value.run.call_args_list, [
             call(DeleteDupHoleRequest("JobX", "EDIT", ("f01",))),
             call(DeleteDupHoleRequest("JobX", "PNL", ("f01",))),

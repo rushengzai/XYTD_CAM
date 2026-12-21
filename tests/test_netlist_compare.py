@@ -9,7 +9,7 @@ else:
     from fakes import isolate_step_naming
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.step_naming import PRESET_NET_PCS, StepNamingConfig
+from xytd_cam.core.step_naming import PRESET_CUSTOM, PRESET_NET_PCS, StepNamingConfig
 from xytd_cam.modules.netlist_compare import NetlistCompareService, compare_params
 from xytd_cam.ui.contracts import LayerMeta, NetlistCompareRequest
 
@@ -121,6 +121,30 @@ class NetlistCompareCommandTests(unittest.TestCase):
                     self.assertFalse(result.ok)
                     self.assertIn("期望名称：" + "、".join(missing), result.message)
         self.assertEqual(self._names(), [])
+
+    def test_custom_alias_cannot_compare_pcs_to_itself(self):
+        self.genesis.steps = ("PCS", "set")
+        # 自定义原稿独占 pcs，禁止单片回退到同一 Step。
+        config = StepNamingConfig(PRESET_CUSTOM, orig=("pcs",), edit=("unit",))
+        with patch("xytd_cam.modules.netlist_compare.load_step_naming_config", return_value=config):
+            ctx = self.service.load_context()
+            result = self.service.run(NetlistCompareRequest("2p43217a0"))
+        self.assertFalse(ctx.ready)
+        self.assertFalse(result.ok)
+        self.assertEqual((ctx.orig_step, ctx.edit_step, ctx.missing_steps), ("PCS", "", ("unit",)))
+        self.assertIn("缺少", result.message)
+        self.assertIn("unit", result.message)
+        self.genesis.calls.com.assert_not_called()
+
+    def test_run_rechecks_aliases_after_valid_context(self):
+        self.genesis.steps = ("net", "pcs")
+        self.assertTrue(self.service.load_context().ready)
+        conflict = StepNamingConfig(PRESET_CUSTOM, orig=("pcs",), edit=("PCS",))
+        with patch("xytd_cam.modules.netlist_compare.load_step_naming_config", return_value=conflict):
+            result = self.service.run(NetlistCompareRequest("2p43217a0"))
+        self.assertFalse(result.ok)
+        self.assertIn("同一", result.message)
+        self.genesis.calls.com.assert_not_called()
 
     def test_compare_params_all_fixed_and_job_substituted(self):
         result = self.service.run(NetlistCompareRequest("2p43217a0"))

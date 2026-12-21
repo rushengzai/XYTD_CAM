@@ -9,14 +9,14 @@ import os
 import re
 import shutil
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from uuid import uuid4
 
 from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
-from xytd_cam.modules.origin_common import copper_layers, live_editor
+from xytd_cam.modules.origin_common import copper_layers, live_editor, require_active
 from .line_analysis import Inspection, LIMIT, timed
 from .line_geometry import Finding, TOL
 from xytd_cam.ui.contracts import (
@@ -429,6 +429,13 @@ def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
     return None
 
 
+@dataclass
+class _ChecklistRun:
+    opened: bool = False
+    started: bool = False
+    created: Set[LayerMeta] = field(default_factory=set)
+
+
 class LineCheckService(StepService):
     def __init__(self, client, job=None, step=None, *, origin=False):
         super().__init__(client, job, step)
@@ -547,17 +554,17 @@ class LineCheckService(StepService):
             logger.exception("读取线宽线距检查上下文失败")
             return LineCheckResult(False, step, layers=layers, message=f"线宽线距检查失败：{exc}")
 
-        before = {layer.name.lower() for layer in matrix_layers}
+        execution = _ChecklistRun()
         raw = threshold = ""
         try:
-            raw, threshold = self._run_checklist(check, stamp)
+            raw, threshold = self._run_checklist(check, stamp, execution)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("Genesis 检查表执行失败")
             check.errors.append(f"Genesis 检查失败：{exc}")
         finally:
             stats["valid_snapshots"] = len(check.dfm)
             with timed(stats, "cleanup"):
-                check.errors.extend(self._cleanup(job, before, stamp, layers, keep_results=bool(check.dfm)))
+                check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=bool(check.dfm)))
         check.calculate(vias)
         result = check.result(dict(SPACING_CATEGORY_KEYS), threshold, _clip(raw))
         if not result.findings and not check.boards.keys() & set(layers):
@@ -752,14 +759,20 @@ class LineCheckService(StepService):
         finally:
             self._cleanup_probe_files(stamp)
 
-    def close_results(self, job: str = "", step: str = "") -> None:
+    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True) -> None:
         try:
             job, step = job.strip(), step.strip()
-            if job and step:
+            if job or step:
+                # 关窗任务异步到达，不能把操作员切到旧工单，或清除新编辑页的选择。
+                require_active(self._client, job, step)
                 self._client.open_step(job, step)
+                require_active(self._client, job, step)
             with self._vof_scope():
                 self._close_checklist_results("close")
-                self._clear_markers()
+                if clear_markers:
+                    if job and step:
+                        require_active(self._client, job, step)
+                    self._clear_markers()
         except Exception:
             logger.warning("卸载线宽线距结果失败", exc_info=True)
 
@@ -792,16 +805,17 @@ class LineCheckService(StepService):
         self._try_com("clear_highlight")
         self._try_com("sel_clear_feat")
 
-    def _run_checklist(self, check, stamp):
+    def _run_checklist(self, check, stamp, execution: _ChecklistRun):
         com = self._client.checked_com
         layers, notes = check.selected, check.notes
         area = "global" if check.no_profile else "profile"
         with self._client.working_units("mm", check.errors):
             com("chklist_single", show="no", action=CHECKLIST)
+            execution.opened = True
             com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
             spacing_um = DEFAULT_SPACING_UM
             com("chklist_cupd", params=build_params(layers, spacing_um), mode="regular", nact="1", chklist=CHECKLIST)
-            answer, catalog = self._run_spacing_check(stamp, area, spacing_um, check.stats)
+            answer, catalog = self._run_spacing_check(stamp, area, spacing_um, check, execution)
             spacing_zero = self._spacing_counts_are_zero(catalog)
             if spacing_zero and any(not b.copper.is_empty for name, b in check.boards.items() if name in layers):
                 self._client.vof()
@@ -820,16 +834,37 @@ class LineCheckService(StepService):
                 else:
                     spacing_um = EXPANDED_SPACING_UM
                     notes.append("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
-                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area, spacing_um, check.stats)
+                    answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area, spacing_um, check, execution)
             with timed(check.stats, "snapshots"):
                 self._read_results(check, stamp, catalog)
         return answer, f"{int(spacing_um) / 1000:.3f}"
 
-    def _run_spacing_check(self, stamp: str, area: str, spacing_um: str, stats: dict) -> Tuple[str, str]:
-        current = stats[f"dfm_{spacing_um}um"] = {"area": area}
+    def _run_spacing_check(self, stamp: str, area: str, spacing_um: str, check: Inspection,
+                           execution: _ChecklistRun) -> Tuple[str, str]:
+        # 只认本次 chklist_run 前后新增的层。首轮产生的同名层可供复测使用。
+        expected = {name.casefold() + "+++" for name in check.selected}
+        matrix = self._client.list_layers(check.job)
+        if not set(check.selected).issubset(line_layers(matrix)):
+            raise RuntimeError("线路层在检查准备期间发生变化，请刷新。")
+        execution.created.intersection_update(matrix)
+        before = {layer.name.casefold() for layer in matrix}
+        occupied = [layer.name for layer in matrix
+                    if layer.name.casefold() in expected and layer not in execution.created]
+        if occupied:
+            raise RuntimeError("临时层已被占用，保留原层并停止 DFM：" + "、".join(sorted(occupied)))
+        current = check.stats[f"dfm_{spacing_um}um"] = {"area": area}
         with timed(current, "chklist_run"):
+            execution.started = True
             status, answer = self._client.com("chklist_run", chklist=CHECKLIST, nact="1", area=area)
         current["status"] = status
+        try:
+            after = self._client.list_layers(check.job)
+            execution.created.intersection_update(after)
+            candidates = expected - before
+            execution.created.update(layer for layer in after if layer.name.casefold() in candidates)
+        except (OSError, RuntimeError, ValueError) as exc:
+            execution.created.clear()
+            check.errors.append(f"无法核实 DFM 新增临时层，需人工检查：{exc}")
         if status != "0":
             detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
             raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
@@ -1072,21 +1107,24 @@ class LineCheckService(StepService):
         layer, data = best
         return data.min_mm_text, data.min_symbol, data.min_count, layer, data.x_mm, data.y_mm, data.span_mm
 
-    def _cleanup(self, job: str, before: Set[str], stamp: str, layers: Sequence[str],
+    def _cleanup(self, job: str, step: str, stamp: str, execution: _ChecklistRun,
                  keep_results: bool = False) -> List[str]:
         """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
         client = self._client
         self._cleanup_probe_files(stamp)
-        self._close_checklist_results("hide" if keep_results else "close")
-        expected = {name.lower() + "+++" for name in layers} - before
+        if execution.started:
+            self._close_checklist_results("hide" if keep_results else "close")
+        elif execution.opened:
+            self._try_com("chklist_close", mode="hide", chklist=CHECKLIST)
+        if not execution.created:
+            return []
         try:
-            after = [layer.name for layer in client.list_layers(job)]
-            created = [name for name in after if name.lower() in expected]
+            after = client.list_layers(job)
+            created = [layer.name for layer in after if layer in execution.created]
             if not created:
                 return []
-            if live_editor(client)[0].casefold() != job.casefold():
-                return ["料号已切换，跳过临时层清理。"]
-            return client.delete_layers_quietly(created, known_existing=after)
+            require_active(client, job, step)
+            return client.delete_layers_quietly(created, known_existing=(layer.name for layer in after))
         except (RuntimeError, ValueError, OSError) as exc:
             return [f"未能确认检查临时层的清理状态：{exc}"]
 

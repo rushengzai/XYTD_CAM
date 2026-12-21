@@ -95,6 +95,22 @@ class ProfileTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    def test_segmented_sides_move_shared_vertices_once_including_ring_seam(self):
+        text = ("#L 5 10 0 10 r10 P\n#L 0 10 0 0 r20 P\n#L 0 0 10 0 r30 P\n"
+                "#L 10 0 10 5 r40 P\n#L 10 5 10 10 r50 N\n#L 10 10 5 10 r60 P")
+        lines = parse_selected_lines(text)
+        for sequence in (lines, lines[::-1]):
+            box, = extract_closed_boxes(sequence)
+            for direction, target in (("out", 10.5), ("in", 9.5)):
+                req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none",
+                                         edges=("top", "right"), direction=direction, offset_mm=0.5)
+                plan = plan_stretch_boxes((box,), (), req)
+                self.assertEqual((plan.modified_boxes, plan.moved_edges), (1, 4))
+                expected = {(0, 0), (target, 0), (target, 5), (target, target), (5, target), (0, target)}
+                self.assertEqual({(e.xs, e.ys) for e in plan.output_boxes[0]}, expected)
+                for old, new in zip(box.edges, plan.output_boxes[0]):
+                    self.assertEqual((old.symbol, old.polarity), (new.symbol, new.polarity))
+
     def test_auto_near_all_directions(self):
         box = one_box()
         req = StretchEdgeRequest("j", "s", "wl", mode="auto_near", ref_type="profile",
@@ -268,6 +284,20 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn(call("sel_clear_feat"), checked.call_args_list)
         self.assertIn(call("cur_atr_reset"), checked.call_args_list)
         self.assertIn(call("affected_layer", affected="no", mode="all"), checked.call_args_list)
+
+    def test_segmented_top_writes_a_flat_edge_at_ten_point_five(self):
+        checked = self._run_mock()
+        self.selected_count = 5
+        self.client.do_info_text.return_value = rect_lines().replace(
+            "#L 10.0 10.0 0.0 10.0 r100 P", "#L 10 10 5 10 r100 P\n#L 5 10 0 10 r90 N")
+        req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none",
+                                 edges=("top",), direction="out", offset_mm=0.5)
+        result = self.service.run(req)
+        self.assertTrue(result.ok, result.message)
+        writes = [c.kwargs for c in checked.call_args_list if c.args[0] == "add_line"]
+        self.assertEqual(len(writes), 5)
+        self.assertCountEqual([(w["xs"], w["xe"], w["ys"], w["ye"]) for w in writes if w["ys"] and w["ye"]],
+                              [(10, 5, 10.5, 10.5), (5, 0, 10.5, 10.5)])
 
     def test_run_restores_editor_state_on_add_line_error(self):
         def side_effect(command, **params):

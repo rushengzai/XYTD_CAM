@@ -20,14 +20,13 @@
 
 ## 2. 点击「导出 TGZ」后的执行步骤（`run`）
 1. 校验 `request.job` 与 `request.output_dir` 非空；规范化输出目录为正斜杠 POSIX 路径且末尾补 `/`（`normalized_dir = Path(output_dir).as_posix().rstrip("/") + "/"`）。
-2. 在本机自动创建输出目录（`Path(output_dir).mkdir(parents=True, exist_ok=True)`）。
+2. 创建[本批独立英文目录](export_sorter.md)，拒绝覆盖且正式目录已有同名归档时停止。
 3. 若 `request.save_before_export` 为 `True`（默认 `False`，严格对齐原版），先执行 `COM save_job,job=<JOB>,override=no`（若返回非 `"0"` 视为保存失败并中止）。
-4. 记录原单位 `COM get_units`，执行 `COM units,type=mm`（与原版日志一致，并在 `finally` 中若原单位为 `inch` 则还原 `COM units,type=inch`）。
+4. 工单归档不依赖编辑页，不读取或切换编辑器单位。
 5. 执行核心导出指令（参数严格对齐实测日志）：
    ```text
-   COM export_job,submode=full,mode=tar_gzip,overwrite=<yes|no>,path=<normalized_dir>,job=<JOB>
+   COM export_job,submode=full,mode=tar_gzip,overwrite=<yes|no>,path=<本批英文目录末尾带斜杠>,job=<JOB>
    ```
    - `overwrite`：根据 `request.overwrite`（默认 `True`）传 `"yes"` 或 `"no"`。
    - 若返回状态码非 `"0"`，返回 `OutputTgzResult(ok=False, ...)` 并附带状态码与返回信息。
-6. 核查输出文件 `<output_dir>/<job>.tgz`（或大小写变体）是否存在并记录大小（字节），返回：
-   `OutputTgzResult(ok=True, output_dir=normalized_dir, output_file=<实际路径>, file_size_bytes=<字节数>, message=...)`。
+6. 2026-12-21 起，只有本批唯一的 `<job>.tgz`（忽略大小写）非空、可读并成功交付后才返回成功及实际路径和字节数。旧件、无文件、空件、错名和额外归档均不能通过。导出前若已执行保存，归档失败不撤销工单保存。[模拟测试](../tests/test_output_tgz.py)覆盖上述行为，实机归档和解包仍待验收。

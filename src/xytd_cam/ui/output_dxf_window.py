@@ -473,7 +473,11 @@ class OutputDxfWindow(BaseToolDialog):
             if not result.ok:
                 self.show_error("导出失败", result.message or "DXF 导出失败。")
                 return
-            count = len(result.exported_files) or len(selected)
+            count = len(result.exported_files)
+            if not count:
+                self._set_busy(False, "未确认导出文件")
+                self.show_error("导出失败", "未收到本次导出的 DXF 文件清单，请先核对输出目录。")
+                return
             self.show_result_banner(
                 f"成功导出 {count} 个 DXF 文件 → {result.output_dir or output_dir}",
                 result.output_dir or output_dir,

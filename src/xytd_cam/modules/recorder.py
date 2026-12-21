@@ -399,10 +399,24 @@ def _write_package(directory: Path, name: str, ended: datetime, docs: Dict[str, 
     raise AssertionError("unreachable")
 
 
+@dataclass(frozen=True)
+class _PendingExport:
+    log_dir: Path
+    name: str
+    ended: datetime
+    documents: Dict[str, str]
+    command_count: int
+    clean_count: int
+    note_count: int
+    jobs: Tuple[str, ...]
+    steps: Tuple[str, ...]
+
+
 class RecorderService:
     def __init__(self, extra_dirs: Sequence[Path] = ()) -> None:
         self._extra_dirs = extra_dirs
         self._capture: Optional[_Capture] = None
+        self._pending: Optional[_PendingExport] = None
 
     def load_context(self) -> RecorderContext:
         directory, logs = detect_log_dir(self._extra_dirs)
@@ -413,6 +427,8 @@ class RecorderService:
         return inspect_log_dir(log_dir)
 
     def start_recording(self, log_dir: str) -> None:
+        if self._pending is not None:
+            raise RuntimeError("上一次录制尚未导出，请先重试打包或放弃。")
         if self._capture is not None:
             raise RuntimeError("已有录制正在进行。")
         valid, message = self.inspect_log_dir(log_dir)
@@ -442,25 +458,34 @@ class RecorderService:
         return note
 
     def stop_and_export(self, request: RecorderExportRequest) -> RecorderExportResult:
-        capture, self._capture = self._capture, None
-        if capture is None:
+        capture = self._capture
+        if capture is None and self._pending is None:
             return RecorderExportResult(False, message="请先开始录制。")
-        ended, elapsed = datetime.now(), capture.elapsed
         try:
-            entries = capture.collect(final=True)
-            clean = [entry for entry in entries if entry.name not in NOISE_COMMANDS]
-            jobs, steps = _metadata(entries)
+            if capture is not None:
+                ended, elapsed = datetime.now(), capture.elapsed
+                entries = capture.collect(final=True)
+                clean = [entry for entry in entries if entry.name not in NOISE_COMMANDS]
+                jobs, steps = _metadata(entries)
+                docs = _documents(capture, request, ended, elapsed, entries, clean, jobs, steps)
+                # 首次停止即固定末行、备注与时间，重试仅允许更换输出目录。
+                self._pending = _PendingExport(capture.directory, request.feature_name, ended, docs,
+                                               len(entries), len(clean), len(capture.notes), jobs, steps)
+                self._capture = None
+            pending = self._pending
             directory = Path(request.output_dir.strip() or default_desktop_dir()).resolve()
-            protected = (capture.directory, *(Path(path).resolve() for path in ("C:/tmp", "C:/genesis")))
+            protected = (pending.log_dir, *(Path(path).resolve() for path in ("C:/tmp", "C:/genesis")))
             if any(directory == path or path in directory.parents for path in protected):
                 raise ValueError("导出目录不能位于 Genesis 日志目录或安装目录内。")
             directory.mkdir(parents=True, exist_ok=True)
-            docs = _documents(capture, request, ended, elapsed, entries, clean, jobs, steps)
-            package = _write_package(directory, request.feature_name, ended, docs)
+            package = _write_package(directory, pending.name, pending.ended, pending.documents)
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             return RecorderExportResult(False, message=f"导出需求采集包失败：{exc}")
-        return RecorderExportResult(True, package.as_posix(), directory.as_posix(), len(entries), len(clean),
-                                    len(capture.notes), jobs, steps, "采集完成。" if entries else _NO_COMMANDS)
+        self._pending = None
+        return RecorderExportResult(True, package.as_posix(), directory.as_posix(), pending.command_count,
+                                    pending.clean_count, pending.note_count, pending.jobs, pending.steps,
+                                    "采集完成。" if pending.command_count else _NO_COMMANDS)
 
     def cancel_recording(self) -> None:
         self._capture = None
+        self._pending = None

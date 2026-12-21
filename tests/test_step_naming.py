@@ -113,12 +113,38 @@ class StepNamingPreferenceTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.object(Path, "home", side_effect=RuntimeError):
             self.assertEqual(load_step_naming_config(self.root).preset, PRESET_NET_PCS)
 
-    def test_save_replaces_corrupt_preferences_with_valid_step_naming(self):
-        self.prefs.write_text('{"theme": "dark",', encoding="utf-8")
-        config = StepNamingConfig.from_preset(PRESET_NET_PCS)
-        save_step_naming_config(config)
-        self.assertEqual(json.loads(self.prefs.read_text(encoding="utf-8")), {"step_naming": config.to_dict()})
-        self.assertEqual(load_step_naming_config(self.root), config)
+    def test_invalid_shared_preferences_are_not_replaced_by_any_writer(self):
+        from xytd_cam.ui.liquid_theme import save_persisted_theme, save_dock_prefs
+        for raw in (b'{"theme": "dark",', b"[]", b"\xff", b'{"step_naming":{}, "step_naming":{}}',
+                    b'{"unknown":1e500}', b'{"unknown":NaN}'):
+            with self.subTest(raw=raw):
+                self.prefs.write_bytes(raw)
+                save_persisted_theme("dark")
+                save_dock_prefs({"dock_side": "left"})
+                with self.assertRaises(ValueError):
+                    save_step_naming_config(StepNamingConfig.from_preset(PRESET_NET_PCS))
+                self.assertEqual(self.prefs.read_bytes(), raw)
+
+    def test_bom_theme_and_dock_updates_preserve_step_mapping_and_unknown_keys(self):
+        from xytd_cam.ui.liquid_theme import save_persisted_theme, save_dock_prefs
+        original = {"step_naming": {"edit": "board1"}, "future_field": 123}
+        self.prefs.write_text(json.dumps(original), encoding="utf-8-sig")
+        self.assertEqual(load_step_naming_config().edit, ("board1",))
+        save_persisted_theme("dark")
+        save_dock_prefs({"dock_side": "left"})
+        self.assertEqual(json.loads(self.prefs.read_text(encoding="utf-8-sig")),
+                         dict(original, theme="dark", dock_side="left"))
+        self.assertEqual(load_step_naming_config().edit, ("board1",))
+        saved = self.prefs.read_bytes()
+        with patch.object(Path, "replace", side_effect=PermissionError("locked")):
+            save_persisted_theme("light")
+        self.assertEqual(self.prefs.read_bytes(), saved)
+        self.assertEqual(list(self.prefs.parent.iterdir()), [self.prefs])
+
+    def test_duplicate_explicit_alias_is_not_saved(self):
+        with self.assertRaisesRegex(ValueError, "pcs"):
+            save_step_naming_config(StepNamingConfig(PRESET_CUSTOM, orig=("pcs",), edit=("PCS",)))
+        self.assertFalse(self.prefs.exists())
 
     def test_failed_replace_preserves_preferences_and_cleans_up_temp_file(self):
         self.write_json(self.prefs, {"theme": "dark"})
@@ -145,6 +171,22 @@ class StepRoleTests(unittest.TestCase):
         self.assertEqual(resolve_step_by_role(("pcs1", "single-1", "UNIT_2"), ROLE_EDIT, config), "UNIT_2")
         self.assertEqual(resolve_step_by_role(("pcs", "single", "unit"), ROLE_EDIT, config), "unit")
         self.assertEqual(resolve_step_by_role(("pcs", "single"), ROLE_EDIT, config), "single")
+
+    def test_explicit_alias_reserves_exact_name_and_variants_from_builtin_fallback(self):
+        config = StepNamingConfig(PRESET_CUSTOM, orig=("pcs",), edit=("unit",))
+        for name in ("PCS", "pcs-2", "pcs_2", "pcs3"):
+            self.assertEqual(resolve_step_by_role((name, "pnl"), ROLE_ORIG, config), name)
+            self.assertIsNone(resolve_step_by_role((name, "pnl"), ROLE_EDIT, config))
+        self.assertEqual(resolve_step_by_role(("pcs", "edit"), ROLE_EDIT, config), "edit")
+        self.assertEqual(resolve_step_by_role(("pcs", "unit"), ROLE_EDIT, config), "unit")
+
+    def test_most_specific_alias_owns_nested_variant(self):
+        for orig, edit, actual, role in (("base", "base-2", "base-2-90", ROLE_EDIT),
+                                         ("pcs-2", "unit", "pcs-2_1", ROLE_ORIG),
+                                         ("edit1", "unit", "edit12", ROLE_ORIG)):
+            config = StepNamingConfig(PRESET_CUSTOM, orig=(orig,), edit=(edit,))
+            with self.subTest(step=actual):
+                self.assertEqual([r for r in STEP_ROLES if is_step_role(actual, r, config)], [role])
 
     def test_safe_variants_and_false_positives(self):
         config = StepNamingConfig()

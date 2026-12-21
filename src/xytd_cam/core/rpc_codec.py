@@ -130,8 +130,17 @@ def _write_envelope(**data) -> str:
     return json.dumps({"version": RPC_PROTOCOL_VERSION, **data}, ensure_ascii=False, allow_nan=False)
 
 
+def _unique_fields(pairs) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"RPC JSON 字段重复：{key}")
+        result[key] = value
+    return result
+
+
 def _read_envelope(text: str) -> dict:
-    data = json.loads(text, parse_constant=_invalid_constant)
+    data = json.loads(text, parse_constant=_invalid_constant, object_pairs_hook=_unique_fields)
     if type(data) is not dict:
         raise ValueError("RPC JSON 信封必须为对象。")
     version = data.get("version")

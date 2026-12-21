@@ -62,7 +62,9 @@ class StepNamingConfig:
         return _normalize_aliases(getattr(self, role)) or defaults[role]
 
     def candidates_for(self, role: str) -> Tuple[str, ...]:
-        return tuple(dict.fromkeys(self.aliases_for(role) + BUILTIN_ROLE_ALIASES[role]))
+        reserved = {alias for other in STEP_ROLES if other != role for alias in self.aliases_for(other)}
+        fallback = tuple(alias for alias in BUILTIN_ROLE_ALIASES[role] if alias not in reserved)
+        return tuple(dict.fromkeys(self.aliases_for(role) + fallback))
 
     def primary_name(self, role: str) -> str:
         return self.aliases_for(role)[0]
@@ -108,8 +110,25 @@ def dock_prefs_path() -> Path:
 
 
 def _read_dock_prefs(path: Path) -> Dict[str, object]:
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    return data if isinstance(data, dict) else {}
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"偏好文件中存在重复字段 {key}，请先修复。")
+            result[key] = value
+        return result
+
+    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
+    if not isinstance(data, dict):
+        raise ValueError("偏好文件格式无效，请先修复。")
+    return data
+
+
+def load_dock_prefs() -> Dict[str, object]:
+    try:
+        return _read_dock_prefs(dock_prefs_path())
+    except (OSError, RuntimeError, ValueError):
+        return {}
 
 
 @lru_cache(maxsize=1)
@@ -133,18 +152,31 @@ def load_step_naming_config(install_dir: Optional[Path] = None) -> StepNamingCon
 
 
 def save_step_naming_config(config: StepNamingConfig) -> None:
+    owners = {}
+    for role in STEP_ROLES:
+        for name in config.aliases_for(role):
+            if name in owners:
+                raise ValueError(f"Step {name} 同时配置为{ROLE_LABELS[owners[name]]}和{ROLE_LABELS[role]}。")
+            owners[name] = role
+    update_dock_prefs({"step_naming": config.to_dict()})
+
+
+def update_dock_prefs(changes: Dict[str, object], *, remove: Tuple[str, ...] = ()) -> None:
+    """各入口只更新自己的键。原文件缺失时才新建，无法解析时禁止覆盖。"""
     path = dock_prefs_path()
     try:
         existing = _read_dock_prefs(path)
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
         existing = {}
-    existing["step_naming"] = config.to_dict()
+    existing.update(changes)
+    for key in remove:
+        existing.pop(key, None)
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
     temp_path = Path(stream.name)
     try:
         with stream:
-            json.dump(existing, stream, ensure_ascii=False, indent=2)
+            json.dump(existing, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.write("\n")
         temp_path.replace(path)
     finally:
@@ -171,10 +203,12 @@ def resolve_step_by_role(
         if alias in names:
             return names[alias]
 
-    other_aliases = {alias for other in STEP_ROLES if other != role for alias in config.candidates_for(other)}
+    all_aliases = {alias for group in STEP_ROLES for alias in config.candidates_for(group)}
     for alias in candidates:
         for name, step in names.items():
-            if name not in other_aliases and _is_safe_variant(name, alias):
+            # 如 pcs-2_1 应按 pcs-2 的角色识别，不能同时成为 pcs 的变体。
+            if (name not in all_aliases and _is_safe_variant(name, alias)
+                    and not any(len(other) > len(alias) and _is_safe_variant(name, other) for other in all_aliases)):
                 return step
     return None
 

@@ -398,8 +398,11 @@ class _PreviewEndholeService:
     def load_tools(self, job: str, step: str, drill_layer: str) -> Tuple[float, ...]:
         return self._TOOLS.get(drill_layer, self._TOOLS["f01"])
 
-    def apply(self, request: EndholeRequest) -> EndholeResult:
+    def apply(self, request: EndholeRequest, *,
+              expected_tool_sizes_um: Optional[Tuple[float, ...]] = None) -> EndholeResult:
         sizes = self.load_tools(request.job, request.step, request.drill_layer)
+        if expected_tool_sizes_um is not None and sizes != expected_tool_sizes_um:
+            return EndholeResult(False, request.drill_layer, message="刀径已变化，请刷新并重新确认尾孔预览。")
         placements = compute_endhole_placements(
             sizes, request.start_x, request.start_y, request.gap_mm, request.direction
         )
@@ -874,7 +877,7 @@ class _PreviewLineCheckService:
             f"预览模式：已在 {step} / {request.place.layer} 高亮定位，请到 Genesis 图形窗口查看",
         )
 
-    def close_results(self, job: str = "", step: str = "") -> None:
+    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True) -> None:
         return None
 
 

@@ -269,6 +269,46 @@ class RecorderTests(unittest.TestCase):
             first = result.zip_path
         self.assertEqual(sanitize_filename("板" * 41), "板" * 40)
 
+    def test_retry_after_write_failure_preserves_final_line_notes_time_and_metadata(self):
+        self.start()
+        self.append(log_entry("open_entity,job=test,type=step,name=edit").rstrip())
+        self.service.add_note("第一条备注")
+        request = RecorderExportRequest("首次需求", "初始说明", str(self.output), str(self.logs))
+        with patch.object(zipfile.ZipFile, "writestr", side_effect=PermissionError("locked")):
+            failed = self.service.stop_and_export(request)
+        self.assertFalse(failed.ok)
+        self.assertIn("locked", failed.message)
+        self.assertFalse(list(self.output.iterdir()))
+        self.assertFalse(self.service.poll_snapshot().recording)
+        with self.assertRaises(RuntimeError):
+            self.start()
+        with self.assertRaises(RuntimeError):
+            self.service.add_note("停止后不应追加")
+        _Clock.current = datetime(2026, 12, 7, 15, 42, 30)
+        self.append(b"\r\n" + log_entry("after_stop", second=2))
+        other = self.root / "other"
+        result, docs = self.export(name="不要覆盖", output=other)
+        self.assertEqual(Path(result.zip_path).parent, other)
+        self.assertEqual(Path(result.zip_path).name, "需求采集_首次需求_20261207_154000.zip")
+        self.assertEqual((result.command_count, result.note_count), (1, 1))
+        self.assertIn("初始说明", docs["需求说明.md"])
+        self.assertIn("第一条备注", docs["commands_clean.txt"])
+        self.assertIn("open_entity", docs["raw_genesis.log"])
+        self.assertNotIn("after_stop", docs["raw_genesis.log"])
+        self.assertFalse(self.service.stop_and_export(request).ok)
+
+    def test_cancel_releases_pending_package(self):
+        self.start()
+        self.append(log_entry("old_session"))
+        self.assertFalse(self.service.stop_and_export(
+            RecorderExportRequest("test", "", str(self.logs), str(self.logs))).ok)
+        self.service.cancel_recording()
+        self.start()
+        self.append(log_entry("new_session", second=1))
+        _, docs = self.export()
+        self.assertNotIn("old_session", docs["raw_genesis.log"])
+        self.assertIn("new_session", docs["raw_genesis.log"])
+
     def test_package_cannot_be_written_under_log_directory(self):
         self.start()
         request = RecorderExportRequest("test", "", str(self.logs / "output"), str(self.logs))

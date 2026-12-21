@@ -114,8 +114,9 @@ class PairTests(unittest.TestCase):
                 path.write_bytes(b"    NAME=F01\n    NAME=F02-JG\n    NAME=" + value + b"\n")
                 drill_matrix(self.root, "demo")
 
-    def station(self):
+    def station(self, steps=("edit", "pnl"), dependencies=()):
         self.entry = dict(self.build(), run_id=self.run_id)
+        self.entry["dependencies"] = list(dependencies)
         ref = self.entry["ref"]
         ref["modules_sha256"] = "f" * 64
         logs = self.root / "logs"
@@ -135,7 +136,7 @@ class PairTests(unittest.TestCase):
         result = dict(ok=True, exported_files=[target.name], sorted_paths=[target.as_posix()])
         service = dict(runner=42, generated=[_sha(target)], digests=[_sha(target)], files=[target.name],
                        result=result, register=[self.trial.register], matrix=["f01"], staging=[],
-                       blocked_before_com=3, dedup=2)
+                       blocked_before_com=3, dedup=len(steps))
         self.checks = dict(issues=[], calls=6, python_pids=list(range(100, 106)), runner=42)
         for k in ("table_inputs_sha256", "table_results_sha256", "output_options_sha256", "header_sha256",
                   "eof_sha256", "drl_sha256", "drl_bytes"):
@@ -151,16 +152,37 @@ class PairTests(unittest.TestCase):
                dict(hits={"42": 1}, images={"42": ["d:/python38.dll"]}, unexpected=[], errors=[]))
         (logs / "pass.txt").write_bytes(b"SERVICE_OK")
         folder = reports.as_posix()
-        commands = [
-            "chklist_run,step=edit", "chklist_run,step=pnl", "flatten_layer,target_layer=f01_,source_layer=f01",
+        commands = []
+        for step in steps:
+            commands.extend([
+                f"open_entity,name={step},type=step,iconic=no,job=demo",
+                "affected_layer,affected=no,mode=all", "affected_layer,affected=yes,mode=single,name=f01",
+                "clear_layers", "chklist_single,show=no,action=valor_dfm_nfpr",
+                "chklist_cupd,params=((pp_layer=.affected)(pp_delete=Duplicate)(pp_work=Features)"
+                "(pp_drill=PTH;NPTH;Via;PTH - Pressfit;Via - Laser;Via - Photo)"
+                "(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove)),mode=regular,nact=1,chklist=valor_dfm_nfpr",
+                "chklist_run,area=global,nact=1,chklist=valor_dfm_nfpr",
+                "affected_layer,affected=no,mode=all", "chklist_close,mode=hide,chklist=valor_dfm_nfpr",
+                "delete_layer,layer=f01+++",
+            ])
+        commands.extend(f"update_dependent_step,job=demo,step={dep}" for dep in dependencies)
+        commands.extend([
+            "open_entity,name=pnl,type=step,iconic=no,job=demo",
+            "flatten_layer,target_layer=f01_,source_layer=f01",
             f"info,out_file={folder}/tools-mm.txt,write_mode=replace,units=mm,args= -t layer -e demo/pnl/f01_ -d TOOL -o break_sr",
             "ncset_cur,ncset=,layer=f01_,step=pnl,job=demo", "ncset_cur,ncset=f01_,layer=f01_,step=pnl,job=demo",
             "ncd_set_machine,thickness=0,machine=xytd_excellon_proto", "ncset_units,units=mm",
             "ncd_auto_all,create_drill=no", self.trial.register, "ncd_cre_drill",
             f"ncd_ncf_export,stage=1,name={target.name},dir={self.root.as_posix()}/tmp/xytd_export_demo,split=1",
             f"ncd_tool_sum_report,stage=1,split=1,path={folder}/summary.txt",
-            f"ncd_tools_table,stage=1,split=1,path={folder}/table.txt", "delete_layer,layer=f01_"]
-        wire = [["VOF", "", []]] + [["COM", cmd, ["0", ""]] for cmd in commands] + [["VON", "", []]]
+            f"ncd_tools_table,stage=1,split=1,path={folder}/table.txt", "delete_layer,layer=f01_"])
+        wire = [["VOF", "", []]]
+        for cmd in commands:
+            if cmd.startswith("open_entity,"):
+                wire.extend([["COM", cmd, ["0", " 17 "]], ["AUX", "set_group,group=17", ["0", ""]]])
+            else:
+                wire.append(["COM", cmd, ["0", ""]])
+        wire.append(["VON", "", []])
         (logs / "wire.jsonl").write_text("".join(json.dumps(row) + "\n" for row in wire), "ascii")
         # 现场采集器不随项目提供。模拟其复验返回，宿主和客户机的其余证据均在磁盘独立取证。
         modules = dict(svverify=SimpleNamespace(verify=lambda *args: dict(self.checks)),
@@ -172,6 +194,62 @@ class PairTests(unittest.TestCase):
 
     def verify(self):
         return verify_pair(self.entry, self.root, run_id=self.run_id)
+
+    def test_same_counts_wrong_step_layer_checklist_or_group_cannot_pass(self):
+        self.station()
+        self.verify()
+        path = self.root / "logs/wire.jsonl"
+        original = path.read_bytes()
+        for before, after in ((b"name=edit", b"name=orig"), (b"name=edit", b"name=pnl"),
+                              (b"job=demo", b"job=other"), (b"group=17", b"group=9"),
+                              (b"single,name=f01", b"single,name=f02-jg"),
+                              (b"affected=no,mode=all", b"affected=yes,mode=all"),
+                              (b"pp_delete=Duplicate", b"pp_delete=All"),
+                              (b"chklist_run,area=global", b"chklist_run,area=profile")):
+            with self.subTest(after=after):
+                self.assertIn(before, original)
+                path.write_bytes(original.replace(before, after, 1))
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_wire_requires_scoped_commands_and_ordered_synchronization(self):
+        self.station(dependencies=("edit_rot45", "edit_rot90"))
+        self.verify()
+        path = self.root / "logs/wire.jsonl"
+        rows = path.read_bytes().splitlines(keepends=True)
+        a, b = [i for i, row in enumerate(rows) if b"update_dependent_step" in row]
+        flatten = next(i for i, row in enumerate(rows) if b"flatten_layer" in row)
+        for changed in (rows[1:], rows[:-1], rows[:1] + rows, rows + rows[-1:],
+                        [rows[-1]] + rows[1:-1] + [rows[0]], rows[:a] + rows[b:a-1:-1] + rows[b+1:],
+                        rows[:1] + rows[a:b+1] + rows[1:a] + rows[b+1:],
+                        rows[:a] + rows[b+1:flatten+1] + rows[a:b+1] + rows[flatten+1:],
+                        rows[:3] + rows[4:]):
+            with self.subTest(prefix=changed[:2]):
+                path.write_bytes(b"".join(changed))
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_mixed_panel_requires_independently_selected_steps_in_exact_order(self):
+        steps = ("pcs-2", "edit", "pnl")
+        self.station(steps)
+        with self.assertRaisesRegex(ValueError, "清重孔次数"):
+            self.verify()
+        approved = self.build(dedup_steps=steps)
+        self.entry["dedup_steps"] = approved["dedup_steps"]
+        self.assertEqual(self.verify()["job"], "demo")
+        self.entry["dedup_steps"] = ["edit", "pcs-2", "pnl"]
+        with self.assertRaisesRegex(ValueError, "清孔工单"):
+            self.verify()
+        for bad in ([], "edit", ["orig", "pnl"], ["edit", "edit", "pnl"], ["pnl", "edit"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.build(dedup_steps=bad)
+
+    def test_alias_must_be_explicit_even_if_count_matches_history(self):
+        self.station(("pcs", "pnl"))
+        with self.assertRaisesRegex(ValueError, "清孔工单"):
+            self.verify()
+        self.entry["dedup_steps"] = self.build(dedup_steps=("pcs", "pnl"))["dedup_steps"]
+        self.assertEqual(self.verify()["job"], "demo")
 
     def test_host_receipt_needs_independent_evidence_and_the_right_variant(self):
         self.station()

@@ -384,11 +384,12 @@ def plan_stretch_boxes(boxes: Sequence[ClosedBox], ref_segments: Sequence[RefSeg
             if abs(delta) <= 0.0005:
                 continue
             coord = 0 if axis == "x" else 1
-            for i in range(n):
-                if box.edges[i].side != side:
+            for i, edge in enumerate(box.edges):
+                if edge.side != side:
                     continue
-                vertices[i][coord] += delta
-                vertices[(i + 1) % n][coord] += delta
+                # 同侧的相邻分段共享顶点，按原始坐标平移，避免把同一位移累加两次。
+                for index in (i, (i + 1) % n):
+                    vertices[index][coord] = box.vertices[index][coord] + delta
                 moved_edges += 1
                 box_moved = True
 

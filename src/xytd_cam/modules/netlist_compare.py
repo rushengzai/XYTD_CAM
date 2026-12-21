@@ -43,6 +43,8 @@ def _compare_steps(steps: Sequence[str]) -> Tuple[str, str, Tuple[str, ...]]:
     config = load_step_naming_config()
     orig = resolve_step_by_role(steps, ROLE_ORIG, config) or ""
     edit = resolve_step_by_role(steps, ROLE_EDIT, config) or ""
+    if orig and orig.strip().casefold() == edit.strip().casefold():
+        raise ValueError(f"原稿和单片指向同一 Step（{orig}），请检查 Step 命名配置。")
     missing = tuple(primary_step_name(role, config) for role, name in ((ROLE_ORIG, orig), (ROLE_EDIT, edit))
                     if not name)
     return orig, edit, missing

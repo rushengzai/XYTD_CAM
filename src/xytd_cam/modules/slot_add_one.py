@@ -6,10 +6,10 @@ import logging
 import math
 import re
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import StepService
+from xytd_cam.core.genesis_client import GenesisCommunicationError, StepService
 from xytd_cam.ui.contracts import (
     SlotAddOneContext, SlotAddOneRequest, SlotAddOneResult,
     SlotLayerInfo, SlotTool,
@@ -26,6 +26,9 @@ _TYPE_PARAM = {
     "via": "via",
 }
 _BAD_VALUE = re.compile(r"[\s,=\x00]")
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+_ATTRIBUTES = ("type", "type2", "min_tol", "max_tol", "bit", "user_des", "slot_len")
+_TOOL_COLUMNS = {"gTOOL" + key for key in ("num", "count", "shape", "finish_size", "drill_size", *_ATTRIBUTES)}
 
 
 def _to_um(value: object) -> int:
@@ -108,11 +111,8 @@ def _check_dimensions(info: Mapping[str, object], tools: Sequence[SlotTool]) -> 
             raise ValueError(f"{field} 数量不一致，期望 {len(tools)}，实际 {len(values)}。")
         for index, tool in enumerate(tools):
             text = (values[index] if index < len(values) else "") or "缺失"
-            try:
-                value = Decimal(text)
-            except InvalidOperation:
-                value = None
-            if value is None or not value.is_finite() or value < 0 or value != value.to_integral_value():
+            # 只读汇总用 float 解析，再次核对原始十进制数，拒绝丢位或补零。
+            if not _DECIMAL.fullmatch(text) or Decimal(text) != _to_um(text):
                 expected = tool.finish_size_um if field == "finish_size" else effective_drill_size(tool)
                 raise ValueError(f"刀{tool.number} {field} 不一致，期望 {expected} µm（整数），实际 {text}。")
 
@@ -162,8 +162,24 @@ def parse_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
     return tuple(rows)
 
 
+def _attribute_number(number: int, field: str, text: str) -> str:
+    """保留完整的十进制精度，不把非零槽长按整数微米取整后省略。"""
+    value = Decimal(text) if _DECIMAL.fullmatch(text) else None
+    if value is None or (field == "slot_len" and value < 0):
+        raise ValueError(f"刀{number} {field}={text!r} 无法安全写回刀具表。")
+    if not value:
+        return "0"
+    fixed = format(value, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
+
+
 def _local_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
     """本层 TOOL 保留图元实际使用的刀号。break_sr 会合并同径刀和子 Step。"""
+    for key, raw in info.items():
+        if key.startswith("gTOOL") and key not in _TOOL_COLUMNS:
+            values = raw if isinstance(raw, list) else [raw]
+            if any(value != "" for value in values):
+                raise ValueError(f"本层刀具表含未知非空属性 {key}，无法确认能原样保留。")
     rows = parse_tool_rows(info)
     numbers = _column(info, "gTOOLnum")
     counts = _column(info, "gTOOLcount")
@@ -172,9 +188,15 @@ def _local_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
         raise ValueError("本层刀号、加工数或刀型缺失或行数不一致，无法确认图元归属。")
     # 即使 bit 和 user_des 全为空，正常的本层 TOOL 也逐刀返回空字符串。
     # 缺列或错行时不能用通用解析器的默认值覆盖原属性。
-    for field in ("type", "type2", "min_tol", "max_tol", "bit", "user_des", "slot_len"):
-        if len(_column(info, "gTOOL" + field)) != len(rows):
+    for field in _ATTRIBUTES:
+        raw = info.get("gTOOL" + field)
+        values = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
+        if len(values) != len(rows):
             raise ValueError(f"本层刀具属性 {field} 缺失或行数不一致。")
+        # 只读汇总会去掉首尾空白，实际重建刀表不能静默改变文本或将空白转成零。
+        for number, text in zip(numbers, values):
+            if not isinstance(text, str) or _BAD_VALUE.search(text):
+                raise ValueError(f"刀{number} {field}={text!r} 无法安全写回刀具表。")
     bound = []
     seen = set()
     for row, number, count in zip(rows, numbers, counts):
@@ -182,45 +204,53 @@ def _local_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
             raise ValueError(f"本层刀号缺失、无效或重复（{number!r}），无法确认图元归属。")
         if not re.fullmatch(r"[0-9]+", count):
             raise ValueError(f"刀{number} 加工数缺失或无效（{count!r}）。")
-        if not row.tool.shape or _BAD_VALUE.search(row.tool.shape):
-            raise ValueError(f"刀{number} 刀型缺失或无效。")
+        if row.tool.shape not in ("hole", SLOT_SHAPE):
+            raise ValueError(f"刀{number} 刀型 shape={row.tool.shape!r} 无法确认。")
+        type_param = _TYPE_PARAM.get(row.type.lower())
+        if type_param is None:
+            raise ValueError(f"刀{number} 镀别 type={row.type!r} 无对应 tools_tab_add 取值。")
+        if row.type2.lower() not in ("", "standard"):
+            raise ValueError(f"刀{number} type2={row.type2!r} 无法确认，未采用默认属性。")
         seen.add(number)
-        bound.append(replace(row, tool=replace(row.tool, number=int(number)), count=int(count)))
+        tool = replace(row.tool, number=int(number))
+        bound.append(replace(row, tool=tool, count=int(count), type=type_param, type2="standard",
+                             min_tol=_attribute_number(tool.number, "min_tol", row.min_tol),
+                             max_tol=_attribute_number(tool.number, "max_tol", row.max_tol),
+                             slot_len=_attribute_number(tool.number, "slot_len", row.slot_len)))
     return tuple(bound)
 
 
-def _safe(value: str, field_name: str) -> str:
-    text = str(value).strip()
-    if _BAD_VALUE.search(text):
-        raise ValueError(f"刀具属性 {field_name}={text!r} 含空白或命令分隔符，无法安全写回刀具表。")
-    return text
+def _verify_preserved_fields(rows: Sequence[_Row], actual: Sequence[_Row]) -> None:
+    """verify_slot_table 已核对刀号、行序、刀型和尺寸，再按本层原刀号核对其余字段。"""
+    by_number = {row.tool.number: row for row in actual}
+    for before in rows:
+        number = before.tool.number
+        after = by_number[number]
+        for field in ("count", *_ATTRIBUTES):
+            expected, observed = getattr(before, field), getattr(after, field)
+            if expected != observed:
+                label = "加工数" if field == "count" else field
+                raise ValueError(f"刀{number} {label} 不一致，期望 {expected!r}，实际 {observed!r}。")
 
 
 def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
     if tool.drill_size_um <= 0:
         raise ValueError(f"刀 {tool.number}：drill_size 缺失或非正。")
-    type_key = (row.type or "").strip().lower()
-    type_param = _TYPE_PARAM.get(type_key)
-    if type_param is None:
-        raise ValueError(f"刀 {row.tool.number}：刀具类型 {row.type!r} 无对应 tools_tab_add 取值。")
     params: Dict[str, object] = {
         "num": tool.number,
         "shape": tool.shape,
-        "type": type_param,
-        "min_tol": _safe(row.min_tol, "min_tol"),
-        "max_tol": _safe(row.max_tol, "max_tol"),
+        "type": row.type,
+        "min_tol": row.min_tol,
+        "max_tol": row.max_tol,
         "finish_size": tool.finish_size_um,
         "drill_size": effective_drill_size(tool),
     }
-    if row.bit.strip():
-        params["bit"] = _safe(row.bit, "bit")
-    if row.user_des.strip():
-        params["user_des"] = _safe(row.user_des, "user_des")
-    if _to_um(row.slot_len):
-        params["slot_len"] = _safe(row.slot_len, "slot_len")
-    type2 = row.type2.strip().lower()
-    if type2 and type2 != "standard":
-        params["type2"] = _safe(type2, "type2")
+    if row.bit:
+        params["bit"] = row.bit
+    if row.user_des:
+        params["user_des"] = row.user_des
+    if row.slot_len != "0":
+        params["slot_len"] = row.slot_len
     return params
 
 
@@ -364,10 +394,7 @@ class SlotAddOneService(StepService):
                         written.append(name)
                         phase = "写后复核"
                         actual = self._read_rows(job, step, name, planned)
-                        for before, after in zip(rows, actual):
-                            if before.count != after.count:
-                                raise ValueError(f"刀{before.tool.number} 加工数不一致，"
-                                                 f"期望 {before.count}，实际 {after.count}。")
+                        _verify_preserved_fields(rows, actual)
                         for tool in planned:
                             if tool.changed:
                                 details.append(
@@ -376,7 +403,7 @@ class SlotAddOneService(StepService):
                                 )
                                 changed += 1
                     phase = "单位恢复"
-            except (OSError, RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError, EOFError) as exc:
                 failure = f"{job}/{step}/{current} {phase}失败：{exc}"
                 logger.exception("槽孔+2 %s，已下发层=%s", failure, written)
 
@@ -407,4 +434,7 @@ class SlotAddOneService(StepService):
         com("tools_tab_reset")
         for row, tool in zip(rows, planned):
             com("tools_tab_add", **_add_params(row, tool))
-        com("tools_set", layer=layer, thickness=0, slots="yes", user_params="")
+        try:
+            com("tools_set", layer=layer, thickness=0, slots="yes", user_params="")
+        except (GenesisCommunicationError, OSError, EOFError) as exc:
+            raise RuntimeError(f"{layer} 的 tools_set 未收到完整回复，写入结果未知：{exc}") from exc

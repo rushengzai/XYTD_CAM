@@ -1,4 +1,5 @@
 from dataclasses import replace
+import re
 import unittest
 
 if __package__:
@@ -37,6 +38,9 @@ class OperationsFake(EditorFake):
         self.active = (job, step)
 
     def do_info(self, args, units="mm"):
+        if args.endswith("-d FEAT_HIST"):
+            content = self.do_info_text(args.replace("FEAT_HIST", "FEATURES"), units)
+            return {"gFEAT_HISTtotal": str(len(re.findall(r"(?m)^#(?:P|L|A|T|B|S)\b", content)))}
         if args == "-t matrix -e JobX/matrix -d COL -p step_name":
             return {"gCOLstep_name": list(self.steps)}
         if args.endswith("-d ROW -p name+polarity"):
@@ -195,6 +199,39 @@ class OriginOperationTests(unittest.TestCase):
         self.assertTrue(service.run(replace(request, token=preview.token, confirmed=True)).stale)
         self.assertIn("t+++", self.client.features)
 
+    def test_delete_requires_complete_boundary_in_each_step_and_detects_shape_change(self):
+        self.client.steps += ("pnl",)
+        service, req = self.tool("delete_plus_layers", ("gko+++",))
+        native = self.client.do_info_text
+        surface = "#S P 0"
+        self.client.do_info_text = lambda args, units: surface if "/pnl/" in args else native(args, units)
+        self.assertFalse(service.preview(req).ok)
+        surface += "\n#OB 0 0 I\n#OS 1 0\n#OS 0 1\n#OS 0 0\n#OE\n#SE"
+        preview = service.preview(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertTrue(service.run(replace(req, token=preview.token)).requires_confirmation)
+        self.assertIn("gko+++", self.client.features)
+        surface = surface.replace("OS 0 1", "OS 0 2")
+        self.assertTrue(service.run(replace(req, token=preview.token, confirmed=True)).stale)
+        surface = "#S P 0"
+        self.assertFalse(service.run(replace(req, token=preview.token, confirmed=True)).ok)
+        self.assertNotIn("delete_layer", [c for c, _ in self.client.commands])
+
+    def test_delete_rejects_truncated_features(self):
+        service, req = self.tool("delete_plus_layers", ("gko+++",))
+        self.client.do_info = lambda args, units: {"gFEAT_HISTtotal": "2"}
+        self.assertFalse(service.preview(req).ok)
+
+    def test_delete_rejects_wrong_layer_or_unknown_record_even_with_unchanged_counts(self):
+        service, req = self.tool("delete_plus_layers", ("gko+++",))
+        line = "#P 0 0 r200 P 0"
+        for row in ("### Layer - other+++ features data ###", "unrecognized 1 2"):
+            with self.subTest(row=row):
+                self.client.features["gko+++"] = row + "\n" + line
+                self.assertFalse(service.preview(req).ok)
+        self.client.features["gko+++"] = "### Layer - gko+++ features data ###\n" + line
+        self.assertTrue(service.preview(req).ok)
+
     def test_select_keeps_display_and_affected(self):
         service, request = self.tool("select_pad", ("front.art",))
         self.client.affected = ["inner", "front.art", "inner"]
@@ -205,6 +242,86 @@ class OriginOperationTests(unittest.TestCase):
         self.assertFalse(any(c in ("clear_layers", "display_layer", "open_step") for c, _ in self.client.commands))
         self.client.work = ""
         self.assertFalse(service.run(request).ok)
+
+    def test_select_reports_primary_and_all_cleanup_errors_and_restores_remaining_layers(self):
+        service, req = self.tool("select_pad", ("front.art",))
+        self.client.affected = ["inner", "front.art"]
+        native = self.client.com
+        def fail(command, **params):
+            if command == "filter_area_end":
+                return "1", "selection-error"
+            if command == "filter_reset" and ("filter_area_strt", {}) in self.client.commands:
+                return "2", "filter-error"
+            if command == "affected_layer" and params.get("name") == "inner":
+                return "3", "inner-error"
+            return native(command, **params)
+        self.client.com = fail
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        for error in ("selection-error", "filter-error", "inner-error"):
+            self.assertIn(error, result.message)
+        self.assertEqual(self.client.affected, ["front.art"])
+
+    def test_select_detects_ignored_restoration_and_keeps_selection(self):
+        service, req = self.tool("select_pad", ("front.art",))
+        native = self.client.com
+        def ignore(command, **params):
+            if command == "affected_layer" and params.get("name") == "inner":
+                return "0", ""
+            return native(command, **params)
+        self.client.com = ignore
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.count, 12)
+        self.assertIn("inner", result.message)
+        self.assertEqual(sum(c == "sel_clear_feat" for c, _ in self.client.commands), 1)
+
+    def test_select_stops_cleanup_on_disconnect(self):
+        service, req = self.tool("select_pad", ("front.art",))
+        native = self.client.com
+        def disconnect(command, **params):
+            self.assertFalse(self.client.communication_failed)
+            if command == "filter_area_end":
+                self.client._communication_error = "断管"
+                raise RuntimeError("断管")
+            return native(command, **params)
+        self.client.com = disconnect
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("断管", result.message)
+        self.assertIn("未恢复", result.message)
+
+    def test_select_does_not_restore_into_new_page(self):
+        service, req = self.tool("select_pad", ("front.art",))
+        native = self.client.com
+        def switch(command, **params):
+            self.assertEqual(self.client.active, ("JobX", "orig"))
+            if command == "filter_area_end":
+                self.client.active = ("JobX", "pnl")
+                return "1", "selection-error"
+            return native(command, **params)
+        self.client.com = switch
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("selection-error", result.message)
+        self.assertIn("已切换", result.message)
+
+    def test_select_empty_and_changed_work_layer(self):
+        service, req = self.tool("select_pad", ("front.art",))
+        native = self.client.com
+        self.client.com = lambda cmd, **kw: ("0", "0") if cmd == "get_select_count" else native(cmd, **kw)
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.count, 0)
+        self.client.commands.clear()
+        def switch(cmd, **kwargs):
+            if cmd == "affected_layer":
+                self.client.work = "inner"
+            return native(cmd, **kwargs)
+        self.client.com = switch
+        self.assertFalse(service.run(req).ok)
+        self.assertNotIn("sel_clear_feat", [c for c, _ in self.client.commands])
+        self.assertEqual(self.client.affected, ["inner"])
 
     def test_auto_uses_same_side_mask_and_cleans_only_own_layers(self):
         self.client.layers.extend([LayerMeta("gbs", "board", "solder_mask", "bottom"),
@@ -468,6 +585,99 @@ class OriginOperationTests(unittest.TestCase):
         service, req = self.tool("copy_edit", target="edit")
         result = service.run(replace(req, token=service.preview(req).token))
         self.assertTrue(result.ok, result.message)
+
+    def test_copy_rejects_copper_ring_reversal_and_full_circle_replaced_by_short_arc(self):
+        for source, changed in (
+            ("#P 0 0 r200 P 0\n#P 0 0 r100 N 0", "#P 0 0 r100 N 0\n#P 0 0 r200 P 0"),
+            ("#A 1 0 1 0 0 0 r1 P 0 N", "#A 1 0 1 .00005 0 0 r1 P 0 N"),
+        ):
+            with self.subTest(changed=changed):
+                self.client = OperationsFake()
+                self.client.features["inner"] = source
+                native = self.client.do_info_text
+                self.client.do_info_text = lambda args, units: changed if "/edit/inner " in args else native(args, units)
+                service, req = self.tool("copy_edit", target="edit")
+                result = service.run(replace(req, token=service.preview(req).token))
+                self.assertFalse(result.ok)
+                self.assertIn("edit/inner", result.message)
+                self.assertEqual(self.client.active, ("JobX", "orig"))
+                self.assertIn("edit", self.client.steps)
+
+    def test_copy_net_to_pcs_rejects_double_click(self):
+        from xytd_cam.core.step_naming import save_step_naming_config, StepNamingConfig, PRESET_NET_PCS
+        save_step_naming_config(StepNamingConfig.from_preset(PRESET_NET_PCS))
+        self.client.steps = ("net",)
+        self.client.active = ("JobX", "net")
+        self.client.profiles = {"net": "#L 1 1 2 2 r1 P 0", "pcs": "#L 1 1 2 2 r1 P 0"}
+        service, req = self.tool("copy_edit", target="pcs")
+        req = replace(req, step="net")
+        req = replace(req, token=service.preview(req).token)
+        self.assertTrue(service.run(req).ok)
+        self.assertFalse(service.run(req).ok)
+        self.assertEqual(sum(c == "copy_entity" for c, _ in self.client.commands), 1)
+
+    def test_pad_ring_order_checked_in_backup_writeback_and_recovery(self):
+        for fault in ("backup", "write", "restore", "manual"):
+            with self.subTest(fault=fault):
+                self.client = OperationsFake()
+                ring = "#P 0 0 r200 P 0\n#P 0 0 r100 N 0"
+                self.client.features["front.art"] += "\n" + ring
+                original = self.client.features["front.art"]
+                native = self.client.com
+                def inject(command, **params):
+                    if command == "compare_layers" and params["layer2"].startswith("xytd_bk_"):
+                        self.client.diff = "1"
+                    result = native(command, **params)
+                    if command == "chklist_run":
+                        self.client.features[self.client.work] += "\n" + ring
+                    if command == "sel_copy_other":
+                        target = params["target_layer"]
+                        if target.startswith("xytd_bk_"):
+                            phase = "backup"
+                        elif target == "front.art":
+                            phase = "restore" if self.client.work.startswith("xytd_bk_") else "write"
+                        else:
+                            return result
+                        if phase == fault:
+                            self.client.features[target] = self.client.features[target].replace(
+                                ring, "\n".join(reversed(ring.splitlines())))
+                        if fault == "manual" and phase == "write":
+                            self.client.features[target] += "\n#P 10 20 r300 P 0"
+                    return result
+                self.client.com = inject
+                service, req = self.tool("construct_pads", ("front.art",))
+                preview = service.preview(req)
+                self.assertTrue(preview.ok, preview.message)
+                result = service.run(replace(req, token=preview.token))
+                self.assertFalse(result.ok)
+                self.assertNotIn("已恢复", result.message)
+                if fault == "backup":
+                    self.assertNotIn("sel_delete", [cmd for cmd, _ in self.client.commands])
+                    self.assertEqual(self.client.features["front.art"], original)
+                else:
+                    backups = [name for name in self.client.features if name.startswith("xytd_bk_")]
+                    self.assertEqual(len(backups), 1)
+                    self.assertEqual(self.client.features[backups[0]], original)
+                    self.assertIn(backups[0], result.message)
+                    if fault == "manual":
+                        self.assertIn("#P 10 20", self.client.features["front.art"])
+
+    def test_pad_write_refuses_wrong_affected_layer_before_delete(self):
+        service, req = self.tool("construct_pads", ("front.art",))
+        preview = service.preview(req)
+        before = self.client.features.copy()
+        native = self.client.com
+        def wrong_layer(command, **params):
+            if command == "get_affect_layer" and self.client.work == "front.art" and any(
+                    name.startswith("xytd_bk_") for name in self.client.features):
+                return "0", "inner"
+            return native(command, **params)
+        self.client.com = wrong_layer
+        result = service.run(replace(req, token=preview.token))
+        self.assertFalse(result.ok)
+        self.assertIn("影响层", result.message)
+        self.assertNotIn("sel_delete", [cmd for cmd, _ in self.client.commands])
+        self.assertEqual(self.client.features, before)
 
     def test_copy_and_conversion_reject_incomplete_surface(self):
         self.client.features["front.art"] += "\n#S P 0"

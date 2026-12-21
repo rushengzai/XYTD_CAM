@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from xytd_cam.core.export_sorter import default_job_export_dir, genesis_staging_dir, resolve_version_root, sort_exported_files
+from xytd_cam.core.export_sorter import (
+    default_job_export_dir, resolve_version_root, run_staged_export, sort_exported_files, validate_export_names,
+)
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
 
@@ -32,7 +34,14 @@ class OutputTgzService(ExportService):
         posix_dir = target_dir.as_posix().rstrip("/") + "/"
         client = self._client
         try:
-            with genesis_staging_dir(target_dir, auto_sort=request.auto_sort) as (export_dir, staged):
+            expected = f"{job}.tgz"
+            validate_export_names((expected,))
+            with run_staged_export(target_dir, ".tgz", auto_sort=request.auto_sort, isolate=True) as (
+                export_dir, staged, verified_files,
+            ):
+                delivery_dir = resolve_version_root(target_dir, job) / "CAM" if request.auto_sort else target_dir
+                if not request.overwrite and (delivery_dir / expected).exists():
+                    raise FileExistsError(f"已存在同名 TGZ 归档：{delivery_dir / expected}")
                 if request.save_before_export:
                     try:
                         client.checked_com("save_job", job=job, override="no")
@@ -43,29 +52,13 @@ class OutputTgzService(ExportService):
                     overwrite="yes" if request.overwrite else "no",
                     path=export_dir.as_posix().rstrip("/") + "/", job=job,
                 )
-                try:
-                    if staged:
-                        archive_name = f"{job}.tgz".casefold()
-                        candidates = (path for path in export_dir.iterdir() if path.name.casefold() == archive_name)
-                    else:
-                        candidates = (export_dir / f"{name}.tgz" for name in (job, job.lower(), job.upper()))
-                    found = next((path for path in candidates if path.is_file()), None)
-                    file_path = found.as_posix() if found is not None else f"{posix_dir}{job}.tgz"
-                    size = found.stat().st_size if found is not None else 0
-                except OSError as exc:
-                    logger.exception("读取 TGZ 归档失败，工单 %s", job)
-                    return OutputTgzResult(False, output_dir=posix_dir, message=f"读取 TGZ 归档失败：{exc}")
-                if staged:
-                    if found is None:
-                        raise RuntimeError("未找到本次导出的 TGZ 归档。")
-                    delivery_dir = resolve_version_root(target_dir, job) / "CAM" if request.auto_sort else target_dir
-                    if not request.overwrite and (delivery_dir / found.name).exists():
-                        raise FileExistsError(f"已存在同名 TGZ 归档：{delivery_dir / found.name}")
-                    result = sort_exported_files((found,), job=job, selected_dir=target_dir,
-                                                 kind="tgz", auto_sort=request.auto_sort)
-                    return OutputTgzResult(True, result.base_dir, result.target_paths[0], size,
-                                           "TGZ 导出完成", result.target_paths)
+                name, = verified_files((expected,))
+                found = export_dir / name
+                size = found.stat().st_size
+                result = sort_exported_files((found,), job=job, selected_dir=target_dir,
+                                             kind="tgz", auto_sort=request.auto_sort, overwrite=request.overwrite)
+                return OutputTgzResult(True, result.base_dir if staged else posix_dir, result.target_paths[0],
+                                       size, "TGZ 导出完成", result.target_paths if staged else ())
         except (OSError, RuntimeError) as exc:
             logger.exception("导出 TGZ 失败，工单 %s", job)
             return OutputTgzResult(False, output_dir=posix_dir, message=f"导出 TGZ 失败：{exc}")
-        return OutputTgzResult(True, posix_dir, file_path, size, "TGZ 导出完成")

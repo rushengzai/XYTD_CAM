@@ -317,7 +317,7 @@ class GenesisTests(unittest.TestCase):
         replies = [
             ("0", "gko"), ("0", "gtl gbl"), ("0", ""),
             ("0", ""), ("0", ""), ("0", ""),
-            ("9", "清选失败"), OSError("清除影响层失败"), ("0", ""), ("0", ""), ("0", ""), ("0", ""),
+            ("9", "清选失败"), OSError("清除影响层失败"), ("0", ""), ("0", ""), ("0", ""), ("0", ""), ("0", ""),
         ]
         with patch.object(self.client, "com", side_effect=replies) as com, self.assertLogs(
             "xytd_cam.core.genesis_client", "ERROR",
@@ -329,8 +329,9 @@ class GenesisTests(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertIn("清选失败", errors[0])
         self.assertIn("清除影响层失败", errors[1])
-        self.assertEqual(com.call_args_list[-6:], [
+        self.assertEqual(com.call_args_list[-7:], [
             call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
+            call("clear_layers"),
             call("display_layer", name="gko", display="yes", number=1),
             call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),
@@ -340,13 +341,13 @@ class GenesisTests(unittest.TestCase):
     def test_preserve_editor_state_stops_at_first_disconnected_cleanup_command(self):
         errors = []
         with patch.object(self.client, "com", side_effect=[
-            ("0", "gko"), ("0", "gtl gbl"), ("0", ""), ("0", ""), GenesisCommunicationError("管道中断"),
+            ("0", "gko"), ("0", "gtl gbl"), ("0", ""), ("0", ""), ("0", ""), GenesisCommunicationError("管道中断"),
         ]) as com, self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
             with self.client.preserve_editor_state(errors):
                 pass
         self.assertEqual(com.call_args_list, [
             call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
-            call("affected_layer", affected="no", mode="all"),
+            call("affected_layer", affected="no", mode="all"), call("clear_layers"),
             call("display_layer", name="gko", display="yes", number=1),
         ])
         self.assertEqual(len(errors), 1)
@@ -391,6 +392,20 @@ class GenesisTests(unittest.TestCase):
             call("affected_layer", affected="yes", mode="single", name="f01"),
             call("sel_clear_feat"), call("sel_clear_feat"), call("affected_layer", affected="no", mode="all"),
         ])
+
+    def test_empty_display_and_failed_display_read_have_different_restore_commands(self):
+        for strict, status in ((True, "0"), (False, "0"), (False, "17")):
+            def execute(command, **params):
+                if command == "get_disp_layers":
+                    return status, ""
+                return "0", ""
+
+            with self.subTest(strict=strict, status=status), patch.object(self.client, "com", side_effect=execute) as com:
+                with self.client.preserve_editor_state(strict_snapshot=strict):
+                    self.client.checked_com("display_layer", name="tmp", display="yes", number=1)
+                self.assertEqual(com.call_args_list.count(call("clear_layers")), int(status == "0"))
+                self.assertEqual(com.call_args_list[-1], call("clear_layers") if status == "0"
+                                 else call("affected_layer", affected="no", mode="all"))
 
     def test_isolated_layer_scope_runs_when_snapshot_queries_return_nonzero(self):
         with patch.object(self.client, "com", side_effect=[("7", "gko"), ("9", "gtl"), ("11", "gko")]
@@ -439,7 +454,7 @@ class GenesisTests(unittest.TestCase):
                 self.assertIn("get_work_layer", logs.output[0])
 
     def test_isolated_layer_scope_does_not_clear_original_selection_if_initial_reset_fails(self):
-        replies = [("0", "gko"), ("0", "gtl"), ("0", ""), ("9", "无法清空影响层")] + [("0", "")] * 4
+        replies = [("0", "gko"), ("0", "gtl"), ("0", ""), ("9", "无法清空影响层")] + [("0", "")] * 5
         with patch.object(self.client, "com", side_effect=replies) as com:
             with self.assertRaisesRegex(RuntimeError, "无法清空影响层"):
                 with self.client.isolated_layer_scope("f01"):
@@ -448,6 +463,7 @@ class GenesisTests(unittest.TestCase):
             call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
             call("affected_layer", affected="no", mode="all"),
             call("affected_layer", affected="no", mode="all"),
+            call("clear_layers"),
             call("display_layer", name="gko", display="yes", number=1),
             call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gtl"),

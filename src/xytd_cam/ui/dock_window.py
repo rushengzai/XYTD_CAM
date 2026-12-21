@@ -304,7 +304,7 @@ class StepNamingDialog(BaseToolDialog):
         config = self.current_config()
         try:
             save_step_naming_config(config)
-        except OSError as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.show_error("保存失败", f"无法写入 Step 命名配置：{exc}")
             return
         self.saved_config = config
@@ -869,15 +869,8 @@ class DockWindow(QWidget):
     def _persist_prefs(self) -> None:
         if self._preview_mode:
             return
-        data = _load_dock_prefs()
-        data.pop("recent_tools", None)
-        data.update(
-            {
-                "dock_side": self._dock_side,
-                "group_collapsed": self._group_collapsed,
-            }
-        )
-        _save_dock_prefs(data)
+        _save_dock_prefs({"dock_side": self._dock_side, "group_collapsed": self._group_collapsed},
+                         remove=("recent_tools",))
 
     def _init_menu_sections(self) -> None:
         """一次性构建各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""

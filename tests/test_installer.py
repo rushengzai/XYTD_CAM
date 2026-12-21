@@ -169,6 +169,60 @@ class InstallerTests(unittest.TestCase):
         for path in (self.install_dir, self.csh, self.backup):
             self.assertFalse(path.exists(), path)
 
+    def test_second_install_dir_cannot_take_over_current_launcher(self):
+        self.bindings.write_bytes(binding("F10", "old.csh").encode("ascii"))
+        self.assertTrue(self.service.install(self.request).ok)
+        files = self.csh, self.bindings, self.backup
+        original = [p.read_bytes() for p in files]
+        other = self.root / "CAM(2)"
+        result = self.service.install(InstallRequest(other.as_posix(), self.genesis.as_posix()))
+        self.assertFalse(result.ok)
+        self.assertIn("卸载", result.message)
+        self.assertFalse(other.exists())
+        self.assertEqual([p.read_bytes() for p in files], original)
+
+    def test_uninstall_old_copy_keeps_live_binding_and_both_backups(self):
+        self.bindings.write_bytes(binding("F10", "old.csh").encode("ascii"))
+        self.csh.parent.mkdir()
+        self.csh.write_bytes(b"original launcher")
+        self.assertTrue(self.service.install(self.request).ok)
+        current = self.root / "CAM(2)"
+        self.csh.write_bytes(build_dock_csh_content(current).encode("ascii"))
+        files = [p for p in self.sys_dir.rglob("*") if p.is_file()]
+        original = [p.read_bytes() for p in files]
+        result = self.service.uninstall(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(self.install_dir.exists())
+        self.assertEqual([p.read_bytes() for p in files], original)
+
+    def test_legacy_dual_install_without_prior_hotkey_leaves_no_dangling_f10(self):
+        for current_first in (True, False):
+            for prior_csh in (None, b"pre-existing script"):
+                with self.subTest(current_first=current_first, prior_csh=prior_csh):
+                    self.csh.parent.mkdir(exist_ok=True)
+                    if prior_csh:
+                        self.csh.write_bytes(prior_csh)
+                    self.assertTrue(self.service.install(self.request).ok)
+                    other = InstallRequest((self.root / "CAM2").as_posix(), self.genesis.as_posix())
+                    # 旧版第二次安装把已生成的 F10 当成备份。
+                    with patch.object(installer, "_launcher_directory", return_value=None):
+                        self.assertTrue(self.service.install(other).ok)
+                    pair = (other, self.request) if current_first else (self.request, other)
+                    for request in pair:
+                        result = self.service.uninstall(request)
+                        self.assertTrue(result.ok, result.message)
+                        if request == other and prior_csh:
+                            self.assertIn("核对 F10", result.message)
+                    if prior_csh:
+                        self.assertEqual(self.bindings.read_bytes(), patch_bindings_text("").encode("ascii"))
+                    else:
+                        self.assertFalse(self.bindings.exists())
+                    self.assertFalse(self.backup.exists())
+                    self.assertEqual(self.csh.read_bytes() if self.csh.exists() else None, prior_csh)
+                    if prior_csh:
+                        self.bindings.unlink()
+                        self.csh.unlink()
+
     def test_install_and_upgrade_without_original_bindings(self):
         for _ in range(2):
             result = self.service.install(self.request)

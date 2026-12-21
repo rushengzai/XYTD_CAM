@@ -97,7 +97,7 @@ def _vias(client, job, step, drill, matrix, stack, *, issues=None):
         types = {t.type.lower() for t in tools if t.tool.shape == tool_shape and any(
             size > 0 and abs(size - diameter * 1000) < 0.51
             for size in (t.tool.finish_size_um, t.tool.drill_size_um))}
-        if types and types <= {"nplate", "nplated", "non-plated", "nonplated"}:
+        if types and types <= {"nplate", "nplated", "non-plated", "non_plated", "nonplated"}:
             continue
         if not types or not types <= {"plate", "plated", "via"}:
             reason = f"{row[3]} 金属化属性缺失或同形同径刀具冲突"

@@ -1,8 +1,9 @@
-"""原稿图层快照、轮廓和位移复核。面内轮廓有序，独立图元可换序。"""
+"""原稿图层快照、轮廓和位移复核。只允许连续同极性图元在段内换序。"""
 from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from itertools import groupby
 import logging
 import math
 import re
@@ -78,10 +79,37 @@ def _groups(records):
         yield tuple(surface)
 
 
+def _polarity(kind, tail):
+    # 面的极性紧随 S，线弧、PAD 和文字的极性在符号或字体之后。
+    tokens = tail.partition(";")[0].split()
+    index = 0 if kind == "S" else 1
+    if len(tokens) > index and tokens[index] in ("P", "N"):
+        return tokens[index]
+    if kind == "P" and len(tokens) == 1:
+        return "P"  # 兼容仅给出符号的普通焊盘
+    return None
+
+
+def _raw_polarity(group):
+    kind = group[0].split(None, 1)[0]
+    size = _LENGTHS[kind] + 1
+    fields = group[0].split(None, size)
+    return _polarity(kind, fields[size] if len(fields) > size else "")
+
+
+def _geometry_polarity(item):
+    first = item[0][0]
+    return _polarity(first[0], first[1] if len(first) > 1 else "")
+
+
+def _ordered(items, polarity):
+    return [row for sign, run in groupby(items, polarity) for row in (sorted(run) if sign else run)]
+
+
 def revision(records):
-    """原稿版本不放宽坐标，仅忽略独立图元的输出次序。"""
+    """原稿版本不放宽坐标，不跨正负片边界重排。"""
     try:
-        return fingerprint(sorted(_groups(records)))
+        return fingerprint(_ordered(_groups(records), _raw_polarity))
     except ValueError:
         # 预览保留原始版本，写入前由完整解析报告具体图层及错误。
         return fingerprint(records)
@@ -126,16 +154,33 @@ class LayerSnapshot:
         return cls(len(features) + len(headers), tuple(features), tuple(sorted(headers)))
 
     def expanded(self, outline):
-        # 摘要没有坐标，必须从临时副本取得实际轮廓，且原有普通图元不能消失。
-        if outline.headers or Counter(self.geometry) - Counter(outline.geometry):
-            raise ValueError("临时展开未保留原图元或仍有面摘要")
-        extra = Counter(outline.geometry) - Counter(self.geometry)
-        if sum(extra.values()) < len(self.headers) or any(k[0][0][0] not in ("L", "A") for k in extra):
+        if self.count != 1 or len(self.headers) != 1 or self.geometry:
+            raise ValueError("面摘要与其他图元共存，无法逐面核对边界")
+        if outline.headers or not outline.geometry:
             raise ValueError("临时展开缺少面轮廓")
+        endpoints = Counter()
+        seen = set()
+        for key, points in outline.geometry:
+            if key[0][0] not in ("L", "A"):
+                raise ValueError("临时展开包含非轮廓图元")
+            if key[0][0] == "A":
+                edge, = _arcs(key, points)
+                bounds((edge,))  # 拒绝半径异常的临时轮廓。
+            else:
+                edge = Edge(points[:2], points[2:4])
+                if edge.a == edge.b:
+                    raise ValueError("临时展开存在零长边")
+            normal = edge.normalized()
+            if normal in seen:
+                raise ValueError("临时展开存在重叠边")
+            seen.add(normal)
+            endpoints.update((points[:2], points[2:4]))
+        if any(count != 2 for count in endpoints.values()):
+            raise ValueError("临时展开轮廓未闭合或存在分支")
         return LayerSnapshot(self.count, outline.geometry, self.headers)
 
     def digest(self):
-        return fingerprint(self.count, self.headers, sorted(self.geometry))
+        return fingerprint(self.count, self.headers, _ordered(self.geometry, _geometry_polarity))
 
     @classmethod
     def complete(cls, records):
@@ -148,10 +193,12 @@ class LayerSnapshot:
         try:
             if self.headers != other.headers or self.count != other.count:
                 raise ValueError(f"图元数量或面属性变化，预期 {self.count}，实际 {other.count}")
+            if self.headers and (self.count != 1 or not self.geometry or not other.geometry):
+                raise ValueError("面摘要缺少可复核的轮廓")
             try:
-                _match(self.geometry, other.geometry)
+                _match_layer(self.geometry, other.geometry)
             except ValueError:
-                _match(_direction_independent(self.geometry), _direction_independent(other.geometry))
+                _match_layer(_direction_independent(self.geometry), _direction_independent(other.geometry))
         except ValueError as exc:
             if stage:
                 logger.error("%s：%s", stage, exc)
@@ -182,17 +229,74 @@ def _error(a, b):
     return max(abs(x-y) for x, y in zip(a, b))
 
 
-def _match(expected, actual, *, before=None):
+def _arcs(key, coords):
+    """面内 OC 以上一个边界点为起点，独立弧自带起点。"""
+    offset = 0
+    previous = ()
+    for row in key:
+        kind = row[0]
+        n = _LENGTHS[kind]
+        points = coords[offset:offset+n]
+        if kind in ("A", "OC"):
+            fields = row[1].partition(";")[0].split() if len(row) > 1 else ()
+            direction = fields[-1] if fields else ""
+            if direction not in ("Y", "N"):
+                raise ValueError("弧方向不明确")
+            start = points[:2] if kind == "A" else previous
+            yield Edge(start, points[-4:-2], points[-2:], direction == "Y")
+        if kind in ("OB", "OS", "OC"):
+            previous = points[:2]
+        offset += n
+
+
+def _sweep(edge):
+    cx, cy = edge.center
+    start, end = (math.atan2(y - cy, x - cx) for x, y in (edge.a, edge.b))
+    return ((start - end) if edge.cw else (end - start)) % math.tau
+
+
+def _same_arcs(key, source, result):
+    for a, b in zip(_arcs(key, source), _arcs(key, result)):
+        if ((a.a == a.b) != (b.a == b.b) or abs(_sweep(a) - _sweep(b)) >= math.pi
+                or _error(bounds((a,)), bounds((b,))) > _TOL + 1e-12):
+            return False
+    return True
+
+
+def _match_layer(expected, actual, *, before=None):
+    """逐段分配，禁止跨极性边界寻找同形候选，保留全层下标。"""
+    if len(expected) != len(actual):
+        raise ValueError(f"图元数量变化，预期 {len(expected)}，实际 {len(actual)}")
+    match = {}
+    start = 0
+    for sign, rows in groupby(expected, _geometry_polarity):
+        run = list(rows)
+        end = start + len(run)
+        found = actual[start:end]
+        if any(_geometry_polarity(item) != sign for item in found):
+            raise ValueError("图元极性或正负片绘制顺序发生变化")
+        partial = _match(run, found, before=None if before is None else before[start:end],
+                         layer=True, ordered=sign is None)
+        match.update((start+i, start+j) for i, j in partial.items())
+        start = end
+    return match
+
+
+def _match(expected, actual, *, before=None, layer=False, ordered=False):
     """同属性图元按首点分区，候选重叠时用增广路径重新分配，避免贪心误判。"""
     if len(expected) != len(actual):
         raise ValueError(f"图元数量变化，预期 {len(expected)}，实际 {len(actual)}")
     def eligible(i, j):
+        key, coords = expected[i]
         return ((before is None or before[i] != actual[j])
-                and _error(expected[i][1], actual[j][1]) <= _TOL + 1e-12)
+                and _error(coords, actual[j][1]) <= _TOL + 1e-12
+                and (not layer or key[0][0] not in ("A", "S") or _same_arcs(key, coords, actual[j][1])))
 
     if all(k == m and eligible(i, i)
            for i, ((k, _), (m, _)) in enumerate(zip(expected, actual))):
         return dict(enumerate(range(len(actual))))
+    if ordered:
+        raise ValueError("极性不明确的图元顺序或内容变化")
     wanted, found = Counter(k for k, _ in expected), Counter(k for k, _ in actual)
     if wanted != found:
         missing = next(iter(wanted - found))
@@ -253,11 +357,11 @@ def verify_translation(layer, source, result, dx, dy):
             raise ValueError(f"图元数量变化，预期 {source.count}，实际 {result.count}")
         if source.headers != result.headers:
             raise ValueError("面数量或面属性发生变化")
-        if source.headers and not before:
+        if source.headers and (source.count != 1 or not before or not actual):
             raise ValueError("面摘要缺少可复核的轮廓")
         if max(abs(dx), abs(dy)) <= _TOL and Counter(before) == Counter(actual):
             raise ValueError("图元未移动")
-        match = _match(expected, actual, before=before)
+        match = _match_layer(expected, actual, before=before)
         maximum = 0.
         for i, j in match.items():
             maximum = max(maximum, _error(expected[i][1], actual[j][1]))
@@ -342,16 +446,11 @@ def _same_support(a, b):
                 return False
         return True
 
-    def sweep(edge):
-        cx, cy = edge.center
-        start, end = (math.atan2(y - cy, x - cx) for x, y in (edge.a, edge.b))
-        return ((start - end) if edge.cw else (end - start)) % math.tau
-
     # 圆心距离与半径差之和是同角度下两条弧的距离上界。排除短弧变成长弧。
     radius_error = max(abs(math.dist(p, a.center) - math.dist(q, b.center))
                        for p, q in ((a.a, b.a), (a.b, b.b)))
     return (math.dist(a.center, b.center) + radius_error <= _TOL + 1e-12
-            and abs(sweep(a) - sweep(b)) < math.pi)
+            and abs(_sweep(a) - _sweep(b)) < math.pi)
 
 
 def _along_joint(incoming, outgoing, other_point):

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from test_makedwg_frame import genesis_dxf
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.makedwg_frame import (
     build_reference_frame_segments, compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame,
     save_makedwg_frame_config,
@@ -25,6 +25,7 @@ class FakeGenesis(GenesisClient):
     def __init__(self):
         self.calls = []
         self.special_layers = {"gko"}
+        self.contents = {"gko": ["#L 0 0 100 0 r10 P 0"], "a": ["#P 3 4 r100 P 0 0 N"]}
         self.work_layer = "a"
         self.affected = {"a", "b"}
         self.selection_writes = []
@@ -55,11 +56,15 @@ class FakeGenesis(GenesisClient):
         if command == "input_manual":
             self.input_dxf = Path(self.input_params["path"]).read_text(encoding="ascii")
             self.special_layers.update(self.input_params["layer"] + suffix for suffix in self.import_suffixes)
+            for suffix in self.import_suffixes:
+                self.contents[self.input_params["layer"] + suffix] = ["#L 0 0 300 0 r10 P 0"]
         reply = self.errors.get((command, params.get("layer")))
         if reply:
             return reply
         if command == "get_units":
             return "0", "mm"
+        if command == "get_affect_layer":
+            return "0", " ".join(self.affected)
         if command == "affected_layer":
             if params["mode"] == "all":
                 self.affected.clear()
@@ -83,14 +88,32 @@ class FakeGenesis(GenesisClient):
             self.symbol_writes.append((params["symbol"], set(self.affected)))
         elif command == "delete_layer":
             self.special_layers.remove(params["layer"])
+            self.contents.pop(params["layer"], None)
+        elif command == "sel_delete":
+            for name in self.affected:
+                self.contents[name] = []
         elif command in ("create_layer", "sel_copy_other"):
             self.special_layers.add(params.get("layer") or params["target_layer"])
+            if command == "create_layer":
+                self.contents[params["layer"]] = []
         elif command == "input_manual_set":
             self.input_params = params
         elif command == "output":
             for filename in self.export_names:
                 (Path(params["dir_path"]) / filename).write_bytes(self.export_data.get(filename, filename.encode("ascii")))
+        if command in ("sel_copy_other", "sel_move_other"):
+            for source in self.affected:
+                self.contents.setdefault(params["target_layer"], []).extend(self.contents.get(source, []))
+                if command == "sel_move_other":
+                    self.contents[source] = []
         return "0", ""
+
+    def do_info_text(self, args, units="mm"):
+        self.calls.append(("features", (args, units)))
+        _, _, _, entity, _, field = args.split()
+        layer = entity.split("/")[-1]
+        assert field == "FEATURES" and units == "mm" and layer in self.special_layers
+        return "\n".join([f"### Layer - {layer} features data ###", *self.contents.get(layer, [])])
 
     def aux(self, command, **params):
         self.calls.append((f"AUX {command}", params))
@@ -109,11 +132,13 @@ class FakeGenesis(GenesisClient):
         if field == "ROW":
             return dict(self.matrix, gROWname=self.matrix["gROWname"] + sorted(self.special_layers))
         if field == "FEAT_HIST":
+            if layer in self.contents:
+                return {"gFEAT_HISTtotal": str(len(self.contents[layer]))}
             return {"gFEAT_HISTtotal": self.drawing_features}
         if field == "LIMITS":
-            if layer == "42gko":
+            if layer.endswith("gko"):
                 return self.outline
-            if layer == "edit-dwg":
+            if layer == "edit-dwg" or layer.endswith("new"):
                 if self.output is not None:
                     return self.output
                 xs, ys, rights, tops = zip(*self.moved_cells)
@@ -410,11 +435,11 @@ class MakeDwgTests(unittest.TestCase):
         ])
         self.assertEqual(self.cam.work_layer, "edit-dwg")
         self.assertFalse(self.cam.affected)
-        self.assertEqual(self.cam.calls[-13:], [
+        self.assertEqual(self.cam.calls[-14:], [
             ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
             ("VOF", {}), *[("delete_layer", {"layer": name})
                            for name in ("42gko", "42", "42_2", "42_3", "42_4", "42_5")],
-            ("VON", {}), ("display_layer", dict(number=1, name="edit-dwg", display="yes")),
+            ("VON", {}), ("get_units", {}), ("display_layer", dict(number=1, name="edit-dwg", display="yes")),
             ("work_layer", {"name": "edit-dwg"}), ("zoom_home", {}),
         ])
 
@@ -439,15 +464,17 @@ class MakeDwgTests(unittest.TestCase):
                          [(0, 0), (76.677231, -1), (0, -31), (76.677231, -42)])
 
     def test_rebuild_existing_layers(self):
-        self.cam.special_layers.update({"edit-dwg", "42", "42gko", "42frm", "42frm.frame"})
-        self.assertTrue(self.generate("a").ok)
-        self.assertEqual([(c, p.get("layer") or p.get("target_layer")) for c, p in self.cam.calls
-                          if c in {"create_layer", "delete_layer", "sel_copy_other"}][:8], [
-            ("delete_layer", "42"), ("delete_layer", "42gko"), ("delete_layer", "42frm"),
-            ("delete_layer", "42frm.frame"),
-            ("delete_layer", "edit-dwg"), ("create_layer", "edit-dwg"),
-            ("sel_copy_other", "42gko"), ("create_layer", "42"),
-        ])
+        originals = {"edit-dwg", "42", "42gko", "42frm", "42frm.frame"}
+        self.cam.special_layers.update(originals)
+        self.cam.contents["edit-dwg"] = ["#P 0 1 r50 P 0 0 N"]
+        result = self.generate("a")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.cam.special_layers, originals | {"gko"})
+        self.assertFalse(originals.intersection(p["layer"] for p in self.cam.params("delete_layer")))
+        self.assertEqual(self.cam.contents["edit-dwg"], self.cam.contents["a"] + self.cam.contents["gko"])
+        commands = [c for c, _ in self.cam.calls]
+        self.assertLess(commands.index("sel_move_other"), commands.index("sel_delete"))
+        self.assertEqual(self.cam.work_layer, "edit-dwg")
 
     def test_middle_failure_and_cleanup_failure(self):
         self.cam.errors["sel_move_other", None] = ("37", "failed")
@@ -458,9 +485,9 @@ class MakeDwgTests(unittest.TestCase):
         self.assertEqual(result.output_layer, "edit-dwg")
         self.assertRegex(result.message, "sel_move_other.*37")
         self.assertIn("locked", result.message)
-        self.assertEqual(self.cam.calls[-4:], [
+        self.assertEqual(self.cam.calls[-5:], [
             ("VOF", {}), ("delete_layer", {"layer": "42gko"}),
-            ("delete_layer", {"layer": "42"}), ("VON", {}),
+            ("delete_layer", {"layer": "42"}), ("VON", {}), ("get_units", {}),
         ])
 
     def test_bad_limits_cleanup(self):
@@ -469,8 +496,275 @@ class MakeDwgTests(unittest.TestCase):
             result = self.generate("a")
         self.assertFalse(result.ok)
         self.assertIn("LIMITS", result.message)
-        self.assertEqual(self.cam.calls[-1], ("VON", {}))
+        self.assertEqual(self.cam.calls[-2:], [("VON", {}), ("get_units", {})])
         self.assertEqual(self.cam.params("delete_layer"), [{"layer": "42gko"}])
+
+    def test_rebuild_invalid_gko_never_touches_existing_canvas_or_frame(self):
+        originals = {"edit-dwg", "edit-dwg-frame"}
+        current = self.cam.special_layers | originals
+        for outline in ({}, bounds(0, 10), bounds(10, 0)):
+            with self.subTest(outline=outline):
+                self.cam.special_layers = current.copy()
+                self.cam.contents.update({"edit-dwg": ["#P 2 3 r10 P 0 0 N ;.manual=yes"],
+                                          "edit-dwg-frame": ["#L 0 0 20 0 r30 P 0"]})
+                self.cam.calls.clear()
+                self.cam.outline = outline
+                result = self.generate("a")
+                self.assertFalse(result.ok)
+                self.assertIn("LIMITS", result.message)
+                self.assertEqual(self.cam.special_layers, current)
+                self.assertEqual(self.cam.contents["edit-dwg"], ["#P 2 3 r10 P 0 0 N ;.manual=yes"])
+                self.assertEqual(self.cam.contents["edit-dwg-frame"], ["#L 0 0 20 0 r30 P 0"])
+                self.assertFalse([p for command, p in self.cam.calls if command in
+                                  ("delete_layer", "create_layer", "sel_copy_other", "sel_move_other")
+                                  and (p.get("layer") or p.get("target_layer")) in originals])
+
+    def _manually_adjusted(self):
+        previous = {"edit-dwg": ["#P 0.001 2 r200 P 0 0 N ;.manual=yes", "#P 0.001 2 r100 N 0 0 N"],
+                    "edit-dwg-frame": ["#L 0 0 100.002 0 r20 P 0"]}
+        self.cam.special_layers.update(previous)
+        self.cam.contents.update({layer: rows.copy() for layer, rows in previous.items()})
+        return previous
+
+    def test_rebuild_rejects_reordered_backup_before_clearing_either_original(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def reorder(command, **params):
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"].startswith("xytd_old0_"):
+                self.cam.contents[params["target_layer"]].reverse()
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=reorder):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertIn("备份复核失败", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertEqual(self.cam.special_layers, {"gko", *previous})
+        for layer in previous:
+            self.assertEqual(self.cam.contents[layer], previous[layer])
+
+    def test_rebuild_frame_write_error_restores_manual_adjustments_and_frame(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def fail(command, **params):
+            if command == "sel_copy_other" and params["target_layer"] == "edit-dwg-frame" and "42ref" in self.cam.affected:
+                return "18", "frame merge failed"
+            return send(command, **params)
+
+        with patch.object(self.cam, "com", side_effect=fail):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertIn("frame merge failed", result.message)
+        self.assertNotIn("恢复未确认", result.message)
+        self.assertEqual(self.cam.special_layers, {"gko", *previous})
+        for layer in previous:
+            self.assertEqual(self.cam.contents[layer], previous[layer])
+        self.assertEqual(len(self.cam.params("sel_delete")), 3)
+
+    def test_rebuild_rollback_keeps_concurrent_manual_adjustment_and_backup(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+        manual = "#P 2 4 r200 P 0 0 N ;.manual=yes"
+
+        def fail(command, **params):
+            if command == "sel_copy_other" and params["target_layer"] == "edit-dwg-frame" and "42ref" in self.cam.affected:
+                self.cam.contents["edit-dwg"].append(manual)
+                return "18", "frame merge failed"
+            return send(command, **params)
+
+        with patch.object(self.cam, "com", side_effect=fail):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertIn(manual, self.cam.contents["edit-dwg"])
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], previous["edit-dwg-frame"])
+        backup, = self.cam.special_layers.difference({"gko", *previous})
+        self.assertIn(backup, result.message)
+        self.assertIn("保留现场", result.message)
+        self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
+
+    def test_rebuild_refuses_wrong_affected_layers_before_clear(self):
+        previous = self._manually_adjusted()
+        self.cam.errors["get_affect_layer", None] = ("0", "edit-dwg other")
+        result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("影响层", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        for layer in previous:
+            self.assertEqual(self.cam.contents[layer], previous[layer])
+
+    def test_rebuild_refuses_truncated_old_record_even_when_count_matches(self):
+        self._manually_adjusted()
+        self.cam.contents["edit-dwg"] = ["#P"]
+        result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("图元记录", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertFalse(self.cam.params("create_layer"))
+
+    def test_rebuild_no_commands_to_another_job_after_backup(self):
+        previous = self._manually_adjusted()
+        self.service = MakeDwgService(self.cam, pid=42)
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("JobX", "edit")
+        send = self.cam.com
+        calls_after_switch = []
+
+        def switch(command, **params):
+            if self.cam.get_active_context.return_value != ("JobX", "edit"):
+                calls_after_switch.append(command)
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"].startswith("xytd_old0_"):
+                self.cam.get_active_context.return_value = ("JobB", "pnl")
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=switch):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertIn("已切换", result.message)
+        self.assertFalse(calls_after_switch)
+        backup, = [name for name in self.cam.special_layers if name.startswith("xytd_old0_")]
+        self.assertIn(backup, result.message)
+        self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
+
+    def test_rebuild_missing_canvas_with_new_manual_edit_is_preserved(self):
+        previous = self._manually_adjusted()
+        self.cam.special_layers.remove("edit-dwg")
+        self.cam.contents.pop("edit-dwg")
+        send = self.cam.com
+        manual = "#P 2 4 r200 P 0 0 N ;.manual=yes"
+
+        def change(command, **params):
+            reply = send(command, **params)
+            if command == "create_layer" and params["layer"] == "edit-dwg":
+                self.cam.contents["edit-dwg"].append(manual)
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=change):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertEqual(self.cam.contents["edit-dwg"], [manual])
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], previous["edit-dwg-frame"])
+
+    def test_rebuild_unknown_backup_creation_reports_exact_name(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def lose_reply(command, **params):
+            reply = send(command, **params)
+            if command == "create_layer" and params["layer"].startswith("xytd_old0_"):
+                self.cam._communication_error = "reply lost"
+                raise GenesisCommunicationError("reply lost")
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=lose_reply):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        backup, = [name for name in self.cam.special_layers if name.startswith("xytd_old0_")]
+        self.assertIn(backup, result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"], previous["edit-dwg"])
+        self.assertFalse(self.cam.params("sel_delete"))
+
+    def test_rebuild_detects_adjustment_during_layout_before_backup(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+        pad = "#P 0 0 r300 P 0 0 N"
+
+        def change(command, **params):
+            reply = send(command, **params)
+            if command == "sel_move_other" and params["target_layer"] == "42new":
+                self.cam.contents["edit-dwg"].append(pad)
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=change):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("排版期间", result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"], previous["edit-dwg"] + [pad])
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertFalse([p for p in self.cam.params("create_layer") if p["layer"].startswith("xytd_old")])
+
+    def test_rebuild_broken_restore_preserves_named_verified_backup(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def fail(command, **params):
+            if command == "sel_copy_other" and params["target_layer"] == "edit-dwg":
+                return "18", "cannot write"
+            return send(command, **params)
+
+        with patch.object(self.cam, "com", side_effect=fail):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        backup, = self.cam.special_layers.difference({"gko", *previous})
+        self.assertIn(backup, result.message)
+        self.assertIn("恢复未确认", result.message)
+        self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], previous["edit-dwg-frame"])
+
+    def test_rebuild_import_error_and_unrelated_new_layer_do_not_claim_old_graphics(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def fail(command, **params):
+            if command == "input_manual":
+                self.cam.special_layers.add("someone_else")
+                self.cam.contents["someone_else"] = ["#P 0 2 r900 P 0 0 N"]
+            return send(command, **params)
+
+        self.cam.errors["input_manual", None] = ("12", "invalid DXF")
+        with patch.object(self.cam, "com", side_effect=fail):
+            result = self.generate("a", add_frame=True)
+        self.assertFalse(result.ok)
+        self.assertIn("invalid DXF", result.message)
+        self.assertEqual(self.cam.special_layers, {"gko", *previous, "someone_else"})
+        self.assertFalse(self.cam.params("sel_delete"))
+        for layer in previous:
+            self.assertEqual(self.cam.contents[layer], previous[layer])
+
+    def test_rebuild_lost_reply_keeps_backup_without_sending_more_commands(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+
+        def disconnect(command, **params):
+            if self.cam.communication_failed:
+                self.fail(f"断管后仍下发 {command}")
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"] == "edit-dwg":
+                self.cam._communication_error = "reply lost"
+                raise GenesisCommunicationError("reply lost")
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=disconnect):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("恢复未确认", result.message)
+        self.assertIn("不要重复生成", result.message)
+        backup, = [name for name in self.cam.special_layers if name.startswith("xytd_old0_")]
+        self.assertIn(backup, result.message)
+        self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], previous["edit-dwg-frame"])
+
+    def test_rebuild_cannot_overwrite_adjustment_after_backup(self):
+        previous = self._manually_adjusted()
+        send = self.cam.com
+        pad = "#P 0 0 r300 P 0 0 N"
+
+        def adjust(command, **params):
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"].startswith("xytd_old1_"):
+                self.cam.contents["edit-dwg"].append(pad)
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=adjust):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("微调", result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"], previous["edit-dwg"] + [pad])
+        self.assertFalse(self.cam.params("sel_delete"))
 
     def test_full_ten_group_disorder_sorting(self):
         from xytd_cam.modules.makedwg import group_layers_for_makedwg, sort_layers_for_makedwg
@@ -696,14 +990,16 @@ class MakeDwgTests(unittest.TestCase):
         result = self.generate("a", add_frame=True)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
-        self.assertEqual(self.cam.symbol_writes[-2:], [("r10", {"42frm.frame"}), ("r10", {"42frm.part"})])
+        imported = self.cam.input_params["layer"]
+        self.assertNotEqual(imported, "42frm")
+        self.assertEqual(self.cam.symbol_writes[-2:], [("r10", {imported + ".frame"}), ("r10", {imported + ".part"})])
         self.assertEqual(self.cam.selection_writes[-2:],
-                         [("sel_move_other", {"42frm.frame"}), ("sel_move_other", {"42frm.part"})])
+                         [("sel_move_other", {imported + ".frame"}), ("sel_move_other", {imported + ".part"})])
         for move in self.cam.params("sel_move_other")[-2:]:
             self.assertEqual((move["target_layer"], move["dx"], move["dy"]), ("edit-dwg-frame", 0, 0))
-        self.assertEqual(self.cam.params("delete_layer")[:2], [{"layer": "42frm"}, {"layer": "42frm.frame"}])
-        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": "42frm.frame"}, {"layer": "42frm.part"}])
-        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "edit-dwg-frame", "other.frame"})
+        self.assertFalse({"42frm", "42frm.frame"}.intersection(p["layer"] for p in self.cam.params("delete_layer")))
+        self.assertEqual(self.cam.params("delete_layer")[-2:], [{"layer": imported + ".frame"}, {"layer": imported + ".part"}])
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg", "edit-dwg-frame", "other.frame", "42frm", "42frm.frame"})
         self.assertFalse(Path(self.cam.input_params["path"]).exists())
 
     def test_skips_frame_when_request_or_saved_preference_disables_it(self):
@@ -712,6 +1008,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(saved_result.ok, saved_result.message)
         self.assertFalse(saved_result.frame_applied)
         self.cam.special_layers.add("edit-dwg-frame")
+        self.cam.contents["edit-dwg-frame"] = ["#L 0 0 100 0 r10 P 0"]
         self.cam.calls.clear()
         with patch("xytd_cam.modules.makedwg.load_makedwg_frame_config") as load:
             result = self.generate("a", add_frame=False, frame_config=MakeDwgFrameConfig())
@@ -719,8 +1016,9 @@ class MakeDwgTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertFalse(result.frame_applied)
         self.assertEqual(result.frame_scale, 0.0)
-        self.assertIn({"layer": "edit-dwg-frame"}, self.cam.params("delete_layer"))
-        self.assertNotIn("edit-dwg-frame", self.cam.special_layers)
+        self.assertNotIn({"layer": "edit-dwg-frame"}, self.cam.params("delete_layer"))
+        self.assertIn("edit-dwg-frame", self.cam.special_layers)
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], [])
         self.assertEqual(self.cam.params("display_layer"), [{"number": 1, "name": "edit-dwg", "display": "yes"}])
         self.assertFalse(self.cam.params("input_manual_reset"))
         self.assertFalse(self.cam.params("input_manual_set"))

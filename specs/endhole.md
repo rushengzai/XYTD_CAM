@@ -1,4 +1,4 @@
-# 行为规格卡：加尾孔（Endhole V1.0）
+# 加尾孔（Endhole）
 
 - **对标旧脚本**：`C:\genesis\sys\endhole.csh` → `C:\genesis\sys\endhole.exe`
 - **日志取证**（6 份跨料号历史日志 + 本机实测 `-d TOOL -o break_sr` 100% 吻合）：
@@ -10,9 +10,9 @@
 
 ---
 
-## 1. 排孔几何公式（100% 精确对齐实测日志）
+## 1. 排孔几何公式
 设选中钻孔层去重升序后的有效刀径列表为 $d_0, d_1, \dots, d_{n-1}$（单位 µm，均 $> 0$），起始坐标 $(x_0, y_0)$（默认 `start_x = 20.0 mm`, `start_y = -10.0 mm`），孔边净间距 `gap_mm = 1.0 mm`：
-- 符号名：`symbol_i = f"r{d_i:g}"`（整数如 `200.0` → `r200`）
+- 符号名为 `r` 加微米刀径的定点文本，去掉无用的末尾零。例如 `200.0` 对应 `r200`，`250.5` 对应 `r250.5`，预览分别显示 `0.200 mm` 和 `0.2505 mm`。起点和每次递推都保留至多六位毫米小数，预览与写入共用定点格式。
 - 水平方向（`direction="horizontal"`，默认）：
   - $x_0 = \text{start\_x}$，$y_i = \text{start\_y}$
   - $x_i = \text{round}\!\left(x_{i-1} + \frac{d_{i-1} + d_i}{2000.0} + \text{gap\_mm},\; 6\right)$
@@ -21,53 +21,28 @@
   - $y_i = \text{round}\!\left(y_{i-1} + \frac{d_{i-1} + d_i}{2000.0} + \text{gap\_mm},\; 6\right)$
 - 验算示例（`r200, r201, r400, r1000, r2000, r2010`，`start_x=20, gap=1`）：
   `x = 20, 21.2005, 22.501, 24.201, 26.701, 29.706`，与历史日志小数点后 4 位逐字吻合。
+- 大坐标回归示例中，起点为 `1000.004 mm`、净距为 `1 mm`、刀径依次为 `200、201、300 µm`，沿排布方向的坐标为 `1000.004、1001.2045、1002.455 mm`。
 
 ---
 
-## 2. 上下文与刀径查询
-1. `load_context()`：
-   - 获取当前活动 `(job, step)`，切 `units=mm`（`finally` 还原 `inch`）查询 `STEPS_LIST` 与 `matrix`（返回全部 `LayerMeta`）；
-   - 自动推荐默认钻孔层：优先 `f01`（若存在且为钻孔或存在矩阵中），否则取首个 `layer_type == "drill"` 的层；
-   - 查询默认钻孔层当前刀径列表 `load_tools(job, step, drill_layer) -> Tuple[float, ...]`（执行 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d TOOL -o break_sr`, `units="mm"`，提取 `gTOOLdrill_size` 中所有有限正数去重升序返回）。
-2. `load_tools(job, step, layer)`：用户在界面切换 Step 或切换钻孔层时调用，实时刷新该层刀径列表与排孔坐标预览。
+## 2. 上下文和预览
 
----
+[加尾孔窗口](../src/xytd_cam/ui/endhole_window.py)仅列矩阵属性为 `drill` 的层，默认不勾选。顶栏刷新后，同一工单保留仍有效的选择，换料号即清空选择和预览，即使新旧工单都有 `f01`。窗口使用当前工单、Step 和图层对应的刀径，在本地计算列表与示意图，不在 Genesis 中创建预览层。
 
-## 3. 预览与写入流程（`preview` / `apply` / `cleanup_preview`）
-- 临时预览层名固定为 `f"endhole.{pid}"`（与原版一致）。
-- **步骤 A：`preview(request)`（创建临时预览层并叠亮显示）**：
-  1. 校验参数与目标钻孔层存在；查 `load_tools` 获取有效刀径列表（若为空返回失败提示「该层未检测到有效钻孔刀径」）。
-  2. 打开并锁定目标 Step（`open_entity` + `AUX set_group`），记录原单位并切 `units,type=mm`。
-  3. 重置编辑器选择状态（`affected_layer(no, all)`、`clear_highlight`、`sel_clear_feat`、`filter_reset(popup)`、`snap_mode(off)`、`display_grid(off)`、`clear_layers`、`units=mm`）。
-  4. `VOF` 下清理可能残留的 `endhole.<pid>`，随后 `VON`；新建临时层：
-     `COM create_layer,ins_layer=,layer=endhole.<pid>,location=before,context=misc,polarity=positive,type=document`
-  5. 设 `endhole.<pid>` 为唯一影响层，按排孔坐标逐颗添加带尾孔属性的孔：
-     ```text
-     COM cur_atr_reset
-     COM cur_atr_set,attribute=.drill_first_last,option=last
-     COM add_pad,xscale=1,symbol=<symbol>,nx=1,yscale=1,mirror=no,dx=0,angle=0,x=<x:g>,y=<y:g>,ny=1,dy=0,polarity=positive,attributes=yes
-     ```
-  6. 清除选择与影响层，多图层叠亮预览：
-     - `display_layer(number=1, name=endhole.<pid>, display="yes")` → `work_layer(name=endhole.<pid>)`
-     - `display_layer(number=2, name=<drill_layer>, display="yes")`
-     - 若 `gtl` 存在则 `display_layer(number=3, name="gtl", display="yes")`
-     - `multi_layer_disp(mode="many", show_board="no")` → `zoom_home`
-- **步骤 B：`apply(request)`（正式写入钻孔层并清理临时层）**：
-  1. 若 `request.save_before_apply` 为 `True`，执行 `COM check_inout,mode=out,type=job,job=<JOB>` 与 `COM save_job,override=no,job=<JOB>`（若 `save_job` 返回未改动或忽略非致命提示可做日志记录；若因锁/IO 失败则终止）。
-  2. 先执行 `preview(request)`（或直接使用最新参数重新生成 `endhole.<pid>`，确保参数与画布完全一致）。
-  3. 清除状态后单选 `endhole.<pid>`，执行：
-     `COM sel_copy_other,dest=layer_name,target_layer=<drill_layer>,invert=no,size=0`
-  4. `finally` 中删除 `endhole.<pid>`、清除影响层、显示并切换工作层回 `<drill_layer>`、还原原单位（若为 `inch`）。
-- **步骤 C：`cleanup_preview(job, step)`**：
-  - 用户点击「预览尾孔」后若直接点「关闭/取消」，在关闭弹窗前自动调用清理 `endhole.<pid>` 并还原原单位，确保矩阵不留临时层。
+[加尾孔服务](../src/xytd_cam/modules/endhole.py)默认读取当前活动编辑页。加载工单时预读各钻孔层的 `TOOL -o break_sr`，取 `gTOOLdrill_size` 中有限的正数，按微米去重升序。读取指定层期间不沿用其他层的预览。刀表中同径多刀仍只排一颗尾孔，单纯调换刀号不改变排孔。
 
----
+工作台在调用 `apply` 时通过现有 RPC 关键字参数 `expected_tool_sizes_um` 传递本次预览刀径。执行器逐次创建服务，不能依赖上次执行器的内存。直接调用同一服务时也会检查该目标最近加载的刀径。旧程序调用未传预览、且服务没有相应快照时，以写前首次读取为准。
 
-## 4. 前端 UI（V1.4 起）
+## 3. 写入与复核
 
-- **目标钻孔层为平铺单选列表（不再是下拉框）**：`_EndholeDialog` 只把 `LayerMeta.layer_type.lower() == "drill"`（**DRILL 是层属性**，不是文件后缀）的层放入列表 `self._layers`；`pb.dxf`/`gto`/`gko` 等非钻孔层一律不显示。
-  - 行组件 `_DrillLayerRow`：左侧制程指示条 + 统一勾选框 + 层名 + 选中态徽标（`目标层`）；点击行触发 `_on_select_layer(name)`；
-  - **单选语义**：点选某层即勾选它并取消其它层勾选（`_selected_layer` 保存唯一选中层），默认不选层；重复点同一层不重复加载；
-  - 点选后调用 `_reload_tools()` 实时刷新该层刀径与排孔坐标预览；`_current_layer()` 返回 `_selected_layer`，`_build_request()` 用它作 `drill_layer`；
-  - 写入逻辑不变：`apply()` 仍一次只向一个钻孔层写入尾孔。
-- 常量与导入：`QListView` 用 `QSize`/`QListWidget`；勾选框复用 `base_dialog.make_checkbox_badge`/`style_checkbox_badge`。
+1. 检查活动料号、所选 Step、矩阵钻孔属性、参数和最新刀径。预览两把刀后新增第三把、移除刀径或更换直径时，本次不写孔。用户须刷新并核对新预览，再点「添加尾孔」。
+2. 打开指定 Step，使用 [Genesis 客户端](../src/xytd_cam/core/genesis_client.py) 的 `working_units("mm")` 确认原单位和当前毫米单位。读取本层 `FEATURES` 作写前基准，再查矩阵、刀径和当前编辑页。单位、目标、显示层、工作层或影响层无法确认时，不执行 `add_pad`。
+3. 只将所选层设为工作层和影响层，执行 `cur_atr_reset` 和 `cur_atr_set,attribute=.drill_first_last,option=last`。逐颗直接写入正极性圆孔，`attributes=yes`，不复制临时层，不自动保存工单。收尾复位当前属性，恢复编辑器状态和原单位，回读核实单位。
+4. 全部写入命令成功后，以毫米再次读取本层未展开的 `FEATURES`。核对层名，忽略图元索引和排列顺序，按出现次数比较写前、写后记录。原有图元不得减少或被改写。新增记录须为正极性圆孔，中心坐标、刀径和重数与预览逐项相符，并能明确识别唯一的 `.drill_first_last=last`。已有同位孔不能代替新增孔。遇到未知格式、回读失败或核对不符时，报告写后复核未确认。
+5. 任一写入失败即停止，列出工单、Step、层、已收到成功回复的数量和失败孔序号、符号。断管时标明未收到回复的孔结果未知。收尾或回读失败也不报成功。写入不会自动回滚，超时或失败后先核对现场，再手动刷新。不得直接重复写入。
+
+## 4. 验证范围
+
+2026-12-21，[后端测试](../tests/test_endhole.py)与[窗口测试](../tests/test_ui_smoke.py)使用模拟工单、模拟管道和离屏窗口。覆盖单位切换和恢复假成功、预览失效、同名层换料号、写后属性与坐标错误、同位旧孔、部分写入和断管。浅色和深色主题均在最小窗口检查坐标显示。[预览服务](../src/xytd_cam/ui/preview.py)同步支持预览刀径参数。
+
+尚未在真实 E105 验收本轮改动。按[实机清单](release_checklist.md)在隔离副本核对空层与已有孔的 `FEATURES` 标头、属性编码、坐标精度、不同 Step 的刀表和失败现场。离线归档属性编号不能直接作为实时响应依据。

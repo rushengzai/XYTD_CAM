@@ -344,7 +344,7 @@ class OriginWindow(BaseToolDialog):
             target=ctx.target if self.action == "copy_edit" else "",
             stages=tuple(k for k, row in self._stages.items() if row.is_checked()),
             token=self._preview.token if self._preview else "",
-            completed=self._completed,
+            completed=self._completed if self._stages else (),
         )
 
     def _reason(self, request):
@@ -553,7 +553,7 @@ class OriginWindow(BaseToolDialog):
             return
         self._index = 0
         self._preview = result if not result.ok else None
-        self._completed = result.completed
+        self._completed = result.completed if self._stages else ()
         if self._stages:
             if result.ok:
                 self._progress.pop(self._progress_key, None)

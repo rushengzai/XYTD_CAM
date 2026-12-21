@@ -198,7 +198,11 @@ class OutputTgzWindow(BaseToolDialog):
             if not result.ok:
                 self.show_error("导出失败", result.message or "TGZ 导出失败。")
                 return
-            size_text = f"（{format_file_size(result.file_size_bytes)}）" if result.file_size_bytes > 0 else ""
+            if not result.output_file or result.file_size_bytes <= 0:
+                self._set_busy(False, "未确认导出文件")
+                self.show_error("导出失败", "未收到本次非空 TGZ 归档信息，请先核对输出目录。")
+                return
+            size_text = f"（{format_file_size(result.file_size_bytes)}）"
             self.show_result_banner(
                 f"导出成功：{result.output_file or result.output_dir}{size_text}",
                 result.output_file or result.output_dir,

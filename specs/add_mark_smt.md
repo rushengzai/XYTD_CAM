@@ -13,9 +13,11 @@
 5. **目标层严格匹配策略**：
    - 仅写入当前料号矩阵中**实际存在**的目标层，缺失层自动跳过并在界面与结果中列出，不报错、不擅自建层。
    - 顶/底原稿线路层**严格只匹配 `t`、`b`**，不自动回退写入 `gtl`/`gbl`。
-   - 钻孔层优先匹配 `f01`，若 `f01` 不存在则回退匹配矩阵中首个 `layer_type == "drill"` 的层。
+   - 若存在 `f01`，其类型必须为 `drill`。即使另有 `pth` 等钻孔层，`f01` 类型冲突也要停止整次操作。仅当 `f01` 缺失时，按矩阵顺序取首个 `drill` 层。
+   - 第 2 节中其余八个标准层按名称匹配。任一层标为 `drill` 都停止整次操作。例如 `mk` 标为钻孔层时，即使另有有效的 `f01`，所有层均不写入。名称匹配忽略大小写，写入使用矩阵原名。
+   - 层名重复、层型列缺失或错位、目标层类型为空、无法确定首个钻孔层时停止。确认没有任何钻孔层时，仍可处理其他命中层。
 6. **非 `set` 防护与重复执行**：
-   - 当前 Step 名称不等于 `set`（忽略大小写）时，前端弹窗展示琥珀色警示条，要求用户手动勾选确认后才允许执行。
+   - 依据当前 Step 命名配置判定连片角色，含 `set-1` 等变体和配置的别名。非连片 Step 在前端弹窗中展示琥珀色警示条，要求用户手动勾选确认后才允许执行。
    - 本模块直接追加图元；如需调整参数，在 Genesis 中撤销（Undo）后重新执行即可。
 
 ## 2. 9 大标准目标层与公制 Symbol 规格（`units=mm` 下单位为微米 µm）
@@ -68,11 +70,11 @@
 
 ## 4. Genesis COM 执行序列
 
-1. `client.open_step(job, step)`
-2. 进入 `with client.metric_units(cleanup_errors):`
+1. 加载窗口与执行时分别读取矩阵，严格检查层型。执行时重读板框并校验参数，调用 `client.open_step(job, step)` 后再次核对矩阵。若打开 Step 期间目标列表变化或出现冲突，要求刷新，写入图元数为零。
+2. 进入 `client.working_units("mm", cleanup_errors)`，确认原单位，若需切换至毫米则回读。用 `preserve_editor_state(strict_snapshot=True)` 保存工作层、影响层与显示层。单位或快照读取失败时停止写入。
 3. 遍历每个 `exists=True` 的目标层 `target`：
-   - `affected_layer,mode=all,affected=no`
    - `clear_layers`
+   - `affected_layer,mode=all,affected=no`
    - `display_layer,name=<layer>,display=yes,number=1`
    - `work_layer,name=<layer>`
    - `affected_layer,name=<layer>,mode=single,affected=yes`
@@ -80,4 +82,9 @@
    - 对 4 个角点写入 SMT 孔：`add_pad,attributes=no,x=...,y=...,symbol=<smt_symbol>,polarity=positive,angle=0,mirror=no,nx=1,ny=1,dx=0,dy=0,xscale=1,yscale=1`
    - 若 `target.mark_symbol` 非空，对 4 个角点写入 MARK 点（同 `add_pad`）
    - 若 `request.include_labels` 且 `target.add_labels` 为 `True`，对 4 个角点分别写入 `SMT` 与 `M`（`add_text,attributes=no,type=string,x=...,y=...,text=...,x_size=...,y_size=...,w_factor=...,polarity=positive,angle=...,mirror=no,fontname=simple,ver=1`）
-4. `finally` 收尾：`cur_atr_reset` → `affected_layer,mode=all,affected=no`（收尾失败须明确反馈并附已写入层数）。
+   - 退出该层的隔离范围时取消影响层。
+4. 复位当前属性，恢复编辑器状态和原单位并回读。中途写入或收尾失败时，返回已收到成功回复的层名与图元数。现场可能已有部分写入，应先核对再决定如何处理。
+
+## 5. 验证范围
+
+2026-12-21，[后端模拟测试](../tests/test_add_mark_smt.py)覆盖两类层型冲突、缺层回退、打开 Step 时目标变化、两种工艺边四角与右下角防呆、单位切换和恢复失败、部分写入。[窗口测试](../tests/test_ui_smoke.py)覆盖切换到非连片 Step 后的勾选确认。尚未在真实 Genesis 工单验证本轮改动。

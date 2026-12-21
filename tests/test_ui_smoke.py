@@ -41,6 +41,7 @@ from xytd_cam.ui.base_dialog import (
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
     EndholeContext,
+    EndholeResult,
     FengbianContext,
     FengbianLayerStatus,
     FengbianResult,
@@ -75,7 +76,7 @@ from xytd_cam.ui.dock_window import (
 )
 from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtWidgets import QLabel, QMessageBox
 
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
@@ -180,8 +181,11 @@ class UiSmokeTests(unittest.TestCase):
         preview_ids = [t.tool_id for t in _PreviewDockService().list_tools()]
         self.assertEqual(backend_ids, preview_ids)
         self.assertEqual(set(backend_ids), set(MODULE_VERSIONS.keys()))
+        self.assertEqual(len(backend_ids), len(set(backend_ids)))
         for tool in TOOLS:
             self.assertEqual(tool.badge, module_version(tool.tool_id))
+            if tool.enabled and tool.tool_id != "select_pad":
+                self.assertTrue(callable(DockWindow._window_factory(tool.tool_id)), tool.tool_id)
 
     def test_factory_layer_naming_and_no_deprecated_term(self):
         self.assertEqual(LAYER_NAME_BADGES["ct"][0], "阻焊")
@@ -228,6 +232,36 @@ class UiSmokeTests(unittest.TestCase):
         )
         for tool_id, win in simple_windows:
             self.assertIn(module_version(tool_id), win.dialog.windowTitle())
+
+    def test_recorder_failed_package_retries_only_after_directory_selection(self):
+        from PyQt5.QtWidgets import QFileDialog, QMessageBox
+        from xytd_cam.ui.contracts import RecorderExportResult
+        service = _PreviewRecorderService()
+        service.stop_and_export = mock.Mock(side_effect=[
+            RecorderExportResult(False, message="locked"),
+            RecorderExportResult(True, zip_path="test.zip", clean_command_count=1),
+        ])
+        service.cancel_recording = mock.Mock()
+        window = self._track(RecorderWindow(service))
+        window._on_primary_clicked()
+        window._on_poll_tick()
+        with mock.patch.object(window, "show_error"):
+            window._on_primary_clicked()
+        self.assertFalse(window._poll_timer.isActive())
+        self.assertFalse(window.note_input.isEnabled())
+        self.assertFalse(window.name_input.isEnabled())
+        self.assertIn("重试", window.btn_ok.text())
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.assertFalse(window.close())
+        service.cancel_recording.assert_not_called()
+        with mock.patch.object(QFileDialog, "getExistingDirectory", side_effect=["", self._export_state_dir.name]):
+            window._on_primary_clicked()
+            self.assertEqual(service.stop_and_export.call_count, 1)
+            window._on_primary_clicked()
+        self.assertEqual(service.stop_and_export.call_count, 2)
+        self.assertEqual(Path(service.stop_and_export.call_args.args[0].output_dir), Path(self._export_state_dir.name))
+        self.assertEqual(window.btn_ok.text(), "开始录制")
+        self.assertTrue(window.name_input.isEnabled())
 
     def test_drill_presets_update_preview_and_export(self):
         service = _PreviewOutputDrlService()
@@ -401,6 +435,173 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg._layer_rows["f01"]._checked)
         self.assertFalse(dlg._layer_rows["pth"]._checked)
         self.assertEqual(dlg._build_request().drill_layer, "f01")
+
+    def test_endhole_same_layer_in_new_job_requires_explicit_selection(self):
+        service = mock.Mock()
+        first = _PreviewEndholeService().load_context()
+        second = replace(first, job="JOB_B", tools_by_layer=(("f01", (410.0, 600.0)),))
+        service.load_context.side_effect = [first, second]
+        service.load_tools.return_value = (410.0, 600.0)
+        dlg = self._track(EndholeWindow(service))
+        dlg._on_select_layer("f01")
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg._layer_rows["f01"]._checked)
+        self.assertEqual(dlg._current_layer(), "")
+        self.assertEqual(dlg.preview_list.count(), 0)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._on_apply()
+        service.apply.assert_not_called()
+        dlg._on_select_layer("f01")
+        self.assertEqual(dlg._tool_sizes, (410.0, 600.0))
+        service.load_tools.assert_not_called()
+
+    def test_endhole_refresh_failure_discards_previous_preview_and_blocks_apply(self):
+        service = mock.Mock()
+        service.load_context.side_effect = RuntimeError("context unavailable")
+        dlg = self._track(EndholeWindow(service, _PreviewEndholeService().load_context()))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "show_error") as error:
+            dlg._on_refresh()
+            self.assertTrue(dlg.wait_for_idle())
+            error.assert_called_once()
+        self.assertEqual(dlg.preview_list.count(), 0)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._on_select_layer("pth")
+        dlg._on_apply()
+        service.apply.assert_not_called()
+        service.load_tools.assert_not_called()
+
+    def test_endhole_changing_step_invalidates_preview_before_tool_read_finishes(self):
+        service = mock.Mock()
+        dlg = self._track(EndholeWindow(service, _PreviewEndholeService().load_context()))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "run_async") as call:
+            dlg.step_combo.setCurrentText("edit")
+            self.assertEqual(dlg.preview_list.count(), 0)
+            self.assertFalse(dlg.btn_ok.isEnabled())
+            call.call_args.kwargs["on_error"](RuntimeError("tool read failed"))
+        self.assertEqual(dlg._tool_sizes, ())
+        dlg._on_apply()
+        service.apply.assert_not_called()
+
+    def test_endhole_stale_tool_read_cannot_follow_a_different_step(self):
+        service = mock.Mock()
+        dlg = self._track(EndholeWindow(service, _PreviewEndholeService().load_context()))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "run_async") as call:
+            dlg.step_combo.setCurrentText("edit")
+            dlg.step_combo.setCurrentText("set")
+            call.call_args.kwargs["on_success"]((200.0,))
+        self.assertEqual(dlg.preview_list.count(), 0)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        dlg._on_apply()
+        service.apply.assert_not_called()
+
+    def test_endhole_preview_change_requires_refresh_and_a_second_user_action(self):
+        service = mock.Mock()
+        old = (200.0, 201.0)
+        new = old + (300.0,)
+        first = replace(_PreviewEndholeService().load_context(), tools_by_layer=(("f01", old),))
+        service.load_context.side_effect = [first, replace(first, tools_by_layer=(("f01", new),))]
+        service.load_tools.return_value = new
+        service.apply.side_effect = [EndholeResult(False, "f01", message="刀径已变化，请刷新后重新确认。"),
+                                     EndholeResult(True, "f01")]
+        dlg = self._track(EndholeWindow(service))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "show_error") as error, patch.object(QMessageBox, "information") as done:
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+            error.assert_called_once()
+            self.assertIn("刀径已变化", error.call_args.args[1])
+            service.apply.assert_called_once_with(dlg._build_request(), expected_tool_sizes_um=old)
+            self.assertEqual(dlg.preview_list.count(), 0)
+            self.assertFalse(dlg.btn_ok.isEnabled())
+            dlg._on_apply()
+            self.assertEqual(service.apply.call_count, 1)
+            dlg._on_refresh()
+            self.assertTrue(dlg.wait_for_idle())
+            self.assertEqual(dlg.preview_list.count(), 3)
+            self.assertEqual(service.apply.call_count, 1)
+            self.assertTrue(dlg.btn_ok.isEnabled())
+            request = dlg._build_request()
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+            service.apply.assert_called_with(request, expected_tool_sizes_um=new)
+            done.assert_called_once()
+
+    def test_endhole_lost_reply_locks_repeat_writes_until_manual_refresh(self):
+        service = mock.Mock()
+        service.apply.side_effect = RuntimeError("pipe broken")
+        dlg = self._track(EndholeWindow(service, _PreviewEndholeService().load_context()))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "show_error") as error:
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+            self.assertIn("pipe broken", error.call_args.args[1])
+            self.assertIn("核对", error.call_args.args[1])
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertEqual(dlg.preview_list.count(), 0)
+        dlg._on_select_layer("pth")
+        dlg._on_apply()
+        self.assertEqual(service.apply.call_count, 1)
+        service.load_tools.assert_not_called()
+
+    def test_endhole_timeout_does_not_suggest_retrying_an_unconfirmed_write(self):
+        from xytd_cam.core.rpc_bridge import RpcError
+
+        service = mock.Mock()
+        service.apply.side_effect = RpcError("timeout")
+        dlg = self._track(EndholeWindow(service, _PreviewEndholeService().load_context()))
+        dlg._on_select_layer("f01")
+        with patch.object(dlg, "show_error") as error:
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+        message = error.call_args.args[1]
+        self.assertIn("超时", message)
+        self.assertNotIn("重试", message)
+        self.assertIn("不要重复执行", message)
+        self.assertFalse(dlg.btn_ok.isEnabled())
+
+    def test_endhole_preview_keeps_fractional_micron_diameters(self):
+        service = _PreviewEndholeService()
+        ctx = replace(service.load_context(), tools_by_layer=(("f01", (250.0, 250.5)),))
+        dlg = self._track(EndholeWindow(service, ctx))
+        dlg._on_select_layer("f01")
+        for idx, expected in enumerate(("r250 (0.250mm)", "r250.5 (0.2505mm)")):
+            row = dlg.preview_list.itemWidget(dlg.preview_list.item(idx))
+            self.assertIn(expected, [label.text() for label in row.findChildren(QLabel)])
+
+    def test_endhole_preview_keeps_submicron_coordinates_at_large_offsets(self):
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+
+        ctx = replace(_PreviewEndholeService().load_context(), tools_by_layer=(("f01", (200.0, 201.0, 300.0)),))
+        dlg = self._track(EndholeWindow(_PreviewEndholeService(), ctx))
+        dlg._on_select_layer("f01")
+        dlg.x_spin.setValue(1000.004)
+        dlg.y_spin.setValue(-1000.004)
+        for idx, x in enumerate(("1000.004", "1001.2045", "1002.455")):
+            row = dlg.preview_list.itemWidget(dlg.preview_list.item(idx))
+            text = " ".join(label.text() for label in row.findChildren(QLabel))
+            self.assertIn(f"X={x}", text)
+            self.assertIn("Y=-1000.004", text)
+        self.assertIn("(1000.004, -1000.004)", dlg.span_label.text())
+        self.assertIn("(1002.455, -1000.004)", dlg.span_label.text())
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, get_active_theme(), persist=False)
+        dlg.resize(dlg.minimumSize())
+        dlg.show()
+        for theme in (THEME_LIGHT, THEME_DARK):
+            manager.apply_theme(theme, persist=False)
+            self._app.processEvents()
+            self.assertEqual(dlg.preview_list.horizontalScrollBar().maximum(), 0)
+            self.assertGreaterEqual(dlg.span_label.height(), dlg.span_label.heightForWidth(dlg.span_label.width()))
+            for idx in range(dlg.preview_list.count()):
+                row = dlg.preview_list.itemWidget(dlg.preview_list.item(idx))
+                for label in row.findChildren(QLabel):
+                    self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), label.text())
 
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()
@@ -2081,6 +2282,16 @@ class UiSmokeTests(unittest.TestCase):
         with mock.patch("xytd_cam.ui.window_utils.sys.platform", "linux"):
             with single_instance_guard("Local\\XYTD_TEST_MUTEX", "TEST") as first:
                 self.assertTrue(first)
+
+    def test_step_naming_dialog_rejects_explicit_role_collision_without_saving(self):
+        dlg = self._track(StepNamingDialog())
+        dlg._role_inputs["orig"].setText("PCS")
+        dlg._role_inputs["edit"].setText("unit, pcs")
+        with mock.patch.object(dlg, "show_error") as error:
+            dlg._on_save()
+        self.assertIn("pcs", error.call_args.args[1])
+        self.assertIsNone(dlg.saved_config)
+        self.assertFalse(Path(os.environ["XYTD_THEME_PREFS_PATH"]).exists())
 
     def test_step_naming_dialog_preset_custom_save_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp:

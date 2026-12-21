@@ -28,7 +28,15 @@ def _records(text):
 
 def _layer_snapshot(text, layer):
     try:
-        return LayerSnapshot.complete(feature_rows(text))
+        rows = feature_rows(text)
+        # 兼容无标题的图元流。存在标题时核对图层，不能把错页回显或未知行当成空层。
+        header = f"### Layer - {layer.rsplit('/', 1)[-1]} features data ###"
+        raw = (line.strip() for line in text.splitlines() if line.strip())
+        first = next(raw, "")
+        count = sum(1 for _ in raw) + int(bool(first) and first.casefold() != header.casefold())
+        if count != len(rows):
+            raise ValueError("图元回读层名不符或含未知记录")
+        return LayerSnapshot.complete(rows)
     except ValueError as exc:
         raise RuntimeError(f"{layer} 图元复核失败：{exc}") from exc
 
@@ -98,9 +106,22 @@ class OriginOperationsService(StepService):
 
     def _select(self, context, request, notes):
         client = self._client
+
         def com(command, **params):
+            if client.communication_failed:
+                raise RuntimeError("通信中断，请核对 PAD 选区。")
             require_active(client, context.job, context.step)
             return client.checked_com(command, **params)
+
+        def restore(label, command, **params):
+            # 保留主操作的错误。单层恢复失败不应阻止其余层恢复，断管后不再发命令。
+            if client.communication_failed:
+                return None
+            try:
+                return com(command, **params)
+            except _ERRORS as exc:
+                notes.append(f"{label}失败：{exc}")
+                return None
 
         work = com("get_work_layer").strip()
         if not work or work != context.work_layer or work not in {l.name for l in context.layers}:
@@ -108,11 +129,13 @@ class OriginOperationsService(StepService):
         if request.layers and request.layers != (work,):
             raise ValueError("当前工作层已切换，请重试。")
         affected = tuple(dict.fromkeys(com("get_affect_layer").split()))
+        if not set(affected).issubset(layer.name for layer in context.layers):
+            raise ValueError("原影响层与矩阵不匹配，未选择。")
         try:
             com("affected_layer", affected="no", mode="all")
             com("affected_layer", affected="yes", mode="single", name=work)
-            if com("get_work_layer").strip() != work:
-                raise ValueError("工作层已变化，未选择。")
+            if com("get_work_layer").strip() != work or com("get_affect_layer").split() != [work]:
+                raise ValueError("工作层或影响层已变化，未选择。")
             com("sel_clear_feat")
             com("filter_reset", filter_name="popup")
             try:
@@ -121,17 +144,29 @@ class OriginOperationsService(StepService):
                 com("filter_area_end", filter_name="popup", layer="", operation="select",
                     inside_area="no", intersect_area="no", area_type="none")
             finally:
-                com("filter_reset", filter_name="popup")
+                restore("复位 PAD 过滤器", "filter_reset", filter_name="popup")
             count = int(com("get_select_count").strip())
+            if count < 0:
+                raise RuntimeError("选中 PAD 数量无效，请核对选区。")
         finally:
-            com("affected_layer", affected="no", mode="all")
+            restore("清空临时影响层", "affected_layer", affected="no", mode="all")
             for name in affected:
-                com("affected_layer", affected="yes", mode="single", name=name)
+                restore(f"恢复影响层 {name}", "affected_layer", affected="yes", mode="single", name=name)
+            actual = restore("复核原影响层", "get_affect_layer")
+            if client.communication_failed:
+                notes.append("通信中断，原影响层未恢复确认，请核对现场。")
+            elif actual is not None and set(actual.split()) != set(affected):
+                notes.append(f"影响层恢复不符，预期 {'、'.join(affected) or '无'}，实际 {actual.strip() or '无'}。")
         return OriginResult(True, f"{work} 已选中 {count} 个 PAD。", count=count)
 
-    def _features(self, job, step, layer):
-        text = self._client.do_info_text(f"-t layer -e {job}/{step}/{layer} -d FEATURES", units="mm")
-        return _records(text)
+    def _deletion_version(self, job, step, layer):
+        path = f"{job}/{step}/{layer}"
+        text = self._client.do_info_text(f"-t layer -e {path} -d FEATURES", units="mm")
+        snapshot = _layer_snapshot(text, path)
+        count = self._client.do_info(f"-t layer -e {path} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
+        if not str(count).isdecimal() or int(count) != snapshot.count:
+            raise RuntimeError(f"{path} 图元数量无法确认，已停止删除。")
+        return snapshot.digest()
 
     def _step_data(self, job, step, layers):
         content = []
@@ -270,7 +305,7 @@ class OriginOperationsService(StepService):
             raise ValueError("请选择以恰好三个加号结尾的图层。")
         # 矩阵删层影响所有 Step，任一 Step 的内容变化都使确认失效。
         def version(name):
-            return tuple(fingerprint(self._features(context.job, step, name)) for step in context.steps)
+            return tuple(self._deletion_version(context.job, step, name) for step in context.steps)
         versions = {name: version(name) for name in layers}
         token = fingerprint(context.job, context.step, context.steps, context.layers, layers, versions)
         if mode == "preview" or not request.confirmed:
@@ -367,15 +402,18 @@ class _PadBatch:
     def _copy(self, source, target):
         self.check_active()
         with self.client.isolated_layer_scope(source, work_layer=source, restore_state=False, errors=self.notes):
-            self._write("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
+            self._confirm_layer(source)
+            self.client.checked_com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
         if not self._read(source).matches(self._read(target), f"{source} → {target}"):
             raise RuntimeError(f"{source} → {target} 图元复核不一致。")
 
-    def _write(self, command, **params):
+    def _confirm_layer(self, layer):
+        if (self.client.checked_com("get_work_layer").strip() != layer
+                or self.client.checked_com("get_affect_layer").split() != [layer]):
+            raise RuntimeError(f"工作层或影响层与 {layer} 不一致，已停止。")
         self.check_active()
-        self.client.checked_com(command, **params)
 
-    def _replace(self, source, target, *, touched=None, expected=None):
+    def _replace(self, source, target, *, expected, touched=None):
         self.check_active()
         incoming = self._read(source)
         if not incoming.count:
@@ -385,13 +423,19 @@ class _PadBatch:
                     not self.original[target].matches(self._read(self.backup[target]), f"{target} 写前备份")):
                 raise RuntimeError(f"{target} 试转图形或备份已变化，已停止。")
         current = self._read(target)
+        if touched is None and current.count and current.digest() != expected.digest():
+            raise RuntimeError(f"{target} 含未确认的图元，保留现场。")
         if current.count:
             with self.client.isolated_layer_scope(target, work_layer=target, restore_state=False, errors=self.notes):
+                before = self._read(target).digest()
+                if before != current.digest() or (touched is not None and before != self.original[target].digest()):
+                    raise RuntimeError(f"{target} 在写回前已变化，已停止。")
+                self._confirm_layer(target)
                 if touched is not None:
-                    if self._read(target).digest() != self.original[target].digest():
-                        raise RuntimeError(f"{target} 在写回前已变化，已停止。")
                     touched.append(target)
-                self._write("sel_delete")
+                self.client.checked_com("sel_delete")
+            if self._read(target).count:
+                raise RuntimeError(f"{target} 清空未确认。")
         elif touched is not None:
             raise RuntimeError(f"{target} 在写回前已清空，已停止。")
         self._copy(source, target)
@@ -546,11 +590,15 @@ class _PadBatch:
                 backup = self.backup[name]
                 try:
                     self.check_active()
-                    if name in verified and self._read(name).digest() != verified[name]:
+                    current = self._read(name)
+                    if current.digest() == self.original[name].digest():
+                        continue
+                    if name in verified and current.digest() != verified[name]:
                         raise RuntimeError("写回后图形又被修改，请人工核查。")
                     if not self.original[name].matches(self._read(backup), f"{name} 恢复备份"):
                         raise RuntimeError("恢复备份已变化。")
-                    self._replace(backup, name)
+                    # 已复核写回的层可含 Genesis 的坐标舍入，按当时实读值做回滚保护。
+                    self._replace(backup, name, expected=current if name in verified else expected[name])
                     if not self.original[name].matches(self._read(name), f"{name} 恢复"):
                         raise RuntimeError("恢复后图元不一致。")
                 except _ERRORS as err:

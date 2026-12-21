@@ -71,6 +71,7 @@ class RecorderWindow(BaseToolDialog):
         self._service = service
         self._context = resolved_context
         self._recording = False
+        self._pending_export = False
         self._log_dir_valid = resolved_context.log_dir_valid
         self._log_dir_warning = False
         self._default_log_dir = resolved_context.default_log_dir
@@ -318,7 +319,7 @@ class RecorderWindow(BaseToolDialog):
         )
         if (not ok or self._log_dir_warning) and not self._log_editor_expanded:
             self._set_log_editor_expanded(True)
-        if not self._recording and not self._busy and self.btn_ok is not None:
+        if not self._recording and not self._pending_export and not self._busy and self.btn_ok is not None:
             self.btn_ok.setEnabled(ok)
 
     def _refresh_log_hint_style(self) -> None:
@@ -411,7 +412,9 @@ class RecorderWindow(BaseToolDialog):
             f"时长 {_format_duration(snap.elapsed_seconds)} · "
             f"有效指令 {snap.clean_command_count} 条 · 备注 {note_count} 条"
         )
-        if snap.recording:
+        if self._pending_export:
+            self.state_badge.setText("待打包")
+        elif snap.recording:
             self.state_badge.setText(f"● 录制中 {_format_duration(snap.elapsed_seconds)}")
         else:
             self.state_badge.setText("待开始")
@@ -422,25 +425,31 @@ class RecorderWindow(BaseToolDialog):
         self.note_row_widget.setVisible(bool(snap.recording))
         self.note_input.setEnabled(snap.recording and not self._busy)
         self.btn_add_note.setEnabled(snap.recording and not self._busy)
-        self.log_dir_input.setEnabled((not snap.recording) and (not self._busy))
-        self.btn_browse_log.setEnabled((not snap.recording) and (not self._busy))
-        self.btn_toggle_log_dir.setEnabled((not snap.recording) and (not self._busy))
-        self.btn_reset_log_dir.setEnabled((not snap.recording) and (not self._busy))
-        self.btn_discard.setVisible(snap.recording)
-        self.btn_cancel.setVisible(not snap.recording)
+        active = snap.recording or self._pending_export
+        for widget in (self.log_dir_input, self.btn_browse_log, self.btn_toggle_log_dir, self.btn_reset_log_dir):
+            widget.setEnabled(not active and not self._busy)
+        self.name_input.setEnabled(not self._pending_export)
+        self.desc_input.setEnabled(not self._pending_export)
+        self.btn_discard.setVisible(active)
+        self.btn_cancel.setVisible(not active)
         if self.btn_ok is not None:
-            self.btn_ok.setText("停止并打包" if snap.recording else "开始录制")
-            self.btn_ok.setEnabled((not self._busy) and (snap.recording or self._log_dir_valid))
+            label = "停止并打包" if snap.recording else "开始录制"
+            self.btn_ok.setText("选目录重试" if self._pending_export else label)
+            self.btn_ok.setEnabled((not self._busy) and (active or self._log_dir_valid))
         if note_was_visible != bool(snap.recording) and self.isVisible():
             self._fit_height_keep_width()
 
     def _on_primary_clicked(self) -> None:
         if self._busy:
             return
-        if not self._recording:
-            self._start_recording()
-        else:
+        if self._pending_export:
+            selected = QFileDialog.getExistingDirectory(self, "选择需求包保存目录", self._output_dir)
+            if selected:
+                self._stop_and_export(selected)
+        elif self._recording:
             self._stop_and_export()
+        else:
+            self._start_recording()
 
     def _start_recording(self) -> None:
         if not self._log_dir_valid:
@@ -510,7 +519,7 @@ class RecorderWindow(BaseToolDialog):
         if self.isVisible():
             self._fit_height_keep_width()
 
-    def _stop_and_export(self) -> None:
+    def _stop_and_export(self, output_dir: str = "") -> None:
         self._poll_timer.stop()
         self._busy = True
         if self.btn_ok is not None:
@@ -525,7 +534,7 @@ class RecorderWindow(BaseToolDialog):
                 RecorderExportRequest(
                     feature_name=self.name_input.text().strip(),
                     description=self.desc_input.toPlainText().strip(),
-                    output_dir=self._output_dir,
+                    output_dir=output_dir or self._output_dir,
                     log_dir=self._log_dir,
                 )
             )
@@ -534,11 +543,14 @@ class RecorderWindow(BaseToolDialog):
 
         self._busy = False
         self._recording = False
+        self._pending_export = not result.ok
         self.btn_discard.setEnabled(True)
         if result.ok:
             self._idle_monitor_message = (
                 f"已完成打包：共采集 {result.clean_command_count} 条核心指令、{result.note_count} 条时间轴备注。"
             )
+        else:
+            self._idle_monitor_message = "录制已停止，选择保存目录重试打包，或放弃本次记录。"
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
 
         if not result.ok:
@@ -557,12 +569,12 @@ class RecorderWindow(BaseToolDialog):
         self._fit_height_keep_width()
 
     def _on_discard(self) -> None:
-        if not self._recording or self._busy:
+        if self._busy or not (self._recording or self._pending_export):
             return
         ans = QMessageBox.question(
             self,
             "放弃本次录制",
-            "确定放弃当前正在录制的记录吗？",
+            "确定放弃本次尚未导出的记录吗？",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -571,41 +583,43 @@ class RecorderWindow(BaseToolDialog):
         self._poll_timer.stop()
         try:
             self._service.cancel_recording()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.show_error("无法放弃录制", str(exc))
+            return
         self._recording = False
+        self._pending_export = False
         self._recorded_notes.clear()
         self.status_label.setText("已放弃本次录制")
         self._idle_monitor_message = "已放弃本次录制，可随时重新点击「开始录制」。"
         self._refresh_recording_ui(RecorderSnapshot(recording=False))
 
     def _on_close_clicked(self) -> None:
-        if self._recording:
+        self._on_cancel()
+
+    def closeEvent(self, event) -> None:
+        if self._busy or self._pending_tasks > 0:
+            super().closeEvent(event)
+            return
+        if self._recording or self._pending_export:
             ans = QMessageBox.question(
                 self,
-                "正在录制中",
-                "当前正在录制操作，直接关闭将放弃本次记录，确定关闭吗？",
+                "放弃本次录制",
+                "直接关闭将放弃尚未导出的记录，确定关闭吗？",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
             if ans != QMessageBox.Yes:
+                event.ignore()
                 return
             self._poll_timer.stop()
             try:
                 self._service.cancel_recording()
-            except Exception:
-                pass
+            except Exception as exc:
+                self.show_error("无法放弃录制", str(exc))
+                event.ignore()
+                return
             self._recording = False
-        self._on_cancel()
-
-    def closeEvent(self, event) -> None:
-        if self._recording:
-            self._poll_timer.stop()
-            try:
-                self._service.cancel_recording()
-            except Exception:
-                pass
-            self._recording = False
+            self._pending_export = False
         super().closeEvent(event)
 
 

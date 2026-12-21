@@ -11,7 +11,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from xytd_cam.core.export_sorter import default_job_export_dir, run_staged_export, sort_exported_files
+from xytd_cam.core.export_sorter import (
+    default_job_export_dir, run_staged_export, sort_exported_files, validate_export_names,
+)
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
@@ -198,10 +200,14 @@ class OutputGerberService(ExportService):
         report = None
         sorted_paths: Tuple[str, ...] = ()
         try:
+            expected = tuple(request.prefix + option.name
+                             + build_gerber_output_suffix(option.x_scale, option.y_scale, base_suffix)
+                             for option in request.layers)
+            validate_export_names(expected)
             with ExitStack() as stack:
                 if not request.netlist_check:
-                    export_dir, staged, changed_files = stack.enter_context(
-                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort),
+                    export_dir, staged, verified_files = stack.enter_context(
+                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort, isolate=True),
                     )
                 steps = self._client.list_steps(job)
                 if request.netlist_check:
@@ -222,20 +228,18 @@ class OutputGerberService(ExportService):
                         page = "已在 Genesis 打开比对页" if report.genesis_page_opened else "未能显示 Genesis 比对高亮"
                         message = f"网络检测阻断 GBR 导出：短路 {report.short_count} 处，开路 {report.broken_count} 处。{page}。"
                         return OutputGerberResult(False, output_dir, message=message, netlist_report=report)
-                    export_dir, staged, changed_files = stack.enter_context(
-                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort),
+                    export_dir, staged, verified_files = stack.enter_context(
+                        run_staged_export(target, base_suffix, auto_sort=request.auto_sort, isolate=True),
                     )
 
                 self._client.sync_dependent_steps(job, step)
                 self._client.open_step(job, step)
                 with self._client.metric_units():
                     self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)
-                files = changed_files()
+                files = verified_files(expected)
+                result = sort_exported_files(tuple(export_dir / name for name in files), job=job,
+                                             selected_dir=target, kind="gbr", auto_sort=request.auto_sort)
                 if staged:
-                    if not files:
-                        raise RuntimeError("未找到本次导出的 GBR 文件。")
-                    result = sort_exported_files(tuple(export_dir / name for name in files), job=job,
-                                                 selected_dir=target, kind="gbr", auto_sort=request.auto_sort)
                     output_dir, sorted_paths = result.base_dir, result.target_paths
                     files = tuple(dict.fromkeys(Path(path).name for path in sorted_paths))
         except (OSError, RuntimeError) as exc:

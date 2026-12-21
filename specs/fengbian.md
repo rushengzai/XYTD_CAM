@@ -6,63 +6,32 @@
 - **日志取证**：
   - `C:\tmp\log-genflex186a1.26020.20261204.1415`、`15944.20261203.1955`、`15296.20261202.1958`（`units,type=mm` 下全部成功跑完 `sr_fill` → `merge_layers`）
   - `C:\tmp\log-genflex186a1.22672.20261205.1528`（`units,type=inch` 下因 `step_max_dist_x=2540` 超出 100 inch 上限且原脚本续行符多空格导致 `Bad syntax in Field=step_max_dist_x` 失败）
-- **一期策略**：100% 严格复刻原版几何参数与图层操作顺序，同时补齐三项防纰漏保护：前置强制 `mm` 单位（结束还原原单位）、前置源/目标层存在校验（缺层不执行 `sel_delete` 防误删）、`finally` 兜底清理 `++` 临时层。
-
----
+2026-12-21，按[封边服务](../src/xytd_cam/modules/fengbian.py)当前实现核对。历史日志只对应原有流程。
 
 ## 1. 层映射定义
-- **2 层封边（`mode="2l"`）**：
-  - 映射对（按平铺顺序）：`("t", "t++", "gtl")`、`("b", "b++", "gbl")`
-  - 合并顺序（严格对齐原脚本）：`b++ -> gbl`，再 `t++ -> gtl`
-  - 清理临时层：`t++`、`b++`
-- **4 层封边（`mode="4l"`）**：
-  - 映射对（按平铺顺序）：`("t", "t++", "gtl")`、`("2", "2++", "l2")`、`("3", "3++", "l3")`、`("b", "b++", "gbl")`
-  - 合并顺序（严格对齐原脚本）：`b++ -> gbl`、`3++ -> l3`、`2++ -> l2`、`t++ -> gtl`
-  - 清理临时层：`t++`、`2++`、`3++`、`b++`
 
----
+| 模式 | 按顺序展平的源层 | 对应的正式目标层 | 反向合并顺序 |
+|---|---|---|---|
+| 2 层封边（`2l`） | `t`、`b` | `gtl`、`gbl` | 底、顶 |
+| 4 层封边（`4l`） | `t`、`2`、`3`、`b` | `gtl`、`l2`、`l3`、`gbl` | 底、3、2、顶 |
+
+保留上下文映射中的 `t++`、`2++`、`3++`、`b++` 兼容字段。实际执行时每次独立分配展平层、试算层、备份层，既有同名层保持原样。
 
 ## 2. 上下文加载与前置检查（`load_context`）
-1. 通过 `client.get_active_context()` 获取当前活动 `(job, step)`（支持环境变量与 `COM display_get_conf` 兜底）。
-2. 查询当前 Step 中所有必需源层与目标层的存在状态（`DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`）：
-   - 返回每一对的 `source_exists` 与 `target_exists`，供前端弹窗清晰展示每层状态；
-   - 若任意必需层缺失，前端禁止点击「开始封边」，后端 `run()` 亦直接返回 `ok=False` 并列出缺失层名，**绝不执行 `sel_delete`**。
 
----
+1. 读取活动工单与 Step。除矩阵外，逐层查询 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`。必需源层或目标层缺失时显示诊断，不进入清层流程。四层模式包含两组内层检查。
+2. 仅允许符合配置且未同时命中其他角色的拼板 Step，包括别名。就绪直跑和手动执行都要在写入前重新检查。打开 Step 前后核对活动工单与 Step。
+3. 在同一命令作用域内检查命令状态，确认单位为毫米并严格读取编辑器状态。单位切换未生效或读不到现场时停止。
 
-## 3. 点击「开始封边」后的完整执行步骤（`run`）
-1. 再次校验全部必需源层与目标层存在；任一缺失立即返回失败。
-2. 定位并锁定当前 Step 窗口：
-   - `status, group = COM open_entity,name=<STEP>,type=step,iconic=no,job=<JOB>`
-   - 若 `group.strip()` 非空，执行 `AUX set_group,group=<group>`
-3. 记录并切换单位：
-   - `COM get_units`（记下原始单位 `orig_units`，若为 `inch` 或 `mm` 则在 `finally` 还原）
-   - `COM units,type=mm`
-4. 清理可能残留的同名 `++` 临时层（`VOF` 下若存在则 `delete_layer`，随后 `VON`）。
-5. 严格按原脚本顺序执行核心指令流：
-   1. `COM affected_layer,affected=no,mode=all`
-   2. `COM clear_layers`
-   3. `COM display_layer,name=t,display=yes,number=1`
-   4. `COM work_layer,name=t`
-   5. `COM display_sr,display=yes`
-   6. 逐层平铺（`flatten_layer`）：
-      - 2 层：`t -> t++`、`b -> b++`
-      - 4 层：`t -> t++`、`2 -> 2++`、`3 -> 3++`、`b -> b++`
-      - 参数固定：`COM flatten_layer,source_layer=<src>,target_layer=<tmp>,selective=no`
-   7. `COM display_layer,name=t,display=no,number=1`
-   8. 逐层设目标层为影响层（`affected_layer,mode=single,affected=yes`）：
-      - 2 层：`gtl`、`gbl`
-      - 4 层：`gtl`、`l2`、`l3`、`gbl`
-   9. `COM sel_delete`（清空目标层旧内容）
-   10. `COM sr_fill,polarity=positive,step_margin_x=1,step_margin_y=1.5,step_max_dist_x=2540,step_max_dist_y=2540,sr_margin_x=0.3,sr_margin_y=0.3,sr_max_dist_x=0,sr_max_dist_y=0,nest_sr=yes,stop_at_steps=,consider_feat=no,consider_drill=no,consider_rout=no,dest=affected_layers,attributes=no,use_profile=use_profile`
-   11. 按逆序反向合并平铺层到目标层：
-       - `COM merge_layers,source_layer=<tmp>,dest_layer=<dst>,invert=yes`
-       - 2 层顺序：`b++ -> gbl`、`t++ -> gtl`
-       - 4 层顺序：`b++ -> gbl`、`3++ -> l3`、`2++ -> l2`、`t++ -> gtl`
-   12. 逐层取消目标层影响状态（`affected_layer,name=<dst>,mode=single,affected=no`）。
-   13. `COM display_layer,name=gtl,display=yes,number=1`
-   14. `COM work_layer,name=gtl`
-6. `finally` 安全收尾：
-   - `VOF` 下逐个删除本次临时层（`t++`、`2++`、`3++`、`b++`），随后 `VON`；
-   - 若失败时曾选中影响层，补 `affected_layer,affected=no,mode=all`；
-   - 若 `orig_units` 为 `inch`（与 `mm` 不同），恢复 `COM units,type=inch`。
+## 3. 封边执行与恢复（`run`）
+
+1. 依次将选定源层以 `flatten_layer,selective=no` 展平到独立层。任一展平结果为空时停止。为每个目标新建一个空试算层，隔离并回读影响层。
+2. 在试算层执行原始 `sr_fill` 工艺参数。填充为正，Step 间距 X、Y 为 1、1.5 mm，最大距离均 2540 mm，SR 间距均 0.3 mm，最大距离为 0，启用嵌套和 Profile，不考虑已有图元、钻孔或铣槽。按上表逆序执行 `merge_layers,invert=yes`。填充为空、合并失败、合并后为空或图元未变时，正式目标层保持原样。
+3. 全部试算完成后，先备份所有目标层。通过 `FEATURES` 以原顺序核对图元，包括正负极性、面边界和回显属性。仅忽略空行、行首尾空白和图元索引。用 `FEAT_HIST` 总数核对读取的图元数量。允许原目标层为空。备份不符、回读层名不符、面只有摘要缺少轮廓或存在未知记录时停止。
+4. 逐层复读试算层、备份和目标。确认影响层后，仅对非空目标执行 `sel_delete` 并复读为空，再用 `sel_copy_other` 写回并复核。保留正式目标层本身的矩阵设置。最后再按整组复核所有目标层。
+5. 写回中途失败时，按已触及目标的逆序核对。原件未变时跳过。仅对本次已确认的中间状态执行恢复。已写回的图元须与本次试算一致，未确认写回的层须仍为空。目标被并发修改或恢复无法确认时，保留对应备份并列出名称。断管后不再向该连接发命令，须先人工核查目标层及备份，不可直接重复执行。
+6. 仅清理本次确认创建且无需保留的层，恢复工作层、显示层、影响层和单位并检查收尾错误。写回已确认但收尾失败时明确提示已写回。
+
+## 4. 验证范围
+
+[模拟管道测试](../tests/test_fengbian.py)覆盖非拼板、别名冲突、缺内层、同名旧层、静默合并失败、备份换序、写后属性丢失、并发新增 PAD、逆序恢复和断管保留备份。尚未在真实 E105 验收试算层的几何等效性、空层标头、面轮廓与属性回显及实际复制和恢复。矩阵检查与写入之间没有排他锁，执行期间避免并发改动工单。

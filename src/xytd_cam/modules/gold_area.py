@@ -61,12 +61,10 @@ _UNIT_ALIASES = {"sqmm": "mm2", "squin": "in2", "inch2": "in2", "sqin": "in2"}
 _NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 # 参数回显片段（`layer1=gtl` / `x_boxes=3`）在数值扫描前剔除，避免把参数值当面积
 _ECHO_ASSIGN = re.compile(r"[a-z_][a-z0-9_]*\s*=\s*[^\s,;]+", re.IGNORECASE)
-_UNIT_ANY = re.compile(
-    r"(?:sq\.?\s*mm|sqmm|mm2|cm2|dm2|m2|sq\.?\s*in|in2|inch2)", re.IGNORECASE
-)
+_UNIT_ANY = re.compile(r"(?<![a-z_])(?:sq\.?\s*[a-z]+|m2|[a-z]{2,4}2)\b", re.IGNORECASE)
 # 带标签优先：`Area = 1234.56` / `Exposed area (mm2): 1234.56`
 _AREA_LABELED = re.compile(
-    r"(?:total\s+|exposed\s+)?area\s*(?:\([^)]{0,16}\))?\s*[:=]\s*"
+    r"(?:total\s+|exposed\s+)?area\s*(?:\(\s*\))?\s*[:=]\s*"
     r"([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
     re.IGNORECASE,
 )
@@ -74,13 +72,6 @@ _AREA_LABELED = re.compile(
 _AREA_LOOSE = re.compile(
     r"(?:total\s+|exposed\s+)?area\b\s+(?:is\s+)?([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
     re.IGNORECASE,
-)
-_UNIT_TOKEN = re.compile(
-    r"^\s*(sq\.?\s*mm|sqmm|mm2|cm2|dm2|m2|sq\.?\s*in|in2|inch2)", re.IGNORECASE
-)
-# 统计"全文只有一个数值"前，先把紧跟数字的单位后缀抹掉（`mm2` 的 2 不是面积）
-_UNIT_MASK = re.compile(
-    r"(?<=\d)\s*(?:sq\.?\s*mm|sqmm|mm2|cm2|dm2|m2|sq\.?\s*in|in2|inch2)", re.IGNORECASE
 )
 
 
@@ -97,18 +88,8 @@ def _normalise_unit(token: str) -> str:
     return _UNIT_ALIASES.get(key, key)
 
 
-def _unit_after(text: str, position: int) -> str:
-    match = _UNIT_TOKEN.match(text[position:])
-    return _normalise_unit(match.group(1)) if match else ""
-
-
 def _to_mm2(value: float, unit: str) -> float:
     return round(value * _UNIT_SCALE.get(unit, 1.0), 6)
-
-
-def _unit_in(text: str) -> str:
-    match = _UNIT_ANY.search(text)
-    return _normalise_unit(match.group(0)) if match else ""
 
 
 def _numbers(text: str) -> List[float]:
@@ -128,17 +109,23 @@ def parse_area_answer(text: str) -> Tuple[Optional[float], str]:
 
     官方响应语法为 `ccccc ppppp`（面积 + 铜占比），也兼容 `Area = 1234.56` 这类带标签写法。
     """
-    cleaned = (text or "").replace("²", "2")
+    cleaned = re.sub(r"²|\^2", "2 ", text or "")
+    # 先取单位再扫描面积，避免将 cm2 中的 2 识别为面积或铜占比。
+    units = {_normalise_unit(m.group()) for m in _UNIT_ANY.finditer(cleaned)}
+    if len(units) > 1 or units.difference(_UNIT_SCALE):
+        return None, ""
+    unit = next(iter(units), "")
+    cleaned = _UNIT_ANY.sub(" ", cleaned)
+    if re.search(r"area\s*\(\s*[^)\s]|\d\s*[:=]\s*[-+]?\d", cleaned, re.IGNORECASE):
+        return None, ""
     for pattern in (_AREA_LABELED, _AREA_LOOSE):
         for match in pattern.finditer(cleaned):
             value = _positive(match.group(1))
             if value is None:
                 continue
-            unit = _unit_after(cleaned, match.end(1))
             return _to_mm2(value, unit), unit
-    payload = _ECHO_ASSIGN.sub(" ", _UNIT_MASK.sub(" ", cleaned))
+    payload = _ECHO_ASSIGN.sub(" ", cleaned)
     values = _numbers(payload)
-    unit = _unit_in(cleaned)
     # 官方二元响应：面积 + 铜占比（0-100）
     if len(values) == 2 and values[0] >= 0 and 0 <= values[1] <= 100:
         return _to_mm2(values[0], unit), unit

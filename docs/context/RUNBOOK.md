@@ -42,7 +42,7 @@ py -3.8 scripts/build_installer.py
 py -3.8 scripts/check_release.py --check-dist
 ```
 
-`--check-dist` 检查安装包、套件 Dock 和 Runner 的存在性及 PE 子系统。采集器需单独核对。分发前遵循 [实机冒烟清单](../../specs/release_checklist.md)，保留固定样本原稿，先在副本上验证受影响项与核心流程，记录安装、实机结果及发布授权。
+`--check-dist` 检查安装包、套件 Dock 和 Runner 的存在性及 PE 子系统。采集器需单独核对。2026-12-21 起，完整构建结束时在控制台输出一行「构建记录」。保存该行，逐项核对启用工具、版本和安装包、Dock、Runner、采集器的 SHA256。构建前后提交不同、任一检查时工作树有改动或无可用 Git 时，`source_commit` 为 `null`，不能据此认定源码版本。记录反映构建时的源码登记情况，安装后还须核实入口和执行器。分发前遵循[实机冒烟清单](../../specs/release_checklist.md)，在固定样本副本上验证受影响项与核心流程，记录安装、实机结果及发布授权。
 
 只需单个目标时，按需选择 [打包脚本](../../scripts/build_installer.py) 的参数。
 
@@ -59,13 +59,14 @@ py -3.8 scripts/build_installer.py --target dock
   & ".\dist\XYTD_CAM_Setup_<APP_VERSION>.exe" --silent --install-dir D:/XYTD_CAM_App --genesis-dir C:/genesis
   ```
 - F10 无响应时，核对 [安装位置、绑定和启动脚本](MAP.md#版本和产物)，重启 Genesis 后验证能唤起同一实例。先查相关日志，不手工覆盖绑定。
+- 2026-12-21 起，[安装服务](../../src/xytd_cam/modules/installer.py)根据套件启动脚本识别当前目录，同一 Genesis 不能直接改装到第二目录。旧版已有多份安装时，先卸载非当前目录仅移除对应套件，保留当前 F10 和备份。卸载当前套件时，若原脚本与同名绑定可还原，保留并按提示核对 F10。缺少可还原脚本时清除指向失效启动器的绑定。用户后改的其他绑定不变。见[模拟安装测试](../../tests/test_installer.py)。
 - 工单或 Step 识别异常时，核对 [Step 命名和当前日志位置](MAP.md#配置与日志)，按清单的活动上下文场景复测。钻带机台和副钻孔层问题见 [现场限制](RISKS.md#现场限制)。
 
 ## 开发调试
 
 在授权的 Genesis 环境中，可直接运行 `.\scripts\dev_dock.cmd`。脚本先自检独立 Runner，缺失或自检失败时会尝试重新构建。开发版通过 `--dev-src` 加载当前源码，需确认使用的是目标仓库和样本。
 
-如需开发快捷键，先用 [绑定脚本](../../scripts/bind_dev_hotkey.py) 的预览模式核对 Genesis 根目录和 F11。后两条分别用于绑定、解绑，按目的选用。正式版使用 F10。
+如需开发快捷键，先用[绑定脚本](../../scripts/bind_dev_hotkey.py)的预览模式核对 Genesis 根目录和 F11。后两条分别用于绑定、解绑，按目的选用。正式版使用 F10。开发脚本须与当前源码目录、Runner 和 Python 路径生成的内容一致。遇到其他来源的同名脚本先核对路径。只有本次实际解绑且无其他开发键引用时才删除匹配的脚本。见[模拟绑定测试](../../tests/test_bind_dev_hotkey.py)。
 
 ```powershell
 py -3.8 scripts/bind_dev_hotkey.py --dry-run

@@ -15,17 +15,16 @@
 from __future__ import annotations
 
 import ctypes
-import json
 import math
-import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QApplication, QWidget
+
+from xytd_cam.core.step_naming import load_dock_prefs, update_dock_prefs
 
 from .tokens import (
     THEME_DARK,
@@ -787,36 +786,11 @@ class LiquidThemeController(QObject):
         return super().eventFilter(obj, event)
 
 
-def _theme_prefs_path() -> Path:
-    override = os.environ.get("XYTD_THEME_PREFS_PATH", "").strip()
-    if override:
-        return Path(override)
-    appdata = os.environ.get("APPDATA", "").strip()
-    if appdata:
-        return Path(appdata) / "XYTD_CAM" / "dock_prefs.json"
-    return Path.home() / ".xytd_cam_dock.json"
-
-
-def load_dock_prefs() -> Dict[str, object]:
-    """读取侧栏与主题共享的本地偏好 JSON（读取失败返回空字典）。"""
-    try:
-        path = _theme_prefs_path()
-        if path.is_file():
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                return raw
-    except Exception:
-        pass
-    return {}
-
-
-def save_dock_prefs(data: Dict[str, object]) -> None:
+def save_dock_prefs(data: Dict[str, object], *, remove: Tuple[str, ...] = ()) -> None:
     """持久化写入侧栏与主题共享的本地偏好 JSON。"""
     try:
-        path = _theme_prefs_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
+        update_dock_prefs(data, remove=remove)
+    except (OSError, RuntimeError, ValueError):
         pass
 
 
@@ -831,9 +805,7 @@ def load_persisted_theme() -> ThemeMode:
 def save_persisted_theme(theme: ThemeMode) -> None:
     """将当前主题合并写入本地偏好文件，保留 dock_side 等其他配置项。"""
     resolved = normalize_theme(theme)
-    existing = load_dock_prefs()
-    existing["theme"] = resolved
-    save_dock_prefs(existing)
+    save_dock_prefs({"theme": resolved})
 
 
 class ThemeManager(QObject):

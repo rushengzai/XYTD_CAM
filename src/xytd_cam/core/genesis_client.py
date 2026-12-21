@@ -605,7 +605,14 @@ class GenesisClient:
                               strict_snapshot: bool = False) -> Iterator[None]:
         """保存显示层、工作层和影响层，退出时尽力还原。严格模式下快照读取失败即中止。"""
         orig_work, orig_affected = self.get_editor_layer_state(strict=strict_snapshot)
-        orig_displayed = self.get_displayed_layers(strict=strict_snapshot)
+        # () 是有效的空现场。只有读失败才不能在退出时清空显示层。
+        try:
+            orig_displayed = self.get_displayed_layers(strict=True)
+        except (RuntimeError, OSError) as exc:
+            if strict_snapshot or self.communication_failed:
+                raise
+            logger.warning("读取编辑器图层状态失败，get_disp_layers：%s", exc)
+            orig_displayed = None
         # 内层隔离在收尾时遇到断管，外层还原也跳过余下命令。
         outermost = self._editor_restore_pending is None
         if outermost:
@@ -617,10 +624,10 @@ class GenesisClient:
             commands: List[Tuple[str, Dict[str, object]]] = [
                 ("affected_layer", {"affected": "no", "mode": "all"}),
             ]
-            restore_display = list(orig_displayed)
+            restore_display = list(orig_displayed or ())
             if orig_work and orig_work not in restore_display:
                 restore_display.insert(0, orig_work)
-            if orig_displayed:
+            if orig_displayed is not None:
                 commands.append(("clear_layers", {}))
             for index, layer in enumerate(restore_display):
                 commands.append(("display_layer", {"name": layer, "display": "yes", "number": (index % 4) + 1}))
@@ -778,11 +785,23 @@ class GenesisClient:
             self.checked_com("update_dependent_step", job=job, step=dep_step)
         return steps
 
-    def list_layers(self, job: str) -> Tuple[LayerMeta, ...]:
+    def list_layers(self, job: str, *, strict_types: bool = False) -> Tuple[LayerMeta, ...]:
         matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
         names = matrix.get("gROWname")
         if not isinstance(names, list):
             raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
+        # 钻带写入前必须区分缺值与真实的 document，其他入口沿用原有默认值。
+        types = matrix.get("gROWlayer_type")
+        if strict_types:
+            if (not isinstance(types, list) or len(types) != len(names)
+                    or any(not isinstance(value, str) for value in types)):
+                raise RuntimeError("矩阵 gROWlayer_type 缺失或与图层列表不一致，无法确认所选层类型。")
+            seen = set()
+            for name in names:
+                key = name.strip().casefold()
+                if key and key in seen:
+                    raise RuntimeError(f"矩阵存在同名图层 {name}，无法确认层类型。")
+                seen.add(key)
 
         def field(key: str, index: int, default: str) -> str:
             values = matrix.get(key)
@@ -792,7 +811,7 @@ class GenesisClient:
 
         return tuple(
             LayerMeta(name.strip(), field("gROWcontext", i, "misc"),
-                      field("gROWlayer_type", i, "document"), field("gROWside", i, "none"))
+                      field("gROWlayer_type", i, "" if strict_types else "document"), field("gROWside", i, "none"))
             for i, name in enumerate(names) if name.strip()
         )
 

@@ -206,6 +206,24 @@ class LineAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _vias(*args)
 
+    def test_non_plated_aliases_skip_round_and_oval_without_false_conflict(self):
+        client = Mock()
+        client.do_info_text.return_value = "#P 0 0 r10 P 0\n#P 1 1 oval20x10 P 0 0 N"
+        args = client, "job", "edit", "f01", {}, ("t", "b")
+        for alias in ("non_plated", "non-plated", "Non_Plated", "nonplated", "nplated", "nplate"):
+            with self.subTest(alias=alias):
+                client.do_info.return_value = {
+                    "gTOOLshape": ["hole", "hole", "slot"],
+                    "gTOOLtype": [alias, "non-plated", alias],
+                    "gTOOLdrill_size": ["254"] * 3,
+                }
+                issues = set()
+                self.assertEqual(_vias(*args, issues=issues), [])
+                self.assertEqual(issues, set())
+                client.do_info.return_value["gTOOLtype"][1] = "plated"
+                self.assertEqual(_vias(*args, issues=issues), [])
+                self.assertTrue(any("冲突" in reason for reason in issues))
+
     def test_oval_drills_match_slot_width_and_declared_span(self):
         client = Mock()
         matrix = {"gROWname": ["f01"], "gROWdrill_start": ["L2"], "gROWdrill_end": ["T"]}

@@ -44,14 +44,34 @@ class _Label(NamedTuple):
 
 
 def resolve_targets(layers: Sequence[LayerMeta]) -> Tuple[MarkSmtLayerTarget, ...]:
-    by_lower = {layer.name.lower(): layer.name for layer in layers}
+    by_lower = {layer.name.casefold(): layer for layer in layers}
+    if len(by_lower) != len(layers):
+        raise ValueError("矩阵存在同名图层，无法确认 MARK/SMT 目标。")
     drill = by_lower.get("f01")
+    if drill is not None and drill.layer_type.strip().lower() != "drill":
+        actual = drill.layer_type.strip() or "未知"
+        raise ValueError(f"图层 {drill.name} 类型为 {actual}，应为 drill。请先核对矩阵，已停止全部写入。")
     if drill is None:
-        drill = next((layer.name for layer in layers if layer.layer_type.strip().lower() == "drill"), None)
-    return (MarkSmtLayerTarget("drill", drill or "f01", drill is not None, "r2000"),) + tuple(
-        MarkSmtLayerTarget(role, by_lower.get(name, name), name in by_lower, smt, mark, add_labels)
-        for role, name, smt, mark, add_labels in _LAYER_SPECS
-    )
+        for layer in layers:
+            kind = layer.layer_type.strip().lower()
+            if not kind:
+                raise ValueError(f"图层 {layer.name} 缺少类型，无法确认首个 drill 层。请先核对矩阵。")
+            if kind == "drill":
+                drill = layer
+                break
+
+    targets = [MarkSmtLayerTarget("drill", drill.name if drill else "f01", drill is not None, "r2000")]
+    # 即使另有有效钻孔层，也不能向标为 drill 的标准层写入 MARK 或字符。
+    for role, name, smt, mark, add_labels in _LAYER_SPECS:
+        layer = by_lower.get(name)
+        if layer is not None:
+            kind = layer.layer_type.strip().lower()
+            if not kind or kind == "drill":
+                raise ValueError(f"图层 {layer.name} 类型为 {kind or '未知'}，无法作为 {role} 层使用。"
+                                 "请先核对矩阵，已停止全部写入。")
+        targets.append(MarkSmtLayerTarget(role, layer.name if layer else name, layer is not None,
+                                          smt, mark, add_labels))
+    return tuple(targets)
 
 
 def calculate_corners(
@@ -145,7 +165,7 @@ class AddMarkSmtService:
         self._job: Optional[str] = None
 
     def _inspect(self, job: str, step: str) -> AddMarkSmtContext:
-        targets = resolve_targets(self._client.list_layers(job))
+        targets = resolve_targets(self._client.list_layers(job, strict_types=True))
         _, steps = GenesisClient.resolve_step_context(self._client, job, step)
         context = AddMarkSmtContext(job, step, targets=targets, steps=steps)
         info = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
@@ -245,7 +265,11 @@ class AddMarkSmtService:
         failure = ""
         try:
             client.open_step(job, step)
-            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
+            if resolve_targets(client.list_layers(job, strict_types=True)) != context.targets:
+                return AddMarkSmtResult(False, message="打开 Step 后目标图层发生变化，未写入。请刷新后重新确认。")
+            with client.working_units("mm", cleanup_errors), client.preserve_editor_state(
+                cleanup_errors, strict_snapshot=True,
+            ):
                 try:
                     for target in context.targets:
                         if not target.exists:

@@ -5,7 +5,7 @@ from dataclasses import replace
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.origin_contours import bounds, distinct, outer_profile, read_edges
 from xytd_cam.modules.origin_geometry import OriginGeometryService, _matches_frame
-from xytd_cam.modules.origin_translation import LayerSnapshot, verify_translation
+from xytd_cam.modules.origin_translation import LayerSnapshot, revision, verify_translation
 from xytd_cam.ui.contracts import LayerMeta, OriginRequest
 
 
@@ -99,6 +99,55 @@ def _verify_move(layer, before, after, dx, dy):
 
 
 class MoveVerification(unittest.TestCase):
+    def test_match_digest_revision_and_translation_preserve_polarity_runs(self):
+        pad, cut, spot = "P 0 0 r200 P 0", "P 0 0 r100 N 0", "P 0 0 r50 P 0"
+        before = (pad, cut, spot)
+        original = LayerSnapshot.complete(before)
+        for other in ((cut, pad, spot), (spot, cut, pad)):
+            with self.subTest(other=other):
+                changed = LayerSnapshot.complete(other)
+                self.assertNotEqual(revision(before), revision(other))
+                self.assertNotEqual(original.digest(), changed.digest())
+                self.assertFalse(original.matches(changed))
+                with self.assertRaises(RuntimeError):
+                    _verify_move("gtl", before, tuple(p.replace("0 0", "1 2") for p in other), 1, 2)
+        left, right = (pad, spot, cut), (spot, pad, cut)
+        self.assertEqual(revision(left), revision(right))
+        self.assertEqual(LayerSnapshot.complete(left).digest(), LayerSnapshot.complete(right).digest())
+        self.assertTrue(LayerSnapshot.complete(left).matches(LayerSnapshot.complete(right)))
+
+    def test_arc_and_surface_sweep_survive_coordinate_tolerance(self):
+        for end1, end2 in (("0", ".00009"), (".00004", "-.00004")):
+            for template in (("A 10 0 10 {} 0 0 r1 P 0 N",),
+                             ("S P 0", "OB 10 0 I", "OC 10 {} 0 0 N", "OE")):
+                with self.subTest(template=template, end1=end1):
+                    source = tuple(row.format(end1) for row in template)
+                    changed = tuple(row.format(end2) for row in template)
+                    self.assertFalse(LayerSnapshot.complete(source).matches(LayerSnapshot.complete(changed)))
+                    moved = tuple(row.replace("10 ", "11 ").replace(" 0 0 ", " 1 0 ") for row in changed)
+                    with self.assertRaises(RuntimeError):
+                        _verify_move("arc", source, moved, 1, 0)
+
+    def test_adjacent_boundary_arcs_use_previous_end_not_previous_center(self):
+        first = ("S P 0", "OB 10 0 I", "OC 0 10 0 0 N")
+        original = first + ("OC -10 0 0 0 N", "OE")
+        snapshot = LayerSnapshot.complete(original)
+        self.assertTrue(snapshot.matches(snapshot))
+        _verify_move("mask", original, ("S P 0", "OB 11 0 I", "OC 1 10 1 0 N", "OC -9 0 1 0 N", "OE"), 1, 0)
+
+    def test_surface_without_boundary_is_not_a_verified_match(self):
+        summary = LayerSnapshot.parse(("S P 0", "P 1 1 r1 P 0"))
+        self.assertFalse(summary.matches(summary))
+        with self.assertRaises(RuntimeError):
+            _verify_move("mask", ("S P 0", "P 1 1 r1 P 0"), ("S P 0", "P 2 1 r1 P 0"), 1, 0)
+
+    def test_expanded_surface_rejects_false_closures(self):
+        summary = LayerSnapshot.parse(("S P 0",))
+        for outline in (("L 1 1 1 1 r1 P 0",), ("L 0 0 1 1 r1 P 0", "L 1 1 0 0 r1 P 0"),
+                        ("A 1 1 1 1 1 1 r1 P 0 N",)):
+            with self.subTest(outline=outline), self.assertRaises(ValueError):
+                summary.expanded(LayerSnapshot.complete(outline))
+
     def test_layer_copy_preserves_multiplicity_attributes_and_arc_path(self):
         line = "L 1 2 3 4 r1 P 0"
         arc = "A 1 0 -1 0 0 0 r1 P 0 Y ;net=2"
@@ -175,6 +224,9 @@ class Fake(GenesisClient):
         self.log = []
         self.moves = []
         self.arcs = []
+        self.units = "mm"
+        self.zoom = []
+        self.targets = ()
 
     def send_line(self, line):
         self.log.append({"@%#%@VOF ": "VOF", "@%#%@VON ": "VON"}[line])
@@ -191,8 +243,8 @@ class Fake(GenesisClient):
     def open_step(self, job, step):
         pass
 
-    def metric_units(self, notes):
-        return nullcontext()
+    def get_units(self):
+        return self.units
 
     def preserve_editor_state(self, notes, *, guard=None):
         return nullcontext()
@@ -202,7 +254,10 @@ class Fake(GenesisClient):
         self.targets = (layer,) if isinstance(layer, str) else tuple(layer)
         self.layer = kwargs.get("work_layer") or self.targets[0]
         self.selected = ""
-        yield
+        try:
+            yield
+        finally:
+            self.targets = ()
 
     def do_info_text(self, args, units):
         return self.selected if args.endswith("select") else self.data[args.split()[3].split("/")[-1]]
@@ -222,7 +277,11 @@ class Fake(GenesisClient):
 
     def checked_com(self, cmd, **p):
         self.log.append(cmd)
-        if cmd == "create_layer":
+        if cmd == "units":
+            self.units = p["type"]
+        elif cmd == "zoom_area":
+            self.zoom.append((self.units, p))
+        elif cmd == "create_layer":
             self.data[p["layer"]] = ""
         elif cmd == "profile_to_rout":
             self.data[p["layer"]] = self.profile
@@ -308,6 +367,70 @@ class SurfaceClient(Fake):
 
 
 class Workflow(unittest.TestCase):
+    def test_locate_in_verified_mm_only_and_restore_inch(self):
+        for units in ("mm", "inch"):
+            with self.subTest(units=units):
+                self.client = Fake()
+                self.client.units = units
+                self.client.data["gko"] = "#L 10 20 11 21 r1 P 0"
+                service, req = self.prepare("tidy_outline")
+                result = service.locate(req)
+                self.assertTrue(result.ok, result)
+                self.assertEqual(self.client.zoom, [("mm", dict(x1=8, y1=18, x2=12, y2=22))])
+                self.assertEqual(self.client.units, units)
+                self.assertNotIn("sel_delete", self.client.log)
+        native = self.client.checked_com
+        self.client.checked_com = lambda c, **p: None if c == "units" else native(c, **p)
+        self.assertFalse(service.locate(req).ok)
+        self.assertEqual(len(self.client.zoom), 1)
+
+    def test_single_profile_rechecks_after_prior_success(self):
+        service, req = self.prepare("build_profile")
+        result = service.run(req)
+        self.assertTrue(result.ok)
+        self.client.profile = rectangle(50)
+        repeat = replace(req, completed=result.completed)
+        preview = service.preview(repeat)
+        self.assertTrue(preview.requires_confirmation)
+        self.assertFalse(service.run(replace(repeat, token=preview.token)).ok)
+        self.assertEqual(self.client.profile, rectangle(50))
+        self.assertTrue(service.run(replace(repeat, token=preview.token, confirmed=True)).ok)
+
+    def test_summary_boundary_change_invalidates_old_preview_before_tidy(self):
+        for action in ("zero_point", "prepare_origin"):
+            with self.subTest(action=action):
+                self.client = SurfaceClient("summary")
+                service, req = self.prepare(action)
+                self.client.data["1.gbs"] = rectangle(999, 8)
+                before = self.client.data.copy()
+                result = service.run(req)
+                self.assertTrue(result.stale, result)
+                self.assertNotEqual(result.token, req.token)
+                self.assertEqual(before, self.client.data)
+                self.assertNotIn("sel_move", self.client.log)
+                self.assertNotIn("sel_delete", self.client.log)
+
+    def test_summary_preview_requires_unambiguous_closed_outline_and_keeps_selection(self):
+        for case in ("selection", "mixed", "open"):
+            with self.subTest(case=case):
+                client = SurfaceClient("summary")
+                if case == "selection":
+                    client.selected = rectangle()
+                elif case == "mixed":
+                    read = client.do_info_text
+                    client.do_info_text = lambda args, units: read(args, units) + (
+                        "\n#S N 0" if "1.gbs" in args else "")
+                else:
+                    client.data["1.gbs"] = rectangle().splitlines()[0]
+                before, selected = client.data.copy(), client.selected
+                result = OriginGeometryService(client, action="zero_point").preview(
+                    OriginRequest("job", "orig", "zero_point", outline="gko"))
+                self.assertFalse(result.ok, result)
+                self.assertIn("1.gbs", result.message)
+                self.assertEqual(client.data, before)
+                self.assertEqual(client.selected, selected)
+                self.assertNotIn("sel_move", client.log)
+
     def setUp(self):
         self.client = Fake()
 

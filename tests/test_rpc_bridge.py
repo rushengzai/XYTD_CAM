@@ -15,8 +15,8 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules import dock
 from xytd_cam.ui.contracts import (
-    EndholeRequest, GoldAreaRequest, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
-    SlotAddOneRequest,
+    EndholeRequest, GoldAreaRequest, LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest,
+    OutputDrlContext, OutputDrlRequest, SlotAddOneRequest,
 )
 
 
@@ -66,6 +66,30 @@ class GenesisRpcBridgeTests(unittest.TestCase):
         self.gateway.run_script.side_effect = exchange
         self.assertEqual(self.bridge.call("makedwg", "run", (request_value,), {"extra": True}), result_value)
         self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_output_drl_forwards_only_selected_layer_types_across_runner_calls(self):
+        proxy = create_rpc_service("output_drl", self.bridge)
+        context = OutputDrlContext("JobX", "pnl", layers=(
+            LayerMeta("f01", layer_type="drill"), LayerMeta("f02", layer_type="drill"), LayerMeta("gko"),
+        ))
+        request = OutputDrlRequest("jobx", "pnl-2", "D:/exports", ("f01", "gko", "missing"))
+
+        def exchange(script, params, timeout):
+            source, response = rpc_paths(params)
+            payload = decode_request(source.read_text(encoding="utf-8"))
+            if payload[1] == "load_context":
+                self.assertEqual(payload, ("output_drl", "load_context", (), {}))
+                response.write_text(encode_response(True, context), encoding="utf-8")
+            else:
+                self.assertEqual(payload, ("output_drl", "run", (request,), {
+                    "expected_layer_types": {"f01": "drill", "gko": "document", "missing": ""},
+                }))
+                response.write_text(encode_response(True, "ok"), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        self.assertEqual(proxy.load_context(), context)
+        self.assertEqual(proxy.run(request), "ok")
 
     def test_dev_source_prefix_uses_posix_path(self):
         source = self.rpc_dir.parent / "src"
@@ -186,6 +210,69 @@ class GenesisRpcBridgeTests(unittest.TestCase):
             with self.subTest(code=code, exception=error):
                 self.gateway.run_script.side_effect = exchange
                 self.assert_rpc_error(code, message)
+
+    def test_completed_action_reply_survives_gateway_timeout_without_replay(self):
+        for ok in (True, False):
+            def exchange(script, params, timeout):
+                request, response = rpc_paths(params)
+                self.assertEqual(decode_request(request.read_text("utf-8"))[1], "apply")
+                pending = response.with_suffix(".json.tmp")
+                pending.write_text(encode_response(ok, "已执行", "ValueError", "未选层"), encoding="utf-8")
+                pending.replace(response)
+                raise subprocess.TimeoutExpired("gateway.exe", timeout)
+
+            with self.subTest(ok=ok):
+                self.gateway.run_script.reset_mock()
+                self.gateway.run_script.side_effect = exchange
+                if ok:
+                    self.assertEqual(self.bridge.call("endhole", "apply"), "已执行")
+                else:
+                    with self.assertRaisesRegex(RpcError, "^未选层$") as exc:
+                        self.bridge.call("endhole", "apply")
+                    self.assertEqual(exc.exception.code, "remote_error")
+                self.gateway.run_script.assert_called_once()
+                self.assertFalse(list(self.rpc_dir.iterdir()))
+
+    def test_unconfirmed_write_never_suggests_retry_or_reads_other_responses(self):
+        self.rpc_dir.mkdir()
+        previous = self.rpc_dir / "res_previous.json"
+        previous.write_text(encode_response(True, "旧请求"), encoding="utf-8")
+        for case in ("pending", "partial", "duplicate", "busy", "missing", "failure"):
+            def exchange(script, params, timeout):
+                _, response = rpc_paths(params)
+                response.with_suffix(".json.tmp").write_text(encode_response(True, "尚未提交"), encoding="utf-8")
+                if case == "partial":
+                    response.write_text('{"version":1,"ok":true', encoding="utf-8")
+                if case == "duplicate":
+                    response.write_text('{"version":1,"ok":false,"ok":true,"result":1}', encoding="utf-8")
+                if case in ("missing", "busy"):
+                    return (7 if case == "busy" else 0), ""
+                if case == "failure":
+                    raise OSError("gateway.exe")
+                raise subprocess.TimeoutExpired("gateway.exe", timeout)
+
+            with self.subTest(case=case):
+                self.gateway.run_script.reset_mock()
+                self.gateway.run_script.side_effect = exchange
+                with self.assertRaises(RpcError) as exc:
+                    self.bridge.call("output_drl", "run")
+                self.assertIn("核对", str(exc.exception))
+                self.assertNotIn("重试", str(exc.exception))
+                self.assertIn("不要重复", str(exc.exception))
+                self.gateway.run_script.assert_called_once()
+                self.assertEqual(list(self.rpc_dir.iterdir()), [previous])
+
+    def test_preexisting_same_name_rpc_files_are_not_consumed_or_removed(self):
+        self.rpc_dir.mkdir()
+        suffix = f"{os.getpid()}_abcdef12.json"
+        old = self.rpc_dir / ("res_" + suffix)
+        old.write_text(encode_response(True, "上次的结果"), encoding="utf-8")
+        self.gateway.run_script.return_value = (0, "")
+        with patch.object(rpc_bridge.uuid, "uuid4", return_value=Mock(hex="abcdef12")):
+            with self.assertRaises(RpcError):
+                self.bridge.call("output_drl", "run")
+        self.gateway.run_script.assert_not_called()
+        self.assertEqual(old.read_text("utf-8"), encode_response(True, "上次的结果"))
 
     def test_gateway_status_without_response(self):
         self.gateway.run_script.return_value = (13, "invalid")
@@ -341,6 +428,35 @@ class RpcDirectoryTests(unittest.TestCase):
 
 
 class RpcProxyTests(unittest.TestCase):
+    def test_output_drl_uses_only_the_latest_successful_context_for_this_job_and_proxy(self):
+        bridge = Mock(spec=GenesisRpcBridge)
+        proxy = create_rpc_service("output_drl", bridge)
+        request = OutputDrlRequest("job", "pnl", "D:/exports", ("f01",))
+        proxy.run(request)
+        bridge.call.assert_called_with("output_drl", "run", (request,), {})
+
+        for kind in ("drill", "document"):
+            bridge.call.return_value = OutputDrlContext("job", "pnl", layers=(LayerMeta("f01", layer_type=kind),))
+            proxy.load_context()
+            proxy.run(request=request)
+            bridge.call.assert_called_with("output_drl", "run", (), {
+                "request": request, "expected_layer_types": {"f01": kind},
+            })
+
+        bridge.call.side_effect = RpcError("timeout")
+        with self.assertRaises(RpcError):
+            proxy.load_context()
+        bridge.call.side_effect = None
+        proxy.run(request)
+        bridge.call.assert_called_with("output_drl", "run", (request,), {"expected_layer_types": {"f01": "document"}})
+        create_rpc_service("output_drl", bridge).run(request)
+        bridge.call.assert_called_with("output_drl", "run", (request,), {})
+
+        bridge.call.return_value = OutputDrlContext("other", "pnl", layers=(LayerMeta("f01", layer_type="signal"),))
+        proxy.load_context()
+        proxy.run(request)
+        bridge.call.assert_called_with("output_drl", "run", (request,), {})
+
     def test_all_tools_expose_and_forward_only_their_protocol_methods(self):
         bridge = Mock(spec=GenesisRpcBridge)
         request = MakeDwgRequest("job", "pnl", ("ct",))

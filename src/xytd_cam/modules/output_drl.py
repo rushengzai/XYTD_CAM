@@ -13,12 +13,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths
+from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
-from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.core.step_naming import (
-    ROLE_EDIT, ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name, resolve_step_by_role,
+    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, STEP_ROLES, is_step_role, load_step_naming_config, primary_step_name,
+    resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
 from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
@@ -29,7 +31,7 @@ from xytd_cam.ui.contracts import (
 logger = logging.getLogger(__name__)
 _DEFAULT_MACHINE = "lt_excellon"
 DRILL_SCALE_DECIMALS = 5
-# 钻带输出前必须清重孔的 Step（工单里没有的自动跳过）
+# 兼容旧调用方的默认角色名，实际清孔对象由工单关系决定。
 DEDUP_STEPS = ("edit", "pnl")
 _DISCONNECT = (GenesisCommunicationError, OSError, EOFError)
 
@@ -82,27 +84,147 @@ def _check_manifest(directory: Path, expected: Sequence[str]) -> None:
         raise RuntimeError("钻带清单不符，" + "；".join(issues))
 
 
-def _validate_drl(path: Path) -> bytes:
+def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
+                  evidence: Tuple[str, str]) -> bytes:
     # 同一份原始字节用于回读和交付核验，不对换行或坐标做任何转换。
     data = path.read_bytes()
-    parse_drl(data, path.name)
+    drl = parse_drl(data, path.name)
+    if registration is not None:
+        verify_drl(drl, temp, *evidence, registration)
     return hashlib.sha256(data).digest()
 
 
-def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta]) -> None:
-    available = {row.name for row in matrix}
+def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
+                  expected: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    available = {row.name: row.layer_type for row in matrix}
     missing = [name for name in layers if name not in available]
     if missing:
         raise RuntimeError(f"Step {step} 缺少图层：{', '.join(missing)}")
-    occupied = {name.casefold() for name in available}
+    for name in layers:
+        if not available[name]:
+            raise RuntimeError(f"Step {step} 图层 {name} 缺少 gROWlayer_type，无法确认层类型。")
+        if expected is not None and expected.get(name) != available[name]:
+            raise RuntimeError(f"Step {step} 图层 {name} 类型已变化（{expected.get(name) or '未知'} → "
+                               f"{available[name]}），请刷新后重新选层。")
+    occupied = {name.casefold(): name for name in available}
     drilling = set(drill_layers(matrix))
-    conflicts = [name + suffix for name in layers for suffix in ("_", "+++")
+    conflicts = [occupied[(name + suffix).casefold()] for name in layers for suffix in ("_", "+++")
                  if (suffix == "_" or name in drilling) and (name + suffix).casefold() in occupied]
     if conflicts:
         raise RuntimeError(f"临时层名已被占用：{'、'.join(conflicts)}。请核对图层归属，未删除已有层。")
     ambiguous = [name for name in layers if name.endswith("_") and name[:-1].casefold() in occupied]
     if ambiguous:
         raise RuntimeError(f"所选层 {'、'.join(ambiguous)} 与原层同时存在，可能是上次导出的临时层，请核对后再选层。")
+    return {name: available[name] for name in layers}
+
+
+def _step_column(info: Info, field: str, step: str) -> List[str]:
+    if not isinstance(info, dict):
+        raise RuntimeError(f"Step {step} 的 {field} 读取失败。")
+    values = info.get(field, [])
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise RuntimeError(f"Step {step} 的 {field} 数据无效。")
+    return [value.strip() for value in values]
+
+
+def _source_step(client: GenesisClient, job: str, step: str) -> str:
+    info = client.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm")
+    names = _step_column(info, "gATTRname", step)
+    values = _step_column(info, "gATTRval", step)
+    if len(names) != len(values):
+        raise RuntimeError(f"Step {step} 属性名称与值不完整，无法判断从属关系。")
+    references = [value for name, value in zip(names, values) if name in (".rotated_of", ".flipped_of")]
+    sources = {value.casefold(): value for value in references if value}
+    if references and len(sources) != 1:
+        raise RuntimeError(f"Step {step} 的旋转或翻转源为空或冲突，无法判断从属关系。")
+    return next(iter(sources.values()), "")
+
+
+def _sr_children(info: Info, step: str) -> List[str]:
+    children = _step_column(info, "gSRstep", step)
+    for field in ("gSRnx", "gSRny"):
+        if field in info and len(_step_column(info, field, step)) != len(children):
+            raise RuntimeError(f"Step {step} 的 S&R 引用与 {field} 行数不一致。")
+    if any(not child for child in children):
+        raise RuntimeError(f"Step {step} 的 S&R 子 Step 名称为空。")
+    return children
+
+
+def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], current: str,
+                      dedup: bool, notes: List[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """只读遍历一次有效引用关系，分别返回可写目标和由内到外的同步顺序。"""
+    actual = {name.casefold(): name for name in steps}
+    if len(actual) != len(steps):
+        raise RuntimeError(f"工单 {job} 有重名 Step，无法确认清孔对象。")
+    roots: Dict[str, str] = {}
+    visiting = set()
+    sync: List[str] = []
+    config = load_step_naming_config()
+    pieces: List[str] = []
+    roles: Dict[str, str] = {}
+
+    def role_of(step: str) -> str:
+        if step not in roles:
+            matches = [role for role in STEP_ROLES if is_step_role(step, role, config)]
+            if len(matches) > 1 or ROLE_ORIG in matches:
+                raise RuntimeError(f"Step {step} 为原稿或命名角色冲突，已停止删除重孔。")
+            roles[step] = matches[0] if matches else ""
+        return roles[step]
+
+    def visit(name: str, related: bool = True) -> str:
+        step = actual.get(name.casefold())
+        if not step:
+            raise RuntimeError(f"工单 {job} 缺少引用的 Step {name}。")
+        if any(char in step for char in ",=\r\n\0"):
+            raise RuntimeError(f"工单 {job} 的引用 Step 名称包含无效的命令分隔符。")
+        if step in visiting:
+            raise RuntimeError(f"Step {step} 的 S&R 或从属关系存在循环。")
+        if step in roots:
+            return roots[step]
+        visiting.add(step)
+        sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm") if related else {}
+        source = _source_step(client, job, step)
+        if source:
+            # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
+            root = visit(source, related)
+            role = role_of(step) if dedup else ""
+            if role and role_of(root) not in ("", role):
+                raise RuntimeError(f"从属 Step {step} 与源 {root} 的角色冲突，已停止删除重孔。")
+            if related:
+                sync.append(step)
+        else:
+            root = step
+            if dedup and role_of(step) == ROLE_EDIT and related:
+                pieces.append(step)
+            for child in _sr_children(sr, step):
+                child_root = visit(child)
+                if dedup and child_root.casefold() != child.casefold() and not role_of(child_root):
+                    # 从属链明确指向普通源时，不能再按全工单名称选择其他单片。
+                    pieces.append(child_root)
+        visiting.remove(step)
+        roots[step] = root
+        return root
+
+    export_root = visit(current)
+    if not dedup:
+        notes.append("所选图层无钻孔层，跳过删除重孔")
+        return (), tuple(sync)
+
+    targets = list(pieces)
+    if current == export_root:
+        # 普通导出保留命名回退，从属导出只允许修改真实源及其关联单片。
+        for role in (ROLE_EDIT, ROLE_PNL):
+            if role == ROLE_EDIT and pieces:
+                continue
+            name = resolve_step_by_role(steps, role, config)
+            if name:
+                targets.append(visit(name, related=False))
+            else:
+                notes.append(f"{primary_step_name(role, config)}：工单无此 Step，跳过删除重孔")
+    targets.append(export_root)
+    return tuple(dict.fromkeys(targets)), tuple(sync)
 
 
 class _ExportCleanup:
@@ -131,12 +253,14 @@ class OutputDrlService(ExportService):
     def __init__(self, client: GenesisClient, job: Optional[str] = None, step: Optional[str] = None,
                  export_root: Optional[str] = None, *, deployment: Optional[Path] = None):
         super().__init__(client, job, step, export_root)
+        self._context: Optional[OutputDrlContext] = None
         # 只由独立站启动端注入，界面输入的机台名和 RPC 请求不能自行启用试验部署。
         self._deployment = deployment
 
     def load_context(self) -> OutputDrlContext:
         data = self._export_context(default_job_drill_dir)
-        return OutputDrlContext(*data, _DEFAULT_MACHINE if self._deployment is None else PROTOTYPE_MACHINE)
+        self._context = OutputDrlContext(*data, _DEFAULT_MACHINE if self._deployment is None else PROTOTYPE_MACHINE)
+        return self._context
 
     def _check_machine(self, request: OutputDrlRequest) -> Optional[bytes]:
         machine = request.machine.strip()
@@ -180,11 +304,38 @@ class OutputDrlService(ExportService):
         if any(row.name.casefold() == temp.casefold() for row in matrix):
             raise RuntimeError(f"删除后矩阵中仍存在 {temp}")
 
+    def _registration(self, job: str, step: str, request: OutputDrlRequest) -> DrillRegistration:
+        limits = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
+        return DrillRegistration.from_profile(
+            limits, format_drill_scale(request.x_scale), format_drill_scale(request.y_scale),
+            request.angle, request.mirror,
+        )
+
+    def _confirm_nc(self, job: str, step: str, temp: str) -> None:
+        current = self._client.checked_com("ncd_get_current").casefold().split()
+        if current != [part.casefold() for part in (job, step, temp, temp)]:
+            raise RuntimeError(f"当前 NC 工单、Step、层或 Set 与 {job}/{step}/{temp} 不符。")
+
+    def _nc_table(self, path: Path) -> str:
+        # 仅在本批独占目录中新建报告，禁止读回上次或其他层的遗留数据。
+        _check_export_slot(path)
+        self._client.checked_com("ncd_tools_table", stage=1, split=1, path=path.as_posix())
+        try:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise RuntimeError("NC 刀表不是独立普通文件。")
+            text = path.read_text(encoding=ENCODING)
+            path.unlink()
+            return text
+        except OSError as exc:
+            raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
+
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
-                      original_work: str, cleanup: _ExportCleanup) -> None:
+                      original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str]) -> Tuple[str, str]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
-        _check_layers(step, (layer,), self._client.list_layers(job))
+        _check_layers(step, request.layers, self._client.list_layers(job, strict_types=True), layer_types)
         created = False
         creating = False
         try:
@@ -195,8 +346,15 @@ class OutputDrlService(ExportService):
             self._client.checked_com("matrix_layer_type", layer=temp, type="drill", matrix="matrix", job=job)
             self._client.checked_com("flatten_layer", target_layer=temp, source_layer=layer)
             self._work_layer(temp)
+            if self._deployment is None:
+                try:
+                    features = self._client.do_info_text(f"-t layer -e {job}/{step}/{temp} -d FEATURES", units="mm")
+                except OSError as exc:
+                    raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
             self._client.checked_com("ncset_cur", ncset="", layer=temp, step=step, job=job)
             self._client.checked_com("ncset_cur", ncset=temp, layer=temp, step=step, job=job)
+            if self._deployment is None:
+                self._confirm_nc(job, step, temp)
             self._client.checked_com("ncd_set_machine", thickness=0, machine=request.machine.strip())
             self._client.checked_com("ncset_units", units="mm")
             self._client.checked_com("ncd_auto_all", create_drill="no")
@@ -208,6 +366,13 @@ class OutputDrlService(ExportService):
             self._client.checked_com("ncd_cre_drill")
             _check_export_slot(path)
             self._client.checked_com("ncd_ncf_export", stage=1, name=path.name, dir=path.parent.as_posix(), split=1)
+            if self._deployment is None:
+                self._confirm_nc(job, step, temp)
+                table = self._nc_table(path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
+                self._confirm_nc(job, step, temp)
+                return features, table
+            # 隔离站有固定实录命令序列，沿用同版 LT 整件摘要核对。
+            return "", ""
         except _DISCONNECT:
             cleanup.disconnected = True
             if creating and not created:
@@ -222,7 +387,8 @@ class OutputDrlService(ExportService):
                 cleanup.attempt(f"临时层 {temp} 可能残留", self._remove_temp, job, temp)
 
     def _export_layers(self, job: str, step: str, directory: Path, filenames: Tuple[str, ...],
-                       request: OutputDrlRequest, errors: List[str]) -> Dict[Path, bytes]:
+                       request: OutputDrlRequest, errors: List[str], layer_types: Dict[str, str],
+                       registration: Optional[DrillRegistration]) -> Dict[Path, bytes]:
         client = self._client
         digests = {}
         original_units = client.checked_com("get_units").strip().lower()
@@ -236,13 +402,16 @@ class OutputDrlService(ExportService):
             for index, layer in enumerate(request.layers):
                 path = directory / filenames[index]
                 try:
-                    self._export_layer(job, step, layer, path, request, original_work, cleanup)
+                    # 从属同步可能改变导出 Step 的 Profile。每层展平前确认仍是本批注册边界。
+                    if registration is not None and self._registration(job, step, request) != registration:
+                        raise RuntimeError("清重孔或同步后 Profile 边界已变化，请刷新工单。")
+                    evidence = self._export_layer(job, step, layer, path, request, original_work, cleanup, layer_types)
                     if errors:
                         break
                     _check_manifest(directory, filenames[:index + 1])
-                    digests[path] = _validate_drl(path)
+                    digests[path] = _validate_drl(path, registration, layer + "_", evidence)
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
-                    raise RuntimeError(f"图层 {layer}，{exc}") from exc
+                    raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{exc}") from exc
         except _DISCONNECT:
             cleanup.disconnected = True
             raise
@@ -251,56 +420,27 @@ class OutputDrlService(ExportService):
                 cleanup.attempt(f"单位 {original_units} 恢复未确认", self._set_units, original_units)
         return digests
 
-    def _dedup_before_output(self, job: str, steps: Sequence[str], wanted: Sequence[str], matrix=None,
-                             current_step: str = "", related_steps: Optional[Sequence[str]] = None
-                             ) -> Tuple[List[str], str]:
-        """钻带输出前对目标 Step 的所选钻孔层删除重孔，返回执行记录和失败原因。
+    def _dedup_before_output(self, job: str, steps: Sequence[str], layer_types: Dict[str, str],
+                             targets: Sequence[str], layers: Tuple[str, ...], notes: List[str]) -> Tuple[bool, str]:
+        """逐 Step 复核钻孔层，保留已处理的对象和首次失败。"""
+        def read_matrix(job: str, step: str) -> Sequence[LayerMeta]:
+            matrix = self._client.list_layers(job, strict_types=True)
+            _check_layers(step, tuple(layer_types), matrix, layer_types)
+            return matrix
 
-        只动用户勾选要导出的层，未勾选的钻孔层一律不碰。
-        失败即中止（fail-closed）：宁可不输出钻带，也不把带重孔的钻带发出去。
-        """
-        notes: List[str] = []
-        if matrix is None:
-            matrix = self._client.list_layers(job)
-        known = set(drill_layers(matrix))
-        layers = tuple(name.strip() for name in wanted if name and name.strip() in known)
-        if not layers:
-            return ["所选图层无钻孔层，跳过删除重孔"], ""
-
-        config = load_step_naming_config()
-        if current_step and related_steps is None:
-            try:
-                related_steps = self._client.list_related_steps(job, current_step)
-            except _DISCONNECT:
-                raise
-            except RuntimeError:
-                logger.debug("读取导出 Step %s 的关联单片失败，改查全工单", current_step, exc_info=True)
-        edit_step = resolve_step_by_role(related_steps or (), ROLE_EDIT, config)
-        edit_step = edit_step or resolve_step_by_role(steps, ROLE_EDIT, config)
-        pnl_step = resolve_step_by_role(steps, ROLE_PNL, config)
-        export_step = current_step if current_step in steps else None
-        targets = ((edit_step, ROLE_EDIT), (pnl_step, ROLE_PNL), (export_step, ""))
-
-        service = DeleteDupHoleService(self._client, metadata=(steps, matrix))
-        seen = set()
-        for step, role in targets:
-            if not step:
-                if role and (role != ROLE_PNL or not is_step_role(current_step, ROLE_PNL, config)):
-                    expected = primary_step_name(role, config)
-                    notes.append(f"{expected}：工单无此 Step，跳过删除重孔")
-                continue
-            key = step.strip().lower()
-            if key in seen:
-                continue
-            seen.add(key)
+        service = DeleteDupHoleService(self._client, metadata=(steps, layer_types), read_matrix=read_matrix)
+        started = False
+        for step in targets:
             result = service.run(DeleteDupHoleRequest(job=job, step=step, layers=layers))
+            started = started or service.checklist_attempted
             if not result.ok:
-                return notes, f"删除重孔前置失败，已中止钻带输出（{step}：{result.message}）"
+                return started, f"删除重孔前置失败，已中止钻带输出（{step}/{'、'.join(layers)}）\n{result.message}"
             notes.append(f"{step}：{'、'.join(layers)} 已删除重孔")
             logger.info("钻带输出前删除重孔完成：%s %s", step, layers)
-        return notes, ""
+        return started, ""
 
-    def run(self, request: OutputDrlRequest) -> OutputDrlResult:
+    def run(self, request: OutputDrlRequest, *,
+            expected_layer_types: Optional[Dict[str, str]] = None) -> OutputDrlResult:
         job, step, directory = request.job.strip(), request.step.strip(), request.output_dir.strip()
         if (not job or not step or not directory or not request.machine.strip() or not request.layers
                 or any(not layer.strip() for layer in request.layers)):
@@ -349,20 +489,28 @@ class OutputDrlService(ExportService):
                 steps = client.list_steps(job)
                 if step not in steps:
                     raise RuntimeError(f"工单 {job} 中不存在 Step {step}。")
-                matrix = client.list_layers(job)
-                _check_layers(step, request.layers, matrix)
-                # 单片选择与从属 Step 同步共用写入前的同一棵 S&R 树。
-                related = client.list_related_steps(job, step)
-                chain = client.resolve_dependent_steps(job, step, related_steps=related)
-                dedup_started = bool(set(drill_layers(matrix)).intersection(request.layers))
-                dedup_notes, dedup_error = self._dedup_before_output(
-                    job, steps, request.layers, matrix, current_step=step, related_steps=related,
+                matrix = client.list_layers(job, strict_types=True)
+                if self._context and self._context.job.casefold() == job.casefold():
+                    expected_layer_types = {row.name: row.layer_type for row in self._context.layers}
+                layer_types = _check_layers(step, request.layers, matrix, expected_layer_types)
+                drilling = set(drill_layers(matrix))
+                layers = tuple(name for name in request.layers if name in drilling)
+                clean_steps, sync_steps = _plan_drill_steps(client, job, steps, step, bool(layers), dedup_notes)
+                registration = None
+                if self._deployment is None:
+                    try:
+                        registration = self._registration(job, step, request)
+                    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                        raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
+                dedup_started, dedup_error = self._dedup_before_output(
+                    job, steps, layer_types, clean_steps, layers, dedup_notes,
                 )
                 if dedup_error:
                     raise RuntimeError(dedup_error)
-                client.sync_dependent_steps(job, step, dependent_steps=tuple(name for name, _ in chain))
+                client.sync_dependent_steps(job, step, dependent_steps=sync_steps)
                 client.open_step(job, step)
-                digests = self._export_layers(job, step, export_dir, filenames, request, errors)
+                digests = self._export_layers(job, step, export_dir, filenames, request, errors, layer_types,
+                                              registration)
             # command_scope 退出时才报告 VON 恢复结果。收尾不完整时绝不发布。
             if not errors:
                 _check_manifest(export_dir, filenames)
@@ -394,7 +542,7 @@ class OutputDrlService(ExportService):
             failure = f"{failure}\n{cleanup}" if failure else f"钻带导出失败（机台 {machine}），{cleanup}"
         if failure:
             if dedup_started:
-                failure += "\n删除重孔可能已修改工单，未回滚，请核对后再重试。"
+                failure += "\n删除重孔可能已修改工单，未回滚，请先核对现场，不要重复执行。"
             if dedup_notes:
                 failure += "\n" + "\n".join(dedup_notes)
             if files:

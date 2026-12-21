@@ -1,0 +1,127 @@
+"""删除重孔的离屏工单切换和二次确认回归。"""
+
+import os
+import unittest
+from dataclasses import replace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt5.QtWidgets import QMessageBox
+
+from xytd_cam.ui.contracts import DeleteDupHoleContext, DeleteDupHoleResult
+from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
+from xytd_cam.ui.window_utils import ensure_qt_app
+
+
+class DeleteDupHoleWindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = ensure_qt_app()
+
+    def setUp(self):
+        self.service = Mock()
+        self.first = DeleteDupHoleContext("JobA", "edit", ("edit", "pnl"), ("f01", "f02"))
+        self.window = DeleteDupHoleWindow(self.service, self.first)
+        self.addCleanup(self.window.close)
+        self.window._on_toggle_layer("f01")
+
+    def test_same_named_layer_does_not_follow_new_job(self):
+        self.service.load_context.return_value = replace(self.first, job="JobB")
+        self.window._on_refresh()
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertEqual(self.window._context.job, "JobB")
+        self.assertEqual(self.window._selected_layers(), ())
+        self.assertFalse(self.window._rows["f01"].is_checked())
+        self.assertFalse(self.window.btn_ok.isEnabled())
+
+    def test_same_job_step_change_keeps_valid_selection_only(self):
+        self.window._select_all()
+        self.service.load_context.return_value = replace(self.first, step="pnl", layers=("f01", "f03"))
+        self.window.step_combo.setCurrentText("pnl")
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertEqual(self.window._selected_layers(), ("f01",))
+        self.assertFalse(self.window._rows["f03"].is_checked())
+        self.assertTrue(self.window.btn_ok.isEnabled())
+
+    def test_changed_selection_during_confirmation_is_not_written(self):
+        def change(*_args):
+            self.window._on_toggle_layer("f02")
+            return QMessageBox.Yes
+
+        with patch.object(QMessageBox, "question", side_effect=change):
+            self.window._on_run()
+        self.service.run.assert_not_called()
+
+    def test_job_change_at_minimum_width_in_both_themes(self):
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, get_active_theme
+
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, get_active_theme(), persist=False)
+        self.window.resize(self.window.minimumSize())
+        self.window.show()
+        for theme, job in ((THEME_LIGHT, "JobB"), (THEME_DARK, "JobC")):
+            manager.apply_theme(theme, persist=False)
+            self.window._select_all()
+            self.service.load_context.return_value = replace(self.first, job=job)
+            self.window._on_refresh()
+            self.assertTrue(self.window.wait_for_idle())
+            self.app.processEvents()
+            self.assertFalse(self.window.btn_ok.isEnabled())
+            self.assertEqual(self.window.layer_list.horizontalScrollBar().maximum(), 0)
+            label = self.window.count_label
+            self.assertEqual(label.text(), "已选 0 / 2 层")
+            self.assertGreaterEqual(label.width(), label.fontMetrics().horizontalAdvance(label.text()))
+
+    def test_confirmation_lists_exact_targets_and_cancellation_sends_nothing(self):
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as question:
+            self.window._on_run()
+        self.assertEqual(question.call_args.args[-1], QMessageBox.No)
+        prompt = question.call_args.args[2]
+        for value in ("JobA", "edit", "f01", "不可撤销"):
+            self.assertIn(value, prompt)
+        self.assertNotIn("f02", prompt)
+        self.service.run.assert_not_called()
+
+    def test_reload_failure_locks_stale_target_until_successful_refresh(self):
+        self.service.load_context.side_effect = [RuntimeError("断管"), self.first]
+        self.window._on_refresh()
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertFalse(self.window.btn_ok.isEnabled())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as prompt:
+            self.window._on_run()
+            prompt.assert_not_called()
+        self.service.run.assert_not_called()
+        self.window._on_refresh()
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertEqual(self.window._selected_layers(), ())
+        self.window._on_toggle_layer("f01")
+        self.assertTrue(self.window.btn_ok.isEnabled())
+
+    def test_unconfirmed_run_requires_manual_refresh(self):
+        self.service.run.return_value = DeleteDupHoleResult(False, "edit", message="已执行删除重孔，恢复单位失败")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                patch.object(self.window, "show_error") as error:
+            self.window._on_run()
+            self.assertTrue(self.window.wait_for_idle())
+            self.assertFalse(self.window.btn_ok.isEnabled())
+            self.window._on_run()
+            self.assertTrue(self.window.wait_for_idle())
+        self.service.run.assert_called_once()
+        self.service.load_context.assert_not_called()
+        self.assertIn("已执行删除重孔", error.call_args.args[1])
+
+    def test_timeout_does_not_suggest_repeating_the_deletion(self):
+        exc = RuntimeError("超时，请重试")
+        exc.code = "timeout"
+        self.service.run.side_effect = exc
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                patch.object(self.window, "show_error") as error:
+            self.window._on_run()
+            self.assertTrue(self.window.wait_for_idle())
+        message = error.call_args.args[1]
+        self.assertNotIn("重试", message)
+        self.assertRegex(message, "JobA.*edit.*f01")
+        self.assertIn("核对", message)
+        self.assertFalse(self.window.btn_ok.isEnabled())

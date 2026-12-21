@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 if __package__:
     from .fakes import ChecklistFake
@@ -41,12 +42,20 @@ class FakeGenesis(ChecklistFake):
         self.commands = []
         self.deleted = []
         self.vof_calls = 0
+        self.active = ("JobX", "edit")
 
     # --- 读取面 ---
+    def get_active_context(self, *, live=False):
+        return self.active
+
+    def list_layers(self, job, *, strict_types=False):
+        return super().list_layers(job)
+
     def open_step(self, job, step):
         if self.open_error:
             raise RuntimeError(self.open_error)
         self.commands.append(("open_step", {"job": job, "step": step}))
+        self.active = (job, step)
 
     # --- 写入面 ---
     def vof(self):
@@ -106,6 +115,11 @@ class DrillLayerSelectionTests(unittest.TestCase):
         context = DeleteDupHoleService(FakeGenesis()).load_context("pnl")
         self.assertEqual(context.step, "pnl")
 
+    def test_context_refresh_ignores_stale_environment(self):
+        with patch.dict(os.environ, {"JOB": "OldJob", "STEP": "pnl"}):
+            context = DeleteDupHoleService(FakeGenesis()).load_context()
+        self.assertEqual((context.job, context.step), ("JobX", "edit"))
+
     def test_context_rejects_unknown_step(self):
         context = DeleteDupHoleService(FakeGenesis()).load_context("dwg")
         self.assertIn("不存在 Step dwg", context.error_message)
@@ -151,9 +165,9 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(
-            self.genesis.commands[:13], [
+            self.genesis.commands[:14], [
                 ("open_step", {"job": "JobX", "step": "edit"}),
-                ("get_units", {}), ("units", {"type": "mm"}),
+                ("get_units", {}), ("units", {"type": "mm"}), ("get_units", {}),
                 ("get_work_layer", {}), ("get_affect_layer", {}), ("get_disp_layers", {}),
                 ("affected_layer", {"affected": "no", "mode": "all"}),
                 ("affected_layer", {"affected": "yes", "mode": "single", "name": "1.txt"}),
@@ -177,13 +191,13 @@ class DeleteDupHoleRunTests(unittest.TestCase):
 
     def test_run_restores_editor_layers_and_closes_checklist(self):
         self.service.run(self.request)
-        self.assertEqual(self.genesis.commands[13:], [
+        self.assertEqual(self.genesis.commands[14:], [
             ("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {}),
             ("display_layer", {"name": "gtl", "display": "yes", "number": 1}),
             ("work_layer", {"name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
-            ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
+            ("units", {"type": "inch"}), ("get_units", {}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
         ])
 
     def test_run_removes_dfm_temp_layers_and_reports_cleanup(self):
@@ -210,6 +224,80 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         self.assertIn("F01+++", result.message)
         self.assertEqual(self.genesis.commands, [])
         self.assertEqual(self.genesis.deleted, [])
+
+    def test_live_job_changed_before_open_does_not_reopen_old_job(self):
+        with patch.object(self.genesis, "get_active_context", return_value=("JobY", "edit")) as active:
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        active.assert_called_once_with(live=True)
+        self.assertIn("JobY", result.message)
+        self.assertEqual(self.genesis.commands, [])
+
+    def test_step_not_activated_stops_checklist(self):
+        with patch.object(self.genesis, "get_active_context", return_value=("JobX", "edit")):
+            result = self.service.run(DeleteDupHoleRequest("JobX", "pnl", ("f01",)))
+        self.assertFalse(result.ok)
+        self.assertFalse(self.service.checklist_attempted)
+        self.assertNotIn("affected_layer", self.genesis.command_names())
+
+    def test_temp_layer_created_during_setup_survives(self):
+        original = self.genesis.reply
+
+        def reply(command, params):
+            if command == "chklist_cupd":
+                self.genesis.layers.append(LayerMeta("F01+++", "misc", _SIGNAL, "none"))
+            return original(command, params)
+
+        with patch.object(self.genesis, "reply", side_effect=reply):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("F01+++", result.message)
+        self.assertFalse(self.service.checklist_attempted)
+        self.assertNotIn("chklist_run", self.genesis.command_names())
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertIn("chklist_close", self.genesis.command_names())
+        self.assertEqual(self.genesis.units, "inch")
+
+    def test_switch_to_mm_ignored_stops_before_editor_changes(self):
+        original = self.genesis.com
+
+        def ignored(command, **params):
+            if command == "units" and params["type"] == "mm":
+                return "0", ""
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=ignored):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("mm", result.message)
+        self.assertNotIn("affected_layer", self.genesis.command_names())
+        self.assertFalse(self.service.checklist_attempted)
+
+    def test_unconfirmed_restore_reports_applied_layers_and_cleans_temps(self):
+        original = self.genesis.com
+        self.genesis.temp_layers = ("f01+++",)
+
+        def ignored(command, **params):
+            if command == "units" and params["type"] == "inch":
+                return "0", ""
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=ignored):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, "JobX.*edit.*1.txt.*f01.*已执行删除重孔")
+        self.assertRegex(result.message, "inch.*mm")
+        self.assertTrue(any("inch" in note for note in result.cleanup_notes))
+        self.assertEqual(self.genesis.deleted, ["f01+++"])
+        self.assertIn("chklist_close", self.genesis.command_names())
+
+    def test_nonzero_run_reports_batch_scope_without_per_layer_success(self):
+        self.genesis.run_status = "13"
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, "JobX.*edit.*1.txt.*f01")
+        self.assertIn("可能已部分", result.message)
+        self.assertNotIn("已执行删除重孔", result.message)
 
     def test_unknown_units_stop_before_editor_changes(self):
         self.genesis.units = ""
@@ -270,7 +358,7 @@ class DeleteDupHoleRunTests(unittest.TestCase):
     def test_failed_matrix_read_after_checklist_reports_possible_residue(self):
         self.genesis.temp_layers = ("f01+++",)
         with patch.object(self.genesis, "list_layers", side_effect=[
-            tuple(self.genesis.layers), RuntimeError("无法读取矩阵"),
+            tuple(self.genesis.layers), tuple(self.genesis.layers), RuntimeError("无法读取矩阵"),
         ]):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
@@ -364,7 +452,7 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         self.assertIn("f01+++", result.message)
         for field in ("工作层", "影响层", "单位"):
             self.assertIn(field, result.message)
-        read_matrix.assert_called_once_with("JobX")
+        self.assertEqual(read_matrix.call_args_list, [call("JobX", strict_types=True)] * 2)
         self.assertEqual(genesis.deleted, [])
 
     def test_run_reports_no_cleanup_when_nothing_new(self):
@@ -424,13 +512,13 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = DeleteDupHoleService(genesis).run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("58010", result.message)
-        self.assertEqual(genesis.commands[-8:], [
+        self.assertEqual(genesis.commands[-9:], [
             ("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {}),
             ("display_layer", {"name": "gtl", "display": "yes", "number": 1}),
             ("work_layer", {"name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "gtl"}),
             ("affected_layer", {"affected": "yes", "mode": "single", "name": "f01"}),
-            ("units", {"type": "inch"}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
+            ("units", {"type": "inch"}), ("get_units", {}), ("chklist_close", {"mode": "hide", "chklist": CHECKLIST}),
         ])
 
     def test_success_message_lists_layers(self):

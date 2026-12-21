@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
-from xytd_cam.core.genesis_client import GenesisClient, Info
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import (
     CLEAR_BOX_ASPECT, build_reference_frame_segments, compute_frame_placement, inject_native_dxf_frame,
     load_makedwg_frame_config, write_r12_dxf,
@@ -306,8 +306,19 @@ class MakeDwgService:
                 raise RuntimeError("活动料号已切换，请刷新后再操作。")
 
     def _create(self, layer: str) -> None:
-        self._client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
-                  polarity="positive", type="signal")
+        try:
+            self._client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
+                                     polarity="positive", type="signal")
+        except (GenesisCommunicationError, EOFError, OSError) as exc:
+            raise RuntimeError(f"{layer} 创建结果未知，请核对现场：{exc}") from exc
+
+    def _verify_editor(self, request: MakeDwgRequest) -> None:
+        if self._client.communication_failed:
+            raise RuntimeError("通信中断")
+        if self._job is None and self._step is None:
+            job, step = self._client.get_active_context(live=True)
+            if (job.casefold(), step.casefold()) != (request.job.casefold(), request.step.casefold()):
+                raise RuntimeError("活动料号或 Step 已切换，未继续写入。")
 
     def _clear(self) -> None:
         self._client.checked_com("affected_layer", affected="no", mode="all")
@@ -316,9 +327,13 @@ class MakeDwgService:
     def _select(self, name: str, affected: str = "yes") -> None:
         self._client.checked_com("affected_layer", affected=affected, mode="single", name=name)
 
-    def _copy(self, source: str, target: str) -> None:
+    def _copy(self, source: str, target: str, request: Optional[MakeDwgRequest] = None) -> None:
         self._select(source)
+        if request:
+            self._verify_editor(request)
         self._client.checked_com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
+        if request:
+            self._verify_editor(request)
         self._select(source, "no")
 
     def _bounds(self, base: str, layer: str) -> tuple[float, float, float, float]:
@@ -332,15 +347,19 @@ class MakeDwgService:
 
     def _layout(self, request: MakeDwgRequest, output: str, cell_layers: Mapping[str, str],
                 outline: str, layers: Mapping[str, LayerMeta],
-                cleanup_errors: List[str]) -> Tuple[bool, Tuple[str, ...]]:
+                cleanup_errors: List[str], created: List[str]) -> Tuple[bool, Tuple[str, ...]]:
         base = f"{request.job}/{request.step}"
         client = self._client
         com = client.checked_com
+        self._create(outline)
+        created.append(outline)
         self._copy("gko", outline)
         self._select(outline)
         self._client.checked_com("sel_change_sym", symbol=GKO_SYMBOL, reset_angle="no")
         self._select(outline, "no")
         xmin, xmax, ymin, ymax = self._bounds(base, outline)
+        if xmin == xmax or ymin == ymax:
+            raise RuntimeError("GKO 外形边界 LIMITS 的宽和高必须大于零。")
         cx, cy = (xmin + xmax) / 2, (ymin + ymax) / 2
         rotate = ymax - ymin > xmax - xmin
 
@@ -351,6 +370,7 @@ class MakeDwgService:
             name = layer_meta.name
             tmp = cell_layers[name]
             self._create(tmp)
+            created.append(tmp)
             self._copy(name, tmp)
             self._copy(outline, tmp)
             com("clear_layers")
@@ -384,7 +404,7 @@ class MakeDwgService:
 
     def _apply_reference_frame(
         self, request: MakeDwgRequest, output: str, reference_layer: str, frame_layer: str,
-        frame_cleanup_layers: List[str], cleanup_errors: List[str],
+        frame_cleanup_layers: List[str], cleanup_errors: List[str], created: List[str],
     ) -> float:
         xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
         placement = compute_frame_placement((xmin, ymin, xmax, ymax))
@@ -394,6 +414,9 @@ class MakeDwgService:
         with _frame_dxf_directory() as directory:
             dxf_path = write_r12_dxf(directory / "frame.dxf", segments, frame_layer)
             before_layers = {layer.name for layer in client.list_layers(request.job)}
+            if any(name.casefold() == frame_layer or name.casefold().startswith(frame_layer + ".")
+                   for name in before_layers):
+                raise RuntimeError(f"导入图框前临时层 {frame_layer} 已被占用。")
             com("input_manual_reset")
             com(
                 "input_manual_set", path=dxf_path.as_posix(), job=request.job, step=request.step, format="DXF",
@@ -406,14 +429,14 @@ class MakeDwgService:
                 com("input_manual", script_path="")
             finally:
                 after_layers = [layer.name for layer in client.list_layers(request.job)]
-                imported_layers = tuple(name for name in after_layers if name not in before_layers)
-                if not imported_layers and frame_layer in after_layers:
-                    imported_layers = (frame_layer,)
+                imported_layers = tuple(name for name in after_layers if name not in before_layers
+                                        and (name == frame_layer or name.startswith(frame_layer + ".")))
                 frame_cleanup_layers.extend(imported_layers)
         if not imported_layers:
             raise RuntimeError("图框 DXF 导入后未检测到新图层。")
         self._clear()
         self._create(reference_layer)
+        created.append(reference_layer)
         for layer in imported_layers:
             with client.isolated_layer_scope(layer, restore_state=False, errors=cleanup_errors):
                 com("sel_change_sym", symbol=REFERENCE_FRAME_SYMBOL, reset_angle="no")
@@ -422,88 +445,253 @@ class MakeDwgService:
                 raise RuntimeError("图框层隔离收尾失败")
         return round(placement.scale, 6)
 
-    def _cleanup(
-        self, job: str, layers: Sequence[str], imported_layers: Sequence[str], layout_completed: bool,
-    ) -> List[str]:
+    def _cleanup(self, request: MakeDwgRequest, layers: Sequence[str], *, clear=True) -> List[str]:
         client = self._client
         errors = []
-        for command, params in (("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {})):
+        if not layers and not clear:
+            return errors
+        try:
+            self._verify_editor(request)
+        except (RuntimeError, OSError, ValueError, EOFError) as exc:
+            return [f"{exc}，未清理 {'、'.join(layers)}"]
+        commands = (("affected_layer", {"affected": "no", "mode": "all"}), ("clear_layers", {}))
+        for command, params in commands if clear else ():
             try:
                 client.checked_com(command, **params)
             except RuntimeError as exc:
                 errors.append(str(exc))
-        if not layout_completed:
-            try:
-                existing = {layer.name for layer in client.list_layers(job)}
-                layers = tuple(name for name in layers if name in existing)
-            except (OSError, RuntimeError) as exc:
-                errors.append(f"查询临时层：{exc}")
-                layers = ()
-        errors.extend(client.delete_layers_quietly((*layers, *imported_layers)))
+        errors.extend(client.delete_layers_quietly(layers))
         return errors
+
+    def _features(self, request: MakeDwgRequest, layer: str) -> Tuple[str, ...]:
+        # 保留正负片、属性、面边界及图元次序，只去掉与图层有关的标题和图元索引。
+        entity = f"{request.job}/{request.step}/{layer}"
+        text = self._client.do_info_text(f"-t layer -e {entity} -d FEATURES", units="mm")
+        lines = iter(text.splitlines())
+        if next(lines, "").strip().casefold() != f"### Layer - {layer} features data ###".casefold():
+            raise RuntimeError(f"{layer} 图元回读层名不符。")
+        rows = tuple(re.sub(r"^#\d+\s+", "", line.strip()) for line in lines if line.strip())
+        count = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
+        total = 0
+        contour = False
+        minimum = {"L": 7, "A": 9, "P": 5, "T": 5, "B": 5, "S": 2, "OB": 3,
+                   "OS": 3, "OC": 5, "OE": 1, "SE": 1}
+        for row in rows:
+            parts = row.lstrip("#").partition(";")[0].split()
+            kind = parts[0] if parts else ""
+            if kind not in minimum or len(parts) < minimum[kind]:
+                raise RuntimeError(f"{layer} 图元记录缺失或未知。")
+            if kind in ("OS", "OC", "OE"):
+                if not contour:
+                    raise RuntimeError(f"{layer} 面边界缺少起点。")
+                contour = kind != "OE"
+            elif contour:
+                raise RuntimeError(f"{layer} 面边界未结束。")
+            elif kind == "OB":
+                contour = True
+            elif kind != "SE":
+                total += 1
+        if contour or not str(count).isdecimal() or (rows and not total) or int(count) != total:
+            raise RuntimeError(f"{layer} 图元数量无法核实。")
+        return rows
+
+    def _show(self, output: str, reference: str) -> None:
+        com = self._client.checked_com
+        com("display_layer", number=1, name=output, display="yes")
+        if reference:
+            com("display_layer", number=2, name=reference, display="yes")
+        com("work_layer", name=output)
+        com("zoom_home")
+
+    def _publish(self, request: MakeDwgRequest, output: str, reference: str,
+                 replacements: Mapping[str, str], previous: Mapping[str, Tuple[str, ...]], scratch: List[str]) -> None:
+        """旧画布与参考框共同发布。变动前验证备份，异常时逆序恢复已触及的目标。"""
+        client = self._client
+        present = {m.name for m in client.list_layers(request.job)}
+        target_keys = {n.casefold() for n in replacements}
+        if set(previous) != {name for name in present if name.casefold() in target_keys}:
+            raise RuntimeError("旧画布或图框已变化，请刷新后再生成。")
+        proposed = {name: self._features(request, layer) for name, layer in replacements.items() if layer}
+        if any(not rows for rows in proposed.values()):
+            raise RuntimeError("临时画布或参考框为空，已保留原图。")
+        backups = {}
+        touched = []
+        for index, name in enumerate(replacements):
+            self._verify_editor(request)
+            if name in previous and self._features(request, name) != previous[name]:
+                raise RuntimeError(f"{name} 排版期间出现微调，已停止替换。")
+            if not previous.get(name):
+                continue
+            backup = f"xytd_old{index}_{os.urandom(4).hex()}"
+            if backup in {n.casefold() for n in present}:
+                raise RuntimeError(f"备份层 {backup} 已被占用。")
+            self._create(backup)
+            scratch.append(backup)
+            self._verify_editor(request)
+            client.checked_com("sel_clear_feat")
+            self._copy(name, backup, request)
+            if self._features(request, backup) != previous[name]:
+                raise RuntimeError(f"{name} 备份复核失败，已保留原图。")
+            backups[name] = backup
+
+        def check_content(name, restoring):
+            current = self._features(request, name)
+            if restoring:
+                if current not in ((), proposed.get(name)):
+                    raise RuntimeError(f"{name} 出现非本次写入的图元，保留现场")
+            elif current != previous.get(name, ()):
+                raise RuntimeError(f"{name} 备份后出现微调，已停止替换。")
+            return current
+
+        def replace_content(name, source, expected, *, restoring=False):
+            # 只清当前 Step 的目标层，保留其他 Step 的同名图层和图元。
+            self._verify_editor(request)
+            self._clear()
+            current = check_content(name, restoring)
+            if current:
+                errors = []
+                with client.isolated_layer_scope(name, restore_state=False, errors=errors):
+                    if client.checked_com("get_affect_layer").split() != [name]:
+                        raise RuntimeError(f"影响层与 {name} 不符，已停止清空。")
+                    if check_content(name, restoring) != current:
+                        raise RuntimeError("清空前图元已变化。")
+                    self._verify_editor(request)
+                    if not restoring:
+                        touched.append(name)
+                    client.checked_com("sel_delete")
+                if errors:
+                    raise RuntimeError("；".join(errors))
+                if self._features(request, name):
+                    raise RuntimeError(f"{name} 清空未确认。")
+            elif not restoring:
+                touched.append(name)
+            if source:
+                self._verify_editor(request)
+                client.checked_com("sel_clear_feat")
+                self._copy(source, name, request)
+            if self._features(request, name) != expected:
+                raise RuntimeError(f"{name} 图元回读不符。")
+
+        try:
+            for name, source in replacements.items():
+                if name not in previous:
+                    if not source:
+                        continue
+                    self._verify_editor(request)
+                    self._create(name)
+                replace_content(name, source, proposed.get(name, ()))
+            for name in touched:
+                if self._features(request, name) != proposed.get(name, ()):
+                    raise RuntimeError(f"{name} 写回后内容已变化。")
+            self._verify_editor(request)
+            self._show(output, reference)
+        except Exception as exc:
+            failed = []
+            for name in reversed(touched):
+                backup = backups.get(name)
+                try:
+                    self._verify_editor(request)
+                    if name not in previous:
+                        check_content(name, True)
+                        client.checked_com("delete_layer", layer=name)
+                    else:
+                        if backup and self._features(request, backup) != previous[name]:
+                            raise RuntimeError("备份已变化")
+                        if self._features(request, name) != previous[name]:
+                            replace_content(name, backup, previous[name], restoring=True)
+                except Exception as recovery:
+                    if backup:
+                        scratch.remove(backup)
+                    failed.append(f"{name} 恢复未确认（{recovery}）" + (f"，保留备份层 {backup}" if backup else ""))
+            if failed:
+                raise RuntimeError(f"{exc}\n{'；'.join(failed)}。请先核对现场，不要重复生成。") from exc
+            raise
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
         if not request.selected_layers:
             return MakeDwgResult(ok=False, message="未选择任何图层。")
         output = f"{request.step}-dwg"
         reference_layer = f"{output}-frame"
-        outline, frame_layer = f"{self._pid}gko", f"{self._pid}frm"
-        cell_layers = {
-            name: str(self._pid) if index == 1 else f"{self._pid}_{index}"
-            for index, name in enumerate(dict.fromkeys(request.selected_layers), 1)
-        }
-        layout_layers = (outline, *cell_layers.values())
-        stale_frame_layers = (frame_layer, f"{frame_layer}.frame")
-        incomplete_layers = (*layout_layers, *stale_frame_layers, reference_layer)
         client = self._client
         cleanup_errors = []
         frame_cleanup_layers = []
+        created = []
+        scratch = []
         frame_applied, frame_scale = False, 0.0
         try:
-            layers = {layer.name: layer for layer in client.list_layers(request.job)}
+            matrix = client.list_layers(request.job)
+            layers = {layer.name: layer for layer in matrix}
             missing = [name for name in ("gko", *request.selected_layers) if name not in layers]
             if missing:
                 return MakeDwgResult(False, output_layer=output, message=f"Step {request.step} 缺少图层：{', '.join(missing)}")
-            if {output, *incomplete_layers}.intersection(request.selected_layers):
-                return MakeDwgResult(False, output_layer=output, message="所选图层与输出层或临时层重名。")
+            occupied = {name.casefold() for name in layers}
+            if len(occupied) != len(matrix) or any(name.casefold() in occupied and name not in layers
+                                                   for name in (output, reference_layer)):
+                raise RuntimeError("矩阵图层重名或旧图层大小写不一致，已停止生成。")
+            existing = {output, reference_layer}.intersection(layers)
+            # PID 可复用，旧的同名层不能视为本次创建。冲突时换用独立的一组临时层。
+            prefix = str(self._pid)
+            for _ in range(8):
+                outline, frame_layer = prefix + "gko", prefix + "frm"
+                cell_layers = {name: prefix if i == 1 else f"{prefix}_{i}"
+                               for i, name in enumerate(dict.fromkeys(request.selected_layers), 1)}
+                reserved = {outline, frame_layer, *cell_layers.values(), prefix + "new", prefix + "ref"}
+                reserved.update(name for name in occupied if name.startswith(frame_layer + "."))
+                if reserved.union({output.casefold(), reference_layer.casefold()}).intersection(
+                        name.casefold() for name in request.selected_layers):
+                    return MakeDwgResult(False, output_layer=output, message="所选图层与输出层或临时层重名。")
+                if not reserved.intersection(occupied):
+                    break
+                prefix = "xytd_" + os.urandom(4).hex()
+            else:
+                raise RuntimeError("无法分配独立临时层。")
+            draft = prefix + "new" if existing else output
+            frame = prefix + "ref" if existing else reference_layer
             config = (request.frame_config or load_makedwg_frame_config()) if request.add_frame else None
             self._check_job(request.job)
             client.open_step(request.job, request.step)
-            with client.metric_units(cleanup_errors):
+            if existing:
+                self._verify_editor(request)
+                previous = {name: self._features(request, name) for name in existing}
+            with client.working_units("mm", cleanup_errors):
                 self._clear()
-                stale = client.delete_layers_quietly(
-                    (*cell_layers.values(), outline, *stale_frame_layers, reference_layer, output), known_existing=layers,
-                )
-                if stale:
-                    raise RuntimeError("图层预清理失败：" + "、".join(stale))
-                self._create(output)
-                complete = False
+                self._create(draft)
+                if existing:
+                    scratch.append(draft)
                 try:
-                    rotated, processed_layers = self._layout(request, output, cell_layers, outline, layers, cleanup_errors)
+                    rotated, processed_layers = self._layout(
+                        request, draft, cell_layers, outline, layers, cleanup_errors, created,
+                    )
                     if config is not None and config.enabled:
                         frame_scale = self._apply_reference_frame(
-                            request, output, reference_layer, frame_layer, frame_cleanup_layers, cleanup_errors,
+                            request, draft, frame, frame_layer, frame_cleanup_layers, cleanup_errors, created,
                         )
                         frame_applied = True
-                    complete = True
+                        created.remove(frame)
+                        if existing:
+                            scratch.append(frame)
                 finally:
-                    cleanup_errors.extend(self._cleanup(
-                        request.job, layout_layers if complete else incomplete_layers, frame_cleanup_layers, complete,
-                    ))
-                if not cleanup_errors:
-                    client.checked_com("display_layer", number=1, name=output, display="yes")
-                    if frame_applied:
-                        client.checked_com("display_layer", number=2, name=reference_layer, display="yes")
-                    client.checked_com("work_layer", name=output)
-                    client.checked_com("zoom_home")
+                    owned = set(created)
+                    layout = (name for name in (outline, *cell_layers.values(), frame) if name in owned)
+                    cleanup_errors.extend(self._cleanup(request, (*layout, *frame_cleanup_layers)))
             if cleanup_errors:
                 raise RuntimeError("单体图收尾未完成")
+            if existing:
+                self._check_job(request.job)
+                self._publish(request, output, reference_layer if frame_applied else "",
+                              {output: draft, reference_layer: frame if frame_applied else ""}, previous, scratch)
+            else:
+                self._show(output, reference_layer if frame_applied else "")
         except Exception as exc:
             logger.exception("生成 %s 失败", output)
+            cleanup_errors.extend(self._cleanup(request, scratch, clear=False))
             message = f"单体图生成失败：{exc}"
             if cleanup_errors:
                 message += "\n请检查临时层：" + "；".join(cleanup_errors)
             return MakeDwgResult(ok=False, output_layer=output, message=message)
+        cleanup_errors.extend(self._cleanup(request, scratch, clear=False))
+        if cleanup_errors:
+            return MakeDwgResult(False, output_layer=output, message="新图已生成，请检查临时层：" + "；".join(cleanup_errors))
         return MakeDwgResult(ok=True, output_layer=output, processed_layers=processed_layers,
                              message="单体图生成完成", rotated_90=rotated,
                              frame_applied=frame_applied, frame_scale=frame_scale)

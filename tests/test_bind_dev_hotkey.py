@@ -74,6 +74,35 @@ class BindDevHotkeyTests(unittest.TestCase):
         self.run_runner.assert_not_called()
         self.assert_production_backup_unchanged()
 
+    def test_unbound_launcher_is_never_deleted(self):
+        self.csh.parent.mkdir()
+        for content in (b"foreign script", bind_dev_hotkey._build_csh()):
+            with self.subTest(content=content):
+                self.csh.write_bytes(content)
+                self.assertEqual(self.invoke("--unbind"), 0)
+                self.assertEqual(self.csh.read_bytes(), content)
+                self.assertEqual(self.bindings.read_bytes(), self.original)
+
+    def test_foreign_script_is_not_overwritten_or_unbound(self):
+        self.csh.parent.mkdir()
+        self.csh.write_bytes(b"other launcher")
+        self.assertEqual(self.invoke(), 1)
+        self.assertEqual(self.bindings.read_bytes(), self.original)
+        bound = self.original + b"BINDING {KEY=F11 SCRIPT=xytd_dev_dock.csh}\n"
+        self.bindings.write_bytes(bound)
+        self.assertEqual(self.invoke("--unbind"), 1)
+        self.assertEqual(self.bindings.read_bytes(), bound)
+        self.assertEqual(self.csh.read_bytes(), b"other launcher")
+        self.assert_production_backup_unchanged()
+
+    def test_unbinding_preserves_possible_relative_script_reference(self):
+        self.assertEqual(self.invoke(), 0)
+        other = b'BINDING {KEY=F12 SCRIPT="./xytd_dev_dock.csh"}\r\n'
+        self.bindings.write_bytes(self.bindings.read_bytes() + other)
+        self.assertEqual(self.invoke("--unbind"), 0)
+        self.assertEqual(self.bindings.read_bytes(), self.original + other)
+        self.assertTrue(self.csh.is_file())
+
     def test_rejects_f10_before_looking_up_genesis(self):
         for flags in ((), ("--unbind",)):
             with self.subTest(flags=flags), self.assertRaises(SystemExit) as error:

@@ -96,6 +96,9 @@ class OriginGeometryService:
 
     def _dispatch(self, r, mode):
         self.notes.clear()
+        if r.action != "prepare_origin" and r.completed:
+            # 单步完成状态只供展示，再次检查必须以当前图形和 Profile 为准。
+            r = replace(r, completed=())
         done = list(r.completed)
         try:
             with self.client.command_scope(self.notes):
@@ -114,13 +117,16 @@ class OriginGeometryService:
                 if active_step.casefold() != r.step.casefold():
                     self.client.open_step(r.job, r.step)
                 self._active()
-                with self.client.metric_units(self.notes):
+                with self.client.working_units("mm", self.notes):
                     plan = self._plan(r, ctx)
                     result = plan.result
                     if mode == "locate":
                         if r.token != result.token or not 0 <= r.index < len(result.points):
                             raise ValueError("异常位置已变化，请刷新预览")
                         x, y = result.points[r.index]
+                        self._display(r.outline)
+                        self.client.checked_com("zoom_area", x1=x-2, y1=y-2, x2=x+2, y2=y+2)
+                        result = replace(result, ok=True, message=result.issues[r.index])
                     elif mode == "run":
                         if not r.token or r.token != result.token:
                             return replace(result, ok=False, stale=True, message="外形、选区或 Profile 已变化，请重新预览")
@@ -131,11 +137,7 @@ class OriginGeometryService:
                         if result.ok:
                             with self.client.preserve_editor_state(self.notes, guard=self._active):
                                 result = self._execute(r, plan, done)
-                if mode == "locate":
-                    self._display(r.outline)
-                    self.client.checked_com("zoom_area", x1=x-2, y1=y-2, x2=x+2, y2=y+2)
-                    result = replace(result, ok=True, message=result.issues[r.index])
-                elif mode == "run" and done:
+                if mode == "run" and done:
                     if done[-1] in ("build_profile", "tidy_outline"):
                         self._display(r.outline)
                     self.client.checked_com("zoom_home")
@@ -195,7 +197,7 @@ class OriginGeometryService:
         layers = tuple(row.name for row in ctx.layers)
         revisions = {r.outline: revision(_records(raw))}
         if may_move:
-            revisions.update((layer, revision(_records(self._features(layer))))
+            revisions.update((layer, self._move_revision(layer, _records(self._features(layer)), selected))
                              for layer in layers if layer != r.outline)
         key = fingerprint(self.base, r.action, r.outline, chosen, done, ctx.layers, revisions,
                           revision(_records(selected)), sorted(repr(e.normalized()) for e in profile))
@@ -388,12 +390,23 @@ class OriginGeometryService:
                 raise RuntimeError(f"{exc}，Profile 未确认恢复：{failure}{recovery}") from failure
             raise RuntimeError(f"{exc}，已确认原 Profile 未改变或已恢复") from exc
 
+    def _move_revision(self, layer, records, selected):
+        # 面摘要没有边界。只在需要展开时使用临时副本，不能让复制清除用户的选区。
+        if any(row.split()[0] == "S" and (i+1 == len(records) or records[i+1].split()[0] != "OB")
+               for i, row in enumerate(records)):
+            if _records(selected) or int(self.client.checked_com("get_select_count")) != 0:
+                raise ValueError(f"{layer} 需在临时层展开面摘要，请先核对选区并清除选择后重检")
+            return self._snapshot(layer, "预览边界", records).digest()
+        return revision(records)
+
     def _snapshot(self, layer, stage, records=None):
         if records is None:
             records = _records(self._features(layer))
         try:
             snapshot = LayerSnapshot.parse(records)
             if snapshot.headers:
+                if snapshot.count != 1:
+                    raise ValueError("面摘要与其他图元共存，无法逐面核对边界")
                 # 原图和恢复备份不参与面转线，临时层仅用于读取坐标。
                 with self._temporary(self.base.split("/", 1)[0], "chk") as temp:
                     self._copy(layer, temp)
@@ -420,9 +433,10 @@ class OriginGeometryService:
             args = f"-t layer -e {self.base}/{layer} -d FEAT_HIST"
             count = int(self.client.do_info(args, units="mm")["gFEAT_HISTtotal"])
             records = _records(self._features(layer))
-            if revision(records) != plan.revisions[layer]:
-                raise RuntimeError(f"{layer} 图元已变化，请重新预览")
             snapshot = self._snapshot(layer, "移动前检查", records)
+            current = snapshot.digest() if snapshot.headers else revision(records)
+            if current != plan.revisions[layer]:
+                raise RuntimeError(f"{layer} 图元已变化，请重新预览")
             if count != snapshot.count:
                 raise ValueError(f"{layer} 图元数量不一致，Genesis {count}，读取 {snapshot.count}")
             if count:

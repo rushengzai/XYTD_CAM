@@ -48,6 +48,19 @@ class OriginWindowTests(unittest.TestCase):
         window.btn_ok.click()
         self.assertTrue(window.wait_for_idle())
 
+    def test_profile_recheck_in_same_window_never_sends_old_completion(self):
+        self.service.run.return_value = OriginResult(True, "完成", completed=("build_profile",))
+        window = self.window("build_profile")
+        self.click(window)
+        self.service.run.assert_called_once()
+        self.service.preview.return_value = replace(self.preview, token="new", requires_confirmation=True)
+        self.click(window)
+        self.assertEqual(self.service.preview.call_args.args[0].completed, ())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as question:
+            self.click(window)
+            question.assert_called_once()
+        self.service.run.assert_called_once()
+
     def test_narrow_screens_and_both_themes(self):
         self.addCleanup(set_active_theme, get_active_theme())
         self.service.preview.return_value = replace(self.preview, dx=-1234.5678, dy=2025.901234)

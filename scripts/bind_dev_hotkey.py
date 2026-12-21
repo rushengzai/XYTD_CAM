@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,10 +64,11 @@ def _runner_self_check(dry_run: bool) -> None:
 
 def _has_dev_binding(text: str) -> bool:
     for block in installer._BINDING.finditer(text):
-        script = next((field["value"] for field in installer._FIELD.finditer(block["body"])
-                       if (field["key"] or "").upper() == "SCRIPT"), "")
-        if script.casefold() == CSH_FILENAME.casefold():
-            return True
+        for field in installer._FIELD.finditer(block["body"]):
+            if (field["key"] or "").upper() == "SCRIPT":
+                name = PureWindowsPath(field["value"].strip("'\"")).name
+                if name.casefold() == CSH_FILENAME.casefold():
+                    return True
     return False
 
 
@@ -83,15 +84,24 @@ def _update_hotkey(sys_dir: Path, hotkey: str, script_content: Optional[bytes], 
         installer._check_path(script)
         original = bindings.read_bytes() if bindings.is_file() else b""
         bom, text = installer._decode_bindings(original)
+        current = script.read_bytes() if script.is_file() else None
         if script_content is None:
             updated_text = installer.remove_binding_text(text, hotkey, CSH_FILENAME)
-            delete_script = not _has_dev_binding(updated_text) and script.is_file()
+            if updated_text == text:
+                if dry_run:
+                    print(f"{bindings} 无需移除 {hotkey} 的开发绑定。")
+                return
+            if current is not None and current != _build_csh():
+                raise ValueError(f"无法确认 {script} 属于当前开发环境，已保留脚本和绑定。")
+            delete_script = not _has_dev_binding(updated_text) and current is not None
             if dry_run:
                 print(f"{bindings} 将移除 {hotkey} → {CSH_FILENAME} 的绑定（如有）。")
                 if delete_script:
                     print(f"将删除 {script}")
                 return
         else:
+            if current is not None and current != script_content:
+                raise ValueError(f"已有同名启动脚本 {script}，内容与当前开发环境不符，未覆盖。")
             for _, field in installer._matching_bindings(text, hotkey):
                 if field is not None and field["value"].casefold() not in ("", CSH_FILENAME.casefold()):
                     raise ValueError(f"{hotkey} 已绑定到 {field['value']}，请选择其他快捷键。")
@@ -103,7 +113,7 @@ def _update_hotkey(sys_dir: Path, hotkey: str, script_content: Optional[bytes], 
                 return
 
         updated = bom + updated_text.encode("latin-1")
-        update_script = script_content is not None and (not script.is_file() or script.read_bytes() != script_content)
+        update_script = script_content is not None and current is None
         if updated == original and not update_script and not delete_script:
             return
         workspace = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=sys_dir)))

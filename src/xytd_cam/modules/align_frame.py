@@ -187,8 +187,8 @@ def replace_spec_text(original: str, width: float, height: float, pcs: int) -> s
     return _SPEC_RE.sub(f"{_fmt_dim(width)}*{_fmt_dim(height)}*{pcs}", original, count=1)
 
 
-def _is_break_text(feature: _TextFeature) -> bool:
-    return "-fk" in feature.text.lower()
+def _is_break_text(feature: _TextFeature, mid_y: float) -> bool:
+    return feature.y > mid_y and "-fk" in feature.text.lower()
 
 
 def _is_break_layer(layer: LayerMeta) -> bool:
@@ -251,7 +251,7 @@ class AlignFrameService:
             return None
 
     def _scan_text_layers(
-        self, job: str, step: str, layers: Sequence[LayerMeta],
+        self, job: str, step: str, layers: Sequence[LayerMeta], mid_y: float,
     ) -> Tuple[Dict[str, Tuple[_TextFeature, ...]], Tuple[str, ...], Tuple[str, ...], str]:
         text_by_layer = {}
         spec_layers, break_layers = [], []
@@ -280,7 +280,7 @@ class AlignFrameService:
                     spec_layers.append(layer.name)
                     if not sample:
                         sample = spec
-            if allow_break and any(_is_break_text(feature) for feature in features):
+            if allow_break and any(_is_break_text(feature, mid_y) for feature in features):
                 break_layers.append(layer.name)
             text_by_layer[layer.name] = features
         return text_by_layer, tuple(spec_layers), tuple(break_layers), sample
@@ -324,7 +324,10 @@ class AlignFrameService:
             layers = tuple(item for item in layers if
                            (request.update_spec_text and item.context == "board") or
                            (request.break_top_text and _is_break_layer(item)))
-        text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(job, step, layers)
+        # 中部孔组可能下调框选边界。文字所属的上下半区仍由模板原始中线判断。
+        text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(
+            job, step, layers, (profile.ymin + template_ymax) / 2,
+        )
         context = replace(context, template_height=round(template_ymax - profile.ymin, 6),
                           template_ymax=template_ymax, delta_y=delta_y, ready=True, already_aligned=aligned,
                           vertical_lines=tuple(item.line for group in plan.lines.values() for item in group),
@@ -532,8 +535,17 @@ class AlignFrameService:
             for layer in layers:
                 features = (text_by_layer[layer] if context.already_aligned
                             else self._read_text_features(f"{context.job}/{context.step}/{layer}"))
-                matches = tuple(feature for feature in features or ()
-                                if (_SPEC_RE.search(feature.text) if update_spec else _is_break_text(feature)))
+                if update_spec:
+                    matches = tuple(f for f in features or () if _SPEC_RE.search(f.text))
+                else:
+                    original_mid = (profile.ymin + context.template_ymax) / 2
+                    originals = [f for f in text_by_layer[layer] if _is_break_text(f, original_mid)]
+                    dy = 0 if context.already_aligned else context.delta_y
+                    # 缩矮模板后，原本不动的底部文字也可能进入新的上半区，必须对应原顶边。
+                    matches = tuple(f for f in features or () if
+                                    _is_break_text(f, (profile.ymin + profile.ymax) / 2) and
+                                    any(f.text == old.text and abs(f.x - old.x) <= 0.01 and
+                                        abs(f.y - old.y - dy) <= 0.01 for old in originals))
                 if not matches:
                     progress.skipped_layers.append(f"{layer}（{action}）")
                     continue

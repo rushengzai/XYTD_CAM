@@ -33,8 +33,8 @@
    - `needs_scale=False, outline_preprocess=True`：临时层 `<L>-`、`<L>-+++`，导出 `<L>-`；
    - `needs_scale=True, outline_preprocess=False`：临时层 `<L>-`，导出 `<L>-`；
    - `needs_scale=True, outline_preprocess=True`：预处理中间层 `<L>--`、`<L>--+++`，压平缩放层 `<L>-`，导出 `<L>-`。
-4. 创建输出目录 `Path(output_dir).mkdir(parents=True, exist_ok=True)`，规范化 `dir_path = Path(output_dir).as_posix().rstrip("/")`。
-5. 校验目标 Step 与所有选中层存在，打开目标 Step 并在 `VOF` 下预清理可能残留的临时层。
+4. 按[输出分拣规则](export_sorter.md)创建本批独立英文目录，`dir_path` 传该目录的正斜杠路径，末尾不带斜杠。
+5. 校验目标 Step 与所有选中层。工单任一 Step 中存在同名临时层时在同步和编辑之前停止。按命令执行前后的矩阵差异登记本次创建的已知临时层，并通过 `EXISTS` 核实实际处理 Step 的预处理层和涨缩层，防止其他 Step 同名层掩盖本层复制失败。
 6. **轮廓与去重预处理阶段（仅当 `request.outline_preprocess` 为 `True`，全临时层无损执行，绝不修改原层）**：
    - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 DFM 与转轮廓），并基于 `core/step_naming.py` 按 `ROLE_EDIT` / `ROLE_PNL` 识别语义角色（兼容 `edit`/`pcs`、`pnl`/`panel` 等别名与变体）：
      - 预处理目标临时层名 `pre_name`：未涨缩时为 `<L>-`，需涨缩时为 `<L>--`；
@@ -70,6 +70,6 @@
       ```
 9. **`finally` 安全清理**：
    - `COM clear_layers` + `COM affected_layer,affected=no,mode=all`
-   - 若创建了任何临时层（`<L>-` / `<L>-+++` / `<L>--` / `<L>--+++` 及 DFM 检查表产生的非基线新增杂层），按预清理后矩阵快照差集在 `VOF` 下逐个校验存在并 `delete_layer`（严格过滤原基线层绝不误删），随后 `VON`；
+   - 仅清理本次登记且矩阵名称、上下文、类型及面别未变的临时层。检查表执行前后仅登记对应的 `<pre_name>+++` 和新增的 `+++`。保留原有和来源不明的图层。命令间没有排他锁，无法区分同时替换的同名同属性层，操作期间应避免并发编辑。
    - 若原单位为 `inch`，恢复 `COM units,type=inch`。
-10. 统计输出目录内实际生成或更新的 `.dxf` 文件列表，返回 `OutputDxfResult`。
+10. 2026-12-21 起，分层模式按前缀、实际输出层名（含适用的末尾 `-`）和完整涨缩后缀逐件匹配，忽略大小写。合并模式仅接受本次唯一的非空、可读 DXF。核验和临时层清理均成功后再交付，界面按回执文件数显示结果。[模拟回归](../tests/test_output_dxf.py)覆盖同名冲突、跨 Step 缺层、错误回收和缺件。仍需 E105 实测实际命名、图层回显和异常恢复。

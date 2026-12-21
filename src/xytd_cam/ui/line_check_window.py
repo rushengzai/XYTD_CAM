@@ -121,6 +121,7 @@ class LineCheckWindow(BaseToolDialog):
         self._rows: Dict[str, _LineLayerRow] = {}
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
+        self._located = False
         self._alert_level: str = ""
         self._alert_text: str = ""
         self._spacing_tone: str = "normal"
@@ -574,6 +575,8 @@ class LineCheckWindow(BaseToolDialog):
         return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
 
     def _invalidate_results(self):
+        self._cached_results_target = None
+        self._located = False
         self._last_result = None
         self._set_findings(None)
         self._sync_context_alert()
@@ -636,6 +639,7 @@ class LineCheckWindow(BaseToolDialog):
 
     def _reload_context(self, step: Optional[str]) -> None:
         previous_job = self._context.job
+        self._invalidate_results()
 
         def _on_loaded(_context: LineCheckContext) -> None:
             if _context.job != previous_job:
@@ -644,7 +648,6 @@ class LineCheckWindow(BaseToolDialog):
                 self.step_combo.blockSignals(True)
                 self.step_combo.setCurrentIndex(-1)
                 self.step_combo.blockSignals(False)
-            self._invalidate_results()
             self._rebuild_layer_list()
             self._refresh_summary()
             self._sync_context_alert()
@@ -695,8 +698,9 @@ class LineCheckWindow(BaseToolDialog):
                 _log_timing(received, "failed")
                 self.show_error("线宽线距检查失败", result.message or "线宽线距检查失败。")
                 return
-            has_native = result.min_spacing or any(f.place.index > 0 for f in result.findings)
-            self._cached_results_target = (self._context.job, result.step or step) if has_native else None
+            # 几何计算也能产生最小线距。只有可回放的原生测量需要在关窗时卸载。
+            has_native = any(f.place.ready and f.place.index > 0 for f in result.findings)
+            self._cached_results_target = (request.job, result.step or step) if has_native else None
             self._render_result(result)
             self.status_label.setText((result.message or "检查完成").splitlines()[0])
             self.btn_copy.setEnabled(True)
@@ -881,6 +885,7 @@ class LineCheckWindow(BaseToolDialog):
                 return
             if job and step:
                 self._cached_results_target = (job, step)
+                self._located = True
             self.status_label.setText(located.message or f"已显示{label}位置")
 
         def _on_err(exc: Exception) -> None:
@@ -1001,8 +1006,10 @@ class LineCheckWindow(BaseToolDialog):
 
     def _release_cached_results(self) -> None:
         target = self._cached_results_target
+        located = self._located
         self._cached_results_target = None
-        if target is None:
+        self._located = False
+        if target is None or target != (self._context.job, self._current_step()):
             return
         close_fn = getattr(self._service, "close_results", None)
         if not callable(close_fn):
@@ -1011,9 +1018,12 @@ class LineCheckWindow(BaseToolDialog):
 
         def _worker() -> None:
             try:
-                close_fn(job, step)
+                if located:
+                    close_fn(job, step)
+                else:
+                    close_fn(job, step, clear_markers=False)
             except Exception:
-                pass
+                logger.warning("关闭线检结果时未确认收尾状态", exc_info=True)
 
         threading.Thread(target=_worker, daemon=True, name="xytd-line-check-cleanup").start()
 
@@ -1022,9 +1032,10 @@ class LineCheckWindow(BaseToolDialog):
         if hasattr(self, "layer_list"):
             QTimer.singleShot(0, self.layer_list.doItemsLayout)
 
-    def closeEvent(self, event) -> None:
+    def _cleanup_on_close(self) -> None:
+        # 基类已确认窗口允许关闭，避免拒绝关闭时提前清理。
         self._release_cached_results()
-        super().closeEvent(event)
+        super()._cleanup_on_close()
 
     def on_theme_changed(self, _theme: str) -> None:
         self._apply_theme_styles()

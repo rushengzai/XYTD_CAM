@@ -148,6 +148,7 @@ class AlignFrameFixture(unittest.TestCase):
         end = [
             call("sel_clear_feat"), call("filter_reset", filter_name="popup"),
             call("affected_layer", affected="no", mode="all"),
+            call("clear_layers"),
             call("display_layer", name=work_layer, display="yes", number=1),
             call("work_layer", name=work_layer),
             *(call("affected_layer", affected="yes", mode="single", name=layer) for layer in affected_layers),
@@ -204,7 +205,7 @@ class AlignFrameTests(AlignFrameFixture):
         left = check_line("-0.1", "0.1")
         right = check_line("249.9", "250.1")
         finish = [call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all")]
-        self.assertEqual(self.calls.mock_calls[:-8], [
+        self.assertEqual(self.calls.mock_calls[:-9], [
             call.info("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.list_steps("board"),
             call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"),
@@ -595,6 +596,24 @@ class AlignFrameTextTests(AlignFrameFixture):
         self.assertIn(call("filter_area_xy", x="-5", y="641"), self.calls.com.call_args_list)
         self.assertNotIn(call("filter_area_xy", x="2.7", y="4.7"), self.calls.com.call_args_list)
         self.assert_cleanup()
+
+    def test_same_fk_at_bottom_never_breaks_even_after_reread(self):
+        self.lines_to_append["ct"] = "\n#T 3 5 simple P 0 2 5 .4 '$$job $$layer -fK' 1"
+        result = self.service.run(replace(self.request, update_spec_text=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.broken_text_layers, self.break_layers)
+        self.assertEqual(self.command_names().count("sel_break"), 4)
+        self.assertNotIn(call("filter_area_xy", x="2.7", y="4.7"), self.calls.com.call_args_list)
+
+    def test_bottom_only_not_advertised_or_broken_on_aligned_template(self):
+        self.profile = limits("gPROF_LIMITS", 0, 0, 250, 350)
+        for layer in self.break_y:
+            self.break_y[layer] = 5
+        self.assertEqual(self.service.load_context().break_text_layers, ())
+        result = self.service.run(replace(self.request, update_spec_text=False))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.broken_text_layers, ())
+        self.assert_no_editor_changes()
 
     def test_drill_type_excludes_even_a_named_break_layer(self):
         self.layer_types[self.layer_names.index("ct")] = "DRILL"

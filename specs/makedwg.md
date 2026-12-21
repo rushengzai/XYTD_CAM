@@ -22,46 +22,14 @@
    10. **其他 / 辅料**（`other`）：`fr4-b`、钢片、双面胶、补强、PI、纯胶、碳油、`cad-t`/`cad-b`、`gko1`、`notes` 及一切未命中上述常规标准命名的自命名层，无论其 Genesis 矩阵 `layer_type` 为何值，均统一排在最后一排并保持原 Matrix 相对顺序。
 
 ## 2. 点击「确定」后的完整执行步骤
-1. `COM open_entity,name=<STEP>,type=step,iconic=no,job=<JOB>`
-2. `COM affected_layer,affected=no,mode=all`
-3. `COM clear_layers`
-4. `COM units,type=mm`
-5. 目标输出层 `<STEP>-dwg`：
-   - 查 `EXISTS`；若已存在则先 `COM delete_layer,layer=<STEP>-dwg`
-   - `COM create_layer,ins_layer=,layer=<STEP>-dwg,context=misc,polarity=positive,type=signal`
-6. 临时工作层 `<PID>`（`str(os.getpid())`）与外形临时层 `<PID>gko`：
-   - 若 `<PID>` 或 `<PID>gko` 已存在先删除
-   - `COM create_layer,ins_layer=,layer=<PID>,context=misc,polarity=positive,type=signal`
-   - 选 `gko` -> `COM sel_copy_other,dest=layer_name,target_layer=<PID>gko,invert=no,size=0` -> 取消 `gko`
-   - 选 `<PID>gko` -> `COM sel_change_sym,symbol=r10,reset_angle=no` -> 取消 `<PID>gko`
-7. 计算外形边界与旋转判定：
-   - 查询 `-t step -e <JOB>/<STEP> -d PROF_LIMITS` 与 `-t layer -e <JOB>/<STEP>/<PID>gko -d LIMITS`
-   - 以 `<PID>gko` 的 `LIMITS`（`gLIMITSxmin/xmax/ymin/ymax`）计算中心锚点：
-     `cx = (xmin + xmax) / 2`，`cy = (ymin + ymax) / 2`
-     `width = xmax - xmin`，`height = ymax - ymin`
-   - 若 `height > width`，则 `rotate_90 = True`（自动横排），否则 `False`。
-8. 将用户选中的图层经 `build_layout_plan(..., max_cols=4)` 生成 `(layer, row, col)` 排布计划（按组分行，每组从 `col = 0` 新起一行，单组超过 `4` 个自动折行），逐个遍历：
-   1. `affected_layer` 单选 `L` -> `sel_copy_other` 到 `<PID>` -> 取消 `L`
-   2. `affected_layer` 单选 `<PID>gko` -> `sel_copy_other` 到 `<PID>` -> 取消全部 + `clear_layers`
-   3. `affected_layer` 单选 `<PID>`
-   4. 查询 `L` 的 `SIDE`：若 `SIDE == "bottom"`，执行镜像：
-      `COM sel_transform,x_offset=0,mode=anchor,angle=0,x_scale=1,y_offset=0,y_scale=1,x_anchor=<cx>,oper=mirror,duplicate=no,y_anchor=<cy>`
-   5. 若 `rotate_90 == True`，执行 90° 旋转：
-      `COM sel_transform,x_offset=0,mode=anchor,angle=90,x_scale=1,y_offset=0,y_scale=1,x_anchor=<cx>,oper=rotate,duplicate=no,y_anchor=<cy>`
-   6. 查询 `L` 的 `TYPE`：若 `TYPE == "solder_mask"`，执行轮廓化：
-      `COM sel_surf2outline,width=0`
-   7. 查询 `<PID>` 当前 `LIMITS`，计算变换后的包围盒宽高 `cell_w = xmax - xmin`、`cell_h = ymax - ymin`。
-   8. 按组分行、从左到右、从上到下排版（行列间距 `20.0 mm`，`row = 0` 位于最顶行）：
-      - `dx = 0.0 if col == 0 else round(col * (cell_w + 20.0), 6)`
-      - `dy = 0.0 if row == 0 else round(-row * (cell_h + 20.0), 6)`
-   9. 选 `<PID>` -> `COM sel_move_other,rotation=0,x_anchor=0,dy=<dy>,mirror=none,target_layer=<STEP>-dwg,dx=<dx>,invert=no,y_anchor=0,size=0`
-   10. `affected_layer,affected=no,mode=all` + `clear_layers`
-9. 收尾清理与显示（用 `try ... finally` 确保异常也尽量清理临时层）：
-   - `COM delete_layer,layer=<PID>gko`
-   - `COM delete_layer,layer=<PID>`
-   - `COM display_layer,number=1,name=<STEP>-dwg,display=yes`
-   - `COM work_layer,name=<STEP>-dwg`
-   - `COM zoom_home`
+1. 复核矩阵、选层、`gko` 和活动料号。输出层为 `<STEP>-dwg`，参考框层为 `<STEP>-dwg-frame`。选中输出层、临时层或遇到大小写不明的旧图时停止。常规临时层前缀为进程号，已有同名层时换用独立前缀，不预删原层。
+2. 打开目标 Step，核实毫米单位，清空影响层及显示层。已有画布或参考框时，先在独立临时层生成新图和可选图框。首次生成仍使用正式层名。
+3. 复制 `gko` 到临时外形层，改线宽为 `r10`。在毫米单位下查询 `LIMITS` 并用外形中心作为变换锚点。边界缺失、非有限、宽高不为正时中止。高度大于宽度时自动旋转 90°。
+4. 按原始层名分组排序，每个选中层复制到独立单元层，叠加临时外形。底面先镜像，再按需旋转。阻焊层执行 `sel_surf2outline,width=0`。查询变换后各单元实际边界，按[自适应排版](../src/xytd_cam/modules/makedwg.py)计算相对于首个单元的偏移，逐层用 `sel_move_other` 移入画布。
+5. 若启用图框，根据画布范围生成临时 DXF，导入后仅合并本次导入层名及其后缀层。其余来源新增的层不参与合并或清理。清理本次创建的外形、单元、图框导入层，恢复并核实原单位。该阶段出错不替换已有画布或参考框。
+6. 重新生成前记录本 Step 的旧图和旧框，排版后复核并建立独立备份。用毫米 `FEATURES` 及 `FEAT_HIST` 核对层名、数量和有序图元，保留属性和正负片次序，忽略图元编号。备份不符、新图为空或目标在排版及备份期间出现微调时停止。清空前复核目标图元及 `get_affect_layer`，只清除当前 Step 的目标图元，再复制新内容并回读。关闭图框时清空本 Step 的旧框，保留其他 Step 可能共用的矩阵层。
+7. 显示输出层及可选参考框，工作层切到画布，执行 `zoom_home`。替换或显示失败时逆序检查已触及的层，仅对空层或内容仍与本次新图一致的目标执行恢复，回读核实原图。遇到额外微调、断管、工作台活动页切换或恢复无法确认时保留现场及可用备份，列出层名，须先核对现场。新图已核实但清理失败时报告残留。更新过程中避免其他人并发编辑同一目标。
+8. 2026-12-21，[服务模拟测试](../tests/test_makedwg.py)覆盖 GKO 无效、备份换序、排版与回滚期间微调、影响层不符、切页、图框导入与写回失败、恢复失败和断管。[窗口测试](../tests/test_ui_smoke.py)确认失败后不能沿用旧图的导出资格。尚待真实 E105 验证图元回显、同名层隔离和异常恢复。
 
 ## 3. 生成后导出单体图 DXF（V1.5 新增）
 - **交互约定**：生成 `<STEP>-dwg` 成功后弹窗**保持不关闭**，在界面展开「导出单体图 DXF」区（方便工程师先在 Genesis 中检查或微调 `<STEP>-dwg`，调好后一键导出，可重复导出覆盖）。

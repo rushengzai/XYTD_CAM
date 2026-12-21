@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import struct
@@ -64,7 +66,7 @@ modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
-        'drl_preflight', 'drl_source', 'drl_text')
+        'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src), str(root / '.line_deps')],
     datas=assets, excludes=excludes,
@@ -199,6 +201,37 @@ def _standalone(target):
         raise RuntimeError("采集器必须按启动者的权限运行。")
 
 
+def _source_revision():
+    """构建前后仅对可确认干净的工作树记录提交号，不以版本号推断。"""
+    try:
+        if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT,
+                                   stderr=subprocess.DEVNULL, timeout=30).strip():
+            return None
+        value = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                        stderr=subprocess.DEVNULL, timeout=10).strip()
+        return value.decode("ascii") if re.fullmatch(rb"[0-9a-f]{40,64}", value) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _build_evidence(before, artifacts):
+    from xytd_cam.modules.dock import TOOLS
+
+    hashes = {}
+    for path in artifacts:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        hashes[path.name] = digest.hexdigest()
+    return {
+        "source_commit": before if before and before == _source_revision() else None,
+        "app_version": APP_VERSION, "recorder_version": RECORDER_VERSION,
+        "enabled_tools": [item.tool_id for item in TOOLS if item.enabled],
+        "sha256": hashes,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=("all", "suite", "dock", "runner", "recorder"), default="all")
@@ -212,6 +245,7 @@ def main() -> None:
     BUILD.mkdir(exist_ok=True)
     if target not in ("suite", "all"):
         return _standalone(target)
+    before = _source_revision() if target == "all" else None
     _build("XYTD_CAM_Suite", _SUITE_SPEC)
     runner = SUITE / "XYTD_Runner.exe"
     _check_pe(SUITE / "XYTD_Dock.exe", 2)
@@ -225,6 +259,8 @@ def main() -> None:
     if not re.search(rb'requestedExecutionLevel\s+level=["\']requireAdministrator["\']', data):
         raise RuntimeError("安装包缺少管理员权限清单。")
     _standalone("recorder")
+    artifacts = (setup, SUITE / "XYTD_Dock.exe", runner, DIST / f"XYTD_Recorder_{RECORDER_VERSION}.exe")
+    print("构建记录 " + json.dumps(_build_evidence(before, artifacts), sort_keys=True), flush=True)
     print(f"已生成 {setup}，{len(data) / 2**20:.2f} MiB", flush=True)
 
 

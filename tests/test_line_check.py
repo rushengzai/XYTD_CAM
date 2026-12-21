@@ -570,6 +570,35 @@ class LocateTests(unittest.TestCase):
             ("VON", {}),
         ])
 
+    def test_close_results_must_not_reopen_a_job_or_step_that_is_no_longer_active(self):
+        for job, step in (("JobY", "edit"), ("JobX", "pnl")):
+            with self.subTest(job=job, step=step), patch.object(
+                self.genesis, "get_active_context", return_value=(job, step)
+            ) as read:
+                self.service.close_results("JobX", "edit")
+                self.assertEqual(self.genesis.commands, [])
+                read.assert_called_once_with(live=True)
+
+    def test_close_results_after_switch_while_binding_does_not_clear_new_page(self):
+        with patch.object(self.genesis, "get_active_context", side_effect=[("JobX", "edit"), ("JobX", "pnl")]):
+            self.service.close_results("JobX", "edit")
+        self.assertEqual(self.genesis.commands, [("open_step", {"job": "JobX", "step": "edit"})])
+
+    def test_close_results_without_location_does_not_clear_markers(self):
+        self.service.close_results("JobX", "edit", clear_markers=False)
+        names = [name for name, _ in self.genesis.commands]
+        self.assertIn("chklist_res_close", names)
+        self.assertNotIn("clear_highlight", names)
+        self.assertNotIn("sel_clear_feat", names)
+
+    def test_close_results_switch_during_unload_preserves_new_page_selection(self):
+        with patch.object(self.genesis, "get_active_context", side_effect=[
+            ("JobX", "edit"), ("JobX", "edit"), ("JobX", "set")
+        ]):
+            self.service.close_results("JobX", "edit")
+        names = [name for name, _ in self.genesis.commands]
+        self.assertEqual(names, ["open_step", "VOF", "chklist_res_close", "chklist_close", "VON"])
+
     def test_close_results_continues_after_communication_and_status_errors(self):
         original = self.genesis.com
 
@@ -1413,6 +1442,109 @@ class LineCheckServiceTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.genesis.deleted, ["GTL+++"])
+
+    def test_unit_failure_before_dfm_cannot_delete_another_source_layer(self):
+        added = LayerMeta("GTL+++", "board", "misc")
+
+        def units():
+            if added not in self.genesis.layers:
+                self.genesis.layers.append(added)
+            return "inch"
+
+        with patch.object(self.genesis, "get_units", side_effect=units):
+            self.service.run(self.request)
+        self.assertNotIn("chklist_run", self._names())
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertIn(added, self.genesis.layers)
+        self.assertNotIn("chklist_close", self._names())
+        self.assertNotIn("chklist_res_close", self._names())
+
+    def test_layer_created_during_dfm_setup_is_not_owned(self):
+        original = self.genesis.com
+        added = LayerMeta("gtl+++", "board", "misc")
+
+        def send(command, **params):
+            if command == "chklist_cupd":
+                self.genesis.layers.append(added)
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=send):
+            result = self.service.run(self.request)
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertIn(added, self.genesis.layers)
+        self.assertNotIn("chklist_run", self._names())
+        self.assertIn("gtl+++", result.message)
+        self.assertIn("chklist_close", self._names())
+        self.assertNotIn("chklist_res_close", self._names())
+
+    def test_layer_added_after_dfm_during_report_is_not_a_dfm_temp(self):
+        original = self.genesis.com
+        self.genesis.temp_layers = ("GTL+++",)
+        added = LayerMeta("GBL+++", "board", "misc")
+
+        def send(command, **params):
+            if command == "chklist_report_cat":
+                self.genesis.layers.append(added)
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=send):
+            self.service.run(self.request)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+        self.assertIn(added, self.genesis.layers)
+
+    def test_unconfirmed_post_dfm_matrix_leaves_new_layers_untouched(self):
+        read = self.genesis.list_layers
+        self.genesis.temp_layers = ("GTL+++",)
+
+        def fail_after_run(job):
+            if self._names()[-1:] == ["chklist_run"]:
+                raise OSError("矩阵不可读")
+            return read(job)
+
+        with patch.object(self.genesis, "list_layers", side_effect=fail_after_run):
+            result = self.service.run(self.request)
+        self.assertIn("无法核实 DFM 新增临时层", result.message)
+        self.assertEqual(self.genesis.deleted, [])
+
+    def test_retest_retains_verified_first_pass_temps_only(self):
+        self._clear_spacing_and_width_counts()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "", "L2": ""}
+        self.genesis.temp_layers = ("GTL+++",)
+        original = self.genesis.com
+        external = LayerMeta("GBL+++", "board", "misc")
+
+        def send(command, **params):
+            if command == "chklist_cupd" and "(pp_spacing=508)" in params["params"]:
+                self.genesis.layers.append(external)
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=send):
+            result = self.service.run(self.request)
+        self.assertIn("GBL+++", result.message)
+        self.assertEqual(self._names().count("chklist_run"), 1)
+        self.assertEqual(self.genesis.deleted, ["GTL+++"])
+        self.assertIn(external, self.genesis.layers)
+
+    def test_retest_does_not_delete_external_replacement_of_retired_first_pass_temp(self):
+        self._clear_spacing_and_width_counts()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "", "L2": ""}
+        self.genesis.temp_layers = ("GTL+++",)
+        original = self.genesis.com
+        replacement = LayerMeta("GTL+++", "board", "signal")
+
+        def send(command, **params):
+            if command == "chklist_run" and self._names().count(command) == 1:
+                self.genesis.temp_layers = ()
+                self.genesis.layers = [layer for layer in self.genesis.layers if layer.name != "GTL+++"]
+            if command == "chklist_report_cat" and self._names().count(command) == 1:
+                self.genesis.layers.append(replacement)
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=send):
+            self.service.run(self.request)
+        self.assertEqual(self._names().count("chklist_run"), 2)
+        self.assertEqual(self.genesis.deleted, [])
+        self.assertIn(replacement, self.genesis.layers)
 
     def test_run_rejects_layer_outside_copper_layers(self):
         result = self.service.run(LineCheckRequest("JobX", "edit", ("f01",)))

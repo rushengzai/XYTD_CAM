@@ -128,6 +128,115 @@ class ExportSorterTests(unittest.TestCase):
         self.assertEqual(result.base_dir, (self.version / "DRL").as_posix())
         self.assert_delivery(result.deliveries[0], "plain.DRL", self.version / "DRL" / "plain.DRL")
 
+    def test_conflict_is_detected_before_any_copy_move_or_old_name_repair(self):
+        jg = self.version / "JG"
+        jg.mkdir(parents=True)
+        old = jg / "part-gko.dxf"
+        old.write_bytes(b"old")
+        for kind, names in (
+            ("dxf", ("part-gko2.dxf", "gko.dxf", "GKO1.dxf")),
+            ("dxf", ("other.dxf", "other-jg-1.dxf")),
+            ("gbr", (self.job + "-gko-gtl.gbr", self.job + "_gko-gtl.gbr")),
+        ):
+            with self.subTest(names=names):
+                with self.assertRaisesRegex(OSError, "冲突"):
+                    self.submit(kind, *names)
+                self.assertEqual(old.read_bytes(), b"old")
+                self.assertEqual(list(jg.iterdir()), [old])
+                for name in names:
+                    self.assertEqual((self.source / name).read_text(encoding="utf-8"), name)
+                self.assertFalse((self.version / "飞针资料").exists())
+
+    def test_occupied_second_target_does_not_leave_partial_batch(self):
+        jg = self.version / "JG"
+        (jg / "second.dxf").mkdir(parents=True)
+        old = jg / "first.dxf"
+        old.write_bytes(b"old")
+        with self.assertRaises(OSError):
+            self.submit("dxf", "first.dxf", "second.dxf")
+        self.assertEqual(old.read_bytes(), b"old")
+        self.assertEqual((self.source / "first.dxf").read_bytes(), b"first.dxf")
+
+    def test_failure_during_second_publication_restores_old_files_and_number_repair(self):
+        jg = self.version / "JG"
+        jg.mkdir(parents=True)
+        old = {"gko.dxf": b"old outline", "first.dxf": b"old first", "second.dxf": b"old second"}
+        for name, data in old.items():
+            (jg / name).write_bytes(data)
+        rename = Path.rename
+
+        def blocked(path, target):
+            if path.suffix == ".tmp" and target.name == "second.dxf":
+                raise PermissionError("occupied")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", blocked), self.assertRaisesRegex(PermissionError, "occupied"):
+            self.submit("dxf", "first.dxf", "second.dxf", "gko2.dxf")
+        self.assertEqual({file.name: file.read_bytes() for file in jg.iterdir()}, old)
+        self.assertEqual(len(list(self.source.iterdir())), 3)
+
+    def test_reexport_numbered_set_when_previous_single_was_unnumbered(self):
+        self.submit("dxf", "gko1.dxf")
+        self.submit("dxf", "gko1.dxf", "gko2.dxf")
+        jg = self.version / "JG"
+        self.assertEqual({path.name for path in jg.iterdir()}, {"gko1.dxf", "gko2.dxf"})
+
+    def test_changed_first_target_is_preserved_on_later_failure(self):
+        jg = self.version / "JG"
+        jg.mkdir(parents=True)
+        old = jg / "first.dxf"
+        old.write_bytes(b"old first")
+        rename = Path.rename
+
+        def concurrent(path, target):
+            if path.suffix == ".tmp" and target.name == "second.dxf":
+                old.write_bytes(b"new operator edits")
+                raise PermissionError("occupied")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", concurrent), self.assertRaisesRegex(OSError, "恢复未确认"):
+            self.submit("dxf", "first.dxf", "second.dxf")
+        self.assertEqual(old.read_bytes(), b"new operator edits")
+        self.assertEqual([p.read_bytes() for p in jg.glob("*.bak")], [b"old first"])
+
+    def test_missing_ack_after_backup_or_publish_restores_previous_file(self):
+        jg = self.version / "JG"
+        jg.mkdir(parents=True)
+        old = jg / "first.dxf"
+        old.write_bytes(b"old first")
+        for operation in ("replace", "rename"):
+            move = getattr(Path, operation)
+
+            def lost_ack(path, target):
+                result = move(path, target)
+                if path == old or path.suffix == ".tmp":
+                    raise OSError("lost ack")
+                return result
+
+            with self.subTest(operation=operation), patch.object(Path, operation, lost_ack):
+                with self.assertRaisesRegex(OSError, "lost ack"):
+                    self.submit("dxf", "first.dxf")
+                self.assertEqual(old.read_bytes(), b"old first")
+                self.assertEqual(list(jg.iterdir()), [old])
+
+    def test_final_batch_check_detects_prior_file_changed_during_last_publication(self):
+        jg = self.version / "JG"
+        jg.mkdir(parents=True)
+        first = jg / "first.dxf"
+        first.write_bytes(b"old")
+        rename = Path.rename
+
+        def concurrent(path, target):
+            if target.name == "second.dxf":
+                first.write_bytes(b"")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", concurrent), self.assertRaisesRegex(OSError, "恢复未确认"):
+            self.submit("dxf", "first.dxf", "second.dxf")
+        self.assertEqual(first.read_bytes(), b"")
+        self.assertFalse((jg / "second.dxf").exists())
+        self.assertEqual([p.read_bytes() for p in jg.glob("*.bak")], [b"old"])
+
     def test_single_gko_overwrite_then_restore_number_for_second_block(self):
         jg = self.version / "JG"
         plain = jg / "panel-gko-.dxf"

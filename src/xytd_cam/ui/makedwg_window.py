@@ -669,7 +669,7 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
         )
         self.hide_result_banner()
-        # 生成会先清理旧输出层。即使后续执行或通信失败，也不能沿用旧的导出资格。
+        # 旧图可能仍在，但不能把它当作本轮生成的结果导出。
         self._exported = False
         self._generated_layer = ""
         self._generated_from = frozenset()

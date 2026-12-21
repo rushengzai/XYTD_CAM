@@ -1,4 +1,5 @@
 import struct
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
+from scripts import build_installer
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
     check_code_guardrails, check_dist_artifacts, check_forbidden_terms, check_hiddenimports_sync,
@@ -57,6 +59,40 @@ class CheckReleaseTests(unittest.TestCase):
             result = check_version_sync(root)
             self.assertFalse(result.ok)
             self.assertIn("V9.9", result.detail)
+
+    def test_version_sync_checks_each_tool_even_when_versions_appear_elsewhere(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            ui = root / "src" / "xytd_cam" / "ui"
+            ui.mkdir(parents=True)
+            (ui / "tokens.py").write_text(
+                'APP_VERSION = "V9.9"\nRECORDER_VERSION = "V1.1"\nMODULE_VERSIONS = {"one": "V1.3", "two": "V1.4"}\n',
+                encoding="utf-8")
+            (root / "README.md").write_text(
+                "XYTD_CAM_Setup_V9.9.exe XYTD_Recorder_V1.1.exe\n"
+                "| G | X | `one` | **`V1.4`** |\n| G | Y | `two` | **`V1.3`** |\n", encoding="utf-8")
+            result = check_version_sync(root)
+            self.assertFalse(result.ok)
+            self.assertIn("one", result.detail)
+            self.assertIn("two", result.detail)
+
+    def test_build_evidence_hashes_current_artifacts_and_marks_unconfirmed_source(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            runner = Path(tmp) / "XYTD_Runner.exe"
+            runner.write_bytes(b"first")
+            with patch.object(build_installer, "_source_revision", return_value="a" * 40):
+                info = build_installer._build_evidence("a" * 40, (runner,))
+                self.assertEqual(info["source_commit"], "a" * 40)
+                self.assertEqual(info["sha256"][runner.name], hashlib.sha256(b"first").hexdigest())
+                self.assertIn("output_drl", info["enabled_tools"])
+                runner.write_bytes(b"changed")
+                changed = build_installer._build_evidence("b" * 40, (runner,))
+                self.assertIsNone(changed["source_commit"])
+                self.assertNotEqual(info["sha256"], changed["sha256"])
+            with patch.object(build_installer.subprocess, "check_output", side_effect=OSError):
+                self.assertIsNone(build_installer._source_revision())
+            with patch.object(build_installer.subprocess, "check_output", return_value=b" M src/tool.py"):
+                self.assertIsNone(build_installer._source_revision())
 
     def test_runner_no_qt_passes_on_real_sources(self):
         result = check_runner_no_qt(ROOT)

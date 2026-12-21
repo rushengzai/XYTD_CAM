@@ -155,9 +155,10 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.service.compute(self.request)
         self._assert_cuts_are_isolated(("ct-", "cb-"))
         calls = list(self.genesis.calls.com.call_args_list)
-        self.assertEqual(calls[-6:], [
+        self.assertEqual(calls[-7:], [
             call("delete_layer", layer="cb-"),
             call("affected_layer", affected="no", mode="all"),
+            call("clear_layers"),
             call("display_layer", name="gko", display="yes", number=1),
             call("work_layer", name="gko"),
             call("affected_layer", affected="yes", mode="single", name="gbl"),
@@ -313,7 +314,7 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.service.compute(self.request)
         issued = {call.args[0] for call in self.genesis.calls.com.call_args_list}
         self.assertEqual(issued, {"get_units", "units", "get_work_layer", "get_affect_layer", "get_disp_layers",
-                                  "display_layer", "work_layer",
+                                  "clear_layers", "display_layer", "work_layer",
                                   "flatten_layer", "affected_layer", "sel_clear_feat",
                                   "sel_all_feat", "sel_cut_data", "exposed_area", "delete_layer"})
         self.assertEqual(self.genesis.units, "inch")
@@ -540,6 +541,22 @@ class AreaParsingTests(unittest.TestCase):
         self.assertAlmostEqual(parse_area_answer("Area = 1.234 dm2")[0], 12340.0, places=6)
         self.assertAlmostEqual(parse_area_answer("Area = 1 in2")[0], 645.16, places=6)
         self.assertEqual(parse_area_answer("Area = 12.5 cm2")[1], "cm2")
+
+    def test_prefix_and_suffix_units_are_equivalent(self):
+        for answer in ("Total Area (cm²): 12.5", "Area = 12.5 cm²", "cm² 12.5", "Area = cm² 12.5",
+                       "Area cm2: 12.5", "Area cm² = 12.5", "cm2=12.5", "cm² 12.5 21.3",
+                       "cm²12.5", "Area cm^2 = 12.5", "Exposed Area (cm2) = 12.5 cm²"):
+            with self.subTest(answer=answer):
+                self.assertEqual(parse_area_answer(answer), (1250.0, "cm2"))
+        self.assertEqual(parse_area_answer("Total Area (sq. in): 1"), (645.16, "in2"))
+        self.assertEqual(parse_area_answer("Area (DM2): 2"), (20000.0, "dm2"))
+        self.assertEqual(parse_area_answer("Area (cm²): 1.25e2"), (12500.0, "cm2"))
+
+    def test_conflicting_and_unknown_units_do_not_default_to_mm(self):
+        for answer in ("Area (cm²) = 4 mm²", "Area (ft²): 3", "Area = 3 ft²", "cm² 3 dm²",
+                       "area 12.5 cm2 = 3", "Area (cm²) = 3 mm2=4"):
+            with self.subTest(answer=answer):
+                self.assertEqual(parse_area_answer(answer), (None, ""))
 
     def test_parameter_echo_and_ambiguous_text_are_rejected(self):
         echo = ("exposed_area,layer1=gtl,mask1=ct,mask2=cb,area=no,dist_map=yes,"

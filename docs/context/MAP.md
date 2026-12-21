@@ -25,8 +25,8 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 ```
 
 核心模式与代码映射：
-- **Out-of-Process Extension Host & Claim-Check RPC**（[rpc_bridge.py](../../src/xytd_cam/core/rpc_bridge.py) / [rpc_codec.py](../../src/xytd_cam/core/rpc_codec.py) / [app_runner.py](../../src/xytd_cam/app_runner.py)）：UI 进程与瞬态无头执行器物理分离，通过零 GUI 契约 [contracts.py](../../src/xytd_cam/ui/contracts.py) 与临时 JSON 凭证交换载荷，窗体停留期间 Genesis 零锁死。
-- **Anti-Corruption Layer & Event-Sourced Active Context**（[genesis_client.py](../../src/xytd_cam/core/genesis_client.py) / [base_dialog.py](../../src/xytd_cam/ui/base_dialog.py)）：统一屏蔽公制微米符号陷阱、矩阵层名语义错位与跨机器路径差异；通过重放 `log-genflex*` 操作日志重建当前活动 `(job, step)`，纠正 `display_get_conf` 旧 `group` 漂移。
+- **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。2026-12-21 起，请求文件独占创建，遇到 Gateway 超时或异常只核对本次正式回执。[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。缺少可信回执时提示核对现场，禁止自动重发。见[通信测试](../../tests/test_rpc_bridge.py)。
+- **编辑器状态**　[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 与[窗口基类](../../src/xytd_cam/ui/base_dialog.py)结合 `log-genflex*` 操作日志识别当前工单和 Step，校正旧组号。2026-12-21 起，确认原无显示层时恢复前清空显示。读取失败时严格模式提前停止，宽松模式跳过显示层恢复。见[状态测试](../../tests/test_genesis_client.py)。
 - **Scoped Isolation、Compensating Transaction & DAG Topological Invalidation**：写操作通过重置前导隔离全局选中集与 `affected_layer`（模拟 DSA 防 State Bleed），`try...finally` 配合矩阵差集执行临时层与单位补偿清理；导出与预处理前按 `.rotated_of`/`.flipped_of` 依赖图拓扑同步从属 Step。
 - **Fail-Closed Pre-Flight Gate & Staging-and-Commit**（[export_sorter.py](../../src/xytd_cam/core/export_sorter.py) / `output_*`）：GBR 前置网络对比、DRL 前置删重孔、缺层/选区越界一律故障闭锁零输出；资料经纯英文临时目录导出后校验搬运至中文目标路径。
 - **Strangler Fig Migration & Architectural Fitness Functions**（[recorder.py](../../src/xytd_cam/modules/recorder.py) / [check_release.py](../../scripts/check_release.py)）：以只读日志采集器产出 Trace Artifact 逐步替换遗留闭源外挂，用发版门禁脚本中的 AST 与 PE 字节级适应度函数持续守卫架构边界。
@@ -47,5 +47,6 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 - **安装配置** 位于 `<安装目录>/install_config.json`，记录安装关联和 Step 命名预设。安装路径默认优先 `D:/XYTD_CAM`，无 D 盘时用 `C:/XYTD_CAM`。先核对目录用途，避免与源码仓库混用。
 - **Step 命名** [读取逻辑](../../src/xytd_cam/core/step_naming.py) 优先使用用户偏好的 `step_naming`，缺失或不可用时读取安装预设。偏好路径优先取 `XYTD_THEME_PREFS_PATH`，通常为 `%APPDATA%/XYTD_CAM/dock_prefs.json`，无 AppData 配置时回退到用户主目录下的 `.xytd_cam_dock.json`。
+- **别名与偏好保存**　2026-12-21，显式别名优先于其他角色的内置回退，禁止保存跨角色重名。先找精确名，再按能匹配该变体的最长别名区分角色。历史配置若有重复显式别名，应先改正。主题、侧栏与 Step 映射共用支持 UTF-8 BOM 的读取及临时文件替换，只合并各自的变更。解析失败时保留原文件。见[偏好与角色测试](../../tests/test_step_naming.py)。
 - **应用日志** [logging_utils.py](../../src/xytd_cam/core/logging_utils.py) 优先取 `XYTD_LOG_DIR`，否则在可执行文件目录或源码仓库根目录的 `logs/` 下写入 `xytd_cam_YYYYMMDD.log`。独立开发 Runner 默认写到 `dist/XYTD_Runner/logs/`。
 - **Genesis 日志** [活动上下文](../../src/xytd_cam/core/genesis_client.py) 查找 `log-genflex*`，常见目录为 `C:/tmp`。采集器候选目录见 [recorder.py](../../src/xytd_cam/modules/recorder.py)。宿主日志位置示例为 `<Genesis 根目录>/logs/GFX.*`。

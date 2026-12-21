@@ -66,6 +66,9 @@ class FakeGenesis(PanelFake):
             return {"gSRstep": self.sr.get(entity.rsplit("/", 1)[-1], [])}
         if field == "ATTR":
             return {"gATTRname": ".rotated_of", "gATTRval": self.rotated_steps.get(entity.rsplit("/", 1)[-1], "")}
+        if field == "EXISTS":
+            _, step, layer = entity.split("/")
+            return {"gEXISTS": "yes" if layer in self.layers[step] else "no"}
         raise AssertionError(args)
 
     def com(self, command, **params):
@@ -123,10 +126,15 @@ class FakeGenesis(PanelFake):
         elif command == "delete_layer":
             for layers in self.layers.values():
                 layers.discard(params["layer"])
+        elif command == "output_layer_reset":
+            self.output_layers = []
+        elif command == "output_layer_set":
+            self.output_layers.append(params["layer"])
         elif command == "output":
             path = Path(params["dir_path"])
-            (path / "changed.dxf").write_bytes(b"updated DXF file")
-            (path / "new.DXF").write_bytes(b"new DXF file")
+            names = ["merged"] if params["output_files"] == "single" else self.output_layers
+            for name in names:
+                (path / (params["prefix"] + name + params["suffix"])).write_bytes(b"DXF file")
             (path / "program.log").touch()
         return "0", answer
 
@@ -136,6 +144,9 @@ class OutputDxfTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
+        temp = patch.dict(os.environ, {"TEMP": str(self.target.parent)})
+        temp.start()
+        self.addCleanup(temp.stop)
         self.step_naming_env = isolate_step_naming(self, self.target.parent)
         self.genesis = FakeGenesis()
         self.service = OutputDxfService(self.genesis)
@@ -161,10 +172,57 @@ class OutputDxfTests(unittest.TestCase):
         self.genesis.sr["edit"] = []
         self.genesis.rotated_steps["edit_rot10"] = "edit"
 
+    def test_existing_temp_in_another_step_prevents_all_writes(self):
+        self.genesis.layers["pnl"].update(("ct-", "CB-+++"))
+        self.genesis.checklist_replies["valor_dfm_nflr"] = ("1", "failure")
+        result = self.service.run(replace(self.request, step="edit"))
+        self.assertFalse(result.ok)
+        self.assertIn("ct-", result.message)
+        self.assertEqual(self.genesis.layers["pnl"], {"ct", "cb", "ct-", "CB-+++"})
+        self.genesis.calls.com.assert_not_called()
+
+    def test_unrelated_layer_created_during_output_is_preserved(self):
+        com = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                self.genesis.layers["edit"].add("inspector")
+            return com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=reply):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.layers["edit"], {"ct", "cb", "inspector"})
+
+    def test_missing_partial_empty_and_unexpected_outputs_do_not_replace_existing(self):
+        self.target.mkdir()
+        previous = self.target / "JOBX-ct.dxf"
+        previous.write_bytes(b"old")
+        com = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                for name, content in payload.items():
+                    (Path(params["dir_path"]) / name).write_bytes(content)
+                return "0", ""
+            return com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=reply):
+            for payload in ({}, {"JOBX-ct.dxf": b"new"}, {"JOBX-ct.dxf": b"", "JOBX-cb.dxf": b"ok"},
+                            {"JOBX-ct.dxf": b"new", "other.dxf": b"new"}):
+                with self.subTest(payload=payload):
+                    result = self.service.run(replace(self.request, outline_preprocess=False))
+                    self.assertFalse(result.ok)
+                    self.assertEqual(previous.read_bytes(), b"old")
+            result = self.service.run(replace(self.request, output_files="single", outline_preprocess=False))
+            self.assertFalse(result.ok)
+
     def test_staged_dxf_reports_final_filenames_in_chinese_destination(self):
         job = "2S43556A0"
         target = self.target / "中文料号" / job
-        request = replace(self.request, job=job, output_dir=str(target), outline_preprocess=False)
+        self.genesis.layers["pnl"].add("gko1-")
+        request = replace(self.request, job=job, output_dir=str(target), outline_preprocess=False,
+                          layers=(DxfLayerOption("gko1-"),), prefix="")
         original_com = self.genesis.com
         staging_dirs = []
 
@@ -232,7 +290,8 @@ class OutputDxfTests(unittest.TestCase):
         (self.target / "unchanged.dxf").touch()
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.exported_files, ("changed.dxf", "new.DXF"))
+        self.assertEqual(result.exported_files, ("JOBX-cb-.dxf", "JOBX-ct-.dxf"))
+        self.assertEqual((self.target / "unchanged.dxf").read_bytes(), b"")
         names = self.names()
         self.assertNotIn("sel_transform", names)
         self.assertFalse(any("PROF_LIMITS" in arg for arg in self.info_args()))
@@ -293,16 +352,16 @@ class OutputDxfTests(unittest.TestCase):
     def test_single_edit_step_runs_recorded_checklists_and_cleans_only_new_layers(self):
         self.genesis.steps = ("edit",)
         originals = {"ct", "cb", "+++", "fixture+++"}
-        self.genesis.layers = {"edit": set(originals) | {"ct-", "ct-+++"}}
+        self.genesis.layers = {"edit": set(originals)}
         self.genesis.sr = {}
         self.genesis.checklist_layers = ("+++", "dfm-extra")
         result = self.service.run(replace(self.request, step="edit", layers=(DxfLayerOption("ct"),)))
         self.assertTrue(result.ok, result.message)
         self.assertEqual([item.kwargs["name"] for item in self.commands() if item.args[0] == "open_entity"], ["edit"])
-        self.assertEqual(self.genesis.layers, {"edit": originals})
+        self.assertEqual(self.genesis.layers, {"edit": originals | {"dfm-extra"}})
         self.assertEqual([item.kwargs["layer"] for item in self.commands() if item.args[0] == "delete_layer"],
-                         ["ct-", "ct-+++", "ct-", "ct-+++", "dfm-extra"])
-        self.assertEqual(sum(" -d ROW " in arg for arg in self.info_args()), 2)
+                         ["ct-", "ct-+++"])
+        self.assertGreaterEqual(sum(" -d ROW " in arg for arg in self.info_args()), 10)
         commands = self.commands()
         flatten = commands.index(call("flatten_layer", source_layer="ct", target_layer="ct-"))
         self.assertEqual(commands[flatten + 1], call("clear_layers"))
@@ -323,20 +382,31 @@ class OutputDxfTests(unittest.TestCase):
             call("chklist_close", chklist="valor_dfm_nfpr", mode="hide"),
         ])
 
-    def test_panel_skips_temp_layer_missing_from_matrix(self):
+    def test_missing_panel_copy_is_not_masked_by_other_step_or_scaling(self):
+        for sr, temp, scale in ((True, "cb-", 1.0), (False, "cb--", 1.0009)):
+            with self.subTest(temp=temp):
+                self.genesis = FakeGenesis()
+                if not sr:
+                    self.genesis.sr = {}
+                self.genesis.skipped_copies.add(("pnl", temp))
+                result = OutputDxfService(self.genesis).run(replace(self.request, x_scale=scale))
+                self.assertFalse(result.ok)
+                self.assertIn(temp, result.message)
+                self.assertNotIn("sel_transform", self.names())
+                self.assertNotIn("output", self.names())
+
+    def test_panel_skips_missing_temp_during_check_and_blocks_partial_output(self):
         self.genesis.sr = {}
         self.genesis.skipped_copies.add(("pnl", "cb-"))
         result = self.service.run(self.request)
-        self.assertTrue(result.ok, result.message)
-        self.assertEqual(self.genesis.checklist_runs, [
-            ("pnl", checklist, "ct-", ("ct-",), "mm") for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
-        ])
-        self.assertEqual(self.genesis.selection_writes, [("pnl", "sel_design2rout", "ct-", ("ct-",), False)])
+        self.assertFalse(result.ok)
+        self.assertIn("临时输出层", result.message)
+        self.assertNotIn("output", self.names())
+        self.assertEqual(self.genesis.checklist_runs, [])
+        self.assertEqual(self.genesis.selection_writes, [])
         self.assertEqual([item for item in self.commands() if item.args[0] in ("sel_copy_other", "chklist_run")], [
             call("sel_copy_other", dest="layer_name", target_layer="ct-", invert="no", size=0),
             call("sel_copy_other", dest="layer_name", target_layer="cb-", invert="no", size=0),
-            call("chklist_run", chklist="valor_dfm_nflr", nact="1", area="profile"),
-            call("chklist_run", chklist="valor_dfm_nfpr", nact="1", area="profile"),
         ])
 
     def test_one_to_one_without_preprocess_exports_original_layers(self):

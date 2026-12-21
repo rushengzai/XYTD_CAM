@@ -509,8 +509,17 @@ class OutputGerberWindow(BaseToolDialog):
 
         def _on_loaded(new_ctx: OutputGerberContext) -> None:
             job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            self.dir_card._default_dir = new_ctx.default_output_dir
             if job_changed:
                 self.dir_card.set_job(new_ctx.job)
+                self._selected.clear()
+                self._custom_scaled.clear()
+                self._options.clear()
+                self._prefix_touched = False
+                self.suffix_input.setText(".gbr")
+                self.x_scale_spin.setValue(1.0)
+                self.y_scale_spin.setValue(1.0)
+                self.netlist_toggle.set_checked(True)
             if not self._prefix_touched:
                 cur_step = self.current_step()
                 default_prefix = f"{new_ctx.job.upper()}-" if is_step_role(cur_step, ROLE_PNL) else ""
@@ -619,10 +628,7 @@ class OutputGerberWindow(BaseToolDialog):
         for name in self._selected:
             cur = self._options[name]
             self._options[name] = GerberLayerOption(cur.name, cur.mirror, cur.polarity, sx, sy, cur.angle)
-            if abs(sx - 1.0) > 1e-6 or abs(sy - 1.0) > 1e-6:
-                self._custom_scaled.add(name)
-            else:
-                self._custom_scaled.discard(name)
+            self._custom_scaled.add(name)
             self._refresh_row(name)
         self.status_label.setText(f"已为 {len(self._selected)} 层固定涨缩 X={sx:.4f} / Y={sy:.4f}")
 
@@ -812,7 +818,11 @@ class OutputGerberWindow(BaseToolDialog):
                 else:
                     self.show_error("导出失败", result.message or "GBR 导出失败。")
                 return
-            count = len(result.exported_files) or len(selected)
+            count = len(result.exported_files)
+            if not count:
+                self._set_busy(False, "未确认导出文件")
+                self.show_error("导出失败", "未收到本次导出的 GBR 文件清单，请先核对输出目录。")
+                return
             out_path = result.output_dir or output_dir
             if result.netlist_report is not None:
                 rep = result.netlist_report

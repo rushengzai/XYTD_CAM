@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt5.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import (
-    QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -22,7 +23,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements, format_endhole_coordinate
 
 from .base_dialog import (
     BaseToolDialog,
@@ -130,6 +131,7 @@ class _EndholeDiagramCanvas(QWidget):
         self._gap_mm = float(gap_mm)
         self._direction = direction if direction == "vertical" else "horizontal"
         self._layer_name = layer_name
+        self.setToolTip(f"起始坐标 ({format_endhole_coordinate(start_x)}, {format_endhole_coordinate(start_y)}) mm")
         self.update()
 
     @staticmethod
@@ -197,17 +199,19 @@ class _EndholeDiagramCanvas(QWidget):
             gy += step
 
         # 顶部信息栏
-        dir_label = "水平向右 →" if self._direction == "horizontal" else "垂直向上 ↑"
+        direction = "水平向右 →" if self._direction == "horizontal" else "垂直向上 ↑"
+        title = f"排布示意 · {direction}"
         painter.setPen(QColor(COLORS.text_secondary))
         painter.setFont(QFont(FONTS.ui, 8, QFont.Bold))
-        painter.drawText(QRectF(10.0, 6.0, w * 0.56, 16.0), Qt.AlignLeft | Qt.AlignVCenter, f"排布示意 · {dir_label}")
+        title_width = painter.fontMetrics().horizontalAdvance(title)
+        header = outer.adjusted(SPACING.sm, SPACING.xs, -SPACING.sm, 0)
+        header.setHeight(SPACING.lg)
+        painter.drawText(header, Qt.AlignLeft | Qt.AlignVCenter, title)
         painter.setPen(QColor(COLORS.text_muted))
         painter.setFont(QFont(FONTS.mono, 8))
-        painter.drawText(
-            QRectF(w * 0.45, 6.0, w * 0.55 - 10.0, 16.0),
-            Qt.AlignRight | Qt.AlignVCenter,
-            f"({self._start_x:g}, {self._start_y:g})",
-        )
+        start = f"({format_endhole_coordinate(self._start_x)}, {format_endhole_coordinate(self._start_y)})"
+        if title_width + SPACING.sm + painter.fontMetrics().horizontalAdvance(start) <= header.width():
+            painter.drawText(header, Qt.AlignRight | Qt.AlignVCenter, start)
 
         holes, is_placeholder, has_ellipsis = self._sample_holes(self._placements)
         brand = QColor(COLORS.brand_fg)
@@ -465,8 +469,10 @@ class EndholeWindow(BaseToolDialog):
             item for item in resolved_context.layers if item.layer_type.lower() == "drill"
         ]
         self._selected_layer: str = ""
+        self._needs_refresh = False
         self._layer_rows: Dict[str, _DrillLayerRow] = {}
         self._tool_sizes: Tuple[float, ...] = ()
+        self._preview_rows: List[Tuple[QListWidgetItem, QGridLayout, QLabel, QLabel, QLabel]] = []
         self._tool_cache: Dict[Tuple[str, str, str], Tuple[float, ...]] = {
             (resolved_context.job, resolved_context.step, name): tuple(sizes)
             for name, sizes in resolved_context.tools_by_layer
@@ -535,6 +541,7 @@ class EndholeWindow(BaseToolDialog):
         self.preview_list.setSelectionMode(QListWidget.NoSelection)
         self.preview_list.setFocusPolicy(Qt.NoFocus)
         self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.preview_list.viewport().installEventFilter(self)
         install_smooth_scroll(self.preview_list, step_px=38)
         layout.addWidget(self.preview_list, 1)
 
@@ -598,7 +605,7 @@ class EndholeWindow(BaseToolDialog):
         summary_box = QFrame(card)
         summary_box.setProperty("ruleBox", True)
         s_layout = QVBoxLayout(summary_box)
-        s_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        s_layout.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
         self.span_label = QLabel("", summary_box)
         self.span_label.setWordWrap(True)
         self.span_label.setProperty("role", "secondary")
@@ -630,7 +637,7 @@ class EndholeWindow(BaseToolDialog):
 
     def _on_select_layer(self, name: str) -> None:
         """单选：点选某 DRILL 层，取消其它层的勾选并重新加载刀径。"""
-        if self._busy:
+        if self._busy or self._needs_refresh:
             return
         if self._selected_layer == name:
             return
@@ -663,15 +670,24 @@ class EndholeWindow(BaseToolDialog):
         self.dir_combo.setCurrentIndex(0)
         self._refresh_preview_list()
 
+    def _invalidate_preview(self) -> None:
+        """工单读取或写入结果未确认时，禁用旧刀表和快捷键，等用户手动刷新。"""
+        self._needs_refresh = True
+        self._tool_cache.clear()
+        self._tool_sizes = ()
+        self._refresh_preview_list()
+
     def _on_refresh(self) -> None:
         """从 Genesis 重读最新工单、STEP 与钻孔层列表，并按需刷新已选层刀径。"""
         if self._busy:
             return
         prev_job = self._context.job
         prev_step = self._current_step()
+        self._invalidate_preview()
 
         def _on_ok(ctx: EndholeContext) -> None:
             self._context = ctx
+            self._needs_refresh = False
             self._layers = [item for item in ctx.layers if item.layer_type.lower() == "drill"]
             self._tool_cache = {
                 (ctx.job, ctx.step, name): tuple(sizes) for name, sizes in ctx.tools_by_layer
@@ -682,6 +698,7 @@ class EndholeWindow(BaseToolDialog):
                 target_step = step_map.get(prev_step.lower(), ctx.step)
             else:
                 target_step = ctx.step
+                self._selected_layer = ""
             self.sync_step_combo(self.step_combo, ctx.steps, target_step)
             self._rebuild_layer_list()
             self._set_busy(
@@ -689,7 +706,7 @@ class EndholeWindow(BaseToolDialog):
                 f"已刷新：{ctx.job.upper()} / {self._current_step()}（{len(self._layers)} 个钻孔层）",
             )
             if self._selected_layer:
-                self._reload_tools(force=True)
+                self._reload_tools()
             else:
                 self._tool_sizes = ()
                 self._refresh_preview_list()
@@ -702,8 +719,8 @@ class EndholeWindow(BaseToolDialog):
             err_status="刷新失败",
         )
 
-    def _reload_tools(self, *, force: bool = False) -> None:
-        if self._busy:
+    def _reload_tools(self) -> None:
+        if self._busy or self._needs_refresh:
             return
         step = self._current_step()
         layer = self._current_layer()
@@ -714,15 +731,20 @@ class EndholeWindow(BaseToolDialog):
             return
         job = self._context.job
         cache_key = (job, step, layer)
-        if not force and cache_key in self._tool_cache:
+        if cache_key in self._tool_cache:
             self._tool_sizes = self._tool_cache[cache_key]
             self.status_label.setText(f"已加载 {layer} · {len(self._tool_sizes)} 把刀")
             self._refresh_preview_list()
             return
-        self._tool_cache.pop(cache_key, None)
+        self._tool_sizes = ()
+        self._refresh_preview_list()
         self._set_busy(True, f"正在读取 {layer} 刀径…")
 
         def _on_ok(tools) -> None:
+            if cache_key != (self._context.job, self._current_step(), self._current_layer()):
+                self._invalidate_preview()
+                self._set_busy(False, "目标已变化，请刷新后重新确认")
+                return
             resolved = tuple(tools)
             self._tool_sizes = resolved
             self._tool_cache[cache_key] = resolved
@@ -757,6 +779,7 @@ class EndholeWindow(BaseToolDialog):
             direction=direction,
             layer_name=layer,
         )
+        self._preview_rows.clear()
         self.preview_list.clear()
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(bool(layer) and bool(placements) and not self._busy)
@@ -774,46 +797,78 @@ class EndholeWindow(BaseToolDialog):
         repolish(self.tool_count_badge, badge="countActive" if placements else "count")
         if not placements:
             self.preview_list.setVisible(False)
-            self.empty_label.setText(f"图层 {layer} 未检测到有效钻孔刀径")
+            self.empty_label.setText("请刷新工单后重新核对刀径" if self._needs_refresh
+                                     else f"图层 {layer} 未检测到有效钻孔刀径")
             self.empty_label.setVisible(True)
-            self.span_label.setText("当前钻孔层无有效刀径，无法添加尾孔。")
+            self.span_label.setText("预览已失效，请核对现场后刷新。" if self._needs_refresh
+                                    else "当前钻孔层无有效刀径，无法添加尾孔。")
             return
 
         self.preview_list.setVisible(True)
         self.empty_label.setVisible(False)
         for idx, p in enumerate(placements, 1):
             row_w = QFrame(self.preview_list)
-            rl = QHBoxLayout(row_w)
-            rl.setContentsMargins(SPACING.sm, 5, SPACING.sm, 5)
-            rl.setSpacing(SPACING.sm)
+            rl = QGridLayout(row_w)
+            rl.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+            rl.setHorizontalSpacing(SPACING.sm)
+            rl.setVerticalSpacing(SPACING.xs)
+            rl.setColumnStretch(1, 1)
 
             num = QLabel(f"#{idx}", row_w)
             num.setProperty("role", "monoSmall")
-            num.setFixedWidth(28)
-            sym = QLabel(f"{p.symbol} ({p.diameter_um / 1000.0:.3f}mm)", row_w)
+            diameter_mm = Decimal(str(p.diameter_um)) / 1000
+            size_text = format(diameter_mm, ".3f" if p.diameter_um % 1 == 0 else "f")
+            sym = QLabel(f"{p.symbol} ({size_text}mm)", row_w)
             sym.setProperty("role", "mono")
-            coord = QLabel(f"X={p.x:g}, Y={p.y:g}", row_w)
+            coord = QLabel(f"X={format_endhole_coordinate(p.x)}, Y={format_endhole_coordinate(p.y)}", row_w)
             coord.setProperty("badge", "monoNeutral")
 
-            rl.addWidget(num)
-            rl.addWidget(sym, 1)
-            rl.addWidget(coord, 0, Qt.AlignVCenter)
+            rl.addWidget(num, 0, 0)
+            rl.addWidget(sym, 0, 1)
+            rl.addWidget(coord, 0, 2, Qt.AlignVCenter)
 
             item = QListWidgetItem(self.preview_list)
-            item.setSizeHint(row_w.sizeHint())
-            self.preview_list.addItem(item)
             self.preview_list.setItemWidget(item, row_w)
+            self._preview_rows.append((item, rl, num, sym, coord))
+        self._fit_preview_rows()
 
         first, last = placements[0], placements[-1]
         span = abs(last.x - first.x) if self.dir_combo.currentData() == "horizontal" else abs(last.y - first.y)
         self.span_label.setText(
-            f"首孔 ({first.x:g}, {first.y:g}) → 末孔 ({last.x:g}, {last.y:g})，中心跨度 {span:.3f} mm。"
+            f"首孔 ({format_endhole_coordinate(first.x)}, {format_endhole_coordinate(first.y)}) → "
+            f"末孔 ({format_endhole_coordinate(last.x)}, {format_endhole_coordinate(last.y)})，"
+            f"中心跨度 {format_endhole_coordinate(span)} mm。"
         )
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and watched is self.preview_list.viewport():
+            self._fit_preview_rows()
+            self.preview_list.scheduleDelayedItemsLayout()
+        return super().eventFilter(watched, event)
+
+    def _fit_preview_rows(self) -> None:
+        """窄栏将坐标移至下一行，保留完整的小数位。"""
+        if not self._preview_rows:
+            return
+        width = self.preview_list.viewport().width()
+        number_width = max(num.sizeHint().width() for _, _, num, *_ in self._preview_rows)
+        for item, grid, num, symbol, coord in self._preview_rows:
+            num.setFixedWidth(number_width)
+            needed = number_width + symbol.sizeHint().width() + 2 * SPACING.sm + 2 * grid.horizontalSpacing()
+            narrow = width < needed + coord.fontMetrics().horizontalAdvance(coord.text()) + coord.frameWidth() * 2
+            if coord.wordWrap() != narrow:
+                grid.removeWidget(coord)
+                coord.setWordWrap(narrow)
+                if narrow:
+                    grid.addWidget(coord, 1, 0, 1, 3)
+                else:
+                    grid.addWidget(coord, 0, 2, Qt.AlignVCenter)
+            height = grid.heightForWidth(width) if narrow else grid.sizeHint().height()
+            item.setSizeHint(QSize(0, max(2 * SPACING.lg, height) + SPACING.xs))
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
         controls = [
-            self.layer_list,
             self.x_spin,
             self.y_spin,
             self.gap_spin,
@@ -821,31 +876,39 @@ class EndholeWindow(BaseToolDialog):
             self.btn_reset,
             self.btn_cancel,
         ]
+        self.layer_list.setEnabled(not busy and not self._needs_refresh)
         if self.step_combo is not None:
-            controls.append(self.step_combo)
+            self.step_combo.setEnabled(not busy and not self._needs_refresh)
         if self.btn_refresh is not None:
             controls.append(self.btn_refresh)
         for w in controls:
             w.setEnabled(not busy)
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and bool(self._current_layer()) and bool(self._tool_sizes))
+            self.btn_ok.setEnabled(not busy and not self._needs_refresh and bool(self._current_layer()) and bool(self._tool_sizes))
             self.btn_ok.setText("写入中…" if busy else "添加尾孔")
         self.status_label.setText(text or ("处理中…" if busy else ""))
-        QApplication.processEvents()
+        self.status_label.setToolTip(self.status_label.text())
 
     def _on_apply(self) -> None:
-        if self._busy:
+        if self._busy or self._needs_refresh:
             return
         req = self._build_request()
-        if not req.drill_layer or not self._tool_sizes:
+        preview = tuple(self._tool_sizes)
+        if not req.drill_layer or not preview:
+            return
+        if self._tool_cache.get((req.job, req.step, req.drill_layer)) != preview:
+            self._invalidate_preview()
+            self._set_busy(False, "目标与预览不符，请刷新后重新确认")
             return
         self._set_busy(True, f"正在向 {req.drill_layer} 写入尾孔…")
 
         def _on_ok(result: EndholeResult) -> None:
-            self._set_busy(False, result.message or "完成")
             if not result.ok:
+                self._invalidate_preview()
+                self._set_busy(False, "写入未完成，请核对后刷新")
                 self.show_error("写入失败", result.message or "尾孔写入失败。")
                 return
+            self._set_busy(False, result.message or "完成")
             QMessageBox.information(
                 self,
                 "添加尾孔完成",
@@ -854,10 +917,14 @@ class EndholeWindow(BaseToolDialog):
             self.accept()
 
         def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "写入失败")
-            self.show_error("写入失败", str(exc))
+            self._invalidate_preview()
+            self._set_busy(False, "写入结果未确认，请核对后刷新")
+            detail = "Genesis 响应超时。" if getattr(exc, "code", None) == "timeout" else str(exc)
+            self.show_error("写入结果未确认", f"{req.job}/{req.step}/{req.drill_layer}：{detail}\n"
+                            "尾孔可能已写入，请先在 Genesis 核对后刷新，不要重复执行。")
 
-        self.run_async(lambda: self._service.apply(req), on_success=_on_ok, on_error=_on_err)
+        self.run_async(lambda: self._service.apply(req, expected_tool_sizes_um=preview),
+                       on_success=_on_ok, on_error=_on_err)
 
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._layer_rows.values():

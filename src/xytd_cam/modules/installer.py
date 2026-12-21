@@ -135,6 +135,23 @@ def build_dock_csh_content(install_dir: Path) -> str:
     return f"#!/bin/csh -f\n{executable} >&! /dev/null &\nexit\n"
 
 
+def _launcher_directory(content: Optional[bytes]) -> Optional[Path]:
+    """仅识别套件生成的启动脚本，不执行或访问脚本中指定的路径。"""
+    if not content:
+        return None
+    lines = content.splitlines()
+    if len(lines) != 3 or not lines[1].endswith(b" >&! /dev/null &"):
+        return None
+    try:
+        executable = lines[1][:-len(b" >&! /dev/null &")].decode("ascii").strip("'")
+        directory = Path(executable).parent
+        if directory.is_absolute() and build_dock_csh_content(directory).encode("ascii").splitlines() == lines:
+            return directory
+    except ValueError:
+        pass
+    return None
+
+
 def _decode_bindings(data: bytes) -> Tuple[bytes, str]:
     bom = _BOM if data.startswith(_BOM) else b""
     raw = data[len(bom):]
@@ -355,6 +372,11 @@ class InstallerService:
             owned = (install_dir / _DOCK_EXE).is_file() or bool(configured and config.get("version"))
             script = build_dock_csh_content(install_dir).encode("ascii")
             old_script = csh.read_bytes() if csh.is_file() else None
+            active_dir = _launcher_directory(old_script)
+            if not uninstall and active_dir is not None and active_dir != install_dir:
+                raise ValueError(f"该 Genesis 已关联 {active_dir}，请先卸载该目录中的套件。")
+            # 旧版可能在同一 Genesis 保留两份安装。只有当前启动脚本对应的目录能恢复绑定。
+            suite_only = uninstall and old_script is not None and active_dir != install_dir
             if uninstall and not owned and (install_dir.exists() or old_script != script):
                 raise ValueError("未找到套件安装标记，未卸载该目录。")
             if not uninstall and not owned and any(
@@ -363,7 +385,25 @@ class InstallerService:
                 raise ValueError("安装目录中存在同名文件，请选择其他目录。")
             old_bindings = bindings.read_bytes() if bindings.is_file() else None
             original = backup.read_bytes() if backup.is_file() else None
-            if uninstall and old_bindings is None:
+            message = "卸载完成" if uninstall else "安装完成"
+            prior = None
+            if uninstall and not suite_only:
+                prior = csh_backup.read_bytes() if csh_backup.is_file() else None
+                # 旧版跨目录安装可能把上一套生成的脚本和 F10 再备份一次。
+                if _launcher_directory(prior) is not None:
+                    prior = None
+                if original is not None:
+                    bom, saved = _decode_bindings(original)
+                    if find_bound_script(saved, hotkey).casefold() == CSH_FILENAME.casefold():
+                        if prior is None:
+                            restored = remove_binding_text(saved, hotkey)
+                            original = bom + restored.encode("latin-1") if restored else None
+                        else:
+                            message = "卸载完成，已保留原启动脚本及绑定，请核对 F10。"
+            if suite_only:
+                updated = old_bindings
+                message = "已移除所选目录的套件，当前启动脚本、F10 和备份均未更改。"
+            elif uninstall and old_bindings is None:
                 updated = original
             elif uninstall:
                 updated = _restore_bindings(old_bindings, original, hotkey)
@@ -407,12 +447,12 @@ class InstallerService:
                         source.write_bytes(content)
                     _replace(path, source, genesis_work, rollback)
 
-                if uninstall:
-                    if old_script == script or (old_script is None and csh_backup.is_file()):
-                        update(csh, csh_backup.read_bytes() if csh_backup.is_file() else None)
+                if uninstall and not suite_only:
+                    if active_dir == install_dir or (old_script is None and csh_backup.is_file()):
+                        update(csh, prior)
                     update(csh_backup, None)
                     update(backup, None)
-                else:
+                elif not uninstall:
                     if not csh_backup.exists() and not config and old_script is not None:
                         update(csh_backup, old_script)
                     with (genesis_work / (CSH_FILENAME + ".new")).open("w", encoding="ascii", newline="\n") as stream:
@@ -433,4 +473,4 @@ class InstallerService:
                 rollback.pop_all()
         progress(100, "卸载完成" if uninstall else "安装完成")
         return InstallResult(True, install_dir.as_posix(), root.as_posix(), csh.as_posix(), bindings.as_posix(),
-                             backup.as_posix() if backup.is_file() else "", "卸载完成" if uninstall else "安装完成")
+                             backup.as_posix() if backup.is_file() else "", message)

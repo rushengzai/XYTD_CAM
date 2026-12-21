@@ -121,6 +121,12 @@ class OutputGerberTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
+        temp = patch.dict(os.environ, {"TEMP": str(self.target.parent)})
+        temp.start()
+        self.addCleanup(temp.stop)
+        cache = patch.object(tempfile, "tempdir", str(self.target.parent))
+        cache.start()
+        self.addCleanup(cache.stop)
         self.step_naming_env = isolate_step_naming(self, self.target.parent)
         self.transport = Mock()
         self.client = GenesisClient()
@@ -192,10 +198,30 @@ class OutputGerberTests(unittest.TestCase):
         self.assertEqual(context.default_output_dir, "E:/explicit/JOBX/JOBX/")
         self.client.get_active_context.assert_not_called()
 
+    def test_partial_empty_or_unexpected_outputs_do_not_replace_previous_files(self):
+        self.target.mkdir()
+        old = self.target / "JOBX-cb.gbr"
+        old.write_bytes(b"previous")
+
+        def reply(command, **params):
+            if command == "output" and params["suffix"] == ".gbr":
+                for name, payload in files.items():
+                    (Path(params["dir_path"]) / name).write_bytes(payload)
+            return "0", "mm" if command == "get_units" else ""
+
+        self.client.com.side_effect = reply
+        for files in ({}, {"JOBX-cb.gbr": b"x"}, {"JOBX-cb.gbr": b"", "JOBX-gto X-2.0Y-5.0.gbr": b"x"},
+                      {"JOBX-cb.gbr": b"x", "JOBX-gto.gbr": b"wrong scale"}):
+            with self.subTest(files=files):
+                self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(old.read_bytes(), b"previous")
+
     def test_export_splits_scale_groups_in_first_seen_order(self):
         self.target.mkdir()
         (self.target / "unchanged.gbr").touch()
-        (self.target / "changed.GBR").touch()
+        (self.target / "JOBX-cb.GBR").touch()
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
         self.client.aux.return_value = ("0", "")
 
@@ -206,17 +232,20 @@ class OutputGerberTests(unittest.TestCase):
                 return "0", " 0 "
             if command == "output":
                 if params["suffix"] == ".gbr":
-                    (self.target / "changed.GBR").write_bytes(b"changed gerber")
-                    (self.target / "new.gbr").write_bytes(b"new gerber")
+                    (Path(params["dir_path"]) / "JOBX-cb.GBR").write_bytes(b"changed gerber")
                 else:
-                    (self.target / "scaled.gbr").write_bytes(b"scaled gerber")
-                (self.target / "program.log").touch()
+                    (Path(params["dir_path"]) / "JOBX-gto X-2.0Y-5.0.gbr").write_bytes(b"scaled gerber")
+                (Path(params["dir_path"]) / "program.log").touch()
             return "0", ""
 
         self.client.com.side_effect = response
         result = self.service.run(self.request)
         self.assertEqual(result, OutputGerberResult(True, self.target.as_posix() + "/",
-                                                   ("changed.GBR", "new.gbr", "scaled.gbr"), "GBR 导出完成"))
+                                                   ("JOBX-cb.GBR", "JOBX-gto X-2.0Y-5.0.gbr"), "GBR 导出完成"))
+        staging = next(item.kwargs["dir_path"] for item in self.client.com.call_args_list if item.args[0] == "output")
+        self.assertNotEqual(staging, self.target.as_posix())
+        self.assertFalse(Path(staging).exists())
+        self.assertEqual((self.target / "JOBX-cb.GBR").read_bytes(), b"changed gerber")
         self.assertEqual(self.transport.mock_calls, [
             call.do_info("-t job -e JobX -d STEPS_LIST", units="mm"),
             call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm"),
@@ -228,7 +257,7 @@ class OutputGerberTests(unittest.TestCase):
             call.com("output_layer_set", mirror="no", step_scale="no", angle=0, x_scale="0.9998", line_units="mm",
                      y_scale="0.9995", gscl_file="", layer="gto", comp=0, setupfile="", setupfiletmp="", polarity="positive"),
             call.com("output", x_offset=0, coordinates="absolute", break_sr="yes", override_online="yes",
-                     break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=self.target.as_posix(),
+                     break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=staging,
                      film_size_along_scan=0, y_offset=0, line_units="mm", x_anchor=0, zeroes="leading", step="pnl",
                      break_arc="no", suffix=" X-2.0Y-5.0.gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
                      scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
@@ -237,7 +266,7 @@ class OutputGerberTests(unittest.TestCase):
             call.com("output_layer_set", mirror="yes", step_scale="no", angle=90, x_scale="1.0000", line_units="mm",
                      y_scale="1.0000", gscl_file="", layer="cb", comp=0, setupfile="", setupfiletmp="", polarity="negative"),
             call.com("output", x_offset=0, coordinates="absolute", break_sr="yes", override_online="yes",
-                     break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=self.target.as_posix(),
+                     break_symbols="yes", surface_mode="contour", min_brush=25.4, dir_path=staging,
                      film_size_along_scan=0, y_offset=0, line_units="mm", x_anchor=0, zeroes="leading", step="pnl",
                      break_arc="no", suffix=".gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
                      scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
@@ -251,7 +280,8 @@ class OutputGerberTests(unittest.TestCase):
 
         def response(command, **params):
             if command == "output":
-                (self.target / ("layer" + params["suffix"])).touch()
+                for name in ("gtl", "gbl"):
+                    (Path(params["dir_path"]) / ("JOBX-" + name + params["suffix"])).write_bytes(b"gbr")
             return "0", ""
 
         self.client.com.side_effect = response
@@ -261,7 +291,7 @@ class OutputGerberTests(unittest.TestCase):
         ))
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.exported_files, ("layer X+0.0Y+2.0.gbr",))
+        self.assertEqual(result.exported_files, ("JOBX-gbl X+0.0Y+2.0.gbr", "JOBX-gtl X+0.0Y+2.0.gbr"))
         commands = [item for item in self.transport.mock_calls if item[0] == "com"]
         names = [item.args[0] for item in commands]
         self.assertEqual(names.count("output_layer_reset"), 1)
@@ -276,12 +306,13 @@ class OutputGerberTests(unittest.TestCase):
 
         def response(command, **params):
             if command == "output":
-                (self.target / ("layer" + params["suffix"].upper())).touch()
+                name = "JOBX-gto" if " X" in params["suffix"] else "JOBX-cb"
+                (Path(params["dir_path"]) / (name + params["suffix"].upper())).write_bytes(b"gbr")
             return "0", ""
 
         self.client.com.side_effect = response
-        for suffix, expected in ((" ", ("layer X-2.0Y-5.0.GBR", "layer.GBR")),
-                                 (" .art ", ("layer X-2.0Y-5.0.ART", "layer.ART"))):
+        for suffix, expected in ((" ", ("JOBX-cb.GBR", "JOBX-gto X-2.0Y-5.0.GBR")),
+                                 (" .art ", ("JOBX-cb.ART", "JOBX-gto X-2.0Y-5.0.ART"))):
             with self.subTest(suffix=suffix):
                 result = self.service.run(replace(self.request, suffix=suffix))
                 self.assertEqual(result.exported_files, expected)
@@ -328,7 +359,8 @@ class OutputGerberTests(unittest.TestCase):
                 if report_bytes is not None:
                     path.write_bytes(report_bytes)
             if command == "output":
-                (self.target / ("layer" + params["suffix"])).touch()
+                name = "JOBX-gto" if " X" in params["suffix"] else "JOBX-cb"
+                (Path(params["dir_path"]) / (name + params["suffix"])).write_bytes(b"gbr")
             return "0", "mm" if command == "get_units" else ""
 
         self.client.com.side_effect = response
@@ -351,7 +383,7 @@ class OutputGerberTests(unittest.TestCase):
         request = replace(self.request, netlist_check=True, netlist_ref_step=" before ", netlist_cur_step=" after ")
         result = self.service.run(request)
         self.assertEqual(result, OutputGerberResult(
-            True, self.target.as_posix() + "/", ("layer X-2.0Y-5.0.gbr", "layer.gbr"),
+            True, self.target.as_posix() + "/", ("JOBX-cb.gbr", "JOBX-gto X-2.0Y-5.0.gbr"),
             "GBR 导出完成（网络检测通过）", NetlistCompareReport("before", "after", raw_summary=report_text),
         ))
         path, = paths
@@ -527,7 +559,7 @@ class OutputGerberTests(unittest.TestCase):
         result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.message, "GBR 导出完成")
-        self.assertEqual(result.exported_files, ("layer X-2.0Y-5.0.gbr", "layer.gbr"))
+        self.assertEqual(result.exported_files, ("JOBX-cb.gbr", "JOBX-gto X-2.0Y-5.0.gbr"))
         self.assertIsNone(result.netlist_report)
         self.assertEqual(paths, [])
         self.assertFalse(any(item.args[0].startswith("netlist_") for item in self.client.com.call_args_list))

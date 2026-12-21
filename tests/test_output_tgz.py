@@ -16,6 +16,9 @@ class OutputTgzTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "nested" / "export"
+        temp = patch.dict(os.environ, {"TEMP": str(self.target.parent.parent)})
+        temp.start()
+        self.addCleanup(temp.stop)
         self.posix_dir = self.target.as_posix() + "/"
         self.transport = Mock()
         self.client = GenesisClient()
@@ -24,8 +27,12 @@ class OutputTgzTests(unittest.TestCase):
         self.service = OutputTgzService(self.client)
 
     def export_call(self, overwrite="yes"):
+        path = self.client.com.call_args.kwargs["path"]
+        self.assertTrue(path.endswith("/"))
+        self.assertNotEqual(path, self.posix_dir)
+        self.assertFalse(Path(path).exists())
         return call("export_job", submode="full", mode="tar_gzip", overwrite=overwrite,
-                    path=self.posix_dir, job="JobX")
+                    path=path, job="JobX")
 
     def test_default_output_root_order(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -65,7 +72,7 @@ class OutputTgzTests(unittest.TestCase):
                 return "142001", "Graphic Editor Step group required"
             if command == "export_job":
                 self.assertTrue(self.target.is_dir())
-                archive.write_bytes(b"test tgz payload")
+                (Path(params["path"]) / archive.name).write_bytes(b"test tgz payload")
             return "0", ""
 
         self.client.com.side_effect = genesis_reply
@@ -79,10 +86,29 @@ class OutputTgzTests(unittest.TestCase):
     def test_optional_save_and_overwrite_with_no_reported_archive(self):
         self.client.com.return_value = ("0", "")
         result = self.service.run(OutputTgzRequest("JobX", str(self.target), overwrite=False, save_before_export=True))
-        self.assertEqual(result, OutputTgzResult(True, self.posix_dir, self.posix_dir + "JobX.tgz", 0, "TGZ 导出完成"))
+        self.assertFalse(result.ok)
+        self.assertIn("JobX.tgz".lower(), result.message)
+        self.assertEqual((result.output_file, result.file_size_bytes), ("", 0))
         self.assertEqual(self.client.com.call_args_list, [
             call("save_job", job="JobX", override="no"), self.export_call(overwrite="no"),
         ])
+
+    def test_old_empty_and_wrong_archive_cannot_count_as_export(self):
+        self.target.mkdir(parents=True)
+        old = self.target / "jobx.tgz"
+        old.write_bytes(b"old")
+
+        def reply(command, **params):
+            if command == "export_job" and name:
+                (Path(params["path"]) / name).write_bytes(payload)
+            return "0", ""
+
+        self.client.com.side_effect = reply
+        for name, payload in (("", b""), ("JobX.tgz", b""), ("JobY.tgz", b"other")):
+            with self.subTest(name=name):
+                result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
+                self.assertFalse(result.ok)
+                self.assertEqual(old.read_bytes(), b"old")
 
     def test_staged_tgz_reports_the_delivered_filename_and_size(self):
         job = "2S43556A0"

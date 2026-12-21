@@ -28,10 +28,11 @@ _STANDARDS = (
 _BOUNDS = (0, 0, 240, 635)
 _RESTORE_EDITOR_CALLS = [
     call("cur_atr_reset"), call("affected_layer", affected="no", mode="all"),
+    call("clear_layers"),
     call("display_layer", name="gko", display="yes", number=1), call("work_layer", name="gko"),
     call("affected_layer", affected="yes", mode="single", name="b"),
     call("affected_layer", affected="yes", mode="single", name="T"),
-    call("units", type="inch"),
+    call("units", type="inch"), call("get_units"),
 ]
 
 
@@ -42,7 +43,8 @@ def profile(bounds=_BOUNDS):
 
 class TargetTests(unittest.TestCase):
     def test_matches_all_standard_names_with_matrix_case_and_f01_priority(self):
-        layers = [LayerMeta("pth", layer_type="drill"), *(LayerMeta(name) for name in reversed(_NAMES))]
+        layers = [LayerMeta("pth", layer_type="drill"), *(LayerMeta(name) for name in reversed(_NAMES[1:])),
+                  LayerMeta("F01", layer_type="drill")]
         targets = resolve_targets(layers)
         self.assertEqual(tuple(target.layer_name for target in targets), _NAMES)
         self.assertTrue(all(target.exists for target in targets))
@@ -60,6 +62,15 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(tuple((t.layer_name, t.exists) for t in targets[1:3]), (("t", False), ("b", False)))
         self.assertNotIn("gtl", {t.layer_name for t in targets})
         self.assertNotIn("gbl", {t.layer_name for t in targets})
+
+    def test_drill_layer_cannot_double_as_any_other_standard_role(self):
+        for name in _NAMES[1:]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                resolve_targets([LayerMeta(name, layer_type=" Drill "), LayerMeta("pth", layer_type="drill")])
+
+    def test_duplicate_names_cannot_hide_a_conflict(self):
+        with self.assertRaisesRegex(ValueError, "同名"):
+            resolve_targets([LayerMeta("F01", layer_type="signal"), LayerMeta("f01", layer_type="drill")])
 
 
 class GeometryTests(unittest.TestCase):
@@ -131,6 +142,8 @@ class AddMarkSmtTests(unittest.TestCase):
         self.service = AddMarkSmtService(self.client)
         self.request = AddMarkSmtRequest("board", "set")
         self.names = _NAMES
+        self.units = "inch"
+        self.matrix = None
         self.profile = profile()
         self.calls = Mock()
         self.calls.resolve_context.return_value = ("board", "set")
@@ -146,16 +159,20 @@ class AddMarkSmtTests(unittest.TestCase):
     def read_info(self, args, *, units):
         self.assertEqual(units, "mm")
         if args == "-t matrix -e board/matrix -d ROW -p name+context+layer_type+side":
-            return {"gROWname": list(self.names)}
+            if self.matrix is not None:
+                return self.matrix
+            return {"gROWname": list(self.names),
+                    "gROWlayer_type": ["drill" if name == "F01" else "document" for name in self.names]}
         if args in tuple(f"-t step -e board/{step} -d PROF_LIMITS"
                          for step in ("set", "pnl", "set-1", "array", "offset")):
             return self.profile
         self.fail(f"意外的 INFO 查询：{args}")
 
-    @staticmethod
-    def com_reply(command, **params):
+    def com_reply(self, command, **params):
+        if command == "units":
+            self.units = params["type"]
         return "0", {
-            "get_units": "inch", "open_entity": "12", "get_work_layer": "gko", "get_affect_layer": "b T",
+            "get_units": self.units, "open_entity": "12", "get_work_layer": "gko", "get_affect_layer": "b T",
         }.get(command, "")
 
     def test_load_context_fills_steps_and_switches_step(self):
@@ -214,6 +231,107 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual(result.skipped_layers, ("f01", "t", "b", "ct", "cb", "ym-1", "ym-2", "gko", "mk"))
         self.calls.com.assert_not_called()
 
+    def test_conflicts_block_every_layer_even_with_another_valid_drill(self):
+        for names, types, conflict in (
+            (["F01", "pth", "t"], ["signal", "drill", "signal"], "F01"),
+            (["f01", "t"], ["document", "signal"], "f01"),
+            (["mk", "pth", "t"], ["drill", "drill", "signal"], "mk"),
+            (["f01", "MK"], ["drill", "drill"], "MK"),
+            (["pth", "ct", "t"], ["drill", "drill", "signal"], "ct"),
+        ):
+            with self.subTest(names=names), patch("xytd_cam.modules.add_mark_smt.logger"):
+                self.matrix = {"gROWname": names, "gROWlayer_type": types}
+                context = self.service.load_context()
+                self.assertFalse(context.ready)
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message, context.error_message)
+                self.assertIn(conflict, result.message)
+                self.assertIn("drill", result.message)
+                self.assertEqual((result.total_features, result.written_layers), (0, ()))
+        self.calls.com.assert_not_called()
+
+    def test_valid_fallback_drill_writes_only_four_holes_and_outline_keeps_both_sets(self):
+        self.matrix = {"gROWname": ["pth", "npth", "mk"], "gROWlayer_type": ["Drill", "drill", "document"]}
+        result = self.service.run(replace(self.request, edge_side="top_bottom"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.written_layers, result.total_features), (("pth", "mk"), 12))
+        pads = [(c.kwargs["symbol"], c.kwargs["x"], c.kwargs["y"]) for c in self.calls.com.call_args_list
+                if c.args[0] == "add_pad"]
+        smt = [("r2000", "2.5", "2.5"), ("r2000", "2.5", "632.5"),
+               ("r2000", "237.5", "632.5"), ("r2000", "237.5", "2.5")]
+        self.assertEqual(pads, smt * 2 + [("r1000", "7.5", "2.5"), ("r1000", "7.5", "632.5"),
+                                          ("r1000", "232.5", "632.5"), ("r1000", "227.5", "2.5")])
+
+    def test_missing_ambiguous_or_unreadable_layer_types_never_open_step(self):
+        for matrix in (
+            {"gROWname": ["f01", "t"]},
+            {"gROWname": ["f01", "t"], "gROWlayer_type": ["drill"]},
+            {"gROWname": ["f01", "t"], "gROWlayer_type": ["", "signal"]},
+            {"gROWname": ["f01", "t"], "gROWlayer_type": ["drill", " "]},
+            {"gROWname": ["other", "pth"], "gROWlayer_type": ["", "drill"]},
+            {"gROWname": ["F01", "f01"], "gROWlayer_type": ["drill", "signal"]},
+        ):
+            with self.subTest(matrix=matrix):
+                self.matrix = matrix
+                with patch("xytd_cam.modules.add_mark_smt.logger"):
+                    context = self.service.load_context()
+                self.assertFalse(context.ready)
+                self.assertTrue(context.error_message)
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message, context.error_message)
+                self.assertEqual(result.total_features, 0)
+        self.calls.com.assert_not_called()
+
+    def test_drill_target_change_during_step_open_stops_before_writes(self):
+        self.matrix = {"gROWname": ["pth", "npth", "t"], "gROWlayer_type": ["drill", "drill", "signal"]}
+
+        def switch_drill(command, **params):
+            if command == "open_entity":
+                self.matrix["gROWlayer_type"][0] = "document"
+            return self.com_reply(command, **params)
+
+        self.calls.com.side_effect = switch_drill
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("变化", result.message)
+        self.assertEqual(result.total_features, 0)
+        self.assertEqual(self.calls.com.call_args_list, [call("open_entity", name="set", type="step",
+                                                              iconic="no", job="board")])
+
+    def test_conflict_after_a_valid_preview_blocks_all_layers(self):
+        self.assertTrue(self.service.load_context().ready)
+        self.matrix = {"gROWname": ["f01", "t", "mk"], "gROWlayer_type": ["drill", "signal", "drill"]}
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("mk", result.message)
+        self.calls.com.assert_not_called()
+
+    def test_missing_drill_is_still_skipped_when_no_conflict_exists(self):
+        self.names = ("gko",)
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.written_layers, result.total_features), (("gko",), 8))
+        self.assertIn("f01", result.skipped_layers)
+
+    def test_unconfirmed_units_or_snapshot_cannot_write_any_layer(self):
+        for failed in ("get_units", "units", "get_work_layer", "get_affect_layer", "get_disp_layers"):
+            def fail(command, **params):
+                if command == failed:
+                    return ("0", "") if command == "units" else ("1", "failed")
+                return self.com_reply(command, **params)
+
+            with self.subTest(failed=failed), patch("xytd_cam.modules.add_mark_smt.logger"):
+                self.calls.com.reset_mock()
+                self.calls.com.side_effect = fail
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.total_features, 0)
+                self.assertEqual(self.units, "inch")
+                self.assertFalse(any(c.args[0] in ("clear_layers", "add_pad", "add_text")
+                                     for c in self.calls.com.call_args_list))
+
     def test_resolve_context_and_info_errors_return_context(self):
         self.calls.resolve_context.side_effect = RuntimeError("当前没有打开 Step")
         with self.assertLogs("xytd_cam.modules.add_mark_smt", "ERROR"):
@@ -238,6 +356,7 @@ class AddMarkSmtTests(unittest.TestCase):
             call("open_entity", name="set", type="step", iconic="no", job="board"),
             call("get_units"),
             call("units", type="mm"),
+            call("get_units"),
             call("get_work_layer"),
             call("get_affect_layer"),
             call("get_disp_layers"),
@@ -290,7 +409,9 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual(result.skipped_layers, ("b", "cb", "ym-2", "gko"))
         self.assertEqual(result.total_features, 44)
         self.assertEqual((result.corners[0].smt_x, result.corners[0].smt_y), (-7.5, 22.5))
-        self.assertEqual(self.calls.do_info.call_count, 4)
+        self.assertEqual(self.calls.do_info.call_count, 5)
+        self.assertEqual(self.calls.do_info.call_args_list[-1],
+                         call("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"))
         texts = [item.kwargs for item in self.calls.com.call_args_list if item.args[0] == "add_text"]
         self.assertEqual([text["angle"] for text in texts], [90, 0] * 4)
 
@@ -337,4 +458,19 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
         for message in ("收尾失败", "无法重置属性", "无法恢复单位", "共 84 个图元"):
             self.assertIn(message, result.message)
-        self.assertEqual(self.calls.com.call_args_list[-len(_RESTORE_EDITOR_CALLS):], _RESTORE_EDITOR_CALLS)
+        expected = _RESTORE_EDITOR_CALLS[:-1]  # 恢复命令已明确失败，无需回读。
+        self.assertEqual(self.calls.com.call_args_list[-len(expected):], expected)
+
+    def test_ignored_unit_restore_keeps_confirmed_counts_without_success(self):
+        def ignore_restore(command, **params):
+            if command == "units" and params["type"] == "inch":
+                return "0", ""
+            return self.com_reply(command, **params)
+
+        self.calls.com.side_effect = ignore_restore
+        with self.assertLogs("xytd_cam", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("恢复 Genesis 单位", result.message)
+        self.assertEqual((result.written_layers, result.total_features), (_NAMES, 84))
+        self.assertEqual(self.calls.com.call_args_list[-2:], [call("units", type="inch"), call("get_units")])
