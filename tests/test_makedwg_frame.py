@@ -93,6 +93,15 @@ class FramePrefsTests(unittest.TestCase):
                 self.assertEqual({key: data[key] for key in other}, other)
                 self.assertIn("设计 更改", path.read_text(encoding="utf-8"))
                 self.assertEqual(list(path.parent.iterdir()), [path])
+                # 图框填充率默认 0.86，可持久化自定义值；非法值回退默认
+                saved_ratio = frame.save_makedwg_frame_config(MakeDwgFrameConfig(max_fill_ratio=0.72))
+                self.assertEqual(saved_ratio.max_fill_ratio, 0.72)
+                self.assertEqual(frame.load_makedwg_frame_config().max_fill_ratio, 0.72)
+                for invalid in (0.0, -0.5, 1.5, float("nan"), "0.9", True):
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    data["makedwg_frame"]["max_fill_ratio"] = invalid
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    self.assertEqual(frame.load_makedwg_frame_config().max_fill_ratio, 0.86)
                 path.write_text("{", encoding="utf-8")
                 self.assertEqual(frame.load_makedwg_frame_config(), frame.DEFAULT_FRAME_CONFIG)
 
@@ -140,11 +149,20 @@ class FrameGeometryTests(unittest.TestCase):
                 self.assertTrue(left < x0 <= x1 < right and bottom < y0 <= y1 < top)
                 fill = max((x1 - x0) / (right - left), (y1 - y0) / (top - bottom))
                 self.assertLessEqual(fill, 0.86 + 1e-10)
-                if placement.scale > 0.20:
+                if placement.scale > 0.01:
                     self.assertAlmostEqual(fill, 0.86)
                 self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale, 1189)
                 self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale, 841)
-        self.assertEqual(frame.compute_frame_placement((0, 0, 50, 50)).scale, 0.20)
+        self.assertAlmostEqual(
+            frame.compute_frame_placement((0, 0, 50, 50)).scale, 50 / (582 * 0.86), places=9)
+
+    def test_small_layout_shrinks_frame_below_old_floor_to_follow_content(self):
+        placement = frame.compute_frame_placement((0, 0, 82.2, 75.6))
+        self.assertAlmostEqual(placement.scale, 75.6 / (582 * 0.86), places=9)
+        x0, y0, x1, y1 = placement.outer_bounds
+        self.assertAlmostEqual(x1 - x0, 1189 * placement.scale, places=6)
+        self.assertAlmostEqual(y1 - y0, 841 * placement.scale, places=6)
+        self.assertLess(x1 - x0, 1189 * 0.20)  # 不再被旧的 0.20 最小缩放锁死
 
     def test_dxf_r12_entities_are_ascii_lines_on_target_layer(self):
         segments = ((-0.25, 5.0, 0.25, 5.0), (0.25, 5.0, 0.25, 7.0))

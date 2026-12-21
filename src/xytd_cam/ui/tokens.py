@@ -198,7 +198,7 @@ MODULE_VERSIONS = {
     "analyze_width_spacing": "V1.0",
     "delete_plus_layers": "V1.0",
     "copy_edit": "V1.0",
-    "makedwg": "V1.13",
+    "makedwg": "V1.26",
     "output_tgz": "V1.7",
     "output_dxf": "V1.14",
     "output_gerber": "V2.4",

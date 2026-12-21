@@ -43,6 +43,7 @@ class RpcCodecTests(unittest.TestCase):
                                           job=job, step=step, size_mm="0.064", span_mm="0.064")
         width_place = dto.LineCheckPlace("r99.611", "gtl", "9.0160", "16.3340",
                                         job=job, step=step, size_mm="2.530", span_mm="10.0000")
+        preview_cell = dto.MakeDwgPreviewCell("gtl", 0.0, 0.0, 100.0, 55.0, True, False, "线路层")
 
         samples = (
             layer,
@@ -50,6 +51,11 @@ class RpcCodecTests(unittest.TestCase):
             dto.MakeDwgFrameConfig(drawer="王工程师"),
             dto.MakeDwgRequest(job, step, ("ct",)),
             dto.MakeDwgResult(True, "pnl-dwg", ("ct",), frame_applied=True, frame_scale=0.234567),
+            preview_cell,
+            dto.MakeDwgLayoutPreview(True, (preview_cell,), 100.0, 55.0, 80.0, 40.0, 90, 1, 1, "预览完成",
+                                     frame_applied=True, frame_scale=0.4567, frame_outer_width=542.7,
+                                     frame_outer_height=383.9,
+                                     frame_segments=((0.0, 0.0, 10.0, 5.0), (10.0, 5.0, 0.0, 0.0))),
             dto.MakeDwgExportRequest(job, step, "pnl-dwg", directory), dto.MakeDwgExportResult(True, directory),
             pair, dto.FengbianContext(job, step, "2l", "封边", (pair,)),
             dto.FengbianRequest(job, step, "4l"), dto.FengbianResult(True, "4l", ("ct-pnl",)),
@@ -126,6 +132,20 @@ class RpcCodecTests(unittest.TestCase):
         self.assertEqual(decode_value(data), old_export)
         self.assertEqual(decode_value({"__dc__": "MakeDwgResult", "fields": {"ok": True}}),
                          dto.MakeDwgResult(True))
+        tuned = dto.MakeDwgRequest("job", "edit", ("ct",), False, None, 8.0, 15.0, 4, 90, False, "y_mirror")
+        wire = encode_request("makedwg", "run", (tuned,))
+        self.assertEqual(decode_request(wire), ("makedwg", "run", (tuned,), {}))
+        wire = encode_request("makedwg", "preview_layout", (tuned,))
+        self.assertEqual(decode_request(wire), ("makedwg", "preview_layout", (tuned,), {}))
+        legacy_wire = encode_value(tuned)
+        del legacy_wire["fields"]["col_gap_mm"]
+        del legacy_wire["fields"]["row_gap_mm"]
+        del legacy_wire["fields"]["max_cols"]
+        del legacy_wire["fields"]["rotation_deg"]
+        del legacy_wire["fields"]["clip_outside"]
+        del legacy_wire["fields"]["mirror_mode"]
+        self.assertEqual(decode_value(legacy_wire),
+                         dto.MakeDwgRequest("job", "edit", ("ct",), False, None))
 
     def test_request_envelope_and_nested_containers_preserve_exact_types(self):
         values = (None, True, False, 1, 0, 2.5, ["文字", (False, 0)], {"k": (1, True)})

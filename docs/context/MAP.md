@@ -47,6 +47,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 - **安装配置** 位于 `<安装目录>/install_config.json`，记录安装关联和 Step 命名预设。安装路径默认优先 `D:/XYTD_CAM`，无 D 盘时用 `C:/XYTD_CAM`。先核对目录用途，避免与源码仓库混用。
 - **Step 命名** [读取逻辑](../../src/xytd_cam/core/step_naming.py) 优先使用用户偏好的 `step_naming`，缺失或不可用时读取安装预设。偏好路径优先取 `XYTD_THEME_PREFS_PATH`，通常为 `%APPDATA%/XYTD_CAM/dock_prefs.json`，无 AppData 配置时回退到用户主目录下的 `.xytd_cam_dock.json`。
+- **单体图配置**　2026-12-21，图框字段及填充率使用同一偏好文件的 `makedwg_frame`。其余排版参数按料号和 Step 在工作台会话内恢复。见[排版与预览](../../specs/makedwg.md#排版与预览)。
 - **别名与偏好保存**　2026-12-21，显式别名优先于其他角色的内置回退，禁止保存跨角色重名。先找精确名，再按能匹配该变体的最长别名区分角色。历史配置若有重复显式别名，应先改正。主题、侧栏与 Step 映射共用支持 UTF-8 BOM 的读取及临时文件替换，只合并各自的变更。解析失败时保留原文件。见[偏好与角色测试](../../tests/test_step_naming.py)。
 - **应用日志** [logging_utils.py](../../src/xytd_cam/core/logging_utils.py) 优先取 `XYTD_LOG_DIR`，否则在可执行文件目录或源码仓库根目录的 `logs/` 下写入 `xytd_cam_YYYYMMDD.log`。独立开发 Runner 默认写到 `dist/XYTD_Runner/logs/`。
 - **Genesis 日志** [活动上下文](../../src/xytd_cam/core/genesis_client.py) 查找 `log-genflex*`，常见目录为 `C:/tmp`。采集器候选目录见 [recorder.py](../../src/xytd_cam/modules/recorder.py)。宿主日志位置示例为 `<Genesis 根目录>/logs/GFX.*`。

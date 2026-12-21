@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 import os
 import sys
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QSizePolicy,
+    QSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -24,7 +29,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.core.export_sorter import load_remembered_job_dir
 from xytd_cam.core.makedwg_frame import (
-    DEFAULT_FRAME_CONFIG,
+    DEFAULT_FRAME_CONFIG, FILL_RATIO_MAX, FILL_RATIO_MIN,
     load_makedwg_frame_config,
     save_makedwg_frame_config,
 )
@@ -33,6 +38,7 @@ from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
     LayerSelectRow,
+    SegmentedControl,
     ToggleOptionRow,
     make_layer_type_badge,
     progress_key,
@@ -45,11 +51,12 @@ from .contracts import (
     MakeDwgExportRequest,
     MakeDwgExportResult,
     MakeDwgFrameConfig,
+    MakeDwgLayoutPreview,
     MakeDwgRequest,
     MakeDwgResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import APP_TITLE_MAKEDWG, COLORS, SPACING, module_version
+from .tokens import APP_TITLE_MAKEDWG, COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app, make_vector_icon
 
 __all__ = [
@@ -57,10 +64,387 @@ __all__ = [
     "MakeDwgContext",
     "MakeDwgFrameConfig",
     "MakeDwgFrameDialog",
+    "MakeDwgLayoutPreviewDialog",
     "MakeDwgRequest",
     "MakeDwgResult",
     "MakeDwgWindow",
 ]
+
+
+@dataclass(frozen=True)
+class _LayoutOptions:
+    col_gap_mm: float = 0.0
+    row_gap_mm: float = 0.0
+    max_cols: int = 0
+    rotation_deg: int = -1
+    clip_outside: bool = True
+    mirror_mode: str = "mirror"
+
+
+def _layout_field_box(parent: QWidget, label_text: str, field: QWidget, tooltip: str) -> QWidget:
+    box = QWidget(parent)
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(SPACING.xs)
+    label = QLabel(label_text, box)
+    label.setProperty("role", "secondary")
+    label.setToolTip(tooltip)
+    field.setToolTip(tooltip)
+    layout.addWidget(label)
+    layout.addWidget(field)
+    return box
+
+
+_ROTATION_CHOICES = (
+    ("自动", -1),
+    ("0°", 0),
+    ("90°", 90),
+    ("180°", 180),
+    ("270°", 270),
+)
+
+
+def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str) -> str:
+    return (
+        f"共 {len(preview.cells)} 层 · {preview.columns} 列 × {preview.rows} 行"
+        f" · 旋转 {preview.rotation_deg}° · {job.upper()} / {step}"
+    )
+
+
+def _layout_summary_details(preview):
+    text = f"预计排版 {preview.width:g} × {preview.height:g} mm"
+    if preview.frame_applied:
+        text += (f"  ·  图框 {preview.frame_outer_width:.1f} × {preview.frame_outer_height:.1f} mm"
+                 f"  ·  缩放 {preview.frame_scale:.3f}")
+    return text + "\n" + preview.message
+
+
+def _outline_point(preview, cell, x, y):
+    if cell.mirrored:
+        if preview.mirror_mode == "y_mirror":
+            x = 1 - x
+        else:
+            y = 1 - y
+    for _ in range(preview.rotation_deg // 90):
+        x, y = y, 1 - x
+    return QPointF(x, y)
+
+
+class _LayoutPreviewCanvas(QWidget):
+    """排板预览画布：按毫米坐标等比绘制每个单体图单元与外形参考框。"""
+
+    def __init__(
+        self,
+        preview: Optional[MakeDwgLayoutPreview] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._preview = preview
+        self._message = "" if preview is not None else "正在计算排板预览…"
+        self.setMinimumSize(360, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_preview(self, preview: MakeDwgLayoutPreview) -> None:
+        self._preview = preview
+        self._message = ""
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        card = QRectF(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5))
+        painter.setPen(QPen(QColor(COLORS.border), 1.0))
+        painter.setBrush(QColor(COLORS.bg_surface))
+        painter.drawRoundedRect(card, float(RADII.card), float(RADII.card))
+        preview = self._preview
+        if preview is None or not preview.cells or preview.width <= 0 or preview.height <= 0:
+            painter.setPen(QColor(COLORS.text_muted))
+            painter.drawText(
+                card.adjusted(SPACING.lg, SPACING.lg, -SPACING.lg, -SPACING.lg),
+                Qt.AlignCenter | Qt.TextWordWrap,
+                self._message or "没有可预览的图层",
+            )
+            painter.end()
+            return
+        pad = SPACING.lg
+        avail_w = max(1.0, w - pad * 2.0)
+        avail_h = max(1.0, h - pad * 2.0)
+        xs = [cell.x for cell in preview.cells] + [cell.x + cell.width for cell in preview.cells]
+        ys = [cell.y for cell in preview.cells] + [cell.y + cell.height for cell in preview.cells]
+        if preview.frame_applied:
+            for x1, y1, x2, y2 in preview.frame_segments:
+                xs.extend((x1, x2))
+                ys.extend((y1, y2))
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        span_w = max(1e-6, max_x - min_x)
+        span_h = max(1e-6, max_y - min_y)
+        scale = min(avail_w / span_w, avail_h / span_h)
+        origin_x = (w - span_w * scale) / 2.0 - min_x * scale
+        origin_y = (h - span_h * scale) / 2.0 - min_y * scale
+        if preview.frame_applied and preview.frame_segments:
+            painter.setPen(QPen(QColor(COLORS.text_secondary), 1.0))
+            painter.setBrush(Qt.NoBrush)
+            for x1, y1, x2, y2 in preview.frame_segments:
+                painter.drawLine(
+                    QPointF(origin_x + x1 * scale, origin_y + y1 * scale),
+                    QPointF(origin_x + x2 * scale, origin_y + y2 * scale),
+                )
+        font = QFont(FONTS.ui)
+        font.setPixelSize(FONTS.small_size)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        for cell in preview.cells:
+            rect = QRectF(
+                origin_x + cell.x * scale,
+                origin_y + cell.y * scale,
+                max(2.0, cell.width * scale),
+                max(2.0, cell.height * scale),
+            )
+            painter.setPen(QPen(QColor(COLORS.border_brand), 1.2))
+            painter.setBrush(QColor(COLORS.bg_selected if cell.mirrored else COLORS.bg_hover))
+            painter.drawRoundedRect(rect, RADII.badge, RADII.badge)
+            if preview.outline_width and preview.outline_height:
+                painter.setPen(QPen(QColor(COLORS.brand_fg), 1.0, Qt.DashLine))
+                painter.setBrush(Qt.NoBrush)
+                inner = QRectF(rect.x() + cell.outline_x * scale, rect.y() + cell.outline_y * scale,
+                               preview.outline_width * scale, preview.outline_height * scale)
+                if preview.outline_segments:
+                    def point(x, y):
+                        p = _outline_point(preview, cell, x, y)
+                        return QPointF(inner.x() + p.x() * inner.width(), inner.y() + p.y() * inner.height())
+
+                    for x1, y1, x2, y2 in preview.outline_segments:
+                        painter.drawLine(point(x1, y1), point(x2, y2))
+                else:
+                    painter.drawRect(inner)
+            if rect.width() >= 26.0 and rect.height() >= 16.0:
+                label_rect = rect.adjusted(SPACING.xs, 0, -SPACING.xs, 0)
+                label = metrics.elidedText(cell.name, Qt.ElideRight, max(1, int(label_rect.width())))
+                painter.setPen(QColor(COLORS.text_primary))
+                painter.drawText(label_rect, Qt.AlignCenter, label)
+        painter.end()
+
+
+class MakeDwgLayoutPreviewDialog(BaseToolDialog):
+    """排板预览弹窗：生成前核对排布，可直接调整间距/列数/角度并重新预览。"""
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        preview: MakeDwgLayoutPreview,
+        request: MakeDwgRequest,
+        preview_fn: Callable[[MakeDwgRequest], MakeDwgLayoutPreview],
+    ) -> None:
+        self._app = ensure_qt_app()
+        super().__init__("排版预览", parent, version=module_version("makedwg"))
+        self._base_request = request
+        self.preview_request = request
+        self._preview_fn = preview_fn
+        self._preview_busy = False
+        self._frame_ratio_enabled = bool(
+            request.add_frame
+            and (request.frame_config or load_makedwg_frame_config()).enabled
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.sm)
+
+        self.summary_label = QLabel(_layout_summary_title(preview, request.job, request.step), self)
+        self.summary_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.summary_label.setToolTip(self.summary_label.text())
+        root.addWidget(self.summary_label)
+        self.canvas = _LayoutPreviewCanvas(preview, self)
+        root.addWidget(self.canvas, 1)
+
+        self.details_label = QLabel(_layout_summary_details(preview), self)
+        self.details_label.setProperty("role", "secondary")
+        self.details_label.setWordWrap(True)
+        root.addWidget(self.details_label)
+
+        root.addWidget(self._build_params_card(request))
+
+        footer = self._build_footer(
+            "应用并关闭", cancel_text="取消", on_ok=self._on_apply, on_cancel=self.reject,
+        )
+        root.addLayout(footer)
+
+        for widget in (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.fill_ratio_spin):
+            widget.valueChanged.connect(self._on_param_changed)
+        self.rotation_combo.currentIndexChanged.connect(self._on_param_changed)
+        self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self.reject)
+        self.finalize_window(860, 700, min_w=680, min_h=560)
+
+    def _build_params_card(self, request: MakeDwgRequest) -> QFrame:
+        card = QFrame(self)
+        card.setProperty("card", True)
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        outer.setSpacing(SPACING.xs)
+
+        head = QHBoxLayout()
+        self.clip_toggle = ToggleOptionRow(
+            "裁剪外形以外图元", checked=request.clip_outside, parent=card,
+            tooltip="仅裁剪临时副本。如需保留板外补强或定位标记，请关闭。",
+            on_change=self._on_param_changed,
+        )
+        self.mirror = SegmentedControl((("原方向", "mirror"), ("左右翻转", "y_mirror")), card)
+        self.mirror.setToolTip("底层先镜像再旋转。原方向使用 mirror，左右翻转使用 y_mirror。")
+        self.mirror.setCurrentIndex(int(request.mirror_mode == "y_mirror"), animate=False)
+        self.mirror.changed.connect(self._on_param_changed)
+        head.addWidget(self.clip_toggle, 1)
+        head.addWidget(QLabel("底层镜像", card))
+        head.addWidget(self.mirror)
+        outer.addLayout(head)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING.sm)
+
+        self.col_gap_spin = QDoubleSpinBox(card)
+        self.col_gap_spin.setDecimals(1)
+        self.col_gap_spin.setRange(0.0, 500.0)
+        self.col_gap_spin.setSingleStep(1.0)
+        self.col_gap_spin.setSuffix(" mm")
+        self.col_gap_spin.setSpecialValueText("自动")
+        self.col_gap_spin.setValue(max(0.0, float(request.col_gap_mm)))
+
+        self.row_gap_spin = QDoubleSpinBox(card)
+        self.row_gap_spin.setDecimals(1)
+        self.row_gap_spin.setRange(0.0, 500.0)
+        self.row_gap_spin.setSingleStep(1.0)
+        self.row_gap_spin.setSuffix(" mm")
+        self.row_gap_spin.setSpecialValueText("自动")
+        self.row_gap_spin.setValue(max(0.0, float(request.row_gap_mm)))
+
+        self.max_cols_spin = QSpinBox(card)
+        self.max_cols_spin.setRange(0, 50)
+        self.max_cols_spin.setSpecialValueText("自动")
+        self.max_cols_spin.setValue(max(0, int(request.max_cols)))
+
+        self.rotation_combo = QComboBox(card)
+        for label, angle in _ROTATION_CHOICES:
+            self.rotation_combo.addItem(label, angle)
+        rotation_index = self.rotation_combo.findData(int(request.rotation_deg))
+        self.rotation_combo.setCurrentIndex(rotation_index if rotation_index >= 0 else 0)
+
+        row.addWidget(_layout_field_box(
+            card, "列间距", self.col_gap_spin, "相邻两列之间的水平间距（mm）；自动 = 按板宽与列数自适应",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "行间距", self.row_gap_spin, "相邻两行之间的垂直间距（mm）；自动 = 按板高与行数自适应",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "列数", self.max_cols_spin, "每行最多排列的列数；自动 = 从 1 到总层数中择优",
+        ), 1)
+        row.addWidget(_layout_field_box(
+            card, "旋转角度", self.rotation_combo, "单体图整体旋转角度；自动 = 外形高大于宽时旋转 90°，否则不旋转",
+        ), 1)
+        self.fill_ratio_spin = QDoubleSpinBox(card)
+        self.fill_ratio_spin.setDecimals(2)
+        self.fill_ratio_spin.setRange(FILL_RATIO_MIN, FILL_RATIO_MAX)
+        self.fill_ratio_spin.setSingleStep(0.01)
+        base_config = request.frame_config or load_makedwg_frame_config()
+        self.fill_ratio_spin.setValue(float(base_config.max_fill_ratio))
+        ratio_tip = "标准图框填充率，默认 0.86；数值越大图框越贴近图形、留白越少，可调范围 0.30~1.00"
+        if not self._frame_ratio_enabled:
+            ratio_tip += "；未勾选「添加标准图框」或图框已关闭，暂不生效"
+        self.fill_ratio_spin.setEnabled(self._frame_ratio_enabled)
+        row.addWidget(_layout_field_box(card, "图框填充率", self.fill_ratio_spin, ratio_tip), 1)
+        outer.addLayout(row)
+        tools = QHBoxLayout()
+        legend = QLabel("加深底色表示底层，虚线表示外形参考", card)
+        legend.setProperty("role", "muted")
+        tools.addWidget(legend, 1)
+        self.reset_btn = QPushButton("恢复自动排版", card)
+        self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
+        self.reset_btn.clicked.connect(self._reset_layout)
+        self.btn_refresh_preview = QPushButton("重新预览", card)
+        self.btn_refresh_preview.clicked.connect(self._on_refresh_preview)
+        for btn in (self.reset_btn, self.btn_refresh_preview):
+            btn.setProperty("variant", "ghost")
+            btn.setAutoDefault(False)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            tools.addWidget(btn)
+        outer.addLayout(tools)
+        return card
+
+    def _reset_layout(self):
+        for spin in (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin):
+            spin.setValue(0)
+        self.rotation_combo.setCurrentIndex(0)
+
+    def layout_options(self):
+        return _LayoutOptions(self.col_gap_spin.value(), self.row_gap_spin.value(), self.max_cols_spin.value(),
+                              self.rotation_combo.currentData(), self.clip_toggle.is_checked(), self.mirror.currentData())
+
+    def _build_request(self):
+        request = replace(self._base_request, **asdict(self.layout_options()))
+        if self._frame_ratio_enabled:
+            config = request.frame_config or load_makedwg_frame_config()
+            request = replace(request, frame_config=replace(config, max_fill_ratio=self.fill_ratio_spin.value()))
+        return request
+
+    def _set_preview_busy(self, busy: bool) -> None:
+        self._preview_busy = busy
+        self.set_busy_controls(
+            busy,
+            self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.rotation_combo,
+            self.clip_toggle, self.mirror, self.reset_btn, self.btn_refresh_preview, self.btn_ok, self.btn_cancel,
+        )
+        self.fill_ratio_spin.setEnabled(not busy and self._frame_ratio_enabled)
+        self.btn_refresh_preview.setText("更新中…" if busy else "重新预览")
+        if busy:
+            self.status_label.setText("正在重新计算排板预览…")
+
+    def _on_param_changed(self, *_args) -> None:
+        if self._preview_busy or self._pending_tasks > 0:
+            return
+        if self._build_request() != self.preview_request:
+            self.status_label.setText("参数已修改，应用前会重新预览")
+        else:
+            self.status_label.clear()
+
+    def _on_refresh_preview(self) -> None:
+        self._refresh_preview(close_after=False)
+
+    def _refresh_preview(self, *, close_after: bool = False) -> None:
+        if self._preview_busy or self._pending_tasks > 0 or self._closed:
+            return
+        request = self._build_request()
+        self._set_preview_busy(True)
+
+        def _on_ok(result: MakeDwgLayoutPreview) -> None:
+            self._set_preview_busy(False)
+            if not result.ok:
+                self.status_label.setText(result.message or "排版预览失败")
+                return
+            self.preview_request = request
+            self.canvas.set_preview(result)
+            self.summary_label.setText(_layout_summary_title(result, request.job, request.step))
+            self.summary_label.setToolTip(self.summary_label.text())
+            self.details_label.setText(_layout_summary_details(result))
+            self.status_label.setText("预览已更新")
+            if close_after:
+                self.accept()
+
+        def _on_err(exc: Exception) -> None:
+            self._set_preview_busy(False)
+            self.status_label.setText(f"排版预览失败：{exc}")
+
+        self.run_async(
+            lambda: self._preview_fn(request), on_success=_on_ok, on_error=_on_err,
+        )
+
+    def _on_apply(self) -> None:
+        if self._preview_busy or self._pending_tasks > 0 or self._closed:
+            return
+        if self._build_request() != self.preview_request:
+            self._refresh_preview(close_after=True)
+            return
+        self.accept()
+
 
 
 class MakeDwgFrameDialog(BaseToolDialog):
@@ -169,8 +553,8 @@ class MakeDwgFrameDialog(BaseToolDialog):
         self._load_values(DEFAULT_FRAME_CONFIG)
 
     def _on_save(self) -> None:
-        draft = MakeDwgFrameConfig(
-            enabled=self._initial.enabled,
+        draft = replace(
+            self._initial,
             drawer=self._inputs["drawer"].text(),
             reviewer=self._inputs["reviewer"].text(),
             qae=self._inputs["qae"].text(),
@@ -224,6 +608,10 @@ class _DwgProgress:
     output_dir: str
     auto_sort: bool
     frame_config: MakeDwgFrameConfig
+    options: _LayoutOptions
+    generated_options: _LayoutOptions
+    canvas_digest: str
+    frame_digest: str
 
 
 class MakeDwgWindow(BaseToolDialog):
@@ -250,18 +638,20 @@ class MakeDwgWindow(BaseToolDialog):
         self._generated_from: FrozenSet[str] = frozenset()
         self._exported = False
         self._blocked = False
+        self._options = self._generated_options = _LayoutOptions()
+        self._canvas_digest = self._frame_digest = ""
         self._frame_config = DEFAULT_FRAME_CONFIG
 
         self._build_layout()
         self._set_status(self._restore_progress())
         self.window_closed.connect(self._save_progress)
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
-        self.finalize_window(620, 620, min_w=540, min_h=500)
+        self.finalize_window(640, 710, min_w=540, min_h=620)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        root.setSpacing(SPACING.md)
+        root.setSpacing(SPACING.sm)
 
         output_name = f"{self._context.step.lower()}-dwg"
         header, self.step_combo = self._build_header_card(
@@ -278,6 +668,18 @@ class MakeDwgWindow(BaseToolDialog):
             self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
         root.addWidget(header)
         root.addWidget(self._build_layers_card(), 1)
+        layout_row = QHBoxLayout()
+        self.layout_summary = QLabel(self)
+        self.layout_summary.setProperty("role", "secondary")
+        self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout_row.addWidget(self.layout_summary, 1)
+        self.btn_preview = QPushButton("排版与预览", self)
+        self.btn_preview.setProperty("variant", "ghost")
+        self.btn_preview.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_preview.setAutoDefault(False)
+        self.btn_preview.clicked.connect(self._on_preview_layout)
+        layout_row.addWidget(self.btn_preview)
+        root.addLayout(layout_row)
         root.addWidget(self._build_frame_card())
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
@@ -383,6 +785,12 @@ class MakeDwgWindow(BaseToolDialog):
         meta_row.addWidget(meta_lbl, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_hint, 1, Qt.AlignVCenter)
+        self.export_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.cleanup_toggle = ToggleOptionRow(
+            "导出后清理", parent=self.export_panel,
+            tooltip="仅清空当前 Step 本次生成且未微调的画布和参考框图元，保留矩阵层。每次生成默认关闭。",
+        )
+        meta_row.addWidget(self.cleanup_toggle)
         layout.addLayout(meta_row)
 
         self.dir_card = OutputDirCard(
@@ -484,8 +892,11 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _update_export_hint(self) -> None:
         changed = self._generated_layer and self._generated_from != self._selected
-        self.export_hint.setText("选层已变，导出仍使用现有图" if changed else "可在 Genesis 中检查微调后导出")
-        self.export_hint.setToolTip("生成时的图层：" + "、".join(sorted(self._generated_from)) if changed else "")
+        hint = "选层已变，导出仍使用现有图" if changed else "可在 Genesis 中检查微调后导出"
+        if self._generated_layer and self._generated_options != self._options:
+            hint = "排版已变，导出仍使用现有图"
+        self.export_hint.setText(hint)
+        self.export_hint.setToolTip(hint + ("，生成时的图层：" + "、".join(sorted(self._generated_from)) if changed else ""))
 
     def _sync_stage_ui(self) -> None:
         """同步两阶段唯一主操作重心：生成前主按钮为「生成单体图」，生成后切换为「导出为 DWG」。"""
@@ -529,6 +940,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._progress[key] = _DwgProgress(
             frozenset(self._selected), self._generated_layer, self._generated_from,
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
+            self._options, self._generated_options, self._canvas_digest, self._frame_digest,
         )
 
     def _restore_progress(self) -> str:
@@ -541,7 +953,13 @@ class MakeDwgWindow(BaseToolDialog):
         self.hide_result_banner()
         self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}-dwg")
         # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
+        self._options = saved.options if saved else _LayoutOptions()
+        self._generated_options = saved.generated_options if saved else _LayoutOptions()
+        self._canvas_digest = saved.canvas_digest if saved else ""
+        self._frame_digest = saved.frame_digest if saved else ""
+        self.cleanup_toggle.set_checked(False)
         self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
+        self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
         self._refresh_frame_summary()
         self.dir_card.set_job(ctx.job)
@@ -607,6 +1025,8 @@ class MakeDwgWindow(BaseToolDialog):
         self.btn_restart.setEnabled(ready)
         self.frame_toggle.set_enabled(ready)
         self.btn_frame_settings.setEnabled(ready)
+        self.btn_preview.setEnabled(ready)
+        self.cleanup_toggle.set_enabled(ready)
         self.dir_card.set_enabled(ready)
         self.btn_export_dwg.setEnabled(ready and bool(self._generated_layer))
         if busy and action == "export":
@@ -652,6 +1072,69 @@ class MakeDwgWindow(BaseToolDialog):
 
         self.run_async(self._load_context, on_success=_on_ok, on_error=_on_err)
 
+    def _update_layout_summary(self):
+        opt = self._options
+        cols = f"最多 {opt.max_cols} 列" if opt.max_cols else "自动列数"
+        rotation = f"{opt.rotation_deg}°" if opt.rotation_deg >= 0 else "自动旋转"
+        clipping = "裁剪板外" if opt.clip_outside else "保留板外"
+        mirror = "左右翻转" if opt.mirror_mode == "y_mirror" else "原方向"
+        text = f"{cols} · {rotation} · {clipping} · 底层{mirror}"
+        self.layout_summary.setText(text)
+        self.layout_summary.setToolTip(
+            f"{text}\n列间距 {opt.col_gap_mm or '自动'}，行间距 {opt.row_gap_mm or '自动'}（mm）"
+            f"\n图框填充率 {self._frame_config.max_fill_ratio:.0%}"
+        )
+
+    def _build_request(self, selected):
+        enabled = self.frame_toggle.is_checked()
+        return MakeDwgRequest(self._context.job, self._context.step, tuple(selected), enabled,
+                              replace(self._frame_config, enabled=True) if enabled else None,
+                              **asdict(self._options))
+
+    def _on_preview_layout(self):
+        if self._busy or self._blocked or self._current_step() != self._context.step:
+            return
+        selected = self.get_selected_layers()
+        if not selected:
+            self._set_status("请先勾选需要预览的图层")
+            return
+        request = self._build_request(selected)
+        self._set_busy(True, "正在读取外形并计算排版…")
+
+        def failed(exc):
+            self._set_busy(False, "预览失败")
+            self.show_error("排版预览失败", str(exc))
+
+        def show(result):
+            if not result.ok:
+                failed(result.message)
+                return
+            self._set_busy(False)
+            dialog = MakeDwgLayoutPreviewDialog(self, preview=result, request=request,
+                                                preview_fn=self._service.preview_layout)
+            try:
+                if dialog.show_modal() != QDialog.Accepted:
+                    return
+                self._options = dialog.layout_options()
+                config = dialog.preview_request.frame_config
+                note = "已应用排版参数，请生成单体图"
+                if config and config.max_fill_ratio != self._frame_config.max_fill_ratio:
+                    self._frame_config = config
+                    try:
+                        # 恢复的旧任务不能覆盖其它任务已保存的签核字段。
+                        save_makedwg_frame_config(replace(load_makedwg_frame_config(),
+                                                         max_fill_ratio=config.max_fill_ratio))
+                    except OSError:
+                        note = "已应用参数，图框填充率未能保存至偏好"
+                self._update_layout_summary()
+                self._update_export_hint()
+                self._save_progress()
+                self._set_status(note)
+            finally:
+                dialog.deleteLater()
+
+        self.run_async(lambda: self._service.preview_layout(request), on_success=show, on_error=failed)
+
     def _on_confirm(self) -> None:
         if self._busy or self._blocked or self._current_step() != self._context.step:
             return
@@ -659,15 +1142,9 @@ class MakeDwgWindow(BaseToolDialog):
         if not selected:
             return
         target_step = self._current_step()
-        add_frame = self.frame_toggle.is_checked()
-        frame_cfg = replace(self._frame_config, enabled=add_frame) if add_frame else None
-        req = MakeDwgRequest(
-            job=self._context.job,
-            step=target_step,
-            selected_layers=tuple(selected),
-            add_frame=add_frame,
-            frame_config=frame_cfg,
-        )
+        req = self._build_request(selected)
+        self.cleanup_toggle.set_checked(False)
+        self._canvas_digest = self._frame_digest = ""
         self.hide_result_banner()
         # 旧图可能仍在，但不能把它当作本轮生成的结果导出。
         self._exported = False
@@ -685,14 +1162,12 @@ class MakeDwgWindow(BaseToolDialog):
                 return
             self._generated_layer = result.output_layer or f"{target_step}-dwg"
             self._generated_from = frozenset(req.selected_layers)
+            self._generated_options = self._options
+            self._canvas_digest = result.canvas_digest
+            self._frame_digest = result.frame_digest
             self._save_progress()
             self._sync_stage_ui()
-            frame_note = (
-                f"（已附参考框 {self._generated_layer}-frame，导出时自动合成原生高清图框）"
-                if result.frame_applied
-                else ""
-            )
-            self._set_busy(False, f"已生成 {self._generated_layer}{frame_note}，检查无误后点击右下角导出")
+            self._set_busy(False, "已生成画布和参考框" if result.frame_applied else "已生成画布，可微调")
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
@@ -718,6 +1193,8 @@ class MakeDwgWindow(BaseToolDialog):
             auto_sort=self.dir_card.auto_sort_enabled(),
             add_frame=add_frame,
             frame_config=frame_cfg,
+            cleanup_after_export=self.cleanup_toggle.is_checked(),
+            canvas_digest=self._canvas_digest, frame_digest=self._frame_digest,
         )
         self.hide_result_banner()
         self._exported = False
@@ -727,12 +1204,20 @@ class MakeDwgWindow(BaseToolDialog):
         def _on_ok(result: MakeDwgExportResult) -> None:
             if result.ok:
                 self._exported = True
+                self.cleanup_toggle.set_checked(False)
+                if result.cleaned:
+                    self._generated_layer = ""
+                    self._generated_from = frozenset()
+                    self._canvas_digest = self._frame_digest = ""
+                    self._sync_stage_ui()
                 self._progress.pop(progress_key(req.job, req.step), None)
                 self.btn_restart.hide()
             self._set_busy(False, result.message or "导出完成")
             if not result.ok:
                 self.show_error("导出失败", result.message or "单体图 DXF 导出失败。")
                 return
+            if req.cleanup_after_export and not result.cleaned:
+                self.show_error("DXF 已导出，请核对画布清理情况", result.message)
             target_open = result.exported_file or result.output_dir or output_dir
             self.show_result_banner(
                 f"单体图已导出 → {result.exported_file or result.output_dir or output_dir}",

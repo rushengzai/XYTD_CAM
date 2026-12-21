@@ -481,6 +481,7 @@ class RpcProxyTests(unittest.TestCase):
                     bridge.call.assert_called_with(tool, "run", (request,), {})
                 self.assertEqual(hasattr(proxy, "run"), tool != "endhole")
                 self.assertEqual(hasattr(proxy, "export_dwg"), tool == "makedwg")
+                self.assertEqual(hasattr(proxy, "preview_layout"), tool == "makedwg")
                 self.assertEqual(hasattr(proxy, "apply"), tool == "endhole")
                 self.assertEqual(hasattr(proxy, "load_tools"), tool == "endhole")
 
@@ -488,6 +489,8 @@ class RpcProxyTests(unittest.TestCase):
         export = MakeDwgExportRequest("job", "pnl", "pnl-dwg", "D:/exports")
         self.assertIs(makedwg.export_dwg(export), bridge.call.return_value)
         bridge.call.assert_called_with("makedwg", "export_dwg", (export,), {})
+        self.assertIs(makedwg.preview_layout(request), bridge.call.return_value)
+        bridge.call.assert_called_with("makedwg", "preview_layout", (request,), {})
 
         endhole = create_rpc_service("endhole", bridge)
         endhole_request = EndholeRequest("job", "pnl", "drl")

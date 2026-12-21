@@ -84,7 +84,7 @@ from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.netlist_compare_window import NetlistCompareWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
 from xytd_cam.ui.installer_window import InstallerWindow
-from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgWindow
+from xytd_cam.ui.makedwg_window import MakeDwgFrameDialog, MakeDwgLayoutPreviewDialog, MakeDwgWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import (
@@ -872,6 +872,92 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertTrue(dlg.btn_export_dwg.isEnabled())
         self.assertEqual(dlg.dir_card.output_dir(), self._export_state_dir.name)
+
+    def test_makedwg_preview_apply_resume_and_opt_in_cleanup(self):
+        from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
+
+        service = mock.Mock(wraps=_PreviewMockService())
+        progress = {}
+        win = self._track(MakeDwgWindow(service, progress=progress))
+        win.btn_preview.click()
+        service.preview_layout.assert_not_called()
+        win._toggle_layer("gtl")
+        win._toggle_layer("gbl")
+
+        def tune(dialog):
+            dialog.col_gap_spin.setValue(12.5)
+            dialog.row_gap_spin.setValue(4.0)
+            dialog.max_cols_spin.setValue(2)
+            dialog.rotation_combo.setCurrentIndex(dialog.rotation_combo.findData(270))
+            dialog.mirror.setCurrentIndex(1)
+            dialog.clip_toggle._trigger_toggle()
+            dialog.fill_ratio_spin.setValue(0.76)
+            dialog._on_apply()
+            dialog.wait_for_idle()
+            return dialog.result()
+
+        with patch.object(MakeDwgLayoutPreviewDialog, "show_modal", tune):
+            win.btn_preview.click()
+            self.assertTrue(win.wait_for_idle())
+        self.assertEqual(service.preview_layout.call_count, 2)
+        service.run.assert_not_called()
+        self.assertEqual(load_makedwg_frame_config().max_fill_ratio, 0.76)
+        edited = service.preview_layout.call_args.args[0]
+        self.assertEqual((edited.row_gap_mm, edited.col_gap_mm, edited.max_cols, edited.rotation_deg),
+                         (4.0, 12.5, 2, 270))
+        self.assertFalse(edited.clip_outside)
+        self.assertEqual(edited.mirror_mode, "y_mirror")
+        win.step_combo.setCurrentText("set")
+        self.assertTrue(win._options.clip_outside)
+        self.assertEqual(win._options.mirror_mode, "mirror")
+        win.step_combo.setCurrentText("edit")
+        win._on_confirm()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(service.run.call_args.args[0], edited)
+        self.assertFalse(win.cleanup_toggle.is_checked())
+        win.cleanup_toggle._trigger_toggle()
+        win.close()
+        resumed = self._track(MakeDwgWindow(service, progress=progress))
+        self.assertEqual(resumed._options, win._options)
+        self.assertFalse(resumed.cleanup_toggle.is_checked())
+        resumed.dir_card.path_input.setText(self._export_state_dir.name)
+        resumed.cleanup_toggle._trigger_toggle()
+        resumed._on_export_dwg()
+        self.assertTrue(resumed.wait_for_idle())
+        self.assertTrue(service.export_dwg.call_args.args[0].cleanup_after_export)
+        self.assertFalse(resumed._generated_layer)
+        self.assertTrue(resumed.export_panel.isHidden())
+        self.assertFalse(progress)
+
+    def test_makedwg_preview_narrow_themes_and_disabled_frame_after_refresh(self):
+        self.addCleanup(set_active_theme, get_active_theme())
+        service = _PreviewMockService()
+        win = self._track(MakeDwgWindow(service))
+        win.frame_toggle._trigger_toggle()
+        request = win._build_request(["gbl", "gtl"])
+        preview = service.preview_layout(request)
+        for theme in ("dark", "light"):
+            with self.subTest(theme=theme):
+                set_active_theme(theme)
+                dlg = self._track(MakeDwgLayoutPreviewDialog(
+                    win, preview=preview, request=request, preview_fn=service.preview_layout))
+                dlg.setStyleSheet(build_app_stylesheet(theme=theme))
+                dlg.resize(680, 560)
+                dlg.show()
+                dlg.max_cols_spin.setValue(1)
+                dlg.btn_refresh_preview.click()
+                self.assertTrue(dlg.wait_for_idle())
+                self.assertEqual(dlg.canvas._preview.columns, 1)
+                self.assertFalse(dlg.fill_ratio_spin.isEnabled())
+                self.assertEqual(dlg.width(), 680)
+                self.assertFalse(dlg.grab().isNull())
+                for control in (dlg.clip_toggle, dlg.mirror, dlg.btn_refresh_preview, dlg.btn_ok):
+                    self.assertTrue(control.isVisible())
+                    self.assertGreater(control.width(), 0)
+                dlg.reset_btn.click()
+                self.assertEqual(dlg.layout_options().max_cols, 0)
+                dlg.reject()
+                self.assertEqual(win._options.max_cols, 0)
 
     def test_makedwg_resume_narrow_themes(self):
         self.addCleanup(set_active_theme, get_active_theme())

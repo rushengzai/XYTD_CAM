@@ -129,7 +129,9 @@ class RunnerTests(unittest.TestCase):
         job, step, output = "工单", "pnl", "D:/导出"
         cases = (
             ("makedwg", MakeDwgService, "",
-             dto.MakeDwgRequest(job, step, ("ct",)), {"export_dwg": (dto.MakeDwgExportRequest(job, step, "dwg", output),)}),
+             dto.MakeDwgRequest(job, step, ("ct",)),
+             {"export_dwg": (dto.MakeDwgExportRequest(job, step, "dwg", output),),
+              "preview_layout": (dto.MakeDwgRequest(job, step, ("ct",)),)}),
             ("fengbian_2l", FengbianService, "2l", dto.FengbianRequest(job, step, "2l"), {}),
             ("fengbian_4l", FengbianService, "4l", dto.FengbianRequest(job, step, "4l"), {}),
             ("output_tgz", OutputTgzService, "", dto.OutputTgzRequest(job, output), {}),

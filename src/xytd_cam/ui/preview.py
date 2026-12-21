@@ -53,6 +53,7 @@ from .contracts import (
     MakeDwgContext,
     MakeDwgExportRequest,
     MakeDwgExportResult,
+    MakeDwgLayoutPreview,
     MakeDwgRequest,
     MakeDwgResult,
     MarkSmtLayerTarget,
@@ -148,6 +149,49 @@ class _PreviewMockService:
             steps=("orig", "edit", "set", "pnl"),
         )
 
+    def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
+        from dataclasses import replace
+        from xytd_cam.modules.makedwg import build_layout_preview
+
+        names = tuple(dict.fromkeys(request.selected_layers))
+        if not names:
+            return MakeDwgLayoutPreview(False, message="未选择任何图层。")
+        context = self.load_context()
+        layers = {layer.name: layer for layer in context.layers}
+        missing = [name for name in names if name not in layers]
+        if missing:
+            return MakeDwgLayoutPreview(False, message=f"Step {request.step} 缺少图层：{', '.join(missing)}")
+        outline_w, outline_h = 180.0, 110.0
+        angle = request.rotation_deg
+        if angle < 0:
+            angle = 90 if outline_h > outline_w else 0
+        rotated = angle % 180 == 90
+        sizes = {}
+        for name in names:
+            # 模拟部分层略超出外形边界，便于核对不等尺寸单元的排布
+            extra_w = float((sum(map(ord, name)) % 3) * 6)
+            extra_h = float((sum(map(ord, name)) % 2) * 5)
+            width, height = ((outline_w, outline_h) if request.clip_outside else
+                             (outline_w + extra_w, outline_h + extra_h))
+            sizes[name] = (height, width) if rotated else (width, height)
+        outline = (outline_h, outline_w) if rotated else (outline_w, outline_h)
+        frame_enabled = bool(request.add_frame) and (
+            request.frame_config is None or request.frame_config.enabled
+        )
+        try:
+            return replace(build_layout_preview(
+                [layers[name] for name in names], sizes,
+                col_gap_mm=request.col_gap_mm if request.col_gap_mm > 0 else None,
+                row_gap_mm=request.row_gap_mm if request.row_gap_mm > 0 else None,
+                max_cols=request.max_cols, rotation_deg=angle, outline_size=outline,
+                add_frame=frame_enabled, frame_config=request.frame_config,
+            ), message="离线模拟尺寸", mirror_mode=request.mirror_mode,
+                outline_segments=((0.0, 0.0, 0.8, 0.0), (0.8, 0.0, 0.8, 0.25),
+                                  (0.8, 0.25, 1.0, 0.25), (1.0, 0.25, 1.0, 1.0),
+                                  (1.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.0, 0.0)))
+        except ValueError as exc:
+            return MakeDwgLayoutPreview(False, message=f"排版预览失败：{exc}")
+
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
         self._step = request.step
         self._outputs.add(f"{request.step}-dwg")
@@ -169,7 +213,7 @@ class _PreviewMockService:
             output_dir=dst_dir,
             exported_file=dst_file,
             sorted_paths=(dst_file,),
-            message="预览导出完成",
+            message="预览导出完成", cleaned=request.cleanup_after_export,
         )
 
 

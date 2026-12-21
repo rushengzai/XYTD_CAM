@@ -24,6 +24,9 @@ Point = Tuple[float, float]
 Tags = Tuple[Tuple[int, object], ...]
 DEFAULT_FRAME_CONFIG = MakeDwgFrameConfig()
 _PREFS_KEY = "makedwg_frame"
+DEFAULT_FILL_RATIO = 0.86
+FILL_RATIO_MIN = 0.30
+FILL_RATIO_MAX = 1.00
 
 _OUTER = (0.0, 0.0, 1189.0, 841.0)
 _INNER = (28.0, 26.0, 1161.0, 815.0)
@@ -82,6 +85,14 @@ def _clean_config(raw: object) -> MakeDwgFrameConfig:
     values = asdict(DEFAULT_FRAME_CONFIG)
     for name, default in values.items():
         value = raw.get(name)
+        if name == "max_fill_ratio":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            value = float(value)
+            if not math.isfinite(value) or not FILL_RATIO_MIN <= value <= FILL_RATIO_MAX:
+                continue
+            values[name] = value
+            continue
         if type(value) is not type(default):
             continue
         if isinstance(value, str):
@@ -130,7 +141,7 @@ class FramePlacement:
 
 
 def compute_frame_placement(
-    content_bounds: Bounds, *, max_fill_ratio: float = 0.86, min_scale: float = 0.20,
+    content_bounds: Bounds, *, max_fill_ratio: float = DEFAULT_FILL_RATIO, min_scale: float = 0.01,
 ) -> FramePlacement:
     x0, y0, x1, y1 = content_bounds
     if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
