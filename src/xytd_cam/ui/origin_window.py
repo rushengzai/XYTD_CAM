@@ -5,14 +5,14 @@ from dataclasses import replace
 
 from PyQt5.QtCore import Qt, QSignalBlocker, QSize
 from PyQt5.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QMessageBox,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLayout,
     QPushButton, QSizePolicy, QVBoxLayout,
 )
 
 from xytd_cam.modules.origin_common import copper_layers, plus_layers
 from .base_dialog import (
     BaseToolDialog, LayerSelectCard, LayerSelectRow, StatusBanner, ToggleOptionRow,
-    make_help_badge, progress_key, tool_progress,
+    make_help_badge, progress_key, show_confirm_dialog, tool_progress,
 )
 from .contracts import OriginRequest
 from .origin_diagram import OriginDiagram
@@ -533,8 +533,14 @@ class OriginWindow(BaseToolDialog):
                           + "、".join(req.layers))
             else:
                 detail = self._preview.message + "\n确认执行此操作？"
-            if QMessageBox.question(self, _TITLES[self.action][0], f"{req.job} / {req.step}\n{detail}",
-                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            if not show_confirm_dialog(
+                self,
+                _TITLES[self.action][0],
+                f"{req.job} / {req.step}\n{detail}",
+                confirm_text="确认继续",
+                cancel_text="取消",
+                tone="warn",
+            ):
                 return
         request = replace(req, confirmed=needs_confirmation)
         if self._stages:

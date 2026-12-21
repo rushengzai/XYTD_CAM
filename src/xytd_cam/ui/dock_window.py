@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QPoint, QPointF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
@@ -503,7 +503,11 @@ class _ToolCardButton(QPushButton):
         super().__init__(parent)
         self.tool = tool
         self._hovered = False
+        self._keyboard_active = False
+        self._opened = False
+        self._loading = False
         self.setProperty("variant", "toolItem")
+        self.setProperty("keyboardActive", "false")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
         self.setFixedHeight(38)
@@ -528,11 +532,42 @@ class _ToolCardButton(QPushButton):
         self._name_lbl = QLabel(tool.name, self)
         layout.addWidget(self._name_lbl, 1)
 
+        self._loading_lbl = QLabel("…", self)
+        self._loading_lbl.setProperty("role", "monoSmall")
+        self._loading_lbl.setAlignment(Qt.AlignCenter)
+        self._loading_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._loading_lbl.setVisible(False)
+        layout.addWidget(self._loading_lbl, 0, Qt.AlignVCenter)
+
+        self._open_dot = QLabel(self)
+        self._open_dot.setFixedSize(6, 6)
+        self._open_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._open_dot.setVisible(False)
+        layout.addWidget(self._open_dot, 0, Qt.AlignVCenter)
+
+        self._planned_badge: Optional[QLabel] = None
         if not tool.enabled and tool.badge:
             badge = QLabel(tool.badge, self)
             badge.setProperty("badge", "planned")
             layout.addWidget(badge, 0, Qt.AlignVCenter)
+            self._planned_badge = badge
 
+        self._refresh_visuals()
+
+    def set_keyboard_active(self, active: bool) -> None:
+        target = bool(active) if self.tool.enabled else False
+        if self._keyboard_active == target:
+            return
+        self._keyboard_active = target
+        self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(20 if (self._hovered or self._keyboard_active) else 14)
+
+    def set_runtime_state(self, *, opened: bool = False, loading: bool = False) -> None:
+        self._opened = bool(opened) if self.tool.enabled else False
+        self._loading = bool(loading) if self.tool.enabled else False
+        self._loading_lbl.setVisible(self._loading)
+        self._open_dot.setVisible(self._opened and not self._loading)
         self._refresh_visuals()
 
     def _on_bar_height(self, value: object) -> None:
@@ -549,11 +584,12 @@ class _ToolCardButton(QPushButton):
             self._accent_bar.setFixedHeight(target_h)
 
     def _refresh_visuals(self) -> None:
+        is_active = self.tool.enabled and (self._hovered or self._keyboard_active)
         if not self.tool.enabled:
             bar_color = COLORS.border
             name_color = COLORS.text_muted
             weight = "400"
-        elif self._hovered:
+        elif is_active:
             bar_color = COLORS.brand_primary
             name_color = COLORS.brand_fg
             weight = "700"
@@ -561,11 +597,29 @@ class _ToolCardButton(QPushButton):
             bar_color = COLORS.border_brand
             name_color = COLORS.text_primary
             weight = "600"
+
+        self.setProperty("keyboardActive", "true" if self._keyboard_active else "false")
+        if self._keyboard_active:
+            self.setStyleSheet(
+                f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
+                f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 8px 12px; }}'
+                f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
+            )
+        else:
+            self.setStyleSheet("")
+
         self._accent_bar.setStyleSheet(
             f"background-color: {bar_color}; border-radius: 2px; border: none;"
         )
         self._name_lbl.setStyleSheet(
             f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;"
+        )
+        self._open_dot.setStyleSheet(
+            f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;"
+        )
+        self._loading_lbl.setStyleSheet(
+            f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.brand_fg}; background: transparent; border: none;"
         )
 
     def enterEvent(self, event) -> None:
@@ -579,7 +633,7 @@ class _ToolCardButton(QPushButton):
         self._hovered = False
         self._refresh_visuals()
         if self.tool.enabled:
-            self._animate_bar(14)
+            self._animate_bar(20 if self._keyboard_active else 14)
         super().leaveEvent(event)
 
 
@@ -608,15 +662,25 @@ class DockWindow(QWidget):
         prefs = {} if preview_mode else _load_dock_prefs()
         raw_side = prefs.get("dock_side")
         self._dock_side = raw_side if raw_side in ("left", "right") else "right"
+        raw_screen = prefs.get("dock_screen")
+        self._dock_screen: Optional[str] = (
+            raw_screen.strip() or None if isinstance(raw_screen, str) else None
+        )
+        self._geometry_initialized = False
         self._pinned = True
         self._loading_tools: Set[str] = set()
         self._open_windows: Dict[str, Any] = {}
+        self._tool_buttons: Dict[str, _ToolCardButton] = {}
+        self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
         self._tool_progress = {"prepare_origin": {}, "makedwg": {}, "makedwg_smt": {}}
         self._closed = False
         self._brought_once = False
         self._last_connected = False
         self._feedback_is_error = False
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self._hide_feedback)
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
@@ -734,10 +798,12 @@ class DockWindow(QWidget):
         self.search_input.setPlaceholderText("搜索功能…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._filter_groups)
+        self.search_input.installEventFilter(self)
         layout.addWidget(self.search_input)
 
         # 3. 可滚动分组菜单区
         scroll = QScrollArea(panel)
+        self._menu_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # 恒定预留透明滚动条槽宽，避免长分组展开/收起时滚动条显隐引发整栏横向跳动 7px
@@ -873,13 +939,20 @@ class DockWindow(QWidget):
     def _persist_prefs(self) -> None:
         if self._preview_mode:
             return
-        _save_dock_prefs({"dock_side": self._dock_side, "group_collapsed": self._group_collapsed},
-                         remove=("recent_tools",))
+        payload: Dict[str, object] = {
+            "dock_side": self._dock_side,
+            "group_collapsed": self._group_collapsed,
+        }
+        if self._dock_screen:
+            payload["dock_screen"] = self._dock_screen
+        _save_dock_prefs(payload, remove=("recent_tools",))
 
     def _init_menu_sections(self) -> None:
         """一次性构建各功能分组与空态提示，后续筛选/折叠仅切换可见性以保留滚动位置。"""
         self._clear_layout(self.menu_layout)
         self._group_sections.clear()
+        self._tool_buttons.clear()
+        self._keyboard_active_btn = None
 
         # 1. 按分组常驻卡片（顺序取服务显式目录；未列出的分组按工具出现顺序追加，空分组保留占位）
         grouped: "OrderedDict[str, List[DockToolItem]]" = OrderedDict()
@@ -954,6 +1027,8 @@ class DockWindow(QWidget):
                         btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
                     collapsible.content_layout.addWidget(btn)
                     buttons.append((tool, btn))
+                    self._tool_buttons[tool.tool_id] = btn
+                    self._sync_tool_button_state(tool.tool_id)
                 card_layout.addWidget(header_btn)
                 card_layout.addWidget(collapsible)
                 items_host = collapsible
@@ -1020,6 +1095,93 @@ class DockWindow(QWidget):
                 chevron.set_progress(0.0 if is_folded else 1.0)
             count_lbl.setText(str(matched_count))
         self.empty_label.setVisible(not any_visible)
+        if keyword:
+            candidates = self._visible_enabled_buttons()
+            self._set_keyboard_active_button(candidates[0] if candidates else None)
+        else:
+            self._set_keyboard_active_button(None)
+
+    def _visible_enabled_buttons(self) -> List[_ToolCardButton]:
+        result: List[_ToolCardButton] = []
+        for sec in self._group_sections.values():
+            card: QFrame = sec["card"]  # type: ignore[assignment]
+            items_host: QWidget = sec["items_host"]  # type: ignore[assignment]
+            buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
+            if card.isHidden() or not buttons:
+                continue
+            if isinstance(items_host, _CollapsibleSection):
+                if not items_host._expanded or items_host.isHidden():
+                    continue
+            elif items_host.isHidden():
+                continue
+            for tool, btn in buttons:
+                if tool.enabled and not btn.isHidden():
+                    result.append(btn)
+        return result
+
+    def _set_keyboard_active_button(self, btn: Optional[_ToolCardButton]) -> None:
+        prev = self._keyboard_active_btn
+        if prev is btn:
+            if btn is not None:
+                btn.set_keyboard_active(True)
+            return
+        if prev is not None:
+            try:
+                prev.set_keyboard_active(False)
+            except RuntimeError:
+                pass
+        self._keyboard_active_btn = btn
+        if btn is not None:
+            btn.set_keyboard_active(True)
+            if hasattr(self, "_menu_scroll"):
+                self._menu_scroll.ensureWidgetVisible(btn, 0, 12)
+
+    def _move_keyboard_selection(self, step: int) -> None:
+        candidates = self._visible_enabled_buttons()
+        if not candidates:
+            self._set_keyboard_active_button(None)
+            return
+        if self._keyboard_active_btn in candidates:
+            idx = (candidates.index(self._keyboard_active_btn) + step) % len(candidates)
+        else:
+            idx = 0 if step > 0 else len(candidates) - 1
+        self._set_keyboard_active_button(candidates[idx])
+
+    def _activate_keyboard_selection(self) -> bool:
+        candidates = self._visible_enabled_buttons()
+        if not candidates:
+            return False
+        target = self._keyboard_active_btn if self._keyboard_active_btn in candidates else candidates[0]
+        self._set_keyboard_active_button(target)
+        self._on_click_tool(target.tool)
+        return True
+
+    def _sync_tool_button_state(self, tool_id: str) -> None:
+        btn = self._tool_buttons.get(tool_id)
+        if btn is None:
+            return
+        btn.set_runtime_state(
+            opened=tool_id in self._open_windows,
+            loading=tool_id in self._loading_tools,
+        )
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "search_input", None) and event.type() == QEvent.KeyPress:
+            key = event.key()
+            if key == Qt.Key_Down:
+                self._move_keyboard_selection(1)
+                return True
+            if key == Qt.Key_Up:
+                self._move_keyboard_selection(-1)
+                return True
+            if key in (Qt.Key_Return, Qt.Key_Enter):
+                self._activate_keyboard_selection()
+                return True
+            if key == Qt.Key_Escape:
+                if self.search_input.text():
+                    self.search_input.clear()
+                    return True
+        return super().eventFilter(obj, event)
 
     def _rebuild_groups(self) -> None:
         """兼容历史调用入口：仅局部刷新分组可见性，不再销毁重建整个菜单区。"""
@@ -1041,6 +1203,8 @@ class DockWindow(QWidget):
             items_host.set_expanded(not folded, animate=self.isVisible())
         else:
             self._filter_groups()
+        if self._keyboard_active_btn is not None and self._keyboard_active_btn not in self._visible_enabled_buttons():
+            self._set_keyboard_active_button(None)
 
     @staticmethod
     def _window_factory(tool_id: str):
@@ -1075,18 +1239,21 @@ class DockWindow(QWidget):
                     dlg.raise_()
                     dlg.activateWindow()
                     bring_to_front(dlg, keep_on_top=getattr(dlg, "_pinned", False))
-                    self._show_feedback(f"已切回「{tool.name}」窗口", is_error=False)
-                    QTimer.singleShot(2000, lambda: self.feedback_label.setVisible(False))
+                    self._sync_tool_button_state(tool.tool_id)
+                    self._show_feedback(f"已切回「{tool.name}」窗口", is_error=False, auto_hide_ms=2000)
                     return
             except RuntimeError:
                 pass
             self._open_windows.pop(tool.tool_id, None)
+            self._sync_tool_button_state(tool.tool_id)
 
         if tool.tool_id in self._loading_tools:
+            self._sync_tool_button_state(tool.tool_id)
             self._show_feedback(f"正在读取「{tool.name}」上下文，请稍候…", is_error=False)
             return
 
         self._loading_tools.add(tool.tool_id)
+        self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
         resume_keys = tuple(self._tool_progress.get(tool.tool_id, ()))
 
@@ -1136,6 +1303,7 @@ class DockWindow(QWidget):
         self._loading_tools.discard(tool_id)
         if self._closed:
             return
+        self._sync_tool_button_state(tool_id)
         if direct_result is not None:
             self._on_launch_finished(direct_result)
             return
@@ -1164,10 +1332,13 @@ class DockWindow(QWidget):
             return
 
         self._open_windows[tool_id] = win
+        self._sync_tool_button_state(tool_id)
 
         def _unregister(tid: str = tool_id, w: object = win) -> None:
             if self._open_windows.get(tid) is w:
                 self._open_windows.pop(tid, None)
+                if not self._closed:
+                    self._sync_tool_button_state(tid)
 
         if hasattr(dlg, "window_closed"):
             dlg.window_closed.connect(_unregister)
@@ -1175,23 +1346,29 @@ class DockWindow(QWidget):
         self._on_launch_finished(DockLaunchResult(True, tool_id, f"{prefix}已打开「{tool_name}」"))
 
     def _on_launch_finished(self, result: DockLaunchResult) -> None:
+        self._sync_tool_button_state(result.tool_id)
         if result.ok:
-            self._show_feedback(result.message or "执行完成", is_error=False)
-            QTimer.singleShot(3000, lambda: self.feedback_label.setVisible(False))
+            self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
         else:
             self._show_feedback(result.message or "启动失败", is_error=True)
 
-    def _show_feedback(self, text: str, is_error: bool) -> None:
+    def _hide_feedback(self) -> None:
+        self.feedback_label.setVisible(False)
+
+    def _show_feedback(self, text: str, is_error: bool, auto_hide_ms: int = 0) -> None:
+        self._feedback_timer.stop()
         self._feedback_is_error = bool(is_error)
         self._refresh_feedback_style()
         self.feedback_label.setText(text)
         self.feedback_label.setVisible(True)
+        if not self._feedback_is_error and auto_hide_ms > 0:
+            self._feedback_timer.start(int(auto_hide_ms))
 
     def _refresh_feedback_style(self) -> None:
-        bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.bg_selected
-        fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.brand_fg
+        bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.status_success_bg
+        fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.status_success_fg
         self.feedback_label.setStyleSheet(
-            f"background-color: {bg}; color: {fg}; border: none; border-left: 3px solid {fg};"
+            f"background-color: {bg}; color: {fg}; border: none;"
             f"border-radius: {RADII.control}px; padding: 6px 10px; font-size: {FONTS.small_size}px;"
         )
 
@@ -1234,8 +1411,29 @@ class DockWindow(QWidget):
         if hasattr(self, "collapsed_dot"):
             self.collapsed_dot.setStyleSheet(css)
 
+    def _find_screen_by_name(self, name: Optional[str]):
+        if not name:
+            return None
+        for screen in QApplication.screens():
+            if screen is not None and screen.name() == name:
+                return screen
+        return None
+
+    def _target_screen(self, *, prefer_saved: bool = False):
+        if prefer_saved:
+            saved = self._find_screen_by_name(self._dock_screen)
+            if saved is not None:
+                return saved
+        screen = QApplication.screenAt(self.frameGeometry().center())
+        if screen is not None:
+            return screen
+        saved = self._find_screen_by_name(self._dock_screen)
+        if saved is not None:
+            return saved
+        return QApplication.primaryScreen()
+
     def _apply_geometry(self) -> None:
-        screen = QApplication.primaryScreen()
+        screen = self._target_screen(prefer_saved=not self._geometry_initialized)
         if screen is None:
             return
         geo = screen.availableGeometry()
@@ -1254,6 +1452,9 @@ class DockWindow(QWidget):
         self.setMinimumWidth(width)
         self.setMaximumWidth(width)
         self.setGeometry(x, y, width, height)
+        self._geometry_initialized = True
+        if not self._dock_screen and hasattr(screen, "name") and screen.name():
+            self._dock_screen = screen.name().strip() or None
         self.btn_collapse.setIcon(
             make_vector_icon(
                 "chevron_up",
@@ -1279,8 +1480,7 @@ class DockWindow(QWidget):
         dlg = StepNamingDialog(parent=self)
         if dlg.show_modal() and dlg.saved_config is not None:
             summary = " / ".join(dlg.saved_config.primary_name(r).upper() for r in STEP_ROLES)
-            self._show_feedback(f"已更新 Step 命名规范：{summary}", is_error=False)
-            QTimer.singleShot(3000, lambda: self.feedback_label.setVisible(False))
+            self._show_feedback(f"已更新 Step 命名规范：{summary}", is_error=False, auto_hide_ms=3000)
 
     def _apply_theme_from_controller(self, theme: str) -> None:
         get_theme_manager().apply_theme(theme, persist=True)
@@ -1388,6 +1588,9 @@ class DockWindow(QWidget):
     def _on_switch_side(self) -> None:
         if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
             self._liquid_controller.cancel_and_commit()
+        screen = self._target_screen()
+        if screen is not None and hasattr(screen, "name") and screen.name():
+            self._dock_screen = screen.name().strip() or self._dock_screen
         self._dock_side = "left" if self._dock_side == "right" else "right"
         self._persist_prefs()
         self._apply_geometry()
@@ -1396,6 +1599,8 @@ class DockWindow(QWidget):
         self._closed = True
         if hasattr(self, "_poll_timer"):
             self._poll_timer.stop()
+        if hasattr(self, "_feedback_timer"):
+            self._feedback_timer.stop()
         try:
             get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
         except (TypeError, RuntimeError):
@@ -1442,11 +1647,13 @@ class DockWindow(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         if self._drag_offset is not None:
             self._drag_offset = None
-            screen = QApplication.primaryScreen()
+            screen = self._target_screen()
             if screen is not None:
                 geo = screen.availableGeometry()
                 center_x = self.x() + self.width() // 2
                 self._dock_side = "left" if center_x < geo.x() + geo.width() // 2 else "right"
+                screen_name = screen.name().strip() if hasattr(screen, "name") and screen.name() else ""
+                self._dock_screen = screen_name or None
                 self._persist_prefs()
                 self._apply_geometry()
             event.accept()

@@ -18,7 +18,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -37,6 +36,7 @@ from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
     LayerSelectRow,
+    StatusBanner,
     ToggleOptionRow,
     make_layer_type_badge,
     progress_key,
@@ -55,7 +55,7 @@ from .contracts import (
 from .export_widgets import OutputDirCard
 from .makedwg_preview import MakeDwgLayoutPreviewDialog, _LayoutOptions
 from .tokens import APP_TITLE_MAKEDWG, COLORS, SPACING, module_version
-from .window_utils import ensure_qt_app, make_vector_icon
+from .window_utils import ensure_qt_app, make_vector_icon, shake_widget
 
 __all__ = [
     "LayerMeta",
@@ -307,11 +307,23 @@ class MakeDwgWindow(BaseToolDialog):
     def _make_layer_row(self, layer: LayerMeta) -> _LayerRowWidget:
         return _LayerRowWidget(layer, layer.name in self._selected, self._toggle_layer, self.layer_list)
 
+    def _clear_validation(self) -> None:
+        if hasattr(self, "validation_banner"):
+            self.validation_banner.set_banner("info", "")
+
+    def hide_result_banner(self) -> None:
+        super().hide_result_banner()
+        self._clear_validation()
+
     def _on_dir_changed(self) -> None:
         self.hide_result_banner()
 
     def _warn_missing_output_dir(self) -> None:
-        QMessageBox.warning(self, "提示", "请先选择料号文件夹或导出目录。")
+        text = "请先选择料号文件夹或导出目录。"
+        self.validation_banner.set_banner("warn", text)
+        self._set_status(text)
+        self.dir_card.path_input.setFocus()
+        shake_widget(self.dir_card.path_input)
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -332,6 +344,8 @@ class MakeDwgWindow(BaseToolDialog):
             self.btn_refresh.setIconSize(QSize(13, 13))
             self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
         root.addWidget(header)
+        self.validation_banner = StatusBanner(self)
+        root.addWidget(self.validation_banner)
         root.addWidget(self._build_layers_card(), 1)
         layout_row = QHBoxLayout()
         self.layout_summary = QLabel(self)
@@ -506,6 +520,7 @@ class MakeDwgWindow(BaseToolDialog):
     def _toggle_layer(self, name: str) -> None:
         if self._busy:
             return
+        self._clear_validation()
         if name in self._selected:
             self._selected.remove(name)
         else:
@@ -518,6 +533,7 @@ class MakeDwgWindow(BaseToolDialog):
     def _apply_selection(self, predicate) -> None:
         if self._busy:
             return
+        self._clear_validation()
         self._selected = {layer.name for layer in self._visible_layers() if predicate(layer)}
         for name, widget in self._row_widgets.items():
             widget.set_checked(name in self._selected)

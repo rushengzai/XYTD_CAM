@@ -8,11 +8,10 @@ import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -47,8 +46,8 @@ from .contracts import (
     SlotTool,
 )
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
-from .tokens import COLORS, FONTS, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll
+from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll, render_vector_pixmap
 
 __all__ = [
     "DrillResizeContext",
@@ -155,6 +154,124 @@ class _ResizeLayerRow(DrillLayerRow):
         return not self._unread and self._need_count > 0
 
 
+class _ToolCheckBox(QWidget):
+    """单刀勾选自绘复选框：与 DrillLayerCheckBox 一致的护眼双主题视觉与松手触发交互。"""
+
+    toggled = pyqtSignal(bool)
+
+    def __init__(self, checked: bool = False, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._checked = bool(checked)
+        self._hovered = False
+        self._pressed = False
+        self.setFixedSize(28, 28)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+
+    def isChecked(self) -> bool:
+        return self._checked
+
+    def setChecked(self, checked: bool) -> None:
+        target = bool(checked)
+        if self._checked != target:
+            self._checked = target
+            self.update()
+            self.toggled.emit(self._checked)
+
+    def is_checked(self) -> bool:
+        return self._checked
+
+    def set_checked(self, checked: bool) -> None:
+        self.setChecked(checked)
+
+    def setEnabled(self, enabled: bool) -> None:
+        super().setEnabled(enabled)
+        if not enabled:
+            self._hovered = False
+            self._pressed = False
+        self.setCursor(QCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor))
+        self.update()
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.EnabledChange:
+            if not self.isEnabled():
+                self._hovered = False
+                self._pressed = False
+            self.setCursor(QCursor(Qt.PointingHandCursor if self.isEnabled() else Qt.ArrowCursor))
+            self.update()
+        super().changeEvent(event)
+
+    def enterEvent(self, event) -> None:
+        if self.isEnabled():
+            self._hovered = True
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered or self._pressed:
+            self._hovered = False
+            self._pressed = False
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self._pressed = True
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pressed:
+            self._pressed = False
+            self.update()
+            if event.button() == Qt.LeftButton and self.isEnabled() and self.rect().contains(event.pos()):
+                self.setChecked(not self._checked)
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        enabled = self.isEnabled()
+        side = 16.0 if (self._pressed and enabled) else 17.0
+        x = (float(self.width()) - side) / 2.0
+        y = (float(self.height()) - side) / 2.0
+        box = QRectF(x, y, side, side)
+        if self._checked:
+            if not enabled:
+                fill = COLORS.brand_disabled
+            elif self._hovered:
+                fill = COLORS.brand_hover
+            else:
+                fill = COLORS.brand_primary
+            painter.setPen(QPen(QColor(fill), 1.0))
+            painter.setBrush(QColor(fill))
+            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
+            if not enabled:
+                painter.setOpacity(0.75)
+            check_pix = render_vector_pixmap("check", 12, COLORS.switch_knob, stroke_width=2.2)
+            painter.drawPixmap(int(round(box.center().x() - 6.0)), int(round(box.center().y() - 6.0)), check_pix)
+        else:
+            if not enabled:
+                border = COLORS.border
+                bg = COLORS.bg_subtle
+                width = 1.0
+            elif self._hovered:
+                border = COLORS.brand_primary
+                bg = COLORS.bg_surface
+                width = 1.2
+            else:
+                border = COLORS.border_strong
+                bg = COLORS.bg_surface
+                width = 1.0
+            painter.setPen(QPen(QColor(border), width))
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
+        painter.end()
+
+
 class _ResizePreviewRow(QFrame):
     """右侧刀具预览行：刀号 + 形状 + 补偿前孔径 → 补偿后孔径 + 单刀勾选。"""
 
@@ -197,7 +314,6 @@ class _ResizePreviewRow(QFrame):
                 f"{format_mm(compensated_size(tool.drill_size_um))} mm"
             )
             row.addWidget(self.after_label, 0, Qt.AlignVCenter)
-            self.apply_theme_style()
         else:
             self.after_label.setVisible(False)
             skip_badge = QLabel("无需补偿", self)
@@ -205,11 +321,8 @@ class _ResizePreviewRow(QFrame):
             skip_badge.setToolTip("已是 0.05 mm 整数倍，保持原值")
             row.addWidget(skip_badge, 0, Qt.AlignVCenter)
 
-        self.check_box = QCheckBox(self)
-        self.check_box.setChecked(bool(checked) and self._needs)
+        self.check_box = _ToolCheckBox(bool(checked) and self._needs, self)
         self.check_box.setEnabled(self._needs)
-        self.check_box.setCursor(QCursor(Qt.PointingHandCursor))
-        self.check_box.setFixedWidth(22)
         self.check_box.setToolTip(
             "勾选该刀按 0.05 mm 进制向上补偿" if self._needs
             else "已是 0.05 mm 整数倍，无需补偿"
@@ -217,6 +330,7 @@ class _ResizePreviewRow(QFrame):
         self.check_box.setVisible(self._needs)
         self.check_box.toggled.connect(self._on_toggled)
         row.addWidget(self.check_box, 0, Qt.AlignVCenter)
+        self.apply_theme_style()
 
     def apply_theme_style(self) -> None:
         if self._needs:
@@ -224,6 +338,7 @@ class _ResizePreviewRow(QFrame):
                 f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', monospace; "
                 "font-weight: 700; background: transparent; border: none;"
             )
+        self.check_box.update()
 
     def _on_toggled(self, checked: bool) -> None:
         self._on_toggle(self.layer, self.tool.number, bool(checked))
@@ -875,6 +990,7 @@ class DrillResizeWindow(BaseToolDialog):
             row.refresh_visuals()
         for row in self._preview_rows:
             row.apply_theme_style()
+            row.check_box.update()
         self.feedback_banner.refresh()
         self._refresh_summary()
 

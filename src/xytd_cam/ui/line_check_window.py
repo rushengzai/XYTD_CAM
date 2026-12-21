@@ -19,7 +19,6 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -45,7 +44,7 @@ from .contracts import (
     line_check_level,
 )
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app
+from .window_utils import ensure_qt_app, shake_widget
 
 __all__ = [
     "LineCheckContext",
@@ -660,7 +659,9 @@ class LineCheckWindow(BaseToolDialog):
         clicked = perf_counter()
         layers = self._selected_layers()
         if not layers:
-            QMessageBox.warning(self, "未选择线路层", "请至少勾选一个要检查的线路层。")
+            self._set_alert("warn", "请至少勾选一个要检查的线路层。")
+            self.layer_list.setFocus()
+            shake_widget(self._layer_card)
             return
         step = self._current_step()
         request = LineCheckRequest(job=self._context.job, step=step, layers=layers, check_job=True)

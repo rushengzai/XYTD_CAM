@@ -15,7 +15,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -41,6 +40,7 @@ from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
     LayerSelectRow,
+    StatusBanner,
     ToggleOptionRow,
     is_solder_mask_layer,
     make_layer_type_badge,
@@ -56,7 +56,7 @@ from .contracts import (
 )
 from .export_widgets import OutputDirCard
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app
+from .window_utils import ensure_qt_app, shake_widget
 
 __all__ = [
     "GerberLayerOption",
@@ -186,16 +186,10 @@ class _GerberLayerRow(LayerSelectRow):
                 f"已锁定单层涨缩：X={self._option.x_scale:.4f} / Y={self._option.y_scale:.4f}\n"
                 "点击解除锁定并恢复跟随右侧全局涨缩"
             )
-            self._scale_badge.setStyleSheet(
-                f"QPushButton {{ background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
-                f"border: 1px solid {COLORS.border_brand}; border-radius: 11px;"
-                f"padding: 2px 7px; min-height: 18px; font-size: {FONTS.small_size}px;"
-                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600; }}"
-                f"QPushButton:hover {{ border-color: {COLORS.brand_primary}; background-color: {COLORS.bg_hover}; }}"
-                f"QPushButton:pressed {{ padding-top: 3px; padding-bottom: 1px; }}"
-            )
+            repolish(self._scale_badge, chipTone="brand")
             self._scale_badge.setVisible(True)
         else:
+            repolish(self._scale_badge, chipTone="neutral")
             self._scale_badge.setVisible(False)
 
         self._mirror_btn.setText("镜像" if self._option.mirror else "正向")
@@ -251,6 +245,9 @@ class OutputGerberWindow(BaseToolDialog):
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
+
+        self.validation_banner = StatusBanner(self)
+        root.addWidget(self.validation_banner)
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
@@ -768,6 +765,14 @@ class OutputGerberWindow(BaseToolDialog):
         self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
+    def _clear_validation(self) -> None:
+        if hasattr(self, "validation_banner"):
+            self.validation_banner.set_banner("info", "")
+
+    def hide_result_banner(self) -> None:
+        super().hide_result_banner()
+        self._clear_validation()
+
     def _on_export(self) -> None:
         if self._busy:
             return
@@ -776,8 +781,11 @@ class OutputGerberWindow(BaseToolDialog):
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先选择料号文件夹或 GBR 输出目录。")
+            self.validation_banner.set_banner("warn", "请先选择料号文件夹或 GBR 输出目录。")
+            self.dir_card.path_input.setFocus()
+            shake_widget(self.dir_card.path_input)
             return
+        self._clear_validation()
         self.dir_card.remember_current_dir()
         netlist_check = self.netlist_toggle.is_checked()
         ref_step = self.netlist_ref_combo.currentText().strip()

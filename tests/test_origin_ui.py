@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QEvent
-from PyQt5.QtWidgets import QApplication, QMessageBox
+from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.ui.contracts import LayerMeta, OriginContext, OriginResult
 from xytd_cam.ui.origin_window import OriginWindow, _OUTLINES, _TITLES
@@ -56,7 +56,7 @@ class OriginWindowTests(unittest.TestCase):
         self.service.preview.return_value = replace(self.preview, token="new", requires_confirmation=True)
         self.click(window)
         self.assertEqual(self.service.preview.call_args.args[0].completed, ())
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as question:
+        with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=False) as question:
             self.click(window)
             question.assert_called_once()
         self.service.run.assert_called_once()
@@ -208,11 +208,11 @@ class OriginWindowTests(unittest.TestCase):
         self.assertFalse(reopened._stages["tidy_outline"].isEnabled())
         self.assertIn("图形归零点", reopened.status_label.text())
         self.assertEqual(reopened.btn_ok.text(), "继续执行")
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+        with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=False):
             self.click(reopened)
         self.service.run.assert_not_called()
         self.service.run.return_value = OriginResult(True, "已完成", completed=check.stages)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+        with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=True):
             self.click(reopened)
         self.service.run.assert_called_once_with(replace(check, token="fresh", confirmed=True))
         self.assertEqual(self.progress, {})
@@ -387,7 +387,7 @@ class OriginWindowTests(unittest.TestCase):
         window = self.window("delete_plus_layers")
         self.assertEqual(window._request().layers, ("top+++", "bot+++"))
         window._toggle("top+++")
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+        with patch("xytd_cam.ui.origin_window.show_confirm_dialog", return_value=True):
             self.click(window)
         request = self.service.run.call_args.args[0]
         self.assertEqual(request.layers, ("bot+++",))

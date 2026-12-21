@@ -232,6 +232,151 @@ def show_error_dialog(parent: Optional[QWidget], title: str, message: str) -> in
     return build_error_dialog(parent, title, message).exec_()
 
 
+class ConfirmDialog(QDialog):
+    """统一护眼双主题确认弹窗：用于不可逆高危操作前确认，默认聚焦取消按钮防误触。"""
+
+    def __init__(
+        self,
+        parent: Optional[QWidget],
+        title: str,
+        message: str,
+        *,
+        confirm_text: str = "确认执行",
+        cancel_text: str = "取消",
+        tone: str = "warn",
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setProperty("canvas", True)
+        self.setMinimumWidth(400)
+        self.setMaximumWidth(580)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        card = QFrame(self)
+        card.setProperty("card", True)
+        card_row = QHBoxLayout(card)
+        card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        card_row.setSpacing(SPACING.md)
+
+        is_danger = tone == "danger"
+        badge_bg = COLORS.status_danger_bg if is_danger else COLORS.status_warn_bg
+        badge_fg = COLORS.status_danger_fg if is_danger else COLORS.status_warn_fg
+        icon_lbl = QLabel(card)
+        icon_lbl.setFixedSize(32, 32)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet(f"background-color: {badge_bg}; border: none; border-radius: 16px;")
+        icon_lbl.setPixmap(render_vector_pixmap("error", 18, badge_fg, stroke_width=1.8))
+        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+
+        msg_col = QVBoxLayout()
+        msg_col.setContentsMargins(0, 0, 0, 0)
+        msg_col.setSpacing(4)
+        head_lbl = QLabel(title, card)
+        head_lbl.setProperty("role", "sectionTitle")
+        head_lbl.setStyleSheet(f"color: {badge_fg}; font-weight: 700; background: transparent;")
+        msg_lbl = QLabel(message, card)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        msg_lbl.setStyleSheet("background: transparent;")
+        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(msg_lbl)
+        card_row.addLayout(msg_col, 1)
+        root.addWidget(card)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(SPACING.sm)
+        btn_row.addStretch(1)
+        self.btn_cancel = QPushButton(cancel_text, self)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.setDefault(True)
+        self.btn_confirm = QPushButton(confirm_text, self)
+        self.btn_confirm.setProperty("variant", "primary")
+        self.btn_confirm.setAutoDefault(False)
+        self.btn_confirm.setDefault(False)
+        self.btn_confirm.setCursor(QCursor(Qt.PointingHandCursor))
+        btn_row.addWidget(self.btn_cancel)
+        btn_row.addWidget(self.btn_confirm)
+        root.addLayout(btn_row)
+
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_confirm.clicked.connect(self.accept)
+        self.btn_cancel.setFocus()
+        self.adjustSize()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        apply_win10_window_chrome(self)
+
+
+def show_confirm_dialog(
+    parent: Optional[QWidget],
+    title: str,
+    message: str,
+    *,
+    confirm_text: str = "确认执行",
+    cancel_text: str = "取消",
+    tone: str = "warn",
+) -> bool:
+    """弹出统一护眼确认框，用户显式确认返回 True。"""
+    dlg = ConfirmDialog(
+        parent,
+        title,
+        message,
+        confirm_text=confirm_text,
+        cancel_text=cancel_text,
+        tone=tone,
+    )
+    return dlg.exec_() == QDialog.Accepted
+
+
+class InlineConfirmBar(QFrame):
+    """共享内联二次确认条（对齐无框色阶分层，配合 BaseToolDialog Esc 退避自动取消）。"""
+
+    cancelled = pyqtSignal()
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        badge_text: str = "待确认 · 不可撤销",
+        cancel_text: str = "取消确认",
+    ) -> None:
+        super().__init__(parent)
+        self.setProperty("ruleBox", True)
+        self.setVisible(False)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        row.setSpacing(SPACING.sm)
+
+        self.badge = QLabel(badge_text, self)
+        self.badge.setProperty("badge", "warn")
+        row.addWidget(self.badge, 0, Qt.AlignVCenter)
+
+        self.label = QLabel("", self)
+        self.label.setWordWrap(True)
+        self.label.setProperty("role", "secondary")
+        row.addWidget(self.label, 1)
+
+        self.btn_cancel = QPushButton(cancel_text, self)
+        self.btn_cancel.setProperty("variant", "ghost")
+        self.btn_cancel.setAutoDefault(False)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.clicked.connect(self.cancelled.emit)
+        row.addWidget(self.btn_cancel, 0, Qt.AlignVCenter)
+
+    def show_prompt(self, text: str) -> None:
+        self.label.setText(text)
+        self.setVisible(True)
+
+    def clear_prompt(self) -> None:
+        self.setVisible(False)
+        self.label.clear()
+
+
 def is_solder_mask_layer(layer) -> bool:
     """判断是否为阻焊/阻焊油墨层（排除矩阵标为 solder_mask 的电磁膜层）。"""
     name = (getattr(layer, "name", "") or "").strip().lower()
@@ -385,7 +530,7 @@ class StatusBanner(QFrame):
         self.label = QLabel(text, self)
         self.label.setWordWrap(True)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(SPACING.md + 2, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         layout.addWidget(self.label, 1)
         self.refresh()
         get_theme_manager().theme_changed.connect(self.refresh)
@@ -425,24 +570,17 @@ class StatusBanner(QFrame):
     def paintEvent(self, _event) -> None:
         tone = f"status_{self.level}"
         bg = getattr(COLORS, f"{tone}_bg", COLORS.status_info_bg)
-        fg = getattr(COLORS, f"{tone}_fg", COLORS.status_info_fg)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
-        t = max(0.0, min(1.08, self._reveal))
+        t = max(0.0, min(1.0, self._reveal))
+        painter.setOpacity(0.35 + 0.65 * t)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(bg))
         painter.drawRoundedRect(
             QRectF(0.0, 0.0, w, h),
             float(RADII.control),
             float(RADII.control),
-        )
-        bar_h = max(4.0, (h - 8.0) * min(1.0, t))
-        painter.setBrush(QColor(fg))
-        painter.drawRoundedRect(
-            QRectF(3.0, (h - bar_h) / 2.0, float(SPACING.xs), bar_h),
-            2.0,
-            2.0,
         )
         painter.end()
 
@@ -1862,27 +2000,62 @@ class LayerSelectionDialog(BaseToolDialog):
         self._selected: Set[str] = set()
         self._needs_refresh = False
         self._rows: Dict[str, LayerSelectRow] = {}
+        self._last_anchor_layer: Optional[str] = None
 
     def _layer_names(self) -> Tuple[str, ...]:
         """由工具提供当前矩阵顺序下的可选层名。"""
         raise NotImplementedError
 
+    def _visible_layer_names(self) -> Tuple[str, ...]:
+        names = self._layer_names()
+        card = getattr(self, "_layer_card", None)
+        if card is None or not getattr(card, "items", None):
+            return names
+        hidden = {key for key, item in card.items if item.isHidden()}
+        if not hidden:
+            return names
+        return tuple(name for name in names if name.lower() not in hidden)
+
     def _on_toggle_layer(self, name: str) -> None:
         if self._busy or self._needs_refresh:
             return
-        if name in self._selected:
-            self._selected.discard(name)
+        select_target = name not in self._selected
+        modifiers = QApplication.keyboardModifiers()
+        anchor = self._last_anchor_layer
+        visible_names = self._visible_layer_names()
+        if (
+            (modifiers & Qt.ShiftModifier)
+            and anchor is not None
+            and anchor in visible_names
+            and name in visible_names
+        ):
+            start_idx = visible_names.index(anchor)
+            end_idx = visible_names.index(name)
+            low, high = (start_idx, end_idx) if start_idx <= end_idx else (end_idx, start_idx)
+            for layer_name in visible_names[low : high + 1]:
+                if select_target:
+                    self._selected.add(layer_name)
+                else:
+                    self._selected.discard(layer_name)
+                row = self._rows.get(layer_name)
+                if row is not None:
+                    row.set_checked(layer_name in self._selected)
         else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
+            if select_target:
+                self._selected.add(name)
+            else:
+                self._selected.discard(name)
+            row = self._rows.get(name)
+            if row is not None:
+                row.set_checked(name in self._selected)
+        self._last_anchor_layer = name
         self._refresh_summary()
 
     def _select_all(self) -> None:
         if self._busy or self._needs_refresh:
             return
         self._selected = set(self._layer_names())
+        self._last_anchor_layer = None
         for row in self._rows.values():
             row.set_checked(True)
         self._refresh_summary()
@@ -1891,6 +2064,7 @@ class LayerSelectionDialog(BaseToolDialog):
         if self._busy:
             return
         self._selected.clear()
+        self._last_anchor_layer = None
         for row in self._rows.values():
             row.set_checked(False)
         self._refresh_summary()

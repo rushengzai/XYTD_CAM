@@ -16,7 +16,6 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -1031,6 +1030,8 @@ class StretchEdgeWindow(BaseToolDialog):
     def _on_confirm(self) -> None:
         if self._busy or self.btn_ok is None or not self.btn_ok.isEnabled():
             return
+        if self.status_banner.level == "success":
+            self.status_banner.set_banner("info", "")
         req = self._build_request()
         self._set_busy(True, f"正在拉伸 {req.work_layer}（{self._context.selected_box_count} 个闭合框）…")
 
@@ -1040,8 +1041,12 @@ class StretchEdgeWindow(BaseToolDialog):
                 self.show_error("执行失败", result.message or "批量拉边失败。")
                 self._update_action_state()
                 return
-            QMessageBox.information(self, "执行完成", result.message or "批量拉边完成。")
-            self.accept()
+            msg = (result.message or "批量拉边完成。").strip()
+            self.status_banner.set_banner("success", msg)
+            self._update_action_state()
+            if not self.status_label.text():
+                self.status_label.setText(msg.splitlines()[0])
+                self.status_label.setToolTip(msg)
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")

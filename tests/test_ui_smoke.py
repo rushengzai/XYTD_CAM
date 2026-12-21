@@ -246,7 +246,7 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn(module_version(tool_id), win.dialog.windowTitle())
 
     def test_recorder_failed_package_retries_only_after_directory_selection(self):
-        from PyQt5.QtWidgets import QFileDialog, QMessageBox
+        from PyQt5.QtWidgets import QFileDialog
         from xytd_cam.ui.contracts import RecorderExportResult
         service = _PreviewRecorderService()
         service.stop_and_export = mock.Mock(side_effect=[
@@ -263,7 +263,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(window.note_input.isEnabled())
         self.assertFalse(window.name_input.isEnabled())
         self.assertIn("重试", window.btn_ok.text())
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+        with mock.patch("xytd_cam.ui.recorder_window.show_confirm_dialog", return_value=False):
             self.assertFalse(window.close())
         service.cancel_recording.assert_not_called()
         with mock.patch.object(QFileDialog, "getExistingDirectory", side_effect=["", self._export_state_dir.name]):
@@ -522,11 +522,12 @@ class UiSmokeTests(unittest.TestCase):
                                      EndholeResult(True, "f01")]
         dlg = self._track(EndholeWindow(service))
         dlg._on_select_layer("f01")
-        with patch.object(dlg, "show_error") as error, patch.object(QMessageBox, "information") as done:
+        with patch.object(dlg, "show_error") as error:
             dlg._on_apply()
             self.assertTrue(dlg.wait_for_idle())
             error.assert_called_once()
             self.assertIn("刀径已变化", error.call_args.args[1])
+            self.assertTrue(dlg.feedback_banner.isHidden())
             service.apply.assert_called_once_with(dlg._build_request(), expected_tool_sizes_um=old)
             self.assertEqual(dlg.preview_list.count(), 0)
             self.assertFalse(dlg.btn_ok.isEnabled())
@@ -541,7 +542,9 @@ class UiSmokeTests(unittest.TestCase):
             dlg._on_apply()
             self.assertTrue(dlg.wait_for_idle())
             service.apply.assert_called_with(request, expected_tool_sizes_um=new)
-            done.assert_called_once()
+            self.assertFalse(dlg.feedback_banner.isHidden())
+            self.assertEqual(dlg.feedback_banner.level, "success")
+            self.assertIn("f01", dlg.feedback_banner.label.text())
 
     def test_endhole_lost_reply_locks_repeat_writes_until_manual_refresh(self):
         service = mock.Mock()
@@ -1489,9 +1492,7 @@ class UiSmokeTests(unittest.TestCase):
         service.apply.return_value = SlotAddOneResult(True, "edit", layers=("f01",), changed=1)
         service.load_context.side_effect = [readback]
         dlg = self._track(SlotAddOneWindow(service, context=self._slot_readback_context(500))).dialog
-        with patch.object(QMessageBox, "information", return_value=QMessageBox.Ok) as success, \
-             patch.object(dlg, "show_error", return_value=0) as error:
-            service.attach_mock(success, "success")
+        with patch.object(dlg, "show_error", return_value=0) as error:
             service.attach_mock(error, "error")
             dlg._on_apply()
             self.assertTrue(dlg.wait_for_idle())
@@ -1501,20 +1502,22 @@ class UiSmokeTests(unittest.TestCase):
         service.load_context.assert_called_once_with("edit")
         self.assertEqual(service.method_calls[:2], [mock.call.apply(request, preview=preview),
                                                    mock.call.load_context("edit")])
-        return dlg, success, error
+        return dlg, error
 
     def test_slot_add_one_verifies_current_diameter_before_success_and_refreshes_preview(self):
-        dlg, success, error = self._apply_slot_with_readback(self._slot_readback_context(502))
-        success.assert_called_once()
+        dlg, error = self._apply_slot_with_readback(self._slot_readback_context(502))
         error.assert_not_called()
+        self.assertFalse(dlg.feedback_banner.isHidden())
+        self.assertEqual(dlg.feedback_banner.level, "success")
+        self.assertIn("已重新读取并核对刀具表", dlg.feedback_banner.label.text())
         # 本次实际刀径为 502，下一次的预览目标是 504。
         labels = {label.text() for label in dlg.preview_list.findChildren(type(dlg.preview_badge))}
         self.assertIn("finish 500 / drill 502 µm", labels)
         self.assertIn("→ 504 µm", labels)
 
     def _assert_slot_readback_warning(self, readback):
-        dlg, success, error = self._apply_slot_with_readback(readback)
-        success.assert_not_called()
+        dlg, error = self._apply_slot_with_readback(readback)
+        self.assertTrue(dlg.feedback_banner.isHidden())
         error.assert_called_once()
         self.assertIn("不要重复执行", error.call_args.args[1])
         self.assertFalse(dlg.btn_ok.isEnabled())
@@ -1658,23 +1661,22 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.btn_ok.isEnabled())
         self.assertEqual(dlg.btn_ok.text(), "执行删除重孔")
 
-        # 用户点「否」时绝不下发写入
-        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
-                   return_value=QMessageBox.No):
+        # 用户点「取消」时绝不下发写入
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+                   return_value=False):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(dlg.status_label.text(), "待检查 2 个钻孔层")
 
-        # 确认后才执行，并把结果写回状态行
-        shown = []
-        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
-                   return_value=QMessageBox.Yes), \
-             patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.information",
-                   side_effect=lambda _parent, _title, text: shown.append(text)):
+        # 确认后才执行，并把结果展示在成功横幅中（写后重读上下文时保留横幅）
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+                   return_value=True):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())
-        self.assertTrue(shown and "已执行删除重孔" in shown[0], shown)
-        self.assertIn("1.txt", shown[0])
+        self.assertFalse(dlg.feedback_banner.isHidden())
+        self.assertEqual(dlg.feedback_banner.level, "success")
+        self.assertIn("已执行删除重孔", dlg.feedback_banner.label.text())
+        self.assertIn("1.txt", dlg.feedback_banner.label.text())
         # 执行完会自动重读上下文，状态行回到待执行口径
         self.assertIn("待检查 2 个钻孔层", dlg.status_label.text())
 
@@ -1696,11 +1698,12 @@ class UiSmokeTests(unittest.TestCase):
         dlg._on_toggle_layer("f01")
         self.assertEqual(dlg._selected_layers(), ("f01",))
 
-        with patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.question",
-                   return_value=QMessageBox.Yes), \
-             patch("xytd_cam.ui.delete_dup_hole_window.QMessageBox.information"):
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog",
+                   return_value=True):
             dlg._on_run()
             self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg.feedback_banner.isHidden())
+        self.assertEqual(dlg.feedback_banner.level, "success")
         self.assertEqual(seen, [("f01",)])
 
     def test_animated_switch_and_segmented_control(self):

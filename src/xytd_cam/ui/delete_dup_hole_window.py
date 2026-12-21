@@ -9,7 +9,6 @@ from typing import Any, Optional, Tuple
 from PyQt5.QtWidgets import (
     QFrame,
     QLabel,
-    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -18,6 +17,8 @@ from .base_dialog import (
     LayerSelectionDialog,
     LayerSelectCard,
     LayerSelectRow,
+    StatusBanner,
+    show_confirm_dialog,
 )
 from .contracts import (
     DeleteDupHoleContext,
@@ -25,7 +26,7 @@ from .contracts import (
     DeleteDupHoleResult,
 )
 from .tokens import SPACING, module_version
-from .window_utils import ensure_qt_app
+from .window_utils import ensure_qt_app, shake_widget
 
 __all__ = [
     "DeleteDupHoleContext",
@@ -101,6 +102,8 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
+        self.feedback_banner = StatusBanner(self)
+        root.addWidget(self.feedback_banner)
         root.addWidget(self._build_card(), 1)
         root.addLayout(
             self._build_footer(
@@ -169,10 +172,24 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
 
     # ---------- 交互 ----------
 
-    def _reload_context(self, step: Optional[str]) -> None:
+    def _on_toggle_layer(self, name: str) -> None:
+        self.feedback_banner.set_banner("info", "")
+        super()._on_toggle_layer(name)
+
+    def _select_all(self) -> None:
+        self.feedback_banner.set_banner("info", "")
+        super()._select_all()
+
+    def _clear_selection(self) -> None:
+        self.feedback_banner.set_banner("info", "")
+        super()._clear_selection()
+
+    def _reload_context(self, step: Optional[str], *, keep_banner: bool = False) -> None:
+        if not keep_banner:
+            self.feedback_banner.set_banner("info", "")
         previous = self._context.job.strip().casefold()
         selected = self._selected.copy()
-        self._clear_selection()
+        super()._clear_selection()
         self._needs_refresh = True
 
         def _on_loaded(context: DeleteDupHoleContext) -> None:
@@ -190,16 +207,20 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
             return
         layers = self._selected_layers()
         if not layers:
-            QMessageBox.warning(self, "未选择钻孔层", "请至少勾选一个要参与删除重孔的钻孔层。")
+            self.feedback_banner.set_banner("warn", "请至少勾选一个要参与删除重孔的钻孔层。")
+            shake_widget(self._layer_card)
             return
         request = DeleteDupHoleRequest(self._context.job, self._current_step(), layers)
-        answer = QMessageBox.question(
-            self, "确认删除重孔",
+        confirmed = show_confirm_dialog(
+            self,
+            "确认删除重孔",
             f"料号 {request.job} / Step {request.step}\n将在以下 {len(layers)} 个钻孔层中删除重复孔：\n\n{'、'.join(layers)}\n\n"
             "该操作不可撤销，确定继续？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            confirm_text="确认删除",
+            cancel_text="取消",
+            tone="danger",
         )
-        if answer != QMessageBox.Yes:
+        if not confirmed:
             return
 
         if self._busy or self._needs_refresh or not self._context.ready:
@@ -207,12 +228,14 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
         if request != DeleteDupHoleRequest(self._context.job, self._current_step(), self._selected_layers()):
             self._refresh_summary()
             return
+        self.feedback_banner.set_banner("info", "")
         self._set_busy(True, f"正在删除 {len(layers)} 个钻孔层的重孔…")
 
         def _stop(title: str, detail: str) -> None:
             self._needs_refresh = True
+            self.feedback_banner.set_banner("info", "")
             self._set_busy(False, "请核对现场后刷新并重新选层")
-            self._clear_selection()
+            super(DeleteDupHoleWindow, self)._clear_selection()
             self.show_error(title, detail)
 
         def _on_ok(result: DeleteDupHoleResult) -> None:
@@ -221,8 +244,8 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
                 return
             self._set_busy(False, "")
             self.status_label.setText((result.message or "完成").splitlines()[0])
-            QMessageBox.information(self, "删除重孔完成", result.message or "已完成删除重孔。")
-            self._reload_context(self._current_step())
+            self.feedback_banner.set_banner("success", result.message or "已完成删除重孔。")
+            self._reload_context(self._current_step(), keep_banner=True)
 
         def _on_err(exc: Exception) -> None:
             detail = "Genesis 响应超时。" if getattr(exc, "code", None) == "timeout" else str(exc)

@@ -7,8 +7,6 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QMessageBox
-
 from xytd_cam.ui.contracts import DeleteDupHoleContext, DeleteDupHoleResult
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
@@ -45,11 +43,11 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
         self.assertTrue(self.window.btn_ok.isEnabled())
 
     def test_changed_selection_during_confirmation_is_not_written(self):
-        def change(*_args):
+        def change(*_args, **_kwargs):
             self.window._on_toggle_layer("f02")
-            return QMessageBox.Yes
+            return True
 
-        with patch.object(QMessageBox, "question", side_effect=change):
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog", side_effect=change):
             self.window._on_run()
         self.service.run.assert_not_called()
 
@@ -75,21 +73,34 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
             self.assertGreaterEqual(label.width(), label.fontMetrics().horizontalAdvance(label.text()))
 
     def test_confirmation_lists_exact_targets_and_cancellation_sends_nothing(self):
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as question:
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog", return_value=False) as question:
             self.window._on_run()
-        self.assertEqual(question.call_args.args[-1], QMessageBox.No)
+        self.assertEqual(question.call_args.kwargs.get("tone"), "danger")
+        self.assertEqual(question.call_args.kwargs.get("confirm_text"), "确认删除")
+        self.assertEqual(question.call_args.kwargs.get("cancel_text"), "取消")
         prompt = question.call_args.args[2]
         for value in ("JobA", "edit", "f01", "不可撤销"):
             self.assertIn(value, prompt)
         self.assertNotIn("f02", prompt)
         self.service.run.assert_not_called()
 
+    def test_empty_selection_shows_warn_banner_and_clears_on_select(self):
+        self.window._clear_selection()
+        with patch("xytd_cam.ui.delete_dup_hole_window.shake_widget") as shake:
+            self.window._on_run()
+        shake.assert_called_once_with(self.window._layer_card)
+        self.assertFalse(self.window.feedback_banner.isHidden())
+        self.assertEqual(self.window.feedback_banner.level, "warn")
+        self.assertIn("至少勾选", self.window.feedback_banner.label.text())
+        self.window._on_toggle_layer("f01")
+        self.assertTrue(self.window.feedback_banner.isHidden())
+
     def test_reload_failure_locks_stale_target_until_successful_refresh(self):
         self.service.load_context.side_effect = [RuntimeError("断管"), self.first]
         self.window._on_refresh()
         self.assertTrue(self.window.wait_for_idle())
         self.assertFalse(self.window.btn_ok.isEnabled())
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as prompt:
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog", return_value=False) as prompt:
             self.window._on_run()
             prompt.assert_not_called()
         self.service.run.assert_not_called()
@@ -101,11 +112,12 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
 
     def test_unconfirmed_run_requires_manual_refresh(self):
         self.service.run.return_value = DeleteDupHoleResult(False, "edit", message="已执行删除重孔，恢复单位失败")
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog", return_value=True), \
                 patch.object(self.window, "show_error") as error:
             self.window._on_run()
             self.assertTrue(self.window.wait_for_idle())
             self.assertFalse(self.window.btn_ok.isEnabled())
+            self.assertTrue(self.window.feedback_banner.isHidden())
             self.window._on_run()
             self.assertTrue(self.window.wait_for_idle())
         self.service.run.assert_called_once()
@@ -116,7 +128,7 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
         exc = RuntimeError("超时，请重试")
         exc.code = "timeout"
         self.service.run.side_effect = exc
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+        with patch("xytd_cam.ui.delete_dup_hole_window.show_confirm_dialog", return_value=True), \
                 patch.object(self.window, "show_error") as error:
             self.window._on_run()
             self.assertTrue(self.window.wait_for_idle())

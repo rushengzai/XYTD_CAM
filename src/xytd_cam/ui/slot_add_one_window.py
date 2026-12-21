@@ -17,7 +17,6 @@ from PyQt5.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +26,7 @@ from xytd_cam.modules.slot_add_one import plan_increment, verify_slot_table
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
+    StatusBanner,
     make_help_badge,
     repolish,
 )
@@ -149,6 +149,8 @@ class SlotAddOneWindow(BaseToolDialog):
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
+        self.feedback_banner = StatusBanner(self)
+        root.addWidget(self.feedback_banner)
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
@@ -282,6 +284,7 @@ class SlotAddOneWindow(BaseToolDialog):
     def _on_toggle_layer(self, name: str) -> None:
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         if name in self._selected:
             self._selected.discard(name)
         else:
@@ -295,6 +298,7 @@ class SlotAddOneWindow(BaseToolDialog):
     def _select_slot_layers(self) -> None:
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         self._selected = {info.name for info in self._context.layers if info.slot_count}
         for name, row in self._rows.items():
             row.set_checked(name in self._selected)
@@ -303,6 +307,7 @@ class SlotAddOneWindow(BaseToolDialog):
     def _clear_selection(self) -> None:
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         self._selected.clear()
         for row in self._rows.values():
             row.set_checked(False)
@@ -447,11 +452,13 @@ class SlotAddOneWindow(BaseToolDialog):
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         self._reload_context(self._current_step())
 
     def _on_refresh(self) -> None:
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
@@ -492,6 +499,7 @@ class SlotAddOneWindow(BaseToolDialog):
         if request.step != self._context.step or any(name not in preview for name in layers):
             self.show_error("刀具表未就绪", "当前 Step 或所选层的刀具表未完整读取，请刷新后重新确认。")
             return
+        self.feedback_banner.set_banner("info", "")
         self._set_busy(True, f"正在改写 {len(layers)} 层的槽孔刀径…")
 
         def _apply_and_read_back():
@@ -527,7 +535,7 @@ class SlotAddOneWindow(BaseToolDialog):
             self._display_context(fresh)
             self._set_busy(False, "刀具表已复核")
             message = (result.message or "已改写槽孔刀径。") + "\n已重新读取并核对刀具表。"
-            QMessageBox.information(self, "槽孔+2 完成", message)
+            self.feedback_banner.set_banner("success", message)
 
         def _on_err(exc: Exception) -> None:
             self._needs_refresh = True

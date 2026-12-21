@@ -15,7 +15,7 @@ from typing import Dict, Iterator, Optional
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
-from PyQt5.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QMessageBox, QWidget
+from PyQt5.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QWidget
 
 from .tokens import COLORS, THEME_DARK, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
 
@@ -495,14 +495,11 @@ def bring_to_front(widget: QWidget, keep_on_top: bool = False) -> None:
 
 
 def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None) -> None:
-    """统一现代风格错误弹窗（启动异常时自动前台唤醒）。"""
+    """统一护眼卡片风格错误弹窗（内置复制报错与打开日志目录，启动异常时自动前台唤醒）。"""
     ensure_qt_app()
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Critical)
-    box.setWindowTitle(title)
-    box.setText(message)
-    box.setStandardButtons(QMessageBox.Ok)
-    box.button(QMessageBox.Ok).setText("确定")
+    from .base_dialog import build_error_dialog
+
+    box = build_error_dialog(parent, title, message)
     box.show()
     bring_to_front(box, keep_on_top=True)
     box.exec_()

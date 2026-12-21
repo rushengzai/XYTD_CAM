@@ -16,7 +16,6 @@ from PyQt5.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -30,6 +29,7 @@ from .base_dialog import (
     LayerSelectCard,
     LayerSelectRow,
     SegmentedControl,
+    StatusBanner,
     make_scale_spin,
     repolish,
 )
@@ -494,10 +494,12 @@ class EndholeWindow(BaseToolDialog):
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
-            on_step_changed=lambda _step="": self._reload_tools(),
+            on_step_changed=self._on_step_changed,
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
+        self.feedback_banner = StatusBanner(self)
+        root.addWidget(self.feedback_banner)
 
         body = QHBoxLayout()
         body.setSpacing(SPACING.md)
@@ -639,11 +641,16 @@ class EndholeWindow(BaseToolDialog):
         """单选：点选某 DRILL 层，取消其它层的勾选并重新加载刀径。"""
         if self._busy or self._needs_refresh:
             return
+        self.feedback_banner.set_banner("info", "")
         if self._selected_layer == name:
             return
         self._selected_layer = name
         for layer_name, row in self._layer_rows.items():
             row.set_checked(layer_name == name)
+        self._reload_tools()
+
+    def _on_step_changed(self, _step: str = "") -> None:
+        self.feedback_banner.set_banner("info", "")
         self._reload_tools()
 
     def _current_layer(self) -> str:
@@ -678,6 +685,7 @@ class EndholeWindow(BaseToolDialog):
         """从 Genesis 重读最新工单、STEP 与钻孔层列表，并按需刷新已选层刀径。"""
         if self._busy:
             return
+        self.feedback_banner.set_banner("info", "")
         prev_job = self._context.job
         prev_step = self._current_step()
         self._invalidate_preview()
@@ -897,6 +905,7 @@ class EndholeWindow(BaseToolDialog):
             self._invalidate_preview()
             self._set_busy(False, "目标与预览不符，请刷新后重新确认")
             return
+        self.feedback_banner.set_banner("info", "")
         self._set_busy(True, f"正在向 {req.drill_layer} 写入尾孔…")
 
         def _on_ok(result: EndholeResult) -> None:
@@ -905,13 +914,9 @@ class EndholeWindow(BaseToolDialog):
                 self._set_busy(False, "写入未完成，请核对后刷新")
                 self.show_error("写入失败", result.message or "尾孔写入失败。")
                 return
-            self._set_busy(False, result.message or "完成")
-            QMessageBox.information(
-                self,
-                "添加尾孔完成",
-                f"已向 {result.drill_layer} 写入 {len(result.placements)} 颗尾孔。",
-            )
-            self.accept()
+            summary = f"已向 {result.drill_layer} 写入 {len(result.placements)} 颗尾孔。"
+            self._set_busy(False, result.message or summary)
+            self.feedback_banner.set_banner("success", summary)
 
         def _on_err(exc: Exception) -> None:
             self._invalidate_preview()

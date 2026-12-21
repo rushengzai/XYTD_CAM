@@ -14,7 +14,6 @@ from PyQt5.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -370,6 +369,9 @@ class AddMarkSmtWindow(BaseToolDialog):
         )
         root.addWidget(header)
 
+        self.status_banner = StatusBanner(self)
+        root.addWidget(self.status_banner)
+
         self._notice_host = QWidget(self)
         self._notice_layout = QVBoxLayout(self._notice_host)
         self._notice_layout.setContentsMargins(0, 0, 0, 0)
@@ -415,6 +417,7 @@ class AddMarkSmtWindow(BaseToolDialog):
     def _reload_context(self, step: Optional[str]) -> None:
         if self._busy or self._reloading:
             return
+        self.status_banner.set_banner("info", "")
         self._reloading = True
         self._set_busy(True, f"正在读取 {step or self._context.step} 板框与图层…")
 
@@ -745,6 +748,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         self._refresh_preview()
 
     def _refresh_preview(self) -> None:
+        self.status_banner.set_banner("info", "")
         ctx = self._context
         edge_side = self._current_edge_side()
         edge_x = float(self.edge_x_spin.value())
@@ -858,20 +862,20 @@ class AddMarkSmtWindow(BaseToolDialog):
     def _on_apply(self) -> None:
         if not self._can_submit():
             return
+        self.status_banner.set_banner("info", "")
         req = self._build_request()
         self._set_busy(True, f"正在向 {len(self._context.matched_layers)} 层写入 MARK 点与 SMT 孔…")
 
         def _on_ok(result: AddMarkSmtResult) -> None:
-            self._set_busy(False, result.message or "完成")
+            msg = (result.message or f"已向 {len(result.written_layers)} 个图层写入 MARK 点与 SMT 孔。").strip()
             if not result.ok:
+                self._set_busy(False, result.message or "执行失败")
                 self.show_error("执行失败", result.message or "添加 MARK 点与 SMT 孔失败。")
                 return
-            QMessageBox.information(
-                self,
-                "添加完成",
-                result.message or f"已向 {len(result.written_layers)} 个图层写入 MARK 点与 SMT 孔。",
-            )
-            self.accept()
+            summary = msg.splitlines()[0]
+            self._set_busy(False, summary)
+            self.status_label.setToolTip(msg)
+            self.status_banner.set_banner("success", msg)
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "写入失败")
@@ -880,6 +884,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
     def on_theme_changed(self, _theme: str) -> None:
+        self.status_banner.refresh()
         self._style_non_set_box()
         self._rebuild_target_chips()
         self.blueprint_canvas.update()

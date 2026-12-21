@@ -13,12 +13,12 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -26,7 +26,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, repolish
+from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog
 from .contracts import (
     RecorderContext,
     RecorderExportRequest,
@@ -35,7 +35,7 @@ from .contracts import (
     RecorderSnapshot,
 )
 from .tokens import COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
-from .window_utils import ensure_qt_app, load_logo_pixmap
+from .window_utils import apply_win10_window_chrome, ensure_qt_app, load_logo_pixmap, render_vector_pixmap
 
 __all__ = [
     "RecorderContext",
@@ -54,6 +54,97 @@ def _format_duration(seconds: int) -> str:
     if hours > 0:
         return f"{hours:02d}:{mins:02d}:{rem:02d}"
     return f"{mins:02d}:{rem:02d}"
+
+
+class _LogDirWarningDialog(QDialog):
+    """日志目录异常提示框：复用护眼卡片样式，支持恢复默认、仍然监听与取消。"""
+
+    def __init__(self, parent: Optional[QWidget], log_dir: str, default_log_dir: str) -> None:
+        super().__init__(parent)
+        self.choice = "cancel"
+        self.setWindowTitle("当前目录未发现 Genesis 日志")
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setProperty("canvas", True)
+        self.setMinimumWidth(420)
+        self.setMaximumWidth(580)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        root.setSpacing(SPACING.md)
+
+        card = QFrame(self)
+        card.setProperty("card", True)
+        card_row = QHBoxLayout(card)
+        card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        card_row.setSpacing(SPACING.md)
+
+        icon_lbl = QLabel(card)
+        icon_lbl.setFixedSize(32, 32)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet(
+            f"background-color: {COLORS.status_warn_bg}; border: none; border-radius: 16px;"
+        )
+        icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_warn_fg, stroke_width=1.8))
+        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+
+        msg_col = QVBoxLayout()
+        msg_col.setContentsMargins(0, 0, 0, 0)
+        msg_col.setSpacing(4)
+        head_lbl = QLabel("当前目录未发现 Genesis 日志", card)
+        head_lbl.setProperty("role", "sectionTitle")
+        head_lbl.setStyleSheet(f"color: {COLORS.status_warn_fg}; font-weight: 700; background: transparent;")
+        msg_lbl = QLabel(
+            f"当前目录（{log_dir}）未检测到 log-genflex* 日志文件。\n\n"
+            "Genesis 实时日志通常位于 C:/tmp（不是 C:/genesis 安装目录）。\n"
+            "如果目录选错，录制结束后将采集不到任何操作指令。",
+            card,
+        )
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        msg_lbl.setStyleSheet("background: transparent;")
+        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(msg_lbl)
+        card_row.addLayout(msg_col, 1)
+        root.addWidget(card)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(SPACING.sm)
+        btn_row.addStretch(1)
+
+        self.btn_cancel = QPushButton("取消", self)
+        self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel.setDefault(True)
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_row.addWidget(self.btn_cancel)
+
+        self.btn_continue = QPushButton("仍然监听此目录", self)
+        self.btn_continue.setAutoDefault(False)
+        self.btn_continue.setDefault(False)
+        self.btn_continue.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_continue.clicked.connect(lambda: self._choose("continue"))
+        btn_row.addWidget(self.btn_continue)
+
+        self.btn_restore: Optional[QPushButton] = None
+        if default_log_dir and log_dir.rstrip("/") != default_log_dir.rstrip("/"):
+            self.btn_restore = QPushButton(f"恢复默认（{default_log_dir}）", self)
+            self.btn_restore.setProperty("variant", "primary")
+            self.btn_restore.setAutoDefault(False)
+            self.btn_restore.setDefault(False)
+            self.btn_restore.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_restore.clicked.connect(lambda: self._choose("restore"))
+            btn_row.addWidget(self.btn_restore)
+
+        root.addLayout(btn_row)
+        self.btn_cancel.setFocus()
+        self.adjustSize()
+
+    def _choose(self, value: str) -> None:
+        self.choice = value
+        self.accept()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        apply_win10_window_chrome(self)
 
 
 class RecorderWindow(BaseToolDialog):
@@ -455,25 +546,12 @@ class RecorderWindow(BaseToolDialog):
         if not self._log_dir_valid:
             return
         if self._log_dir_warning:
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Warning)
-            box.setWindowTitle("当前目录未发现 Genesis 日志")
-            box.setText(
-                f"当前目录（{self._log_dir}）未检测到 log-genflex* 日志文件。\n\n"
-                "Genesis 实时日志通常位于 C:/tmp（不是 C:/genesis 安装目录）。\n"
-                "如果目录选错，录制结束后将采集不到任何操作指令。"
-            )
-            btn_restore = None
-            if self._default_log_dir and self._log_dir.rstrip("/") != self._default_log_dir.rstrip("/"):
-                btn_restore = box.addButton(f"恢复默认（{self._default_log_dir}）", QMessageBox.AcceptRole)
-            btn_continue = box.addButton("仍然监听此目录", QMessageBox.DestructiveRole)
-            box.addButton("取消", QMessageBox.RejectRole)
-            box.exec_()
-            clicked = box.clickedButton()
-            if btn_restore is not None and clicked == btn_restore:
+            dlg = _LogDirWarningDialog(self, self._log_dir, self._default_log_dir)
+            dlg.exec_()
+            if dlg.choice == "restore":
                 self._on_reset_log_dir()
                 return
-            if clicked != btn_continue:
+            if dlg.choice != "continue":
                 return
         self.result_card.setVisible(False)
         try:
@@ -571,14 +649,14 @@ class RecorderWindow(BaseToolDialog):
     def _on_discard(self) -> None:
         if self._busy or not (self._recording or self._pending_export):
             return
-        ans = QMessageBox.question(
+        if not show_confirm_dialog(
             self,
             "放弃本次录制",
             "确定放弃本次尚未导出的记录吗？",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if ans != QMessageBox.Yes:
+            confirm_text="确认放弃",
+            cancel_text="继续保留",
+            tone="warn",
+        ):
             return
         self._poll_timer.stop()
         try:
@@ -601,14 +679,14 @@ class RecorderWindow(BaseToolDialog):
             super().closeEvent(event)
             return
         if self._recording or self._pending_export:
-            ans = QMessageBox.question(
+            if not show_confirm_dialog(
                 self,
                 "放弃本次录制",
                 "直接关闭将放弃尚未导出的记录，确定关闭吗？",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            if ans != QMessageBox.Yes:
+                confirm_text="放弃并关闭",
+                cancel_text="继续保留",
+                tone="warn",
+            ):
                 event.ignore()
                 return
             self._poll_timer.stop()

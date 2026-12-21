@@ -10,13 +10,12 @@ from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
     QLabel,
-    QMessageBox,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, ToggleOptionRow
+from .base_dialog import BaseToolDialog, StatusBanner, ToggleOptionRow
 from .contracts import (
     OutputTgzContext,
     OutputTgzRequest,
@@ -24,7 +23,7 @@ from .contracts import (
 )
 from .export_widgets import OutputDirCard, format_file_size
 from .tokens import SPACING, module_version
-from .window_utils import ensure_qt_app
+from .window_utils import ensure_qt_app, shake_widget
 
 __all__ = [
     "OutputTgzContext",
@@ -69,6 +68,9 @@ class OutputTgzWindow(BaseToolDialog):
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
+
+        self.validation_banner = StatusBanner(self)
+        root.addWidget(self.validation_banner)
 
         self.dir_card = OutputDirCard(
             self._context.default_output_dir,
@@ -175,13 +177,28 @@ class OutputTgzWindow(BaseToolDialog):
         self.status_label.setToolTip(status_text)
         QApplication.processEvents()
 
+    def _clear_validation(self) -> None:
+        if hasattr(self, "validation_banner"):
+            was_visible = not self.validation_banner.isHidden()
+            self.validation_banner.set_banner("info", "")
+            if was_visible:
+                self.adjustSize()
+
+    def hide_result_banner(self) -> None:
+        super().hide_result_banner()
+        self._clear_validation()
+
     def _on_export(self) -> None:
         if self._busy:
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
-            QMessageBox.warning(self, "提示", "请先选择料号文件夹或 TGZ 输出目录。")
+            self.validation_banner.set_banner("warn", "请先选择料号文件夹或 TGZ 输出目录。")
+            self.dir_card.path_input.setFocus()
+            shake_widget(self.dir_card.path_input)
+            self.adjustSize()
             return
+        self._clear_validation()
         self.dir_card.remember_current_dir()
         req = OutputTgzRequest(
             job=self._context.job,
