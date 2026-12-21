@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import (
-    default_job_export_dir, run_staged_export, sort_exported_files, validate_export_names,
+    default_job_export_dir, restore_scale_separators, run_staged_export, sort_exported_files, validate_export_names,
 )
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
@@ -53,19 +53,6 @@ def _gerber_output_names(request: OutputGerberRequest, base_suffix: str) -> Tupl
     # 无空格写法也不能与同批另一层的正式文件名冲突。
     validate_export_names([*expected, *compact_names])
     return expected, compact_names
-
-
-def _restore_scale_separators(directory: Path, compact_names: Dict[str, str]) -> None:
-    if not compact_names:
-        return
-    actual = {path.name.casefold(): path for path in directory.iterdir()}
-    for compact, expected in compact_names.items():
-        source = actual.get(compact.casefold())
-        if source is None:
-            continue
-        if expected.casefold() in actual:
-            raise OSError(f"同一图层同时生成了带空格和不带空格的涨缩文件：{expected}、{source.name}")
-        source.rename(directory / expected)
 
 
 def parse_netlist_compare_report(text: str, ref_step: str, target_step: str) -> NetlistCompareReport:
@@ -261,7 +248,7 @@ class OutputGerberService(ExportService):
                 self._client.open_step(job, step)
                 with self._client.metric_units():
                     self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)
-                _restore_scale_separators(export_dir, compact_names)
+                restore_scale_separators(export_dir, compact_names)
                 files = verified_files(expected)
                 result = sort_exported_files(tuple(export_dir / name for name in files), job=job,
                                              selected_dir=target, kind="gbr", auto_sort=request.auto_sort)

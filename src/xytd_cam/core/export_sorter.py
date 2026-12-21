@@ -203,6 +203,20 @@ def run_staged_export(target: Path, extension: str, *, auto_sort: bool, isolate:
         yield directory, staged, changed_files
 
 
+def restore_scale_separators(directory: Path, compact_names: Dict[str, str]) -> None:
+    """仅在本批隔离目录内补回 Genesis 省略的涨缩后缀首空格。"""
+    if not compact_names:
+        return
+    actual = {path.name.casefold(): path for path in directory.iterdir()}
+    for compact, expected in compact_names.items():
+        source = actual.get(compact.casefold())
+        if source is None:
+            continue
+        if expected.casefold() in actual:
+            raise OSError(f"同一图层同时生成了带空格和不带空格的涨缩文件：{expected}、{source.name}")
+        source.rename(directory / expected)
+
+
 def validate_export_names(names: Sequence[str]) -> None:
     for name in names:
         if (not name or name.endswith((" ", ".")) or re.search(r'[\\/:*?"<>|\x00-\x1f]', name)

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.export_sorter import (
-    default_job_export_dir, run_staged_export, sort_exported_files, validate_export_names,
+    default_job_export_dir, restore_scale_separators, run_staged_export, sort_exported_files, validate_export_names,
 )
 from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, is_step_role
@@ -63,6 +63,19 @@ def build_dxf_scale_suffix(x_scale: float, y_scale: float) -> str:
 def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:
     """生成传给 COM output 的文件后缀；1:1 为 “.dxf”。"""
     return f"{build_dxf_scale_suffix(x_scale, y_scale)}.dxf"
+
+
+def _restore_merged_scale_separator(directory: Path, name: str, suffix: str) -> str:
+    """合并文件由 Genesis 命名，只在末尾匹配本次涨缩标记时补空格。"""
+    if not suffix.startswith(" X"):
+        return name
+    compact = suffix[1:]
+    stem, tail = name[:-len(compact)], name[-len(compact):]
+    if not stem or stem.endswith(" ") or tail.casefold() != compact.casefold():
+        return name
+    restored = stem + " " + tail
+    restore_scale_separators(directory, {name: restored})
+    return restored
 
 
 class _TemporaryLayers:
@@ -335,7 +348,8 @@ class OutputDxfService(ExportService):
         try:
             output_layers = tuple(name + "-" if planned else name for name in names)
             suffix = build_dxf_output_suffix(request.x_scale, request.y_scale)
-            expected = tuple(request.prefix + layer + suffix for layer in output_layers)
+            stems = tuple(request.prefix + layer for layer in output_layers)
+            expected = tuple(stem + suffix for stem in stems)
             validate_export_names(expected)
             with run_staged_export(target, ".dxf", auto_sort=request.auto_sort, isolate=True) as (
                 export_dir, staged, verified_files,
@@ -397,7 +411,14 @@ class OutputDxfService(ExportService):
                             if planned:
                                 temps.require_step_layers(step, output_layers)
                             self._export(job, step, dir_path, request, needs_scale)
-                        files = verified_files(expected if request.output_files == "multiple" else None)
+                        if request.output_files == "multiple":
+                            if suffix.startswith(" X"):
+                                compact_names = {stem + suffix[1:]: stem + suffix for stem in stems}
+                                restore_scale_separators(export_dir, compact_names)
+                            files = verified_files(expected)
+                        else:
+                            name, = verified_files()
+                            files = (_restore_merged_scale_separator(export_dir, name, suffix),)
                     except (GenesisCommunicationError, BrokenPipeError):
                         communication_failed = True
                         raise

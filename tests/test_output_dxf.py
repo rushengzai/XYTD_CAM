@@ -217,6 +217,80 @@ class OutputDxfTests(unittest.TestCase):
             result = self.service.run(replace(self.request, output_files="single", outline_preprocess=False))
             self.assertFalse(result.ok)
 
+    def test_trimmed_scale_separator_is_restored_before_delivery(self):
+        original = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                params["suffix"] = params["suffix"].lstrip(" ")
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", reply):
+            for mode, stems in (("multiple", ("cb-", "ct-")), ("single", ("merged",))):
+                for auto_sort in (False, True):
+                    with self.subTest(mode=mode, auto_sort=auto_sort):
+                        request = replace(self.request, output_files=mode, auto_sort=auto_sort,
+                                          outline_preprocess=auto_sort, x_scale=0.9995, y_scale=1.0003)
+                        result = self.service.run(request)
+                        self.assertTrue(result.ok, result.message)
+                        expected = tuple(f"JOBX-{stem} X-5.0Y+3.0.dxf" for stem in stems)
+                        self.assertEqual(result.exported_files, expected)
+                        folder = self.target / "A0" / "JG" if auto_sort else self.target
+                        for name in expected:
+                            self.assertEqual((folder / name).read_bytes(), b"DXF file")
+                        self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
+                        self.assertEqual(self.genesis.units, "inch")
+
+    def test_merged_dxf_only_restores_exact_trailing_scale_marker(self):
+        original = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                (Path(params["dir_path"]) / actual).write_bytes(b"merged")
+                return "0", ""
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", reply):
+            for actual, expected in (
+                ("My Panelx+0.0y+2.0.DXF", "My Panel x+0.0y+2.0.DXF"),
+                ("My Panel X+0.0Y+2.0.dxf", "My Panel X+0.0Y+2.0.dxf"),
+                ("myX+0.0Y+2.0-copy.dxf", "myX+0.0Y+2.0-copy.dxf"),
+            ):
+                with self.subTest(actual=actual):
+                    result = self.service.run(replace(self.request, output_files="single", y_scale=1.0002))
+                    self.assertTrue(result.ok, result.message)
+                    self.assertEqual(result.exported_files, (expected,))
+                    self.assertEqual((self.target / expected).read_bytes(), b"merged")
+
+    def test_scaled_dxf_rejects_duplicates_wrong_scale_and_empty_files(self):
+        self.target.mkdir()
+        previous = self.target / "JOBX-ct- X-2.0Y-5.0.dxf"
+        previous.write_bytes(b"old")
+        compact = "JOBX-ct-X-2.0Y-5.0.dxf"
+        original = self.genesis.com
+
+        def reply(command, **params):
+            if command == "output":
+                for name, content in payload.items():
+                    (Path(params["dir_path"]) / name).write_bytes(content)
+                return "0", ""
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", reply):
+            for mode in ("multiple", "single"):
+                request = replace(self.request, layers=(DxfLayerOption("ct"),), output_files=mode,
+                                  x_scale=0.9998, y_scale=0.9995)
+                cases = [{previous.name: b"new", compact: b"duplicate"}, {compact: b""}]
+                if mode == "multiple":
+                    cases.append({"JOBX-ct-X-2.0Y-4.0.dxf": b"wrong"})
+                for payload in cases:
+                    with self.subTest(mode=mode, payload=payload):
+                        result = self.service.run(request)
+                        self.assertFalse(result.ok)
+                        self.assertEqual(previous.read_bytes(), b"old")
+                        self.assertEqual(list(self.target.iterdir()), [previous])
+                        self.assertTrue(all(layers == {"ct", "cb"} for layers in self.genesis.layers.values()))
+
     def test_staged_dxf_reports_final_filenames_in_chinese_destination(self):
         job = "2S43556A0"
         target = self.target / "中文料号" / job
