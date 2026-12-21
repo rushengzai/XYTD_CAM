@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from decimal import Decimal
 from typing import Dict, List, Tuple
@@ -18,7 +19,7 @@ _STROKE = Decimal("0.012000")
 _GRID = tuple(str(i * Decimal("0.014400")) for i in range(7))
 
 # 此字号下从原大和涨缩成品拟合的有效字距与高度，单位为 inch。
-# 只用于上述文字规格的离线诊断，不据此推算其他字号或加工路径。
+# 只用于上述已核对的文字规格，不据此推算其他字号或加工路径。
 _ADVANCE = Decimal("0.095")
 _HEIGHT = Decimal("0.133")
 _DIAMETER = _STROKE * Decimal("1.31234")
@@ -59,10 +60,21 @@ def expand_text(line: str, job: str, layer: str, font: str) -> Tuple[Tuple[Decim
     match = _TEXT.fullmatch(line.strip())
     if not match:
         raise ValueError("未验证的钻孔文字格式、字体、方向、字号或模板")
+    return _expand(tuple(map(Decimal, match.groups())), job, layer, font)
+
+
+def expand_lt_text(origin, job: str, layer: str, font: bytes):
+    """只使用与隔离实导同版的点阵。调用方先核对模板、尺寸、属性及钻径。"""
+    if hashlib.sha256(font).hexdigest() != "5ec9889fcf88e2ef22339ba539a1ae5b2d8a20f9fbea850648ba3602c33c90be":
+        raise ValueError("canned_57 字体与实导核验版本不一致。")
+    return _expand(origin, job, layer, font.decode("ascii"))
+
+
+def _expand(origin, job: str, layer: str, font: str):
     if not all(re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in (job, layer)):
         raise ValueError("钻孔文字中的工单名或层名含未验证的字符")
     glyphs = _glyphs(font)
-    x0, y0 = (Decimal(origin) + _DIAMETER / 2 for origin in match.groups())
+    x0, y0 = (value + _DIAMETER / 2 for value in origin)
     x_scale = (_ADVANCE - _DIAMETER) / _FONT_X
     y_scale = (_HEIGHT - _DIAMETER) / _FONT_Y
     holes = []

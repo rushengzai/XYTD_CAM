@@ -1,9 +1,10 @@
 """从独立构造的本层图元、NC 报告和 Excellon 字节核对，禁止从成品反算输入。"""
 
 import unittest
+from dataclasses import replace
 
 from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
+from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="250", gPROF_LIMITSymax="300")
 _HEADER = "### Layer - f01_ features data ###\n"
@@ -98,3 +99,84 @@ class DrillVerificationTests(unittest.TestCase):
                 self.assertEqual(reg.point("10", "20"), (reflected if mirror else x, y))
         reg = DrillRegistration.from_profile(_LIMITS, "1.00001", "1", 0, False)
         self.assertEqual(reg.point("50", "-0.0005"), (50001, -1))
+
+    def test_lt_reads_both_units_before_rounding_and_rejects_one_micron_changes(self):
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        scaled = DrillRegistration.from_profile(_LIMITS, "1.0001", "1.0003", 0, False)
+        for registration, mm, inch, expected in (
+                (reg, "223.5255", "8.8002165", 223525),
+                (scaled, "90.6914325", "3.5705288", 90700),
+                (scaled, "84.918", "3.3432288", 84927),
+                (scaled, "165", "6.4960621", 165016),
+                (scaled, "183.4931525", "7.2241399", 183511),
+                (scaled, "205.155", "8.0769676", 205175)):
+            with self.subTest(mm=mm):
+                self.assertEqual(registration.paired_point((mm, "0"), (inch, "0")), (expected, 0))
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            reg.paired_point(("165", "0"), ("6.4961", "0"))
+        with self.assertRaisesRegex(ValueError, "网格"):
+            reg.paired_point(("1.0000001", "0"), ("0.0393701", "0"))
+
+    def test_dual_units_do_not_select_candidate_from_output(self):
+        reg = DrillRegistration.from_profile(_LIMITS, "1.00001", "1.0003", 0, False)
+        table = _TABLE.replace("(2)", "(1)")
+        metric = _HEADER + "#P 50.15 79.68708 r201 P 1 0 N"
+        inch = _HEADER + "#P 1.9744094 3.1372866 r7.913 P 1 0 N"
+        raw = _DRL.replace("X1.000Y1.000\nX2.000Y2.000", "X50.151Y79.711")
+        child = _HEADER.replace("f01_", "f01")
+        sr = {"gSR" + k: [v] for k, v in dict(step="set", nx="1", ny="1", xa="5", ya="5",
+                                               dx="0", dy="0", angle="0", mirror="no").items()}
+        proof = DrillRepeat(sr, dict(sr, gSRxa=["0.1968504"], gSRya=["0.1968504"]),
+                            child + "#P 45.15 74.68708 r201 P 7 0 N",
+                            child + "#P 1.7775591 2.9404362 r7.913 P 7 0 N", child, child)
+
+        def check(payload, witness=None):
+            verify_drl(parse_drl(payload.encode()), "f01_", metric, table, reg,
+                       inch_features=inch, read_repeat=witness)
+
+        wrong = raw.replace("50.151", "50.150")
+        for value in (raw, wrong):
+            with self.assertRaisesRegex(ValueError, "多个不同"):
+                check(value)
+        check(raw, lambda: proof)
+        with self.assertRaisesRegex(ValueError, "孔位"):
+            check(wrong, lambda: proof)
+        for invalid in (replace(proof, metric=dict(sr, gSRangle=["90"])),
+                        replace(proof, child_mm=child),
+                        replace(proof, child_inch=proof.child_inch.replace("1.777", "1.778"))):
+            with self.assertRaises(ValueError):
+                check(raw, lambda: invalid)
+
+    def test_lt_slot_conversion_requires_all_source_and_assignment_evidence(self):
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        drl = parse_drl(_DRL.replace("0.201", "1.300").replace("\nX2.", "G85X2.").encode())
+        nc = _TABLE.replace("(201)", "(1300)").replace("(-1)", "(1300)").replace("(2)", "(1)")
+        nc = nc.replace("(hole)", "(slot)")
+        mm = _HEADER + "#L 1 1 2 2 r1299.97 P 7"
+        inch = _HEADER + "#L 0.0393701 0.0393701 0.0787402 0.0787402 r51.18 P 7"
+        report = ("set gTOOLdrill_size=(1299.97)\nset gTOOLfinish_size=(1299.97)\n"
+                  "set gTOOLshape=(slot)\nset gTOOLtype=(plated)\nset gTOOLtype2=(standard)\n"
+                  "set gTOOLcount=(1)\nset gTOOLmin_tol=(0)\nset gTOOLmax_tol=(0)\n")
+        verify_drl(drl, "f01_", mm, nc, reg, inch_features=inch, source_tools=report)
+        for bad in ("", report.replace("97", "98"), report.replace("(1)", "(2)"),
+                    report.replace("plated", "non_plated"), report.replace("tol=(0)", "tol=(1)")):
+            with self.assertRaises(ValueError):
+                verify_drl(drl, "f01_", mm, nc, reg, inch_features=inch, source_tools=bad)
+        for bad in (inch.replace("51.18", "51.181"), inch.replace("P 7", "P 8"),
+                    inch.replace("f01_", "f02_"), inch + "\n" + inch, ""):
+            with self.assertRaises(ValueError):
+                verify_drl(drl, "f01_", mm, nc, reg, inch_features=bad, source_tools=report)
+        with self.assertRaises(ValueError):
+            verify_drl(drl, "f01_", mm, nc.replace("FINISH_SIZE=(1300)", "FINISH_SIZE=(1299)"),
+                       reg, inch_features=inch, source_tools=report)
+
+    def test_lt_text_cannot_be_accepted_from_count_or_an_unverified_font(self):
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        drl = parse_drl(_DRL.replace("0.201", "0.400").encode())
+        nc = _TABLE.replace("(201)", "(400)").replace("(hole)", "(text)").replace("(Plate)", "(Nplate)")
+        mm = _HEADER + ("#T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 '$$job $$layer -FK' "
+                        "1;.canned_text,.nomenclature,.drill=non_plated")
+        inch = mm.replace("3.0226 4.2164", "0.119 0.166")
+        for invalid in (mm, mm.replace("-FK", "-XX"), mm.replace("canned_57", "other")):
+            with self.assertRaisesRegex(ValueError, "字体|文字"):
+                verify_drl(drl, "f01_", invalid, nc, reg, inch_features=inch, job="board", font=b"changed")

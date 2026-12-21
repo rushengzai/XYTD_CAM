@@ -5,15 +5,19 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import re
 import stat
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
 from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths
-from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
+from xytd_cam.core.drl_preflight import (
+    PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
+)
+from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
@@ -84,14 +88,35 @@ def _check_manifest(directory: Path, expected: Sequence[str]) -> None:
         raise RuntimeError("钻带清单不符，" + "；".join(issues))
 
 
+@dataclass(frozen=True)
+class _DrillEvidence:
+    job: str
+    features: str
+    table: str
+    inch_features: Optional[str]
+    source_tools: str
+    font: bytes
+
+
 def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
-                  evidence: Tuple[str, str]) -> bytes:
+                  evidence: Optional[_DrillEvidence], read_repeat=None) -> bytes:
     # 同一份原始字节用于回读和交付核验，不对换行或坐标做任何转换。
     data = path.read_bytes()
-    drl = parse_drl(data, path.name)
-    if registration is not None:
-        verify_drl(drl, temp, *evidence, registration)
-    return hashlib.sha256(data).digest()
+    digest = hashlib.sha256(data)
+    try:
+        drl = parse_drl(data, path.name)
+        if registration is not None:
+            if evidence is None:
+                raise ValueError("缺少同批钻层核验数据。")
+            verify_drl(drl, temp, evidence.features, evidence.table, registration,
+                       inch_features=evidence.inch_features, source_tools=evidence.source_tools,
+                       job=evidence.job, font=evidence.font, read_repeat=read_repeat)
+    except ValueError:
+        if evidence is not None:
+            logger.error("钻带核验失败 %s 注册=%s DRL SHA256=%s NC刀表=%s",
+                         path.name, registration, digest.hexdigest(), evidence.table)
+        raise
+    return digest.digest()
 
 
 def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
@@ -329,6 +354,18 @@ class OutputDrlService(ExportService):
         if current != [part.casefold() for part in (job, step, temp, temp)]:
             raise RuntimeError(f"当前 NC 工单、Step、层或 Set 与 {job}/{step}/{temp} 不符。")
 
+    def _read_repeat(self, job: str, step: str, layer: str) -> DrillRepeat:
+        query = f"-t step -e {job}/{step} -d SR"
+        mm, inch = (self._client.do_info(query, units=u) for u in ("mm", "inch"))
+        children = _sr_children(mm, step)
+        if (len(children) != 1 or _sr_children(inch, step) != children
+                or not re.fullmatch(r"[A-Za-z0-9_+-]+", children[0]) or children[0].casefold() == step.casefold()):
+            raise ValueError("无法用单个直接子 Step 复核双单位坐标。")
+        child = f"-t layer -e {job}/{children[0]}/{layer} -d FEATURES -o break_sr"
+        local = f"-t layer -e {job}/{step}/{layer} -d FEATURES"
+        return DrillRepeat(mm, inch, *(self._client.do_info_text(q, units=u)
+                                      for q in (child, local) for u in ("mm", "inch")))
+
     def _nc_table(self, path: Path) -> str:
         # 仅在本批独占目录中新建报告，禁止读回上次或其他层的遗留数据。
         _check_export_slot(path)
@@ -345,7 +382,7 @@ class OutputDrlService(ExportService):
             raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
 
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
-                      original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str]) -> Tuple[str, str]:
+                      original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str]) -> Optional[_DrillEvidence]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
         _check_layers(step, request.layers, self._client.list_layers(job, strict_types=True), layer_types)
@@ -361,7 +398,17 @@ class OutputDrlService(ExportService):
             self._work_layer(temp)
             if self._deployment is None:
                 try:
-                    features = self._client.do_info_text(f"-t layer -e {job}/{step}/{temp} -d FEATURES", units="mm")
+                    query = f"-t layer -e {job}/{step}/{temp}"
+                    features = self._client.do_info_text(query + " -d FEATURES", units="mm")
+                    inch_features, source_tools, font = None, "", b""
+                    if request.machine.strip() == _DEFAULT_MACHINE:
+                        inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
+                        if not inch_features:
+                            raise ValueError("缺少英寸 FEATURES。")
+                        if "#T " in features or "r1299.97 " in features:
+                            source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+                        if "#T " in features:
+                            font = read_drill_font()
                 except OSError as exc:
                     raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
             self._client.checked_com("ncset_cur", ncset="", layer=temp, step=step, job=job)
@@ -383,9 +430,9 @@ class OutputDrlService(ExportService):
                 self._confirm_nc(job, step, temp)
                 table = self._nc_table(path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
                 self._confirm_nc(job, step, temp)
-                return features, table
+                return _DrillEvidence(job, features, table, inch_features, source_tools, font)
             # 隔离站有固定实录命令序列，沿用同版 LT 整件摘要核对。
-            return "", ""
+            return None
         except _DISCONNECT:
             cleanup.disconnected = True
             if creating and not created:
@@ -422,7 +469,8 @@ class OutputDrlService(ExportService):
                     if errors:
                         break
                     _check_manifest(directory, filenames[:index + 1])
-                    digests[path] = _validate_drl(path, registration, layer + "_", evidence)
+                    digests[path] = _validate_drl(path, registration, layer + "_", evidence,
+                                                  lambda: self._read_repeat(job, step, layer))
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{exc}") from exc
         except _DISCONNECT:

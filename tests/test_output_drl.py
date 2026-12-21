@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -53,10 +54,25 @@ class FakeGenesis(PanelFake):
 
     def do_info_text(self, args, units="mm"):
         self.calls.do_info_text(args, units=units)
-        if units != "mm" or not args.endswith(" -d FEATURES"):
+        if args.endswith(" -d TOOL -o break_sr"):
+            return ""
+        if units not in ("mm", "inch") or not args.endswith(" -d FEATURES"):
             raise AssertionError(args)
         layer = args.split()[3].split("/")[-1]
-        return f"### Layer - {layer} features data ###\n{self.features}"
+        header = f"### Layer - {layer} features data ###\n"
+        if units == "mm":
+            return header + self.features
+        rows = []
+        for line in self.features.splitlines():
+            body, sep, attrs = line.partition(";")
+            fields = body.split()
+            if fields[0] in ("#P", "#L"):
+                index = 5 if fields[0] == "#L" else 3
+                for i in range(1, index):
+                    fields[i] = format(Decimal(fields[i]) / Decimal("25.4"), ".7f")
+                fields[index] = "r" + format(Decimal(fields[index][1:]) / Decimal("25.4"), ".3f")
+            rows.append(" ".join(fields) + sep + attrs)
+        return header + "\n".join(rows)
 
     def do_info(self, args, units="mm"):
         self.calls.do_info(args, units=units)
@@ -176,6 +192,40 @@ class OutputDrlCase(unittest.TestCase):
 
 
 class OutputDrlTests(OutputDrlCase):
+    def test_lt_boundary_reproduction_and_no_one_micron_tolerance(self):
+        self.genesis.features = _FEATURES.replace("#P 0 1", "#P 223.5255 31.0419")
+        self.genesis.output = _DRL.replace(b"X0.000Y1.000", b"X223.525Y31.042")
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        previous = self.target / result.exported_files[0]
+        good = previous.read_bytes()
+        self.genesis.output = good.replace(b"X223.525", b"X223.526")
+        with self.assertLogs("xytd_cam", "ERROR") as records:
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(previous.read_bytes(), good)
+        self.assertIn("223525", result.message)
+        self.assertIn("223526", result.message)
+        self.assertIn("多项行号", "\n".join(records.output))
+        self.assertIn(hashlib.sha256(self.genesis.output).hexdigest(), "\n".join(records.output))
+
+    def test_lt_requires_same_layer_inch_coordinates_and_rejects_snapshot_drift(self):
+        read = self.genesis.do_info_text
+        for invalid in ("", "other layer", "other point", "other diameter"):
+            def change(args, units="mm"):
+                text = read(args, units)
+                if units == "mm":
+                    return text
+                return {"": "", "other layer": text.replace("f01_", "f02_"),
+                        "other point": text.replace("0.0393701", "0.0394094"),
+                        "other diameter": text.replace("r7.913", "r7.914")}[invalid]
+
+            with self.subTest(case=invalid), patch.object(self.genesis, "do_info_text", side_effect=change):
+                request, previous = next(self._delivery_cases())
+                result = self.service.run(request)
+                self._assert_no_delivery(result, request, previous)
+                self.assertIn("核验", result.message)
+
     def test_valid_excellon_with_wrong_content_cannot_replace_a_batch(self):
         hole = b"X0.000Y1.000\n"
         corrupt = (_DRL.replace(hole, hole * 2), _DRL.replace(hole, b""),
@@ -350,6 +400,7 @@ class OutputDrlTests(OutputDrlCase):
             call.com("flatten_layer", target_layer="f01_", source_layer="f01"),
             call.com("display_layer", number=1, name="f01_", display="yes"), call.com("work_layer", name="f01_"),
             call.do_info_text("-t layer -e JobX/pnl/f01_ -d FEATURES", units="mm"),
+            call.do_info_text("-t layer -e JobX/pnl/f01_ -d FEATURES", units="inch"),
             call.com("ncset_cur", ncset="", layer="f01_", step="pnl", job="JobX"),
             call.com("ncset_cur", ncset="f01_", layer="f01_", step="pnl", job="JobX"),
             call.com("ncd_get_current"),

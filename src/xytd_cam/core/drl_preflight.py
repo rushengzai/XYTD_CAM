@@ -42,6 +42,11 @@ def _genesis_root() -> Path:
     return roots[0]
 
 
+def read_drill_font() -> bytes:
+    """只从当前 Genesis 根目录读取同版钻孔字体，禁止从其他安装补缺。"""
+    return (_genesis_root() / "fw/lib/fonts/canned_57").read_bytes()
+
+
 def _file_issue(path: Path) -> str:
     try:
         if not path.is_file():
