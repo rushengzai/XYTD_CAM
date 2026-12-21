@@ -32,7 +32,11 @@ from xytd_cam.core.makedwg_frame import (
     save_makedwg_layout_defaults,
 )
 
+from xytd_cam.core.makedwg_rules import Override, Unit, default_rules, load_rules, resolve_units
+from xytd_cam.core.makedwg_layout import relabel
+from .makedwg_rules_dialog import LayerRulesDialog
 from .base_dialog import (
+    show_confirm_dialog,
     BaseToolDialog,
     LayerSelectCard,
     LayerSelectRow,
@@ -51,6 +55,7 @@ from .contracts import (
     MakeDwgFrameConfig,
     MakeDwgRequest,
     MakeDwgResult,
+    MakeDwgLabel,
     SmtBom,
 )
 from .export_widgets import OutputDirCard
@@ -236,6 +241,9 @@ class _DwgProgress:
     frame_digest: str
     created_layers: Tuple[str, ...]
     bom: Optional[SmtBom] = None
+    overrides: Tuple[Override, ...] = ()
+    units: Tuple[Unit, ...] = ()
+    labels: Tuple[MakeDwgLabel, ...] = ()
 
 
 class MakeDwgWindow(BaseToolDialog):
@@ -266,9 +274,20 @@ class MakeDwgWindow(BaseToolDialog):
         self._created_layers: Tuple[str, ...] = ()
         self._frame_config = DEFAULT_FRAME_CONFIG
         self._bom: Optional[SmtBom] = None
+        self._overrides = self._units = self._labels = ()
+        self._rules = None
+        self._rule_error = ""
+        if self._frame_variant() == "dwg":
+            try:
+                self._rules = load_rules()
+            except (OSError, ValueError) as exc:
+                self._rules = default_rules()
+                self._rule_error = f"配置读取失败，请在图层规则设置中核对并保存或恢复备份。{exc}"
 
         self._build_layout()
         self._set_status(self._restore_progress())
+        if self._rule_error:
+            self.validation_banner.set_banner("warn", self._rule_error)
         self.window_closed.connect(self._save_progress)
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
         self.finalize_window(640, 710, min_w=540, min_h=620)
@@ -308,6 +327,8 @@ class MakeDwgWindow(BaseToolDialog):
         return list(self._layers)
 
     def _make_layer_row(self, layer: LayerMeta) -> _LayerRowWidget:
+        if self._rules is not None:
+            layer = replace(layer, side=self._resolved_sides.get(layer.name, layer.side))
         return _LayerRowWidget(layer, layer.name in self._selected, self._toggle_layer, self.layer_list)
 
     def _clear_validation(self) -> None:
@@ -355,6 +376,12 @@ class MakeDwgWindow(BaseToolDialog):
         self.layout_summary.setProperty("role", "secondary")
         self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         layout_row.addWidget(self.layout_summary, 1)
+        if self._rules is not None:
+            self.btn_rules = QPushButton("图层规则设置", self)
+            self.btn_rules.setAutoDefault(False)
+            self.btn_rules.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_rules.clicked.connect(self._open_rules)
+            layout_row.addWidget(self.btn_rules)
         self.btn_preview = QPushButton("排版与预览", self)
         self.btn_preview.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_preview.setAutoDefault(False)
@@ -434,6 +461,22 @@ class MakeDwgWindow(BaseToolDialog):
         self.status_label.setText(text)
         self.status_label.setToolTip(text)
 
+    def _open_rules(self):
+        if self._busy or self._blocked:
+            return
+        outputs = {f"{self._context.step}-{suffix}".casefold()
+                   for suffix in ("dwg", "dwg-frame", "smt", "smt-frame")}
+        dialog = LayerRulesDialog(self, self._rules, [l for l in self._layers if l.name.casefold() not in outputs])
+        if dialog.show_modal():
+            self._rules = dialog.rules
+            self._rule_error = ""
+            self._clear_validation()
+            self._rebuild_layer_list()
+            self._update_export_hint()
+            self._save_progress()
+            self._set_status("已保存图层规则，当前任务的临时修改优先")
+        dialog.deleteLater()
+
     def _on_open_frame_settings(self) -> None:
         if self._busy:
             return
@@ -496,6 +539,9 @@ class MakeDwgWindow(BaseToolDialog):
         return card
 
     def _rebuild_layer_list(self) -> None:
+        if self._rules is not None:
+            self._resolved_sides = {n: u.side for u in resolve_units(self._layers, self._rules, self._overrides)
+                                    for n in u.members}
         self._row_widgets = self._layer_card.populate(
             self._visible_layers(),
             self._make_layer_row,
@@ -563,11 +609,33 @@ class MakeDwgWindow(BaseToolDialog):
             self._sync_action_buttons()
             self._set_status("")
 
+    def _export_labels(self):
+        # 旧版服务的画布不带单元明细，沿用原有的裸图导出流程。
+        if not self._units or not self._generated_layer:
+            return ()
+        if self._generated_from != self._selected:
+            raise ValueError("选层已变，请重新生成")
+        generated = self._generated_options
+        if not self._options.show_labels:
+            generated = replace(generated, show_labels=False, label_height_mm=self._options.label_height_mm,
+                                label_gap_mm=self._options.label_gap_mm)
+        if generated != self._options:
+            raise ValueError("排版已变，请重新生成")
+        current = resolve_units([l for l in self._layers if l.name in self._selected], self._rules, self._overrides)
+        if [u.geometry for u in current] != [u.geometry for u in self._units]:
+            raise ValueError("图层规则已变，请重新生成")
+        return relabel(current, self._labels) if self._options.show_labels else ()
+
     def _update_export_hint(self) -> None:
         changed = self._generated_layer and self._generated_from != self._selected
         hint = "选层已变，仍导出现有图" if changed else "可先微调画布"
         if self._generated_layer and self._generated_options != self._options:
             hint = "排版已变，仍导出现有图"
+        if self._units and self._generated_layer:
+            try:
+                hint = "导出时添加名称" if self._export_labels() else "可先微调画布"
+            except (ValueError, RuntimeError) as exc:
+                hint = str(exc)
         if self._created_layers:
             hint += "，导出成功后删除新建层"
         self.export_hint.setText(hint)
@@ -625,7 +693,7 @@ class MakeDwgWindow(BaseToolDialog):
             frozenset(self._selected), self._generated_layer, self._generated_from,
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
             self._options, self._generated_options, self._canvas_digest, self._frame_digest,
-            self._created_layers, self._bom,
+            self._created_layers, self._bom, self._overrides, self._units, self._labels,
         )
 
     def _restore_progress(self) -> str:
@@ -643,6 +711,9 @@ class MakeDwgWindow(BaseToolDialog):
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
         self._created_layers = saved.created_layers if saved else ()
+        self._overrides = saved.overrides if saved else ()
+        self._units = saved.units if saved else ()
+        self._labels = saved.labels if saved else ()
         self._bom = saved.bom if saved and self._frame_variant() == "smt" else None
         self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
         self._update_layout_summary()
@@ -711,6 +782,8 @@ class MakeDwgWindow(BaseToolDialog):
         self.frame_toggle.set_enabled(ready)
         self.btn_frame_settings.setEnabled(ready)
         self.btn_preview.setEnabled(ready)
+        if self._rules is not None:
+            self.btn_rules.setEnabled(ready)
         self.dir_card.set_enabled(ready)
         self._sync_action_buttons(action)
         self._set_status(status_text or ("处理中…" if busy else ""))
@@ -763,7 +836,8 @@ class MakeDwgWindow(BaseToolDialog):
         enabled = self.frame_toggle.is_checked()
         return MakeDwgRequest(self._context.job, self._context.step, tuple(selected), enabled,
                               replace(self._frame_config, enabled=True) if enabled else None,
-                              **asdict(self._options), frame_variant=self._frame_variant(), bom=self._bom)
+                              **asdict(self._options), frame_variant=self._frame_variant(), bom=self._bom,
+                              rules=self._rules, overrides=self._overrides)
 
     def _on_preview_layout(self):
         if self._busy or self._blocked or self._current_step() != self._context.step:
@@ -790,6 +864,9 @@ class MakeDwgWindow(BaseToolDialog):
                 if dialog.show_modal() != QDialog.Accepted:
                     return
                 self._options = dialog.layout_options()
+                if self._overrides != dialog.preview_request.overrides:
+                    self._overrides = dialog.preview_request.overrides
+                    self._rebuild_layer_list()
                 config = dialog.preview_request.frame_config
                 note = f"已应用排版参数，请生成{self._drawing_label()}"
                 ratio_changed = config is not None and config.max_fill_ratio != self._frame_config.max_fill_ratio
@@ -802,6 +879,7 @@ class MakeDwgWindow(BaseToolDialog):
                 self._update_layout_summary()
                 self._update_export_hint()
                 self._save_progress()
+                self._clear_validation()
                 self._set_status(note)
             finally:
                 dialog.deleteLater()
@@ -814,14 +892,19 @@ class MakeDwgWindow(BaseToolDialog):
         selected = self.get_selected_layers()
         if not selected:
             return
+        if self._rule_error:
+            self.validation_banner.set_banner("warn", self._rule_error)
+            return
         target_step = self._current_step()
         req = self._build_request(selected)
+        self._clear_validation()
         self._canvas_digest = self._frame_digest = ""
         self.hide_result_banner()
         # 旧图可能仍在，但不能把它当作本轮生成的结果导出。
         self._exported = False
         self._generated_layer = ""
         self._generated_from = frozenset()
+        self._units = self._labels = ()
         self._save_progress()
         self._sync_stage_ui()
         self.btn_restart.show()
@@ -835,6 +918,7 @@ class MakeDwgWindow(BaseToolDialog):
             self._generated_layer = result.output_layer or f"{target_step}{self._output_suffix()}"
             self._generated_from = frozenset(req.selected_layers)
             self._generated_options = self._options
+            self._units, self._labels = result.units, result.labels
             self._canvas_digest = result.canvas_digest
             self._frame_digest = result.frame_digest
             # 同一任务重新生成时，第一次新建的图层仍属于本任务。
@@ -849,8 +933,16 @@ class MakeDwgWindow(BaseToolDialog):
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
-    def _on_export_dwg(self) -> None:
+    def _on_export_dwg(self, checked=False, *, without_labels=False) -> None:
         if self._busy or self._blocked or not self._generated_layer or self._current_step() != self._context.step:
+            return
+        if self._rule_error:
+            self.validation_banner.set_banner("warn", self._rule_error)
+            return
+        try:
+            labels = self._export_labels()
+        except (ValueError, RuntimeError) as exc:
+            self.validation_banner.set_banner("warn", str(exc))
             return
         output_dir = self.dir_card.output_dir()
         if not output_dir:
@@ -869,7 +961,7 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
             created_layers=self._created_layers,
             canvas_digest=self._canvas_digest, frame_digest=self._frame_digest,
-            frame_variant=self._frame_variant(), bom=self._bom,
+            frame_variant=self._frame_variant(), bom=self._bom, labels=() if without_labels else labels,
         )
         self._on_dir_changed()
         self._exported = False
@@ -883,17 +975,24 @@ class MakeDwgWindow(BaseToolDialog):
                 self._generated_from = frozenset()
                 self._canvas_digest = self._frame_digest = ""
                 self._created_layers = ()
+                self._overrides = self._units = self._labels = ()
                 self._bom = None
                 if result.deleted_layers:
                     self._selected.difference_update(result.deleted_layers)
                     self._layers = [item for item in self._layers if item.name not in result.deleted_layers]
                     self._context = replace(self._context, layers=tuple(self._layers))
+                if result.deleted_layers or self._rules is not None:
                     self._rebuild_layer_list()
                 self._sync_stage_ui()
                 self._progress.pop(progress_key(req.job, req.step), None)
                 self.btn_restart.hide()
             self._set_busy(False, result.message or "导出完成")
             if not result.ok:
+                if result.labels_stale and req.labels:
+                    if show_confirm_dialog(self, "名称位置需要核对", result.message,
+                                           confirm_text="本次不带名称导出", cancel_text="返回检查"):
+                        self._on_export_dwg(without_labels=True)
+                    return
                 self.show_error("导出失败", result.message or f"{self._drawing_label()} DXF 导出失败。")
                 return
             if req.created_layers and not result.cleaned:

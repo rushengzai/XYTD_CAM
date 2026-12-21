@@ -45,7 +45,18 @@ class RpcCodecTests(unittest.TestCase):
                                         job=job, step=step, size_mm="2.530", span_mm="10.0000")
         preview_cell = dto.MakeDwgPreviewCell("gtl", 0.0, 0.0, 100.0, 55.0, True, False, "线路层")
 
+        standard = dto.MakeDwgStandard("ct", "正面开窗", "top")
+        material = dto.MakeDwgMaterial("补强", "fr4", "fr4-t", "fr4-b")
+        rules = dto.MakeDwgRules((standard,), (material,))
+        unit = dto.MakeDwgUnit(("ct",), "正面开窗", "top")
+        label = dto.MakeDwgLabel("正面开窗", 1, 2, 23, 2, 4)
+        edit = dto.MakeDwgOverride("ct", "新名称")
         samples = (
+            standard, material, rules, unit, label, edit,
+            dto.MakeDwgRequest(job, step, ("ct",), rules=rules, overrides=(edit,)),
+            dto.MakeDwgResult(True, units=(unit,), labels=(label,)),
+            dto.MakeDwgLayoutPreview(True, units=(unit,), labels=(label,)),
+            dto.MakeDwgExportRequest(job, step, "pnl-dwg", directory, labels=(label,)),
             layer,
             dto.MakeDwgContext(job, step, (layer,), (step,)),
             dto.MakeDwgFrameConfig(drawer="王工程师"),

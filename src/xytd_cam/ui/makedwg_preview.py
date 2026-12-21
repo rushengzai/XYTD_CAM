@@ -9,14 +9,16 @@ from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-    QSpinBox, QVBoxLayout, QWidget,
+    QSpinBox, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QLineEdit,
 )
 
 from xytd_cam.core.makedwg_frame import (
     FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, load_makedwg_frame_config,
 )
 
+from xytd_cam.core.makedwg_rules import Override
 from .base_dialog import BaseToolDialog, SegmentedControl, ToggleOptionRow
+from .makedwg_rules_dialog import table_theme
 from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
@@ -30,6 +32,9 @@ class _LayoutOptions:
     rotation_deg: int = -1
     clip_outside: bool = True
     mirror_mode: str = "mirror"
+    show_labels: bool = True
+    label_height_mm: float = 0.0
+    label_gap_mm: float = 0.0
 
 
 def _layout_field_box(parent: QWidget, label_text: str, field: QWidget, tooltip: str) -> QWidget:
@@ -56,7 +61,7 @@ _ROTATION_CHOICES = (
 
 
 def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str, *, variant: str = "dwg") -> str:
-    unit = "组" if variant == "smt" else "层"
+    unit = "组" if variant == "smt" else ("个图形" if preview.units else "层")
     return (
         f"共 {len(preview.cells)} {unit} · {preview.columns} 列 × {preview.rows} 行"
         f" · 旋转 {preview.rotation_deg}° · {job.upper()} / {step}"
@@ -147,6 +152,9 @@ class _LayoutPreviewCanvas(QWidget):
         avail_h = max(1.0, h - pad * 2.0)
         xs = [cell.x for cell in preview.cells] + [cell.x + cell.width for cell in preview.cells]
         ys = [cell.y for cell in preview.cells] + [cell.y + cell.height for cell in preview.cells]
+        if preview.labels:
+            xs.extend((0, preview.width))
+            ys.append(0)
         if preview.frame_applied:
             for x1, y1, x2, y2 in preview.frame_segments:
                 xs.extend((x1, x2))
@@ -185,6 +193,27 @@ class _LayoutPreviewCanvas(QWidget):
         font.setPixelSize(FONTS.small_size)
         painter.setFont(font)
         metrics = QFontMetrics(font)
+        # 小比例预览放大标注，但约束在本列与上一行之间。实际 DXF 仍按毫米字高。
+        previous_bottom = 0.0
+        row_top = None
+        row_bottom = 0.0
+        for label, cell in zip(preview.labels, preview.cells):
+            if row_top != cell.y:
+                previous_bottom, row_top = row_bottom, cell.y
+            row_bottom = max(row_bottom, cell.y + cell.height)
+            available = (cell.y - previous_bottom) * scale if previous_bottom else cell.y * scale + pad
+            natural = label.box_height * scale
+            target = min(available, max(natural, metrics.height()))
+            factor = min(label.width * scale / max(1, metrics.horizontalAdvance(label.text)),
+                         target / metrics.height())
+            center_y = min(origin_y + label.y * scale, origin_y + cell.y * scale - target / 2)
+            painter.save()
+            painter.setPen(QColor(COLORS.text_primary))
+            painter.translate(origin_x + label.x * scale, center_y)
+            painter.scale(factor, factor)
+            painter.drawText(QPointF(-metrics.horizontalAdvance(label.text) / 2,
+                                     (metrics.ascent() - metrics.descent()) / 2), label.text)
+            painter.restore()
         for cell in preview.cells:
             rect = QRectF(
                 origin_x + cell.x * scale,
@@ -210,6 +239,128 @@ class _LayoutPreviewCanvas(QWidget):
                 painter.setPen(QColor(COLORS.text_primary))
                 painter.drawText(label_rect, Qt.AlignCenter, label)
         painter.end()
+
+
+class _UnitEditor(QWidget):
+    """按原始层名保存临时覆盖。辅料标题属于面，成员移组不丢标题。"""
+
+    def __init__(self, parent, preview, request):
+        super().__init__(parent)
+        self.edits = {edit.key: edit for edit in request.overrides}
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING.xs)
+        self.summary = QLabel(self)
+        self.summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(self.summary)
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderLabels(("源图层", "图形名称", "面别 / 归属"))
+        self.tree.setIndentation(SPACING.md)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(QHeaderView.Stretch)
+        self.tree.header().setMinimumSectionSize(SPACING.lg * 6)
+        self.tree.setHorizontalScrollMode(QTreeWidget.ScrollPerPixel)
+        self.tree.setMinimumWidth(SPACING.lg * 20)
+        layout.addWidget(self.tree, 1)
+        row = QHBoxLayout()
+        self.toggle = ToggleOptionRow("生成名称", checked=request.show_labels, parent=self,
+                                      on_change=self._toggle)
+        row.addWidget(self.toggle, 1)
+        self.height_spin = self._spin(request.label_height_mm, "字高", row)
+        self.gap_spin = self._spin(request.label_gap_mm, "间距", row)
+        layout.addLayout(row)
+        self._toggle(request.show_labels, notify=False)
+        self.load(preview)
+        table_theme(self.tree)
+
+    def _spin(self, value, label, row):
+        spin = QDoubleSpinBox(self)
+        spin.setDecimals(2)
+        spin.setRange(0, LAYOUT_GAP_MAX_MM)
+        spin.setSpecialValueText("自动")
+        spin.setSuffix(" mm")
+        spin.setValue(value)
+        row.addWidget(_layout_field_box(self, label, spin, "0 表示自动，单位 mm"), 1)
+        return spin
+
+    def _toggle(self, enabled, notify=True):
+        self.height_spin.setEnabled(enabled)
+        self.gap_spin.setEnabled(enabled)
+        if notify:
+            self.parentWidget()._on_param_changed()
+
+    def _update(self, key, **values):
+        original = self.edits.get(key, Override(key))
+        item = replace(original, **values)
+        if item != original:
+            self.edits[key] = item
+            self.parentWidget()._on_param_changed()
+
+    def _side(self, item, name, unit):
+        combo = QComboBox(self.tree)
+        for title, value in (("正面", "top"), ("反面", "bottom"), ("无方向", "none"),
+                             ("正面辅料", "material_top"), ("反面辅料", "material_bottom")):
+            combo.addItem(title, value)
+        combo.setCurrentIndex(combo.findData(("material_" if unit.material else "") + unit.side))
+        self.tree.setItemWidget(item, 2, combo)
+
+        combo.setProperty("sourceLayer", name)
+        combo.currentIndexChanged.connect(self._side_changed)
+
+    def _side_changed(self):
+        combo = self.sender()
+        value = combo.currentData()
+        self._update(combo.property("sourceLayer"), kind="material" if value.startswith("material_") else "single",
+                     side=value.split("_")[-1])
+
+    def load(self, preview):
+        unknown = [n for unit in preview.units for n in unit.unknown]
+        count = sum(len(unit.members) for unit in preview.units)
+        merged = sum(len(unit.members) for unit in preview.units if unit.material)
+        summary = f"已选 {count} 层 · 辅料 {merged} 层"
+        if unknown:
+            summary += f" · 未配置 {len(unknown)} 层"
+        self.summary.setText(summary)
+        self.summary.setToolTip("未配置规则：" + "、".join(unknown) if unknown else summary)
+        expanded = {self.tree.topLevelItem(i).data(0, Qt.UserRole)
+                    for i in range(self.tree.topLevelItemCount()) if self.tree.topLevelItem(i).isExpanded()}
+        scroll = self.tree.verticalScrollBar()
+        position = scroll.value()
+        self.tree.clear()
+        for unit in preview.units:
+            side = "正面" if unit.side == "top" else "反面"
+            source = f"{side}辅料 ({len(unit.members)})" if unit.material else unit.members[0]
+            item = QTreeWidgetItem(self.tree, [source])
+            item.setData(0, Qt.UserRole, unit.key)
+            item.setToolTip(0, "、".join(unit.members))
+            if unit.unknown:
+                item.setForeground(0, QColor(COLORS.status_warn_fg))
+                item.setToolTip(0, "未配置规则：" + "、".join(unit.unknown))
+            title = QLineEdit(unit.title, self.tree)
+            title.setToolTip(unit.title)
+            title.setProperty("unitKey", unit.key)
+            title.editingFinished.connect(self._title)
+            self.tree.setItemWidget(item, 1, title)
+            if unit.material:
+                item.setText(2, side)
+                for name in unit.members:
+                    child = QTreeWidgetItem(item, [name, "独立 / 换面"])
+                    child.setToolTip(0, name)
+                    self._side(child, name, unit)
+                item.setExpanded(unit.key in expanded)
+            else:
+                self._side(item, unit.members[0], unit)
+        self.tree.doItemsLayout()
+        scroll.setValue(position)
+
+    def _title(self):
+        field = self.sender()
+        value = field.text().strip()
+        key = field.property("unitKey")
+        if not value:
+            field.setText(field.toolTip())
+        elif value != field.toolTip() or (key in self.edits and self.edits[key].title):
+            self._update(key, title=value)
 
 
 class MakeDwgLayoutPreviewDialog(BaseToolDialog):
@@ -246,7 +397,15 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         self.summary_label.setToolTip(self.summary_label.text())
         root.addWidget(self.summary_label)
         self.canvas = _LayoutPreviewCanvas(preview, self)
-        root.addWidget(self.canvas, 1)
+        self.editor = None
+        if request.rules is not None and self._variant == "dwg":
+            body = QHBoxLayout()
+            body.addWidget(self.canvas, 3)
+            self.editor = _UnitEditor(self, preview, request)
+            body.addWidget(self.editor, 2)
+            root.addLayout(body, 1)
+        else:
+            root.addWidget(self.canvas, 1)
 
         self.details_label = QLabel(_layout_summary_details(preview), self)
         self.details_label.setProperty("role", "secondary")
@@ -266,6 +425,12 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         self._preview_timer.setInterval(250)
         self._preview_timer.timeout.connect(self._refresh_preview)
         self._spins = (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.fill_ratio_spin)
+        if self.editor:
+            self._spins += (self.editor.height_spin, self.editor.gap_spin)
+            self.restore_rules = restore = QPushButton("恢复图层规则", self)
+            restore.setAutoDefault(False)
+            restore.clicked.connect(self._reset_units)
+            footer.insertWidget(0, restore)
         for widget in self._spins:
             widget.setKeyboardTracking(False)
             widget.lineEdit().textEdited.connect(self._preview_timer.stop)
@@ -273,7 +438,24 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
             widget.editingFinished.connect(self._on_param_changed)
         self.rotation_combo.currentIndexChanged.connect(self._on_param_changed)
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self.reject)
-        self.finalize_window(860, 700, min_w=680, min_h=560)
+        if self.editor:
+            self.canvas.setMinimumSize(SPACING.lg * 12, SPACING.lg * 9)
+            self.finalize_window(1120, 720, min_w=680, min_h=560)
+        else:
+            self.finalize_window(860, 700, min_w=680, min_h=560)
+
+    def on_theme_changed(self, theme):
+        if self.editor:
+            table_theme(self.editor.tree)
+            for i in range(self.editor.tree.topLevelItemCount()):
+                item = self.editor.tree.topLevelItem(i)
+                if item.toolTip(0).startswith("未配置规则"):
+                    item.setForeground(0, QColor(COLORS.status_warn_fg))
+        self.canvas.update()
+
+    def _reset_units(self):
+        self.editor.edits.clear()
+        self._on_param_changed()
 
     def _build_params_card(self, request: MakeDwgRequest) -> QFrame:
         card = QFrame(self)
@@ -372,10 +554,15 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
 
     def layout_options(self):
         return _LayoutOptions(self.col_gap_spin.value(), self.row_gap_spin.value(), self.max_cols_spin.value(),
-                              self.rotation_combo.currentData(), self.clip_toggle.is_checked(), self.mirror.currentData())
+                              self.rotation_combo.currentData(), self.clip_toggle.is_checked(), self.mirror.currentData(),
+                              self.editor.toggle.is_checked() if self.editor else True,
+                              self.editor.height_spin.value() if self.editor else 0.0,
+                              self.editor.gap_spin.value() if self.editor else 0.0)
 
     def _build_request(self):
         request = replace(self._base_request, **asdict(self.layout_options()))
+        if self.editor:
+            request = replace(request, overrides=tuple(self.editor.edits.values()))
         if self._frame_ratio_enabled:
             config = request.frame_config or load_makedwg_frame_config()
             request = replace(request, frame_config=replace(config, max_fill_ratio=self.fill_ratio_spin.value()))
@@ -389,6 +576,9 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
             self.clip_toggle, self.mirror, self.reset_btn, self.btn_ok, self.btn_cancel,
         )
         self.fill_ratio_spin.setEnabled(not busy and self._frame_ratio_enabled)
+        if self.editor:
+            self.editor.setEnabled(not busy)
+            self.restore_rules.setEnabled(not busy)
         if busy:
             self.status_label.setText("正在重新计算排板预览…")
 
@@ -417,6 +607,9 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         if focus in self._spins:
             focus.interpretText()
         self._preview_timer.stop()
+        if self.editor and isinstance(focus, QLineEdit) and self.editor.tree.isAncestorOf(focus):
+            focus.clearFocus()
+            focus = None
         request = self._build_request()
         if request == self.preview_request:
             if close_after:
@@ -436,6 +629,8 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
                 return
             self.preview_request = request
             self.canvas.set_preview(result)
+            if self.editor:
+                self.editor.load(result)
             self.summary_label.setText(
                 _layout_summary_title(result, request.job, request.step, variant=self._variant)
             )

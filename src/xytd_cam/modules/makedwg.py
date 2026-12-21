@@ -19,15 +19,16 @@ from xytd_cam.core.makedwg_frame import (
     FILL_RATIO_MAX, FILL_RATIO_MIN,
     CLEAR_BOX_ASPECT, build_reference_frame_segments, clear_box_aspect, compute_frame_placement,
     inject_native_dxf_frame, inspect_makedwg_dxf, load_makedwg_frame_config, validate_frame_variant,
-    write_r12_dxf,
+    write_r12_dxf, label_bounds,
 )
 # 原有排版函数仍可从此模块导入，生产路径只传递一次分组结果。
 from xytd_cam.core.makedwg_layout import (
     GAP_MM, GROUP_GAP_MM, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, SMT_FIXED_LAYERS,
     _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
-    smt_cell_groups, sort_layers_for_makedwg,
+    smt_cell_groups, sort_layers_for_makedwg, drawing_plan,
 )
+from xytd_cam.core.makedwg_rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, drawing_digest
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
@@ -265,44 +266,35 @@ class MakeDwgService:
             segments = _preview_outline(self._client, job, step, length, bounds)
             sizes, offsets = {}, {}
             w, h = (height, width) if angle % 180 else (width, height)
+            drawing = ()
             if variant == "smt":
-                for rep, members in smt_cell_groups(names):
-                    left = top = right = bottom = 0.0
-                    if not request.clip_outside:
-                        member_bounds = [self._bounds(base, name) for name in members]
-                        a = min(b[0] for b in member_bounds)
-                        b_max = max(b[1] for b in member_bounds)
-                        d = min(b[2] for b in member_bounds)
-                        e = max(b[3] for b in member_bounds)
-                        left, top = max(0, x0 - a), max(0, e - y1)
-                        right, bottom = max(0, b_max - x1), max(0, y0 - d)
-                        if is_smt_group_mirrored([layers[name] for name in members]):
-                            if request.mirror_mode == "y_mirror":
-                                left, right = right, left
-                            else:
-                                top, bottom = bottom, top
-                    for _ in range(angle // 90):
-                        left, top, right, bottom = top, right, bottom, left
-                    offsets[rep] = (left, top)
-                    sizes[rep] = (w + left + right, h + top + bottom)
+                cells = [(rep, members, is_smt_group_mirrored([layers[n] for n in members]))
+                         for rep, members in smt_cell_groups(names)]
+            elif request.rules is not None:
+                drawing = resolve_units([layers[n] for n in names], request.rules, request.overrides)
+                cells = [(u.members[0], u.members, u.side == "bottom") for u in drawing]
             else:
-                for name in names:
-                    left = top = right = bottom = 0.0
-                    if not request.clip_outside:
-                        # 无 PROFILE 时外形就是本次预览读取的 GKO。切换请求、生成时仍重新读取。
+                cells = [(n, (n,), layers[n].side == "bottom") for n in names]
+            for rep, members, mirrored in cells:
+                left = top = right = bottom = 0.0
+                if not request.clip_outside:
+                    for name in members:
                         a, b, d, e = bounds if not length and name == "gko" else self._bounds(base, name)
-                        left, top = max(0, x0 - a), max(0, e - y1)
-                        right, bottom = max(0, b - x1), max(0, y0 - d)
-                        if layers[name].side == "bottom":
-                            if request.mirror_mode == "y_mirror":
-                                left, right = right, left
-                            else:
-                                top, bottom = bottom, top
-                    for _ in range(angle // 90):
-                        left, top, right, bottom = top, right, bottom, left
-                    offsets[name] = (left, top)
-                    sizes[name] = (w + left + right, h + top + bottom)
+                        left, top = max(left, x0 - a), max(top, e - y1)
+                        right, bottom = max(right, b - x1), max(bottom, y0 - d)
+                    if mirrored:
+                        if request.mirror_mode == "y_mirror":
+                            left, right = right, left
+                        else:
+                            top, bottom = bottom, top
+                for _ in range(angle // 90):
+                    left, top, right, bottom = top, right, bottom, left
+                offsets[rep] = (left, top)
+                sizes[rep] = (w + left + right, h + top + bottom)
             preview_kwargs = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
+            if drawing:
+                preview_kwargs.update(units=drawing, request=request)
+                names = tuple(u.members[0] for u in drawing)
             result = build_layout_preview(
                 [layers[name] for name in names], sizes, col_gap_mm=col_gap, row_gap_mm=row_gap,
                 max_cols=cols, rotation_deg=angle, outline_size=(w, h), outline_offsets=offsets,
@@ -341,7 +333,7 @@ class MakeDwgService:
                 outline: str, layers: Mapping[str, LayerMeta],
                 cleanup_errors: List[str], created: List[str], has_profile: bool, options,
                 *, variant: str = "dwg",
-                unit_defs: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()) -> Tuple[bool, Tuple[str, ...]]:
+                unit_defs: Tuple[Tuple[str, Tuple[str, ...]], ...] = (), drawing=()):
         base = f"{request.job}/{request.step}"
         client = self._client
         com = client.checked_com
@@ -381,6 +373,10 @@ class MakeDwgService:
             units = [(layers[rep], tuple(layers[member] for member in members)) for rep, members in unit_defs]
             groups = (("smt", "贴片图", tuple(rep for rep, _ in units)),)
             target_aspect = clear_box_aspect("smt", request.bom)
+        elif drawing:
+            units = [(layers[u.members[0]], tuple(layers[n] for n in u.members)) for u in drawing]
+            mirrored_by_rep = {u.members[0]: u.side == "bottom" for u in drawing}
+            target_aspect = CLEAR_BOX_ASPECT
         else:
             groups = group_layers_for_makedwg([layers[name] for name in cell_layers])
             units = [(layer, (layer,)) for _, _, members in groups for layer in members]
@@ -393,10 +389,23 @@ class MakeDwgService:
             self._publisher.verify_editor(request)
             self._publisher.create(tmp)
             created.append(tmp)
+            masks = [m for m in members if m.layer_type == "solder_mask"]
+            has_solder_mask = bool(masks)
+            if drawing and masks and len(masks) != len(members):
+                # 同一辅料组可能混有阻焊和普通面。仅轮廓化阻焊副本，避免改变其它辅料的填充。
+                for member in masks:
+                    self._publisher.copy(member.name, tmp, request)
+                com("clear_layers")
+                with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
+                    self._select_temporary(request, tmp)
+                    com("sel_surf2outline", width=0)
+                if cleanup_errors:
+                    raise RuntimeError("辅料阻焊轮廓化收尾失败")
+                members = tuple(m for m in members if m.layer_type != "solder_mask")
+                has_solder_mask = False
             for member in members:
                 self._publisher.copy(member.name, tmp, request)
             com("clear_layers")
-            has_solder_mask = any(member.layer_type == "solder_mask" for member in members)
             if request.clip_outside or has_solder_mask:
                 with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                     if has_solder_mask:
@@ -411,7 +420,10 @@ class MakeDwgService:
                     raise RuntimeError("临时层裁剪收尾失败")
             # 裁剪后再叠加完整外形，和内容一起变换，避免边界线被裁掉。
             self._publisher.copy(outline, tmp, request)
-            mirrored = is_smt_group_mirrored(members) if variant == "smt" else (layer_meta.side == "bottom")
+            if drawing:
+                mirrored = mirrored_by_rep[name]
+            else:
+                mirrored = is_smt_group_mirrored(members) if variant == "smt" else (layer_meta.side == "bottom")
             if mirrored or angle:
                 with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                     if mirrored:
@@ -429,9 +441,17 @@ class MakeDwgService:
             sizes[name] = (right - left, top - bottom)
             if cleanup_errors:
                 raise RuntimeError("临时层隔离收尾失败")
-        plan = _adaptive_plan(groups, sizes, target_aspect, col_gap_mm=col_gap,
-                              row_gap_mm=row_gap, max_cols=cols)
-        anchor_x, anchor_y = cells[plan[0][0].name]
+        gaps = dict(col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=cols)
+        labels = ()
+        if drawing:
+            plan, labels = drawing_plan(drawing, layers, sizes, request, target_aspect, **gaps)
+        else:
+            plan = _adaptive_plan(groups, sizes, target_aspect, **gaps)
+        first, dx, dy = plan[0]
+        anchor_x, anchor_y = cells[first.name]
+        anchor_x -= dx
+        anchor_y -= dy
+        labels = tuple(replace(label, x=anchor_x + label.x, y=anchor_y + label.y) for label in labels)
         for layer, x, y in plan:
             left, top = cells[layer.name]
             with client.isolated_layer_scope(
@@ -441,21 +461,21 @@ class MakeDwgService:
                 self._move(output, anchor_x + x - left, anchor_y + y - top)
             if cleanup_errors:
                 raise RuntimeError("临时层隔离收尾失败")
-        if variant == "smt":
+        if variant == "smt" or drawing:
             member_map = {rep.name: tuple(m.name for m in members) for rep, members in units}
             processed = tuple(member for layer, _, _ in plan for member in member_map[layer.name])
         else:
             processed = tuple(layer.name for layer, _, _ in plan)
-        return angle == 90, processed
+        return angle == 90, processed, labels
 
     def _apply_reference_frame(
         self, request: MakeDwgRequest, output: str, reference_layer: str, frame_layer: str,
         frame_cleanup_layers: List[str], cleanup_errors: List[str], created: List[str],
-        config: MakeDwgFrameConfig, *, variant: str = "dwg",
+        config: MakeDwgFrameConfig, *, variant: str = "dwg", labels=(),
     ) -> float:
         xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
         extra = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
-        placement = compute_frame_placement((xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio, **extra)
+        placement = compute_frame_placement(label_bounds((xmin, ymin, xmax, ymax), labels), max_fill_ratio=config.max_fill_ratio, **extra)
         segments = build_reference_frame_segments(placement)
         client = self._client
         com = client.checked_com
@@ -516,6 +536,7 @@ class MakeDwgService:
         created = []
         scratch = []
         frame_applied, frame_scale = False, 0.0
+        drawing = ()
         try:
             options = _layout_options(request)
             config = _frame_config(request)
@@ -537,7 +558,9 @@ class MakeDwgService:
                 if missing:
                     return MakeDwgResult(False, output_layer=output, message=f"Step {request.step} 缺少图层：{', '.join(missing)}")
                 unit_defs = ()
-                unit_names = selected_names
+                if request.rules is not None:
+                    drawing = resolve_units([layers[n] for n in selected_names], request.rules, request.overrides)
+                unit_names = tuple(u.members[0] for u in drawing) if drawing else selected_names
             occupied = {name.casefold() for name in layers}
             if any(name.casefold() in occupied and name not in layers for name in (output, reference_layer)):
                 raise RuntimeError("矩阵图层重名或旧图层大小写不一致，已停止生成。")
@@ -573,15 +596,15 @@ class MakeDwgService:
                 scratch.append(draft)
                 try:
                     with client.time_commands("layout"):
-                        rotated, processed_layers = self._layout(
+                        rotated, processed_layers, labels = self._layout(
                             request, draft, cell_layers, outline, layers, cleanup_errors, created, has_profile, options,
-                            variant=variant, unit_defs=unit_defs,
+                            variant=variant, unit_defs=unit_defs, drawing=drawing,
                         )
                     if config is not None:
                         with client.time_commands("frame"):
                             frame_scale = self._apply_reference_frame(
                                 request, draft, frame, frame_layer, frame_cleanup_layers, cleanup_errors, created, config,
-                                variant=variant,
+                                variant=variant, labels=labels,
                             )
                         frame_applied = True
                         created.remove(frame)
@@ -611,7 +634,7 @@ class MakeDwgService:
             return MakeDwgResult(False, output_layer=output, message="新图已生成，请检查临时层：" + "；".join(cleanup_errors))
         return MakeDwgResult(ok=True, output_layer=output, processed_layers=processed_layers,
                              message=f"{title}生成完成", rotated_90=rotated,
-                             frame_applied=frame_applied, frame_scale=frame_scale,
+                             frame_applied=frame_applied, frame_scale=frame_scale, units=drawing, labels=labels,
                              created_layers=tuple(name for name in proposed if name not in existing),
                              canvas_digest=drawing_digest(request.job, request.step, output, proposed[output]),
                              frame_digest=drawing_digest(request.job, request.step, reference_layer,
@@ -663,9 +686,13 @@ class MakeDwgService:
                 )
                 # 手动微调后的内容也会交付。禁止删除导出期间再次变化的画布。
                 exported_digest = ""
-                if request.cleanup_after_export and request.created_layers and request.canvas_digest:
+                labels = request.labels if variant == "dwg" else ()
+                if labels or (request.cleanup_after_export and request.created_layers and request.canvas_digest):
                     rows = self._publisher.features(request, layer)
                     exported_digest = drawing_digest(job, step, layer, rows)
+                    if labels and exported_digest != request.canvas_digest:
+                        return MakeDwgExportResult(False, labels_stale=True,
+                                                   message="画布已调整，名称位置无法核对。请重新生成或不带名称导出。")
                 com(
                     "output", job=job, step=step, format="DXF", dir_path=export_dir.as_posix().rstrip("/"),
                     prefix="", suffix=".dxf", break_sr="yes", break_symbols="yes", break_arc="no",
@@ -684,12 +711,22 @@ class MakeDwgService:
                 output = export_dir / export_filename
                 if found != output.name:
                     (export_dir / found).replace(output)
+                if labels:
+                    current = self._publisher.features(request, layer)
+                    if drawing_digest(job, step, layer, current) != exported_digest:
+                        return MakeDwgExportResult(False, labels_stale=True,
+                                                   message="导出期间画布已变化，请核对后重试。")
+                placement = None
+                extra = {"variant": variant} if variant != "dwg" else {}
                 if config is not None:
                     xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
-                    extra = {"variant": variant} if variant != "dwg" else {}
                     placement = compute_frame_placement(
-                        (xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio, bom=request.bom, **extra,
+                        label_bounds((xmin, ymin, xmax, ymax), labels),
+                        max_fill_ratio=config.max_fill_ratio, bom=request.bom, **extra,
                     )
+                if labels:
+                    extra["labels"] = labels
+                if config is not None or labels:
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement, **extra)
                 inspect_makedwg_dxf(output.read_bytes())
                 # 两种模式都先交付，退出暂存目录后再核对可删除的图层。

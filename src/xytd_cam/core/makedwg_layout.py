@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 import re
 from itertools import zip_longest
 from typing import Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.makedwg_frame import (
     CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, build_reference_frame_segments, clear_box_aspect,
-    compute_frame_placement, validate_frame_variant,
+    compute_frame_placement, validate_frame_variant, _simsun_measurement,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest, SmtBom,
+    MakeDwgLabel,
 )
 
 _Groups = Tuple[Tuple[str, str, Tuple[LayerMeta, ...]], ...]
@@ -302,6 +304,49 @@ def build_adaptive_layout_plan(
                           max_cols=max_cols)
 
 
+def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_mm, max_cols):
+    """排版槽包含名称净空，图形坐标仍是左上角，Y 向上。"""
+    reps = tuple(layers[u.members[0]] for u in units)
+    groups = (("dwg", "单体图", reps),)
+    options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols)
+    if not request.show_labels:
+        return _adaptive_plan(groups, sizes, aspect, **options), ()
+    for value in (request.label_height_mm, request.label_gap_mm):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError("名称字高和间距必须是非负有限数值。")
+    # 同一张图共用字高，长名称扩展所在列，不缩放产品。
+    short = min(min(sizes[r.name]) for r in reps)
+    height = request.label_height_mm or max(0.01, short * 0.065)
+    gap = request.label_gap_mm or height
+    with _simsun_measurement() as measure:
+        metrics = [measure(u.title) for u in units]
+    box = height * max(h for w, h in metrics) * 1.1
+    slots = {}
+    for rep, (width_ratio, _) in zip(reps, metrics):
+        w, h = sizes[rep.name]
+        slots[rep.name] = max(w, height * width_ratio * 1.08), h + gap + box
+    plan, labels = [], []
+    for (rep, x, y), unit in zip(_adaptive_plan(groups, slots, aspect, **options), units):
+        width = slots[rep.name][0]
+        center = x + width / 2
+        plan.append((rep, center - sizes[rep.name][0] / 2, y - gap - box))
+        labels.append(MakeDwgLabel(unit.title, center, y - box / 2, width, height, box))
+    return tuple(plan), tuple(labels)
+
+
+def relabel(units, labels):
+    if len(units) != len(labels):
+        raise ValueError("图形数量已变，请重新生成。")
+    if all(u.title == label.text for u, label in zip(units, labels)):
+        return labels
+    with _simsun_measurement() as measure:
+        for unit, label in zip(units, labels):
+            w, h = measure(unit.title)
+            if w * label.height > label.width or h * label.height > label.box_height:
+                raise ValueError("名称超出预留位置，请重新生成。")
+    return tuple(replace(label, text=unit.title) for unit, label in zip(units, labels))
+
+
 def build_layout_preview(
     layers: Sequence[LayerMeta], sizes: Mapping[str, Tuple[float, float]], *,
     col_gap_mm: Optional[float] = None, row_gap_mm: Optional[float] = None, max_cols: int = 0,
@@ -309,7 +354,7 @@ def build_layout_preview(
     target_aspect: float = CLEAR_BOX_ASPECT,
     outline_offsets: Optional[Mapping[str, Tuple[float, float]]] = None,
     add_frame: bool = False, frame_config: Optional[MakeDwgFrameConfig] = None,
-    variant: str = "dwg", bom: Optional[SmtBom] = None,
+    variant: str = "dwg", bom: Optional[SmtBom] = None, units=(), request=None,
 ) -> MakeDwgLayoutPreview:
     """按当前排板规则生成只读预览：单元左上角归一化到 (0, 0)，单位毫米。"""
     validate_frame_variant(variant)
@@ -374,21 +419,31 @@ def build_layout_preview(
                 valid = False
             if not valid:
                 raise ValueError(f"{layer.name} 排布单元尺寸必须为有限正数。")
-        groups = group_layers_for_makedwg(layers)
-        titles = {layer.name: title for _, title, members in groups for layer in members}
-    plan = _adaptive_plan(
-        groups, sizes, aspect, col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols,
-    )
+        if units:
+            titles = {u.members[0]: u.title for u in units}
+            mirrored_map = {u.members[0]: u.side == "bottom" for u in units}
+            display_names = {u.members[0]: " + ".join(u.members) for u in units}
+        else:
+            groups = group_layers_for_makedwg(layers)
+            titles = {layer.name: title for _, title, members in groups for layer in members}
+    options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols)
+    labels = ()
+    if units:
+        plan, labels = drawing_plan(units, {l.name: l for l in layers}, sizes, request, aspect, **options)
+        labels = tuple(replace(label, y=-label.y) for label in labels)
+    else:
+        plan = _adaptive_plan(groups, sizes, aspect, **options)
     rotated = rotation_deg % 180 == 90
     outline_w, outline_h = (round(float(value), 4) for value in outline_size)
     if not plan:
         return MakeDwgLayoutPreview(
             ok=True, rotation_deg=rotation_deg, outline_width=outline_w, outline_height=outline_h,
         )
-    min_x = min(x for _, x, _ in plan)
+    min_x = 0.0 if labels else min(x for _, x, _ in plan)
     cells = []
     row_counts: dict = {}
-    max_right = max_bottom = 0.0
+    max_right = max((label.x + label.width / 2 for label in labels), default=0.0)
+    max_bottom = 0.0
     for layer, x, y in plan:
         width, height = sizes[layer.name]
         left = round(x - min_x, 4)
@@ -428,7 +483,7 @@ def build_layout_preview(
     return MakeDwgLayoutPreview(
         ok=True, cells=tuple(cells), width=round(max_right, 4), height=round(max_bottom, 4),
         outline_width=outline_w, outline_height=outline_h, rotation_deg=rotation_deg,
-        columns=max(row_counts.values()) if row_counts else 0, rows=len(row_counts), **frame,
+        columns=max(row_counts.values()) if row_counts else 0, rows=len(row_counts), units=units, labels=labels, **frame,
     )
 
 

@@ -50,7 +50,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 - **安装配置** 位于 `<安装目录>/install_config.json`，记录安装关联和 Step 命名预设。安装路径默认优先 `D:/XYTD_CAM`，无 D 盘时用 `C:/XYTD_CAM`。先核对目录用途，避免与源码仓库混用。
 - **Step 命名** [读取逻辑](../../src/xytd_cam/core/step_naming.py) 优先使用用户偏好的 `step_naming`，缺失或不可用时读取安装预设。偏好路径优先取 `XYTD_THEME_PREFS_PATH`，通常为 `%APPDATA%/XYTD_CAM/dock_prefs.json`，无 AppData 配置时回退到用户主目录下的 `.xytd_cam_dock.json`。
-- **单体图与贴片图配置**　2026-12-21，两者共用偏好文件中的 `makedwg_frame` 保存图框字段及填充率，分别用 `makedwg_layout_dwg`、`makedwg_layout_smt` 保存行列间距和列数。其余排版参数按料号和 Step 在工作台会话内恢复。见[排版与预览](../../specs/makedwg.md#排版与预览)。
+- **单体图与贴片图配置**　2026-12-21，两者共用偏好文件中的 `makedwg_frame` 保存图框字段及填充率，分别用 `makedwg_layout_dwg`、`makedwg_layout_smt` 保存行列间距和列数。单体图另在排版偏好中保存名称开关、字高和间距，长期[图层规则](../../specs/makedwg.md#图层规则设置)单独存放在同目录。临时修改按料号和 Step 在工作台会话内恢复。见[排版与预览](../../specs/makedwg.md#排版与预览)。
 - **别名与偏好保存**　2026-12-21，显式别名优先于其他角色的内置回退，禁止保存跨角色重名。先找精确名，再按能匹配该变体的最长别名区分角色。历史配置若有重复显式别名，应先改正。主题、侧栏与 Step 映射共用支持 UTF-8 BOM 的读取及临时文件替换，只合并各自的变更。解析失败时保留原文件。见[偏好与角色测试](../../tests/test_step_naming.py)。
 - **应用日志** [logging_utils.py](../../src/xytd_cam/core/logging_utils.py) 优先取 `XYTD_LOG_DIR`，否则在可执行文件目录或源码仓库根目录的 `logs/` 下写入 `xytd_cam_YYYYMMDD.log`。运行中目录被清理后，下次写入会重建目录。
   - 2026-12-21 离线核验。[工作台工具](../../src/xytd_cam/ui/base_dialog.py)在弹出错误框前记录窗口标题、报错标题和详情。点「打开日志目录」可查看工作台当天的日志。[Runner](../../src/xytd_cam/app_runner.py) 将 RPC 异常堆栈写入自己的应用日志，独立开发 Runner 默认写到 `dist/XYTD_Runner/logs/`。

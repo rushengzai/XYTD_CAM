@@ -37,6 +37,61 @@ SmtBom = _record("SmtBom",
     ("merges", "Tuple[Tuple[int, int, int, int], ...]", ()),
     ("source", str, ""), ("reserve_pct", int, 0),
 )
+
+@dataclass(frozen=True)
+class MakeDwgStandard:
+    names: str
+    title: str
+    side: str
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class MakeDwgMaterial:
+    title: str
+    base: str
+    top: str
+    bottom: str
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class MakeDwgRules:
+    standard: Tuple[MakeDwgStandard, ...]
+    materials: Tuple[MakeDwgMaterial, ...]
+    top_title: str = "正面辅料"
+    bottom_title: str = "反面辅料"
+
+
+@dataclass(frozen=True)
+class MakeDwgOverride:
+    key: str
+    title: str = ""
+    side: str = ""
+    # 留空沿用配置。single 表示单独成图，material 表示并入指定面的辅料。
+    kind: str = ""
+
+
+@dataclass(frozen=True)
+class MakeDwgUnit:
+    members: Tuple[str, ...]
+    title: str
+    side: str
+    material: bool = False
+    unknown: Tuple[str, ...] = ()
+
+    @property
+    def key(self):
+        return ("@" + self.side) if self.material else self.members[0]
+
+    @property
+    def geometry(self):
+        return self.members, self.side, self.material
+
+
+MakeDwgLabel = _record("MakeDwgLabel",
+    ("text", str), ("x", float), ("y", float), ("width", float), ("height", float), ("box_height", float),
+)
 MakeDwgRequest = _record("MakeDwgRequest",
     *_JOB_STEP, ("selected_layers", "Tuple[str, ...]"), ("add_frame", bool, True),
     ("frame_config", "Optional[MakeDwgFrameConfig]", None),
@@ -45,12 +100,15 @@ MakeDwgRequest = _record("MakeDwgRequest",
     ("clip_outside", bool, True), ("mirror_mode", str, "mirror"),
     ("frame_variant", str, "dwg"),
     ("bom", "Optional[SmtBom]", None),
+    ("rules", "Optional[MakeDwgRules]", None), ("overrides", "Tuple[MakeDwgOverride, ...]", ()),
+    ("show_labels", bool, True), ("label_height_mm", float, 0.0), ("label_gap_mm", float, 0.0),
 )
 MakeDwgResult = _record("MakeDwgResult",
     ("ok", bool), ("output_layer", str, ""), ("processed_layers", "Tuple[str, ...]", ()), _MESSAGE,
     ("rotated_90", bool, False), ("frame_applied", bool, False), ("frame_scale", float, 0.0),
     ("canvas_digest", str, ""), ("frame_digest", str, ""),
     ("created_layers", "Tuple[str, ...]", ()),
+    ("units", "Tuple[MakeDwgUnit, ...]", ()), ("labels", "Tuple[MakeDwgLabel, ...]", ()),
 )
 MakeDwgPreviewCell = _record("MakeDwgPreviewCell",
     ("name", str), ("x", float), ("y", float), ("width", float), ("height", float),
@@ -67,6 +125,7 @@ MakeDwgLayoutPreview = _record("MakeDwgLayoutPreview",
     ("outline_segments", "Tuple[Tuple[float, float, float, float], ...]", ()),
     ("mirror_mode", str, "mirror"),
     ("bom_text", "Tuple[Tuple[float, float, float, float, str], ...]", ()),
+    ("units", "Tuple[MakeDwgUnit, ...]", ()), ("labels", "Tuple[MakeDwgLabel, ...]", ()),
 )
 MakeDwgExportRequest = _record("MakeDwgExportRequest",
     *_JOB_STEP, ("output_layer", str), ("output_dir", str), ("auto_sort", bool, True),
@@ -75,10 +134,12 @@ MakeDwgExportRequest = _record("MakeDwgExportRequest",
     ("frame_variant", str, "dwg"),
     ("created_layers", "Tuple[str, ...]", ()),
     ("bom", "Optional[SmtBom]", None),
+    ("labels", "Tuple[MakeDwgLabel, ...]", ()),
 )
 MakeDwgExportResult = _record("MakeDwgExportResult",
     ("ok", bool), ("output_dir", str, ""), ("exported_file", str, ""), _SORTED, _MESSAGE,
     ("cleaned", bool, False), ("deleted_layers", "Tuple[str, ...]", ()),
+    ("labels_stale", bool, False),
 )
 DockToolItem = _record("DockToolItem",
     ("tool_id", str), ("name", str), ("group", str), ("keywords", "Tuple[str, ...]", ()),

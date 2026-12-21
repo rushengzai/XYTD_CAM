@@ -1,0 +1,241 @@
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from test_makedwg import FakeGenesis, bounds
+from test_makedwg_frame import genesis_dxf, _pairs, _records, _section
+from xytd_cam.core.makedwg_frame import encode_dxf_unicode, inspect_makedwg_dxf
+from xytd_cam.core.makedwg_layout import relabel
+from xytd_cam.core.makedwg_rules import (
+    Material, Override, Standard, compare_rules, default_rules, load_rules, merge_rules, read_rules,
+    resolve_units, rules_path, save_rules, suggest_materials,
+)
+from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest, MakeDwgExportRequest
+
+
+class RuleCase(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        for p in (patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.root / "prefs.json"),
+                                        "XYTD_EXPORT_STATE_PATH": str(self.root / "state.json"),
+                                        "TEMP": str(self.root)}),
+                  patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.root)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.rules = default_rules()
+
+
+class RuleTests(RuleCase):
+    def test_round_trip_and_last_valid_backup(self):
+        self.assertEqual(load_rules(), self.rules)
+        self.assertEqual(self.rules.materials, (Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))
+        save_rules(self.rules)
+        updated = replace(self.rules, top_title="正面补强", standard=self.rules.standard[::-1])
+        save_rules(updated)
+        self.assertEqual(load_rules(), updated)
+        self.assertEqual(read_rules(rules_path().with_suffix(".bak.json")), self.rules)
+        invalid = self.root / "import.json"
+        for value in ('{"version":2}', '{"version":1,"version":1}', '[1]', '{}', '{'):
+            invalid.write_text(value)
+            with self.assertRaises(ValueError):
+                read_rules(invalid)
+            self.assertEqual(load_rules(), updated)
+
+    def test_conflicts_and_import(self):
+        addition = Standard("new", "新增", "none")
+        collision = Standard("fr4-B", "独立", "top")
+        for rule in (collision, Standard("a， A", "重名", "top"), Standard("x", "特殊", "left"),
+                     Standard("x", "", "bottom"), Standard("y", "非法", "none", 1)):
+            with self.assertRaises(ValueError):
+                save_rules(replace(self.rules, standard=self.rules.standard + (rule,)))
+        self.assertFalse(rules_path().exists())
+        update = replace(self.rules.standard[0], title="正面铜箔")
+        other = replace(self.rules, standard=(addition, collision, update, self.rules.standard[1]),
+                        materials=(), bottom_title="背面补强")
+        diff = list(compare_rules(self.rules, other))
+        self.assertEqual([item[0] for item in diff], ["新增", "冲突", "修改", "相同"])
+        merged = merge_rules(self.rules, other, [addition, update])
+        self.assertEqual(merged.standard[0], update)
+        self.assertEqual(merged.standard[-1], addition)
+        self.assertEqual(merged.materials, self.rules.materials)
+        self.assertEqual(merged.bottom_title, self.rules.bottom_title)
+        other = merge_rules(self.rules, other, [collision], use_titles=True)
+        self.assertEqual(other.materials, ())
+        self.assertEqual(other.bottom_title, "背面补强")
+
+    def test_pairing_aliases_order_and_override(self):
+        pi, gp = suggest_materials(["PI-T", "pi-b", "gp-b"])
+        self.assertEqual((pi.top, pi.bottom, gp.top, gp.bottom), ("PI-T", "pi-b", "", "gp-b"))
+        rules = replace(self.rules, standard=self.rules.standard[::-1],
+                        materials=self.rules.materials + (pi, gp))
+        layers = [LayerMeta(n) for n in ("fr4-b", "pi-b", "cad-t", "top", "gbo", "PI-T", "drl", "tape")]
+        units = resolve_units(layers, rules)
+        self.assertEqual([u.title for u in units], ["钻孔+外形", "反面字符", "正面线路", "cad-t", "tape",
+                                                    "正面辅料", "反面辅料"])
+        self.assertEqual(units[-1].members, ("fr4-b", "pi-b"))
+        self.assertEqual(units[3].unknown, ("cad-t",))
+        edits = (Override("PI-T", side="bottom", kind="material"), Override("@bottom", title="合并"),
+                 Override("fr4-b", side="none", kind="single"), Override("gbo", side="top"))
+        revised = resolve_units(layers, rules, edits)
+        self.assertEqual(revised[-1].members, ("pi-b", "PI-T"))
+        self.assertEqual(revised[-1].title, "合并")
+        self.assertEqual(revised[1].title, "正面字符")
+        self.assertEqual(revised[3].side, "none")
+        self.assertFalse(revised[3].material)
+
+    def test_disabled_and_unmatched_are_never_merged(self):
+        rules = replace(self.rules, materials=(replace(self.rules.materials[0], enabled=False),))
+        units = resolve_units([LayerMeta("fr4-b"), LayerMeta("gp-b", side="bottom")], rules)
+        self.assertEqual([(u.side, u.material) for u in units], [("none", False), ("bottom", False)])
+
+
+class DrawingFlowTests(RuleCase):
+    def setUp(self):
+        super().setUp()
+        self.cam = FakeGenesis()
+        self.service = MakeDwgService(self.cam, "JobX", "edit", 42)
+        names = ("gp-b", "gto", "ct", "cb", "fr4-b", "pi-t", "gtl", "ddj-b", "drl", "smj-t", "gbl", "fr4-t")
+        self.cam.set_layers(names)
+        self.cam.matrix["gROWside"] = ["top"] * len(names)
+        for i, n in enumerate(names):
+            self.cam.contents[n] = [f"#P {i} 1 r10 P 0 0 N"]
+        self.cam.output = None
+        self.cam.cells = [bounds(100, 40) for _ in range(8)]
+        rules = replace(self.rules, materials=self.rules.materials + suggest_materials(("gp-b", "pi-t", "ddj-b", "smj-t")))
+        self.request = MakeDwgRequest("JobX", "edit", names, False, rules=rules, max_cols=4, row_gap_mm=1,
+                                      label_height_mm=2, label_gap_mm=3, mirror_mode="y_mirror")
+        self.cam.export_names = ("edit-dwg.dxf",)
+        self.cam.export_data["edit-dwg.dxf"] = genesis_dxf()
+
+    def export_request(self, result):
+        self.assertTrue(result.ok, result.message)
+        return MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.root), False,
+                                    canvas_digest=result.canvas_digest, labels=result.labels,
+                                    cleanup_after_export=False)
+
+    def test_twelve_layers_eight_drawings_and_labels(self):
+        before = dict(self.cam.contents)
+        preview = self.service.preview_layout(self.request)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertFalse(self.cam.params("create_layer"))
+        self.assertEqual((len(preview.cells), preview.columns, preview.rows), (8, 4, 2))
+        result = self.service.run(self.request)
+        request = self.export_request(result)
+        self.assertEqual(result.units, preview.units)
+        self.assertEqual([l.text for l in result.labels], ["正面线路", "反面线路", "正面开窗", "反面开窗",
+                                                           "正面字符", "钻孔+外形", "正面辅料", "反面辅料"])
+        self.assertEqual([len(u.members) for u in result.units], [1] * 6 + [3, 3])
+        self.assertEqual([p["oper"] for p in self.cam.params("sel_transform")], ["y_mirror"] * 3)
+        self.assertEqual(len(self.cam.params("clip_area_end")), 8)
+        self.assertCountEqual(result.processed_layers, self.request.selected_layers)
+        self.assertEqual(self.cam.contents["edit-dwg"].count(before["gko"][0]), 8)
+        for n, rows in before.items():
+            self.assertEqual(self.cam.contents[n], rows)
+        for i, (label, p, rect) in enumerate(zip(result.labels, preview.labels, self.cam.moved_cells)):
+            self.assertAlmostEqual(label.x, (rect[0] + rect[2]) / 2, places=5)
+            self.assertAlmostEqual(label.y - label.box_height / 2 - rect[3], 3, places=5)
+            self.assertAlmostEqual(label.x - result.labels[0].x, p.x - preview.labels[0].x)
+            self.assertAlmostEqual(label.y - result.labels[0].y, preview.labels[0].y - p.y)
+            if i >= 4:
+                self.assertLess(label.y + label.box_height / 2, self.cam.moved_cells[i-4][1])
+        exported = self.service.export_dwg(request)
+        self.assertTrue(exported.ok, exported.message)
+        data = Path(exported.exported_file).read_bytes()
+        inspect_makedwg_dxf(data)
+        self.assertNotIn(b"XYTD_FRAME_TEXT", data)
+        self.assertEqual(data.count(b"XYTD_DWG_LABEL"), 9)
+        for label in result.labels:
+            self.assertIn(encode_dxf_unicode(label.text).encode("ascii"), data)
+        texts = [dict(row) for row in _records(_section(_pairs(data), "ENTITIES")) if row[0] == (0, "TEXT")]
+        self.assertEqual(len(texts), 8)
+        for row, label in zip(texts, result.labels):
+            self.assertEqual(row[8], "XYTD_DWG_LABEL")
+            self.assertEqual(row[1], encode_dxf_unicode(label.text))
+            self.assertEqual((row[72], row[73]), ("1", "2"))
+            self.assertAlmostEqual(float(row[11]), label.x)
+            self.assertAlmostEqual(float(row[21]), label.y)
+            self.assertAlmostEqual(float(row[40]), 2.0)
+
+    def test_framed_labels_and_manual_edits(self):
+        req = replace(self.request, add_frame=True, rotation_deg=90, max_cols=2, label_height_mm=0)
+        result = self.service.run(req)
+        export = self.export_request(result)
+        self.assertTrue(result.frame_applied)
+        self.assertEqual(len(self.cam.params("sel_transform")), 11)
+        changed = (replace(result.units[0], title="铜箔"),) + result.units[1:]
+        labels = relabel(changed, result.labels)
+        with self.assertRaises(ValueError):
+            relabel((replace(changed[0], title="长" * 100),) + changed[1:], labels)
+        exported = self.service.export_dwg(replace(export, labels=labels, add_frame=True))
+        self.assertTrue(exported.ok, exported.message)
+        data = Path(exported.exported_file).read_bytes()
+        self.assertIn(encode_dxf_unicode("铜箔").encode("ascii"), data)
+        self.assertIn(b"XYTD_FRAME_TEXT", data)
+        self.assertIn(b"XYTD_DWG_LABEL", data)
+        self.cam.contents["edit-dwg"].append("#P 10 10 r10 P 0 0 N")
+        stale = self.service.export_dwg(export)
+        self.assertFalse(stale.ok)
+        self.assertTrue(stale.labels_stale)
+        self.assertEqual(Path(exported.exported_file).read_bytes(), data)
+        bare = self.service.export_dwg(replace(export, labels=()))
+        self.assertTrue(bare.ok, bare.message)
+        self.assertEqual(Path(bare.exported_file).read_bytes(), genesis_dxf())
+
+    def test_drawing_changed_during_output_preserves_old_file(self):
+        request = self.export_request(self.service.run(self.request))
+        previous = self.root / "edit-dwg.dxf"
+        previous.write_bytes(b"original")
+        original = self.cam.com
+
+        def change(command, **params):
+            response = original(command, **params)
+            if command == "output":
+                self.cam.contents["edit-dwg"].append("#P 5 9 r10 P 0 0 N")
+            return response
+
+        with patch.object(self.cam, "com", change):
+            result = self.service.export_dwg(request)
+        self.assertTrue(result.labels_stale)
+        self.assertEqual(previous.read_bytes(), b"original")
+        self.assertIn("edit-dwg", self.cam.special_layers)
+
+    def test_mixed_mask_only_converts_the_mask_copy(self):
+        index = self.cam.matrix["gROWname"].index("fr4-b")
+        self.cam.matrix["gROWlayer_type"][index] = "solder_mask"
+        req = replace(self.request, selected_layers=("gp-b", "fr4-b"))
+        observed = []
+        original = self.cam.com
+
+        def capture(command, **params):
+            if command == "sel_surf2outline":
+                observed.append(list(self.cam.contents[next(iter(self.cam.affected))]))
+            return original(command, **params)
+
+        with patch.object(self.cam, "com", capture):
+            result = self.service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(observed, [self.cam.contents["fr4-b"]])
+        self.assertIn(self.cam.contents["gp-b"][0], self.cam.contents["edit-dwg"])
+        self.assertEqual(result.processed_layers, req.selected_layers)
+
+    def test_no_labels_and_mixed_extents(self):
+        self.cam.cells = [dict(gLIMITSxmin=-25, gLIMITSxmax=70, gLIMITSymin=10, gLIMITSymax=36),
+                          dict(gLIMITSxmin=10, gLIMITSxmax=140, gLIMITSymin=-2, gLIMITSymax=25)]
+        req = replace(self.request, selected_layers=("fr4-b", "gp-b"), clip_outside=False, show_labels=False)
+        preview = self.service.preview_layout(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertFalse(preview.labels)
+        self.assertEqual(len(preview.cells), 1)
+        cell = preview.cells[0]
+        self.assertEqual((cell.width, cell.height, cell.outline_x, cell.outline_y), (165, 47, 50, 0))
+        self.assertTrue(cell.mirrored)
+        result = self.service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(result.labels)
+        self.assertEqual(len(self.cam.params("sel_transform")), 1)

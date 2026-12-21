@@ -54,7 +54,8 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 entry_points = ('app_dock', 'app_runner')
 ui = (
-    'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'smt_bom_dialog', 'fengbian_window', 'endhole_window',
+    'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
+    'smt_bom_dialog', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
@@ -72,7 +73,7 @@ modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = ('access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
-        'smt_bom', 'smt_excel', 'smt_xls',
+        'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
         'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')
 a = Analysis(

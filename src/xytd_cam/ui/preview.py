@@ -193,6 +193,7 @@ class _PreviewMockService:
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
         from dataclasses import replace
         from xytd_cam.core.makedwg_layout import build_layout_preview
+        from xytd_cam.core.makedwg_rules import resolve_units
 
         names = tuple(dict.fromkeys(request.selected_layers))
         if not names:
@@ -221,8 +222,14 @@ class _PreviewMockService:
             request.frame_config is None or request.frame_config.enabled
         )
         try:
+            units = ()
+            if request.rules is not None and variant == "dwg":
+                units = resolve_units([layers[name] for name in names], request.rules, request.overrides)
+                for unit in units:
+                    sizes[unit.members[0]] = tuple(max(axis) for axis in zip(*(sizes[n] for n in unit.members)))
+                names = tuple(u.members[0] for u in units)
             return replace(build_layout_preview(
-                [layers[name] for name in names], sizes,
+                [layers[name] for name in names], sizes, units=units, request=request,
                 col_gap_mm=request.col_gap_mm if request.col_gap_mm > 0 else None,
                 row_gap_mm=request.row_gap_mm if request.row_gap_mm > 0 else None,
                 max_cols=request.max_cols, rotation_deg=angle, outline_size=outline,
