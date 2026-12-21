@@ -1555,6 +1555,35 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(seg.isEnabled())
         seg.close()
 
+    def test_segmented_control_keeps_text_stable_and_slides_without_overshoot(self):
+        dlg = self._track(OutputDxfWindow(_PreviewOutputDxfService())).dialog
+        dlg.show()
+        self._app.processEvents()
+        seg = dlg.mode_combo
+
+        def text_metrics():
+            return [
+                (b.font().pixelSize(), b.font().weight(), b.fontMetrics().horizontalAdvance(b.text()))
+                for b in seg._buttons
+            ]
+
+        initial = text_metrics()
+        for index in (1, 0):
+            start = seg._pill_x
+            button = seg._buttons[index]
+            button.click()
+            anim = seg._slide_anim
+            anim.pause()
+            positions = [start]
+            for step in range(1, 11):
+                anim.setCurrentTime(anim.duration() * step // 10)
+                self.assertEqual(text_metrics(), initial)
+                positions.append(seg._pill_x)
+            self.assertEqual(positions, sorted(positions, reverse=index == 0))
+            self.assertAlmostEqual(positions[-1], button.x())
+            self.assertNotEqual(positions[1], positions[-1])
+            self.assertGreater(abs(positions[1] - start), abs(positions[-1] - positions[-2]))
+
     def test_dock_prefs_no_recent_card_and_no_raw_critical_dialogs(self):
         from PyQt5.QtWidgets import QLabel
 
@@ -1624,6 +1653,49 @@ class UiSmokeTests(unittest.TestCase):
         widget.search_input.setText("")
         widget._filter_groups()
         self.assertFalse(any(sec["card"].isHidden() for sec in widget._group_sections.values()))
+
+    def test_dock_collapse_keeps_header_and_tool_text_in_place(self):
+        from PyQt5.QtCore import QPoint
+
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock.show()
+        self._app.processEvents()
+        section = dock._group_sections["原稿处理"]
+        card = section["card"]
+        host = section["items_host"]
+        labels = (section["name_lbl"], section["buttons"][0][1]._name_lbl)
+        initial = [label.mapTo(card, QPoint()) for label in labels]
+        full_height = host.height()
+
+        section["header_btn"].click()
+        host._anim.pause()
+        host._anim.setCurrentTime(host._anim.duration() // 4)
+        # 模拟抽屉已缩短、外层菜单尚未调整卡片高度的中间帧。
+        card.layout().activate()
+        self.assertGreater(host.height(), 0)
+        self.assertLess(host.height(), full_height)
+        self.assertEqual([label.mapTo(card, QPoint()) for label in labels], initial)
+        self.assertAlmostEqual(section["chevron"]._progress, host._progress)
+
+    def test_result_banner_has_no_accent_bar_and_keeps_secondary_button(self):
+        from PyQt5.QtGui import QColor
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+
+        def left_fill(widget):
+            image = widget.grab().toImage()
+            # 在圆角之外、文字之前取样，覆盖原来两条弧形左边框的位置。
+            return image.pixelColor(round(2 * image.devicePixelRatioF()), image.height() // 2)
+
+        dlg = self._track(OutputDxfWindow(_PreviewOutputDxfService())).dialog
+        dlg.show_result_banner("成功导出 1 个 DXF 文件", "D:/job/")
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, manager.current_theme, persist=False)
+        for theme in (THEME_LIGHT, THEME_DARK):
+            with self.subTest(theme=theme):
+                manager.apply_theme(theme, persist=False)
+                self.assertEqual(left_fill(dlg.result_card), QColor(COLORS.status_success_bg))
+                self.assertEqual(left_fill(dlg.btn_open_result), left_fill(dlg.btn_cancel))
 
     def test_ui_polish_interactions_and_vector_icons(self):
         # 1. 矢量图标与 QSS 下拉/微调箭头生成正常
@@ -1784,6 +1856,8 @@ class UiSmokeTests(unittest.TestCase):
         self.assertIn("配置无效", missing_errors[0][0])
 
     def test_export_auto_sort_remembered_dir_and_makedwg_two_step_export(self):
+        from PyQt5.QtWidgets import QPushButton
+
         # 1. 同料号记忆与换新料号清空
         card_a1 = OutputDirCard(
             "D:/job/2S43556A0/2S43556A0/",
@@ -1815,6 +1889,14 @@ class UiSmokeTests(unittest.TestCase):
         card_b.set_auto_sort(False)
         self.assertFalse(card_b.auto_sort_enabled())
         self.assertEqual(card_b.output_dir(), "D:/job/1S99999A0/1S99999A0_CAM/")
+        self.assertNotIn("恢复默认", [btn.text() for btn in card_b.findChildren(QPushButton)])
+        card_b.path_input.setText("D:/job/custom/")
+        card_b.set_enabled(False)
+        card_b.set_enabled(True)
+        card_b.set_auto_sort(True)
+        card_b.set_auto_sort(False)
+        self.assertEqual(card_b.output_dir(), "D:/job/custom/")
+        self.assertTrue(card_b.btn_browse.isEnabled())
         card_b.close()
 
         # 2. 跑单体图两段式：生成前隐藏导出区，生成后不关窗并展开导出区，可导出入 DWG

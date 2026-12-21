@@ -900,6 +900,8 @@ class DockWindow(QWidget):
             else:
                 card.setProperty("dockGroup", True)
                 card_layout = QVBoxLayout(card)
+                # 收起时卡片高度稍后才更新，避免多余空间把标题和工具项往下推。
+                card_layout.setAlignment(Qt.AlignTop)
                 card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
                 card_layout.setSpacing(0)
 

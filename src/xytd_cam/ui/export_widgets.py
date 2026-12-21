@@ -89,6 +89,7 @@ class OutputDirCard(QFrame):
 
         self.auto_sort_switch = None
         self._auto_sort_label: Optional[QLabel] = None
+        self.btn_reset: Optional[QPushButton] = None
         if self._enable_auto_sort:
             from .base_dialog import AnimatedSwitch
 
@@ -104,12 +105,13 @@ class OutputDirCard(QFrame):
             self.auto_sort_switch.mousePressEvent = self._on_sort_switch_click  # type: ignore[method-assign]
             top.addWidget(self._auto_sort_label, 0, Qt.AlignVCenter)
             top.addWidget(self.auto_sort_switch, 0, Qt.AlignVCenter)
-
-        self.btn_reset = QPushButton("恢复默认", self)
-        self.btn_reset.setProperty("variant", "ghost")
-        self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_reset.clicked.connect(self.reset_default)
-        top.addWidget(self.btn_reset)
+        else:
+            self.btn_reset = QPushButton("恢复默认", self)
+            self.btn_reset.setProperty("variant", "ghost")
+            self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_reset.clicked.connect(self.reset_default)
+            self.btn_reset.setVisible(bool(self._default_dir))
+            top.addWidget(self.btn_reset)
         layout.addLayout(top)
 
         initial_dir = self._resolve_initial_dir()
@@ -184,10 +186,8 @@ class OutputDirCard(QFrame):
     def _sync_mode_ui(self) -> None:
         if self._enable_auto_sort and self._auto_sort:
             self.path_input.setPlaceholderText("请选择料号文件夹（自动按版本号归档）…")
-            self.btn_reset.setVisible(False)
         else:
             self.path_input.setPlaceholderText("请选择或输入导出目录…")
-            self.btn_reset.setVisible(bool(self._default_dir))
 
     def output_dir(self) -> str:
         return self.path_input.text().strip()
@@ -204,7 +204,8 @@ class OutputDirCard(QFrame):
         self._enabled = bool(enabled)
         self.path_input.setEnabled(self._enabled)
         self.btn_browse.setEnabled(self._enabled)
-        self.btn_reset.setEnabled(self._enabled)
+        if self.btn_reset is not None:
+            self.btn_reset.setEnabled(self._enabled)
         if self.auto_sort_switch is not None:
             self.auto_sort_switch.setEnabled(self._enabled)
             self.auto_sort_switch.setCursor(QCursor(Qt.PointingHandCursor if self._enabled else Qt.ArrowCursor))

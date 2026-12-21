@@ -365,6 +365,16 @@ def _build_app_stylesheet_cached(
         border: none;
         border-radius: {r.control}px;
     }}
+    QFrame[resultBanner="true"] {{
+        background-color: {c.status_success_bg};
+        border: none;
+        border-radius: {r.control}px;
+    }}
+    QFrame[resultBanner="true"] > QLabel {{
+        color: {c.status_success_fg};
+        font-size: {small_px}px;
+        font-weight: 600;
+    }}
     QFrame[segmentedShell="true"] {{
         background-color: {c.bg_subtle};
         border: none;
@@ -748,7 +758,7 @@ def _build_app_stylesheet_cached(
         padding: 5px 10px;
         color: {c.text_secondary};
         font-size: {small_px}px;
-        font-weight: 500;
+        font-weight: 600;
     }}
     QPushButton[variant="segment"]:hover {{
         color: {c.text_primary};
@@ -758,7 +768,6 @@ def _build_app_stylesheet_cached(
         background-color: transparent;
         border: 1px solid transparent;
         color: {c.brand_fg};
-        font-weight: 700;
     }}
     QPushButton[variant="segment"][active="true"]:hover {{
         background-color: transparent;

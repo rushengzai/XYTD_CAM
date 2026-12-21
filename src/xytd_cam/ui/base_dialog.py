@@ -788,7 +788,7 @@ class AnimatedSwitch(QWidget):
 
 
 class SegmentedControl(QFrame):
-    """分段胶囊切换器（无外框柔槽 + OutBack 弹性滑行实体滑块，首次渲染无入场动画）。"""
+    """分段切换器，文字位置固定，滑块平滑减速，首次渲染无入场动画。"""
 
     changed = pyqtSignal(object)
 
@@ -807,10 +807,8 @@ class SegmentedControl(QFrame):
         self._pill_initialized = False
 
         self._slide_anim = QVariantAnimation(self)
-        self._slide_anim.setDuration(190)
-        curve = QEasingCurve(QEasingCurve.OutBack)
-        curve.setOvershoot(0.85)
-        self._slide_anim.setEasingCurve(curve)
+        self._slide_anim.setDuration(160)
+        self._slide_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._slide_anim.valueChanged.connect(self._on_slide_step)
 
         layout = QHBoxLayout(self)
@@ -1295,23 +1293,11 @@ class BaseToolDialog(QDialog):
         if self._closed:
             return
         apply_win10_window_chrome(self)
-        if hasattr(self, "result_card") and hasattr(self, "result_text"):
-            self._refresh_result_banner_style()
         self.on_theme_changed(theme)
         self.update()
 
     def on_theme_changed(self, _theme: str) -> None:
         """供子窗体按需覆写刷新局部内联样式。"""
-
-    def _refresh_result_banner_style(self) -> None:
-        self.result_card.setStyleSheet(
-            f"background-color: {COLORS.status_success_bg};"
-            f"border: none; border-left: 4px solid {COLORS.status_success_fg}; border-radius: {RADII.control}px;"
-        )
-        self.result_text.setStyleSheet(
-            f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
-            "background: transparent; border: none;"
-        )
 
     def _build_header_card(
         self,
@@ -1415,6 +1401,7 @@ class BaseToolDialog(QDialog):
 
     def _build_result_banner(self) -> QFrame:
         self.result_card = QFrame(self)
+        self.result_card.setProperty("resultBanner", True)
         self.result_card.setVisible(False)
         self.result_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         row = QHBoxLayout(self.result_card)
@@ -1429,7 +1416,6 @@ class BaseToolDialog(QDialog):
         self.btn_open_result.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_open_result.clicked.connect(lambda: open_in_explorer(self._last_result_path))
         row.addWidget(self.btn_open_result)
-        self._refresh_result_banner_style()
         return self.result_card
 
     def show_result_banner(self, text: str, open_path: str) -> None:
