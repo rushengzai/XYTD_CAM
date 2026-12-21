@@ -59,6 +59,7 @@ class DrillResizeService(DrillTableService):
 
     _operation = "钻孔检查与补整"
     _logger = logger
+    _fractional_sizes = True
 
     def _change_detail(self, layer: str, tool: SlotTool) -> str:
         return (
@@ -134,7 +135,7 @@ class DrillResizeService(DrillTableService):
         return replace(context, diameters=tuple(diameters))
 
     def _inspect(self, job, target, steps, *, include_diameters=False):
-        analysis = DrillAnalysisService(self._client).run(DrillAnalysisRequest(job, target))
+        analysis = DrillAnalysisService(self._client, holes_only=True).run(DrillAnalysisRequest(job, target))
         context = DrillResizeContext(job, target, steps, analysis=analysis)
         if not analysis.ok or analysis.incomplete:
             if include_diameters:
@@ -180,7 +181,7 @@ class DrillResizeService(DrillTableService):
             for name, rows in rows_by_layer.items():
                 geometry[name] = self._features(job, target, name, rows)
             require_active(self._client, job, target)
-            edges = clearances([h for group in geometry.values() for h in group], analysis.findings)
+            edges = clearances([h for group in geometry.values() for h in group])
             counts = tuple((name, row.tool.number, row.count)
                            for name, rows in rows_by_layer.items() for row in rows)
             snapshot = fingerprint(job, target, layers, rows_by_layer, geometry, analysis.findings)

@@ -45,12 +45,14 @@ def _column(info: Mapping[str, object], key: str) -> List[str]:
     return []
 
 
-def format_mm(um: int) -> str:
-    """微米整数换算成三位小数的毫米文本。"""
+def format_mm(um: float) -> str:
+    """整数微米显示三位小数，小数微米保留原始精度，避免取整前后显示相同。"""
+    if um > 0 and um != int(um):
+        return format(Decimal(str(um)).scaleb(-3), "f")
     return f"{max(0, int(um)) / 1000.0:.3f}"
 
 
-def effective_drill_size(tool: SlotTool) -> int:
+def effective_drill_size(tool: SlotTool) -> float:
     """落盘应使用的刀径：有计划改动时取新值，否则沿用原值。"""
     return tool.new_drill_size_um if tool.new_drill_size_um > 0 else tool.drill_size_um
 
@@ -71,7 +73,7 @@ def verify_tool_table(path: str, planned: Sequence[SlotTool], actual: Sequence[S
                 f"drill_size={read.drill_size_um} µm。"
             )
         if before.changed:
-            logger.info("%s %s %s 刀%d %s finish_size=%d drill_size 原值=%d 期望=%d 实际=%d µm",
+            logger.info("%s %s %s 刀%d %s finish_size=%s drill_size 原值=%s 期望=%s 实际=%s µm",
                         operation, phase, path, before.number, read.shape, read.finish_size_um,
                         before.drill_size_um, target, read.drill_size_um)
 
@@ -83,18 +85,30 @@ def verify_slot_table(path: str, planned: Sequence[SlotTool], actual: Sequence[S
                       logger=logging.getLogger("xytd_cam.modules.slot_add_one"))
 
 
-def _check_dimensions(info: Mapping[str, object], tools: Sequence[SlotTool]) -> None:
-    """刀具表写入只支持整数 µm，不能让通用解析器的缺省值或取整掩盖回读异常。"""
+def _check_dimensions(info: Mapping[str, object], rows: Sequence[ToolRow], *,
+                      planned: Optional[Sequence[SlotTool]], fractional: bool) -> Tuple[ToolRow, ...]:
+    """核对原始十进制数。补整保留能无损往返的尺寸，槽刀 +2 仍要求整数微米。"""
+    checked = list(rows)
     for field in ("finish_size", "drill_size"):
         values = _column(info, "gTOOL" + field)
-        if len(values) > len(tools):
-            raise ValueError(f"{field} 数量不一致，期望 {len(tools)}，实际 {len(values)}。")
-        for index, tool in enumerate(tools):
+        if len(values) > len(rows):
+            raise ValueError(f"{field} 数量不一致，期望 {len(rows)}，实际 {len(values)}。")
+        for index, row in enumerate(checked):
             text = (values[index] if index < len(values) else "") or "缺失"
-            # 只读汇总用 float 解析，再次核对原始十进制数，拒绝丢位或补零。
-            if not _DECIMAL.fullmatch(text) or Decimal(text) != _to_um(text):
-                expected = tool.finish_size_um if field == "finish_size" else effective_drill_size(tool)
-                raise ValueError(f"刀{tool.number} {field} 不一致，期望 {expected} µm（整数），实际 {text}。")
+            value = Decimal(text) if _DECIMAL.fullmatch(text) else None
+            if value == getattr(row.tool, field + "_um"):
+                continue
+            if fractional and value is not None and value > 0 and value != value.to_integral_value():
+                number = float(value)
+                if math.isfinite(number) and Decimal(str(number)) == value:
+                    tool = replace(row.tool, **{field + "_um": number})
+                    checked[index] = replace(row, tool=tool)
+                    continue
+            tool = planned[index] if planned is not None and index < len(planned) else row.tool
+            expected = tool.finish_size_um if field == "finish_size" else effective_drill_size(tool)
+            rule = "可无损回读" if fractional else "整数"
+            raise ValueError(f"刀{tool.number} {field} 不一致，期望 {expected} µm（{rule}），实际 {text}。")
+    return tuple(checked)
 
 
 @dataclass(frozen=True)
@@ -215,6 +229,11 @@ def _verify_preserved_fields(rows: Sequence[ToolRow], actual: Sequence[ToolRow])
                 raise ValueError(f"刀{number} {label} 不一致，期望 {expected!r}，实际 {observed!r}。")
 
 
+def _size_param(size: float):
+    """Genesis 尺寸参数用十进制文本，不发送浮点科学计数法。"""
+    return size if isinstance(size, int) else format(Decimal(str(size)), "f")
+
+
 def _add_params(row: ToolRow, tool: SlotTool) -> Dict[str, object]:
     if tool.drill_size_um <= 0:
         raise ValueError(f"刀 {tool.number}：drill_size 缺失或非正。")
@@ -224,8 +243,8 @@ def _add_params(row: ToolRow, tool: SlotTool) -> Dict[str, object]:
         "type": row.type,
         "min_tol": row.min_tol,
         "max_tol": row.max_tol,
-        "finish_size": tool.finish_size_um,
-        "drill_size": effective_drill_size(tool),
+        "finish_size": _size_param(tool.finish_size_um),
+        "drill_size": _size_param(effective_drill_size(tool)),
     }
     if row.bit:
         params["bit"] = row.bit
@@ -237,12 +256,11 @@ def _add_params(row: ToolRow, tool: SlotTool) -> Dict[str, object]:
 
 
 def read_tool_rows(client: GenesisClient, job: str, step: str, layer: str, *,
-                   planned: Optional[Sequence[SlotTool]] = None) -> Tuple[ToolRow, ...]:
+                   planned: Optional[Sequence[SlotTool]] = None, fractional: bool = False) -> Tuple[ToolRow, ...]:
     """仅查询本层 TOOL。按原始十进制文本核验尺寸，返回值始终来自实际回读。"""
     info = client.do_info(f"-t layer -e {job}/{step}/{layer} -d TOOL", units="mm")
     rows = _local_tool_rows(info)
-    _check_dimensions(info, planned if planned is not None else tuple(row.tool for row in rows))
-    return rows
+    return _check_dimensions(info, rows, planned=planned, fractional=fractional)
 
 
 @dataclass(frozen=True)
@@ -267,10 +285,11 @@ class DrillTableService(StepService):
 
     _operation: str
     _logger: logging.Logger
+    _fractional_sizes = False
 
     def _read_rows(self, job: str, step: str, layer: str,
                    planned: Optional[Sequence[SlotTool]] = None) -> Tuple[ToolRow, ...]:
-        rows = read_tool_rows(self._client, job, step, layer, planned=planned)
+        rows = read_tool_rows(self._client, job, step, layer, planned=planned, fractional=self._fractional_sizes)
         if planned is not None:
             verify_tool_table(f"{job}/{step}/{layer}", planned, tuple(row.tool for row in rows),
                               "写后复核", operation=self._operation, logger=self._logger)

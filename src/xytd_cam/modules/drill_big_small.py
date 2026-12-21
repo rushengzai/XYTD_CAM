@@ -22,14 +22,14 @@ def read_tool_rows(client: GenesisClient, job: str, step: str, layer: str) -> Tu
     return _read_tool_rows(client, job, step, layer)
 
 
-def holes_in_layer(layer: str, rows: Sequence[ToolRow]) -> Tuple[Tuple[str, int, str, int], ...]:
+def holes_in_layer(layer: str, rows: Sequence[ToolRow]) -> Tuple[Tuple[str, int, str, float], ...]:
     """提取层内实际在用的有效钻孔刀具：(层, 真实刀号, shape, drill_size µm)。
 
     过滤 `drill_size_um <= 0` 及未钻空刀（`count <= 0`）。
     """
-    holes: List[Tuple[str, int, str, int]] = []
+    holes: List[Tuple[str, int, str, float]] = []
     for row in rows:
-        size = int(row.tool.drill_size_um)
+        size = row.tool.drill_size_um
         if size > 0 and int(row.count) > 0:
             holes.append((layer, int(row.tool.number), row.tool.shape, size))
     return tuple(holes)

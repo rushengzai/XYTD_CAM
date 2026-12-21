@@ -15,12 +15,15 @@ LIMIT = 100
 Key = Tuple[str, int]
 
 
-def compensated_size(drill_um: int) -> int:
+def compensated_size(drill_um: float) -> int:
     """50 µm 就近取整，半档向上。"""
-    return ((drill_um + GRID // 2) // GRID) * GRID if drill_um > 0 else drill_um
+    if drill_um <= 0:
+        return drill_um
+    steps, remainder = divmod(drill_um, GRID)
+    return (int(steps) + int(remainder >= GRID / 2)) * GRID
 
 
-def needs_compensation(drill_um: int) -> bool:
+def needs_compensation(drill_um: float) -> bool:
     return drill_um > 0 and compensated_size(drill_um) > 0 and drill_um % GRID != 0
 
 
@@ -29,7 +32,7 @@ class Hole:
     key: Key
     x: float
     y: float
-    diameter: int
+    diameter: float
     # 槽的半轴向量。圆孔没有轴向长度。
     dx: float = 0.
     dy: float = 0.
@@ -114,9 +117,7 @@ def parse_holes(layer, rows, text):
 
 def clearances(holes, findings=()):
     """两刀的直径变化作用于整组，保留每对刀最小值即可。只索引圆心，长槽按轴包围盒查找。"""
-    # Rout 测量未给出两把刀号。只在距离、层名和测点均与槽孔邻域相符时采信覆盖。
-    routes = {i: f for i, f in enumerate(findings)
-              if f.category.endswith("2rout") and f.distance_um <= LIMIT + GRID / 4}
+    # 保留旧调用的 findings 参数。补整间距只取钻孔层的实际孔位和刀径。
     nearest: Dict[Tuple[Key, Key], DrillClearance] = {}
     cells = defaultdict(list)
     radius = max((h.diameter / 2 for h in holes if not h.slot), default=0)
@@ -134,12 +135,6 @@ def clearances(holes, findings=()):
                 gap = h.distance(point)
                 if gap >= LIMIT + GRID / 2:
                     continue
-                if h.slot and routes:
-                    for i, f in tuple(routes.items()):
-                        if (f.layer in (h.key[0], point.key[0]) and abs(gap-f.distance_um) <= 0.5
-                                and math.hypot(float(f.x)*1000-point.x, float(f.y)*1000-point.y)
-                                <= point.diameter/2 + max(0., gap) + 0.1):
-                            del routes[i]
                 pair = tuple(sorted((h.key, point.key)))
                 if pair not in nearest or gap < nearest[pair].gap_um:
                     pos = " / ".join(f"{p.key[0]} T{p.key[1]} ({p.x/1000:.5f}, {p.y/1000:.5f})"
@@ -147,8 +142,6 @@ def clearances(holes, findings=()):
                     nearest[pair] = DrillClearance(*pair, gap, pos + " mm")
         if not h.slot:
             cells[math.floor(h.x/cell), math.floor(h.y/cell)].append(h)
-    if routes:
-        raise ValueError("检查表存在无法关联到槽孔刀的近距 Rout，请人工核对。")
     return tuple(nearest.values())
 
 

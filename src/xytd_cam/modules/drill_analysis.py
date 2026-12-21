@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
-import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,22 +10,20 @@ from typing import List, Optional, Tuple
 from uuid import uuid4
 
 from xytd_cam.core.chklist_utils import (
-    DEFAULT_PROBE_DIR,
-    category_entries,
-    cleanup_probe_entries,
-    resolve_probe_dir,
+    DEFAULT_PROBE_DIR, category_entries, cleanup_probe_entries, resolve_probe_dir,
 )
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_table import format_mm
 from xytd_cam.modules.origin_common import require_active
 from xytd_cam.ui.contracts import (
-    DrillAnalysisContext,
-    DrillAnalysisRequest,
-    DrillAnalysisResult,
-    DrillSpacingFinding,
-    LayerMeta,
+    DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding, LayerMeta,
 )
+from xytd_cam.modules.drill_spacing import (
+    DRILL_CATEGORIES, DRILL_CATEGORY_KEYS, _STRICT_COORD, _STRICT_NONNEG_NUMBER,
+    parse_spacing_snapshot, spacing_categories,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +32,6 @@ RAW_TEXT_LIMIT = 400
 MAX_MEASUREMENTS_PER_CATEGORY = 64
 PROBE_DIR = DEFAULT_PROBE_DIR
 
-# 严格纯十进制数字（拒绝未知单位后缀、百分号、NaN/Inf 等）
-_STRICT_COORD = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
-_STRICT_NONNEG_NUMBER = re.compile(r"^\+?(?:\d+(?:\.\d+)?|\.\d+)$")
 
 # 现场录制原样（SINGLE + CROSS、整板、全部钻孔层、全部孔类型组合、带补偿 Rout）。
 # params 必须整体再套一层外层括号，否则 Genesis 返回 58010。
@@ -49,20 +42,8 @@ BRD_DRILL_PARAMS = (
     "(pp_4_element=PTH;NPTH;Rout)(pp_5_element=NPTH)"
     "(pp_6_element=NPTH;Rout)(pp_use_compensated_rout=Yes))"
 )
-
-# 仅保留 9 项真实长度间距分类，排除百分比分类 npth2rout_p，避免百分比污染微米最小距离。
-DRILL_CATEGORIES: Tuple[Tuple[str, str], ...] = (
-    ("via2via", "Via to Via"),
-    ("via2pth", "Via to PTH"),
-    ("via2npth", "Via to NPTH"),
-    ("via2rout", "Via to Rout"),
-    ("pth2pth", "PTH to PTH"),
-    ("pth2npth", "PTH to NPTH"),
-    ("pth2rout", "PTH to Rout"),
-    ("npth2npth", "NPTH to NPTH"),
-    ("npth2rout", "NPTH to Rout"),
-)
-DRILL_CATEGORY_KEYS = dict(DRILL_CATEGORIES)
+# 合并取整窗口只请求钻孔之间的测量，保留独立分析服务的原有范围。
+HOLE_PARAMS = BRD_DRILL_PARAMS.replace(";Rout", "").replace("pp_use_compensated_rout=Yes", "pp_use_compensated_rout=No")
 
 
 def _resolve_probe_dir() -> Path:
@@ -74,69 +55,6 @@ def _clip(text: str) -> str:
     return text if len(text) <= RAW_TEXT_LIMIT else text[:RAW_TEXT_LIMIT] + "…"
 
 
-def parse_spacing_snapshot(
-    text: str,
-    key: str,
-    screen: str,
-    index: int,
-) -> Optional[DrillSpacingFinding]:
-    """解析钻孔分析检查的 txt 快照首行：`... <key> <layer> <x> <y> <micron> ...`。
-
-    严格校验数值格式：拒绝带未知单位后缀、百分号、负数或 NaN/Inf 的值。
-    """
-    lines = (text or "").strip().splitlines()
-    if not lines:
-        return None
-    fields = lines[0].split()
-    if len(fields) < 8 or fields[3] != key:
-        return None
-    x_raw, y_raw, dist_raw = fields[5], fields[6], fields[7]
-    if (
-        not _STRICT_COORD.fullmatch(x_raw)
-        or not _STRICT_COORD.fullmatch(y_raw)
-        or not _STRICT_NONNEG_NUMBER.fullmatch(dist_raw)
-    ):
-        return None
-    try:
-        x, y, microns = float(x_raw), float(y_raw), float(dist_raw)
-    except ValueError:
-        return None
-    if microns < 0 or not all(math.isfinite(value) for value in (x, y, microns)):
-        return None
-    return DrillSpacingFinding(
-        category=key,
-        screen=screen,
-        layer=fields[4],
-        x=f"{x:.4f}",
-        y=f"{y:.4f}",
-        distance_um=int(round(microns)),
-        index=index,
-    )
-
-
-def spacing_categories(text: str, *, issues: Optional[List[str]] = None) -> Tuple[Tuple[str, str, int], ...]:
-    """只选择明确有测量的长度分类。重复或损坏的分类不参与最小值比较。"""
-    problems = issues if issues is not None else []
-    targets = {}
-    for key, screen, counts in category_entries(text):
-        if not key:
-            problems.append("钻孔分析分类行缺少可识别的内部名。")
-            continue
-        if key not in DRILL_CATEGORY_KEYS:
-            continue
-        if key in targets:
-            problems.append(f"孔距分类 {key} 重复，无法确认测量数。")
-            targets[key] = None
-        elif not counts:
-            problems.append(f"孔距分类 {key} 名称或计数损坏。")
-            targets[key] = None
-        else:
-            targets[key] = (key, screen, sum(counts))
-    if not targets:
-        problems.append("分类清单中没有可识别的孔距长度分类。")
-    return tuple(item for item in targets.values() if item and item[2] > 0)
-
-
 @dataclass
 class _ChecklistRun:
     opened: bool = False
@@ -146,6 +64,10 @@ class _ChecklistRun:
 
 class DrillAnalysisService(StepService):
     """只读工具：跑钻孔分析检查表并汇总两孔最小间距（零 shapely 依赖）。"""
+
+    def __init__(self, client, job=None, step=None, *, holes_only: bool = False):
+        super().__init__(client, job, step)
+        self._holes_only = holes_only
 
     # ---------- 读取 ----------
 
@@ -317,7 +239,7 @@ class DrillAnalysisService(StepService):
 
         best = min(findings, key=lambda item: (item.distance_um, item.index))
         message = (
-            f"{step}：两孔最小距离 {format_mm(best.distance_um)} mm"
+            f"{step}：检查表最小距离 {format_mm(best.distance_um)} mm"
             f"（{best.screen}，{best.layer}，x={best.x} y={best.y} mm，"
             f"共 {len(findings)} 处孔间距测量）"
         )
@@ -346,7 +268,8 @@ class DrillAnalysisService(StepService):
         require_active(self._client, job, step)
         com("chklist_single", show="no", action=CHECKLIST)
         execution.opened = True
-        com("chklist_cupd", params=BRD_DRILL_PARAMS, mode="regular", nact="1", chklist=CHECKLIST)
+        params = HOLE_PARAMS if self._holes_only else BRD_DRILL_PARAMS
+        com("chklist_cupd", params=params, mode="regular", nact="1", chklist=CHECKLIST)
         matrix = self._client.list_layers(job)
         before = {layer.name.casefold() for layer in matrix}
         expected = {name.casefold() + "+++" for name in drill_layers(matrix)}
@@ -404,7 +327,7 @@ class DrillAnalysisService(StepService):
         findings: List[DrillSpacingFinding],
     ) -> bool:
         issues: List[str] = []
-        targets = spacing_categories(catalog, issues=issues)
+        targets = spacing_categories(catalog, issues=issues, holes_only=self._holes_only)
         notes.extend(issues)
         incomplete = bool(issues)
         directory = _resolve_probe_dir()
@@ -413,20 +336,24 @@ class DrillAnalysisService(StepService):
                 "chklist_res_sel_category",
                 chklist=CHECKLIST,
                 nact="1",
-                category=screen,
+                # E105 接收显示名时也会返回 0，但快照可能仍是默认的 pth2rout。
+                category=key,
             )
             if status != "0":
                 incomplete = True
                 notes.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
                 continue
             limit = min(total, MAX_MEASUREMENTS_PER_CATEGORY)
+            seen = set()
             for index in range(1, limit + 1):
-                status, _ = self._client.com(
-                    "chklist_res_goto_measure",
-                    chklist=CHECKLIST,
-                    nact="1",
-                    ind=str(index),
-                )
+                # E105 的测量编号不一定是分类内序号。逐个 goto 可能一直停在首条。
+                if index == 1:
+                    status, _ = self._client.com(
+                        "chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind="1",
+                    )
+                else:
+                    with self._client.command_scope(notes):
+                        status, _ = self._client.com("chklist_next_meas")
                 if status != "0":
                     incomplete = True
                     notes.append(f"{screen} 第 {index} 处无法读取（状态码 {status}）")
@@ -445,12 +372,19 @@ class DrillAnalysisService(StepService):
                     self._discard_probe(stem)
                     notes.append(f"{screen} 测量快照导出失败（状态码 {status}）")
                     break
-                finding = self._read_snapshot(stem, key, screen, index)
-                self._discard_probe(stem)
+                try:
+                    finding, location = self._read_snapshot(stem, key, screen, index)
+                finally:
+                    self._discard_probe(stem)
                 if finding is None:
                     incomplete = True
                     notes.append(f"{screen} 第 {index} 处快照无效或格式异常")
                     break
+                if location in seen:
+                    incomplete = True
+                    notes.append(f"{screen} 第 {index} 处快照重复，无法确认已切换测量位置")
+                    break
+                seen.add(location)
                 findings.append(finding)
             if total > MAX_MEASUREMENTS_PER_CATEGORY:
                 incomplete = True
@@ -465,13 +399,16 @@ class DrillAnalysisService(StepService):
         key: str,
         screen: str,
         index: int,
-    ) -> Optional[DrillSpacingFinding]:
+    ) -> Tuple[Optional[DrillSpacingFinding], Tuple[str, ...]]:
         path = stem / f"{stem.name}.txt"
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            return None
-        return parse_spacing_snapshot(text, key, screen, index)
+            return None, ()
+        finding = parse_spacing_snapshot(text, key, screen, index)
+        # 用原始层、坐标和距离查重，避免把仅显示值相同的两条测量合并。
+        location = tuple(text.strip().splitlines()[0].split()[4:8]) if finding else ()
+        return finding, location
 
     @staticmethod
     def _discard_probe(stem: Path) -> None:
