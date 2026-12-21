@@ -169,7 +169,7 @@ class _DrawingPreviewCases:
         )
         self.assertEqual((framed.width, framed.height), (210.0, 130.0))
         self.assertTrue(framed.frame_applied)
-        placement = compute_frame_placement((0.0, 0.0, 210.0, 130.0))
+        placement = compute_frame_placement((0.0, 0.0, 210.0, 130.0), max_fill_ratio=0.99)
         self.assertEqual(framed.frame_scale, round(placement.scale, 6))
         self.assertEqual(framed.frame_outer_width, round(placement.outer_bounds[2] - placement.outer_bounds[0], 4))
         self.assertEqual(framed.frame_outer_height, round(placement.outer_bounds[3] - placement.outer_bounds[1], 4))
@@ -186,8 +186,10 @@ class _DrawingPreviewCases:
                     metas, sizes, col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=2,
                     rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
                 )
-                self.assertAlmostEqual(tight.frame_outer_width, (200 + col_gap) * 1189 / (1117 * 0.86), places=3)
-                self.assertAlmostEqual(tight.frame_outer_height, (110 + row_gap) * 841 / (522 * 0.86), places=3)
+                factor = max((200 + col_gap) * 1189 / (1117 * 286.5),
+                             (110 + row_gap) * 841 / (522 * 199.5)) / 0.99
+                self.assertAlmostEqual(tight.frame_outer_width, 286.5 * factor, places=3)
+                self.assertAlmostEqual(tight.frame_outer_height, 199.5 * factor, places=3)
         # 内容应落在图框净空区内
         clear_x0, clear_y0, clear_x1, clear_y1 = placement.clear_bounds
         self.assertGreaterEqual(0.0, clear_x0 - 1e-6)
@@ -280,7 +282,7 @@ class _DrawingPreviewCases:
         self.assertTrue(preview.ok, preview.message)
         self.assertTrue(preview.outline_segments)
         self.assertEqual((preview.width, preview.height), (40, 100))
-        self.assertEqual(preview.frame_scale, round(100 / (522 * 0.72), 6))
+        self.assertEqual(preview.frame_scale, round(100 / (522 * 0.72) * 841 * 286.5 / (1189 * 199.5), 6))
         other = self.service.preview_layout(replace(req, clip_outside=False))
         self.assertEqual((other.width, other.height), (45, 140))
         self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))

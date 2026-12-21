@@ -237,6 +237,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         cam = _smt_cam()
         cam.outline = bounds(180, 40)
         cam.cells = [bounds(180, 40), bounds(180, 40)]
+        cam.output = None  # 由实际移入画布的两组图元确定边界。
         svc = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         bom = SmtBom((("位号", "规格"), ("C1", "10V"), ("", "替代料"), ("备注 全检", "")),
                      ((1, 0, 2, 0), (3, 0, 3, 1)))
@@ -245,9 +246,21 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertFalse(svc.preview_layout(replace(req, frame_variant="dwg")).ok)
         preview = svc.preview_layout(req)
         self.assertTrue(preview.ok, preview.message)
+        self.assertEqual((preview.columns, preview.rows), (1, 2))
+        self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
+        self.assertAlmostEqual(180 * 286.5 / preview.frame_outer_width, 133.23, delta=0.1)
         self.assertTrue(all(y + h < 0 for _, y, _, h, _ in preview.bom_text))
         result = svc.run(req)
         self.assertTrue(result.ok, result.message)
+        self.assertEqual(preview.frame_scale, result.frame_scale)
+        self.assertEqual(len(cam.moved_cells), 2)
+        left = min(rect[0] for rect in cam.moved_cells)
+        top = max(rect[3] for rect in cam.moved_cells)
+        for cell, (x0, y0, x1, y1) in zip(preview.cells, cam.moved_cells):
+            self.assertAlmostEqual(x0 - left, cell.x)
+            self.assertAlmostEqual(top - y1, cell.y)
+            self.assertAlmostEqual(x1 - x0, 180)
+            self.assertAlmostEqual(y1 - y0, 40)
         cam.export_names = ("edit-smt.dxf",)
         cam.export_data = {"edit-smt.dxf": genesis_dxf()}
         exp = svc.export_dwg(MakeDwgExportRequest(
@@ -258,7 +271,17 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         raw = Path(exp.exported_file).read_bytes()
         self.assertTrue(inspect_makedwg_dxf(raw).eof)
         pairs = _pairs(raw)
-        entities = [dict(rec) for rec in _records(_section(pairs, "ENTITIES"))]
+        records = _records(_section(pairs, "ENTITIES"))
+        border = next(row for row in records if dict(row).get(8) == "XYTD_FRAME_BORDER")
+        for code, expected in ((10, preview.frame_outer_width), (20, preview.frame_outer_height)):
+            coords = [float(value) for key, value in border if key == code]
+            self.assertAlmostEqual(max(coords) - min(coords), expected, delta=0.0001)
+        entities = [dict(rec) for rec in records]
+        bom_text = [rec for rec in entities if rec.get(8) == "XYTD_BOM_TEXT"]
+        for rec, (x, y, width, height, text) in zip(bom_text, preview.bom_text):
+            self.assertEqual(rec[1], encode_dxf_unicode(text))
+            self.assertAlmostEqual(float(rec[11]) - left, x + width / 2)
+            self.assertAlmostEqual(top - float(rec[21]), y + height / 2)
         labels = [rec[1] for rec in entities if rec.get(8) == "XYTD_BOM_TEXT"]
         self.assertCountEqual(labels, [encode_dxf_unicode(text) for *_, text in preview.bom_text])
         self.assertIn(encode_dxf_unicode("替代料"), labels)

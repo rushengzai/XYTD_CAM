@@ -139,7 +139,7 @@ class _MakedwgProgress:
         self._units = saved.units if saved else ()
         self._labels = saved.labels if saved else ()
         self._bom = saved.bom if saved and self._frame_variant() == "smt" else None
-        self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
+        self._frame_config = saved.frame_config if saved else load_makedwg_frame_config(self._frame_variant())
         self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
         self._refresh_frame_summary()

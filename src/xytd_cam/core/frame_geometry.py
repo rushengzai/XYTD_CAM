@@ -17,7 +17,7 @@ Point = Tuple[float, float]
 Tags = Tuple[Tuple[int, object], ...]
 DEFAULT_FRAME_CONFIG = MakeDwgFrameConfig()
 _PREFS_KEY = "makedwg_frame"
-DEFAULT_FILL_RATIO = 0.86
+DEFAULT_FILL_RATIO = DEFAULT_FRAME_CONFIG.max_fill_ratio
 FILL_RATIO_MIN = 0.30
 FILL_RATIO_MAX = 1.00
 LAYOUT_GAP_MAX_MM = 500.0
@@ -112,7 +112,7 @@ CLEAR_BOX_BASE: Bounds = (
     _INNER[2] - _CLEAR_INSET,
     _INNER[3] - max(_BADGE_HEIGHT, _CONTROL_HEIGHT, _CHANGE_HEIGHT) - _CLEAR_INSET,
 )
-# 单元排版沿用原始长宽比。单体图仅在套框时为顶部工艺文字增加留白。
+# 无框排版沿用原始长宽比。
 CLEAR_BOX_ASPECT = (CLEAR_BOX_BASE[2] - CLEAR_BOX_BASE[0]) / (CLEAR_BOX_BASE[3] - CLEAR_BOX_BASE[1])
 
 
@@ -136,6 +136,20 @@ def clear_box(variant: str = "dwg", table: Optional[TablePlan] = None) -> Bounds
 def clear_box_aspect(variant: str = "dwg", bom: Optional[SmtBom] = None) -> float:
     box = clear_box(variant, plan_table(bom, CLEAR_BOX_BASE) if bom and variant == "smt" else None)
     return (box[2] - box[0]) / (box[3] - box[1])
+
+
+# A4 横向每边留 5 mm，另留 0.25 mm 给外框半线宽。保留原模板坐标和分区。
+A4_FRAME_WIDTH = 297.0 - 2 * 5.25
+A4_FRAME_HEIGHT = 210.0 - 2 * 5.25
+_A4_AXIS_RATIO = (A4_FRAME_WIDTH / _OUTER[2]) / (A4_FRAME_HEIGHT / _OUTER[3])
+DWG_PRINT_CLEAR_WIDTH = (clear_box()[2] - clear_box()[0]) * A4_FRAME_WIDTH / _OUTER[2]
+
+
+def layout_aspect(variant: str, bom: Optional[SmtBom], framed: bool) -> float:
+    """带框按纸面净空试排，贴片图先扣除 BOM 和右半区说明。无框保留原比例。"""
+    if framed:
+        return clear_box_aspect(variant, bom) * _A4_AXIS_RATIO
+    return clear_box_aspect(variant, bom) if variant == "smt" else CLEAR_BOX_ASPECT
 
 
 @dataclass(frozen=True)
@@ -168,8 +182,9 @@ def compute_frame_placement(
     left, bottom, right, top = clear_box(variant, table)
     sx = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio))
     sy = max(min_scale, (y1 - y0) / ((top - bottom) * max_fill_ratio))
-    if variant == "smt":
-        sx = sy = max(sx, sy)
+    # 以需要更多空间的一轴定整张纸的比例，仅放大图框，产品在模型空间保持 1:1。
+    sy = max(sy, sx / _A4_AXIS_RATIO)
+    sx = sy * _A4_AXIS_RATIO
     ox = (x0 + x1 - (left + right) * sx) / 2
     oy = (y0 + y1 - (bottom + top) * sy) / 2
     return FramePlacement(

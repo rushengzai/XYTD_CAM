@@ -19,6 +19,23 @@ else:
 
 
 class FramePrefsTests(unittest.TestCase):
+    def test_a4_default_and_explicit_fill_are_shared_by_both_drawings(self):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            path = Path(scratch) / "dock_prefs.json"
+            with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(path)}):
+                self.assertEqual(frame.load_makedwg_frame_config("dwg").max_fill_ratio, 0.99)
+                self.assertEqual(frame.load_makedwg_frame_config("smt").max_fill_ratio, 0.99)
+                path.write_text('{"makedwg_frame":{"max_fill_ratio":0.86}}', encoding="utf-8")
+                dwg = frame.load_makedwg_frame_config("dwg")
+                self.assertEqual(dwg.max_fill_ratio, 0.99)
+                frame.save_makedwg_frame_config(dwg, preserve_ratio=True)
+                self.assertEqual(frame.load_makedwg_frame_config("smt").max_fill_ratio, 0.99)
+                self.assertEqual(frame.load_makedwg_frame_config("dwg").max_fill_ratio, 0.99)
+                for ratio in (0.72, 0.86):
+                    frame.save_makedwg_frame_config(MakeDwgFrameConfig(max_fill_ratio=ratio))
+                    for variant in ("smt", "dwg"):
+                        self.assertEqual(frame.load_makedwg_frame_config(variant).max_fill_ratio, ratio)
+
     def test_round_trip_preserves_other_preferences_and_sanitizes_fields(self):
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             path = Path(scratch) / "prefs" / "dock_prefs.json"
@@ -39,7 +56,7 @@ class FramePrefsTests(unittest.TestCase):
                 self.assertEqual({key: data[key] for key in other}, other)
                 self.assertIn("设计 更改", path.read_text(encoding="utf-8"))
                 self.assertEqual(list(path.parent.iterdir()), [path])
-                # 图框填充率默认 0.86，可持久化自定义值；非法值回退默认
+                # 非法填充率回退到 A4 默认值。
                 saved_ratio = frame.save_makedwg_frame_config(MakeDwgFrameConfig(max_fill_ratio=0.72))
                 self.assertEqual(saved_ratio.max_fill_ratio, 0.72)
                 self.assertEqual(frame.load_makedwg_frame_config().max_fill_ratio, 0.72)
@@ -47,7 +64,7 @@ class FramePrefsTests(unittest.TestCase):
                     data = json.loads(path.read_text(encoding="utf-8"))
                     data["makedwg_frame"]["max_fill_ratio"] = invalid
                     path.write_text(json.dumps(data), encoding="utf-8")
-                    self.assertEqual(frame.load_makedwg_frame_config().max_fill_ratio, 0.86)
+                    self.assertEqual(frame.load_makedwg_frame_config().max_fill_ratio, 0.99)
                 path.write_text("{", encoding="utf-8")
                 self.assertEqual(frame.load_makedwg_frame_config(), frame.DEFAULT_FRAME_CONFIG)
 
@@ -86,7 +103,7 @@ class FrameGeometryTests(unittest.TestCase):
     def test_net_area_centers_content_within_fill_limit_and_min_scale(self):
         for bounds in ((-100, 10, 20, 20), (-870, 100, 260, 125), (0, -1000, 20, 400), (23, 20, 23, 20)):
             with self.subTest(bounds=bounds):
-                placement = frame.compute_frame_placement(bounds)
+                placement = frame.compute_frame_placement(bounds, max_fill_ratio=0.86)
                 x0, y0, x1, y1 = bounds
                 left, bottom, right, top = placement.clear_bounds
                 outer_x0, outer_y0, outer_x1, outer_y1 = placement.outer_bounds
@@ -95,20 +112,25 @@ class FrameGeometryTests(unittest.TestCase):
                 self.assertTrue(left < x0 <= x1 < right and bottom < y0 <= y1 < top)
                 fill = max((x1 - x0) / (right - left), (y1 - y0) / (top - bottom))
                 self.assertLessEqual(fill, 0.86 + 1e-10)
-                if placement.scale > 0.01:
+                if placement.detail_scale > 0.01:
                     self.assertAlmostEqual(fill, 0.86)
+                else:
+                    self.assertEqual(placement.detail_scale, 0.01)
+                    self.assertEqual(fill, 0.0)
                 self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale_x, 1189)
                 self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale_y, 841)
-                self.assertAlmostEqual(right - left, max(11.17, (x1 - x0) / 0.86))
-                self.assertAlmostEqual(top - bottom, max(5.22, (y1 - y0) / 0.86))
+                self.assertAlmostEqual((outer_x1 - outer_x0) / (outer_y1 - outer_y0), 286.5 / 199.5)
+                self.assertAlmostEqual(right - left, 1117 * placement.scale_x)
+                self.assertAlmostEqual(top - bottom, 522 * placement.scale_y)
         self.assertAlmostEqual(
-            frame.compute_frame_placement((0, 0, 50, 50)).scale, 50 / (522 * 0.86), places=9)
+            frame.compute_frame_placement((0, 0, 50, 50)).scale_y, 50 / (522 * 0.99), places=9)
 
     def test_small_layout_shrinks_frame_below_old_floor_to_follow_content(self):
-        placement = frame.compute_frame_placement((0, 0, 82.2, 75.6))
-        self.assertAlmostEqual(placement.scale, 75.6 / (522 * 0.86), places=9)
+        placement = frame.compute_frame_placement((0, 0, 82.2, 75.6), max_fill_ratio=0.86)
+        self.assertAlmostEqual(placement.scale_y, 75.6 / (522 * 0.86), places=9)
+        self.assertEqual(placement.scale, max(placement.scale_x, placement.scale_y))
         x0, y0, x1, y1 = placement.outer_bounds
-        self.assertAlmostEqual(x1 - x0, 1189 * 82.2 / (1117 * 0.86), places=6)
+        self.assertAlmostEqual(x1 - x0, (y1 - y0) * 286.5 / 199.5, places=6)
         self.assertAlmostEqual(y1 - y0, 841 * 75.6 / (522 * 0.86), places=6)
         self.assertLess(x1 - x0, 1189 * 0.20)  # 不再被旧的 0.20 最小缩放锁死
 
@@ -306,19 +328,20 @@ class NativeDxfTests(unittest.TestCase):
         self.assertTrue(all(dict(record)[330] == "30" for record in new_entities))
         self.assertIn((1, date.today().strftime("%Y.%m.%d")), _section(pairs, "ENTITIES"))
 
-    def test_independent_frame_axes_keep_text_proportional_and_match_reference(self):
+    def test_a4_frame_keeps_text_proportional_and_matches_reference(self):
         # 原模板按宋体字宽限制长文字。框的宽高变化不能再给文字施加横向拉伸。
         with frame._simsun_measurement() as measure:
             w_ratio, _ = measure("RoHS2.0")
         template_factor = min(1.0, (114 - 6) / (w_ratio * 23 * 1.03))
         for w, h in ((184.727, 141.823), (225, 141.823), (225, 75)):
-            self.placement = frame.compute_frame_placement((0, 0, w, h))
+            self.placement = frame.compute_frame_placement((0, 0, w, h), max_fill_ratio=0.86)
             records = _records(_section(self.inject(), "ENTITIES"))[1:]
             border = records[0]
             xs = [float(v) for k, v in border if k == 10]
             ys = [float(v) for k, v in border if k == 20]
-            self.assertAlmostEqual(max(xs) - min(xs), 1189 * w / (1117 * 0.86))
-            self.assertAlmostEqual(max(ys) - min(ys), 841 * h / (522 * 0.86))
+            paper_scale = max(1189 * w / (1117 * 286.5), 841 * h / (522 * 199.5)) / 0.86
+            self.assertAlmostEqual(max(xs) - min(xs), 286.5 * paper_scale)
+            self.assertAlmostEqual(max(ys) - min(ys), 199.5 * paper_scale)
             reference = frame.build_reference_frame_segments(self.placement)
             for value, expected in zip((min(xs), min(ys), max(xs), min(ys)), reference[12]):
                 self.assertAlmostEqual(value, expected)

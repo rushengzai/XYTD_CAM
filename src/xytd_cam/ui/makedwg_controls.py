@@ -135,7 +135,7 @@ class MakeDwgFrameDialog(BaseToolDialog):
             change_note=self._inputs["change_note"].text(),
         )
         try:
-            self.saved_config = save_makedwg_frame_config(draft)
+            self.saved_config = save_makedwg_frame_config(draft, preserve_ratio=True)
         except OSError as exc:
             self.show_error("保存失败", f"无法保存图框配置：{exc}")
             return

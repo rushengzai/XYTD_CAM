@@ -77,7 +77,7 @@ def _frame_config(request):
         clear_box_aspect("smt", request.bom)
     if not request.add_frame:
         return None
-    config = request.frame_config or load_makedwg_frame_config()
+    config = request.frame_config or load_makedwg_frame_config(request.frame_variant)
     if request.bom and not config.enabled:
         raise ValueError("导入 BOM 后请启用标准图框。")
     ratio = config.max_fill_ratio
@@ -349,7 +349,7 @@ class MakeDwgService(_MakedwgDrawing):
                     with client.time_commands("layout"):
                         rotated, processed_layers, labels = self._layout(
                             request, draft, cell_layers, outline, layers, cleanup_errors, created, has_profile, options,
-                            variant=variant, unit_defs=unit_defs, drawing=drawing,
+                            variant=variant, unit_defs=unit_defs, drawing=drawing, frame_config=config,
                         )
                     if config is not None:
                         with client.time_commands("frame"):

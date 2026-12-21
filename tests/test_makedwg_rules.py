@@ -119,6 +119,47 @@ class DrawingFlowTests(RuleCase):
                                     canvas_digest=result.canvas_digest, labels=result.labels,
                                     cleanup_after_export=False)
 
+    def test_a4_ten_views_match_preview_genesis_and_exported_border(self):
+        names = ("gtl", "gbl", "ct", "cb", "ly2", "gto", "ym-1", "ym-2", "fr4-t", "fr4-b")
+        self.cam.set_layers(names)
+        self.cam.outline = bounds(192, 78)
+        self.cam.cells = [self.cam.outline] * len(names)
+        req = MakeDwgRequest("JobX", "edit", names, rules=self.rules)
+        preview = self.service.preview_layout(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertEqual((preview.columns, preview.rows), (4, 3))
+        self.assertEqual([c.x for c in preview.cells[8:]], [c.x for c in preview.cells[1:3]])
+        self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
+        mm = 286.5 / preview.frame_outer_width
+        self.assertAlmostEqual(preview.cells[0].width * mm, 64, delta=0.5)
+        self.assertAlmostEqual(preview.labels[0].box_height * mm, 3.3, places=3)
+        result = self.service.run(req)
+        export = self.export_request(result)
+        self.assertEqual(len(result.labels), 10)
+        self.assertEqual(len(self.cam.moved_cells), 10)
+        self.assertAlmostEqual(result.frame_scale, preview.frame_scale, places=5)
+        for cell, label, rect in zip(preview.cells, result.labels, self.cam.moved_cells):
+            self.assertAlmostEqual(rect[2] - rect[0], 192)
+            self.assertAlmostEqual(rect[3] - rect[1], 78)
+            self.assertAlmostEqual(rect[0] - self.cam.moved_cells[0][0], cell.x, places=4)
+            self.assertAlmostEqual(self.cam.moved_cells[0][3] - rect[3], cell.y - preview.cells[0].y, delta=0.0001)
+            self.assertAlmostEqual(label.x, rect[0] + 96, places=5)
+            self.assertGreater(label.y - label.box_height / 2, rect[3])
+        output = self.service.export_dwg(replace(export, add_frame=True))
+        self.assertTrue(output.ok, output.message)
+        records = _records(_section(_pairs(Path(output.exported_file).read_bytes()), "ENTITIES"))
+        border = next(row for row in records if dict(row).get(8) == "XYTD_FRAME_BORDER")
+        for code, expected in ((10, preview.frame_outer_width), (20, preview.frame_outer_height)):
+            coords = [float(value) for key, value in border if key == code]
+            self.assertAlmostEqual(max(coords) - min(coords), expected, delta=0.0001)
+        labels = [dict(row) for row in records if dict(row).get(8) == "XYTD_DWG_LABEL"]
+        self.assertEqual(len(labels), 10)
+        for entity, label in zip(labels, result.labels):
+            self.assertEqual(entity[1], encode_dxf_unicode(label.text))
+            self.assertAlmostEqual(float(entity[40]), label.height)
+            self.assertAlmostEqual(float(entity[11]), label.x)
+            self.assertAlmostEqual(float(entity[21]), label.y)
+
     def test_twelve_layers_eight_drawings_and_labels(self):
         before = dict(self.cam.contents)
         preview = self.service.preview_layout(self.request)

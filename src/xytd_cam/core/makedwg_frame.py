@@ -1,4 +1,4 @@
-"""A0 单体图参考框、原生 DXF 图框与偏好。"""
+"""单体图和贴片图参考框、原生 DXF 图框与偏好。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import math
 import tempfile
 from contextlib import contextmanager
 from ctypes import wintypes
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from itertools import chain, count
 from pathlib import Path
@@ -24,6 +24,7 @@ from .frame_geometry import (
     build_reference_frame_segments, _CHANGE_BOX, _CHANGE_HEIGHT, _CHANGE_X, _CHANGE_Y, clear_box,
     CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, _CLEAR_INSET, compute_frame_placement,
     _CONTROL_HEIGHT, _corners, DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DWG_COVER_NOTE,
+    layout_aspect, DWG_PRINT_CLEAR_WIDTH,
     _DWG_FINGER_NOTE, _DWG_GROUND_NOTE, _DWG_LINE_NOTE, _DWG_NOTE_BOTTOM, _DWG_NOTE_ROW, _DWG_NOTE_TOP,
     _DWG_TOLERANCE_RIGHT, FILL_RATIO_MAX, FILL_RATIO_MIN, FramePlacement, _GREEN, _INNER, _LABEL_LAYER,
     _LAYERS, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, _LEFT, _NAMES_X, _NOTE, _OUTER, _placed_point, Point,
@@ -67,21 +68,38 @@ def _clean_config(raw: object) -> MakeDwgFrameConfig:
     return MakeDwgFrameConfig(**values)
 
 
-def load_makedwg_frame_config() -> MakeDwgFrameConfig:
+def load_makedwg_frame_config(variant: str = "") -> MakeDwgFrameConfig:
+    if variant:
+        validate_frame_variant(variant)
     try:
-        return _clean_config(_read_dock_prefs(dock_prefs_path()).get(_PREFS_KEY))
+        raw = _read_dock_prefs(dock_prefs_path()).get(_PREFS_KEY)
     except (OSError, ValueError):
-        return DEFAULT_FRAME_CONFIG
+        raw = None
+    config = _clean_config(raw)
+    # 旧版连同签核信息一起保存默认 0.86。新版用户主动选回 0.86 时仍按原值使用。
+    if (config.max_fill_ratio == 0.86
+            and not (isinstance(raw, dict) and raw.get("fill_ratio_explicit") is True)):
+        return replace(config, max_fill_ratio=DEFAULT_FILL_RATIO)
+    return config
 
 
-def save_makedwg_frame_config(config: MakeDwgFrameConfig) -> MakeDwgFrameConfig:
+def save_makedwg_frame_config(config: MakeDwgFrameConfig, *, preserve_ratio: bool = False) -> MakeDwgFrameConfig:
     config = _clean_config(asdict(config))
     path = dock_prefs_path()
     try:
         prefs = _read_dock_prefs(path)
     except (FileNotFoundError, ValueError):
         prefs = {}
-    prefs[_PREFS_KEY] = asdict(config)
+    fields = asdict(config)
+    if preserve_ratio:
+        # 修改签核或开关时，不用当前任务的数值覆盖共享填充率。
+        previous = prefs.get(_PREFS_KEY)
+        fields["max_fill_ratio"] = _clean_config(previous).max_fill_ratio
+        if isinstance(previous, dict) and previous.get("fill_ratio_explicit") is True:
+            fields["fill_ratio_explicit"] = True
+    else:
+        fields["fill_ratio_explicit"] = True
+    prefs[_PREFS_KEY] = fields
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
     temp_path = Path(stream.name)
@@ -129,7 +147,7 @@ def save_makedwg_layout_defaults(request: MakeDwgRequest, *, save_ratio: bool) -
     if save_ratio and request.frame_config:
         # 恢复旧任务时只更新共享填充率，保留当前签核字段。
         changes[_PREFS_KEY] = dict(asdict(load_makedwg_frame_config()),
-                                   max_fill_ratio=request.frame_config.max_fill_ratio)
+                                   max_fill_ratio=request.frame_config.max_fill_ratio, fill_ratio_explicit=True)
     update_dock_prefs(changes)
 
 

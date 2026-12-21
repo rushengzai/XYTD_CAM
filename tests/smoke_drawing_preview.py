@@ -144,6 +144,7 @@ class _SmokeDrawingPreview:
         edit(open_job("job1"), 12.5)
         smt = open_job("job1", smt=True)
         self.assertEqual(smt._options.col_gap_mm, 0)
+        self.assertEqual(smt._frame_config.max_fill_ratio, 0.99)
         edit(smt, 4)
         other = open_job("job2")
         self.assertEqual((other._options.col_gap_mm, other._options.row_gap_mm, other._options.max_cols),
@@ -151,7 +152,7 @@ class _SmokeDrawingPreview:
         edit(other, 20, cancel=True)
         reopened = open_job("job3")
         self.assertEqual(reopened._options.col_gap_mm, 12.5)
-        self.assertEqual(reopened._frame_config.max_fill_ratio, 0.86)
+        self.assertEqual(reopened._frame_config.max_fill_ratio, 0.99)
         edit(reopened, 0)
         auto = open_job("job4")._options
         self.assertEqual((auto.col_gap_mm, auto.row_gap_mm, auto.max_cols), (0, 0, 0))

@@ -9,8 +9,8 @@ from itertools import zip_longest
 from typing import Mapping, Optional, Sequence, Tuple
 
 from xytd_cam.core.makedwg_frame import (
-    CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, build_reference_frame_segments, clear_box_aspect,
-    compute_frame_placement, validate_frame_variant, _simsun_measurement,
+    CLEAR_BOX_ASPECT, DEFAULT_FILL_RATIO, DWG_PRINT_CLEAR_WIDTH, build_reference_frame_segments,
+    compute_frame_placement, layout_aspect, validate_frame_variant, _simsun_measurement,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest, SmtBom,
@@ -135,6 +135,7 @@ def _best_plan(groups, sizes, target_aspect, column_candidates, col_gap, row_gap
 def _adaptive_plan(
     groups: _Groups, sizes: Mapping[str, Tuple[float, float]], target_aspect: float, *,
     col_gap_mm: Optional[float] = None, row_gap_mm: Optional[float] = None, max_cols: int = 0,
+    a4: bool = False,
 ) -> _Plan:
     """预览与实排共用已排序的分组，同一列按最大宽度对齐。"""
     if not groups:
@@ -143,19 +144,37 @@ def _adaptive_plan(
     count = len(dimensions)
     avg_w = sum(w for w, _ in dimensions) / count
     avg_h = sum(h for _, h in dimensions) / count
-    col_gap = max(25.0, round(0.08 * avg_w, 1)) if col_gap_mm is None else col_gap_mm
-    row_gap = max(25.0, round(0.25 * avg_h, 1)) if row_gap_mm is None else row_gap_mm
     columns = (min(max_cols, count),) if max_cols > 0 else range(1, count + 1)
-    # 贴片图只有正反面一组，按板尺寸取间距，不再用两面之间的空隙填满图框。
-    if col_gap_mm is None and row_gap_mm is None and groups[0][0] != "smt":
-        group_gap = max(45.0, round(col_gap * 1.5, 1))
-        stretch_limits = max(group_gap * 2.0, avg_w * 0.45), max(row_gap * 2.5, avg_h * 0.8)
-    else:
-        # 贴片图或显式指定间距时，保留上述间距。
+    stretch_limits = None
+    auto_stretch = col_gap_mm is None and row_gap_mm is None and groups[0][0] != "smt"
+    if a4:
+        # A4 上按单元大小留白，避免短板被原先 25 mm 的最小间距挤小。
+        col_gap = avg_w * 0.06 if col_gap_mm is None else col_gap_mm
+        row_gap = avg_h * 0.16 if row_gap_mm is None else row_gap_mm
         group_gap = col_gap
-        stretch_limits = None
-    return _best_plan(groups, sizes, target_aspect, columns, col_gap, row_gap, group_gap,
+        if auto_stretch:
+            stretch_limits = avg_w * 0.24, avg_h * 0.17
+    else:
+        col_gap = max(25.0, round(0.08 * avg_w, 1)) if col_gap_mm is None else col_gap_mm
+        row_gap = max(25.0, round(0.25 * avg_h, 1)) if row_gap_mm is None else row_gap_mm
+        group_gap = col_gap
+        if auto_stretch:
+            group_gap = max(45.0, round(col_gap * 1.5, 1))
+            stretch_limits = max(group_gap * 2.0, avg_w * 0.45), max(row_gap * 2.5, avg_h * 0.8)
+    plan = _best_plan(groups, sizes, target_aspect, columns, col_gap, row_gap, group_gap,
                       stretch_limits=stretch_limits)
+    return _center_last_row(plan, sizes) if a4 and groups[0][0] != "smt" else plan
+
+
+def _center_last_row(plan, sizes):
+    """末行按实际占宽整体平移，保留列间距及名称与产品的相对位置。"""
+    last_y = plan[-1][2]
+    last = [x + sizes[layer.name][0] for layer, x, y in plan if y == last_y]
+    if len(last) == len(plan):
+        return plan
+    width = max(x + sizes[layer.name][0] for layer, x, _ in plan)
+    shift = (width - max(last)) / 2
+    return tuple((layer, x + shift if y == last_y else x, y) for layer, x, y in plan)
 
 
 def build_adaptive_layout_plan(
@@ -186,11 +205,11 @@ def build_adaptive_layout_plan(
                           max_cols=max_cols)
 
 
-def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_mm, max_cols):
+def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_mm, max_cols, a4_ratio=None):
     """排版槽包含名称净空，图形坐标仍是左上角，Y 向上。"""
     reps = tuple(layers[u.members[0]] for u in units)
     groups = (("dwg", "单体图", reps),)
-    options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols)
+    options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols, a4=a4_ratio is not None)
     if not request.show_labels:
         return _adaptive_plan(groups, sizes, aspect, **options), ()
     for value in (request.label_height_mm, request.label_gap_mm):
@@ -199,16 +218,34 @@ def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_m
     # 同一张图共用字高，长名称扩展所在列，不缩放产品。
     short = min(min(sizes[r.name]) for r in reps)
     height = request.label_height_mm or max(0.01, short * 0.065)
-    gap = request.label_gap_mm or height
     with _simsun_measurement() as measure:
         metrics = [measure(u.title) for u in units]
-    box = height * max(h for w, h in metrics) * 1.1
-    slots = {}
-    for rep, (width_ratio, _) in zip(reps, metrics):
-        w, h = sizes[rep.name]
-        slots[rep.name] = max(w, height * width_ratio * 1.08), h + gap + box
+    font_ratio = max(h for w, h in metrics)
+    # DXF 字高以大写字母为基准。按 A4 实际净宽反推约 3 mm 的宋体字身，
+    # 重新试排以计入文字本身的占位。限制迭代和增幅，避免超长名称循环撑大画布。
+    auto_height = a4_ratio is not None and not request.label_height_mm
+    limit = math.inf
+    for attempt in range(4):
+        box = height * font_ratio * 1.1
+        gap = request.label_gap_mm or height
+        slots = {}
+        for rep, (width_ratio, _) in zip(reps, metrics):
+            w, h = sizes[rep.name]
+            slots[rep.name] = max(w, height * width_ratio * 1.08), h + gap + box
+        positions = _adaptive_plan(groups, slots, aspect, **options)
+        if not auto_height or attempt == 3:
+            break
+        width = max(x + slots[r.name][0] for r, x, _ in positions)
+        depth = max(-y + slots[r.name][1] for r, _, y in positions)
+        paper_scale = max(width, depth * aspect) / (DWG_PRINT_CLEAR_WIDTH * a4_ratio)
+        target = min(limit, max(0.01, 3.0 * paper_scale / font_ratio))
+        if attempt == 0:
+            limit = target * 1.5
+        if math.isclose(target, height, rel_tol=0.001):
+            break
+        height = target
     plan, labels = [], []
-    for (rep, x, y), unit in zip(_adaptive_plan(groups, slots, aspect, **options), units):
+    for (rep, x, y), unit in zip(positions, units):
         width = slots[rep.name][0]
         center = x + width / 2
         plan.append((rep, center - sizes[rep.name][0] / 2, y - gap - box))
@@ -240,7 +277,9 @@ def build_layout_preview(
 ) -> MakeDwgLayoutPreview:
     """按当前排板规则生成只读预览：单元左上角归一化到 (0, 0)，单位毫米。"""
     validate_frame_variant(variant)
-    aspect = clear_box_aspect(variant, bom) if variant == "smt" and target_aspect == CLEAR_BOX_ASPECT else target_aspect
+    framed = add_frame and (frame_config is None or frame_config.enabled)
+    ratio = frame_config.max_fill_ratio if frame_config else DEFAULT_FILL_RATIO
+    aspect = layout_aspect(variant, bom, framed) if target_aspect == CLEAR_BOX_ASPECT else target_aspect
     if not math.isfinite(aspect) or aspect <= 0:
         raise ValueError("排布目标宽高比必须为有限正数。")
     display_names = {}
@@ -311,10 +350,11 @@ def build_layout_preview(
     options = dict(col_gap_mm=col_gap_mm, row_gap_mm=row_gap_mm, max_cols=max_cols)
     labels = ()
     if units:
-        plan, labels = drawing_plan(units, {l.name: l for l in layers}, sizes, request, aspect, **options)
+        plan, labels = drawing_plan(units, {l.name: l for l in layers}, sizes, request, aspect,
+                                    a4_ratio=ratio if framed else None, **options)
         labels = tuple(replace(label, y=-label.y) for label in labels)
     else:
-        plan = _adaptive_plan(groups, sizes, aspect, **options)
+        plan = _adaptive_plan(groups, sizes, aspect, a4=framed, **options)
     rotated = rotation_deg % 180 == 90
     outline_w, outline_h = (round(float(value), 4) for value in outline_size)
     if not plan:
@@ -342,9 +382,8 @@ def build_layout_preview(
         max_right = max(max_right, left + width)
         max_bottom = max(max_bottom, top + height)
     frame = {}
-    if add_frame and (frame_config is None or frame_config.enabled):
+    if framed:
         # 预览、参考框和 DXF 共用净空区宽高计算，预览再换算到向下坐标系。
-        ratio = frame_config.max_fill_ratio if frame_config is not None else DEFAULT_FILL_RATIO
         placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio,
                                             variant=variant, bom=bom)
         outer = placement.outer_bounds
@@ -359,8 +398,9 @@ def build_layout_preview(
             ),
         )
         if placement.table:
-            ox, oy, s = placement.origin_x, max_bottom - placement.origin_y, placement.scale
-            frame["bom_text"] = tuple((ox + a*s, oy - d*s, (c-a)*s, (d-b)*s, text)
+            ox, oy = placement.origin_x, max_bottom - placement.origin_y
+            sx, sy = placement.scale_x, placement.scale_y
+            frame["bom_text"] = tuple((ox + a*sx, oy - d*sy, (c-a)*sx, (d-b)*sy, text)
                                       for a, b, c, d, text in placement.table.text)
     return MakeDwgLayoutPreview(
         ok=True, cells=tuple(cells), width=round(max_right, 4), height=round(max_bottom, 4),

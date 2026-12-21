@@ -109,12 +109,13 @@ class BomTests(unittest.TestCase):
         self.assertGreater(len(plan.text), 4)
         for w, h in ((300, 10), (30, 200), (60, 60)):
             p = compute_frame_placement((0, 0, w, h), variant="smt", max_fill_ratio=1, bom=bom)
-            self.assertEqual(p.scale_x, p.scale_y)
+            x0, y0, x1, y1 = p.outer_bounds
+            self.assertAlmostEqual((x1 - x0) / (y1 - y0), 286.5 / 199.5)
             self.assertLessEqual(p.clear_bounds[0], 1e-6)
             self.assertLessEqual(p.clear_bounds[1], 1e-6)
             self.assertGreaterEqual(p.clear_bounds[2], w-1e-6)
             self.assertGreaterEqual(p.clear_bounds[3], h-1e-6)
-            self.assertGreater(p.origin_y + p.scale * plan.bottom, h)
+            self.assertGreater(p.origin_y + p.scale_y * plan.bottom, h)
             self.assertEqual(compute_frame_placement((0, 0, w, h), bom=bom),
                              compute_frame_placement((0, 0, w, h)))
 
@@ -131,12 +132,28 @@ class BomTests(unittest.TestCase):
         sizes = {layer.name: (180, 40) for layer in layers}
         for rows in (4, 8, 12):
             bom = SmtBom((("位号", "数量"),) * rows)
-            for gap, expected in ((None, 25), (17, 17)):
+            for gap, expected in ((None, 6.4), (17, 17)):
                 preview = build_layout_preview(layers, sizes, add_frame=True, variant="smt",
                                                bom=bom, row_gap_mm=gap)
                 top, bottom = preview.cells
-                self.assertEqual(bottom.y - top.y - top.height, expected)
+                self.assertAlmostEqual(bottom.y - top.y - top.height, expected)
                 self.assertEqual((top.width, bottom.height), (180, 40))
+
+    def test_a4_reflows_around_reserved_area_and_keeps_unframed_spacing(self):
+        layers = [LayerMeta("gw-gtp"), LayerMeta("gw-gbp")]
+        sizes = {layer.name: (100, 80) for layer in layers}
+        for bom, expected in ((None, (1, 2)), (SmtBom(reserve_pct=70), (2, 1))):
+            preview = build_layout_preview(layers, sizes, add_frame=True, variant="smt", bom=bom)
+            self.assertEqual((preview.columns, preview.rows), expected)
+            self.assertFalse(preview.bom_text)
+            self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
+            self.assertEqual([(c.width, c.height) for c in preview.cells], [(100, 80)] * 2)
+        self.assertEqual(preview.cells[1].x, 106)
+        manual = build_layout_preview(layers, sizes, add_frame=True, variant="smt", max_cols=2, col_gap_mm=18)
+        self.assertEqual((manual.cells[1].x, manual.cells[1].y), (118, 0))
+        bare = build_layout_preview(layers, sizes, add_frame=False, variant="smt", max_cols=2)
+        self.assertFalse(bare.frame_applied)
+        self.assertEqual(bare.cells[1].x, 125)
 
     def test_right_notes_share_row_height_and_clear_even_tall_bom(self):
         heights = set()

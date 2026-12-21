@@ -31,7 +31,7 @@ MakeDwgContext = _record("MakeDwgContext", *_JOB_STEP, _LAYERS, _STEPS)
 MakeDwgFrameConfig = _record("MakeDwgFrameConfig",
     ("enabled", bool, True), ("drawer", str, "冯威"), ("reviewer", str, "刘红军"),
     ("qae", str, "易娟娟"), ("approver", str, "郭辰升"), ("revision", str, "A0"),
-    ("change_note", str, "首次打样"), ("max_fill_ratio", float, 0.86),
+    ("change_note", str, "首次打样"), ("max_fill_ratio", float, 0.99),
 )
 SmtBom = _record("SmtBom",
     ("rows", "Tuple[Tuple[str, ...], ...]", ()),

@@ -7,7 +7,7 @@ import re
 from dataclasses import replace
 from typing import List, Mapping, Tuple
 from xytd_cam.core.genesis_client import GenesisCommunicationError, Info
-from xytd_cam.core.makedwg_frame import clear_box_aspect, CLEAR_BOX_ASPECT
+from xytd_cam.core.makedwg_frame import layout_aspect
 from xytd_cam.core.makedwg_layout import (
     _adaptive_plan, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored, SMT_FIXED_LAYERS,
 )
@@ -137,7 +137,7 @@ class _MakedwgDrawing:
                 outline: str, layers: Mapping[str, LayerMeta],
                 cleanup_errors: List[str], created: List[str], has_profile: bool, options,
                 *, variant: str = "dwg",
-                unit_defs: Tuple[Tuple[str, Tuple[str, ...]], ...] = (), drawing=()):
+                unit_defs: Tuple[Tuple[str, Tuple[str, ...]], ...] = (), drawing=(), frame_config=None):
         base = f"{request.job}/{request.step}"
         client = self._client
         com = client.checked_com
@@ -173,18 +173,17 @@ class _MakedwgDrawing:
             if cleanup_errors:
                 raise RuntimeError("外形层隔离收尾失败")
 
+        a4 = frame_config is not None
+        target_aspect = layout_aspect(variant, request.bom, a4)
         if variant == "smt":
             units = [(layers[rep], tuple(layers[member] for member in members)) for rep, members in unit_defs]
             groups = (("smt", "贴片图", tuple(rep for rep, _ in units)),)
-            target_aspect = clear_box_aspect("smt", request.bom)
         elif drawing:
             units = [(layers[u.members[0]], tuple(layers[n] for n in u.members)) for u in drawing]
             mirrored_by_rep = {u.members[0]: u.side == "bottom" for u in drawing}
-            target_aspect = CLEAR_BOX_ASPECT
         else:
             groups = group_layers_for_makedwg([layers[name] for name in cell_layers])
             units = [(layer, (layer,)) for _, _, members in groups for layer in members]
-            target_aspect = CLEAR_BOX_ASPECT
         cells = {}
         sizes = {}
         for layer_meta, members in units:
@@ -248,9 +247,10 @@ class _MakedwgDrawing:
         gaps = dict(col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=cols)
         labels = ()
         if drawing:
-            plan, labels = drawing_plan(drawing, layers, sizes, request, target_aspect, **gaps)
+            plan, labels = drawing_plan(drawing, layers, sizes, request, target_aspect,
+                                        a4_ratio=frame_config.max_fill_ratio if a4 else None, **gaps)
         else:
-            plan = _adaptive_plan(groups, sizes, target_aspect, **gaps)
+            plan = _adaptive_plan(groups, sizes, target_aspect, a4=a4, **gaps)
         first, dx, dy = plan[0]
         anchor_x, anchor_y = cells[first.name]
         anchor_x -= dx

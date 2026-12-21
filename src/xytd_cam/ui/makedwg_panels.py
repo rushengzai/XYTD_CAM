@@ -122,7 +122,7 @@ class _MakedwgPanels:
         self._frame_config = replace(self._frame_config, enabled=bool(checked))
         self._refresh_frame_summary()
         try:
-            self._frame_config = save_makedwg_frame_config(self._frame_config)
+            self._frame_config = save_makedwg_frame_config(self._frame_config, preserve_ratio=True)
         except OSError:
             pass
 

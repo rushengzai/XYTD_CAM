@@ -9,7 +9,8 @@ from PyQt5.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 from xytd_cam.core.makedwg_frame import (
-    FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, load_makedwg_frame_config,
+    DEFAULT_FILL_RATIO, FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM,
+    load_makedwg_frame_config,
 )
 from .base_dialog import SegmentedControl, ToggleOptionRow
 from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
@@ -136,9 +137,9 @@ class _MakedwgPreviewParams:
         self.fill_ratio_spin.setDecimals(2)
         self.fill_ratio_spin.setRange(FILL_RATIO_MIN, FILL_RATIO_MAX)
         self.fill_ratio_spin.setSingleStep(0.01)
-        base_config = request.frame_config or load_makedwg_frame_config()
+        base_config = request.frame_config or load_makedwg_frame_config(self._variant)
         self.fill_ratio_spin.setValue(float(base_config.max_fill_ratio))
-        ratio_tip = "标准图框填充率，默认 0.86；数值越大图框越贴近图形、留白越少，可调范围 0.30~1.00"
+        ratio_tip = f"标准图框填充率，默认 {DEFAULT_FILL_RATIO:.2f}。数值越大留白越少，可调范围 0.30~1.00"
         if not self._frame_ratio_enabled:
             ratio_tip += "；未勾选「添加标准图框」或图框已关闭，暂不生效"
         self.fill_ratio_spin.setEnabled(self._frame_ratio_enabled)
@@ -175,6 +176,6 @@ class _MakedwgPreviewParams:
         if self.editor:
             request = replace(request, overrides=tuple(self.editor.edits.values()))
         if self._frame_ratio_enabled:
-            config = request.frame_config or load_makedwg_frame_config()
+            config = request.frame_config or load_makedwg_frame_config(self._variant)
             request = replace(request, frame_config=replace(config, max_fill_ratio=self.fill_ratio_spin.value()))
         return request

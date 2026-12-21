@@ -224,18 +224,18 @@ class MakeDwgTests(
         columns = sorted(set(xs))
         rows = sorted(set(tops))
         self.assertEqual((len(columns), len(rows)), (2, 5))
-        self.assertAlmostEqual(columns[1] - columns[0] - 504.5, 40.4 + 504.5 * 0.45)
+        self.assertAlmostEqual(columns[1] - columns[0] - 504.5, 504.5 * 0.30)
         for lower, upper in zip(rows, rows[1:]):
-            self.assertAlmostEqual(upper - lower - 122, 30.5)
+            self.assertAlmostEqual(upper - lower - 122, 122 * 0.16)
         placement = render.call_args.args[0]
         left, bottom, right, top = placement.clear_bounds
         fill_x = (max(rights) - min(xs)) / (right - left)
         fill_y = (max(tops) - min(ys)) / (top - bottom)
         for fill in (fill_x, fill_y):
             self.assertGreaterEqual(fill, 0.72)
-            self.assertLessEqual(fill, 0.86 + 1e-10)
-        self.assertAlmostEqual(fill_x, 0.86)
-        self.assertAlmostEqual(fill_y, 0.86)
+            self.assertLessEqual(fill, 0.99 + 1e-10)
+        self.assertAlmostEqual(fill_y, 0.99)
+        self.assertAlmostEqual(fill_x, 1160.35 / (688.08 / 0.99 * (1117 * 286.5 / 1189) / (522 * 199.5 / 841)))
 
     def test_imports_reference_frame_separately_displays_both_layers_and_cleans_temporary_resources(self):
         config = MakeDwgFrameConfig(drawer="存档绘图员", revision="B1")
@@ -334,14 +334,14 @@ class MakeDwgTests(
         preferred = self.scratch / "with spaces"
         preferred.mkdir()
         self.cam.output = bounds(12, 8)
-        config = MakeDwgFrameConfig(revision="C1")
+        config = MakeDwgFrameConfig(revision="C1", max_fill_ratio=0.86)
         with patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", preferred), patch(
             "xytd_cam.modules.makedwg.tempfile.gettempdir", return_value=str(self.scratch),
         ):
             result = self.generate("a", add_frame=True, frame_config=config)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
-        self.assertAlmostEqual(result.frame_scale, 8 / (522 * 0.86), places=6)
+        self.assertAlmostEqual(result.frame_scale, 8 / (522 * 0.86) * 841 * 286.5 / (1189 * 199.5), places=6)
         self.assertEqual(self.cam.params("sel_change_sym")[-1], {"symbol": "r10", "reset_angle": "no"})
         directory = Path(self.cam.input_params["path"]).parent
         self.assertEqual(directory.parent, self.scratch)
