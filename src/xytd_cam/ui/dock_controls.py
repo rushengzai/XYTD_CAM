@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
-from PyQt5.QtCore import QEasingCurve, QPoint, QPointF, Qt, QVariantAnimation
+from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from .contracts import DockToolItem
-from .tokens import COLORS, FONTS, RADII, SPACING
+from .tokens import COLORS, FONTS, MOTION, RADII, SPACING
+from .window_effects import is_reduced_motion_enabled, motion_duration
+
+_BG_COLOR_RE = re.compile(r"background-color\s*:\s*([^;]+)", re.IGNORECASE)
 
 
 class _ChevronIcon(QWidget):
@@ -62,6 +66,168 @@ class _GroupHeaderButton(QPushButton):
     def leaveEvent(self, event) -> None:
         self._chevron.set_hovered(False)
         super().leaveEvent(event)
+
+
+class _LoadingSpinnerLabel(QLabel):
+    """工具加载态自绘双层弧线 Spinner：兼容 QLabel('…') 文本与属性契约，隐藏或减动效时零后台 CPU。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__("…", parent)
+        self.setProperty("role", "monoSmall")
+        self.setAlignment(Qt.AlignCenter)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFixedSize(16, 16)
+        self._angle = 0.0
+        self._elapsed = QElapsedTimer()
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._on_tick)
+
+    def _sync_timer(self) -> None:
+        if self.isVisible() and not is_reduced_motion_enabled():
+            if not self._timer.isActive():
+                self._elapsed.start()
+                self._timer.start()
+        else:
+            if self._timer.isActive():
+                self._timer.stop()
+
+    def _on_tick(self) -> None:
+        if not self.isVisible() or is_reduced_motion_enabled():
+            self._timer.stop()
+            self.update()
+            return
+        dt = float(self._elapsed.restart()) if self._elapsed.isValid() else 16.0
+        dt = max(4.0, min(64.0, dt))
+        # 每 750ms 旋转一圈，顺滑且不焦躁
+        self._angle = (self._angle + dt * (360.0 / 750.0)) % 360.0
+        self.update()
+
+    def setVisible(self, visible: bool) -> None:
+        super().setVisible(visible)
+        if not visible:
+            self._timer.stop()
+        else:
+            self._sync_timer()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_timer()
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(2.0, 2.0, 12.0, 12.0)
+
+        track_color = QColor(COLORS.brand_fg)
+        track_color.setAlpha(46)
+        painter.setPen(QPen(track_color, 1.8, Qt.SolidLine, Qt.RoundCap))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(rect)
+
+        fg_color = QColor(COLORS.brand_fg)
+        painter.setPen(QPen(fg_color, 1.8, Qt.SolidLine, Qt.RoundCap))
+        angle = 0.0 if is_reduced_motion_enabled() else self._angle
+        start_angle = int(round((90.0 - angle) * 16.0))
+        painter.drawArc(rect, start_angle, -115 * 16)
+        painter.end()
+
+
+class _StatusDot(QLabel):
+    """Genesis 连接状态圆点：中心绘制 8px 实心点，仅在离线→在线瞬间触发一次 520ms 扩散松绿光环。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(16, 16)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        super().setStyleSheet("background: transparent; border: none;")
+        self._dot_color = QColor(COLORS.text_muted)
+        self._pulsing = False
+        self._pulse_progress = 0.0
+        self._pulse_anim = QVariantAnimation(self)
+        self._pulse_anim.setDuration(520)
+        self._pulse_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._pulse_anim.valueChanged.connect(self._on_pulse_step)
+        self._pulse_anim.finished.connect(self._on_pulse_finished)
+
+    @property
+    def is_pulsing(self) -> bool:
+        return self._pulsing and self._pulse_anim.state() == QVariantAnimation.Running
+
+    def set_color(self, color: str) -> None:
+        parsed = QColor(color)
+        if parsed.isValid():
+            self._dot_color = parsed
+            self.update()
+
+    def setStyleSheet(self, style: str) -> None:
+        match = _BG_COLOR_RE.search(style or "")
+        if match:
+            self.set_color(match.group(1).strip())
+        super().setStyleSheet("background: transparent; border: none;")
+
+    def trigger_pulse(self) -> bool:
+        """在可见且非减动效时播放单次 520ms OutCubic 扩散光环，结束后完全静止。"""
+        self._pulse_anim.stop()
+        if not self.isVisible() or is_reduced_motion_enabled():
+            self._pulsing = False
+            self._pulse_progress = 0.0
+            self.update()
+            return False
+        self._pulsing = True
+        self._pulse_progress = 0.0
+        self._pulse_anim.setDuration(520)
+        self._pulse_anim.setStartValue(0.0)
+        self._pulse_anim.setEndValue(1.0)
+        self._pulse_anim.start()
+        self.update()
+        return True
+
+    def stop_pulse(self) -> None:
+        self._pulse_anim.stop()
+        if self._pulsing or self._pulse_progress != 0.0:
+            self._pulsing = False
+            self._pulse_progress = 0.0
+            self.update()
+
+    def _on_pulse_step(self, value: object) -> None:
+        self._pulse_progress = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _on_pulse_finished(self) -> None:
+        self._pulsing = False
+        self._pulse_progress = 0.0
+        self.update()
+
+    def hideEvent(self, event) -> None:
+        self.stop_pulse()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+
+        if self._pulsing:
+            t = self._pulse_progress
+            ring_r = 4.0 + 3.4 * t
+            ring_alpha = max(0, min(255, int(round(160.0 * (1.0 - t)))))
+            if ring_alpha > 0:
+                ring_color = QColor(self._dot_color)
+                ring_color.setAlpha(ring_alpha)
+                ring_width = 1.6 - 0.8 * t
+                painter.setPen(QPen(ring_color, ring_width))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawEllipse(center, ring_r, ring_r)
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self._dot_color)
+        painter.drawEllipse(center, 4.0, 4.0)
+        painter.end()
 
 
 class _CollapsibleSection(QWidget):
@@ -127,7 +293,7 @@ class _CollapsibleSection(QWidget):
 
     def set_expanded(self, expanded: bool, *, animate: bool = True) -> None:
         expanded = bool(expanded)
-        if not animate:
+        if not animate or is_reduced_motion_enabled():
             self.sync_static_state(expanded=expanded)
             return
 
@@ -146,18 +312,23 @@ class _CollapsibleSection(QWidget):
             self.sync_static_state(expanded=expanded)
             return
 
+        if expanded:
+            base_dur = max(MOTION.panel, min(MOTION.panel + 36, int(MOTION.panel - 12 + full_h * 0.12)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuint)
+        else:
+            base_dur = max(MOTION.fast, min(MOTION.fast + 45, int(MOTION.fast + full_h * 0.10)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuart)
+        dur = motion_duration(base_dur, ratio=abs(end_t - start_t), min_ms=60)
+        if dur <= 0:
+            self.sync_static_state(expanded=expanded)
+            return
+
         # 全程保持真实 ClearType 子控件可见且几何锁死在 (0, 0, w, full_h)，由父容器原生裁切，零快照切换零闪烁
         self._lock_inner_geometry(full_h)
         self._content.setVisible(True)
         self.setVisible(True)
 
-        if expanded:
-            base_dur = max(210, min(285, int(185 + full_h * 0.22)))
-            self._anim.setEasingCurve(QEasingCurve.OutQuint)
-        else:
-            base_dur = max(180, min(235, int(160 + full_h * 0.16)))
-            self._anim.setEasingCurve(QEasingCurve.OutQuart)
-        self._anim.setDuration(max(100, int(round(base_dur * abs(end_t - start_t)))))
+        self._anim.setDuration(dur)
         self._anim.setStartValue(start_t)
         self._anim.setEndValue(end_t)
         self._on_anim_step(start_t)
@@ -200,10 +371,7 @@ class _ToolCardButton(QPushButton):
     def __init__(self, tool: DockToolItem, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.tool = tool
-        self._hovered = False
-        self._keyboard_active = False
-        self._opened = False
-        self._loading = False
+        self._hovered, self._keyboard_active, self._opened, self._loading = False, False, False, False
         self.setProperty("variant", "toolItem")
         self.setProperty("keyboardActive", "false")
         self.setEnabled(tool.enabled)
@@ -223,7 +391,7 @@ class _ToolCardButton(QPushButton):
         layout.addWidget(self._accent_bar, 0, Qt.AlignVCenter)
 
         self._bar_anim = QVariantAnimation(self)
-        self._bar_anim.setDuration(130)
+        self._bar_anim.setDuration(MOTION.fast)
         self._bar_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._bar_anim.valueChanged.connect(self._on_bar_height)
 
@@ -231,10 +399,7 @@ class _ToolCardButton(QPushButton):
         self._name_lbl.setWordWrap(True)
         layout.addWidget(self._name_lbl, 1)
 
-        self._loading_lbl = QLabel("…", self)
-        self._loading_lbl.setProperty("role", "monoSmall")
-        self._loading_lbl.setAlignment(Qt.AlignCenter)
-        self._loading_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._loading_lbl = _LoadingSpinnerLabel(self)
         self._loading_lbl.setVisible(False)
         layout.addWidget(self._loading_lbl, 0, Qt.AlignVCenter)
 
@@ -275,7 +440,9 @@ class _ToolCardButton(QPushButton):
 
     def _animate_bar(self, target_h: int) -> None:
         self._bar_anim.stop()
-        if self.isVisible():
+        dur = motion_duration(MOTION.fast) if self.isVisible() else 0
+        if dur > 0:
+            self._bar_anim.setDuration(dur)
             self._bar_anim.setStartValue(float(self._accent_bar.height()))
             self._bar_anim.setEndValue(float(target_h))
             self._bar_anim.start()
@@ -307,19 +474,14 @@ class _ToolCardButton(QPushButton):
         else:
             self.setStyleSheet("")
 
-        self._accent_bar.setStyleSheet(
-            f"background-color: {bar_color}; border-radius: 2px; border: none;"
-        )
-        self._name_lbl.setStyleSheet(
-            f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;"
-        )
-        self._open_dot.setStyleSheet(
-            f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;"
-        )
+        self._accent_bar.setStyleSheet(f"background-color: {bar_color}; border-radius: 2px; border: none;")
+        self._name_lbl.setStyleSheet(f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;")
+        self._open_dot.setStyleSheet(f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;")
         self._loading_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
             f"color: {COLORS.brand_fg}; background: transparent; border: none;"
         )
+        self._loading_lbl.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True

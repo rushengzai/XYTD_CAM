@@ -6,6 +6,7 @@ from typing import Dict, List, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from .tokens import COLORS, FONTS
+from .window_utils import lerp_color
 
 
 _EDGE_BUTTONS: Tuple[Tuple[str, str], ...] = (
@@ -142,10 +143,10 @@ class _StretchEdgePaint:
         painter.setPen(QColor(COLORS.brand_fg))
         painter.drawText(pill_rect, Qt.AlignCenter, thresh_text)
 
-        # 4. 四边自动吸附虚线 + 偏移方向铜色箭头
+        # 4. 四边自动吸附虚线 + 偏移方向铜色箭头（按 _dir_t 在向外/向内间平滑过渡）
         cx, cy = box_rect.center().x(), box_rect.center().y()
         is_out = self._direction == "out"
-        arrow_len = 22.0 if is_out else 17.0
+        dir_t = max(0.0, min(1.0, float(getattr(self, "_dir_t", 0.0 if is_out else 1.0))))
         snap_pen = QPen(QColor(COLORS.brand_fg), 1.2, Qt.DotLine)
         painter.setPen(snap_pen)
         painter.drawLine(QPointF(box_rect.left(), cy), QPointF(ref_rect.left(), cy))
@@ -164,17 +165,13 @@ class _StretchEdgePaint:
         ):
             painter.drawEllipse(anchor, 3.0, 3.0)
 
-        # 偏移箭头（以参考边为基准向外或向内）
-        if is_out:
-            self._draw_arrow(painter, QPointF(ref_rect.left(), cy), QPointF(ref_rect.left() - arrow_len, cy), copper)
-            self._draw_arrow(painter, QPointF(ref_rect.right(), cy), QPointF(ref_rect.right() + arrow_len, cy), copper)
-            self._draw_arrow(painter, QPointF(cx, ref_rect.top()), QPointF(cx, ref_rect.top() - arrow_len + 4.0), copper)
-            self._draw_arrow(painter, QPointF(cx, ref_rect.bottom()), QPointF(cx, ref_rect.bottom() + arrow_len - 4.0), copper)
-        else:
-            self._draw_arrow(painter, QPointF(ref_rect.left(), cy), QPointF(ref_rect.left() + arrow_len, cy), copper)
-            self._draw_arrow(painter, QPointF(ref_rect.right(), cy), QPointF(ref_rect.right() - arrow_len, cy), copper)
-            self._draw_arrow(painter, QPointF(cx, ref_rect.top()), QPointF(cx, ref_rect.top() + arrow_len - 2.0), copper)
-            self._draw_arrow(painter, QPointF(cx, ref_rect.bottom()), QPointF(cx, ref_rect.bottom() - arrow_len + 2.0), copper)
+        # 偏移箭头（以参考边为基准：dir_t=0 向外 +22/18，dir_t=1 向内 -17/15，中途平滑收缩翻转）
+        h_vec = 22.0 + (-17.0 - 22.0) * dir_t
+        v_vec = 18.0 + (-15.0 - 18.0) * dir_t
+        self._draw_arrow(painter, QPointF(ref_rect.left(), cy), QPointF(ref_rect.left() - h_vec, cy), copper)
+        self._draw_arrow(painter, QPointF(ref_rect.right(), cy), QPointF(ref_rect.right() + h_vec, cy), copper)
+        self._draw_arrow(painter, QPointF(cx, ref_rect.top()), QPointF(cx, ref_rect.top() - v_vec), copper)
+        self._draw_arrow(painter, QPointF(cx, ref_rect.bottom()), QPointF(cx, ref_rect.bottom() + v_vec), copper)
 
         # 5. 中央说明与偏移数值
         painter.setPen(QColor(COLORS.text_primary))
@@ -217,13 +214,18 @@ class _StretchEdgePaint:
                 painter.setPen(QPen(brand, 2.8, Qt.SolidLine, Qt.RoundCap))
                 painter.drawLine(p1, p2)
 
-        # 3. 四边交互胶囊与铜色偏移箭头
+        # 3. 四边交互胶囊与铜色偏移箭头（悬停色阶按 _edge_hover_t 平滑插值，箭头按 _dir_t 平滑翻转）
         is_out = self._direction == "out"
+        dir_t = max(0.0, min(1.0, float(getattr(self, "_dir_t", 0.0 if is_out else 1.0))))
+        hover_map = getattr(self, "_edge_hover_t", None)
         cx, cy = box_rect.center().x(), box_rect.center().y()
         for key, _label in _EDGE_BUTTONS:
             hit_rect = edge_rects[key]
             is_sel = key in selected
-            is_hov = self._hovered_edge == key
+            if isinstance(hover_map, dict):
+                ht = max(0.0, min(1.0, float(hover_map.get(key, 0.0))))
+            else:
+                ht = 1.0 if self._hovered_edge == key else 0.0
 
             pill_w, pill_h = 30.0, 22.0
             pill = QRectF(
@@ -237,17 +239,12 @@ class _StretchEdgePaint:
                 bg = QColor(COLORS.bg_selected)
                 bd = brand
                 fg = brand
-                bd_w = 1.6
-            elif is_hov:
-                bg = QColor(COLORS.bg_hover)
-                bd = QColor(COLORS.border_brand)
-                fg = brand
-                bd_w = 1.2
+                bd_w = 1.6 + 0.25 * ht
             else:
-                bg = QColor(COLORS.bg_subtle)
-                bd = QColor(COLORS.border_strong)
-                fg = QColor(COLORS.text_secondary)
-                bd_w = 1.0
+                bg = lerp_color(COLORS.bg_subtle, COLORS.bg_hover, ht)
+                bd = lerp_color(COLORS.border_strong, COLORS.border_brand, ht)
+                fg = lerp_color(COLORS.text_secondary, COLORS.brand_fg, ht)
+                bd_w = 1.0 + 0.2 * ht
 
             painter.setPen(QPen(bd, bd_w))
             painter.setBrush(bg)
@@ -260,41 +257,38 @@ class _StretchEdgePaint:
             if not is_sel:
                 continue
 
-            # 已选中边绘出铜色偏移箭头与数值标注
-            span = 22.0 if is_out else 18.0
-            gap = 4.0
+            # 已选中边绘出铜色偏移箭头（前半程从原侧回缩至胶囊边，后半程从对侧伸出）
+            out_span, in_span, gap = 22.0, 18.0, 4.0
             if key == "top":
-                if is_out:
-                    s = QPointF(cx, pill.top() - gap)
-                    e = QPointF(cx, max(28.0, pill.top() - gap - span))
-                else:
-                    s = QPointF(cx, pill.bottom() + gap)
-                    e = QPointF(cx, min(cy - 14.0, pill.bottom() + gap + span))
-                self._draw_arrow(painter, s, e, copper)
+                s_out = QPointF(cx, pill.top() - gap)
+                e_out = QPointF(cx, max(28.0, pill.top() - gap - out_span))
+                s_in = QPointF(cx, pill.bottom() + gap)
+                e_in = QPointF(cx, min(cy - 14.0, pill.bottom() + gap + in_span))
             elif key == "bottom":
-                if is_out:
-                    s = QPointF(cx, pill.bottom() + gap)
-                    e = QPointF(cx, min(ref_rect.bottom() + 24.0, pill.bottom() + gap + span))
-                else:
-                    s = QPointF(cx, pill.top() - gap)
-                    e = QPointF(cx, max(cy + 14.0, pill.top() - gap - span))
-                self._draw_arrow(painter, s, e, copper)
+                s_out = QPointF(cx, pill.bottom() + gap)
+                e_out = QPointF(cx, min(ref_rect.bottom() + 24.0, pill.bottom() + gap + out_span))
+                s_in = QPointF(cx, pill.top() - gap)
+                e_in = QPointF(cx, max(cy + 14.0, pill.top() - gap - in_span))
             elif key == "left":
-                if is_out:
-                    s = QPointF(pill.left() - gap, cy)
-                    e = QPointF(max(12.0, pill.left() - gap - span), cy)
-                else:
-                    s = QPointF(pill.right() + gap, cy)
-                    e = QPointF(min(cx - 26.0, pill.right() + gap + span), cy)
-                self._draw_arrow(painter, s, e, copper)
-            elif key == "right":
-                if is_out:
-                    s = QPointF(pill.right() + gap, cy)
-                    e = QPointF(min(self.width() - 12.0, pill.right() + gap + span), cy)
-                else:
-                    s = QPointF(pill.left() - gap, cy)
-                    e = QPointF(max(cx + 26.0, pill.left() - gap - span), cy)
-                self._draw_arrow(painter, s, e, copper)
+                s_out = QPointF(pill.left() - gap, cy)
+                e_out = QPointF(max(12.0, pill.left() - gap - out_span), cy)
+                s_in = QPointF(pill.right() + gap, cy)
+                e_in = QPointF(min(cx - 26.0, pill.right() + gap + in_span), cy)
+            else:
+                s_out = QPointF(pill.right() + gap, cy)
+                e_out = QPointF(min(self.width() - 12.0, pill.right() + gap + out_span), cy)
+                s_in = QPointF(pill.left() - gap, cy)
+                e_in = QPointF(max(cx + 26.0, pill.left() - gap - in_span), cy)
+
+            if dir_t <= 0.5:
+                u = 1.0 - dir_t * 2.0
+                s = s_out
+                e = QPointF(s_out.x() + (e_out.x() - s_out.x()) * u, s_out.y() + (e_out.y() - s_out.y()) * u)
+            else:
+                u = (dir_t - 0.5) * 2.0
+                s = s_in
+                e = QPointF(s_in.x() + (e_in.x() - s_in.x()) * u, s_in.y() + (e_in.y() - s_in.y()) * u)
+            self._draw_arrow(painter, s, e, copper)
 
         # 4. 框内中心提示与偏移数值
         if selected:

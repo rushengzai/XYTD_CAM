@@ -78,6 +78,18 @@
 - **工程标识（层名、料号、数值、后缀）**：`Consolas` `13px`（等宽对齐，列表不抖动）
 - **多屏/高分屏自适应**：全局启用 `Qt.HighDpiScaleFactorRoundingPolicy.PassThrough` 精确承接 Windows 100% / 125% / 150% / 175% / 200% 缩放，并按屏幕可用宽高自动钳位窗体尺寸。
 
+### 2.5 动效体系（`MOTION`，全局单一真源：`src/xytd_cam/ui/tokens.py`）
+| Token | 值 | 语义与用途 |
+| :--- | :--- | :--- |
+| `MOTION.micro` | `100ms` | 自绘悬停色阶、按压拉伸与轻触反馈 |
+| `MOTION.fast` | `135ms` | 退出/收起、侧栏竖条伸展、滚轮阻尼基准 |
+| `MOTION.normal` | `180ms` | 滑块开关、分段键帽、复选框渐绘、横幅展开与画布方向切换 |
+| `MOTION.panel` | `220ms` | 侧栏分组抽屉展开、拖拽松手边缘磁吸 |
+| `MOTION.expressive` | `820ms` | 招牌液体主题揭示动效 |
+| `MOTION.press_scale` / `pop_scale` | `0.96` / `1.06` | 复选框按下微缩与克制阻尼微弹峰值 |
+
+- **全局减动效守则**：所有交互动画统一通过 `motion_duration()` / `is_reduced_motion_enabled()` 响应 Windows「关闭不必要的客户端动画」设置，减动效开启时直达目标态且跳过 `shake_widget` 水平晃动，保留完整静态视觉反馈。
+
 ---
 
 ## 3. 核心交互组件与窗口规范
@@ -85,16 +97,17 @@
    - 所有子功能弹窗与独立工具统一调用 `bring_to_front(widget)` 前台唤醒并自动同步 Windows 10/11 沉浸深/浅标题栏（`apply_win10_window_chrome`）；
    - **仅贴边侧栏（`XYTD_Dock`）顶栏保留图钉置顶按钮**；所有业务模块弹窗（`BaseToolDialog`）与需求采集器（`RecorderWindow`）不再放置冗余的「置顶」按钮。
 2. **自绘轻量交互组件与矢量图标（`src/xytd_cam/ui/base_dialog.py`、`window_utils.py`）**：
-   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边、侧栏图钉激活态实心填充），覆盖侧栏操作键、分组箭头、下拉框及数值微调框箭头；
-   - `LayerSelectRow`：悬停稳不抖动，点击勾选带复选框实体底厚、微缩轻弹与 `QPainterPath` 一笔画渐绘对勾；
-   - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`185ms OutBack` 轻过冲 + 按住/滑动球体横向微拉伸 Squash & Stretch），嵌入无框 `ToggleOptionRow`（支持悬停反馈、Tab/Space 键盘切换、焦点框与禁用灰态）；
-   - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块在无外框柔槽内以 `160ms OutCubic` 减速滑行，到位不回弹，支持连点打断，首次渲染无入场动画。
+   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边、侧栏图钉激活态实心填充），覆盖侧栏操作键、分组箭头、下拉框及数值微调框箭头；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
+   - `LayerSelectRow` 与 `DrillLayerCheckBox`：共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
+   - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
+   - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块按跨越距离自适应时长（单格约 `150ms`、跨多格封顶 `195ms`、折返按剩余距离缩时）减速滑行，文字高亮随滑块同步过渡，到位不回弹，首次渲染无入场动画。
+   - **平滑收展与状态横幅**：`CollapsibleReveal`（双层原生裁剪展开 `180ms OutCubic` + 瞬隐内层快照收起 `135ms OutCubic`）统一承接结果条（`result_card`）、侧栏反馈条与线宽线距原始报告折叠区；`InlineConfirmBar` 平滑撑开；`StatusBanner` 以 `OutCubic` 由顶至底自绘展开并兼容定高布局；滚动容器统一使用单定时器指数阻尼平滑滚轮（`_SmoothScrollFilter`）；
    - 只读属性徽章与行内可点键帽分层：只读层标签、计数徽章无硬边框弱化，行内切换键帽（`inlineChip`）带实体底厚与按下真实下沉反馈；
    - 统一错误弹窗 `BaseToolDialog.show_error()`：自定义护眼卡片弹窗，内置「复制报错」（点击反馈「已复制 ✓」且**不关窗**）与「打开日志目录」（亦不关窗）一键排障按钮。
 3. **贴边侧栏交互（`XYTD_Dock`）与液体主题切换（`src/xytd_cam/ui/liquid_theme.py`）**：
-   - 顶栏带 `3px` 松林绿品牌识别顶边、统一单色矢量图标（含月亮/太阳主题切换键、侧栏图钉）与「退出」前防误触竖分割线；分组卡片（`dockGroup`）与功能项均无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**（展开 `210–285ms OutQuint`、收起 `180–235ms OutQuart`，全程保持原生 ClearType 字体且锁死内层高度零挤压、零快照切换闪烁），并恒定预留透明滚动槽宽防止横向跳动、支持连点打断与折叠记忆；
-   - **Liquid Theme Reveal（液体主题揭示）**：完整保留侧栏顶栏液体换肤动效，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
-   - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），底部状态条无多余外框并支持长文案省略。
+   - 顶栏带 `3px` 松林绿品牌识别顶边、统一单色矢量图标（含月亮/太阳主题切换键、侧栏图钉）与「退出」前防误触竖分割线；分组卡片（`dockGroup`）与功能项均无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；拖拽松手吸附屏幕边缘使用 `220ms OutQuint` 磁吸平滑归位；
+   - **Liquid Theme Reveal（液体主题揭示）**：默认节奏收紧至 `820ms`，采用全顺时针 `Qt.WindingFill` 合并路径稳跑高帧率，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
+   - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），工具启动加载态展示 `12px` 抗锯齿松绿旋转 Spinner，底部 Genesis 状态点仅在离线→在线瞬间触发单次扩散微脉冲（随后静止）。
 4. **快捷键约定**：
    - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/window_effects.py)和[按钮样式](src/xytd_cam/ui/stylesheet_actions.py)。
    - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作、`Esc` 关闭窗口。

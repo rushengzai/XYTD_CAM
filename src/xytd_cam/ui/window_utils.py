@@ -23,8 +23,10 @@ from .vector_icons import (
     _ARROW_CACHE, ensure_qss_arrow_icons,
 )
 from .window_effects import (
-    repolish, _ButtonFocusFilter, _SmoothScrollFilter, install_smooth_scroll, _UnfocusedWheelGuard,
-    install_unfocused_wheel_guard, shake_widget,
+    CollapsibleReveal, _ButtonFocusFilter, _RefreshSpinController, _SmoothScrollFilter,
+    _UnfocusedWheelGuard, install_refresh_spin, install_smooth_scroll,
+    install_unfocused_wheel_guard, is_reduced_motion_enabled, lerp_color, motion_duration,
+    repolish, shake_widget,
 )
 
 

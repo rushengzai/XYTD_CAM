@@ -16,11 +16,11 @@ py -3.8 scripts/check_release.py
 
 查看用例汇总及退出码。[发布检查](../../scripts/check_release.py) 默认还会分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位 [对应测试](../../tests/test_check_release.py)。
 
-## 保存与提交检查
+## 提交检查
 
 2026-12-21 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，最多 500 个物理行，含注释、空行和末行。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。行尾空白、缺少末尾换行、疑似合并冲突标记以及 Python 3.8 编译错误均报错。检查不改写文件。
 
-- [保存监听](../../scripts/lint_watch.py)使用已有 PyQt5。运行 `py -3.8 -B scripts/lint_watch.py start`，本次登录期间在后台检查当前工作树新建或改写的代码文件。保存落盘后弹窗，不阻止写盘。Git 忽略的未跟踪文件不检查。使用 `status` 查询、`stop` 停止。重新登录或修改检查脚本后需重新启动。
+- 仅在 Git 提交时自动运行 lint，错误显示在提交输出中。保存文件时不检查，也不弹窗。
 - [提交钩子](../../.githooks/pre-commit)仅检查本次暂存的新增、修改或改名后代码，读取暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
 - 手动预检用 `py -3.8 scripts/lint.py --staged`，全仓盘点用 `py -3.8 scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
 
@@ -80,7 +80,9 @@ py -3.8 scripts/build_installer.py --target dock
 
 ## 开发调试
 
-2026-12-21 核验开发启动流程。在授权的 Genesis 环境中，已绑定的 F11 和 [dev_dock.cmd](../../scripts/dev_dock.cmd) 共用[侧栏入口](../../src/xytd_cam/app_dock.py)。新开开发版时，独立 Runner 通过 `--dev-src <当前仓库的 src> --self-check` 加载源码并检查工具。已有绑定指向本仓库时无需重绑。再次按 F11 只唤醒已打开的侧栏，更新依赖后请先退出侧栏再启动。
+2026-12-21 核验开发启动流程。在授权的 Genesis 环境中，已绑定的 F11 和 [dev_dock.cmd](../../scripts/dev_dock.cmd) 共用[侧栏入口](../../src/xytd_cam/app_dock.py)。新开开发版时，独立 Runner 通过 `--dev-src <当前仓库的 src> --self-check` 加载源码并检查工具。已有绑定指向本仓库时无需重绑。
+
+再次按 F11 只会唤醒已打开的侧栏。运行期间更新源码或依赖后，首次打开工具可能混用新旧模块，出现 `ImportError: cannot import name`。请先处理好未完成的操作，点击「退出工作台」后再按 F11。退出会清空本次会话的临时进度。若重新启动后仍提示加载失败，请在[应用日志](MAP.md#配置与日志)中查找「导入工具窗体失败」，核对模块路径和缺失名称。
 
 Runner 缺失、自检失败或超时会触发一次[独立构建](../../scripts/build_installer.py)。临时产物通过自检后才替换开发目录中的 EXE 和 `_internal`，保留日志。源码复检通过后打开侧栏。构建或复检失败会停止启动并提示原因，可在仓库根目录运行 `py -3.8 scripts/build_installer.py --target runner` 排查。不会自动安装 Python 依赖，也不会重建 F10 正式套件或自定义路径的 Runner。见[启动与重建测试](../../tests/test_dev_runner.py)。
 

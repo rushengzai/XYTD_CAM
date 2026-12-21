@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from typing import Callable, Dict, Optional, Sequence, Tuple
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from .tokens import COLORS, RADII
+from .tokens import COLORS, MOTION, RADII
+from .window_utils import is_reduced_motion_enabled, motion_duration
 
 from .stretch_edge_paint import _fmt_mm, _StretchEdgePaint
+
+_EDGE_KEYS: Tuple[str, ...] = ("top", "bottom", "left", "right")
 
 
 class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
@@ -33,14 +36,88 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         self._hovered_edge: Optional[str] = None
         self._on_toggle_edge = on_toggle_edge
 
+        # 方向切换平滑插值（0.0 = out 向外扩, 1.0 = in 向内缩）
+        self._dir_t: float = 0.0
+        self._dir_anim = QVariantAnimation(self)
+        self._dir_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._dir_anim.valueChanged.connect(self._on_dir_step)
+
+        # 手动四边悬停高亮平滑强度
+        self._edge_hover_t: Dict[str, float] = {k: 0.0 for k in _EDGE_KEYS}
+        self._hover_anims: Dict[str, QVariantAnimation] = {}
+        for key in _EDGE_KEYS:
+            anim = QVariantAnimation(self)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.valueChanged.connect(lambda val, edge=key: self._on_hover_step(edge, val))
+            self._hover_anims[key] = anim
+
         self.setMouseTracking(True)
         self.setMinimumSize(290, 260)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
+    def _on_dir_step(self, value: object) -> None:
+        self._dir_t = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _on_hover_step(self, edge: str, value: object) -> None:
+        self._edge_hover_t[edge] = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _animate_direction(self, target: float) -> None:
+        target = max(0.0, min(1.0, float(target)))
+        diff = abs(target - self._dir_t)
+        if diff <= 1e-4 and self._dir_anim.state() != QVariantAnimation.Running:
+            self._dir_t = target
+            return
+        self._dir_anim.stop()
+        if not self.isVisible() or is_reduced_motion_enabled():
+            self._dir_t = target
+            return
+        dur = motion_duration(MOTION.normal, ratio=0.85 * max(0.25, diff))
+        if dur <= 0:
+            self._dir_t = target
+            return
+        self._dir_anim.setDuration(dur)
+        self._dir_anim.setStartValue(self._dir_t)
+        self._dir_anim.setEndValue(target)
+        self._dir_anim.start()
+
+    def _set_hovered_edge(self, edge: Optional[str]) -> None:
+        if edge == self._hovered_edge:
+            return
+        self._hovered_edge = edge
+        animate = self.isVisible() and not is_reduced_motion_enabled()
+        for key in _EDGE_KEYS:
+            target = 1.0 if key == edge else 0.0
+            cur = self._edge_hover_t[key]
+            anim = self._hover_anims[key]
+            if abs(target - cur) <= 1e-4 and anim.state() != QVariantAnimation.Running:
+                self._edge_hover_t[key] = target
+                continue
+            anim.stop()
+            dur = motion_duration(MOTION.micro, ratio=max(0.3, abs(target - cur))) if animate else 0
+            if dur <= 0:
+                self._edge_hover_t[key] = target
+            else:
+                anim.setDuration(dur)
+                anim.setStartValue(cur)
+                anim.setEndValue(target)
+                anim.start()
+        self.update()
+
+    def hideEvent(self, event) -> None:
+        self._dir_anim.stop()
+        self._dir_t = 0.0 if self._direction == "out" else 1.0
+        for key, anim in self._hover_anims.items():
+            anim.stop()
+            self._edge_hover_t[key] = 0.0
+        self._hovered_edge = None
+        super().hideEvent(event)
+
     def set_interactive(self, enabled: bool) -> None:
         self._interactive = bool(enabled)
         if not self._interactive:
-            self._hovered_edge = None
+            self._set_hovered_edge(None)
             self.setCursor(Qt.ArrowCursor)
         self.update()
 
@@ -65,8 +142,9 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         self._selected_edges = tuple(selected_edges)
         self._profile_available = bool(profile_available)
         if self._mode != "manual_edges":
-            self._hovered_edge = None
+            self._set_hovered_edge(None)
             self.setCursor(Qt.ArrowCursor)
+        self._animate_direction(0.0 if direction == "out" else 1.0)
         self.setToolTip(self.formula_text())
         self.update()
 
@@ -130,16 +208,12 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         hit = self._hit_edge(QPointF(event.pos()))
-        if hit != self._hovered_edge:
-            self._hovered_edge = hit
-            self.update()
+        self._set_hovered_edge(hit)
         self.setCursor(Qt.PointingHandCursor if hit is not None else Qt.ArrowCursor)
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._hovered_edge is not None:
-            self._hovered_edge = None
-            self.update()
+        self._set_hovered_edge(None)
         self.setCursor(Qt.ArrowCursor)
         super().leaveEvent(event)
 

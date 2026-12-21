@@ -8,15 +8,13 @@
 - 可独立复用：调用方只需传入任意 QWidget 与 apply_theme_fn 即可单独使用液体动画，不绑定 XYTD 业务。
 
 静态快照说明：
-- 揭示层在约 1.15s 动画期间使用前后两帧高分屏 QPixmap 快照，不逐帧重绘实时视频、OpenGL/WebGL 等动态画面；
+- 揭示层在约 0.82s 动画期间使用前后两帧高分屏 QPixmap 快照，不逐帧重绘实时视频、OpenGL/WebGL 等动态画面；
   动画结束或发生缩放/滚动时立即提交最终主题并移除遮罩层，恢复实时交互。
 """
 
 from __future__ import annotations
 
-import ctypes
 import math
-import sys
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -39,28 +37,7 @@ from .liquid_geometry import (
     _clamp, _DETACHED_SPECS, LiquidDroplet, LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig,
     _smoothstep, _SPLASH_SPECS, ThemeMode,
 )
-
-
-_SPI_GETCLIENTAREAANIMATION = 0x1042
-
-
-def is_reduced_motion_enabled() -> bool:
-    """读取操作系统“关闭不必要的客户端动画”偏好（Windows 7/10/11 原生兼容）。"""
-    if sys.platform != "win32":
-        return False
-    try:
-        enabled = ctypes.c_int(1)
-        ok = ctypes.windll.user32.SystemParametersInfoW(
-            _SPI_GETCLIENTAREAANIMATION,
-            0,
-            ctypes.byref(enabled),
-            0,
-        )
-        if ok:
-            return enabled.value == 0
-    except Exception:
-        pass
-    return False
+from .window_effects import is_reduced_motion_enabled
 
 
 class _LiquidRevealOverlay(QWidget):

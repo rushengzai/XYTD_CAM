@@ -12,8 +12,8 @@ from PyQt5.QtWidgets import (
 
 from .export_widgets import open_in_explorer
 from .liquid_theme import is_reduced_motion_enabled
-from .tokens import COLORS, RADII, SPACING
-from .window_utils import load_logo_pixmap, make_vector_icon
+from .tokens import COLORS, MOTION, RADII, SPACING
+from .window_utils import CollapsibleReveal, install_refresh_spin, load_logo_pixmap, make_vector_icon
 
 
 class _HeaderCard(QFrame):
@@ -163,17 +163,31 @@ class _ContentHeight(QObject):
         self._minimum_only = minimum_only
         window.installEventFilter(self)
 
+    def sync(self, window: QWidget) -> None:
+        layout = window.layout()
+        if layout is None:
+            return
+        required = max(self._floor, layout.minimumSize().height())
+        if not self._minimum_only:
+            height = layout.totalHeightForWidth(window.width())
+            required = max(required, height if height >= 0 else layout.sizeHint().height())
+        reveal = getattr(window, "_result_reveal", None)
+        if isinstance(reveal, CollapsibleReveal) and reveal.parentWidget() is window and reveal.isVisible():
+            cur_h = reveal.height()
+            if reveal.is_revealed():
+                target_h = max(cur_h, reveal._full_h)
+                required += max(0, target_h - cur_h)
+            else:
+                spacing = max(0, layout.spacing())
+                required = max(self._floor, required - cur_h - spacing)
+        if required != window.minimumHeight():
+            window.setMinimumHeight(required)
+
     def eventFilter(self, window, event) -> bool:
         if event.type() == QEvent.LayoutRequest or (
             event.type() == QEvent.Resize and event.size().width() != event.oldSize().width()
         ):
-            layout = window.layout()
-            required = max(self._floor, layout.minimumSize().height())
-            if not self._minimum_only:
-                height = layout.totalHeightForWidth(window.width())
-                required = max(required, height if height >= 0 else layout.sizeHint().height())
-            if required != window.minimumHeight():
-                window.setMinimumHeight(required)
+            self.sync(window)
         return False
 
 
@@ -285,6 +299,7 @@ class _DialogLayout:
             self.btn_refresh.setCursor(QCursor(Qt.PointingHandCursor))
             self.btn_refresh.setToolTip("从 Genesis 重新读取最新工单、图层与选区状态")
             self.btn_refresh.clicked.connect(on_refresh)
+            install_refresh_spin(self.btn_refresh, icon_name="refresh", size=13)
             heading.addWidget(self.btn_refresh, 0, Qt.AlignVCenter)
 
         return card, step_combo
@@ -314,7 +329,7 @@ class _DialogLayout:
         finally:
             step_combo.blockSignals(False)
 
-    def _build_result_banner(self) -> QFrame:
+    def _build_result_banner(self) -> CollapsibleReveal:
         self.result_card = QFrame(self)
         self.result_card.setProperty("resultBanner", True)
         self.result_card.setVisible(False)
@@ -331,16 +346,57 @@ class _DialogLayout:
         self.btn_open_result.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_open_result.clicked.connect(lambda: open_in_explorer(self._last_result_path))
         row.addWidget(self.btn_open_result)
-        return self.result_card
+
+        self._result_reveal = CollapsibleReveal(
+            self.result_card,
+            self,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        # 避免父容器无选择器内联样式级联覆盖 result_card 的应用级 QSS 成功底色
+        self._result_reveal.setStyleSheet("")
+        self._result_reveal.setAutoFillBackground(False)
+        return self._result_reveal
 
     def show_result_banner(self, text: str, open_path: str) -> None:
         self._last_result_path = open_path
+        if hasattr(self, "result_card"):
+            # 若调用方此前锁定过 result_card 固定高度（如定高紧凑窗），重显前先释放以重新量算换行高度
+            if self.result_card.minimumHeight() > 0 and self.result_card.minimumHeight() == self.result_card.maximumHeight():
+                self.result_card.setMinimumHeight(0)
+                self.result_card.setMaximumHeight(16777215)
         self.result_text.setText(text)
-        self.result_card.setVisible(True)
+        reveal = getattr(self, "_result_reveal", None)
+        if isinstance(reveal, CollapsibleReveal):
+            if reveal.is_revealed():
+                reveal.sync_height()
+            else:
+                reveal.set_revealed(True)
+        elif hasattr(self, "result_card"):
+            self.result_card.setVisible(True)
+        content_height = getattr(self, "_content_height", None)
+        if isinstance(content_height, _ContentHeight):
+            content_height.sync(self)
 
     def hide_result_banner(self) -> None:
-        if hasattr(self, "result_card"):
+        reveal = getattr(self, "_result_reveal", None)
+        if isinstance(reveal, CollapsibleReveal):
+            externally_pinned = (
+                hasattr(self, "result_card")
+                and self.result_card.minimumHeight() > 0
+                and self.result_card.minimumHeight() == self.result_card.maximumHeight()
+            )
+            if externally_pinned:
+                self.result_card.setMinimumHeight(0)
+                self.result_card.setMaximumHeight(16777215)
+                reveal.set_revealed(False, animate=False)
+            else:
+                reveal.set_revealed(False)
+        elif hasattr(self, "result_card"):
             self.result_card.setVisible(False)
+        content_height = getattr(self, "_content_height", None)
+        if isinstance(content_height, _ContentHeight):
+            content_height.sync(self)
 
 
     def _build_footer(

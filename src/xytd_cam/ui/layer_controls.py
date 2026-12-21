@@ -9,10 +9,12 @@ from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnima
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPushButton, QToolTip, QVBoxLayout, QWidget,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
-from .tokens import COLORS, RADII, SPACING
+from .dialog_prompts import _HelpBadge, make_help_badge
+from .tokens import COLORS, MOTION, RADII, SPACING
+from .window_effects import lerp_color, motion_duration
 from .window_utils import install_smooth_scroll, render_vector_pixmap
 
 
@@ -72,60 +74,72 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
     return box
 
 
-class _HelpBadge(QLabel):
-    """视觉 18x18、可触发热区 26x26 的口径提示徽标：悬停可看，左键点击即时弹出说明。"""
+def paint_animated_checkbox(
+    painter: QPainter,
+    cx: float,
+    cy: float,
+    *,
+    progress: float,
+    pop_t: float,
+    press_t: float,
+    hovered: bool = False,
+    enabled: bool = True,
+    check_color: str = "#FFFFFF",
+) -> None:
+    """共享自绘复选框：统一实体底厚、按下平滑微缩、克制阻尼轻弹与一笔画渐绘对勾。"""
+    t = max(0.0, min(1.0, float(progress)))
+    p_pop = max(0.0, min(1.0, float(pop_t)))
+    p_press = max(0.0, min(1.0, float(press_t)))
 
-    def __init__(self, tooltip: str, parent: Optional[QWidget] = None) -> None:
-        super().__init__("?", parent)
-        self._hovered = False
-        self.setFixedSize(26, 26)
-        self.setAlignment(Qt.AlignCenter)
-        self.setProperty("badge", "help")
-        self.setStyleSheet("background: transparent; border: none;")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setToolTip(tooltip)
+    press_factor = 1.0 - (1.0 - MOTION.press_scale) * p_press
+    pop_factor = 1.0 + (MOTION.pop_scale - 1.0) * math.sin(math.pi * p_pop) * (1.0 - 0.45 * p_pop)
+    side = 17.0 * press_factor * pop_factor
+    box = QRectF(cx - side / 2.0, cy - side / 2.0, side, side)
 
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
+    ledge_off = COLORS.key_ledge if enabled else COLORS.border
+    ledge_on = COLORS.brand_ledge if enabled else COLORS.brand_disabled
+    fill_off = COLORS.bg_surface if enabled else COLORS.bg_subtle
+    fill_on = (COLORS.brand_hover if hovered else COLORS.brand_primary) if enabled else COLORS.brand_disabled
+    border_off = (
+        (COLORS.brand_primary if hovered else COLORS.border_strong)
+        if enabled
+        else (COLORS.border_strong if hovered else COLORS.border)
+    )
+    border_on = (COLORS.brand_hover if hovered else COLORS.brand_primary) if enabled else COLORS.brand_disabled
 
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.update()
-        super().leaveEvent(event)
+    ledge_color = lerp_color(ledge_off, ledge_on, t)
+    fill_color = lerp_color(fill_off, fill_on, t)
+    border_color = lerp_color(border_off, border_on, t)
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            tip = self.toolTip()
-            if tip:
-                QToolTip.showText(event.globalPos(), tip, self)
-            event.accept()
-            return
-        super().mousePressEvent(event)
+    # 实体键帽微底厚
+    ledge = QRectF(box.x(), box.y() + 1.5, box.width(), box.height())
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(ledge_color)
+    painter.drawRoundedRect(ledge, float(RADII.badge), float(RADII.badge))
 
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        radius = 9.0
-        bg = COLORS.bg_selected if self._hovered else COLORS.bg_subtle
-        fg = COLORS.brand_fg if self._hovered else COLORS.text_muted
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(bg))
-        painter.drawEllipse(QPointF(cx, cy), radius, radius)
-        font = self.font()
-        font.setPixelSize(11)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor(fg))
-        painter.drawText(QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0), Qt.AlignCenter, "?")
-        painter.end()
+    border_w = 1.2 if (hovered and t < 0.5) else 1.0
+    painter.setPen(QPen(border_color, border_w))
+    painter.setBrush(fill_color)
+    painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
 
-
-def make_help_badge(tooltip: str, parent: Optional[QWidget] = None) -> QLabel:
-    """创建统一的 26x26 热区（18x18 视觉圆）口径提示徽标，支持悬停与点击即显。"""
-    return _HelpBadge(tooltip, parent)
+    if t > 0.02:
+        # 一笔画渐绘对勾（两段折线按进度插值，零位图闪烁）
+        p0 = QPointF(box.x() + box.width() * 0.24, box.y() + box.height() * 0.53)
+        p1 = QPointF(box.x() + box.width() * 0.43, box.y() + box.height() * 0.72)
+        p2 = QPointF(box.x() + box.width() * 0.77, box.y() + box.height() * 0.31)
+        path = QPainterPath(p0)
+        split = 0.38
+        if t <= split:
+            u = t / split
+            path.lineTo(QPointF(p0.x() + (p1.x() - p0.x()) * u, p0.y() + (p1.y() - p0.y()) * u))
+        else:
+            u = (t - split) / (1.0 - split)
+            path.lineTo(p1)
+            path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u))
+        pen = QPen(QColor(check_color), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
 
 
 def style_checkbox_badge(box: QLabel, checked: bool) -> None:
@@ -145,16 +159,9 @@ def style_checkbox_badge(box: QLabel, checked: bool) -> None:
         )
 
 
-def make_layer_type_badge(
-    layer_type: str,
-    parent: Optional[QWidget] = None,
-    *,
-    layer_name: str = "",
-) -> Optional[QLabel]:
+def make_layer_type_badge(layer_type: str, parent: Optional[QWidget] = None, *, layer_name: str = "") -> Optional[QLabel]:
     """返回层类型胶囊标签；优先按厂内标准层名精准映射，未命中时回退至矩阵类型。"""
-    info = LAYER_NAME_BADGES.get((layer_name or "").strip().lower())
-    if info is None:
-        info = LAYER_TYPE_BADGES.get((layer_type or "").strip().lower())
+    info = LAYER_NAME_BADGES.get((layer_name or "").strip().lower()) or LAYER_TYPE_BADGES.get((layer_type or "").strip().lower())
     if info is None:
         return None
     label = QLabel(info[0], parent)
@@ -162,15 +169,7 @@ def make_layer_type_badge(
     return label
 
 
-def make_scale_spin(
-    parent: Optional[QWidget],
-    *,
-    low: float = 0.9,
-    high: float = 1.1,
-    step: float = 0.0001,
-    decimals: int = 4,
-    default: float = 1.0,
-) -> QDoubleSpinBox:
+def make_scale_spin(parent: Optional[QWidget], *, low: float = 0.9, high: float = 1.1, step: float = 0.0001, decimals: int = 4, default: float = 1.0) -> QDoubleSpinBox:
     """创建统一精度与样式的浮点微调框。"""
     spin = QDoubleSpinBox(parent)
     spin.setDecimals(decimals)
@@ -322,19 +321,29 @@ class LayerSelectRow(QFrame):
         self._pressed = False
         self._check_progress = 1.0 if self._checked else 0.0
         self._pop_t = 0.0
+        self._hover_t = 0.0
+        self._press_t = 0.0
         self.setObjectName(object_name)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setMinimumHeight(32)
 
         self._check_anim = QVariantAnimation(self)
-        self._check_anim.setDuration(190)
+        self._check_anim.setDuration(MOTION.normal)
         self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._check_anim.valueChanged.connect(self._on_check_step)
 
         self._pop_anim = QVariantAnimation(self)
-        self._pop_anim.setDuration(220)
+        self._pop_anim.setDuration(MOTION.panel)
         self._pop_anim.setEasingCurve(QEasingCurve.OutQuad)
         self._pop_anim.valueChanged.connect(self._on_pop_step)
+
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_step)
+
+        self._press_anim = QVariantAnimation(self)
+        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._press_anim.valueChanged.connect(self._on_press_step)
 
         row = QHBoxLayout(self)
         # 8px 左边距 + 3px 指示条 + 8px 间距 + 18px 复选框 + 8px 间距 = 45px，与原 QSS 行几何一致
@@ -353,25 +362,60 @@ class LayerSelectRow(QFrame):
         self._pop_t = float(value)
         self.update()
 
+    def _on_hover_step(self, value: object) -> None:
+        self._hover_t = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _on_press_step(self, value: object) -> None:
+        self._press_t = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def _start_scalar_anim(self, anim: QVariantAnimation, attr: str, target: float, base_ms: int, ratio_scale: float = 1.0) -> None:
+        anim.stop()
+        cur = float(getattr(self, attr))
+        dist = abs(target - cur)
+        dur = motion_duration(base_ms, ratio=ratio_scale * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
+        if dur > 0:
+            anim.setDuration(dur)
+            anim.setStartValue(cur)
+            anim.setEndValue(target)
+            anim.start()
+        else:
+            setattr(self, attr, target)
+            self.update()
+
+    def _animate_hover(self, hovered: bool) -> None:
+        self._start_scalar_anim(self._hover_anim, "_hover_t", 1.0 if hovered else 0.0, MOTION.micro)
+
+    def _animate_press(self, pressed: bool) -> None:
+        self._start_scalar_anim(self._press_anim, "_press_t", 1.0 if (pressed and self.isEnabled()) else 0.0, MOTION.micro, 0.8)
+
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
-        if self._checked != checked:
-            self._checked = checked
-            target = 1.0 if checked else 0.0
-            self._check_anim.stop()
-            if self.isVisible():
-                self._check_anim.setStartValue(self._check_progress)
-                self._check_anim.setEndValue(target)
-                self._check_anim.start()
-                if checked:
-                    self._pop_anim.stop()
-                    self._pop_anim.setStartValue(0.0)
-                    self._pop_anim.setEndValue(1.0)
-                    self._pop_anim.start()
-            else:
-                self._check_progress = target
+        if self._checked == checked:
+            return
+        self._checked = checked
+        target = 1.0 if checked else 0.0
+        self._check_anim.stop()
+        self._pop_anim.stop()
+        dur = motion_duration(MOTION.normal, ratio=abs(target - self._check_progress), min_ms=70) if self.isVisible() else 0
+        if dur > 0:
+            self._check_anim.setDuration(dur)
+            self._check_anim.setStartValue(self._check_progress)
+            self._check_anim.setEndValue(target)
+            self._check_anim.start()
+            pop_dur = motion_duration(MOTION.panel, ratio=1.0, min_ms=100) if checked else 0
+            if pop_dur > 0:
+                self._pop_anim.setDuration(pop_dur)
+                self._pop_anim.setStartValue(0.0)
+                self._pop_anim.setEndValue(1.0)
+                self._pop_anim.start()
+            elif checked:
                 self._pop_t = 0.0
-            self._refresh()
+        else:
+            self._check_progress = target
+            self._pop_t = 0.0
+        self._refresh()
 
     def is_checked(self) -> bool:
         return self._checked
@@ -384,72 +428,47 @@ class LayerSelectRow(QFrame):
         painter.setRenderHint(QPainter.Antialiasing, True)
         h = float(self.height())
         t = max(0.0, min(1.0, self._check_progress))
+        ht = max(0.0, min(1.0, self._hover_t))
 
-        if self._checked or self._hovered or t > 0.01:
+        if t > 0.01 or ht > 0.01:
+            bg_clear = QColor(COLORS.bg_hover)
+            bg_clear.setAlpha(0)
+            hover_bg = lerp_color(bg_clear, COLORS.bg_hover, ht)
+            row_bg = lerp_color(hover_bg, COLORS.bg_selected, t)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.bg_selected if self._checked else COLORS.bg_hover))
-            painter.drawRoundedRect(
-                QRectF(0.0, 0.0, float(self.width()), h),
-                float(RADII.badge),
-                float(RADII.badge),
-            )
+            painter.setBrush(row_bg)
+            painter.drawRoundedRect(QRectF(0.0, 0.0, float(self.width()), h), float(RADII.badge), float(RADII.badge))
             full_h = min(20.0, max(12.0, h - 10.0))
-            bar_h = max(10.0, full_h * (0.62 + 0.38 * t)) if (self._hovered or t > 0.01) else 0.0
+            bar_weight = max(t, ht)
+            bar_h = full_h * (0.62 * ht + (1.0 - 0.62 * ht) * t)
             if bar_h > 0.5:
-                painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.border_brand))
+                bar_color = lerp_color(COLORS.border_brand, COLORS.brand_primary, t)
+                bar_color.setAlpha(int(round(bar_color.alpha() * min(1.0, bar_weight * 1.35))))
+                painter.setBrush(bar_color)
                 painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
 
-        scale = 0.94 if self._pressed else (1.0 + 0.12 * math.sin(math.pi * self._pop_t) if self._pop_t > 0.0 else 1.0)
-        cx = 28.0
-        cy = h / 2.0
-        side = 17.0 * scale
-        box = QRectF(cx - side / 2.0, cy - side / 2.0, side, side)
-
-        # 实体键帽微底厚
-        ledge = QRectF(box.x(), box.y() + 1.5, box.width(), box.height())
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(COLORS.brand_ledge if self._checked else COLORS.key_ledge))
-        painter.drawRoundedRect(ledge, float(RADII.badge), float(RADII.badge))
-
-        painter.setPen(QPen(QColor(COLORS.brand_primary if self._checked else COLORS.border_strong), 1.0))
-        painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.bg_surface))
-        painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
-
-        if t > 0.02:
-            # 一笔画渐绘对勾（两段折线按进度插值，零位图闪烁）
-            p0 = QPointF(box.x() + box.width() * 0.24, box.y() + box.height() * 0.53)
-            p1 = QPointF(box.x() + box.width() * 0.43, box.y() + box.height() * 0.72)
-            p2 = QPointF(box.x() + box.width() * 0.77, box.y() + box.height() * 0.31)
-            path = QPainterPath(p0)
-            split = 0.38
-            if t <= split:
-                u = t / split
-                path.lineTo(QPointF(p0.x() + (p1.x() - p0.x()) * u, p0.y() + (p1.y() - p0.y()) * u))
-            else:
-                u = (t - split) / (1.0 - split)
-                path.lineTo(p1)
-                path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u))
-            pen = QPen(QColor("#FFFFFF"), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            painter.setPen(pen)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPath(path)
+        paint_animated_checkbox(
+            painter, 28.0, h / 2.0, progress=self._check_progress, pop_t=self._pop_t,
+            press_t=self._press_t, hovered=self._hovered, enabled=self.isEnabled(), check_color="#FFFFFF",
+        )
         painter.end()
 
     def enterEvent(self, event) -> None:
         self._hovered = True
-        self.update()
+        self._animate_hover(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
         self._pressed = False
-        self.update()
+        self._animate_hover(False)
+        self._animate_press(False)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.isEnabled():
             self._pressed = True
-            self.update()
+            self._animate_press(True)
             event.accept()
             return
         super().mousePressEvent(event)
@@ -458,7 +477,7 @@ class LayerSelectRow(QFrame):
         if self._pressed:
             was_pressed = True
             self._pressed = False
-            self.update()
+            self._animate_press(False)
             if was_pressed and event.button() == Qt.LeftButton and self.isEnabled() and self.rect().contains(event.pos()):
                 self._on_click(self.name)
                 event.accept()

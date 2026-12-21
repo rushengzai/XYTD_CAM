@@ -177,10 +177,24 @@ class Fonts:
     small_size: int = 12
 
 
+@dataclass(frozen=True)
+class Motion:
+    """全局动效时长与形变令牌（单一真源，毫秒）。"""
+
+    micro: int = 100       # 自绘悬停色阶、按压缩放
+    fast: int = 135        # 退出收起、侧栏竖条、滚轮阻尼
+    normal: int = 180      # 开关、分段滑块、复选框渐绘、横幅展开
+    panel: int = 220       # 分组抽屉展开、边缘磁吸、单次上线脉冲
+    expressive: int = 820  # 液体主题揭示招牌动效
+    press_scale: float = 0.96
+    pop_scale: float = 1.06
+
+
 COLORS = _ActiveColorsProxy()
 RADII = Radii()
 SPACING = Spacing()
 FONTS = Fonts()
+MOTION = Motion()
 
 BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import threading
 from typing import Optional
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt
 from PyQt5.QtGui import QFontMetrics
 from PyQt5.QtWidgets import QApplication, QFrame
 from .contracts import GenesisConnectionStatus
-from .tokens import COLORS, FONTS, RADII
+from .dock_controls import _StatusDot
+from .tokens import COLORS, FONTS, MOTION, RADII
+from .window_effects import motion_duration
 from .window_utils import make_vector_icon
 
 
@@ -21,14 +23,23 @@ _EDGE_MARGIN = 10
 
 class _DockStatus:
     def _hide_feedback(self) -> None:
-        self.feedback_label.setVisible(False)
+        if hasattr(self, "_feedback_reveal"):
+            self._feedback_reveal.set_revealed(False)
+        else:
+            self.feedback_label.setVisible(False)
 
     def _show_feedback(self, text: str, is_error: bool, auto_hide_ms: int = 0) -> None:
         self._feedback_timer.stop()
         self._feedback_is_error = bool(is_error)
         self._refresh_feedback_style()
         self.feedback_label.setText(text)
-        self.feedback_label.setVisible(True)
+        if hasattr(self, "_feedback_reveal"):
+            was_revealed = self._feedback_reveal.is_revealed()
+            self._feedback_reveal.set_revealed(True)
+            if was_revealed:
+                self._feedback_reveal.sync_height()
+        else:
+            self.feedback_label.setVisible(True)
         if not self._feedback_is_error and auto_hide_ms > 0:
             self._feedback_timer.start(int(auto_hide_ms))
 
@@ -51,8 +62,14 @@ class _DockStatus:
         threading.Thread(target=worker, daemon=True).start()
 
     def _apply_connection_status(self, status: GenesisConnectionStatus) -> None:
-        self._last_connected = bool(status.connected)
+        was_connected = self._last_connected
+        is_connected = bool(status.connected)
+        self._last_connected = is_connected
         self._refresh_status_card_style()
+        if not was_connected and is_connected and hasattr(self.status_dot, "trigger_pulse"):
+            self.status_dot.trigger_pulse()
+        elif not is_connected and hasattr(self.status_dot, "stop_pulse"):
+            self.status_dot.stop_pulse()
         self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
         self._update_elided_status_text()
         self.status_text.setToolTip(status.session_id or self._raw_status_text)
@@ -75,7 +92,10 @@ class _DockStatus:
 
     def _set_dot_color(self, color: str) -> None:
         css = f"background-color: {color}; border-radius: 4px;"
-        self.status_dot.setStyleSheet(css)
+        if isinstance(self.status_dot, _StatusDot):
+            self.status_dot.set_color(color)
+        else:
+            self.status_dot.setStyleSheet(css)
         if hasattr(self, "collapsed_dot"):
             self.collapsed_dot.setStyleSheet(css)
 
@@ -100,7 +120,13 @@ class _DockStatus:
             return saved
         return QApplication.primaryScreen()
 
-    def _apply_geometry(self) -> None:
+    def _stop_snap_animation(self) -> None:
+        anim = getattr(self, "_snap_anim", None)
+        if anim is not None:
+            anim.stop()
+
+    def _apply_geometry(self, *, animate: bool = False) -> None:
+        self._stop_snap_animation()
         screen = self._target_screen(prefer_saved=not self._geometry_initialized)
         if screen is None:
             return
@@ -119,7 +145,22 @@ class _DockStatus:
                 x = geo.x() + geo.width() - width - _EDGE_MARGIN
         self.setMinimumWidth(width)
         self.setMaximumWidth(width)
-        self.setGeometry(x, y, width, height)
+        dur = motion_duration(MOTION.panel) if (animate and self.isVisible() and not self._collapsed) else 0
+        target_pos = QPoint(x, y)
+        if dur > 0 and self.pos() != target_pos:
+            if self.width() != width or self.height() != height:
+                self.resize(width, height)
+            anim = getattr(self, "_snap_anim", None)
+            if anim is None:
+                anim = QPropertyAnimation(self, b"pos", self)
+                anim.setEasingCurve(QEasingCurve.OutQuint)
+                self._snap_anim = anim
+            anim.setDuration(dur)
+            anim.setStartValue(self.pos())
+            anim.setEndValue(target_pos)
+            anim.start()
+        else:
+            self.setGeometry(x, y, width, height)
         self._geometry_initialized = True
         if not self._dock_screen and hasattr(screen, "name") and screen.name():
             self._dock_screen = screen.name().strip() or None

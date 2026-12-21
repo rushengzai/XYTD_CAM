@@ -10,10 +10,16 @@ from PyQt5.QtWidgets import (
 )
 from .contracts import DockToolItem
 from .liquid_theme import get_theme_manager
-from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, RADII, SPACING, THEME_DARK
-from .window_utils import install_smooth_scroll, load_logo_pixmap, make_vector_icon
+from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
+from .window_utils import (
+    CollapsibleReveal,
+    install_refresh_spin,
+    install_smooth_scroll,
+    load_logo_pixmap,
+    make_vector_icon,
+)
 
-from .dock_controls import _ChevronIcon, _ToolCardButton
+from .dock_controls import _ChevronIcon, _StatusDot, _ToolCardButton
 
 
 class _DockLayout:
@@ -122,8 +128,13 @@ class _DockLayout:
         # 4. 轻量操作反馈条（仅在触发/报错时提示）
         self.feedback_label = QLabel("", panel)
         self.feedback_label.setWordWrap(True)
-        self.feedback_label.setVisible(False)
-        layout.addWidget(self.feedback_label)
+        self._feedback_reveal = CollapsibleReveal(
+            self.feedback_label,
+            panel,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        layout.addWidget(self._feedback_reveal)
 
         # 5. 底部 Genesis 连接状态条
         self.status_card = QFrame(panel)
@@ -132,9 +143,8 @@ class _DockLayout:
         st_layout.setContentsMargins(10, 7, 10, 7)
         st_layout.setSpacing(6)
 
-        self.status_dot = QLabel(self.status_card)
-        self.status_dot.setFixedSize(8, 8)
-        st_layout.addWidget(self.status_dot)
+        self.status_dot = _StatusDot(self.status_card)
+        st_layout.addWidget(self.status_dot, 0, Qt.AlignVCenter)
 
         self.status_text = QLabel("检测连接中…", self.status_card)
         self.status_text.setProperty("role", "secondary")
@@ -146,6 +156,7 @@ class _DockLayout:
         st_layout.addWidget(self.btn_settings)
 
         self.btn_refresh = self._make_icon_btn("refresh", "重新检测 Genesis 连接")
+        install_refresh_spin(self.btn_refresh, icon_name="refresh", size=14)
         self.btn_refresh.clicked.connect(self._refresh_connection_async)
         st_layout.addWidget(self.btn_refresh)
 

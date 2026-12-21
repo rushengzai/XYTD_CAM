@@ -257,6 +257,28 @@ class DockUxTests(unittest.TestCase):
         hidden_btn.set_keyboard_active(False)
         self.assertEqual(hidden_btn._accent_bar.height(), 14)
 
+    def test_drill_window_import_failure_reports_restart_and_allows_retry(self) -> None:
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        tool = dock._tools_by_id["drill_resize"]
+        dock._loading_tools.add(tool.tool_id)
+        error = ImportError("cannot import name 'paint_animated_checkbox' from 'xytd_cam.ui.layer_controls'")
+        with mock.patch.object(DockWindow, "_window_factory", side_effect=error), self.assertLogs(
+            "xytd_cam.ui.dock_window", level="ERROR"
+        ) as logs:
+            dock._on_tool_ready((tool.tool_id, object(), object(), None))
+
+        self.assertIs(logs.records[0].exc_info[1], error)
+        self.assertNotIn(tool.tool_id, dock._loading_tools)
+        self.assertNotIn(tool.tool_id, dock._open_windows)
+        self.assertTrue(dock._feedback_is_error)
+        self.assertIn(tool.name, dock.feedback_label.text())
+        self.assertIn("退出工作台", dock.feedback_label.text())
+
+        dock._on_click_tool(tool)
+        self.assertTrue(dock.wait_for_launches())
+        self.assertIn(tool.tool_id, dock._open_windows)
+        self.assertFalse(dock._feedback_is_error)
+
     def test_tool_runtime_state_lifecycle_planned_badge_and_dual_theme(self) -> None:
         gate_a = threading.Event()
         gate_b = threading.Event()

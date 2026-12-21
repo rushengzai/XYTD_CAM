@@ -8,6 +8,8 @@ from typing import List, Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QPainterPath
 
+from .tokens import MOTION
+
 
 ThemeMode = str
 
@@ -58,7 +60,7 @@ class LiquidFrameState:
 class LiquidRevealConfig:
     """液体主题揭示可配置参数。"""
 
-    duration_ms: int = 1150
+    duration_ms: int = MOTION.expressive
     fps: int = 60
     reduced_motion: Optional[bool] = None
     edge_highlight: bool = True
@@ -312,7 +314,7 @@ class LiquidGeometryEngine:
 
     @staticmethod
     def build_clip_path(state: LiquidFrameState) -> QPainterPath:
-        """将液柱、分离液滴、飞溅水花与波浪液池做真正几何并集（united），杜绝重叠反色空洞。"""
+        """以统一顺时针绕序 + Qt.WindingFill 高性能合并液池、液柱、水花与液滴，重叠零反色空洞。"""
         path = QPainterPath()
         path.setFillRule(Qt.WindingFill)
 
@@ -320,7 +322,7 @@ class LiquidGeometryEngine:
             path.addRect(QRectF(0.0, 0.0, state.width, state.height))
             return path
 
-        # 1. 底部积聚与持续起伏波浪液面
+        # 1. 底部积聚与持续起伏波浪液面（顺时针 CW：左下 -> 左上 -> 右上 -> 右下）
         if len(state.wave_points) >= 2:
             wave_p = QPainterPath()
             pts = state.wave_points
@@ -333,51 +335,65 @@ class LiquidGeometryEngine:
             wave_p.lineTo(pts[-1][0], pts[-1][1])
             wave_p.lineTo(state.width, state.height + 6.0)
             wave_p.closeSubpath()
-            path = wave_p if path.isEmpty() else path.united(wave_p)
+            path.addPath(wave_p)
 
-        # 2. 细长摆动液柱闭合轮廓（顶部圆润微拱 + 前端垂坠水滴）
+        # 2. 细长摆动液柱闭合轮廓（顺时针 CW：右侧向下 -> 底部垂坠弧 -> 左侧向上 -> 顶部微拱）
         if len(state.stream_left) >= 2 and len(state.stream_left) == len(state.stream_right):
             stream = QPainterPath()
             left = state.stream_left
             right = state.stream_right
             top_cx = (left[0][0] + right[0][0]) * 0.5
             top_r = max(1.5, abs(right[0][0] - left[0][0]) * 0.5)
-            stream.moveTo(left[0][0], left[0][1])
-            for i in range(1, len(left)):
-                px, py = left[i - 1]
-                cx, cy = left[i]
-                stream.quadTo(px, py, (px + cx) * 0.5, (py + cy) * 0.5)
-            stream.lineTo(left[-1][0], left[-1][1])
             tip_cx = (left[-1][0] + right[-1][0]) * 0.5
             tip_r = max(1.5, abs(right[-1][0] - left[-1][0]) * 0.5)
-            stream.quadTo(tip_cx, left[-1][1] + tip_r * 1.45, right[-1][0], right[-1][1])
-            for i in range(len(right) - 2, -1, -1):
-                px, py = right[i + 1]
-                cx, cy = right[i]
-                stream.quadTo(px, py, (px + cx) * 0.5, (py + cy) * 0.5)
-            stream.lineTo(right[0][0], right[0][1])
-            stream.quadTo(top_cx, right[0][1] - top_r * 0.75, left[0][0], left[0][1])
-            stream.closeSubpath()
-            path = stream if path.isEmpty() else path.united(stream)
 
-        # 3. 贴底飞溅水花弧瓣
+            n = len(right)
+            stream.moveTo(right[0][0], right[0][1])
+            stream.lineTo((right[0][0] + right[1][0]) * 0.5, (right[0][1] + right[1][1]) * 0.5)
+            for i in range(1, n - 1):
+                px, py = right[i]
+                nx, ny = right[i + 1]
+                stream.quadTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5)
+            stream.lineTo(right[-1][0], right[-1][1])
+            stream.quadTo(tip_cx, left[-1][1] + tip_r * 1.45, left[-1][0], left[-1][1])
+            stream.lineTo((left[-2][0] + left[-1][0]) * 0.5, (left[-2][1] + left[-1][1]) * 0.5)
+            for i in range(n - 2, 0, -1):
+                px, py = left[i]
+                nx, ny = left[i - 1]
+                stream.quadTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5)
+            stream.lineTo(left[0][0], left[0][1])
+            stream.quadTo(top_cx, right[0][1] - top_r * 0.75, right[0][0], right[0][1])
+            stream.closeSubpath()
+            path.addPath(stream)
+
+        # 3. 贴底飞溅水花弧瓣（按屏幕有向面积强制统一顺时针 CW）
         for lobe in state.splash_lobes:
             if len(lobe) >= 5:
+                pts5 = lobe[:5]
+                area2 = sum(
+                    pts5[i][0] * pts5[(i + 1) % 5][1] - pts5[(i + 1) % 5][0] * pts5[i][1]
+                    for i in range(5)
+                )
                 lp = QPainterPath()
-                lp.moveTo(lobe[0][0], lobe[0][1])
-                lp.quadTo(lobe[1][0], lobe[1][1], lobe[2][0], lobe[2][1])
-                lp.quadTo(lobe[3][0], lobe[3][1], lobe[4][0], lobe[4][1])
+                if area2 >= 0.0:
+                    lp.moveTo(pts5[0][0], pts5[0][1])
+                    lp.quadTo(pts5[1][0], pts5[1][1], pts5[2][0], pts5[2][1])
+                    lp.quadTo(pts5[3][0], pts5[3][1], pts5[4][0], pts5[4][1])
+                else:
+                    lp.moveTo(pts5[4][0], pts5[4][1])
+                    lp.quadTo(pts5[3][0], pts5[3][1], pts5[2][0], pts5[2][1])
+                    lp.quadTo(pts5[1][0], pts5[1][1], pts5[0][0], pts5[0][1])
                 lp.closeSubpath()
-                path = lp if path.isEmpty() else path.united(lp)
+                path.addPath(lp)
 
-        # 4. 分离液滴与飞溅小液滴
+        # 4. 分离液滴与飞溅小液滴（Qt addEllipse 与屏幕角度递增采样均为顺时针 CW）
         for drop in state.droplets:
             if drop.rx < 0.6 or drop.ry < 0.6:
                 continue
-            dp = QPainterPath()
             if abs(drop.angle_deg) < 1.0:
-                dp.addEllipse(QPointF(drop.x, drop.y), drop.rx, drop.ry)
+                path.addEllipse(QPointF(drop.x, drop.y), drop.rx, drop.ry)
             else:
+                dp = QPainterPath()
                 rad = math.radians(drop.angle_deg)
                 cos_a = math.cos(rad)
                 sin_a = math.sin(rad)
@@ -393,7 +409,7 @@ class LiquidGeometryEngine:
                     else:
                         dp.lineTo(gx, gy)
                 dp.closeSubpath()
-            path = dp if path.isEmpty() else path.united(dp)
+                path.addPath(dp)
 
         return path
 

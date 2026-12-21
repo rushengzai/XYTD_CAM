@@ -9,7 +9,8 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, StatusBanner
-from .tokens import SPACING
+from .tokens import MOTION, SPACING
+from .window_utils import CollapsibleReveal
 
 
 _RULE_TOOLTIP = (
@@ -177,7 +178,7 @@ class _LineCheckLayout:
         self._btn_toggle_detail.clicked.connect(self._toggle_detail)
         layout.addWidget(self._btn_toggle_detail)
 
-        self._detail_box = QFrame(card)
+        self._detail_box = QFrame(body)
         self._detail_box.setProperty("ruleBox", True)
         detail_layout = QVBoxLayout(self._detail_box)
         detail_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
@@ -199,8 +200,16 @@ class _LineCheckLayout:
         self._detail_scroll.setWidget(self.detail_label)
         detail_layout.addWidget(self._detail_scroll)
 
-        self._detail_box.setVisible(False)
-        layout.addWidget(self._detail_box)
+        self._detail_reveal = CollapsibleReveal(
+            self._detail_box,
+            body,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        # 避免父容器无选择器内联样式级联覆盖 _detail_box[ruleBox="true"] 的应用级 QSS 底色
+        self._detail_reveal.setStyleSheet("")
+        self._detail_reveal.setAutoFillBackground(False)
+        layout.addWidget(self._detail_reveal)
         layout.addStretch(1)
         return card
 
@@ -273,15 +282,17 @@ class _LineCheckLayout:
 
     def _toggle_detail(self) -> None:
         self._detail_expanded = not self._detail_expanded
-        self._detail_box.setVisible(self._detail_expanded)
+        self._detail_reveal.set_revealed(self._detail_expanded)
         if self._detail_expanded and self.sender() is self._btn_toggle_detail:
             QTimer.singleShot(0, self._scroll_to_report)
+            QTimer.singleShot(MOTION.normal + 20, self._scroll_to_report)
         self._btn_toggle_detail.setText(
             "收起原始报告摘要 ▴" if self._detail_expanded else "展开原始报告摘要 ▾"
         )
 
     def _scroll_to_report(self) -> None:
-        self._results_scroll.ensureWidgetVisible(self._detail_box)
+        if self._detail_expanded:
+            self._results_scroll.ensureWidgetVisible(self._detail_reveal)
 
     @staticmethod
     def _set_layer_badge(badge: QLabel, layer: str) -> None:

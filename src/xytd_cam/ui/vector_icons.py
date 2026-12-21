@@ -8,9 +8,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QPushButton
 
 from .tokens import COLORS, get_active_theme, get_theme_colors, normalize_theme
 
@@ -250,3 +250,89 @@ def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
         return {}
     _ARROW_CACHE[theme_key] = result
     return result
+
+
+class _RefreshSpinController(QObject):
+    """刷新图标按钮点击 360° 顺滑旋转控制器（遵循减动效与双主题实时配色）。"""
+
+    def __init__(
+        self,
+        button: QPushButton,
+        *,
+        icon_name: str = "refresh",
+        size: int = 13,
+        duration_ms: int = 420,
+    ) -> None:
+        super().__init__(button)
+        self._button = button
+        self._icon_name = icon_name
+        self._size = int(size)
+        self._duration_ms = int(duration_ms)
+        self._angle = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_step)
+        self._anim.finished.connect(self._on_finished)
+        button.clicked.connect(self.trigger_spin)
+
+    def trigger_spin(self) -> None:
+        from .window_effects import is_reduced_motion_enabled
+
+        if not self._button.isVisible() or is_reduced_motion_enabled():
+            return
+        self._anim.stop()
+        self._anim.setDuration(self._duration_ms)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(360.0)
+        self._anim.start()
+
+    def _on_step(self, value: object) -> None:
+        self._angle = float(value)
+        self._apply_rotated_icon(self._angle)
+
+    def _on_finished(self) -> None:
+        self._angle = 0.0
+        self._button.setIcon(
+            make_vector_icon(
+                self._icon_name,
+                size=self._size,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+            )
+        )
+        self._button.setIconSize(QSize(self._size, self._size))
+
+    def _apply_rotated_icon(self, angle: float) -> None:
+        dpr = _screen_dpr()
+        src = render_vector_pixmap(self._icon_name, size=self._size, color=COLORS.brand_fg, dpr=dpr)
+        px = src.width()
+        out = QPixmap(px, px)
+        out.fill(Qt.transparent)
+        out.setDevicePixelRatio(dpr)
+        painter = QPainter(out)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        half = float(self._size) / 2.0
+        painter.translate(half, half)
+        painter.rotate(angle)
+        painter.translate(-half, -half)
+        painter.drawPixmap(0, 0, src)
+        painter.end()
+        self._button.setIcon(QIcon(out))
+        self._button.setIconSize(QSize(self._size, self._size))
+
+
+def install_refresh_spin(
+    button: QPushButton,
+    *,
+    icon_name: str = "refresh",
+    size: int = 13,
+    duration_ms: int = 420,
+) -> _RefreshSpinController:
+    """为任意刷新按钮挂载点击 360° 顺滑旋转动效（幂等）。"""
+    existing = button.property("_xytd_refresh_spin")
+    if isinstance(existing, _RefreshSpinController):
+        return existing
+    ctrl = _RefreshSpinController(button, icon_name=icon_name, size=size, duration_ms=duration_ms)
+    button.setProperty("_xytd_refresh_spin", ctrl)
+    return ctrl

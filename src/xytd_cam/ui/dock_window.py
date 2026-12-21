@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import sys
 import threading
@@ -10,7 +11,9 @@ import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import (
+    QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
+)
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
@@ -74,7 +77,9 @@ from .window_utils import (
 )
 
 from .step_naming_dialog import StepNamingDialog
-from .dock_controls import _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _ToolCardButton
+from .dock_controls import (
+    _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _LoadingSpinnerLabel, _StatusDot, _ToolCardButton,
+)
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
 from .dock_status import _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH
@@ -161,6 +166,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._feedback_timer.timeout.connect(self._hide_feedback)
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
+        self._snap_anim: Optional[QPropertyAnimation] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
         raw_folded = prefs.get("group_collapsed")
         self._group_collapsed: Dict[str, bool] = (
@@ -312,7 +318,13 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
 
         tool = self._tools_by_id.get(tool_id)
         tool_name = tool.name if tool is not None else tool_id
-        factory = self._window_factory(tool_id)
+        try:
+            factory = self._window_factory(tool_id)
+        except ImportError:
+            logging.getLogger(__name__).exception("导入工具窗体失败：%s", tool_id)
+            message = f"「{tool_name}」加载失败。请退出工作台后重新启动，若仍失败请查看日志。"
+            self._on_launch_finished(DockLaunchResult(False, tool_id, message))
+            return
         if factory is None:
             self._on_launch_finished(DockLaunchResult(False, tool_id, f"未注册工具窗体：{tool_id}"))
             return
@@ -394,6 +406,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
 
     def closeEvent(self, event) -> None:
         self._closed = True
+        self._stop_snap_animation()
         if hasattr(self, "_poll_timer"):
             self._poll_timer.stop()
         if hasattr(self, "_feedback_timer"):
@@ -429,6 +442,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                 event.accept()
                 return
             if self.drag_bar.geometry().contains(event.pos()):
+                self._stop_snap_animation()
                 self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
                 event.accept()
                 return
@@ -452,7 +466,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                 screen_name = screen.name().strip() if hasattr(screen, "name") and screen.name() else ""
                 self._dock_screen = screen_name or None
                 self._persist_prefs()
-                self._apply_geometry()
+                self._apply_geometry(animate=True)
             event.accept()
             return
         super().mouseReleaseEvent(event)
