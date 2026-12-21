@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -10,14 +11,27 @@ from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, patch
 
 from xytd_cam import app_installer
+from xytd_cam.core.access_code import INSTALL_INTEGRITY_KEY, is_verified_upgrade
 from xytd_cam.core.step_naming import PRESET_CUSTOM, PRESET_NET_PCS, PRESET_ORIG_EDIT
 from xytd_cam.modules import installer
 from xytd_cam.modules.installer import (
-    BACKUP_FILENAME, CSH_FILENAME, INSTALL_CONFIG_NAME, InstallerService, build_dock_csh_content,
-    detect_genesis_dirs, find_bound_script, normalize_genesis_dir, patch_bindings_text, remove_binding_text,
+    BACKUP_FILENAME, CSH_FILENAME, INSTALL_CONFIG_NAME, SCR_START_FILENAME, InstallerService,
+    build_dock_csh_content, detect_genesis_dirs, find_bound_script, find_scr_start,
+    normalize_genesis_dir, patch_bindings_text, remove_binding_text,
 )
 from xytd_cam.ui.contracts import InstallRequest, InstallResult
 from xytd_cam.ui.tokens import APP_VERSION
+
+_TEAM_CODE = "XYTD" + "135791"
+
+
+def _write_minimal_pe(path: Path, size: int = 4096) -> None:
+    data = bytearray(size)
+    data[0:2] = b"MZ"
+    pe_offset = 0x80
+    struct.pack_into("<I", data, 0x3C, pe_offset)
+    data[pe_offset:pe_offset + 4] = b"PE\x00\x00"
+    path.write_bytes(bytes(data))
 
 
 def binding(key, script):
@@ -69,7 +83,7 @@ class InstallerTests(unittest.TestCase):
         self.backup = self.sys_dir / BACKUP_FILENAME
         self.csh = self.sys_dir / "scripts" / CSH_FILENAME
         self.payload = self.root / "suite.zip"
-        self.request = InstallRequest(self.install_dir.as_posix(), self.genesis.as_posix())
+        self.request = InstallRequest(self.install_dir.as_posix(), self.genesis.as_posix(), password=_TEAM_CODE)
         self.service = InstallerService(self.payload, search_roots=(self.genesis,), kill_running=False)
         self.create_payload()
 
@@ -158,8 +172,10 @@ class InstallerTests(unittest.TestCase):
         config = json.loads((self.install_dir / INSTALL_CONFIG_NAME).read_text(encoding="utf-8"))
         self.assertEqual((config["genesis_dir"], config["version"], config["hotkey"]),
                          (self.genesis.as_posix(), APP_VERSION, "F10"))
+        self.assertTrue(config.get(INSTALL_INTEGRITY_KEY))
         self.create_payload(b"v2")
-        updated = self.service.install(self.request)
+        # 有效升级免口令
+        updated = self.service.install(replace(self.request, password=""))
         self.assertTrue(updated.ok, updated.message)
         self.assertEqual(self.backup.read_bytes(), original)
         self.assertEqual((self.install_dir / "XYTD_Runner.exe").read_bytes(), b"v2")
@@ -175,7 +191,7 @@ class InstallerTests(unittest.TestCase):
         files = self.csh, self.bindings, self.backup
         original = [p.read_bytes() for p in files]
         other = self.root / "CAM(2)"
-        result = self.service.install(InstallRequest(other.as_posix(), self.genesis.as_posix()))
+        result = self.service.install(InstallRequest(other.as_posix(), self.genesis.as_posix(), password=_TEAM_CODE))
         self.assertFalse(result.ok)
         self.assertIn("卸载", result.message)
         self.assertFalse(other.exists())
@@ -203,7 +219,7 @@ class InstallerTests(unittest.TestCase):
                     if prior_csh:
                         self.csh.write_bytes(prior_csh)
                     self.assertTrue(self.service.install(self.request).ok)
-                    other = InstallRequest((self.root / "CAM2").as_posix(), self.genesis.as_posix())
+                    other = InstallRequest((self.root / "CAM2").as_posix(), self.genesis.as_posix(), password=_TEAM_CODE)
                     # 旧版第二次安装把已生成的 F10 当成备份。
                     with patch.object(installer, "_launcher_directory", return_value=None):
                         self.assertTrue(self.service.install(other).ok)
@@ -318,3 +334,65 @@ class InstallerTests(unittest.TestCase):
             service.return_value.install.assert_called_once()
             service.return_value.uninstall.assert_called_once()
             gui.assert_not_called()
+
+    def test_first_install_requires_valid_password_and_blocks_fake_upgrade_bypass(self):
+        for bad in ("", "wrong_pass"):
+            with self.subTest(bad=bad):
+                res = self.service.install(replace(self.request, password=bad))
+                self.assertFalse(res.ok)
+                self.assertIn("口令", res.message)
+                self.assertFalse(self.install_dir.exists())
+
+        # 0 字节假 XYTD_Dock.exe + 伪造 JSON 不得绕过口令
+        self.install_dir.mkdir()
+        (self.install_dir / "XYTD_Dock.exe").write_bytes(b"")
+        (self.install_dir / "_internal").mkdir()
+        (self.install_dir / INSTALL_CONFIG_NAME).write_text(
+            json.dumps({"version": "V2.8", "genesis_dir": self.genesis.as_posix()}), encoding="utf-8",
+        )
+        res_zero = self.service.install(replace(self.request, password=""))
+        self.assertFalse(res_zero.ok)
+        self.assertIn("口令", res_zero.message)
+
+        # 伪造 install_integrity 也不得绕过
+        _write_minimal_pe(self.install_dir / "XYTD_Dock.exe")
+        (self.install_dir / INSTALL_CONFIG_NAME).write_text(
+            json.dumps({
+                "version": "V2.8",
+                "genesis_dir": self.genesis.as_posix(),
+                INSTALL_INTEGRITY_KEY: "forged-sig",
+            }),
+            encoding="utf-8",
+        )
+        res_forged = self.service.install(replace(self.request, password=""))
+        self.assertFalse(res_forged.ok)
+        self.assertIn("口令", res_forged.message)
+
+        # 合法旧版安装（无 install_integrity，但有有效 PE + _internal + 合法 JSON）免口令升级
+        (self.install_dir / INSTALL_CONFIG_NAME).write_text(
+            json.dumps({"version": "V2.8", "genesis_dir": self.genesis.as_posix()}), encoding="utf-8",
+        )
+        self.assertTrue(is_verified_upgrade(self.install_dir))
+        res_legacy = self.service.install(replace(self.request, password=""))
+        self.assertTrue(res_legacy.ok, res_legacy.message)
+
+    def test_scr_start_check_warns_when_missing_and_clears_when_present(self):
+        res_missing = self.service.install(self.request)
+        self.assertTrue(res_missing.ok, res_missing.message)
+        self.assertIn(SCR_START_FILENAME, res_missing.warning)
+        self.assertIn("10004", res_missing.warning)
+
+        scr_file = self.genesis / "e105" / "all" / SCR_START_FILENAME
+        scr_file.parent.mkdir(parents=True)
+        scr_file.write_text("#!/bin/csh\n", encoding="ascii")
+        self.assertEqual(find_scr_start(self.genesis), scr_file)
+        res_ok = self.service.install(replace(self.request, password=""))
+        self.assertTrue(res_ok.ok, res_ok.message)
+        self.assertEqual(res_ok.warning, "")
+
+        # GENESIS_EDIR 优先定位
+        alt = self.genesis / "e109" / "all" / SCR_START_FILENAME
+        alt.parent.mkdir(parents=True)
+        alt.write_text("#!/bin/csh\n", encoding="ascii")
+        with patch.dict(os.environ, {"GENESIS_EDIR": "e109"}):
+            self.assertEqual(find_scr_start(self.genesis), alt)

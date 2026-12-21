@@ -56,19 +56,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--install-dir")
     parser.add_argument("--genesis-dir")
+    parser.add_argument("--password", default="")
     args = parser.parse_args(argv)
     if args.silent:
         if not args.install_dir or not args.genesis_dir:
             parser.error("--silent 需要 --install-dir 和 --genesis-dir")
         service = InstallerService()
-        request = InstallRequest(args.install_dir, args.genesis_dir)
+        request = InstallRequest(args.install_dir, args.genesis_dir, password=args.password)
         result = service.uninstall(request) if args.uninstall else service.install(request)
         output = sys.stdout if result.ok else sys.stderr
         if output is not None:
             print(result.message, file=output)
         return 0 if result.ok else 1
-    if args.uninstall or args.install_dir is not None or args.genesis_dir is not None:
-        parser.error("--uninstall、--install-dir 和 --genesis-dir 需要 --silent")
+    if args.uninstall or args.install_dir is not None or args.genesis_dir is not None or args.password:
+        parser.error("--uninstall、--install-dir、--genesis-dir 和 --password 需要 --silent")
 
     with ExitStack() as scope:
         directory = _prepare_gui_runtime()

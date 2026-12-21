@@ -63,8 +63,8 @@ XYTD_CAM 为 Genesis 2000 提供 31 个 CAM 工具，覆盖原稿、单只、钻
 | 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
-| PNL处理 | **2 层封边** | `fengbian_2l` | **`V1.7`** | 仅在角色明确的拼板 Step 执行。逐层查当前 Step 的源层和目标层，齐备后直接运行。展平 `t/b`，试算、备份后反向合并到 `gtl/gbl` 并复核 | [fengbian.md](specs/fengbian.md) |
-| PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.7`** | 与 2 层共用拼板角色、逐层检查、试算和备份流程。展平 `t/2/3/b`，反向合并到 `gtl/l2/l3/gbl` 并复核 | [fengbian.md](specs/fengbian.md) |
+| SET处理 | **SET封边** | `fengbian_set` | **`V1.0`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
+| PNL处理 | **PNL封边** | `fengbian_pnl` | **`V1.0`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.3 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **模板框对齐** | `align_frame` | **`V1.13`** | 五点定位兼容 `mb` 和 `mb+4`，无 `mk` 也可全层平移，保持中部孔组与顶边的距离。逐层核验并修复完整框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
 | PNL处理 | **加尾孔** | `endhole` | **`V1.10`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
 | PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。参与面的 `ct-`、`cb-` 或 `dist_map` 已占用时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |

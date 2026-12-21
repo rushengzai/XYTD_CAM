@@ -277,6 +277,75 @@ class GenesisRpcBridgeTests(unittest.TestCase):
     def test_gateway_status_without_response(self):
         self.gateway.run_script.return_value = (13, "invalid")
         self.assert_rpc_error("gateway_busy", "状态码 13.*invalid")
+        self.gateway.run_script.assert_called_once()
+
+    def test_transient_10004_retries_and_recovers_when_no_files_exist(self):
+        calls = 0
+
+        def exchange(script, params, timeout):
+            nonlocal calls
+            calls += 1
+            _, response = rpc_paths(params)
+            if calls <= 2:
+                return 10004, "transient"
+            response.write_text(encode_response(True, "recovered"), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        with patch.object(rpc_bridge.time, "sleep") as sleep, \
+                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
+            self.assertEqual(self.bridge.call("makedwg", "load_context"), "recovered")
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(0.2)
+        self.assertEqual(len(logs.output), 2)
+        self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_10004_exhausts_retries_and_preserves_non_query_warning(self):
+        self.gateway.run_script.return_value = (10004, "busy")
+        with patch.object(rpc_bridge.time, "sleep") as sleep, \
+                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
+            self.assert_rpc_error("gateway_busy", "状态码 10004.*busy")
+        self.assertEqual(self.gateway.run_script.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(len(logs.output), 3)
+
+        self.gateway.run_script.reset_mock()
+        with patch.object(rpc_bridge.time, "sleep") as sleep, \
+                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING"):
+            with self.assertRaises(RpcError) as exc:
+                self.bridge.call("output_drl", "run")
+        self.assertEqual(exc.exception.code, "gateway_busy")
+        self.assertIn("不要重复执行", str(exc.exception))
+        self.assertEqual(self.gateway.run_script.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+
+    def test_10004_never_retries_when_response_or_tmp_exists(self):
+        def with_response(script, params, timeout):
+            _, response = rpc_paths(params)
+            response.write_text(encode_response(True, "done"), encoding="utf-8")
+            return 10004, "late status"
+
+        self.gateway.run_script.side_effect = with_response
+        with patch.object(rpc_bridge.time, "sleep") as sleep:
+            self.assertEqual(self.bridge.call("output_drl", "run"), "done")
+        self.gateway.run_script.assert_called_once()
+        sleep.assert_not_called()
+
+        def with_tmp(script, params, timeout):
+            _, response = rpc_paths(params)
+            response.with_suffix(".json.tmp").write_text("partial", encoding="utf-8")
+            return 10004, "in progress"
+
+        self.gateway.run_script.reset_mock()
+        self.gateway.run_script.side_effect = with_tmp
+        with patch.object(rpc_bridge.time, "sleep") as sleep:
+            with self.assertRaises(RpcError) as exc:
+                self.bridge.call("output_drl", "run")
+        self.assertEqual(exc.exception.code, "gateway_busy")
+        self.assertIn("不要重复执行", str(exc.exception))
+        self.gateway.run_script.assert_called_once()
+        sleep.assert_not_called()
 
     def test_missing_response_is_protocol_error_after_one_read(self):
         self.gateway.run_script.return_value = (0, "")
@@ -460,7 +529,7 @@ class RpcProxyTests(unittest.TestCase):
     def test_all_tools_expose_and_forward_only_their_protocol_methods(self):
         bridge = Mock(spec=GenesisRpcBridge)
         request = MakeDwgRequest("job", "pnl", ("ct",))
-        no_step = ("makedwg", "fengbian_2l", "fengbian_4l", "output_tgz", "output_dxf", "output_gerber",
+        no_step = ("makedwg", "fengbian_pnl", "fengbian_set", "output_tgz", "output_dxf", "output_gerber",
                    "output_drl", "endhole")
         step_aware = ("align_frame", "add_mark_smt", "stretch_edge",
                       "netlist_compare", "delete_dup_hole", "line_check")

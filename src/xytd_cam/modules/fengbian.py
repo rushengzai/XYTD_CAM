@@ -1,4 +1,4 @@
-"""执行 2 层或 4 层封边。"""
+"""执行 PNL封边 / SET封边（按当前 STEP 实际层自动适配 2~10 层，保留原子事务保护）。"""
 
 from __future__ import annotations
 
@@ -8,8 +8,16 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.step_naming import ROLE_PNL, STEP_ROLES, is_step_role, load_step_naming_config
-from xytd_cam.modules.origin_common import require_active, temporary_name
+from xytd_cam.core.step_naming import (
+    ROLE_PNL,
+    ROLE_SET,
+    STEP_ROLES,
+    StepNamingConfig,
+    is_step_role,
+    load_step_naming_config,
+    resolve_step_by_role,
+)
+from xytd_cam.modules.origin_common import live_editor, require_active, temporary_name
 from xytd_cam.modules.origin_translation import LayerSnapshot, _records as feature_rows
 from xytd_cam.ui.contracts import (
     FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult,
@@ -20,9 +28,21 @@ logger = logging.getLogger(__name__)
 _LayerPairs = Tuple[Tuple[str, str, str], ...]
 _TOP = ("t", "t++", "gtl")
 _BOTTOM = ("b", "b++", "gbl")
+PNL_LAYER_PAIRS: _LayerPairs = (
+    _TOP,
+    ("2", "2++", "l2"),
+    ("3", "3++", "l3"),
+    ("4", "4++", "l4"),
+    ("5", "5++", "l5"),
+    ("6", "6++", "l6"),
+    ("7", "7++", "l7"),
+    ("8", "8++", "l8"),
+    ("9", "9++", "l9"),
+    _BOTTOM,
+)
 _MODES = {
-    "2l": ("2 层封边", (_TOP, _BOTTOM)),
-    "4l": ("4 层封边", (_TOP, ("2", "2++", "l2"), ("3", "3++", "l3"), _BOTTOM)),
+    "pnl": ("PNL封边", PNL_LAYER_PAIRS, 0.3, ROLE_PNL),
+    "set": ("SET封边", PNL_LAYER_PAIRS, 0.2, ROLE_SET),
 }
 _SR_FILL = dict(
     polarity="positive", step_margin_x=1, step_margin_y=1.5,
@@ -33,11 +53,20 @@ _SR_FILL = dict(
 )
 
 
-def _mode_config(mode: str) -> Tuple[str, _LayerPairs]:
+def _mode_config(mode: str) -> Tuple[str, _LayerPairs, float, str]:
     try:
         return _MODES[mode]
     except KeyError:
         raise ValueError(f"不支持的封边模式：{mode}") from None
+
+
+def _sr_fill_params(mode: str) -> dict:
+    margin = _mode_config(mode)[2]
+    return dict(_SR_FILL, sr_margin_x=margin, sr_margin_y=margin)
+
+
+def _has_unique_role(step: str, expected_role: str, config: StepNamingConfig) -> bool:
+    return [role for role in STEP_ROLES if is_step_role(step, role, config)] == [expected_role]
 
 
 _ERRORS = (OSError, RuntimeError, ValueError, EOFError)
@@ -60,6 +89,11 @@ class _PanelWork:
 
     def check_active(self) -> None:
         require_active(self.client, self.context.job, self.context.step)
+
+    def check_active_job(self) -> None:
+        current_job, _ = live_editor(self.client)
+        if current_job.casefold() != self.context.job.casefold():
+            raise RuntimeError("活动料号已切换，已停止操作，请检查并刷新。")
 
     def _confirm_affected(self, targets: Tuple[str, ...]) -> None:
         self.check_active()
@@ -135,17 +169,19 @@ class _PanelWork:
 
     def prepare(self) -> None:
         com = self.client.checked_com
+        active = self.context.active_pairs
+        anchor = active[0].source_layer
         com("affected_layer", affected="no", mode="all")
         com("clear_layers")
-        com("display_layer", name="t", display="yes", number=1)
-        com("work_layer", name="t")
+        com("display_layer", name=anchor, display="yes", number=1)
+        com("work_layer", name=anchor)
         com("display_sr", display="yes")
-        flattened = {p.target_layer: self._new("fb", p.source_layer) for p in self.context.pairs}
-        com("display_layer", name="t", display="no", number=1)
+        flattened = {p.target_layer: self._new("fb", p.source_layer) for p in active}
+        com("display_layer", name=anchor, display="no", number=1)
         self.staged = {target: self._new("fs") for target in flattened}
         with self.client.isolated_layer_scope(tuple(self.staged.values()), restore_state=False, errors=self.errors):
             self._confirm_affected(tuple(self.staged.values()))
-            com("sr_fill", **_SR_FILL)
+            com("sr_fill", **_sr_fill_params(self.context.mode))
             for target in reversed(self.staged):
                 stage = self.staged[target]
                 filled = self._snapshot(stage)
@@ -215,7 +251,7 @@ class _PanelWork:
 
 class FengbianService:
     def __init__(
-        self, client: GenesisClient, mode: str = "2l", job: Optional[str] = None,
+        self, client: GenesisClient, mode: str = "pnl", job: Optional[str] = None,
         step: Optional[str] = None,
     ) -> None:
         _mode_config(mode)
@@ -225,7 +261,7 @@ class FengbianService:
         self._step = step
 
     def _context(self, job: str, step: str, mode: str) -> FengbianContext:
-        title, pairs = _mode_config(mode)
+        title, pairs, _, _ = _mode_config(mode)
         if any(c in part for part in (job, step) for c in ",=/\r\n\0"):
             raise ValueError("封边工单或 Step 名称无效。")
         names = {layer.name for layer in self._client.list_layers(job)}
@@ -237,40 +273,63 @@ class FengbianService:
                        for src, temp, dst in pairs)
         return FengbianContext(job, step, mode, title, layers)
 
+    def _resolve_set_step(self, job: str, config: StepNamingConfig) -> str:
+        try:
+            steps = self._client.list_steps(job)
+        except (OSError, RuntimeError, ValueError):
+            steps = ()
+        target = resolve_step_by_role(steps, ROLE_SET, config)
+        if not target:
+            raise RuntimeError(f"当前 JOB {job} 没有 SET（连片）Step，无法执行 SET封边。")
+        if not _has_unique_role(target, ROLE_SET, config):
+            raise RuntimeError(f"{target} 未识别为唯一连片角色，已停止封边。")
+        return target
+
     def load_context(self) -> FengbianContext:
         client = self._client
         if self._job is None and self._step is None:
             job, step = client.get_active_context(live=True)
         else:
             job, step = client.resolve_context(self._job, self._step, error_message="未提供有效的封边工单和 Step。")
+        if self._mode == "set":
+            config = load_step_naming_config()
+            if not _has_unique_role(step, ROLE_SET, config):
+                step = self._resolve_set_step(job, config)
         return self._context(job, step, self._mode)
 
     def run_if_ready(self) -> Tuple[FengbianContext, Optional[FengbianResult]]:
         context = self.load_context()
-        if context.missing_layers:
+        if context.missing_layers or not context.active_pairs:
             return context, None
         return context, self.run(FengbianRequest(context.job, context.step, context.mode))
 
     def run(self, request: FengbianRequest) -> FengbianResult:
         job, step, mode = request.job.strip(), request.step.strip(), request.mode
-        title, _ = _mode_config(mode)
+        title, _, _, expected_role = _mode_config(mode)
         if not job or not step:
             return FengbianResult(False, mode, message="未提供有效的封边工单和 Step。")
         config = load_step_naming_config()
-        if [role for role in STEP_ROLES if is_step_role(step, role, config)] != [ROLE_PNL]:
-            return FengbianResult(False, mode, message=f"{step} 未识别为唯一拼板角色，已停止封边。")
+        if not _has_unique_role(step, expected_role, config):
+            role_label = "拼板" if expected_role == ROLE_PNL else "连片"
+            return FengbianResult(False, mode, message=f"{step} 未识别为唯一{role_label}角色，已停止封边。")
         client = self._client
         cleanup_errors: List[str] = []
         failure = ""
         completed = False
+        context: Optional[FengbianContext] = None
         try:
             context = self._context(job, step, mode)
             if context.missing_layers:
                 missing = ", ".join(context.missing_layers)
-                return FengbianResult(False, mode, message=f"当前 STEP 缺少必需图层：{missing}")
+                return FengbianResult(False, mode, message=f"当前 STEP 存在源/目标层不成对的图层：{missing}")
+            if not context.active_pairs:
+                return FengbianResult(False, mode, message="当前 STEP 没有可执行的封边图层。")
 
             work = _PanelWork(client, context, cleanup_errors)
-            work.check_active()
+            if mode == "set":
+                work.check_active_job()
+            else:
+                work.check_active()
             with client.command_scope(cleanup_errors):
                 client.open_step(job, step)
                 work.check_active()
@@ -292,7 +351,7 @@ class FengbianService:
         if cleanup_errors:
             cleanup_message = "收尾失败：" + "、".join(cleanup_errors)
             failure = f"{failure}\n{cleanup_message}" if failure else cleanup_message
-        targets = tuple(pair.target_layer for pair in context.pairs) if completed else ()
+        targets = tuple(pair.target_layer for pair in context.active_pairs) if completed and context is not None else ()
         if failure:
             if completed:
                 failure += "\n目标层已写回并复核，请核对现场，不要重复执行。"

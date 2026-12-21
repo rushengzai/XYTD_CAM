@@ -115,12 +115,34 @@ FengbianLayerStatus = _record("FengbianLayerStatus",
 class FengbianContext:
     job: str
     step: str
-    mode: str  # "2l" | "4l"
+    mode: str  # "pnl" | "set"
     title: str
     pairs: Tuple[FengbianLayerStatus, ...] = ()
 
     @property
+    def active_pairs(self) -> Tuple[FengbianLayerStatus, ...]:
+        """源层与目标层均存在、实际参与执行的层对。"""
+        return tuple(pair for pair in self.pairs if pair.source_exists and pair.target_exists)
+
+    @property
+    def skipped_pairs(self) -> Tuple[FengbianLayerStatus, ...]:
+        """源层与目标层均不存在、PNL/SET 模式下自动跳过的层对。"""
+        return tuple(pair for pair in self.pairs if not pair.source_exists and not pair.target_exists)
+
+    @property
+    def partial_pairs(self) -> Tuple[FengbianLayerStatus, ...]:
+        """仅源层或仅目标层存在的不成对异常层对。"""
+        return tuple(pair for pair in self.pairs if pair.source_exists != pair.target_exists)
+
+    @property
     def missing_layers(self) -> Tuple[str, ...]:
+        if self.mode in ("pnl", "set"):
+            names = [
+                pair.target_layer if pair.source_exists else pair.source_layer
+                for pair in self.pairs
+                if pair.source_exists != pair.target_exists
+            ]
+            return tuple(dict.fromkeys(names))
         names = (layer for pair in self.pairs for layer, exists in (
             (pair.source_layer, pair.source_exists), (pair.target_layer, pair.target_exists),
         ) if not exists)
@@ -343,11 +365,11 @@ InstallerContext = _record("InstallerContext",
 )
 InstallRequest = _record("InstallRequest",
     ("install_dir", str), ("genesis_dir", str), ("hotkey", str, "F10"),
-    ("step_naming_preset", str, PRESET_ORIG_EDIT),
+    ("step_naming_preset", str, PRESET_ORIG_EDIT), ("password", str, ""),
 )
 InstallResult = _record("InstallResult",
     ("ok", bool), ("install_dir", str, ""), ("genesis_dir", str, ""), ("csh_path", str, ""),
-    ("bindings_path", str, ""), ("backup_path", str, ""), _MESSAGE,
+    ("bindings_path", str, ""), ("backup_path", str, ""), _MESSAGE, ("warning", str, ""),
 )
 
 RecorderContext = _record("RecorderContext",
@@ -537,10 +559,10 @@ TOOL_SPECS = {
     "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                                      (*_RUN_ACTIONS, "locate", "close_results"), {"origin": True}),
     "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg", "preview_layout")),
-    "fengbian_2l": ToolSpec("xytd_cam.modules.fengbian",
-                             "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "2l"}),
-    "fengbian_4l": ToolSpec("xytd_cam.modules.fengbian",
-                             "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "4l"}),
+    "fengbian_pnl": ToolSpec("xytd_cam.modules.fengbian",
+                             "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "pnl"}),
+    "fengbian_set": ToolSpec("xytd_cam.modules.fengbian",
+                             "FengbianService", (*_RUN_ACTIONS, "run_if_ready"), {"mode": "set"}),
     "output_tgz": ToolSpec("xytd_cam.modules.output_tgz", "OutputTgzService", _RUN_ACTIONS),
     "output_dxf": ToolSpec("xytd_cam.modules.output_dxf", "OutputDxfService", _RUN_ACTIONS),
     "output_gerber": ToolSpec("xytd_cam.modules.output_gerber", "OutputGerberService", _RUN_ACTIONS),

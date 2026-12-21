@@ -87,8 +87,8 @@ _EDGE_MARGIN = 10
 
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),
-    "fengbian_2l": (".fengbian_window", "FengbianWindow"),
-    "fengbian_4l": (".fengbian_window", "FengbianWindow"),
+    "fengbian_pnl": (".fengbian_window", "FengbianWindow"),
+    "fengbian_set": (".fengbian_window", "FengbianWindow"),
     "output_tgz": (".output_tgz_window", "OutputTgzWindow"),
     "output_dxf": (".output_dxf_window", "OutputDxfWindow"),
     "output_gerber": (".output_gerber_window", "OutputGerberWindow"),
@@ -1090,12 +1090,12 @@ class DockWindow(QWidget):
             try:
                 service = self._service.create_tool_service(tool.tool_id)
                 res = None
-                if tool.tool_id in ("fengbian_2l", "fengbian_4l"):
+                if tool.tool_id in ("fengbian_pnl", "fengbian_set"):
                     if hasattr(service, "run_if_ready"):
                         context, res = service.run_if_ready()
                     else:
                         context = service.load_context()
-                        if not getattr(context, "missing_layers", ()):
+                        if not getattr(context, "missing_layers", ()) and getattr(context, "active_pairs", ()):
                             res = service.run(FengbianRequest(context.job, context.step, context.mode))
                 elif resume_keys:
                     context = service.load_context(resume_keys=resume_keys)

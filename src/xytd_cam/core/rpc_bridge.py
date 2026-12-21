@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -16,9 +18,24 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui.contracts import TOOL_SPECS, OutputDrlContext, OutputDrlRequest
 
+logger = logging.getLogger(__name__)
+
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
 _QUERY_ACTIONS = {"load_context", "load_tools"}
+_SCRIPT_BUSY_RETRY_STATUS = 10004
+_SCRIPT_BUSY_RETRIES = 3
+_SCRIPT_BUSY_DELAY = 0.2
+
+
+def _path_absent(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 class RpcError(RuntimeError):
@@ -173,19 +190,33 @@ class GenesisRpcBridge:
         dev_src = _dev_src_dir()
         if dev_src is not None:
             params = f"--dev-src {dev_src.as_posix()} {params}"
+        pending = response.with_suffix(".json.tmp")
+        options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
         gateway_error = None
-        try:
-            options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
-            status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
-            if status != 0:
-                detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
-                gateway_error = RpcError("gateway_busy", detail + (output if query else ""))
-        except subprocess.TimeoutExpired:
-            gateway_error = RpcError("timeout")
-        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-            if isinstance(exc, RuntimeError) and "未检测到运行中的 Genesis 会话" in str(exc):
-                raise RpcError("no_session", str(exc)) from exc
-            gateway_error = RpcError("gateway_busy", f"调用 Genesis 失败：{exc}")
+        for attempt in range(_SCRIPT_BUSY_RETRIES + 1):
+            gateway_error = None
+            try:
+                status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
+                if (status == _SCRIPT_BUSY_RETRY_STATUS
+                        and attempt < _SCRIPT_BUSY_RETRIES
+                        and _path_absent(response)
+                        and _path_absent(pending)):
+                    logger.warning(
+                        "Genesis script_run 瞬时返回 %s 且无响应/临时文件，第 %d/%d 次重试。",
+                        status, attempt + 1, _SCRIPT_BUSY_RETRIES,
+                    )
+                    time.sleep(_SCRIPT_BUSY_DELAY)
+                    continue
+                if status != 0:
+                    detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
+                    gateway_error = RpcError("gateway_busy", detail + (output if query else ""))
+            except subprocess.TimeoutExpired:
+                gateway_error = RpcError("timeout")
+            except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                if isinstance(exc, RuntimeError) and "未检测到运行中的 Genesis 会话" in str(exc):
+                    raise RpcError("no_session", str(exc)) from exc
+                gateway_error = RpcError("gateway_busy", f"调用 Genesis 失败：{exc}")
+            break
 
         # Runner 先写临时文件再原子发布。Gateway 超时不代表本次动作没有执行完毕。
         # 只读对应的最终响应一次，不等待、不重发，也不使用其他请求或 .tmp 文件。

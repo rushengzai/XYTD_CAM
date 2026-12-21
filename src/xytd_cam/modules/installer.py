@@ -16,6 +16,12 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Optional, Sequence, Tuple
 
+from xytd_cam.core.access_code import (
+    INSTALL_INTEGRITY_KEY,
+    compute_install_integrity,
+    is_verified_upgrade,
+    verify_install_password,
+)
 from xytd_cam.core.gateway_client import GENESIS_ROOTS, INSTALL_CONFIG_NAME, read_install_config
 from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, normalize_preset_name
 from xytd_cam.ui.contracts import InstallerContext, InstallRequest, InstallResult
@@ -23,10 +29,17 @@ from xytd_cam.ui.tokens import APP_VERSION
 
 CSH_FILENAME = "xytd_dock.csh"
 BACKUP_FILENAME = "bindings.xytd.bak"
+SCR_START_FILENAME = "scr_start.csh"
 _DOCK_EXE = "XYTD_Dock.exe"
 _RUNNER_EXE = "XYTD_Runner.exe"
 _SUITE_ITEMS = (_DOCK_EXE, _RUNNER_EXE, "_internal")
 _CSH_BACKUP = CSH_FILENAME + ".xytd.bak"
+_SCR_START_MISSING_HINT = (
+    "Genesis 缺少 scr_start.csh（script_run 执行外部程序的入口脚本），"
+    "安装后 CAM 功能可能无法启动（报错 10004）。"
+    "请把该文件放回 Genesis 版本目录的 all 子目录（如 C:/genesis/e105/all/），"
+    "或重新安装完整版 Genesis 后重试。"
+)
 _BINDING = re.compile(r"^[ \t]*BINDING[ \t\r\n]*\{(?P<body>[^}]*)\}", re.IGNORECASE | re.MULTILINE)
 _FIELD = re.compile(r"[#;][^\r\n]*|(?<!\S)(?P<key>KEY|SCRIPT)[ \t]*=[ \t]*(?P<value>[^\s#;{}]*)",
                     re.IGNORECASE)
@@ -55,6 +68,24 @@ def detect_genesis_dirs(extra_roots: Sequence[Path] = ()) -> Tuple[str, ...]:
         if root is not None:
             roots.setdefault(root, root.as_posix())
     return tuple(roots.values())
+
+
+def find_scr_start(genesis_root: Path) -> Optional[Path]:
+    """定位 Genesis 的 scr_start.csh（script_run 执行外部程序的入口脚本）。"""
+    edir = os.getenv("GENESIS_EDIR", "").strip()
+    candidates = []
+    if (edir and not PureWindowsPath(edir).is_absolute()
+            and "/" not in edir and "\\" not in edir and edir not in (".", "..")):
+        candidates.append(genesis_root / edir / "all" / SCR_START_FILENAME)
+    candidates.append(genesis_root / "e105/all" / SCR_START_FILENAME)
+    candidates.extend(sorted(genesis_root.glob("e*/all/" + SCR_START_FILENAME), reverse=True))
+    for path in candidates:
+        try:
+            if path.is_file():
+                return path
+        except OSError:
+            continue
+    return None
 
 
 def default_install_dir() -> str:
@@ -307,7 +338,7 @@ class InstallerService:
         preset = normalize_preset_name(read_install_config(directory).get("step_naming_preset"))
         return InstallerContext(
             "鑫盈通达 CAM 套件", APP_VERSION, install_dir, genesis_dir, roots,
-            existing_f10_script=existing, already_installed=(directory / _DOCK_EXE).is_file(),
+            existing_f10_script=existing, already_installed=is_verified_upgrade(directory),
             step_naming_preset=preset,
         )
 
@@ -336,6 +367,10 @@ class InstallerService:
             hotkey = request.hotkey.strip().upper()
             if hotkey != "F10":
                 raise ValueError("安装器使用 F10 绑定。")
+            if not uninstall:
+                allowed, message = verify_install_password(request.password, install_dir)
+                if not allowed:
+                    return InstallResult(False, message=message)
             progress(10, "已验证安装目录和 Genesis 目录")
             return self._apply(root, install_dir, hotkey, progress, uninstall,
                                step_naming_preset=request.step_naming_preset)
@@ -424,6 +459,7 @@ class InstallerService:
                 new_config = {
                     "genesis_dir": root.as_posix(), "version": APP_VERSION, "hotkey": hotkey,
                     "step_naming_preset": normalize_preset_name(step_naming_preset),
+                    INSTALL_INTEGRITY_KEY: compute_install_integrity(staged, APP_VERSION, root.as_posix()),
                 }
                 (staged / INSTALL_CONFIG_NAME).write_text(
                     json.dumps(new_config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
@@ -472,5 +508,8 @@ class InstallerService:
                     rollback.callback(install_dir.mkdir)
                 rollback.pop_all()
         progress(100, "卸载完成" if uninstall else "安装完成")
+        warning = ""
+        if not uninstall and find_scr_start(root) is None:
+            warning = _SCR_START_MISSING_HINT
         return InstallResult(True, install_dir.as_posix(), root.as_posix(), csh.as_posix(), bindings.as_posix(),
-                             backup.as_posix() if backup.is_file() else "", message)
+                             backup.as_posix() if backup.is_file() else "", message, warning)

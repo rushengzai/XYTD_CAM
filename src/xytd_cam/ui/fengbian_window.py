@@ -1,4 +1,4 @@
-"""2 层 / 4 层封边状态诊断与执行弹窗（自然撑开零压扁，状态异常清晰可见）。"""
+"""PNL封边 / SET封边状态诊断与执行弹窗（自然撑开零压扁，状态异常清晰可见）。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.core.step_naming import ROLE_PNL, primary_step_name
+from xytd_cam.core.step_naming import ROLE_PNL, ROLE_SET, primary_step_name
 
 from .base_dialog import BaseToolDialog, StatusBanner, repolish
 from .contracts import (
@@ -39,7 +39,7 @@ __all__ = [
 
 
 class FengbianWindow(BaseToolDialog):
-    """2 层 / 4 层封边状态窗体：仅展示层映射检查与缺失诊断，绝不压缩裁切。"""
+    """PNL封边 / SET封边状态窗体：展示 2~10 层自动适配、跳过与不成对异常诊断。"""
 
     def __init__(
         self,
@@ -89,7 +89,7 @@ class FengbianWindow(BaseToolDialog):
         root.addLayout(
             self._build_footer(
                 f"开始{self._context.title}",
-                cancel_text="关闭" if self._missing else "取消",
+                cancel_text="关闭" if self._is_blocked() else "取消",
                 on_ok=self._on_confirm,
                 on_cancel=self._on_cancel,
                 show_ok=True,
@@ -116,7 +116,7 @@ class FengbianWindow(BaseToolDialog):
         self._layers_card = card
         self._rows_layout = QVBoxLayout()
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
-        self._rows_layout.setSpacing(SPACING.sm)
+        self._rows_layout.setSpacing(SPACING.xs)
         layout.addLayout(self._rows_layout)
         return card
 
@@ -126,6 +126,18 @@ class FengbianWindow(BaseToolDialog):
 
     def _arrow_style(self) -> str:
         return f"color: {COLORS.brand_fg}; font-weight: 700; background: transparent;"
+
+    def _auto_mode(self) -> bool:
+        return self._context.mode in ("pnl", "set")
+
+    def _role_step_hint(self) -> str:
+        role = ROLE_PNL if self._context.mode == "pnl" else ROLE_SET
+        return primary_step_name(role)
+
+    def _is_blocked(self) -> bool:
+        if self._missing:
+            return True
+        return self._auto_mode() and not self._context.active_pairs
 
     def _rebuild_pair_rows(self) -> None:
         while self._rows_layout.count():
@@ -141,9 +153,9 @@ class FengbianWindow(BaseToolDialog):
             row_frame = QFrame(self._layers_card)
             row_frame.setProperty("ruleBox", True)
             row_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            row_frame.setMinimumHeight(38)
+            row_frame.setMinimumHeight(34)
             row = QHBoxLayout(row_frame)
-            row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+            row.setContentsMargins(SPACING.md, SPACING.xs, SPACING.md, SPACING.xs)
             row.setSpacing(SPACING.sm)
 
             src_lbl = QLabel(pair.source_layer, row_frame)
@@ -162,13 +174,19 @@ class FengbianWindow(BaseToolDialog):
             if pair.source_exists and pair.target_exists:
                 st = QLabel("就绪", row_frame)
                 st.setProperty("badge", "board")
+            elif self._auto_mode() and not pair.source_exists and not pair.target_exists:
+                st = QLabel("跳过（本 JOB 无此层）", row_frame)
+                st.setProperty("badge", "monoNeutral")
             else:
                 parts = []
                 if not pair.source_exists:
                     parts.append(f"缺 {pair.source_layer}")
                 if not pair.target_exists:
                     parts.append(f"缺 {pair.target_layer}")
-                st = QLabel(" / ".join(parts), row_frame)
+                text = " / ".join(parts)
+                if self._auto_mode():
+                    text = f"异常 · {text}"
+                st = QLabel(text, row_frame)
                 st.setProperty("badge", "danger")
             row.addWidget(st, 0, Qt.AlignVCenter)
             self._rows_layout.addWidget(row_frame)
@@ -192,35 +210,61 @@ class FengbianWindow(BaseToolDialog):
             self._header_step_badge.setText(f"STEP: {step_txt}")
             self._header_step_badge.setVisible(bool(self._context.step))
 
-        self._summary_badge.setText(
-            f"共 {len(self._context.pairs)} 组 · "
-            + ("全部就绪" if not self._missing else f"缺失 {len(self._missing)} 层")
-        )
-        repolish(self._summary_badge, badge="board" if not self._missing else "danger")
+        auto = self._auto_mode()
+        title = self._context.title
+        active = self._context.active_pairs
+        skipped = self._context.skipped_pairs
+        blocked = self._is_blocked()
+        if auto:
+            summary = f"生效 {len(active)} 组 · 跳过 {len(skipped)} 组"
+            if self._missing:
+                summary += f" · 异常 {len(self._missing)} 层"
+            self._summary_badge.setText(summary)
+        else:
+            self._summary_badge.setText(
+                f"共 {len(self._context.pairs)} 组 · "
+                + ("全部就绪" if not self._missing else f"缺失 {len(self._missing)} 层")
+            )
+        repolish(self._summary_badge, badge="board" if not blocked else "danger")
         self._rebuild_pair_rows()
 
+        role_name = "拼板" if self._context.mode == "pnl" else "连片"
         if self._missing:
             self.notice_banner.set_banner(
                 "danger",
-                f"当前 STEP ({self._context.step}) 缺少必需图层：{', '.join(self._missing)}。\n"
-                f"请先切换到拼板 Step（如 {primary_step_name(ROLE_PNL)}）并补齐上述图层后点「刷新」。",
+                f"当前 STEP ({self._context.step}) 存在不成对图层：{', '.join(self._missing)}。\n"
+                f"源层与目标层仅存在一端时无法执行 {title}；整对缺失的层已自动跳过，补齐后点「刷新」。",
+            )
+        elif auto and not active:
+            self.notice_banner.set_banner(
+                "danger",
+                f"当前 STEP ({self._context.step}) 没有可执行的封边层对，"
+                f"请切换到{role_name} Step（如 {self._role_step_hint()}）或补齐源/目标层后点「刷新」。",
             )
         else:
-            targets = ", ".join(p.target_layer for p in self._context.pairs)
+            targets = ", ".join(p.target_layer for p in active)
+            margin_text = "0.2 mm" if self._context.mode == "set" else "0.3 mm"
             self.notice_banner.set_banner(
                 "warn",
-                f"提示：执行前将清空目标层（{targets}）已有图形并重新生成封边。",
+                f"提示：封边间距 {margin_text}，执行前将先在临时层试算并备份，"
+                f"确认后写回目标层（{targets}）；未使用的 {len(skipped)} 组层对已自动跳过。",
             )
 
-        self.btn_cancel.setText("关闭" if self._missing else "取消")
+        self.btn_cancel.setText("关闭" if blocked else "取消")
         if self.btn_ok is not None:
             self.btn_ok.setText(f"开始{self._context.title}")
-            self.btn_ok.setVisible(not self._missing)
-            self.btn_ok.setEnabled((not self._busy) and (not self._missing))
-            self.btn_ok.setDefault(not self._missing)
-        self._set_status(
-            f"缺失 {len(self._missing)} 个必需图层，无法执行" if self._missing else "全部图层就绪"
-        )
+            self.btn_ok.setVisible(not blocked)
+            self.btn_ok.setEnabled((not self._busy) and (not blocked))
+            self.btn_ok.setDefault(not blocked)
+        if blocked:
+            status = (
+                f"异常 {len(self._missing)} 个图层，无法执行"
+                if self._missing
+                else "没有可执行的封边层对，无法执行"
+            )
+        else:
+            status = f"生效 {len(active)} 组，跳过 {len(skipped)} 组"
+        self._set_status(status)
         if resize_window:
             self._fit_window_height()
 
@@ -240,7 +284,7 @@ class FengbianWindow(BaseToolDialog):
         if self.btn_refresh is not None:
             self.btn_refresh.setEnabled(not busy)
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and (not self._missing))
+            self.btn_ok.setEnabled((not busy) and (not self._is_blocked()))
             self.btn_ok.setText("封边中…" if (busy and running) else f"开始{self._context.title}")
         self.btn_cancel.setEnabled(not busy)
         self._set_status(text or ("处理中…" if busy else ""))
@@ -254,11 +298,15 @@ class FengbianWindow(BaseToolDialog):
         def _on_ok(new_ctx: FengbianContext) -> None:
             self._context = new_ctx
             self._refresh_context_ui(resize_window=True)
-            status = (
-                f"已刷新：缺失 {len(self._missing)} 个必需图层"
-                if self._missing
-                else f"已刷新：{new_ctx.job.upper()} / {new_ctx.step} 全部图层就绪"
-            )
+            if self._missing:
+                status = f"已刷新：存在 {len(self._missing)} 个不成对异常图层"
+            elif self._is_blocked():
+                status = "已刷新：当前 STEP 没有可执行的封边层对"
+            else:
+                status = (
+                    f"已刷新：{new_ctx.job.upper()} / {new_ctx.step} "
+                    f"生效 {len(new_ctx.active_pairs)} 组，跳过 {len(new_ctx.skipped_pairs)} 组"
+                )
             self._set_busy(False, status)
 
         def _on_err(exc: Exception) -> None:
@@ -268,7 +316,7 @@ class FengbianWindow(BaseToolDialog):
         self.run_async(lambda: self._service.load_context(), on_success=_on_ok, on_error=_on_err)
 
     def _on_confirm(self) -> None:
-        if self._busy or self._missing:
+        if self._busy or self._is_blocked():
             return
         req = FengbianRequest(
             job=self._context.job,
@@ -295,5 +343,5 @@ if __name__ == "__main__":
     if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
         from .preview import _PreviewFengbianService
 
-        mode_arg = "4l" if "--4l" in sys.argv else "2l"
+        mode_arg = "set" if "--set" in sys.argv else "pnl"
         FengbianWindow(_PreviewFengbianService(mode_arg, "--missing" in sys.argv)).show_modal()

@@ -12,20 +12,26 @@ from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.ui.contracts import FengbianRequest, FengbianResult
 
-_SR_FILL_COMMAND = (
-    "COM sr_fill,polarity=positive,step_margin_x=1,step_margin_y=1.5,"
-    "step_max_dist_x=2540,step_max_dist_y=2540,sr_margin_x=0.3,sr_margin_y=0.3,"
-    "sr_max_dist_x=0,sr_max_dist_y=0,nest_sr=yes,stop_at_steps=,consider_feat=no,"
-    "consider_drill=no,consider_rout=no,dest=affected_layers,attributes=no,use_profile=use_profile"
-)
+
+def _sr_fill_command(margin: float) -> str:
+    return (
+        "COM sr_fill,polarity=positive,step_margin_x=1,step_margin_y=1.5,"
+        f"step_max_dist_x=2540,step_max_dist_y=2540,sr_margin_x={margin},sr_margin_y={margin},"
+        "sr_max_dist_x=0,sr_max_dist_y=0,nest_sr=yes,stop_at_steps=,consider_feat=no,"
+        "consider_drill=no,consider_rout=no,dest=affected_layers,attributes=no,use_profile=use_profile"
+    )
 
 
 class PanelTransport(FakeTransport):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, layers=None):
+        super().__init__(layers=layers)
         self.data = {name: f"#P 1 1 r100 P 0 0 N ;.name={name}\n#P 1 1 r50 N 0 0 N" for name in self.layers}
         self.created = []
         self.issue = ""
+
+    def set_layers(self, layers):
+        self.layers = set(layers)
+        self.data = {name: f"#P 1 1 r100 P 0 0 N ;.name={name}\n#P 1 1 r50 N 0 0 N" for name in self.layers}
 
     def send_line(self, line):
         command = line[len("@%#%@"):]
@@ -111,39 +117,44 @@ class FengbianTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         isolate_step_naming(self, scratch.name)
-        self.transport = PanelTransport()
+        self.transport = PanelTransport({"t", "b", "gtl", "gbl"})
         self.client = GenesisClient(self.transport)
         active = patch.object(self.client, "get_active_context", return_value=("JobX", "pnl"))
         active.start()
         self.addCleanup(active.stop)
 
-    def run_mode(self, mode="2l"):
+    def run_mode(self, mode="pnl", step="pnl"):
         service = FengbianService(self.client, mode)
-        return service.run(FengbianRequest("JobX", "pnl", mode))
+        return service.run(FengbianRequest("JobX", step, mode))
 
-    def assert_success_flow(self, mode, sources, targets, initial_temps, original_units):
-        self.transport.layers.update(initial_temps)
+    def assert_success_flow(self, mode, step, sources, targets, initial_temps, original_units):
+        self.transport.set_layers((*sources, *targets, *initial_temps))
         self.transport.units = original_units
         work_layer = self.transport.work_layer
         affected = tuple(self.transport.affected)
         for layer in initial_temps:
             self.transport.data[layer] = "unowned"
         before = self.transport.data.copy()
-        result = self.run_mode(mode)
-        self.assertEqual(result, FengbianResult(True, mode, tuple(targets), f"{mode[0]} 层封边完成"))
+        with patch.object(self.client, "get_active_context", return_value=("JobX", step)):
+            result = self.run_mode(mode, step=step)
+        expected_title = "PNL封边" if mode == "pnl" else "SET封边"
+        self.assertEqual(result, FengbianResult(True, mode, tuple(targets), f"{expected_title}完成"))
         temps = self.transport.created[:len(targets)]
         stages = self.transport.created[len(targets):2 * len(targets)]
         backups = self.transport.created[2 * len(targets):]
         self.assertEqual(len(backups), len(targets))
+        anchor = sources[0]
+        margin = 0.3 if mode == "pnl" else 0.2
         expected = [
-            "VOF", "COM open_entity,name=pnl,type=step,iconic=no,job=JobX", "AUX set_group,group=7",
+            "VOF", f"COM open_entity,name={step},type=step,iconic=no,job=JobX", "AUX set_group,group=7",
             "COM get_units", *(["COM units,type=mm", "COM get_units"] if original_units == "inch" else []),
             "COM get_work_layer", "COM get_affect_layer", "COM get_disp_layers",
             "COM affected_layer,affected=no,mode=all", "COM clear_layers",
-            "COM display_layer,name=t,display=yes,number=1", "COM work_layer,name=t", "COM display_sr,display=yes",
+            f"COM display_layer,name={anchor},display=yes,number=1", f"COM work_layer,name={anchor}",
+            "COM display_sr,display=yes",
             *(f"COM flatten_layer,source_layer={src},target_layer={tmp},selective=no"
               for src, tmp in zip(sources, temps)),
-            "COM display_layer,name=t,display=no,number=1",
+            f"COM display_layer,name={anchor},display=no,number=1",
         ]
 
         def create(layer):
@@ -162,7 +173,7 @@ class FengbianTests(unittest.TestCase):
             *(create(stage) for stage in stages),
             "COM affected_layer,affected=no,mode=all",
             *(f"COM affected_layer,affected=yes,mode=single,name={stage}" for stage in stages),
-            "COM sel_clear_feat", "COM get_affect_layer", _SR_FILL_COMMAND,
+            "COM sel_clear_feat", "COM get_affect_layer", _sr_fill_command(margin),
             *(f"COM merge_layers,source_layer={tmp},dest_layer={stage},invert=yes"
               for tmp, stage in reversed(list(zip(temps, stages)))),
             "COM sel_clear_feat", "COM affected_layer,affected=no,mode=all",
@@ -194,19 +205,57 @@ class FengbianTests(unittest.TestCase):
             **before, **{target: "#P 0 0 r300 P 0 0 N\n" + before[src] for src, target in zip(sources, targets)}
         })
 
-    def test_two_layers_inch_with_stale_temp(self):
+    def test_pnl_two_layers_inch_with_stale_temp(self):
         self.transport.work_layer = "l3"
         self.transport.affected = ["b", "l2"]
-        self.assert_success_flow("2l", ("t", "b"), ("gtl", "gbl"), ("t++",), "inch")
+        self.assert_success_flow("pnl", "pnl", ("t", "b"), ("gtl", "gbl"), ("t++",), "inch")
 
-    def test_four_layers_millimeters(self):
-        self.assert_success_flow("4l", ("t", "2", "3", "b"), ("gtl", "l2", "l3", "gbl"), (), "mm")
+    def test_pnl_six_layers_millimeters_auto_adapts(self):
+        self.assert_success_flow(
+            "pnl", "pnl", ("t", "2", "3", "4", "5", "b"), ("gtl", "l2", "l3", "l4", "l5", "gbl"), (), "mm",
+        )
 
-    def test_missing_source_and_target_perform_no_writes(self):
-        self.transport.layers.difference_update(("2", "gbl"))
-        result = self.run_mode("4l")
-        self.assertEqual(result, FengbianResult(False, "4l", message="当前 STEP 缺少必需图层：2, gbl"))
-        self.assertEqual(len(self.transport.commands), 7)  # 矩阵和六个仍在矩阵内的层
+    def test_pnl_missing_top_outer_pair_uses_first_active_source_as_anchor(self):
+        self.assert_success_flow("pnl", "pnl", ("2", "b"), ("l2", "gbl"), (), "mm")
+
+    def test_set_mode_uses_02_margin_and_auto_resolves_role_set(self):
+        self.assert_success_flow("set", "set", ("t", "2", "3", "b"), ("gtl", "l2", "l3", "gbl"), (), "mm")
+
+    def test_set_load_context_resolves_set_step_from_pnl_and_rejects_missing_set(self):
+        self.transport.set_layers(("t", "gtl", "b", "gbl"))
+        with patch.object(self.client, "get_active_context", return_value=("JobX", "pnl")), \
+                patch.object(self.client, "list_steps", return_value=("edit", "set", "pnl")):
+            ctx = FengbianService(self.client, "set").load_context()
+        self.assertEqual((ctx.job, ctx.step, ctx.mode, ctx.title), ("JobX", "set", "set", "SET封边"))
+        self.assertEqual(len(ctx.active_pairs), 2)
+        self.assertEqual(len(ctx.skipped_pairs), 8)
+        self.assertEqual(ctx.missing_layers, ())
+
+        with patch.object(self.client, "get_active_context", return_value=("JobX", "pnl")), \
+                patch.object(self.client, "list_steps", return_value=("edit", "pnl")):
+            with self.assertRaisesRegex(RuntimeError, "没有 SET"):
+                FengbianService(self.client, "set").load_context()
+
+    def test_set_run_rejects_non_set_step_and_never_drifts(self):
+        result = self.run_mode("set", step="pnl")
+        self.assertFalse(result.ok)
+        self.assertIn("连片", result.message)
+        self.assertFalse(self.transport.operations())
+
+    def test_unpaired_and_empty_active_pairs_perform_no_writes(self):
+        # 仅存在源层 2 缺目标层 l2 -> 不成对拦截
+        self.transport.set_layers(("t", "gtl", "2", "b", "gbl"))
+        result = self.run_mode("pnl")
+        self.assertFalse(result.ok)
+        self.assertIn("不成对", result.message)
+        self.assertIn("l2", result.message)
+        self.assertFalse(self.transport.operations())
+
+        # 无任何可执行层对 -> 拦截
+        self.transport.set_layers(("gko",))
+        empty = self.run_mode("pnl")
+        self.assertFalse(empty.ok)
+        self.assertIn("没有可执行", empty.message)
         self.assertFalse(self.transport.operations())
 
     def test_fill_or_merge_failure_restores_editor_state_and_inches(self):
@@ -255,38 +304,41 @@ class FengbianTests(unittest.TestCase):
             "VOF", "COM open_entity,name=pnl,type=step,iconic=no,job=JobX", "AUX set_group,group=7", "VON",
         ])
 
-    def test_load_context_uses_active_context_and_reports_pairs(self):
-        self.transport.layers.remove("l3")
+    def test_load_context_uses_active_context_and_reports_active_skipped_and_partial(self):
+        self.transport.set_layers(("t", "gtl", "2", "l2", "3", "b", "gbl"))
         with patch.object(self.client, "get_active_context", return_value=("JobX", "pnl")) as get_active:
-            context = FengbianService(self.client, "4l").load_context()
+            context = FengbianService(self.client, "pnl").load_context()
         get_active.assert_called_once_with(live=True)
-        self.assertEqual((context.job, context.step, context.mode, context.title), ("JobX", "pnl", "4l", "4 层封边"))
+        self.assertEqual((context.job, context.step, context.mode, context.title), ("JobX", "pnl", "pnl", "PNL封边"))
         self.assertEqual(context.missing_layers, ("l3",))
-        self.assertEqual([pair.temp_layer for pair in context.pairs], ["t++", "2++", "3++", "b++"])
+        self.assertEqual([pair.target_layer for pair in context.active_pairs], ["gtl", "l2", "gbl"])
+        self.assertEqual(len(context.skipped_pairs), 6)
+        self.assertEqual(len(context.pairs), 10)
 
-    def test_run_if_ready_only_writes_when_complete(self):
+    def test_run_if_ready_only_writes_when_paired_and_non_empty(self):
+        self.transport.set_layers(("t", "gtl", "2", "l2", "3", "b", "gbl"))
         with patch.object(self.client, "get_active_context", return_value=("JobX", "pnl")):
-            service = FengbianService(self.client, "4l")
-            self.transport.layers.remove("l3")
+            service = FengbianService(self.client, "pnl")
             context, result = service.run_if_ready()
             self.assertEqual(context.missing_layers, ("l3",))
             self.assertIsNone(result)
             self.assertFalse(self.transport.operations())
-            self.transport.layers.add("l3")
+
+            self.transport.set_layers(("t", "gtl", "2", "l2", "3", "l3", "b", "gbl"))
             context, result = service.run_if_ready()
             self.assertTrue(result.ok, result.message)
             self.assertEqual(self.transport.operations().count("COM sel_delete"), 4)
 
     def test_non_panel_never_auto_runs(self):
         with patch.object(self.client, "get_active_context", return_value=("JobX", "edit")):
-            _, result = FengbianService(self.client).run_if_ready()
+            _, result = FengbianService(self.client, "pnl").run_if_ready()
             self.assertFalse(result.ok)
             self.assertIn("拼板", result.message)
             self.assertFalse(self.transport.write_layers)
 
     def test_custom_panel_alias_is_allowed_but_a_dual_role_is_blocked(self):
-        service = FengbianService(self.client)
-        request = FengbianRequest("JobX", "master", "2l")
+        service = FengbianService(self.client, "pnl")
+        request = FengbianRequest("JobX", "master", "pnl")
         with patch.object(self.client, "get_active_context", return_value=("JobX", "master")), \
                 patch("xytd_cam.modules.fengbian.load_step_naming_config") as config:
             config.return_value = StepNamingConfig(PRESET_CUSTOM, edit=("master",), pnl=("master",))
@@ -306,9 +358,10 @@ class FengbianTests(unittest.TestCase):
         self.assertFalse(self.transport.created)
         self.assertFalse(self.transport.write_layers)
 
-    def test_step_missing_inner_layer_prevents_any_clear(self):
+    def test_step_missing_inner_layer_target_blocks_unpaired_write(self):
+        self.transport.set_layers(("t", "gtl", "2", "l2", "3", "l3", "b", "gbl"))
         with patch.object(self.client, "exists", side_effect=lambda kind, name: not name.endswith("/l3")):
-            result = self.run_mode("4l")
+            result = self.run_mode("pnl")
             self.assertFalse(result.ok)
             self.assertIn("l3", result.message)
             self.assertFalse(self.transport.write_layers)
@@ -333,9 +386,10 @@ class FengbianTests(unittest.TestCase):
                 self.assertNotIn("COM sel_delete", self.transport.operations())
 
     def test_empty_flattened_inner_layer_stops_before_fill(self):
+        self.transport.set_layers(("t", "gtl", "2", "l2", "b", "gbl"))
         self.transport.data["2"] = ""
         with self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
-            result = self.run_mode("4l")
+            result = self.run_mode("pnl")
         self.assertFalse(result.ok, result.message)
         self.assertIn("2 展平结果为空", result.message)
         self.assertFalse(self.transport.write_layers)
@@ -434,8 +488,9 @@ class FengbianTests(unittest.TestCase):
                 self.assertEqual(len(active) == 2, any("open_entity" in c for c in self.transport.commands))
 
     def test_invalid_mode_is_rejected_before_genesis_calls(self):
-        with self.assertRaises(ValueError):
-            FengbianService(self.client, "3l")
-        with self.assertRaises(ValueError):
-            FengbianService(self.client).run(FengbianRequest("JobX", "pnl", "3l"))
+        for bad in ("2l", "4l", "3l"):
+            with self.assertRaises(ValueError):
+                FengbianService(self.client, bad)
+            with self.assertRaises(ValueError):
+                FengbianService(self.client).run(FengbianRequest("JobX", "pnl", bad))
         self.assertFalse(self.transport.commands)

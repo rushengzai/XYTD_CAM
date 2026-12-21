@@ -230,8 +230,8 @@ class UiSmokeTests(unittest.TestCase):
             ("output_tgz", self._track(OutputTgzWindow(_PreviewOutputTgzService()))),
             ("output_gerber", self._track(OutputGerberWindow(_PreviewOutputGerberService()))),
             ("endhole", self._track(EndholeWindow(_PreviewEndholeService()))),
-            ("fengbian_2l", self._track(FengbianWindow(_PreviewFengbianService("2l")))),
-            ("fengbian_4l", self._track(FengbianWindow(_PreviewFengbianService("4l")))),
+            ("fengbian_pnl", self._track(FengbianWindow(_PreviewFengbianService("pnl")))),
+            ("fengbian_set", self._track(FengbianWindow(_PreviewFengbianService("set")))),
             *((name, self._track(CopperScriptWindow(_PreviewCopperScriptService(name), tool_id=name)))
               for name in COPPER_TOOLS),
         )
@@ -1935,14 +1935,14 @@ class UiSmokeTests(unittest.TestCase):
         # 封边无缺层时后台直跑不弹窗
         class _ReadyFengbianDockService(_PreviewDockService):
             def create_tool_service(self, tool_id: str) -> object:
-                if tool_id == "fengbian_2l":
-                    return _PreviewFengbianService("2l", simulate_missing=False)
+                if tool_id == "fengbian_pnl":
+                    return _PreviewFengbianService("pnl", simulate_missing=False)
                 return super().create_tool_service(tool_id)
 
         dock2 = self._track(DockWindow(_ReadyFengbianDockService(), preview_mode=True))
-        dock2.widget._on_click_tool(dock2.widget._tools_by_id["fengbian_2l"])
+        dock2.widget._on_click_tool(dock2.widget._tools_by_id["fengbian_pnl"])
         self.assertTrue(dock2.widget.wait_for_launches())
-        self.assertNotIn("fengbian_2l", dock2.widget._open_windows)
+        self.assertNotIn("fengbian_pnl", dock2.widget._open_windows)
         self.assertFalse(dock2.widget.feedback_label.isHidden())
         self.assertIn("预览执行成功", dock2.widget.feedback_label.text())
 
@@ -2242,23 +2242,23 @@ class UiSmokeTests(unittest.TestCase):
                 ctx = FengbianContext(
                     "2S43456A0",
                     "PNL",
-                    "2l",
-                    "2 层封边",
+                    "pnl",
+                    "PNL封边",
                     (
                         FengbianLayerStatus("t", "t++", "gtl", True, True),
                         FengbianLayerStatus("b", "b++", "gbl", True, True),
                     ),
                 )
-                return ctx, FengbianResult(True, "2l", ("gtl", "gbl"), "单次 RPC 封边完成")
+                return ctx, FengbianResult(True, "pnl", ("gtl", "gbl"), "单次 RPC 封边完成")
 
         class _DockSvc(_PreviewDockService):
             def create_tool_service(self, tool_id: str) -> object:
-                if tool_id == "fengbian_2l":
+                if tool_id == "fengbian_pnl":
                     return _SingleRpcFengbian()
                 return super().create_tool_service(tool_id)
 
         dock = self._track(DockWindow(_DockSvc(), preview_mode=True))
-        tool = next(t for t in TOOLS if t.tool_id == "fengbian_2l")
+        tool = next(t for t in TOOLS if t.tool_id == "fengbian_pnl")
         dock.widget._on_click_tool(tool)
         self.assertTrue(dock.widget.wait_for_launches())
         self.assertEqual(calls, ["run_if_ready"])
@@ -2464,6 +2464,29 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(inst._selected_step_naming_preset(), PRESET_NET_PCS)
         inst.radio_preset_orig.setChecked(True)
         self.assertEqual(inst._selected_step_naming_preset(), PRESET_ORIG_EDIT)
+
+        # 首次安装口令为空时使用内联错误横幅拦截（无 QMessageBox），安装告警通过 warning_banner 展示
+        inst.install_dir_input.setText("D:/NON_EXISTENT_XYTD_CAM_TEST_DIR")
+        inst.password_input.setText("")
+        self.assertFalse(inst._is_upgrade)
+        self.assertFalse(inst.password_input.isHidden())
+        inst._on_install()
+        self.assertFalse(inst.warning_banner.isHidden())
+        self.assertIn("口令", inst.warning_banner.label.text())
+
+        from xytd_cam.ui.contracts import InstallResult
+        inst._on_finished(
+            InstallResult(True, "D:/XYTD_CAM", "C:/genesis", message="安装完成", warning="缺少 scr_start.csh"),
+            uninstall=False,
+        )
+        self.assertFalse(inst.warning_banner.isHidden())
+        self.assertIn("scr_start.csh", inst.warning_banner.label.text())
+
+        # 卸载确认改用内联确认卡（零 QMessageBox）
+        inst._on_uninstall()
+        self.assertFalse(inst.uninstall_confirm_card.isHidden())
+        inst._hide_uninstall_confirm()
+        self.assertTrue(inst.uninstall_confirm_card.isHidden())
 
     def test_netlist_compare_window_net_pcs_badges_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

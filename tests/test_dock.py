@@ -24,7 +24,7 @@ class DockTests(unittest.TestCase):
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
-                          "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area",
+                          "fengbian_pnl", "fengbian_set", "align_frame", "add_mark_smt", "endhole", "gold_area",
                           "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare",
                           "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
                           "fill_gap", "teardrop"])
@@ -81,7 +81,7 @@ class DockTests(unittest.TestCase):
         self.assertIn("DFM", dup.description)
         for tool in tools:
             if tool.tool_id.startswith("fengbian_"):
-                self.assertIn("检查必需图层", tool.description)
+                self.assertIn("自动封边", tool.description)
 
     def test_groups_follow_process_order(self):
         self.assertEqual(self.service.list_groups(),
@@ -94,8 +94,8 @@ class DockTests(unittest.TestCase):
                 "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比",
                              "线性铜皮分离", "Surface铜皮分离", "铜皮转网格", "网格转铜皮", "快速填充网络间隙", "加泪滴"],
                 "钻孔处理": ["槽孔+2", "删除重孔"],
-                "SET处理": ["加 MARK/SMT"],
-                "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
+                "SET处理": ["SET封边", "加 MARK/SMT"],
+                "PNL处理": ["PNL封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
                 "资料输出": ["输出 TGZ", "DXF 输出", "输出 GBR", "钻带输出"],
             },
         )
@@ -171,7 +171,7 @@ class DockTests(unittest.TestCase):
         with patch("xytd_cam.modules.dock.GenesisRpcBridge") as bridge_type:
             service = DockService(self.gateway)
             bridge_type.assert_called_once_with(gateway=self.gateway, runner_finder=service._find_runner)
-            for tool_id in ("makedwg", "fengbian_2l"):
+            for tool_id in ("makedwg", "fengbian_pnl"):
                 proxy = service.create_tool_service(tool_id)
                 self.assertIs(proxy.load_context(), bridge_type.return_value.call.return_value)
                 bridge_type.return_value.call.assert_called_with(tool_id, "load_context", (), {})

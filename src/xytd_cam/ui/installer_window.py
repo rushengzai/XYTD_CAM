@@ -5,18 +5,16 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from typing import Any, Optional
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -24,6 +22,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.access_code import is_verified_upgrade
 from xytd_cam.core.step_naming import (
     PRESET_LABELS,
     PRESET_NET_PCS,
@@ -37,7 +36,7 @@ from .contracts import (
     InstallResult,
     InstallerContext,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING
+from .tokens import COLORS, FONTS, SPACING
 from .window_utils import ensure_qt_app, load_logo_pixmap
 
 __all__ = [
@@ -105,7 +104,7 @@ class _InstallWorker(QThread):
 
 
 class InstallerWindow(BaseToolDialog):
-    """一键安装 / 升级 / 卸载向导对话框。"""
+    """一键安装 / 升级 / 卸载向导对话框（全内联状态反馈，零 QMessageBox）。"""
 
     def __init__(
         self,
@@ -121,6 +120,8 @@ class InstallerWindow(BaseToolDialog):
         self._worker: Optional[_InstallWorker] = None
         self._genesis_valid = False
         self._install_valid = False
+        self._is_upgrade = False
+        self._password_valid = False
 
         self._build_layout()
         self._validate_inputs()
@@ -135,7 +136,9 @@ class InstallerWindow(BaseToolDialog):
 
         root.addWidget(self._build_setup_header())
         root.addWidget(self._build_paths_card())
+        root.addWidget(self._build_uninstall_confirm_bar())
         root.addWidget(self._build_progress_card())
+        root.addWidget(self._build_warning_banner())
         root.addWidget(self._build_result_banner())
         root.addLayout(self._build_action_footer())
 
@@ -224,7 +227,23 @@ class InstallerWindow(BaseToolDialog):
         self.genesis_hint.setProperty("role", "secondary")
         layout.addWidget(self.genesis_hint)
 
-        # 3. Step 命名习惯预设
+        # 3. 安装口令（首次安装显示/必填，检测到有效升级自动提示免口令）
+        self.password_title = QLabel("安装口令", card)
+        self.password_title.setProperty("role", "sectionTitle")
+        layout.addWidget(self.password_title)
+
+        self.password_input = QLineEdit(card)
+        self.password_input.setEchoMode(QLineEdit.Password)
+        self.password_input.setPlaceholderText("首次安装请填写团队安装口令")
+        self.password_input.textChanged.connect(self._validate_inputs)
+        layout.addWidget(self.password_input)
+
+        self.password_hint = QLabel("", card)
+        self.password_hint.setWordWrap(True)
+        self.password_hint.setProperty("role", "secondary")
+        layout.addWidget(self.password_hint)
+
+        # 4. Step 命名习惯预设
         title3 = QLabel("Step 命名习惯", card)
         title3.setProperty("role", "sectionTitle")
         layout.addWidget(title3)
@@ -252,7 +271,7 @@ class InstallerWindow(BaseToolDialog):
         preset_hint.setProperty("role", "muted")
         layout.addWidget(preset_hint)
 
-        # 4. 快捷键绑定提示条（复用双主题 StatusBanner）
+        # 5. 快捷键绑定提示条（复用双主题 StatusBanner）
         self.hotkey_banner = StatusBanner(card)
         if self._context.existing_f10_script and self._context.existing_f10_script != "xytd_dock.csh":
             self.hotkey_banner.set_banner(
@@ -267,6 +286,37 @@ class InstallerWindow(BaseToolDialog):
             )
         layout.addWidget(self.hotkey_banner)
         return card
+
+    def _build_uninstall_confirm_bar(self) -> QFrame:
+        self.uninstall_confirm_card = QFrame(self)
+        self.uninstall_confirm_card.setProperty("card", True)
+        self.uninstall_confirm_card.setVisible(False)
+        layout = QVBoxLayout(self.uninstall_confirm_card)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setSpacing(SPACING.sm)
+
+        self.uninstall_confirm_banner = StatusBanner(self.uninstall_confirm_card)
+        self.uninstall_confirm_banner.set_banner(
+            "warn",
+            f"将移除 {self._context.hotkey} 快捷键脚本、还原原 bindings 配置并清理安装目录，请确认是否继续。",
+        )
+        layout.addWidget(self.uninstall_confirm_banner)
+
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(SPACING.sm)
+        actions.addStretch(1)
+        self.btn_cancel_uninstall = QPushButton("取消卸载", self.uninstall_confirm_card)
+        self.btn_cancel_uninstall.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_cancel_uninstall.clicked.connect(self._hide_uninstall_confirm)
+        self.btn_confirm_uninstall = QPushButton("确认卸载并还原", self.uninstall_confirm_card)
+        self.btn_confirm_uninstall.setProperty("variant", "primary")
+        self.btn_confirm_uninstall.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_confirm_uninstall.clicked.connect(self._confirm_uninstall)
+        actions.addWidget(self.btn_cancel_uninstall)
+        actions.addWidget(self.btn_confirm_uninstall)
+        layout.addLayout(actions)
+        return self.uninstall_confirm_card
 
     def _build_progress_card(self) -> QFrame:
         self.progress_card = QFrame(self)
@@ -295,6 +345,11 @@ class InstallerWindow(BaseToolDialog):
         self.progress_bar.valueChanged.connect(lambda v: self.progress_pct_label.setText(f"{int(v)}%"))
         layout.addWidget(self.progress_bar)
         return self.progress_card
+
+    def _build_warning_banner(self) -> StatusBanner:
+        self.warning_banner = StatusBanner(self)
+        self.warning_banner.setVisible(False)
+        return self.warning_banner
 
     def _fit_height_keep_width(self) -> None:
         w = max(self.width(), 580)
@@ -365,23 +420,53 @@ class InstallerWindow(BaseToolDialog):
         ok_gen, msg_gen = self._service.inspect_genesis_dir(genesis_dir)
         self._genesis_valid = ok_gen
         self.genesis_hint.setText(msg_gen)
+
+        upgrade = False
+        if self._install_valid:
+            try:
+                upgrade = is_verified_upgrade(Path(install_dir))
+            except (OSError, ValueError):
+                upgrade = False
+        self._is_upgrade = upgrade
+        password_filled = bool(self.password_input.text().strip())
+        self._password_valid = upgrade or password_filled
+        self.password_input.setVisible(not upgrade)
+        if upgrade:
+            self.password_hint.setText("已检测到有效安装套件，本次覆盖升级免口令。")
+        elif password_filled:
+            self.password_hint.setText("已输入安装口令，提交后校验。")
+        else:
+            self.password_hint.setText("首次安装必填：请输入团队安装口令。")
+
         self._refresh_hint_styles()
 
         if not self._busy:
             ready = self._install_valid and self._genesis_valid
             if self.btn_ok is not None:
                 self.btn_ok.setEnabled(ready)
+                self.btn_ok.setText("覆盖升级" if upgrade else "一键安装")
             self.btn_uninstall.setEnabled(self._genesis_valid)
-            self.status_label.setText("" if ready else "请先修正标红路径")
+            if not ready:
+                self.status_label.setText("请先修正标红路径")
+            elif not self._password_valid:
+                self.status_label.setText("首次安装需填写安装口令")
+            else:
+                self.status_label.setText("")
 
     def _refresh_hint_styles(self) -> None:
         install_color = COLORS.status_success_fg if self._install_valid else COLORS.status_danger_fg
         genesis_color = COLORS.status_success_fg if self._genesis_valid else COLORS.status_danger_fg
+        password_color = (
+            COLORS.status_success_fg if self._is_upgrade or self._password_valid else COLORS.text_secondary
+        )
         self.install_hint.setStyleSheet(
             f"color: {install_color}; font-size: {FONTS.small_size}px; background: transparent;"
         )
         self.genesis_hint.setStyleSheet(
             f"color: {genesis_color}; font-size: {FONTS.small_size}px; background: transparent;"
+        )
+        self.password_hint.setStyleSheet(
+            f"color: {password_color}; font-size: {FONTS.small_size}px; background: transparent;"
         )
 
     def _refresh_theme_styles(self) -> None:
@@ -391,6 +476,12 @@ class InstallerWindow(BaseToolDialog):
             f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 4px; }}"
         )
         self._refresh_hint_styles()
+        if hasattr(self, "hotkey_banner"):
+            self.hotkey_banner.refresh()
+        if hasattr(self, "warning_banner"):
+            self.warning_banner.refresh()
+        if hasattr(self, "uninstall_confirm_banner"):
+            self.uninstall_confirm_banner.refresh()
 
     def on_theme_changed(self, _theme: str) -> None:
         self._refresh_theme_styles()
@@ -403,11 +494,14 @@ class InstallerWindow(BaseToolDialog):
         for w in (
             self.install_dir_input,
             self.genesis_dir_input,
+            self.password_input,
             self.btn_browse_install,
             self.btn_browse_genesis,
             self.preset_segment,
             self.btn_uninstall,
             self.btn_cancel,
+            self.btn_confirm_uninstall,
+            self.btn_cancel_uninstall,
         ):
             w.setEnabled(not busy)
         if self.btn_ok is not None:
@@ -417,6 +511,20 @@ class InstallerWindow(BaseToolDialog):
     def _selected_step_naming_preset(self) -> str:
         return PRESET_NET_PCS if self.preset_segment.currentData() == PRESET_NET_PCS else PRESET_ORIG_EDIT
 
+    def _show_inline_notice(self, level: str, text: str) -> None:
+        self.warning_banner.set_banner(level, text)
+        self.warning_banner.setVisible(True)
+        self._fit_height_keep_width()
+
+    def _hide_uninstall_confirm(self) -> None:
+        if not self.uninstall_confirm_card.isHidden():
+            self.uninstall_confirm_card.setVisible(False)
+            self._fit_height_keep_width()
+
+    def _confirm_uninstall(self) -> None:
+        self.uninstall_confirm_card.setVisible(False)
+        self._start_worker(uninstall=True)
+
     def _start_worker(self, *, uninstall: bool) -> None:
         if self._busy:
             return
@@ -425,7 +533,10 @@ class InstallerWindow(BaseToolDialog):
             genesis_dir=self.genesis_dir_input.text().strip(),
             hotkey=self._context.hotkey,
             step_naming_preset=self._selected_step_naming_preset(),
+            password=self.password_input.text().strip(),
         )
+        self.uninstall_confirm_card.setVisible(False)
+        self.warning_banner.setVisible(False)
         self.result_card.setVisible(False)
         self.progress_card.setVisible(True)
         self.progress_bar.setValue(0)
@@ -447,10 +558,13 @@ class InstallerWindow(BaseToolDialog):
         self._worker = None
         self._set_busy(False, result.message or ("卸载完成" if uninstall else "安装完成"))
         if not result.ok:
-            self.show_error(
-                "卸载失败" if uninstall else "安装失败",
-                result.message or "操作未完成，请检查目录写入权限或以管理员身份运行。",
-            )
+            self.progress_card.setVisible(False)
+            title = "卸载失败" if uninstall else "安装失败"
+            detail = result.message or "操作未完成，请检查目录写入权限或以管理员身份运行。"
+            self._show_inline_notice("danger", f"{title}：{detail}")
+            if not uninstall and "口令" in detail and not self.password_input.isHidden():
+                self.password_input.setFocus()
+                self.password_input.selectAll()
             return
 
         self.progress_bar.setValue(100)
@@ -460,32 +574,38 @@ class InstallerWindow(BaseToolDialog):
                 result.message or "卸载完成，重启 Genesis 后生效。",
                 result.genesis_dir,
             )
+            self._validate_inputs()
         else:
             self.progress_label.setText("安装完成")
             self.show_result_banner(
                 f"安装成功！请重启 Genesis 后按 {self._context.hotkey} 唤起鑫盈通达 CAM 工作台。",
                 result.install_dir,
             )
+            if getattr(result, "warning", ""):
+                self._show_inline_notice("warn", result.warning)
+            self._validate_inputs()
             if self.btn_ok is not None:
                 self.btn_ok.setText("重新安装")
         self._fit_height_keep_width()
 
     def _on_install(self) -> None:
-        if self._install_valid and self._genesis_valid:
-            self._start_worker(uninstall=False)
+        if not (self._install_valid and self._genesis_valid) or self._busy:
+            return
+        if not self._is_upgrade and not self.password_input.text().strip():
+            self.password_hint.setStyleSheet(
+                f"color: {COLORS.status_danger_fg}; font-size: {FONTS.small_size}px; background: transparent;"
+            )
+            self._show_inline_notice("danger", "首次安装需要口令，请在安装口令框中输入后重试。")
+            self.password_input.setFocus()
+            return
+        self._start_worker(uninstall=False)
 
     def _on_uninstall(self) -> None:
         if not self._genesis_valid or self._busy:
             return
-        ans = QMessageBox.question(
-            self,
-            "确认卸载",
-            f"将移除 {self._context.hotkey} 快捷键脚本、还原原 bindings 配置并清理安装目录，是否继续？",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if ans == QMessageBox.Yes:
-            self._start_worker(uninstall=True)
+        self.warning_banner.setVisible(False)
+        self.uninstall_confirm_card.setVisible(True)
+        self._fit_height_keep_width()
 
 
 if __name__ == "__main__":

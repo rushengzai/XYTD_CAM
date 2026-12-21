@@ -225,24 +225,31 @@ class _PreviewMockService:
 class _PreviewFengbianService:
     """无 Genesis 环境下的封边窗体预览服务。"""
 
-    def __init__(self, mode: str = "2l", simulate_missing: bool = False) -> None:
+    def __init__(self, mode: str = "pnl", simulate_missing: bool = False) -> None:
         self._mode = mode
         self._simulate_missing = simulate_missing
 
     def load_context(self) -> FengbianContext:
-        if self._mode == "4l":
-            pairs = (
-                FengbianLayerStatus("t", "t++", "gtl", True, True),
-                FengbianLayerStatus("2", "2++", "l2", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("3", "3++", "l3", not self._simulate_missing, not self._simulate_missing),
-                FengbianLayerStatus("b", "b++", "gbl", True, True),
-            )
-            return FengbianContext("4S43456A0", "PNL", "4l", "4 层封边", pairs)
+        is_set = self._mode == "set"
         pairs = (
             FengbianLayerStatus("t", "t++", "gtl", True, True),
-            FengbianLayerStatus("b", "b++", "gbl", True, not self._simulate_missing),
+            FengbianLayerStatus("2", "2++", "l2", True, not self._simulate_missing),
+            FengbianLayerStatus("3", "3++", "l3", True, True),
+            FengbianLayerStatus("4", "4++", "l4", False, False),
+            FengbianLayerStatus("5", "5++", "l5", False, False),
+            FengbianLayerStatus("6", "6++", "l6", False, False),
+            FengbianLayerStatus("7", "7++", "l7", False, False),
+            FengbianLayerStatus("8", "8++", "l8", False, False),
+            FengbianLayerStatus("9", "9++", "l9", False, False),
+            FengbianLayerStatus("b", "b++", "gbl", True, True),
         )
-        return FengbianContext("2S43456A0", "PNL", "2l", "2 层封边", pairs)
+        return FengbianContext(
+            "4S43456A0",
+            "SET" if is_set else "PNL",
+            "set" if is_set else "pnl",
+            "SET封边" if is_set else "PNL封边",
+            pairs,
+        )
 
     def run(self, request: FengbianRequest) -> FengbianResult:
         return FengbianResult(
@@ -253,7 +260,7 @@ class _PreviewFengbianService:
 
     def run_if_ready(self) -> Tuple[FengbianContext, Optional[FengbianResult]]:
         ctx = self.load_context()
-        if ctx.missing_layers:
+        if ctx.missing_layers or not ctx.active_pairs:
             return ctx, None
         return ctx, self.run(FengbianRequest(ctx.job, ctx.step, ctx.mode))
 
@@ -1108,8 +1115,8 @@ class _PreviewDockService:
             return _PreviewOriginService(tool_id)
         services = {
             "analyze_width_spacing": lambda: _PreviewLineCheckService("orig"),
-            "fengbian_2l": lambda: _PreviewFengbianService("2l", simulate_missing=True),
-            "fengbian_4l": lambda: _PreviewFengbianService("4l", simulate_missing=True),
+            "fengbian_pnl": lambda: _PreviewFengbianService("pnl", simulate_missing=True),
+            "fengbian_set": lambda: _PreviewFengbianService("set", simulate_missing=True),
             "output_tgz": _PreviewOutputTgzService,
             "output_dxf": _PreviewOutputDxfService,
             "output_gerber": _PreviewOutputGerberService,
