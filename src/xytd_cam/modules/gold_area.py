@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 # 现场口径：只能在 PNL 里填铜后算面积（实机确认 EDIT 结果不对）。
 PREFERRED_STEP = "pnl"
 MASK_SUFFIX = "-"
+CUT_BACKUP_SUFFIX = "+++"
 DISTANCE_MAP = "dist_map"
 REQUIRED_LAYERS = ("gtl", "ct", "gbl", "cb")
 SIDE_LAYER_PAIRS = (("gtl", "ct"), ("gbl", "cb"))
@@ -204,7 +205,8 @@ class GoldAreaService(StepService):
                             "不回退 gts/gbs（阻焊油墨层语义不同）。",
                 )
             targets = [mask + MASK_SUFFIX for _, mask in active_sides]
-            _require_unused(before, targets + [DISTANCE_MAP])
+            backups = [target + CUT_BACKUP_SUFFIX for target in targets]
+            _require_unused(before, targets + backups + [DISTANCE_MAP])
             owned: List[LayerMeta] = []
             client.open_step(job, actual_step)
             with client.preserve_editor_state(unit_errors):
@@ -258,12 +260,14 @@ class GoldAreaService(StepService):
     ) -> Tuple[str, str]:
         before = self._client.list_layers(job, strict_metadata=True)
         _require_unused(_layer_name_map(before), [DISTANCE_MAP])
-        if any(mask not in before for mask in owned):
+        # 填铜备份不参与面积计算，属性变化时仅跳过该备份的清理。
+        masks = [layer for layer in owned if layer.name.endswith(MASK_SUFFIX)]
+        if any(mask not in before for mask in masks):
             raise RuntimeError("拍平层缺失或已变化，已停止计算，请核对矩阵。")
         status, answer = self._client.com("exposed_area", **dict(build_exposed_area_params(side_pairs)))
         if status == "0":
             after = self._client.list_layers(job, strict_metadata=True)
-            if any(mask not in after for mask in owned):
+            if any(mask not in after for mask in masks):
                 raise RuntimeError("计算期间拍平层缺失或已变化，无法确认面积，请核对矩阵。")
             # dist_map=yes 允许生成距离图，不以整张矩阵的差集认领图层。
             distance = next((layer for layer in after if layer.name.lower() == DISTANCE_MAP), None)
@@ -284,7 +288,15 @@ class GoldAreaService(StepService):
                 notes.append("辅助层缺失或已变化，跳过清理，请核对：" + "、".join(changed))
             if names:
                 errors = self._client.delete_layers_quietly(names)
-                notes.extend(errors or ["已清理本次新增图层：" + "、".join(names)])
+                if errors:
+                    notes.extend(errors)
+                    return
+                remaining = _layer_name_map(self._client.list_layers(job, strict_metadata=True))
+                residual = [name for name in names if name.lower() in remaining]
+                if residual:
+                    notes.append("删除后仍有同名辅助层，请核对：" + "、".join(residual))
+                else:
+                    notes.append("已清理本次新增图层：" + "、".join(names))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.warning("无法清理金面积辅助层", exc_info=True)
             notes.append("辅助层清理未确认，请核对 " + "、".join(layer.name for layer in owned) + f"：{exc}")
@@ -297,12 +309,13 @@ class GoldAreaService(StepService):
         com = self._client.com
         for _, source in side_pairs:
             target = source + MASK_SUFFIX
+            backup = target + CUT_BACKUP_SUFFIX
             # 先把源层设为工作层；flatten 只读源层、新建目标层，不改源层图元
             com("display_layer", name=source, display="yes", number="1")
             com("work_layer", name=source)
             # flatten 生成拍平层；失败必须中止，否则面积口径错
             before = _layer_name_map(self._client.list_layers(job, strict_metadata=True))
-            _require_unused(before, [target])
+            _require_unused(before, [target, backup])
             if before.get(source.lower()) != source:
                 raise RuntimeError(f"拍平前未确认源层 {source}，请核对矩阵。")
             self._client.checked_com(
@@ -313,6 +326,7 @@ class GoldAreaService(StepService):
                     or created.layer_type not in ("solder_mask", "document")):
                 raise RuntimeError(f"拍平后未确认目标层 {target}，停止填铜，请核对矩阵。")
             owned.append(created)
+            _require_unused(_layer_name_map(layers), [backup])
             com("display_layer", name=source, display="no", number="1")
             com("display_layer", name=target, display="yes", number="1")
             # ---- 填铜：先把选中/影响集严格锁死到 target，绝不碰 GTL/GBL ----
@@ -323,6 +337,17 @@ class GoldAreaService(StepService):
                 status, _ = com("sel_cut_data", **dict(SEL_CUT_DATA_PARAMS))
             if status != "0":
                 raise RuntimeError(f"{target} 填铜（sel_cut_data）失败，状态码 {status}，已中止以免面积口径错误")
+            # 只登记本面 sel_cut_data 新增的备份，不能在计算结束后按 +++ 后缀批量删除。
+            after = self._client.list_layers(job, strict_metadata=True)
+            if created not in after:
+                raise RuntimeError(f"填铜后拍平层 {target} 缺失或已变化，已停止计算，请核对矩阵。")
+            candidate = next((layer for layer in after if layer.name.lower() == backup.lower()), None)
+            if candidate is not None:
+                if (candidate.name == backup and candidate.context in ("misc", "board")
+                        and candidate.layer_type in ("document", "solder_mask") and candidate.side):
+                    owned.append(candidate)
+                else:
+                    notes.append(f"无法确认填铜备份层 {candidate.name} 的归属，已保留，请核对。")
         masks = [mask for _, mask in side_pairs]
         flattened = "、".join(f"{mask}→{mask}{MASK_SUFFIX}" for mask in masks)
         openings = "/".join(mask + MASK_SUFFIX for mask in masks)

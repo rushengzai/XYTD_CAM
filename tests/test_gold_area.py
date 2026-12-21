@@ -41,6 +41,7 @@ class FakeGenesis(GenesisClient):
         self.answer = "Exposed area = 1234.56 mm2"
         self.status = "0"
         self.cut_status = "0"
+        self.cut_backups = False
         self.boom = ""
         self.opened = ""
         self.calls = Mock()
@@ -85,6 +86,8 @@ class FakeGenesis(GenesisClient):
             self.layers.append(LayerMeta(params["target_layer"], "board", "solder_mask", "none"))
             return "0", ""
         if command == "sel_cut_data":
+            if self.cut_backups:
+                self.layers.append(LayerMeta(self.work_layer + "+++"))
             return self.cut_status, ""
         if command == "exposed_area":
             if self.boom:
@@ -370,8 +373,89 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertEqual([c.kwargs["layer"] for c in self.genesis.calls.com.call_args_list
                           if c.args[0] == "delete_layer"], ["ct-", "cb-", "dist_map"])
 
+    def test_cut_backups_are_cleaned_only_for_the_participating_sides(self):
+        for job, backups in (("JobX", ["ct-+++", "cb-+++"]), ("1S123", ["ct-+++"])):
+            with self.subTest(job=job):
+                genesis = FakeGenesis()
+                genesis.cut_backups = True
+                genesis.layers.append(LayerMeta("fixture+++"))
+                if job.startswith("1S"):
+                    genesis.layers.append(LayerMeta("cb-+++"))
+                baseline = genesis.layers.copy()
+                genesis.extra_layers = ("dist_map", "manual+++")
+                result = GoldAreaService(genesis).compute(GoldAreaRequest(job, "pnl"))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.area_mm2, 1234.56)
+                self.assertEqual(genesis.layers, baseline + [LayerMeta("manual+++")])
+                self.assertEqual([c.kwargs["layer"] for c in genesis.calls.com.call_args_list
+                                  if c.args[0] == "delete_layer" and c.kwargs["layer"].endswith("+++")], backups)
+
+    def test_backup_collision_after_flatten_stops_before_cut(self):
+        original_com = self.genesis.com
+        collision = LayerMeta("CT-+++")
+
+        def inject(command, **params):
+            response = original_com(command, **params)
+            if command == "flatten_layer":
+                self.genesis.layers.append(collision)
+            return response
+
+        with patch.object(self.genesis, "com", side_effect=inject):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn(collision.name, result.message)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (collision,))
+        self.assertNotIn("sel_cut_data", [c.args[0] for c in self.genesis.calls.com.call_args_list])
+
+    def test_unconfirmed_changed_and_late_backups_are_preserved(self):
+        for stage in ("unexpected", "changed", "late"):
+            with self.subTest(stage=stage):
+                genesis = FakeGenesis()
+                original_com = genesis.com
+                backup = LayerMeta("ct-+++")
+                signal = LayerMeta("ct-+++", "board", "signal", "top")
+
+                def inject(command, **params):
+                    if command == "sel_cut_data" and genesis.work_layer == "ct-" and stage != "late":
+                        genesis.layers.append(signal if stage == "unexpected" else backup)
+                    if command == "exposed_area" and stage == "changed":
+                        genesis.layers[genesis.layers.index(backup)] = signal
+                    if command == "exposed_area" and stage == "late":
+                        genesis.layers.append(backup)
+                    return original_com(command, **params)
+
+                with patch.object(genesis, "com", side_effect=inject):
+                    result = GoldAreaService(genesis).compute(self.request)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(tuple(genesis.layers), _ALL_LAYERS + (backup if stage == "late" else signal,))
+                if stage != "late":
+                    self.assertIn("ct-+++", result.message)
+
+    def test_failed_exposure_still_cleans_confirmed_cut_backups(self):
+        self.genesis.cut_backups = True
+        self.genesis.status = "9"
+        result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS)
+
+    def test_delete_success_with_remaining_backup_is_reported_without_retry(self):
+        self.genesis.cut_backups = True
+        original_com = self.genesis.com
+
+        def leave_backup(command, **params):
+            if command == "delete_layer" and params["layer"] == "ct-+++":
+                return "0", ""
+            return original_com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=leave_backup) as commands:
+            result = self.service.compute(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(commands.call_args_list.count(call("delete_layer", layer="ct-+++")), 1)
+        self.assertIn("删除后仍有同名辅助层，请核对：ct-+++", result.message)
+        self.assertNotIn("已清理本次新增图层", result.message)
+
     def test_occupied_names_block_before_opening_either_side(self):
-        for name in ("ct-", "CT-", "cb-", "CB-", "dist_map", "Dist_Map"):
+        for name in ("ct-", "CT-", "cb-", "CB-", "ct-+++", "CB-+++", "dist_map", "Dist_Map"):
             with self.subTest(name=name):
                 genesis = FakeGenesis()
                 genesis.layers.append(LayerMeta(name, "board", "signal", "top"))
