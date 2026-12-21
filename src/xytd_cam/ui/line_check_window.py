@@ -60,13 +60,13 @@ _CATEGORIES = {
     "l2l": "Line to Line", "c2l": "Circuit to Line",
 }
 _KINDS = {
-    "limit": "异网络超限", "same_limit": "同网络超限", "review": "待复核",
+    "limit": "异网络超限", "same_limit": "同网细缝提示", "review": "待复核",
     "short": "网络短路", "acid": "锐角风险", "neck": "铜面颈缩", "same": "同网络间距",
     "spacing": "异网络间距", "width": "有效线宽",
 }
 _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"
-    "主线距取异网络正常间距最小值。同网络单列，两者低于 0.040 mm 均超限。\n"
+    "主线距取异网络正常间距最小值，异网低于 0.040 mm 报制程异常；同网低于 0.040 mm 仅作低优先级提示不阻断放行。\n"
     "线宽按有效走线的实际铜宽统计，不设下限。网格铜和铜面颈缩不计入主线宽。\n"
     "明细可逐处查看来源与坐标，并在 Genesis 中定位。"
 )
@@ -782,12 +782,19 @@ class LineCheckWindow(BaseToolDialog):
 
         self._set_findings(result)
         if result.states:
-            level = "danger" if {"制程异常", "网络短路", "检查不完整"}.intersection(result.states) else "warn"
-            if result.states == ("检查通过",):
+            if {"制程异常", "网络短路", "检查不完整"}.intersection(result.states):
+                level = "danger"
+            elif "待复核" in result.states:
+                level = "warn"
+            elif result.states == ("检查通过",):
                 level = "success"
+            elif "同网提示" in result.states:
+                level = "info"
+            else:
+                level = "warn"
             state = " · ".join(result.states)
             limits = []
-            for kind, title in (("limit", "异网"), ("same_limit", "同网")):
+            for kind, title in (("limit", "异网"), ("same_limit", "同网提示")):
                 amount = sum(item.count for item in self._groups.get(kind, ()))
                 if amount:
                     limits.append(f"{title} {amount} 处")

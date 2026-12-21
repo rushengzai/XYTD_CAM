@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单只、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V2.9** | `dist/XYTD_CAM_Setup_V2.9.exe` |
+| CAM 套件 | **V3.0** | `dist/XYTD_CAM_Setup_V3.0.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -53,7 +53,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单只、钻
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.26`** | 按矩阵顺序选层，在「排版与预览」调整间距、列数、旋转、底层镜像和图框填充率。默认裁剪板外图元。生成 1:1 画布后可微调，「导出为 DWG」交付 `<STEP>-dwg.dxf`，可分拣至 `DWG`。默认保留画布与参考框 | [makedwg.md](specs/makedwg.md) |
 | 单只处理 | **跑贴片图** | `makedwg_smt` | **`V1.0`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层（缺层自动跳过），按顶底两组合并生成独立 `<STEP>-smt` 画布与左半净空贴片图框，「导出为 DWG」交付 `<JOB>-贴片图.dxf` 并可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，单列同网间距及两类超限，支持逐处定位 | [line_check.md](specs/line_check.md) |
+| 单只处理 | **线宽线距检查** | `line_check` | **`V1.17`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，异网低于 `0.040 mm` 报制程异常，同网细缝仅作低优先级提示不阻断放行，支持逐处定位 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |
 | 单只处理 | **线性铜皮分离** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
 | 单只处理 | **Surface铜皮分离** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |

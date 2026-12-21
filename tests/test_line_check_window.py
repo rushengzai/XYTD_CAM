@@ -74,3 +74,23 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.assertEqual(dlg._current_step(), "orig")
         dlg.close()
         self.service.close_results.assert_not_called()
+
+    def test_same_net_limit_renders_as_info_hint_without_process_error(self):
+        place = LineCheckPlace("l2l", "gtl", "1.2000", "3.4000", job="job", step="edit", size_mm="0.018300000")
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
+            spacing_place=LineCheckPlace("c2c", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.120"),
+            width_place=LineCheckPlace("r8", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.200"),
+            findings=(LineFinding("same_limit", "l2l", place, "自主几何"),),
+            states=("检查通过", "同网提示"),
+            warning_banner="检查通过 · 同网提示",
+            warning_level="info",
+        )
+        dlg = LineCheckWindow(self.service, self.ctx)
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._alert_level, "info")
+        self.assertIn("检查通过 · 同网提示", dlg._alert_text)
+        self.assertIn("同网提示 1 处", dlg._alert_text)
+        self.assertIn("same_limit", dlg._groups)
+        dlg.close()

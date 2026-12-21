@@ -1724,16 +1724,18 @@ class UiSmokeTests(unittest.TestCase):
         finally:
             err.close()
 
-        # 3. Dock 折叠严格收拢至 44px，且折叠分组不销毁重建卡片对象
+        # 3. Dock 向上隐身收起至 40px 顶部细条，展开恢复原高度，且折叠分组不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
         dock.widget._toggle_group("单只处理")
         self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
-        expanded_w = dock.widget.width()
+        expanded_w, expanded_h = dock.widget.width(), dock.widget.height()
         dock.widget._set_collapsed(True)
-        self.assertEqual(dock.widget.width(), 44)
+        self.assertEqual(dock.widget.height(), 40)
+        self.assertEqual(dock.widget.width(), expanded_w)
         dock.widget._set_collapsed(False)
         self.assertEqual(dock.widget.width(), expanded_w)
+        self.assertEqual(dock.widget.height(), expanded_h)
 
         # 4. ToggleOptionRow 禁用切回普通光标；OutputDirCard 忙时同步禁用恢复默认
         from PyQt5.QtCore import Qt

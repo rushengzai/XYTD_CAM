@@ -83,6 +83,7 @@ __all__ = [
 
 _EXPANDED_WIDTH = 308
 _COLLAPSED_WIDTH = 44
+_COLLAPSED_HEIGHT = 40
 _EDGE_MARGIN = 10
 
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
@@ -719,7 +720,7 @@ class DockWindow(QWidget):
         self.btn_side.clicked.connect(self._on_switch_side)
         top_layout.addWidget(self.btn_side)
 
-        self.btn_collapse = self._make_icon_btn("collapse_right", "折叠为贴边窄条")
+        self.btn_collapse = self._make_icon_btn("chevron_up", "向上隐身（收起到顶部小条）")
         self.btn_collapse.clicked.connect(lambda: self._set_collapsed(True))
         top_layout.addWidget(self.btn_collapse)
 
@@ -797,6 +798,7 @@ class DockWindow(QWidget):
         return panel
 
     def _build_collapsed_panel(self) -> QWidget:
+        """向上隐身：收起后只在屏幕顶部留一条细横条，点击任意处展开。"""
         panel = QWidget(self.shell)
         panel.setObjectName("collapsedDock")
         panel.setCursor(QCursor(Qt.PointingHandCursor))
@@ -806,30 +808,34 @@ class DockWindow(QWidget):
             f"border-top: 3px solid {COLORS.brand_primary}; }}"
             f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
         )
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(4, 10, 4, 10)
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(8, 2, 6, 2)
         layout.setSpacing(SPACING.sm)
-        layout.setAlignment(Qt.AlignHCenter)
+        layout.setAlignment(Qt.AlignVCenter)
 
-        pix = load_logo_pixmap(22)
+        pix = load_logo_pixmap(18)
         if pix is not None:
             logo = QLabel(panel)
             logo.setPixmap(pix)
-            logo.setAlignment(Qt.AlignCenter)
+            logo.setAlignment(Qt.AlignVCenter)
             logo.setStyleSheet("background: transparent; border: none;")
-            layout.addWidget(logo)
+            layout.addWidget(logo, 0, Qt.AlignVCenter)
 
-        self.btn_expand = self._make_icon_btn("collapse_left", "展开鑫盈通达工作台")
+        self._collapsed_title = QLabel(BRAND_SHORT, panel)
+        self._collapsed_title.setAlignment(Qt.AlignVCenter)
+        self._collapsed_title.setStyleSheet(
+            f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
+            "background: transparent; border: none;"
+        )
+        layout.addWidget(self._collapsed_title, 1, Qt.AlignVCenter)
+
+        self.btn_expand = self._make_icon_btn("chevron_down", "展开鑫盈通达工作台")
         self.btn_expand.clicked.connect(lambda: self._set_collapsed(False))
-        layout.addWidget(self.btn_expand, 0, Qt.AlignHCenter)
-
-        self._collapsed_vertical_text = QLabel("鑫\n盈\n通\n达\n\nC\nA\nM", panel)
-        self._collapsed_vertical_text.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self._collapsed_vertical_text, 1)
+        layout.addWidget(self.btn_expand, 0, Qt.AlignVCenter)
 
         self.collapsed_dot = QLabel(panel)
         self.collapsed_dot.setFixedSize(8, 8)
-        layout.addWidget(self.collapsed_dot, 0, Qt.AlignHCenter)
+        layout.addWidget(self.collapsed_dot, 0, Qt.AlignVCenter)
         return panel
 
     def _make_icon_btn(
@@ -1244,19 +1250,24 @@ class DockWindow(QWidget):
         if screen is None:
             return
         geo = screen.availableGeometry()
-        height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
-        width = _COLLAPSED_WIDTH if self._collapsed else min(_EXPANDED_WIDTH, int(geo.width() * 0.28))
-        y = geo.y() + max(_EDGE_MARGIN, (geo.height() - height) // 2)
-        if self._dock_side == "left":
-            x = geo.x() + _EDGE_MARGIN
+        width = min(_EXPANDED_WIDTH, int(geo.width() * 0.28))
+        if self._collapsed:
+            height = _COLLAPSED_HEIGHT
+            y = geo.y() + _EDGE_MARGIN
+            x = geo.x() + (geo.width() - width) // 2
         else:
-            x = geo.x() + geo.width() - width - _EDGE_MARGIN
+            height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
+            y = geo.y() + max(_EDGE_MARGIN, (geo.height() - height) // 2)
+            if self._dock_side == "left":
+                x = geo.x() + _EDGE_MARGIN
+            else:
+                x = geo.x() + geo.width() - width - _EDGE_MARGIN
         self.setMinimumWidth(width)
         self.setMaximumWidth(width)
         self.setGeometry(x, y, width, height)
         self.btn_collapse.setIcon(
             make_vector_icon(
-                "collapse_left" if self._dock_side == "left" else "collapse_right",
+                "chevron_up",
                 size=14,
                 color=COLORS.text_secondary,
                 active_color=COLORS.brand_fg,
@@ -1264,7 +1275,7 @@ class DockWindow(QWidget):
         )
         self.btn_expand.setIcon(
             make_vector_icon(
-                "collapse_right" if self._dock_side == "left" else "collapse_left",
+                "chevron_down",
                 size=14,
                 color=COLORS.text_secondary,
                 active_color=COLORS.brand_fg,
@@ -1318,7 +1329,7 @@ class DockWindow(QWidget):
         )
         self.btn_collapse.setIcon(
             make_vector_icon(
-                "collapse_left" if self._dock_side == "left" else "collapse_right",
+                "chevron_up",
                 size=14,
                 color=COLORS.text_secondary,
                 active_color=COLORS.brand_fg,
@@ -1326,7 +1337,7 @@ class DockWindow(QWidget):
         )
         self.btn_expand.setIcon(
             make_vector_icon(
-                "collapse_right" if self._dock_side == "left" else "collapse_left",
+                "chevron_down",
                 size=14,
                 color=COLORS.text_secondary,
                 active_color=COLORS.brand_fg,
@@ -1347,7 +1358,7 @@ class DockWindow(QWidget):
             f"border-top: 3px solid {COLORS.brand_primary}; }}"
             f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
         )
-        self._collapsed_vertical_text.setStyleSheet(
+        self._collapsed_title.setStyleSheet(
             f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
             "background: transparent; border: none;"
         )

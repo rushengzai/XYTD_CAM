@@ -430,7 +430,7 @@ class Inspection:
             findings.append(LineFinding(item.kind, item.category, place, item.source, item.note))
         kinds = {f.kind for f in findings}
         states = []
-        if kinds & {"limit", "same_limit", "short"}:
+        if kinds & {"limit", "short"}:
             states.append("制程异常")
         if "short" in kinds:
             states.append("网络短路")
@@ -440,6 +440,8 @@ class Inspection:
             states.append("检查不完整")
         if not states:
             states.append("检查通过")
+        if "same_limit" in kinds:
+            states.append("同网提示")
 
         def minimum(kind):
             group = [f.place for f in findings if f.kind == kind]
@@ -466,4 +468,5 @@ class Inspection:
                                spacing_place=sp, width_place=wp, empty_layers=tuple(self.empty), no_trace_layers=no_trace,
                                spacing_threshold_mm=threshold, warning_banner=banner,
                                warning_level="danger" if self.errors or "制程异常" in states else
-                               "warn" if "待复核" in states else "", findings=tuple(findings), states=tuple(states))
+                               "warn" if "待复核" in states else
+                               "info" if "同网提示" in states else "", findings=tuple(findings), states=tuple(states))

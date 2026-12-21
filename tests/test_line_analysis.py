@@ -125,7 +125,8 @@ class LineAnalysisTests(unittest.TestCase):
                 if split:
                     rows += [line(.18, y, 1.4, y) for y in (.09, .18)]
                 report = result(inspection("\n".join(rows)))
-                self.assertEqual(report.states, ("制程异常",))
+                self.assertEqual(report.states, ("检查通过", "同网提示"))
+                self.assertEqual(report.warning_level, "info")
                 self.assertEqual((report.min_width_count, report.no_trace_layers), (2, ()))
                 self.assertEqual((report.min_spacing, report.min_spacing_count), ("", 0))
                 self.assertEqual([(f.kind, f.place.size_mm) for f in report.findings],
@@ -138,7 +139,8 @@ class LineAnalysisTests(unittest.TestCase):
         run.findings.extend([Finding("same", "l2l", "t", .02, 4, 5),
                              Finding("width", "r0.1", "t", .00254, 6, 7)])
         report = result(run)
-        self.assertIn("制程异常", report.states)
+        self.assertEqual(report.states, ("检查通过", "同网提示"))
+        self.assertEqual(report.warning_level, "info")
         self.assertEqual(report.min_spacing, "0.100")
         self.assertEqual(report.min_width, "0.003")
         self.assertIn("same_limit", {f.kind for f in report.findings})
