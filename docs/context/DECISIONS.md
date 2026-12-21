@@ -18,5 +18,5 @@
 
 ## 兼容性与界面
 
-- 为保留 Windows 7 x64 兼容目标，使用 [依赖锁文件](../../requirements.txt) 指定的 64 位 Python 3.8 和 PyQt5 版本。实机验证范围见 [RISKS](RISKS.md)。
+- 2026-12-21 确认 Windows 10、11 为目标平台，现阶段仍保留 Windows 7 x64 兼容和抽检。沿用 [依赖锁文件](../../requirements.txt) 指定的 64 位 Python 3.8 和 PyQt5 版本。实机验证范围见 [RISKS](RISKS.md)。
 - 各窗体共用 [设计规范](../../design.md) 和 [主题变量](../../src/xytd_cam/ui/tokens.py)，保证两套主题下的视觉和交互一致。适用于新窗口、已有组件调整和预览。

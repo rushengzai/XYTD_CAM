@@ -9,6 +9,7 @@ XYTD_CAM 为 Genesis 2000 提供 CAM 工作台、独立执行器、安装器和�
 | 接续未完成的工作 | [NOW](docs/context/NOW.md) | 目标、进度、阻塞或下一步变化 |
 | 找进程、源码、版本定义、配置和安装位置 | [MAP](docs/context/MAP.md) | 目录或对应关系变化 |
 | 测试、构建、预览、部署和排障 | [RUNBOOK](docs/context/RUNBOOK.md) · [实机冒烟](specs/release_checklist.md) | 操作流程或验收标准变化 |
+| 定位改动影响、同步工具表或排查文档检查失败 | [文档核验](docs/context/RUNBOOK.md#文档核验) · [同步脚本](scripts/sync_docs.py) · [影响分析](scripts/doc_impact.py) · [链接检查](scripts/doc_links.py) | 同步范围、命令或诊断变化 |
 | 查版本策略、架构选择及原因 | [DECISIONS](docs/context/DECISIONS.md) | 决策得到确认或被替代 |
 | 查验证缺口、异常料号和保护措施 | [RISKS](docs/context/RISKS.md) | 证据、风险或处置状态变化 |
 | 追溯版本变更或历史测量 | [历史索引](docs/context/history/README.md) | 归档有追溯价值的记录 |

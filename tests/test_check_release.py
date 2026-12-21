@@ -1,5 +1,7 @@
 import struct
 import hashlib
+import io
+from contextlib import redirect_stdout
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +9,7 @@ from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
-from scripts import build_installer
+from scripts import build_installer, sync_docs
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
     check_code_guardrails, check_dist_artifacts, check_forbidden_terms, check_hiddenimports_sync,
@@ -25,6 +27,152 @@ def make_pe(subsystem: int) -> bytes:
     data[0x80:0x84] = b"PE\x00\x00"
     struct.pack_into("<H", data, 0x80 + 4 + 20 + 68, subsystem)
     return bytes(data)
+
+
+class DocumentSyncTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.readme = self.root / "README.md"
+        self.tokens = self.root / sync_docs.TOKENS
+        self.dock = self.root / sync_docs.DOCK
+        self.tokens.parent.mkdir(parents=True)
+        self.dock.parent.mkdir(parents=True)
+        self.tokens.write_text('APP_VERSION="V9.9"\nRECORDER_VERSION="V1.1"\n'
+                               'MODULE_VERSIONS={"one":"V1.3", "two":"V1.4"}', encoding="utf-8")
+        self.dock.write_text('raise RuntimeError("不可执行")\n'
+                             'TOOLS=(DockToolItem("one", "甲", "G"), '
+                             'DockToolItem(name="乙", group="H", tool_id="two"))', encoding="utf-8")
+        self.good = (
+            "\ufeff| 组件 | 构建产物 | 版本 |\r\n| --- | --- | --- |\r\n"
+            "| CAM 套件 | `dist/XYTD_CAM_Setup_V9.9.exe` | **V9.9** |\r\n"
+            "| 需求采集器 | `dist/XYTD_Recorder_V1.1.exe` | **V1.1** |\n\n"
+            "| 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |\r\n"
+            "| :--- | :--- | :--- | :---: | :--- | :--- |\r\n"
+            "| G | **甲** | `one` | **`V1.3`** | 手写 V1.3 \\| V1.4 | [说明](#说明) |\r\n"
+            "| H |  乙  | `two` | **`V1.4`** | 30/30 | 历史记录 |\r\n\n"
+            "## 说明\n- [ ] 设备待验\n历史 1,410 项，V9.9、V1.1"
+        )
+        self.save(self.good)
+
+    def save(self, text):
+        self.readme.write_bytes(text.encode("utf-8"))
+
+    def run_sync(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output), patch("scripts.doc_impact._git", side_effect=FileNotFoundError):
+            result = sync_docs.main(list(args), self.root)
+        return result, output.getvalue()
+
+    def test_swapped_versions_report_both_ids_and_values_without_writing(self):
+        wrong = self.good.replace("`V1.3`", "`V1.4`").replace("two` | **`V1.4", "two` | **`V1.3")
+        self.save(wrong)
+        result = check_version_sync(self.root)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.detail, r"README.md:8 one .*V1\.4.*V1\.3")
+        self.assertRegex(result.detail, r"README.md:9 two .*V1\.3.*V1\.4")
+        self.assertEqual(self.readme.read_bytes(), wrong.encode("utf-8"))
+
+    def test_preview_write_and_second_pass_preserve_bytes_without_git(self):
+        wrong = (self.good.replace("**甲**", "**旧名**").replace("| H |", "| 旧组 |")
+                 .replace("**V9.9**", "**V8.8**").replace("**V1.1**", "**V1.0**")
+                 .replace("V1.1.exe", "V1.0.exe").replace("V9.9.exe", "V8.8.exe")
+                 .replace("`V1.3`", "`V1.0`"))
+        self.save(wrong)
+        code, message = self.run_sync()
+        self.assertEqual(code, 1)
+        for part in ("不可用", "旧名", "旧组", "V8.8.exe", "V1.0.exe", "7 项"):
+            self.assertIn(part, message)
+        self.assertEqual(self.readme.read_bytes(), wrong.encode("utf-8"))
+        self.assertEqual(self.run_sync("--write")[0], 0)
+        self.assertEqual(self.readme.read_bytes(), self.good.encode("utf-8"))
+        self.assertTrue(check_version_sync(self.root).ok)
+        with patch("scripts.sync_docs.os.replace") as replace:
+            code, message = self.run_sync("--write")
+            self.assertEqual(code, 0)
+            replace.assert_not_called()
+        self.assertIn("差异 0", message)
+
+    def test_ambiguity_or_broken_link_blocks_entire_batch(self):
+        wrong = self.good.replace("**甲**", "**旧名**")
+        for sample, reason in (
+            (wrong.replace("`two`", "`one`"), "重复 one"),
+            (wrong + "\n\n" + wrong.splitlines()[7], "表外重复 one"),
+            (wrong.replace("`two`", "`extra`"), "缺少 ['two']"),
+            (wrong.replace("| H |", "H |"), "缺少 ['two']"),
+            (wrong + "\n" + self.good, "表头"),
+            (wrong.replace(" 乙 ", " [乙](#说明) "), "格式不明确"),
+            (wrong.replace("(#说明)", "(#原名)"), "#原名"),
+            (wrong.replace("**V9.9**", "**V8.8（审批中）**"), "审批中"),
+            (wrong.replace("行为规格 |", "行为规格 | end"), "边界异常"),
+            ("<!--\n" + wrong + "\n-->", "表头"),
+            (self.good.replace("`one`", "`temp`").replace("`two`", "`one`")
+             .replace("`temp`", "`two`"), "名称属于其他工具"),
+        ):
+            with self.subTest(reason=reason):
+                self.save(sample)
+                code, message = self.run_sync("--write")
+                self.assertEqual(code, 1)
+                self.assertIn(reason, message)
+                self.assertEqual(self.readme.read_bytes(), sample.encode("utf-8"))
+
+    def test_source_duplicates_are_not_overwritten_by_dict_evaluation(self):
+        for path in (self.tokens, self.dock):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(original.replace(b'"two"', b'"one"'))
+                result = check_version_sync(self.root)
+                self.assertFalse(result.ok)
+                self.assertIn("重复 ID one", result.detail)
+                path.write_bytes(original)
+
+    def test_dynamic_token_overrides_block_sync(self):
+        original = self.tokens.read_bytes()
+        for line in ('APP_VERSION: str = "V2.95"', 'MODULE_VERSIONS["one"] = "V1.1"'):
+            self.tokens.write_bytes(original + b"\n" + line.encode())
+            self.assertIn("其他引用或赋值", check_version_sync(self.root).detail)
+
+    def test_concurrent_updates_and_replace_failure_preserve_previous_file(self):
+        self.save(self.good.replace("**甲**", "**旧名**"))
+        for path in (self.readme, self.dock, self.tokens):
+            with self.subTest(path=path):
+                plan = sync_docs.preview(self.root)
+                path.write_bytes(path.read_bytes() + b"\n")
+                before = self.readme.read_bytes()
+                with self.assertRaisesRegex(ValueError, "已变更"):
+                    sync_docs.apply_plan(self.root, plan)
+                self.assertEqual(self.readme.read_bytes(), before)
+        with patch("scripts.sync_docs.os.replace", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                sync_docs.apply_plan(self.root, sync_docs.preview(self.root))
+        self.assertEqual(self.readme.read_bytes(), before)
+        self.assertFalse(list(self.root.glob(".README.*")))
+
+    def test_chinese_local_duplicate_and_history_anchors(self):
+        history = self.root / "docs/context/history"
+        history.mkdir(parents=True)
+        spec = self.root / "specs/中文.md"
+        spec.parent.mkdir()
+        spec.write_text("# 1. 标题 ABC\n## 1. 标题 ABC\n[本页](#1-标题-abc-1)\n"
+                        "## 目标 `<STEP>`\n[目标](#目标-step)\n"
+                        "> ```\n> [示例](#示例)\n> ```\n", "utf-8")
+        link = "../../../specs/中文.md#1-标题-abc"
+        (history / "README.md").write_text(
+            f"[中文]({link})\n[复用]: {link}-1\n`[忽略](#示例)`\n"
+            "[外部](https://example.invalid/a#b)\n~~~\n[示例](不存在.md)\n~~~\n", "utf-8")
+        self.assertTrue(check_readme_links(self.root).ok)
+        spec.write_text("# 新标题\n[旧](#旧标题)", "utf-8")
+        result = check_readme_links(self.root)
+        self.assertFalse(result.ok)
+        for part in ("docs/context/history/README.md:1", "#1-标题-abc-1", "specs/中文.md:2", "#旧标题"):
+            self.assertIn(part, result.detail)
+        self.assertNotIn("示例", result.detail)
+        (self.root / "PROJECT_INDEX.md").write_text(
+            "[规格](specs/旧名.md)\n1. 示例\n   - 层次\n     - [测试](tests/旧名.py)", "utf-8")
+        detail = check_readme_links(self.root).detail
+        self.assertIn("PROJECT_INDEX.md:1", detail)
+        self.assertIn("PROJECT_INDEX.md:4", detail)
 
 
 class CheckReleaseTests(unittest.TestCase):

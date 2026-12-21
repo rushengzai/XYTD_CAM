@@ -15,7 +15,11 @@ from dataclasses import dataclass
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Set, Tuple
-from urllib.parse import unquote
+
+if __package__:
+    from . import sync_docs
+else:
+    import sync_docs
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -48,15 +52,7 @@ def _assignments(tree):
 
 
 def _read_tokens(root: Path) -> Tuple[str, str, Dict[str, str]]:
-    path = root / "src" / "xytd_cam" / "ui" / "tokens.py"
-    values = _assignments(ast.parse(path.read_bytes()))
-    if not {"APP_VERSION", "RECORDER_VERSION"} <= values.keys():
-        raise ValueError("tokens.py 缺少 APP_VERSION 或 RECORDER_VERSION。")
-    app, recorder = (ast.literal_eval(values[key]) for key in ("APP_VERSION", "RECORDER_VERSION"))
-    if app is None or recorder is None:
-        raise ValueError("版本不能为空。")
-    modules = ast.literal_eval(values["MODULE_VERSIONS"]) if "MODULE_VERSIONS" in values else {}
-    return app, recorder, modules
+    return sync_docs.read_tokens((root / sync_docs.TOKENS).read_bytes())
 
 
 def check_forbidden_terms(root: Path) -> CheckResult:
@@ -69,28 +65,11 @@ def check_forbidden_terms(root: Path) -> CheckResult:
 
 def check_version_sync(root: Path) -> CheckResult:
     try:
-        app_version, rec_version, module_versions = _read_tokens(root)
+        plan = sync_docs.preview(root)
     except (OSError, ValueError, SyntaxError) as exc:
-        return CheckResult("version_sync", False, f"读取 tokens.py 失败：{exc}")
-    readme = (root / "README.md").read_text(encoding="utf-8")
-    artifacts = (f"XYTD_CAM_Setup_{app_version}.exe", f"XYTD_Recorder_{rec_version}.exe")
-    missing = [name for name in artifacts if name not in readme]
-    if app_version not in readme:
-        missing.append(f"套件版本 {app_version}")
-    rows = {}
-    for line in readme.splitlines():
-        columns = line.split("|")
-        if len(columns) < 6 or columns[0].strip():
-            continue
-        tool = columns[3].strip().strip("`")
-        version = columns[4].strip().strip("*`")
-        if re.fullmatch(r"[a-z][a-z0-9_]*", tool) and version.startswith("V"):
-            rows.setdefault(tool, []).append(version)
-    missing.extend(f"{tool}={version}" for tool, version in module_versions.items() if rows.get(tool) != [version])
-    missing.extend(f"未登记工具 {tool}" for tool in sorted(rows.keys() - module_versions.keys()))
-    if missing:
-        return CheckResult("version_sync", False, "README.md 缺项、重复或版本不符：" + "、".join(missing))
-    return CheckResult("version_sync", True, f"README.md 与 tokens.py 版本一致（{app_version}）")
+        return CheckResult("version_sync", False, str(exc))
+    detail = "\n".join(plan.changes) or f"套件、采集器产物和 {len(plan.tools)} 项工具登记一致"
+    return CheckResult("version_sync", not plan.changes, detail)
 
 
 def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
@@ -216,40 +195,15 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
 
 def check_readme_links(root: Path) -> CheckResult:
     try:
-        readme = (root / "README.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        return CheckResult("readme_links", False, f"读取 README.md 失败：{exc}")
-
-    fence_pattern = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-    link_pattern = re.compile(
-        r"""(?<!!)\[[^\]]*\]\(\s*((?:<[^<>]+>|\([^()]*\)|[^()<\s])+)"""
-        r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)"""
-    )
-    missing = set()
-    fence = ""
-    for line in readme.splitlines():
-        marker = fence_pattern.match(line)
-        if fence:
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-            continue
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
-            continue
-
-        for match in link_pattern.finditer(line):
-            target = match[1]
-            if (target.lower().startswith(("http://", "https://", "mailto:"))
-                    or re.search(r"<[^<>]+>", target)):
-                continue
-            target = unquote(target.partition("#")[0])
-            relative = Path(target)
-            if target and not (relative.drive or relative.root) and not (root / relative).exists():
-                missing.add(target)
-
-    if missing:
-        return CheckResult("readme_links", False, "请修正或移除 README.md 中的死链：\n" + "\n".join(sorted(missing)))
-    return CheckResult("readme_links", True, "README.md 的本地链接均有效")
+        missing = {}
+        errors = sync_docs.link_errors(root, missing)
+    except (OSError, ValueError) as exc:
+        return CheckResult("readme_links", False, str(exc))
+    # 保留原有逐行列出缺失路径的输出，诊断行补充引用位置及锚点错误。
+    if errors:
+        detail = "\n".join(["；".join(errors), *sorted(missing)]) if missing else "\n".join(errors)
+        return CheckResult("readme_links", False, detail)
+    return CheckResult("readme_links", True, "项目文档的本地路径和标题锚点均有效")
 
 
 def check_rpc_contracts_sync(root: Path) -> CheckResult:

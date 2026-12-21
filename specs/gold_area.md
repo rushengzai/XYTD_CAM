@@ -1,9 +1,11 @@
-# 行为规格卡：沉镀金面积计算（Gold Area V1.11）
+# 行为规格卡：沉镀金面积计算（Gold Area）
+
+2026-12-21 核对[面积服务](../src/xytd_cam/modules/gold_area.py)和[窗口](../src/xytd_cam/ui/gold_area_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **需求来源**：
   - 原始：`C:\Users\Administrator\Desktop\算金面积`（2026-12-13 09:58，JOB=`2s41170a0-s`、`STEP=pnl`）。
   - 口径纠正：`需求采集_对比_20261213_210925.zip`（21:09）指出 `dist_map=yes`；`需求采集_未命名需求_20261213_221819.zip`（22:16）给出「先把阻焊层填铜拍平，再以拍平层作 mask 跑 `exposed_area`」。
-  - **填铜隔离定稿（现行，2026-12-13 22:44 采集包后）**：现场确认 **只能在 PNL 里算**，**CT/CB 必须各跑一次 `sel_cut_data` 填实心铜**（不填铜面积不对），且 **GTL/GBL 线路层绝不可改动**。解法不是禁用命令，而是在发 `sel_cut_data` 前把影响层/选中集严格锁定到目标拍平层（详见第 0 节）。
+  - **填铜隔离要求（2026-12-13 22:44 采集包后）**：现场确认整板面积只能在拼板 Step 计算。双面示例中 CT、CB 的拍平层必须各跑一次 `sel_cut_data` 填实心铜。单面和 `1S` 顶面特例按第 3 节确定参与面。
 - **目标**：一键给出 PNL 的「阻焊开窗露铜」总面积（沉金/化金受镀面积），产出**单一数字**。
 - **非目标**：不折算金盐/金厚用量、不生成产物图层、不做批量/历史/导出、**绝不改动任何线路层图元**。
 
@@ -11,7 +13,7 @@
 
 ## 0. 只读红线（最高优先级，不得违反）
 
-**GTL/GBL 线路层绝不可改动；CT/CB 的临时拍平层必须各填一次实心铜。**
+**GTL/GBL 线路层绝不可改动。仅对各参与面的临时阻焊拍平层填一次实心铜。**
 
 - **事故根因（V1.45，22:30/22:31）**：录制里两条 `sel_cut_data` 被照抄进程序，但它帮助明确写
   `Description : Transforms selected features to polygones / contours`——作用于**当前选中集**。
@@ -24,11 +26,10 @@
   `affected_layer(affected=no,mode=all)` 复位。Genesis 帮助明确 `sel_clear_feat` / `sel_all_feat`
   作用于「**all the affected layers**」，因此影响层锁死为目标层后，GTL/GBL 既不会被选中、
   也不会被转成多边形。
-- **程序允许发的命令**：`get_units` / `units` / `display_layer` / `work_layer` / `flatten_layer` /
-  `affected_layer` / `sel_clear_feat` / `sel_all_feat` / `sel_cut_data` / `exposed_area` / `delete_layer`。
+- **图层操作要求**
   - `flatten_layer` 只读源层、新建 `<源层>-` 临时层，**不改源层**；
   - `sel_cut_data` 只在影响层=目标拍平层、`sel_all_feat` 只选中目标层的前提下发；
-  - `exposed_area` 只读计算；`delete_layer` 只删本次新增/上次残留的临时层；
+  - `exposed_area` 计算后可能生成辅助层。清理仅应涉及临时层，当前实现的归属风险见第 4 节。
   - 显示/工作层切换只改视图状态，不改图元。
 - **禁止**：`sel_delete`、`matrix_delete_row`，以及任何**未做上述隔离**的 transform/选区编辑命令。
 - 事故现场证据：`edit/layers/gtl/features` mtime 停在 22:12:21，早于 22:30/22:31 的运行——
@@ -40,7 +41,7 @@
 
 ### 1.1 先「填铜」：flatten + sel_cut_data（作用层锁死）
 
-在 PNL 里对 ct、cb 各执行一遍（现场 22:44 采集包口径，已加隔离）：
+以双面拼板的顶面为例，列出填铜关键命令。单面只执行对应的一套。
 
 ```
 display_layer,name=ct,display=yes,number=1
@@ -59,20 +60,18 @@ sel_cut_data,det_tol=25.4,con_tol=25.4,rad_tol=2.54,filter_overlaps=no,
     start_positive=yes,polarity_of_touching=same
 sel_clear_feat
 affected_layer,affected=no,mode=all
-# cb 层同样一遍 → cb-
-# 最后切回 gtl 作工作层
+# 底面参与时同样处理 cb → cb-
+# 收尾尝试恢复原工作层、显示层和影响层
 ```
 
 - `flatten_layer` 把 `ct`/`cb` **拍平**成 `ct-`/`cb-`（现场称「填铜」第一步）；拍平层才是阻焊开窗的真实形状。
-- **`sel_cut_data` 填实心铜**：把选中图元转成多边形/轮廓并连成实心铜。CT、CB **各一次**，
-  参数逐字照 22:44 采集包。**不填铜面积口径不对**。
+- **`sel_cut_data` 填实心铜**：把选中图元转成多边形/轮廓并连成实心铜。每个参与面执行一次，参数沿用 22:44 采集包。
 - **隔离是硬要求**：`sel_cut_data` 前必须 `affected_layer` 只锁目标层 + `sel_clear_feat` + `sel_all_feat`
   （见第 0 节）；否则会拿界面残留的 GTL/GBL 选中集去切，重演改线路事故。
-- 上次手工跑残留的 `ct-`/`cb-` 先删除再 flatten，避免用旧数据算面积。
 
 ### 1.2 再跑 `exposed_area`（mask 用拍平层，自适应单/双面）
 
-双面板（`gtl+ct` 与 `gbl+cb` 均存在）：
+按第 3 节确定为双面计算时，命令如下。
 
 ```
 COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
@@ -80,7 +79,7 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
     thickness=0,resolution_value=25.4,x_boxes=3,y_boxes=3,area=no,dist_map=yes
 ```
 
-单面板（仅存在 `gtl+ct` 或仅存在 `gbl+cb`）：只对实际存在的阻焊层执行一次隔离拍平与填铜，主面填入 `layer1=<线路层>,mask1=<阻焊层>-`，`layer2=`、`mask2=` 留空，其余参数不变。
+单面计算（含 `1S` 顶面特例）时使用 `layer1=<线路层>,mask1=<阻焊层>-`，`layer2=`、`mask2=` 留空，其余参数不变。下表中的层名仅示例双面情况。
 
 | 参数 | 值 | 含义 |
 | :--- | :--- | :--- |
@@ -95,7 +94,7 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 | `resolution_value` | `25.4` | 与录制一致（1 mil） |
 | `x_boxes` / `y_boxes` | `3` / `3` | 与录制一致 |
 | `area` | **`no`** | 整层统计；`yes` 表示只算指定矩形（须带 `x1/y1/x2/y2`，实机曾因此返回 214001） |
-| `dist_map` | **`yes`** | 与录制一致；生成的辅助层在面积回报后立即删除 |
+| `dist_map` | **`yes`** | 与录制一致，辅助层清理边界见第 4 节 |
 
 - **面积取值不靠 `area` 参数**：官方 Response 语法为 `ccccc ppppp`（面积 + 铜占比），命令执行完即回报。
 - 输出换算：`area_dm2 = area_mm2 / 10000`。
@@ -105,8 +104,8 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 ## 2. 上下文与 STEP 语义
 
 1. `load_context(step=None)`：`resolve_context()` 取当前活动 `(job, step)`，`list_steps(job)` 与 `list_layers(job)`。
-2. **默认 Step 优先 `pnl`**：现场确认只能在 PNL 里算（EDIT 结果不对）。`pnl` 存在则用它，否则退回当前活动 Step；顶栏保留 STEP 下拉可切。
-3. 顶栏提示行区分当前口径：`当前按 PNL 计算：先填铜 ct→ct-、cb→cb- 再取面积（不改线路层）` / `当前按 <step> 计算（料号含 PNL，可切换）`。
+2. **当前实现**优先按配置解析拼板角色（如 `pnl`、`panel`）。未匹配时沿用上下文解析结果，可能回退到活动 Step。窗口允许手选其他 Step。
+3. **2026-12-21 已确认的工艺口径**：沿用仅 PNL 可作生产依据，其他 Step 结果待确认。服务校验 Step 存在，未强制限制拼板角色。窗口提示未找到拼板或可切换拼板时，需核对实际计算 Step。
 4. 计算前 `open_step(job, step)`；全程 `units=mm`（`metric_units()` 在 `finally` 还原）。
 
 ---
@@ -115,9 +114,8 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 
 - `job` / `step` 为空、Step 不在 `STEPS_LIST` → 直接返回失败。
 - **单/双面按配对校验**：有效面配对为 `(gtl, ct)` 与 `(gbl, cb)`（大小写不敏感匹配并保留矩阵原层名）。
-  - 双面齐全：按双面口径计算；
-  - 仅单面齐全且另一面两层皆不存在：按单面口径计算；
-  - 料号以 `1S` 开头（忽略大小写）且 `gtl/ct` 齐全时，优先只算顶面，即使矩阵保留 `gbl` 或 `gbl/cb`；
+  - **优先规则**：料号以 `1S` 开头（忽略大小写）且 `gtl/ct` 齐全时，只算顶面，即使矩阵保留底面全部或部分层。
+  - 未命中优先规则时，双面配对齐全则算双面。仅一面齐全且另一面两层皆不存在时算单面。
   - 其余情况任一面有线路缺阻焊或有阻焊缺线路（如双面板缺 `cb`、单面板缺 `ct`）→ 返回 `缺少必需层：…`，杜绝漏算；
   - 四层全缺失：返回 `缺少必需层：gtl、ct、gbl、cb`，提示至少需 `gtl/ct` 或 `gbl/cb` 任一面齐备。
 - **禁止自动回退 `gts`/`gbs`**：厂内 `gts`/`gbs` = 阻焊油墨，与 `ct`/`cb` 阻焊语义不同。
@@ -125,12 +123,11 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 
 ---
 
-## 4. 零残留：面积出来后删辅助层
+## 4. 辅助层清理与归属风险
 
-1. 调用前快照矩阵图层集合；调用后在 `finally` 对比。
-2. 本次新增的 `ct-`、`cb-`、`dist_map` 图层一律用 `delete_layers_quietly` 删除（VOF/VON 包住），删除清单写入 `GoldAreaResult.cleanup_notes` 并在界面状态行提示。
-3. 上次残留的 `ct-`/`cb-` 在填铜前先删并从基线移除，保证本次生成的同名层也会被清理。
-4. 既有图层一律不动、不写属性、不保存料号；**不执行录制的 `sel_delete` / `matrix_delete_row`**（会误删既有数据，用更安全的删层封装替代）。
+1. 计算前记录工单矩阵。参与面的 `ct-` 或 `cb-` 已存在时，服务按残留层尝试删除并从基线移除，删除报错即停止。该判断只比对名称，不能证明旧层归属。
+2. 收尾由[公共清理逻辑](../src/xytd_cam/core/genesis_client.py)按矩阵新增差集尝试删层（排除 `matrix`）。除预期的拍平层、距离图外，并发新增的其他层也可能被清理。启动前须核对同名层，计算期间避免并发编辑。
+3. 矩阵复读失败时跳过清理并记日志。删除异常可出现在 `GoldAreaResult.cleanup_notes`，面积解析成功不保证清理成功，需核对实际图层与恢复状态。
 
 ---
 
@@ -150,9 +147,9 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 ## 6. 界面
 
 - 头部：标题「沉镀金面积计算」+ `JOB` 徽章 + `STEP` 下拉 + 刷新。
-- 主体单卡片：口径说明（写明**只能在 PNL、只读不改线路**）、Step 提示行、**大号 `dm²`（4 位小数）**、`mm²` 副值（2 位小数）、「复制结果」。
+- 主体显示参与面、Step 提示和口径说明，主值为 `dm²`（4 位小数），副值为 `mm²`（2 位小数），支持「复制结果」。
 - 底部：`计算面积` / `关闭`（`Ctrl+Enter` 计算、`Esc` 关闭）；忙时全控件置灰。
-- 打开窗体即自动算一次；错误统一走 `show_error`。
+- 打开窗体、切换 Step 或刷新后，上下文就绪即自动计算。缺层时先提示补齐。
 
 ---
 
@@ -161,14 +158,14 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 | 类型 | 用例 |
 | :--- | :--- |
 | 参数拼装 | `mask1=ct-` / `mask2=cb-`、`dist_map=yes`、`area=no` 且不带 `x1/y1/x2/y2`、其余参数与录制逐字一致 |
-| **填铜+隔离红线** | `sel_cut_data` 恰好 2 次、参数逐字等于采集包；每次前都有 `affected_layer(no,all)`+`affected_layer(yes,single,target)`+`sel_clear_feat`+`sel_all_feat`，且 `sel_all_feat` 紧邻其前；紧随其后 `sel_clear_feat`+`affected_layer(no,all)` 复位；任何 `affected=yes` 目标只能是 ct-/cb-，GTL/GBL 从不进选中集；回显注明「GTL/GBL 未选中、未改动」 |
+| **填铜与隔离** | 每个参与面执行一次 `sel_cut_data`。填铜前仅影响该面的拍平层，先清选再全选，操作后清选并解除影响。单面仅一次，双面两次 |
 | 填铜失败中止 | `sel_cut_data` 返回非零 → 直接失败，不继续发 `exposed_area`（避免错误口径面积） |
-| 填铜顺序 | 两次 `flatten_layer(ct→ct-, cb→cb-)` 与两次 `sel_cut_data` 均在 `exposed_area` 之前 |
+| 填铜顺序 | 参与面的 `flatten_layer` 与 `sel_cut_data` 均在 `exposed_area` 之前 |
 | 辅助层清理 | `ct-`/`cb-`/`dist_map` 在回报后删除并写入 `cleanup_notes`；上次残留的 `ct-` 先删再生成 |
 | 解析 | 标签式、官方 `面积 占比` 二元式、唯一数值、`0 0` 零面积、≥3 个数值与占比越界判失败、带 `cm2` 换算 |
 | 守卫 | `1S` 顶面齐全时忽略底面；其余半边缺层拦截且不发编辑命令；Step 不存在拦截 |
 | 上下文 | `pnl` 存在时优先；`pnl` 缺失退回活动 Step |
-| 界面 | 构造窗体、默认 Step=`pnl`、提示含「填铜」「不改线路层」、大数字与复制按钮就位 |
+| 界面 | 拼板优先、参与面提示、未就绪状态、面积显示与复制按钮 |
 
 ---
 

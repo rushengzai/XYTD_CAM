@@ -1,4 +1,6 @@
-# 行为规格卡：2 层封边 / 4 层封边（Fengbian V1.0）
+# 行为规格卡：2 层封边 / 4 层封边（Fengbian）
+
+2026-12-21 核对[封边服务](../src/xytd_cam/modules/fengbian.py)。两种模式的当前版本见[工具清单](../README.md#工具清单)。历史日志只对应原有流程。
 
 - **对标旧脚本**：
   - 2 层封边：`C:\genesis\sys\C+F3-FB`（明文 24 行）
@@ -6,7 +8,6 @@
 - **日志取证**：
   - `C:\tmp\log-genflex186a1.26020.20261204.1415`、`15944.20261203.1955`、`15296.20261202.1958`（`units,type=mm` 下全部成功跑完 `sr_fill` → `merge_layers`）
   - `C:\tmp\log-genflex186a1.22672.20261205.1528`（`units,type=inch` 下因 `step_max_dist_x=2540` 超出 100 inch 上限且原脚本续行符多空格导致 `Bad syntax in Field=step_max_dist_x` 失败）
-2026-12-21，按[封边服务](../src/xytd_cam/modules/fengbian.py)当前实现核对。历史日志只对应原有流程。
 
 ## 1. 层映射定义
 
@@ -19,7 +20,7 @@
 
 ## 2. 上下文加载与前置检查（`load_context`）
 
-1. 读取活动工单与 Step。除矩阵外，逐层查询 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`。必需源层或目标层缺失时显示诊断，不进入清层流程。四层模式包含两组内层检查。
+1. 读取活动工单与 Step。对工单矩阵中有对应名称的必需层，逐层查询 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`。即使矩阵齐全，当前 Step 缺任一源层或目标层也显示诊断，不进入清层流程。四层模式包含两组内层检查。
 2. 仅允许符合配置且未同时命中其他角色的拼板 Step，包括别名。就绪直跑和手动执行都要在写入前重新检查。打开 Step 前后核对活动工单与 Step。
 3. 在同一命令作用域内检查命令状态，确认单位为毫米并严格读取编辑器状态。单位切换未生效或读不到现场时停止。
 

@@ -21,6 +21,7 @@
 1. 通过 `client.resolve_context()` 解析显式参数、环境或当前活动 `(job, step)`。
 2. 查询 `STEPS_LIST` 与 `matrix`（构造全部 `LayerMeta`），不切换编辑器单位。
 3. 普通入口返回 `OutputDrlContext(job, step, steps, layers, default_output_dir, default_machine="lt_excellon")`。隔离站服务由启动端单独指定部署清单，默认机台随之改为专名，执行前仍须核验清单。
+4. [工作台窗口](../src/xytd_cam/ui/output_drl_window.py)只显示钻孔层，初始不选层。刷新识别到新料号时清空勾选，同一料号保留仍有效的勾选。导出按请求中的工单、Step 和所选层执行，清孔不可撤销，不再打开独立删除重孔窗口二次确认。切换工单后先刷新并核对目标、机台、涨缩、镜像、角度和输出目录。
 
 ---
 

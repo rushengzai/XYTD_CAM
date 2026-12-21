@@ -1,4 +1,6 @@
-# 行为规格卡：输出 GBR（OutputGerber V1.2）
+# 行为规格卡：输出 GBR（OutputGerber）
+
+2026-12-21 核对[GBR 服务](../src/xytd_cam/modules/output_gerber.py)和[窗口](../src/xytd_cam/ui/output_gerber_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutGerber.LT.exe`
 - **日志取证**（12 份跨料号、跨 Step 历史日志实锤）：
@@ -7,7 +9,7 @@
   - `C:\tmp\log-genflex186a1.22672.20261205.1528`（`2s43456a0/edit`，批量导出 8 层 `gto..gko`，`prefix=` 为空）
   - 含涨缩系数实测：`x_scale=0.9998, y_scale=0.9995`（4 位小数，常见于 `gto` 丝印等层）
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
-- **默认文件前缀规范**：`step.lower() == "pnl"` 时默认 `<JOB.upper()>-`，其余 Step（`edit`/`set` 等）默认空字符串 `""`；默认基础后缀 `.gbr`。
+- **默认文件前缀规范**：按命名配置识别为拼板角色时默认 `<JOB.upper()>-`，包含别名和拼板变体。其余 Step 默认空前缀。手动修改前缀后，同料号切换 Step 会保留该前缀。默认基础后缀 `.gbr`。
 - **常用涨缩一键按钮（V2.0 新增）**：现场高频涨缩系数 `x=0.9998, y=0.9995`（见上方日志实测）。右侧「命名与涨缩设置」区在「固定到已选层」与「重置 1.0」之间新增「常用 0.9998/0.9995」按钮，点击后：
   - 填入全局 `x_scale_spin`/`y_scale_spin`（连续设值屏蔽中间态信号，只刷新一次后缀预览）；
   - 与「重置 1.0」对称，同步应用到已勾选层（无勾选则应用到已有自定义涨缩层），这些层标记为自定义涨缩并各自带 ` X-2.0Y-5.0` 后缀；
@@ -21,11 +23,8 @@
 ---
 
 ## 1. 上下文加载（`load_context`）
-1. 通过 `client.get_active_context()` 获取当前活动 `(job, step)`。
-2. 记下原单位，切 `units,type=mm` 查询：
-   - `DO_INFO -t job -e <JOB> -d STEPS_LIST` 获取 Step 列表；
-   - `DO_INFO -t matrix -e <JOB>/matrix -d ROW` 获取全部矩阵层元数据 `LayerMeta(name, context, layer_type, side)`；
-   - 恢复原单位（若为 `inch`）。
+1. 通过[公共导出上下文](../src/xytd_cam/core/genesis_client.py)解析工单与 Step。
+2. 查询 Step 列表和矩阵层元数据 `LayerMeta(name, context, layer_type, side)`，加载期间不切换编辑器单位。
 3. 返回 `OutputGerberContext(job, step, steps, layers, default_output_dir, default_prefix)`。
 4. 2026-12-21 起，刷新换料号时先设置新默认目录，再载入该工单的目录记忆。清空勾选、镜像、负片和固定涨缩，重置前后缀及全局涨缩，恢复默认开启的网络检测。刷新同一工单保留有效图层参数。显式固定 1.0000 的层仍显示锁定标记，手动调整全局涨缩不会改变它，解除固定后恢复跟随。见[离屏窗口测试](../tests/test_output_gerber_window.py)。
 
@@ -36,9 +35,9 @@
    - `job`、`step`、`output_dir` 非空，`request.layers` 非空；
    - 每层 `polarity` 仅允许 `"positive"` 或 `"negative"`；
    - 每层 `x_scale > 0`、`y_scale > 0` 且为有限浮点数；
-   - 校验目标 Step 存在，且所选每一层在 `<JOB>/<STEP>` 中均存在。
+   - 校验目标 Step 存在及所选层名在工单矩阵中。该检查未逐 Step 核实原层图元，仍需在实机复核选定 Step 的图形与交付文件内容。
 2. 规范化 `base_suffix = request.suffix.strip() or ".gbr"`。启用网络检测时须先通过检测，再按[输出分拣规则](export_sorter.md)创建本批独立英文目录，作为 `dir_path`（无尾斜杠）。
-3. 记录原单位 `COM get_units`，打开目标 Step `COM open_entity` + `AUX set_group`（非空时）+ `COM units,type=mm`。
+3. 同步旋转、翻转从属 Step，打开目标 Step，再进入毫米单位操作范围。启用网络检测时，检测先于从属同步。
 4. 按最终生效后缀 `eff_suffix = build_gerber_output_suffix(option.x_scale, option.y_scale, base_suffix)` 对 `request.layers` **保序分组**（全部层涨缩相同时仅 1 组、仅调用 1 次 `COM output`；存在单层差异涨缩时按首次出现顺序分批导出），对每组 `(eff_suffix, group_layers)` 依次执行 Gerber 274X 导出（逐字对齐实测日志）：
    1. `COM output_layer_reset`
    2. 逐层配置该组图层：
@@ -63,14 +62,14 @@
   - `COM netlist_save_compare_results,output=file,out_file=<POSIX_TEMP_PATH>`（返回 `0`，输出 `MISMATCH SUMMARY REPORT`）
 - **触发条件与比对对象**：
   - `OutputGerberRequest.netlist_check=True`（前端默认开启开关，允许用户手动关闭）时，**无论选择何种图层**，均在执行 `output_layer_reset` / `output` 之前先执行一次网络检测；`netlist_check=False` 时跳过检测直接导出。
-  - 固定比对 `netlist_ref_step`（默认 `orig`）与 `netlist_cur_step`（默认 `edit`）的 `cur` 网络表，支持用户在界面手动下拉指定其它 Step。
+  - 比对 `netlist_ref_step` 和 `netlist_cur_step` 的 `cur` 网络表。界面按原稿、单片角色预选（如 `orig ↔ edit` 或 `net ↔ pcs`），未匹配时留空，可手动指定。
   - 若 `netlist_ref_step` 或 `netlist_cur_step` 为空、相同、或不存在于 `list_steps(job)`，立即返回失败提示（不导出任何文件）。
 - **报告解析与 Fail-Closed 红线（纯函数 `parse_netlist_compare_report`）**：
   - 解析 `Mismatch Type: Shorted` 与 `Mismatch Type: Broken` 区块：
     - 读取各区块 `Total : <N>` 作为权威计数；
     - 解析每个 `left - right` 映射行，支持 Genesis `"` 续行符号（右侧 `"` 继承上一行目标网络表示多个参考网络短接；左侧 `"` 继承上一行参考网络表示单个参考网络开路分裂），分别归并为 `NetlistMismatchGroup(kind="short"|"broken", ref_nets=..., target_nets=...)`。
   - 仅以 **`short_count > 0` 或 `broken_count > 0`** 为阻断条件（不拦截 Missing/Extra 或纯网络名差异）。
-  - **Fail-Closed**：若临时报告文件不存在、读取失败或缺失 `Shorted`/`Broken` 任一 `Total` 字段，必须抛出 `RuntimeError` 阻断导出，严禁静默放行。
+  - **Fail-Closed**：临时报告文件不存在、读取失败，或 `Shorted`、`Broken` 任一区块的 `Total` 缺失、重复、非十进制非负整数时，阻断导出。
 - **分流执行**：
   - **0 短路且 0 开路**：静默通过，不弹额外比对页，继续执行 Gerber 274X 导出，并在 `OutputGerberResult.netlist_report` 附带检测摘要。
   - **短路 > 0 或开路 > 0**：**中止导出（零 `.gbr` 产出，甚至不创建输出目录或不在目标目录生成新文件）**，随后自动执行：

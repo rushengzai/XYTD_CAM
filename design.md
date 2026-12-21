@@ -1,7 +1,7 @@
 # 鑫盈通达工程自动化（XYTD_CAM）UI 设计规范
 
 > 本文件是 `XYTD_CAM` 桌面端视觉与交互的唯一规范源——**精密工作台双主题体系（浅色「护眼松绿」+ 深色「暗夜松林」）**，在保留既有护眼色板与深色模式液体切换动效的基础上，采用**无框色阶分层 + 精密实体键帽风（悬停稳、点击弹）**，融合 PCB/FPC 工程软件的高信息密度与轻卡通微触感。
-> 运行环境：**Python 3.8 (64-bit) + PyQt5 5.15**，面向 **Windows 10 / Windows 11**（已停止 Win7 兼容，深色模式自动通过 `dwmapi.DwmSetWindowAttribute` 启用沉浸式暗色标题栏与 Win11 原生圆角）。
+> 运行环境为 **Python 3.8 (64-bit) + PyQt5 5.15**。面向 **Windows 10 / Windows 11**，按[兼容性约定](docs/context/DECISIONS.md#兼容性与界面)保留 Windows 7 x64 兼容和抽检。[窗口实现](src/xytd_cam/ui/window_utils.py)在系统支持时通过 `dwmapi.DwmSetWindowAttribute` 设置暗色标题栏与 Win11 原生圆角。
 
 ---
 

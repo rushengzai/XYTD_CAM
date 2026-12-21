@@ -16,7 +16,7 @@
 | 2 | `affected_layer,affected=no,mode=all` | 清空 affected 标记 |
 | 3 | `clear_layers` | 清空编辑器显示层（仅为 DFM 视图干净，不改数据） |
 | 4 | `affected_layer,affected=yes,mode=single,name=<钻孔层>` | 逐个标记参与检查的钻孔层 |
-| 5 | `chklist_single,show=no,action=valor_dfm_nfpr` | 载入 DFM 检查表（不弹窗）；**异步开窗**，动作注册前 `chklist_cupd` 会 58010 |
+| 5 | `chklist_single,show=no,action=valor_dfm_nfpr` | 载入 DFM 检查表（不弹窗）。`58010` 的实测原因见第 4 节 |
 | 6 | `chklist_cupd,params=...,mode=regular,nact=1,chklist=valor_dfm_nfpr` | 设置检查项（见下） |
 | 7 | `chklist_run,area=global,nact=1,chklist=valor_dfm_nfpr` | 执行删除，**区域=global** |
 | 8 | `chklist_close,mode=hide,chklist=valor_dfm_nfpr` | 关闭检查表 |
@@ -61,5 +61,5 @@
 - 2026-12-21，模拟工单和离屏窗口验证见[删除重孔单测](../tests/test_delete_dup_hole.py)、[窗口回归](../tests/test_delete_dup_hole_window.py)和[钻带前置测试](../tests/test_output_drl_preflight.py)。涵盖料号与目标切换、二次确认、浅深主题最小窗口、单位切换与恢复假成功、检查表准备期间新增同名层、非零状态、断管、收尾失败及中止后续导出。
 - `tests/test_ui_smoke.py`：预览窗体层数、**默认 0 勾选（按钮禁用 + 刷新不补勾）**、勾一层后按钮才可用、全清禁用、确认「否」不下发、确认「是」只带勾选层跑通并回报。
 - 实机只读核对：`2p43217a0/edit` 矩阵钻孔层 = `1.txt`、`f01`；`deletedup.LT.exe` 录制命令序列与本模块一致。
-- **写入实机尚未执行**（会真实删除重复孔），需用户指定可随意改的料号。
+- **独立窗口写入仍待实机验收**。2026-12-20 的[钻带服务副本试验](output_drl.md#正式服务导出与失败保护)执行过清孔检查表，不能据此确认本次独立窗口、活动页校验和中断收尾通过。按[实机清单](release_checklist.md)使用授权的隔离副本复核。
 - 实机已确认 58010 的成因：`params` 少一层外层括号 → `58010`；同一会话补上外层括号后同一条命令 → `0`（19:57 对照实验，两个检查表名都成立）。

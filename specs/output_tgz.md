@@ -1,4 +1,6 @@
-# 行为规格卡：输出 TGZ（OutputTgz V1.0）
+# 行为规格卡：输出 TGZ（OutputTgz）
+
+2026-12-21 核对[TGZ 服务](../src/xytd_cam/modules/output_tgz.py)和[窗口](../src/xytd_cam/ui/output_tgz_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutTgz.LT.exe`
 - **日志取证**（10 份跨料号历史日志 100% 一致）：
@@ -12,15 +14,15 @@
 ---
 
 ## 1. 上下文加载（`load_context`）
-1. 通过 `client.get_active_context()` 获取当前活动 `(job, step)`（兼容环境变量与 `COM display_get_conf` 兜底）。
+1. 通过 `client.resolve_context` 解析 `(job, step)`，支持显式传入工单和 Step。
 2. 计算默认输出目录：`<EXPORT_ROOT>/<JOB.upper()>/<JOB.upper()>_CAM/`（正斜杠、末尾带 `/`）。
 3. 返回 `OutputTgzContext(job=job, step=step, default_output_dir=default_dir, archive_filename=f"{job}.tgz")`。
 
 ---
 
 ## 2. 点击「导出 TGZ」后的执行步骤（`run`）
-1. 校验 `request.job` 与 `request.output_dir` 非空；规范化输出目录为正斜杠 POSIX 路径且末尾补 `/`（`normalized_dir = Path(output_dir).as_posix().rstrip("/") + "/"`）。
-2. 创建[本批独立英文目录](export_sorter.md)，拒绝覆盖且正式目录已有同名归档时停止。
+1. 校验工单、输出目录非空及归档文件名合法。
+2. 始终使用[本批独立英文目录](export_sorter.md)。开启自动分拣时交付到版本目录下的 `CAM`，关闭时交付到所选目录。关闭「覆盖同名 TGZ 文件」且正式目录已有同名归档时，在保存工单和导出前停止，交付阶段仍遵守覆盖开关。
 3. 若 `request.save_before_export` 为 `True`（默认 `False`，严格对齐原版），先执行 `COM save_job,job=<JOB>,override=no`（若返回非 `"0"` 视为保存失败并中止）。
 4. 工单归档不依赖编辑页，不读取或切换编辑器单位。
 5. 执行核心导出指令（参数严格对齐实测日志）：

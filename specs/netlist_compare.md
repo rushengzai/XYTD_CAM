@@ -1,7 +1,9 @@
-# 行为规格卡：网络对比（Netlist Compare V1.1）
+# 行为规格卡：网络对比（Netlist Compare）
+
+2026-12-21 核对[网络对比服务](../src/xytd_cam/modules/netlist_compare.py)和[窗口](../src/xytd_cam/ui/netlist_compare_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **需求来源**：`需求采集_网络对比_20261213_222645.zip`（2026-12-13 22:26，JOB=`2p43217a0`，STEP=`orig`/`edit`）。
-- **目标**：在「单只处理」菜单提供「网络对比」工具，使用纯原生 Genesis COM 命令打开 Genesis 自带 Netlist Compare 窗口对比 `orig` 与 `edit` 网络，摆脱对外部 `C:/genesis/AutoCAM.LT/NetList.LT.exe` 的强依赖与重复执行。
+- **目标**：在「单只处理」菜单通过原生 Genesis COM 命令打开 Netlist Compare 窗口，对比原稿与单片网络。下文 `orig`、`edit` 分别代表解析出的两个角色，例如 `orig ↔ edit` 或 `net ↔ pcs`。实际命令保留工单中的名称和大小写。
 - **非目标**：不在本工具窗体里复刻/解析对比结果表（结果由 Genesis 窗口显示）；不改任何铜皮/线路图元。
 
 ---
@@ -27,7 +29,7 @@
 
 `filter_attr_diff=no`、`type1=ref`、`step1=orig`、`filter_ignore_net_names=no`、`type2=ref`、
 `filter_extra_on_pad=no`、`display=yes`、`filter_nfp=no`、`filter_cad_problem=no`、`step2=edit`、
-`job1=<job>`、`job2=<job>`（录制中 job1/job2 是当前料号，运行时替换为实际 job）。
+`job1=<job>`、`job2=<job>`。运行时替换两端料号和 Step，保留录制的过滤参数。
 
 录制回显的配置文本仅存档，不作为命令参数发送：
 `net_report_missing_extra=false`、`net_compare_ignore_inner_net_points=false`、
@@ -39,7 +41,7 @@
 ## 2. 校验与拦截（fail-closed）
 
 - `job` 为空 → 直接失败。
-- 工单缺 `orig` 或 `edit` Step → 拦截，不发任何命令。
+- 查询 Step 后缺少原稿或单片角色时，提示所缺角色的配置主名称，不发送矩阵写入及网络对比命令。
 - 加载和执行分别按[当前命名配置](../docs/context/MAP.md#配置与日志)及工单实际 Step 解析原稿与单片。自定义原稿为 `pcs`、单片为 `unit` 时，只有 `PCS` 和 `pnl` 的工单按缺少 `unit` 停止。旧配置中两端显式指定同一 Step 时也停止，不改矩阵、不更新参考网络。2026-12-21，[模拟测试](../tests/test_netlist_compare.py)已覆盖两种情况及加载后配置变化，尚未实机验收。
 - 任一命令失败 → 中止，如实回报，不继续发对比命令。
 
@@ -48,8 +50,7 @@
 ## 3. 界面
 
 - 「单只处理」组下提供「网络对比」子菜单项。
-- 窗体：JOB 徽章 + 顶栏刷新 + 对比 Step（`orig ↔ edit`）+ 就绪/缺 Step 提示 + 「开始对比 / 关闭」。
-- 缺 `orig` 或 `edit` 时主按钮自动禁用并标红提示，补齐后点顶栏「刷新」即可解锁运行；一键运行后状态行提示「已打开 Genesis 网络对比窗口」，失败走 `show_error`。
+- 窗体显示工单、实际对比 Step 和就绪状态。缺 Step 时主按钮禁用，补齐 Step 或调整命名设置后点顶栏「刷新」再核对。运行成功后提示已打开 Genesis 网络对比窗口。
 
 ---
 
@@ -58,10 +59,9 @@
 | 类型 | 用例 |
 | :--- | :--- |
 | 命令链 | 有 gko 时按上表发送 11 条原生命令，英寸模式下也无需绑定 Graphic Editor Step 组 |
-| 脚本直传 | `script_run.name` 为 NetList.LT.exe 且不含 `.csh`；`env1/2/3` 与 `params=netlist` 正确 |
-| ver 透传 | 输入 ver 时 `env3=ver=<ver>`；留空为 `ver=` |
-| 参数固定 | info 三条、matrix context=gko、recalc 的 step/type/display 四组合、ref_update 两组、compare 全部参数逐字 |
-| 守卫 | 缺 Step / 空 job 拦截且不发命令；中途命令失败中止 |
+| 角色解析 | 两套命名及自定义别名均使用实际 Step。缺 `gko` 时跳过矩阵操作，继续对比 |
+| 参数固定 | gko 设为 misc、recalc 的 step/type/display 四组合、ref_update 两组、compare 过滤参数 |
+| 守卫 | 缺角色、两个角色指向同一 Step 或空 job 时拦截，中途命令失败中止 |
 | 上下文 | `load_context` 标记缺失 Step |
 
 ---
