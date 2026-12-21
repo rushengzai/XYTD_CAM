@@ -51,7 +51,7 @@ XYTD_CAM 为 Genesis 2000 提供 37 个 CAM 工具，覆盖原稿、单只、钻
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **拷贝单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单只处理 | **跑单体图** | `makedwg` | **`V1.27`** | 按矩阵顺序选层，在「排版与预览」调整间距、列数、旋转、底层镜像和图框填充率。默认裁剪板外图元。生成 1:1 画布后可微调，「导出为 DWG」交付 `<STEP>-dwg.dxf`，可分拣至 `DWG`。交付后自动删除经核实的新建层 | [makedwg.md](specs/makedwg.md) |
-| 单只处理 | **跑贴片图** | `makedwg_smt` | **`V1.0`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层（缺层自动跳过），按顶底两组合并生成独立 `<STEP>-smt` 画布与左半净空贴片图框，「导出为 DWG」交付 `<JOB>-贴片图.dxf` 并可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
+| 单只处理 | **跑贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按表格和产品等比套框。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单只处理 | **线宽线距检查** | `line_check` | **`V1.17`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，异网低于 `0.040 mm` 报制程异常，同网细缝仅作低优先级提示不阻断放行，支持逐处定位 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |

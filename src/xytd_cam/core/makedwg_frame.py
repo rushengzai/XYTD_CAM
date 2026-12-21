@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Dict, Iterable, Iterator, NamedTuple, Optional, Sequence, Tuple
 
 from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path, load_dock_prefs, update_dock_prefs
-from xytd_cam.ui.contracts import MakeDwgFrameConfig, MakeDwgRequest
+from xytd_cam.core.smt_bom import TablePlan, plan_table
+from xytd_cam.ui.contracts import MakeDwgFrameConfig, MakeDwgRequest, SmtBom
 
 Bounds = Tuple[float, float, float, float]
 Segment = Tuple[float, float, float, float]
@@ -73,6 +74,7 @@ _NOTE = "XYTD_FRAME_NOTE"
 _STYLE = "XYTD_CN"
 _LAYERS = ((_BORDER, 7, 50), (_TABLE, 7, 35), (_TEXT, 7, 25), (_RED, 1, 35), (_GREEN, 3, 25), (_TOL, 6, 25))
 _SMT_LAYERS = _LAYERS + ((_NOTE, 7, 25),)
+_BOM_LINE, _BOM_TEXT = "XYTD_BOM_LINE", "XYTD_BOM_TEXT"
 _VALID_VARIANTS = ("dwg", "smt")
 
 # 单体图固定模板，导出后按料号在 CAD 中编辑。两组白字底部对齐。
@@ -108,8 +110,7 @@ _SMT_CAUTION_NOTE = (
     "2.电容替代关系是以25V替代10V，高V可以代替低V，但低不能代替高",
     "3.电阻替代关系是以精度高的可替换精度低的，如：以±1%替代±5%的电阻",
 )
-_SMT_ASSEMBLY_BOX = (625.0, 350.0, 1150.0, 480.0)
-_SMT_SOURCE_BOX = (625.0, 175.0, 1150.0, 285.0)
+_SMT_NOTE_X = (625.0, 1150.0)
 _SMT_CAUTION_BOX = (_LEFT, _BOTTOM, 500.0, 162.0)
 
 _CLEAR_INSET = 8.0
@@ -129,17 +130,19 @@ def validate_frame_variant(variant: str) -> str:
     return variant
 
 
-def clear_box(variant: str = "dwg") -> Bounds:
-    """单体图避开顶端工艺文字，贴片图沿用原模板左半净空。"""
+def clear_box(variant: str = "dwg", table: Optional[TablePlan] = None) -> Bounds:
+    """单体图避开顶端工艺文字，贴片图在表格下方左半区排版。"""
     validate_frame_variant(variant)
     left, bottom, right, top = CLEAR_BOX_BASE
     if variant == "smt":
+        if table:
+            top = table.bottom - 12
         return (left, bottom, (left + right) / 2.0, top)
     return (left, bottom, right, min(top, _DWG_NOTE_BOTTOM - _CLEAR_INSET))
 
 
-def clear_box_aspect(variant: str = "dwg") -> float:
-    box = clear_box(variant)
+def clear_box_aspect(variant: str = "dwg", bom: Optional[SmtBom] = None) -> float:
+    box = clear_box(variant, plan_table(bom, CLEAR_BOX_BASE) if bom and variant == "smt" else None)
     return (box[2] - box[0]) / (box[3] - box[1])
 
 
@@ -232,6 +235,7 @@ class FramePlacement:
     clear_bounds: Bounds
     scale_x: float
     scale_y: float
+    table: Optional[TablePlan] = None
 
     @property
     def detail_scale(self) -> float:
@@ -240,23 +244,26 @@ class FramePlacement:
 
 def compute_frame_placement(
     content_bounds: Bounds, *, max_fill_ratio: float = DEFAULT_FILL_RATIO, min_scale: float = 0.01,
-    variant: str = "dwg",
+    variant: str = "dwg", bom: Optional[SmtBom] = None,
 ) -> FramePlacement:
     x0, y0, x1, y1 = content_bounds
     if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
         raise ValueError("单体图内容边界无效。")
     if not 0 < max_fill_ratio <= 1 or not math.isfinite(min_scale) or min_scale <= 0:
         raise ValueError("图框填充率或最小缩放系数无效。")
-    left, bottom, right, top = clear_box(variant)
+    table = plan_table(bom, CLEAR_BOX_BASE) if variant == "smt" and bom else None
+    left, bottom, right, top = clear_box(variant, table)
     sx = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio))
     sy = max(min_scale, (y1 - y0) / ((top - bottom) * max_fill_ratio))
+    if variant == "smt":
+        sx = sy = max(sx, sy)
     ox = (x0 + x1 - (left + right) * sx) / 2
     oy = (y0 + y1 - (bottom + top) * sy) / 2
     return FramePlacement(
         max(sx, sy), ox, oy,
         (ox, oy, ox + _OUTER[2] * sx, oy + _OUTER[3] * sy),
         (ox + left * sx, oy + bottom * sy, ox + right * sx, oy + top * sy),
-        sx, sy,
+        sx, sy, table,
     )
 
 
@@ -289,6 +296,8 @@ def _ticks() -> Iterator[Segment]:
 def build_reference_frame_segments(placement: FramePlacement) -> Tuple[Segment, ...]:
     boxes = (_OUTER, _INNER, *(box for _, box, _ in _BADGES), _CHANGE_BOX, _TOLERANCE_BOX, _TITLE_BOX)
     lines = list(_ticks())
+    if placement.table:
+        lines.extend(placement.table.lines)
     for box in boxes:
         points = _corners(box)
         lines.extend((*a, *b) for a, b in zip(points, points[1:] + points[:1]))
@@ -403,7 +412,23 @@ def _stacked_rows(values: Sequence[str], box: Bounds, height: float,
         yield _TextCell(value, (x0, top - height, x1, top), height, layer, left_align=True)
 
 
-def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: str = "dwg") -> Iterator[_TextCell]:
+def _smt_right_notes(table: Optional[TablePlan]) -> Iterator[_TextCell]:
+    """与产品区垂直居中。行高按最长说明的宋体字宽限定，表格变高时只收紧行距。"""
+    _, bottom, _, top = clear_box("smt", table)
+    row_height = 25.0
+    rows = len(_SMT_ASSEMBLY_NOTE) + len(_SMT_SOURCE_NOTE)
+    # 两组说明之间留三倍行距。
+    spaces = rows - 2 + 3
+    gap = min(12.0, (top - bottom - rows * row_height) / spaces)
+    y = (top + bottom + rows * row_height + spaces * gap) / 2
+    left, right = _SMT_NOTE_X
+    for values in (_SMT_ASSEMBLY_NOTE, _SMT_SOURCE_NOTE):
+        yield from _stacked_rows(values, (left, bottom, right, y), row_height, gap=gap)
+        y -= len(values) * (row_height + gap) + 2 * gap
+
+
+def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: str = "dwg",
+            table: Optional[TablePlan] = None) -> Iterator[_TextCell]:
     for index, (x0, _, x1, _), (_, y0, _, y1) in _zones():
         for box in ((x0, _TOP, x1, _OUTER[3]), (x0, 0, x1, _BOTTOM)):
             yield _TextCell(str(index + 1), box, 15)
@@ -446,8 +471,10 @@ def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: st
     yield _TextCell("零件名称", (a, _BOTTOM, b, _TITLE_Y[3]), 14)
     yield _TextCell(title, (b, _BOTTOM, c, _TITLE_Y[3]), 30)
     if variant == "smt":
-        yield from _stacked_rows(_SMT_ASSEMBLY_NOTE, _SMT_ASSEMBLY_BOX, 28, gap=10)
-        yield from _stacked_rows(_SMT_SOURCE_NOTE, _SMT_SOURCE_BOX, 30, gap=12)
+        yield from _smt_right_notes(table)
+        if table:
+            for x0, y0, x1, y1, text in table.text:
+                yield _TextCell(text, (x0, y0, x1, y1), table.height, _BOM_TEXT)
 
 
 def _table_segments() -> Iterator[Segment]:
@@ -506,8 +533,12 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
             # 圆环中心线直径和笔宽各为外径的一半，内径为零。
             yield _polyline(next(handles), owner, _TOL, 25, diameter / 2,
                             ((cx + radius, cy), (cx - radius, cy)), placement, closed=True, bulge=1.0)
+    table = placement.table if variant == "smt" else None
+    if table:
+        for x0, y0, x1, y1 in table.lines:
+            yield _polyline(next(handles), owner, _BOM_LINE, 25, .75, ((x0, y0), (x1, y1)), placement)
     with _simsun_measurement() as measure:
-        for cell in _labels(job, config, stamp, variant=variant):
+        for cell in _labels(job, config, stamp, variant=variant, table=table):
             x0, y0, x1, y1 = cell.box
             value = "".join(ch if ord(ch) >= 32 else " " for ch in cell.value)
             w_ratio, h_ratio = measure(value)
@@ -764,7 +795,7 @@ def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
 
 
 def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str],
-                          *, variant: str = "dwg") -> Iterator[Tags]:
+                          *, variant: str = "dwg", has_bom: bool = False) -> Iterator[Tags]:
     owner = format(int(table.handle, 16), "X")
     prefix = ((330, owner), (100, "AcDbSymbolTableRecord"))
     if name == b"LTYPE" and b"CONTINUOUS" not in table.names:
@@ -779,7 +810,10 @@ def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str
             (1001, "ACAD"), (1000, "SimSun"), (1071, 34),
         )
     elif name == b"LAYER":
-        for layer, color, lineweight in (_SMT_LAYERS if variant == "smt" else _LAYERS):
+        layers = _SMT_LAYERS if variant == "smt" else _LAYERS
+        if variant == "smt" and has_bom:
+            layers += ((_BOM_LINE, 7, 25), (_BOM_TEXT, 7, 25))
+        for layer, color, lineweight in layers:
             if layer.encode("ascii") not in table.names:
                 yield ((0, "LAYER"), (5, next(handles))) + prefix + (
                     (100, "AcDbLayerTableRecord"), (390, "0"), (2, layer), (70, 0),
@@ -811,7 +845,8 @@ def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameCon
         table = index.tables.get(name)
         if table is None or not table.handle or table.size_tag is None or table.end is None:
             raise ValueError(f"DXF 缺少完整的 {name.decode('ascii')} 表。")
-        records = tuple(_native_table_records(table, name, handles, variant=variant))
+        records = tuple(_native_table_records(table, name, handles, variant=variant,
+                                              has_bom=bool(placement.table and placement.table.lines)))
         if records:
             tag = table.size_tag
             edits.append((tag.start, tag.end, _dxf_bytes(((70, table.records + len(records)),), newline)))

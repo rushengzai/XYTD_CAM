@@ -51,6 +51,7 @@ from .contracts import (
     MakeDwgFrameConfig,
     MakeDwgRequest,
     MakeDwgResult,
+    SmtBom,
 )
 from .export_widgets import OutputDirCard
 from .makedwg_preview import MakeDwgLayoutPreviewDialog, _LayoutOptions
@@ -234,6 +235,7 @@ class _DwgProgress:
     canvas_digest: str
     frame_digest: str
     created_layers: Tuple[str, ...]
+    bom: Optional[SmtBom] = None
 
 
 class MakeDwgWindow(BaseToolDialog):
@@ -263,6 +265,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._canvas_digest = self._frame_digest = ""
         self._created_layers: Tuple[str, ...] = ()
         self._frame_config = DEFAULT_FRAME_CONFIG
+        self._bom: Optional[SmtBom] = None
 
         self._build_layout()
         self._set_status(self._restore_progress())
@@ -615,14 +618,14 @@ class MakeDwgWindow(BaseToolDialog):
         key = progress_key(self._context.job, self._context.step)
         if not all(key) or self._exported:
             return
-        if not self._selected and not self._generated_layer:
+        if not self._selected and not self._generated_layer and not self._bom:
             self._progress.pop(key, None)
             return
         self._progress[key] = _DwgProgress(
             frozenset(self._selected), self._generated_layer, self._generated_from,
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
             self._options, self._generated_options, self._canvas_digest, self._frame_digest,
-            self._created_layers,
+            self._created_layers, self._bom,
         )
 
     def _restore_progress(self) -> str:
@@ -640,6 +643,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
         self._created_layers = saved.created_layers if saved else ()
+        self._bom = saved.bom if saved and self._frame_variant() == "smt" else None
         self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
         self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
@@ -668,7 +672,7 @@ class MakeDwgWindow(BaseToolDialog):
             self._save_progress()
         self._rebuild_layer_list()
         self._sync_stage_ui()
-        self.btn_restart.setVisible(bool(self._selected or self._generated_layer))
+        self.btn_restart.setVisible(bool(self._selected or self._generated_layer or self._bom))
         return message
 
     def _restart(self) -> None:
@@ -759,7 +763,7 @@ class MakeDwgWindow(BaseToolDialog):
         enabled = self.frame_toggle.is_checked()
         return MakeDwgRequest(self._context.job, self._context.step, tuple(selected), enabled,
                               replace(self._frame_config, enabled=True) if enabled else None,
-                              **asdict(self._options), frame_variant=self._frame_variant())
+                              **asdict(self._options), frame_variant=self._frame_variant(), bom=self._bom)
 
     def _on_preview_layout(self):
         if self._busy or self._blocked or self._current_step() != self._context.step:
@@ -865,7 +869,7 @@ class MakeDwgWindow(BaseToolDialog):
             frame_config=frame_cfg,
             created_layers=self._created_layers,
             canvas_digest=self._canvas_digest, frame_digest=self._frame_digest,
-            frame_variant=self._frame_variant(),
+            frame_variant=self._frame_variant(), bom=self._bom,
         )
         self._on_dir_changed()
         self._exported = False
@@ -879,6 +883,7 @@ class MakeDwgWindow(BaseToolDialog):
                 self._generated_from = frozenset()
                 self._canvas_digest = self._frame_digest = ""
                 self._created_layers = ()
+                self._bom = None
                 if result.deleted_layers:
                     self._selected.difference_update(result.deleted_layers)
                     self._layers = [item for item in self._layers if item.name not in result.deleted_layers]

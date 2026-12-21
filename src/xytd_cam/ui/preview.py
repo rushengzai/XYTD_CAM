@@ -227,7 +227,7 @@ class _PreviewMockService:
                 row_gap_mm=request.row_gap_mm if request.row_gap_mm > 0 else None,
                 max_cols=request.max_cols, rotation_deg=angle, outline_size=outline,
                 add_frame=frame_enabled, frame_config=request.frame_config,
-                variant=variant,
+                variant=variant, bom=request.bom,
             ), message="离线模拟尺寸", mirror_mode=request.mirror_mode,
                 outline_segments=((0.0, 0.0, 0.8, 0.0), (0.8, 0.0, 0.8, 0.25),
                                   (0.8, 0.25, 1.0, 0.25), (1.0, 0.25, 1.0, 1.0),

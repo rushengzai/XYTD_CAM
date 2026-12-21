@@ -167,6 +167,21 @@ class _LayoutPreviewCanvas(QWidget):
                     QPointF(origin_x + x2 * scale, origin_y + y2 * scale),
                 )
         font = QFont(FONTS.ui)
+        if preview.bom_text:
+            painter.setPen(QColor(COLORS.text_primary))
+            font.setPixelSize(FONTS.body_size)
+            painter.setFont(font)
+            metrics = QFontMetrics(font)
+            for x, y, width, height, text in preview.bom_text:
+                rect = QRectF(origin_x + x * scale, origin_y + y * scale, width * scale, height * scale)
+                factor = min(rect.width() * .94 / max(1, metrics.horizontalAdvance(text)),
+                             rect.height() * .85 / max(1, metrics.height()))
+                painter.save()
+                painter.translate(rect.center())
+                painter.scale(factor, factor)
+                painter.drawText(QPointF(-metrics.horizontalAdvance(text) / 2,
+                                         (metrics.ascent() - metrics.descent()) / 2), text)
+                painter.restore()
         font.setPixelSize(FONTS.small_size)
         painter.setFont(font)
         metrics = QFontMetrics(font)

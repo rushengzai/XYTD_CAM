@@ -12,7 +12,7 @@ from xytd_cam.core.makedwg_frame import (
     compute_frame_placement, validate_frame_variant,
 )
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest,
+    LayerMeta, MakeDwgFrameConfig, MakeDwgLayoutPreview, MakeDwgPreviewCell, MakeDwgRequest, SmtBom,
 )
 
 _Groups = Tuple[Tuple[str, str, Tuple[LayerMeta, ...]], ...]
@@ -262,11 +262,12 @@ def _adaptive_plan(
     col_gap = max(25.0, round(0.08 * avg_w, 1)) if col_gap_mm is None else col_gap_mm
     row_gap = max(25.0, round(0.25 * avg_h, 1)) if row_gap_mm is None else row_gap_mm
     columns = (min(max_cols, count),) if max_cols > 0 else range(1, count + 1)
-    if col_gap_mm is None and row_gap_mm is None:
+    # 贴片图只有正反面一组，按板尺寸取间距，不再用两面之间的空隙填满图框。
+    if col_gap_mm is None and row_gap_mm is None and groups[0][0] != "smt":
         group_gap = max(45.0, round(col_gap * 1.5, 1))
         stretch_limits = max(group_gap * 2.0, avg_w * 0.45), max(row_gap * 2.5, avg_h * 0.8)
     else:
-        # 显式给出任一间距后不再拉伸，未指定的另一间距仍按板尺寸自动取值。
+        # 贴片图或显式指定间距时，保留上述间距。
         group_gap = col_gap
         stretch_limits = None
     return _best_plan(groups, sizes, target_aspect, columns, col_gap, row_gap, group_gap,
@@ -308,11 +309,11 @@ def build_layout_preview(
     target_aspect: float = CLEAR_BOX_ASPECT,
     outline_offsets: Optional[Mapping[str, Tuple[float, float]]] = None,
     add_frame: bool = False, frame_config: Optional[MakeDwgFrameConfig] = None,
-    variant: str = "dwg",
+    variant: str = "dwg", bom: Optional[SmtBom] = None,
 ) -> MakeDwgLayoutPreview:
     """按当前排板规则生成只读预览：单元左上角归一化到 (0, 0)，单位毫米。"""
     validate_frame_variant(variant)
-    aspect = clear_box_aspect(variant) if variant == "smt" and target_aspect == CLEAR_BOX_ASPECT else target_aspect
+    aspect = clear_box_aspect(variant, bom) if variant == "smt" and target_aspect == CLEAR_BOX_ASPECT else target_aspect
     if not math.isfinite(aspect) or aspect <= 0:
         raise ValueError("排布目标宽高比必须为有限正数。")
     display_names = {}
@@ -407,7 +408,8 @@ def build_layout_preview(
     if add_frame and (frame_config is None or frame_config.enabled):
         # 预览、参考框和 DXF 共用净空区宽高计算，预览再换算到向下坐标系。
         ratio = frame_config.max_fill_ratio if frame_config is not None else DEFAULT_FILL_RATIO
-        placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio, variant=variant)
+        placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio,
+                                            variant=variant, bom=bom)
         outer = placement.outer_bounds
         frame = dict(
             frame_applied=True,
@@ -419,6 +421,10 @@ def build_layout_preview(
                 for x0, y0, x1, y1 in build_reference_frame_segments(placement)
             ),
         )
+        if placement.table:
+            ox, oy, s = placement.origin_x, max_bottom - placement.origin_y, placement.scale
+            frame["bom_text"] = tuple((ox + a*s, oy - d*s, (c-a)*s, (d-b)*s, text)
+                                      for a, b, c, d, text in placement.table.text)
     return MakeDwgLayoutPreview(
         ok=True, cells=tuple(cells), width=round(max_right, 4), height=round(max_bottom, 4),
         outline_width=outline_w, outline_height=outline_h, rotation_deg=rotation_deg,

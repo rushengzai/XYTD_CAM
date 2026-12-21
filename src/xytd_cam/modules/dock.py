@@ -40,8 +40,8 @@ TOOLS = (
     ),
     DockToolItem(
         tool_id="makedwg_smt", name="跑贴片图", group="单只处理",
-        keywords=("smt", "tp", "tiepian", "tiepiantu", "makedwg_smt", "贴片图", "跑贴片图"),
-        description="合并 GW-GTP/GW-GTO 与 GW-GBP/GW-GBO 两组成图生成 <STEP>-smt 并导出 <JOB>-贴片图.dxf",
+        keywords=("smt", "tp", "tiepian", "tiepiantu", "makedwg_smt", "贴片图", "跑贴片图", "bom", "excel"),
+        description="合并 GW-GTP/GW-GTO 与 GW-GBP/GW-GBO，可导入 Excel BOM，生成 <STEP>-smt 并导出 <JOB>-贴片图.dxf",
         badge=module_version("makedwg_smt"),
     ),
     DockToolItem(

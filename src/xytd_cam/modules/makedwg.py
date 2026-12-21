@@ -76,9 +76,16 @@ def _limits(info: Info, prefix: str = "gLIMITS") -> tuple[float, float, float, f
 
 
 def _frame_config(request):
+    if request.bom:
+        if request.frame_variant != "smt" or not request.add_frame:
+            raise ValueError("BOM 仅支持启用标准图框的贴片图。")
+        # 在打开编辑器或暂存 DXF 之前验证表格完整性和单页容量。
+        clear_box_aspect("smt", request.bom)
     if not request.add_frame:
         return None
     config = request.frame_config or load_makedwg_frame_config()
+    if request.bom and not config.enabled:
+        raise ValueError("导入 BOM 后请启用标准图框。")
     ratio = config.max_fill_ratio
     if (type(ratio) not in (float, int) or not FILL_RATIO_MIN <= ratio <= FILL_RATIO_MAX):
         raise ValueError("图框填充率必须在 0.30 到 1.00 之间。")
@@ -295,7 +302,7 @@ class MakeDwgService:
                         left, top, right, bottom = top, right, bottom, left
                     offsets[name] = (left, top)
                     sizes[name] = (w + left + right, h + top + bottom)
-            preview_kwargs = {"variant": variant} if variant != "dwg" else {}
+            preview_kwargs = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
             result = build_layout_preview(
                 [layers[name] for name in names], sizes, col_gap_mm=col_gap, row_gap_mm=row_gap,
                 max_cols=cols, rotation_deg=angle, outline_size=(w, h), outline_offsets=offsets,
@@ -373,7 +380,7 @@ class MakeDwgService:
         if variant == "smt":
             units = [(layers[rep], tuple(layers[member] for member in members)) for rep, members in unit_defs]
             groups = (("smt", "贴片图", tuple(rep for rep, _ in units)),)
-            target_aspect = clear_box_aspect("smt")
+            target_aspect = clear_box_aspect("smt", request.bom)
         else:
             groups = group_layers_for_makedwg([layers[name] for name in cell_layers])
             units = [(layer, (layer,)) for _, _, members in groups for layer in members]
@@ -447,7 +454,7 @@ class MakeDwgService:
         config: MakeDwgFrameConfig, *, variant: str = "dwg",
     ) -> float:
         xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
-        extra = {"variant": variant} if variant != "dwg" else {}
+        extra = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
         placement = compute_frame_placement((xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio, **extra)
         segments = build_reference_frame_segments(placement)
         client = self._client
@@ -681,7 +688,7 @@ class MakeDwgService:
                     xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
                     extra = {"variant": variant} if variant != "dwg" else {}
                     placement = compute_frame_placement(
-                        (xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio, **extra,
+                        (xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio, bom=request.bom, **extra,
                     )
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement, **extra)
                 inspect_makedwg_dxf(output.read_bytes())

@@ -200,7 +200,7 @@ MODULE_VERSIONS = {
     "delete_plus_layers": "V1.0",
     "copy_edit": "V1.0",
     "makedwg": "V1.27",
-    "makedwg_smt": "V1.0",
+    "makedwg_smt": "V1.2",
     "output_tgz": "V1.7",
     "output_dxf": "V1.14",
     "output_gerber": "V2.4",

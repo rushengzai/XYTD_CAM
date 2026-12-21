@@ -106,6 +106,7 @@ class RpcCodecTests(unittest.TestCase):
             dto.DrillAnalysisRequest(job, step),
             dto.DrillAnalysisResult(True, step, 250, "pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 1,
                                     (dto.DrillSpacingFinding("pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 250, 1),)),
+            dto.SmtBom((("位号", "规格"), ("C1", "0201")), (), "Sheet1!A1:B2"),
             dto.OriginContext(job, step, (step,), target="PCS"),
             dto.OriginRequest(job, step, "prepare_origin", outline="gko", stages=("zero_point",)),
             dto.OriginResult(True, segments=((0.0, 0.0, 1.0, 1.0),), completed=("zero_point",)),

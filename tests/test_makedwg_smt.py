@@ -12,7 +12,10 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtCore import QEvent, Qt
+from PyQt5.QtGui import QMouseEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QMessageBox, QTableWidgetSelectionRange
 
 from test_makedwg import FakeGenesis, bounds
 from test_makedwg_frame import _pairs, _records, _section, _table, genesis_dxf
@@ -23,12 +26,15 @@ from xytd_cam.core.makedwg_frame import (
     inspect_makedwg_dxf,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.core.smt_excel import Sheet
+from xytd_cam.ui.smt_bom_dialog import SmtBomDialog
 from xytd_cam.ui.contracts import (
     LayerMeta,
     MakeDwgContext,
     MakeDwgExportRequest,
     MakeDwgFrameConfig,
     MakeDwgRequest,
+    SmtBom,
     TOOL_SPECS,
 )
 from xytd_cam.ui.liquid_theme import get_theme_manager
@@ -227,6 +233,46 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertEqual(exp_direct.exported_file, (direct / "2S43600A0-贴片图.dxf").as_posix())
         self.assertTrue((direct / "2S43600A0-贴片图.dxf").is_file())
 
+    def test_bom_preview_run_and_export_match_without_touching_dwg(self):
+        cam = _smt_cam()
+        cam.outline = bounds(180, 40)
+        cam.cells = [bounds(180, 40), bounds(180, 40)]
+        svc = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
+        bom = SmtBom((("位号", "规格"), ("C1", "10V"), ("", "替代料"), ("备注 全检", "")),
+                     ((1, 0, 2, 0), (3, 0, 3, 1)))
+        req = MakeDwgRequest("2s43600a0", "edit", ("gw-gtp", "gw-gbp"), frame_variant="smt", bom=bom)
+        self.assertFalse(svc.preview_layout(replace(req, add_frame=False)).ok)
+        self.assertFalse(svc.preview_layout(replace(req, frame_variant="dwg")).ok)
+        preview = svc.preview_layout(req)
+        self.assertTrue(preview.ok, preview.message)
+        self.assertTrue(all(y + h < 0 for _, y, _, h, _ in preview.bom_text))
+        result = svc.run(req)
+        self.assertTrue(result.ok, result.message)
+        cam.export_names = ("edit-smt.dxf",)
+        cam.export_data = {"edit-smt.dxf": genesis_dxf()}
+        exp = svc.export_dwg(MakeDwgExportRequest(
+            req.job, req.step, result.output_layer, str(self.scratch / "out"), auto_sort=False,
+            add_frame=True, frame_variant="smt", bom=bom,
+        ))
+        self.assertTrue(exp.ok, exp.message)
+        raw = Path(exp.exported_file).read_bytes()
+        self.assertTrue(inspect_makedwg_dxf(raw).eof)
+        pairs = _pairs(raw)
+        entities = [dict(rec) for rec in _records(_section(pairs, "ENTITIES"))]
+        labels = [rec[1] for rec in entities if rec.get(8) == "XYTD_BOM_TEXT"]
+        self.assertCountEqual(labels, [encode_dxf_unicode(text) for *_, text in preview.bom_text])
+        self.assertIn(encode_dxf_unicode("替代料"), labels)
+        self.assertIn(encode_dxf_unicode("备注 全检"), labels)
+        right_notes = [rec for rec in entities if rec.get(8) == "XYTD_FRAME_NOTE" and
+                       rec[1] in {encode_dxf_unicode(v) for v in (
+                           "元件客供 036客户 不接收锡珠/助焊剂/气泡小于25%", "焊盘上锡", "连接器、IC客供")}]
+        self.assertEqual(len(right_notes), 3)
+        self.assertEqual(len({rec[40] for rec in right_notes}), 1)
+        self.assertTrue(all(float(rec[41]) == 1.0 for rec in right_notes))
+        self.assertEqual(sum(rec.get(8) == "XYTD_BOM_LINE" for rec in entities), 14)
+        layers = _table(pairs, "LAYER")
+        self.assertEqual(int(dict(layers[0])[70]), len(layers)-1)
+
     def test_load_context_resumes_smt_canvas_without_gko(self):
         cam = _smt_cam(("gw-gtp",))
         cam.special_layers = {"edit-smt"}
@@ -338,6 +384,62 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         for theme in (THEME_DARK, THEME_LIGHT):
             manager.apply_theme(theme, persist=False)
             self._app.processEvents()
+
+    def test_mouse_drag_on_sheet_with_merged_cells(self):
+        items = Sheet("明细", {(0, 0): "标题", (1, 0): "位号", (1, 1): "规格", (1, 2): "备注",
+                               (2, 0): "J1", (2, 1): "主料", (3, 1): "替代料"},
+                      [(0, 0, 0, 2), (2, 0, 3, 0)])
+        dlg = self._track(SmtBomDialog([items], "test.xlsx"))
+        dlg.setAttribute(Qt.WA_DontShowOnScreen)
+        dlg.show()
+        self._app.processEvents()
+        grid = dlg.grid
+        viewport = grid.viewport()
+        start = grid.visualRect(grid.model().index(1, 0)).center()
+        end = grid.visualRect(grid.model().index(3, 1)).center()
+        QTest.mousePress(viewport, Qt.LeftButton, Qt.NoModifier, start)
+        self._app.sendEvent(viewport, QMouseEvent(QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        QTest.mouseRelease(viewport, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertTrue(dlg.btn_ok.isEnabled(), dlg.banner.label.text())
+        self.assertEqual(dlg.range_label.text(), "A2:B4")
+        self.assertEqual(dlg.bom.merges, ((1, 0, 2, 0),))
+        dlg.auto.click()
+        self.assertEqual(dlg.range_label.text(), "A2:C4")
+
+    def test_bom_dialog_recognition_and_task_isolation(self):
+        other = Sheet("自定义", {(0, 0): "说明", (1, 0): "001", (1, 1): "C1"})
+        items = Sheet("明细", {(0, 0): "位号", (0, 1): "规格", (1, 0): "J1", (1, 1): "连接器"})
+        dialog = self._track(SmtBomDialog([other, items], "test.xlsx"))
+        self.assertEqual(dialog.bom.rows[1], ("J1", "连接器"))
+        dialog.combo.setCurrentIndex(0)
+        self.assertFalse(dialog.btn_ok.isEnabled())
+        dialog.grid.setRangeSelected(QTableWidgetSelectionRange(1, 0, 1, 1), True)
+        self.assertEqual(dialog.bom.rows, (("001", "C1"),))
+        dialog._confirm()
+        self.assertEqual(dialog.result(), dialog.Accepted)
+        progress = {}
+        svc = _PreviewMockService(frame_variant="smt")
+        win = self._track(MakeDwgSmtWindow(svc, progress=progress))
+        win._apply_bom(dialog.bom)
+        self.assertTrue(win.frame_toggle.is_checked())
+        self.assertFalse(win.frame_toggle.isEnabled())
+        restored = self._track(MakeDwgSmtWindow(svc, progress=progress))
+        self.assertEqual(restored._bom, dialog.bom)
+        restored._on_step_changed("different")
+        self.assertIsNone(restored._bom)
+        restored._on_step_changed("edit")
+        restored._select_all_visible()
+        self.assertEqual(restored._build_request(restored.get_selected_layers()).bom, dialog.bom)
+        restored._on_confirm()
+        self.assertTrue(restored.wait_for_idle())
+        self.assertTrue(restored._generated_layer)
+        restored.btn_remove_bom.click()
+        self.assertFalse(restored._generated_layer)
+        self.assertTrue(restored.frame_toggle.isEnabled())
+        restored._reserve_bom(2)
+        self.assertEqual(restored._bom.reserve_pct, 40)
+        restored._restart()
+        self.assertIsNone(restored._bom)
 
     def test_window_warns_inline_when_all_four_fixed_layers_missing(self):
         ctx = MakeDwgContext(
