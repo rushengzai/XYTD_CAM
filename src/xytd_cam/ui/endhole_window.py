@@ -89,6 +89,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         self._refresh_preview_list()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
         self.finalize_window(760, 560, min_w=640, min_h=480)
+        self._fit_dynamic_content(self.span_label.parentWidget(), self.feedback_banner)
 
     def _rebuild_layer_list(self) -> None:
         """按 DRILL 层属性重建单选列表（默认不选；换 Step/刷新后只保留仍存在的选中项）。"""
@@ -387,7 +388,8 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
                 self.show_error("写入失败", result.message or "尾孔写入失败。")
                 return
             summary = f"已向 {result.drill_layer} 写入 {len(result.placements)} 颗尾孔。"
-            self._set_busy(False, result.message or summary)
+            self._set_busy(False)
+            self.feedback_banner.setToolTip(result.message or summary)
             self.feedback_banner.set_banner("success", summary)
 
         def _on_err(exc: Exception) -> None:

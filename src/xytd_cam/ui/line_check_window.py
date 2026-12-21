@@ -91,6 +91,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
         self.finalize_window(936, 768, min_w=780, min_h=460)
+        self._fit_dynamic_content(self.alert_banner, self.spacing_card, self.width_card)
         self._apply_theme_styles()
         self._refresh_summary()
         self._sync_context_alert()

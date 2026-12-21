@@ -10,20 +10,19 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
-    QDoubleSpinBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, repolish
+from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, make_help_badge
 from .contracts import CharEditContext, CharEditRequest, CharEditResult
 from .tokens import SPACING, module_version
-from .window_utils import apply_win10_window_chrome, bring_to_front, ensure_qt_app
+from .window_utils import bring_to_front, ensure_qt_app
 
 from .char_controls import _mm_spin, _SelectionBar, _TIPS
 
@@ -48,18 +47,10 @@ class CharEditWindow(BaseToolDialog):
         self._done_count = 0
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(420, 340, min_w=360, min_h=280, auto_height=True)
-
-    def _param_row(self, parent: QWidget, label: str, widget: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(SPACING.sm)
-        key = QLabel(label, parent)
-        key.setProperty("role", "secondary")
-        key.setMinimumWidth(72)
-        row.addWidget(key)
-        row.addWidget(widget, 1)
-        return row
+        self.finalize_window(420, min_w=360, min_h=280, auto_height=True)
+        self._compact_height = self.minimumHeight()
+        # 三列输入框需同时容纳最大值、三位小数与微调箭头。
+        self.setMinimumWidth(min(self.width(), max(self.minimumWidth(), self.minimumSizeHint().width())))
 
     def _subtitle_text(self, context: Optional[CharEditContext] = None) -> str:
         ctx = self._context if context is None else context
@@ -79,13 +70,10 @@ class CharEditWindow(BaseToolDialog):
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
             on_refresh=self._on_refresh,
+            stacked_context=True,
         )
-        self._header_subtitle_label.setWordWrap(True)
-        self._header_subtitle_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        if self._header_job_badge is not None:
-            self._header_job_badge.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-        if self.step_combo is not None:
-            self.step_combo.setMinimumWidth(72)
+        self.step_combo.setToolTip(self.step_combo.currentText())
+        self.step_combo.currentTextChanged.connect(self.step_combo.setToolTip)
         root.addWidget(header)
 
         # 参数设置卡片
@@ -95,35 +83,45 @@ class CharEditWindow(BaseToolDialog):
         card_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         card_layout.setSpacing(SPACING.sm)
 
+        heading = QHBoxLayout()
+        heading.setSpacing(SPACING.xs)
         title = QLabel("参数设置", card)
         title.setProperty("role", "sectionTitle")
-        card_layout.addWidget(title)
+        heading.addWidget(title)
+        heading.addWidget(make_help_badge("\n".join(_TIPS), card))
+        heading.addStretch(1)
+        card_layout.addLayout(heading)
 
         self.height_spin = _mm_spin(card, CharEditRequest.height)
         self.dot_spin = _mm_spin(card, CharEditRequest.dot_diameter, maximum=5.0)
         self.spacing_spin = _mm_spin(card, CharEditRequest.spacing)
-        card_layout.addLayout(self._param_row(card, "字符高度(mm)", self.height_spin))
-        card_layout.addLayout(self._param_row(card, "字符D码(mm)", self.dot_spin))
-        card_layout.addLayout(self._param_row(card, "字符间距(mm)", self.spacing_spin))
+        fields = QGridLayout()
+        fields.setHorizontalSpacing(SPACING.sm)
+        fields.setVerticalSpacing(SPACING.xs)
+        for column, (label, spin) in enumerate((
+            ("字符高度 (mm)", self.height_spin),
+            ("字符 D 码 (mm)", self.dot_spin),
+            ("字符间距 (mm)", self.spacing_spin),
+        )):
+            key = QLabel(label, card)
+            key.setProperty("role", "secondary")
+            key.setBuddy(spin)
+            fields.addWidget(key, 0, column)
+            fields.addWidget(spin, 1, column)
+            fields.setColumnStretch(column, 1)
+        card_layout.addLayout(fields)
 
         self.direction_control = SegmentedControl(
             (("X 横向", "X"), ("Y 纵向", "Y")),
             parent=card,
         )
-        card_layout.addLayout(self._param_row(card, "字符方向", self.direction_control))
-
-        # 卡片内子提示块使用 ruleBox（同心内圆角，不卡片套卡片）
-        tip_box = QFrame(card)
-        tip_box.setProperty("ruleBox", True)
-        tip_layout = QVBoxLayout(tip_box)
-        tip_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        tip_layout.setSpacing(SPACING.xs)
-        for tip in _TIPS:
-            note = QLabel(tip, tip_box)
-            note.setProperty("role", "muted")
-            note.setWordWrap(True)
-            tip_layout.addWidget(note)
-        card_layout.addWidget(tip_box)
+        direction_row = QHBoxLayout()
+        direction_row.setSpacing(SPACING.sm)
+        direction_label = QLabel("字符方向", card)
+        direction_label.setProperty("role", "secondary")
+        direction_row.addWidget(direction_label)
+        direction_row.addWidget(self.direction_control, 1)
+        card_layout.addLayout(direction_row)
 
         root.addWidget(card)
 
@@ -140,17 +138,12 @@ class CharEditWindow(BaseToolDialog):
             on_ok=self._on_confirm,
             on_cancel=self._on_cancel,
         )
-        self.btn_select = QPushButton("框选", self)
+        self.btn_select = QPushButton("连续框选", self)
+        self.btn_select.setAutoDefault(False)
         self.btn_select.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_select.setObjectName("charEditSelect")
         self.btn_select.clicked.connect(self._on_select)
-        footer.insertWidget(1, self.btn_select)
-
-        self.btn_about = QPushButton("关于", self)
-        self.btn_about.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_about.setObjectName("charEditAbout")
-        self.btn_about.clicked.connect(self._on_about)
-        footer.insertWidget(2, self.btn_about)
+        footer.insertWidget(0, self.btn_select)
         root.addLayout(footer)
 
         for spin in (self.height_spin, self.dot_spin, self.spacing_spin):
@@ -161,8 +154,29 @@ class CharEditWindow(BaseToolDialog):
         return str(self.direction_control.currentData() or "X").upper()
 
     def _clear_banners(self, *_args) -> None:
+        if self.result_card.isHidden() and self.feedback_banner.isHidden():
+            return
+        was_compact = self.height() == self.minimumHeight()
         self.hide_result_banner()
         self.feedback_banner.set_banner("info", "")
+        self.setMinimumHeight(self._compact_height)
+        if was_compact:
+            self.resize(self.width(), self._compact_height)
+
+    def _show_feedback(self, ok: bool, message: str) -> None:
+        if ok:
+            self.show_result_banner(message, "")
+            banner = self.result_card
+        else:
+            self.feedback_banner.set_banner("danger", message)
+            banner = self.feedback_banner
+        # 按最窄窗口的换行高度为提示条留位，避免挤压参数区。
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        width = self.minimumWidth() - margins.left() - margins.right()
+        height = banner.heightForWidth(width)
+        banner.setFixedHeight(height)
+        self.setMinimumHeight(self._compact_height + layout.spacing() + height)
 
     def _set_status(self, text: str, tooltip: Optional[str] = None) -> None:
         self.status_label.setText(text)
@@ -178,7 +192,6 @@ class CharEditWindow(BaseToolDialog):
             self.spacing_spin,
             self.direction_control,
             self.btn_select,
-            self.btn_about,
             self.btn_cancel,
             self.btn_ok,
         )
@@ -223,15 +236,17 @@ class CharEditWindow(BaseToolDialog):
 
         def _loaded(context: CharEditContext) -> None:
             self._header_subtitle_label.setText(self._subtitle_text(context))
+            self.step_combo.setToolTip(self.step_combo.currentText())
             self._set_status(f"已刷新：{context.job}/{context.step} · 层 {context.work_layer or '未设定'}")
 
         self.reload_step_context(step, "正在刷新工单与选区状态…", _loaded)
 
     def _on_select(self) -> None:
-        """点「框选」：主窗体让位隐藏，弹出右上角置顶悬浮连续框选栏。"""
+        """点「连续框选」后隐藏主窗体，弹出右上角置顶悬浮栏。"""
         if self._busy:
             return
         self._close_selection_bar()
+        self._clear_banners()
         self._done_count = 0
         bar = _SelectionBar(
             self._params_summary(),
@@ -315,8 +330,6 @@ class CharEditWindow(BaseToolDialog):
         self._restore_from_selection()
         summary = f"框选完成，共修正 {count} 组" if count else "已退出框选，未执行修正"
         self._set_status(summary)
-        if count > 0:
-            self.show_result_banner(summary, "")
 
     def closeEvent(self, event) -> None:
         self._close_selection_bar()
@@ -353,40 +366,26 @@ class CharEditWindow(BaseToolDialog):
         def _on_ok(result: CharEditResult) -> None:
             if result.work_layer:
                 self._sync_work_layer_display(result.work_layer)
-            raw_msg = (result.message or "").strip()
-            first_line = raw_msg.splitlines()[0] if raw_msg else ("转圆点字完成" if result.ok else "转圆点字失败")
-            self._set_busy(False, first_line)
-            self.status_label.setToolTip(raw_msg or first_line)
-            if result.ok:
-                self.show_result_banner(raw_msg or "转圆点字完成", "")
-            elif on_done is None:
-                self.feedback_banner.set_banner("danger", raw_msg or "转圆点字失败。")
+            self._set_busy(False)
             if on_done is not None:
                 on_done(result, "")
+            else:
+                message = (result.message or "").strip() or ("转圆点字完成" if result.ok else "转圆点字失败。")
+                self._show_feedback(result.ok, message)
 
         def _on_err(exc: Exception) -> None:
             detail = str(exc).strip() or exc.__class__.__name__
-            first_line = detail.splitlines()[0]
-            self._set_busy(False, f"执行失败：{first_line}")
-            self.status_label.setToolTip(detail)
+            self._set_busy(False)
             if on_done is not None:
                 on_done(None, detail)
             else:
-                self.feedback_banner.set_banner("danger", detail)
+                self._show_feedback(False, detail)
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 
     def _on_confirm(self) -> None:
         """主窗体「确定」：按当前参数执行单次转圆点字。"""
         self._run_char_edit()
-
-    def _on_about(self) -> None:
-        self.hide_result_banner()
-        self.feedback_banner.set_banner(
-            "info",
-            f"转圆点字 {module_version('char_edit')} · 将当前活动工作层选中文字打散为圆点阵列，"
-            "按高度 / D码 / 间距 / 方向逐字符精确缩放与重排。",
-        )
 
 
 if __name__ == "__main__":

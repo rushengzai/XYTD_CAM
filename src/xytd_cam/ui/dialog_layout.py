@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import QRectF, QSize, Qt, QVariantAnimation
+from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QLinearGradient, QPainter, QPainterPath
 from PyQt5.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -105,10 +105,11 @@ class _HeaderCard(QFrame):
 
 
 class _ElidedStatusLabel(QLabel):
-    """自动右省略底栏状态标签：text() 始终返回完整原文，截断时自动挂接全文 Tooltip。"""
+    """省略显示时保留完整 text() 并自动挂接全文 Tooltip。"""
 
-    def __init__(self, text: str = "", parent: Optional[QWidget] = None) -> None:
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None, *, elide_mode=Qt.ElideRight) -> None:
         super().__init__(text, parent)
+        self._elide_mode = elide_mode
         self._custom_tooltip: Optional[str] = None
         self._auto_tooltip = ""
 
@@ -135,7 +136,7 @@ class _ElidedStatusLabel(QLabel):
                 super().setToolTip("")
             return
         avail = max(0, self.contentsRect().width())
-        elided = QFontMetrics(self.font()).elidedText(raw, Qt.ElideRight, avail) if avail > 0 else raw
+        elided = QFontMetrics(self.font()).elidedText(raw, self._elide_mode, avail) if avail > 0 else raw
         target = raw if (avail > 0 and elided != raw) else ""
         if target != self._auto_tooltip:
             self._auto_tooltip = target
@@ -147,13 +148,41 @@ class _ElidedStatusLabel(QLabel):
             return
         painter = QPainter(self)
         rect = self.contentsRect()
-        elided = QFontMetrics(self.font()).elidedText(raw, Qt.ElideRight, max(0, rect.width()))
+        elided = QFontMetrics(self.font()).elidedText(raw, self._elide_mode, max(0, rect.width()))
         painter.setPen(self.palette().color(self.foregroundRole()))
         painter.drawText(rect, int(self.alignment()) | Qt.AlignVCenter | Qt.TextSingleLine, elided)
         painter.end()
 
 
+class _ContentHeight(QObject):
+    """随内容显隐及换行调整窗体高度下限，不覆盖用户拉大的尺寸。"""
+
+    def __init__(self, window: QWidget, *, minimum_only: bool = False) -> None:
+        super().__init__(window)
+        self._floor = window.minimumHeight()
+        self._minimum_only = minimum_only
+        window.installEventFilter(self)
+
+    def eventFilter(self, window, event) -> bool:
+        if event.type() == QEvent.LayoutRequest or (
+            event.type() == QEvent.Resize and event.size().width() != event.oldSize().width()
+        ):
+            layout = window.layout()
+            required = max(self._floor, layout.minimumSize().height())
+            if not self._minimum_only:
+                height = layout.totalHeightForWidth(window.width())
+                required = max(required, height if height >= 0 else layout.sizeHint().height())
+            if required != window.minimumHeight():
+                window.setMinimumHeight(required)
+        return False
+
+
 class _DialogLayout:
+    def _fit_dynamic_content(self, *sections: QWidget) -> None:
+        # 有独立滚动区时仅为指定区块保留换行高度，其余空间交给滚动区。
+        self._content_height = _ContentHeight(self, minimum_only=bool(sections))
+        self._section_heights = [_ContentHeight(section) for section in sections]
+
     def _build_header_card(
         self,
         title: str,
@@ -164,38 +193,62 @@ class _DialogLayout:
         steps: Sequence[str] = (),
         on_step_changed: Optional[Callable[[str], None]] = None,
         on_refresh: Optional[Callable[[], None]] = None,
+        stacked_context: bool = False,
     ) -> Tuple[QFrame, Optional[QComboBox]]:
         card = _HeaderCard(self)
         self._header_card = card
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        layout = QHBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+        if stacked_context:
+            rows = QVBoxLayout(card)
+            rows.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+            rows.setSpacing(SPACING.xs)
+            heading = QHBoxLayout()
+            layout = QHBoxLayout()
+            rows.addLayout(heading)
+            rows.addLayout(layout)
+        else:
+            heading = layout = QHBoxLayout(card)
+            layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+        heading.setSpacing(SPACING.sm)
         layout.setSpacing(SPACING.sm)
 
         pix = load_logo_pixmap(28)
         if pix is not None:
             logo = QLabel(card)
             logo.setPixmap(pix)
-            layout.addWidget(logo)
+            heading.addWidget(logo)
 
         col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         title_lbl = QLabel(title, card)
         title_lbl.setProperty("role", "pageTitle")
-        sub_lbl = QLabel(subtitle, card)
+        if stacked_context:
+            sub_lbl = _ElidedStatusLabel(subtitle, card, elide_mode=Qt.ElideMiddle)
+            sub_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        else:
+            sub_lbl = QLabel(subtitle, card)
         sub_lbl.setProperty("role", "muted")
         sub_lbl.setVisible(bool(subtitle.strip()))
         self._header_subtitle_label = sub_lbl
         col.addWidget(title_lbl)
         col.addWidget(sub_lbl)
-        layout.addLayout(col)
-        layout.addStretch(1)
+        if stacked_context:
+            heading.addLayout(col, 1)
+        else:
+            heading.addLayout(col)
+            heading.addStretch(1)
 
-        job_badge = QLabel(f"JOB: {job.upper()}", card)
+        job_text = f"JOB: {job.upper()}"
+        if stacked_context:
+            job_badge = _ElidedStatusLabel(job_text, card, elide_mode=Qt.ElideMiddle)
+            job_badge.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            job_badge.setAlignment(Qt.AlignCenter)
+        else:
+            job_badge = QLabel(job_text, card)
         job_badge.setProperty("badge", "brand")
         self._header_job_badge = job_badge
-        layout.addWidget(job_badge, 0, Qt.AlignVCenter)
+        layout.addWidget(job_badge, 3 if stacked_context else 0, Qt.AlignVCenter)
 
         step_combo: Optional[QComboBox] = None
         if steps or on_step_changed is not None:
@@ -211,9 +264,11 @@ class _DialogLayout:
             if step in items:
                 step_combo.setCurrentText(step)
             step_combo.setMinimumWidth(92)
+            if stacked_context:
+                step_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             if on_step_changed is not None:
                 step_combo.currentTextChanged.connect(on_step_changed)
-            layout.addWidget(step_combo, 0, Qt.AlignVCenter)
+            layout.addWidget(step_combo, 2 if stacked_context else 0, Qt.AlignVCenter)
         elif step:
             step_badge = QLabel(f"STEP: {step.upper()}", card)
             step_badge.setProperty("badge", "brand")
@@ -230,7 +285,7 @@ class _DialogLayout:
             self.btn_refresh.setCursor(QCursor(Qt.PointingHandCursor))
             self.btn_refresh.setToolTip("从 Genesis 重新读取最新工单、图层与选区状态")
             self.btn_refresh.clicked.connect(on_refresh)
-            layout.addWidget(self.btn_refresh, 0, Qt.AlignVCenter)
+            heading.addWidget(self.btn_refresh, 0, Qt.AlignVCenter)
 
         return card, step_combo
 

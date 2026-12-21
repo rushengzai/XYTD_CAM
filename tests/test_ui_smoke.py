@@ -181,8 +181,10 @@ if __package__:
 else:
     from smoke_preferences import _SmokePreferences
 if __package__:
+    from .smoke_char_edit import _SmokeCharEdit
     from .smoke_window_layout import _SmokeWindowLayout
 else:
+    from smoke_char_edit import _SmokeCharEdit
     from smoke_window_layout import _SmokeWindowLayout
 
 
@@ -191,7 +193,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UiSmokeTests(
     _SmokeExports, _SmokeEndhole, _SmokeDrawing, _SmokeDrawingPreview, _SmokeCamTools, _SmokeDrill,
-    _SmokeDock, _SmokeLineCheck, _SmokePreferences, _SmokeWindowLayout, unittest.TestCase,
+    _SmokeDock, _SmokeLineCheck, _SmokePreferences, _SmokeWindowLayout, _SmokeCharEdit, unittest.TestCase,
 ):
     @classmethod
     def setUpClass(cls) -> None:

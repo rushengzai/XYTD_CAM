@@ -98,6 +98,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(880, 648, min_w=780, min_h=540)
+        self._fit_dynamic_content()
 
     def _on_param_changed(self, *_args) -> None:
         self.hide_result_banner()
@@ -421,7 +422,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
         self._set_busy(True, busy_msg)
 
         def _on_ok(result: OutputGerberResult) -> None:
-            self._set_busy(False, result.message or "导出完成")
+            self._set_busy(False, "" if result.ok else result.message or "导出失败")
             if not result.ok:
                 if result.netlist_report is not None and result.netlist_report.has_defects:
                     self.show_error("网络检测未通过 · 已阻止导出", _format_netlist_block_detail(result))
@@ -442,6 +443,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
                 )
             else:
                 banner = f"成功导出 {count} 个 Gerber 文件 → {out_path}"
+            self.result_text.setToolTip(result.message)
             self.show_result_banner(banner, out_path)
 
         def _on_err(exc: Exception) -> None:

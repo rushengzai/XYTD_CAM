@@ -90,6 +90,8 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self._refresh_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
         self.finalize_window(860, 620, min_w=740, min_h=540)
+        self.setMinimumWidth(min(self.width(), max(self.minimumWidth(), self.minimumSizeHint().width())))
+        self._fit_dynamic_content()
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -131,6 +133,9 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
                 show_ok=True,
             )
         )
+        policy = self.status_label.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.status_label.setSizePolicy(policy)
         self._rebuild_notice()
 
     def _rebuild_notice(self) -> None:
@@ -152,10 +157,16 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setVisible(not bool(self._context.error_message))
 
+    def _set_success(self, message: str = "") -> None:
+        self.status_banner.set_banner("success" if message else "info", message)
+        # 横幅显示完整回执时，保留底栏占位及状态原文，不重复显示摘要。
+        self.status_label.setVisible(not message)
+        self.status_label.setToolTip(message)
+
     def _reload_context(self, step: Optional[str]) -> None:
         if self._busy or self._reloading:
             return
-        self.status_banner.set_banner("info", "")
+        self._set_success()
         self._reloading = True
         self._set_busy(True, f"正在读取 {step or self._context.step} 板框与图层…")
 
@@ -243,7 +254,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self._refresh_preview()
 
     def _refresh_preview(self) -> None:
-        self.status_banner.set_banner("info", "")
+        self._set_success()
         ctx = self._context
         edge_side = self._current_edge_side()
         edge_x = float(self.edge_x_spin.value())
@@ -357,7 +368,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
     def _on_apply(self) -> None:
         if not self._can_submit():
             return
-        self.status_banner.set_banner("info", "")
+        self._set_success()
         req = self._build_request()
         self._set_busy(True, f"正在向 {len(self._context.matched_layers)} 层写入 MARK 点与 SMT 孔…")
 
@@ -369,8 +380,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
                 return
             summary = msg.splitlines()[0]
             self._set_busy(False, summary)
-            self.status_label.setToolTip(msg)
-            self.status_banner.set_banner("success", msg)
+            self._set_success(msg)
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "写入失败")

@@ -84,6 +84,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(840, 620, min_w=720, min_h=520)
+        self._fit_dynamic_content()
 
     def _on_refresh(self) -> None:
         if self._busy:
@@ -295,7 +296,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         self._set_busy(True, f"正在导出 {len(selected)} 个 DXF 图层…")
 
         def _on_ok(result: OutputDxfResult) -> None:
-            self._set_busy(False, result.message or "导出完成")
+            self._set_busy(False, "" if result.ok else result.message or "导出失败")
             if not result.ok:
                 self.show_error("导出失败", result.message or "DXF 导出失败。")
                 return
@@ -304,6 +305,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
                 self._set_busy(False, "未确认导出文件")
                 self.show_error("导出失败", "未收到本次导出的 DXF 文件清单，请先核对输出目录。")
                 return
+            self.result_text.setToolTip(result.message)
             self.show_result_banner(
                 f"成功导出 {count} 个 DXF 文件 → {result.output_dir or output_dir}",
                 result.output_dir or output_dir,

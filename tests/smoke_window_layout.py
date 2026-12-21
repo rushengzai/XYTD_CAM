@@ -5,13 +5,11 @@ from __future__ import annotations
 from xytd_cam.ui.add_mark_smt_window import AddMarkSmtWindow
 from xytd_cam.ui.align_frame_window import AlignFrameWindow
 from xytd_cam.ui.base_dialog import AnimatedSwitch, SegmentedControl
-from xytd_cam.ui.contracts import CharEditContext, CharEditRequest, CharEditResult, LayerMeta
 from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
 from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QMessageBox
 from xytd_cam.ui.contracts import COPPER_TOOLS
-from xytd_cam.ui.char_edit_window import CharEditWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
 from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
@@ -30,7 +28,7 @@ from xytd_cam.ui.preview import (
 )
 from xytd_cam.ui.recorder_window import RecorderWindow
 from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
-from xytd_cam.ui.tokens import build_app_stylesheet, module_version
+from xytd_cam.ui.tokens import build_app_stylesheet
 
 
 class _SmokeWindowLayout:
@@ -262,107 +260,79 @@ class _SmokeWindowLayout:
                 self.assertIn(tool.name, dialog.windowTitle())
                 dialog.close()
 
-    def test_char_edit_window_selection_bar_and_dual_theme(self):
-        from PyQt5.QtWidgets import QApplication, QRadioButton, QSizePolicy
-        from xytd_cam.ui.char_edit_window import _SelectionBar
-        from xytd_cam.ui.liquid_theme import get_theme_manager
-        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+    def _run_at_minimum_size(self, win):
+        from PyQt5.QtWidgets import QApplication
 
-        captured = []
-        responses = [
-            CharEditResult(True, work_layer="gbo", processed_chars=3, symbol="r150", message="字符编辑完成（gbo）"),
-            CharEditResult(True, work_layer="gto", processed_chars=2, symbol="r150", message="字符编辑完成（gto）"),
-            CharEditResult(False, work_layer="gto", message="工作层 gto 当前未选中任何文字"),
-            CharEditResult(True, work_layer="gbo", processed_chars=5, symbol="r150", message="字符编辑完成（gbo）"),
-        ]
-
-        class _StubCharEditService:
-            def load_context(self, step=None):
-                return CharEditContext(
-                    "2P43217A0", step or "edit",
-                    (LayerMeta("gto", "board", "silk_screen", "top"), LayerMeta("gbo", "board", "silk_screen", "bottom")),
-                    ("orig", "edit", "pnl"), "gto", 6,
-                )
-
-            def run(self, request):
-                captured.append(request)
-                return responses.pop(0)
-
-        win = self._track(CharEditWindow(_StubCharEditService()))
-        defaults = CharEditRequest("JobX", "edit")
-        self.assertEqual((defaults.height, defaults.dot_diameter, defaults.spacing), (0.8, 0.12, 0.1))
-        self.assertEqual((win.height_spin.value(), win.dot_spin.value(), win.spacing_spin.value()),
-                         (defaults.height, defaults.dot_diameter, defaults.spacing))
-        self.assertIn(module_version("char_edit"), win.windowTitle())
-        self.assertFalse(hasattr(win, "btn_pin"))
-        self.assertEqual(win.findChildren(QRadioButton), [])
-        self.assertIsInstance(win.direction_control, SegmentedControl)
-        self.assertEqual(win.height_spin.sizePolicy().horizontalPolicy(), QSizePolicy.Expanding)
-        self.assertEqual(win.height_spin.sizePolicy().verticalPolicy(), QSizePolicy.Fixed)
-
-        # 关于按钮动态版本号，零 QMessageBox
-        win._on_about()
-        self.assertIn(module_version("char_edit"), win.feedback_banner.label.text())
-
-        # 主窗体单次执行：动态回传 work_layer 并刷新副标题
-        win.height_spin.setValue(1.2)
-        win.dot_spin.setValue(0.15)
-        win.spacing_spin.setValue(0.2)
-        win.direction_control.setCurrentIndex(1)
-        win._on_confirm()
+        win.show()
         self.assertTrue(win.wait_for_idle())
-        self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0].direction, "Y")
-        self.assertEqual(win._context.work_layer, "gbo")
-        self.assertIn("gbo", win._header_subtitle_label.text())
-
-        # 进入右上角悬浮连续框选栏
-        win._on_select()
-        bar = win._selection_bar
-        self.assertIsInstance(bar, _SelectionBar)
-        self.assertTrue(bar.isVisible())
-        self.assertFalse(win.isVisible())
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            geo = screen.availableGeometry()
-            self.assertLessEqual(abs((geo.right() - bar.width() - 16) - bar.x()), 4)
-            self.assertLessEqual(abs((geo.top() + 16) - bar.y()), 4)
-
-        # 第 1 次连续执行成功：计数=1，同步层名 gto，不唤回主窗体
-        bar.execute_button.click()
+        win.resize(win.minimumSize())
+        QApplication.processEvents()
+        self.assertTrue(win.btn_ok.isEnabled())
+        win.btn_ok.click()
         self.assertTrue(win.wait_for_idle())
-        self.assertEqual(win._done_count, 1)
-        self.assertIn("已修正 1 组", bar.status_label.text())
-        self.assertIn("gto", bar.layer_badge.text())
-        self.assertTrue(bar.isVisible())
-        self.assertFalse(win.isVisible())
+        QApplication.processEvents()
+        win.resize(win.minimumSize())
+        QApplication.processEvents()
 
-        # 第 2 次失败：不弹弹窗、不递增计数、状态条提示失败
-        bar.execute_button.click()
-        self.assertTrue(win.wait_for_idle())
-        self.assertEqual(win._done_count, 1)
-        self.assertIn("上组失败", bar.status_label.text())
-        self.assertTrue(bar.isVisible())
-        self.assertFalse(win.isVisible())
+    def _assert_full_height(self, *controls):
+        for control in controls:
+            self.assertTrue(control.isVisible())
+            self.assertGreaterEqual(control.height(), control.minimumSizeHint().height(), repr(control))
+            self.assertGreaterEqual(control.height(), control.heightForWidth(control.width()), repr(control))
 
-        # 双主题切换：主窗体与悬浮框选栏均可正常刷新渲染
-        mgr = get_theme_manager()
-        try:
-            mgr.apply_theme(THEME_DARK, persist=False)
-            self.assertFalse(bar.grab().isNull())
-            self.assertFalse(win.grab().isNull())
-            # 第 3 次执行成功：计数=2，同步层名 gbo
-            bar.execute_button.click()
-            self.assertTrue(win.wait_for_idle())
-            self.assertEqual(win._done_count, 2)
-            self.assertIn("gbo", bar.layer_badge.text())
-            # 完成退出：唤回主窗体且不额外下发请求
-            before_count = len(captured)
-            bar.cancel_button.click()
-            QApplication.processEvents()
-            self.assertEqual(len(captured), before_count)
-            self.assertIsNone(win._selection_bar)
-            self.assertTrue(win.isVisible())
-            self.assertIn("共修正 2 组", win.status_label.text())
-        finally:
-            mgr.apply_theme(THEME_LIGHT, persist=False)
+    def test_export_feedback_keeps_controls_readable(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QApplication
+
+        for window, service in ((OutputGerberWindow, _PreviewOutputGerberService),
+                                (OutputDxfWindow, _PreviewOutputDxfService)):
+            with self.subTest(window=window.__name__):
+                win = self._track(window(service()))
+                win._select_board_layers()
+                win.dir_card.path_input.setText("D:/CAM/" + "production/job/" * 8)
+                with patch.object(win.dir_card, "remember_current_dir"):
+                    self._run_at_minimum_size(win)
+                self._assert_full_height(win.prefix_input, win.x_scale_spin, win.y_scale_spin,
+                                         win.result_text, win.btn_open_result)
+                if window is OutputGerberWindow:
+                    self._assert_full_height(win.suffix_input, win.btn_pin_scale)
+                else:
+                    self._assert_full_height(win.mode_combo)
+                self.assertEqual(win.status_label.text(), "")
+                expanded = win.minimumHeight()
+                win.prefix_input.setText("test-")
+                QApplication.processEvents()
+                self.assertTrue(win.result_card.isHidden())
+                self.assertLess(win.minimumHeight(), expanded)
+
+    def test_mark_and_endhole_feedback_preserves_layout(self):
+        from PyQt5.QtWidgets import QApplication, QLabel
+
+        mark = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))
+        self._run_at_minimum_size(mark)
+        self._assert_full_height(mark.status_banner, mark.labels_toggle, mark.edge_x_spin, mark.edge_y_spin)
+        for name in ("f01", "跳过"):
+            self._assert_full_height(next(label for label in mark.findChildren(QLabel) if label.text() == name))
+        self.assertFalse(mark.status_label.isVisible())
+        mark.edge_x_spin.stepUp()
+        QApplication.processEvents()
+        self.assertTrue(mark.status_label.isVisible())
+        self.assertTrue(mark.status_banner.isHidden())
+
+        tail = self._track(EndholeWindow(_PreviewEndholeService()))
+        tail._on_select_layer("f01")
+        self._run_at_minimum_size(tail)
+        self._assert_full_height(tail.feedback_banner, tail.span_label, tail.dir_combo)
+        self.assertEqual(tail.status_label.text(), "")
+        canvas = tail.diagram_canvas
+        self.assertEqual(canvas.visibleRegion().boundingRect().height(), canvas.height())
+
+    def test_line_result_cards_keep_values_and_location_buttons_visible(self):
+        for step in ("orig", "edit"):
+            with self.subTest(step=step):
+                win = self._track(LineCheckWindow(_PreviewLineCheckService(step)))
+                self._run_at_minimum_size(win)
+                self.assertTrue(win.alert_label.text())
+                self._assert_full_height(win.alert_label, win.spacing_value, win.width_value,
+                                         win.spacing_place, win.width_place, win.btn_view_spacing, win.btn_view_width)
+                self.assertGreaterEqual(win._results_scroll.height(), win._results_scroll.minimumSizeHint().height())
