@@ -36,9 +36,23 @@
 
 ---
 
+## 通用写入保护
+
+2026-12-21 核对六个铜皮及 DFM 入口。已通过离线仿真，E105 现场表现待验。
+
+- 服务在请求 Genesis 前检查工艺参数。加载和执行时按矩阵原序核实板层，拒绝重名、列缺失、错位或板层类型为空。打开 Step 后复查目标。影响层、编辑页或需要的工作层不符时停止写入。
+- 选区数只接受非负十进制整数。删除或移出选中图元前再核对正数及数量。收尾失败后停止后续处理，已完成层不会自动撤销。
+- 派生层整批预检，创建前复查占用。只清理本次已尝试产生的临时层，删除后回读矩阵。通信中断或无法确认活动页时，按结果中的层名核对残留。检查与实际命令之间仍有时间间隔，执行中不要并行修改图层。
+
+### 互转写回与恢复
+
+1. 两个互转工具均读取原层的毫米 `FEATURES` 和 `FEAT_HIST`，按 `FEATURES -o select` 核对选区和采集副本。面摘要缺少边界、相同图元部分入选而无法区分、回读数量不符时中止。比较保留图元属性及正负片顺序，允许连续同极性段内换序。
+2. 产物验证后，以 `copy_layer` 将原层完整复制至 `xytd_cu_bak_<layer>` 并复核。该名称参与整批重名预检。写入前再核对原层、目标层型及适用的选区。局部和整板铜皮转网格采用删除后追加，追加前核对未选图元。整板网格转铜皮沿用整层替换。
+3. 核对写回后图元与预期一致才清理恢复副本。原层已尝试写入但结果未确认时保留副本，在返回信息中列出料号、Step、原层及备份名。先在隔离副本比较现场与备份，再决定如何恢复，不自动覆盖原层或重试。若备份创建本身未确认，也应先核对该名称，不能据此认定可恢复。
+
 ## 4. 工艺流程（逐层独立隔离）
 
-写前对全部待用临时层（每层 4 个隔离前缀层：`xytd_m2c_tmp_<layer>`、`xytd_m2c_isl_<layer>`、`xytd_m2c_hol_<layer>`、`xytd_m2c_shr_<layer>`）执行 `ensure_layers_absent` 重名预检；若已有同名层直接拦截且绝不误删。随后进入 `try ... finally` 闭环，无论成功或异常均由 `cleanup_layers` 清理全部临时层。
+每层使用 `xytd_m2c_tmp_<layer>`、`xytd_m2c_isl_<layer>`、`xytd_m2c_hol_<layer>`、`xytd_m2c_shr_<layer>` 四个加工层，按[通用写入保护](#通用写入保护)逐层清理。
 
 每层步骤均运行在独立的 `with client.isolated_layer_scope(..., strict_snapshot=True, errors=errors):` 作用域内，严禁同时影响原层与临时层：
 
@@ -55,7 +69,7 @@
 4. **产物校验与写回原层**：
    - 在 `islands` 全选核对 `out_count > 0`；若为 `0` 立即抛出 `RuntimeError` 中止写回，原层零损失。
    - 整板模式：`copy_layer(..., source_layer=islands, dest="layer_name", dest_layer=work, mode="replace", invert="no")`。
-   - 局部模式：在 `work` 独立隔离（`clear_selection=False`）复核 `get_select_count > 0` 后，在该词法块内 `sel_delete` 删除旧网格，再从 `islands` 全选 `sel_copy_other` 追加写回 `work`。
+   - 局部模式在 `work` 独立隔离（`clear_selection=False`）复核原选区，确认图元和数量一致后在该词法块内 `sel_delete` 删除旧网格，再从 `islands` 全选 `sel_copy_other` 追加写回 `work`。
 
 ---
 
@@ -65,5 +79,5 @@
   - 局部模式多选层、非当前工作层、0 预选拦截及预选保留与未选中走线/焊盘保护；
   - 默认 500 µm 阈值过滤 200 µm 网格孔并保留 1200 µm 真实大开窗，以及自定义 1500 µm / 100 µm 阈值分支；
   - 多层整板零 `multi_layer_sel_ops`、零 `zero_selection_destructive_ops`；
-  - 临时层重名拦截不误删、空产物中止写回、命令异常 `finally` 清理临时层且原层无损。
+  - 临时层重名、缩孔副本缺失、空产物及选区漂移时停止，写回失败或回读不符时保留整层备份，清理失败停止后续层。
 - **真实 E105 实机验收（待实机验证）**：尚未在真实 Genesis E105 料号上验收，后续需按 [实机清单](release_checklist.md) 在隔离副本核对实机 `sel_break_isl_hole`、`sel_resize` 负值缩孔与局部模式预选区保留表现。

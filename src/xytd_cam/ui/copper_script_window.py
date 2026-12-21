@@ -15,18 +15,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.copper_common import (
-    DEFAULT_GAP_SIZE,
-    DEFAULT_GRID_SPACING,
-    DEFAULT_GRID_WIDTH,
-    DEFAULT_HOLE_THRESHOLD,
-    DEFAULT_SUFFIX,
-    DEFAULT_TEARDROP_COPPER,
-    DEFAULT_TEARDROP_HOLE,
-    MODE_PARTIAL,
-    MODE_WHOLE,
-    pool_label,
-)
+from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, TOOL_DEFS, pool_label
 from .base_dialog import (
     BaseToolDialog,
     LayerSelectCard,
@@ -36,84 +25,84 @@ from .base_dialog import (
     make_layer_type_badge,
     repolish,
 )
-from .contracts import CopperContext, CopperRequest, CopperResult, LayerMeta
+from .contracts import (
+    DEFAULT_GAP_SIZE,
+    DEFAULT_GRID_SPACING,
+    DEFAULT_GRID_WIDTH,
+    DEFAULT_HOLE_THRESHOLD,
+    DEFAULT_SUFFIX,
+    DEFAULT_TEARDROP_COPPER,
+    DEFAULT_TEARDROP_HOLE,
+    CopperContext,
+    CopperRequest,
+    CopperResult,
+    LayerMeta,
+)
 from .tokens import FONTS, SPACING, module_version
 from .window_utils import ensure_qt_app
 
 __all__ = ["CopperScriptWindow", "COPPER_WINDOW_DEFS"]
 
-COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
+_MODE_LABELS = {MODE_WHOLE: "整板", MODE_PARTIAL: "局部（先选图元）"}
+_SUBTITLES = {"separate": "单只处理 · 铜皮分离", "mesh": "单只处理 · 铜皮/网格互转", "dfm": "单只处理 · DFM 优化"}
+_EMPTY_TEXT = {
+    "interchange": "当前料号没有可用的非钻孔/非外形板层",
+    "signal": "当前料号没有可用的信号/混合层",
+}
+_WINDOW_TEXT = {
     "linear_separate": {
-        "title": "线性铜皮分离",
-        "subtitle": "单只处理 · 铜皮分离",
         "list_title": "参与分离的信号层",
-        "empty_text": "当前料号没有可用的信号/混合层",
         "help_text": (
             "对所选信号/混合层执行 Genesis 线性铜皮分离（valor_dfm_fill_to_outline），\n"
             "按设定后缀输出分离后的铜皮层，不修改未勾选图层。"
         ),
-        "modes": (MODE_WHOLE,),
-        "kind": "separate",
     },
     "surface_separate": {
-        "title": "Surface铜皮分离",
-        "subtitle": "单只处理 · 铜皮分离",
         "list_title": "参与分离的信号层",
-        "empty_text": "当前料号没有可用的信号/混合层",
         "help_text": (
             "对所选信号/混合层执行 Surface 铜皮分离并按设定后缀输出铜皮层；\n"
             "开启「铜皮外框线」时同步移出被铜皮包络的外框线与弧。"
         ),
-        "modes": (MODE_WHOLE,),
-        "kind": "separate",
     },
     "copper_to_mesh": {
-        "title": "铜皮转网格",
-        "subtitle": "单只处理 · 铜皮/网格互转",
         "list_title": "参与转换的板层",
-        "empty_text": "当前料号没有可用的非钻孔/非外形板层",
         "help_text": (
             "将所选板层的实心铜皮按设定网格线宽与步距转换为网格。\n"
             "整板模式支持多选板层批量处理；局部模式需先在 Genesis 框选目标图元，且仅处理当前激活工作层。"
         ),
-        "modes": (MODE_WHOLE, MODE_PARTIAL),
-        "kind": "mesh",
     },
     "mesh_to_copper": {
-        "title": "网格转铜皮",
-        "subtitle": "单只处理 · 铜皮/网格互转",
         "list_title": "参与转换的板层",
-        "empty_text": "当前料号没有可用的非钻孔/非外形板层",
         "help_text": (
             "将所选板层的网格填充还原为整面实心铜皮，按最大填孔阈值自动填平网格小孔并保留大开窗。\n"
             "整板模式支持多选板层；局部模式需先在 Genesis 框选目标图元，且仅处理当前激活工作层。"
         ),
-        "modes": (MODE_WHOLE, MODE_PARTIAL),
-        "kind": "mesh",
     },
     "fill_gap": {
-        "title": "快速填充网络间隙",
-        "subtitle": "单只处理 · DFM 优化",
         "list_title": "参与填充的信号层",
-        "empty_text": "当前料号没有可用的信号/混合层",
         "help_text": (
             "按设定的网络间隙（µm）对所选信号/混合层执行 DFM 网络间隙快速填充，\n"
             "自动清理临时层并保持原矩阵层序。"
         ),
-        "modes": (MODE_WHOLE,),
-        "kind": "dfm",
     },
     "teardrop": {
-        "title": "加泪滴",
-        "subtitle": "单只处理 · DFM 优化",
         "list_title": "参与加泪滴的信号层",
-        "empty_text": "当前料号没有可用的信号/混合层",
         "help_text": (
             "按设定的单边参数（泪滴到铜 / 泪滴到孔，单位 µm）为所选信号/混合层添加焊盘与走线连接泪滴。"
         ),
-        "modes": (MODE_WHOLE,),
-        "kind": "dfm",
     },
+}
+
+COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
+    tool_id: {
+        **_WINDOW_TEXT[tool_id],
+        "title": spec["title"],
+        "kind": spec["kind"],
+        "modes": spec["modes"],
+        "subtitle": _SUBTITLES[spec["kind"]],
+        "empty_text": _EMPTY_TEXT[spec["pool"]],
+    }
+    for tool_id, spec in TOOL_DEFS.items()
 }
 
 _SIDE_BADGES: Dict[str, Tuple[str, str]] = {
@@ -271,7 +260,7 @@ class CopperScriptWindow(BaseToolDialog):
         heading.setProperty("role", "sectionTitle")
         layout.addWidget(heading)
 
-        if self.tool_id in ("linear_separate", "surface_separate"):
+        if self._spec["kind"] == "separate":
             self.suffix_edit = self._add_field(layout, card, "铜皮层后缀", DEFAULT_SUFFIX)
             if self.tool_id == "surface_separate":
                 self.outline_toggle = ToggleOptionRow(
@@ -283,13 +272,13 @@ class CopperScriptWindow(BaseToolDialog):
                 layout.addWidget(self.outline_toggle)
                 self._param_controls.append(self.outline_toggle)
 
-        elif self.tool_id in ("copper_to_mesh", "mesh_to_copper"):
+        elif self._spec["kind"] == "mesh":
             mode_label = QLabel("处理范围", card)
             mode_label.setProperty("role", "secondary")
             layout.addWidget(mode_label)
 
             self.mode_control = SegmentedControl(
-                (("整板", MODE_WHOLE), ("局部（先选图元）", MODE_PARTIAL)),
+                tuple((_MODE_LABELS[mode], mode) for mode in self._spec["modes"]),
                 parent=card,
             )
             self.mode_control.changed.connect(self._on_mode_changed)
@@ -509,6 +498,9 @@ class CopperScriptWindow(BaseToolDialog):
     # ---------- 执行 ----------
 
     def _build_request(self, layers: Tuple[str, ...]) -> CopperRequest:
+        def value(edit: Optional[QLineEdit], default: str) -> str:
+            return (edit.text().strip() if edit is not None else "") or default
+
         mode = self._current_mode()
         work_layer = layers[0] if (mode == MODE_PARTIAL and len(layers) == 1) else self._context.work_layer
         return CopperRequest(
@@ -518,28 +510,14 @@ class CopperScriptWindow(BaseToolDialog):
             mode=mode,
             work_layer=work_layer,
             layers=layers,
-            suffix=(self.suffix_edit.text().strip() or DEFAULT_SUFFIX)
-            if self.suffix_edit is not None
-            else DEFAULT_SUFFIX,
+            suffix=value(self.suffix_edit, DEFAULT_SUFFIX),
             outline=self.outline_toggle.is_checked() if self.outline_toggle is not None else False,
-            grid_width=(self.grid_width_edit.text().strip() or DEFAULT_GRID_WIDTH)
-            if self.grid_width_edit is not None
-            else DEFAULT_GRID_WIDTH,
-            grid_spacing=(self.grid_spacing_edit.text().strip() or DEFAULT_GRID_SPACING)
-            if self.grid_spacing_edit is not None
-            else DEFAULT_GRID_SPACING,
-            hole_threshold=(self.hole_threshold_edit.text().strip() or DEFAULT_HOLE_THRESHOLD)
-            if self.hole_threshold_edit is not None
-            else DEFAULT_HOLE_THRESHOLD,
-            teardrop_copper=(self.tear_copper_edit.text().strip() or DEFAULT_TEARDROP_COPPER)
-            if self.tear_copper_edit is not None
-            else DEFAULT_TEARDROP_COPPER,
-            teardrop_hole=(self.tear_hole_edit.text().strip() or DEFAULT_TEARDROP_HOLE)
-            if self.tear_hole_edit is not None
-            else DEFAULT_TEARDROP_HOLE,
-            gap_size=(self.gap_size_edit.text().strip() or DEFAULT_GAP_SIZE)
-            if self.gap_size_edit is not None
-            else DEFAULT_GAP_SIZE,
+            grid_width=value(self.grid_width_edit, DEFAULT_GRID_WIDTH),
+            grid_spacing=value(self.grid_spacing_edit, DEFAULT_GRID_SPACING),
+            hole_threshold=value(self.hole_threshold_edit, DEFAULT_HOLE_THRESHOLD),
+            teardrop_copper=value(self.tear_copper_edit, DEFAULT_TEARDROP_COPPER),
+            teardrop_hole=value(self.tear_hole_edit, DEFAULT_TEARDROP_HOLE),
+            gap_size=value(self.gap_size_edit, DEFAULT_GAP_SIZE),
         )
 
     def _on_run(self) -> None:

@@ -45,7 +45,7 @@
 
 ## 4. 工艺流程（逐层独立隔离）
 
-写前对全部待用临时层（每层 `xytd_c2m_tmp_<layer>`）执行 `ensure_layers_absent` 重名预检；已存在则拦截且绝不误删。随后进入 `try ... finally`，确保异常或正常结束均由 `cleanup_layers` 清理全部临时层。
+2026-12-21 核对。加工层为 `xytd_c2m_tmp_<layer>`，与网格转铜皮共用[写入保护](mesh_to_copper.md#通用写入保护)及[备份与恢复规则](mesh_to_copper.md#互转写回与恢复)。整板模式对照原层快照确认选中全部且仅有 Surface 图元。
 
 1. **源铜皮复制到 `temp`**：
    - 局部模式（`clear_selection=False`）：读取 `get_select_count`，`> 0` 时 `sel_copy_other` 复制到 `temp`。
@@ -56,7 +56,7 @@
    - `sel_clear_feat` → `sel_multi_feat(operation="select", feat_types="line;arc;surface", include_syms="")` 校验 `mesh_count > 0`；为 `0` 时抛出 `RuntimeError("临时层未生成有效网格，已中止写回以保护原层。")`。
 3. **写回原层 `work`**：
    - 整板模式：在 `work` 独立隔离（`clear_selection=True`）重选 `surface` 并确认 `count > 0` 后在该词法块内 `sel_delete` 删除旧铜皮；
-   - 局部模式：在 `work` 独立隔离（`clear_selection=False`）复核预选数 `> 0` 后在该词法块内 `sel_delete` 删除所选旧铜皮；
+   - 局部模式在 `work` 独立隔离（`clear_selection=False`）复核预选内容及数量一致后，在该词法块内 `sel_delete` 删除所选旧铜皮；
    - 在 `temp` 独立隔离全选 `line;arc;surface`，`sel_copy_other(target_layer=work, **COPY_OTHER)` 追加写回 `work`。
 
 ---
@@ -68,5 +68,5 @@
   - `fill_leaves_original_selected=True` 与 `False` 两种行为均零 `zero_selection_destructive_ops`；
   - 局部模式保护预选且保留未选铜皮、走线与焊盘，以及多选层/非当前工作层/0 预选拦截；
   - `grid_spacing <= grid_width`、越界与非正数参数拦截；
-  - 多层整板零 `multi_layer_sel_ops`、无 `surface` 层跳过、临时层重名拦截不误删、空网格中止写回、异常时 `finally` 清理全部临时层。
+  - 多层整板零 `multi_layer_sel_ops`、无 `surface` 层跳过、临时层重名拦截、空网格中止写回、写回失败保留原图备份并阻止继续处理。
 - **真实 E105 实机验收（待实机验证）**：尚未在真实 Genesis E105 料号上验收，后续需按 [实机清单](release_checklist.md) 在隔离副本核对 `fill_params` 与 `sel_fill` 在公制单位下的实机成网结果及旧轮廓清理行为。

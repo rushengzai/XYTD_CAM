@@ -29,26 +29,27 @@
 
 | # | 命令 | 说明 |
 | --- | --- | --- |
-| 1 | `ensure_layers_absent` | 预检 `<层名>+++` 不存在（不区分大小写） |
+| 1 | `require_copper_targets`、`ensure_layers_absent` | 复核全部目标层仍属候选，检查同一矩阵内 `<层名>+++` 均未被占用（不区分大小写） |
 | 2 | `isolated_layer_scope` | 快照并隔离影响层（`clear_selection=False, restore_state=True, strict_snapshot=True`） |
 | 3 | `clear_layers` | 清空显示层与工作层，保持 DFM 执行视图干净 |
 | 4 | `chklist_single,show=no,action=frontline_dfm_tear_drop` | 静默打开检查表并置 `opened=True` |
 | 5 | `chklist_cupd,params=((...)),mode=regular,nact=1,chklist=frontline_dfm_tear_drop` | 更新参数组；**必须带外层双括号**（参见 [删除重孔 58010 实机记录](delete_dup_hole.md#4-安全与收尾)） |
-| 6 | `ensure_layers_absent` | 二次复核 `<层名>+++` 未在配置期间被并发创建 |
+| 6 | `require_copper_targets`、`ensure_layers_absent`、`verify_write_scope` | 配置后再核对目标层资格和备份层占用，确认工单、Step 与实际影响层符合预期 |
 | 7 | `chklist_run,area=profile,nact=1,chklist=frontline_dfm_tear_drop` | 置 `attempted=True` 后按板外形 `profile` 执行修复 |
-| 8 | `chklist_close,mode=hide,chklist=frontline_dfm_tear_drop` | `finally` 强制关闭检查表（`opened=True` 时执行） |
-| 9 | `delete_layer,layer=<层名>+++` | `finally` 清理本次新产生的 `+++` 临时层（仅 `attempted=True` 时执行） |
+| 8 | `chklist_close,mode=hide,chklist=frontline_dfm_tear_drop` | 退出图层隔离并尝试恢复编辑器后，关闭已打开的检查表 |
+| 9 | `delete_layer,layer=<层名>+++` | 仅在本批已尝试运行时核实并清理备份层，删除后回读矩阵 |
 
 ## 4. 安全边界与异常处理
 
-- **参数拦截**：参数非法时立即返回 `("", False, "参数设置错误：...")`，不下发任何 Genesis 命令。
-- **临时层保护**：若运行前或配置检查表期间发现任一 `<层名>+++` 已存在，立即中止且不删除已有图层，防止误删用户层。
-- **零泄漏收尾**：无论 `chklist_cupd` 失败、`chklist_run` 返回非零还是抛出 `(OSError, RuntimeError, EOFError, ValueError)`，`finally` 都会关闭已打开的检查表并还原编辑器图层状态；若 `attempted=True`，尝试清理本次产生的 `+++` 临时层并在 `notes` 记录。
-- **断管保护**：管道断开（`client.communication_failed`）后停止继续下发收尾命令，在 `errors` 中如实报告未能关闭检查表与未能核实/清理临时层，并保留 `attempted=True` 供上层提示用户核对现场。
+加泪滴和快速填充网络间隙共用 [run_profile_checklist](../src/xytd_cam/modules/copper_dfm.py)，遵循[通用写入保护](mesh_to_copper.md#通用写入保护)。
+
+- 参数非法时不启动检查表。预检或配置期间发现任一同名备份层即中止，保留已有层。多层一次执行，不能用批次回执推断每层的实际修复数量。
+- 只有准备发出 `chklist_run` 时才设置 `attempted=True`。运行失败或未收到回执时保留该状态，提示核对现场，禁止盲目重试。
+- 仅将回读确认已删除的备份层写入清理记录。收尾失败或无法核实时报告错误。通信中断后停止发送收尾命令，关表、临时层及编辑器状态需现场核对。
 
 ## 5. 验证状态与待实机验证点
 
-- **已通过离线单测**：[test_copper_dfm.py](../tests/test_copper_dfm.py) 基于 [copper_fakes.py](../tests/copper_fakes.py) 覆盖默认/自定义/边界参数拼装、异常参数拦截、`+++` 占用拦截与自动清理、非零/异常/断管下的 `chklist_close` 零泄漏与 `attempted` 状态保留。
+- **2026-12-21 离线核验**：[DFM 仿真单测](../tests/test_copper_dfm.py)通过，覆盖参数边界、配置期间目标层变为钻孔层、删除回执成功但备份层仍存在、断管时保留执行状态。尚未在真实 Genesis E105 上验收。
 - **待实机验证项**（须在授权隔离料号副本按 [实机清单](release_checklist.md) 核验）：
   1. E105 环境下 `frontline_dfm_tear_drop` 检查表名称与全部 `pp_*` 键名是否返回状态码 `0`；
   2. `area=profile` 与 `pp_spacing` / `pp_hole_spacing` 在公制单位（`mm`）下是否按 µm 生效；

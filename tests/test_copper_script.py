@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from tests.copper_fakes import CopperGenesisFake
+from xytd_cam.modules.copper_common import get_select_count
 from xytd_cam.modules.copper_script import COPPER_TOOLS, CopperScriptService
 from xytd_cam.ui.contracts import CopperRequest, LayerMeta
 
@@ -72,6 +74,92 @@ class CopperScriptServiceTests(unittest.TestCase):
                 self.assertFalse(res.ok)
                 self.assertIn("有效板层", res.message)
 
+    def test_unreliable_matrix_blocks_candidates_and_run_before_opening_step(self) -> None:
+        service = self._service("mesh_to_copper")
+        request = CopperRequest("JobX", "edit", "mesh_to_copper", layers=("drl",))
+        matrix = dict(gROWname=["gtl", "drl"], gROWcontext=["board", "board"],
+                      gROWlayer_type=["signal", "drill"], gROWside=["top", ""])
+        for field, values in (
+            ("gROWlayer_type", None),
+            ("gROWlayer_type", ["signal"]),
+            ("gROWlayer_type", ["signal", " "]),
+            ("gROWcontext", ["board"]),
+            ("gROWside", ["top"]),
+            ("gROWname", ["DRL", "drl"]),
+        ):
+            damaged = dict(matrix)
+            if values is None:
+                del damaged[field]
+            else:
+                damaged[field] = values
+            with self.subTest(field=field, values=values), patch.object(self.client, "do_info", return_value=damaged):
+                context = service.load_context()
+                self.assertFalse(context.ready)
+                self.assertFalse(context.copper_layers)
+                self.assertIn("矩阵", context.error_message)
+                result = service.run(request)
+                self.assertFalse(result.ok)
+                self.assertIn("矩阵", result.message)
+                self.assertNotIn("open_step", [name for name, _ in self.client.commands])
+
+    def test_target_that_becomes_drill_during_step_open_stops_before_writing(self) -> None:
+        def change_type(_params):
+            self.client.layers[0] = LayerMeta("gtl", "board", "drill", "none")
+
+        self.client.fail_on["open_step"] = change_type
+        res = self._service("mesh_to_copper").run(
+            CopperRequest("JobX", "edit", "mesh_to_copper", layers=("gtl",))
+        )
+        self.assertFalse(res.ok)
+        self.assertIn("有效板层", res.message)
+        self.assertEqual([name for name, _ in self.client.commands], ["open_step"])
+
+    def test_bad_selection_count_cannot_move_a_layer_without_surfaces(self) -> None:
+        for answer in ("", "  ", "-1", "0/2", "1.0", "0 selected 3 total", "２"):
+            with self.subTest(answer=answer):
+                fake = CopperGenesisFake(features={"gtl": [{"type": "pad", "selected": False}]})
+                fake.fail_on["get_select_count"] = lambda _params: ("0", answer)
+                result = CopperScriptService(fake, action="surface_separate").run(
+                    CopperRequest("JobX", "edit", "surface_separate", layers=("gtl",))
+                )
+                self.assertFalse(result.ok)
+                self.assertIn("选区数量", result.message)
+                self.assertNotIn("sel_move_other", [name for name, _ in fake.commands])
+                self.assertEqual(fake.features["gtl"], [{"type": "pad", "selected": False}])
+        for answer, expected in (("0", 0), (" 12\r\n", 12)):
+            self.client.fail_on["get_select_count"] = lambda _params: ("0", answer)
+            self.assertEqual(get_select_count(self.client), expected)
+
+    def test_reserved_suffix_and_dfm_delimiters_stop_both_separation_tools(self) -> None:
+        for action in ("linear_separate", "surface_separate"):
+            for suffix in ("+++", "_cu+++", "_cu)", "_(cu", "a\tb", "a'b", 'a"b'):
+                with self.subTest(action=action, suffix=suffix):
+                    result = self._service(action).run(
+                        CopperRequest("JobX", "edit", action, layers=("gtl",), suffix=suffix)
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertIn("后缀", result.message)
+                    commands = {name for name, _ in self.client.commands}
+                    self.assertFalse(commands & {"chklist_single", "sel_move_other", "delete_layer"})
+
+    def test_invalid_parameters_stop_before_contacting_genesis(self) -> None:
+        cases = {
+            "teardrop": {"teardrop_hole": "6859"},
+            "fill_gap": {"gap_size": "NaN"},
+            "mesh_to_copper": {"hole_threshold": "0"},
+            "copper_to_mesh": {"grid_spacing": "200"},
+            "linear_separate": {"suffix": "+++"},
+            "surface_separate": {"suffix": "++", "layers": ("gtl+",)},
+        }
+        for action, fields in cases.items():
+            with self.subTest(action=action):
+                request = CopperRequest("JobX", "edit", action, **{"layers": ("gtl",), **fields})
+                with patch.object(self.client, "get_active_context") as active:
+                    result = self._service(action).run(request)
+                    self.assertFalse(result.ok)
+                    active.assert_not_called()
+                    self.assertFalse(self.client.commands)
+
     def test_end_to_end_dispatch_all_six_tools_and_restore_units(self) -> None:
         for action in COPPER_TOOLS:
             with self.subTest(action=action):
@@ -95,6 +183,19 @@ class CopperScriptServiceTests(unittest.TestCase):
         self.assertTrue(res.ok, res.message)
         moves = [p["target_layer"] for name, p in self.client.commands if name == "sel_move_other"]
         self.assertEqual(moves, ["gbl_cu", "gtl_cu"])
+
+    def test_duplicates_and_spaces_never_run_a_layer_twice(self) -> None:
+        for action in COPPER_TOOLS:
+            with self.subTest(action=action):
+                fake = CopperGenesisFake()
+                service = CopperScriptService(fake, action=action)
+                request = CopperRequest("JobX", "edit", action, layers=(" gtl ", "", "GTL", "gtl"))
+                result = service.run(request)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.work_layer, "gtl")
+                self.assertIn("JobX/edit：gtl ", result.message)
+                self.assertFalse(any(name == "work_layer" and params["name"] == "GTL"
+                                     for name, params in fake.commands))
 
     def test_cleanup_error_marks_result_not_ok(self) -> None:
         self.client.dfm_creates_plus_layers = True

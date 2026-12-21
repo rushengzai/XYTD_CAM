@@ -5,10 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from contextlib import contextmanager
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import COPPER_TOOLS, LayerMeta
+from xytd_cam.ui.contracts import (
+    COPPER_TOOLS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
+    DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE, LayerMeta,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +20,18 @@ MODE_WHOLE = "whole"
 MODE_PARTIAL = "partial"
 RAW_TEXT_LIMIT = 400
 BAD_COMMAND_CHARS = ",=/\r\n\0"
-BAD_SUFFIX_CHARS = "/\\ ,=;\r\n\0"
+BAD_SUFFIX_CHARS = "/\\,=;()'\"\0"
 _DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
-TOOL_DEFS: Dict[str, Dict[str, object]] = {
+
+class _ToolDefinition(TypedDict):
+    title: str
+    kind: str
+    modes: Tuple[str, ...]
+    pool: str
+
+
+TOOL_DEFS: Dict[str, _ToolDefinition] = {
     "linear_separate": {
         "title": "线性铜皮分离", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
     },
@@ -40,38 +52,25 @@ TOOL_DEFS: Dict[str, Dict[str, object]] = {
     },
 }
 
-INTERCHANGE_ACTIONS: Tuple[str, ...] = ("copper_to_mesh", "mesh_to_copper")
-SIGNAL_ACTIONS: Tuple[str, ...] = ("linear_separate", "surface_separate", "fill_gap", "teardrop")
-
-DEFAULT_SUFFIX = "_cu"
-DEFAULT_GRID_WIDTH = "200"
-DEFAULT_GRID_SPACING = "400"
-DEFAULT_HOLE_THRESHOLD = "500"
-DEFAULT_TEARDROP_COPPER = "100"
-DEFAULT_TEARDROP_HOLE = "100"
-DEFAULT_GAP_SIZE = "100"
+INTERCHANGE_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "interchange")
+SIGNAL_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "signal")
 
 CONTOURIZE = {
     "accuracy": "6.35", "break_to_islands": "yes",
     "clean_hole_size": "76.2", "clean_hole_mode": "x_and_y",
 }
-COPY_OTHER = {
-    "dest": "layer_name", "invert": "no", "dx": "0", "dy": "0", "size": "0",
-    "x_anchor": "0", "y_anchor": "0", "rotation": "0", "mirror": "none",
-}
 MOVE_OTHER = {
     "invert": "no", "dx": "0", "dy": "0", "size": "0",
     "x_anchor": "0", "y_anchor": "0", "rotation": "0", "mirror": "none",
 }
+COPY_OTHER = {"dest": "layer_name", **MOVE_OTHER}
 REF_FEAT_TOUCH = {
     "use": "filter", "mode": "touch", "pads_as": "shape",
     "f_types": "line;pad;surface;arc;text", "polarity": "positive;negative",
     "include_syms": "", "exclude_syms": "",
 }
 REF_FEAT_COVER_LINE_ARC = {
-    "use": "filter", "mode": "cover", "pads_as": "shape",
-    "f_types": "line;arc", "polarity": "positive;negative",
-    "include_syms": "", "exclude_syms": "",
+    **REF_FEAT_TOUCH, "mode": "cover", "f_types": "line;arc",
 }
 
 __all__ = [
@@ -104,12 +103,18 @@ __all__ = [
     "ensure_layers_absent",
     "get_select_count",
     "interchange_layer_names",
+    "normalize_layers",
     "parse_positive_number",
     "pool_empty_message",
     "pool_label",
     "present_layers",
+    "read_copper_layers",
+    "require_copper_targets",
+    "require_selection_count",
+    "stop_on_cleanup",
     "validate_command_tokens",
     "verify_active_context",
+    "verify_write_scope",
 ]
 
 
@@ -128,7 +133,9 @@ def clean_suffix(value: str, *, default: str = DEFAULT_SUFFIX, max_len: int = 10
     suffix = (value or "").strip()
     if not suffix:
         return default
-    if any(ch in suffix for ch in BAD_SUFFIX_CHARS):
+    if suffix.endswith("+++"):
+        raise ValueError("铜皮层后缀不能以 DFM 备份层标记 +++ 结尾。")
+    if any(ch.isspace() or ch in BAD_SUFFIX_CHARS for ch in suffix):
         raise ValueError(f"铜皮层后缀包含非法字符：{suffix}")
     if len(suffix) > max_len:
         raise ValueError(f"铜皮层后缀长度不能超过 {max_len} 个字符：{suffix}")
@@ -153,34 +160,45 @@ def parse_positive_number(
     return text, number
 
 
+def read_copper_layers(client: GenesisClient, job: str) -> Tuple[LayerMeta, ...]:
+    """严格读取矩阵，避免把缺失层型的钻孔层或外形层当成 document。"""
+    layers = client.list_layers(job, strict_metadata=True)
+    for layer in layers:
+        if layer.context == "board" and not layer.layer_type:
+            raise RuntimeError(f"矩阵板层 {layer.name} 的 layer_type 为空，无法确认图层类型。")
+    return layers
+
+
+def normalize_layers(layers: Sequence[str]) -> Tuple[str, ...]:
+    """按首次出现的拼写去空白、去重。真实目标名称仍须匹配矩阵。"""
+    names: Dict[str, str] = {}
+    for value in layers:
+        name = (value or "").strip()
+        if name:
+            names.setdefault(name.casefold(), name)
+    return tuple(names.values())
+
+
+def _board_layers(layers: Sequence[LayerMeta]) -> Iterator[Tuple[str, str]]:
+    for layer in layers:
+        name = layer.name.strip()
+        if (name and layer.context.strip().lower() == "board"
+                and not name.endswith("+++") and not name.lower().startswith("xytd_")):
+            yield name, layer.layer_type.strip().lower()
+
+
 def copper_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    """筛选板内信号/混合层（排除 +++ 与 xytd_ 临时层，保持矩阵原序）。"""
-    return tuple(
-        layer.name.strip() for layer in layers
-        if layer.name.strip()
-        and layer.context.strip().lower() == "board"
-        and layer.layer_type.strip().lower() in ("signal", "mixed")
-        and not layer.name.endswith("+++")
-        and not layer.name.lower().startswith("xytd_")
-    )
+    return tuple(name for name, kind in _board_layers(layers) if kind in ("signal", "mixed"))
 
 
 def interchange_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    """筛选网格/铜皮互转候选板层（context=board 且排除 drill/rout 及临时层，保持矩阵原序）。"""
-    return tuple(
-        layer.name.strip() for layer in layers
-        if layer.name.strip()
-        and layer.context.strip().lower() == "board"
-        and layer.layer_type.strip().lower() not in ("drill", "rout")
-        and not layer.name.endswith("+++")
-        and not layer.name.lower().startswith("xytd_")
-    )
+    return tuple(name for name, kind in _board_layers(layers) if kind not in ("", "drill", "rout"))
 
 
 def candidate_layer_names(action: str, layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
     if action in INTERCHANGE_ACTIONS:
         return interchange_layer_names(layers)
-    return copper_layer_names(layers)
+    return copper_layer_names(layers) if action in SIGNAL_ACTIONS else ()
 
 
 def pool_label(action: str) -> str:
@@ -193,24 +211,50 @@ def pool_empty_message(action: str) -> str:
     return "当前料号没有可用的信号/混合层，无法执行。"
 
 
+def require_copper_targets(
+    client: GenesisClient, job: str, action: str, targets: Sequence[str],
+) -> Tuple[LayerMeta, ...]:
+    """重新核对目标层归属，返回同一时点的矩阵供占用检查复用。"""
+    matrix = read_copper_layers(client, job)
+    pool = set(candidate_layer_names(action, matrix))
+    unknown = [name for name in targets if name not in pool]
+    if unknown:
+        raise ValueError(f"目标层不是有效{pool_label(action)}：{'、'.join(unknown)}")
+    return matrix
+
+
 def get_select_count(client: GenesisClient) -> int:
     status, answer = client.com("get_select_count")
     if status != "0":
         raise RuntimeError(f"读取选区数量失败（状态码 {status}）：{clip_text(answer)}")
-    digits = "".join(ch for ch in (answer or "") if ch.isdigit())
-    return int(digits) if digits else 0
+    count = (answer or "").strip()
+    if not re.fullmatch(r"[0-9]+", count):
+        raise RuntimeError(f"无法确认选区数量：{clip_text(count) or '回显为空'}。")
+    return int(count)
 
 
-def present_layers(client: GenesisClient, job: str, expected: Sequence[str]) -> List[str]:
+def require_selection_count(client: GenesisClient, expected: int) -> None:
+    """其他现场查询结束后紧贴选区写命令回读，禁止空选或选区变动时继续。"""
+    if expected <= 0 or get_select_count(client) != expected:
+        raise RuntimeError("选区数量已变化，已停止写入。")
+
+
+def present_layers(
+    client: GenesisClient, job: str, expected: Sequence[str], *, matrix: Optional[Sequence[LayerMeta]] = None,
+) -> List[str]:
     if not expected:
         return []
     keys = {name.strip().casefold() for name in expected if name and name.strip()}
-    matrix = client.list_layers(job)
+    if matrix is None:
+        matrix = read_copper_layers(client, job)
     return [layer.name.strip() for layer in matrix if layer.name.strip().casefold() in keys]
 
 
-def ensure_layers_absent(client: GenesisClient, job: str, expected: Sequence[str], label: str) -> None:
-    occupied = present_layers(client, job, expected)
+def ensure_layers_absent(
+    client: GenesisClient, job: str, expected: Sequence[str], label: str, *,
+    matrix: Optional[Sequence[LayerMeta]] = None,
+) -> None:
+    occupied = present_layers(client, job, expected, matrix=matrix)
     if occupied:
         raise ValueError(f"{label}已存在：{'、'.join(occupied)}。请先核对图层归属或调整后缀。")
 
@@ -231,9 +275,19 @@ def cleanup_command(
         return False
 
 
+@contextmanager
+def stop_on_cleanup(errors: List[str]) -> Iterator[None]:
+    """退出隔离作用域后检查收尾状态，已有异常优先向外传递。"""
+    if errors:
+        raise RuntimeError("上一步收尾失败，已停止后续处理。")
+    yield
+    if errors:
+        raise RuntimeError("收尾失败，已停止后续处理。")
+
+
 def cleanup_layers(
     client: GenesisClient, job: str, expected: Sequence[str],
-    notes: List[str], errors: List[str], *, label: str = "临时层",
+    notes: List[str], errors: List[str], *, label: str = "临时层", step: str = "",
 ) -> None:
     if not expected:
         return
@@ -241,9 +295,11 @@ def cleanup_layers(
         errors.append(f"通信中断，未能核实或清理{label}：{'、'.join(expected)}")
         return
     try:
+        if step:
+            verify_active_context(client, job, step, check_step=True)
         found = present_layers(client, job, expected)
     except (OSError, RuntimeError, EOFError, ValueError) as exc:
-        errors.append(f"读取{label}清单失败：{exc}")
+        errors.append(f"未能核实或清理{label}（{'、'.join(expected)}）：{exc}")
         return
     if not found:
         return
@@ -251,6 +307,17 @@ def cleanup_layers(
     for name in found:
         if cleanup_command(client, errors, f"清理{label} {name}", "delete_layer", layer=name):
             removed.append(name)
+    if not removed:
+        return
+    try:
+        remaining = present_layers(client, job, removed)
+    except (OSError, RuntimeError, EOFError, ValueError) as exc:
+        errors.append(f"未能确认{label}清理结果（{'、'.join(removed)}）：{exc}")
+        return
+    if remaining:
+        errors.append(f"{label}删除后仍存在：{'、'.join(remaining)}")
+        pending = {name.casefold() for name in remaining}
+        removed = [name for name in removed if name.casefold() not in pending]
     if removed:
         notes.append(f"已清理{label}：{'、'.join(removed)}")
 
@@ -264,3 +331,15 @@ def verify_active_context(
     if check_step and active_step.casefold() != step.casefold():
         raise RuntimeError(f"未确认当前编辑页为 {job}/{step}（当前为 {active_job}/{active_step}），已停止操作。")
     return active_job, active_step
+
+
+def verify_write_scope(
+    client: GenesisClient, job: str, step: str, layers: Sequence[str], *, work: str = "",
+) -> None:
+    """在有损操作前核对编辑页和实际影响层，防止隔离期间切页或选层改变。"""
+    verify_active_context(client, job, step, check_step=True)
+    if work and client.checked_com("get_work_layer").strip().casefold() != work.casefold():
+        raise RuntimeError(f"工作层已变化，已停止处理 {work}。")
+    affected = client.checked_com("get_affect_layer").split()
+    if {name.casefold() for name in affected} != {name.casefold() for name in layers}:
+        raise RuntimeError(f"影响层与预期图层 {'、'.join(layers)} 不一致，已停止处理。")

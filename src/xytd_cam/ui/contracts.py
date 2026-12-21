@@ -75,6 +75,14 @@ DockToolItem = _record("DockToolItem",
 GenesisConnectionStatus = _record("GenesisConnectionStatus", ("connected", bool), ("session_id", str, ""), _MESSAGE)
 DockLaunchResult = _record("DockLaunchResult", ("ok", bool), ("tool_id", str), _MESSAGE)
 
+DEFAULT_SUFFIX = "_cu"
+DEFAULT_GRID_WIDTH = "200"
+DEFAULT_GRID_SPACING = "400"
+DEFAULT_HOLE_THRESHOLD = "500"
+DEFAULT_TEARDROP_COPPER = "100"
+DEFAULT_TEARDROP_HOLE = "100"
+DEFAULT_GAP_SIZE = "100"
+
 CopperContext = _record("CopperContext",
     ("job", str), ("step", str), _STEPS, _LAYERS,
     ("work_layer", str, ""), ("copper_layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
@@ -83,11 +91,11 @@ CopperContext = _record("CopperContext",
 CopperRequest = _record("CopperRequest",
     *_JOB_STEP, ("action", str), ("mode", str, "whole"), ("work_layer", str, ""),
     ("layers", "Tuple[str, ...]", ()),
-    ("suffix", str, "_cu"), ("outline", bool, False),
-    ("grid_width", str, "200"), ("grid_spacing", str, "400"),
-    ("hole_threshold", str, "500"),
-    ("teardrop_copper", str, "100"), ("teardrop_hole", str, "100"),
-    ("gap_size", str, "100"),
+    ("suffix", str, DEFAULT_SUFFIX), ("outline", bool, False),
+    ("grid_width", str, DEFAULT_GRID_WIDTH), ("grid_spacing", str, DEFAULT_GRID_SPACING),
+    ("hole_threshold", str, DEFAULT_HOLE_THRESHOLD),
+    ("teardrop_copper", str, DEFAULT_TEARDROP_COPPER), ("teardrop_hole", str, DEFAULT_TEARDROP_HOLE),
+    ("gap_size", str, DEFAULT_GAP_SIZE),
 )
 CopperResult = _record("CopperResult",
     ("ok", bool), _MESSAGE, ("action", str, ""), ("mode", str, ""), ("work_layer", str, ""),

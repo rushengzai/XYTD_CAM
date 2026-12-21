@@ -35,6 +35,21 @@ def _records(text, extras=False):
     return tuple(rows)
 
 
+def layer_snapshot(text, layer):
+    try:
+        rows = _records(text)
+        # 兼容无标题的图元流。存在标题时核对图层，不能把错页回显或未知行当成空层。
+        header = f"### Layer - {layer.rsplit('/', 1)[-1]} features data ###"
+        raw = (line.strip() for line in text.splitlines() if line.strip())
+        first = next(raw, "")
+        count = sum(1 for _ in raw) + int(bool(first) and first.casefold() != header.casefold())
+        if count != len(rows):
+            raise ValueError("图元回读层名不符或含未知记录")
+        return LayerSnapshot.complete(rows)
+    except ValueError as exc:
+        raise RuntimeError(f"{layer} 图元复核失败：{exc}") from exc
+
+
 def _groups(records):
     """OE 结束一条边界。面可含多个边界，SE、下一图元或文件末尾结束整个面。"""
     surface = []

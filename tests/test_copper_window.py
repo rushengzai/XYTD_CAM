@@ -11,8 +11,9 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QCheckBox, QFrame, QMessageBox
+from PyQt5.QtWidgets import QCheckBox, QFrame, QLineEdit, QMessageBox
 
+from xytd_cam.modules.copper_common import TOOL_DEFS
 from xytd_cam.ui.base_dialog import LayerSelectCard, SegmentedControl, ToggleOptionRow
 from xytd_cam.ui.contracts import COPPER_TOOLS, CopperContext, CopperRequest, CopperResult, LayerMeta
 from xytd_cam.ui.copper_script_window import COPPER_WINDOW_DEFS, CopperScriptWindow
@@ -175,6 +176,19 @@ class CopperScriptWindowTests(unittest.TestCase):
                 svc = _StubCopperService(tool_id, _make_context())
                 win_auto = self._open_window(tool_id, service=svc, explicit_tool_id=False)
                 self.assertEqual(win_auto.tool_id, tool_id)
+
+    def test_metadata_and_blank_parameters_match_service_and_rpc_defaults(self) -> None:
+        for action in COPPER_TOOLS:
+            with self.subTest(action=action):
+                win = self._open_window(action)
+                for field in ("title", "kind", "modes"):
+                    self.assertEqual(COPPER_WINDOW_DEFS[action][field], TOOL_DEFS[action][field])
+                self.assertIn(TOOL_DEFS[action]["title"], win.windowTitle())
+                expected = CopperRequest("JobA", "edit", action, work_layer="z_top", layers=("z_top",))
+                self.assertEqual(win._build_request(expected.layers), expected)
+                for edit in win._param_card.findChildren(QLineEdit):
+                    edit.setText("  ")
+                self.assertEqual(win._build_request(expected.layers), expected)
 
     def test_unknown_or_missing_tool_id_raises_value_error(self) -> None:
         proxy = _RpcProxyWithoutAction(_make_context())

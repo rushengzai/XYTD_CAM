@@ -16,14 +16,17 @@ from xytd_cam.modules.copper_common import (
     MODE_WHOLE,
     TOOL_DEFS,
     candidate_layer_names,
+    normalize_layers,
     pool_empty_message,
     pool_label,
+    read_copper_layers,
+    require_copper_targets,
     validate_command_tokens,
     verify_active_context,
 )
-from xytd_cam.modules.copper_dfm import run_dfm_action
-from xytd_cam.modules.copper_mesh import run_mesh_action
-from xytd_cam.modules.copper_separate import run_separate_action
+from xytd_cam.modules.copper_dfm import dfm_parameters, run_dfm_action
+from xytd_cam.modules.copper_mesh import mesh_parameters, run_mesh_action
+from xytd_cam.modules.copper_separate import run_separate_action, separation_suffix
 from xytd_cam.ui.contracts import CopperContext, CopperRequest, CopperResult
 
 logger = logging.getLogger(__name__)
@@ -66,7 +69,7 @@ class CopperScriptService(StepService):
                     error_message=f"工单 {job} 中不存在 Step {requested}。",
                 )
             step_hint = target
-            layers = tuple(self._client.list_layers(job))
+            layers = read_copper_layers(self._client, job)
             candidates = candidate_layer_names(self.action, layers)
             work = ""
             status, answer = self._client.com("get_work_layer")
@@ -94,13 +97,11 @@ class CopperScriptService(StepService):
         if self.action != (request.action or "").strip():
             return CopperResult(False, "工具入口与请求不一致。", action=self.action)
 
-        modes = tuple(definition["modes"])
-        requested_mode = (request.mode or MODE_WHOLE).strip()
-        if requested_mode not in modes:
-            return CopperResult(False, f"{title}不支持执行模式：{requested_mode}。", action=self.action)
-        mode = requested_mode
+        mode = (request.mode or MODE_WHOLE).strip()
+        if mode not in definition["modes"]:
+            return CopperResult(False, f"{title}不支持执行模式：{mode}。", action=self.action)
 
-        raw_layers = tuple(name.strip() for name in request.layers if name and name.strip())
+        raw_layers = normalize_layers(request.layers)
         if not raw_layers and request.work_layer and request.work_layer.strip():
             raw_layers = (request.work_layer.strip(),)
         if not raw_layers:
@@ -109,8 +110,16 @@ class CopperScriptService(StepService):
                 action=self.action, mode=mode,
             )
 
+        kind = definition["kind"]
         try:
             validate_command_tokens(job, step, *raw_layers)
+            # 在打开编辑页前拒绝无效参数；独立工艺入口也使用同一组解析规则。
+            if kind == "dfm":
+                dfm_parameters(self.action, request)
+            elif kind == "separate":
+                separation_suffix(request.suffix, raw_layers)
+            else:
+                mesh_parameters(self.action, request)
         except ValueError as exc:
             return CopperResult(False, str(exc), action=self.action, mode=mode)
 
@@ -135,7 +144,7 @@ class CopperScriptService(StepService):
                     action=self.action, mode=mode,
                 )
             step = actual_step
-            matrix = tuple(client.list_layers(job))
+            matrix = read_copper_layers(client, job)
             pool = candidate_layer_names(self.action, matrix)
             if not pool:
                 return CopperResult(False, pool_empty_message(self.action), action=self.action, mode=mode)
@@ -145,8 +154,8 @@ class CopperScriptService(StepService):
                 client.open_step(job, step)
                 if self._job is None and self._step is None:
                     verify_active_context(client, job, step, check_step=True)
+                require_copper_targets(client, job, self.action, targets)
                 with client.metric_units(errors):
-                    kind = definition["kind"]
                     if kind == "dfm":
                         raw_echo, attempted, failure = run_dfm_action(
                             client, job, step, self.action, targets, request, notes, errors,
@@ -200,9 +209,9 @@ class CopperScriptService(StepService):
         )
 
     def _resolve_targets(self, layers: Sequence[str], pool: Sequence[str]) -> Tuple[str, ...]:
-        deduped = tuple(dict.fromkeys(layers))
-        unknown = [name for name in deduped if name not in pool]
+        available = set(pool)
+        unknown = [name for name in layers if name not in available]
         if unknown:
             raise ValueError(f"目标层不是有效{pool_label(self.action)}：{'、'.join(unknown)}")
-        selected_set = set(deduped)
+        selected_set = set(layers)
         return tuple(name for name in pool if name in selected_set)

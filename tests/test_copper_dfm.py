@@ -127,6 +127,20 @@ class TestCopperDfm(unittest.TestCase):
                     [{"area": "profile", "nact": "1", "chklist": FILL_GAP_CHECKLIST}],
                 )
 
+    def test_batch_checklist_keeps_selection_and_restores_layers_before_closing(self) -> None:
+        client = CopperGenesisFake(affected=["gts"], dfm_creates_plus_layers=True)
+        client.features["gtl"][0]["selected"] = True
+        req = CopperRequest("JobX", "edit", "fill_gap", layers=(" gtl ", "GTL", "gbl"))
+        observed = []
+        for command in ("chklist_run", "chklist_close"):
+            client.fail_on[command] = lambda _: observed.append(tuple(client.affected_layers))
+        _, attempted, failure = run_dfm_action(
+            client, req.job, req.step, req.action, req.layers, req, [], [],
+        )
+        self.assertEqual((attempted, failure), (True, ""))
+        self.assertEqual(observed, [("gtl", "gbl"), ("gts",)])
+        self.assertTrue(client.features["gtl"][0]["selected"])
+
     def test_invalid_params_rejected_without_sending_commands(self) -> None:
         common_bad = ("0", "0.0", "-1", "-0.5", "abc", "100um", "NaN", "nan", "Inf", "inf", "-inf", "1e2", "1E2", "1e-1", "100)(pp_x=1")
         teardrop_copper_bad = common_bad + (str(TEARDROP_SPACING_MAX + 0.1), "509")
@@ -265,6 +279,37 @@ class TestCopperDfm(unittest.TestCase):
         self.assertIn("已清理DFM 临时层", notes[0])
         self.assertIn("gtl+++", notes[0])
         self.assertIn("gbl+++", notes[0])
+
+    def test_cleanup_does_not_claim_success_if_plus_layer_remains(self) -> None:
+        client = CopperGenesisFake(dfm_creates_plus_layers=True)
+        client.fail_on["delete_layer"] = lambda _: ("0", "")
+        req = CopperRequest("JobX", "edit", "teardrop", layers=("gtl",))
+        notes, errors = [], []
+        _, attempted, _ = run_dfm_action(
+            client, req.job, req.step, req.action, req.layers, req, notes, errors,
+        )
+        self.assertTrue(attempted)
+        self.assertIn("gtl+++", [layer.name for layer in client.layers])
+        self.assertTrue(any("gtl+++" in error and "仍存在" in error for error in errors), errors)
+        self.assertFalse(any("已清理" in note for note in notes), notes)
+
+    def test_layer_changed_to_drill_during_setup_blocks_checklist(self) -> None:
+        for action in ("fill_gap", "teardrop"):
+            with self.subTest(action=action):
+                client = CopperGenesisFake()
+
+                def replace_target(_params):
+                    client.layers[0] = LayerMeta("gtl", "board", "drill", "none")
+
+                client.fail_on["chklist_cupd"] = replace_target
+                req = CopperRequest("JobX", "edit", action, layers=("gtl",))
+                _, attempted, failure = run_dfm_action(
+                    client, req.job, req.step, req.action, req.layers, req, [], [],
+                )
+                self.assertFalse(attempted)
+                self.assertIn("gtl", failure)
+                self.assertEqual(client.open_checklists, set())
+                self.assertFalse(any(c in ("chklist_run", "delete_layer") for c, _ in client.commands))
 
     def test_chklist_run_nonzero_closes_checklist_and_cleans_temps(self) -> None:
         long_err = "E" * (RAW_TEXT_LIMIT + 50)

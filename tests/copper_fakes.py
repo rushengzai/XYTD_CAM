@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import re
+import zlib
 from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.ui.contracts import LayerMeta
 
 
@@ -111,10 +114,57 @@ class CopperGenesisFake(GenesisClient):
             raise GenesisCommunicationError(self._communication_error)
         return self.steps
 
-    def list_layers(self, job: str, *, strict_types: bool = False) -> Tuple[LayerMeta, ...]:
+    def do_info(self, args: str, units: Optional[str] = "mm") -> Info:
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
-        return tuple(self.layers)
+        if args.startswith("-t layer ") and args.endswith(" -d FEAT_HIST"):
+            layer = args.split(" -e ", 1)[1].split(" -d ", 1)[0].rsplit("/", 1)[1]
+            if not any(meta.name == layer for meta in self.layers):
+                raise RuntimeError(f"图层不存在：{layer}")
+            return {"gFEAT_HISTtotal": str(len(self.features.get(layer, ())))}
+        if not args.startswith("-t matrix ") or " -d ROW " not in args:
+            raise AssertionError(f"未模拟的矩阵查询：{args}")
+        # 保留 GenesisClient.list_layers 的真实列校验和缺省值行为。
+        return {
+            "gROWname": [layer.name for layer in self.layers],
+            "gROWcontext": [layer.context for layer in self.layers],
+            "gROWlayer_type": [layer.layer_type for layer in self.layers],
+            "gROWside": [layer.side for layer in self.layers],
+        }
+
+    def do_info_text(self, args: str, units: Optional[str] = "mm") -> str:
+        if self.communication_failed:
+            raise GenesisCommunicationError(self._communication_error)
+        match = re.fullmatch(r"-t layer -e [^/]+/[^/]+/([^/]+?) -d FEATURES( -o select)?", args.strip())
+        if not match or units != "mm":
+            raise AssertionError(f"未模拟的图元查询：{args}，单位 {units}")
+        layer, selected_only = match.groups()
+        if not any(meta.name == layer for meta in self.layers):
+            raise RuntimeError(f"图层不存在：{layer}")
+        rows = [f"### Layer - {layer} features data ###"]
+        for feature in self.features.get(layer, []):
+            if selected_only and not feature.get("selected"):
+                continue
+            # 用 tag、符号等内容确定仿真位置，复制、换序或改选区不改变图元本身。
+            data = {k: v for k, v in feature.items() if k != "selected"}
+            x, y = divmod(zlib.crc32(json.dumps(data, sort_keys=True).encode()), 65536)
+            sign = "N" if feature.get("polarity") in ("negative", "N") else "P"
+            symbol = feature.get("symbol") or "r100"
+            kind = feature["type"]
+            if kind == "surface":
+                rows.extend((f"#S {sign} 0", f"#OB {x} {y} I", f"#OS {x+1} {y}", f"#OS {x+1} {y+1}",
+                             f"#OS {x} {y+1}", f"#OS {x} {y}", "#OE", "#SE"))
+            elif kind == "line":
+                rows.append(f"#L {x} {y} {x+1} {y} {symbol} {sign} 0")
+            elif kind == "arc":
+                rows.append(f"#A {x+1} {y} {x} {y+1} {x} {y} {symbol} {sign} 0 N")
+            elif kind == "pad":
+                rows.append(f"#P {x} {y} {symbol} {sign} 0 0 N")
+            elif kind == "text":
+                rows.append(f"#T {x} {y} standard {sign} 0 N 1 1 1 'text'")
+            else:
+                raise AssertionError(f"未模拟的图元类型：{kind}")
+        return "\n".join(rows) + "\n"
 
     def open_step(self, job: str, step: str) -> None:
         self.commands.append(("open_step", {"job": job, "step": step}))
@@ -414,4 +464,4 @@ class CopperGenesisFake(GenesisClient):
         if command == "chklist_close":
             self.open_checklists.discard(str(params["chklist"]))
             return "0", ""
-        return "0", ""
+        raise AssertionError(f"未模拟的 Genesis 命令：{command}")
