@@ -7,7 +7,7 @@ import re
 from math import isfinite
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_PNL, resolve_step_by_role
 from xytd_cam.ui.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 # 现场口径：只能在 PNL 里填铜后算面积（实机确认 EDIT 结果不对）。
 PREFERRED_STEP = "pnl"
 MASK_SUFFIX = "-"
+DISTANCE_MAP = "dist_map"
 REQUIRED_LAYERS = ("gtl", "ct", "gbl", "cb")
 SIDE_LAYER_PAIRS = (("gtl", "ct"), ("gbl", "cb"))
 RAW_TEXT_LIMIT = 400
@@ -58,50 +59,20 @@ _UNIT_SCALE = {
 }
 _UNIT_ALIASES = {"sqmm": "mm2", "squin": "in2", "inch2": "in2", "sqin": "in2"}
 
-_NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
-# 参数回显片段（`layer1=gtl` / `x_boxes=3`）在数值扫描前剔除，避免把参数值当面积
-_ECHO_ASSIGN = re.compile(r"[a-z_][a-z0-9_]*\s*=\s*[^\s,;]+", re.IGNORECASE)
-_UNIT_ANY = re.compile(r"(?<![a-z_])(?:sq\.?\s*[a-z]+|m2|[a-z]{2,4}2)\b", re.IGNORECASE)
-# 带标签优先：`Area = 1234.56` / `Exposed area (mm2): 1234.56`
-_AREA_LABELED = re.compile(
-    r"(?:total\s+|exposed\s+)?area\s*(?:\(\s*\))?\s*[:=]\s*"
-    r"([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+_NUMBER = r"[-+]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?"
+_UNIT = r"(?:(?:[cdm]?m|inch|in)(?:\^?2|²)|sq\.?\s*(?:mm|in)|squin)"
+_AREA_RESPONSE = re.compile(
+    rf"(?:(?P<label>(?:total\s+|exposed\s+)?area\b)\s*"
+    rf"(?:\(\s*(?P<paren>{_UNIT})\s*\)|(?P<header>{_UNIT}))?\s*(?:[:=]|is\b)?\s*)?"
+    rf"(?:(?P<prefix>{_UNIT})\s*[:=]?\s*)?(?P<area>{_NUMBER})"
+    rf"(?:\s+(?P<percent>{_NUMBER}))?(?:\s*(?P<suffix>{_UNIT}))?",
     re.IGNORECASE,
 )
-# 次选：`Area 1234.56` / `Area is 1234.56`（不含逗号，避免把参数回显里的 layer1 当面积）
-_AREA_LOOSE = re.compile(
-    r"(?:total\s+|exposed\s+)?area\b\s+(?:is\s+)?([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
-    re.IGNORECASE,
-)
-
-
-def _positive(value: str) -> Optional[float]:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if isfinite(number) and number > 0 else None
 
 
 def _normalise_unit(token: str) -> str:
-    key = token.lower().replace("²", "2").replace(" ", "").replace(".", "")
+    key = re.sub(r"[\s.^]", "", token.lower().replace("²", "2"))
     return _UNIT_ALIASES.get(key, key)
-
-
-def _to_mm2(value: float, unit: str) -> float:
-    return round(value * _UNIT_SCALE.get(unit, 1.0), 6)
-
-
-def _numbers(text: str) -> List[float]:
-    values: List[float] = []
-    for match in _NUMBER.finditer(text):
-        try:
-            number = float(match.group(0))
-        except ValueError:
-            continue
-        if isfinite(number):
-            values.append(number)
-    return values
 
 
 def parse_area_answer(text: str) -> Tuple[Optional[float], str]:
@@ -109,29 +80,21 @@ def parse_area_answer(text: str) -> Tuple[Optional[float], str]:
 
     官方响应语法为 `ccccc ppppp`（面积 + 铜占比），也兼容 `Area = 1234.56` 这类带标签写法。
     """
-    cleaned = re.sub(r"²|\^2", "2 ", text or "")
-    # 先取单位再扫描面积，避免将 cm2 中的 2 识别为面积或铜占比。
-    units = {_normalise_unit(m.group()) for m in _UNIT_ANY.finditer(cleaned)}
+    # 整条匹配，禁止截取千分位之前的数字、拼接多个回显或把命令参数当作结果。
+    match = _AREA_RESPONSE.fullmatch(" ".join((text or "").split()))
+    if not match:
+        return None, ""
+    units = {_normalise_unit(token) for token in match.group("paren", "header", "prefix", "suffix") if token}
     if len(units) > 1 or units.difference(_UNIT_SCALE):
         return None, ""
     unit = next(iter(units), "")
-    cleaned = _UNIT_ANY.sub(" ", cleaned)
-    if re.search(r"area\s*\(\s*[^)\s]|\d\s*[:=]\s*[-+]?\d", cleaned, re.IGNORECASE):
+    percent = match.group("percent")
+    if percent and (match.group("label") or "," in percent or not 0 <= float(percent) <= 100):
         return None, ""
-    for pattern in (_AREA_LABELED, _AREA_LOOSE):
-        for match in pattern.finditer(cleaned):
-            value = _positive(match.group(1))
-            if value is None:
-                continue
-            return _to_mm2(value, unit), unit
-    payload = _ECHO_ASSIGN.sub(" ", cleaned)
-    values = _numbers(payload)
-    # 官方二元响应：面积 + 铜占比（0-100）
-    if len(values) == 2 and values[0] >= 0 and 0 <= values[1] <= 100:
-        return _to_mm2(values[0], unit), unit
-    if len(values) == 1 and values[0] >= 0:
-        return _to_mm2(values[0], unit), unit
-    return None, ""
+    value = float(match.group("area").replace(",", "")) * _UNIT_SCALE.get(unit, 1.0)
+    if not isfinite(value) or value < 0 or (match.group("label") and not value):
+        return None, ""
+    return round(value, 6), unit
 
 
 def format_area_pair(area_mm2: float) -> Tuple[str, str]:
@@ -147,6 +110,12 @@ def _clip(text: str) -> str:
 
 def _layer_name_map(layers: Sequence[LayerMeta]) -> Dict[str, str]:
     return {name.lower(): name for name in (layer.name.strip() for layer in layers) if name}
+
+
+def _require_unused(existing: Dict[str, str], names: Sequence[str]) -> None:
+    conflicts = [existing[name.lower()] for name in names if name.lower() in existing]
+    if conflicts:
+        raise RuntimeError(f"辅助层名称已占用：{'、'.join(conflicts)}。请核对图层归属，已停止计算。")
 
 
 def _resolve_side_pairs(
@@ -234,13 +203,18 @@ class GoldAreaService(StepService):
                     message=f"缺少必需层：{'、'.join(missing)}。沉镀金面积计算{requirement}，"
                             "不回退 gts/gbs（阻焊油墨层语义不同）。",
                 )
+            targets = [mask + MASK_SUFFIX for _, mask in active_sides]
+            _require_unused(before, targets + [DISTANCE_MAP])
+            owned: List[LayerMeta] = []
             client.open_step(job, actual_step)
             with client.preserve_editor_state(unit_errors):
-                with GenesisClient.cleanup_new_layers_scope(client, job, baseline=before, notes=notes):
+                try:
                     with client.metric_units(unit_errors):
-                        self._prepare_masks(active_sides, before, notes, unit_errors)
-                        status, answer = client.com("exposed_area", **dict(build_exposed_area_params(active_sides)))
-                    raw = (answer or "").strip()
+                        self._prepare_masks(job, active_sides, owned, notes, unit_errors)
+                        status, answer = self._expose(job, active_sides, owned, notes)
+                        raw = (answer or "").strip()
+                finally:
+                    self._cleanup_owned(job, owned, notes)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("计算沉镀金面积失败")
             return GoldAreaResult(
@@ -279,28 +253,66 @@ class GoldAreaService(StepService):
             tuple(notes), message,
         )
 
+    def _expose(
+        self, job: str, side_pairs: Sequence[Tuple[str, str]], owned: List[LayerMeta], notes: List[str],
+    ) -> Tuple[str, str]:
+        before = self._client.list_layers(job, strict_metadata=True)
+        _require_unused(_layer_name_map(before), [DISTANCE_MAP])
+        if any(mask not in before for mask in owned):
+            raise RuntimeError("拍平层缺失或已变化，已停止计算，请核对矩阵。")
+        status, answer = self._client.com("exposed_area", **dict(build_exposed_area_params(side_pairs)))
+        if status == "0":
+            after = self._client.list_layers(job, strict_metadata=True)
+            if any(mask not in after for mask in owned):
+                raise RuntimeError("计算期间拍平层缺失或已变化，无法确认面积，请核对矩阵。")
+            # dist_map=yes 允许生成距离图，不以整张矩阵的差集认领图层。
+            distance = next((layer for layer in after if layer.name.lower() == DISTANCE_MAP), None)
+            if distance == LayerMeta(DISTANCE_MAP, "misc", "document", "none"):
+                owned.append(distance)
+            elif distance is not None:
+                notes.append(f"无法确认距离图层 {distance.name} 的归属，已保留，请核对。")
+        return status, answer
+
+    def _cleanup_owned(self, job: str, owned: Sequence[LayerMeta], notes: List[str]) -> None:
+        if not owned:
+            return
+        try:
+            current = self._client.list_layers(job, strict_metadata=True)
+            names = [layer.name for layer in owned if layer in current]
+            changed = [layer.name for layer in owned if layer not in current]
+            if changed:
+                notes.append("辅助层缺失或已变化，跳过清理，请核对：" + "、".join(changed))
+            if names:
+                errors = self._client.delete_layers_quietly(names)
+                notes.extend(errors or ["已清理本次新增图层：" + "、".join(names)])
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("无法清理金面积辅助层", exc_info=True)
+            notes.append("辅助层清理未确认，请核对 " + "、".join(layer.name for layer in owned) + f"：{exc}")
+
     def _prepare_masks(
-        self, side_pairs: Sequence[Tuple[str, str]], existing: Dict[str, str],
+        self, job: str, side_pairs: Sequence[Tuple[str, str]], owned: List[LayerMeta],
         notes: List[str], unit_errors: List[str],
     ) -> None:
         """仅在隔离的 ct-、cb- 拍平层上分别填铜，防止 sel_cut_data 改动线路层。"""
         com = self._client.com
         for _, source in side_pairs:
             target = source + MASK_SUFFIX
-            stale = existing.get(target.lower())
-            if stale:
-                errors = self._client.delete_layers_quietly([stale], known_existing=existing.values())
-                if errors:
-                    raise RuntimeError(f"清理残留辅助层 {stale} 失败：" + "；".join(errors))
-                # 从基线移除，保证本次新生成的同名层会被 finally 的零残留清理掉
-                del existing[target.lower()]
-                notes.append(f"已清理上次残留的辅助层 {stale}")
             # 先把源层设为工作层；flatten 只读源层、新建目标层，不改源层图元
             com("display_layer", name=source, display="yes", number="1")
             com("work_layer", name=source)
             # flatten 生成拍平层；失败必须中止，否则面积口径错
+            before = _layer_name_map(self._client.list_layers(job, strict_metadata=True))
+            _require_unused(before, [target])
+            if before.get(source.lower()) != source:
+                raise RuntimeError(f"拍平前未确认源层 {source}，请核对矩阵。")
             self._client.checked_com(
                 "flatten_layer", source_layer=source, target_layer=target, selective="no")
+            layers = self._client.list_layers(job, strict_metadata=True)
+            created = next((layer for layer in layers if layer.name == target), None)
+            if (created is None or not created.context or not created.side
+                    or created.layer_type not in ("solder_mask", "document")):
+                raise RuntimeError(f"拍平后未确认目标层 {target}，停止填铜，请核对矩阵。")
+            owned.append(created)
             com("display_layer", name=source, display="no", number="1")
             com("display_layer", name=target, display="yes", number="1")
             # ---- 填铜：先把选中/影响集严格锁死到 target，绝不碰 GTL/GBL ----

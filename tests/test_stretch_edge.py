@@ -274,6 +274,18 @@ class ServiceTests(unittest.TestCase):
         self.client.checked_com = checked
         return checked
 
+    def test_unit_switch_ack_without_change_blocks_delete_and_redraw(self):
+        checked = self._run_mock()
+        self.client.get_units.return_value = "inch"
+        result = self.service.run(StretchEdgeRequest(
+            "job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5,
+        ))
+        self.assertFalse(result.ok)
+        self.assertIn("未切换到 mm", result.message)
+        self.assertEqual(checked.call_args_list, [call("units", type="mm"), call("units", type="inch")])
+        self.assertIsNone(self.delete_state)
+        self.assertEqual(self.selected_count, 4)
+
     def test_run_preserves_preselection_and_restores_affected_layers_after_write(self):
         checked = self._run_mock()
         req = StretchEdgeRequest("job", "edit", "wl", mode="manual_edges", ref_type="none", edges=("left",), offset_mm=0.5)

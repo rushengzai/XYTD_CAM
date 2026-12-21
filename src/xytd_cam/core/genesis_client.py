@@ -487,7 +487,7 @@ class GenesisClient:
 
     @contextmanager
     def metric_units(self, errors: Optional[List[str]] = None) -> Iterator[None]:
-        with self.working_units("mm", errors, verify=False):
+        with self.working_units("mm", errors):
             yield
 
     @contextmanager
@@ -785,19 +785,24 @@ class GenesisClient:
             self.checked_com("update_dependent_step", job=job, step=dep_step)
         return steps
 
-    def list_layers(self, job: str, *, strict_types: bool = False) -> Tuple[LayerMeta, ...]:
+    def list_layers(self, job: str, *, strict_types: bool = False,
+                    strict_metadata: bool = False) -> Tuple[LayerMeta, ...]:
         matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
         names = matrix.get("gROWname")
         if not isinstance(names, list):
             raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
-        # 钻带写入前必须区分缺值与真实的 document，其他入口沿用原有默认值。
-        types = matrix.get("gROWlayer_type")
-        if strict_types:
-            if (not isinstance(types, list) or len(types) != len(names)
-                    or any(not isinstance(value, str) for value in types)):
-                raise RuntimeError("矩阵 gROWlayer_type 缺失或与图层列表不一致，无法确认所选层类型。")
+        if strict_types or strict_metadata:
+            # 检查归属时保留空值，避免将默认的 misc/document/none 误当成实读属性。
+            columns = ("gROWlayer_type", "gROWcontext", "gROWside") if strict_metadata else ("gROWlayer_type",)
+            for key in columns:
+                values = matrix.get(key)
+                if (not isinstance(values, list) or len(values) != len(names)
+                        or any(not isinstance(value, str) for value in values)):
+                    raise RuntimeError(f"矩阵 {key} 缺失或与图层列表不一致，无法确认所选层类型。")
             seen = set()
             for name in names:
+                if not isinstance(name, str):
+                    raise RuntimeError("矩阵图层名无效。")
                 key = name.strip().casefold()
                 if key and key in seen:
                     raise RuntimeError(f"矩阵存在同名图层 {name}，无法确认层类型。")
@@ -805,6 +810,8 @@ class GenesisClient:
 
         def field(key: str, index: int, default: str) -> str:
             values = matrix.get(key)
+            if strict_metadata:
+                return values[index].strip().lower()
             if isinstance(values, list) and index < len(values):
                 return values[index].strip().lower() or default
             return default

@@ -54,14 +54,14 @@ XYTD_CAM 为 Genesis 2000 提供 25 个 CAM 工具，覆盖原稿、单只、钻
 | 单只处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单只处理 | **线宽线距检查** | `line_check` | **`V1.16`** | 优先匹配单片 Step，按勾选层统计最小有效线宽和正常异网最小线距。结合 Genesis DFM 核对，单列同网间距及两类超限，支持逐处定位 | [line_check.md](specs/line_check.md) |
 | 单只处理 | **网络对比** | `netlist_compare` | **`V1.5`** | 按配置识别原稿和单片，兼容 `orig/edit`、`net/pcs` 及自定义角色。缺 Step 或两端相同时拦截。有 `gko` 时设为 `misc`，无则跳过该操作，打开 Genesis 网络对比窗口 | [netlist_compare.md](specs/netlist_compare.md) |
-| 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。中断先核对已写层，勿直接重跑 | [slot_add_one.md](specs/slot_add_one.md) |
+| 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | SET处理 | **加 MARK/SMT** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | PNL处理 | **2 层封边** | `fengbian_2l` | **`V1.7`** | 仅在角色明确的拼板 Step 执行。逐层查当前 Step 的源层和目标层，齐备后直接运行。展平 `t/b`，试算、备份后反向合并到 `gtl/gbl` 并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **4 层封边** | `fengbian_4l` | **`V1.7`** | 与 2 层共用拼板角色、逐层检查、试算和备份流程。展平 `t/2/3/b`，反向合并到 `gtl/l2/l3/gbl` 并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL处理 | **模板框对齐** | `align_frame` | **`V1.13`** | 五点定位兼容 `mb` 和 `mb+4`，无 `mk` 也可全层平移，保持中部孔组与顶边的距离。逐层核验并修复完整框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
 | PNL处理 | **加尾孔** | `endhole` | **`V1.10`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
-| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。计算前须核实同名 `ct-`、`cb-` 图层，程序可能先行删除 | [gold_area.md](specs/gold_area.md) |
+| PNL处理 | **沉镀金面积计算** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。参与面的 `ct-`、`cb-` 或 `dist_map` 已占用时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
 | 资料输出 | **输出 TGZ** | `output_tgz` | **`V1.7`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料输出 | **DXF 输出** | `output_dxf` | **`V1.14`** | 默认不选层，底层默认镜像。可在临时层预处理，遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料输出 | **输出 GBR** | `output_gerber` | **`V2.4`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |

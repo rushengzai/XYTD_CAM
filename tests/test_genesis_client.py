@@ -192,6 +192,23 @@ class GenesisTests(unittest.TestCase):
             ))
             info.assert_called_once_with("-t matrix -e job/matrix -d ROW -p name+context+layer_type+side", units="mm")
 
+    def test_strict_metadata_requires_real_columns_and_does_not_invent_ownership(self):
+        matrix = {
+            "gROWname": ["f01", "dist_map"], "gROWcontext": ["board", ""],
+            "gROWlayer_type": ["drill", "document"], "gROWside": ["", ""],
+        }
+        with patch.object(self.client, "do_info", return_value=matrix):
+            self.assertEqual(self.client.list_layers("job", strict_metadata=True)[1],
+                             LayerMeta("dist_map", "", "document", ""))
+            self.assertEqual(self.client.list_layers("job", strict_types=True)[1],
+                             LayerMeta("dist_map", "misc", "document", "none"))
+        for key in ("gROWcontext", "gROWside", "gROWlayer_type"):
+            for invalid in (None, ["misc"], ["misc", None]):
+                with self.subTest(key=key, invalid=invalid), patch.object(
+                        self.client, "do_info", return_value={**matrix, key: invalid}):
+                    with self.assertRaisesRegex(RuntimeError, key):
+                        self.client.list_layers("job", strict_metadata=True)
+
     def test_list_steps_handles_a_single_string_and_blank_entries(self):
         with patch.object(self.client, "do_info", side_effect=[
             {"gSTEPS_LIST": " pnl "}, {"gSTEPS_LIST": ["", "edit", " set "]}, {},
@@ -279,7 +296,9 @@ class GenesisTests(unittest.TestCase):
         ])
 
     def test_metric_units_avoids_switch_when_already_metric_and_restores_inches_on_failure(self):
-        self.transport.recv_line.side_effect = ["0", " MM ", "0", " INCH ", "0", "", "0", ""]
+        self.transport.recv_line.side_effect = [
+            "0", " MM ", "0", "mm", "0", " INCH ", "0", "", "0", "mm", "0", "", "0", "inch",
+        ]
         with self.client.metric_units():
             pass
         with self.assertRaisesRegex(ValueError, "failure"):
@@ -287,8 +306,19 @@ class GenesisTests(unittest.TestCase):
                 raise ValueError("failure")
         self.assertEqual(self.transport.send_line.call_args_list, [
             call("@%#%@COM get_units"), call("@%#%@COM get_units"),
-            call("@%#%@COM units,type=mm"), call("@%#%@COM units,type=inch"),
+            call("@%#%@COM get_units"), call("@%#%@COM units,type=mm"), call("@%#%@COM get_units"),
+            call("@%#%@COM units,type=inch"), call("@%#%@COM get_units"),
         ])
+
+    def test_metric_units_blocks_unknown_initial_unit_and_reports_failed_restore(self):
+        self.transport.recv_line.side_effect = ["0", "?", "0", "inch", "0", "", "0", "mm", "0", "", "0", "mm"]
+        with self.assertRaisesRegex(RuntimeError, "无法读取"):
+            with self.client.metric_units():
+                self.fail("单位未知时不能进入写入范围")
+        self.transport.send_line.assert_called_once_with("@%#%@COM get_units")
+        with self.assertRaisesRegex(RuntimeError, "恢复 Genesis 单位 inch 失败"):
+            with self.client.metric_units():
+                pass
 
     def test_isolated_layer_scope_resets_then_restores_original_layers_in_order(self):
         with patch.object(self.client, "com", side_effect=[("0", " gko "), ("0", " gbl\tgtl gbl "), ("0", " gko gtl gko ")]

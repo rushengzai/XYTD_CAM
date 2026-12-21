@@ -164,7 +164,8 @@ class MakeDwgTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).absolute()
-        prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json")})
+        prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
+                                       "TEMP": str(self.scratch)})
         staging = patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.scratch)
         for setting in (prefs, staging):
             setting.start()
@@ -179,6 +180,7 @@ class MakeDwgTests(unittest.TestCase):
             target = root / "中文料号" / "2S43556A0"
             self.cam.special_layers.add("edit-dwg")
             self.cam.export_names = ("EDIT-DWG.DXF", "other.dxf")
+            self.cam.export_data = {"EDIT-DWG.DXF": genesis_dxf()}
             with patch.dict(os.environ, {"TEMP": str(root)}):
                 result = self.service.export_dwg(MakeDwgExportRequest("2S43556A0", "edit", "edit-dwg", str(target)))
             self.assertTrue(result.ok, result.message)
@@ -186,7 +188,7 @@ class MakeDwgTests(unittest.TestCase):
             self.assertEqual(result.output_dir, expected.parent.as_posix())
             self.assertEqual(result.exported_file, expected.as_posix())
             self.assertEqual(result.sorted_paths, (expected.as_posix(),))
-            self.assertEqual(expected.read_bytes(), b"EDIT-DWG.DXF")
+            self.assertEqual(expected.read_bytes(), self.cam.export_data["EDIT-DWG.DXF"])
             self.assertFalse((target / "A0" / "JG").exists())
 
             commands = [(name, params) for name, params in self.cam.calls if name != "info"]
@@ -213,6 +215,7 @@ class MakeDwgTests(unittest.TestCase):
             target = Path(scratch).absolute()
             self.cam.special_layers.add("drawing")
             self.cam.export_names = ("generated.dxf",)
+            self.cam.export_data = {"generated.dxf": genesis_dxf()}
             (target / "drawing.dxf").write_bytes(b"old export")
             (target / "edit-dwg.dxf").write_bytes(b"old single drawing")
             result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "drawing", str(target), False))
@@ -220,9 +223,97 @@ class MakeDwgTests(unittest.TestCase):
             self.assertEqual(result.output_dir, target.as_posix())
             self.assertEqual(result.exported_file, (target / "edit-dwg.dxf").as_posix())
             self.assertEqual(result.sorted_paths, ())
-            self.assertEqual((target / "edit-dwg.dxf").read_bytes(), b"generated.dxf")
+            self.assertEqual((target / "edit-dwg.dxf").read_bytes(), self.cam.export_data["generated.dxf"])
             self.assertEqual((target / "drawing.dxf").read_bytes(), b"old export")
             self.assertFalse((target / "generated.dxf").exists())
+            staging = Path(self.cam.params("output")[0]["dir_path"])
+            self.assertNotEqual(staging, target)
+            self.assertFalse(staging.exists())
+
+    def test_failed_export_preserves_existing_drawing_with_or_without_sorting(self):
+        self.cam.special_layers.add("edit-dwg")
+        name = "edit-dwg.dxf"
+        original = genesis_dxf()
+        start = original.index(b"  0\r\nLINE")
+        end = original.index(b"  0\r\nENDSEC", start)
+        for auto_sort in (False, True):
+            target = self.scratch / "JobX"
+            old = target / "A0" / "DWG" / name if auto_sort else target / name
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_bytes(b"previous drawing")
+            for data, frame, reason in (
+                (b"", False, "为空"),
+                (b"BAD DXF", False, "组码"),
+                (b"BAD DXF", True, "组码"),
+                (original[:-10], False, "EOF"),
+                (original + b"\r\njunk", False, "EOF"),
+                (original[:start] + original[end:], True, "不含图元"),
+                (original.replace(b"AC1015", b"AC1009"), False, "AC1015"),
+                (original.replace(b"\r\nSTYLE\r\n", b"\r\nOTHER\r\n"), True, "STYLE"),
+            ):
+                with self.subTest(auto_sort=auto_sort, frame=frame, reason=reason):
+                    self.cam.export_names = (name,)
+                    self.cam.export_data = {name: data}
+                    result = self.service.export_dwg(
+                        MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(target), auto_sort, add_frame=frame))
+                    self.assertFalse(result.ok)
+                    self.assertIn(reason, result.message)
+                    self.assertEqual(old.read_bytes(), b"previous drawing")
+                    staging = Path(self.cam.params("output")[-1]["dir_path"])
+                    self.assertFalse(staging.exists())
+
+    def test_missing_or_ambiguous_output_does_not_reuse_previous_drawing(self):
+        self.cam.special_layers.add("edit-dwg")
+        old = self.scratch / "edit-dwg.dxf"
+        old.write_bytes(genesis_dxf())
+        for names in ((), ("a.dxf", "b.dxf")):
+            with self.subTest(names=names):
+                self.cam.export_names = names
+                self.cam.export_data = {name: genesis_dxf(seed="BB") for name in names}
+                result = self.service.export_dwg(
+                    MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False))
+                self.assertFalse(result.ok)
+                self.assertIn("唯一定位", result.message)
+                self.assertEqual(old.read_bytes(), genesis_dxf())
+                self.assertEqual(list(self.scratch.glob("*.dxf")), [old])
+
+    def test_direct_export_restores_previous_drawing_if_delivery_fails(self):
+        self.cam.special_layers.add("edit-dwg")
+        old = self.scratch / "edit-dwg.dxf"
+        old.write_bytes(b"previous drawing")
+        self.cam.export_names = (old.name,)
+        self.cam.export_data = {old.name: genesis_dxf()}
+        rename = Path.rename
+
+        def fail_publish(source, target):
+            if target == old and source.suffix == ".tmp":
+                raise OSError("模拟写回失败")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", fail_publish):
+            result = self.service.export_dwg(
+                MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False))
+        self.assertFalse(result.ok)
+        self.assertIn("模拟写回失败", result.message)
+        self.assertEqual(old.read_bytes(), b"previous drawing")
+        self.assertEqual(list(self.scratch.iterdir()), [old])
+
+    def test_invalid_framed_output_is_checked_before_replacing_previous_drawing(self):
+        self.cam.special_layers.add("edit-dwg")
+        old = self.scratch / "edit-dwg.dxf"
+        old.write_bytes(b"previous drawing")
+        self.cam.export_names = (old.name,)
+        self.cam.export_data = {old.name: genesis_dxf()}
+
+        def truncate(path, **kwargs):
+            path.write_bytes(path.read_bytes()[:-10])
+
+        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame", side_effect=truncate):
+            result = self.service.export_dwg(
+                MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False, add_frame=True))
+        self.assertFalse(result.ok)
+        self.assertIn("EOF", result.message)
+        self.assertEqual(old.read_bytes(), b"previous drawing")
 
     def test_export_with_frame_uses_latest_bounds_and_injects_before_archiving(self):
         self.cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})

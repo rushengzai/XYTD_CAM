@@ -39,7 +39,7 @@
 
 ### 3.2 正式执行（`run`）
 1. 重新核查矩阵、Profile、定位基准、框线及文字状态；计算实际待执行动作（`need_align = not already_aligned`、`need_spec = request.update_spec_text and bool(spec_layers)`、`need_break = request.break_top_text and bool(break_layers)`）；三者全为假则直接返回成功提示无需修改。
-2. 打开目标 Step 并进入 `metric_units`（`mm`，结束自动还原原单位）：
+2. 打开目标 Step 后通过 [metric_units](../src/xytd_cam/core/genesis_client.py) 读取原单位。若需切换则回读确认毫米，未确认时禁止平移、重绘和修改文字。退出时复核原单位，恢复失败时须核对已完成的操作。2026-12-21 [模板模拟回归](../tests/test_align_frame_templates.py)覆盖切换返回成功但仍为英寸的情况。
    - **步骤 A（仅当 `need_align`）**。合并各层 `LIMITS` 确定移动选区范围，按第 2 节设置下界。先逐层试选待重绘的原竖线，再激活全部矩阵层，使用 `inside_area=yes`、`intersect_area=no` 框选。选中数为正才执行一次 `sel_move`。复核定位点、中部组和各层框线后，逐层隔离，重新核对选中线才可删除并重绘。
      - 试选和删除前均仅筛选线段，窄框向外扩 `max(0.1, 线宽 / 2 + 0.01)` mm。同时要求选中数为 1、`FEATURES -o select` 唯一记录的两端坐标、方向、符号和极性与原线相符。不依赖移动前的索引，不按区域批删。
      - 写入后发生异常时报告已移动距离和已修复数量，提示核对现场，不自动重复移动。

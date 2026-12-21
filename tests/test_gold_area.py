@@ -53,9 +53,10 @@ class FakeGenesis(GenesisClient):
         self.calls.list_steps(job)
         return self.steps
 
-    def list_layers(self, job):
-        self.calls.list_layers(job)
-        return tuple(self.layers)
+    def do_info(self, args, *, units):
+        self.calls.do_info(args, units=units)
+        return {"gROW" + field: [getattr(layer, field) for layer in self.layers]
+                for field in ("name", "context", "layer_type", "side")}
 
     def open_step(self, job, step):
         self.calls.open_step(job, step)
@@ -361,32 +362,152 @@ class GoldAreaCommandTests(unittest.TestCase):
         self.assertNotIn("cb-", names)
         self.assertIn("delete_layer", {call.args[0] for call in self.genesis.calls.com.call_args_list})
 
-    def test_stale_flatten_layers_are_replaced_and_cleaned(self):
-        """上次残留的 ct-/cb- 先删再填铜，算完不再留下辅助层。"""
-        self.genesis.layers.append(LayerMeta("ct-", "board", "solder_mask", "none"))
+    def test_unrelated_new_layers_are_preserved_even_when_dist_map_is_created(self):
+        self.genesis.extra_layers = ("manually_added", "dist_map", "dist_map_2")
         result = self.service.compute(self.request)
         self.assertTrue(result.ok, result.message)
-        self.assertIn("已清理上次残留的辅助层 ct-", result.message)
-        self.assertNotIn("ct-", [layer.name for layer in self.genesis.layers])
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (LayerMeta("manually_added"), LayerMeta("dist_map_2")))
+        self.assertEqual([c.kwargs["layer"] for c in self.genesis.calls.com.call_args_list
+                          if c.args[0] == "delete_layer"], ["ct-", "cb-", "dist_map"])
 
-    def test_single_side_removes_stale_mask_before_flatten_and_cleans_replacement(self):
+    def test_occupied_names_block_before_opening_either_side(self):
+        for name in ("ct-", "CT-", "cb-", "CB-", "dist_map", "Dist_Map"):
+            with self.subTest(name=name):
+                genesis = FakeGenesis()
+                genesis.layers.append(LayerMeta(name, "board", "signal", "top"))
+                baseline = genesis.layers.copy()
+                result = GoldAreaService(genesis).compute(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn(name, result.message)
+                genesis.calls.open_step.assert_not_called()
+                genesis.calls.com.assert_not_called()
+                self.assertEqual(genesis.layers, baseline)
+
+    def test_single_side_guards_only_active_mask(self):
         layers = [layer for layer in _ALL_LAYERS if layer.name in ("gtl", "ct", "gko")]
-        for stale in ("ct-", "CT-"):
-            with self.subTest(stale=stale):
-                self.setUp()
-                self.genesis.layers = layers + [LayerMeta(stale, "board", "solder_mask", "none")]
-                self.genesis.affected_layers = ["gtl"]
-                result = self.service.compute(self.request)
-                self.assertTrue(result.ok, result.message)
-                calls = self.genesis.calls.com.call_args_list
-                self.assertEqual(
-                    [event for event in calls if event.args[0] in ("delete_layer", "flatten_layer")],
-                    [call("delete_layer", layer=stale),
-                     call("flatten_layer", source_layer="ct", target_layer="ct-", selective="no"),
-                     call("delete_layer", layer="ct-")],
-                )
-                self.assertIn(f"已清理上次残留的辅助层 {stale}", result.message)
-                self.assertEqual(self.genesis.layers, layers)
+        self.genesis.layers = layers + [LayerMeta("cb-")]
+        self.genesis.affected_layers = ["gtl"]
+        result = self.service.compute(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.layers, layers + [LayerMeta("cb-")])
+        self.genesis.layers.append(LayerMeta("CT-"))
+        self.genesis.calls.reset_mock()
+        self.assertFalse(self.service.compute(self.request).ok)
+        self.genesis.calls.com.assert_not_called()
+        self.assertEqual(self.genesis.layers, layers + [LayerMeta("cb-"), LayerMeta("CT-")])
+
+    def test_new_collision_before_second_flatten_spares_other_layer(self):
+        original_com = self.genesis.com
+
+        def inject(command, **params):
+            if command == "sel_cut_data":
+                self.genesis.layers.append(LayerMeta("cb-"))
+            return original_com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=inject):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (LayerMeta("cb-"),))
+        self.assertEqual([c.kwargs["target_layer"] for c in self.genesis.calls.com.call_args_list
+                          if c.args[0] == "flatten_layer"], ["ct-"])
+
+    def test_unconfirmed_flatten_never_cuts_or_deletes(self):
+        original_com = self.genesis.com
+
+        def missing_target(command, **params):
+            if command == "flatten_layer":
+                self.genesis.layers.append(LayerMeta("manually_added"))
+                return "0", ""
+            return original_com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=missing_target):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (LayerMeta("manually_added"),))
+        self.assertTrue({"sel_cut_data", "delete_layer", "exposed_area"}.isdisjoint(
+            c.args[0] for c in self.genesis.calls.com.call_args_list))
+
+    def test_unconfirmed_dist_map_is_preserved(self):
+        original_com = self.genesis.com
+        distance = LayerMeta("dist_map", "board", "signal", "top")
+
+        def add_signal(command, **params):
+            if command == "exposed_area":
+                self.genesis.layers.append(distance)
+            return original_com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=add_signal):
+            result = self.service.compute(self.request)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (distance,))
+        self.assertTrue(any("dist_map" in note for note in result.cleanup_notes))
+
+    def test_replaced_mask_invalidates_area_and_is_preserved(self):
+        original_com = self.genesis.com
+        replacement = LayerMeta("ct-", "board", "signal", "top")
+
+        def replace_layers(command, **params):
+            if command == "exposed_area":
+                self.genesis.layers = [layer for layer in self.genesis.layers if layer.name != "ct-"] + [replacement]
+            return original_com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=replace_layers):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (replacement,))
+        self.assertTrue(any("ct-" in note for note in result.cleanup_notes))
+
+    def test_wrong_or_incomplete_flattened_mask_is_never_cut_or_deleted(self):
+        for unexpected in (
+            LayerMeta("ct-", "board", "signal", "top"), LayerMeta("ct-", "", "solder_mask", "none"),
+            LayerMeta("ct-", "misc", "document", ""), LayerMeta("ct-", "board", "", "top"),
+        ):
+            with self.subTest(layer=unexpected):
+                genesis = FakeGenesis()
+                original_com = genesis.com
+
+                def inject(command, **params):
+                    if command == "flatten_layer":
+                        genesis.layers.append(unexpected)
+                        return "0", ""
+                    return original_com(command, **params)
+
+                with patch.object(genesis, "com", side_effect=inject):
+                    result = GoldAreaService(genesis).compute(self.request)
+                self.assertFalse(result.ok)
+                self.assertEqual(tuple(genesis.layers), _ALL_LAYERS + (unexpected,))
+                self.assertTrue({"sel_cut_data", "delete_layer", "exposed_area"}.isdisjoint(
+                    c.args[0] for c in genesis.calls.com.call_args_list))
+
+    def test_failed_exposed_area_does_not_claim_new_layers(self):
+        self.genesis.extra_layers = ("dist_map", "manual")
+        self.genesis.status = "9"
+        result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (LayerMeta("dist_map"), LayerMeta("manual")))
+
+    def test_missing_metadata_never_authorizes_cleanup_by_default_values(self):
+        self.genesis.extra_layers = ("dist_map",)
+        original_info = self.genesis.do_info
+
+        def missing_context(*args, **kwargs):
+            matrix = original_info(*args, **kwargs)
+            if "dist_map" in matrix["gROWname"]:
+                del matrix["gROWcontext"]
+            return matrix
+
+        with patch.object(self.genesis, "do_info", side_effect=missing_context):
+            result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("dist_map", [layer.name for layer in self.genesis.layers])
+        self.assertNotIn("delete_layer", [event.args[0] for event in self.genesis.calls.com.call_args_list])
+        self.assertTrue(any("清理未确认" in note for note in result.cleanup_notes))
+
+    def test_ambiguous_area_is_not_reported_and_own_layers_are_cleaned(self):
+        self.genesis.answer = "Area = 1.25 cm², Area = 2.5 cm²"
+        result = self.service.compute(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.raw_text, self.genesis.answer)
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS)
 
 
 class GoldAreaGuardTests(unittest.TestCase):
@@ -510,6 +631,24 @@ class GoldAreaGuardTests(unittest.TestCase):
 
 
 class AreaParsingTests(unittest.TestCase):
+    def test_grouped_numbers_are_parsed_in_full(self):
+        for answer, value, unit in (
+            ("Area = 1,234.56 mm²", 1234.56, "mm2"),
+            ("1,234,567.89 1.25", 1234567.89, ""),
+            ("Exposed area is 12,345.67 cm²", 1234567., "cm2"),
+            ("1,234", 1234., ""),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(parse_area_answer(answer), (value, unit))
+
+    def test_invalid_grouping_trailing_text_and_ambiguous_areas_are_rejected(self):
+        for answer in ("Area = 1,23.45 mm²", "Area = 1,234,5", "Area = 12,34", "Area = 1.2.3",
+                       "Area = 1.25 cm², Area = 2.5 cm²", "Area 1 Area 2", "Area = 1.23e",
+                       "Area = 12.5 unknown", "top 50 bottom 10", "1e999 10", "1e308 m²",
+                       "1.0 cm² 2.0 mm²", "Area = 1234.56 mm2 45", "1,23", "error 53"):
+            with self.subTest(answer=answer):
+                self.assertEqual(parse_area_answer(answer), (None, ""))
+
     def test_labeled_answers(self):
         for text, expected in (
             ("Exposed area = 1234.56 mm2", 1234.56),

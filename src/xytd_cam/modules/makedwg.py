@@ -12,11 +12,11 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
+from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import (
     CLEAR_BOX_ASPECT, build_reference_frame_segments, compute_frame_placement, inject_native_dxf_frame,
-    load_makedwg_frame_config, write_r12_dxf,
+    inspect_makedwg_dxf, load_makedwg_frame_config, write_r12_dxf,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
@@ -718,9 +718,13 @@ class MakeDwgService:
             if count <= 0:
                 return MakeDwgExportResult(False, message=f"Step {step} 的 {layer} 为空，请检查或重新生成单体图。")
 
+            validate_export_names((f"{step}-dwg.dxf",))
+            validate_export_names((f"{layer}.dxf",))
             self._check_job(job)
             client.open_step(job, step)
-            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
+            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort, isolate=True) as (
+                export_dir, staged, verified_files,
+            ):
                 com = client.checked_com
                 com("output_layer_reset")
                 com(
@@ -736,7 +740,7 @@ class MakeDwgService:
                     override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
                     pad_outline="no", output_files="multiple", file_ver="autocad2002",
                 )
-                changed = changed_files()
+                changed = verified_files(single=False)
                 expected = f"{layer}.dxf".lower()
                 found = next((name for name in changed if name.lower() == expected), None)
                 if found is None:
@@ -751,6 +755,12 @@ class MakeDwgService:
                     xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
                     placement = compute_frame_placement((xmin, ymin, xmax, ymax))
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement)
+                inspect_makedwg_dxf(output.read_bytes())
+                if not staged:
+                    # 英文目录关闭分拣时仍需安全交付，保留原有直出回执。
+                    delivery = sort_exported_files((output,), job=job, selected_dir=target,
+                                                   kind="dwg", auto_sort=False)
+                    output = Path(delivery.target_paths[0])
                 if staged:
                     result = sort_exported_files((output,), job=job, selected_dir=target,
                                                  kind="dwg", auto_sort=request.auto_sort)

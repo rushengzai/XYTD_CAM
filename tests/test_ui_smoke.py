@@ -1292,6 +1292,30 @@ class UiSmokeTests(unittest.TestCase):
         dlg._on_apply()
         self.assertEqual(dlg._service.apply.call_count, 1)
 
+    def test_slot_lost_first_reply_blocks_reapply_until_successful_refresh(self):
+        service = mock.Mock()
+        service.apply.return_value = SlotAddOneResult(
+            False, "edit", layers=(), message="f01 的 tools_set 未收到完整回复，写入结果未知",
+        )
+        service.load_context.side_effect = [RuntimeError("断管"), self._slot_readback_context(502)]
+        dlg = self._track(SlotAddOneWindow(service, context=self._slot_readback_context(500))).dialog
+        with patch.object(dlg, "show_error", return_value=0) as error:
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+            self.assertIn("结果未知", error.call_args.args[1])
+            self.assertIn("刷新", dlg.status_label.text())
+            self.assertFalse(dlg.btn_ok.isEnabled())
+            dlg._on_apply()
+            dlg._on_refresh()
+            self.assertTrue(dlg.wait_for_idle())
+            self.assertFalse(dlg.btn_ok.isEnabled())
+            dlg._on_apply()
+            service.apply.assert_called_once()
+            dlg._on_refresh()
+            self.assertTrue(dlg.wait_for_idle())
+            self.assertTrue(dlg.btn_ok.isEnabled())
+            self.assertEqual(dlg._preview_tools[-1].drill_size_um, 502)
+
     def test_slot_add_one_warns_when_readback_still_has_old_diameter(self):
         self._assert_slot_readback_warning(self._slot_readback_context(500))
 

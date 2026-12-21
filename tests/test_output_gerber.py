@@ -225,9 +225,14 @@ class OutputGerberTests(unittest.TestCase):
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
         self.client.aux.return_value = ("0", "")
 
+        units = "inch"
+
         def response(command, **params):
+            nonlocal units
             if command == "get_units":
-                return "0", "inch"
+                return "0", units
+            if command == "units":
+                units = params["type"]
             if command == "open_entity":
                 return "0", " 0 "
             if command == "output":
@@ -253,6 +258,7 @@ class OutputGerberTests(unittest.TestCase):
             call.do_info("-t step -e JobX/pnl -d ATTR", units="mm"),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
             call.aux("set_group", group="0"), call.com("get_units"), call.com("units", type="mm"),
+            call.com("get_units"),
             call.com("output_layer_reset"),
             call.com("output_layer_set", mirror="no", step_scale="no", angle=0, x_scale="0.9998", line_units="mm",
                      y_scale="0.9995", gscl_file="", layer="gto", comp=0, setupfile="", setupfiletmp="", polarity="positive"),
@@ -271,7 +277,7 @@ class OutputGerberTests(unittest.TestCase):
                      break_arc="no", suffix=".gbr", nf1=3, y_anchor=0, film_size_cross_scan=0,
                      scale_mode="all", ds_model="RG6500", job="JobX", format="Gerber274x", nf2=5, wheel="",
                      prefix="JOBX-", units="mm"),
-            call.com("units", type="inch"),
+            call.com("units", type="inch"), call.com("get_units"),
         ])
 
     def test_layers_sharing_scale_export_in_single_batch(self):
@@ -282,7 +288,7 @@ class OutputGerberTests(unittest.TestCase):
             if command == "output":
                 for name in ("gtl", "gbl"):
                     (Path(params["dir_path"]) / ("JOBX-" + name + params["suffix"])).write_bytes(b"gbr")
-            return "0", ""
+            return "0", "mm" if command == "get_units" else ""
 
         self.client.com.side_effect = response
         request = replace(self.request, layers=(
@@ -308,7 +314,7 @@ class OutputGerberTests(unittest.TestCase):
             if command == "output":
                 name = "JOBX-gto" if " X" in params["suffix"] else "JOBX-cb"
                 (Path(params["dir_path"]) / (name + params["suffix"].upper())).write_bytes(b"gbr")
-            return "0", ""
+            return "0", "mm" if command == "get_units" else ""
 
         self.client.com.side_effect = response
         for suffix, expected in ((" ", ("JOBX-cb.GBR", "JOBX-gto X-2.0Y-5.0.GBR")),
@@ -336,14 +342,15 @@ class OutputGerberTests(unittest.TestCase):
 
     def test_failed_output_restores_inches_and_retains_error(self):
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
+        units = iter(("inch", "mm", "inch"))
         self.client.com.side_effect = lambda command, **params: (
-            ("13", "bad wheel") if command == "output" else ("0", "inch" if command == "get_units" else "")
+            ("13", "bad wheel") if command == "output" else ("0", next(units) if command == "get_units" else "")
         )
         with self.assertLogs("xytd_cam.modules.output_gerber", "ERROR"):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "output.*13.*bad wheel")
-        self.client.com.assert_called_with("units", type="inch")
+        self.assertEqual(self.client.com.call_args_list[-2:], [call("units", type="inch"), call("get_units")])
 
     def _mock_netlist_report(self, report_bytes, *, failing_command=None, steps=("pnl", "orig", "edit")):
         self.transport.reset_mock()
