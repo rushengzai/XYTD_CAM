@@ -605,6 +605,7 @@ class MakeDwgService:
         return MakeDwgResult(ok=True, output_layer=output, processed_layers=processed_layers,
                              message=f"{title}生成完成", rotated_90=rotated,
                              frame_applied=frame_applied, frame_scale=frame_scale,
+                             created_layers=tuple(name for name in proposed if name not in existing),
                              canvas_digest=drawing_digest(request.job, request.step, output, proposed[output]),
                              frame_digest=drawing_digest(request.job, request.step, reference_layer,
                                                   proposed.get(reference_layer, ())))
@@ -653,6 +654,11 @@ class MakeDwgService:
                     polarity="positive", setupfile="", setupfiletmp="", line_units="inch",
                     gscl_file="", step_scale="no",
                 )
+                # 手动微调后的内容也会交付。禁止删除导出期间再次变化的画布。
+                exported_digest = ""
+                if request.cleanup_after_export and request.created_layers and request.canvas_digest:
+                    rows = self._publisher.features(request, layer)
+                    exported_digest = drawing_digest(job, step, layer, rows)
                 com(
                     "output", job=job, step=step, format="DXF", dir_path=export_dir.as_posix().rstrip("/"),
                     prefix="", suffix=".dxf", break_sr="yes", break_symbols="yes", break_arc="no",
@@ -679,7 +685,7 @@ class MakeDwgService:
                     )
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement, **extra)
                 inspect_makedwg_dxf(output.read_bytes())
-                # 两种模式都先交付，再按原回执格式把正式文件路径交给可选清理。
+                # 两种模式都先交付，退出暂存目录后再核对可删除的图层。
                 result = sort_exported_files((output,), job=job, selected_dir=target,
                                              kind="smt" if variant == "smt" else "dwg",
                                              auto_sort=request.auto_sort)
@@ -690,7 +696,7 @@ class MakeDwgService:
                     response = MakeDwgExportResult(True, target.as_posix(), result.target_paths[0],
                                                    message=f"{title} DXF 导出完成")
             with client.time_commands("finish_export"):
-                return self._publisher.finish_export(request, response)
+                return self._publisher.finish_export(request, response, exported_digest)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("%s DXF 导出失败，工单 %s，Step %s", title, job, step)
             return MakeDwgExportResult(False, message=f"{title} DXF 导出失败：{exc}")

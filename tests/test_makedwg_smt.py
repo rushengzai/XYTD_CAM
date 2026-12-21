@@ -187,7 +187,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
             job="2s43600a0", step="edit", output_layer="edit-smt", output_dir=str(target),
             auto_sort=True, add_frame=True, frame_config=MakeDwgFrameConfig(drawer="王工", revision="A2"),
             cleanup_after_export=True, canvas_digest=gen.canvas_digest, frame_digest=gen.frame_digest,
-            frame_variant="smt",
+            frame_variant="smt", created_layers=gen.created_layers,
         ))
         self.assertTrue(exp.ok, exp.message)
         self.assertTrue(exp.cleaned)
@@ -197,9 +197,9 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertTrue(expected_file.is_file())
         self.assertFalse((target / "A0" / "DWG").exists())
 
-        # 导出后清理仅清空 edit-smt 与 edit-smt-frame，不触碰 edit-dwg 与 edit-dwg-frame。
-        self.assertEqual(cam.contents["edit-smt"], [])
-        self.assertEqual(cam.contents["edit-smt-frame"], [])
+        self.assertEqual(exp.deleted_layers, ("edit-smt-frame", "edit-smt"))
+        self.assertNotIn("edit-smt", cam.special_layers)
+        self.assertNotIn("edit-smt-frame", cam.special_layers)
         self.assertEqual(cam.contents["edit-dwg"], ["#L 1 1 9 9 r10 P 0"])
         self.assertEqual(cam.contents["edit-dwg-frame"], ["#L 0 0 10 0 r10 P 0"])
 
@@ -216,6 +216,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertNotIn(encode_dxf_unicode("单体图"), texts)
 
         # 关闭自动分拣时落到所选目录，同样命名为 <JOB>-贴片图.dxf。
+        cam.special_layers.add("edit-smt")
         cam.contents["edit-smt"] = ["#L 0 0 50 0 r10 P 0"]
         direct = self.scratch / "direct_out"
         exp_direct = service.export_dwg(MakeDwgExportRequest(
@@ -327,6 +328,9 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertEqual(len(captured_export), 1)
         self.assertEqual(captured_export[0].frame_variant, "smt")
         self.assertEqual(captured_export[0].output_layer, "edit-smt")
+        self.assertTrue(captured_export[0].cleanup_after_export)
+        self.assertEqual(captured_export[0].created_layers, ("edit-smt", "edit-smt-frame"))
+        self.assertTrue(dlg.export_panel.isHidden())
 
         # 双主题切换不抛异常
         manager = get_theme_manager()

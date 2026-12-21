@@ -405,7 +405,7 @@ def build_layout_preview(
         max_bottom = max(max_bottom, top + height)
     frame = {}
     if add_frame and (frame_config is None or frame_config.enabled):
-        # 与生成阶段同一 A0 图框口径：以图纸内容 (0,0)-(W,H) 居中求净空区缩放，再换算到预览向下坐标系。
+        # 预览、参考框和 DXF 共用净空区宽高计算，预览再换算到向下坐标系。
         ratio = frame_config.max_fill_ratio if frame_config is not None else DEFAULT_FILL_RATIO
         placement = compute_frame_placement((0.0, 0.0, max_right, max_bottom), max_fill_ratio=ratio, variant=variant)
         outer = placement.outer_bounds

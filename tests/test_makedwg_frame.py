@@ -151,8 +151,10 @@ class FrameGeometryTests(unittest.TestCase):
                 self.assertLessEqual(fill, 0.86 + 1e-10)
                 if placement.scale > 0.01:
                     self.assertAlmostEqual(fill, 0.86)
-                self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale, 1189)
-                self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale, 841)
+                self.assertAlmostEqual((outer_x1 - outer_x0) / placement.scale_x, 1189)
+                self.assertAlmostEqual((outer_y1 - outer_y0) / placement.scale_y, 841)
+                self.assertAlmostEqual(right - left, max(11.17, (x1 - x0) / 0.86))
+                self.assertAlmostEqual(top - bottom, max(5.82, (y1 - y0) / 0.86))
         self.assertAlmostEqual(
             frame.compute_frame_placement((0, 0, 50, 50)).scale, 50 / (582 * 0.86), places=9)
 
@@ -160,8 +162,8 @@ class FrameGeometryTests(unittest.TestCase):
         placement = frame.compute_frame_placement((0, 0, 82.2, 75.6))
         self.assertAlmostEqual(placement.scale, 75.6 / (582 * 0.86), places=9)
         x0, y0, x1, y1 = placement.outer_bounds
-        self.assertAlmostEqual(x1 - x0, 1189 * placement.scale, places=6)
-        self.assertAlmostEqual(y1 - y0, 841 * placement.scale, places=6)
+        self.assertAlmostEqual(x1 - x0, 1189 * 82.2 / (1117 * 0.86), places=6)
+        self.assertAlmostEqual(y1 - y0, 841 * 75.6 / (582 * 0.86), places=6)
         self.assertLess(x1 - x0, 1189 * 0.20)  # 不再被旧的 0.20 最小缩放锁死
 
     def test_dxf_r12_entities_are_ascii_lines_on_target_layer(self):
@@ -315,7 +317,7 @@ class NativeDxfTests(unittest.TestCase):
         polygons = [record for record in added if record[0] == (0, "LWPOLYLINE")]
         self.assertTrue(all(float(dict(record)[43]) > 0 and int(dict(record)[370]) >= 25 for record in polygons))
         self.assertEqual((dict(polygons[0])[90], dict(polygons[0])[70], dict(polygons[0])[370]), ("4", "1", "50"))
-        self.assertAlmostEqual(float(dict(polygons[0])[43]), round(self.placement.scale * 1.8, 4))
+        self.assertAlmostEqual(float(dict(polygons[0])[43]), round(self.placement.detail_scale * 1.8, 4))
         dots = [record for record in polygons if dict(record)[8] == "XYTD_FRAME_TOL"]
         self.assertEqual(len(dots), 5)
         for dot in dots:
@@ -324,7 +326,7 @@ class NativeDxfTests(unittest.TestCase):
             a, b = (float(value) for code, value in dot if code == 10)
             pen_width = float(dict(dot)[43])
             self.assertAlmostEqual(a - b, pen_width, places=4)
-            self.assertAlmostEqual(a - b + pen_width, self.placement.scale * 6.5, places=4)
+            self.assertAlmostEqual(a - b + pen_width, self.placement.detail_scale * 6.5, places=4)
 
         letters = [record for record in added if record[0] == (0, "TEXT")]
         self.assertTrue(all(record.count((100, "AcDbText")) == 2 for record in letters))
@@ -356,6 +358,26 @@ class NativeDxfTests(unittest.TestCase):
         self.assertTrue(all(dict(record)[330] == "30" for record in new_entities))
         self.assertIn((1, date.today().strftime("%Y.%m.%d")), _section(pairs, "ENTITIES"))
 
+    def test_independent_frame_axes_keep_text_proportional_and_match_reference(self):
+        # 原模板按宋体字宽限制长文字。框的宽高变化不能再给文字施加横向拉伸。
+        with frame._simsun_measurement() as measure:
+            w_ratio, _ = measure("RoHS2.0")
+        template_factor = min(1.0, (114 - 6) / (w_ratio * 23 * 1.03))
+        for w, h in ((184.727, 141.823), (225, 141.823), (225, 75)):
+            self.placement = frame.compute_frame_placement((0, 0, w, h))
+            records = _records(_section(self.inject(), "ENTITIES"))[1:]
+            border = records[0]
+            xs = [float(v) for k, v in border if k == 10]
+            ys = [float(v) for k, v in border if k == 20]
+            self.assertAlmostEqual(max(xs) - min(xs), 1189 * w / (1117 * 0.86))
+            self.assertAlmostEqual(max(ys) - min(ys), 841 * h / (582 * 0.86))
+            reference = frame.build_reference_frame_segments(self.placement)
+            for value, expected in zip((min(xs), min(ys), max(xs), min(ys)), reference[12]):
+                self.assertAlmostEqual(value, expected)
+            text = next(dict(row) for row in records if row[0] == (0, "TEXT") and dict(row)[1] == "RoHS2.0")
+            self.assertAlmostEqual(float(text[41]), template_factor)
+            self.assertAlmostEqual(float(text[40]), 23 * self.placement.detail_scale)
+
     def test_long_name_and_product_number_are_measured_and_fit_their_cells(self):
         job = "2s43600a0-" * 12
         drawer = "欧阳诸葛司马慕容尉迟东方令狐皇甫上官" * 4
@@ -367,7 +389,7 @@ class NativeDxfTests(unittest.TestCase):
                     record = next(record for record in records if record[1] == frame.encode_dxf_unicode(value))
                     factor = float(record[41])
                     width = measure(value)[0] * float(record[40]) * factor
-                    a, b = (self.placement.origin_x + x * self.placement.scale for x in (left, right))
+                    a, b = (self.placement.origin_x + x * self.placement.scale_x for x in (left, right))
                     center = float(record[11])
                     self.assertGreater(factor, 0)
                     self.assertLess(factor, 0.5)

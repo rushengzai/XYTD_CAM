@@ -66,8 +66,7 @@ def _layout_summary_title(preview: MakeDwgLayoutPreview, job: str, step: str, *,
 def _layout_summary_details(preview):
     text = f"预计排版 {preview.width:g} × {preview.height:g} mm"
     if preview.frame_applied:
-        text += (f"  ·  图框 {preview.frame_outer_width:.1f} × {preview.frame_outer_height:.1f} mm"
-                 f"  ·  缩放 {preview.frame_scale:.3f}")
+        text += f"  ·  图框 {preview.frame_outer_width:.1f} × {preview.frame_outer_height:.1f} mm"
     return text + "\n" + preview.message
 
 

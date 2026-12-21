@@ -1,4 +1,4 @@
-"""单体图图层写入、图元复核、发布回滚和交付后的可选清理。"""
+"""单体图图层写入、图元复核、发布回滚和交付后的新建层清理。"""
 
 from __future__ import annotations
 
@@ -139,7 +139,7 @@ class DrawingPublisher:
             errors.append(f"{exc}，未清理 {'、'.join(layers[i:])}")
         return errors
 
-    def features(self, request: MakeDwgRequest, layer: str) -> Tuple[str, ...]:
+    def features(self, request: MakeDwgRequest | MakeDwgExportRequest, layer: str) -> Tuple[str, ...]:
         # 保留正负片、属性、面边界及图元次序，只去掉与图层有关的标题和图元索引。
         entity = f"{request.job}/{request.step}/{layer}"
         text = self._client.do_info_text(f"-t layer -e {entity} -d FEATURES", units="mm")
@@ -276,47 +276,76 @@ class DrawingPublisher:
                 raise RuntimeError(f"{exc}\n{'；'.join(failed)}。请先核对现场，不要重复生成。") from exc
             raise
 
-    def finish_export(self, request: MakeDwgExportRequest, result: MakeDwgExportResult) -> MakeDwgExportResult:
-        """DXF 已交付。仅清空该 Step 内自生成以来未变动的图元，沿用发布备份及逆序恢复。"""
-        if request.cleanup_after_export is not True:
+    def _verify_deletable(self, context: MakeDwgRequest, layer: str) -> None:
+        # delete_layer 会删除整个矩阵行，其他 Step 必须逐一确认无图元。
+        client = self._client
+        layers = client.list_layers(context.job, strict_metadata=True)
+        meta = next((item for item in layers if item.name == layer), None)
+        if not meta or (meta.context, meta.layer_type) != ("misc", "signal"):
+            raise RuntimeError(f"{layer} 已不存在或矩阵属性有变")
+        steps = client.list_steps(context.job)
+        if context.step not in steps:
+            raise RuntimeError("无法核对当前 Step")
+        for step in steps:
+            if step == context.step:
+                continue
+            entity = f"{context.job}/{step}/{layer}"
+            hist = client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
+            if str(hist.get("gFEAT_HISTtotal")) != "0":
+                raise RuntimeError(f"{step} 的 {layer} 有图元或无法核实为空，已保留该层")
+
+    def finish_export(self, request: MakeDwgExportRequest, result: MakeDwgExportResult,
+                      exported_digest: str) -> MakeDwgExportResult:
+        """仅删除已交付任务新建的图层。画布与导出前比较，参考框与生成时比较。"""
+        if not result.ok or request.cleanup_after_export is not True:
             return result
-        scratch = []
+        if not request.created_layers:
+            return replace(result, message=result.message + "，保留原有图层")
         context = MakeDwgRequest(request.job, request.step, ())
-        warning = ""
+        output = request.step + ("-smt" if request.frame_variant == "smt" else "-dwg")
+        frame = output + "-frame"
+        owned = set(request.created_layers)
+        deleted = []
+        notes = []
         cleaned = False
+
+        def current_digest(name):
+            return drawing_digest(request.job, request.step, name, self.features(context, name))
+
         try:
             delivered = Path(result.exported_file)
             if not delivered.is_file() or not delivered.stat().st_size:
                 raise RuntimeError("未确认交付文件")
-            suffix = "-smt" if getattr(request, "frame_variant", "dwg") == "smt" else "-dwg"
-            output = f"{request.step}{suffix}"
-            if request.output_layer != output or not request.canvas_digest:
-                raise RuntimeError("未核实本次生成记录")
+            if (request.output_layer != output or not owned <= {output, frame}
+                    or not request.canvas_digest or not exported_digest):
+                raise RuntimeError("未核实本次生成及导出记录")
             self.verify_editor(context)
-            targets = {output: request.canvas_digest}
-            if request.frame_digest:
-                targets[output + "-frame"] = request.frame_digest
-            previous = {}
-            for name, digest in targets.items():
-                rows = self.features(context, name)
-                if not rows or drawing_digest(request.job, request.step, name, rows) != digest:
-                    raise RuntimeError(f"{name} 已微调或无法核实，已保留画布和参考框")
-                previous[name] = rows
-            # 导出前可能手工显示、影响了其他层，备份时必须只复制目标层。
+            if current_digest(output) != exported_digest:
+                raise RuntimeError("导出期间画布已变化，已保留现场")
             self.verify_editor(context)
             self.clear()
-            self.publish(context, "", "", dict.fromkeys(targets, ""), previous, scratch)
+            for name in (frame, output):
+                if name not in owned:
+                    continue
+                self.verify_editor(context)
+                self._verify_deletable(context, name)
+                digest = current_digest(name)
+                if name == frame and digest != request.frame_digest:
+                    notes.append(f"已保留微调过的参考框 {name}")
+                    continue
+                if name == output and digest != exported_digest:
+                    raise RuntimeError(f"{name} 导出后已变化，已保留画布")
+                self.verify_editor(context)
+                self._client.checked_com("delete_layer", layer=name)
+                remaining = self._client.list_layers(request.job, strict_metadata=True)
+                if any(item.name.casefold() == name.casefold() for item in remaining):
+                    raise RuntimeError(f"{name} 删除未确认")
+                deleted.append(name)
             cleaned = True
         except Exception as exc:
             logger.warning("DXF 导出后清理未完成：%s", exc)
-            warning = f"清理未完成，{exc}"
-        try:
-            errors = self.cleanup(context, scratch, clear=False)
-            if errors:
-                warning += " 请检查备份层：" + "、".join(errors)
-        except Exception as exc:
-            warning += f" 请检查备份层 {'、'.join(scratch)}：{exc}"
-        note = "，已清空当前 Step 的生成图元" if cleaned else ""
-        if warning:
-            note += "。" + warning
-        return replace(result, cleaned=cleaned, message=result.message + note)
+            notes.append(f"清理未完成，{exc}。请核对 {'、'.join(sorted(owned.difference(deleted)))}")
+        if deleted:
+            notes.insert(0, "已删除 " + "、".join(deleted))
+        return replace(result, cleaned=cleaned, deleted_layers=tuple(deleted),
+                       message="，".join([result.message, *notes]))

@@ -238,7 +238,9 @@ class _PreviewMockService:
         variant = getattr(request, "frame_variant", self._frame_variant)
         output_layer = f"{request.step}-smt" if variant == "smt" else f"{request.step}-dwg"
         self._step = request.step
-        self._outputs.add(output_layer)
+        targets = (output_layer, output_layer + "-frame") if request.add_frame else (output_layer,)
+        created = tuple(name for name in targets if name not in self._outputs)
+        self._outputs.update(targets)
         return MakeDwgResult(
             ok=True,
             output_layer=output_layer,
@@ -246,6 +248,7 @@ class _PreviewMockService:
             message="预览生成完成",
             frame_applied=bool(request.add_frame),
             frame_scale=0.65 if request.add_frame else 0.0,
+            created_layers=created,
         )
 
     def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
@@ -257,12 +260,14 @@ class _PreviewMockService:
         else:
             dst_dir = f"{base}/A0/DWG" if request.auto_sort else base
             dst_file = f"{dst_dir}/{request.step}-dwg.dxf"
+        deleted = request.created_layers if request.cleanup_after_export else ()
+        self._outputs.difference_update(deleted)
         return MakeDwgExportResult(
             ok=True,
             output_dir=dst_dir,
             exported_file=dst_file,
             sorted_paths=(dst_file,),
-            message="预览导出完成", cleaned=request.cleanup_after_export,
+            message="预览导出完成", cleaned=bool(deleted), deleted_layers=deleted,
         )
 
 

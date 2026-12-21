@@ -233,6 +233,7 @@ class _DwgProgress:
     generated_options: _LayoutOptions
     canvas_digest: str
     frame_digest: str
+    created_layers: Tuple[str, ...]
 
 
 class MakeDwgWindow(BaseToolDialog):
@@ -260,6 +261,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._blocked = False
         self._options = self._generated_options = _LayoutOptions()
         self._canvas_digest = self._frame_digest = ""
+        self._created_layers: Tuple[str, ...] = ()
         self._frame_config = DEFAULT_FRAME_CONFIG
 
         self._build_layout()
@@ -337,7 +339,6 @@ class MakeDwgWindow(BaseToolDialog):
         self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         layout_row.addWidget(self.layout_summary, 1)
         self.btn_preview = QPushButton("排版与预览", self)
-        self.btn_preview.setProperty("variant", "ghost")
         self.btn_preview.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_preview.setAutoDefault(False)
         self.btn_preview.clicked.connect(self._on_preview_layout)
@@ -451,11 +452,6 @@ class MakeDwgWindow(BaseToolDialog):
         meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_hint, 1, Qt.AlignVCenter)
         self.export_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.cleanup_toggle = ToggleOptionRow(
-            "导出后清理", parent=self.export_panel,
-            tooltip="仅清空当前 Step 本次生成且未微调的画布和参考框图元，保留矩阵层。每次生成默认关闭。",
-        )
-        meta_row.addWidget(self.cleanup_toggle)
         layout.addLayout(meta_row)
 
         self.dir_card = OutputDirCard(
@@ -550,11 +546,16 @@ class MakeDwgWindow(BaseToolDialog):
 
     def _update_export_hint(self) -> None:
         changed = self._generated_layer and self._generated_from != self._selected
-        hint = "选层已变，导出仍使用现有图" if changed else "可在 Genesis 中检查微调后导出"
+        hint = "选层已变，仍导出现有图" if changed else "可先微调画布"
         if self._generated_layer and self._generated_options != self._options:
-            hint = "排版已变，导出仍使用现有图"
+            hint = "排版已变，仍导出现有图"
+        if self._created_layers:
+            hint += "，导出成功后删除新建层"
         self.export_hint.setText(hint)
-        self.export_hint.setToolTip(hint + ("，生成时的图层：" + "、".join(sorted(self._generated_from)) if changed else ""))
+        tip = hint + ("，生成时的图层：" + "、".join(sorted(self._generated_from)) if changed else "")
+        if self._created_layers:
+            tip += "\n本次新建：" + "、".join(self._created_layers) + "。微调过的参考框会保留。"
+        self.export_hint.setToolTip(tip)
 
     def _sync_action_buttons(self, action: str = "") -> None:
         ready = not self._busy and not self._blocked
@@ -608,6 +609,7 @@ class MakeDwgWindow(BaseToolDialog):
             frozenset(self._selected), self._generated_layer, self._generated_from,
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
             self._options, self._generated_options, self._canvas_digest, self._frame_digest,
+            self._created_layers,
         )
 
     def _restore_progress(self) -> str:
@@ -624,7 +626,7 @@ class MakeDwgWindow(BaseToolDialog):
         self._generated_options = saved.generated_options if saved else _LayoutOptions()
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
-        self.cleanup_toggle.set_checked(False)
+        self._created_layers = saved.created_layers if saved else ()
         self._frame_config = saved.frame_config if saved else load_makedwg_frame_config()
         self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
@@ -692,7 +694,6 @@ class MakeDwgWindow(BaseToolDialog):
         self.frame_toggle.set_enabled(ready)
         self.btn_frame_settings.setEnabled(ready)
         self.btn_preview.setEnabled(ready)
-        self.cleanup_toggle.set_enabled(ready)
         self.dir_card.set_enabled(ready)
         self._sync_action_buttons(action)
         self._set_status(status_text or ("处理中…" if busy else ""))
@@ -798,7 +799,6 @@ class MakeDwgWindow(BaseToolDialog):
             return
         target_step = self._current_step()
         req = self._build_request(selected)
-        self.cleanup_toggle.set_checked(False)
         self._canvas_digest = self._frame_digest = ""
         self.hide_result_banner()
         # 旧图可能仍在，但不能把它当作本轮生成的结果导出。
@@ -820,6 +820,8 @@ class MakeDwgWindow(BaseToolDialog):
             self._generated_options = self._options
             self._canvas_digest = result.canvas_digest
             self._frame_digest = result.frame_digest
+            # 同一任务重新生成时，第一次新建的图层仍属于本任务。
+            self._created_layers = tuple(dict.fromkeys(self._created_layers + result.created_layers))
             self._save_progress()
             self._sync_stage_ui()
             self._set_busy(False, "已生成画布和参考框" if result.frame_applied else "已生成画布，可微调")
@@ -848,7 +850,7 @@ class MakeDwgWindow(BaseToolDialog):
             auto_sort=self.dir_card.auto_sort_enabled(),
             add_frame=add_frame,
             frame_config=frame_cfg,
-            cleanup_after_export=self.cleanup_toggle.is_checked(),
+            created_layers=self._created_layers,
             canvas_digest=self._canvas_digest, frame_digest=self._frame_digest,
             frame_variant=self._frame_variant(),
         )
@@ -860,20 +862,24 @@ class MakeDwgWindow(BaseToolDialog):
         def _on_ok(result: MakeDwgExportResult) -> None:
             if result.ok:
                 self._exported = True
-                self.cleanup_toggle.set_checked(False)
-                if result.cleaned:
-                    self._generated_layer = ""
-                    self._generated_from = frozenset()
-                    self._canvas_digest = self._frame_digest = ""
-                    self._sync_stage_ui()
+                self._generated_layer = ""
+                self._generated_from = frozenset()
+                self._canvas_digest = self._frame_digest = ""
+                self._created_layers = ()
+                if result.deleted_layers:
+                    self._selected.difference_update(result.deleted_layers)
+                    self._layers = [item for item in self._layers if item.name not in result.deleted_layers]
+                    self._context = replace(self._context, layers=tuple(self._layers))
+                    self._rebuild_layer_list()
+                self._sync_stage_ui()
                 self._progress.pop(progress_key(req.job, req.step), None)
                 self.btn_restart.hide()
             self._set_busy(False, result.message or "导出完成")
             if not result.ok:
                 self.show_error("导出失败", result.message or f"{self._drawing_label()} DXF 导出失败。")
                 return
-            if req.cleanup_after_export and not result.cleaned:
-                self.show_error("DXF 已导出，请核对画布清理情况", result.message)
+            if req.created_layers and not result.cleaned:
+                self.show_error("DXF 已导出，请核对图层删除情况", result.message)
             target_open = result.exported_file or result.output_dir or output_dir
             self.show_result_banner(
                 f"{self._drawing_label()}已导出 → {result.exported_file or result.output_dir or output_dir}",

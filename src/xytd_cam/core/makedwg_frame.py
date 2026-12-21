@@ -207,11 +207,18 @@ def save_makedwg_layout_defaults(request: MakeDwgRequest, *, save_ratio: bool) -
 
 @dataclass(frozen=True)
 class FramePlacement:
+    # scale 保留既有回执的较大轴缩放值。边框按各轴定位，字高和线宽采用较小轴。
     scale: float
     origin_x: float
     origin_y: float
     outer_bounds: Bounds
     clear_bounds: Bounds
+    scale_x: float
+    scale_y: float
+
+    @property
+    def detail_scale(self) -> float:
+        return min(self.scale_x, self.scale_y)
 
 
 def compute_frame_placement(
@@ -224,14 +231,15 @@ def compute_frame_placement(
     if not 0 < max_fill_ratio <= 1 or not math.isfinite(min_scale) or min_scale <= 0:
         raise ValueError("图框填充率或最小缩放系数无效。")
     left, bottom, right, top = clear_box(variant)
-    scale = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio),
-                (y1 - y0) / ((top - bottom) * max_fill_ratio))
-    ox = (x0 + x1 - (left + right) * scale) / 2
-    oy = (y0 + y1 - (bottom + top) * scale) / 2
+    sx = max(min_scale, (x1 - x0) / ((right - left) * max_fill_ratio))
+    sy = max(min_scale, (y1 - y0) / ((top - bottom) * max_fill_ratio))
+    ox = (x0 + x1 - (left + right) * sx) / 2
+    oy = (y0 + y1 - (bottom + top) * sy) / 2
     return FramePlacement(
-        scale, ox, oy,
-        (ox, oy, ox + _OUTER[2] * scale, oy + _OUTER[3] * scale),
-        (ox + left * scale, oy + bottom * scale, ox + right * scale, oy + top * scale),
+        max(sx, sy), ox, oy,
+        (ox, oy, ox + _OUTER[2] * sx, oy + _OUTER[3] * sy),
+        (ox + left * sx, oy + bottom * sy, ox + right * sx, oy + top * sy),
+        sx, sy,
     )
 
 
@@ -242,7 +250,7 @@ def _corners(box: Bounds) -> Tuple[Point, ...]:
 
 def _placed_point(point: Point, placement: FramePlacement) -> Point:
     x, y = point
-    return (placement.origin_x + x * placement.scale, placement.origin_y + y * placement.scale)
+    return (placement.origin_x + x * placement.scale_x, placement.origin_y + y * placement.scale_y)
 
 
 def _zones() -> Iterator[Tuple[int, Bounds, Bounds]]:
@@ -444,7 +452,7 @@ def _polyline(handle: str, owner: str, layer: str, lineweight: int, width: float
               bulge: float = 0.0) -> Tags:
     tags = list(_entity_prefix("LWPOLYLINE", handle, owner, layer, lineweight))
     tags.extend(((100, "AcDbPolyline"), (90, len(points)), (70, int(closed)),
-                 (43, round(width * placement.scale, 4))))
+                 (43, round(width * placement.detail_scale, 4))))
     for point in points:
         x, y = _placed_point(point, placement)
         tags.extend(((10, round(x, 9)), (20, round(y, 9))))
@@ -469,7 +477,7 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
         if bullet:
             cx, cy = _LEFT + 7, (bottom + top) / 2
             diameter = 6.5
-            radius = diameter / 4
+            radius = diameter / 4 * placement.detail_scale / placement.scale_x
             # 圆环中心线直径和笔宽各为外径的一半，内径为零。
             yield _polyline(next(handles), owner, _TOL, 25, diameter / 2,
                             ((cx + radius, cy), (cx - radius, cy)), placement, closed=True, bulge=1.0)
@@ -483,7 +491,7 @@ def _native_entities(job: str, config: MakeDwgFrameConfig, placement: FramePlace
             x, y = _placed_point((x0 + 3 if cell.left_align else (x0 + x1) / 2, (y0 + y1) / 2), placement)
             x, y = round(x, 9), round(y, 9)
             yield _entity_prefix("TEXT", next(handles), owner, cell.layer, 25) + (
-                (100, "AcDbText"), (10, x), (20, y), (30, 0.0), (40, round(height * placement.scale, 9)),
+                (100, "AcDbText"), (10, x), (20, y), (30, 0.0), (40, round(height * placement.detail_scale, 9)),
                 (1, encode_dxf_unicode(value)), (41, round(width_factor, 9)), (7, _STYLE),
                 (72, 0 if cell.left_align else 1), (11, x), (21, y), (31, 0.0), (100, "AcDbText"), (73, 2),
             )

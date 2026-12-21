@@ -47,6 +47,7 @@ class FakeGenesis(GenesisClient):
         self.export_names = ()
         self.export_data = {}
         self.drawing_features = "5"
+        self.other_step_counts = {}
         self.list_steps_error = None
         self.input_params = {}
         self.input_dxf = None
@@ -144,6 +145,8 @@ class FakeGenesis(GenesisClient):
                       "gROWlayer_type": ["signal"] * len(extra), "gROWside": ["none"] * len(extra)}
             return {key: values + suffix[key] for key, values in self.matrix.items()}
         if field == "FEAT_HIST":
+            if entity.split("/")[1] == "set":
+                return {"gFEAT_HISTtotal": self.other_step_counts.get(layer, "0")}
             if layer in self.contents:
                 return {"gFEAT_HISTtotal": str(len(self.contents[layer]))}
             return {"gFEAT_HISTtotal": self.drawing_features}
@@ -597,6 +600,14 @@ class MakeDwgTests(unittest.TestCase):
         self.assertAlmostEqual(max(xs), placement.outer_bounds[2], places=3)
         self.assertAlmostEqual(min(ys), 130.0 - placement.outer_bounds[3], places=3)
         self.assertAlmostEqual(max(ys), 130.0 - placement.outer_bounds[1], places=3)
+        for col_gap, row_gap in ((3, 20), (10, 3)):
+            with self.subTest(col_gap=col_gap, row_gap=row_gap):
+                tight = build_layout_preview(
+                    metas, sizes, col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=2,
+                    rotation_deg=0, outline_size=(100.0, 55.0), add_frame=True,
+                )
+                self.assertAlmostEqual(tight.frame_outer_width, (200 + col_gap) * 1189 / (1117 * 0.86), places=3)
+                self.assertAlmostEqual(tight.frame_outer_height, (110 + row_gap) * 841 / (582 * 0.86), places=3)
         # 内容应落在图框净空区内
         clear_x0, clear_y0, clear_x1, clear_y1 = placement.clear_bounds
         self.assertGreaterEqual(0.0, clear_x0 - 1e-6)
@@ -718,10 +729,10 @@ class MakeDwgTests(unittest.TestCase):
         self.cam.export_names = ("edit-dwg.dxf",)
         self.cam.export_data["edit-dwg.dxf"] = genesis_dxf()
         return MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False,
-                                    cleanup_after_export=True, canvas_digest=result.canvas_digest,
-                                    frame_digest=result.frame_digest)
+                                    canvas_digest=result.canvas_digest,
+                                    frame_digest=result.frame_digest, created_layers=result.created_layers)
 
-    def test_opt_in_export_cleanup_only_clears_verified_step_features_after_delivery(self):
+    def test_export_deletes_only_new_matrix_layers_after_delivery(self):
         req = self._cleanup_request()
         self.assertTrue(self.service.export_dwg(replace(req, cleanup_after_export=False)).ok)
         self.assertFalse(self.cam.params("sel_delete"))
@@ -730,23 +741,97 @@ class MakeDwgTests(unittest.TestCase):
         result = self.service.export_dwg(req)
         self.assertTrue(result.ok and result.cleaned, result.message)
         self.assertEqual(Path(result.exported_file).read_bytes(), second)
-        for name in ("edit-dwg", "edit-dwg-frame"):
-            self.assertIn(name, self.cam.special_layers)
-            self.assertEqual(self.cam.contents[name], [])
-        self.assertTrue(all(p["layer"].startswith("xytd_old") for p in self.cam.params("delete_layer")))
-        self.assertEqual(len(self.cam.params("sel_delete")), 2)
+        self.assertEqual(result.deleted_layers, ("edit-dwg-frame", "edit-dwg"))
+        for name in result.deleted_layers:
+            self.assertNotIn(name, self.cam.special_layers)
+            self.assertNotIn(name, self.cam.contents)
+        self.assertEqual(self.cam.params("delete_layer"), [{"layer": n} for n in result.deleted_layers])
+        self.assertFalse(self.cam.params("sel_delete"))
 
-    def test_cleanup_never_discards_manual_edits_or_unverified_targets(self):
+    def test_cleanup_deletes_exported_edits_but_keeps_modified_reference(self):
         req = self._cleanup_request()
         self.cam.contents["edit-dwg-frame"].append("#P 0 0 r10 P 0 0 N")
-        for request in (req, replace(req, canvas_digest="")):
-            self.cam.export_data["edit-dwg.dxf"] = genesis_dxf(seed="CA" if request.canvas_digest else "CB")
+        self.cam.contents["edit-dwg"].append("#P 5 5 r10 P 0 0 N")
+        frame = list(self.cam.contents["edit-dwg-frame"])
+        result = self.service.export_dwg(req)
+        self.assertTrue(result.ok and result.cleaned, result.message)
+        self.assertEqual(result.deleted_layers, ("edit-dwg",))
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], frame)
+        self.assertNotIn("edit-dwg", self.cam.special_layers)
+        self.assertIn("已保留微调", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+
+    def test_cleanup_skips_unverified_or_shared_matrix_layers(self):
+        req = self._cleanup_request(frame=False)
+        for i, request in enumerate((replace(req, canvas_digest=""), replace(req, created_layers=("a",)), req)):
+            self.cam.export_data["edit-dwg.dxf"] = genesis_dxf(seed=f"C{i}")
+            if request == req:
+                self.cam.other_step_counts["edit-dwg"] = "1"
             result = self.service.export_dwg(request)
             self.assertTrue(result.ok, result.message)
             self.assertFalse(result.cleaned)
             self.assertIn("清理未完成", result.message)
-        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertFalse(self.cam.params("delete_layer"))
         self.assertTrue(self.cam.contents["edit-dwg"])
+
+    def test_cleanup_preserves_preexisting_matrix_rows(self):
+        self.cam.special_layers.add("edit-dwg")
+        self.cam.contents["edit-dwg"] = ["#L 10 10 50 50 r10 P 0"]
+        req = self._cleanup_request()
+        self.assertEqual(req.created_layers, ("edit-dwg-frame",))
+        result = self.service.export_dwg(req)
+        self.assertTrue(result.cleaned, result.message)
+        self.assertEqual(self.cam.params("delete_layer"), [{"layer": "edit-dwg-frame"}])
+        self.assertTrue(self.cam.contents["edit-dwg"])
+
+    def test_edits_during_export_prevent_layer_deletion(self):
+        req = self._cleanup_request()
+        send = self.cam.com
+
+        def edit(command, **params):
+            reply = send(command, **params)
+            if command == "output":
+                self.cam.contents["edit-dwg"].append("#P 5 5 r10 P 0 0 N")
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=edit):
+            result = self.service.export_dwg(req)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.cleaned)
+        self.assertFalse(self.cam.params("delete_layer"))
+        self.assertIn("画布已变化", result.message)
+
+    def test_layer_delete_requires_readback_and_stops_before_next_layer(self):
+        req = self._cleanup_request()
+        send = self.cam.com
+
+        def no_effect(command, **params):
+            if command == "delete_layer":
+                self.cam.calls.append((command, params))
+                return "0", ""
+            return send(command, **params)
+
+        with patch.object(self.cam, "com", side_effect=no_effect):
+            result = self.service.export_dwg(req)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.cleaned)
+        self.assertIn("删除未确认", result.message)
+        self.assertEqual(self.cam.params("delete_layer"), [{"layer": "edit-dwg-frame"}])
+        self.assertEqual(result.deleted_layers, ())
+        self.assertTrue(self.cam.contents["edit-dwg"])
+
+    def test_export_switch_after_frame_deletion_does_not_delete_canvas(self):
+        req = self._cleanup_request()
+        service = MakeDwgService(self.cam, pid=42)
+        self.cam.get_active_context.side_effect = lambda **kw: (
+            "JobX", "set" if self.cam.params("delete_layer") else "edit")
+        result = service.export_dwg(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(result.cleaned)
+        self.assertEqual(result.deleted_layers, ("edit-dwg-frame",))
+        self.assertIn("已切换", result.message)
+        self.assertTrue(self.cam.contents["edit-dwg"])
+        self.assertTrue(Path(result.exported_file).is_file())
 
     def test_invalid_dxf_preserves_previous_file_and_skips_requested_cleanup(self):
         req = self._cleanup_request()
@@ -829,7 +914,7 @@ class MakeDwgTests(unittest.TestCase):
         self.assertFalse(self.cam.params("sel_copy_other"))
         self.assertEqual(self.cam.special_layers, {"gko"})
 
-    def test_export_cleanup_cannot_include_other_affected_layers_in_backup(self):
+    def test_export_cleanup_cannot_delete_other_affected_layers(self):
         request = self._cleanup_request()
         original = list(self.cam.contents["a"])
         self.cam.affected.add("a")
@@ -986,7 +1071,7 @@ class MakeDwgTests(unittest.TestCase):
         send = self.cam.com
 
         def fail_frame(command, **params):
-            if command == "sel_delete" and self.cam.affected == {"edit-dwg-frame"}:
+            if command == "delete_layer" and params["layer"] == "edit-dwg-frame":
                 return "11", "locked"
             return send(command, **params)
 
@@ -1045,7 +1130,8 @@ class MakeDwgTests(unittest.TestCase):
         result = self.generate(*names)
         self.assertRegex(result.canvas_digest, r"^[0-9a-f]{64}$")
         self.assertEqual(result, MakeDwgResult(True, "edit-dwg", ("b", "gko", "a", "mask", "pi-b"),
-                                               "单体图生成完成", False, canvas_digest=result.canvas_digest))
+                                               "单体图生成完成", False, canvas_digest=result.canvas_digest,
+                                               created_layers=("edit-dwg",)))
         self.assertEqual(self.cam.calls[:5], [
             ("info", ("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", "mm")),
             ("open_entity", dict(name="edit", type="step", iconic="no", job="JobX")),
@@ -1595,7 +1681,7 @@ class MakeDwgTests(unittest.TestCase):
         for fill in (fill_x, fill_y):
             self.assertGreaterEqual(fill, 0.72)
             self.assertLessEqual(fill, 0.86 + 1e-10)
-        self.assertAlmostEqual(fill_x, 0.781, places=3)
+        self.assertAlmostEqual(fill_x, 0.86)
         self.assertAlmostEqual(fill_y, 0.86)
 
     def test_imports_reference_frame_separately_displays_both_layers_and_cleans_temporary_resources(self):

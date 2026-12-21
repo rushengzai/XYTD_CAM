@@ -749,11 +749,13 @@ class UiSmokeTests(unittest.TestCase):
 
         retry = self._track(MakeDwgWindow(service, live, progress=progress))
         self.assertFalse(retry.export_panel.isHidden())
-        for _ in range(2):
-            retry._on_primary_action()
-            self.assertTrue(retry.wait_for_idle())
-            self.assertEqual(progress, {})
-        self.assertEqual(service.export_dwg.call_count, 2)
+        retry._on_primary_action()
+        self.assertTrue(retry.wait_for_idle())
+        self.assertEqual(progress, {})
+        self.assertTrue(retry.export_panel.isHidden())
+        self.assertNotIn("edit-dwg", [layer.name for layer in retry._layers])
+        retry._on_export_dwg()
+        self.assertEqual(service.export_dwg.call_count, 1)
         self.assertEqual(service.run.call_count, 1)
         retry.close()
         fresh = self._track(MakeDwgWindow(service, live, progress=progress))
@@ -885,7 +887,7 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(dlg.btn_export_dwg.isEnabled())
         self.assertEqual(dlg.dir_card.output_dir(), self._export_state_dir.name)
 
-    def test_makedwg_preview_apply_resume_and_opt_in_cleanup(self):
+    def test_makedwg_preview_apply_resume_and_automatic_layer_deletion(self):
         from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
 
         service = mock.Mock(wraps=_PreviewMockService())
@@ -928,17 +930,19 @@ class UiSmokeTests(unittest.TestCase):
         win._on_confirm()
         self.assertTrue(win.wait_for_idle())
         self.assertEqual(service.run.call_args.args[0], edited)
-        self.assertFalse(win.cleanup_toggle.is_checked())
-        win.cleanup_toggle._trigger_toggle()
+        self.assertFalse(hasattr(win, "cleanup_toggle"))
+        self.assertIn("删除新建层", win.export_hint.text())
+        win._on_confirm()
+        self.assertTrue(win.wait_for_idle())
         win.close()
         resumed = self._track(MakeDwgWindow(service, progress=progress))
         self.assertEqual(resumed._options, win._options)
-        self.assertFalse(resumed.cleanup_toggle.is_checked())
+        self.assertIn("删除新建层", resumed.export_hint.text())
         resumed.dir_card.path_input.setText(self._export_state_dir.name)
-        resumed.cleanup_toggle._trigger_toggle()
         resumed._on_export_dwg()
         self.assertTrue(resumed.wait_for_idle())
         self.assertTrue(service.export_dwg.call_args.args[0].cleanup_after_export)
+        self.assertEqual(service.export_dwg.call_args.args[0].created_layers, ("edit-dwg", "edit-dwg-frame"))
         self.assertFalse(resumed._generated_layer)
         self.assertTrue(resumed.export_panel.isHidden())
         self.assertFalse(progress)
@@ -1116,7 +1120,9 @@ class UiSmokeTests(unittest.TestCase):
                 self._app.processEvents()
                 self.assertEqual(dlg.width(), 540)
                 self.assertFalse(dlg.grab().isNull())
-                for control in (dlg.status_label, dlg.btn_restart, dlg.btn_ok, dlg.btn_export_dwg):
+                self.assertNotEqual(dlg.btn_preview.property("variant"), "ghost")
+                self.assertGreaterEqual(dlg.export_hint.width(), dlg.export_hint.sizeHint().width())
+                for control in (dlg.status_label, dlg.btn_restart, dlg.btn_ok, dlg.btn_export_dwg, dlg.btn_preview):
                     self.assertTrue(control.isVisible())
                     self.assertGreaterEqual(control.width(), control.sizeHint().width())
                 dlg.close()
