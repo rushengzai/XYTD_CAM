@@ -56,7 +56,8 @@ def _run_rpc(request: Path, response: Path) -> int:
     from xytd_cam.core.rpc_codec import decode_request, encode_response
 
     runtime = sys.modules[__name__]
-    logger = logging.getLogger(__name__)
+    # 脚本和打包入口的 __name__ 是 __main__，需显式使用应用日志层级。
+    logger = logging.getLogger("xytd_cam.app_runner")
     try:
         runtime.setup_logging()
         tool_id, action, args, kwargs = decode_request(request.read_text(encoding="utf-8"))

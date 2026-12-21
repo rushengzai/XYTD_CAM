@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.step_naming import (
     PRESET_CUSTOM,
     PRESET_NET_PCS,
@@ -29,6 +32,7 @@ from xytd_cam.ui.align_frame_window import (
 from xytd_cam.ui.base_dialog import (
     LAYER_NAME_BADGES,
     AnimatedSwitch,
+    BaseToolDialog,
     LayerSelectCard,
     SegmentedControl,
     ToggleOptionRow,
@@ -1217,6 +1221,31 @@ class UiSmokeTests(unittest.TestCase):
             self.assertIn("关闭", texts)
         finally:
             box.close()
+
+    def test_tool_error_is_logged_before_opening_log_directory(self):
+        tool = self._track(BaseToolDialog("测试工具"))
+        logger = logging.getLogger("xytd_cam")
+        message = "未收到回执，进度 50%\n请核对输出文件。"
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+                patch.object(logger, "handlers", []), patch.object(logger, "level", logging.NOTSET), \
+                patch("xytd_cam.ui.base_dialog.open_in_explorer") as open_dir:
+            setup_logging()
+            path = Path(tmp) / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+
+            def check_dialog(box):
+                self.assertTrue(path.is_file())
+                box.btn_log.click()
+                open_dir.assert_called_once_with(str(path.parent))
+                box.accept()
+                return box.result()
+
+            with patch("xytd_cam.ui.base_dialog._ErrorDialog.exec_", check_dialog):
+                self.assertEqual(tool.show_error("导出失败", message), 1)
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("ERROR", text)
+            self.assertIn("测试工具", text)
+            self.assertIn("导出失败", text)
+            self.assertEqual(text.count(message), 1)
 
     def test_stretch_edge_inputs_keep_height_when_banner_appears(self):
         dlg = self._track(StretchEdgeWindow(_PreviewStretchEdgeService("ready"))).dialog

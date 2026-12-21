@@ -283,6 +283,22 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.read_response()[:3], (False, None, "JSONDecodeError"))
         self.client.assert_not_called()
 
+    def test_script_entry_logs_rpc_failure_to_application_log(self):
+        self.request.write_text("invalid", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, app_runner.__file__, *self.args],
+            env={**os.environ, "XYTD_LOG_DIR": str(self.request.parent), "PYTHONUTF8": "1"},
+            capture_output=True, encoding="utf-8", timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(self.read_response()[0])
+        logs = list(self.request.parent.glob("xytd_cam_*.log"))
+        self.assertEqual(len(logs), 1, result.stderr)
+        text = logs[0].read_text(encoding="utf-8")
+        self.assertIn("ERROR xytd_cam.app_runner 执行 RPC 请求失败", text)
+        self.assertIn("Traceback", text)
+
     def test_failed_atomic_replace_returns_one_and_cleans_pending_file(self):
         self.request.write_text(encode_request("makedwg", "load_context"), encoding="utf-8")
         tool = app_runner.TOOL_SPECS["makedwg"]

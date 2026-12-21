@@ -775,6 +775,18 @@ class GenesisTests(unittest.TestCase):
             self.assertEqual(text.count("COM delete_layer,layer=123 status=9"), 1)
             self.assertIn("INFO xytd_cam.core.genesis_client", text)
 
+    def test_daily_log_recovers_if_directory_removed_after_startup(self):
+        log = logging.getLogger("xytd_cam")
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(log, "handlers", []), \
+                patch.object(log, "level", logging.NOTSET):
+            directory = Path(tmp) / "logs"
+            with patch.dict(os.environ, {"XYTD_LOG_DIR": str(directory)}):
+                setup_logging()
+                directory.rmdir()
+                log.error("目录清理后的首次报错")
+            path = directory / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+            self.assertIn("目录清理后的首次报错", path.read_text(encoding="utf-8"))
+
     def _log_text(self, *commands):
         lines = []
         for command in commands:

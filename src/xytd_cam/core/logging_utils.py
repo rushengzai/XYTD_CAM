@@ -17,8 +17,14 @@ class _DailyLog(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         day = datetime.fromtimestamp(record.created).strftime("%Y%m%d")
+        path = self.directory / f"xytd_cam_{day}.log"
         try:
-            with (self.directory / f"xytd_cam_{day}.log").open("a", encoding="utf-8") as stream:
+            try:
+                stream = path.open("a", encoding="utf-8")
+            except FileNotFoundError:
+                self.directory.mkdir(parents=True, exist_ok=True)
+                stream = path.open("a", encoding="utf-8")
+            with stream:
                 stream.write(self.format(record) + "\n")
         except OSError:
             self.handleError(record)

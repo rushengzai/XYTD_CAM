@@ -1827,6 +1827,7 @@ class BaseToolDialog(QDialog):
 
     def show_error(self, title: str, message: str) -> int:
         """展示带复制详情与打开日志目录的统一报错框。"""
+        logging.getLogger(__name__).error("[%s] %s：%s", self.windowTitle(), title, message)
         return show_error_dialog(self, title, message)
 
     def _build_footer(
