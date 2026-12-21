@@ -1,6 +1,6 @@
 # 鑫盈通达工程自动化（XYTD_CAM）
 
-XYTD_CAM 为 Genesis 2000 提供 37 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
+XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单只、钻孔、SET、PNL 处理和资料输出。安装后按 **F10** 打开工作台。需要记录操作流程时，可单独使用免安装的需求采集器。
 
 [项目索引](PROJECT_INDEX.md) · [工具清单](#工具清单) · [开发与部署](docs/context/RUNBOOK.md) · [版本历史](docs/context/history/README.md)
 
@@ -63,6 +63,7 @@ XYTD_CAM 为 Genesis 2000 提供 37 个 CAM 工具，覆盖原稿、单只、钻
 | 单只处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
 | 单只处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
 | 单只处理 | **圆滑铜皮** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
+| 单只处理 | **字符编辑** | `char_edit` | **`V1.0`** | 动态读取当前活动工作层并校验活动工单/Step，支持右上角悬浮连续框选栏。将框选文字在隔离临时层打散换圆点符号，按连通组件与 X/Y 排版方向逐字符先清选区再缩放与防碰撞重排，以 `cover` 模式精准替换原字并零静默清理 | [char_edit.md](specs/char_edit.md) |
 | 钻孔处理 | **槽孔+2** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | 钻孔处理 | **检测最大孔和最小孔** | `drill_big_small` | **`V1.0`** | 读取所选钻孔层本层刀具表（不带 `break_sr`），绑定真实刀号并过滤未钻空刀（`count<=0`），统计最大与最小孔径（mm）。任一层读表失败整体判失败，避免缺层误报 | [drill_big_small.md](specs/drill_big_small.md) |

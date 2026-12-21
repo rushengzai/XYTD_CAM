@@ -40,6 +40,9 @@ from xytd_cam.ui.base_dialog import (
 )
 from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.contracts import (
+    CharEditContext,
+    CharEditRequest,
+    CharEditResult,
     EndholeContext,
     EndholeResult,
     FengbianContext,
@@ -79,6 +82,7 @@ from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
 from xytd_cam.ui.contracts import COPPER_TOOLS
+from xytd_cam.ui.char_edit_window import CharEditWindow
 from xytd_cam.ui.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
@@ -234,6 +238,7 @@ class UiSmokeTests(unittest.TestCase):
             ("endhole", self._track(EndholeWindow(_PreviewEndholeService()))),
             ("fengbian_pnl", self._track(FengbianWindow(_PreviewFengbianService("pnl")))),
             ("fengbian_set", self._track(FengbianWindow(_PreviewFengbianService("set")))),
+            ("char_edit", self._track(CharEditWindow(_PreviewDockService().create_tool_service("char_edit")))),
             *((name, self._track(CopperScriptWindow(_PreviewCopperScriptService(name), tool_id=name)))
               for name in COPPER_TOOLS),
         )
@@ -2863,6 +2868,107 @@ class UiSmokeTests(unittest.TestCase):
                 dialog = dock._open_windows[tool.tool_id].dialog
                 self.assertIn(tool.name, dialog.windowTitle())
                 dialog.close()
+
+    def test_char_edit_window_selection_bar_and_dual_theme(self):
+        from PyQt5.QtWidgets import QApplication, QRadioButton, QSizePolicy
+        from xytd_cam.ui.char_edit_window import _SelectionBar
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+
+        captured = []
+        responses = [
+            CharEditResult(True, work_layer="gbo", processed_chars=3, symbol="r150", message="字符编辑完成（gbo）"),
+            CharEditResult(True, work_layer="gto", processed_chars=2, symbol="r150", message="字符编辑完成（gto）"),
+            CharEditResult(False, work_layer="gto", message="工作层 gto 当前未选中任何文字"),
+            CharEditResult(True, work_layer="gbo", processed_chars=5, symbol="r150", message="字符编辑完成（gbo）"),
+        ]
+
+        class _StubCharEditService:
+            def load_context(self, step=None):
+                return CharEditContext(
+                    "2P43217A0", step or "edit",
+                    (LayerMeta("gto", "board", "silk_screen", "top"), LayerMeta("gbo", "board", "silk_screen", "bottom")),
+                    ("orig", "edit", "pnl"), "gto", 6,
+                )
+
+            def run(self, request):
+                captured.append(request)
+                return responses.pop(0)
+
+        win = self._track(CharEditWindow(_StubCharEditService()))
+        self.assertIn(module_version("char_edit"), win.windowTitle())
+        self.assertFalse(hasattr(win, "btn_pin"))
+        self.assertEqual(win.findChildren(QRadioButton), [])
+        self.assertIsInstance(win.direction_control, SegmentedControl)
+        self.assertEqual(win.height_spin.sizePolicy().horizontalPolicy(), QSizePolicy.Expanding)
+        self.assertEqual(win.height_spin.sizePolicy().verticalPolicy(), QSizePolicy.Fixed)
+
+        # 关于按钮动态版本号，零 QMessageBox
+        win._on_about()
+        self.assertIn(module_version("char_edit"), win.feedback_banner.label.text())
+
+        # 主窗体单次执行：动态回传 work_layer 并刷新副标题
+        win.height_spin.setValue(1.2)
+        win.dot_spin.setValue(0.15)
+        win.spacing_spin.setValue(0.2)
+        win.direction_control.setCurrentIndex(1)
+        win._on_confirm()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].direction, "Y")
+        self.assertEqual(win._context.work_layer, "gbo")
+        self.assertIn("gbo", win._header_subtitle_label.text())
+
+        # 进入右上角悬浮连续框选栏
+        win._on_select()
+        bar = win._selection_bar
+        self.assertIsInstance(bar, _SelectionBar)
+        self.assertTrue(bar.isVisible())
+        self.assertFalse(win.isVisible())
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            self.assertLessEqual(abs((geo.right() - bar.width() - 16) - bar.x()), 4)
+            self.assertLessEqual(abs((geo.top() + 16) - bar.y()), 4)
+
+        # 第 1 次连续执行成功：计数=1，同步层名 gto，不唤回主窗体
+        bar.execute_button.click()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win._done_count, 1)
+        self.assertIn("已修正 1 组", bar.status_label.text())
+        self.assertIn("gto", bar.layer_badge.text())
+        self.assertTrue(bar.isVisible())
+        self.assertFalse(win.isVisible())
+
+        # 第 2 次失败：不弹弹窗、不递增计数、状态条提示失败
+        bar.execute_button.click()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win._done_count, 1)
+        self.assertIn("上组失败", bar.status_label.text())
+        self.assertTrue(bar.isVisible())
+        self.assertFalse(win.isVisible())
+
+        # 双主题切换：主窗体与悬浮框选栏均可正常刷新渲染
+        mgr = get_theme_manager()
+        try:
+            mgr.apply_theme(THEME_DARK, persist=False)
+            self.assertFalse(bar.grab().isNull())
+            self.assertFalse(win.grab().isNull())
+            # 第 3 次执行成功：计数=2，同步层名 gbo
+            bar.execute_button.click()
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(win._done_count, 2)
+            self.assertIn("gbo", bar.layer_badge.text())
+            # 完成退出：唤回主窗体且不额外下发请求
+            before_count = len(captured)
+            bar.cancel_button.click()
+            QApplication.processEvents()
+            self.assertEqual(len(captured), before_count)
+            self.assertIsNone(win._selection_bar)
+            self.assertTrue(win.isVisible())
+            self.assertIn("共修正 2 组", win.status_label.text())
+        finally:
+            mgr.apply_theme(THEME_LIGHT, persist=False)
 
 
 if __name__ == "__main__":

@@ -122,6 +122,9 @@ class RpcCodecTests(unittest.TestCase):
             dto.CopperRequest(job, step, "mesh_to_copper", "whole", "gtl", ("gtl",), hole_threshold="500"),
             dto.CopperResult(True, "完成", action="mesh_to_copper", mode="whole", work_layer="gtl",
                              selected_count=12, cleanup_notes=("已清理临时层",)),
+            dto.CharEditContext(job, step, (layer,), (step,), "gto", 4),
+            dto.CharEditRequest(job, step, "gto", 0.8, 0.12, 0.1, "X", 4),
+            dto.CharEditResult(True, "gto", 4, "r120", "字符编辑完成", ("已清理临时层",)),
         )
         self.assertEqual({type(value) for value in samples}, set(_DATACLASSES.values()))
         for value in samples:

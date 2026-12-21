@@ -61,11 +61,11 @@ ui = (
     'drill_big_small_window', 'drill_resize_window', 'drill_analysis_window',
     'line_check_window', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
-    'copper_script_window',
+    'copper_script_window', 'char_edit_window',
 )
 modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
-           'add_mark_smt', 'stretch_edge',
+           'add_mark_smt', 'stretch_edge', 'char_edit',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_big_small', 'drill_resize', 'drill_analysis',
            'line_check', 'netlist_compare',
            'copper_common', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_smooth', 'copper_script',

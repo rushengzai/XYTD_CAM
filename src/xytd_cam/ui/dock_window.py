@@ -95,6 +95,7 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "output_gerber": (".output_gerber_window", "OutputGerberWindow"),
     "output_drl": (".output_drl_window", "OutputDrlWindow"),
     "stretch_edge": (".stretch_edge_window", "StretchEdgeWindow"),
+    "char_edit": (".char_edit_window", "CharEditWindow"),
     "align_frame": (".align_frame_window", "AlignFrameWindow"),
     "add_mark_smt": (".add_mark_smt_window", "AddMarkSmtWindow"),
     "endhole": (".endhole_window", "EndholeWindow"),

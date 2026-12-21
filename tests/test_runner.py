@@ -13,6 +13,7 @@ from unittest.mock import create_autospec, patch
 from scripts.check_release import check_runner_no_qt
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
+from xytd_cam.modules.char_edit import CharEditService
 from xytd_cam.modules.copper_script import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
 from xytd_cam.modules.drill_analysis import DrillAnalysisService
@@ -153,6 +154,7 @@ class RunnerTests(unittest.TestCase):
             ("align_frame", AlignFrameService, "", dto.AlignFrameRequest(job, step), {}),
             ("add_mark_smt", AddMarkSmtService, "", dto.AddMarkSmtRequest(job, step), {}),
             ("stretch_edge", StretchEdgeService, "", dto.StretchEdgeRequest(job, step, "ct"), {}),
+            ("char_edit", CharEditService, "", dto.CharEditRequest(job, step, "gto"), {}),
             ("gold_area", GoldAreaService, "", None,
              {"compute": (dto.GoldAreaRequest(job, step),)}),
             ("slot_add_one", SlotAddOneService, "", None,
@@ -202,7 +204,7 @@ class RunnerTests(unittest.TestCase):
             for action, args in actions.items():
                 with self.subTest(tool=tool_id, action=action):
                     kwargs = {}
-                    if action == "load_context" and tool_id in ("align_frame", "add_mark_smt", "stretch_edge"):
+                    if action == "load_context" and tool_id in ("align_frame", "add_mark_smt", "stretch_edge", "char_edit"):
                         kwargs["step"] = "edit"
                     self.request.write_text(encode_request(tool_id, action, args, kwargs), encoding="utf-8")
                     self.client.reset_mock()

@@ -227,6 +227,7 @@ MODULE_VERSIONS = {
     "teardrop": "V1.0",
     "chamfer": "V1.0",
     "smooth_copper": "V1.0",
+    "char_edit": "V1.0",
 }
 
 

@@ -540,6 +540,18 @@ StretchEdgeResult = _record("StretchEdgeResult",
     ("unchanged_boxes", int, 0), ("moved_edges", int, 0), _MESSAGE,
 )
 
+CharEditContext = _record("CharEditContext",
+    *_JOB_STEP, _LAYERS, _STEPS, ("work_layer", str, ""), ("selected_count", int, 0),
+)
+CharEditRequest = _record("CharEditRequest",
+    *_JOB_STEP, ("work_layer", str, ""), ("height", float, 0.8), ("dot_diameter", float, 0.12),
+    ("spacing", float, 0.1), ("direction", str, "X"), ("selected_count", int, 0),
+)
+CharEditResult = _record("CharEditResult",
+    ("ok", bool), ("work_layer", str, ""), ("processed_chars", int, 0), ("symbol", str, ""),
+    _MESSAGE, ("cleanup_notes", "Tuple[str, ...]", ()),
+)
+
 
 @dataclass(frozen=True)
 class OriginContext:
@@ -630,6 +642,7 @@ TOOL_SPECS = {
     "align_frame": ToolSpec("xytd_cam.modules.align_frame", "AlignFrameService", _RUN_ACTIONS),
     "add_mark_smt": ToolSpec("xytd_cam.modules.add_mark_smt", "AddMarkSmtService", _RUN_ACTIONS),
     "stretch_edge": ToolSpec("xytd_cam.modules.stretch_edge", "StretchEdgeService", _RUN_ACTIONS),
+    "char_edit": ToolSpec("xytd_cam.modules.char_edit", "CharEditService", _RUN_ACTIONS),
     "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
     "netlist_compare": ToolSpec("xytd_cam.modules.netlist_compare", "NetlistCompareService", _RUN_ACTIONS),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),

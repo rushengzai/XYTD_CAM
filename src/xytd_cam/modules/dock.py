@@ -198,6 +198,12 @@ TOOLS = (
         description="在隔离临时层按档位（100/200/300 µm）圆滑信号层铜皮并安全写回，异常保留备份",
         enabled=True, badge=module_version("smooth_copper"),
     ),
+    DockToolItem(
+        tool_id="char_edit", name="字符编辑", group="单只处理",
+        keywords=("char", "text", "zifu", "字符", "字符编辑", "字符处理", "圆点字", "丝印"),
+        description="将当前活动工作层框选文字打散并重建为圆点阵列字符，支持连续框选与逐字缩放重排",
+        enabled=True, badge=module_version("char_edit"),
+    ),
 )
 
 

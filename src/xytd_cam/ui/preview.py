@@ -26,6 +26,9 @@ from .contracts import (
     AlignFrameRequest,
     AlignFrameResult,
     COPPER_TOOLS,
+    CharEditContext,
+    CharEditRequest,
+    CharEditResult,
     CopperContext,
     CopperRequest,
     CopperResult,
@@ -110,6 +113,7 @@ from .tokens import APP_VERSION
 __all__ = [
     "_PreviewAddMarkSmtService",
     "_PreviewAlignFrameService",
+    "_PreviewCharEditService",
     "_PreviewCopperScriptService",
     "_PreviewDeleteDupHoleService",
     "_PreviewDockService",
@@ -1165,6 +1169,7 @@ class _PreviewDockService:
             "output_gerber": _PreviewOutputGerberService,
             "output_drl": _PreviewOutputDrlService,
             "stretch_edge": _PreviewStretchEdgeService,
+            "char_edit": _PreviewCharEditService,
             "align_frame": _PreviewAlignFrameService,
             "add_mark_smt": _PreviewAddMarkSmtService,
             "endhole": _PreviewEndholeService,
@@ -1400,6 +1405,42 @@ class _PreviewCopperScriptService:
             mode=request.mode or "whole",
             work_layer=request.work_layer or (request.layers[0] if request.layers else ""),
             selected_count=len(request.layers) * 16,
+        )
+
+
+class _PreviewCharEditService:
+    """无 Genesis 环境下的字符编辑离线预览服务。"""
+
+    def load_context(self, step: Optional[str] = None) -> CharEditContext:
+        layers = (
+            LayerMeta("gto", "board", "silk_screen", "top"),
+            LayerMeta("gbo", "board", "silk_screen", "bottom"),
+            LayerMeta("gtl", "board", "signal", "top"),
+            LayerMeta("gko", "board", "rout", "none"),
+        )
+        return CharEditContext(
+            job="2P43217A0",
+            step=(step or "edit").strip() or "edit",
+            layers=layers,
+            steps=("orig", "edit", "set", "pnl"),
+            work_layer="gto",
+            selected_count=12,
+        )
+
+    def run(self, request: CharEditRequest) -> CharEditResult:
+        from xytd_cam.modules.char_edit import dot_symbol, validate_params
+
+        err = validate_params(request.height, request.dot_diameter, request.spacing, request.direction)
+        if err:
+            return CharEditResult(False, work_layer=request.work_layer, message=err)
+        symbol = dot_symbol(request.dot_diameter)
+        work = (request.work_layer or "").strip() or "gto"
+        return CharEditResult(
+            True,
+            work_layer=work,
+            processed_chars=4,
+            symbol=symbol,
+            message=f"预览 · 字符编辑完成（{work}），已处理 4 个字符，圆点符号 {symbol}。",
         )
 
 
