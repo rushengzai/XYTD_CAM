@@ -72,10 +72,6 @@ TOOLS = (
         description="按 Profile 或参考层边缘批量精准拉伸当前层选中闭合线框的指定边",
         enabled=True, badge=module_version("stretch_edge"),
     ),
-    DockToolItem("fengbian_set", "SET封边", "SET 处理",
-                 keywords=("set", "fb", "fengbian", "set封边", "封边", "自动封边", "连片"),
-                 description="在 SET（连片）Step 按实际层自动封边（2~10 层，间距 0.2 mm），整对缺层自动跳过",
-                 badge=module_version("fengbian_set")),
     DockToolItem(
         tool_id="align_frame", name="对齐模板框", group="PNL 处理",
         keywords=("mk", "frame", "moban", "pnl", "模板框", "移动模板框", "对齐模板框", "打散", "pcs", "模板框对齐"),
@@ -88,6 +84,10 @@ TOOLS = (
         description="在 set 四角自动生成标准 MARK 点与 SMT 定位孔（含右下防呆）",
         enabled=True, badge=module_version("add_mark_smt"),
     ),
+    DockToolItem("fengbian_set", "SET封边", "SET 处理",
+                 keywords=("set", "fb", "fengbian", "set封边", "封边", "自动封边", "连片"),
+                 description="在 SET（连片）Step 按实际层自动封边（2~10 层，间距 0.2 mm），整对缺层自动跳过",
+                 badge=module_version("fengbian_set")),
     DockToolItem(
         tool_id="endhole", name="加尾孔", group="PNL 处理",
         keywords=("wk", "weikong", "endhole", "尾孔", "加尾孔"),
