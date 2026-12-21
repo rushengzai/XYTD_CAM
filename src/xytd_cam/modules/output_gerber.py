@@ -40,6 +40,34 @@ def build_gerber_output_suffix(x_scale: float, y_scale: float, base_suffix: str 
     return f"{build_dxf_scale_suffix(x_scale, y_scale)}{base}"
 
 
+def _gerber_output_names(request: OutputGerberRequest, base_suffix: str) -> Tuple[List[str], Dict[str, str]]:
+    expected = []
+    compact_names = {}
+    for option in request.layers:
+        stem = request.prefix + option.name
+        suffix = build_gerber_output_suffix(option.x_scale, option.y_scale, base_suffix)
+        expected.append(stem + suffix)
+        # Genesis 可能去掉 COM suffix 的首个空格。只兼容本层实际生成的涨缩标记。
+        if suffix.startswith(" X"):
+            compact_names[stem + suffix[1:]] = stem + suffix
+    # 无空格写法也不能与同批另一层的正式文件名冲突。
+    validate_export_names([*expected, *compact_names])
+    return expected, compact_names
+
+
+def _restore_scale_separators(directory: Path, compact_names: Dict[str, str]) -> None:
+    if not compact_names:
+        return
+    actual = {path.name.casefold(): path for path in directory.iterdir()}
+    for compact, expected in compact_names.items():
+        source = actual.get(compact.casefold())
+        if source is None:
+            continue
+        if expected.casefold() in actual:
+            raise OSError(f"同一图层同时生成了带空格和不带空格的涨缩文件：{expected}、{source.name}")
+        source.rename(directory / expected)
+
+
 def parse_netlist_compare_report(text: str, ref_step: str, target_step: str) -> NetlistCompareReport:
     """读取短路、开路区块的权威计数和网络映射。"""
     totals: Dict[str, int] = {}
@@ -200,10 +228,7 @@ class OutputGerberService(ExportService):
         report = None
         sorted_paths: Tuple[str, ...] = ()
         try:
-            expected = tuple(request.prefix + option.name
-                             + build_gerber_output_suffix(option.x_scale, option.y_scale, base_suffix)
-                             for option in request.layers)
-            validate_export_names(expected)
+            expected, compact_names = _gerber_output_names(request, base_suffix)
             with ExitStack() as stack:
                 if not request.netlist_check:
                     export_dir, staged, verified_files = stack.enter_context(
@@ -236,6 +261,7 @@ class OutputGerberService(ExportService):
                 self._client.open_step(job, step)
                 with self._client.metric_units():
                     self._export(job, step, export_dir.as_posix().rstrip("/"), base_suffix, request)
+                _restore_scale_separators(export_dir, compact_names)
                 files = verified_files(expected)
                 result = sort_exported_files(tuple(export_dir / name for name in files), job=job,
                                              selected_dir=target, kind="gbr", auto_sort=request.auto_sort)

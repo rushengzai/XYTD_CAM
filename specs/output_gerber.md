@@ -49,7 +49,8 @@
       COM output,x_offset=0,coordinates=absolute,break_sr=yes,override_online=yes,break_symbols=yes,surface_mode=contour,min_brush=25.4,dir_path=<dir_path>,film_size_along_scan=0,y_offset=0,line_units=mm,x_anchor=0,zeroes=leading,step=<STEP>,break_arc=no,suffix=<eff_suffix>,nf1=3,y_anchor=0,film_size_cross_scan=0,scale_mode=all,ds_model=RG6500,job=<JOB>,format=Gerber274x,nf2=5,wheel=,prefix=<prefix>,units=mm
       ```
 5. 退出时复核并按需恢复原单位，恢复失败停止交付。见[毫米单位处理](../src/xytd_cam/core/genesis_client.py)和[输出回归](../tests/test_output_gerber.py)。
-6. 按前缀、实际输出层名和生效后缀（含涨缩标记）逐层核对，忽略大小写。缺件、多件、空文件、不可读或同批目标冲突时不交付。界面使用实际文件清单计数。[模拟回归](../tests/test_output_gerber.py)覆盖普通与自定义后缀、分组、缺件和网络检测，真实 E105 命名和写回仍待验收。
+6. 按前缀、层名和生效后缀逐层核对，忽略大小写。若 Genesis 省略涨缩标记前的一个空格，仅在本批临时目录内恢复预览名，例如将 `gtlX-2.0Y-5.0.gbr` 恢复为 `gtl X-2.0Y-5.0.gbr`。若无空格写法与另一层文件名冲突，导出前即停止。两种写法同时出现、涨缩值不符、缺件、多件、空文件或不可读时均不交付。
+7. 界面使用实际文件清单计数。[模拟回归](../tests/test_output_gerber.py)覆盖普通与自定义后缀、分组、三层涨缩直出与分拣、命名冲突、缺件和网络检测。真实 E105 命名和写回仍待验收。
 
 ---
 

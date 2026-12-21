@@ -211,7 +211,10 @@ class OutputGerberTests(unittest.TestCase):
 
         self.client.com.side_effect = reply
         for files in ({}, {"JOBX-cb.gbr": b"x"}, {"JOBX-cb.gbr": b"", "JOBX-gto X-2.0Y-5.0.gbr": b"x"},
-                      {"JOBX-cb.gbr": b"x", "JOBX-gto.gbr": b"wrong scale"}):
+                      {"JOBX-cb.gbr": b"x", "JOBX-gto.gbr": b"wrong scale"},
+                      {"JOBX-cb.gbr": b"x", "JOBX-gtoX-2.0Y-4.0.gbr": b"wrong scale"},
+                      {"JOBX-cb.gbr": b"x", "JOBX-gtoX-2.0Y-5.0.gbr": b""},
+                      {"JOBX-cb.gbr": b"x", "JOBX-gto X-2.0Y-5.0.gbr": b"a", "JOBX-gtoX-2.0Y-5.0.gbr": b"b"}):
             with self.subTest(files=files):
                 self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}]
                 result = self.service.run(self.request)
@@ -306,6 +309,40 @@ class OutputGerberTests(unittest.TestCase):
                          ["gtl", "gbl"])
         self.assertEqual(next(item.kwargs["suffix"] for item in commands if item.args[0] == "output"),
                          " X+0.0Y+2.0.gbr")
+
+    def test_genesis_trims_scale_separator_for_three_layers(self):
+        job = "2S43512A0-S"
+        names = ("ct", "gtl", "gto")
+        request = replace(self.request, job=job, prefix=job + "-", layers=tuple(
+            GerberLayerOption(name, x_scale=0.9998, y_scale=0.9995) for name in names
+        ))
+
+        def response(command, **params):
+            if command == "output":
+                for name in names:
+                    filename = f"2s43512a0-s-{name}x-2.0y-5.0.gbr"
+                    (Path(params["dir_path"]) / filename).write_bytes(name.encode())
+            return "0", "mm" if command == "get_units" else ""
+
+        self.client.com.side_effect = response
+        for auto_sort in (False, True):
+            with self.subTest(auto_sort=auto_sort):
+                self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": list(names)}, {}, {}]
+                result = self.service.run(replace(request, auto_sort=auto_sort))
+                self.assertTrue(result.ok, result.message)
+                expected = tuple(f"{job}-{name} X-2.0Y-5.0.gbr" for name in names)
+                self.assertEqual(result.exported_files, expected)
+                folder = self.target / "A0" / "飞针资料" / "生产稿" if auto_sort else self.target
+                self.assertEqual(sorted(path.name for path in folder.iterdir()), list(expected))
+                for name, filename in zip(names, expected):
+                    self.assertEqual((folder / filename).read_bytes(), name.encode())
+
+    def test_compact_scale_name_cannot_collide_with_unscaled_layer(self):
+        layers = (self.request.layers[0], GerberLayerOption("gtox-2.0y-5.0"))
+        result = self.service.run(replace(self.request, layers=layers))
+        self.assertFalse(result.ok)
+        self.assertIn("冲突", result.message)
+        self.assertFalse(self.transport.mock_calls)
 
     def test_suffix_uses_default_when_blank_and_tracks_custom_extension(self):
         self.client.do_info.side_effect = [{"gSTEPS_LIST": ["pnl"]}, {"gROWname": ["gto", "cb"]}, {}, {}] * 2
