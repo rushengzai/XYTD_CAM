@@ -62,6 +62,8 @@ ui = (
     'drill_widgets', 'drill_big_small_window', 'drill_resize_window', 'drill_analysis_window',
     'line_check_window', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
+    'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls',
+    'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'copper_script_window', 'char_edit_window',
 )
 modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',

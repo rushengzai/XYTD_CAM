@@ -2,7 +2,7 @@
 from dataclasses import replace
 from unittest.mock import patch
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QFileDialog
 
@@ -13,7 +13,7 @@ from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.makedwg_rules_dialog import LayerRulesDialog, _ChooseRows
 from xytd_cam.ui.makedwg_window import MakeDwgWindow, MakeDwgLayoutPreviewDialog
 from xytd_cam.ui.preview import _PreviewMockService
-from xytd_cam.ui.tokens import get_active_theme
+from xytd_cam.ui.tokens import COLORS, get_active_theme
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
@@ -35,6 +35,24 @@ class RuleWindowTests(RuleCase):
         widget.deleteLater()
         from PyQt5.QtCore import QEvent
         self.app.sendPostedEvents(widget, QEvent.DeferredDelete)
+
+    def test_rules_button_has_no_lingering_border_after_modal_click(self):
+        def accept_dialog(dialog):
+            QTimer.singleShot(0, dialog.accept)
+            return dialog.exec_()
+
+        self.win.show()
+        self.win.activateWindow()
+        self.app.processEvents()
+        button = self.win.btn_rules
+        with patch.object(LayerRulesDialog, "show_modal", accept_dialog):
+            QTest.mouseClick(button, Qt.LeftButton)
+        self.win.activateWindow()
+        QTest.mouseMove(self.win.search_input)
+        self.app.processEvents()
+        self.assertTrue(button.hasFocus())
+        image = button.grab().toImage()
+        self.assertEqual(image.pixelColor(image.width() // 2, 0).name(), COLORS.border_strong.lower())
 
     def test_narrow_themes_order_and_auto_names(self):
         manager = get_theme_manager()

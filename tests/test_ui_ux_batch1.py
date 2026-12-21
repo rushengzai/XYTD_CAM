@@ -10,7 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import QPoint, QPointF, Qt
 from PyQt5.QtGui import QWheelEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QScrollArea, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import (
+    QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
 
 from xytd_cam.ui.base_dialog import (
     AnimatedSwitch,
@@ -26,7 +28,7 @@ from xytd_cam.ui.base_dialog import (
 )
 from xytd_cam.ui.drill_widgets import DrillLayerCheckBox
 from xytd_cam.ui.export_widgets import OutputDirCard
-from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, build_app_stylesheet
+from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT, build_app_stylesheet, get_theme_colors
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
@@ -99,6 +101,67 @@ class UiUxBatch1Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = ensure_qt_app()
+
+    def test_button_focus_border_only_for_tab_navigation(self) -> None:
+        panel = QWidget()
+        self.addCleanup(panel.close)
+        layout = QVBoxLayout(panel)
+        edit = QLineEdit(panel)
+        normal = QPushButton("关闭", panel)
+        primary = QPushButton("执行", panel)
+        clicks = []
+        normal.clicked.connect(clicks.append)
+        primary.setProperty("variant", "primary")
+        for control in (edit, normal, primary):
+            layout.addWidget(control)
+        panel.show()
+        panel.activateWindow()
+        self.app.processEvents()
+
+        def border(button):
+            image = button.grab().toImage()
+            return image.pixelColor(image.width() // 2, 0).name()
+
+        for theme in (THEME_LIGHT, THEME_DARK):
+            with self.subTest(theme=theme):
+                panel.setStyleSheet(build_app_stylesheet(1.0, theme=theme))
+                colors = get_theme_colors(theme)
+                edit.setFocus()
+                QTest.mouseMove(edit)
+                self.app.processEvents()
+                normal.setFocus()
+                self.assertEqual(border(normal), colors.border_strong.lower())
+                QTest.mouseMove(normal)
+                self.app.processEvents()
+                self.assertEqual(border(normal), colors.brand_primary.lower())
+                QTest.mouseMove(edit)
+                edit.setFocus()
+                QTest.keyClick(edit, Qt.Key_Tab)
+                self.assertTrue(normal.hasFocus())
+                self.assertEqual(border(normal), colors.brand_primary.lower())
+                clicks.clear()
+                QTest.keyClick(normal, Qt.Key_Space)
+                self.assertEqual(len(clicks), 1)
+                self.assertEqual(border(normal), colors.brand_primary.lower())
+                QTest.keyClick(normal, Qt.Key_Tab)
+                self.assertTrue(primary.hasFocus())
+                self.assertEqual(border(primary), colors.text_primary.lower())
+                QTest.keyClick(primary, Qt.Key_Tab, Qt.ShiftModifier)
+                self.assertTrue(normal.hasFocus())
+                self.assertEqual(border(normal), colors.brand_primary.lower())
+                # 鼠标点击已持有键盘焦点的按钮时，Qt 不会再发送 FocusIn。
+                for button, expected in ((normal, colors.border_strong), (primary, colors.brand_primary)):
+                    QTest.mouseClick(button, Qt.LeftButton)
+                    QTest.mouseMove(edit)
+                    self.app.processEvents()
+                    self.assertTrue(button.hasFocus())
+                    self.assertEqual(border(button), expected.lower())
+                # 工作期间禁用当前按钮也会触发 Qt.TabFocusReason，但没有按 Tab。
+                QTest.mouseClick(normal, Qt.LeftButton)
+                normal.setEnabled(False)
+                self.assertTrue(primary.hasFocus())
+                self.assertEqual(border(primary), colors.brand_primary.lower())
+                normal.setEnabled(True)
 
     def test_enter_in_inputs_does_not_trigger_primary_and_escape_steps_back(self) -> None:
         dlg = _SampleToolDialog()
