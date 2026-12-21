@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt5.QtCore import Qt
+from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QMessageBox
 
 from xytd_cam.ui.base_dialog import StatusBanner
@@ -85,6 +87,41 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
             with self.subTest(file=rel):
                 src = (_REPO_ROOT / rel).read_text(encoding="utf-8")
                 self.assertNotIn("QMessageBox", src)
+
+    def test_export_layer_checkmark_tracks_selection_and_inline_options(self) -> None:
+        layers = (LayerMeta("ct", "board", "solder_mask", "top"), LayerMeta("gtl", "board", "signal", "top"))
+        for window, context in ((OutputDxfWindow, OutputDxfContext), (OutputGerberWindow, OutputGerberContext)):
+            with self.subTest(window=window.__name__), patch(
+                "xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True
+            ):
+                win = self._track(window(Mock(), context("job1", "edit", ("edit",), layers, "", "JOB1-")))
+                win.show()
+                self.app.processEvents()
+                row = win._rows["ct"]
+
+                def check_selection(selected):
+                    self.assertEqual(win.count_label.text(), f"已选 {len(selected)} / 2")
+                    self.assertEqual({opt.name for opt in win.get_selected_options()}, selected)
+                    for name, item in win._rows.items():
+                        self.assertEqual(item.is_checked(), name in selected)
+                        self.assertEqual(item._check_progress, float(name in selected), name)
+
+                QTest.mouseClick(row, Qt.LeftButton)
+                check_selection({"ct"})
+                row._mirror_btn.click()
+                self.assertEqual(row._mirror_btn.text(), "镜像")
+                if window is OutputGerberWindow:
+                    row._polarity_btn.click()
+                    self.assertEqual(row._polarity_btn.text(), "负片")
+                check_selection({"ct"})
+                QTest.mouseClick(row, Qt.LeftButton)
+                check_selection(set())
+                win._select_board_layers()
+                check_selection({"ct", "gtl"})
+                win._select_mask_layers()
+                check_selection({"ct"})
+                win._clear_selection()
+                check_selection(set())
 
     def test_output_gerber_inline_validation_and_scale_badge_chip_tone(self) -> None:
         svc = Mock()

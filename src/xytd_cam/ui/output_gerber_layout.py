@@ -99,10 +99,12 @@ class _GerberLayerRow(LayerSelectRow):
             self._on_unpin_scale(self.layer.name)
 
     def set_state(self, checked: bool, option: GerberLayerOption, has_custom_scale: bool) -> None:
-        self._checked = checked
         self._option = option
         self._has_custom_scale = has_custom_scale
-        self._refresh()
+        if self.is_checked() != checked:
+            self.set_checked(checked)
+        else:
+            self._refresh()
 
     def _refresh(self) -> None:
         if self._has_custom_scale:

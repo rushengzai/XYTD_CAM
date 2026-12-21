@@ -47,9 +47,11 @@ class _DxfLayerRow(LayerSelectRow):
         self._refresh()
 
     def set_state(self, checked: bool, mirror: bool) -> None:
-        self._checked = checked
         self._mirror = mirror
-        self._refresh()
+        if self.is_checked() != checked:
+            self.set_checked(checked)
+        else:
+            self._refresh()
 
     def _refresh(self) -> None:
         self._mirror_btn.setText("镜像" if self._mirror else "正向")
