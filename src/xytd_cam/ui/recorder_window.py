@@ -35,7 +35,7 @@ from .contracts import (
     RecorderSnapshot,
 )
 from .tokens import COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
-from .window_utils import ensure_qt_app, load_logo_pixmap, set_window_topmost
+from .window_utils import ensure_qt_app, load_logo_pixmap
 
 __all__ = [
     "RecorderContext",
@@ -134,14 +134,6 @@ class RecorderWindow(BaseToolDialog):
         self.state_badge = QLabel("待开始", card)
         self.state_badge.setProperty("badge", "neutral")
         layout.addWidget(self.state_badge, 0, Qt.AlignVCenter)
-
-        self.btn_pin = QPushButton("置顶", card)
-        self.btn_pin.setProperty("variant", "pin")
-        self.btn_pin.setCheckable(True)
-        self.btn_pin.setChecked(False)
-        self.btn_pin.setToolTip("录制期间建议保持置顶，方便随时暂停或记备注")
-        self.btn_pin.toggled.connect(self._on_toggle_pin)
-        layout.addWidget(self.btn_pin, 0, Qt.AlignVCenter)
         return card
 
     def _build_info_card(self) -> QFrame:
@@ -344,8 +336,8 @@ class RecorderWindow(BaseToolDialog):
         if self._last_snapshot.recording:
             self.state_badge.setStyleSheet(
                 f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: 1px solid {COLORS.status_danger_border}; border-radius: {RADII.badge}px;"
-                f"padding: 3px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"border: none; border-radius: {RADII.badge}px;"
+                f"padding: 3px 9px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
                 f"font-size: {FONTS.small_size}px; font-weight: 700;"
             )
         else:
@@ -354,7 +346,7 @@ class RecorderWindow(BaseToolDialog):
 
     def _refresh_recent_box_style(self) -> None:
         self.recent_box.setStyleSheet(
-            f"background-color: {COLORS.bg_canvas}; border: 1px solid {COLORS.border};"
+            f"background-color: {COLORS.bg_canvas}; border: none;"
             f"border-radius: {RADII.control}px; padding: 8px 10px;"
             f"font-family: '{FONTS.mono}', '{FONTS.ui}'; font-size: {FONTS.small_size}px;"
             f"color: {COLORS.text_secondary};"
@@ -486,9 +478,6 @@ class RecorderWindow(BaseToolDialog):
         self._idle_monitor_message = (
             "点击「开始录制」后，切到 Genesis 正常操作一遍（手工点击或运行老脚本均可），结束后点「停止并打包」。"
         )
-        if not self._pinned:
-            self.btn_pin.setChecked(True)
-            set_window_topmost(self, True)
         self._poll_timer.start()
         self.status_label.setText("录制中，请在 Genesis 演示操作")
         self._refresh_recording_ui(RecorderSnapshot(recording=True))

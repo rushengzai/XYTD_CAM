@@ -636,8 +636,8 @@ class OutputGerberWindow(BaseToolDialog):
             self.scale_preview_label.setText(suffix)
             self.scale_preview_label.setStyleSheet(
                 f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
-                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.badge}px;"
-                f"padding: 2px 7px; font-size: {FONTS.small_size}px;"
+                f"border: none; border-radius: {RADII.badge}px;"
+                f"padding: 3px 8px; font-size: {FONTS.small_size}px;"
                 f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
             )
         else:

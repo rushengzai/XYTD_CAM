@@ -205,16 +205,16 @@ class GoldAreaWindow(BaseToolDialog):
             label.setText(f"● {side_name} · 已计入")
             label.setStyleSheet(
                 f"background-color: {COLORS.status_success_bg}; color: {COLORS.status_success_fg};"
-                f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.badge}px;"
-                f"padding: 2px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"border: none; border-radius: {RADII.badge}px;"
+                f"padding: 3px 9px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
                 f"font-size: {FONTS.small_size}px; font-weight: 600;"
             )
         else:
             label.setText(f"○ {side_name} · 未检出")
             label.setStyleSheet(
                 f"background-color: {COLORS.bg_subtle}; color: {COLORS.text_muted};"
-                f"border: 1px solid {COLORS.border}; border-radius: {RADII.badge}px;"
-                f"padding: 2px 8px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
+                f"border: none; border-radius: {RADII.badge}px;"
+                f"padding: 3px 9px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
                 f"font-size: {FONTS.small_size}px; font-weight: 500;"
             )
 

@@ -749,10 +749,10 @@ class AlignFrameWindow(BaseToolDialog):
 
         active = self._want_spec()
         if self._spec_group_box is not None:
-            border_c = COLORS.border_brand if active else COLORS.border
+            bg_c = COLORS.bg_selected if active else COLORS.bg_canvas
             self._spec_group_box.setStyleSheet(
-                f"QFrame#specGroupBox {{ background-color: {COLORS.bg_canvas};"
-                f"border: 1px solid {border_c}; border-radius: {RADII.control}px; }}"
+                f"QFrame#specGroupBox {{ background-color: {bg_c};"
+                f"border: none; border-radius: {RADII.control}px; }}"
             )
 
         if self._spec_divider is not None:

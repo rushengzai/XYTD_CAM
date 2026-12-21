@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sys
 import threading
@@ -10,8 +11,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QObject, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter, QPen
+from PyQt5.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QComboBox,
@@ -35,11 +36,11 @@ from .export_widgets import open_in_explorer
 from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
 from .window_utils import (
+    apply_win10_window_chrome,
     bring_to_front,
     install_smooth_scroll,
     load_logo_pixmap,
     render_vector_pixmap,
-    set_window_topmost,
 )
 
 LAYER_NAME_BADGES = {
@@ -154,7 +155,7 @@ class _ErrorDialog(QDialog):
         icon_lbl.setAlignment(Qt.AlignCenter)
         icon_lbl.setStyleSheet(
             f"background-color: {COLORS.status_danger_bg};"
-            f"border: 1px solid {COLORS.status_danger_border}; border-radius: 16px;"
+            "border: none; border-radius: 16px;"
         )
         icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
         card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
@@ -206,6 +207,10 @@ class _ErrorDialog(QDialog):
         log_dir = resolve_log_dir()
         os.makedirs(log_dir, exist_ok=True)
         open_in_explorer(log_dir)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        apply_win10_window_chrome(self)
 
 
 def build_error_dialog(parent: Optional[QWidget], title: str, message: str) -> _ErrorDialog:
@@ -309,27 +314,51 @@ def make_scale_spin(
 
 
 class StatusBanner(QFrame):
-    """自绘状态提示横幅（支持 info/warn/danger/success，实时响应双主题）。"""
+    """自绘无框状态提示横幅（支持 info/warn/danger/success，展示带轻弹展开动效，实时响应双主题）。"""
 
     def __init__(self, parent: Optional[QWidget] = None, text: str = "", level: str = "info") -> None:
         super().__init__(parent)
         self.setObjectName("statusBanner")
         self.level = level or "info"
+        self._reveal = 1.0
+        self._reveal_anim = QVariantAnimation(self)
+        self._reveal_anim.setDuration(190)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(0.95)
+        self._reveal_anim.setEasingCurve(curve)
+        self._reveal_anim.valueChanged.connect(self._on_reveal_step)
+
         self.label = QLabel(text, self)
         self.label.setWordWrap(True)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setContentsMargins(SPACING.md + 2, SPACING.sm, SPACING.md, SPACING.sm)
         layout.addWidget(self.label, 1)
         self.refresh()
         get_theme_manager().theme_changed.connect(self.refresh)
         if not text:
             self.hide()
 
+    def _on_reveal_step(self, value: object) -> None:
+        self._reveal = float(value)
+        self.update()
+
     def set_banner(self, level: str, text: str) -> None:
+        was_visible = self.isVisible()
         self.level = level or "info"
         self.label.setText(text)
         self.refresh()
-        self.setVisible(bool(text))
+        should_show = bool(text)
+        self.setVisible(should_show)
+        if should_show and not was_visible and self.parentWidget() is not None and self.parentWidget().isVisible():
+            self._reveal_anim.stop()
+            self._reveal = 0.0
+            self._reveal_anim.setStartValue(0.0)
+            self._reveal_anim.setEndValue(1.0)
+            self._reveal_anim.start()
+        else:
+            self._reveal_anim.stop()
+            self._reveal = 1.0
+            self.update()
 
     def refresh(self, *_args) -> None:
         fg = getattr(COLORS, f"status_{self.level}_fg", COLORS.status_info_fg)
@@ -343,20 +372,21 @@ class StatusBanner(QFrame):
         tone = f"status_{self.level}"
         bg = getattr(COLORS, f"{tone}_bg", COLORS.status_info_bg)
         fg = getattr(COLORS, f"{tone}_fg", COLORS.status_info_fg)
-        border = getattr(COLORS, f"{tone}_border", COLORS.status_info_border)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(QPen(QColor(border), 1.0))
+        w, h = float(self.width()), float(self.height())
+        t = max(0.0, min(1.08, self._reveal))
+        painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(bg))
         painter.drawRoundedRect(
-            QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0),
+            QRectF(0.0, 0.0, w, h),
             float(RADII.control),
             float(RADII.control),
         )
-        painter.setPen(Qt.NoPen)
+        bar_h = max(4.0, (h - 8.0) * min(1.0, t))
         painter.setBrush(QColor(fg))
         painter.drawRoundedRect(
-            QRectF(0.5, 1.5, float(SPACING.xs), max(2.0, self.height() - 3.0)),
+            QRectF(3.0, (h - bar_h) / 2.0, float(SPACING.xs), bar_h),
             2.0,
             2.0,
         )
@@ -487,7 +517,7 @@ class LayerSelectCard(QFrame):
 
 
 class LayerSelectRow(QFrame):
-    """共享自绘选层行：像素还原圆角底色、左侧松绿竖条与 18x18 复选框，消除悬停/换肤局部 QSS 重排。"""
+    """共享自绘选层行：悬停稳不抖动，点击复选框带微缩轻弹与对勾一笔画渐绘。"""
 
     def __init__(
         self,
@@ -502,9 +532,22 @@ class LayerSelectRow(QFrame):
         self._on_click = on_click
         self._checked = bool(checked)
         self._hovered = False
+        self._pressed = False
+        self._check_progress = 1.0 if self._checked else 0.0
+        self._pop_t = 0.0
         self.setObjectName(object_name)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setMinimumHeight(32)
+
+        self._check_anim = QVariantAnimation(self)
+        self._check_anim.setDuration(190)
+        self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._check_anim.valueChanged.connect(self._on_check_step)
+
+        self._pop_anim = QVariantAnimation(self)
+        self._pop_anim.setDuration(220)
+        self._pop_anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._pop_anim.valueChanged.connect(self._on_pop_step)
 
         row = QHBoxLayout(self)
         # 8px 左边距 + 3px 指示条 + 8px 间距 + 18px 复选框 + 8px 间距 = 45px，与原 QSS 行几何一致
@@ -515,10 +558,32 @@ class LayerSelectRow(QFrame):
         self._name_label.setProperty("role", "mono")
         row.addWidget(self._name_label, 1)
 
+    def _on_check_step(self, value: object) -> None:
+        self._check_progress = float(value)
+        self.update()
+
+    def _on_pop_step(self, value: object) -> None:
+        self._pop_t = float(value)
+        self.update()
+
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
         if self._checked != checked:
             self._checked = checked
+            target = 1.0 if checked else 0.0
+            self._check_anim.stop()
+            if self.isVisible():
+                self._check_anim.setStartValue(self._check_progress)
+                self._check_anim.setEndValue(target)
+                self._check_anim.start()
+                if checked:
+                    self._pop_anim.stop()
+                    self._pop_anim.setStartValue(0.0)
+                    self._pop_anim.setEndValue(1.0)
+                    self._pop_anim.start()
+            else:
+                self._check_progress = target
+                self._pop_t = 0.0
             self._refresh()
 
     def is_checked(self) -> bool:
@@ -531,7 +596,9 @@ class LayerSelectRow(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         h = float(self.height())
-        if self._checked or self._hovered:
+        t = max(0.0, min(1.0, self._check_progress))
+
+        if self._checked or self._hovered or t > 0.01:
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(COLORS.bg_selected if self._checked else COLORS.bg_hover))
             painter.drawRoundedRect(
@@ -539,18 +606,46 @@ class LayerSelectRow(QFrame):
                 float(RADII.badge),
                 float(RADII.badge),
             )
-            painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.border_brand))
-            bar_h = min(20.0, max(12.0, h - 10.0))
-            painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+            full_h = min(20.0, max(12.0, h - 10.0))
+            bar_h = max(10.0, full_h * (0.62 + 0.38 * t)) if (self._hovered or t > 0.01) else 0.0
+            if bar_h > 0.5:
+                painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.border_brand))
+                painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
 
-        box_y = (h - 18.0) / 2.0
-        box = QRectF(19.5, box_y + 0.5, 17.0, 17.0)
+        scale = 0.88 if self._pressed else (1.0 + 0.14 * math.sin(math.pi * self._pop_t) if self._pop_t > 0.0 else 1.0)
+        cx = 28.0
+        cy = h / 2.0
+        side = 17.0 * scale
+        box = QRectF(cx - side / 2.0, cy - side / 2.0, side, side)
+
+        # 实体键帽微底厚
+        ledge = QRectF(box.x(), box.y() + 1.5, box.width(), box.height())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(COLORS.brand_ledge if self._checked else COLORS.key_ledge))
+        painter.drawRoundedRect(ledge, float(RADII.badge), float(RADII.badge))
+
         painter.setPen(QPen(QColor(COLORS.brand_primary if self._checked else COLORS.border_strong), 1.0))
         painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.bg_surface))
         painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
-        if self._checked:
-            check_pix = render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2)
-            painter.drawPixmap(int(round(19.0 + 3.0)), int(round(box_y + 3.0)), check_pix)
+
+        if t > 0.02:
+            # 一笔画渐绘对勾（两段折线按进度插值，零位图闪烁）
+            p0 = QPointF(box.x() + box.width() * 0.24, box.y() + box.height() * 0.53)
+            p1 = QPointF(box.x() + box.width() * 0.43, box.y() + box.height() * 0.72)
+            p2 = QPointF(box.x() + box.width() * 0.77, box.y() + box.height() * 0.31)
+            path = QPainterPath(p0)
+            split = 0.38
+            if t <= split:
+                u = t / split
+                path.lineTo(QPointF(p0.x() + (p1.x() - p0.x()) * u, p0.y() + (p1.y() - p0.y()) * u))
+            else:
+                u = (t - split) / (1.0 - split)
+                path.lineTo(p1)
+                path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u))
+            pen = QPen(QColor("#FFFFFF"), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(path)
         painter.end()
 
     def enterEvent(self, event) -> None:
@@ -560,19 +655,28 @@ class LayerSelectRow(QFrame):
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._pressed = False
         self.update()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
+            self._pressed = True
+            self.update()
             self._on_click(self.name)
             event.accept()
             return
         super().mousePressEvent(event)
 
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pressed:
+            self._pressed = False
+            self.update()
+        super().mouseReleaseEvent(event)
+
 
 class AnimatedSwitch(QWidget):
-    """抗锯齿自绘滑块开关（140ms 平滑过渡，Win7/Win10/Win11 一致渲染）。"""
+    """抗锯齿自绘弹性滑块开关（OutBack 轻过冲 + Squash & Stretch 圆球微拉伸）。"""
 
     toggled = pyqtSignal(bool)
 
@@ -580,13 +684,22 @@ class AnimatedSwitch(QWidget):
         super().__init__(parent)
         self._checked = bool(checked)
         self._hovered = False
+        self._pressed = False
         self._pos = 1.0 if self._checked else 0.0
-        self.setFixedSize(38, 22)
+        self.setFixedSize(40, 22)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(140)
-        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.setDuration(185)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(1.05)
+        self._anim.setEasingCurve(curve)
         self._anim.valueChanged.connect(self._on_anim_value)
+
+    def set_pressed(self, pressed: bool) -> None:
+        pressed = bool(pressed)
+        if self._pressed != pressed:
+            self._pressed = pressed
+            self.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -595,8 +708,21 @@ class AnimatedSwitch(QWidget):
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._pressed = False
         self.update()
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self._pressed = True
+            self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pressed:
+            self._pressed = False
+            self.update()
+        super().mouseReleaseEvent(event)
 
     def _on_anim_value(self, value: object) -> None:
         self._pos = float(value)
@@ -633,26 +759,36 @@ class AnimatedSwitch(QWidget):
         )
         off_c = QColor(off_color)
         on_c = QColor(on_color)
-        t = max(0.0, min(1.0, self._pos))
+        t_color = max(0.0, min(1.0, self._pos))
         track = QColor(
-            int(off_c.red() + (on_c.red() - off_c.red()) * t),
-            int(off_c.green() + (on_c.green() - off_c.green()) * t),
-            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
+            int(off_c.red() + (on_c.red() - off_c.red()) * t_color),
+            int(off_c.green() + (on_c.green() - off_c.green()) * t_color),
+            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t_color),
         )
         painter.setPen(Qt.NoPen)
         painter.setBrush(track)
         painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
 
-        knob_d = h - 6.0
-        knob_x = 3.0 + (w - h) * t
-        painter.setPen(QPen(QColor(0, 0, 0, 38), 0.8))
+        # 卡通微拉伸（按住时或滑动中段圆球横向轻微拉长）
+        knob_h = h - 6.0
+        motion_stretch = 3.2 * math.sin(math.pi * t_color) if 0.02 < t_color < 0.98 else 0.0
+        press_stretch = 3.5 if (self._pressed and self.isEnabled()) else 0.0
+        knob_w = knob_h + max(motion_stretch, press_stretch)
+        travel = max(0.0, (w - 6.0) - knob_w)
+        pos_clamped = max(-0.06, min(1.06, self._pos))
+        knob_x = max(2.2, min(w - 2.2 - knob_w, 3.0 + travel * pos_clamped))
+
+        # 柔底影 + 纯净滑块球体
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 32))
+        painter.drawRoundedRect(QRectF(knob_x, 4.0, knob_w, knob_h), knob_h / 2.0, knob_h / 2.0)
         painter.setBrush(QColor(COLORS.switch_knob))
-        painter.drawEllipse(QRectF(knob_x, 3.0, knob_d, knob_d))
+        painter.drawRoundedRect(QRectF(knob_x, 3.0, knob_w, knob_h), knob_h / 2.0, knob_h / 2.0)
         painter.end()
 
 
 class SegmentedControl(QFrame):
-    """分段胶囊切换器（带 140ms OutCubic 可打断平滑滑块，首次渲染无入场动画）。"""
+    """分段胶囊切换器（无外框柔槽 + OutBack 弹性滑行实体滑块，首次渲染无入场动画）。"""
 
     changed = pyqtSignal(object)
 
@@ -671,8 +807,10 @@ class SegmentedControl(QFrame):
         self._pill_initialized = False
 
         self._slide_anim = QVariantAnimation(self)
-        self._slide_anim.setDuration(140)
-        self._slide_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide_anim.setDuration(190)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(0.85)
+        self._slide_anim.setEasingCurve(curve)
         self._slide_anim.valueChanged.connect(self._on_slide_step)
 
         layout = QHBoxLayout(self)
@@ -738,10 +876,13 @@ class SegmentedControl(QFrame):
             self._pill_initialized = True
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        rect = QRectF(self._pill_x + 0.5, target.y() + 0.5, max(0.0, self._pill_w - 1.0), max(0.0, target.height() - 1.0))
-        border_c = COLORS.border_brand if self.isEnabled() else COLORS.border
+        x = max(2.0, min(float(self.width()) - max(0.0, self._pill_w) - 2.0, self._pill_x))
+        rect = QRectF(x, target.y(), max(0.0, self._pill_w), max(0.0, target.height() - 1.5))
         bg_c = COLORS.bg_surface if self.isEnabled() else COLORS.bg_canvas
-        painter.setPen(QPen(QColor(border_c), 1.0))
+        painter.setPen(Qt.NoPen)
+        if self.isEnabled():
+            painter.setBrush(QColor(COLORS.key_ledge))
+            painter.drawRoundedRect(QRectF(rect.x(), rect.y() + 1.5, rect.width(), rect.height()), 7.0, 7.0)
         painter.setBrush(QColor(bg_c))
         painter.drawRoundedRect(rect, 7.0, 7.0)
         painter.end()
@@ -884,25 +1025,23 @@ class ToggleOptionRow(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         if not self._enabled:
-            bg, border, pen_w = COLORS.bg_canvas, COLORS.border, 1.0
-        elif self.hasFocus():
-            bg = COLORS.bg_selected if self._checked else COLORS.bg_canvas
-            border, pen_w = COLORS.brand_primary, 2.0
+            bg = COLORS.bg_canvas
         elif self._checked:
             bg = COLORS.bg_selected
-            border = COLORS.brand_primary if self._hovered else COLORS.border_brand
-            pen_w = 1.0
         elif self._hovered:
-            bg, border, pen_w = COLORS.bg_hover, COLORS.border_strong, 1.0
+            bg = COLORS.bg_hover
         else:
-            bg, border, pen_w = COLORS.bg_canvas, COLORS.border, 1.0
-        painter.setPen(QPen(QColor(border), pen_w))
+            bg = COLORS.bg_canvas
+
+        if self.hasFocus() and self._enabled:
+            pen_w = 2.0
+            painter.setPen(QPen(QColor(COLORS.brand_primary), pen_w))
+            rect = QRectF(pen_w / 2.0, pen_w / 2.0, self.width() - pen_w, self.height() - pen_w)
+        else:
+            painter.setPen(Qt.NoPen)
+            rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
         painter.setBrush(QColor(bg))
-        painter.drawRoundedRect(
-            QRectF(pen_w / 2.0, pen_w / 2.0, self.width() - pen_w, self.height() - pen_w),
-            float(RADII.control),
-            float(RADII.control),
-        )
+        painter.drawRoundedRect(rect, float(RADII.control), float(RADII.control))
         painter.end()
 
     def _trigger_toggle(self) -> None:
@@ -921,6 +1060,7 @@ class ToggleOptionRow(QFrame):
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._switch.set_pressed(False)
         self.update()
         super().leaveEvent(event)
 
@@ -933,10 +1073,15 @@ class ToggleOptionRow(QFrame):
 
     def mousePressEvent(self, event) -> None:
         if self._enabled and event.button() == Qt.LeftButton:
+            self._switch.set_pressed(True)
             self._trigger_toggle()
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._switch.set_pressed(False)
+        super().mouseReleaseEvent(event)
 
 
 def tool_progress(service: Any, progress: Optional[dict]) -> dict:
@@ -957,7 +1102,7 @@ class _AsyncTaskBridge(QObject):
 
 
 class BaseToolDialog(QDialog):
-    """统一子功能对话框基类：非模态多窗体、异步任务桥、顶栏/底栏/成功横幅、置顶与快捷键。"""
+    """统一子功能对话框基类：非模态多窗体、异步任务桥、顶栏/底栏/成功横幅与快捷键。"""
 
     window_closed = pyqtSignal()
 
@@ -1149,6 +1294,7 @@ class BaseToolDialog(QDialog):
     def _on_theme_changed(self, theme: str) -> None:
         if self._closed:
             return
+        apply_win10_window_chrome(self)
         if hasattr(self, "result_card") and hasattr(self, "result_text"):
             self._refresh_result_banner_style()
         self.on_theme_changed(theme)
@@ -1160,7 +1306,7 @@ class BaseToolDialog(QDialog):
     def _refresh_result_banner_style(self) -> None:
         self.result_card.setStyleSheet(
             f"background-color: {COLORS.status_success_bg};"
-            f"border: 1px solid {COLORS.status_success_border}; border-radius: {RADII.control}px;"
+            f"border: none; border-left: 4px solid {COLORS.status_success_fg}; border-radius: {RADII.control}px;"
         )
         self.result_text.setStyleSheet(
             f"color: {COLORS.status_success_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
@@ -1240,13 +1386,6 @@ class BaseToolDialog(QDialog):
             self.btn_refresh.clicked.connect(on_refresh)
             layout.addWidget(self.btn_refresh, 0, Qt.AlignVCenter)
 
-        self.btn_pin = QPushButton("置顶", card)
-        self.btn_pin.setProperty("variant", "pin")
-        self.btn_pin.setCheckable(True)
-        self.btn_pin.setChecked(False)
-        self.btn_pin.setToolTip("开启后窗口保持在 Genesis 上方")
-        self.btn_pin.toggled.connect(self._on_toggle_pin)
-        layout.addWidget(self.btn_pin, 0, Qt.AlignVCenter)
         return card, step_combo
 
     def update_header_job(self, job: str) -> None:
@@ -1397,10 +1536,6 @@ class BaseToolDialog(QDialog):
             y = geo.y() + max(0, (geo.height() - self.height()) // 2)
             self.move(x, y)
 
-    def _on_toggle_pin(self, checked: bool) -> None:
-        self._pinned = checked
-        set_window_topmost(self, checked)
-
     def _cleanup_on_close(self) -> None:
         if self._closed:
             return
@@ -1437,6 +1572,7 @@ class BaseToolDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        apply_win10_window_chrome(self)
         if not self._brought_once:
             self._brought_once = True
-            QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=self._pinned))
+            QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=False))

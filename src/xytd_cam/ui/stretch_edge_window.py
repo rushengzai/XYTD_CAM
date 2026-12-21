@@ -611,9 +611,16 @@ class StretchEdgeWindow(BaseToolDialog):
 
         self._build_layout()
         self._apply_context(resolved_context)
+        # 按全参数行展开态预估初始高度，避免从 Profile 切到参考图层时整窗与左侧画布被突然撑大
+        self.threshold_row_widget.setVisible(True)
+        self.ref_layer_row.setVisible(True)
+        self.ensurePolished()
+        if self.layout() is not None:
+            self.layout().activate()
+        full_params_h = self.minimumSizeHint().height() + 12
         self._sync_mode_ui()
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(760, 470, min_w=680, min_h=430)
+        self.finalize_window(760, max(510, full_params_h), min_w=680, min_h=max(430, full_params_h))
         # 提示条和参考图层行会动态展开，最小尺寸需随可见内容更新。
         self.layout().setSizeConstraint(QLayout.SetMinimumSize)
 

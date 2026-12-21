@@ -922,7 +922,7 @@ class LineCheckWindow(BaseToolDialog):
             div_color = COLORS.border
             font_px = 30
         card.setStyleSheet(
-            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border};"
+            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: none;"
             f" border-radius: {RADII.control}px; }}"
         )
         title_lbl.setStyleSheet(

@@ -13,11 +13,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterator, Optional
 
-from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox, QWidget
 
-from .tokens import COLORS, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
+from .tokens import COLORS, THEME_DARK, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
 
 _HWND_TOPMOST = wintypes.HWND(-1)
 _HWND_NOTOPMOST = wintypes.HWND(-2)
@@ -26,10 +26,26 @@ _SWP_NOSIZE = 0x0001
 _SWP_SHOWWINDOW = 0x0040
 _SWP_NOACTIVATE = 0x0010
 _SW_RESTORE = 9
+_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+_DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY = 19
+_DWMWA_WINDOW_CORNER_PREFERENCE = 33
+_DWMWCP_ROUND = 2
 
+_dwmapi = None
 if sys.platform == "win32":
     _user32 = ctypes.windll.user32
     _kernel32 = ctypes.windll.kernel32
+    try:
+        _dwmapi = ctypes.windll.dwmapi
+        _dwmapi.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        _dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+    except Exception:
+        _dwmapi = None
     _user32.SetWindowPos.argtypes = [
         wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
         ctypes.c_int, ctypes.c_int, wintypes.UINT,
@@ -335,11 +351,63 @@ def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
     return result
 
 
+def apply_win10_window_chrome(
+    widget: QWidget,
+    *,
+    dark: Optional[bool] = None,
+    rounded: bool = True,
+) -> None:
+    """为 Windows 10/11 顶层窗口同步沉浸式深色标题栏与 Win11 原生圆角（安全静默降级）。"""
+    if sys.platform != "win32" or _dwmapi is None or widget is None:
+        return
+    if not widget.isWindow():
+        return
+    try:
+        hwnd = int(widget.winId())
+    except Exception:
+        return
+    if not hwnd:
+        return
+    is_dark = (get_active_theme() == THEME_DARK) if dark is None else bool(dark)
+    dark_flag = ctypes.c_int(1 if is_dark else 0)
+    try:
+        hr = _dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            wintypes.DWORD(_DWMWA_USE_IMMERSIVE_DARK_MODE),
+            ctypes.byref(dark_flag),
+            wintypes.DWORD(ctypes.sizeof(dark_flag)),
+        )
+        if hr != 0:
+            _dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd),
+                wintypes.DWORD(_DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY),
+                ctypes.byref(dark_flag),
+                wintypes.DWORD(ctypes.sizeof(dark_flag)),
+            )
+    except Exception:
+        pass
+    if rounded and not (widget.windowFlags() & Qt.FramelessWindowHint):
+        pref = ctypes.c_int(_DWMWCP_ROUND)
+        try:
+            _dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd),
+                wintypes.DWORD(_DWMWA_WINDOW_CORNER_PREFERENCE),
+                ctypes.byref(pref),
+                wintypes.DWORD(ctypes.sizeof(pref)),
+            )
+        except Exception:
+            pass
+
+
 def apply_app_theme_stylesheet(app: QApplication, theme: Optional[str] = None) -> str:
-    """按指定主题（或当前活跃主题）即时刷新全局 QApplication 样式表与矢量箭头。"""
+    """按指定主题（或当前活跃主题）即时刷新全局 QApplication 样式表、矢量箭头与 Win10/11 标题栏。"""
     theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
     arrows = ensure_qss_arrow_icons(theme_key)
     app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows, theme=theme_key))
+    is_dark = theme_key == THEME_DARK
+    for top in app.topLevelWidgets():
+        if top.isVisible() or top.testAttribute(Qt.WA_WState_Created):
+            apply_win10_window_chrome(top, dark=is_dark)
     return theme_key
 
 
@@ -540,3 +608,35 @@ def install_smooth_scroll(scroll_area: QAbstractScrollArea, step_px: int = 44) -
     scroll_area.viewport().installEventFilter(filt)
     scroll_area.installEventFilter(filt)
     scroll_area.setProperty("_xytd_smooth_scroll", filt)
+
+
+def shake_widget(widget: QWidget, amplitude: int = 6, duration_ms: int = 300) -> None:
+    """对控件执行可打断的轻量水平弹性防呆微抖动（如空选提醒），结束严格归位。"""
+    if widget is None or not widget.isVisible():
+        return
+    prev = widget.property("_xytd_shake_anim")
+    origin = widget.property("_xytd_shake_origin")
+    if isinstance(prev, QPropertyAnimation):
+        prev.stop()
+        if isinstance(origin, QPoint):
+            widget.move(origin)
+    base = QPoint(widget.pos())
+    widget.setProperty("_xytd_shake_origin", base)
+    amp = max(2, int(amplitude))
+    anim = QPropertyAnimation(widget, b"pos", widget)
+    anim.setDuration(max(120, int(duration_ms)))
+    anim.setEasingCurve(QEasingCurve.InOutSine)
+    anim.setKeyValueAt(0.0, base)
+    anim.setKeyValueAt(0.20, QPoint(base.x() - amp, base.y()))
+    anim.setKeyValueAt(0.45, QPoint(base.x() + int(round(amp * 0.8)), base.y()))
+    anim.setKeyValueAt(0.70, QPoint(base.x() - int(round(amp * 0.45)), base.y()))
+    anim.setKeyValueAt(0.88, QPoint(base.x() + int(round(amp * 0.2)), base.y()))
+    anim.setKeyValueAt(1.0, base)
+
+    def _finish() -> None:
+        widget.move(base)
+        widget.setProperty("_xytd_shake_origin", None)
+
+    anim.finished.connect(_finish)
+    widget.setProperty("_xytd_shake_anim", anim)
+    anim.start()

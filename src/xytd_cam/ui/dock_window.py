@@ -10,8 +10,8 @@ import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QCursor, QFontMetrics
+from PyQt5.QtCore import QEasingCurve, QPoint, QPointF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QFormLayout,
@@ -311,8 +311,192 @@ class StepNamingDialog(BaseToolDialog):
         self.accept()
 
 
+class _ChevronIcon(QWidget):
+    """抗锯齿平滑旋转分组箭头：跟随抽屉进度 t (0=折叠 -90°, 1=展开 0°) 同步旋转。"""
+
+    def __init__(self, expanded: bool = True, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._progress = 1.0 if expanded else 0.0
+        self._hovered = False
+        self.setFixedSize(16, 16)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def set_progress(self, progress: float) -> None:
+        clamped = max(0.0, min(1.0, float(progress)))
+        if clamped != self._progress and (clamped in (0.0, 1.0) or abs(clamped - self._progress) > 1e-4):
+            self._progress = clamped
+            self.update()
+
+    def set_hovered(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if self._hovered != hovered:
+            self._hovered = hovered
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(-90.0 * (1.0 - self._progress))
+        color = QColor(COLORS.brand_fg if self._hovered else COLORS.text_secondary)
+        pen = QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(-3.6, -1.7))
+        path.lineTo(QPointF(0.0, 2.0))
+        path.lineTo(QPointF(3.6, -1.7))
+        painter.drawPath(path)
+        painter.end()
+
+
+class _GroupHeaderButton(QPushButton):
+    """分组标题栏按钮：把悬停状态同步给内部平滑旋转箭头，避免整块跳变。"""
+
+    def __init__(self, chevron: _ChevronIcon, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._chevron = chevron
+
+    def enterEvent(self, event) -> None:
+        self._chevron.set_hovered(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._chevron.set_hovered(False)
+        super().leaveEvent(event)
+
+
+class _CollapsibleSection(QWidget):
+    """零闪烁、零字体挤压的双层原生裁剪抽屉：内层真控件锁死完整高度，外层平滑裁切可见高度。"""
+
+    def __init__(self, parent: Optional[QWidget] = None, on_progress: Optional[Any] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        self._on_progress = on_progress
+        self._expanded = True
+        self._progress = 1.0
+        self._full_h = 0
+        self._content = QWidget(self)
+        self._content.setStyleSheet("background: transparent;")
+        self.content_layout = QVBoxLayout(self._content)
+        # 顶部的 4px 间距收进抽屉内部，折叠到 0px 隐藏时消除外层布局最后一帧 4px 跳变
+        self.content_layout.setContentsMargins(0, 4, 0, 0)
+        self.content_layout.setSpacing(3)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.valueChanged.connect(self._on_anim_step)
+        self._anim.finished.connect(self._on_anim_finished)
+
+    @property
+    def content_widget(self) -> QWidget:
+        return self._content
+
+    def _calc_content_height(self) -> int:
+        self.content_layout.activate()
+        return max(0, int(self._content.sizeHint().height()))
+
+    def _resolve_target_width(self) -> int:
+        if self.width() > 20:
+            return self.width()
+        parent = self.parentWidget()
+        if parent is not None and parent.width() > 20:
+            return max(20, parent.width() - SPACING.sm * 2)
+        return max(180, self._content.sizeHint().width())
+
+    def _lock_inner_geometry(self, full_h: int) -> None:
+        w = self._resolve_target_width()
+        if self._content.width() != w or self._content.height() != full_h or self._content.pos() != QPoint(0, 0):
+            self._content.setGeometry(0, 0, w, full_h)
+
+    def sync_static_state(self, *, expanded: bool) -> None:
+        """立即同步静态展开/折叠高度（用于初始化、搜索过滤与取消动画）。"""
+        self._anim.stop()
+        self._expanded = bool(expanded)
+        self._progress = 1.0 if self._expanded else 0.0
+        full_h = self._calc_content_height()
+        self._full_h = full_h
+        if self._expanded and full_h > 0:
+            self._lock_inner_geometry(full_h)
+            self._content.setVisible(True)
+            self.setFixedHeight(full_h)
+            self.setVisible(True)
+        else:
+            self._content.setVisible(False)
+            self.setFixedHeight(0)
+            self.setVisible(False)
+        if self._on_progress is not None:
+            self._on_progress(self._progress)
+
+    def set_expanded(self, expanded: bool, *, animate: bool = True) -> None:
+        expanded = bool(expanded)
+        if not animate:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        full_h = self._calc_content_height()
+        if full_h <= 0:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        self._expanded = expanded
+        self._full_h = full_h
+        self._anim.stop()
+
+        start_t = self._progress
+        end_t = 1.0 if expanded else 0.0
+        if abs(end_t - start_t) < 1e-3:
+            self.sync_static_state(expanded=expanded)
+            return
+
+        # 全程保持真实 ClearType 子控件可见且几何锁死在 (0, 0, w, full_h)，由父容器原生裁切，零快照切换零闪烁
+        self._lock_inner_geometry(full_h)
+        self._content.setVisible(True)
+        self.setVisible(True)
+
+        if expanded:
+            base_dur = max(210, min(285, int(185 + full_h * 0.22)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuint)
+        else:
+            base_dur = max(180, min(235, int(160 + full_h * 0.16)))
+            self._anim.setEasingCurve(QEasingCurve.OutQuart)
+        self._anim.setDuration(max(100, int(round(base_dur * abs(end_t - start_t)))))
+        self._anim.setStartValue(start_t)
+        self._anim.setEndValue(end_t)
+        self._on_anim_step(start_t)
+        self._anim.start()
+
+    def _on_anim_step(self, value: object) -> None:
+        t = max(0.0, min(1.0, float(value)))
+        self._progress = t
+        cur_h = max(0, int(round(self._full_h * t)))
+        self.setFixedHeight(cur_h)
+        if self._on_progress is not None:
+            self._on_progress(t)
+
+    def _on_anim_finished(self) -> None:
+        if self._expanded:
+            full_h = self._calc_content_height()
+            self._full_h = full_h
+            self._progress = 1.0
+            self._lock_inner_geometry(full_h)
+            self._content.setVisible(True)
+            self.setFixedHeight(full_h)
+            self.setVisible(True)
+        else:
+            self._progress = 0.0
+            self._content.setVisible(False)
+            self.setFixedHeight(0)
+            self.setVisible(False)
+        if self._on_progress is not None:
+            self._on_progress(self._progress)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.width() > 0 and self._full_h > 0:
+            self._lock_inner_geometry(self._full_h)
+
+
 class _ToolCardButton(QPushButton):
-    """侧栏单项功能卡片：左侧松绿悬停激活竖条 + 模块名称（版本号与说明收进 tooltip）。"""
+    """侧栏单项功能项：无外框套娃、悬停稳不抖动（仅松绿竖条平滑伸展与柔底点亮）。"""
 
     def __init__(self, tool: DockToolItem, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -321,7 +505,7 @@ class _ToolCardButton(QPushButton):
         self.setProperty("variant", "toolItem")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
-        self.setFixedHeight(40)
+        self.setFixedHeight(38)
         tip_parts = [f"{tool.name} {tool.badge}".strip()]
         if tool.description:
             tip_parts.append(tool.description)
@@ -332,8 +516,13 @@ class _ToolCardButton(QPushButton):
         layout.setSpacing(SPACING.sm)
 
         self._accent_bar = QLabel(self)
-        self._accent_bar.setFixedSize(3, 18)
-        layout.addWidget(self._accent_bar)
+        self._accent_bar.setFixedSize(3, 14)
+        layout.addWidget(self._accent_bar, 0, Qt.AlignVCenter)
+
+        self._bar_anim = QVariantAnimation(self)
+        self._bar_anim.setDuration(130)
+        self._bar_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._bar_anim.valueChanged.connect(self._on_bar_height)
 
         self._name_lbl = QLabel(tool.name, self)
         layout.addWidget(self._name_lbl, 1)
@@ -344,6 +533,19 @@ class _ToolCardButton(QPushButton):
             layout.addWidget(badge, 0, Qt.AlignVCenter)
 
         self._refresh_visuals()
+
+    def _on_bar_height(self, value: object) -> None:
+        h = max(8, min(22, int(round(float(value)))))
+        self._accent_bar.setFixedHeight(h)
+
+    def _animate_bar(self, target_h: int) -> None:
+        self._bar_anim.stop()
+        if self.isVisible():
+            self._bar_anim.setStartValue(float(self._accent_bar.height()))
+            self._bar_anim.setEndValue(float(target_h))
+            self._bar_anim.start()
+        else:
+            self._accent_bar.setFixedHeight(target_h)
 
     def _refresh_visuals(self) -> None:
         if not self.tool.enabled:
@@ -368,11 +570,15 @@ class _ToolCardButton(QPushButton):
     def enterEvent(self, event) -> None:
         self._hovered = True
         self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(20)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
         self._refresh_visuals()
+        if self.tool.enabled:
+            self._animate_bar(14)
         super().leaveEvent(event)
 
 
@@ -534,6 +740,8 @@ class DockWindow(QWidget):
         scroll = QScrollArea(panel)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # 恒定预留透明滚动条槽宽，避免长分组展开/收起时滚动条显隐引发整栏横向跳动 7px
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         install_smooth_scroll(scroll, step_px=48)
         scroll.verticalScrollBar().valueChanged.connect(self._on_menu_scrolled)
         self._menu_scroll = scroll
@@ -693,20 +901,22 @@ class DockWindow(QWidget):
                 card_layout.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
                 card_layout.setSpacing(SPACING.xs)
             else:
-                card.setProperty("card", True)
+                card.setProperty("dockGroup", True)
                 card_layout = QVBoxLayout(card)
                 card_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, SPACING.sm)
-                card_layout.setSpacing(6)
+                card_layout.setSpacing(0)
 
-            header_btn = QPushButton(card)
+            chevron = _ChevronIcon(expanded=True, parent=card)
+            header_btn = _GroupHeaderButton(chevron, card)
             header_btn.setProperty("variant", "groupHeader")
             header_btn.setCursor(QCursor(Qt.PointingHandCursor))
-            header_btn.setIconSize(QSize(13, 13))
             header_btn.clicked.connect(lambda _checked=False, g=group_name: self._toggle_group(g))
 
             hdr_inner = QHBoxLayout(header_btn)
-            hdr_inner.setContentsMargins(22, 0, 6, 0)
+            hdr_inner.setContentsMargins(6, 0, 6, 0)
             hdr_inner.setSpacing(4)
+            chevron.setParent(header_btn)
+            hdr_inner.addWidget(chevron, 0, Qt.AlignVCenter)
             name_lbl = QLabel(group_name, header_btn)
             name_lbl.setStyleSheet(
                 f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px; font-weight: 700;"
@@ -724,11 +934,11 @@ class DockWindow(QWidget):
             hdr_inner.addWidget(count_lbl)
             header_btn.setFixedHeight(26 if is_empty else 28)
 
-            items_host = QWidget(card)
-            items_host.setStyleSheet("background: transparent;")
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
             if is_empty:
-                # 空分组（如「原稿处理」待接入）收拢为单行轻量虚线占位，保留组头与待接入提示
+                # 空分组（如「原稿处理」待接入）收拢为单行轻量占位，保留组头与待接入提示
+                items_host: QWidget = QWidget(card)
+                items_host.setStyleSheet("background: transparent;")
                 items_layout = QHBoxLayout(items_host)
                 items_layout.setContentsMargins(0, 0, 0, 0)
                 items_layout.setSpacing(0)
@@ -738,22 +948,22 @@ class DockWindow(QWidget):
                 card_layout.addWidget(header_btn, 1)
                 card_layout.addWidget(items_host, 0, Qt.AlignVCenter)
             else:
-                items_layout = QVBoxLayout(items_host)
-                items_layout.setContentsMargins(0, 0, 0, 0)
-                items_layout.setSpacing(6)
+                collapsible = _CollapsibleSection(card, on_progress=chevron.set_progress)
                 for tool in items:
-                    btn = _ToolCardButton(tool, items_host)
+                    btn = _ToolCardButton(tool, collapsible.content_widget)
                     if tool.enabled:
                         btn.clicked.connect(lambda _checked=False, t=tool: self._on_click_tool(t))
-                    items_layout.addWidget(btn)
+                    collapsible.content_layout.addWidget(btn)
                     buttons.append((tool, btn))
                 card_layout.addWidget(header_btn)
-                card_layout.addWidget(items_host)
+                card_layout.addWidget(collapsible)
+                items_host = collapsible
 
             self.menu_layout.addWidget(card)
             self._group_sections[group_name] = {
                 "card": card,
                 "header_btn": header_btn,
+                "chevron": chevron,
                 "name_lbl": name_lbl,
                 "count_lbl": count_lbl,
                 "items_host": items_host,
@@ -774,7 +984,7 @@ class DockWindow(QWidget):
         any_visible = False
         for group_name, sec in self._group_sections.items():
             card: QFrame = sec["card"]  # type: ignore[assignment]
-            header_btn: QPushButton = sec["header_btn"]  # type: ignore[assignment]
+            chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
             count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
             items_host: QWidget = sec["items_host"]  # type: ignore[assignment]
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
@@ -796,14 +1006,7 @@ class DockWindow(QWidget):
                     any_visible = True
                     is_folded = self._group_collapsed.get(group_name, False)
                     items_host.setVisible(not is_folded)
-                    header_btn.setIcon(
-                        make_vector_icon(
-                            "chevron_right" if is_folded else "chevron_down",
-                            size=13,
-                            color=COLORS.text_secondary,
-                            active_color=COLORS.brand_fg,
-                        )
-                    )
+                    chevron.set_progress(0.0 if is_folded else 1.0)
                 continue
 
             card.setVisible(matched_count > 0)
@@ -811,16 +1014,12 @@ class DockWindow(QWidget):
                 continue
             any_visible = True
             is_folded = self._group_collapsed.get(group_name, False) and not keyword
-            items_host.setVisible(not is_folded)
+            if isinstance(items_host, _CollapsibleSection):
+                items_host.sync_static_state(expanded=not is_folded)
+            else:
+                items_host.setVisible(not is_folded)
+                chevron.set_progress(0.0 if is_folded else 1.0)
             count_lbl.setText(str(matched_count))
-            header_btn.setIcon(
-                make_vector_icon(
-                    "chevron_right" if is_folded else "chevron_down",
-                    size=13,
-                    color=COLORS.text_secondary,
-                    active_color=COLORS.brand_fg,
-                )
-            )
         self.empty_label.setVisible(not any_visible)
 
     def _rebuild_groups(self) -> None:
@@ -828,9 +1027,21 @@ class DockWindow(QWidget):
         self._filter_groups()
 
     def _toggle_group(self, group_name: str) -> None:
-        self._group_collapsed[group_name] = not self._group_collapsed.get(group_name, False)
+        folded = not self._group_collapsed.get(group_name, False)
+        self._group_collapsed[group_name] = folded
         self._persist_prefs()
-        self._filter_groups()
+
+        keyword = self.search_input.text().strip() if hasattr(self, "search_input") else ""
+        sec = self._group_sections.get(group_name)
+        if sec is None or keyword or not sec.get("buttons"):
+            self._filter_groups()
+            return
+
+        items_host = sec["items_host"]
+        if isinstance(items_host, _CollapsibleSection):
+            items_host.set_expanded(not folded, animate=self.isVisible())
+        else:
+            self._filter_groups()
 
     @staticmethod
     def _window_factory(tool_id: str):
@@ -981,9 +1192,8 @@ class DockWindow(QWidget):
     def _refresh_feedback_style(self) -> None:
         bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.bg_selected
         fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.brand_fg
-        bd = COLORS.status_danger_border if self._feedback_is_error else COLORS.border_brand
         self.feedback_label.setStyleSheet(
-            f"background-color: {bg}; color: {fg}; border: 1px solid {bd};"
+            f"background-color: {bg}; color: {fg}; border: none; border-left: 3px solid {fg};"
             f"border-radius: {RADII.control}px; padding: 6px 10px; font-size: {FONTS.small_size}px;"
         )
 
@@ -1010,7 +1220,7 @@ class DockWindow(QWidget):
         if self._last_connected:
             self.status_card.setStyleSheet(
                 f"QFrame {{ background-color: {COLORS.bg_header_tint};"
-                f"border: 1px solid {COLORS.border_brand}; border-radius: {RADII.card}px; }}"
+                f"border: none; border-radius: {RADII.card}px; }}"
             )
         else:
             self.status_card.setStyleSheet("")
@@ -1139,7 +1349,7 @@ class DockWindow(QWidget):
             "background: transparent; border: none;"
         )
         for group_name, sec in self._group_sections.items():
-            header_btn: QPushButton = sec["header_btn"]  # type: ignore[assignment]
+            chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
             name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]
             count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
@@ -1151,20 +1361,12 @@ class DockWindow(QWidget):
                 f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
                 f"color: {COLORS.text_muted}; background: transparent; border: none;"
             )
-            is_folded = self._group_collapsed.get(group_name, False) and not self.search_input.text().strip()
-            header_btn.setIcon(
-                make_vector_icon(
-                    "chevron_right" if is_folded else "chevron_down",
-                    size=13,
-                    color=COLORS.text_secondary,
-                    active_color=COLORS.brand_fg,
-                )
-            )
+            chevron.update()
             if not buttons:
                 card: QFrame = sec["card"]  # type: ignore[assignment]
                 card.setStyleSheet(
                     f"QFrame#emptyGroupCard {{ background-color: {COLORS.bg_subtle};"
-                    f"border: 1px dashed {COLORS.border_strong}; border-radius: {RADII.control}px; }}"
+                    f"border: none; border-radius: {RADII.control}px; }}"
                 )
             for _tool, btn in buttons:
                 btn._refresh_visuals()

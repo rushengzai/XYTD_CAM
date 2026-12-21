@@ -807,8 +807,15 @@ class UiSmokeTests(unittest.TestCase):
         req = dlg._build_request()
         self.assertEqual((req.mode, req.ref_type, req.direction, req.offset_mm), ("auto_near", "profile", "out", 0.3))
 
-        # 切换到指定参考层，默认选中 gko
+        # 切换到指定参考层，默认选中 gko，且窗口与画布尺寸保持稳定不突兀撑大
+        dlg.show()
+        self._app.processEvents()
+        size_before = dlg.size()
+        canvas_before = dlg.edge_canvas.size()
         dlg.ref_type_combo.setCurrentIndex(1)
+        self._app.processEvents()
+        self.assertEqual(dlg.size(), size_before)
+        self.assertEqual(dlg.edge_canvas.size(), canvas_before)
         self.assertEqual(dlg.ref_layer_combo.currentText(), "gko")
         req_layer = dlg._build_request()
         self.assertEqual((req_layer.ref_type, req_layer.ref_layer), ("layer", "gko"))
@@ -2313,6 +2320,83 @@ class UiSmokeTests(unittest.TestCase):
             mgr.apply_theme(THEME_DARK, persist=False)
             self.assertIn(DARK_COLORS.brand_fg, gold.area_value_label.styleSheet())
             self.assertFalse(endhole.diagram_canvas.grab().isNull())
+        finally:
+            mgr.apply_theme(THEME_LIGHT, persist=False)
+
+    def test_ui_ux_tactile_industrial_upgrade(self) -> None:
+        """验证去边框套娃、移除业务弹窗与采集器置顶按钮（保留侧栏图钉）、保留原有色板与微动效组件。"""
+        from xytd_cam.ui.base_dialog import LayerSelectRow, StatusBanner
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import (
+            DARK_COLORS,
+            LIGHT_COLORS,
+            THEME_DARK,
+            THEME_LIGHT,
+            build_app_stylesheet,
+        )
+        from xytd_cam.ui.window_utils import apply_win10_window_chrome, shake_widget
+
+        # 1. 原有双主题核心配色完整保留，且 QSS 去除卡片/列表/工具项套边框、保留实体键帽底厚
+        self.assertEqual(LIGHT_COLORS.bg_canvas, "#F4F6F1")
+        self.assertEqual(LIGHT_COLORS.brand_primary, "#1F6E43")
+        self.assertEqual(DARK_COLORS.bg_canvas, "#111814")
+        self.assertEqual(DARK_COLORS.brand_primary, "#258550")
+        qss_light = build_app_stylesheet(1.0, theme=THEME_LIGHT)
+        self.assertIn("QFrame[card=\"true\"] {\n        background-color: #FFFFFF;\n        border: none;", qss_light)
+        self.assertIn("QListWidget {\n        background-color: transparent;\n        border: none;", qss_light)
+        self.assertIn(f"border-bottom: 3px solid {LIGHT_COLORS.brand_ledge};", qss_light)
+
+        # 2. 业务弹窗与录屏器已移除置顶按钮，仅贴边侧栏保留图钉按钮
+        dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))
+        rec = self._track(RecorderWindow(_PreviewRecorderService()))
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        self.assertFalse(hasattr(dxf, "btn_pin"))
+        self.assertFalse(hasattr(rec, "btn_pin"))
+        self.assertTrue(hasattr(dock.widget, "btn_pin"))
+        self.assertTrue(dock.widget.btn_pin.isCheckable())
+
+        # 3. 微动效组件与 Win10/11 标题栏辅助在浅/深双主题下均可安全渲染
+        mgr = get_theme_manager()
+        try:
+            apply_win10_window_chrome(dxf, dark=False)
+            sw = AnimatedSwitch(checked=False)
+            sw.set_pressed(True)
+            sw.set_checked(True, animate=True)
+            self.assertFalse(sw.grab().isNull())
+            sw.set_pressed(False)
+            sw.close()
+
+            row = LayerSelectRow(None, "gtl", False, lambda _n: None, "testRow")
+            row.resize(260, 34)
+            row.set_checked(True)
+            self.assertFalse(row.grab().isNull())
+            row.close()
+
+            banner = StatusBanner(dxf, "", "info")
+            banner.set_banner("success", "导出成功")
+            self.assertFalse(banner.grab().isNull())
+            shake_widget(dxf.btn_ok)
+
+            # 侧栏液体换肤与深色标题栏联动无异常
+            mgr.apply_theme(THEME_DARK, persist=False)
+            apply_win10_window_chrome(dxf, dark=True)
+            self.assertFalse(dock.widget.grab().isNull())
+            self.assertFalse(dxf.grab().isNull())
+
+            # 4. 侧栏长分组折叠/展开采用双层快照裁剪抽屉，不挤压子按钮高度且箭头同步
+            origin_sec = dock.widget._group_sections.get("原稿处理")
+            self.assertIsNotNone(origin_sec)
+            items_host = origin_sec["items_host"]
+            chevron = origin_sec["chevron"]
+            items_host.sync_static_state(expanded=True)
+            full_h = items_host.height()
+            self.assertGreater(full_h, 200)
+            items_host.sync_static_state(expanded=False)
+            self.assertEqual(items_host.height(), 0)
+            self.assertEqual(chevron._progress, 0.0)
+            items_host.sync_static_state(expanded=True)
+            self.assertEqual(items_host.height(), full_h)
+            self.assertEqual(chevron._progress, 1.0)
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
 

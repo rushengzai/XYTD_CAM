@@ -471,7 +471,7 @@ class AddMarkSmtWindow(BaseToolDialog):
         if self._non_set_box is not None:
             self._non_set_box.setStyleSheet(
                 f"background-color: {COLORS.status_warn_bg};"
-                f"border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.card}px;"
+                f"border: none; border-left: 4px solid {COLORS.status_warn_fg}; border-radius: {RADII.control}px;"
             )
         if self._non_set_label is not None:
             self._non_set_label.setStyleSheet(

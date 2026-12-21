@@ -386,9 +386,9 @@ class InstallerWindow(BaseToolDialog):
 
     def _refresh_theme_styles(self) -> None:
         self.progress_bar.setStyleSheet(
-            f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
+            f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: none;"
             "border-radius: 5px; padding: 1px; }"
-            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 3px; }}"
+            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 4px; }}"
         )
         self._refresh_hint_styles()
 
