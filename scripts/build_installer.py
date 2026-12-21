@@ -10,7 +10,9 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,21 +54,21 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 entry_points = ('app_dock', 'app_runner')
 ui = (
-    'dock_window', 'makedwg_window', 'fengbian_window', 'endhole_window',
+    'dock_window', 'makedwg_window', 'makedwg_preview', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window', 'line_check_window', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme', 'netlist_compare_window',
     'copper_script_window',
 )
-modules = ('dock', 'makedwg', 'fengbian', 'endhole', 'output_tgz',
+modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'line_check', 'netlist_compare',
            'copper_common', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
-core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame',
+core = ('export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
         'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')
 a = Analysis(
@@ -173,11 +175,11 @@ def _zip_suite() -> None:
     print(f"共享套件 {total_size / 2**20:.2f} MiB，ZIP 载荷 {PAYLOAD.stat().st_size / 2**20:.2f} MiB", flush=True)
 
 
-def _standalone(target):
+def _standalone(target, dist=DIST):
     recorder = target == "recorder"
     runner = target == "runner"
     name = f"XYTD_Recorder_{RECORDER_VERSION}" if recorder else "XYTD_" + target.title()
-    exe = (DIST if recorder else DIST / name) / (name + ".exe")
+    exe = (dist if recorder else dist / name) / (name + ".exe")
     for path in (exe, BUILD / name, BUILD / (name + ".spec")):
         if path.resolve() != path:
             raise RuntimeError(f"构建输出路径被重定向：{path}")
@@ -189,7 +191,7 @@ def _standalone(target):
             args += ["--hidden-import", module]
     subprocess.run([
         sys.executable, "-m", "PyInstaller", *args, "--noconfirm", "--clean", "--name", name,
-        "--specpath", str(BUILD), "--workpath", str(BUILD), "--distpath", str(DIST),
+        "--specpath", str(BUILD), "--workpath", str(BUILD), "--distpath", str(dist),
         "--paths", str(ROOT / "src"), "--icon", str(ROOT / "assets/xytd_logo.ico"),
         "--add-data", f"{ROOT / 'assets/xytd_logo.png'};assets",
         "--add-data", f"{ROOT / 'assets/xytd_logo.ico'};assets",
@@ -201,6 +203,23 @@ def _standalone(target):
         _smoke_runner(exe)
     if recorder and (b"requireAdministrator" in data or b"asInvoker" not in data):
         raise RuntimeError("采集器必须按启动者的权限运行。")
+
+
+def _build_dev_runner() -> None:
+    """隔离 PyInstaller 的目录清理，保留开发 Runner 的日志和其他非构建文件。"""
+    from xytd_cam.modules import installer
+
+    target = DIST / "XYTD_Runner"
+    installer._check_path(target, directory=True)
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as folder:
+        stage = Path(folder)
+        _standalone("runner", stage)
+        with ExitStack() as rollback:
+            for name in ("XYTD_Runner.exe", "_internal"):
+                installer._check_path(target / name, directory=name == "_internal")
+                installer._replace(target / name, stage / target.name / name, stage, rollback)
+            rollback.pop_all()
 
 
 def _source_revision():
@@ -245,6 +264,8 @@ def main() -> None:
         if path.resolve() != path:
             raise RuntimeError(f"构建输出路径被重定向：{path}")
     BUILD.mkdir(exist_ok=True)
+    if target == "runner":
+        return _build_dev_runner()
     if target not in ("suite", "all"):
         return _standalone(target)
     before = _source_revision() if target == "all" else None

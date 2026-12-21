@@ -72,7 +72,9 @@ py -3.8 scripts/build_installer.py --target dock
 
 ## 开发调试
 
-在授权的 Genesis 环境中，可直接运行 `.\scripts\dev_dock.cmd`。脚本先自检独立 Runner，缺失或自检失败时会尝试重新构建。开发版通过 `--dev-src` 加载当前源码，需确认使用的是目标仓库和样本。
+2026-12-21 核验开发启动流程。在授权的 Genesis 环境中，已绑定的 F11 和 [dev_dock.cmd](../../scripts/dev_dock.cmd) 共用[侧栏入口](../../src/xytd_cam/app_dock.py)。新开开发版时，独立 Runner 通过 `--dev-src <当前仓库的 src> --self-check` 加载源码并检查工具。已有绑定指向本仓库时无需重绑。再次按 F11 只唤醒已打开的侧栏，更新依赖后请先退出侧栏再启动。
+
+Runner 缺失、自检失败或超时会触发一次[独立构建](../../scripts/build_installer.py)。临时产物通过自检后才替换开发目录中的 EXE 和 `_internal`，保留日志。源码复检通过后打开侧栏。构建或复检失败会停止启动并提示原因，可在仓库根目录运行 `py -3.8 scripts/build_installer.py --target runner` 排查。不会自动安装 Python 依赖，也不会重建 F10 正式套件或自定义路径的 Runner。见[启动与重建测试](../../tests/test_dev_runner.py)。
 
 如需开发快捷键，先用[绑定脚本](../../scripts/bind_dev_hotkey.py)的预览模式核对 Genesis 根目录和 F11。后两条分别用于绑定、解绑，按目的选用。正式版使用 F10。开发脚本须与当前源码目录、Runner 和 Python 路径生成的内容一致。遇到其他来源的同名脚本先核对路径。只有本次实际解绑且无其他开发键引用时才删除匹配的脚本。见[模拟绑定测试](../../tests/test_bind_dev_hotkey.py)。
 

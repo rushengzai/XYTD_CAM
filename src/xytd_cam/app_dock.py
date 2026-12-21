@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,21 +18,66 @@ from xytd_cam.ui.tokens import APP_TITLE_DOCK
 from xytd_cam.ui.window_utils import show_error_dialog, single_instance_guard
 
 _MUTEX_NAME = "Local\\XYTD_CAM_Dock"
+_LOGGER = logging.getLogger("xytd_cam.app_dock")
 
 
 def _is_dev_mode() -> bool:
     return not getattr(sys, "frozen", False) and bool(os.environ.get("XYTD_DEV_SRC", "").strip())
 
 
+def _ensure_dev_runner() -> None:
+    """仅维护当前仓库的开发启动器指定的独立 Runner。"""
+    root = Path(__file__).resolve().parents[2]
+    src = root / "src"
+    runner = root / "dist/XYTD_Runner/XYTD_Runner.exe"
+    if (Path(os.environ["XYTD_DEV_SRC"].strip()) != src
+            or Path(os.environ.get("XYTD_RUNNER_EXE", "")) != runner):
+        return
+    if runner.resolve() != runner:
+        raise RuntimeError(f"开发 Runner 路径被重定向：{runner}")
+
+    def run(command, timeout):
+        return subprocess.run(
+            command, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            errors="replace", timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+
+    def check():
+        result = run([str(runner), "--dev-src", src.as_posix(), "--self-check"], 15)
+        if (result.returncode or "OK" not in result.stdout.splitlines()
+                or "Traceback" in result.stderr or "ModuleNotFoundError" in result.stderr):
+            raise RuntimeError(result.stderr.strip() or f"自检未返回 OK（退出码 {result.returncode}）")
+
+    try:
+        check()
+        return
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
+        _LOGGER.warning("开发 Runner 自检失败，尝试重新构建：%s", exc)
+
+    # F11 由 pythonw.exe 启动，构建脚本需要同一个环境的控制台解释器。
+    python = Path(sys.executable).with_name("python.exe")
+    try:
+        result = run([str(python), "scripts/build_installer.py", "--target", "runner"], 180)
+        if result.returncode:
+            _LOGGER.error("开发 Runner 构建失败：%s\n%s", result.stdout, result.stderr)
+            raise RuntimeError((result.stderr or result.stdout).strip()[-500:] or f"退出码 {result.returncode}")
+        check()
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
+        raise RuntimeError(
+            f"开发 Runner 自动重建或复检失败：{exc}\n"
+            "请在仓库根目录运行 py -3.8 scripts/build_installer.py --target runner 排查。"
+        ) from exc
+    _LOGGER.info("开发 Runner 已重建，源码自检通过")
+
+
 def _install_excepthook() -> None:
-    logger = logging.getLogger(__name__)
     previous = sys.excepthook
 
     def _hook(exc_type, exc_value, exc_tb) -> None:
         if issubclass(exc_type, KeyboardInterrupt):
             previous(exc_type, exc_value, exc_tb)
             return
-        logger.error("未捕获的界面异常", exc_info=(exc_type, exc_value, exc_tb))
+        _LOGGER.error("未捕获的界面异常", exc_info=(exc_type, exc_value, exc_tb))
         try:
             show_error_dialog("程序运行异常", str(exc_value) or exc_type.__name__)
         except Exception:
@@ -54,12 +100,14 @@ def main() -> int:
                 return 0
             setup_logging()
             _install_excepthook()
+            if dev_mode:
+                _ensure_dev_runner()
             dock = DockWindow(DockService())
             if dev_mode:
                 dock.setWindowTitle(title)
             return dock.run()
     except Exception as exc:
-        logging.getLogger(__name__).exception("鑫盈通达 CAM 启动失败")
+        _LOGGER.exception("鑫盈通达 CAM 启动失败")
         show_error_dialog("鑫盈通达 CAM 启动失败", str(exc))
         return 1
 

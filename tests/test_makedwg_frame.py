@@ -181,6 +181,74 @@ class FrameGeometryTests(unittest.TestCase):
             self.assertEqual(tuple(float(coordinates[key]) for key in ("10", "20", "11", "21")), segment)
 
 
+class DxfEntityTests(unittest.TestCase):
+    @staticmethod
+    def drawing(*entities):
+        data = genesis_dxf()
+        start = data.index(b"  0\r\nLINE\r\n")
+        end = data.index(b"  0\r\nENDSEC\r\n", start)
+        return data[:start] + frame._dxf_bytes(entities, b"\r\n") + data[end:]
+
+    def test_accepts_common_drawing_entities_and_sequences(self):
+        point = ((10, -3.5), (20, 1))
+        other = ((10, 4), (20, 2))
+        records = (
+            ((0, "ARC"), *point, (40, 1), (50, 0), (51, 90)),
+            ((0, "CIRCLE"), *point, (40, 2)),
+            ((0, "TEXT"), *point, (40, 2), (1, "A")),
+            ((0, "SOLID"), *point, (11, 0), (21, 2), (12, 3), (22, 4), (13, 3), (23, 4)),
+            ((0, "LWPOLYLINE"), (90, 2), (70, 1), *point, (42, -1), *other, (42, -1)),
+            ((0, "POLYLINE"), (66, 1), (0, "VERTEX"), *point, (0, "VERTEX"), *other, (0, "SEQEND")),
+            ((0, "INSERT"), (2, "A"), *point, (66, 1), (0, "ATTRIB"), *other,
+             (40, 1), (2, "TAG"), (1, "A"), (0, "SEQEND")),
+            ((0, "SPLINE"), (71, 1), (72, 4), (73, 2), (74, 0),
+             (40, 0), (40, 0), (40, 1), (40, 1), *point, *other),
+            ((0, "HATCH"), (91, 1), (92, 2), (72, 0), (73, 1), (93, 3),
+             *point, *other, (10, 0), (20, 0), (97, 0), (75, 0), (98, 1), (10, -1), (20, 1)),
+            ((0, "HATCH"), (91, 1), (92, 1), (93, 1), (72, 2),
+             *point, (40, 3), (50, 0), (51, 360), (73, 1), (97, 0)),
+        )
+        for record in records:
+            with self.subTest(entity=record):
+                self.assertTrue(frame.inspect_makedwg_dxf(self.drawing(*record)).eof)
+
+    def test_rejects_incomplete_entities_even_after_valid_geometry(self):
+        point = ((10, 1), (20, 2))
+        circle = ((0, "CIRCLE"), *point, (40, 2))
+        records = (
+            ((0, "LINE"), *point),
+            ((0, "ARC"), *point, (40, 1), (50, 0)),
+            ((0, "CIRCLE"), *point, (40, 0)),
+            ((0, "LWPOLYLINE"), (90, 3), *point, *point),
+            ((0, "LWPOLYLINE"), (90, 2), (10, "nan"), (20, 3), *point),
+            ((0, "POLYLINE"), (0, "VERTEX"), *point, (0, "SEQEND")),
+            ((0, "POLYLINE"), (0, "VERTEX"), *point, (0, "VERTEX"), *point),
+            ((0, "POLYLINE"), (0, "VERTEX"), *point, *circle, (0, "SEQEND")),
+            ((0, "SEQEND"),),
+            ((0, "VERTEX"), *point),
+            ((0, "INSERT"), (2, "A"), *point, (66, 1), (0, "SEQEND")),
+            ((0, "INSERT"), (2, "A"), *point, (66, 2)),
+            ((0, "SPLINE"), (71, 2), (72, 6), (73, 3), (74, 0), *point),
+            ((0, "HATCH"), (91, 1), (92, 2), (72, 0), (73, 1), (93, 0)),
+            ((0, "HATCH"), (91, 1), (92, 2), (72, 0), (73, 1), (93, 3), *point),
+            ((0, "HATCH"), (91, 1), (92, 1), (93, 1), (72, 1), *point),
+        )
+        for record in records:
+            with self.subTest(entity=record), self.assertRaises(ValueError):
+                frame.inspect_makedwg_dxf(self.drawing(*circle, *record))
+
+    def test_cannot_inject_frame_to_hide_missing_original_geometry(self):
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            path = Path(folder) / "invalid.dxf"
+            source = self.drawing((0, "LINE"))
+            path.write_bytes(source)
+            with self.assertRaisesRegex(ValueError, "LINE"):
+                frame.inject_native_dxf_frame(path, job="test", config=frame.DEFAULT_FRAME_CONFIG,
+                                              placement=frame.compute_frame_placement((0, 0, 20, 10)))
+            self.assertEqual(path.read_bytes(), source)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+
 @unittest.skipUnless(os.name == "nt", "原生 DXF 文字测量需要 Windows GDI")
 class NativeDxfTests(unittest.TestCase):
     def setUp(self):
@@ -199,6 +267,7 @@ class NativeDxfTests(unittest.TestCase):
     def test_injects_ascii_native_print_entities_and_preserves_original_drawing(self):
         original = genesis_dxf(fillmode=0)
         pairs = self.inject(original)
+        self.assertTrue(frame.inspect_makedwg_dxf(self.path.read_bytes()).eof)
         self.assertTrue(self.path.read_bytes().isascii())
         self.assertNotIn(b"\n", self.path.read_bytes().replace(b"\r\n", b""))
         header = _section(pairs, "HEADER")

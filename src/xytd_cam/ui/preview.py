@@ -156,7 +156,7 @@ class _PreviewMockService:
 
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
         from dataclasses import replace
-        from xytd_cam.modules.makedwg import build_layout_preview
+        from xytd_cam.core.makedwg_layout import build_layout_preview
 
         names = tuple(dict.fromkeys(request.selected_layers))
         if not names:

@@ -1,0 +1,65 @@
+"""单体图共用排版与生产入口回归。"""
+
+import unittest
+from unittest.mock import patch
+
+from test_makedwg import FakeGenesis, bounds
+from xytd_cam.core import makedwg_layout as layout
+from xytd_cam.modules.makedwg import MakeDwgService
+from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
+
+
+class MakeDwgLayoutTests(unittest.TestCase):
+    def test_preview_and_generation_each_classify_once_and_move_to_same_offsets(self):
+        cam = FakeGenesis()
+        names = ("steel", "l4", "gbl", "gtl", "l3", "l2", "gbs", "gts", "tape")
+        cam.set_layers(names)
+        cam.cells = [bounds(100, 40)] * len(names)
+        service = MakeDwgService(cam, "JobX", "edit", 42)
+        req = MakeDwgRequest("JobX", "edit", names, False, col_gap_mm=10, row_gap_mm=20, max_cols=4)
+        with patch.object(layout, "classify_makedwg_layer", wraps=layout.classify_makedwg_layer) as classify:
+            preview = service.preview_layout(req)
+            self.assertTrue(preview.ok, preview.message)
+            self.assertCountEqual([call.args[0].name for call in classify.call_args_list], names)
+            classify.reset_mock()
+            result = service.run(req)
+            self.assertTrue(result.ok, result.message)
+            self.assertCountEqual([call.args[0].name for call in classify.call_args_list], names)
+
+        # 五层线路折行，尾部的 gbl 与两层阻焊能同行，辅料组完整换行。
+        expected = [
+            ("gtl", 0, 0), ("l2", 110, 0), ("l3", 220, 0), ("l4", 330, 0),
+            ("gbl", 0, 60), ("gts", 110, 60), ("gbs", 220, 60),
+            ("steel", 0, 120), ("tape", 110, 120),
+        ]
+        self.assertEqual([(cell.name, cell.x, cell.y) for cell in preview.cells], expected)
+        self.assertEqual(result.processed_layers, tuple(name for name, _, _ in expected))
+        self.assertEqual([(move["dx"], move["dy"]) for move in cam.params("sel_move_other")],
+                         [(x, -y) for _, x, y in expected])
+
+    def test_variable_size_layout_aligns_columns_and_preserves_group_titles(self):
+        layers = [LayerMeta(name) for name in ("steel", "gbl", "gtl", "ct", "tape")]
+        sizes = {"gtl": (100, 20), "gbl": (90, 30), "ct": (40, 40),
+                 "steel": (120, 10), "tape": (100, 60)}
+        preview = layout.build_layout_preview(layers, sizes, col_gap_mm=10, max_cols=3)
+        self.assertEqual((preview.columns, preview.rows, preview.width, preview.height), (3, 2, 280, 125))
+        self.assertEqual([(c.name, c.x, c.y, c.group) for c in preview.cells], [
+            ("gtl", 0, 0, "线路层"), ("gbl", 130, 0, "线路层"), ("ct", 240, 0, "阻焊（覆盖膜）"),
+            ("steel", 0, 65, "其他 / 辅料"), ("tape", 130, 65, "其他 / 辅料"),
+        ])
+
+    def test_empty_selection_and_equal_rank_keep_all_matrix_entries(self):
+        self.assertEqual(layout.build_layout_preview([], {}).cells, ())
+        self.assertEqual(layout.build_adaptive_layout_plan([], 100, 40), ())
+        layers = [LayerMeta("tape", context="board"), LayerMeta("top"),
+                  LayerMeta("gtl"), LayerMeta("tape", context="misc")]
+        self.assertEqual(layout.sort_layers_for_makedwg(layers), (layers[1], layers[2], layers[0], layers[3]))
+
+    def test_invalid_sizes_are_rejected_before_scoring(self):
+        layers = [LayerMeta("gtl")]
+        with patch.object(layout, "_best_plan") as score:
+            for sizes in ({}, {"gtl": (1, None)}, {"gtl": (1, float("nan"))}, {"gtl": (0, 1)},
+                          {"gtl": (-1, 2)}, {"gtl": (float("inf"), 10)}):
+                with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "gtl.*尺寸"):
+                    layout.build_layout_preview(layers, sizes)
+            score.assert_not_called()

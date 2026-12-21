@@ -11,7 +11,7 @@ import shlex
 import socket
 import sys
 import time
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
@@ -370,7 +370,57 @@ class GenesisCommunicationError(RuntimeError):
     """Genesis 管道未能完成一次命令通信。"""
 
 
+class _CommandTiming:
+    """一次服务调用的收发统计。仅保存命令名和计数，不保存参数、路径或回复。"""
+
+    def __init__(self):
+        self.stage = "main"
+        self.commands = {}
+        self.stages = {}
+        self.requests = self.sends = self.errors = self.elapsed = 0
+        self.valid = True
+
+    def start(self):
+        try:
+            return time.perf_counter_ns()
+        except Exception:
+            self.valid = False
+
+    def finish(self, start, command, payload, reply_lines, failed):
+        # 诊断失败时丢弃整份统计，不能覆盖原始通信异常或改变命令结果。
+        if self.valid:
+            try:
+                self.record(command, payload, reply_lines, time.perf_counter_ns() - start, failed)
+            except Exception:
+                self.valid = False
+
+    def record(self, command, payload, reply_lines, elapsed, failed):
+        if command == "info":
+            field = re.search(r"(?:^|\s)-d ([A-Z_]+)\b", payload)
+            if field:
+                command += "." + field[1]
+        if reply_lines:
+            self.requests += 1
+        else:
+            self.sends += 1
+        self.errors += int(failed)
+        self.elapsed += elapsed
+        self.stages[self.stage] = self.stages.get(self.stage, 0) + elapsed
+        count, total, peak = self.commands.get(command, (0, 0, 0))
+        self.commands[command] = count + 1, total + elapsed, max(peak, elapsed)
+
+    def report(self, label, wall):
+        stages = " ".join(f"{key}={ns/1e6:.3f}" for key, ns in self.stages.items())
+        by_cost = sorted(self.commands.items(), key=lambda pair: -pair[1][1])
+        commands = " ".join(f"{key}={n}/{total/1e6:.3f}/{peak/1e6:.3f}"
+                            for key, (n, total, peak) in by_cost)
+        logger.info("%s wall_ms=%.3f io_ms=%.3f requests=%d one_way=%d errors=%d "
+                    "stage_io_ms=[%s] commands(count/total_ms/max_ms)=[%s]",
+                    label, wall/1e6, self.elapsed/1e6, self.requests, self.sends, self.errors, stages, commands)
+
+
 class GenesisClient:
+    _timing: Optional[_CommandTiming] = None
     _command_scope_active = False
     _communication_error = ""
     _editor_restore_pending: Optional[bool] = None
@@ -409,6 +459,31 @@ class GenesisClient:
                 raise
             logger.warning("关闭已中断的 Genesis 连接失败", exc_info=True)
 
+    @contextmanager
+    def time_commands(self, label: str) -> Iterator[None]:
+        """最外层记录一次汇总，嵌套段只标记耗时归属，不重复统计。"""
+        if self._timing is not None:
+            previous = self._timing.stage
+            self._timing.stage = label
+            try:
+                yield
+            finally:
+                self._timing.stage = previous
+            return
+        if not logger.isEnabledFor(logging.INFO):
+            yield
+            return
+        timing = self._timing = _CommandTiming()
+        start = timing.start()
+        try:
+            yield
+        finally:
+            self._timing = None
+            if timing.valid and timing.commands:
+                # 诊断日志写入失败也不能改变已交付的结果，或覆盖原始通信异常。
+                with suppress(Exception):
+                    timing.report(label, time.perf_counter_ns() - start)
+
     def _send(self, kind: str, payload: str = "") -> None:
         payload = re.sub(r"[\r\n]+\s*", " ", payload)
         self._transport.send_line(f"@%#%@{kind} {payload}")
@@ -418,6 +493,9 @@ class GenesisClient:
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
         replies = []
+        timing = self._timing
+        if timing is not None:
+            start = timing.start()
         try:
             self._send(kind, payload)
             for _ in range(reply_lines):
@@ -427,8 +505,12 @@ class GenesisClient:
             message = f"Genesis 命令 {command or kind} 通信失败{status}：{exc}"
             if not isinstance(exc, UnicodeEncodeError):
                 self._communication_error = message
+            if timing is not None:
+                timing.finish(start, command or kind, payload, reply_lines, True)
             logger.exception("%s 通信失败%s", f"{kind} {payload}" if command else kind, status)
             raise GenesisCommunicationError(message) from exc
+        if timing is not None:
+            timing.finish(start, command or kind, payload, reply_lines, bool(replies and replies[0] != "0"))
         return tuple(replies)
 
     def vof(self) -> None:

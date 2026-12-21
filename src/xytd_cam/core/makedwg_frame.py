@@ -454,21 +454,131 @@ class _DxfIndex:
     eof: bool = False
 
 
+# 检查 Genesis 输出及原生图框使用的实体。组码 0 本身不能证明存在图形。
+_ENTITY_FIELDS = {
+    b"LINE": (10, 20, 11, 21), b"POINT": (10, 20),
+    b"ARC": (10, 20, 40, 50, 51), b"CIRCLE": (10, 20, 40),
+    b"ELLIPSE": (10, 20, 11, 21, 40), b"VERTEX": (10, 20),
+    b"LWPOLYLINE": (10, 20, 90), b"INSERT": (10, 20),
+    b"TEXT": (10, 20, 40), b"MTEXT": (10, 20, 40),
+    b"ATTRIB": (10, 20, 40), b"ATTDEF": (10, 20, 40),
+    b"HATCH": (91, 92), b"SPLINE": (71, 72, 73, 74),
+    b"SOLID": (10, 20, 11, 21, 12, 22, 13, 23),
+    b"TRACE": (10, 20, 11, 21, 12, 22, 13, 23),
+    b"3DFACE": (10, 20, 11, 21, 12, 22, 13, 23),
+}
+_HATCH_EDGE_FIELDS = {
+    1: _ENTITY_FIELDS[b"LINE"],
+    2: _ENTITY_FIELDS[b"ARC"],
+    3: (10, 20, 11, 21, 40, 50, 51),
+    4: (10, 20, 94, 95, 96),
+}
+
+
+def _valid_points(fields: Sequence[_Tag], count: int, x_code: int = 10) -> bool:
+    # 多段线、样条等重复使用同一组码，不能只看最后一个顶点。
+    index = 0
+    for tag in fields:
+        if tag.code in (x_code, x_code + 10):
+            if tag.code != x_code + 10 * (index % 2) or not math.isfinite(float(tag.value)):
+                return False
+            index += 1
+    return index == 2 * count
+
+
+def _valid_hatch(fields: Sequence[_Tag], count: int) -> bool:
+    starts = [i for i, tag in enumerate(fields) if tag.code == 92]
+    if not starts or len(starts) != count:
+        return False
+    for start, end in zip(starts, starts[1:] + [len(fields)]):
+        # 填充环之后的种子点不计入轮廓。样条边内部也有 97，不能据此截断整环。
+        stop = next((i for i in range(start, end) if fields[i].code in (75, 98)), end)
+        boundary = fields[start:stop]
+        size = int(_tag_value(boundary, 93))
+        if int(fields[start].value) & 2:
+            if size < 2 or not _valid_points(boundary, size):
+                return False
+        else:
+            edges = [i for i, tag in enumerate(boundary) if tag.code == 72]
+            if size < 1 or len(edges) != size:
+                return False
+            for first, last in zip(edges, edges[1:] + [len(boundary)]):
+                edge = boundary[first:last]
+                required = _HATCH_EDGE_FIELDS[int(edge[0].value)]
+                if not all(math.isfinite(float(_tag_value(edge, key))) for key in required):
+                    return False
+    return True
+
+
+def _check_entity(kind: bytes, fields: Sequence[_Tag]) -> None:
+    required = _ENTITY_FIELDS.get(kind)
+    if required is None:
+        raise ValueError(f"无法核实单体图 DXF 图元类型 {kind!r}。")
+    values = {tag.code: tag.value for tag in fields}
+    try:
+        valid = all(math.isfinite(float(values[code])) for code in required)
+        if kind in (b"CIRCLE", b"ARC", b"TEXT", b"MTEXT", b"ELLIPSE"):
+            valid = valid and float(values[40]) > 0
+        if kind in (b"TEXT", b"MTEXT"):
+            valid = valid and bool(values.get(1) or values.get(3))
+        elif kind == b"INSERT":
+            valid = valid and bool(values.get(2)) and values.get(66, b"0") in (b"0", b"1")
+        elif kind == b"LWPOLYLINE":
+            count = int(values[90])
+            valid = valid and count >= 2 and _valid_points(fields, count)
+        elif kind == b"HATCH":
+            valid = valid and _valid_hatch(fields, int(values[91]))
+        elif kind == b"SPLINE":
+            degree, knots, controls, fits = (int(values[code]) for code in required)
+            valid = (valid and degree > 0 and max(controls, fits) >= 2
+                     and knots == sum(tag.code == 40 for tag in fields)
+                     and _valid_points(fields, controls) and _valid_points(fields, fits, 11))
+    except (ValueError, KeyError, OverflowError):
+        valid = False
+    if not valid:
+        raise ValueError(f"单体图 DXF 的 {kind.decode('ascii')} 图元字段缺失或无效。")
+
+
 def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
     """核对 Genesis 单体图结构，供原样交付和图框合成共用。"""
     index = _DxfIndex()
     section = b""
     table = None
+    sequence = None
+    sequence_size = 0
     for marker, fields in _dxf_records(data):
         kind = marker.value.upper()
         if index.eof or not kind:
             raise ValueError("DXF 存在多余或空白记录。")
+        if section == b"ENTITIES":
+            if sequence is not None:
+                if kind == b"SEQEND":
+                    if sequence == b"VERTEX" and sequence_size < 2:
+                        raise ValueError("DXF POLYLINE 顶点不足。")
+                    if sequence == b"ATTRIB" and not sequence_size:
+                        raise ValueError("DXF INSERT 缺少声明的属性。")
+                    sequence = None
+                elif kind == sequence:
+                    _check_entity(kind, fields)
+                    sequence_size += 1
+                else:
+                    raise ValueError("DXF 图元序列未闭合。")
+            elif kind == b"POLYLINE":
+                sequence, sequence_size = b"VERTEX", 0
+            elif kind in (b"SEQEND", b"VERTEX", b"ATTRIB"):
+                raise ValueError("DXF 图元序列缺少起点。")
+            elif kind != b"ENDSEC":
+                _check_entity(kind, fields)
+                if kind == b"INSERT" and _tag_value(fields, 66) == b"1":
+                    sequence, sequence_size = b"ATTRIB", 0
         if kind == b"SECTION":
             if section:
                 raise ValueError("DXF 分段未闭合。")
             section = _tag_value(fields, 2).upper()
             if not section:
                 raise ValueError("DXF 分段缺少名称。")
+            if section == b"ENTITIES" and index.entities_end is not None:
+                raise ValueError("DXF 存在重复的 ENTITIES 分段。")
             if section == b"HEADER":
                 index.header = {name.value: value for name, value in zip(fields, fields[1:]) if name.code == 9}
         elif kind == b"ENDSEC":
