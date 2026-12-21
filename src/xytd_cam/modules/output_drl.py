@@ -129,7 +129,7 @@ def _step_column(info: Info, field: str, step: str) -> List[str]:
     return [value.strip() for value in values]
 
 
-def _source_step(client: GenesisClient, job: str, step: str) -> str:
+def _source_step(client: GenesisClient, job: str, step: str, *, direct_panel: bool = False) -> str:
     info = client.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm")
     names = _step_column(info, "gATTRname", step)
     values = _step_column(info, "gATTRval", step)
@@ -137,7 +137,11 @@ def _source_step(client: GenesisClient, job: str, step: str) -> str:
     if len(names) != len(values) or any(
             not name or any(c.isspace() or c in "()'\"" for c in name) for name in names):
         raise RuntimeError(f"Step {step} 属性名称与值不完整，无法判断从属关系。")
-    references = [value for name, value in zip(names, values) if name in (".rotated_of", ".flipped_of")]
+    source_fields = (".rotated_of", ".flipped_of")
+    references = [value for name, value in zip(names, values) if name in source_fields]
+    # 普通拼板可保留空的系统属性。空值与实际源并存时仍不能确定从属关系。
+    if direct_panel and not any(references) and all(names.count(field) <= 1 for field in source_fields):
+        return ""
     sources = {value.casefold(): value for value in references}
     if "" in sources or len(sources) > 1:
         raise RuntimeError(f"Step {step} 的旋转或翻转源为空或冲突，无法判断从属关系。")
@@ -191,7 +195,10 @@ def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], cur
         if related:
             sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
             children = _sr_children(sr, step)
-        source = _source_step(client, job, step)
+        # 只接受直接导出的拼板名，不把 pnl-90 等变体、子板或回退目标当作普通拼板。
+        direct_panel = (step == current and step.lower() in config.candidates_for(ROLE_PNL)
+                        and role_of(step) == ROLE_PNL)
+        source = _source_step(client, job, step, direct_panel=direct_panel)
         if source:
             # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
             root = visit(source, related)

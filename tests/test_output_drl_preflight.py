@@ -39,6 +39,48 @@ class OutputDrlPreflightTests(drl.OutputDrlCase):
         self.assertNotIn("可能已修改工单", result.message)
         return result.message
 
+    @contextmanager
+    def _panel_attrs(self, names, values):
+        read = self.genesis.do_info
+
+        def panel_attrs(args, units="mm"):
+            if args.endswith("/pnl -d ATTR"):
+                return parse_csh_info(f"set gATTRname = ({names})\nset gATTRval = ({values})")
+            return read(args, units=units)
+
+        with patch.object(self.genesis, "do_info", side_effect=panel_attrs):
+            yield
+
+    def test_panel_with_only_blank_source_values_follows_its_own_sr(self):
+        self.genesis.steps.add("pcs-2")
+        self.genesis.rotated_steps["rotated"] = "pcs-2"
+        for names, values in ((".rotated_of", "''"), (".flipped_of", "' '"),
+                              (".rotated_of other .flipped_of", "'' edit ''")):
+            with self.subTest(names=names), self._panel_attrs(names, values):
+                self.genesis.calls.reset_mock()
+                result = self.service.run(self.request)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.genesis.drill_events(), [
+                    ("chklist_run", "JobX", "pcs-2", ("f01",)),
+                    ("chklist_run", "JobX", "pnl", ("f01",)),
+                    ("update_dependent_step", "JobX", "rotated"),
+                    ("flatten_layer", "JobX", "pnl", "f01"),
+                ])
+
+    def test_panel_with_incomplete_or_conflicting_sources_stops_before_writing(self):
+        for names, values in ((".rotated_of .flipped_of", "''"),
+                              (".rotated_of .rotated_of", "'' ''"),
+                              (".rotated_of .flipped_of", "'' edit"),
+                              (".rotated_of .flipped_of", "edit rotated")):
+            with self.subTest(names=names, values=values), self._panel_attrs(names, values):
+                self.assertIn("pnl", self._assert_read_only())
+
+    def test_blank_source_on_rotated_panel_variant_still_stops_before_writing(self):
+        self.genesis.steps.add("pnl-90")
+        self.request = replace(self.request, step="pnl-90")
+        self.genesis.rotated_steps["pnl-90"] = ""
+        self.assertIn("pnl-90", self._assert_read_only())
+
     def test_dependent_attribute_without_value_is_not_an_empty_table(self):
         read = self.genesis.do_info
         for attrs in ({"gATTRname": [".rotated_of"], "gATTRval": []},
