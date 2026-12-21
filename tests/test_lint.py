@@ -2,9 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
-import time
 import unittest
 
 from scripts import lint
@@ -44,8 +42,7 @@ class LintIntegrationTests(unittest.TestCase):
             self.env.pop(key, None)
         self.git("init", "-q")
         (self.root / "scripts").mkdir()
-        for name in ("lint.py", "lint_watch.py"):
-            shutil.copyfile(ROOT / "scripts" / name, self.root / "scripts" / name)
+        shutil.copyfile(ROOT / "scripts" / "lint.py", self.root / "scripts" / "lint.py")
         shutil.copytree(ROOT / ".githooks", self.root / ".githooks")
         self.git("config", "--local", "core.hooksPath", ".githooks")
 
@@ -76,50 +73,15 @@ class LintIntegrationTests(unittest.TestCase):
         self.git("rm", "--cached", "new.py")
         self.git("hook", "run", "pre-commit")
 
-    def test_watcher_reports_new_atomic_save_and_fix(self):
-        probe = """
-import sys
-sys.path.insert(0, 'scripts')
-from lint_watch import ROOT, watch
-from PyQt5 import QtWidgets
-from PyQt5.QtCore import Qt, QTimer
-seen = []
-class ProbeBox(QtWidgets.QMessageBox):
-    def __init__(self):
-        super().__init__()
-        self.setAttribute(Qt.WA_DontShowOnScreen)
-        QTimer.singleShot(7000, lambda: QtWidgets.QApplication.instance().exit(2))
-    def show(self):
-        super().show()
-        if self.isVisible() and 'probe.py:501: L500' in self.text():
-            seen.append('shown')
-            (ROOT / 'new' / 'probe.py').write_bytes(bytes([10]) * 500)
-    def hide(self):
-        super().hide()
-        if seen == ['shown'] and not self.isVisible():
-            QtWidgets.QApplication.instance().quit()
-QtWidgets.QMessageBox = ProbeBox
-sys.exit(watch(ROOT))
-"""
-        with subprocess.Popen([sys.executable, "-B", "-c", probe], cwd=self.root,
-                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            try:
-                for _ in range(40):
-                    state = subprocess.run(
-                        [sys.executable, "-B", "scripts/lint_watch.py", "status"],
-                        cwd=self.root, capture_output=True, env=self.env, timeout=5,
-                    )
-                    if state.returncode == 0 or proc.poll() is not None:
-                        break
-                    time.sleep(0.1)
-                folder = self.root / "new"
-                folder.mkdir()
-                temp = folder / "probe.tmp"
-                temp.write_bytes(b"\n" * 501)
-                temp.replace(folder / "probe.py")
-                _, err = proc.communicate(timeout=10)
-                self.assertEqual(0, proc.returncode, err)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.communicate()
+    def test_commit_rejects_invalid_code_until_fixed(self):
+        file = self.root / "probe.py"
+        commit = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+        file.write_bytes(b"x = 1 \n")
+        self.git("add", file.name)
+        result = self.git(*commit, check=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"probe.py:1: W291", result.stderr)
+        file.write_bytes(b"x = 1\n")
+        self.git("add", file.name)
+        self.git(*commit)
