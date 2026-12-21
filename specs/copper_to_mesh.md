@@ -1,0 +1,72 @@
+# 铜皮转网格（`copper_to_mesh` · V1.0）
+
+- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
+- **所属分组**：单只处理 · 网格互转组
+- **版本**：`V1.0`
+
+---
+
+## 1. 目标与适用层
+
+将目标板层中的实心铜皮（`surface`）按指定线宽与步距转换为 45° 交叉描边网格，同时完整保留原层走线（`line`）与焊盘（`pad`）。
+
+- **候选层池（`interchange`）**：矩阵中 `context=board` 且 `layer_type` 不为 `drill` / `rout` 的板层（自动排除 `+++` 与 `xytd_` 临时层）。
+- **支持模式**：
+  - **整板模式（`whole`）**：可勾选一层或多层，**仅选取 `surface`** 进行网格化并原地替换，原层走线与焊盘毫发无损。
+  - **局部模式（`partial`）**：仅允许单选当前激活工作层，仅转换用户在 Genesis 中已预选的铜皮图元，未选中的铜皮、走线与焊盘均完整保留。
+
+---
+
+## 2. 参数与填充口径
+
+| 参数 | 字段 | 默认值 | 上限 | 规则 |
+| --- | --- | --- | --- | --- |
+| 网格线宽 | `grid_width` | `200` µm | `10000` µm（`GRID_WIDTH_MAX`） | 正十进制数，用于 `std_line_width` 与 `outline_width` |
+| 网格步距 | `grid_spacing` | `400` µm | `50000` µm（`GRID_SPACING_MAX`） | 正十进制数，**必须严格大于网格线宽**（`grid_spacing > grid_width`），用于 `std_step_dist` |
+
+默认 `fill_params` 模板（`FILL_GRID`，45° 交叉网格 + 描外框）：
+
+- `type="standard"`, `std_type="cross"`, `std_angle="45"`, `outline_draw="yes"`, `outline_invert="no"`
+- `origin_type="datum"`, `solid_type="surface"`, `min_brush="25.4"`, `use_arcs="yes"`, `symbol=""`
+- `dx="2.54"`, `dy="2.54"`, `std_indent="odd"`, `break_partial="yes"`, `cut_prims="no"`
+
+---
+
+## 3. 局部模式防呆
+
+与 [网格转铜皮](mesh_to_copper.md#3-局部模式防呆) 共用防呆规则：
+
+1. 勾选层数必须恰好为 `1`。
+2. `get_work_layer` 返回的活体当前工作层必须非空且不区分大小写等于所选层。
+3. 操作原层预选区的 `isolated_layer_scope` **必须传 `clear_selection=False`**。
+4. 预选计数为 `0` 时返回“局部模式请先在 Genesis 选中要转换的铜皮图元。”，不执行写操作。
+
+---
+
+## 4. 工艺流程（逐层独立隔离）
+
+写前对全部待用临时层（每层 `xytd_c2m_tmp_<layer>`）执行 `ensure_layers_absent` 重名预检；已存在则拦截且绝不误删。随后进入 `try ... finally`，确保异常或正常结束均由 `cleanup_layers` 清理全部临时层。
+
+1. **源铜皮复制到 `temp`**：
+   - 局部模式（`clear_selection=False`）：读取 `get_select_count`，`> 0` 时 `sel_copy_other` 复制到 `temp`。
+   - 整板模式（`clear_selection=True`）：**仅选中 `surface`**（`sel_multi_feat(operation="select", feat_types="surface", include_syms="")`）；`count == 0` 记录跳过，绝不触碰走线/焊盘；`> 0` 时复制到 `temp`。
+2. **临时层 `temp` 独立隔离转网格**：
+   - `sel_contourize` → 配置 `fill_params(**grid)` → `sel_fill()`；
+   - 读取 `get_select_count`：仅在 `> 0` 时于同一 `isolated_layer_scope` 词法块内执行 `sel_delete` 清除残留旧轮廓，兼容不同版本 `sel_fill` 是否保持原轮廓选中，**杜绝 0 选区调用 `sel_delete`**；
+   - `sel_clear_feat` → `sel_multi_feat(operation="select", feat_types="line;arc;surface", include_syms="")` 校验 `mesh_count > 0`；为 `0` 时抛出 `RuntimeError("临时层未生成有效网格，已中止写回以保护原层。")`。
+3. **写回原层 `work`**：
+   - 整板模式：在 `work` 独立隔离（`clear_selection=True`）重选 `surface` 并确认 `count > 0` 后在该词法块内 `sel_delete` 删除旧铜皮；
+   - 局部模式：在 `work` 独立隔离（`clear_selection=False`）复核预选数 `> 0` 后在该词法块内 `sel_delete` 删除所选旧铜皮；
+   - 在 `temp` 独立隔离全选 `line;arc;surface`，`sel_copy_other(target_layer=work, **COPY_OTHER)` 追加写回 `work`。
+
+---
+
+## 5. 验证范围
+
+- **自动化仿真单测（已通过）**：见 [test_copper_mesh.py](../tests/test_copper_mesh.py)（基于 [copper_fakes.py](../tests/copper_fakes.py)），覆盖：
+  - 整板模式仅转 `surface`、保留走线与焊盘；
+  - `fill_leaves_original_selected=True` 与 `False` 两种行为均零 `zero_selection_destructive_ops`；
+  - 局部模式保护预选且保留未选铜皮、走线与焊盘，以及多选层/非当前工作层/0 预选拦截；
+  - `grid_spacing <= grid_width`、越界与非正数参数拦截；
+  - 多层整板零 `multi_layer_sel_ops`、无 `surface` 层跳过、临时层重名拦截不误删、空网格中止写回、异常时 `finally` 清理全部临时层。
+- **真实 E105 实机验收（待实机验证）**：尚未在真实 Genesis E105 料号上验收，后续需按 [实机清单](release_checklist.md) 在隔离副本核对 `fill_params` 与 `sel_fill` 在公制单位下的实机成网结果及旧轮廓清理行为。

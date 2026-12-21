@@ -42,7 +42,7 @@ from xytd_cam.core.step_naming import (
 
 from .base_dialog import BaseToolDialog, SegmentedControl, repolish
 from .contracts import (
-    GEOMETRY_TOOLS, OPERATION_TOOLS, OriginRequest, OriginResult,
+    COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, OriginRequest, OriginResult,
     DockLaunchResult,
     DockToolItem,
     FengbianRequest,
@@ -105,6 +105,7 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "analyze_width_spacing": (".line_check_window", "LineCheckWindow"),
     "line_check": (".line_check_window", "LineCheckWindow"),
     "netlist_compare": (".netlist_compare_window", "NetlistCompareWindow"),
+    **{name: (".copper_script_window", "CopperScriptWindow") for name in COPPER_TOOLS},
 }
 _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
 
@@ -1151,6 +1152,8 @@ class DockWindow(QWidget):
                 options["action"] = tool_id
             elif tool_id == "analyze_width_spacing":
                 options["origin"] = True
+            elif tool_id in COPPER_TOOLS:
+                options["tool_id"] = tool_id
             win = factory(service, context, parent=None, **options)
             dlg = win.open_modeless()
         except Exception as exc:

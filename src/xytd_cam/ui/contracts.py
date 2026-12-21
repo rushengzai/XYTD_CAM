@@ -75,6 +75,29 @@ DockToolItem = _record("DockToolItem",
 GenesisConnectionStatus = _record("GenesisConnectionStatus", ("connected", bool), ("session_id", str, ""), _MESSAGE)
 DockLaunchResult = _record("DockLaunchResult", ("ok", bool), ("tool_id", str), _MESSAGE)
 
+CopperContext = _record("CopperContext",
+    ("job", str), ("step", str), _STEPS, _LAYERS,
+    ("work_layer", str, ""), ("copper_layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
+    ready=property(lambda self: bool(self.job and self.step and self.copper_layers and not self.error_message)),
+)
+CopperRequest = _record("CopperRequest",
+    *_JOB_STEP, ("action", str), ("mode", str, "whole"), ("work_layer", str, ""),
+    ("layers", "Tuple[str, ...]", ()),
+    ("suffix", str, "_cu"), ("outline", bool, False),
+    ("grid_width", str, "200"), ("grid_spacing", str, "400"),
+    ("hole_threshold", str, "500"),
+    ("teardrop_copper", str, "100"), ("teardrop_hole", str, "100"),
+    ("gap_size", str, "100"),
+)
+CopperResult = _record("CopperResult",
+    ("ok", bool), _MESSAGE, ("action", str, ""), ("mode", str, ""), ("work_layer", str, ""),
+    ("selected_count", int, 0), ("cleanup_notes", "Tuple[str, ...]", ()),
+)
+
+COPPER_TOOLS = (
+    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper", "fill_gap", "teardrop",
+)
+
 FengbianLayerStatus = _record("FengbianLayerStatus",
     ("source_layer", str), ("temp_layer", str), ("target_layer", str), ("source_exists", bool, True),
     ("target_exists", bool, True),
@@ -524,4 +547,6 @@ TOOL_SPECS = {
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results")),
+    **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",
+                      _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
 }

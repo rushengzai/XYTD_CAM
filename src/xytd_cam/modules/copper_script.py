@@ -1,0 +1,208 @@
+"""单只处理铜皮/DFM 六入口统一服务分派入口。
+
+所有六个工具共享活体工单防呆、command_scope、metric_units、断管警示与收尾不吞错底座，
+具体工艺分别委托给 copper_dfm / copper_separate / copper_mesh 模块实现。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import List, Optional, Sequence, Tuple
+
+from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.modules.copper_common import (
+    COPPER_TOOLS,
+    MODE_PARTIAL,
+    MODE_WHOLE,
+    TOOL_DEFS,
+    candidate_layer_names,
+    pool_empty_message,
+    pool_label,
+    validate_command_tokens,
+    verify_active_context,
+)
+from xytd_cam.modules.copper_dfm import run_dfm_action
+from xytd_cam.modules.copper_mesh import run_mesh_action
+from xytd_cam.modules.copper_separate import run_separate_action
+from xytd_cam.ui.contracts import CopperContext, CopperRequest, CopperResult
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["COPPER_TOOLS", "CopperScriptService"]
+
+
+class CopperScriptService(StepService):
+    """单只处理铜皮/DFM 六入口统一 RPC 服务（仅公开 load_context 与 run）。"""
+
+    def __init__(
+        self,
+        client: GenesisClient,
+        job: Optional[str] = None,
+        step: Optional[str] = None,
+        *,
+        action: str = "",
+    ) -> None:
+        super().__init__(client, job, step)
+        self.action = action if action in TOOL_DEFS else ""
+
+    def load_context(self, step: Optional[str] = None) -> CopperContext:
+        job = step_hint = ""
+        try:
+            if self._job is None and self._step is None:
+                job, active_step = self._client.get_active_context(live=True)
+            else:
+                job, active_step = self._client.resolve_context(
+                    self._job,
+                    self._step,
+                    error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
+                )
+            requested = (step or "").strip()
+            target, steps = self._client.resolve_step_context(
+                job, active_step, preferred=requested, strict=True,
+            )
+            if requested and target.casefold() != requested.casefold():
+                return CopperContext(
+                    job, requested, steps,
+                    error_message=f"工单 {job} 中不存在 Step {requested}。",
+                )
+            step_hint = target
+            layers = tuple(self._client.list_layers(job))
+            candidates = candidate_layer_names(self.action, layers)
+            work = ""
+            status, answer = self._client.com("get_work_layer")
+            if status == "0":
+                live_work = (answer or "").strip()
+                work = live_work if live_work in candidates else ""
+            error = ""
+            if self.action not in TOOL_DEFS:
+                error = "未指定有效的铜皮/DFM 工具入口。"
+            elif not candidates:
+                error = pool_empty_message(self.action)
+            return CopperContext(job, target, steps, layers, work, candidates, error)
+        except (OSError, RuntimeError, EOFError, ValueError) as exc:
+            logger.exception("读取铜皮工具上下文失败")
+            return CopperContext(job, step_hint, error_message=str(exc))
+
+    def run(self, request: CopperRequest) -> CopperResult:
+        definition = TOOL_DEFS.get(self.action)
+        if not definition:
+            return CopperResult(False, "未指定有效的铜皮/DFM 工具入口。")
+        title = str(definition["title"])
+        job, step = (request.job or "").strip(), (request.step or "").strip()
+        if not job or not step:
+            return CopperResult(False, "请提供有效的工单与 Step。", action=self.action)
+        if self.action != (request.action or "").strip():
+            return CopperResult(False, "工具入口与请求不一致。", action=self.action)
+
+        modes = tuple(definition["modes"])
+        requested_mode = (request.mode or MODE_WHOLE).strip()
+        if requested_mode not in modes:
+            return CopperResult(False, f"{title}不支持执行模式：{requested_mode}。", action=self.action)
+        mode = requested_mode
+
+        raw_layers = tuple(name.strip() for name in request.layers if name and name.strip())
+        if not raw_layers and request.work_layer and request.work_layer.strip():
+            raw_layers = (request.work_layer.strip(),)
+        if not raw_layers:
+            return CopperResult(
+                False, f"请至少勾选一个要处理的{pool_label(self.action)}。",
+                action=self.action, mode=mode,
+            )
+
+        try:
+            validate_command_tokens(job, step, *raw_layers)
+        except ValueError as exc:
+            return CopperResult(False, str(exc), action=self.action, mode=mode)
+
+        client = self._client
+        notes: List[str] = []
+        errors: List[str] = []
+        selected = 0
+        raw_echo = ""
+        attempted = False
+        failure = ""
+        targets: Tuple[str, ...] = raw_layers
+
+        try:
+            if self._job is None and self._step is None:
+                verify_active_context(client, job, step, check_step=False)
+            steps = client.list_steps(job)
+            step_map = {name.lower(): name for name in steps}
+            actual_step = step_map.get(step.lower())
+            if actual_step is None:
+                return CopperResult(
+                    False, f"工单 {job} 中不存在 Step {step}。",
+                    action=self.action, mode=mode,
+                )
+            step = actual_step
+            matrix = tuple(client.list_layers(job))
+            pool = candidate_layer_names(self.action, matrix)
+            if not pool:
+                return CopperResult(False, pool_empty_message(self.action), action=self.action, mode=mode)
+            targets = self._resolve_targets(raw_layers, pool)
+
+            with client.command_scope(errors):
+                client.open_step(job, step)
+                if self._job is None and self._step is None:
+                    verify_active_context(client, job, step, check_step=True)
+                with client.metric_units(errors):
+                    kind = definition["kind"]
+                    if kind == "dfm":
+                        raw_echo, attempted, failure = run_dfm_action(
+                            client, job, step, self.action, targets, request, notes, errors,
+                        )
+                    elif kind == "separate":
+                        selected, attempted, failure = run_separate_action(
+                            client, job, step, self.action, targets, request, notes, errors,
+                        )
+                    else:
+                        selected, attempted, failure = run_mesh_action(
+                            client, job, step, self.action, targets, mode, request, notes, errors,
+                        )
+        except (OSError, RuntimeError, EOFError, ValueError) as exc:
+            logger.exception("铜皮工具执行失败")
+            if failure:
+                errors.append(str(exc))
+            else:
+                failure = str(exc)
+
+        if client.communication_failed:
+            errors.append(f"通信中断，请核对 {step} 的单位、工作层、显示层、影响层与临时层")
+
+        target_summary = f"{job}/{step}：{'、'.join(targets)}"
+        mode_tag = "（局部）" if mode == MODE_PARTIAL else "（整板）"
+        if failure:
+            message = f"{title}失败：{failure}"
+        else:
+            message = f"{target_summary} {title}已完成{mode_tag}"
+            if selected:
+                message += f"，处理图元 {selected} 处"
+
+        if failure and attempted:
+            message += f"\n{target_summary} 可能已部分处理，请核对 Genesis 现场，不要重复执行。"
+        if errors:
+            message += "\n收尾失败：" + "；".join(errors)
+            if not failure and attempted:
+                message += "\n写入未回滚，请核对现场，不要重复执行。"
+        if raw_echo and not failure:
+            message += f"\nGenesis 回显：{raw_echo}"
+        if notes:
+            message += "\n" + "\n".join(notes)
+
+        return CopperResult(
+            ok=not failure and not errors,
+            message=message,
+            action=self.action,
+            mode=mode,
+            work_layer=request.work_layer or (targets[0] if targets else ""),
+            selected_count=selected,
+            cleanup_notes=tuple(notes + errors),
+        )
+
+    def _resolve_targets(self, layers: Sequence[str], pool: Sequence[str]) -> Tuple[str, ...]:
+        deduped = tuple(dict.fromkeys(layers))
+        unknown = [name for name in deduped if name not in pool]
+        if unknown:
+            raise ValueError(f"目标层不是有效{pool_label(self.action)}：{'、'.join(unknown)}")
+        selected_set = set(deduped)
+        return tuple(name for name in pool if name in selected_set)

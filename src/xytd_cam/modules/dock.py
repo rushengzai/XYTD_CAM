@@ -124,6 +124,42 @@ TOOLS = (
         description="按录制命令链打开 Genesis Netlist Compare 窗口对比 orig 与 edit 网络",
         enabled=True, badge=module_version("netlist_compare"),
     ),
+    DockToolItem(
+        tool_id="linear_separate", name="线性铜皮分离", group="单只处理",
+        keywords=("linear", "separate", "xianxing", "线性", "铜皮分离", "fill_to_outline"),
+        description="通过 Genesis DFM 自动识别线性铺铜分离至独立后缀层并清理原层被包络线弧",
+        enabled=True, badge=module_version("linear_separate"),
+    ),
+    DockToolItem(
+        tool_id="surface_separate", name="Surface铜皮分离", group="单只处理",
+        keywords=("surface", "separate", "tongpi", "铜皮分离", "surface铜皮分离"),
+        description="逐层分离 signal/mixed 层 surface 至独立后缀层，可选同步移出被包络外框线",
+        enabled=True, badge=module_version("surface_separate"),
+    ),
+    DockToolItem(
+        tool_id="copper_to_mesh", name="铜皮转网格", group="单只处理",
+        keywords=("mesh", "grid", "tongpi", "铜皮", "网格", "铜皮转网格"),
+        description="在隔离临时层将铜皮转为 45° 交叉网格并写回，支持整板（仅 surface）与局部预选",
+        enabled=True, badge=module_version("copper_to_mesh"),
+    ),
+    DockToolItem(
+        tool_id="mesh_to_copper", name="网格转铜皮", group="单只处理",
+        keywords=("grid", "copper", "wangge", "网格", "铜皮", "网格转铜皮"),
+        description="在隔离临时层将网格还原为实心铜皮并按填孔阈值保留大开窗，支持整板与局部预选",
+        enabled=True, badge=module_version("mesh_to_copper"),
+    ),
+    DockToolItem(
+        tool_id="fill_gap", name="快速填充网络间隙", group="单只处理",
+        keywords=("fill", "sliver", "gap", "填充", "间隙", "网络间隙", "clean_holes"),
+        description="调用 Genesis DFM valor_dfm_clean_holes 按设定间隙阈值填充信号层网络碎缝",
+        enabled=True, badge=module_version("fill_gap"),
+    ),
+    DockToolItem(
+        tool_id="teardrop", name="加泪滴", group="单只处理",
+        keywords=("teardrop", "leidi", "泪滴", "加泪滴", "tear_drop"),
+        description="调用 Genesis DFM frontline_dfm_tear_drop 按设定单边间距添加 Filleted 泪滴",
+        enabled=True, badge=module_version("teardrop"),
+    ),
 )
 
 

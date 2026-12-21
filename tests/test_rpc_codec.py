@@ -105,6 +105,10 @@ class RpcCodecTests(unittest.TestCase):
                                 warning_banner="空层无图元（GBL），结果仅基于非空线路层", warning_level="warn"),
             dto.LineCheckLocateRequest("spacing", spacing_place, job=job, step=step),
             dto.LineCheckLocateResult(True, "已在 Genesis 图形窗口显示最小线距位置"),
+            dto.CopperContext(job, step, (step,), (layer,), "gtl", ("gtl", "gbl")),
+            dto.CopperRequest(job, step, "mesh_to_copper", "whole", "gtl", ("gtl",), hole_threshold="500"),
+            dto.CopperResult(True, "完成", action="mesh_to_copper", mode="whole", work_layer="gtl",
+                             selected_count=12, cleanup_notes=("已清理临时层",)),
         )
         self.assertEqual({type(value) for value in samples}, set(_DATACLASSES.values()))
         for value in samples:

@@ -78,6 +78,8 @@ from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox
 
+from xytd_cam.ui.contracts import COPPER_TOOLS
+from xytd_cam.ui.copper_script_window import CopperScriptWindow
 from xytd_cam.ui.delete_dup_hole_window import DeleteDupHoleWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.gold_area_window import GoldAreaWindow
@@ -96,6 +98,7 @@ from xytd_cam.ui.output_tgz_window import OutputTgzWindow
 from xytd_cam.ui.preview import (
     _PreviewAddMarkSmtService,
     _PreviewAlignFrameService,
+    _PreviewCopperScriptService,
     _PreviewDeleteDupHoleService,
     _PreviewDockService,
     _PreviewEndholeService,
@@ -229,6 +232,8 @@ class UiSmokeTests(unittest.TestCase):
             ("endhole", self._track(EndholeWindow(_PreviewEndholeService()))),
             ("fengbian_2l", self._track(FengbianWindow(_PreviewFengbianService("2l")))),
             ("fengbian_4l", self._track(FengbianWindow(_PreviewFengbianService("4l")))),
+            *((name, self._track(CopperScriptWindow(_PreviewCopperScriptService(name), tool_id=name)))
+              for name in COPPER_TOOLS),
         )
         for tool_id, win in simple_windows:
             self.assertIn(module_version(tool_id), win.dialog.windowTitle())
@@ -2720,6 +2725,34 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(chevron._progress, 1.0)
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
+
+    def test_copper_tools_launch_from_dock_with_rpc_style_proxy(self):
+        class _RpcLikeDockService(_PreviewDockService):
+            def create_tool_service(self, tool_id):
+                base = super().create_tool_service(tool_id)
+                if tool_id not in COPPER_TOOLS:
+                    return base
+
+                class _Proxy:
+                    def load_context(self, step=None):
+                        return base.load_context(step)
+
+                    def run(self, request):
+                        return base.run(request)
+
+                return _Proxy()
+
+        dock = self._track(DockWindow(_RpcLikeDockService(), preview_mode=True)).widget
+        for tool in dock._tools_by_id.values():
+            if tool.tool_id not in COPPER_TOOLS:
+                continue
+            with self.subTest(tool=tool.name):
+                dock._on_click_tool(tool)
+                self.assertTrue(dock.wait_for_launches())
+                self.assertIn(tool.tool_id, dock._open_windows, dock.feedback_label.text())
+                dialog = dock._open_windows[tool.tool_id].dialog
+                self.assertIn(tool.name, dialog.windowTitle())
+                dialog.close()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from unittest.mock import create_autospec, patch
 from scripts.check_release import check_runner_no_qt
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
+from xytd_cam.modules.copper_script import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
@@ -166,6 +167,9 @@ class RunnerTests(unittest.TestCase):
                    dto.LineCheckRequest(job, step, ("top.art",)),
                    {"locate": (dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace()),),
                     "close_results": (job, step)}),)
+        for name in dto.COPPER_TOOLS:
+            request = dto.CopperRequest(job, step, name, "whole", "gtl", ("gtl",))
+            cases += ((name, CopperScriptService, "", request, {}),)
         for name in (*dto.GEOMETRY_TOOLS, *dto.OPERATION_TOOLS):
             request = dto.OriginRequest(job, step, name)
             cls = OriginGeometryService if name in dto.GEOMETRY_TOOLS else OriginOperationsService
@@ -198,7 +202,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual(self.read_response(), (True, result, "", ""))
                     self.setup_logging.assert_called_once_with()
                     options = {"mode": mode} if mode else {}
-                    if tool_id in (*dto.GEOMETRY_TOOLS, *dto.OPERATION_TOOLS):
+                    if tool_id in (*dto.GEOMETRY_TOOLS, *dto.OPERATION_TOOLS, *dto.COPPER_TOOLS):
                         options = {"action": tool_id}
                     elif tool_id == "analyze_width_spacing":
                         options = {"origin": True}

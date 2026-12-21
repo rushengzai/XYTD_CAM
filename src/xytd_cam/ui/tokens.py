@@ -186,7 +186,7 @@ BRAND_NAME = "鑫盈通达工程自动化"
 BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "跑单体图"
-APP_VERSION = "V2.83"
+APP_VERSION = "V2.9"
 RECORDER_VERSION = "V1.7"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.0",
@@ -214,6 +214,12 @@ MODULE_VERSIONS = {
     "delete_dup_hole": "V1.7",
     "line_check": "V1.16",
     "netlist_compare": "V1.5",
+    "linear_separate": "V1.0",
+    "surface_separate": "V1.0",
+    "copper_to_mesh": "V1.0",
+    "mesh_to_copper": "V1.0",
+    "fill_gap": "V1.0",
+    "teardrop": "V1.0",
 }
 
 

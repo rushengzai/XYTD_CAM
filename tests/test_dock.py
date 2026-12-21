@@ -25,7 +25,9 @@ class DockTests(unittest.TestCase):
                          ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area",
-                          "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare"])
+                          "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare",
+                          "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
+                          "fill_gap", "teardrop"])
         self.assertEqual(tools[0].name, "一键整理原稿")
         self.assertEqual([tool.badge for tool in tools], [module_version(tool.tool_id) for tool in tools])
         tgz = next(tool for tool in tools if tool.tool_id == "output_tgz")
@@ -89,7 +91,8 @@ class DockTests(unittest.TestCase):
              for group in self.service.list_groups()},
             {
                 "原稿处理": ['一键整理原稿', '整理外形', '图形归零点', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
-                "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比"],
+                "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比",
+                             "线性铜皮分离", "Surface铜皮分离", "铜皮转网格", "网格转铜皮", "快速填充网络间隙", "加泪滴"],
                 "钻孔处理": ["槽孔+2", "删除重孔"],
                 "SET处理": ["加 MARK/SMT"],
                 "PNL处理": ["2 层封边", "4 层封边", "模板框对齐", "加尾孔", "沉镀金面积计算"],
@@ -177,7 +180,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 25)
+        self.assertEqual(len(tools), 31)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):
