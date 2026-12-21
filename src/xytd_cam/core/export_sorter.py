@@ -172,12 +172,14 @@ def run_staged_export(target: Path, extension: str, *, auto_sort: bool, isolate:
         if not staged:
             target.mkdir(parents=True, exist_ok=True)
         with genesis_export_tempdir() as directory:
-            def verified_files(expected):
+            def verified_files(expected=None, *, single=True):
                 actual = tuple(sorted(path.name for path in directory.iterdir()
                                       if path.name.casefold().endswith(extension.casefold())))
                 if expected is None:
-                    if len(actual) != 1:
+                    if single and len(actual) != 1:
                         raise OSError(f"合并 DXF 应仅生成 1 个文件，实际 {len(actual)} 个。")
+                    if not single:
+                        validate_export_names(actual)
                 else:
                     wanted = {name.casefold() for name in expected}
                     found = {name.casefold() for name in actual}

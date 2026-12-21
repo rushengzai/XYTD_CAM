@@ -14,12 +14,12 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files
+from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import (
     DEFAULT_FILL_RATIO, FILL_RATIO_MAX, FILL_RATIO_MIN,
     CLEAR_BOX_ASPECT, build_reference_frame_segments, compute_frame_placement, inject_native_dxf_frame,
-    load_makedwg_frame_config, write_r12_dxf,
+    inspect_makedwg_dxf, load_makedwg_frame_config, write_r12_dxf,
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
@@ -1056,9 +1056,13 @@ class MakeDwgService:
             if count <= 0:
                 return MakeDwgExportResult(False, message=f"Step {step} 的 {layer} 为空，请检查或重新生成单体图。")
 
+            validate_export_names((f"{step}-dwg.dxf",))
+            validate_export_names((f"{layer}.dxf",))
             self._check_job(job)
             client.open_step(job, step)
-            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort) as (export_dir, staged, changed_files):
+            with run_staged_export(target, ".dxf", auto_sort=request.auto_sort, isolate=True) as (
+                export_dir, staged, verified_files,
+            ):
                 com = client.checked_com
                 com("output_layer_reset")
                 com(
@@ -1074,15 +1078,13 @@ class MakeDwgService:
                     override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
                     pad_outline="no", output_files="multiple", file_ver="autocad2002",
                 )
-                changed = changed_files()
+                changed = verified_files(single=False)
                 expected = f"{layer}.dxf".lower()
                 found = next((name for name in changed if name.lower() == expected), None)
                 if found is None:
                     if len(changed) != 1:
                         raise RuntimeError("无法唯一定位本次导出的单体图 DXF 文件。")
                     found = changed[0]
-                if not (export_dir / found).stat().st_size:
-                    raise RuntimeError("单体图 DXF 为空，未完成导出。")
                 output = export_dir / f"{step}-dwg.dxf"
                 if found != output.name:
                     (export_dir / found).replace(output)
@@ -1090,13 +1092,15 @@ class MakeDwgService:
                     xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
                     placement = compute_frame_placement((xmin, ymin, xmax, ymax), max_fill_ratio=config.max_fill_ratio)
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement)
+                inspect_makedwg_dxf(output.read_bytes())
+                # 两种模式都先交付，再按原回执格式把正式文件路径交给可选清理。
+                result = sort_exported_files((output,), job=job, selected_dir=target,
+                                             kind="dwg", auto_sort=request.auto_sort)
                 if staged:
-                    result = sort_exported_files((output,), job=job, selected_dir=target,
-                                                 kind="dwg", auto_sort=request.auto_sort)
                     response = MakeDwgExportResult(True, result.base_dir, result.target_paths[0],
                                                    result.target_paths, "单体图 DXF 导出完成")
                 else:
-                    response = MakeDwgExportResult(True, target.as_posix(), output.absolute().as_posix(),
+                    response = MakeDwgExportResult(True, target.as_posix(), result.target_paths[0],
                                                    message="单体图 DXF 导出完成")
             return self._finish_export(request, response)
         except (OSError, RuntimeError, ValueError) as exc:

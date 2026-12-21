@@ -37,7 +37,7 @@
    - 每层 `x_scale > 0`、`y_scale > 0` 且为有限浮点数；
    - 校验目标 Step 存在及所选层名在工单矩阵中。该检查未逐 Step 核实原层图元，仍需在实机复核选定 Step 的图形与交付文件内容。
 2. 规范化 `base_suffix = request.suffix.strip() or ".gbr"`。启用网络检测时须先通过检测，再按[输出分拣规则](export_sorter.md)创建本批独立英文目录，作为 `dir_path`（无尾斜杠）。
-3. 同步旋转、翻转从属 Step，打开目标 Step，再进入毫米单位操作范围。启用网络检测时，检测先于从属同步。
+3. 同步旋转、翻转从属 Step，打开目标 Step，确认原单位并在切换后回读毫米。无法确认时停止输出。启用网络检测时，检测先于从属同步。
 4. 按最终生效后缀 `eff_suffix = build_gerber_output_suffix(option.x_scale, option.y_scale, base_suffix)` 对 `request.layers` **保序分组**（全部层涨缩相同时仅 1 组、仅调用 1 次 `COM output`；存在单层差异涨缩时按首次出现顺序分批导出），对每组 `(eff_suffix, group_layers)` 依次执行 Gerber 274X 导出（逐字对齐实测日志）：
    1. `COM output_layer_reset`
    2. 逐层配置该组图层：
@@ -48,7 +48,7 @@
       ```text
       COM output,x_offset=0,coordinates=absolute,break_sr=yes,override_online=yes,break_symbols=yes,surface_mode=contour,min_brush=25.4,dir_path=<dir_path>,film_size_along_scan=0,y_offset=0,line_units=mm,x_anchor=0,zeroes=leading,step=<STEP>,break_arc=no,suffix=<eff_suffix>,nf1=3,y_anchor=0,film_size_cross_scan=0,scale_mode=all,ds_model=RG6500,job=<JOB>,format=Gerber274x,nf2=5,wheel=,prefix=<prefix>,units=mm
       ```
-5. `finally` 还原原单位（若为 `inch`）。
+5. 退出时复核并按需恢复原单位，恢复失败停止交付。见[毫米单位处理](../src/xytd_cam/core/genesis_client.py)和[输出回归](../tests/test_output_gerber.py)。
 6. 按前缀、实际输出层名和生效后缀（含涨缩标记）逐层核对，忽略大小写。缺件、多件、空文件、不可读或同批目标冲突时不交付。界面使用实际文件清单计数。[模拟回归](../tests/test_output_gerber.py)覆盖普通与自定义后缀、分组、缺件和网络检测，真实 E105 命名和写回仍待验收。
 
 ---

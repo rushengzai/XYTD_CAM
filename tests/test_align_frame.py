@@ -32,6 +32,7 @@ class AlignFrameFixture(unittest.TestCase):
     def setUp(self):
         isolate_step_naming(self)
         self.client = GenesisClient(Mock())
+        self.units = "inch"
         self.service = AlignFrameService(self.client)
         self.request = AlignFrameRequest("board", "pnl")
         self.calls = Mock()
@@ -107,7 +108,9 @@ class AlignFrameFixture(unittest.TestCase):
             else:
                 self.box_right, self.box_top = float(params["x"]), float(params["y"])
         if command == "get_units":
-            return "0", "inch"
+            return "0", self.units
+        if command == "units":
+            self.units = params["type"]
         if command == "open_entity":
             return "0", "19"
         if command == "get_work_layer":
@@ -152,7 +155,7 @@ class AlignFrameFixture(unittest.TestCase):
             call("display_layer", name=work_layer, display="yes", number=1),
             call("work_layer", name=work_layer),
             *(call("affected_layer", affected="yes", mode="single", name=layer) for layer in affected_layers),
-            call("units", type="inch"),
+            call("units", type="inch"), call("get_units"),
         ]
         self.assertEqual(self.calls.com.call_args_list[-len(end):], end)
         self.assertEqual((self.work_layer, self.affected_layers), self.original_editor_state)
@@ -205,7 +208,7 @@ class AlignFrameTests(AlignFrameFixture):
         left = check_line("-0.1", "0.1")
         right = check_line("249.9", "250.1")
         finish = [call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all")]
-        self.assertEqual(self.calls.mock_calls[:-9], [
+        self.assertEqual(self.calls.mock_calls[:-10], [
             call.info("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.list_steps("board"),
             call.info("-t step -e board/pnl -d PROF_LIMITS", units="mm"),
@@ -217,6 +220,7 @@ class AlignFrameTests(AlignFrameFixture):
             *(call.info(f"-t layer -e board/pnl/{name} -d LIMITS", units="mm") for name in self.layer_names),
             call.com("open_entity", name="pnl", type="step", iconic="no", job="board"),
             call.aux("set_group", group="19"), call.com("get_units"), call.com("units", type="mm"),
+            call.com("get_units"),
             call.com("get_work_layer"), call.com("get_affect_layer"), call.com("get_disp_layers"),
             *only_mk, *left, *right, *finish,
             call.com("affected_layer", mode="all", affected="no"),

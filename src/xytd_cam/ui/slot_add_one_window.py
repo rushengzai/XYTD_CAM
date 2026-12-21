@@ -670,8 +670,9 @@ class SlotAddOneWindow(BaseToolDialog):
         def _on_ok(response) -> None:
             result, fresh = response
             if not result.ok:
-                self._needs_refresh = bool(result.layers)
-                self._set_busy(False, (result.message or "改写失败").splitlines()[0])
+                # 首层 tools_set 丢失回执时，已确认层也为空。失败后须重新读取刀具表。
+                self._needs_refresh = True
+                self._set_busy(False, "请核对 Genesis 刀具表后刷新，不要重复执行。")
                 self.show_error("改写失败", result.message or "槽孔+2 失败。")
                 return
             self._display_context(fresh)

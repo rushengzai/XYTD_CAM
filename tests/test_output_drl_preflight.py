@@ -11,7 +11,7 @@ if __package__:
 else:
     import test_output_drl as drl
     from fakes import FakeTransport
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, parse_csh_info
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService
@@ -43,12 +43,54 @@ class OutputDrlPreflightTests(drl.OutputDrlCase):
         read = self.genesis.do_info
         for attrs in ({"gATTRname": [".rotated_of"], "gATTRval": []},
                       {"gATTRname": ".flipped_of"}, {"gATTRname": ".rotated_of", "gATTRval": " "},
+                      {"gATTRname": [".rotated_of", ".flipped_of"], "gATTRval": [" ", "edit"]},
+                      {"gATTRname": [" "], "gATTRval": ["edit"]},
                       {"gATTRname": [".rotated_of", ".flipped_of"], "gATTRval": ["edit", "pnl"]}):
             def invalid_attrs(args, units="mm"):
                 return attrs if args.endswith("/rotated -d ATTR") else read(args, units=units)
 
             with self.subTest(attrs=attrs), patch.object(self.genesis, "do_info", side_effect=invalid_attrs):
                 self.assertIn("rotated", self._assert_read_only())
+
+    def test_unreadable_step_tables_cannot_redirect_dedup_to_unrelated_edit(self):
+        self.genesis.steps.add("pcs-2")
+        self.genesis.rotated_steps["rotated"] = "pcs-2"
+        read = self.genesis.do_info
+        for step, field, reply in (
+            ("pnl", "SR", ""), ("pnl", "SR", "set gSRnx = ()"),
+            ("rotated", "SR", ""), ("rotated", "ATTR", "unexpected data"),
+            ("rotated", "ATTR", "set gATTRname = ()"),
+            ("rotated", "ATTR", "set gATTRval = ()"),
+            ("rotated", "ATTR", "set gATTRname = (.rotated_of\nset gATTRval = (pcs-2)"),
+            ("pcs-2", "SR", ""), ("pcs-2", "ATTR", ""),
+        ):
+            def damaged(args, units="mm"):
+                if args.endswith(f"/{step} -d {field}"):
+                    return parse_csh_info(reply)
+                return read(args, units=units)
+
+            with self.subTest(step=step, field=field, reply=reply), patch.object(
+                    self.genesis, "do_info", side_effect=damaged):
+                self.assertIn(step, self._assert_read_only())
+
+    def test_explicit_empty_step_tables_allow_named_fallback(self):
+        read = self.genesis.do_info
+
+        def empty_tables(args, units="mm"):
+            if args.endswith(" -d SR"):
+                return parse_csh_info("set gSRstep = ()")
+            if args.endswith(" -d ATTR"):
+                return parse_csh_info("set gATTRname = ()\nset gATTRval = ()")
+            return read(args, units=units)
+
+        with patch.object(self.genesis, "do_info", side_effect=empty_tables):
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "edit", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("flatten_layer", "JobX", "pnl", "f01"),
+        ])
 
     def test_source_missing_from_job_must_not_fall_back_to_edit(self):
         self.genesis.rotated_steps["rotated"] = "pcs-missing"

@@ -454,24 +454,37 @@ class _DxfIndex:
     eof: bool = False
 
 
-def _inspect_dxf(data: bytes) -> _DxfIndex:
+def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
+    """核对 Genesis 单体图结构，供原样交付和图框合成共用。"""
     index = _DxfIndex()
     section = b""
     table = None
     for marker, fields in _dxf_records(data):
         kind = marker.value.upper()
+        if index.eof or not kind:
+            raise ValueError("DXF 存在多余或空白记录。")
         if kind == b"SECTION":
+            if section:
+                raise ValueError("DXF 分段未闭合。")
             section = _tag_value(fields, 2).upper()
+            if not section:
+                raise ValueError("DXF 分段缺少名称。")
             if section == b"HEADER":
                 index.header = {name.value: value for name, value in zip(fields, fields[1:]) if name.code == 9}
         elif kind == b"ENDSEC":
+            if not section:
+                raise ValueError("DXF 分段结束标记无对应起点。")
             if section == b"HEADER":
                 index.header_end = marker.start
             elif section == b"ENTITIES":
                 index.entities_end = marker.start
             section = b""
         elif kind == b"EOF":
+            if section or data[marker.end:].strip():
+                raise ValueError("DXF 分段未闭合或 EOF 后存在多余数据。")
             index.eof = True
+        elif not section:
+            raise ValueError("DXF 分段以外存在记录。")
         elif section == b"TABLES":
             if kind == b"TABLE":
                 name = _tag_value(fields, 2).upper()
@@ -503,6 +516,13 @@ def _inspect_dxf(data: bytes) -> _DxfIndex:
         for tag in fields:
             if tag.code in (5, 105) and tag is not seed:
                 index.max_handle = max(index.max_handle, int(tag.value, 16))
+    version = index.header.get(b"$ACADVER")
+    if version is None or version.value != b"AC1015":
+        raise ValueError("单体图需要 Genesis 导出的 AC1015 DXF。")
+    if index.header_end is None or index.entities_end is None or not index.eof:
+        raise ValueError("DXF 缺少完整的 HEADER、ENTITIES 或 EOF。")
+    if index.first_entity_owner is None:
+        raise ValueError("单体图 DXF 不含图元。")
     return index
 
 
@@ -537,12 +557,7 @@ def _dxf_bytes(tags: Iterable[Tuple[int, object]], newline: bytes) -> bytes:
 def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: MakeDwgFrameConfig,
                             placement: FramePlacement, date_text: Optional[str] = None) -> Path:
     data = dxf_path.read_bytes()
-    index = _inspect_dxf(data)
-    version = index.header.get(b"$ACADVER")
-    if version is None or version.value != b"AC1015":
-        raise ValueError("图框合成需要 Genesis 导出的 AC1015 DXF。")
-    if index.header_end is None or index.entities_end is None or not index.eof:
-        raise ValueError("DXF 缺少完整的 HEADER、ENTITIES 或 EOF。")
+    index = inspect_makedwg_dxf(data)
     model_space = index.model_space or index.first_entity_owner
     if not model_space or not int(model_space, 16):
         raise ValueError("DXF 缺少模型空间句柄。")

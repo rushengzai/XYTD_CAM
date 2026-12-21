@@ -114,6 +114,16 @@ class TemplateAlignmentTests(AlignFrameFixture):
             self.layers[self.work_layer].append(Feature(params["symbol"], *coords, params["polarity"][0].upper()))
         return super()._com(command, **params)
 
+    def test_unconfirmed_mm_stops_template_move_and_redraw(self):
+        self._template(350, 2.5)
+        self.calls.com.side_effect = lambda cmd, **params: (
+            ("0", "") if cmd == "units" else self._com(cmd, **params)
+        )
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("未切换到 mm", result.message)
+        self.assertEqual(self.write_layers, [])
+
     def test_mb_five_points_without_mk_or_any_frame_moves_auxiliary_features(self):
         self._template(350, 2.5)
         ctx = self.service.load_context()

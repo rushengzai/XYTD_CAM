@@ -119,9 +119,9 @@ def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
 
 
 def _step_column(info: Info, field: str, step: str) -> List[str]:
-    if not isinstance(info, dict):
+    if not isinstance(info, dict) or field not in info:
         raise RuntimeError(f"Step {step} 的 {field} 读取失败。")
-    values = info.get(field, [])
+    values = info[field]
     if isinstance(values, str):
         values = [values]
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
@@ -133,11 +133,13 @@ def _source_step(client: GenesisClient, job: str, step: str) -> str:
     info = client.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm")
     names = _step_column(info, "gATTRname", step)
     values = _step_column(info, "gATTRval", step)
-    if len(names) != len(values):
+    # 截断的 CSH 数组可能被解析为单个字符串，不能当成普通属性略过。
+    if len(names) != len(values) or any(
+            not name or any(c.isspace() or c in "()'\"" for c in name) for name in names):
         raise RuntimeError(f"Step {step} 属性名称与值不完整，无法判断从属关系。")
     references = [value for name, value in zip(names, values) if name in (".rotated_of", ".flipped_of")]
-    sources = {value.casefold(): value for value in references if value}
-    if references and len(sources) != 1:
+    sources = {value.casefold(): value for value in references}
+    if "" in sources or len(sources) > 1:
         raise RuntimeError(f"Step {step} 的旋转或翻转源为空或冲突，无法判断从属关系。")
     return next(iter(sources.values()), "")
 
@@ -184,7 +186,11 @@ def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], cur
         if step in roots:
             return roots[step]
         visiting.add(step)
-        sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm") if related else {}
+        # 命名回退只追溯源，不展开无关拼板。已请求的 SR 则必须明确返回子表。
+        children: List[str] = []
+        if related:
+            sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
+            children = _sr_children(sr, step)
         source = _source_step(client, job, step)
         if source:
             # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
@@ -198,7 +204,7 @@ def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], cur
             root = step
             if dedup and role_of(step) == ROLE_EDIT and related:
                 pieces.append(step)
-            for child in _sr_children(sr, step):
+            for child in children:
                 child_root = visit(child)
                 if dedup and child_root.casefold() != child.casefold() and not role_of(child_root):
                     # 从属链明确指向普通源时，不能再按全工单名称选择其他单片。

@@ -69,12 +69,12 @@
    - 参数校验与实时重读当前工作层选中图元 + 参考几何；
    - 纯 Python 计算每个闭合框的新线段坐标并校验非反转；
    - 若 `modified_boxes == 0`，直接返回成功，不改选中图元。实时 Profile 探测仍可能创建和删除临时层。
-   - 进入 `with client.metric_units(cleanup_errors):`：
+   - 重绘前通过 [metric_units](../src/xytd_cam/core/genesis_client.py) 核实原单位和毫米切换结果。2026-12-21 [模拟回归](../tests/test_stretch_edge.py)覆盖切换后仍是英寸时保留选区、不删除或重绘线段。
      - 复核当前工作层与请求一致、`get_select_count` 与刚读取的线段数一致。未逐条比对同数量的替换选区，操作期间避免切换选区。
      - 通过 `isolated_layer_scope(clear_selection=False, restore_state=True)` 保留预选，仅影响请求的工作层。
      - `sel_delete`；
      - `cur_atr_reset`；
      - 逐段执行 `add_line,attributes=no,xs=...,ys=...,xe=...,ye=...,symbol=...,polarity=...`，坐标保留六位小数，不传 `dcode`，不复制原图元属性。
-     - 重绘结束或中途失败时尝试重置属性并恢复编辑器现场及单位。
+     - 重绘结束或中途失败时尝试重置属性并恢复编辑器现场及单位。恢复后回读原单位，若失败须核对已写入的图元。
 
 **异常边界**　删除后若重绘中断，工作层可能只剩部分新线段。恢复编辑器状态不会补回已删图元。先核对实际线框和选区，再决定恢复方式。真实 Genesis 能否一次撤销整批操作仍待实机验证。
