@@ -1043,6 +1043,9 @@ class MakeDwgTests(unittest.TestCase):
     def test_incomplete_surface_with_matching_histogram_stops_before_rebuild(self):
         self._manually_adjusted()
         for bad in ("#S P 0", "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OE", "#S P 0\n#SE",
+                    "#S P 0\n#OB 0 0 I\n#OS 4 0\n#OS 4 4",
+                    "#S P 0\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#SE",
+                    "#S P 0\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#OE\n#OB 1 1 H\n#OC 1 1 2 1 Y",
                     "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OE\n#SE",
                     "#S P 0\n#OB 0 0 I\n#OC 0 0 1 0 WRONG\n#OE\n#SE",
                     "#P 0 0 r10 P 0 0 N\n#SE", "#L nan 0 1 2 r10 P 0"):
@@ -1053,6 +1056,38 @@ class MakeDwgTests(unittest.TestCase):
                 self.assertEqual(self.cam.contents["edit-dwg"], [bad])
                 self.assertFalse(self.cam.params("create_layer"))
                 self.assertFalse(self.cam.params("sel_delete"))
+
+    def test_draft_accepts_closed_surfaces_without_se_before_next_surface_and_line(self):
+        surfaces = [
+            "#S P 0 ;.tag=keep\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#OS 0 4\n#OE\n"
+            "#OB 1 1 H\n#OC 1 1 1.5 1 Y\n#OE",
+            "#S N 0\n#OB 5 5 I\n#OS 6 5\n#OS 5 6\n#OE",
+        ]
+        self.cam.contents["a"] = surfaces.copy()
+        result = self.generate("a")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"], surfaces + self.cam.contents["gko"])
+
+    def test_closed_surface_without_se_at_end_can_be_backed_up_and_replaced(self):
+        self._manually_adjusted()
+        self.cam.contents["edit-dwg"] = ["#S P 0\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#OE"]
+        result = self.generate("a")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"], self.cam.contents["a"] + self.cam.contents["gko"])
+
+    def test_open_hole_before_next_feature_stops_draft_before_replacement(self):
+        previous = self._manually_adjusted()
+        self.cam.contents["a"] = [
+            "#S P 0\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#OE\n#OB 1 1 H\n#OC 1 1 2 1 Y",
+        ]
+        result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("42new 面图元", result.message)
+        self.assertIn("第 8 条 L，前一条 OC", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertEqual(self.cam.special_layers, {"gko", *previous})
+        for layer, rows in previous.items():
+            self.assertEqual(self.cam.contents[layer], rows)
 
     def test_valid_surface_with_hole_can_be_backed_up_and_replaced(self):
         self._manually_adjusted()

@@ -25,9 +25,10 @@ _FEATURE_FIELDS = {
 
 def _feature_count(rows, layer):
     total = 0
-    surface = contour = has_ring = has_arc = False
+    surface = contour = has_arc = False
     straight_edges = 0
-    for row in rows:
+    previous = ""
+    for number, row in enumerate(rows, 1):
         parts = row.lstrip("#").partition(";")[0].split()
         kind = parts[0] if parts else ""
         try:
@@ -44,16 +45,18 @@ def _feature_count(rows, layer):
             # 整圆可能只有一条圆弧。直线环即使隐式闭合，也至少要有两条边。
             has_arc = True
         elif kind == "OE" and contour and (has_arc or straight_edges >= 2):
-            contour, has_ring = False, True
-        elif kind == "SE" and surface and has_ring and not contour:
+            contour = False
+        elif kind == "SE" and previous == "OE":
             surface = False
-        elif kind in ("L", "A", "P", "T", "B", "S") and not surface:
+        # E105 可省略 SE。仅在已校验的 OE 后，下一图元或文件末尾才可结束该面。
+        elif kind in ("L", "A", "P", "T", "B", "S") and (not surface or previous == "OE"):
             total += 1
-            surface, has_ring = kind == "S", False
+            surface = kind == "S"
         else:
-            raise RuntimeError(f"{layer} 面图元记录不完整或顺序异常。")
-    if surface:
-        raise RuntimeError(f"{layer} 面图元记录未结束。")
+            raise RuntimeError(f"{layer} 面图元记录不完整或顺序异常（第 {number} 条 {kind}，前一条 {previous or '无'}）。")
+        previous = kind
+    if surface and previous != "OE":
+        raise RuntimeError(f"{layer} 面图元记录未结束（末条 {previous}，缺少完整轮廓或 OE）。")
     return total
 
 
