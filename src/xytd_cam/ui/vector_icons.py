@@ -125,6 +125,12 @@ def _cached_vector_pixmap(
         path.lineTo(6.6, 11.5)
         path.lineTo(12.6, 4.7)
         painter.drawPath(path)
+    elif name == "pulse":
+        path = QPainterPath()
+        path.moveTo(1.0, 8.5)
+        for x, y in ((4.0, 8.5), (6.5, 2.0), (9.5, 14.0), (12.0, 8.5), (15.0, 8.5)):
+            path.lineTo(x, y)
+        painter.drawPath(path)
     elif name == "error":
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(QRectF(2.0, 2.0, 12.0, 12.0))

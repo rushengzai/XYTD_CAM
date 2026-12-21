@@ -1,0 +1,231 @@
+"""在现有应用日志内关联单次 RPC。两端不交换新文件或改动回执。"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import traceback
+from collections import deque
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import fields, is_dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .logging_utils import active_log_directory
+
+_TASK = ContextVar("diagnostic_task", default=None)
+_RECENT = deque(maxlen=20)
+_REQUEST = re.compile(r"req_(\d+_[0-9a-f]{8})\.json")
+_MARK = "xytd_cam.rpc_trace request="
+_RUNNER = ContextVar("runner_trace", default=None)
+
+
+def stack_lines(exc, tb=None):
+    """只取文件名、函数、行号。不要源代码、绝对路径或局部变量。"""
+    lines = []
+    with suppress(Exception):
+        for frame, line in traceback.walk_tb(tb or exc.__traceback__):
+            code = frame.f_code
+            lines.append(f"{Path(code.co_filename).name}:{line}  {code.co_name}")
+        lines.append(type(exc).__name__)
+    return lines[-32:]
+
+
+class RunnerTrace(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.events = deque(maxlen=20)
+        self.commands = deque(maxlen=40)
+        self.stack = []
+        self.failed = False
+
+    def emit(self, record):
+        with suppress(Exception):
+            self.events.append(f"{record.levelname} {record.name}:{record.lineno} {record.funcName}")
+            if record.exc_info:
+                self.stack = stack_lines(record.exc_info[1], record.exc_info[2])
+            if record.levelno >= logging.ERROR:
+                self.failed = True
+
+
+@contextmanager
+def runner_trace(request):
+    """临时执行器一次只处理一条请求。只在异常或失败时追加有界摘要。"""
+    trace = RunnerTrace()
+    match = _REQUEST.fullmatch(request.name)
+    logger = logging.getLogger("xytd_cam")
+    token = _RUNNER.set(trace)
+    logger.addHandler(trace)
+    try:
+        yield trace
+    finally:
+        _RUNNER.reset(token)
+        logger.removeHandler(trace)
+        trace.close()
+        if match and trace.failed:
+            with suppress(Exception):
+                payload = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
+                logging.getLogger("xytd_cam.rpc_trace").info(
+                    "request=%s %s", match[1], json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+                )
+
+
+def command_start():
+    return time.perf_counter() if _RUNNER.get() is not None else None
+
+
+def command_end(start, kind, command, status):
+    if start is None:
+        return
+    with suppress(Exception):
+        name = command if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", command) else "-"
+        code = status if re.fullmatch(r"-?\d{1,10}", status) else "?"
+        elapsed = (time.perf_counter() - start) * 1000
+        _RUNNER.get().commands.append(f"{kind} {name} status={code} {elapsed:.2f}ms")
+
+
+def runner_details(call):
+    """仅认当前请求对应的结构化行，兼容独立开发 Runner 和午夜换日。"""
+    key = call.get("request")
+    if not key:
+        return {}
+    marker = f" INFO {_MARK}{key} ".encode("ascii")
+    now = datetime.now()
+    for directory in dict.fromkeys((active_log_directory(), call.get("runner_logs"))):
+        if not directory:
+            continue
+        for day in (now, now - timedelta(days=1)):
+            with suppress(OSError, ValueError, RecursionError):
+                with (directory / day.strftime("xytd_cam_%Y%m%d.log")).open("rb") as stream:
+                    stream.seek(max(0, stream.seek(0, 2) - 131072))
+                    for line in reversed(stream.read().splitlines()):
+                        prefix, _, body = line.partition(marker)
+                        if len(prefix) == 23 and body:
+                            data = json.loads(body)
+                            if isinstance(data, dict):
+                                return {k: [s[:180] for s in data.get(k, [])[:40] if isinstance(s, str)]
+                                        for k in ("stack", "commands", "events") if isinstance(data.get(k), list)}
+    return {}
+
+
+def failed_result(result):
+    """有的任务在写回后还返回复读上下文。"""
+    for item in result if isinstance(result, tuple) else (result,):
+        if getattr(item, "ok", None) is False:
+            return getattr(item, "message", "") or "执行失败"
+        if getattr(item, "error_message", ""):
+            return item.error_message
+    return ""
+
+
+def _parameters(args, kwargs, action):
+    values = dict(kwargs)
+    if args and is_dataclass(args[0]):
+        values.update((f.name, getattr(args[0], f.name)) for f in fields(args[0]))
+    elif action == "load_tools":
+        values.update(zip(("job", "step", "layer"), args))
+    elif action == "load_context" and args:
+        values["step"] = args[0]
+    # 不序列化 BOM、图框签名、预览、图元、输出路径或自由文本。
+    result = {}
+    for key, value in values.items():
+        if not re.fullmatch(r"[a-z_][a-z_0-9]{0,48}", key):
+            continue
+        if re.search("password|token|secret|credential|api_key", key):
+            continue
+        if type(value) in (bool, float, int):
+            result[key] = value
+        elif key in ("step", "job", "layer", "work_layer", "drill_layer", "mode", "mirror_mode",
+                     "frame_variant", "netlist_ref_step", "netlist_cur_step", "side", "direction",
+                     "machine", "output_files", "smooth_mode") and isinstance(value, str):
+            result[key] = value[:128]
+        elif key in ("grid_width", "grid_spacing", "hole_threshold", "teardrop_copper", "teardrop_hole",
+                     "gap_size", "chamfer_radius") and re.fullmatch(r"[0-9.+-]{1,24}", str(value)):
+            result[key] = value
+        elif key in ("layers", "selected_layers", "drill_layers") and isinstance(value, (tuple, list)):
+            selected = result[key] = []
+            result[key + "_count"] = len(value)
+            for layer in value[:20]:
+                if isinstance(layer, str):
+                    selected.append(layer[:64])
+                elif is_dataclass(layer) and hasattr(layer, "name"):
+                    selected.append({f.name: getattr(layer, f.name) for f in fields(layer)
+                                     if f.name in ("name", "mirror", "polarity", "angle", "x_scale", "y_scale")})
+        elif key == "frame_config" and is_dataclass(value):
+            result[key] = {f.name: getattr(value, f.name) for f in fields(value)
+                           if type(getattr(value, f.name)) in (bool, float, int)}
+    return result
+
+
+@contextmanager
+def observe_task(task):
+    token = _TASK.set(task)
+    try:
+        yield
+    finally:
+        _TASK.reset(token)
+
+
+@contextmanager
+def observe_call(tool, action, args, kwargs):
+    task = _TASK.get()
+    if task is None:
+        yield
+        return
+    start = time.monotonic()
+    call = {"tool": tool, "action": action}
+    with suppress(Exception):
+        task.setdefault("calls", []).append(call)
+        call["parameters"] = _parameters(args, kwargs or {}, action)
+    try:
+        yield
+    finally:
+        with suppress(Exception):
+            call["ms"] = round((time.monotonic() - start) * 1000, 1)
+            _RECENT.append({"time": datetime.now().isoformat(timespec="seconds"), "tool": tool,
+                            "action": action, "ms": call["ms"]})
+
+
+def note_request(request, runner, gateway):
+    with suppress(Exception):
+        if _TASK.get() is not None:
+            call = _TASK.get()["calls"][-1]
+            call["request"] = _REQUEST.fullmatch(request.name)[1]
+            call["runner_logs"] = runner.parent / "logs"
+            exe = getattr(gateway, "exe", None)
+            if isinstance(exe, Path):
+                call["gateway_path"] = str(exe)
+
+
+def note_gateway(status):
+    with suppress(Exception):
+        if _TASK.get() is not None:
+            _TASK.get()["calls"][-1]["gateway"] = status
+
+
+def note_result(result):
+    with suppress(Exception):
+        task = _TASK.get()
+        if task is not None:
+            outcome = task["calls"][-1]["outcome"] = {}
+            for item in result if isinstance(result, tuple) else (result,):
+                for field in ("ok", "changed", "cleaned", "moved_edges"):
+                    value = getattr(item, field, None)
+                    if type(value) in (bool, int):
+                        outcome[field] = value
+                for field in ("written_layers", "deleted_layers", "created_layers", "completed",
+                              "exported_files", "cleanup_notes"):
+                    value = getattr(item, field, None)
+                    if isinstance(value, tuple):
+                        outcome[field + "_count"] = len(value)
+                for field in ("job", "step", "work_layer"):
+                    value = getattr(item, field, "")
+                    if value and isinstance(value, str):
+                        task.setdefault("context", {})[field] = value[:128]
+
+
+def recent_actions():
+    return list(_RECENT)

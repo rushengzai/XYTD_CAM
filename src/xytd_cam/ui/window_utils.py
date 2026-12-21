@@ -269,12 +269,12 @@ def bring_to_front(widget: QWidget, keep_on_top: bool = False) -> None:
         QTimer.singleShot(200, lambda: _win32_set_topmost(hwnd, False, activate=False))
 
 
-def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None) -> None:
+def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None, *, report=None) -> None:
     """统一护眼卡片风格错误弹窗（内置复制报错与打开日志目录，启动异常时自动前台唤醒）。"""
     ensure_qt_app()
     from .base_dialog import build_error_dialog
 
-    box = build_error_dialog(parent, title, message)
+    box = build_error_dialog(parent, title, message, report)
     box.show()
     bring_to_front(box, keep_on_top=True)
     box.exec_()

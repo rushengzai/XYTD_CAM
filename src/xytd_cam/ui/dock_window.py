@@ -29,6 +29,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from xytd_cam.core.diagnostic_trace import observe_task
+from .diagnostic_actions import new_task
 from xytd_cam.core.step_naming import (
     PRESET_CUSTOM,
     PRESET_LABELS,
@@ -152,6 +154,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._geometry_initialized = False
         self._pinned = True
         self._loading_tools: Set[str] = set()
+        self._launch_tasks = {}
         self._open_windows: Dict[str, Any] = {}
         self._tool_buttons: Dict[str, _ToolCardButton] = {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
@@ -264,8 +267,13 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
         resume_keys = tuple(self._tool_progress.get(tool.tool_id, ()))
+        task = self._launch_tasks[tool.tool_id] = new_task(self, tool)
 
         def worker() -> None:
+            with observe_task(task):
+                launch()
+
+        def launch() -> None:
             try:
                 service = self._service.create_tool_service(tool.tool_id)
                 res = None
@@ -300,6 +308,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                     return
                 self.tool_ready.emit((tool.tool_id, service, context, None))
             except Exception as exc:
+                task["exc"] = exc
                 self.tool_ready.emit(
                     (tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}"))
                 )
@@ -309,11 +318,12 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
     def _on_tool_ready(self, payload: object) -> None:
         tool_id, service, context, direct_result = payload  # type: ignore[misc]
         self._loading_tools.discard(tool_id)
+        task = self._launch_tasks.pop(tool_id, None)
         if self._closed:
             return
         self._sync_tool_button_state(tool_id)
         if direct_result is not None:
-            self._on_launch_finished(direct_result)
+            self._on_launch_finished(direct_result, task)
             return
 
         tool = self._tools_by_id.get(tool_id)
@@ -323,7 +333,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         except ImportError:
             logging.getLogger(__name__).exception("导入工具窗体失败：%s", tool_id)
             message = f"「{tool_name}」加载失败。请退出工作台后重新启动，若仍失败请查看日志。"
-            self._on_launch_finished(DockLaunchResult(False, tool_id, message))
+            self._on_launch_finished(DockLaunchResult(False, tool_id, message), task)
             return
         if factory is None:
             self._on_launch_finished(DockLaunchResult(False, tool_id, f"未注册工具窗体：{tool_id}"))
@@ -342,9 +352,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             win = factory(service, context, parent=None, **options)
             dlg = win.open_modeless()
         except Exception as exc:
-            self._on_launch_finished(DockLaunchResult(False, tool_id, f"打开「{tool_name}」窗体失败：{exc}"))
+            self._on_launch_finished(DockLaunchResult(False, tool_id, f"打开「{tool_name}」窗体失败：{exc}"), task)
             return
 
+        self._record_context_error(task, context)
         self._open_windows[tool_id] = win
         self._sync_tool_button_state(tool_id)
 
@@ -358,13 +369,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             dlg.window_closed.connect(_unregister)
         prefix = "预览模式：" if self._preview_mode else ""
         self._on_launch_finished(DockLaunchResult(True, tool_id, f"{prefix}已打开「{tool_name}」"))
-
-    def _on_launch_finished(self, result: DockLaunchResult) -> None:
-        self._sync_tool_button_state(result.tool_id)
-        if result.ok:
-            self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
-        else:
-            self._show_feedback(result.message or "启动失败", is_error=True)
 
     def _on_toggle_theme(self) -> None:
         self._liquid_controller.toggle(origin_widget=self.btn_theme)

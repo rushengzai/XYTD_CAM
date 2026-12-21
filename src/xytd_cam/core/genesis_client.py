@@ -18,6 +18,7 @@ from typing import BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional,
 from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
 from xytd_cam.ui.contracts import LayerMeta
 
+from .diagnostic_trace import command_start, command_end
 from .genesis_transport import (
     _CommandTiming, ENCODING, GenesisCommunicationError, GenesisTransport, Info, logger,
     _NO_ACTIVE_EDITOR, PipeTransport, _read_genesis_text, _read_line, SocketTransport, _temp_path,
@@ -105,6 +106,7 @@ class GenesisClient(_GenesisEditor):
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
         replies = []
+        diagnostic_start = command_start()
         timing = self._timing
         if timing is not None:
             start = timing.start()
@@ -113,6 +115,7 @@ class GenesisClient(_GenesisEditor):
             for _ in range(reply_lines):
                 replies.append(self._transport.recv_line())
         except Exception as exc:
+            command_end(diagnostic_start, kind, command, replies[0] if replies else "")
             status = f"（状态码 {replies[0]}）" if replies else ""
             message = f"Genesis 命令 {command or kind} 通信失败{status}：{exc}"
             if not isinstance(exc, UnicodeEncodeError):
@@ -121,6 +124,7 @@ class GenesisClient(_GenesisEditor):
                 timing.finish(start, command or kind, payload, reply_lines, True)
             logger.exception("%s 通信失败%s", f"{kind} {payload}" if command else kind, status)
             raise GenesisCommunicationError(message) from exc
+        command_end(diagnostic_start, kind, command, replies[0] if replies else "")
         if timing is not None:
             timing.finish(start, command or kind, payload, reply_lines, bool(replies and replies[0] != "0"))
         return tuple(replies)

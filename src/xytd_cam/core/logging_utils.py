@@ -26,15 +26,31 @@ class _DailyLog(logging.Handler):
                 stream = path.open("a", encoding="utf-8")
             with stream:
                 stream.write(self.format(record) + "\n")
-        except OSError:
+        except (OSError, UnicodeError):
             self.handleError(record)
 
 
-def setup_logging() -> None:
+def log_directory() -> Path:
     root = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
             else Path(__file__).resolve().parents[3])
-    directory = Path(os.environ.get("XYTD_LOG_DIR") or root / "logs")
-    directory.mkdir(parents=True, exist_ok=True)
+    return Path(os.environ.get("XYTD_LOG_DIR") or root / "logs")
+
+
+def active_log_directory():
+    return next((h.directory for h in logging.getLogger("xytd_cam").handlers if isinstance(h, _DailyLog)), None)
+
+
+def resolve_log_dir() -> str:
+    return str(active_log_directory() or log_directory())
+
+
+def setup_logging() -> None:
+    directory = log_directory()
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # 只读安装目录不能阻止启动或改变 RPC 的执行结果，写日志时仍会尝试重建。
+        pass
     logger = logging.getLogger("xytd_cam")
     logger.setLevel(logging.INFO)
     for handler in logger.handlers[:]:

@@ -1,0 +1,256 @@
+"""故障诊断中心离线回归，所有记录和压缩包只写临时目录。"""
+
+import json
+import logging
+import os
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from xytd_cam import app_dock, app_runner
+from xytd_cam.core import diagnostics as diag
+from xytd_cam.core.diagnostic_trace import observe_task
+from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.logging_utils import setup_logging
+from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
+from xytd_cam.core.rpc_codec import encode_response
+from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog
+from xytd_cam.ui.contracts import MakeDwgRequest, MakeDwgResult, SmtBom
+from xytd_cam.ui.diagnostic_actions import new_task
+from xytd_cam.ui.diagnostic_center import DiagnosticCenter
+from xytd_cam.ui.dock_window import DockWindow
+from xytd_cam.ui.liquid_theme import get_theme_manager
+from xytd_cam.ui.preview import _PreviewDockService
+from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+from xytd_cam.ui.window_utils import ensure_qt_app
+
+
+class DiagnosticTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = ensure_qt_app()
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="."))).resolve()
+        stack.enter_context(patch.dict(os.environ, {"XYTD_LOG_DIR": str(self.root), "USERNAME": "private_user",
+                                                   "XYTD_DEV_SRC": "", "XYTD_THEME_PREFS_PATH": str(self.root / "prefs")}))
+        logger = logging.getLogger("xytd_cam")
+        stack.enter_context(patch.object(logger, "handlers", []))
+        stack.enter_context(patch.object(logger, "level", logging.NOTSET))
+        setup_logging()
+        self.gateway = Mock()
+        self.gateway.exe = Path("D:/private_install/misc/gateway.exe")
+        self.bridge = GenesisRpcBridge(self.gateway, lambda: self.root / "runner.exe", self.root / "rpc")
+
+    def test_runner_failure_links_only_matching_request_and_excludes_raw_data(self):
+        transport = Mock()
+        transport.recv_line.side_effect = ["17", "secret_reply"]
+        client = GenesisClient(transport)
+        request = MakeDwgRequest("private_job", "pcs", ("gko",), col_gap_mm=3.2,
+                                 bom=SmtBom((("secret_bom",),)))
+
+        def broken(_request):
+            client.com("get_units", layer="secret_command_arg")
+            raise ValueError("private_job/pcs private_user 读取异常 C:/客户/secret_design.gbr")
+
+        def exchange(script, params, timeout):
+            req, res = map(Path, params.split()[-2:])
+            spec = app_runner.TOOL_SPECS["makedwg"]
+            with patch.object(app_runner, "GenesisClient", return_value=client), \
+                    patch(f"{spec.module}.{spec.class_name}") as factory:
+                factory.return_value.run.side_effect = broken
+                self.assertEqual(app_runner._run_rpc(req, res), 0)
+            logging.getLogger("xytd_cam.rpc_trace").info('request=99_12345678 {"stack":["unrelated"]}')
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        task = new_task()
+        with observe_task(task):
+            try:
+                self.bridge.call("makedwg", "run", (request,))
+            except RpcError as exc:
+                report = diag.record(task, "生成失败", str(exc), exc)
+            else:
+                self.fail("应返回执行器异常")
+        self.assertTrue(report["saved"])
+        self.assertEqual(len(diag.history()), 1)
+        self.assertEqual(list((self.root / "rpc").iterdir()), [])
+        path = self.root / "模拟诊断.zip"
+        diag.export_report(diag.load_report(report["id"]), path)
+        with ZipFile(path) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(set(archive.namelist()), {"故障摘要.txt", "运行环境.json", "操作记录.json",
+                                                     "异常堆栈.txt", "Genesis通信.log", "应用日志.log"})
+            contents = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+        for secret in ("secret_", "private_", "unrelated", "客户", str(self.root)):
+            self.assertNotIn(secret, "".join(contents.values()))
+        call = json.loads(contents["操作记录.json"])["calls"][0]
+        self.assertEqual(call["parameters"]["col_gap_mm"], 3.2)
+        self.assertEqual(call["parameters"]["selected_layers"], ["gko"])
+        self.assertEqual(call["gateway"], 0)
+        self.assertIn(call["request"], contents["应用日志.log"])
+        self.assertIn("get_units status=17", contents["Genesis通信.log"])
+        self.assertIn("broken", contents["异常堆栈.txt"])
+        self.assertIn("ValueError", contents["异常堆栈.txt"])
+        self.assertIn("RpcError", contents["异常堆栈.txt"])
+        self.assertIn("读取异常", contents["故障摘要.txt"])
+        before = path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            diag.export_report(report, path)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_negative_receipt_and_unconfirmed_write_have_distinct_reports(self):
+        request = MakeDwgRequest("board_498", "pcs", ("gko",))
+
+        def exchange(script, params, timeout):
+            _, res = map(Path, params.split()[-2:])
+            result = MakeDwgResult(False, message="生成中断", created_layers=("dwg",))
+            res.write_text(encode_response(True, result), encoding="utf-8")
+            return 0, ""
+
+        self.gateway.run_script.side_effect = exchange
+        for _ in range(2):
+            task = new_task()
+            with observe_task(task):
+                result = self.bridge.call("makedwg", "run", (request,))
+            report = diag.record(task, "生成失败", result.message)
+        self.assertEqual(report["repeats"], 2)
+        self.assertEqual(report["calls"][0]["outcome"]["created_layers_count"], 1)
+        self.gateway.run_script.side_effect = None
+        self.gateway.run_script.return_value = 17, "unrelated"
+        task = new_task()
+        with observe_task(task), self.assertRaises(RpcError) as error:
+            self.bridge.call("makedwg", "run", (request,))
+        report = diag.record(task, "生成失败", str(error.exception), error.exception)
+        self.assertEqual(report["category"], "严重故障")
+        self.assertEqual(report["calls"][0]["gateway"], 17)
+        self.assertEqual(report["commands"], [])
+        self.assertEqual(self.gateway.run_script.call_count, 3)
+        self.assertEqual(len(diag.history()), 2)
+
+    def test_unhandled_exception_and_redaction_of_embedded_values(self):
+        import sys
+        import threading
+
+        with patch.object(sys, "excepthook"), patch.object(threading, "excepthook"), \
+                patch.object(app_dock, "show_error_dialog") as popup:
+            app_dock._install_excepthook()
+            try:
+                raise RuntimeError('job=secret_board，"token":"secret_token"，路径 \\\\server\\share\\secret_dir')
+            except RuntimeError:
+                sys.excepthook(*sys.exc_info())
+            report = popup.call_args.kwargs["report"]
+        self.assertEqual(report["category"], "严重故障")
+        self.assertIn("RuntimeError", report["stack"])
+        target = self.root / "error.zip"
+        diag.export_report(report, target)
+        with ZipFile(target) as archive:
+            for filename in archive.namelist():
+                self.assertNotIn(b"secret_", archive.read(filename))
+
+    def test_dedup_expiry_capacity_and_other_files_preserved(self):
+        unrelated = self.root / "user.zip"
+        unrelated.write_bytes(b"mine")
+        first = diag.record(new_task(), "执行失败", "错误")
+        second = diag.record(new_task(), "执行失败", "错误")
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(diag.history()[0]["repeats"], 2)
+        with patch.object(diag, "_MAX_BYTES", 128 * 1024):
+            for n in range(18):
+                item = diag.record(new_task(), "执行失败", "错" * 4000 + str(n))
+                self.assertTrue(item["saved"])
+            self.assertLessEqual((self.root / "xytd_faults.sqlite3").stat().st_size, 128 * 1024)
+            self.assertLess(len(diag.history()), 18)
+            self.assertEqual(diag.history()[0]["id"], item["id"])
+        with patch.object(time, "time", return_value=time.time() + 31 * 86400):
+            diag.prune_history()
+        self.assertFalse(diag.history())
+        self.assertEqual(unrelated.read_bytes(), b"mine")
+        self.assertTrue(list(self.root.glob("xytd_cam_*.log")))
+
+    def test_background_banner_popup_and_silent_success(self):
+        tool = BaseToolDialog("测试", version="V1.2")
+        self.addCleanup(tool.close)
+        tool.run_async(lambda: MakeDwgResult(True))
+        self.assertTrue(tool.wait_for_idle())
+        self.assertIsNone(diag.record(new_task(), "未选择图层", "请选择"))
+        self.assertEqual(diag.history(), [])
+        tool.run_async(lambda: (MakeDwgResult(False, message="可能已写入"), None))
+        self.assertTrue(tool.wait_for_idle())
+        self.assertEqual(diag.history()[0]["category"], "严重故障")
+        tool.run_async(lambda: 1 / 0, on_error=lambda e: tool.setWindowTitle("测试 V1.2"))
+        self.assertTrue(tool.wait_for_idle())
+        self.assertIn("ZeroDivisionError", diag.load_report(diag.history()[0]["id"])["stack"])
+
+        seen = []
+        with patch("xytd_cam.ui.base_dialog._ErrorDialog.exec_", lambda box: seen.append(box.report)):
+            tool.run_async(lambda: 1 / 0, on_error=lambda exc: tool.show_error("计算失败", str(exc)))
+            self.assertTrue(tool.wait_for_idle())
+        self.assertEqual(len(diag.history()), 3)
+        self.assertEqual(seen[0]["repeats"], 1)
+        self.assertIn("ZeroDivisionError", seen[0]["stack"])
+        self.assertEqual(seen[0]["environment"]["工具版本"], "V1.2")
+
+    def test_unwritable_directory_can_still_export_and_copy(self):
+        with patch.object(diag, "_save", side_effect=PermissionError):
+            report = diag.record(new_task(), "失败", "内容")
+        self.assertFalse(report["saved"])
+        box = build_error_dialog(None, "失败", "内容", report)
+        self.addCleanup(box.close)
+        box.show()
+        self.app.processEvents()
+        self.assertIn("未保存", box.note.text())
+        self.assertTrue(box.btn_export.isVisible())
+        box.btn_copy.click()
+        self.assertEqual(self.app.clipboard().text(), "失败\n内容")
+        with patch("xytd_cam.ui.diagnostic_actions.QFileDialog.getSaveFileName",
+                   side_effect=[("", ""), (str(self.root / "导出"), "")]):
+            box.btn_export.click()
+            self.assertIn("未保存", box.note.text())
+            box.btn_export.click()
+        self.assertTrue(box.isVisible())
+        self.assertTrue((self.root / "导出.zip").is_file())
+
+    def test_dock_failure_history_search_and_export_at_min_width(self):
+        dock = DockWindow(_PreviewDockService(), preview_mode=True)
+        self.addCleanup(dock.close)
+        tool = dock._tools_by_id["makedwg"]
+        with patch.object(dock._service, "create_tool_service", side_effect=RuntimeError("加载模拟失败")):
+            dock._on_click_tool(tool)
+            self.assertTrue(dock.wait_for_launches())
+        row = diag.history()[0]
+        self.assertEqual(row["tool"], tool.name)
+        self.assertIn(row["id"], dock.feedback_label.text())
+        self.assertIn("RuntimeError", diag.load_report(row["id"])["stack"])
+        diag.record(new_task(), "启动异常", "模拟", critical=True)
+        center = DiagnosticCenter()
+        self.addCleanup(center.close)
+        center.show()
+        center.resize(center.minimumWidth(), center.minimumHeight())
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, manager.current_theme, persist=False)
+        for theme in (THEME_DARK, THEME_LIGHT):
+            manager.apply_theme(theme, persist=False)
+            self.app.processEvents()
+            self.assertEqual(center.records.count(), 2)
+            self.assertLessEqual(center.minimumSizeHint().width(), center.minimumWidth())
+            self.assertGreaterEqual(center.records.visualItemRect(center.records.item(0)).height(), 32)
+            self.assertGreaterEqual(center.btn_ok.width(), center.btn_ok.sizeHint().width())
+        center.tool_filter.setCurrentText(tool.name)
+        self.assertEqual(center.records.count(), 1)
+        center.category.setCurrentText("严重故障")
+        self.assertFalse(center.btn_ok.isEnabled())
+        center.category.setCurrentIndex(0)
+        center.search.setText(row["id"].lower())
+        self.assertIn(row["id"], center.detail.toPlainText())
+        with patch("xytd_cam.ui.diagnostic_actions.QFileDialog.getSaveFileName",
+                   return_value=(str(self.root / "包.zip"), "")):
+            center.btn_ok.click()
+        self.assertTrue((self.root / "包.zip").is_file())
+        self.assertTrue(center.isVisible())

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import sys
 import threading
+from contextlib import suppress
 from typing import Optional
 from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt
 from PyQt5.QtGui import QFontMetrics
 from PyQt5.QtWidgets import QApplication, QFrame
-from .contracts import GenesisConnectionStatus
+from xytd_cam.core.diagnostics import record
+from .contracts import DockLaunchResult, GenesisConnectionStatus
+from .diagnostic_actions import new_task
 from .dock_controls import _StatusDot
 from .tokens import COLORS, FONTS, MOTION, RADII
 from .window_effects import motion_duration
@@ -22,6 +26,24 @@ _EDGE_MARGIN = 10
 
 
 class _DockStatus:
+    def _record_context_error(self, task, context):
+        with suppress(Exception):
+            if task and getattr(context, "error_message", ""):
+                task["context"] = {k: getattr(context, k, "") for k in ("job", "step", "work_layer")}
+                record(task, "读取工具上下文失败", context.error_message)
+
+    def _on_launch_finished(self, result: DockLaunchResult, task=None) -> None:
+        self._sync_tool_button_state(result.tool_id)
+        if result.ok:
+            self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
+            return
+        message = result.message or "启动失败"
+        task = task or new_task(self, self._tools_by_id.get(result.tool_id))
+        report = record(task, "工具启动或执行失败", message, task.get("exc") or sys.exc_info()[1])
+        if report:
+            message += "\n" + (f"故障编号 {report['id']}" if report["saved"] else "故障记录未保存")
+        self._show_feedback(message, is_error=True)
+
     def _hide_feedback(self) -> None:
         if hasattr(self, "_feedback_reveal"):
             self._feedback_reveal.set_revealed(False)

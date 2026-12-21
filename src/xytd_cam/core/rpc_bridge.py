@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core.diagnostic_trace import note_gateway, note_request, note_result, observe_call
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui.contracts import TOOL_SPECS, OutputDrlContext, OutputDrlRequest
 
@@ -149,7 +150,7 @@ class GenesisRpcBridge:
         self, tool_id: str, action: str, args: Sequence[object] = (),
         kwargs: Optional[Mapping[str, object]] = None, *, timeout: Optional[float] = None,
     ) -> object:
-        with self._lock:
+        with self._lock, observe_call(tool_id, action, args, kwargs):
             runner = self._runner_finder()
             if runner is None:
                 raise RpcError("runner_missing", RpcError._MESSAGES["runner_missing"])
@@ -180,7 +181,10 @@ class GenesisRpcBridge:
                 query = action in _QUERY_ACTIONS and (tool_id, action) != ("drill_resize", "load_context")
                 if timeout is None:
                     timeout = self._query_timeout if query else self._action_timeout
-                return self._exchange(runner, request, response, timeout, query)
+                note_request(request, runner, self._gateway)
+                result = self._exchange(runner, request, response, timeout, query)
+                note_result(result)
+                return result
             finally:
                 if created:
                     for path in paths:
@@ -198,6 +202,7 @@ class GenesisRpcBridge:
             gateway_error = None
             try:
                 status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
+                note_gateway(status)
                 # Runner 在执行完工艺后才创建响应文件，缺少文件不能证明写操作未执行。
                 if (query and status == _SCRIPT_BUSY_RETRY_STATUS
                         and attempt < _SCRIPT_BUSY_RETRIES
@@ -214,8 +219,10 @@ class GenesisRpcBridge:
                     detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
                     gateway_error = RpcError("gateway_busy", detail + (output if query else ""))
             except subprocess.TimeoutExpired:
+                note_gateway("timeout")
                 gateway_error = RpcError("timeout")
             except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                note_gateway(type(exc).__name__)
                 if isinstance(exc, RuntimeError) and "未检测到运行中的 Genesis 会话" in str(exc):
                     raise RpcError("no_session", str(exc)) from exc
                 gateway_error = RpcError("gateway_busy", f"调用 Genesis 失败：{exc}")

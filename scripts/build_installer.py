@@ -54,6 +54,7 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 entry_points = ('app_dock', 'app_runner')
 ui = (
+    'diagnostic_actions', 'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
     'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
     'align_frame_diagram', 'align_frame_layout', 'dock_controls', 'dock_layout', 'dock_menu', 'dock_status',
@@ -89,6 +90,7 @@ modules = (
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = (
+    'diagnostics', 'diagnostic_trace',
     'makedwg_groups',
     'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_log',
     'genesis_transport',

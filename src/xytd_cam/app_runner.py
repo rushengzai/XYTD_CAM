@@ -51,8 +51,16 @@ def _self_check() -> int:
 
 
 def _run_rpc(request: Path, response: Path) -> int:
+    from xytd_cam.core.diagnostic_trace import runner_trace
+
+    with runner_trace(request) as trace:
+        return _dispatch_rpc(request, response, trace)
+
+
+def _dispatch_rpc(request: Path, response: Path, trace) -> int:
     import logging
     from contextlib import closing, suppress
+    from xytd_cam.core.diagnostic_trace import failed_result
     from xytd_cam.core.rpc_codec import decode_request, encode_response
 
     runtime = sys.modules[__name__]
@@ -70,6 +78,8 @@ def _run_rpc(request: Path, response: Path) -> int:
             service = tool.service(client, **(tool.options or {}))
             result = getattr(service, action)(*args, **kwargs)
         text = encode_response(True, result)
+        with suppress(Exception):
+            trace.failed = trace.failed or bool(failed_result(result))
     except Exception as exc:
         logger.exception("执行 RPC 请求失败")
         text = encode_response(False, error_type=type(exc).__name__, message=str(exc))

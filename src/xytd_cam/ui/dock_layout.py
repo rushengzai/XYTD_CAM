@@ -151,6 +151,11 @@ class _DockLayout:
         self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st_layout.addWidget(self.status_text, 1)
 
+        self.btn_diagnostics = self._make_icon_btn("pulse", "故障诊断中心")
+        self.btn_diagnostics.setAccessibleName("故障诊断中心")
+        self.btn_diagnostics.clicked.connect(self._open_diagnostics)
+        st_layout.addWidget(self.btn_diagnostics)
+
         self.btn_settings = self._make_icon_btn("settings", "Step 命名规范设置")
         self.btn_settings.clicked.connect(self._open_step_naming_dialog)
         st_layout.addWidget(self.btn_settings)
@@ -166,6 +171,13 @@ class _DockLayout:
 
         layout.addWidget(self.status_card)
         return panel
+
+    def _open_diagnostics(self):
+        from .diagnostic_center import DiagnosticCenter
+
+        dialog = DiagnosticCenter(self)
+        dialog.show_modal()
+        dialog.deleteLater()
 
     def _build_collapsed_panel(self) -> QWidget:
         """向上隐身：收起后只在屏幕顶部留一条细横条，点击任意处展开。"""
@@ -289,6 +301,9 @@ class _DockLayout:
         )
         self.btn_close.setIcon(
             make_vector_icon("close", size=14, color=COLORS.text_secondary, active_color=COLORS.status_danger_fg)
+        )
+        self.btn_diagnostics.setIcon(
+            make_vector_icon("pulse", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
         )
         self.btn_settings.setIcon(
             make_vector_icon("settings", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)

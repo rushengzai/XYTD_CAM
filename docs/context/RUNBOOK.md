@@ -75,6 +75,7 @@ py -3.8 scripts/build_installer.py --target dock
   & ".\dist\XYTD_CAM_Setup_<APP_VERSION>.exe" --silent --install-dir D:/XYTD_CAM_App --genesis-dir C:/genesis
   ```
 - F10 无响应时，核对 [安装位置、绑定和启动脚本](MAP.md#版本和产物)，重启 Genesis 后验证能唤起同一实例。先查相关日志，不手工覆盖绑定。
+- 工作台内报错先用[故障诊断中心](../../README.md#故障诊断中心)。维护人员按故障编号查摘要，核对软件版本、操作阶段和执行状态。再按请求编号对照操作记录、应用日志和 Genesis 通信。缺少 Runner 摘要时，按报错时间在[相应日志目录](MAP.md#配置与日志)核对原始堆栈。
 - 2026-12-21 起，[安装服务](../../src/xytd_cam/modules/installer.py)根据套件启动脚本识别当前目录，同一 Genesis 不能直接改装到第二目录。旧版已有多份安装时，先卸载非当前目录仅移除对应套件，保留当前 F10 和备份。卸载当前套件时，若原脚本与同名绑定可还原，保留并按提示核对 F10。缺少可还原脚本时清除指向失效启动器的绑定。用户后改的其他绑定不变。见[模拟安装测试](../../tests/test_installer.py)。
 - 工单或 Step 识别异常时，核对 [Step 命名和当前日志位置](MAP.md#配置与日志)，按清单的活动上下文场景复测。钻带机台和副钻孔层问题见 [现场限制](RISKS.md#现场限制)。
 

@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import logging
 import os
-import sys
-from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
@@ -15,6 +12,8 @@ from PyQt5.QtWidgets import (
     QPushButton, QShortcut, QVBoxLayout, QWidget,
 )
 
+from xytd_cam.core.logging_utils import resolve_log_dir
+from .diagnostic_actions import dialog_report, export_feedback, setup_notice
 from .export_widgets import open_in_explorer
 from .liquid_theme import get_theme_manager, is_reduced_motion_enabled
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
@@ -32,23 +31,6 @@ from .layer_controls import (
     make_help_badge, style_checkbox_badge, make_layer_type_badge, make_scale_spin, LayerSelectCard,
     LayerSelectRow,
 )
-
-
-def resolve_log_dir() -> str:
-    """解析应用日志目录（优先已挂载日志处理器，兜底环境变量与程序目录 logs）。"""
-    for handler in logging.getLogger("xytd_cam").handlers:
-        directory = getattr(handler, "directory", None)
-        if directory:
-            return str(directory)
-    env_dir = os.environ.get("XYTD_LOG_DIR", "").strip()
-    if env_dir:
-        return env_dir
-    root = (
-        Path(sys.executable).resolve().parent
-        if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parents[3]
-    )
-    return str(root / "logs")
 
 
 class CopyButton(QPushButton):
@@ -87,8 +69,9 @@ class CopyButton(QPushButton):
 class _ErrorDialog(QDialog):
     """统一报错弹窗：点「复制报错」「打开日志目录」不关窗，便于产线对照排障。"""
 
-    def __init__(self, parent: Optional[QWidget], title: str, message: str) -> None:
+    def __init__(self, parent: Optional[QWidget], title: str, message: str, report=None) -> None:
         super().__init__(parent)
+        self.report = report
         self._title_text = title
         self._message_text = message
         self.setWindowTitle(title)
@@ -124,6 +107,7 @@ class _ErrorDialog(QDialog):
         head_lbl.setProperty("role", "sectionTitle")
         head_lbl.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;")
         msg_lbl = QLabel(message, card)
+        msg_lbl.setTextFormat(Qt.PlainText)
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         msg_lbl.setStyleSheet("background: transparent;")
@@ -131,6 +115,9 @@ class _ErrorDialog(QDialog):
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
+        self.note = QLabel(self)
+        setup_notice(self.note, report)
+        root.addWidget(self.note)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(SPACING.sm)
@@ -143,6 +130,11 @@ class _ErrorDialog(QDialog):
         self.btn_close.setCursor(QCursor(Qt.PointingHandCursor))
 
         btn_row.addWidget(self.btn_copy)
+        self.btn_export = QPushButton("导出诊断包", self)
+        self.btn_export.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_export.setVisible(bool(report))
+        self.btn_export.clicked.connect(self._on_export)
+        btn_row.addWidget(self.btn_export)
         btn_row.addWidget(self.btn_log)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_close)
@@ -155,29 +147,38 @@ class _ErrorDialog(QDialog):
 
     def buttons(self) -> List[QPushButton]:
         """兼容 QMessageBox.buttons() 契约，供单测与调用方检索操作按钮。"""
-        return [self.btn_copy, self.btn_log, self.btn_close]
+        return [self.btn_copy, *([self.btn_export] if self.report else []), self.btn_log, self.btn_close]
+
+    def _on_export(self):
+        text, _ = export_feedback(self, self.report)
+        if text:
+            self.note.setText(f"{self.report['id']}  {text}")
 
     def _on_copy(self) -> None:
         self.btn_copy.copy(f"{self._title_text}\n{self._message_text}")
 
     def _on_open_logs(self) -> None:
         log_dir = resolve_log_dir()
-        os.makedirs(log_dir, exist_ok=True)
-        open_in_explorer(log_dir)
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            open_in_explorer(log_dir)
+        except OSError:
+            self.note.setText("无法打开日志目录，请检查权限。")
+            self.note.show()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         apply_win10_window_chrome(self)
 
 
-def build_error_dialog(parent: Optional[QWidget], title: str, message: str) -> _ErrorDialog:
+def build_error_dialog(parent: Optional[QWidget], title: str, message: str, report=None) -> _ErrorDialog:
     """构建带「复制报错」与「打开日志目录」快捷按钮的统一报错弹窗（操作不关窗）。"""
-    return _ErrorDialog(parent, title, message)
+    return _ErrorDialog(parent, title, message, report)
 
 
 def show_error_dialog(parent: Optional[QWidget], title: str, message: str) -> int:
     """展示统一报错弹窗，便于产线一键复制详情或定位日志目录。"""
-    return build_error_dialog(parent, title, message).exec_()
+    return build_error_dialog(parent, title, message, dialog_report(parent, title, message)).exec_()
 
 
 class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
@@ -203,7 +204,9 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
         self.btn_refresh: Optional[QPushButton] = None
         self._header_card: Optional[_HeaderCard] = None
         self._header_job_badge: Optional[QLabel] = None
-        self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
+        self._tool_name = window_title
+        self._tool_version = version or APP_VERSION
+        self.setWindowTitle(f"{window_title} {self._tool_version} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
 
@@ -273,7 +276,6 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
 
     def show_error(self, title: str, message: str) -> int:
         """展示带复制详情与打开日志目录的统一报错框。"""
-        logging.getLogger(__name__).error("[%s] %s：%s", self.windowTitle(), title, message)
         return show_error_dialog(self, title, message)
 
     def _handle_escape(self, on_cancel: Callable[[], None]) -> None:

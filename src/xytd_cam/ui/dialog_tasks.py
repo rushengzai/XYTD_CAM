@@ -9,6 +9,9 @@ from typing import Any, Callable, Optional, Tuple
 from PyQt5.QtCore import QObject, Qt, pyqtSignal
 from PyQt5.QtWidgets import QApplication
 
+from xytd_cam.core.diagnostic_trace import observe_task
+from .diagnostic_actions import finish_task, new_task
+
 
 def tool_progress(service: Any, progress: Optional[dict]) -> dict:
     """工作台注入工具专属进度，独立打开时仅在同一个服务实例内共享。"""
@@ -121,6 +124,7 @@ class _DialogTasks:
     ) -> None:
         """在后台线程执行耗时/RPC 任务，并安全切回主线程更新 UI。"""
         bridge = _AsyncTaskBridge(self)
+        task = new_task(self)
         self._task_bridges.add(bridge)
         self._pending_tasks += 1
         self._sync_busy_indicator()
@@ -131,7 +135,11 @@ class _DialogTasks:
             self._pending_tasks = max(0, self._pending_tasks - 1)
             self._sync_busy_indicator()
             if self._closed:
+                finish_task(task, result, exc)
                 return
+            previous = getattr(self, "_diagnostic_task", None)
+            self._diagnostic_task = task
+            task["exc"] = exc
             try:
                 if exc is not None:
                     if on_error is not None:
@@ -140,6 +148,8 @@ class _DialogTasks:
                     if on_success is not None:
                         on_success(result)
             finally:
+                self._diagnostic_task = previous
+                finish_task(task, result, exc)
                 if not self._closed and on_finally is not None:
                     on_finally()
 
@@ -147,7 +157,8 @@ class _DialogTasks:
 
         def _worker() -> None:
             try:
-                value = fn()
+                with observe_task(task):
+                    value = fn()
             except Exception as exc:  # pragma: no cover - 透传回主线程统一处理
                 bridge.completed.emit(None, exc)
             else:

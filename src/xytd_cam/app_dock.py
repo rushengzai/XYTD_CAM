@@ -6,12 +6,15 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 if not __package__ and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from xytd_cam.core.logging_utils import setup_logging
+from xytd_cam.core.diagnostics import prune_history, record
+from xytd_cam.ui.diagnostic_actions import new_task
 from xytd_cam.modules.dock import DockService
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.tokens import APP_TITLE_DOCK
@@ -72,6 +75,15 @@ def _ensure_dev_runner() -> None:
 
 def _install_excepthook() -> None:
     previous = sys.excepthook
+    previous_thread = threading.excepthook
+
+    def _thread_hook(args):
+        try:
+            if not issubclass(args.exc_type, (KeyboardInterrupt, SystemExit)):
+                record(new_task(), "后台线程异常", str(args.exc_value), args.exc_value,
+                       critical=True, tb=args.exc_traceback)
+        finally:
+            previous_thread(args)
 
     def _hook(exc_type, exc_value, exc_tb) -> None:
         if issubclass(exc_type, KeyboardInterrupt):
@@ -79,11 +91,14 @@ def _install_excepthook() -> None:
             return
         _LOGGER.error("未捕获的界面异常", exc_info=(exc_type, exc_value, exc_tb))
         try:
-            show_error_dialog("程序运行异常", str(exc_value) or exc_type.__name__)
+            detail = str(exc_value) or exc_type.__name__
+            report = record(new_task(), "程序运行异常", detail, exc_value, critical=True, tb=exc_tb)
+            show_error_dialog("程序运行异常", detail, report=report)
         except Exception:
             previous(exc_type, exc_value, exc_tb)
 
     sys.excepthook = _hook
+    threading.excepthook = _thread_hook
 
 
 def main() -> int:
@@ -99,6 +114,7 @@ def main() -> int:
             if not first_instance:
                 return 0
             setup_logging()
+            prune_history()
             _install_excepthook()
             if dev_mode:
                 _ensure_dev_runner()
@@ -108,7 +124,8 @@ def main() -> int:
             return dock.run()
     except Exception as exc:
         _LOGGER.exception("鑫盈通达 CAM 启动失败")
-        show_error_dialog("鑫盈通达 CAM 启动失败", str(exc))
+        report = record(new_task(), "工作台启动失败", str(exc), exc, critical=True)
+        show_error_dialog("鑫盈通达 CAM 启动失败", str(exc), report=report)
         return 1
 
 
