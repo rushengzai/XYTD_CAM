@@ -28,7 +28,9 @@ from xytd_cam.core.export_sorter import load_remembered_job_dir
 from xytd_cam.core.makedwg_frame import (
     DEFAULT_FRAME_CONFIG,
     load_makedwg_frame_config,
+    load_makedwg_layout_defaults,
     save_makedwg_frame_config,
+    save_makedwg_layout_defaults,
 )
 
 from .base_dialog import (
@@ -618,7 +620,7 @@ class MakeDwgWindow(BaseToolDialog):
         self.hide_result_banner()
         self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}{self._output_suffix()}")
         # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
-        self._options = saved.options if saved else _LayoutOptions()
+        self._options = saved.options if saved else _LayoutOptions(**load_makedwg_layout_defaults(self._frame_variant()))
         self._generated_options = saved.generated_options if saved else _LayoutOptions()
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
@@ -772,14 +774,13 @@ class MakeDwgWindow(BaseToolDialog):
                 self._options = dialog.layout_options()
                 config = dialog.preview_request.frame_config
                 note = f"已应用排版参数，请生成{self._drawing_label()}"
-                if config and config.max_fill_ratio != self._frame_config.max_fill_ratio:
+                ratio_changed = config is not None and config.max_fill_ratio != self._frame_config.max_fill_ratio
+                if ratio_changed:
                     self._frame_config = config
-                    try:
-                        # 恢复的旧任务不能覆盖其它任务已保存的签核字段。
-                        save_makedwg_frame_config(replace(load_makedwg_frame_config(),
-                                                         max_fill_ratio=config.max_fill_ratio))
-                    except OSError:
-                        note = "已应用参数，图框填充率未能保存至偏好"
+                try:
+                    save_makedwg_layout_defaults(dialog.preview_request, save_ratio=ratio_changed)
+                except (OSError, ValueError):
+                    note = "参数已应用到本次任务，但未能保存到偏好"
                 self._update_layout_summary()
                 self._update_export_hint()
                 self._save_progress()

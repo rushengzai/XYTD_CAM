@@ -5,14 +5,16 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from typing import Callable, Optional
 
-from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt
+from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.core.makedwg_frame import FILL_RATIO_MAX, FILL_RATIO_MIN, load_makedwg_frame_config
+from xytd_cam.core.makedwg_frame import (
+    FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, load_makedwg_frame_config,
+)
 
 from .base_dialog import BaseToolDialog, SegmentedControl, ToggleOptionRow
 from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
@@ -197,7 +199,7 @@ class _LayoutPreviewCanvas(QWidget):
 
 
 class MakeDwgLayoutPreviewDialog(BaseToolDialog):
-    """排板预览弹窗：生成前核对排布，可直接调整间距/列数/角度并重新预览。"""
+    """排版预览弹窗，回车更新示意，确认后才回填参数。"""
 
     def __init__(
         self,
@@ -244,8 +246,17 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         )
         root.addLayout(footer)
 
-        for widget in (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.fill_ratio_spin):
+        self.btn_ok.setDefault(False)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(250)
+        self._preview_timer.timeout.connect(self._refresh_preview)
+        self._spins = (self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.fill_ratio_spin)
+        for widget in self._spins:
+            widget.setKeyboardTracking(False)
+            widget.lineEdit().textEdited.connect(self._preview_timer.stop)
             widget.valueChanged.connect(self._on_param_changed)
+            widget.editingFinished.connect(self._on_param_changed)
         self.rotation_combo.currentIndexChanged.connect(self._on_param_changed)
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self.reject)
         self.finalize_window(860, 700, min_w=680, min_h=560)
@@ -277,7 +288,7 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
 
         self.col_gap_spin = QDoubleSpinBox(card)
         self.col_gap_spin.setDecimals(1)
-        self.col_gap_spin.setRange(0.0, 500.0)
+        self.col_gap_spin.setRange(0.0, LAYOUT_GAP_MAX_MM)
         self.col_gap_spin.setSingleStep(1.0)
         self.col_gap_spin.setSuffix(" mm")
         self.col_gap_spin.setSpecialValueText("自动")
@@ -285,14 +296,14 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
 
         self.row_gap_spin = QDoubleSpinBox(card)
         self.row_gap_spin.setDecimals(1)
-        self.row_gap_spin.setRange(0.0, 500.0)
+        self.row_gap_spin.setRange(0.0, LAYOUT_GAP_MAX_MM)
         self.row_gap_spin.setSingleStep(1.0)
         self.row_gap_spin.setSuffix(" mm")
         self.row_gap_spin.setSpecialValueText("自动")
         self.row_gap_spin.setValue(max(0.0, float(request.row_gap_mm)))
 
         self.max_cols_spin = QSpinBox(card)
-        self.max_cols_spin.setRange(0, 50)
+        self.max_cols_spin.setRange(0, LAYOUT_COLS_MAX)
         self.max_cols_spin.setSpecialValueText("自动")
         self.max_cols_spin.setValue(max(0, int(request.max_cols)))
 
@@ -333,13 +344,10 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         self.reset_btn = QPushButton("恢复自动排版", card)
         self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
         self.reset_btn.clicked.connect(self._reset_layout)
-        self.btn_refresh_preview = QPushButton("重新预览", card)
-        self.btn_refresh_preview.clicked.connect(self._on_refresh_preview)
-        for btn in (self.reset_btn, self.btn_refresh_preview):
-            btn.setProperty("variant", "ghost")
-            btn.setAutoDefault(False)
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
-            tools.addWidget(btn)
+        self.reset_btn.setProperty("variant", "ghost")
+        self.reset_btn.setAutoDefault(False)
+        self.reset_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        tools.addWidget(self.reset_btn)
         outer.addLayout(tools)
         return card
 
@@ -364,32 +372,51 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         self.set_busy_controls(
             busy,
             self.col_gap_spin, self.row_gap_spin, self.max_cols_spin, self.rotation_combo,
-            self.clip_toggle, self.mirror, self.reset_btn, self.btn_refresh_preview, self.btn_ok, self.btn_cancel,
+            self.clip_toggle, self.mirror, self.reset_btn, self.btn_ok, self.btn_cancel,
         )
         self.fill_ratio_spin.setEnabled(not busy and self._frame_ratio_enabled)
-        self.btn_refresh_preview.setText("更新中…" if busy else "重新预览")
         if busy:
             self.status_label.setText("正在重新计算排板预览…")
 
     def _on_param_changed(self, *_args) -> None:
-        if self._preview_busy or self._pending_tasks > 0:
+        if self._preview_busy or self._pending_tasks > 0 or self._closed:
             return
+        # 合并连续微调和「恢复自动排版」触发的多次变更。
         if self._build_request() != self.preview_request:
-            self.status_label.setText("参数已修改，应用前会重新预览")
+            self._preview_timer.start()
         else:
+            self._preview_timer.stop()
             self.status_label.clear()
 
-    def _on_refresh_preview(self) -> None:
-        self._refresh_preview(close_after=False)
+    def keyPressEvent(self, event) -> None:
+        # 微调框已提交输入，普通回车只更新预览，不交给 QDialog 触发默认按钮。
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ControlModifier:
+            event.accept()
+            self._refresh_preview()
+            return
+        super().keyPressEvent(event)
 
     def _refresh_preview(self, *, close_after: bool = False) -> None:
         if self._preview_busy or self._pending_tasks > 0 or self._closed:
             return
+        focus = self.focusWidget()
+        if focus in self._spins:
+            focus.interpretText()
+        self._preview_timer.stop()
         request = self._build_request()
+        if request == self.preview_request:
+            if close_after:
+                self.accept()
+            return
         self._set_preview_busy(True)
 
-        def _on_ok(result: MakeDwgLayoutPreview) -> None:
+        def _restore_controls() -> None:
             self._set_preview_busy(False)
+            if focus in self._spins:
+                focus.setFocus()
+
+        def _on_ok(result: MakeDwgLayoutPreview) -> None:
+            _restore_controls()
             if not result.ok:
                 self.status_label.setText(result.message or "排版预览失败")
                 return
@@ -405,7 +432,7 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
                 self.accept()
 
         def _on_err(exc: Exception) -> None:
-            self._set_preview_busy(False)
+            _restore_controls()
             self.status_label.setText(f"排版预览失败：{exc}")
 
         self.run_async(
@@ -413,9 +440,4 @@ class MakeDwgLayoutPreviewDialog(BaseToolDialog):
         )
 
     def _on_apply(self) -> None:
-        if self._preview_busy or self._pending_tasks > 0 or self._closed:
-            return
-        if self._build_request() != self.preview_request:
-            self._refresh_preview(close_after=True)
-            return
-        self.accept()
+        self._refresh_preview(close_after=True)

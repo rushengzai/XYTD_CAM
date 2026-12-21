@@ -13,10 +13,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from itertools import chain, count
 from pathlib import Path
-from typing import Iterable, Iterator, NamedTuple, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Iterator, NamedTuple, Optional, Sequence, Tuple
 
-from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path
-from xytd_cam.ui.contracts import MakeDwgFrameConfig
+from xytd_cam.core.step_naming import _read_dock_prefs, dock_prefs_path, load_dock_prefs, update_dock_prefs
+from xytd_cam.ui.contracts import MakeDwgFrameConfig, MakeDwgRequest
 
 Bounds = Tuple[float, float, float, float]
 Segment = Tuple[float, float, float, float]
@@ -27,6 +27,8 @@ _PREFS_KEY = "makedwg_frame"
 DEFAULT_FILL_RATIO = 0.86
 FILL_RATIO_MIN = 0.30
 FILL_RATIO_MAX = 1.00
+LAYOUT_GAP_MAX_MM = 500.0
+LAYOUT_COLS_MAX = 50
 
 _OUTER = (0.0, 0.0, 1189.0, 841.0)
 _INNER = (28.0, 26.0, 1161.0, 815.0)
@@ -174,6 +176,33 @@ def save_makedwg_frame_config(config: MakeDwgFrameConfig) -> MakeDwgFrameConfig:
     finally:
         temp_path.unlink(missing_ok=True)
     return config
+
+
+def load_makedwg_layout_defaults(variant: str) -> Dict[str, object]:
+    raw = load_dock_prefs().get(f"makedwg_layout_{validate_frame_variant(variant)}")
+    if not isinstance(raw, dict):
+        return {}
+    values = {}
+    for key in ("col_gap_mm", "row_gap_mm"):
+        value = raw.get(key)
+        if type(value) in (int, float) and 0 <= value <= LAYOUT_GAP_MAX_MM:
+            values[key] = round(float(value), 1)
+    cols = raw.get("max_cols")
+    if type(cols) is int and 0 <= cols <= LAYOUT_COLS_MAX:
+        values["max_cols"] = cols
+    return values
+
+
+def save_makedwg_layout_defaults(request: MakeDwgRequest, *, save_ratio: bool) -> None:
+    variant = validate_frame_variant(request.frame_variant)
+    changes = {f"makedwg_layout_{variant}": {
+        "col_gap_mm": request.col_gap_mm, "row_gap_mm": request.row_gap_mm, "max_cols": request.max_cols,
+    }}
+    if save_ratio and request.frame_config:
+        # 恢复旧任务时只更新共享填充率，保留当前签核字段。
+        changes[_PREFS_KEY] = dict(asdict(load_makedwg_frame_config()),
+                                   max_fill_ratio=request.frame_config.max_fill_ratio)
+    update_dock_prefs(changes)
 
 
 @dataclass(frozen=True)
