@@ -4,24 +4,18 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Optional, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .base_dialog import (
-    BaseToolDialog,
+    LayerSelectionDialog,
     LayerSelectCard,
     LayerSelectRow,
 )
@@ -70,7 +64,7 @@ class _DupLayerRow(LayerSelectRow):
         super()._refresh()
 
 
-class DeleteDupHoleWindow(BaseToolDialog):
+class DeleteDupHoleWindow(LayerSelectionDialog):
     """删除重孔对话框：列钻孔层 → 确认 → 执行 → 报结果。"""
 
     def __init__(
@@ -84,10 +78,6 @@ class DeleteDupHoleWindow(BaseToolDialog):
         super().__init__("删除重孔", parent, version=module_version("delete_dup_hole"))
         self._service = service
         self._context = resolved_context
-        # 默认一个都不勾选：删除重孔不可撤销，必须由用户显式指定参与层
-        self._selected: Set[str] = set()
-        self._needs_refresh = False
-        self._rows: Dict[str, _DupLayerRow] = {}
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
@@ -138,8 +128,11 @@ class DeleteDupHoleWindow(BaseToolDialog):
         self._rebuild_layer_list()
         return card
 
+    def _layer_names(self) -> Tuple[str, ...]:
+        return self._context.layers
+
     def _rebuild_layer_list(self) -> None:
-        layers = self._context.layers
+        layers = self._layer_names()
         # 刷新/换 Step 后只保留仍然存在的层的勾选状态；新出现的层默认不勾（不自动补选）
         self._selected = {name for name in self._selected if name in layers}
         self._rows = self._layer_card.populate(
@@ -147,43 +140,7 @@ class DeleteDupHoleWindow(BaseToolDialog):
             lambda name: _DupLayerRow(name, name in self._selected, self._on_toggle_layer, self.layer_list),
         )
 
-    # ---------- 勾选 ----------
-
-    def _on_toggle_layer(self, name: str) -> None:
-        if self._busy or self._needs_refresh:
-            return
-        if name in self._selected:
-            self._selected.discard(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
-        self._refresh_summary()
-
-    def _select_all(self) -> None:
-        if self._busy or self._needs_refresh:
-            return
-        self._selected = set(self._context.layers)
-        for name, row in self._rows.items():
-            row.set_checked(True)
-        self._refresh_summary()
-
-    def _clear_selection(self) -> None:
-        if self._busy:
-            return
-        self._selected.clear()
-        for row in self._rows.values():
-            row.set_checked(False)
-        self._refresh_summary()
-
-    def _selected_layers(self) -> Tuple[str, ...]:
-        return tuple(name for name in self._context.layers if name in self._selected)
-
     # ---------- 状态 ----------
-
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
 
     def _refresh_summary(self) -> None:
         total = len(self._context.layers)
@@ -211,16 +168,6 @@ class DeleteDupHoleWindow(BaseToolDialog):
         self.status_label.setText(text or ("执行中…" if busy else ""))
 
     # ---------- 交互 ----------
-
-    def _on_step_changed(self, _step: str = "") -> None:
-        if self._busy or self._needs_refresh:
-            return
-        self._reload_context(self._current_step())
-
-    def _on_refresh(self) -> None:
-        if self._busy:
-            return
-        self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
         previous = self._context.job.strip().casefold()

@@ -283,6 +283,7 @@ def _build_app_stylesheet_cached(
 
     spin_arrow_css = ""
     if "up_sm" in arr and "down_sm" in arr:
+        spin_btn_radius = max(2, r.control - 2)
         spin_arrow_css = f"""
     QSpinBox::up-button, QDoubleSpinBox::up-button {{
         subcontrol-origin: border;
@@ -290,7 +291,7 @@ def _build_app_stylesheet_cached(
         width: 20px;
         border: none;
         border-left: 1px solid {c.border};
-        border-top-right-radius: {r.control}px;
+        border-top-right-radius: {spin_btn_radius}px;
         background: transparent;
     }}
     QSpinBox::down-button, QDoubleSpinBox::down-button {{
@@ -300,7 +301,7 @@ def _build_app_stylesheet_cached(
         border: none;
         border-left: 1px solid {c.border};
         border-top: 1px solid {c.border};
-        border-bottom-right-radius: {r.control}px;
+        border-bottom-right-radius: {spin_btn_radius}px;
         background: transparent;
     }}
     QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
@@ -352,6 +353,10 @@ def _build_app_stylesheet_cached(
         border-top: 3px solid {c.brand_primary};
         border-bottom: 1px solid {c.hairline};
         border-radius: {r.card}px;
+    }}
+    QFrame[headerCard="true"][headerPainted="true"] {{
+        background-color: transparent;
+        border: none;
     }}
     QFrame[dockShell="true"] {{
         background-color: {c.bg_canvas};
@@ -629,7 +634,26 @@ def _build_app_stylesheet_cached(
         background-color: {c.bg_subtle};
         border: 1px solid {c.border};
         border-bottom: 1px solid {c.border};
+        padding: 8px 14px 7px 14px;
         color: {c.text_muted};
+    }}
+    QPushButton[copied="true"] {{
+        background-color: {c.status_success_bg};
+        border: 1px solid {c.status_success_border};
+        border-bottom: 3px solid {c.status_success_border};
+        color: {c.status_success_fg};
+    }}
+    QPushButton[copied="true"]:hover {{
+        background-color: {c.status_success_bg};
+        border-color: {c.status_success_border};
+        border-bottom: 3px solid {c.status_success_border};
+        color: {c.status_success_fg};
+    }}
+    QPushButton[variant="pill"][copied="true"],
+    QPushButton[variant="pill"][copied="true"]:hover {{
+        background-color: {c.status_success_bg};
+        border: none;
+        color: {c.status_success_fg};
     }}
     QPushButton[variant="primary"] {{
         background-color: {c.brand_primary};
@@ -659,6 +683,7 @@ def _build_app_stylesheet_cached(
         background-color: {c.brand_disabled};
         border: 1px solid {c.brand_disabled};
         border-bottom: 1px solid {c.brand_disabled};
+        padding: 9px 20px 8px 20px;
         color: #FFFFFF;
     }}
     QPushButton[variant="pill"] {{
@@ -724,6 +749,26 @@ def _build_app_stylesheet_cached(
         border-color: {c.status_warn_fg};
         border-bottom: 2px solid {c.status_warn_fg};
     }}
+    QPushButton[variant="inlineChip"][chipTone="brand"] {{
+        background-color: {c.bg_selected};
+        border: 1px solid {c.border_brand};
+        border-bottom: 2px solid {c.border_brand};
+        color: {c.brand_fg};
+        font-family: "{f.mono}", "{f.ui}", sans-serif;
+        font-weight: 600;
+    }}
+    QPushButton[variant="inlineChip"][chipTone="brand"]:hover {{
+        background-color: {c.bg_hover};
+        border-color: {c.brand_primary};
+        border-bottom: 2px solid {c.brand_primary};
+    }}
+    QPushButton[variant="inlineChip"]:disabled {{
+        background-color: {c.bg_subtle};
+        border: 1px solid {c.border};
+        border-bottom: 1px solid {c.border};
+        padding: 3px 10px 3px 10px;
+        color: {c.text_muted};
+    }}
     QPushButton[variant="choice"] {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
@@ -753,6 +798,13 @@ def _build_app_stylesheet_cached(
         border-bottom: 1px solid {c.brand_primary};
         padding-top: 7px;
         padding-bottom: 5px;
+    }}
+    QPushButton[variant="choice"]:disabled {{
+        background-color: {c.bg_subtle};
+        border: 1px solid {c.border};
+        border-bottom: 1px solid {c.border};
+        padding: 6px 12px 6px 12px;
+        color: {c.text_muted};
     }}
     QPushButton[variant="segment"] {{
         background-color: transparent;
@@ -918,6 +970,24 @@ def _build_app_stylesheet_cached(
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
         background: transparent;
         height: 0px;
+    }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 7px;
+        margin: 0px 3px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {c.scrollbar_handle};
+        border-radius: 3px;
+        min-width: 28px;
+    }}
+    QScrollBar::handle:horizontal:hover {{
+        background: {c.scrollbar_handle_hover};
+    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+        background: transparent;
+        width: 0px;
     }}
     QToolTip {{
         background-color: {c.tooltip_bg};

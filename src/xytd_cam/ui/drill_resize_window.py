@@ -8,8 +8,8 @@ import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
+from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -29,7 +29,7 @@ from xytd_cam.modules.drill_resize import (
     needs_compensation,
     plan_compensation,
 )
-from xytd_cam.modules.slot_add_one import verify_slot_table
+from xytd_cam.modules.drill_table import verify_slot_table
 
 from .base_dialog import (
     BaseToolDialog,
@@ -46,8 +46,9 @@ from .contracts import (
     DrillResizeResult,
     SlotTool,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll, render_vector_pixmap
+from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
+from .tokens import COLORS, FONTS, SPACING, module_version
+from .window_utils import ensure_qt_app, install_smooth_scroll
 
 __all__ = [
     "DrillResizeContext",
@@ -76,69 +77,24 @@ def _need_numbers(tools: Tuple[SlotTool, ...]) -> Tuple[int, ...]:
     return tuple(tool.number for tool in _valid_tools(tools) if needs_compensation(tool.drill_size_um))
 
 
-class _ResizeCheckBox(QWidget):
-    """左侧独立勾选热区：仅切换该层全部可补偿刀具的勾选状态。"""
+class _ToolIndex:
+    """仅索引当前不可变上下文的预览数据。实际勾选和写后回读不进入索引。"""
 
-    def __init__(self, layer_name: str, checked: bool, on_toggle, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._layer_name = layer_name
-        self._checked = bool(checked)
-        self._hovered = False
-        self._on_toggle = on_toggle
-        self.setFixedSize(26, 26)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setToolTip("勾选后选中该层全部需要补偿的刀")
-
-    def set_checked(self, checked: bool) -> None:
-        checked = bool(checked)
-        if self._checked != checked:
-            self._checked = checked
-            self.update()
-
-    def is_checked(self) -> bool:
-        return self._checked
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.update()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.isEnabled():
-            self._on_toggle(self._layer_name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        x = (float(self.width()) - 18.0) / 2.0
-        y = (float(self.height()) - 18.0) / 2.0
-        box = QRectF(x + 0.5, y + 0.5, 17.0, 17.0)
-        if self._checked:
-            fill = COLORS.brand_hover if (self._hovered and self.isEnabled()) else COLORS.brand_primary
-            painter.setPen(QPen(QColor(fill), 1.0))
-            painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
-            check_pix = render_vector_pixmap("check", 12, COLORS.switch_knob, stroke_width=2.2)
-            painter.drawPixmap(int(round(x + 3.0)), int(round(y + 3.0)), check_pix)
-        else:
-            enabled = self.isEnabled()
-            border = COLORS.brand_primary if (self._hovered and enabled) else COLORS.border_strong
-            painter.setPen(QPen(QColor(border), 1.2 if (self._hovered and enabled) else 1.0))
-            painter.setBrush(QColor(COLORS.bg_surface))
-            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
-        painter.end()
+    def __init__(self, context: DrillResizeContext) -> None:
+        self.context = context
+        self.tables = dict(context.tools_by_layer)
+        self.order = {info.name: index for index, info in enumerate(context.layers)}
+        self.needs = {layer: _need_numbers(tools) for layer, tools in self.tables.items()}
+        self.eligible = {(layer, number) for layer in self.order for number in self.needs.get(layer, ())}
 
 
-class _ResizeLayerRow(QFrame):
-    """钻孔层行：左侧勾选该层全部可补偿刀，点击行主体切换右侧刀具预览。"""
+class _ResizeCheckBox(DrillLayerCheckBox):
+    tooltip = "勾选后选中该层全部需要补偿的刀"
+
+
+class _ResizeLayerRow(DrillLayerRow):
+    row_name = "resizeLayerRow"
+    check_type = _ResizeCheckBox
 
     def __init__(
         self,
@@ -152,32 +108,11 @@ class _ResizeLayerRow(QFrame):
         on_preview,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.name = info.name
-        self.info = info
+        super().__init__(info, checked, previewing, on_toggle, on_preview, parent)
         self._need_count = int(need_count)
         self._valid_count = int(valid_count)
-        self._checked = bool(checked)
-        self._previewing = bool(previewing)
         self._unread = bool(unread)
-        self._hovered = False
-        self._on_toggle = on_toggle
-        self._on_preview = on_preview
-        self.setObjectName("resizeLayerRow")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setMinimumHeight(34)
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(15, 4, 10, 4)
-        row.setSpacing(6)
-
-        self.check_box = _ResizeCheckBox(info.name, checked, on_toggle, self)
-        row.addWidget(self.check_box, 0, Qt.AlignVCenter)
-
-        self.name_label = QLabel(info.name, self)
-        self.name_label.setProperty("role", "mono")
-        row.addWidget(self.name_label, 1)
-
+        row = self.layout()
         self.need_badge = QLabel("", self)
         row.addWidget(self.need_badge)
 
@@ -206,7 +141,7 @@ class _ResizeLayerRow(QFrame):
             self.need_badge.setToolTip("该层没有非 0.05 mm 整数倍的钻孔刀")
             self.total_badge.setText(f"{self._valid_count} 把刀" if self._valid_count else "无钻刀")
             self.setToolTip("该层没有需要补偿的钻孔刀（drill_size 已是 0.05 mm 整数倍）")
-        self.check_box.setEnabled(self.isEnabled() and (not self._unread) and self._need_count > 0)
+        self.check_box.setEnabled(self.isEnabled() and self._can_check())
 
     def set_metrics(self, info: DrillResizeLayerInfo, need_count: int, valid_count: int, unread: bool = False) -> None:
         self.info = info
@@ -216,79 +151,8 @@ class _ResizeLayerRow(QFrame):
         self._apply_badges()
         self.refresh_visuals()
 
-    def set_checked(self, checked: bool) -> None:
-        checked = bool(checked)
-        if self._checked != checked:
-            self._checked = checked
-            self.check_box.set_checked(checked)
-            self.update()
-
-    def is_checked(self) -> bool:
-        return self._checked
-
-    def set_previewing(self, previewing: bool) -> None:
-        previewing = bool(previewing)
-        if self._previewing != previewing:
-            self._previewing = previewing
-            self.update()
-
-    def is_previewing(self) -> bool:
-        return self._previewing
-
-    def setEnabled(self, enabled: bool) -> None:
-        super().setEnabled(enabled)
-        self.check_box.setEnabled(bool(enabled) and (not self._unread) and self._need_count > 0)
-        self.update()
-
-    def refresh_visuals(self) -> None:
-        self.check_box.update()
-        self.update()
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.update()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.isEnabled():
-            self._on_preview(self.name)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        w = float(self.width())
-        h = float(self.height())
-        rect = QRectF(0.75, 0.75, max(1.0, w - 1.5), max(1.0, h - 1.5))
-        if self._previewing:
-            bg = COLORS.bg_selected if self._checked else COLORS.bg_hover
-            painter.setPen(QPen(QColor(COLORS.brand_fg), 1.5))
-            painter.setBrush(QColor(bg))
-            painter.drawRoundedRect(rect, float(RADII.badge), float(RADII.badge))
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.brand_fg))
-            bar_h = min(22.0, max(14.0, h - 10.0))
-            painter.drawRoundedRect(QRectF(7.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
-        elif self._checked:
-            painter.setPen(QPen(QColor(COLORS.border_brand), 1.0))
-            painter.setBrush(QColor(COLORS.bg_selected))
-            painter.drawRoundedRect(rect, float(RADII.badge), float(RADII.badge))
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.border_brand))
-            bar_h = min(18.0, max(12.0, h - 12.0))
-            painter.drawRoundedRect(QRectF(7.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
-        elif self._hovered:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS.bg_hover))
-            painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), float(RADII.badge), float(RADII.badge))
-        painter.end()
+    def _can_check(self) -> bool:
+        return not self._unread and self._need_count > 0
 
 
 class _ResizePreviewRow(QFrame):
@@ -365,8 +229,8 @@ class _ResizePreviewRow(QFrame):
         self._on_toggle(self.layer, self.tool.number, bool(checked))
 
     def set_checked(self, checked: bool) -> None:
-        target = bool(checked) and self._needs
-        if self.check_box.isChecked() != target:
+        target = bool(checked) and self.needs_compensation
+        if self.is_checked() != target:
             self.check_box.blockSignals(True)
             self.check_box.setChecked(target)
             self.check_box.blockSignals(False)
@@ -393,6 +257,7 @@ class DrillResizeWindow(BaseToolDialog):
         super().__init__("钻孔补整", parent, version=module_version("drill_resize"))
         self._service = service
         self._context = resolved_context
+        self._index = _ToolIndex(resolved_context)
         # 默认不勾选任何刀：改写孔径不可撤销，须由用户显式勾选并确认
         self._picked: Set[Tuple[str, int]] = set()
         self._rows: Dict[str, _ResizeLayerRow] = {}
@@ -523,19 +388,24 @@ class DrillResizeWindow(BaseToolDialog):
 
     # ---------- 数据辅助 ----------
 
+    @property
+    def _tool_index(self) -> _ToolIndex:
+        # 基类刷新、重试单层和写后独立刷新都会替换上下文，同名工单或 Step 也必须重建。
+        if self._index.context is not self._context:
+            self._index = _ToolIndex(self._context)
+        return self._index
+
     def _tables_map(self) -> Dict[str, Tuple[SlotTool, ...]]:
-        return dict(self._context.tools_by_layer)
+        return self._tool_index.tables.copy()
 
     def _is_unread(self, layer: str) -> bool:
-        return layer not in self._tables_map()
+        return layer not in self._tool_index.tables
 
     def _tools_of(self, layer: str) -> Tuple[SlotTool, ...]:
-        return tuple(self._tables_map().get(layer, ()))
+        return tuple(self._tool_index.tables.get(layer, ()))
 
     def _need_numbers(self, layer: str) -> Tuple[int, ...]:
-        if self._is_unread(layer):
-            return ()
-        return _need_numbers(self._tools_of(layer))
+        return self._tool_index.needs.get(layer, ())
 
     def _layer_fully_selected(self, layer: str) -> bool:
         needs = self._need_numbers(layer)
@@ -547,19 +417,11 @@ class DrillResizeWindow(BaseToolDialog):
         )
 
     def _layer_selected_count(self, layer: str) -> int:
-        needs = set(self._need_numbers(layer))
-        return sum(1 for (name, number) in self._picked if name == layer and number in needs)
+        return sum((layer, number) in self._picked for number in set(self._need_numbers(layer)))
 
     def _picked_picks(self) -> Tuple[DrillResizePick, ...]:
-        order = {info.name: index for index, info in enumerate(self._context.layers)}
-        valid: Set[Tuple[str, int]] = set()
-        for info in self._context.layers:
-            for number in self._need_numbers(info.name):
-                valid.add((info.name, number))
-        picked = sorted(
-            ((layer, number) for layer, number in self._picked if (layer, number) in valid),
-            key=lambda item: (order.get(item[0], len(order)), item[1]),
-        )
+        index = self._tool_index
+        picked = sorted(self._picked & index.eligible, key=lambda item: (index.order[item[0]], item[1]))
         return tuple(DrillResizePick(layer, number) for layer, number in picked)
 
     def _sync_context_banner(self) -> None:
@@ -574,11 +436,7 @@ class DrillResizeWindow(BaseToolDialog):
 
     def _rebuild_layer_list(self) -> None:
         infos = self._context.layers
-        names = {info.name for info in infos}
-        self._picked = {
-            (layer, number) for layer, number in self._picked
-            if layer in names and number in self._need_numbers(layer)
-        }
+        self._picked.intersection_update(self._tool_index.eligible)
         self._rows = self._layer_card.populate(
             infos,
             lambda info: _ResizeLayerRow(
@@ -620,15 +478,15 @@ class DrillResizeWindow(BaseToolDialog):
         self._preview_layer = layer
         self._sync_preview_highlight()
         step = self._current_step()
-        tables = self._tables_map()
-        if self._context.step == step and layer in tables:
-            self._render_preview(layer, tuple(tables[layer]))
+        if self._context.step == step and not self._is_unread(layer):
+            self._render_preview(layer, self._tools_of(layer))
             self._refresh_summary()
             return
         if not hasattr(self._service, "load_tools"):
             self._render_preview(layer, (), unread=True)
             self._refresh_summary()
             return
+        tables = self._tables_map()
         self._set_busy(True, f"正在读取 {layer} 刀具表…")
 
         def _on_ok(tools: Tuple[SlotTool, ...]) -> None:
@@ -647,7 +505,7 @@ class DrillResizeWindow(BaseToolDialog):
             )
             row = self._rows.get(layer)
             if row is not None:
-                row.set_metrics(info, len(_need_numbers(tools)), len(valid), unread=False)
+                row.set_metrics(info, len(self._need_numbers(layer)), len(valid), unread=False)
             self._set_busy(False, "")
             self._sync_context_banner()
             self._render_preview(layer, tools)
@@ -787,11 +645,7 @@ class DrillResizeWindow(BaseToolDialog):
         if self._busy or self._needs_refresh:
             return
         self._cancel_confirm()
-        self._picked = {
-            (info.name, number)
-            for info in self._context.layers
-            for number in self._need_numbers(info.name)
-        }
+        self._picked = self._tool_index.eligible.copy()
         self._sync_layer_rows()
         self._apply_selection_to_preview()
         self._refresh_summary()
@@ -817,15 +671,12 @@ class DrillResizeWindow(BaseToolDialog):
 
     # ---------- 状态 ----------
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _set_status(self, text: str, tooltip: Optional[str] = None) -> None:
         self.status_label.setText(text)
         self.status_label.setToolTip(text if tooltip is None else tooltip)
 
     def _refresh_summary(self) -> None:
-        picked = len(self._picked_picks())
+        picked = len(self._picked & self._tool_index.eligible)
         selected_layers = self._selected_layers()
         self.count_label.setText(f"已选 {len(selected_layers)} 层")
         locked = self._busy or self._needs_refresh
@@ -849,10 +700,10 @@ class DrillResizeWindow(BaseToolDialog):
                 self._set_status(f"待补偿 {picked} 把刀（按 0.05 mm 进制向上取整）")
             else:
                 self._set_status("请勾选需要补偿的刀（左侧勾选整层或右侧逐刀勾选）")
+        repolish(self.count_label, badge="countActive" if selected_layers else "count")
         self._update_badges(picked)
 
     def _update_badges(self, picked: int) -> None:
-        repolish(self.count_label, badge="countActive" if self._selected_layers() else "count")
         if self._preview_layer and self._is_unread(self._preview_layer):
             repolish(self.preview_badge, badge="danger")
         else:
@@ -869,7 +720,7 @@ class DrillResizeWindow(BaseToolDialog):
         for row in self._preview_rows:
             row.setEnabled(not locked)
         if self.btn_ok is not None:
-            can_apply = (not locked) and self._context.ready and bool(self._picked_picks())
+            can_apply = (not locked) and self._context.ready and not self._picked.isdisjoint(self._tool_index.eligible)
             self.btn_ok.setEnabled(can_apply)
             if busy:
                 self.btn_ok.setText("补偿中…")
@@ -964,11 +815,8 @@ class DrillResizeWindow(BaseToolDialog):
         self._set_busy(True, f"正在补偿 {len(picks)} 把钻孔刀…")
 
         def _apply_and_read_back():
-            try:
-                result = self._service.apply(request, preview=preview)
-            except TypeError:
-                # 兼容仅接收单个 request 参数的预览/测试桩服务
-                result = self._service.apply(request)
+            # 异常可能发生在 tools_set 之后，任何失败都交由下方的锁定流程处理。
+            result = self._service.apply(request, preview=preview)
             if not result.ok:
                 return result, None
             fresh = self._service.load_context(request.step)

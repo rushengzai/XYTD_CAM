@@ -27,7 +27,7 @@
 | 保留字段 | `shape`、`type`、`type2`、`min_tol`、`max_tol`、`bit`、`user_des`、`finish_size`、`slot_len` |
 | 层写入 | `tools_tab_reset` → 逐刀 `tools_tab_add(num=原始刀号)` → `tools_set(layer, thickness=0, slots=yes, user_params="")` |
 
-`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），而刀具表 info 回显为 `plated` 一类，映射表见 `modules/slot_add_one.py::_TYPE_PARAM`；未知取值一律 fail-closed。
+`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），刀具表 info 回显为 `plated` 一类。映射表见 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `_TYPE_PARAM`，未知取值时停止写入。
 
 ---
 

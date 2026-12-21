@@ -62,6 +62,15 @@ TOOL_DEFS: Dict[str, _ToolDefinition] = {
 INTERCHANGE_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "interchange")
 SIGNAL_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "signal")
 
+# 互转与圆滑共用交叉填充的固定参数。两个入口各自保持录制时的参数顺序。
+CROSS_FILL = {
+    "type": "standard", "std_type": "cross", "std_angle": "45",
+    "outline_draw": "yes", "outline_invert": "no",
+    "origin_type": "datum", "solid_type": "surface",
+    "min_brush": "25.4", "use_arcs": "yes", "symbol": "",
+    "dx": "2.54", "dy": "2.54", "std_indent": "odd",
+    "break_partial": "yes", "cut_prims": "no",
+}
 CONTOURIZE = {
     "accuracy": "6.35", "break_to_islands": "yes",
     "clean_hole_size": "76.2", "clean_hole_mode": "x_and_y",
@@ -85,6 +94,7 @@ __all__ = [
     "CONTOURIZE",
     "COPPER_TOOLS",
     "COPY_OTHER",
+    "CROSS_FILL",
     "DEFAULT_CHAMFER_RADIUS",
     "DEFAULT_GAP_SIZE",
     "DEFAULT_GRID_SPACING",

@@ -250,9 +250,6 @@ class GoldAreaWindow(BaseToolDialog):
 
     # ---------- 状态与交互 ----------
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _reset_display(self, text: str = "等待计算…") -> None:
         self._has_result = False
         self._last_result_text = ""

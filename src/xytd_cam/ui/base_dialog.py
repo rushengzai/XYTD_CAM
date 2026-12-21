@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from PyQt5.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QComboBox,
     QDialog,
@@ -24,22 +25,23 @@ from PyQt5.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPushButton,
     QShortcut,
     QSizePolicy,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from .export_widgets import open_in_explorer
-from .liquid_theme import get_theme_manager
+from .liquid_theme import get_theme_manager, is_reduced_motion_enabled
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
 from .window_utils import (
     apply_win10_window_chrome,
     bring_to_front,
     install_smooth_scroll,
     load_logo_pixmap,
+    make_vector_icon,
     render_vector_pixmap,
 )
 
@@ -102,12 +104,12 @@ def repolish(widget: QWidget, **props: object) -> None:
 
 
 class CopyButton(QPushButton):
-    """统一剪贴板复制按钮：点击后高亮显示「已复制 ✓」，1.5 秒后自动复位。"""
+    """统一剪贴板复制按钮：点击后锁宽切柔和成功色阶显示「已复制 ✓」，1.5 秒后复位零位移。"""
 
     def __init__(self, title: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(title, parent)
         self._default_title = title
-        self._default_variant = ""
+        self._saved_min_width: Optional[int] = None
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self._reset_timer = QTimer(self)
         self._reset_timer.setSingleShot(True)
@@ -117,14 +119,21 @@ class CopyButton(QPushButton):
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(text)
-        self._default_variant = str(self.property("variant") or "")
+        if self._saved_min_width is None:
+            self._saved_min_width = self.minimumWidth()
+            cur_w = max(self.width(), self.sizeHint().width())
+            if cur_w > 0:
+                self.setMinimumWidth(cur_w)
         self.setText("已复制 ✓")
-        repolish(self, variant="pill")
+        repolish(self, copied="true")
         self._reset_timer.start(1500)
 
     def _restore(self) -> None:
         self.setText(self._default_title)
-        repolish(self, variant=self._default_variant)
+        repolish(self, copied="false")
+        if self._saved_min_width is not None:
+            self.setMinimumWidth(self._saved_min_width)
+            self._saved_min_width = None
 
 
 class _ErrorDialog(QDialog):
@@ -250,15 +259,60 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
     return box
 
 
+class _HelpBadge(QLabel):
+    """视觉 18x18、可触发热区 26x26 的口径提示徽标：悬停可看，左键点击即时弹出说明。"""
+
+    def __init__(self, tooltip: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__("?", parent)
+        self._hovered = False
+        self.setFixedSize(26, 26)
+        self.setAlignment(Qt.AlignCenter)
+        self.setProperty("badge", "help")
+        self.setStyleSheet("background: transparent; border: none;")
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setToolTip(tooltip)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            tip = self.toolTip()
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, self)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        radius = 9.0
+        bg = COLORS.bg_selected if self._hovered else COLORS.bg_subtle
+        fg = COLORS.brand_fg if self._hovered else COLORS.text_muted
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawEllipse(QPointF(cx, cy), radius, radius)
+        font = self.font()
+        font.setPixelSize(11)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(fg))
+        painter.drawText(QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0), Qt.AlignCenter, "?")
+        painter.end()
+
+
 def make_help_badge(tooltip: str, parent: Optional[QWidget] = None) -> QLabel:
-    """创建统一的 18x18 圆形悬浮口径提示徽标（低频说明折入 ToolTip，不常驻占位）。"""
-    badge = QLabel("?", parent)
-    badge.setFixedSize(18, 18)
-    badge.setAlignment(Qt.AlignCenter)
-    badge.setProperty("badge", "help")
-    badge.setCursor(QCursor(Qt.WhatsThisCursor))
-    badge.setToolTip(tooltip)
-    return badge
+    """创建统一的 26x26 热区（18x18 视觉圆）口径提示徽标，支持悬停与点击即显。"""
+    return _HelpBadge(tooltip, parent)
 
 
 def style_checkbox_badge(box: QLabel, checked: bool) -> None:
@@ -612,7 +666,7 @@ class LayerSelectRow(QFrame):
                 painter.setBrush(QColor(COLORS.brand_primary if self._checked else COLORS.border_brand))
                 painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
 
-        scale = 0.88 if self._pressed else (1.0 + 0.14 * math.sin(math.pi * self._pop_t) if self._pop_t > 0.0 else 1.0)
+        scale = 0.94 if self._pressed else (1.0 + 0.12 * math.sin(math.pi * self._pop_t) if self._pop_t > 0.0 else 1.0)
         cx = 28.0
         cy = h / 2.0
         side = 17.0 * scale
@@ -660,34 +714,45 @@ class LayerSelectRow(QFrame):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and self.isEnabled():
             self._pressed = True
             self.update()
-            self._on_click(self.name)
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if self._pressed:
+            was_pressed = True
             self._pressed = False
             self.update()
+            if was_pressed and event.button() == Qt.LeftButton and self.isEnabled() and self.rect().contains(event.pos()):
+                self._on_click(self.name)
+                event.accept()
+                return
         super().mouseReleaseEvent(event)
 
 
 class AnimatedSwitch(QWidget):
-    """抗锯齿自绘弹性滑块开关（OutBack 轻过冲 + Squash & Stretch 圆球微拉伸）。"""
+    """抗锯齿自绘弹性滑块开关（OutBack 轻过冲 + Squash & Stretch 圆球微拉伸，支持独立松手切换与键盘操作）。"""
 
     toggled = pyqtSignal(bool)
+    clicked = pyqtSignal()
 
-    def __init__(self, checked: bool = False, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, checked: bool = False, parent: Optional[QWidget] = None, *, interactive: bool = True) -> None:
         super().__init__(parent)
         self._checked = bool(checked)
+        self._interactive = bool(interactive)
         self._hovered = False
         self._pressed = False
         self._pos = 1.0 if self._checked else 0.0
         self.setFixedSize(40, 22)
         self.setCursor(QCursor(Qt.PointingHandCursor))
+        if self._interactive:
+            self.setFocusPolicy(Qt.TabFocus)
+        else:
+            self.setFocusPolicy(Qt.NoFocus)
+            self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(185)
         curve = QEasingCurve(QEasingCurve.OutBack)
@@ -712,16 +777,34 @@ class AnimatedSwitch(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def keyPressEvent(self, event) -> None:
+        if self._interactive and self.isEnabled() and event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.isEnabled():
+        if self._interactive and event.button() == Qt.LeftButton and self.isEnabled():
             self._pressed = True
             self.update()
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if self._pressed:
             self._pressed = False
             self.update()
+            if (
+                self._interactive
+                and event.button() == Qt.LeftButton
+                and self.isEnabled()
+                and self.rect().contains(event.pos())
+            ):
+                self.clicked.emit()
+                event.accept()
+                return
         super().mouseReleaseEvent(event)
 
     def _on_anim_value(self, value: object) -> None:
@@ -974,8 +1057,9 @@ class ToggleOptionRow(QFrame):
             self._sub = None
         row.addLayout(text_col, 1)
 
-        self._switch = AnimatedSwitch(checked=checked, parent=self)
+        self._switch = AnimatedSwitch(checked=checked, parent=self, interactive=False)
         self._box = self._switch  # 兼容旧代码对 _box 的只读引用
+        self._pressed = False
         row.addWidget(self._switch, 0, Qt.AlignVCenter)
 
         self._refresh(animate=False)
@@ -1058,6 +1142,7 @@ class ToggleOptionRow(QFrame):
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._pressed = False
         self._switch.set_pressed(False)
         self.update()
         super().leaveEvent(event)
@@ -1071,14 +1156,20 @@ class ToggleOptionRow(QFrame):
 
     def mousePressEvent(self, event) -> None:
         if self._enabled and event.button() == Qt.LeftButton:
+            self._pressed = True
             self._switch.set_pressed(True)
-            self._trigger_toggle()
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        was_pressed = self._pressed
+        self._pressed = False
         self._switch.set_pressed(False)
+        if was_pressed and self._enabled and event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
+            self._trigger_toggle()
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
 
 
@@ -1091,6 +1182,143 @@ def tool_progress(service: Any, progress: Optional[dict]) -> dict:
 
 def progress_key(job: str, step: str) -> Tuple[str, str]:
     return job.strip().casefold(), step.strip().casefold()
+
+
+class _HeaderCard(QFrame):
+    """自绘圆角裁切顶栏卡片：消除单边粗边框顶角毛刺，并内嵌 2px 忙碌态松绿流光进度条。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setProperty("headerCard", True)
+        self.setProperty("headerPainted", True)
+        self._busy = False
+        self._phase = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(1150)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._on_step)
+
+    def _on_step(self, value: object) -> None:
+        self._phase = float(value)
+        self.update()
+
+    def set_busy(self, busy: bool) -> None:
+        busy = bool(busy)
+        if self._busy == busy:
+            return
+        self._busy = busy
+        if busy and self.isVisible() and not is_reduced_motion_enabled():
+            self._phase = 0.0
+            self._anim.start()
+        else:
+            self._anim.stop()
+            self._phase = 0.0
+        self.update()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._busy and not is_reduced_motion_enabled() and self._anim.state() != QVariantAnimation.Running:
+            self._anim.start()
+
+    def hideEvent(self, event) -> None:
+        self._anim.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        w, h = float(self.width()), float(self.height())
+        if w <= 1.0 or h <= 1.0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0.0, 0.0, w, h), float(RADII.card), float(RADII.card))
+        painter.setClipPath(clip)
+
+        grad = QLinearGradient(0.0, 0.0, 0.0, h)
+        grad.setColorAt(0.0, QColor(COLORS.bg_header_tint))
+        grad.setColorAt(1.0, QColor(COLORS.bg_surface))
+        painter.fillRect(QRectF(0.0, 0.0, w, h), grad)
+
+        # 顶部 3px 松林绿品牌识别边（严格随圆角裁切，无尖角毛刺）
+        painter.fillRect(QRectF(0.0, 0.0, w, 3.0), QColor(COLORS.brand_primary))
+
+        # 底部 1px 细分割线
+        painter.fillRect(QRectF(0.0, h - 1.0, w, 1.0), QColor(COLORS.border))
+
+        # 忙碌态 2px 松绿流光进度条（零布局占位跳动）
+        if self._busy:
+            bar_y = h - 2.0
+            track = QColor(COLORS.brand_accent)
+            track.setAlpha(48)
+            painter.fillRect(QRectF(0.0, bar_y, w, 2.0), track)
+            if is_reduced_motion_enabled():
+                solid = QColor(COLORS.brand_accent)
+                solid.setAlpha(180)
+                painter.fillRect(QRectF(0.0, bar_y, w, 2.0), solid)
+            else:
+                seg_w = max(56.0, w * 0.28)
+                x = -seg_w + (w + seg_w) * self._phase
+                beam = QLinearGradient(x, 0.0, x + seg_w, 0.0)
+                edge = QColor(COLORS.brand_accent)
+                edge.setAlpha(0)
+                core = QColor(COLORS.brand_accent)
+                core.setAlpha(235)
+                beam.setColorAt(0.0, edge)
+                beam.setColorAt(0.5, core)
+                beam.setColorAt(1.0, edge)
+                painter.fillRect(QRectF(x, bar_y, seg_w, 2.0), beam)
+        painter.end()
+
+
+class _ElidedStatusLabel(QLabel):
+    """自动右省略底栏状态标签：text() 始终返回完整原文，截断时自动挂接全文 Tooltip。"""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None) -> None:
+        super().__init__(text, parent)
+        self._custom_tooltip: Optional[str] = None
+        self._auto_tooltip = ""
+
+    def setText(self, text: str) -> None:  # type: ignore[override]
+        super().setText(text)
+        self._sync_auto_tooltip()
+        self.update()
+
+    def setToolTip(self, tip: str) -> None:  # type: ignore[override]
+        self._custom_tooltip = tip if tip else None
+        super().setToolTip(tip)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_auto_tooltip()
+
+    def _sync_auto_tooltip(self) -> None:
+        if self._custom_tooltip is not None:
+            return
+        raw = self.text()
+        if not raw:
+            if self._auto_tooltip:
+                self._auto_tooltip = ""
+                super().setToolTip("")
+            return
+        avail = max(0, self.contentsRect().width())
+        elided = QFontMetrics(self.font()).elidedText(raw, Qt.ElideRight, avail) if avail > 0 else raw
+        target = raw if (avail > 0 and elided != raw) else ""
+        if target != self._auto_tooltip:
+            self._auto_tooltip = target
+            super().setToolTip(target)
+
+    def paintEvent(self, _event) -> None:
+        raw = self.text()
+        if not raw:
+            return
+        painter = QPainter(self)
+        rect = self.contentsRect()
+        elided = QFontMetrics(self.font()).elidedText(raw, Qt.ElideRight, max(0, rect.width()))
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(rect, int(self.alignment()) | Qt.AlignVCenter | Qt.TextSingleLine, elided)
+        painter.end()
 
 
 class _AsyncTaskBridge(QObject):
@@ -1112,7 +1340,7 @@ class BaseToolDialog(QDialog):
         version: Optional[str] = None,
     ) -> None:
         super().__init__(parent)
-        self._busy = False
+        self._busy_flag = False
         self._pinned = False
         self._brought_once = False
         self._last_result_path = ""
@@ -1120,10 +1348,25 @@ class BaseToolDialog(QDialog):
         self._pending_tasks = 0
         self._task_bridges: Set[_AsyncTaskBridge] = set()
         self.btn_refresh: Optional[QPushButton] = None
+        self._header_card: Optional[_HeaderCard] = None
         self._header_job_badge: Optional[QLabel] = None
         self.setWindowTitle(f"{window_title} {version or APP_VERSION} - {BRAND_NAME}")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    @property
+    def _busy(self) -> bool:
+        return self._busy_flag
+
+    @_busy.setter
+    def _busy(self, value: bool) -> None:
+        self._busy_flag = bool(value)
+        self._sync_busy_indicator()
+
+    def _sync_busy_indicator(self) -> None:
+        card = getattr(self, "_header_card", None)
+        if card is not None:
+            card.set_busy(self._busy_flag or self._pending_tasks > 0)
 
     @property
     def dialog(self) -> "BaseToolDialog":
@@ -1142,6 +1385,10 @@ class BaseToolDialog(QDialog):
             return combo.currentText().strip()
         ctx = getattr(self, "_context", None)
         return getattr(ctx, "step", "")
+
+    def _current_step(self) -> str:
+        """兼容沿用旧方法名的工具窗。"""
+        return self.current_step()
 
     def set_busy_controls(self, busy: bool, *controls: object) -> None:
         self._busy = busy
@@ -1250,11 +1497,13 @@ class BaseToolDialog(QDialog):
         bridge = _AsyncTaskBridge(self)
         self._task_bridges.add(bridge)
         self._pending_tasks += 1
+        self._sync_busy_indicator()
 
         def _finish(result: Any, exc: Any) -> None:
             self._task_bridges.discard(bridge)
             bridge.deleteLater()
             self._pending_tasks = max(0, self._pending_tasks - 1)
+            self._sync_busy_indicator()
             if self._closed:
                 return
             try:
@@ -1293,6 +1542,12 @@ class BaseToolDialog(QDialog):
         if self._closed:
             return
         apply_win10_window_chrome(self)
+        if self.btn_refresh is not None:
+            self.btn_refresh.setIcon(
+                make_vector_icon("refresh", size=13, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
+            )
+        if self._header_card is not None:
+            self._header_card.update()
         self.on_theme_changed(theme)
         self.update()
 
@@ -1310,8 +1565,8 @@ class BaseToolDialog(QDialog):
         on_step_changed: Optional[Callable[[str], None]] = None,
         on_refresh: Optional[Callable[[], None]] = None,
     ) -> Tuple[QFrame, Optional[QComboBox]]:
-        card = QFrame(self)
-        card.setProperty("headerCard", True)
+        card = _HeaderCard(self)
+        self._header_card = card
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -1367,6 +1622,11 @@ class BaseToolDialog(QDialog):
         if on_refresh is not None:
             self.btn_refresh = QPushButton("刷新", card)
             self.btn_refresh.setProperty("variant", "pin")
+            self.btn_refresh.setIcon(
+                make_vector_icon("refresh", size=13, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
+            )
+            self.btn_refresh.setIconSize(QSize(13, 13))
+            self.btn_refresh.setAutoDefault(False)
             self.btn_refresh.setCursor(QCursor(Qt.PointingHandCursor))
             self.btn_refresh.setToolTip("从 Genesis 重新读取最新工单、图层与选区状态")
             self.btn_refresh.clicked.connect(on_refresh)
@@ -1443,12 +1703,13 @@ class BaseToolDialog(QDialog):
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("", self)
+        self.status_label = _ElidedStatusLabel("", self)
         self.status_label.setProperty("role", "secondary")
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status_label, 1)
 
         self.btn_cancel = QPushButton(cancel_text, self)
+        self.btn_cancel.setAutoDefault(False)
         self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_cancel.clicked.connect(on_cancel if on_cancel is not None else self._on_cancel)
         footer.addWidget(self.btn_cancel)
@@ -1457,22 +1718,50 @@ class BaseToolDialog(QDialog):
         if show_ok:
             self.btn_ok = QPushButton(ok_text, self)
             self.btn_ok.setProperty("variant", "primary")
-            self.btn_ok.setDefault(True)
+            self.btn_ok.setAutoDefault(False)
+            self.btn_ok.setDefault(False)
             self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
             if on_ok is not None:
                 self.btn_ok.clicked.connect(on_ok)
             footer.addWidget(self.btn_ok)
         return footer
 
+    def _handle_escape(self, on_cancel: Callable[[], None]) -> None:
+        """Esc 分层退避：优先取消内联确认态或清空聚焦搜索框，最后才关闭窗口。"""
+        confirm_bar = getattr(self, "confirm_bar", None)
+        cancel_confirm = getattr(self, "_cancel_confirm", None)
+        if confirm_bar is not None and confirm_bar.isVisible() and callable(cancel_confirm):
+            cancel_confirm()
+            return
+        focus = self.focusWidget()
+        if isinstance(focus, QLineEdit) and focus.isClearButtonEnabled() and focus.text():
+            focus.clear()
+            return
+        on_cancel()
+
+    def keyPressEvent(self, event) -> None:
+        # 禁止输入控件内普通回车冒泡到 QDialog 默认按钮造成误执行，统一用 Ctrl+Enter 确认。
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not (event.modifiers() & Qt.ControlModifier):
+            focus = self.focusWidget()
+            if isinstance(focus, QAbstractSpinBox):
+                focus.interpretText()
+                event.accept()
+                return
+            if isinstance(focus, (QLineEdit, QComboBox)):
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
     def bind_standard_shortcuts(
         self,
         on_confirm: Optional[Callable[[], None]] = None,
         on_cancel: Optional[Callable[[], None]] = None,
     ) -> None:
+        cancel_fn = on_cancel if on_cancel is not None else self._on_cancel
         QShortcut(
             QKeySequence(Qt.Key_Escape),
             self,
-            activated=on_cancel if on_cancel is not None else self._on_cancel,
+            activated=lambda: self._handle_escape(cancel_fn),
         )
         if on_confirm is not None:
             QShortcut(QKeySequence("Ctrl+Return"), self, activated=on_confirm)
@@ -1562,3 +1851,60 @@ class BaseToolDialog(QDialog):
         if not self._brought_once:
             self._brought_once = True
             QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=False))
+
+
+class LayerSelectionDialog(BaseToolDialog):
+    """铜皮处理与删除重孔的显式多选。刷新锁定期间允许清空，禁止新增选择。"""
+
+    def __init__(self, window_title: str, parent: Optional[QWidget] = None, *,
+                 version: Optional[str] = None) -> None:
+        super().__init__(window_title, parent, version=version)
+        self._selected: Set[str] = set()
+        self._needs_refresh = False
+        self._rows: Dict[str, LayerSelectRow] = {}
+
+    def _layer_names(self) -> Tuple[str, ...]:
+        """由工具提供当前矩阵顺序下的可选层名。"""
+        raise NotImplementedError
+
+    def _on_toggle_layer(self, name: str) -> None:
+        if self._busy or self._needs_refresh:
+            return
+        if name in self._selected:
+            self._selected.discard(name)
+        else:
+            self._selected.add(name)
+        row = self._rows.get(name)
+        if row is not None:
+            row.set_checked(name in self._selected)
+        self._refresh_summary()
+
+    def _select_all(self) -> None:
+        if self._busy or self._needs_refresh:
+            return
+        self._selected = set(self._layer_names())
+        for row in self._rows.values():
+            row.set_checked(True)
+        self._refresh_summary()
+
+    def _clear_selection(self) -> None:
+        if self._busy:
+            return
+        self._selected.clear()
+        for row in self._rows.values():
+            row.set_checked(False)
+        self._refresh_summary()
+
+    def _selected_layers(self) -> Tuple[str, ...]:
+        """严格按矩阵原序返回已勾选图层。"""
+        return tuple(name for name in self._layer_names() if name in self._selected)
+
+    def _on_step_changed(self, _step: str = "") -> None:
+        if self._busy or self._needs_refresh:
+            return
+        self._reload_context(self.current_step())
+
+    def _on_refresh(self) -> None:
+        if self._busy:
+            return
+        self._reload_context(None)

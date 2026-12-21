@@ -147,8 +147,7 @@ class FengbianContext:
         if self.mode in ("pnl", "set"):
             names = [
                 pair.target_layer if pair.source_exists else pair.source_layer
-                for pair in self.pairs
-                if pair.source_exists != pair.target_exists
+                for pair in self.partial_pairs
             ]
             return tuple(dict.fromkeys(names))
         names = (layer for pair in self.pairs for layer, exists in (
@@ -399,6 +398,17 @@ class LineFinding:
     source: str
     note: str = ""
     count: int = 1
+
+
+def line_check_level(states: Tuple[str, ...]) -> str:
+    """原稿和单只线检共用的状态优先级。未知状态保守提示复核。"""
+    if {"制程异常", "网络短路", "检查不完整"}.intersection(states):
+        return "danger"
+    if "待复核" in states:
+        return "warn"
+    if "同网提示" in states:
+        return "info"
+    return "success" if states == ("检查通过",) else "warn"
 
 
 LineCheckResult = _record("LineCheckResult",

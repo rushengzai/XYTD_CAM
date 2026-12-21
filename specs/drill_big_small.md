@@ -5,7 +5,7 @@
 
 ## 1. 读取与安全口径
 
-1. 复用主仓 `slot_add_one` 本层刀具表安全读取口径：`info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。
+1. 通过 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `read_tool_rows` 查询本层刀具表 `info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。
 2. 通过 `_local_tool_rows` + `_check_dimensions` 绑定真实 `gTOOLnum` 刀号与 `gTOOLcount` 加工数，严禁按数组下标 `index + 1` 伪造刀号。
 3. 整个读取过程位于 `working_units("mm", ...)` 保护块内，退出时自动恢复原单位。
 

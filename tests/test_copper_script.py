@@ -177,6 +177,53 @@ class CopperScriptServiceTests(unittest.TestCase):
                 self.assertEqual(fake.multi_layer_sel_ops, [])
                 self.assertEqual(fake.zero_selection_destructive_ops, [])
 
+    def test_incomplete_work_or_selection_snapshot_stops_before_backup(self) -> None:
+        for action in ("copper_to_mesh", "mesh_to_copper", "smooth_copper"):
+            for selection in (True, False):
+                with self.subTest(action=action, selection=selection):
+                    client = CopperGenesisFake(units="inch")
+                    read = client.do_info_text
+
+                    def incomplete(args, units="mm"):
+                        text = read(args, units)
+                        if "/gtl -d FEATURES" in args and args.endswith(" -o select") == selection:
+                            return text.splitlines()[0] + "\n"
+                        return text
+
+                    client.do_info_text = incomplete
+                    service = CopperScriptService(client, action=action)
+                    result = service.run(CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl",)))
+                    self.assertFalse(result.ok)
+                    self.assertIn("图元数量与回读不一致", result.message)
+                    commands = {command for command, _ in client.commands}
+                    self.assertFalse(commands & {"copy_layer", "sel_copy_other", "sel_delete", "sel_move_other"})
+                    self.assertEqual(client.units, "inch")
+
+    def test_failed_append_preserves_each_process_backup_and_stops_batch(self) -> None:
+        for action, backup in (("copper_to_mesh", "xytd_cu_bak_gtl"), ("smooth_copper", "xytd_smt_bak_gtl")):
+            with self.subTest(action=action):
+                client = CopperGenesisFake(units="inch")
+                original = [item["tag"] for item in client.features["gtl"]]
+                next_layer = [item["tag"] for item in client.features["gbl"]]
+
+                def fail_append(params):
+                    if params["target_layer"] == "gtl":
+                        return "1", "写回失败"
+
+                client.fail_on["sel_copy_other"] = fail_append
+                result = CopperScriptService(client, action=action).run(
+                    CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl", "gbl"))
+                )
+                self.assertFalse(result.ok)
+                self.assertIn(backup, result.message)
+                self.assertIn("不要重复执行", result.message)
+                self.assertEqual([item["tag"] for item in client.features[backup]],
+                                 original if action == "copper_to_mesh" else ["gtl_surf"])
+                self.assertEqual([item["tag"] for item in client.features["gtl"]], original[1:])
+                self.assertEqual([item["tag"] for item in client.features["gbl"]], next_layer)
+                self.assertEqual([name for name in client.features if name.startswith("xytd_")], [backup])
+                self.assertEqual(client.units, "inch")
+
     def test_preserves_matrix_layer_order(self) -> None:
         self.client.layers = [
             LayerMeta("gbl", "board", "signal", "bottom"),

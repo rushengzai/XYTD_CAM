@@ -8,28 +8,28 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.copper_common import (
     CONTOURIZE,
     COPY_OTHER,
+    CROSS_FILL,
     DEFAULT_SMOOTH_MODE,
     MOVE_OTHER,
     cleanup_layers,
     ensure_layers_absent,
-    get_select_count,
     normalize_layers,
     require_copper_targets,
     require_selection_count,
     stop_on_cleanup,
     validate_command_tokens,
-    verify_active_context,
-    verify_write_scope,
 )
-from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
+from xytd_cam.modules.copper_writeback import (
+    CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
+)
+from xytd_cam.modules.origin_translation import LayerSnapshot
 from xytd_cam.ui.contracts import CopperRequest
 
 SMOOTH_MODE_SIZES: Dict[str, str] = {
@@ -39,21 +39,10 @@ SMOOTH_MODE_SIZES: Dict[str, str] = {
 }
 
 _SMOOTH_FILL_TEMPLATE = {
-    "type": "standard",
-    "origin_type": "datum",
-    "solid_type": "surface",
-    "std_type": "cross",
-    "min_brush": "25.4",
-    "use_arcs": "yes",
-    "symbol": "",
-    "dx": "2.54",
-    "dy": "2.54",
-    "std_angle": "45",
-    "std_indent": "odd",
-    "break_partial": "yes",
-    "cut_prims": "no",
-    "outline_draw": "yes",
-    "outline_invert": "no",
+    key: CROSS_FILL[key] for key in (
+        "type", "origin_type", "solid_type", "std_type", "min_brush", "use_arcs", "symbol",
+        "dx", "dy", "std_angle", "std_indent", "break_partial", "cut_prims", "outline_draw", "outline_invert",
+    )
 }
 
 _ERRORS = (RuntimeError, OSError, EOFError, ValueError)
@@ -81,37 +70,9 @@ def smooth_parameters(request: CopperRequest) -> Tuple[str, str]:
     return mode, size
 
 
-def _select(client: GenesisClient, types: str) -> int:
-    client.checked_com("sel_multi_feat", operation="select", feat_types=types, include_syms="")
-    return get_select_count(client)
-
-
-def _same_snapshot(left: LayerSnapshot, right: LayerSnapshot) -> bool:
-    return left == right or left.digest() == right.digest()
-
-
-def _remaining(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
-    remove = Counter(selected.geometry)
-    available = Counter(original.geometry)
-    if any(available[item] != count for item, count in remove.items()):
-        raise RuntimeError("选区与原层不一致或包含无法区分的重叠图元，已停止写回。")
-    kept = tuple(item for item in original.geometry if item not in remove)
-    return LayerSnapshot(len(kept), kept)
-
-
 @dataclass
-class _SmoothLayer:
+class _SmoothLayer(CopperLayer):
     """单层圆滑铜皮状态机：隔离加工、验证产物、备份移出与安全写回。"""
-
-    client: GenesisClient
-    job: str
-    step: str
-    work: str
-    notes: List[str]
-    errors: List[str]
-    temps: List[str] = field(default_factory=list)
-    count: int = 0
-    attempted: bool = False
 
     @property
     def temp(self) -> str:
@@ -121,31 +82,6 @@ class _SmoothLayer:
     def backup(self) -> str:
         return f"xytd_smt_bak_{self.work}"
 
-    def _active(self) -> None:
-        verify_active_context(self.client, self.job, self.step, check_step=True)
-
-    def _guard(self, layer: str) -> None:
-        verify_write_scope(self.client, self.job, self.step, (layer,), work=layer)
-
-    def _snapshot(self, layer: str, *, selection_count: Optional[int] = None) -> LayerSnapshot:
-        entity = f"{self.job}/{self.step}/{layer}"
-        args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selection_count is not None else "")
-        snapshot = layer_snapshot(self.client.do_info_text(args, units="mm"), entity)
-        if selection_count is not None:
-            count = selection_count
-        else:
-            hist = self.client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
-            count = hist.get("gFEAT_HISTtotal")
-        if str(snapshot.count) != str(count):
-            raise RuntimeError(f"{layer} 图元数量与回读不一致，已停止处理。")
-        return snapshot
-
-    def _check_source(self, expected: LayerSnapshot) -> None:
-        self._active()
-        require_copper_targets(self.client, self.job, "smooth_copper", (self.work,))
-        if not _same_snapshot(self._snapshot(self.work), expected):
-            raise RuntimeError(f"原层 {self.work} 图元已变化，已停止写回。")
-
     def _capture(self) -> Optional[Tuple[LayerSnapshot, LayerSnapshot]]:
         client, work = self.client, self.work
         with stop_on_cleanup(self.errors), client.isolated_layer_scope(
@@ -153,14 +89,13 @@ class _SmoothLayer:
             strict_snapshot=True, errors=self.errors,
         ):
             self._active()
-            count = _select(client, "surface")
+            count = select_features(client, "surface")
             if not count:
                 self.notes.append(f"图层 {work} 无可圆滑铜皮（surface），已跳过。")
                 return None
             original = self._snapshot(work)
             selected = self._snapshot(work, selection_count=count)
-            surfaces = tuple(item for item in original.geometry if item[0][0][0] == "S")
-            if not _same_snapshot(selected, LayerSnapshot(len(surfaces), surfaces)):
+            if not same_snapshot(selected, surface_snapshot(original)):
                 raise RuntimeError(f"图层 {work} 选区与 surface 图元不符，已停止圆滑。")
             self._active()
             ensure_layers_absent(client, self.job, (self.temp,), "圆滑临时层")
@@ -168,7 +103,7 @@ class _SmoothLayer:
             self._guard(work)
             require_selection_count(client, count)
             client.checked_com("sel_copy_other", target_layer=self.temp, **COPY_OTHER)
-            if not _same_snapshot(self._snapshot(self.temp), selected):
+            if not same_snapshot(self._snapshot(self.temp), selected):
                 raise RuntimeError(f"图层 {work} 复制到临时层 {self.temp} 后图元不一致，已停止圆滑。")
             self.count = count
             return original, selected
@@ -187,7 +122,7 @@ class _SmoothLayer:
             client.checked_com("sel_contourize", **CONTOURIZE)
             client.checked_com("sel_resize", size=f"-{size}", corner_ctl="no")
             client.checked_com("sel_clear_feat")
-            out_count = _select(client, _RESULT_TYPES)
+            out_count = select_features(client, _RESULT_TYPES)
             if not out_count:
                 raise RuntimeError(f"临时层 {self.temp} 未生成有效圆滑铜皮，已中止写回以保护原层 {self.work}。")
             product = self._snapshot(self.temp)
@@ -197,7 +132,7 @@ class _SmoothLayer:
 
     def _writeback(self, original: LayerSnapshot, selected: LayerSnapshot, product: LayerSnapshot) -> None:
         client, work = self.client, self.work
-        retained = _remaining(original, selected)
+        retained = remaining_snapshot(original, selected)
         self._active()
         matrix = require_copper_targets(client, self.job, "smooth_copper", (work,))
         ensure_layers_absent(client, self.job, (self.backup,), "圆滑备份层", matrix=matrix)
@@ -209,33 +144,16 @@ class _SmoothLayer:
                 strict_snapshot=True, errors=self.errors,
             ):
                 self._check_source(original)
-                count = _select(client, "surface")
-                self._guard(work)
-                if not _same_snapshot(self._snapshot(work, selection_count=count), selected):
-                    raise RuntimeError(f"原层 {work} 选区已变化，已中止写回。")
-                require_selection_count(client, count)
+                self._check_selection(selected)
                 self.attempted = True
                 client.checked_com("sel_move_other", target_layer=self.backup, **MOVE_OTHER)
 
-            if not _same_snapshot(self._snapshot(self.backup), selected):
+            if not same_snapshot(self._snapshot(self.backup), selected):
                 raise RuntimeError(f"原层 {work} 铜皮备份复核不一致。")
 
-            with stop_on_cleanup(self.errors), client.isolated_layer_scope(
-                self.temp, work_layer=self.temp, clear_selection=True, restore_state=True,
-                strict_snapshot=True, errors=self.errors,
-            ):
-                self._check_source(retained)
-                out_count = _select(client, _RESULT_TYPES)
-                self._guard(self.temp)
-                if not _same_snapshot(self._snapshot(self.temp, selection_count=out_count), product):
-                    raise RuntimeError(f"临时层 {self.temp} 产物已变化，已停止写回。")
-                require_selection_count(client, out_count)
-                client.checked_com("sel_copy_other", target_layer=work, **COPY_OTHER)
-
-            expected = LayerSnapshot(retained.count + product.count, retained.geometry + product.geometry)
-            self._active()
-            if not _same_snapshot(self._snapshot(work), expected):
-                raise RuntimeError(f"{work} 写回圆滑铜皮复核不一致。")
+            self._append_product(self.temp, _RESULT_TYPES, retained, product,
+                                 failure=f"临时层 {self.temp} 产物已变化，已停止写回。")
+            self._verify_result(retained, product, failure=f"{work} 写回圆滑铜皮复核不一致。")
             verified = True
         except _ERRORS as exc:
             if self.attempted and not verified and self.backup not in str(exc):
@@ -287,7 +205,7 @@ def run_smooth_action(
     total = 0
     attempted = False
     try:
-        batch = [_SmoothLayer(client, job, step, work, notes, errors) for work in targets]
+        batch = [_SmoothLayer(client, job, step, work, "smooth_copper", notes, errors) for work in targets]
         reserved = [name for item in batch for name in (item.temp, item.backup)]
         validate_command_tokens(job, step, *targets, *reserved)
         matrix = require_copper_targets(client, job, "smooth_copper", targets)

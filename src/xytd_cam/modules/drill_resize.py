@@ -6,16 +6,9 @@ import logging
 from dataclasses import replace
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import GenesisCommunicationError, StepService
 from xytd_cam.modules.delete_dup_hole import drill_layers
-from xytd_cam.modules.slot_add_one import (
-    _Row,
-    _add_params,
-    _check_dimensions,
-    _local_tool_rows,
-    _verify_preserved_fields,
-    effective_drill_size,
-    verify_slot_table,
+from xytd_cam.modules.drill_table import (
+    DrillTableService, ToolTablePlan, effective_drill_size, format_mm, verify_slot_table,
 )
 from xytd_cam.ui.contracts import (
     DrillResizeContext,
@@ -84,30 +77,18 @@ def plan_compensation(
     return tuple(planned), tuple(conflicts)
 
 
-def format_mm(um: int) -> str:
-    """微米整数换算成三位小数的毫米文本。"""
-    return f"{max(0, int(um)) / 1000.0:.3f}"
+class DrillResizeService(DrillTableService):
+    """按勾选刀具补整本层刀具表。"""
 
+    _operation = "钻孔补整"
+    _logger = logger
 
-class DrillResizeService(StepService):
-    """读取各钻孔层本层刀具表，按勾选刀具安全重建刀具表并执行全字段写后复核。"""
-
-    # ---------- 读取 ----------
-
-    def _read_rows(
-        self,
-        job: str,
-        step: str,
-        layer: str,
-        planned: Optional[Sequence[SlotTool]] = None,
-    ) -> Tuple[_Row, ...]:
-        info = self._client.do_info(f"-t layer -e {job}/{step}/{layer} -d TOOL", units="mm")
-        rows = _local_tool_rows(info)
-        tools = tuple(row.tool for row in rows)
-        _check_dimensions(info, planned if planned is not None else tools)
-        if planned is not None:
-            verify_slot_table(f"{job}/{step}/{layer}", planned, tools, "写后复核")
-        return rows
+    def _change_detail(self, layer: str, tool: SlotTool) -> str:
+        return (
+            f"{layer} 刀{tool.number}：{format_mm(tool.drill_size_um)} → "
+            f"{format_mm(tool.new_drill_size_um)} mm"
+            f"（{tool.drill_size_um} → {tool.new_drill_size_um} µm）"
+        )
 
     def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
         rows = self._read_rows((job or "").strip(), (step or "").strip(), (layer or "").strip())
@@ -217,10 +198,7 @@ class DrillResizeService(StepService):
         layers = tuple(picks.keys())
 
         client = self._client
-        written: List[str] = []
         skipped: List[str] = []
-        details: List[str] = []
-        changed = 0
         current = ""
         try:
             step_map = {name.lower(): name for name in client.list_steps(job)}
@@ -238,7 +216,7 @@ class DrillResizeService(StepService):
                 )
 
             # 1) 全量预读 + 校验：任何冲突、快照漂移或属性不可写都在写入前中止，保证零残留
-            plans: List[Tuple[str, Tuple[_Row, ...], Tuple[SlotTool, ...]]] = []
+            plans: List[ToolTablePlan] = []
             conflicts: List[str] = []
             logger.info("钻孔补整写前检查 %s/%s 层=%s", job, step, layers)
             for name in layers:
@@ -273,9 +251,7 @@ class DrillResizeService(StepService):
                 if not any(tool.changed for tool in planned):
                     skipped.append(name)
                     continue
-                for row, tool in zip(rows, planned):
-                    _add_params(row, tool)  # 任一属性不可写时，先于首层 tools_tab_reset 中止。
-                plans.append((name, rows, planned))
+                plans.append(ToolTablePlan(name, rows, planned))
 
             if conflicts:
                 logger.warning("钻孔补整 %s/%s 写前检查未通过 %s", job, step, conflicts)
@@ -294,64 +270,17 @@ class DrillResizeService(StepService):
                     message="所选刀具均已是 0.05 mm 整数倍或没有可补偿的有效孔径（drill_size>0），未做任何改写。",
                 )
 
-            # 2) 在 working_units("mm") 保护块内完成逐层写前复核、写入与写后全字段复核
-            client.open_step(job, step)
-            unit_errors: List[str] = []
-            failure = ""
-            phase = "单位检查"
-            current = plans[0][0]
-            try:
-                with client.working_units("mm", unit_errors):
-                    for name, rows, planned in plans:
-                        current = name
-                        phase = "写前复核"
-                        if self._read_rows(job, step, name) != rows:
-                            raise ValueError("本层刀具表已变化，未重建该层。请刷新并核对。")
-                        phase = "重建刀具表"
-                        self._write_table(name, rows, planned)
-                        written.append(name)
-                        phase = "写后复核"
-                        actual = self._read_rows(job, step, name, planned)
-                        _verify_preserved_fields(rows, actual)
-                        for tool in planned:
-                            if tool.changed:
-                                details.append(
-                                    f"{name} 刀{tool.number}：{format_mm(tool.drill_size_um)} → "
-                                    f"{format_mm(tool.new_drill_size_um)} mm"
-                                    f"（{tool.drill_size_um} → {tool.new_drill_size_um} µm）"
-                                )
-                                changed += 1
-                    phase = "单位恢复"
-            except (OSError, RuntimeError, ValueError, EOFError) as exc:
-                failure = f"{job}/{step}/{current} {phase}失败：{exc}"
-                logger.exception("钻孔补整 %s，已下发层=%s", failure, written)
-
-            messages = [text for text in (failure, *unit_errors) if text]
-            if messages:
-                if written:
-                    messages.append(f"已下发写入的层：{'、'.join(written)}。")
-                messages.append("已停止后续操作。请先核对 Genesis 刀具表，不要重复执行。")
-                return DrillResizeResult(
-                    False,
-                    step,
-                    tuple(written),
-                    changed,
-                    tuple(details),
-                    tuple(skipped),
-                    "\n".join(messages),
-                )
+            written, details, failure = self._write_plans(job, step, plans)
         except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("钻孔补整 %s/%s/%s 失败，已下发层=%s", job, step, current, written)
-            warning = "请先核对 Genesis 刀具表，不要重复执行。" if written else ""
+            logger.exception("钻孔补整 %s/%s/%s 刀具表处理失败", job, step, current)
             return DrillResizeResult(
-                False,
-                step,
-                tuple(written),
-                changed,
-                tuple(details),
-                tuple(skipped),
-                f"钻孔补整 {job}/{step}/{current} 刀具表处理失败：{exc}。{warning}",
+                False, step, skipped=tuple(skipped),
+                message=f"钻孔补整 {job}/{step}/{current} 刀具表处理失败：{exc}。",
             )
+
+        changed = len(details)
+        if failure:
+            return DrillResizeResult(False, step, written, changed, details, tuple(skipped), failure)
 
         message = (
             f"{step}：{len(written)} 层 {changed} 把钻孔刀已按 0.05 mm 进制向上补偿"
@@ -364,24 +293,9 @@ class DrillResizeService(StepService):
         return DrillResizeResult(
             True,
             step,
-            tuple(written),
+            written,
             changed,
-            tuple(details),
+            details,
             tuple(skipped),
             message,
         )
-
-    def _write_table(
-        self,
-        layer: str,
-        rows: Sequence[_Row],
-        planned: Sequence[SlotTool],
-    ) -> None:
-        com = self._client.checked_com
-        com("tools_tab_reset")
-        for row, tool in zip(rows, planned):
-            com("tools_tab_add", **_add_params(row, tool))
-        try:
-            com("tools_set", layer=layer, thickness=0, slots="yes", user_params="")
-        except (GenesisCommunicationError, OSError, EOFError) as exc:
-            raise RuntimeError(f"{layer} 的 tools_set 未收到完整回复，写入结果未知：{exc}") from exc

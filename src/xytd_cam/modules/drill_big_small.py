@@ -7,7 +7,7 @@ from typing import List, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, StepService
 from xytd_cam.modules.delete_dup_hole import drill_layers
-from xytd_cam.modules.slot_add_one import _Row, _check_dimensions, _local_tool_rows
+from xytd_cam.modules.drill_table import ToolRow, format_mm, read_tool_rows as _read_tool_rows
 from xytd_cam.ui.contracts import (
     DrillBigSmallContext,
     DrillBigSmallRequest,
@@ -17,20 +17,12 @@ from xytd_cam.ui.contracts import (
 logger = logging.getLogger(__name__)
 
 
-def format_mm(um: int) -> str:
-    """微米整数换算成三位小数的毫米文本（孔径/距离统一显示口径）。"""
-    return f"{max(0, int(um)) / 1000.0:.3f}"
+def read_tool_rows(client: GenesisClient, job: str, step: str, layer: str) -> Tuple[ToolRow, ...]:
+    """读取本层真实刀号与加工数。"""
+    return _read_tool_rows(client, job, step, layer)
 
 
-def read_tool_rows(client: GenesisClient, job: str, step: str, layer: str) -> Tuple[_Row, ...]:
-    """读取本层刀具表（不带 `-o break_sr`），绑定真实 `gTOOLnum` 刀号与 `gTOOLcount` 加工数。"""
-    info = client.do_info(f"-t layer -e {job}/{step}/{layer} -d TOOL", units="mm")
-    rows = _local_tool_rows(info)
-    _check_dimensions(info, tuple(row.tool for row in rows))
-    return rows
-
-
-def holes_in_layer(layer: str, rows: Sequence[_Row]) -> Tuple[Tuple[str, int, str, int], ...]:
+def holes_in_layer(layer: str, rows: Sequence[ToolRow]) -> Tuple[Tuple[str, int, str, int], ...]:
     """提取层内实际在用的有效钻孔刀具：(层, 真实刀号, shape, drill_size µm)。
 
     过滤 `drill_size_um <= 0` 及未钻空刀（`count <= 0`）。

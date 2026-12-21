@@ -6,23 +6,27 @@ import logging
 import math
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional, Tuple
 from uuid import uuid4
 
 from xytd_cam.core.chklist_utils import (
     DEFAULT_PROBE_DIR,
+    category_entries,
     cleanup_probe_entries,
-    parse_category_catalog,
     resolve_probe_dir,
 )
-from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.modules.delete_dup_hole import drill_layers
+from xytd_cam.modules.drill_table import format_mm
+from xytd_cam.modules.origin_common import require_active
 from xytd_cam.ui.contracts import (
     DrillAnalysisContext,
     DrillAnalysisRequest,
     DrillAnalysisResult,
     DrillSpacingFinding,
+    LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,11 +67,6 @@ DRILL_CATEGORY_KEYS = dict(DRILL_CATEGORIES)
 
 def _resolve_probe_dir() -> Path:
     return resolve_probe_dir(PROBE_DIR, default_dir=DEFAULT_PROBE_DIR)
-
-
-def format_mm(um: int) -> str:
-    """微米整数换算成三位小数的毫米文本。"""
-    return f"{max(0, int(um)) / 1000.0:.3f}"
 
 
 def _clip(text: str) -> str:
@@ -115,13 +114,34 @@ def parse_spacing_snapshot(
     )
 
 
-def spacing_categories(text: str) -> Tuple[Tuple[str, str, int], ...]:
-    """从分类清单里筛出 9 项钻孔长度间距分类（只保留测量数 > 0 的项）。"""
-    items: List[Tuple[str, str, int]] = []
-    for key, screen, total in parse_category_catalog(text):
-        if key in DRILL_CATEGORY_KEYS and total > 0:
-            items.append((key, screen or DRILL_CATEGORY_KEYS[key], total))
-    return tuple(items)
+def spacing_categories(text: str, *, issues: Optional[List[str]] = None) -> Tuple[Tuple[str, str, int], ...]:
+    """只选择明确有测量的长度分类。重复或损坏的分类不参与最小值比较。"""
+    problems = issues if issues is not None else []
+    targets = {}
+    for key, screen, counts in category_entries(text):
+        if not key:
+            problems.append("钻孔分析分类行缺少可识别的内部名。")
+            continue
+        if key not in DRILL_CATEGORY_KEYS:
+            continue
+        if key in targets:
+            problems.append(f"孔距分类 {key} 重复，无法确认测量数。")
+            targets[key] = None
+        elif not counts:
+            problems.append(f"孔距分类 {key} 名称或计数损坏。")
+            targets[key] = None
+        else:
+            targets[key] = (key, screen, sum(counts))
+    if not targets:
+        problems.append("分类清单中没有可识别的孔距长度分类。")
+    return tuple(item for item in targets.values() if item and item[2] > 0)
+
+
+@dataclass
+class _ChecklistRun:
+    opened: bool = False
+    started: bool = False
+    created: Tuple[LayerMeta, ...] = ()
 
 
 class DrillAnalysisService(StepService):
@@ -180,7 +200,7 @@ class DrillAnalysisService(StepService):
         incomplete = False
         raw = ""
         catalog = ""
-        before: Set[str] = set()
+        execution = _ChecklistRun()
         failure = ""
         stamp = uuid4().hex
         try:
@@ -197,20 +217,34 @@ class DrillAnalysisService(StepService):
                     step,
                     message=f"Step {step} 中没有钻孔层（矩阵 layer_type=drill）。",
                 )
-            before = {layer.name.lower() for layer in matrix}
             client.open_step(job, step)
             with client.working_units("mm", unit_errors):
-                raw, catalog = self._execute(stamp, notes)
+                raw, catalog = self._execute(job, step, stamp, notes, execution)
                 if catalog:
-                    findings, incomplete = self._read_results(catalog, stamp, notes)
+                    try:
+                        incomplete = self._read_results(catalog, stamp, notes, findings)
+                    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                        # 保留中断前已核验的测量，不能继续向失效会话索取快照。
+                        incomplete = True
+                        notes.append(f"钻孔间距测量读取中断：{exc}")
+                        logger.exception("读取钻孔间距测量失败")
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("钻孔分析检查失败")
             failure = str(exc)
+            if incomplete:
+                notes.append(f"钻孔分析异常：{exc}")
         finally:
-            notes.extend(self._cleanup(job, before, stamp))
+            if execution.opened:
+                try:
+                    self._cleanup(job, step, execution, notes)
+                except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                    notes.append(f"无法确认检查表或临时层清理状态，请人工核对：{exc}")
+                    failure = failure or str(exc)
+                finally:
+                    self._cleanup_probe_files(stamp)
         notes.extend(unit_errors)
 
-        if failure:
+        if failure and not incomplete:
             message = f"钻孔分析检查失败：{failure}"
             if notes:
                 message += "\n" + "\n".join(notes)
@@ -221,11 +255,9 @@ class DrillAnalysisService(StepService):
                 notes=tuple(notes),
                 findings=tuple(findings),
                 finding_count=len(findings),
-                incomplete=incomplete,
                 message=message,
             )
         if not catalog:
-            notes.append("未能取得检查表分类清单（chklist_report_cat 无输出）")
             return DrillAnalysisResult(
                 False,
                 step,
@@ -271,7 +303,7 @@ class DrillAnalysisService(StepService):
                 message=message,
             )
         if not findings:
-            message = f"{step}：未检出钻孔间距测量（检查表未返回孔间距分类结果）"
+            message = f"{step}：未检出钻孔间距测量（已返回的孔距分类均为零处）"
             if notes:
                 message += "\n" + "\n".join(notes)
             return DrillAnalysisResult(
@@ -308,11 +340,31 @@ class DrillAnalysisService(StepService):
             message=message,
         )
 
-    def _execute(self, stamp: str, notes: List[str]) -> Tuple[str, str]:
+    def _execute(self, job: str, step: str, stamp: str, notes: List[str],
+                 execution: _ChecklistRun) -> Tuple[str, str]:
         com = self._client.checked_com
+        require_active(self._client, job, step)
         com("chklist_single", show="no", action=CHECKLIST)
+        execution.opened = True
         com("chklist_cupd", params=BRD_DRILL_PARAMS, mode="regular", nact="1", chklist=CHECKLIST)
+        matrix = self._client.list_layers(job)
+        before = {layer.name.casefold() for layer in matrix}
+        expected = {name.casefold() + "+++" for name in drill_layers(matrix)}
+        expected.add("xytd+++")
+        require_active(self._client, job, step)
+        execution.started = True
         status, answer = self._client.com("chklist_run", area="global", nact="1", chklist=CHECKLIST)
+        # 仅清理检查命令期间新增、符合已知命名和类型的辅助层。
+        after = self._client.list_layers(job)
+        candidates = expected - before
+        execution.created = tuple(
+            layer for layer in after
+            if layer.name.casefold() in candidates and layer.layer_type == "misc"
+        )
+        unknown = [layer.name for layer in after
+                   if layer.name.casefold() not in before and layer not in execution.created]
+        if unknown:
+            notes.append("新增层归属未确认，已保留：" + "、".join(unknown))
         if status != "0":
             detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
             raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
@@ -349,11 +401,14 @@ class DrillAnalysisService(StepService):
         catalog: str,
         stamp: str,
         notes: List[str],
-    ) -> Tuple[List[DrillSpacingFinding], bool]:
-        findings: List[DrillSpacingFinding] = []
-        incomplete = False
+        findings: List[DrillSpacingFinding],
+    ) -> bool:
+        issues: List[str] = []
+        targets = spacing_categories(catalog, issues=issues)
+        notes.extend(issues)
+        incomplete = bool(issues)
         directory = _resolve_probe_dir()
-        for key, screen, total in spacing_categories(catalog):
+        for key, screen, total in targets:
             status, _ = self._client.com(
                 "chklist_res_sel_category",
                 chklist=CHECKLIST,
@@ -402,7 +457,7 @@ class DrillAnalysisService(StepService):
                 notes.append(
                     f"{screen} 共 {total} 处，超过单类上限 {MAX_MEASUREMENTS_PER_CATEGORY} 处，已截断"
                 )
-        return findings, incomplete
+        return incomplete
 
     @staticmethod
     def _read_snapshot(
@@ -438,17 +493,28 @@ class DrillAnalysisService(StepService):
             return
         cleanup_probe_entries(entries)
 
-    def _cleanup(self, job: str, before: Set[str], stamp: str) -> List[str]:
+    def _cleanup(self, job: str, step: str, execution: _ChecklistRun, notes: List[str]) -> None:
         client = self._client
-        try:
-            client.com("chklist_res_close", chklist=CHECKLIST, nact="1", mode="close")
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("关闭钻孔分析结果窗口失败", exc_info=True)
+        require_active(client, job, step)
+        if execution.started:
+            try:
+                client.com("chklist_res_close", chklist=CHECKLIST, nact="1", mode="close")
+            except (OSError, RuntimeError, ValueError):
+                logger.warning("关闭钻孔分析结果窗口失败", exc_info=True)
         try:
             client.com("chklist_close", mode="hide", chklist=CHECKLIST)
         except (OSError, RuntimeError, ValueError):
             logger.warning("关闭钻孔分析检查表失败", exc_info=True)
-        self._cleanup_probe_files(stamp)
-        if not before:
-            return []
-        return GenesisClient.cleanup_new_layers(client, job, before)
+        if not execution.created:
+            return
+        current = client.list_layers(job)
+        names = []
+        for layer in execution.created:
+            matches = [item for item in current if item.name.casefold() == layer.name.casefold()]
+            if matches == [layer]:
+                names.append(layer.name)
+            elif matches:
+                notes.append(f"临时层 {layer.name} 已变化，已保留，请人工核对。")
+        if names:
+            require_active(client, job, step)
+            notes.extend(client.delete_layers_quietly(names, known_existing=[item.name for item in current]))

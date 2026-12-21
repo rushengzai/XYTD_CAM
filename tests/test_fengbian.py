@@ -311,6 +311,7 @@ class FengbianTests(unittest.TestCase):
         get_active.assert_called_once_with(live=True)
         self.assertEqual((context.job, context.step, context.mode, context.title), ("JobX", "pnl", "pnl", "PNL封边"))
         self.assertEqual(context.missing_layers, ("l3",))
+        self.assertEqual([pair.target_layer for pair in context.partial_pairs], ["l3"])
         self.assertEqual([pair.target_layer for pair in context.active_pairs], ["gtl", "l2", "gbl"])
         self.assertEqual(len(context.skipped_pairs), 6)
         self.assertEqual(len(context.pairs), 10)

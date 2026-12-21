@@ -29,6 +29,26 @@ def result(run):
 
 
 class LineAnalysisTests(unittest.TestCase):
+    def test_warning_level_matches_final_states_including_empty_and_mixed_results(self):
+        cases = (
+            ((), False, ("检查通过",), "success"),
+            ((), True, ("检查不完整",), "danger"),
+            (("same_limit",), False, ("检查通过", "同网提示"), "info"),
+            (("review", "same_limit"), False, ("待复核", "同网提示"), "warn"),
+            (("review", "same_limit"), True, ("待复核", "检查不完整", "同网提示"), "danger"),
+            (("short", "review"), False, ("制程异常", "网络短路", "待复核"), "danger"),
+        )
+        for kinds, empty, states, level in cases:
+            with self.subTest(states=states):
+                run = Inspection("job", "edit", ("t",))
+                if empty:
+                    run.empty.append("t")
+                run.findings.extend(Finding(kind, "l2l", "t", .02, 1, 2) for kind in kinds)
+                report = result(run)
+                self.assertEqual(report.states, states)
+                self.assertEqual(report.warning_level, level)
+                self.assertEqual(report.warning_banner, " · ".join(states))
+
     def test_live_custom_pad_origin_mirror_rotation_and_polarity(self):
         # 本地轮廓偏离符号原点，顺时针旋转 90° 再将 X 取反。末尾 OE 即结束。
         for name in ("construct+31_inc_1.969", "construct+32_inc_1.969",

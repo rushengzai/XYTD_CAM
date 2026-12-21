@@ -6,7 +6,7 @@
 3. 基于几何连通组件（Union-Find）与主轴投影重叠进行 X/Y 方向字符聚类，支持 0.8mm 密排与竖排文字。
 4. 原字备份（orig）与打散换圆点（src -> stage）彻底分离，不叠加原文字、不建无用临时层。
 5. 逐字符先清选区（sel_clear_feat）再精确框选与选区数量核验，分别单次缩放与防碰撞序精准位移重排。
-6. 使用唯一隔离临时层名（origin_common.temporary_name），以 mode="cover" 精准删除原字，
+6. 使用唯一隔离临时层名（origin_common.temporary_names），以 mode="cover" 精准删除原字，
    所有高危选区写命令均置于 isolated_layer_scope 内，收尾清理失败绝不返回 ok=True。
 """
 
@@ -15,11 +15,14 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.origin_common import temporary_name
+from xytd_cam.modules.origin_common import require_active, temporary_names
+from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
 from xytd_cam.ui.contracts import (
     CharEditContext,
     CharEditRequest,
@@ -29,9 +32,10 @@ from xytd_cam.ui.contracts import (
 logger = logging.getLogger(__name__)
 
 VALID_DIRECTIONS = ("X", "Y")
-DEFAULT_HEIGHT = 0.8
-DEFAULT_DOT_DIAMETER = 0.12
-DEFAULT_SPACING = 0.1
+# 保留原有导入名，统一沿用请求契约的默认值。
+DEFAULT_HEIGHT = CharEditRequest.height
+DEFAULT_DOT_DIAMETER = CharEditRequest.dot_diameter
+DEFAULT_SPACING = CharEditRequest.spacing
 
 _TEMP_KINDS = ("cesrc", "cestg", "ceorg")
 _FEATURE_LINE_RE = re.compile(r"^\s*(?:#\d+\s+#?|#)([A-Za-z]{1,2})\b(.*)$")
@@ -326,6 +330,7 @@ class _CharBox:
     xmax: float
     ymin: float
     ymax: float
+    members: Tuple[int, ...] = ()
 
     @property
     def x(self) -> float:
@@ -430,65 +435,92 @@ def _geoms_connected(a: _FeatureGeom, b: _FeatureGeom, tol: float) -> bool:
     return False
 
 
+class _Components:
+    """连通图元和分体笔画使用相同的并查集，成员始终按原输入顺序收集。"""
+
+    def __init__(self, count: int) -> None:
+        self.parent = list(range(count))
+
+    def find(self, i: int) -> int:
+        parent = self.parent
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(self, i: int, j: int) -> None:
+        ri, rj = self.find(i), self.find(j)
+        if ri != rj:
+            self.parent[rj] = ri
+
+
+def _nearby_pairs(intervals: Sequence[Tuple[float, float]], gap: float) -> Iterable[Tuple[int, int]]:
+    """按投影起点扫描，保留覆盖多个后续区间的长笔画和恰好接触的边界。"""
+    ordered = sorted(range(len(intervals)), key=lambda i: intervals[i][0])
+    for pos, i in enumerate(ordered):
+        end = intervals[i][1]
+        limit = end + gap
+        for k in range(pos + 1, len(ordered)):
+            j = ordered[k]
+            start = intervals[j][0]
+            # 连通判定用加法，分体笔画用差值。浮点临界处两者都超限才截断。
+            if start > limit and end - start < -gap:
+                break
+            yield (i, j) if i < j else (j, i)
+
+
+def _geometry_pairs(geoms: Sequence[_FeatureGeom], gap: float) -> Iterable[Tuple[int, int]]:
+    """小选区直接配对。大选区沿包围盒起点分布更宽的轴扫描，与排版方向无关。"""
+    if len(geoms) <= 8:
+        return combinations(range(len(geoms)), 2)
+    xs = [g.bbox[0] for g in geoms]
+    ys = [g.bbox[2] for g in geoms]
+    offset = 0 if max(xs) - min(xs) >= max(ys) - min(ys) else 2
+    intervals = [(g.bbox[offset], g.bbox[offset + 1]) for g in geoms]
+    return _nearby_pairs(intervals, gap)
+
+
 def _merge_split_strokes(boxes: List[_CharBox], direction: str) -> List[_CharBox]:
-    """合并同一字符在主轴上投影重叠的分体笔画（如 i / = / :），绝不合并主轴分离的相邻字符。"""
+    """合并同一字符在主轴上投影重叠的分体笔画（如 i / = / :）。"""
     current = list(boxes)
-    changed = True
-    while changed and len(current) > 1:
-        changed = False
-        n = len(current)
-        parent = list(range(n))
-
-        def find(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        def union(i: int, j: int) -> None:
-            ri, rj = find(i), find(j)
-            if ri != rj:
-                parent[rj] = ri
-
-        for i in range(n):
-            bi = current[i]
-            for j in range(i + 1, n):
-                bj = current[j]
-                if direction == "X":
-                    overlap = min(bi.xmax, bj.xmax) - max(bi.xmin, bj.xmin)
-                    min_span = min(bi.width, bj.width)
-                    same_col = (
-                        (min_span <= 1e-6 and overlap >= -0.01)
-                        or (min_span > 1e-6 and overlap >= min_span * 0.4)
-                    )
-                    sec_gap = max(0.0, max(bi.ymin - bj.ymax, bj.ymin - bi.ymax))
-                    sec_limit = max(bi.height, bj.height, 0.5) * 1.2
-                else:
-                    overlap = min(bi.ymax, bj.ymax) - max(bi.ymin, bj.ymin)
-                    min_span = min(bi.height, bj.height)
-                    same_col = (
-                        (min_span <= 1e-6 and overlap >= -0.01)
-                        or (min_span > 1e-6 and overlap >= min_span * 0.4)
-                    )
-                    sec_gap = max(0.0, max(bi.xmin - bj.xmax, bj.xmin - bi.xmax))
-                    sec_limit = max(bi.width, bj.width, 0.5) * 1.2
-                if same_col and sec_gap <= sec_limit:
-                    union(i, j)
+    while len(current) > 1:
+        groups = _Components(len(current))
+        intervals = [(b.xmin, b.xmax) if direction == "X" else (b.ymin, b.ymax) for b in current]
+        # 无宽度或高度的笔画允许 0.01 mm 间隙，其他笔画必须实际重叠。
+        for i, j in _nearby_pairs(intervals, 0.01):
+            bi, bj = current[i], current[j]
+            if direction == "X":
+                overlap = min(bi.xmax, bj.xmax) - max(bi.xmin, bj.xmin)
+                min_span = min(bi.width, bj.width)
+                sec_gap = max(0.0, max(bi.ymin - bj.ymax, bj.ymin - bi.ymax))
+                sec_limit = max(bi.height, bj.height, 0.5) * 1.2
+            else:
+                overlap = min(bi.ymax, bj.ymax) - max(bi.ymin, bj.ymin)
+                min_span = min(bi.height, bj.height)
+                sec_gap = max(0.0, max(bi.xmin - bj.xmax, bj.xmin - bi.xmax))
+                sec_limit = max(bi.width, bj.width, 0.5) * 1.2
+            same_col = (
+                (min_span <= 1e-6 and overlap >= -0.01)
+                or (min_span > 1e-6 and overlap >= min_span * 0.4)
+            )
+            if same_col and sec_gap <= sec_limit:
+                groups.union(i, j)
 
         grouped: Dict[int, List[_CharBox]] = {}
         for idx, box in enumerate(current):
-            grouped.setdefault(find(idx), []).append(box)
-        if len(grouped) < len(current):
-            changed = True
-            current = [
-                _CharBox(
-                    min(item.xmin for item in items),
-                    max(item.xmax for item in items),
-                    min(item.ymin for item in items),
-                    max(item.ymax for item in items),
-                )
-                for items in grouped.values()
-            ]
+            grouped.setdefault(groups.find(idx), []).append(box)
+        if len(grouped) == len(current):
+            break
+        current = [
+            _CharBox(
+                min(item.xmin for item in items),
+                max(item.xmax for item in items),
+                min(item.ymin for item in items),
+                max(item.ymax for item in items),
+                tuple(i for item in items for i in item.members),
+            )
+            for items in grouped.values()
+        ]
     return current
 
 
@@ -511,37 +543,27 @@ def _char_boxes_from_features(
     point_tol = max(0.02, dot_diameter + 0.01)
 
     n = len(geoms)
-    parent = list(range(n))
+    groups = _Components(n)
+    for i, j in _geometry_pairs(geoms, max(point_tol, seg_tol)):
+        # 同一直接父节点足以确定已连通，其他情况仍按原几何精判。
+        if groups.parent[i] == groups.parent[j]:
+            continue
+        gi, gj = geoms[i], geoms[j]
+        tol = point_tol if (not gi.segments and not gj.segments) else seg_tol
+        if _geoms_connected(gi, gj, tol):
+            groups.union(i, j)
 
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    def union(i: int, j: int) -> None:
-        ri, rj = find(i), find(j)
-        if ri != rj:
-            parent[rj] = ri
-
-    for i in range(n):
-        gi = geoms[i]
-        for j in range(i + 1, n):
-            gj = geoms[j]
-            tol = point_tol if (not gi.segments and not gj.segments) else seg_tol
-            if _geoms_connected(gi, gj, tol):
-                union(i, j)
-
-    components: Dict[int, List[_FeatureGeom]] = {}
-    for idx, geom in enumerate(geoms):
-        components.setdefault(find(idx), []).append(geom)
+    components: Dict[int, List[int]] = {}
+    for idx in range(n):
+        components.setdefault(groups.find(idx), []).append(idx)
 
     boxes = [
         _CharBox(
-            min(item.bbox[0] for item in items),
-            max(item.bbox[1] for item in items),
-            min(item.bbox[2] for item in items),
-            max(item.bbox[3] for item in items),
+            min(geoms[i].bbox[0] for i in items),
+            max(geoms[i].bbox[1] for i in items),
+            min(geoms[i].bbox[2] for i in items),
+            max(geoms[i].bbox[3] for i in items),
+            tuple(items),
         )
         for items in components.values()
     ]
@@ -556,7 +578,7 @@ def _char_boxes_from_features(
 def _scale_box(box: _CharBox, ratio: float) -> _CharBox:
     half_w = box.width * ratio / 2.0
     half_h = box.height * ratio / 2.0
-    return _CharBox(box.x - half_w, box.x + half_w, box.y - half_h, box.y + half_h)
+    return _CharBox(box.x - half_w, box.x + half_w, box.y - half_h, box.y + half_h, box.members)
 
 
 def _safe_select_rect(
@@ -636,6 +658,16 @@ def _parse_count(raw: str) -> int:
         return 0
 
 
+def _retained_features(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
+    """有重叠同形图元且仅选中其中一部分时，cover 无法唯一确定原字。"""
+    available = Counter(original.geometry)
+    remove = Counter(selected.geometry)
+    if any(available[item] != count for item, count in remove.items()):
+        raise RuntimeError("原字选区与工作层不一致或包含无法区分的重叠图元。")
+    kept = tuple(item for item in original.geometry if item not in remove)
+    return LayerSnapshot(len(kept), kept)
+
+
 class CharEditService:
     """字符编辑后端：安全操作 Genesis 当前活动工作层选区。"""
 
@@ -693,19 +725,14 @@ class CharEditService:
         com("affected_layer", affected="no", mode="all")
         com("affected_layer", affected="yes", mode="single", name=source)
         com("sel_clear_feat")
+        if com("get_affect_layer").strip().casefold() != source.casefold():
+            raise RuntimeError(f"无法确认复制源层 {source}，已停止操作。")
         com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
         com("affected_layer", affected="no", mode="single", name=source)
 
     def _allocate_temp_layers(self, job: str) -> Tuple[str, str, str]:
-        allocated: List[str] = []
-        used: set = set()
-        for kind in _TEMP_KINDS:
-            name = temporary_name(self._client, job, kind)
-            if name.casefold() in used:
-                raise RuntimeError("临时层命名冲突，请重试。")
-            used.add(name.casefold())
-            allocated.append(name)
-        return allocated[0], allocated[1], allocated[2]
+        src, stage, orig = temporary_names(self._client, job, _TEMP_KINDS)
+        return src, stage, orig
 
     def _select_single_box(
         self,
@@ -729,8 +756,81 @@ class CharEditService:
             area_type="rectangle",
         )
         selected = _parse_count(com("get_select_count"))
-        if selected <= 0:
-            raise RuntimeError(f"第 {index + 1} 个字符{stage_desc}选区为空（0 图元），已中止以防误改。")
+        if selected != len(box.members):
+            raise RuntimeError(
+                f"第 {index + 1} 个字符{stage_desc}选区不符（预期 {len(box.members)}，实际 {selected}），已中止。"
+            )
+
+    def _require_isolated(self, job: str, step: str, layer: str) -> None:
+        require_active(self._client, job, step)
+        work, affected = self._client.get_editor_layer_state(strict=True)
+        if work.casefold() != layer.casefold() or tuple(n.casefold() for n in affected) != (layer.casefold(),):
+            raise RuntimeError(f"工作层或影响层与 {layer} 不符，已停止操作。")
+
+    def _snapshot(self, base: str, layer: str, selected: Optional[int] = None) -> LayerSnapshot:
+        entity = f"{base}/{layer}"
+        args = f"-t layer -e {entity} -d FEATURES"
+        if selected is not None:
+            args += " -o select"
+        snapshot = layer_snapshot(self._client.do_info_text(args, units="mm"), entity)
+        if selected is None:
+            hist = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
+            selected = hist.get("gFEAT_HISTtotal")
+        if str(snapshot.count) != str(selected):
+            raise RuntimeError(f"{entity} 图元数量与回读不一致，已停止操作。")
+        return snapshot
+
+    def _arrange(self, request: CharEditRequest, stage: str, boxes: Tuple[_CharBox, ...],
+                 source: LayerSnapshot, errors: List[str]) -> LayerSnapshot:
+        """先缩小、后移位、最后放大。各次框选只覆盖当前字符的实际位置。"""
+        client = self._client
+        com = client.checked_com
+        axis = request.direction.strip().upper()
+        ratios = [scale_for_char(request.height, box.height) or 1.0 for box in boxes]
+        ratios = [round(r, 9) if abs(r - 1.0) >= 1e-6 else 1.0 for r in ratios]
+        final_sizes = [_scale_box(box, r) for box, r in zip(boxes, ratios)]
+        moves = _plan_rearrange_moves(final_sizes, axis, request.spacing)
+        current = list(boxes)
+        if sum(len(box.members) for box in boxes) != source.count:
+            raise RuntimeError("无法将打散图元逐一归属到字符，已中止。")
+        expected = list(source.geometry)
+        with client.isolated_layer_scope(
+            stage, work_layer=stage, clear_selection=True, restore_state=False, errors=errors,
+        ):
+            self._require_isolated(request.job.strip(), request.step.strip(), stage)
+            com("filter_reset", filter_name="popup")
+            for enlarging in (False, True):
+                if enlarging:
+                    for idx, delta in moves:
+                        box = current[idx]
+                        self._select_single_box(box, current, idx, "重排")
+                        dx = round(delta, 6) if axis == "X" else 0
+                        dy = round(delta, 6) if axis == "Y" else 0
+                        com("sel_move", dx=dx, dy=dy)
+                        current[idx] = _CharBox(box.xmin + dx, box.xmax + dx,
+                                                box.ymin + dy, box.ymax + dy, box.members)
+                for idx, ratio in enumerate(ratios):
+                    if ratio == 1 or (ratio > 1) != enlarging:
+                        continue
+                    box = current[idx]
+                    self._select_single_box(box, current, idx, "缩放")
+                    com("sel_transform", mode="anchor", oper="scale", duplicate="no",
+                        x_anchor=round(box.x, 6), y_anchor=round(box.y, 6), angle=0,
+                        x_scale=ratio, y_scale=ratio, x_offset=0, y_offset=0)
+                    current[idx] = _scale_box(box, ratio)
+            com("sel_clear_feat")
+            com("filter_reset", filter_name="popup")
+
+        # 以原始笔画归属独立推算目标坐标，数量相同也不能放过串字、断笔或静默失败。
+        for old, new, ratio in zip(boxes, current, ratios):
+            for index in old.members:
+                signature, coords = source.geometry[index]
+                transformed = tuple(
+                    new.y + (v - old.y) * ratio if i % 2 else new.x + (v - old.x) * ratio
+                    for i, v in enumerate(coords)
+                )
+                expected[index] = (signature, transformed)
+        return LayerSnapshot(len(expected), tuple(expected))
 
     def run(self, request: CharEditRequest) -> CharEditResult:
         job = (request.job or "").strip()
@@ -748,6 +848,7 @@ class CharEditService:
         com = client.checked_com
         cleanup_errors: List[str] = []
         created_temps: List[str] = []
+        replacement_pending = False
         work = ""
         processed = 0
 
@@ -792,10 +893,16 @@ class CharEditService:
 
             # 3) 分配独立临时层名（src / stage / orig，绝不使用固定前缀，也无无用 unit 死层）。
             src, stage, orig = self._allocate_temp_layers(job)
+            base = f"{job}/{step}"
 
             with client.metric_units(cleanup_errors):
-                with client.preserve_editor_state(cleanup_errors):
+                with client.preserve_editor_state(
+                    cleanup_errors, guard=lambda: require_active(client, job, step), strict_snapshot=True,
+                ):
                     try:
+                        original = self._snapshot(base, work)
+                        selected_copy = self._snapshot(base, work, selected)
+                        retained = _retained_features(original, selected_copy)
                         # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
                         for temp_layer in (src, stage, orig):
                             self._create_temp_layer(temp_layer)
@@ -803,7 +910,13 @@ class CharEditService:
 
                         # 5) 首次复制：直接将用户框选选区复制到 src；再将未打散原字备份到 orig。
                         #    严禁将未打散原字拷入 stage！
+                        require_active(client, job, step)
+                        if (com("get_work_layer").strip().casefold() != work.casefold()
+                                or _parse_count(com("get_select_count")) != selected):
+                            raise RuntimeError("工作层或选区已变化，已停止复制。")
                         com("sel_copy_other", dest="layer_name", target_layer=src, invert="no", size=0)
+                        if not selected_copy.matches(self._snapshot(base, src)):
+                            raise RuntimeError("选区复制不一致，已停止加工。")
                         self._copy_layer(src, orig)
 
                         # 6) 在隔离作用域内对 src 打散并换圆点符号，再将干净圆点图元唯一一次拷入 stage。
@@ -811,6 +924,7 @@ class CharEditService:
                             src, work_layer=src, clear_selection=True, restore_state=False,
                             errors=cleanup_errors,
                         ):
+                            self._require_isolated(job, step, src)
                             com("sel_break")
                             com("sel_change_sym", symbol=symbol, reset_angle="no")
                         self._copy_layer(src, stage)
@@ -829,43 +943,17 @@ class CharEditService:
                             raise RuntimeError("未能从打散后的选中文字读取有效图元坐标，无法重建字符。")
                         processed = len(boxes)
 
-                        # 8) 在 stage 隔离作用域内：逐字符先清选区再精确框选缩放，随后按拓扑安全序逐字符精准重排。
-                        with client.isolated_layer_scope(
-                            stage, work_layer=stage, clear_selection=True, restore_state=False,
-                            errors=cleanup_errors,
-                        ):
-                            com("filter_reset", filter_name="popup")
-                            scaled_boxes: List[_CharBox] = []
-                            for idx, box in enumerate(boxes):
-                                ratio = scale_for_char(request.height, box.height)
-                                if ratio is None or abs(ratio - 1.0) < 1e-6:
-                                    scaled_boxes.append(box)
-                                    continue
-                                self._select_single_box(box, boxes, idx, "缩放")
-                                com(
-                                    "sel_transform",
-                                    mode="anchor",
-                                    oper="scale",
-                                    duplicate="no",
-                                    x_anchor=round(box.x, 6),
-                                    y_anchor=round(box.y, 6),
-                                    angle=0,
-                                    x_scale=round(ratio, 9),
-                                    y_scale=round(ratio, 9),
-                                    x_offset=0,
-                                    y_offset=0,
-                                )
-                                scaled_boxes.append(_scale_box(box, ratio))
-
-                            moves = _plan_rearrange_moves(scaled_boxes, direction, request.spacing)
-                            for idx, delta in moves:
-                                self._select_single_box(scaled_boxes[idx], scaled_boxes, idx, "重排")
-                                if direction == "X":
-                                    com("sel_move", dx=round(delta, 6), dy=0)
-                                else:
-                                    com("sel_move", dx=0, dy=round(delta, 6))
-                            com("sel_clear_feat")
-                            com("filter_reset", filter_name="popup")
+                        # 8) 按原始笔画归属排版，复核临时层和原字备份后才进入替换阶段。
+                        source = layer_snapshot(feature_text, stage)
+                        if not source.count or not source.matches(self._snapshot(base, src)):
+                            raise RuntimeError("打散图元与排版副本不一致，已中止。")
+                        expected = self._arrange(request, stage, boxes, source, cleanup_errors)
+                        product = self._snapshot(base, stage)
+                        if cleanup_errors or not expected.matches(product):
+                            raise RuntimeError("排版后笔画、尺寸或位置复核失败，原字未删除。")
+                        require_active(client, job, step)
+                        if not selected_copy.matches(self._snapshot(base, orig)):
+                            raise RuntimeError("原字备份已变化，已停止替换。")
 
                         # 9) 在 work 隔离作用域内以 orig 精准匹配（mode="cover"）选中并核验原文字，再删旧写新。
                         with client.isolated_layer_scope(
@@ -888,13 +976,39 @@ class CharEditService:
                                 raise RuntimeError(
                                     f"在工作层 {work} 未精准匹配到原文字（0 图元），已中止删除与写回，原图形未改动。"
                                 )
+                            if (matched != selected
+                                    or not selected_copy.matches(self._snapshot(base, work, matched))
+                                    or not original.matches(self._snapshot(base, work))):
+                                raise RuntimeError("工作层或匹配原字与初始选区不一致，已中止删除。")
+                            self._require_isolated(job, step, work)
+                            if _parse_count(com("get_select_count")) != matched:
+                                raise RuntimeError("工作层或选区已变化，已中止删除。")
+                            replacement_pending = True
                             com("sel_delete")
+                        require_active(client, job, step)
+                        if (cleanup_errors or not retained.matches(self._snapshot(base, work))
+                                or not product.matches(self._snapshot(base, stage))):
+                            raise RuntimeError("删旧后工作层或加工层复核失败，已停止写回。")
                         self._copy_layer(stage, work)
+                        require_active(client, job, step)
+                        final = LayerSnapshot(retained.count + product.count, retained.geometry + product.geometry)
+                        if not final.matches(self._snapshot(base, work)):
+                            raise RuntimeError("写回图元与预期不一致。")
+                        replacement_pending = False
                     finally:
-                        if created_temps:
-                            cleanup_errors.extend(
-                                client.delete_layers_quietly(created_temps, known_existing=created_temps)
+                        if replacement_pending:
+                            created_temps.remove(orig)
+                            cleanup_errors.append(
+                                f"{base}/{work} 写回未确认，已保留原字备份 {orig}，请人工核对恢复，不要重复执行。"
                             )
+                        if created_temps:
+                            try:
+                                require_active(client, job, step)
+                                cleanup_errors.extend(
+                                    client.delete_layers_quietly(created_temps, known_existing=created_temps)
+                                )
+                            except (RuntimeError, ValueError, OSError, EOFError) as exc:
+                                cleanup_errors.append(f"请核对临时层 {'、'.join(created_temps)}：{exc}")
 
                 com("zoom_refresh")
         except Exception as exc:

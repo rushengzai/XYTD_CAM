@@ -301,7 +301,7 @@ class GenesisRpcBridgeTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 2)
         self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
-    def test_10004_exhausts_retries_and_preserves_non_query_warning(self):
+    def test_10004_exhausts_query_retries(self):
         self.gateway.run_script.return_value = (10004, "busy")
         with patch.object(rpc_bridge.time, "sleep") as sleep, \
                 self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
@@ -310,15 +310,35 @@ class GenesisRpcBridgeTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 3)
         self.assertEqual(len(logs.output), 3)
 
-        self.gateway.run_script.reset_mock()
-        with patch.object(rpc_bridge.time, "sleep") as sleep, \
-                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING"):
-            with self.assertRaises(RpcError) as exc:
-                self.bridge.call("output_drl", "run")
-        self.assertEqual(exc.exception.code, "gateway_busy")
-        self.assertIn("不要重复执行", str(exc.exception))
-        self.assertEqual(self.gateway.run_script.call_count, 4)
-        self.assertEqual(sleep.call_count, 3)
+    def test_10004_never_replays_unconfirmed_actions(self):
+        self.gateway.run_script.return_value = (10004, "busy")
+        actions = [(tool, action) for tool, spec in rpc_bridge.TOOL_SPECS.items()
+                   for action in spec.actions if action not in ("load_context", "load_tools")]
+        for tool, action in actions:
+            with self.subTest(tool=tool, action=action), patch.object(rpc_bridge.time, "sleep") as sleep:
+                self.gateway.run_script.reset_mock()
+                with self.assertRaises(RpcError) as exc:
+                    self.bridge.call(tool, action)
+                self.assertEqual(exc.exception.code, "gateway_busy")
+                self.assertIn("不要重复执行", str(exc.exception))
+                self.gateway.run_script.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_10004_stops_query_retry_when_reply_arrives_during_sleep(self):
+        self.gateway.run_script.return_value = (10004, "busy")
+        for pending in (False, True):
+            def publish(_delay):
+                _, response = rpc_paths(self.gateway.run_script.call_args.kwargs["params"])
+                path = response.with_suffix(".json.tmp") if pending else response
+                path.write_text(encode_response(True, "first"), encoding="utf-8")
+
+            with self.subTest(pending=pending), patch.object(rpc_bridge.time, "sleep", side_effect=publish):
+                self.gateway.run_script.reset_mock()
+                if pending:
+                    self.assert_rpc_error("gateway_busy", "10004")
+                else:
+                    self.assertEqual(self.bridge.call("makedwg", "load_context"), "first")
+                self.gateway.run_script.assert_called_once()
 
     def test_10004_never_retries_when_response_or_tmp_exists(self):
         def with_response(script, params, timeout):

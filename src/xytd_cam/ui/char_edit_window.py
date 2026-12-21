@@ -243,9 +243,9 @@ class CharEditWindow(BaseToolDialog):
         title.setProperty("role", "sectionTitle")
         card_layout.addWidget(title)
 
-        self.height_spin = _mm_spin(card, 0.8)
-        self.dot_spin = _mm_spin(card, 0.12, maximum=5.0)
-        self.spacing_spin = _mm_spin(card, 0.1)
+        self.height_spin = _mm_spin(card, CharEditRequest.height)
+        self.dot_spin = _mm_spin(card, CharEditRequest.dot_diameter, maximum=5.0)
+        self.spacing_spin = _mm_spin(card, CharEditRequest.spacing)
         card_layout.addLayout(self._param_row(card, "字符高度(mm)", self.height_spin))
         card_layout.addLayout(self._param_row(card, "字符D码(mm)", self.dot_spin))
         card_layout.addLayout(self._param_row(card, "字符间距(mm)", self.spacing_spin))

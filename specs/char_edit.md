@@ -8,7 +8,7 @@
 
 ## 1. 目标与前置条件
 
-将 Genesis 当前活动工作层中框选的一组文字打散并重建为指定 D 码的圆点阵列字符，按目标字符高度逐字等比缩放，再沿指定方向（`X` 横向 / `Y` 纵向）与间距逐字精准重排写回原工作层。
+将 Genesis 当前活动工作层中框选的一组文字打散并重建为指定 D 码的圆点阵列字符，按目标字高等比缩放，沿指定方向（`X` 横向 / `Y` 纵向）排版并核对笔画后写回原工作层。
 
 - **前置条件**：
   - 当前 Genesis 编辑器已打开与窗体一致的 `(JOB, STEP)`，且已设定活动工作层；
@@ -39,18 +39,20 @@
    - `run()` 通过 `client.get_active_context(live=True)` 校验活动工单/Step 与请求一致；
    - 实时调用 `get_work_layer` 读取当前活动工作层并核对矩阵存在性，绝不盲信打开窗体时的旧 `request.work_layer`；将实际处理的 `work_layer` 回传 `CharEditResult.work_layer`。
 2. **保留用户框选与唯一临时层隔离**：
-   - 使用 `origin_common.temporary_name` 分配 3 个唯一随机临时层（`xytd_cesrc_*`、`xytd_cestg_*`、`xytd_ceorg_*`，无固定前缀、无多余死层）；
+   - 工作层核对后，[temporary_names](../src/xytd_cam/modules/origin_common.py) 在分配时独立读取一次实时矩阵，用于本批 `xytd_cesrc_*`、`xytd_cestg_*`、`xytd_ceorg_*` 的大小写无关重名检查。每个用途最多尝试 16 次，失败时不创建任何层。矩阵结果不跨批复用。
    - 首次 `sel_copy_other`（选区 → `src`）之前严禁 `clear_layers` / `affected_layer` / `sel_clear_feat`，完整保留用户框选；
    - `orig` 仅保存未打散原文字备份；`src` 在 `isolated_layer_scope` 内执行 `sel_break` + `sel_change_sym(symbol=rNNN)` 后唯一一次拷入 `stage`，杜绝原字与圆点字双重叠加。
 3. **精准 FEATURES 解析与 X/Y 连通聚类**：
    - 剥离行首可选图元序号（如 `#12 #L` / `#12 L`），按类型完整抽取 `#L` 起终点、`#A` 起终点与弧段极值、`#P/#T/#B` 位置点及 `#S/#OB/#OS/#OC` 轮廓顶点；
    - 基于几何连通组件（Union-Find，线段/弧段连通容差与圆点接触容差分离）及主轴投影重叠合并分体笔画，支持 `0.8 mm` 高、`0.1~0.3 mm` 密排丝印及 `Y` 方向竖排文字。
-4. **逐字符清选缩放与防碰撞重排**：
-   - 在 `with client.isolated_layer_scope(stage, ...)` 词法块内，缩放每个字符前先 `sel_clear_feat`，按动态防侵邻框选矩形 `filter_area_*` 选中并校验 `get_select_count > 0`，仅对单字符以包围盒中心执行 `sel_transform(oper="scale")`；
-   - 缩放完成后按缩放后的新包围盒位置，从索引 `1` 起计算单次目标位移 `delta = target_edge - current_edge`（`X` 对齐前一字符右缘 + `spacing`，`Y` 对齐前一字符上缘 + `spacing`），按防碰撞拓扑序（负位移升序、正位移降序）逐字符先 `sel_clear_feat` 再精确框选并校验 `get_select_count > 0`，单次 `sel_move`。
-5. **精准替换原字与零静默收尾**：
-   - 在 `with client.isolated_layer_scope(work, ...)` 词法块内以 `sel_ref_feat(layers=orig, mode="cover")` 精准匹配原文字，核验 `get_select_count > 0` 后再 `sel_delete` 并将 `stage` 写回 `work`；
-   - `finally` 清理全部已建临时层，配合 `preserve_editor_state` 与 `metric_units` 恢复现场；任何收尾清理异常均返回 `ok=False` 并附 `cleanup_notes`，严禁静默亮绿灯。
+   - [图元配对](../src/xytd_cam/modules/char_edit.py)在 8 个图元以内直接枚举，更多时沿包围盒起点分布较宽的轴扫描。剔除超出最大容差的候选，保留临界接触。分体笔画仍按指定排版轴合并，每轮按新包围盒重新扫描，成员保留原图元序号。
+4. **逐字排版和笔画复核**
+   - 在 `stage` 隔离作用域内，按最终字宽或字高计算间距。先缩小需要缩小的字，再移动到目标中心，最后放大需要放大的字。向左或向下按字符顺序移动，向右或向上按逆序移动。
+   - 每次变换前清空选区，按当前包围盒框选，核对选中数量与该字原始笔画数。按原始归属推算各笔画的目标坐标，回读整层核对图元、位置和属性。未通过时停止，保留工作层原字。
+5. **原字替换与恢复**
+   - 复制前保存工作层和选区快照。删除前核对原字备份、工作层、影响层和 `sel_ref_feat(mode="cover")` 命中的选区。数量相同但图元不符、重叠图元无法区分时也停止。
+   - `sel_delete` 后确认剩余图元与预期一致，再追加 `stage`，复核工作层包含原有未选图元和全部加工结果。
+   - 从下发删除到确认写回期间出现异常，保留 `xytd_ceorg_*` 原字备份并返回层名。先核对现场，不能直接重跑或盲目叠加备份。核实编辑页后仅清理允许删除的临时层。收尾异常返回 `ok=False` 并附 `cleanup_notes`。
 
 ---
 
@@ -64,6 +66,8 @@
 ---
 
 ## 5. 验证范围
+
+- **2026-12-21 离线性能对照**　Python 3.8，40 个字符，每字 4×5 个点，点距 0.1 mm，字符起点间隔 1.2 mm，点径 0.12 mm。旧版与优化版交替运行 11 轮，`_char_boxes_from_features` 耗时中位数横排从 51.48 ms 降至 3.82 ms，竖排从 60.15 ms 降至 3.79 ms。500 组混合与边界输入的包围盒、成员及顺序一致。80 层模拟矩阵下，单批临时层命名的 `info.ROW` 从 3 次降至 1 次。以上均不含真实设备等待。
 
 - **自动化仿真与无头 UI 单测（已通过）**：见 [test_char_edit.py](../tests/test_char_edit.py)、[test_ui_smoke.py](../tests/test_ui_smoke.py)、[test_rpc_codec.py](../tests/test_rpc_codec.py)、[test_runner.py](../tests/test_runner.py)，覆盖行号剥离与线段/弧段坐标解析、0.2mm 密排 X/Y 连通聚类、无原字叠加、逐字符先清选区再缩放、逐字符精准重排、动态工作层防串层、`mode="cover"` 删原字校验、收尾清理失败返回 `ok=False`、以及悬浮连续框选栏与双主题切换。
 - **真实 Genesis E105 实机验收（待实机验证）**：尚未在真实 Genesis E105 料号上验收，上线前需按 [实机清单](release_checklist.md) 在样本副本核对 `sel_break`、`sel_ref_feat(mode="cover")` 与圆点重建效果。

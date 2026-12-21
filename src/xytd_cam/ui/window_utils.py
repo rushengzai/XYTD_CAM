@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Dict, Iterator, Optional
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QAbstractScrollArea, QApplication, QMessageBox, QWidget
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
+from PyQt5.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QMessageBox, QWidget
 
 from .tokens import COLORS, THEME_DARK, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme
 
@@ -418,6 +418,7 @@ def _apply_app_defaults(app: QApplication) -> None:
     ico_path = resolve_asset_path("xytd_logo.ico")
     if ico_path.exists():
         app.setWindowIcon(QIcon(str(ico_path)))
+    install_unfocused_wheel_guard(app)
     app.setProperty("_xytd_styled", True)
 
 
@@ -608,6 +609,88 @@ def install_smooth_scroll(scroll_area: QAbstractScrollArea, step_px: int = 44) -
     scroll_area.viewport().installEventFilter(filt)
     scroll_area.installEventFilter(filt)
     scroll_area.setProperty("_xytd_smooth_scroll", filt)
+
+
+class _UnfocusedWheelGuard(QObject):
+    """防止鼠标滚轮划过未聚焦的微调框或下拉框时误改参数，并把滚轮透传给外层滚动容器。"""
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._forwarding = False
+
+    @staticmethod
+    def _find_guarded_control(obj: QObject) -> Optional[QWidget]:
+        cur: Optional[QObject] = obj
+        for _ in range(3):
+            if cur is None:
+                return None
+            if isinstance(cur, (QAbstractSpinBox, QComboBox)):
+                return cur
+            cur = cur.parent()
+        return None
+
+    @staticmethod
+    def _is_control_active(ctrl: QWidget) -> bool:
+        if ctrl.hasFocus():
+            return True
+        if isinstance(ctrl, QAbstractSpinBox):
+            le = ctrl.lineEdit()
+            return le is not None and le.hasFocus()
+        if isinstance(ctrl, QComboBox):
+            le = ctrl.lineEdit()
+            if le is not None and le.hasFocus():
+                return True
+            view = ctrl.view()
+            return view is not None and view.isVisible()
+        return False
+
+    @staticmethod
+    def _find_ancestor_scroll_area(widget: QWidget) -> Optional[QAbstractScrollArea]:
+        cur = widget.parentWidget()
+        while cur is not None:
+            if isinstance(cur, QAbstractScrollArea):
+                return cur
+            cur = cur.parentWidget()
+        return None
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if self._forwarding or event.type() != QEvent.Wheel or not isinstance(obj, QWidget):
+            return super().eventFilter(obj, event)
+        ctrl = self._find_guarded_control(obj)
+        if ctrl is None or self._is_control_active(ctrl):
+            return super().eventFilter(obj, event)
+        area = self._find_ancestor_scroll_area(ctrl)
+        if area is not None and isinstance(event, QWheelEvent):
+            viewport = area.viewport()
+            local_pos = QPointF(viewport.mapFromGlobal(event.globalPos()))
+            forwarded = QWheelEvent(
+                local_pos,
+                event.globalPosF(),
+                event.pixelDelta(),
+                event.angleDelta(),
+                event.buttons(),
+                event.modifiers(),
+                event.phase(),
+                event.inverted(),
+            )
+            self._forwarding = True
+            try:
+                QApplication.sendEvent(viewport, forwarded)
+            finally:
+                self._forwarding = False
+        event.accept()
+        return True
+
+
+def install_unfocused_wheel_guard(app: QApplication) -> _UnfocusedWheelGuard:
+    """在应用级安装非聚焦滚轮防误改过滤器（幂等）。"""
+    existing = app.property("_xytd_wheel_guard")
+    if isinstance(existing, _UnfocusedWheelGuard):
+        return existing
+    guard = _UnfocusedWheelGuard(app)
+    app.installEventFilter(guard)
+    app.setProperty("_xytd_wheel_guard", guard)
+    return guard
 
 
 def shake_widget(widget: QWidget, amplitude: int = 6, duration_ms: int = 300) -> None:

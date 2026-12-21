@@ -102,7 +102,7 @@ class OutputDirCard(QFrame):
             self._auto_sort_label.mousePressEvent = self._on_sort_label_click  # type: ignore[method-assign]
             self.auto_sort_switch = AnimatedSwitch(checked=self._auto_sort, parent=self)
             self.auto_sort_switch.setToolTip(self._auto_sort_label.toolTip())
-            self.auto_sort_switch.mousePressEvent = self._on_sort_switch_click  # type: ignore[method-assign]
+            self.auto_sort_switch.clicked.connect(self._on_sort_switch_clicked)
             top.addWidget(self._auto_sort_label, 0, Qt.AlignVCenter)
             top.addWidget(self.auto_sort_switch, 0, Qt.AlignVCenter)
         else:
@@ -144,10 +144,9 @@ class OutputDirCard(QFrame):
             self.set_auto_sort(not self._auto_sort)
             event.accept()
 
-    def _on_sort_switch_click(self, event) -> None:
-        if self._enabled and event.button() == Qt.LeftButton:
+    def _on_sort_switch_clicked(self) -> None:
+        if self._enabled:
             self.set_auto_sort(not self._auto_sort)
-            event.accept()
 
     def auto_sort_enabled(self) -> bool:
         return self._auto_sort

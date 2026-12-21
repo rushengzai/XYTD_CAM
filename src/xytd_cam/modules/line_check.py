@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 import math
-import os
 import re
 import shutil
 from contextlib import contextmanager
@@ -21,14 +20,14 @@ from xytd_cam.core.chklist_utils import (
     parse_category_catalog,
     resolve_probe_dir,
 )
-from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import copper_layers, live_editor, require_active
 from .line_analysis import Inspection, LIMIT, timed
 from .line_geometry import Finding, TOL
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
-    LineCheckPlace, LineCheckRequest, LineCheckResult,
+    LineCheckPlace, LineCheckRequest, LineCheckResult, line_check_level,
 )
 
 logger = logging.getLogger(__name__)
@@ -509,9 +508,10 @@ class LineCheckService(StepService):
                    all(not r.strip() or r.startswith("# ") or r == "#" for r in text.splitlines())
                    for text in check.raw.values()):
                 banner = f"所选线路层均为空层（{'、'.join(layers)}），无图元可检查"
+                states = ("检查不完整",)
                 return LineCheckResult(True, step, layers, message=f"{step}：{banner}",
                                        notes=("已跳过 Genesis DFM 检查表",), empty_layers=layers,
-                                       states=("检查不完整",), warning_banner=banner, warning_level="danger")
+                                       states=states, warning_banner=banner, warning_level=line_check_level(states))
             client.open_step(job, step)
             vias = check.read(client, matrix_layers)
         except (OSError, RuntimeError, ValueError) as exc:

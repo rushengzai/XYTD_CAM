@@ -924,9 +924,6 @@ class StretchEdgeWindow(BaseToolDialog):
         self._sync_canvas()
         self._update_action_state()
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _reload_context(self, step: Optional[str]) -> None:
         if self._busy or self._syncing_step:
             return

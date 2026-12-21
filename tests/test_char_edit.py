@@ -6,9 +6,12 @@ import copy
 import unittest
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Dict, List, Optional, Tuple
+from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules import char_edit
 from xytd_cam.modules.char_edit import (
     CharEditService,
     _char_boxes_from_features,
@@ -192,13 +195,24 @@ class _SimGenesisClient(GenesisClient):
         self.calls.append(("do_info_text", {"args": args, "units": units}))
         layer_name = args.split("-e", 1)[1].strip().split()[0].rsplit("/", 1)[-1]
         feats = self.layers.get(layer_name, [])
+        if "-o select" in args:
+            feats = [feats[idx] for layer, idx in self._selected if layer == layer_name]
         return "\n".join(feat.to_feature_line(idx + 1) for idx, feat in enumerate(feats))
+
+    def do_info(self, args, units="mm"):
+        if "-d FEAT_HIST" not in args:
+            raise AssertionError(args)
+        layer = args.split("-e ", 1)[1].split()[0].rsplit("/", 1)[1]
+        return {"gFEAT_HISTtotal": str(len(self.layers[layer]))}
 
     def com(self, command: str, **params):
         self.calls.append((command, dict(params)))
 
         if command == "get_work_layer":
             return "0", self.work_layer
+
+        if command == "get_affect_layer":
+            return "0", " ".join(self.affected)
 
         if command == "get_select_count":
             return "0", str(len(self._selected))
@@ -365,6 +379,51 @@ class _SimGenesisClient(GenesisClient):
 
 
 class CharEditPureFunctionTests(unittest.TestCase):
+    def test_sparse_groups_keep_input_members_and_touching_tolerance_on_both_axes(self):
+        for axis in ("X", "Y"):
+            with self.subTest(axis=axis):
+                # 第一对刚好接触，第二对超出容差。输入故意打乱，归属仍按原图元序号。
+                coords = [0.13, 0.0, -1.0, -0.869999] + list(range(2, 102))
+                text = "\n".join(f"#P {v} 0 r120 P 0 0 N" if axis == "X" else f"#P 0 {v} r120 P 0 0 N"
+                                 for v in coords)
+                with patch.object(char_edit, "_geoms_connected", wraps=char_edit._geoms_connected) as compare:
+                    boxes = _char_boxes_from_features(text, direction=axis)
+                self.assertEqual([box.members for box in boxes], [(2,), (3,), (0, 1)] +
+                                 [(i,) for i in range(4, len(coords))])
+                self.assertLess(compare.call_count, len(coords))
+
+    def test_long_stroke_stays_active_across_intervening_features(self):
+        text = "\n".join(["#L 10 0 -10 0 r100 P 0", "#P 9 0.02 r120 P 0 0 N"] +
+                         [f"#P {x} 3 r120 P 0 0 N" for x in range(-8, 9)])
+        boxes = _char_boxes_from_features(text)
+        self.assertEqual(boxes[0].members, (0, 1))
+        self.assertEqual(len(boxes), 18)
+
+    def test_scan_axis_is_independent_of_layout_and_matches_exhaustive_grouping(self):
+        column = "\n".join(f"#P 0 {k / 10} r100 P 0 0 N" for k in range(100))
+        with patch.object(char_edit, "_geoms_connected", wraps=char_edit._geoms_connected) as compare:
+            boxes = _char_boxes_from_features(column, "X")
+        self.assertEqual(boxes[0].members, tuple(range(100)))
+        self.assertLess(compare.call_count, 200)
+
+        def exhaustive(intervals, gap):
+            return combinations(range(len(intervals)), 2)
+
+        text = "\n".join((
+            "#P 0 0 r100 P 0 0 N", "#P 0.01 0.5 r100 P 0 0 N",
+            "#P -1 0 r100 P 0 0 N", "#P -0.98999 0.5 r100 P 0 0 N",
+            "#L 8 1 2 1 r100 P 0", "#P 5 1.04 r100 P 0 0 N",
+            "#A 9 0 10 1 9 1 r100 P 0 N", "#L 10 1 10 2 r100 P 0",
+            "#S P 0", "#OB 14 1 I", "#OS 15 1", "#OS 14 2", "#OS 14 1", "#OE", "#SE",
+            "#P 14 1 r100 P 0 0 N", "#P 14 1 r100 P 0 0 N",
+        ))
+        for axis in ("X", "Y"):
+            for diameter in (0.01, 0.12, 0.6):
+                with self.subTest(axis=axis, diameter=diameter):
+                    with patch.object(char_edit, "_nearby_pairs", exhaustive):
+                        expected = _char_boxes_from_features(text, axis, dot_diameter=diameter)
+                    self.assertEqual(_char_boxes_from_features(text, axis, dot_diameter=diameter), expected)
+
     def test_dot_symbol_and_validation(self):
         self.assertEqual(dot_symbol(0.12), "r120")
         self.assertEqual(dot_symbol(0.1), "r100")
@@ -467,6 +526,142 @@ class CharEditPureFunctionTests(unittest.TestCase):
 
 
 class CharEditServiceSafetyTests(unittest.TestCase):
+    def test_allocate_three_names_from_one_fresh_matrix_per_batch(self):
+        client = _SimGenesisClient()
+        service = CharEditService(client)
+        occupied = "xytd_cestg_01010101"
+        client.layers[occupied.upper()] = []
+        with patch.object(client, "list_layers", wraps=client.list_layers) as matrix, \
+                patch("xytd_cam.modules.origin_common.os.urandom",
+                      side_effect=[bytes([v]) * 4 for v in (1, 1, 2, 1, 1, 3, 2, 1)]):
+            first = service._allocate_temp_layers("job1")
+            self.assertEqual(first, ("xytd_cesrc_01010101", "xytd_cestg_02020202", "xytd_ceorg_01010101"))
+            client.layers[first[0]] = []
+            second = service._allocate_temp_layers("job1")
+            self.assertEqual(second[0], "xytd_cesrc_03030303")
+            self.assertEqual(matrix.call_count, 2)
+
+    def test_allocation_query_failure_stops_before_creating_layers(self):
+        client = _SimGenesisClient()
+        before = copy.deepcopy(client.layers)
+        with patch.object(client, "list_layers", side_effect=[client.list_layers("job1"), RuntimeError("矩阵断读")]):
+            result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
+        self.assertFalse(result.ok)
+        self.assertIn("矩阵断读", result.message)
+        self.assertFalse(self._cmds(client, "create_layer"))
+        self.assertEqual(client.layers, before)
+
+    def test_exhausted_temp_name_retries_leave_existing_layer_untouched(self):
+        name = "xytd_ceorg_01010101"
+        client = _SimGenesisClient(layers=("gto", name))
+        before = copy.deepcopy(client.layers)
+        with patch("xytd_cam.modules.origin_common.os.urandom", return_value=b"\x01" * 4):
+            result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
+        self.assertFalse(result.ok)
+        self.assertIn("临时层名称", result.message)
+        self.assertFalse(self._cmds(client, "create_layer"))
+        self.assertEqual(client.layers, before)
+
+    def test_mixed_shrink_and_enlarge_with_zero_spacing_preserves_background(self):
+        background = _SimFeature("L", (0, 2, 5, 2), "r100", tag="frame")
+        strokes = []
+        for i, height in enumerate((0.4, 1.2, 0.8)):
+            strokes.extend(_make_rect_char_lines(1 + 0.4 * i, 1, 0.3, height, tag=str(i)))
+        client = _SimGenesisClient(broken_features=strokes, extra_unselected_features=[background])
+        result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", spacing=0.0))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(client.layers["gto"][0], background)
+        for i, (left, right) in enumerate(((0.85, 1.45), (1.45, 1.65), (1.65, 1.95))):
+            points = [p for f in client.layers["gto"] if f.tag == str(i) for p in f.points()]
+            self.assertEqual(len(set(points)), 4)
+            xs, ys = zip(*points)
+            self.assertAlmostEqual(min(xs), left, places=5)
+            self.assertAlmostEqual(max(xs), right, places=5)
+            self.assertAlmostEqual(max(ys) - min(ys), 0.8, places=5)
+
+    def test_dense_enlargement_preserves_every_stroke_and_gap(self):
+        for direction in ("X", "Y"):
+            for gap in (0.1, 0.2, 0.3):
+                with self.subTest(direction=direction, gap=gap):
+                    strokes = []
+                    for i in range(3):
+                        x = 1 + (0.3 + gap) * i if direction == "X" else 1
+                        y = 1 + (0.4 + gap) * i if direction == "Y" else 1
+                        strokes.extend(_make_rect_char_lines(x, y, 0.3, 0.4, tag=str(i)))
+                    client = _SimGenesisClient(broken_features=strokes)
+                    result = CharEditService(client).run(
+                        CharEditRequest("job1", "edit", "gto", height=0.8, spacing=0.1, direction=direction)
+                    )
+                    self.assertTrue(result.ok, result.message)
+                    self.assertEqual(result.processed_chars, 3)
+                    for i in range(3):
+                        left = 0.85 + (0.7 * i if direction == "X" else 0)
+                        bottom = 0.8 + (0.9 * i if direction == "Y" else 0)
+                        expected = _make_rect_char_lines(left, bottom, 0.6, 0.8)
+                        actual = [f for f in client.layers["gto"] if f.tag == str(i)]
+                        self.assertEqual(len(actual), 4)
+                        for old, new in zip(expected, actual):
+                            for a, b in zip(old.coords, new.coords):
+                                self.assertAlmostEqual(a, b, places=5)
+
+    def test_unconfirmed_replacement_keeps_original_and_identifies_backup(self):
+        for fault in ("delete_reply", "copy_error", "empty_copy", "wrong_geometry"):
+            class Broken(_SimGenesisClient):
+                def com(self, command, **params):
+                    if command == "sel_delete" and fault == "delete_reply":
+                        super().com(command, **params)
+                        raise RuntimeError("删除回执丢失")
+                    if command == "sel_copy_other" and params["target_layer"] == "gto":
+                        if fault == "copy_error":
+                            return "1", "写回失败"
+                        if fault == "empty_copy":
+                            return "0", ""
+                        super().com(command, **params)
+                        self.layers["gto"][-1].coords = (5, 5, 6, 6)
+                        return "0", ""
+                    return super().com(command, **params)
+
+            with self.subTest(fault=fault):
+                client = Broken()
+                result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
+                self.assertFalse(result.ok)
+                backups = [name for name in client.layers if name.startswith("xytd_ce")]
+                self.assertEqual(len(backups), 1)
+                self.assertTrue(backups[0].startswith("xytd_ceorg_"))
+                self.assertEqual([f.tag for f in client.layers[backups[0]]], ["orig_text"])
+                self.assertIn(backups[0], result.message)
+                self.assertIn("不要重复执行", result.message)
+
+    def test_wrong_cover_selection_or_silent_processing_failure_stops_before_delete(self):
+        for fault in ("extra", "wrong", "move", "scale", "backup", "affected", "editor"):
+            class Broken(_SimGenesisClient):
+                def com(self, command, **params):
+                    if (fault, command) in (("move", "sel_move"), ("scale", "sel_transform")):
+                        return "0", ""
+                    answer = super().com(command, **params)
+                    if command == "sel_ref_feat":
+                        if fault == "extra":
+                            self._selected.append(("gto", 1))
+                        elif fault == "wrong":
+                            self._selected = [("gto", 1)]
+                        elif fault == "affected":
+                            self.affected.append("gbo")
+                        elif fault == "editor":
+                            self.active_step = "pnl"
+                    if fault == "backup" and command == "sel_copy_other" and params["target_layer"].startswith("xytd_ceorg"):
+                        self.layers[params["target_layer"]][0].coords = (8, 8)
+                    return answer
+
+            with self.subTest(fault=fault):
+                client = Broken(extra_unselected_features=[_SimFeature("T", (5, 5), "standard", tag="other")])
+                original = copy.deepcopy(client.layers["gto"])
+                result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
+                self.assertFalse(result.ok)
+                self.assertEqual(self._cmds(client, "sel_delete"), [])
+                self.assertEqual(client.layers["gto"], original)
+                if fault == "editor":
+                    self.assertEqual(self._cmds(client, "delete_layers_quietly"), [])
+
     def _cmds(self, client: _SimGenesisClient, name: str) -> List[dict]:
         return [params for cmd, params in client.calls if cmd == name]
 

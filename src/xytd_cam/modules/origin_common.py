@@ -24,14 +24,25 @@ def copper_layers(layers: Sequence[LayerMeta]) -> Tuple[LayerMeta, ...]:
 
 
 def temporary_name(client, job: str, kind: str) -> str:
-    if not re.fullmatch("[a-z0-9]{1,6}", kind):
+    return temporary_names(client, job, (kind,))[0]
+
+
+def temporary_names(client, job: str, kinds: Sequence[str]) -> Tuple[str, ...]:
+    """一次分配只读一份实时矩阵。已分配名称在本批次内也视为占用。"""
+    if any(not re.fullmatch("[a-z0-9]{1,6}", kind) for kind in kinds):
         raise ValueError("临时层用途无效。")
     names = {layer.name.casefold() for layer in client.list_layers(job)}
-    for _ in range(16):
-        name = f"xytd_{kind}_{os.urandom(4).hex()}"
-        if name not in names:
-            return name
-    raise RuntimeError("无法分配独立的临时层名称。")
+    allocated = []
+    for kind in kinds:
+        for _ in range(16):
+            name = f"xytd_{kind}_{os.urandom(4).hex()}"
+            if name not in names:
+                names.add(name)
+                allocated.append(name)
+                break
+        else:
+            raise RuntimeError("无法分配独立的临时层名称。")
+    return tuple(allocated)
 
 
 def fingerprint(*values) -> str:

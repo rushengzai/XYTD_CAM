@@ -69,6 +69,7 @@ from .contracts import (
     LineCheckRequest,
     LineCheckResult,
     LineFinding,
+    line_check_level,
     MakeDwgContext,
     MakeDwgExportRequest,
     MakeDwgExportResult,
@@ -918,8 +919,9 @@ class _PreviewLineCheckService:
             place = LineCheckPlace(category, layer, x, y, 0, request.job, request.step, value, "0.8")
             return LineFinding(kind, category, place, "自主几何", note)
 
+        states = ("制程异常", "待复核", "网络短路")
         return LineCheckResult(
-            states=("制程异常", "待复核", "网络短路"),
+            states=states, warning_level=line_check_level(states),
             notes=("未建立 Profile，按整层图形检查",),
             findings=(
                 sample("spacing", "p2p", "0.085", "7.6482", "3.1000"),

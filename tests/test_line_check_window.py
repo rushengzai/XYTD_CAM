@@ -94,3 +94,39 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.assertIn("同网提示 1 处", dlg._alert_text)
         self.assertIn("same_limit", dlg._groups)
         dlg.close()
+
+    def test_banner_matches_backend_levels_after_rpc_and_preserves_legacy_results(self):
+        from xytd_cam.core.rpc_codec import decode_response, encode_response
+        from xytd_cam.modules.line_analysis import Inspection
+        from xytd_cam.modules.line_geometry import Finding
+
+        dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
+        for kinds, empty, expected in (
+            ((), False, "success"), ((), True, "danger"), (("same_limit",), False, "info"),
+            (("review", "same_limit"), False, "warn"), (("short", "same_limit"), False, "danger"),
+            (("review", "same_limit"), True, "danger"),
+        ):
+            with self.subTest(kinds=kinds, empty=empty):
+                run = Inspection("job", "edit", ("gtl",))
+                if empty:
+                    run.empty.append("gtl")
+                run.findings.extend(Finding(kind, "l2l", "gtl", .02, 1, 2) for kind in kinds)
+                report = run.result({}, "0.254")
+                _, decoded, _, _ = decode_response(encode_response(True, report))
+                dlg._render_result(decoded)
+                self.assertEqual(decoded.warning_level, expected)
+                self.assertEqual(dlg._alert_level, expected)
+                self.assertEqual(dlg.alert_banner.level, expected)
+        for level in ("info", "success", "warn", "danger"):
+            with self.subTest(legacy=level):
+                dlg._render_result(LineCheckResult(True, "edit", ("gtl",),
+                                                   warning_banner="旧版结果", warning_level=level))
+                self.assertEqual(dlg.alert_banner.level, level)
+                self.assertEqual(dlg._alert_level, level)
+        dlg._render_result(LineCheckResult(True, "edit", ("gtl",), states=("检查不完整",)))
+        self.assertEqual(dlg.alert_banner.level, "danger")
+        short = LineFinding("short", "unknown", LineCheckPlace(layer="gtl"), "自主几何")
+        dlg._render_result(LineCheckResult(True, "edit", ("gtl",), states=("待复核",), findings=(short,)))
+        self.assertEqual(dlg.alert_banner.level, "danger")
+        self.assertIn("网络短路", dlg._alert_text)

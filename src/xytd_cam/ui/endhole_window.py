@@ -649,9 +649,6 @@ class EndholeWindow(BaseToolDialog):
     def _current_layer(self) -> str:
         return self._selected_layer.strip()
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _build_request(self) -> EndholeRequest:
         return EndholeRequest(
             job=self._context.job,

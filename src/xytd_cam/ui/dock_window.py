@@ -82,7 +82,6 @@ __all__ = [
 ]
 
 _EXPANDED_WIDTH = 308
-_COLLAPSED_WIDTH = 44
 _COLLAPSED_HEIGHT = 40
 _EDGE_MARGIN = 10
 
@@ -128,7 +127,6 @@ class StepNamingDialog(BaseToolDialog):
         super().__init__("Step 命名规范", parent)
         self._initial_config = config if config is not None else load_step_naming_config()
         self.saved_config: Optional[StepNamingConfig] = None
-        self._preset_buttons: Dict[str, QPushButton] = {}
         self._role_inputs: Dict[str, QLineEdit] = {}
         self._syncing = False
 
@@ -175,10 +173,6 @@ class StepNamingDialog(BaseToolDialog):
             preset_card,
         )
         self.preset_segment.changed.connect(self._on_preset_segment_changed)
-        self._preset_buttons = {
-            PRESET_ORIG_EDIT: self.preset_segment._buttons[0],
-            PRESET_NET_PCS: self.preset_segment._buttons[1],
-        }
         p_layout.addWidget(self.preset_segment)
 
         p_hint = QLabel(
@@ -615,7 +609,6 @@ class DockWindow(QWidget):
         raw_side = prefs.get("dock_side")
         self._dock_side = raw_side if raw_side in ("left", "right") else "right"
         self._pinned = True
-        self._launching = False
         self._loading_tools: Set[str] = set()
         self._open_windows: Dict[str, Any] = {}
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
@@ -751,7 +744,6 @@ class DockWindow(QWidget):
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         install_smooth_scroll(scroll, step_px=48)
         scroll.verticalScrollBar().valueChanged.connect(self._on_menu_scrolled)
-        self._menu_scroll = scroll
         self.menu_container = QWidget()
         self.menu_container.setStyleSheet("background: transparent;")
         self.menu_layout = QVBoxLayout(self.menu_container)
@@ -1095,7 +1087,6 @@ class DockWindow(QWidget):
             return
 
         self._loading_tools.add(tool.tool_id)
-        self._launching = bool(self._loading_tools)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
         resume_keys = tuple(self._tool_progress.get(tool.tool_id, ()))
 
@@ -1143,7 +1134,6 @@ class DockWindow(QWidget):
     def _on_tool_ready(self, payload: object) -> None:
         tool_id, service, context, direct_result = payload  # type: ignore[misc]
         self._loading_tools.discard(tool_id)
-        self._launching = bool(self._loading_tools)
         if self._closed:
             return
         if direct_result is not None:
@@ -1185,7 +1175,6 @@ class DockWindow(QWidget):
         self._on_launch_finished(DockLaunchResult(True, tool_id, f"{prefix}已打开「{tool_name}」"))
 
     def _on_launch_finished(self, result: DockLaunchResult) -> None:
-        self._launching = bool(self._loading_tools)
         if result.ok:
             self._show_feedback(result.message or "执行完成", is_error=False)
             QTimer.singleShot(3000, lambda: self.feedback_label.setVisible(False))

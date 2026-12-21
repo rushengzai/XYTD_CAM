@@ -1583,6 +1583,36 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._preview_tools[-1].drill_size_um, 510)
         service.apply.assert_not_called()
 
+    def test_copper_and_duplicate_hole_selection_locks_and_matrix_order(self):
+        for dlg in (
+            self._track(CopperScriptWindow(_PreviewCopperScriptService("copper_to_mesh"))),
+            self._track(DeleteDupHoleWindow(_PreviewDeleteDupHoleService())),
+        ):
+            with self.subTest(window=type(dlg).__name__):
+                names = tuple(dlg._rows)
+                self.assertGreaterEqual(len(names), 2)
+                self.assertEqual(dlg._selected_layers(), ())
+                for name in reversed(names):
+                    dlg._on_toggle_layer(name)
+                self.assertEqual(dlg._selected_layers(), names)
+                dlg._set_busy(True)
+                dlg._clear_selection()
+                dlg._on_toggle_layer(names[0])
+                self.assertEqual(dlg._selected_layers(), names)
+                dlg._needs_refresh = True
+                dlg._set_busy(False)
+                dlg._clear_selection()
+                dlg._select_all()
+                dlg._on_toggle_layer(names[0])
+                self.assertEqual(dlg._selected_layers(), ())
+                self.assertFalse(any(row.is_checked() for row in dlg._rows.values()))
+                dlg._on_refresh()
+                self.assertTrue(dlg.wait_for_idle())
+                self.assertFalse(dlg._needs_refresh)
+                dlg._select_all()
+                self.assertEqual(dlg._selected_layers(), names)
+                self.assertTrue(all(row.is_checked() for row in dlg._rows.values()))
+
     def test_delete_dup_hole_lists_drill_layers_and_requires_confirm(self):
         win = self._track(DeleteDupHoleWindow(_PreviewDeleteDupHoleService()))
         dlg = win.dialog
@@ -2198,6 +2228,36 @@ class UiSmokeTests(unittest.TestCase):
         dlg._on_toggle_layer("GTL")
         self.assertNotIn("GTL", dlg._selected_layers())
         self.assertEqual(dlg.count_label.text(), "已选 11 / 12 层")
+
+    def test_line_check_finding_popup_uses_theme_surface(self):
+        from PyQt5.QtGui import QColor
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+
+        dlg = self._track(LineCheckWindow(_PreviewLineCheckService())).dialog
+        dlg.show()
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        combo = dlg._kind_combo
+        self.assertGreater(combo.count(), 1)
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, manager.current_theme, persist=False)
+        for theme in (THEME_LIGHT, THEME_DARK):
+            with self.subTest(theme=theme):
+                manager.apply_theme(theme, persist=False)
+                combo.showPopup()
+                try:
+                    self._app.processEvents()
+                    view = combo.view()
+                    # 取未选中行右侧的空白，确认弹出层未继承滚动区的透明背景。
+                    row = view.visualRect(combo.model().index(1, 0)).intersected(view.viewport().rect())
+                    self.assertFalse(row.isEmpty())
+                    image = view.viewport().grab().toImage()
+                    scale = image.devicePixelRatioF()
+                    fill = image.pixelColor(round(row.right() * 0.9 * scale), round(row.center().y() * scale))
+                    self.assertEqual(fill.rgba(), QColor(COLORS.bg_surface).rgba())
+                finally:
+                    combo.hidePopup()
 
     def test_line_check_renders_min_spacing_and_width_side_by_side(self):
         service = _PreviewLineCheckService()
@@ -3029,6 +3089,10 @@ class UiSmokeTests(unittest.TestCase):
                 return responses.pop(0)
 
         win = self._track(CharEditWindow(_StubCharEditService()))
+        defaults = CharEditRequest("JobX", "edit")
+        self.assertEqual((defaults.height, defaults.dot_diameter, defaults.spacing), (0.8, 0.12, 0.1))
+        self.assertEqual((win.height_spin.value(), win.dot_spin.value(), win.spacing_spin.value()),
+                         (defaults.height, defaults.dot_diameter, defaults.spacing))
         self.assertIn(module_version("char_edit"), win.windowTitle())
         self.assertFalse(hasattr(win, "btn_pin"))
         self.assertEqual(win.findChildren(QRadioButton), [])

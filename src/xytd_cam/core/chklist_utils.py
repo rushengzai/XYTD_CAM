@@ -13,9 +13,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROBE_DIR = Path("C:/genesis/share/tmp")
 _CATEGORY_LINE = re.compile(
-    r"^\.category\s+['\"]([^'\"]*)['\"]\s+['\"]([^'\"]*)['\"]\s+(.+)$",
+    r"""^\.category\s+(['"])([^'"]*)\1\s+(['"])([^'"]*)\3\s+(.+)$""",
     re.I,
 )
+_CATEGORY_HEAD = re.compile(r"""^\.category\b\s*['"]?\s*([\w.-]*)""", re.I)
 
 
 def genesis_roots() -> Tuple[Path, ...]:
@@ -52,19 +53,29 @@ def resolve_probe_dir(
     return default_dir if probe_dir is None else probe_dir
 
 
-def category_rows(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
-    """解析 `chklist_report_cat` 输出的 `.category` 行，跳过损坏行。"""
+def category_entries(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
+    """保留损坏行的分类名。空计数元组表示解析失败，(0,) 表示明确零处。"""
     for raw_line in (text or "").splitlines():
-        match = _CATEGORY_LINE.match(raw_line.strip())
+        line = raw_line.strip()
+        match = _CATEGORY_LINE.match(line)
         if not match:
+            head = _CATEGORY_HEAD.match(line)
+            if head:
+                yield head[1], "", ()
             continue
-        key = match.group(1).strip()
-        screen = match.group(2).strip()
-        if not key or not screen:
-            continue
-        fields = match.group(3).split()
-        if fields and all(value.isascii() and value.isdecimal() for value in fields):
-            yield key, screen, tuple(map(int, fields))
+        key, screen = match[2].strip(), match[4].strip()
+        fields = match[5].split()
+        counts = ()
+        if key and screen and fields and all(v.isascii() and v.isdecimal() for v in fields):
+            counts = tuple(map(int, fields))
+        yield key, screen, counts
+
+
+def category_rows(text: str) -> Iterator[Tuple[str, str, Tuple[int, ...]]]:
+    """兼容仅消费有效行的调用方，保留各档计数。"""
+    for key, screen, counts in category_entries(text):
+        if counts:
+            yield key, screen, counts
 
 
 def parse_category_catalog(text: str) -> List[Tuple[str, str, int]]:

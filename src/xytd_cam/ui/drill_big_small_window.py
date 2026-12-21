@@ -273,9 +273,6 @@ class DrillBigSmallWindow(BaseToolDialog):
 
     # ---------- 状态 ----------
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _set_status(self, text: str, tooltip: Optional[str] = None) -> None:
         self.status_label.setText(text)
         self.status_label.setToolTip(text if tooltip is None else tooltip)

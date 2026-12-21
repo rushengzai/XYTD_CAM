@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, TOOL_DEFS, pool_label
 from .base_dialog import (
-    BaseToolDialog,
+    LayerSelectionDialog,
     LayerSelectCard,
     LayerSelectRow,
     SegmentedControl,
@@ -127,18 +127,6 @@ COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
     for tool_id, spec in TOOL_DEFS.items()
 }
 
-COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
-    tool_id: {
-        **_WINDOW_TEXT[tool_id],
-        "title": spec["title"],
-        "kind": spec["kind"],
-        "modes": spec["modes"],
-        "subtitle": _SUBTITLES[spec["kind"]],
-        "empty_text": _EMPTY_TEXT[spec["pool"]],
-    }
-    for tool_id, spec in TOOL_DEFS.items()
-}
-
 _SIDE_BADGES: Dict[str, Tuple[str, str]] = {
     "top": ("顶层", "board"),
     "bottom": ("底层", "mirror"),
@@ -183,7 +171,7 @@ class _CopperLayerRow(LayerSelectRow):
         super()._refresh()
 
 
-class CopperScriptWindow(BaseToolDialog):
+class CopperScriptWindow(LayerSelectionDialog):
     """单只处理铜皮/DFM 共享弹窗：左卡选层 + 右卡参数 + 底栏异步执行反馈。"""
 
     def __init__(
@@ -207,9 +195,6 @@ class CopperScriptWindow(BaseToolDialog):
 
         super().__init__(self._spec["title"], parent, version=module_version(resolved_tool_id))
 
-        self._selected: Set[str] = set()
-        self._needs_refresh = False
-        self._rows: Dict[str, _CopperLayerRow] = {}
         self._param_controls: List[QWidget] = []
 
         self.suffix_edit: Optional[QLineEdit] = None
@@ -406,8 +391,11 @@ class CopperScriptWindow(BaseToolDialog):
     def _layer_meta_map(self) -> Dict[str, LayerMeta]:
         return {meta.name: meta for meta in self._context.layers}
 
+    def _layer_names(self) -> Tuple[str, ...]:
+        return self._context.copper_layers
+
     def _rebuild_layer_list(self) -> None:
-        layers = self._context.copper_layers
+        layers = self._layer_names()
         meta_map = self._layer_meta_map()
         self._selected = {name for name in self._selected if name in layers}
         self._rows = self._layer_card.populate(
@@ -423,38 +411,6 @@ class CopperScriptWindow(BaseToolDialog):
         for _key, item in self._layer_card.items:
             hint = item.sizeHint()
             item.setSizeHint(hint.__class__(0, hint.height()))
-
-    def _on_toggle_layer(self, name: str) -> None:
-        if self._busy or self._needs_refresh:
-            return
-        if name in self._selected:
-            self._selected.discard(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
-        self._refresh_summary()
-
-    def _select_all(self) -> None:
-        if self._busy or self._needs_refresh:
-            return
-        self._selected = set(self._context.copper_layers)
-        for row in self._rows.values():
-            row.set_checked(True)
-        self._refresh_summary()
-
-    def _clear_selection(self) -> None:
-        if self._busy:
-            return
-        self._selected.clear()
-        for row in self._rows.values():
-            row.set_checked(False)
-        self._refresh_summary()
-
-    def _selected_layers(self) -> Tuple[str, ...]:
-        """严格按矩阵原序返回已勾选图层。"""
-        return tuple(name for name in self._context.copper_layers if name in self._selected)
 
     # ---------- 模式与状态 ----------
 
@@ -526,16 +482,6 @@ class CopperScriptWindow(BaseToolDialog):
         self._set_status(text or ("执行中…" if busy else ""))
 
     # ---------- 刷新与切 Step ----------
-
-    def _on_step_changed(self, _step: str = "") -> None:
-        if self._busy or self._needs_refresh:
-            return
-        self._reload_context(self.current_step())
-
-    def _on_refresh(self) -> None:
-        if self._busy:
-            return
-        self._reload_context(None)
 
     def _reload_context(self, step: Optional[str]) -> None:
         previous_job = self._context.job.strip().casefold()

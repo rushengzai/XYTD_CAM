@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.copper_common import (
     CONTOURIZE,
     COPY_OTHER,
+    CROSS_FILL,
     DEFAULT_GRID_SPACING,
     DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD,
@@ -26,32 +26,16 @@ from xytd_cam.modules.copper_common import (
     require_selection_count,
     stop_on_cleanup,
     validate_command_tokens,
-    verify_active_context,
-    verify_write_scope,
 )
-from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
+from xytd_cam.modules.copper_writeback import (
+    CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
+)
+from xytd_cam.modules.origin_translation import LayerSnapshot
 from xytd_cam.ui.contracts import CopperRequest
 
-_GRID_TEMPLATE = {
-    "type": "standard",
-    "std_type": "cross",
-    "std_angle": "45",
-    "outline_draw": "yes",
-    "outline_invert": "no",
-    "origin_type": "datum",
-    "solid_type": "surface",
-    "min_brush": "25.4",
-    "use_arcs": "yes",
-    "symbol": "",
-    "dx": "2.54",
-    "dy": "2.54",
-    "std_indent": "odd",
-    "break_partial": "yes",
-    "cut_prims": "no",
-}
 
 def _grid(width: str, spacing: str) -> Dict[str, str]:
-    return dict(_GRID_TEMPLATE, std_line_width=width, outline_width=width, std_step_dist=spacing)
+    return dict(CROSS_FILL, std_line_width=width, outline_width=width, std_step_dist=spacing)
 
 
 FILL_GRID = _grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_SPACING)
@@ -95,41 +79,11 @@ _ISLAND_TYPES = "surface;line;arc;pad"
 _GRID_TYPES = "line;arc;surface"
 
 
-def _select(client: GenesisClient, types: str) -> int:
-    client.checked_com("sel_multi_feat", operation="select", feat_types=types, include_syms="")
-    return get_select_count(client)
-
-
-def _same_snapshot(left: LayerSnapshot, right: LayerSnapshot) -> bool:
-    # 顺序未变时直接比较完整图元，换序时仍须保持连续同极性分组。
-    return left == right or left.digest() == right.digest()
-
-
-def _remaining(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
-    """只移除选中图元，保留其余图元的极性顺序和重数。"""
-    remove = Counter(selected.geometry)
-    available = Counter(original.geometry)
-    if any(available[item] != count for item, count in remove.items()):
-        raise RuntimeError("选区与原层不一致或包含无法区分的重叠图元，已停止写回。")
-    kept = tuple(item for item in original.geometry if item not in remove)
-    return LayerSnapshot(len(kept), kept)
-
-
 @dataclass
-class _Conversion:
+class _Conversion(CopperLayer):
     """单层互转的源图、加工层和恢复副本各自管理，写回未确认时保留副本。"""
 
-    client: GenesisClient
-    job: str
-    step: str
-    work: str
-    action: str
     partial: bool
-    notes: List[str]
-    errors: List[str]
-    temps: List[str] = field(default_factory=list)
-    count: int = 0
-    attempted: bool = False
 
     @property
     def backup(self) -> str:
@@ -140,29 +94,10 @@ class _Conversion:
         prefixes = ("m2c_tmp", "m2c_isl", "m2c_hol", "m2c_shr") if self.action == "mesh_to_copper" else ("c2m_tmp",)
         return tuple(f"xytd_{prefix}_{self.work}" for prefix in prefixes)
 
-    def _active(self) -> None:
-        verify_active_context(self.client, self.job, self.step, check_step=True)
-
     def _prepare(self, *names: str) -> None:
         self._active()
         ensure_layers_absent(self.client, self.job, names, "互转临时层")
         self.temps.extend(names)
-
-    def _guard(self, layer: str) -> None:
-        verify_write_scope(self.client, self.job, self.step, (layer,), work=layer)
-
-    def _snapshot(self, layer: str, *, selection_count: Optional[int] = None) -> LayerSnapshot:
-        entity = f"{self.job}/{self.step}/{layer}"
-        args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selection_count is not None else "")
-        snapshot = layer_snapshot(self.client.do_info_text(args, units="mm"), entity)
-        if selection_count is not None:
-            count = selection_count
-        else:
-            hist = self.client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
-            count = hist.get("gFEAT_HISTtotal")
-        if str(snapshot.count) != str(count):
-            raise RuntimeError(f"{layer} 图元数量与回读不一致，已停止处理。")
-        return snapshot
 
     def _copy_layer(self, source: str, dest: str) -> None:
         self.client.checked_com(
@@ -177,7 +112,7 @@ class _Conversion:
             work, work_layer=work, clear_selection=not self.partial, strict_snapshot=True, errors=self.errors,
         ):
             types = "surface" if to_mesh else "line;pad;surface;arc;text"
-            count = get_select_count(client) if self.partial else _select(client, types)
+            count = get_select_count(client) if self.partial else select_features(client, types)
             if not count:
                 if self.partial:
                     kind = "铜皮" if to_mesh else "网格"
@@ -188,21 +123,18 @@ class _Conversion:
             original = self._snapshot(work)
             selected = self._snapshot(work, selection_count=count)
             if not self.partial:
-                expected = original
-                if to_mesh:
-                    surfaces = tuple(item for item in original.geometry if item[0][0][0] == "S")
-                    expected = LayerSnapshot(len(surfaces), surfaces)
-                if not _same_snapshot(selected, expected):
+                expected = surface_snapshot(original) if to_mesh else original
+                if not same_snapshot(selected, expected):
                     raise RuntimeError(f"图层 {work} 选区与目标图元不符，已停止转换。")
             self._prepare(temp)
             client.checked_com("sel_copy_other", target_layer=temp, **COPY_OTHER)
-            if not _same_snapshot(self._snapshot(temp), selected):
+            if not same_snapshot(self._snapshot(temp), selected):
                 raise RuntimeError(f"图层 {work} 选区与临时副本不一致，已停止转换。")
             self.count = count
             return original, selected
 
     def _product(self, layer: str, types: str, label: str) -> Tuple[str, str, LayerSnapshot]:
-        count = _select(self.client, types)
+        count = select_features(self.client, types)
         if not count:
             if types == _GRID_TYPES:
                 raise RuntimeError("临时层未生成有效网格，已中止写回以保护原层。")
@@ -225,12 +157,12 @@ class _Conversion:
         with stop_on_cleanup(self.errors), client.isolated_layer_scope(
             holes, work_layer=holes, strict_snapshot=True, errors=self.errors,
         ):
-            hole_count = _select(client, _ISLAND_TYPES)
+            hole_count = select_features(client, _ISLAND_TYPES)
             if hole_count:
                 chosen = self._snapshot(holes, selection_count=hole_count)
                 self._prepare(shrunk)
                 client.checked_com("sel_copy_other", target_layer=shrunk, **COPY_OTHER)
-                if not _same_snapshot(self._snapshot(shrunk), chosen):
+                if not same_snapshot(self._snapshot(shrunk), chosen):
                     raise RuntimeError("缩孔副本与所选孔不符，已停止处理。")
 
         big_holes = 0
@@ -274,23 +206,17 @@ class _Conversion:
             client.checked_com("sel_clear_feat")
             return self._product(temp, _GRID_TYPES, "网格")
 
-    def _check_source(self, original: LayerSnapshot) -> None:
-        self._active()
-        require_copper_targets(self.client, self.job, self.action, (self.work,))
-        if not _same_snapshot(self._snapshot(self.work), original):
-            raise RuntimeError(f"原层 {self.work} 图元已变化，已停止写回。")
-
     def _writeback(self, original: LayerSnapshot, selected: LayerSnapshot, output: str, types: str,
                    product: LayerSnapshot) -> None:
         client, work = self.client, self.work
         replace = not self.partial and self.action == "mesh_to_copper"
-        retained = _remaining(original, selected)
+        retained = remaining_snapshot(original, selected)
         self._active()
         matrix = require_copper_targets(client, self.job, self.action, (work,))
         ensure_layers_absent(client, self.job, (self.backup,), "恢复备份层", matrix=matrix)
         try:
             self._copy_layer(work, self.backup)
-            if not _same_snapshot(self._snapshot(self.backup), original):
+            if not same_snapshot(self._snapshot(self.backup), original):
                 raise RuntimeError("副本与原图不符")
         except _ERRORS as exc:
             raise RuntimeError(f"备份层 {self.backup} 未确认，请核对，已停止写回：{exc}") from exc
@@ -308,29 +234,14 @@ class _Conversion:
                     work, work_layer=work, clear_selection=not self.partial, strict_snapshot=True, errors=self.errors,
                 ):
                     self._check_source(original)
-                    count = get_select_count(client) if self.partial else _select(client, "surface")
-                    self._guard(work)
-                    if not _same_snapshot(self._snapshot(work, selection_count=count), selected):
-                        raise RuntimeError(f"原层 {work} 选区已变化，已中止写回。")
-                    require_selection_count(client, count)
+                    self._check_selection(selected, partial=self.partial)
                     self.attempted = True
                     client.checked_com("sel_delete")
 
-                with stop_on_cleanup(self.errors), client.isolated_layer_scope(
-                    output, work_layer=output, strict_snapshot=True, errors=self.errors,
-                ):
-                    self._check_source(retained)
-                    count = _select(client, types)
-                    self._guard(output)
-                    if not _same_snapshot(self._snapshot(output, selection_count=count), product):
-                        raise RuntimeError(f"临时层 {output} 产物已变化，已停止追加。")
-                    require_selection_count(client, count)
-                    client.checked_com("sel_copy_other", target_layer=work, **COPY_OTHER)
+                self._append_product(output, types, retained, product,
+                                     failure=f"临时层 {output} 产物已变化，已停止追加。")
 
-            expected = LayerSnapshot(retained.count + product.count, retained.geometry + product.geometry)
-            self._active()
-            if not _same_snapshot(self._snapshot(work), expected):
-                raise RuntimeError(f"{work} 写回图元复核不一致。")
+            self._verify_result(retained, product, failure=f"{work} 写回图元复核不一致。")
             verified = True
         finally:
             # 未确认写回时，任何异常都不能把唯一的恢复副本当作加工层删除。
@@ -404,7 +315,8 @@ def run_mesh_action(
     attempted = False
     try:
         threshold, grid = mesh_parameters(action, request)
-        batch = [_Conversion(client, job, step, work, action, mode == MODE_PARTIAL, notes, errors) for work in targets]
+        batch = [_Conversion(client, job, step, work, action, notes, errors, partial=mode == MODE_PARTIAL)
+                 for work in targets]
         names = [name for item in batch for name in (*item.scratch, item.backup)]
         validate_command_tokens(job, step, *targets, *names)
         matrix = require_copper_targets(client, job, action, targets)

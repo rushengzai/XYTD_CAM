@@ -192,12 +192,12 @@ class GenesisRpcBridge:
             params = f"--dev-src {dev_src.as_posix()} {params}"
         pending = response.with_suffix(".json.tmp")
         options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
-        gateway_error = None
         for attempt in range(_SCRIPT_BUSY_RETRIES + 1):
             gateway_error = None
             try:
                 status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
-                if (status == _SCRIPT_BUSY_RETRY_STATUS
+                # Runner 在执行完工艺后才创建响应文件，缺少文件不能证明写操作未执行。
+                if (query and status == _SCRIPT_BUSY_RETRY_STATUS
                         and attempt < _SCRIPT_BUSY_RETRIES
                         and _path_absent(response)
                         and _path_absent(pending)):
@@ -206,7 +206,8 @@ class GenesisRpcBridge:
                         status, attempt + 1, _SCRIPT_BUSY_RETRIES,
                     )
                     time.sleep(_SCRIPT_BUSY_DELAY)
-                    continue
+                    if _path_absent(response) and _path_absent(pending):
+                        continue
                 if status != 0:
                     detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
                     gateway_error = RpcError("gateway_busy", detail + (output if query else ""))

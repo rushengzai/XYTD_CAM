@@ -22,6 +22,7 @@ from xytd_cam.core.chklist_utils import (
     resolve_probe_dir,
 )
 from xytd_cam.modules import drill_analysis as da
+from xytd_cam.modules.slot_add_one import SlotAddOneService
 from xytd_cam.modules.drill_analysis import (
     BRD_DRILL_PARAMS,
     CHECKLIST as DRILL_CHECKLIST,
@@ -59,6 +60,7 @@ from xytd_cam.ui.contracts import (
     DrillResizeResult,
     DrillSpacingFinding,
     LayerMeta,
+    SlotAddOneRequest,
     SlotTool,
 )
 
@@ -410,6 +412,73 @@ class DrillBigSmallTests(unittest.TestCase):
         self.assertEqual(holes_in_layer("f01", rows), (("f01", 12, "hole", 450),))
 
 
+class DrillTableRegressionTests(unittest.TestCase):
+    def _batch(self, slot):
+        client = FakeDrillGenesis()
+        layers = ("f01", "1.txt")
+        for name in layers:
+            client.tables[name] = [
+                _tool("slot", 321, 300, num=7, count=5, slot_len="123.45"),
+                _tool("hole", 400, 400, num=23, count=3, type_="non_plated"),
+            ]
+        if slot:
+            service = SlotAddOneService(client)
+            request = SlotAddOneRequest("JobX", "edit", layers)
+        else:
+            service = DrillResizeService(client)
+            request = DrillResizeRequest("JobX", "edit", tuple(DrillResizePick(name, 7) for name in layers))
+        preview = {name: service.load_tools("JobX", "edit", name) for name in layers}
+        return client, service, request, preview
+
+    def test_each_tool_keeps_its_preview_and_changes_only_the_planned_diameter(self):
+        for slot, target in ((True, 323), (False, 350)):
+            with self.subTest(slot=slot):
+                client, service, request, preview = self._batch(slot)
+                self.assertEqual(preview["f01"][0].new_drill_size_um, 323 if slot else 0)
+                original = read_tool_rows(client, "JobX", "edit", "f01")
+                self.assertEqual([row.tool.number for row in original], [7, 23])
+                self.assertEqual(original[0].tool.drill_size_um, 321)
+                result = service.apply(request, preview=preview)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual((result.layers, result.changed), (("f01", "1.txt"), 2))
+                for layer in result.layers:
+                    rows = read_tool_rows(client, "JobX", "edit", layer)
+                    self.assertEqual(rows[1], original[1])
+                    self.assertEqual(rows[0].tool.drill_size_um, target)
+                    self.assertEqual((rows[0].count, rows[0].slot_len), (5, "123.45"))
+                self.assertTrue(all(arg.endswith(" -d TOOL") for arg in client.info_args))
+                self.assertEqual(client.units, "inch")
+
+    def test_second_layer_drift_lost_reply_and_bad_readback_have_distinct_results(self):
+        for slot in (True, False):
+            for phase, sets, confirmed in (("写前复核", 1, 1), ("写入结果未知", 2, 1), ("写后复核", 2, 2)):
+                with self.subTest(slot=slot, phase=phase):
+                    client, service, request, preview = self._batch(slot)
+                    com = client.com
+
+                    def interfere(command, **params):
+                        reply = com(command, **params)
+                        if command == "tools_set":
+                            if params["layer"] == "f01" and phase == "写前复核":
+                                client.tables["1.txt"][0]["bit"] = "other"
+                            if params["layer"] == "1.txt":
+                                if phase == "写入结果未知":
+                                    raise EOFError("lost")
+                                client.tables["1.txt"][0]["count"] = "9"
+                        return reply
+
+                    client.com = interfere
+                    result = service.apply(request, preview=preview)
+                    self.assertFalse(result.ok)
+                    self.assertIn(phase, result.message)
+                    self.assertIn("不要重复执行", result.message)
+                    self.assertEqual(result.layers, ("f01", "1.txt")[:confirmed])
+                    self.assertEqual((result.changed, len(result.details)), (1, 1))
+                    self.assertEqual(client.command_names().count("tools_set"), sets)
+                    self.assertEqual(client.command_names().count("tools_tab_reset"), sets)
+                    self.assertEqual(client.units, "inch")
+
+
 class DrillResizeTests(unittest.TestCase):
     def test_plan_rounds_up_to_50_um_grid_and_detects_collisions(self):
         self.assertEqual(COMPENSATION_GRID_UM, 50)
@@ -526,6 +595,148 @@ class DrillResizeTests(unittest.TestCase):
 
 
 class DrillAnalysisTests(unittest.TestCase):
+    def _run_catalog(self, genesis, text):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)):
+            service = DrillAnalysisService(genesis)
+            with patch.object(service, "_category_catalog", return_value=text):
+                result = service.run(DrillAnalysisRequest("JobX", "edit"))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertIn("chklist_res_close", genesis.command_names())
+            return result
+
+    def test_missing_or_corrupt_spacing_catalog_is_not_zero(self):
+        for catalog in (
+            "", ".checklist valor_analysis_brd_drill", "invalid report",
+            ".category 'npth2rout_p' 'NPTH to Rout %' 5 0 0",
+            ".category 'via2via' 'Via to Via' BAD 0 0",
+            ".category 'via2via' 'Via to Via' -1 0 0",
+            ".category 'via2via' 'Via to Via'",
+            ".category 'via2via' '' 0 0 0",
+        ):
+            with self.subTest(catalog=catalog):
+                genesis = FakeDrillGenesis()
+                result = self._run_catalog(genesis, catalog)
+                self.assertFalse(result.ok)
+                self.assertTrue(result.incomplete)
+                self.assertEqual(result.finding_count, 0)
+                self.assertTrue(result.notes)
+                self.assertNotIn("未检出", result.message)
+                self.assertNotIn("chklist_res_sel_category", genesis.command_names())
+
+    def test_explicit_zero_is_complete_even_with_unrelated_categories(self):
+        genesis = FakeDrillGenesis()
+        result = self._run_catalog(genesis, (
+            '.category "via2via" "Via to Via" 0 0 0\n'
+            ".category 'npth2rout_p' 'NPTH to Rout %' 3 0 0\n"
+            ".category 'unrelated' 'Other' BAD 0 0"
+        ))
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(result.incomplete)
+        self.assertIn("未检出", result.message)
+        self.assertNotIn("chklist_res_sel_category", genesis.command_names())
+
+    def test_damaged_target_never_promotes_other_category_to_global_minimum(self):
+        for damaged in (
+            ".category 'via2via' 'Via to Via' BAD 0 0",
+            ".category 'via2via' 'Via to Via' 1.2 0",
+            ".category 'via2via' 'Via to Via'",
+            ".category 'via2via' 'Via to Via' 0 -1",
+            ".category 'via2via' 'Via to Via' 0 ２",
+            ".category 'via2via' 'Via to Via\" 0 0",
+            ".category 'via2via' 'Via to Via' 0 0\n.category 'via2via' 'Via to Via' 1 0",
+        ):
+            with self.subTest(damaged=damaged):
+                genesis = FakeDrillGenesis()
+                genesis.categories = {"pth2pth": ("PTH to PTH", 1), "via2via": ("Via to Via", 1)}
+                genesis.snapshots[("pth2pth", 1)] = ("f01", 10, 20, 300)
+                genesis.snapshots[("via2via", 1)] = ("f01", 20, 30, 100)
+                result = self._run_catalog(genesis, damaged + "\n.category 'pth2pth' 'PTH to PTH' 0 1")
+                self.assertFalse(result.ok)
+                self.assertTrue(result.incomplete)
+                self.assertEqual((result.finding_count, result.min_distance_um), (1, 300))
+                self.assertIn("via2via", "\n".join(result.notes))
+                self.assertIn("局部参考", result.message)
+                self.assertEqual(genesis.command_names().count("chklist_res_sel_category"), 1)
+
+    def test_interrupted_snapshot_preserves_only_confirmed_readings(self):
+        genesis = FakeDrillGenesis()
+        genesis.categories = {"via2via": ("Via to Via", 3)}
+        genesis.snapshots[("via2via", 1)] = ("f01", 1, 2, 254)
+        genesis.snapshot_raise_on = ("via2via", 2)
+        result = self._run_catalog(genesis, ".category 'via2via' 'Via to Via' 3 0 0")
+        self.assertFalse(result.ok)
+        self.assertTrue(result.incomplete)
+        self.assertEqual((result.finding_count, result.min_distance_um), (1, 254))
+        self.assertIn("snapshot exploded", result.message)
+        self.assertIn("局部参考", result.message)
+        self.assertEqual(genesis.command_names().count("chklist_res_snapshot"), 2)
+
+    def test_failed_open_does_not_clean_unowned_layers_or_close_checklist(self):
+        genesis = FakeDrillGenesis()
+
+        def fail_open(job, step):
+            genesis.layers.append(LayerMeta("user_new_signal", "board", "signal", "top"))
+            raise RuntimeError("open_step failed")
+
+        with patch.object(genesis, "open_step", fail_open), patch.object(da, "PROBE_DIR", ROOT):
+            result = DrillAnalysisService(genesis).run(DrillAnalysisRequest("JobX", "edit"))
+        self.assertFalse(result.ok)
+        self.assertEqual(genesis.deleted, [])
+        self.assertNotIn("chklist_res_close", genesis.command_names())
+        self.assertNotIn("chklist_close", genesis.command_names())
+
+    def test_only_fresh_checklist_layers_with_known_names_and_types_are_removed(self):
+        genesis = FakeDrillGenesis()
+        genesis.layers.append(LayerMeta("1.txt+++", "board", "misc", "none"))
+        genesis.temp_layers = ("f01+++", "user_new_signal", "other+++")
+        service = DrillAnalysisService(genesis)
+
+        def catalog(stamp):
+            genesis.layers.append(LayerMeta("xytd+++", "board", "misc", "none"))
+            return ".category 'via2via' 'Via to Via' 0 0 0"
+
+        with patch.object(service, "_category_catalog", catalog), patch.object(da, "PROBE_DIR", ROOT):
+            result = service.run(DrillAnalysisRequest("JobX", "edit"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(genesis.deleted, ["f01+++"])
+
+    def test_checklist_name_alone_does_not_authorize_signal_layer_cleanup(self):
+        genesis = FakeDrillGenesis()
+        com = genesis.com
+
+        def insert_signal(command, **params):
+            if command == "chklist_run":
+                genesis.layers.append(LayerMeta("f01+++", "board", "signal", "top"))
+            return com(command, **params)
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)), \
+                patch.object(genesis, "com", insert_signal):
+            result = DrillAnalysisService(genesis).run(DrillAnalysisRequest("JobX", "edit"))
+        self.assertEqual(genesis.deleted, [])
+        self.assertIn("f01+++", "\n".join(result.notes))
+
+    def test_cleanup_keeps_changed_layer_and_skips_switched_editor(self):
+        for switched in (False, True):
+            genesis = FakeDrillGenesis()
+            genesis.temp_layers = ("f01+++",)
+            service = DrillAnalysisService(genesis)
+
+            def catalog(stamp):
+                if switched:
+                    genesis.get_active_context = lambda **kwargs: ("JobY", "edit")
+                else:
+                    genesis.layers[-1] = LayerMeta("f01+++", "board", "signal", "top")
+                return ".category 'via2via' 'Via to Via' 0 0 0"
+
+            with self.subTest(switched=switched), patch.object(service, "_category_catalog", catalog), \
+                    patch.object(da, "PROBE_DIR", ROOT):
+                result = service.run(DrillAnalysisRequest("JobX", "edit"))
+                self.assertEqual(genesis.deleted, [])
+                self.assertTrue(result.notes)
+                if switched:
+                    self.assertNotIn("chklist_close", genesis.command_names())
+                    self.assertFalse(result.ok)
+
     def test_categories_exclude_percentage_and_strict_snapshot_parsing(self):
         keys = [key for key, _ in DRILL_CATEGORIES]
         self.assertEqual(
@@ -659,12 +870,72 @@ class DrillWindowsUiTests(unittest.TestCase):
     def test_no_qmessagebox_or_hardcoded_white_in_drill_windows(self):
         for rel in (
             "src/xytd_cam/ui/drill_big_small_window.py",
+            "src/xytd_cam/ui/drill_widgets.py",
             "src/xytd_cam/ui/drill_resize_window.py",
             "src/xytd_cam/ui/drill_analysis_window.py",
         ):
             source = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("QMessageBox", source, rel)
             self.assertNotIn("#FFFFFF", source, rel)
+
+    def test_drill_layer_mouse_targets_separate_preview_from_selection(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.preview import _PreviewDrillResizeService, _PreviewSlotAddOneService
+        from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
+
+        for dialog, name, initial in (
+            (self._track(SlotAddOneWindow(_PreviewSlotAddOneService())), "pth", ("f01",)),
+            (self._track(DrillResizeWindow(_PreviewDrillResizeService())), "1.txt", ()),
+        ):
+            with self.subTest(window=type(dialog).__name__):
+                self.assertTrue(dialog.wait_for_idle())
+                row = dialog._rows[name]
+                self.assertEqual(dialog._selected_layers(), initial)
+                QTest.mouseClick(row, Qt.LeftButton)
+                self.assertTrue(dialog.wait_for_idle())
+                self.assertEqual(dialog._preview_layer, name)
+                self.assertTrue(row.is_previewing())
+                self.assertFalse(dialog._rows["f01"].is_previewing())
+                self.assertEqual(dialog._selected_layers(), initial)
+                QTest.mouseClick(row.check_box, Qt.RightButton)
+                self.assertFalse(row.is_checked())
+                QTest.mouseClick(row.check_box, Qt.LeftButton)
+                self.assertTrue(dialog.wait_for_idle())
+                self.assertEqual(dialog._selected_layers(), initial + (name,))
+                self.assertTrue(row.is_checked())
+                self.assertTrue(row.check_box.is_checked())
+                QTest.mouseClick(dialog._rows["f01"], Qt.LeftButton)
+                self.assertTrue(dialog.wait_for_idle())
+                self.assertFalse(row.is_previewing())
+                self.assertEqual(dialog._selected_layers(), initial + (name,))
+
+    def test_drill_layer_badges_and_enablement_survive_busy_state(self):
+        from xytd_cam.ui.contracts import SlotLayerInfo
+        from xytd_cam.ui.drill_resize_window import _ResizeLayerRow
+        from xytd_cam.ui.slot_add_one_window import _SlotLayerRow
+        from xytd_cam.ui.window_utils import ensure_qt_app
+
+        app = ensure_qt_app()
+        slot = self._track(_SlotLayerRow(SlotLayerInfo("pth", 2, 0), False, False, None, None))
+        info = DrillResizeLayerInfo("pth", 2, 2)
+        resize = self._track(_ResizeLayerRow(info, 0, 2, False, False, False, None, None))
+        for row in (slot, resize):
+            row.setEnabled(False)
+            self.assertFalse(row.check_box.isEnabled())
+            row.setEnabled(True)
+        self.assertEqual(slot.slot_badge.text(), "无槽孔刀")
+        self.assertTrue(slot.check_box.isEnabled())
+        self.assertEqual(resize.need_badge.text(), "无需补偿")
+        self.assertFalse(resize.check_box.isEnabled())
+        resize.set_metrics(info, 1, 2, unread=True)
+        self.assertEqual(resize.need_badge.text(), "读取失败")
+        self.assertFalse(resize.check_box.isEnabled())
+        resize.set_metrics(info, 1, 2)
+        self.assertEqual(resize.need_badge.text(), "需补偿 1")
+        self.assertTrue(resize.check_box.isEnabled())
+        app.processEvents()
 
     def test_drill_big_small_window_handles_success_and_partial_failure(self):
         from xytd_cam.ui.drill_big_small_window import DrillBigSmallWindow
@@ -692,6 +963,49 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(fail_win.result_badge.property("badge"), "danger")
         self.assertFalse(fail_win.alert_banner.isHidden())
         self.assertEqual(fail_win.max_value_label.text(), "—")
+
+    def test_resize_index_reuses_context_and_preserves_matrix_and_numeric_order(self):
+        from xytd_cam.ui import drill_resize_window as resize
+
+        layers = (DrillResizeLayerInfo("b", 3, 3), DrillResizeLayerInfo("a", 1, 1))
+        tools = tuple(SlotTool(n, "hole", 200, size) for n, size in ((25, 201), (9, 200), (3, 245)))
+        context = DrillResizeContext("J", "edit", ("edit",), layers, (("a", tools[:1]), ("b", tools)))
+        win = self._track(resize.DrillResizeWindow(object(), context))
+        win._select_all()
+        with patch.object(resize, "_need_numbers", wraps=resize._need_numbers) as scan:
+            for _ in range(3):
+                win._refresh_summary()
+                self.assertEqual(win._picked_picks(), (DrillResizePick("b", 3), DrillResizePick("b", 25),
+                                                       DrillResizePick("a", 25)))
+            self.assertEqual(scan.call_count, 0)
+        win._display_context(DrillResizeContext("J", "edit", ("edit",), layers,
+                                               (("b", tools[1:2]), ("a", ()))))
+        win._select_all()
+        self.assertEqual(win._picked_picks(), ())
+        self.assertFalse(win.btn_ok.isEnabled())
+        self.assertFalse(win._is_unread("a"))
+        self.assertEqual(win._tools_of("b"), tools[1:2])
+
+    def test_resize_retry_updates_only_the_recovered_table_and_does_not_read_again(self):
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.preview import _PreviewDrillResizeService
+
+        service = _PreviewDrillResizeService()
+        ctx = service.load_context()
+        partial = DrillResizeContext(ctx.job, ctx.step, ctx.steps, ctx.layers,
+                                     ctx.tools_by_layer[:1], unread_layers=("1.txt",))
+        win = self._track(DrillResizeWindow(service, partial))
+        self.assertTrue(win._is_unread("1.txt"))
+        with patch.object(service, "load_tools", wraps=service.load_tools) as rpc:
+            win._on_preview_layer("1.txt")
+            self.assertTrue(win.wait_for_idle())
+            self.assertFalse(win._is_unread("1.txt"))
+            self.assertEqual(win._need_numbers("1.txt"), (1,))
+            win._on_preview_layer("f01")
+            self.assertEqual(win._need_numbers("f01"), (1, 3))
+            win._on_preview_layer("1.txt")
+            self.assertTrue(win.wait_for_idle())
+            rpc.assert_called_once_with(ctx.job, ctx.step, "1.txt")
 
     def test_drill_resize_window_inline_confirm_failure_lock_and_step_reset(self):
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
@@ -725,6 +1039,9 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win._needs_refresh)
         self.assertEqual(win.feedback_banner.level, "success")
         self.assertEqual(len(win._picked_picks()), 0)
+        self.assertEqual(win._need_numbers("f01"), ())
+        self.assertEqual(win._need_numbers("1.txt"), ())
+        self.assertEqual([tool.drill_size_um for tool in win._tools_of("f01")], [250, 2000, 300])
         win.on_theme_changed("dark")
 
         # 写入失败后必须锁定按钮与勾选，直到用户点击刷新解锁
@@ -759,6 +1076,19 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(lock_win._needs_refresh)
         self.assertEqual(len(lock_win._picked), 0)
 
+        # TypeError 也可能在写入之后抛出，禁止去掉预览快照再次写入。
+        with patch.object(fail_svc, "apply", side_effect=TypeError("写入后异常")) as apply:
+            lock_win._select_all()
+            lock_win._on_apply()
+            lock_win._on_apply()
+            self.assertTrue(lock_win.wait_for_idle())
+            apply.assert_called_once()
+            self.assertIn("preview", apply.call_args.kwargs)
+            self.assertTrue(lock_win._needs_refresh)
+            self.assertFalse(lock_win.btn_ok.isEnabled())
+        lock_win._on_refresh()
+        self.assertTrue(lock_win.wait_for_idle())
+
         # 切 Step 清空 _picked
         lock_win._select_all()
         self.assertEqual(len(lock_win._picked), 1)
@@ -789,6 +1119,39 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertFalse(win.alert_banner.isHidden())
         self.assertEqual(win.distance_value_label.text(), "0.260")
         win.on_theme_changed("dark")
+
+    def test_drill_window_replaces_stale_distance_after_catalog_damage_and_recovers(self):
+        from xytd_cam.ui.drill_analysis_window import DrillAnalysisWindow
+
+        genesis = FakeDrillGenesis()
+        genesis.categories = {"via2via": ("Via to Via", 1)}
+        genesis.snapshots[("via2via", 1)] = ("f01", 1, 2, 180)
+        context = DrillAnalysisContext("JobX", "edit", ("edit",), ("f01",))
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)):
+            win = self._track(DrillAnalysisWindow(DrillAnalysisService(genesis), context))
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(win.distance_value_label.text(), "0.180")
+            genesis.categories["via2via"] = ("Via to Via", "BAD")
+            win._on_run()
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(win.result_badge.text(), "结果不完整")
+            self.assertEqual(win.distance_value_label.text(), "—")
+            self.assertEqual(win.alert_banner.level, "warn")
+            self.assertIn("via2via", win.alert_banner.label.text())
+            genesis.categories["pth2pth"] = ("PTH to PTH", 1)
+            genesis.snapshots[("pth2pth", 1)] = ("f01", 3, 4, 300)
+            win._on_run()
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(win.distance_value_label.text(), "0.300")
+            self.assertIn("局部参考", win.distance_detail_label.text())
+            self.assertEqual(win.result_badge.property("badge"), "warn")
+            genesis.categories = {"via2via": ("Via to Via", 0)}
+            win._on_run()
+            self.assertTrue(win.wait_for_idle())
+            self.assertEqual(win.result_badge.text(), "未检出")
+            self.assertEqual(win.distance_value_label.text(), "—")
+            self.assertTrue(win.alert_banner.isHidden())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
 if __name__ == "__main__":

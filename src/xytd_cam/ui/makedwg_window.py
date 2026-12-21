@@ -589,9 +589,6 @@ class MakeDwgWindow(BaseToolDialog):
         else:
             self._on_confirm()
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _load_context(self) -> MakeDwgContext:
         if self._progress:
             return self._service.load_context(resume_keys=tuple(self._progress))

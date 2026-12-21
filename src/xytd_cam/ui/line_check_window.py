@@ -42,6 +42,7 @@ from .contracts import (
     LineCheckLocateResult,
     LineCheckRequest,
     LineCheckResult,
+    line_check_level,
 )
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app
@@ -245,9 +246,10 @@ class LineCheckWindow(BaseToolDialog):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.viewport().setStyleSheet("background: transparent;")
         body = QWidget()
         scroll.setWidget(body)
+        # setWidget 会开启背景填充。只让内容容器透出卡片底色，避免透明样式传到下拉弹窗。
+        body.setAutoFillBackground(False)
         layout.addWidget(scroll, 1)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -307,6 +309,7 @@ class LineCheckWindow(BaseToolDialog):
             minimum = QLabel("—", body)
             minimum.setProperty("role", "mono")
             count = QLabel("—", body)
+            count.setProperty("role", "mono")
             locate = self._action("定位", body)
             locate.clicked.connect(lambda _, category=key: self._locate_category(category))
             locate.setEnabled(False)
@@ -571,9 +574,6 @@ class LineCheckWindow(BaseToolDialog):
 
     # ---------- 状态 ----------
 
-    def _current_step(self) -> str:
-        return self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-
     def _invalidate_results(self):
         self._cached_results_target = None
         self._located = False
@@ -716,12 +716,12 @@ class LineCheckWindow(BaseToolDialog):
 
     def _set_alert(self, level: str, text: str) -> None:
         self.alert_banner.setToolTip("")
-        self._alert_level = level if text else ""
         self._alert_text = text.strip()
-        self.alert_banner.set_banner(
-            "danger" if self._alert_level == "danger" else "warn",
-            f"⚠ {self._alert_text}" if self._alert_text else "",
-        )
+        if level not in ("info", "success", "warn", "danger"):
+            level = "warn"
+        self._alert_level = level if self._alert_text else ""
+        prefix = "⚠ " if self._alert_level in ("warn", "danger") else ""
+        self.alert_banner.set_banner(level, prefix + self._alert_text)
 
     def _sync_context_alert(self) -> None:
         selected = self._selected_layers()
@@ -782,17 +782,11 @@ class LineCheckWindow(BaseToolDialog):
 
         self._set_findings(result)
         if result.states:
-            if {"制程异常", "网络短路", "检查不完整"}.intersection(result.states):
-                level = "danger"
-            elif "待复核" in result.states:
-                level = "warn"
-            elif result.states == ("检查通过",):
-                level = "success"
-            elif "同网提示" in result.states:
-                level = "info"
-            else:
-                level = "warn"
-            state = " · ".join(result.states)
+            states = result.states
+            if "short" in self._groups and "网络短路" not in states:
+                states = (*states, "网络短路")
+            level = line_check_level(states)
+            state = " · ".join(states)
             limits = []
             for kind, title in (("limit", "异网"), ("same_limit", "同网提示")):
                 amount = sum(item.count for item in self._groups.get(kind, ()))
@@ -800,9 +794,6 @@ class LineCheckWindow(BaseToolDialog):
                     limits.append(f"{title} {amount} 处")
             if limits:
                 state += "   低于 0.040 mm  " + "、".join(limits)
-            if "short" in self._groups and "网络短路" not in state:
-                state += " · 网络短路"
-                level = "danger"
             messages = [n for n in result.notes if "Profile" in n]
             if "检查不完整" in result.states:
                 reason = next(iter(result.notes), result.warning_banner)

@@ -8,7 +8,7 @@ import math
 import re
 from time import perf_counter
 
-from .line_geometry import (Finding, TOL, aperture, build_layer, profile_polygon,
+from .line_geometry import (TOL, aperture, build_layer, profile_polygon,
                             symbol_outline, _pad_angle, _rows, _xy)
 from shapely.affinity import rotate
 from shapely.errors import ShapelyError
@@ -18,8 +18,8 @@ from shapely.ops import linemerge, nearest_points
 from .line_width import analyze_width
 from .line_spacing import SlotVia, analyze_spacing
 from .origin_operations import OriginOperationsService
-from .slot_add_one import parse_tool_rows
-from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding
+from .drill_table import parse_tool_rows
+from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
 logger = logging.getLogger(__name__)
 LIMIT = 0.040
@@ -453,7 +453,8 @@ class Inspection:
 
         spacing, sc, sp = minimum("spacing")
         width, wc, wp = minimum("width")
-        banner = " · ".join(states)
+        final_states = tuple(states)
+        banner = " · ".join(final_states)
         if self.empty:
             self.notes.append("空层：" + "、".join(self.empty))
         notes = tuple(dict.fromkeys(self.errors + self.notes))
@@ -467,6 +468,4 @@ class Inspection:
                                raw_text=raw, notes=notes, message="\n".join(message),
                                spacing_place=sp, width_place=wp, empty_layers=tuple(self.empty), no_trace_layers=no_trace,
                                spacing_threshold_mm=threshold, warning_banner=banner,
-                               warning_level="danger" if self.errors or "制程异常" in states else
-                               "warn" if "待复核" in states else
-                               "info" if "同网提示" in states else "", findings=tuple(findings), states=tuple(states))
+                               warning_level=line_check_level(final_states), findings=tuple(findings), states=final_states)
