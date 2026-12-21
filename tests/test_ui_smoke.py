@@ -251,6 +251,29 @@ class UiSmokeTests(unittest.TestCase):
                 request = service.run.call_args.args[0]
                 self.assertEqual((request.x_scale, request.y_scale), (x, y))
 
+    def test_drill_five_digit_input_preview_and_request(self):
+        from PyQt5.QtTest import QTest
+
+        service = _PreviewOutputDrlService()
+        service.run = mock.Mock(wraps=service.run)
+        dlg = self._track(OutputDrlWindow(service))
+        dlg.dir_card.path_input.setText(self._export_state_dir.name)
+        dlg._toggle_select("f01")
+        for spin, value in ((dlg.x_scale_spin, 1.00001), (dlg.y_scale_spin, 1.0003)):
+            self.assertEqual(spin.decimals(), 5)
+            self.assertEqual(spin.singleStep(), 0.00001)
+            spin.selectAll()
+            QTest.keyClicks(spin, spin.locale().toString(value, "f", 5))
+        self.assertEqual(dlg.preview_label.text(), "4S43456A0 F01 X+0.1Y+3.0.DRL")
+        dlg._on_export()
+        self.assertTrue(dlg.wait_for_idle())
+        request = service.run.call_args.args[0]
+        self.assertEqual((request.x_scale, request.y_scale), (1.00001, 1.0003))
+        dlg.x_scale_spin.stepDown()
+        dlg.y_scale_spin.setValue(1.0)
+        dlg.y_scale_spin.stepDown()
+        self.assertEqual(dlg.preview_label.text(), "4S43456A0 F01 X+0.0Y-0.1.DRL")
+
     def test_drl_filters_drill_only_and_dxf_mirrors_bottom_by_default(self):
         drl = self._track(OutputDrlWindow(_PreviewOutputDrlService()))
         self.assertTrue(all(layer.layer_type.lower() == "drill" for layer in drl.dialog._layers))
@@ -971,6 +994,50 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(dlg._selected_layers(), ())
         self.assertFalse(dlg.btn_ok.isEnabled())
         self.assertIn("没有 shape=slot", dlg.status_label.text())
+
+    def test_slot_preview_sparse_numbers_and_dimensions_fit_after_resize(self):
+        self.addCleanup(set_active_theme, get_active_theme())
+        tools = (SlotTool(1, "hole", 250, 250), SlotTool(26, "slot", 1000, 1000, 1002),
+                 SlotTool(1191, "slot", 1270, 1270, 1272))
+        context = SlotAddOneContext("JobX", "edit", ("edit",), (SlotLayerInfo("f01", 3, 2),),
+                                    ("f01",), tools_by_layer=(("f01", tools),))
+        dlg = self._track(SlotAddOneWindow(mock.Mock(), context)).dialog
+        dlg.show()
+        for theme, scale in (("light", 1.0), ("dark", 1.25)):
+            set_active_theme(theme)
+            dlg.setStyleSheet(build_app_stylesheet(scale=scale, theme=theme))
+            dlg.on_theme_changed(theme)
+            for width in (660, 1720, 660):
+                with self.subTest(theme=theme, width=width):
+                    dlg.resize(width, dlg.height())
+                    self._app.processEvents()
+                    view = dlg.preview_list
+                    self._app.processEvents()
+                    self.assertEqual(dlg.width(), width)
+                    self.assertEqual(view.count(), len(tools))
+                    positions = set()
+                    for index, tool in enumerate(tools):
+                        row = view.itemWidget(view.item(index))
+                        self.assertLessEqual(row.width(), view.viewport().width())
+                        labels = {label.text(): label for label in row.findChildren(type(dlg.preview_badge))}
+                        positions.add((labels[tool.shape].x(), labels[tool.shape].width()))
+                        self.assertIn(f"#{tool.number}", labels)
+                        prefix = f"finish {tool.finish_size_um} / " if tool.changed else ""
+                        self.assertIn(f"{prefix}drill {tool.drill_size_um} µm", labels)
+                        if tool.changed:
+                            self.assertIn(f"→ {tool.new_drill_size_um} µm", labels)
+                        for text, label in labels.items():
+                            self.assertTrue(row.rect().contains(label.geometry()), text)
+                            self.assertFalse(any(label.geometry().intersects(other.geometry())
+                                                 for other in labels.values() if other is not label), text)
+                            if label.wordWrap():
+                                self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), text)
+                            else:
+                                self.assertGreaterEqual(label.width(), label.sizeHint().width(), text)
+                        if width == 1720:
+                            self.assertFalse(any(label.wordWrap() for label in labels.values()))
+                    self.assertEqual(len(positions), 1)
+                    self.assertEqual(dlg._selected_layers(), ("f01",))
 
     @staticmethod
     def _slot_readback_context(drill, *, job="JobX", step="edit", layer="f01"):

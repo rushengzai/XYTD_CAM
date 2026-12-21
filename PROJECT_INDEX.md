@@ -1,0 +1,24 @@
+# XYTD_CAM 项目索引
+
+XYTD_CAM 为 Genesis 2000 提供 CAM 工作台、独立执行器、安装器和需求采集器。按任务选一行进入，入口或职责改变时更新本页。
+
+| 任务 | 从哪里开始 | 什么时候更新 |
+| --- | --- | --- |
+| 确认开发边界、读写规则和验证要求 | [AGENTS.md](AGENTS.md) | 长期规则变化 |
+| 安装、使用、查工具名称和版本 | [README](README.md) · [工具清单](README.md#工具清单) | 能力、用法或版本变化 |
+| 接续未完成的工作 | [NOW](docs/context/NOW.md) | 目标、进度、阻塞或下一步变化 |
+| 找进程、源码、版本定义、配置和安装位置 | [MAP](docs/context/MAP.md) | 目录或对应关系变化 |
+| 测试、构建、预览、部署和排障 | [RUNBOOK](docs/context/RUNBOOK.md) · [实机冒烟](specs/release_checklist.md) | 操作流程或验收标准变化 |
+| 查版本策略、架构选择及原因 | [DECISIONS](docs/context/DECISIONS.md) | 决策得到确认或被替代 |
+| 查验证缺口、异常料号和保护措施 | [RISKS](docs/context/RISKS.md) | 证据、风险或处置状态变化 |
+| 追溯版本变更或历史测量 | [历史索引](docs/context/history/README.md) | 归档有追溯价值的记录 |
+
+## 按工作内容定位
+
+| 工作内容 | 入口和检索方式 |
+| --- | --- |
+| 工艺行为 | 从工具清单的规格或实现列进入，按 `tool_id` 查 [服务](src/xytd_cam/modules/) 和 [测试](tests/)。多模块共用的输出分拣见 [export_sorter](specs/export_sorter.md)。 |
+| 原稿处理 | [几何与外形](src/xytd_cam/modules/origin_geometry.py) · [焊盘与图层操作](src/xytd_cam/modules/origin_operations.py) · [线宽线距](specs/line_check.md) |
+| 窗体与侧栏 | [设计规范](design.md) · [工具注册](src/xytd_cam/modules/dock.py) · [侧栏窗口](src/xytd_cam/ui/dock_window.py) |
+| 宿主通信 | [调用链](docs/context/MAP.md#调用链) · [Genesis 指令索引](genesis_kb/INDEX.md)（按命令名或模块搜索） |
+| 发布检查异常 | 按检查名查 [门禁实现](scripts/check_release.py) 和 [回归测试](tests/test_check_release.py) |

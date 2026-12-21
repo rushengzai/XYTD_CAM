@@ -137,13 +137,20 @@ def genesis_staging_dir(target_dir: Path, *, auto_sort: bool) -> Iterator[Tuple[
         yield target_dir, False
         return
 
+    with genesis_export_tempdir() as directory:
+        yield directory, True
+
+
+@contextmanager
+def genesis_export_tempdir() -> Iterator[Path]:
+    """每批独立的 Genesis 导出目录。是否使用它与后续分拣规则分开决定。"""
     temp = os.getenv("TEMP")
     root = Path(temp).absolute() if temp else Path("C:/tmp")
     if not _genesis_safe_path(root):
         root = Path("C:/tmp")
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="xytd_export_", dir=root) as directory:
-        yield Path(directory), True
+        yield Path(directory)
 
 
 def snapshot_export_files(directory: Path, extension: str) -> Dict[str, Tuple[int, int]]:
@@ -212,6 +219,15 @@ def _strip_laser_prefix(name: str, job: str) -> str:
     return name[prefix.end():] if prefix else name[name.lower().index("gko-"):]
 
 
+def sorted_drl_path(version_root: Path, name: str, *, scaled: Optional[bool]) -> Path:
+    """已按料号排除钢网后，预检与正式分拣共用同一套涨缩判定。"""
+    stem = Path(name).stem
+    directory = version_root / "DRL"
+    if not (scaled is True or "+" in stem or _DRL_SHRINK.search(stem)):
+        directory /= "一比一"
+    return directory / name
+
+
 def sort_exported_files(
     files: Sequence[Path], *, job: str, selected_dir: Path, kind: str, auto_sort: bool,
     drl_is_scaled: Optional[bool] = None,
@@ -240,8 +256,7 @@ def sort_exported_files(
         elif kind == "tgz":
             target = root / "CAM" / path.name
         elif kind == "drl":
-            scaled = drl_is_scaled is True or "+" in path.stem or _DRL_SHRINK.search(path.stem)
-            target = (root / "DRL" if scaled else root / "DRL" / "一比一") / path.name
+            target = sorted_drl_path(root, path.name, scaled=drl_is_scaled)
         elif kind == "dxf":
             target = jg / dxf_names[path.name]
         else:

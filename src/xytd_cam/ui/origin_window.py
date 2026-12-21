@@ -129,7 +129,10 @@ class OriginWindow(BaseToolDialog):
     def _build_geometry(self, row):
         card, layout = _card(self.body)
         row.addWidget(card, 6)
-        heading = _heading("轮廓预览", "按真实坐标等比显示，尺寸为叠加范围。实线为外形，虚线为已有 Profile。")
+        hint = "按真实坐标等比显示，尺寸为叠加范围。实线为外形，虚线为已有 Profile。"
+        if self.action in ("prepare_origin", "zero_point"):
+            hint += "\n归零时，十字标记外框最低处的最左点。该点左侧的图形归零后 X 为负值。"
+        heading = _heading("轮廓预览", hint)
         layout.addLayout(heading)
         legend = QHBoxLayout()
         legend.addWidget(_label("━ 外形", badge="brand"))
@@ -160,7 +163,7 @@ class OriginWindow(BaseToolDialog):
                 layout.addWidget(toggle)
         else:
             text = {
-                "zero_point": "以闭合外框中心线的最小 X、Y 归零，同步移动全部图层和已有 Profile。",
+                "zero_point": "以闭合外框最底边的左端点归零，同步移动全部图层和已有 Profile，允许负 X。",
                 "tidy_outline": "外形线宽统一为 r1，检查缺口、孤立线及交叉。",
                 "build_profile": "只取外围闭合轮廓，保留内部镂空图形。",
             }[self.action]
@@ -413,12 +416,17 @@ class OriginWindow(BaseToolDialog):
 
     def _display(self, result):
         if self.diagram:
-            self.diagram.display(result.segments if result else (), result.old_segments if result else ())
-            self.old_legend.setVisible(bool(result and result.old_segments))
             zero = self.action == "zero_point" or "zero_point" in self._request().stages
+            anchor = None
+            if zero and result and result.segments and not result.issues:
+                anchor = ((0., 0.) if "zero_point" in result.completed else
+                          (-result.dx or 0., -result.dy or 0.))
+            self.diagram.display(result.segments if result else (), result.old_segments if result else (),
+                                 anchor=anchor)
+            self.old_legend.setVisible(bool(result and result.old_segments))
             # 窄窗只在两个坐标之间换行，轴名、读数与单位保持相邻。
             self.offset.setText(f"ΔX\u00a0{result.dx:+.6f}   ΔY\u00a0{result.dy:+.6f}\u00a0mm"
-                                if zero and result and result.segments and not result.issues else "")
+                                if anchor is not None else "")
             for stage, toggle in self._stages.items():
                 done = stage in self._completed
                 toggle.set_enabled(not done)

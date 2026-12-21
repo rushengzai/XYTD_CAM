@@ -24,7 +24,9 @@ from PyQt5.QtWidgets import (
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
 
-from xytd_cam.modules.output_drl import build_drill_filename as format_drill_filename
+from xytd_cam.modules.output_drl import (
+    DRILL_SCALE_DECIMALS, build_drill_filename as format_drill_filename, format_drill_scale,
+)
 
 from .base_dialog import (
     BaseToolDialog,
@@ -210,13 +212,14 @@ class OutputDrlWindow(BaseToolDialog):
 
         s_row = QHBoxLayout()
         s_row.setSpacing(SPACING.sm)
+        scale_step = 10 ** -DRILL_SCALE_DECIMALS
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
-        self.x_scale_spin = make_scale_spin(opt_card)
+        self.x_scale_spin = make_scale_spin(opt_card, decimals=DRILL_SCALE_DECIMALS, step=scale_step)
         self.x_scale_spin.valueChanged.connect(self._on_param_changed)
         sy_lbl = QLabel("Y 涨缩", opt_card)
         sy_lbl.setProperty("role", "secondary")
-        self.y_scale_spin = make_scale_spin(opt_card)
+        self.y_scale_spin = make_scale_spin(opt_card, decimals=DRILL_SCALE_DECIMALS, step=scale_step)
         self.y_scale_spin.valueChanged.connect(self._on_param_changed)
         s_row.addWidget(sx_lbl)
         s_row.addWidget(self.x_scale_spin, 1)
@@ -236,7 +239,7 @@ class OutputDrlWindow(BaseToolDialog):
             btn = QPushButton(label, opt_card)
             btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.setToolTip(f"{hint} · X {sx:.4f} / Y {sy:.4f}")
+            btn.setToolTip(f"{hint} · X {format_drill_scale(sx)} / Y {format_drill_scale(sy)}")
             btn.clicked.connect(lambda _checked, x=sx, y=sy: self._apply_preset(x, y))
             self._preset_btns.append(btn)
             preset_grid.addWidget(btn, index // 2, index % 2)
@@ -464,8 +467,8 @@ class OutputDrlWindow(BaseToolDialog):
             output_dir=output_dir,
             layers=selected,
             machine=machine,
-            x_scale=round(float(self.x_scale_spin.value()), 4),
-            y_scale=round(float(self.y_scale_spin.value()), 4),
+            x_scale=self.x_scale_spin.value(),
+            y_scale=self.y_scale_spin.value(),
             mirror=self.opt_mirror.is_checked(),
             angle=int(self.angle_combo.currentData() or 0),
             auto_sort=self.dir_card.auto_sort_enabled(),

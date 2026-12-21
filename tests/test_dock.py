@@ -22,7 +22,7 @@ class DockTests(unittest.TestCase):
     def test_all_core_tools_are_enabled(self):
         tools = self.service.list_tools()
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
-                         ['prepare_origin', 'zero_point', 'tidy_outline', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
+                         ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
                           "fengbian_2l", "fengbian_4l", "align_frame", "add_mark_smt", "endhole", "gold_area",
                           "slot_add_one", "delete_dup_hole", "line_check", "netlist_compare"])
@@ -88,7 +88,7 @@ class DockTests(unittest.TestCase):
             {group: [tool.name for tool in self.service.list_tools() if tool.group == group]
              for group in self.service.list_groups()},
             {
-                "原稿处理": ['一键整理原稿', '图形归零点', '整理外形', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
+                "原稿处理": ['一键整理原稿', '整理外形', '图形归零点', '建立 Profile', '线路焊盘转 PAD', '选择 PAD', '分析原稿线宽线距', '删除+++层', '拷贝单片'],
                 "单只处理": ["跑单体图", "批量拉边", "线宽线距检查", "网络对比"],
                 "钻孔处理": ["槽孔+2", "删除重孔"],
                 "SET处理": ["加 MARK/SMT"],

@@ -8,11 +8,12 @@ import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtCore import QEvent, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -270,6 +271,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self._rows: Dict[str, _SlotLayerRow] = {}
         self._preview_layer = ""
         self._preview_tools: Tuple[SlotTool, ...] = ()
+        self._preview_rows = []
         self._needs_refresh = False
 
         self._build_layout()
@@ -351,6 +353,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self.preview_list.setFocusPolicy(Qt.NoFocus)
         self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.preview_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.preview_list.viewport().installEventFilter(self)
         install_smooth_scroll(self.preview_list, step_px=38)
         layout.addWidget(self.preview_list, 1)
 
@@ -498,6 +501,7 @@ class SlotAddOneWindow(BaseToolDialog):
 
     def _render_preview(self, layer: str, tools: Tuple[SlotTool, ...]) -> None:
         self._preview_tools = tuple(tools)
+        self._preview_rows.clear()
         for idx in range(self.preview_list.count()):
             old_widget = self.preview_list.itemWidget(self.preview_list.item(idx))
             if old_widget is not None:
@@ -515,18 +519,19 @@ class SlotAddOneWindow(BaseToolDialog):
 
         for tool in tools:
             row_w = QFrame(self.preview_list)
-            rl = QHBoxLayout(row_w)
+            rl = QGridLayout(row_w)
             rl.setContentsMargins(SPACING.sm, 5, SPACING.sm, 5)
-            rl.setSpacing(SPACING.sm)
+            rl.setHorizontalSpacing(SPACING.sm)
+            rl.setVerticalSpacing(SPACING.xs)
+            rl.setColumnStretch(2, 1)
 
             num = QLabel(f"#{tool.number}", row_w)
             num.setProperty("role", "monoSmall")
-            num.setFixedWidth(30)
-            rl.addWidget(num)
+            rl.addWidget(num, 0, 0)
 
             shape = QLabel(tool.shape or "-", row_w)
             shape.setProperty("badge", "brand" if tool.shape == "slot" else "monoNeutral")
-            rl.addWidget(shape)
+            rl.addWidget(shape, 0, 1)
 
             if tool.shape == "slot":
                 size_text = f"finish {tool.finish_size_um} / drill {tool.drill_size_um} µm"
@@ -534,24 +539,61 @@ class SlotAddOneWindow(BaseToolDialog):
                 size_text = f"drill {tool.drill_size_um} µm"
             size = QLabel(size_text, row_w)
             size.setProperty("role", "mono")
-            rl.addWidget(size, 1)
+            rl.addWidget(size, 0, 2)
 
+            result = None
             if tool.changed:
-                arrow = QLabel(f"→ {tool.new_drill_size_um} µm", row_w)
-                arrow.setStyleSheet(
+                result = QLabel(f"→ {tool.new_drill_size_um} µm", row_w)
+                result.setStyleSheet(
                     f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', monospace; "
                     "font-weight: 700; background: transparent; border: none;"
                 )
-                rl.addWidget(arrow, 0, Qt.AlignVCenter)
             elif tool.shape == "slot":
-                skip = QLabel("无改动", row_w)
-                skip.setProperty("badge", "monoNeutral")
-                rl.addWidget(skip, 0, Qt.AlignVCenter)
+                result = QLabel("无改动", row_w)
+                result.setProperty("badge", "monoNeutral")
+            if result is not None:
+                rl.addWidget(result, 0, 3, Qt.AlignVCenter)
 
             item = QListWidgetItem(self.preview_list)
-            item.setSizeHint(QSize(0, row_w.sizeHint().height()))
-            self.preview_list.addItem(item)
             self.preview_list.setItemWidget(item, row_w)
+            self._preview_rows.append((item, rl, num, shape, size, result))
+        self._fit_preview_rows()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and watched is self.preview_list.viewport():
+            self._fit_preview_rows()
+            self.preview_list.scheduleDelayedItemsLayout()
+        return super().eventFilter(watched, event)
+
+    def _fit_preview_rows(self) -> None:
+        if not self._preview_rows:
+            return
+        # 原刀号可跳至四位以上。按当前字体统一列宽，窄栏把完整尺寸移至下一行。
+        width = self.preview_list.viewport().width()
+        number_width = max(30, max(num.sizeHint().width() for _, _, num, *_ in self._preview_rows))
+        shape_width = max(shape.sizeHint().width() for _, _, _, shape, *_ in self._preview_rows)
+        for item, grid, num, shape, size, result in self._preview_rows:
+            num.setFixedWidth(number_width)
+            shape.setFixedWidth(shape_width)
+            needed = number_width + shape_width + 2 * SPACING.sm + grid.horizontalSpacing()
+            if result is not None:
+                needed += grid.horizontalSpacing() + result.sizeHint().width()
+                if (width < needed) != (grid.itemAtPosition(0, 3) is None):
+                    grid.removeWidget(result)
+                    if width < needed:
+                        grid.addWidget(result, 2, 0, 1, 4, Qt.AlignRight)
+                    else:
+                        grid.addWidget(result, 0, 3, Qt.AlignVCenter)
+            narrow = width < needed + grid.horizontalSpacing() + size.fontMetrics().horizontalAdvance(size.text())
+            if size.wordWrap() != narrow:
+                grid.removeWidget(size)
+                size.setWordWrap(narrow)
+                if narrow:
+                    grid.addWidget(size, 1, 0, 1, 4)
+                else:
+                    grid.addWidget(size, 0, 2)
+            height = grid.heightForWidth(width) if narrow else grid.sizeHint().height()
+            item.setSizeHint(QSize(0, max(2 * SPACING.lg, height) + SPACING.xs))
 
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
@@ -579,6 +621,7 @@ class SlotAddOneWindow(BaseToolDialog):
         self._selected = set(context.default_layers)
         self._preview_layer = ""
         self._preview_tools = ()
+        self._preview_rows.clear()
         self._rebuild_layer_list()
         self.preview_list.clear()
         self._pick_initial_preview()

@@ -1,5 +1,25 @@
-# XYTD_CAM
+# XYTD_CAM 项目规则
 
-- Runtime: 64-bit Python 3.8 (`py -3.8`, `requirements.txt`).
-- Host boundary: never modify `C:\genesis\e105\`; keep repo and install paths ASCII without spaces; declare `wintypes.HWND` for Win32 `ctypes`.
-- Gate: `$env:PYTHONPATH="src"; py -3.8 -m unittest discover -s tests` and `py -3.8 scripts/check_release.py` (`--check-dist` on release).
+## 工程边界
+
+- 使用中文沟通。使用 64 位 Python 3.8（`py -3.8`），依赖见 [requirements.txt](requirements.txt)。
+- 禁止修改 `C:\genesis\e105\`。仓库和安装路径只用 ASCII 字符且不含空格。Win32 `ctypes` 调用显式声明 `wintypes.HWND`。
+- 修改界面前查阅 [design.md](design.md)，复用现有设计变量、组件和交互。工艺行为查对应 [规格](specs/)，保留接口、协议和已有用户改动。
+
+## 按需读取
+
+1. 接手时确认项目根目录、目标路径适用的规则和已有文档。按任务选择资料，需要定位时用 [项目索引](PROJECT_INDEX.md) 或限定范围搜索。索引和链接仅供选择，不逐项打开。
+2. 优先复用仍有效的已知信息。先定位标题、符号、关键词或配置项，再读命中片段及必要上下文。证据不足、冲突或需核对依赖时扩大范围，足够即停。不得为节省上下文跳过规则或割裂上下文。
+3. 仅在文件短且全部相关、需理解完整适用规则或任务明确要求整份审查时通读。不要连续分段遍历无关内容或扩展到整库。历史、日志、依赖、产物和数据按需查阅，不读取密钥或无关私人数据。
+
+## 定点维护
+
+1. 只读任务不改记录。任务允许且事实有实质变化时，按索引找到负责该信息的文件。已有等价位置优先沿用。修改前读目标段和必要上下文，局部编辑，不凭片段重写整份文件。
+2. 每类事实保留一个权威来源，其他位置用简短摘要和项目内相对链接。版本以 [tokens.py](src/xytd_cam/ui/tokens.py) 为准，README 保留门禁要求的产物名及工具版本表。冲突先核对来源，缺乏证据时标注“待核实”。
+3. 直接修订当前状态，值得追溯的过程归档并更新历史索引。不堆叠互相矛盾的快照，不抄录完整对话或操作流水。标题写明主题，记录核验日期、对象和范围，避免秘密及个人设备私有路径。
+4. 分开记录事实、计划、建议、已确认决策和待核实项。分别说明实现、测试、安装、实机验证、用户验收和发布授权。命令列出不代表执行成功，历史结果仅适用于当时范围，操作说明不授予执行权限。
+
+## 验证与交付
+
+- 在仓库根目录运行 `$env:PYTHONPATH="src"; py -3.8 -m unittest discover -s tests` 和 `py -3.8 scripts/check_release.py`。发版时加 `--check-dist`，按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
+- 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

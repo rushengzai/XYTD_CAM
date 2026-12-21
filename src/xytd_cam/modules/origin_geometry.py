@@ -12,7 +12,7 @@ from .origin_common import (
 )
 from .origin_translation import (LayerSnapshot, _profile_matches, _records, _TOL, profile_edges,
                                  revision, verify_translation)
-from .origin_contours import bounds, distinct, outer_profile, read_edges, segments
+from .origin_contours import bottom_left, distinct, outer_profile, read_edges, segments
 
 logger = logging.getLogger(__name__)
 _STAGES = ("tidy_outline", "zero_point", "build_profile")
@@ -28,23 +28,30 @@ def _same(a, b):
 
 
 def _offset(target):
-    x, y, _, _ = bounds(target)
-    return round(-x, 6), round(-y, 6)
+    x, y = bottom_left(target)
+    # 六位毫米平移后，端点、圆心和半径的舍入可能叠加，避免再次发出微移。
+    if max(abs(x), abs(y)) <= 0.0000025:
+        return 0., 0.
+    return round(-x * 1_000_000) / 1_000_000, round(-y * 1_000_000) / 1_000_000
 
 
 def _at_origin(target):
-    x, y, _, _ = bounds(target)
+    x, y = bottom_left(target)
     return max(abs(x), abs(y)) <= _TOL + 1e-12
 
 
-def _matches_frame(profile, target, stage=""):
-    """几何对比允许 Genesis 舍入，但不能把小于坐标容差的缺口当作闭合。"""
-    if not _profile_matches(profile, target, stage, logger):
-        return False
+def _closed_frame(profile, stage):
+    """小于坐标容差的缺口也不能当作闭合。"""
     frame, issues = outer_profile(profile)
     if issues and stage:
         logger.error("%s：%s，位置 %s", stage, issues[0][0], issues[0][1:])
-    return bool(frame and not issues)
+    return bool(frame and not issues and len(frame) == len(profile))
+
+
+def _matches_frame(profile, target, stage=""):
+    """只有 Genesis 生成的最终 Profile 允许接点微调。"""
+    return (_profile_matches(profile, target, stage, logger, final_frame=True)
+            and _closed_frame(profile, stage))
 
 
 def _is_tidy(text, edges):
@@ -323,12 +330,13 @@ class OriginGeometryService:
                     self.client.checked_com("add_line", xs=xs, ys=ys, xe=xe, ye=ye,
                                             polarity=polarity, symbol="r1", attributes="no")
 
-    def _apply_profile_layer(self, job, layer, edges, *, building=False):
+    def _apply_profile_layer(self, job, layer, edges, *, building=False, moving=False):
         self._active()
         layer_edges = profile_edges(self._features(layer))
         # 新建板框须完整闭合，移动或恢复旧 Profile 则原样校验其全部轮廓。
-        matches = _matches_frame if building else _profile_matches
-        if not matches(layer_edges, edges, f"Profile 层 {layer}"):
+        stage = f"Profile 层 {layer}"
+        if (not _profile_matches(layer_edges, edges, stage, logger)
+                or (building and not _closed_frame(layer_edges, stage))):
             raise RuntimeError("临时轮廓校验失败")
         with self.client.isolated_layer_scope(layer, work_layer=layer, errors=self.notes):
             self.client.checked_com("sel_reverse")
@@ -336,7 +344,10 @@ class OriginGeometryService:
                 raise RuntimeError("Profile 选中数量不一致")
             self._active()
             self.client.checked_com("sel_create_profile")
-        if not matches(self._profile(job), edges, f"{self.base} Profile 写后复核"):
+        actual = self._profile(job)
+        stage = f"{self.base} Profile 写后复核"
+        if not (_profile_matches(actual, edges, stage, logger, final_frame=building or moving)
+                and (not building or _closed_frame(actual, stage))):
             raise RuntimeError("Profile 写后复核不一致")
 
     def _set_profile(self, job, edges, *, source=None):
@@ -348,7 +359,7 @@ class OriginGeometryService:
                 self._copy(source, layer)
             else:
                 self._draw(layer, edges)
-            self._apply_profile_layer(job, layer, edges, building=bool(source))
+            self._apply_profile_layer(job, layer, edges, building=bool(source), moving=not source)
 
     def _replace_profile(self, job, old, new, source):
         if old:
@@ -481,12 +492,12 @@ class OriginGeometryService:
             expected_frame = tuple(e.shift(dx, dy) for e in plan.target)
             target, issues = outer_profile(outline, expected_frame, matches=_profile_matches)
             if issues or not target or not _at_origin(target):
-                raise RuntimeError("平移后未找到原点处的完整闭合外框")
+                raise RuntimeError("平移后未找到完整闭合外框，或其最低处左端点未归零")
             if plan.profile or building:
                 current = self._profile(r.job)
                 expected = tuple(e.shift(dx, dy) for e in plan.profile)
                 unchanged = _same(current, plan.profile)
-                if not unchanged and not _profile_matches(current, expected, "归零 Profile 复核"):
+                if not unchanged and not _profile_matches(current, expected, "归零 Profile 复核", final_frame=True):
                     raise RuntimeError("Profile 出现非预期变化")
                 if building:
                     # 一键处理直接写入归零后的真实外框；不先重建平移后的旧 Profile。

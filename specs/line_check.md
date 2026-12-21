@@ -1,6 +1,6 @@
 # 线宽线距检查与原稿分析
 
-2026-12-20 核对两入口的[检查服务](../src/xytd_cam/modules/line_check.py)、[结果界面](../src/xytd_cam/ui/line_check_window.py)、本地回归及两份 Genesis 副本。工具版本见[工具清单](../README.md)。覆盖范围、计时及尚需复核的项目见[实机核验记录](../docs/context/history/line_check_20261220.md)。
+2026-12-20 核对两入口的[检查服务](../src/xytd_cam/modules/line_check.py)、[结果界面](../src/xytd_cam/ui/line_check_window.py)、本地回归及两份 Genesis 副本。工具版本见[工具清单](../README.md#工具清单)。覆盖范围、计时及尚需复核的项目见[实机核验记录](../docs/context/history/line_check_20261220.md)。
 
 主卡显示勾选层的**最小有效线宽**和**正常异网络最小线距**。同网间距单列。已确认的同网、异网间距低于 `0.040 mm` 均超限，线宽不设此下限。即使主卡有正常线距，也需查看超限数量和检查状态。
 
@@ -38,7 +38,7 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 - `params` 保留外层括号，形如 `((pp_layer=…)…(pp_sm_spacing=No))`。少一层有 `58010` 风险。`pp_layer` 仅列勾选层，以分号分隔。`pp_tests` 沿用包括 `Spacing` 在内的十项检查。
 - 已建 Profile 时按其范围检查，明确未建立时使用 `area=global` 并提示整层检查。Profile 读取失败时提示检查不完整，整层几何结果仅供参考。
 - 首轮 `pp_spacing=254`（0.254 mm）。五类计数齐全且均为零、勾选层存在非空铜面时，尝试更新至 `508`（0.508 mm，20 mil）复测。更新参数以 `VOF` / `VON` 保护，Genesis 拒绝时保留首轮结果并提示。此阈值只控制 DFM 搜索。
-- [版本档案](../README.md#版本变更记录)的 V1.38 记载，`chklist_res_exp` 两次返回 `58001`，即使先打开结果窗口也失败，随后可能断管。当前走分类清单和快照。V1.56 另记录了 `pp_spacing` 超出 ERF 上限导致的 `58006`。
+- [版本档案](../docs/context/history/releases.md#版本变更记录)的 V1.38 记载，`chklist_res_exp` 两次返回 `58001`，即使先打开结果窗口也失败，随后可能断管。当前走分类清单和快照。V1.56 另记录了 `pp_spacing` 超出 ERF 上限导致的 `58006`。
 
 ## 3. 结果来源
 

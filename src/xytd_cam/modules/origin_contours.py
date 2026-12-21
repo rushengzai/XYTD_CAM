@@ -117,6 +117,14 @@ def bounds(edges):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def bottom_left(edges):
+    """闭合外框的实际最低点。同高取最左，圆弧包含弧内极值。"""
+    points = [p for edge in edges for p in edge.points(extremes=True)]
+    lowest = min(y for _, y in points)
+    # 只消除三角函数的浮点误差，不能用平移复核容差合并不同高度的板边。
+    return min(p for p in points if p[1] <= lowest + 1e-9)
+
+
 def segments(edges):
     for edge in edges:
         points = list(edge.points())

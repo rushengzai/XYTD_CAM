@@ -1,0 +1,51 @@
+# 项目结构与部署位置
+
+[项目索引](../../PROJECT_INDEX.md) · [开发和排障步骤](RUNBOOK.md)
+
+## 源码与入口
+
+| 对象 | 定位 |
+| --- | --- |
+| 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py) |
+| 工艺执行 | [app_runner.py](../../src/xytd_cam/app_runner.py) 分派请求。[modules](../../src/xytd_cam/modules/) 放业务服务，[core](../../src/xytd_cam/core/) 放宿主、通信和输出等共用逻辑。[ui/contracts.py](../../src/xytd_cam/ui/contracts.py) 定义交互数据。 |
+| 安装与采集 | [安装入口](../../src/xytd_cam/app_installer.py) → [安装服务](../../src/xytd_cam/modules/installer.py) · [采集入口](../../src/xytd_cam/app_recorder.py) → [日志采集与导出](../../src/xytd_cam/modules/recorder.py) |
+| 行为与验证 | [规格](../../specs/) 按功能组织。[tests](../../tests/) 按模块或场景组织。原稿几何、图层操作和界面分别查 `test_origin_geometry`、`test_origin_operations`、`test_origin_ui`。 |
+| 界面资源 | [assets](../../assets/) 提供标志和图标。[ui](../../src/xytd_cam/ui/) 放窗体、预览、公共组件和设计变量。 |
+| Genesis 参数 | [知识库索引](../../genesis_kb/INDEX.md) 由 [build_genesis_kb.mjs](../../scripts/build_genesis_kb.mjs) 生成。项目级导航维护在项目索引中。 |
+
+## 调用链
+
+```text
+F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
+  └─▶ Out-of-Process UI Host: XYTD_Dock.exe（常驻非模态 PyQt5 多窗体，永不挂在 Genesis 管道上）
+        └─▶ Claim-Check RPC: GenesisRpcBridge（进程内串行锁 + 纯 ASCII 临时 JSON 凭证 + Contract-First DTO）
+              └─▶ gateway.exe ──▶ COM script_run,name=<dir>/XYTD_Runner.exe,params=--rpc <req> <res>
+                    └─▶ Ephemeral Worker: XYTD_Runner.exe（PE Console，零 PyQt5）
+                          └─▶ Anti-Corruption Layer: GenesisClient（PipeTransport 原子执行 → 原子写回 JSON → 立即退出）
+```
+
+核心模式与代码映射：
+- **Out-of-Process Extension Host & Claim-Check RPC**（[rpc_bridge.py](../../src/xytd_cam/core/rpc_bridge.py) / [rpc_codec.py](../../src/xytd_cam/core/rpc_codec.py) / [app_runner.py](../../src/xytd_cam/app_runner.py)）：UI 进程与瞬态无头执行器物理分离，通过零 GUI 契约 [contracts.py](../../src/xytd_cam/ui/contracts.py) 与临时 JSON 凭证交换载荷，窗体停留期间 Genesis 零锁死。
+- **Anti-Corruption Layer & Event-Sourced Active Context**（[genesis_client.py](../../src/xytd_cam/core/genesis_client.py) / [base_dialog.py](../../src/xytd_cam/ui/base_dialog.py)）：统一屏蔽公制微米符号陷阱、矩阵层名语义错位与跨机器路径差异；通过重放 `log-genflex*` 操作日志重建当前活动 `(job, step)`，纠正 `display_get_conf` 旧 `group` 漂移。
+- **Scoped Isolation、Compensating Transaction & DAG Topological Invalidation**：写操作通过重置前导隔离全局选中集与 `affected_layer`（模拟 DSA 防 State Bleed），`try...finally` 配合矩阵差集执行临时层与单位补偿清理；导出与预处理前按 `.rotated_of`/`.flipped_of` 依赖图拓扑同步从属 Step。
+- **Fail-Closed Pre-Flight Gate & Staging-and-Commit**（[export_sorter.py](../../src/xytd_cam/core/export_sorter.py) / `output_*`）：GBR 前置网络对比、DRL 前置删重孔、缺层/选区越界一律故障闭锁零输出；资料经纯英文临时目录导出后校验搬运至中文目标路径。
+- **Strangler Fig Migration & Architectural Fitness Functions**（[recorder.py](../../src/xytd_cam/modules/recorder.py) / [check_release.py](../../scripts/check_release.py)）：以只读日志采集器产出 Trace Artifact 逐步替换遗留闭源外挂，用发版门禁脚本中的 AST 与 PE 字节级适应度函数持续守卫架构边界。
+- **统一双主题工作台 UI**（[design.md](../../design.md) / [tokens.py](../../src/xytd_cam/ui/tokens.py) / [liquid_theme.py](../../src/xytd_cam/ui/liquid_theme.py)）：浅色护眼松绿 + 深色暗夜松林令牌单源驱动，支持四阶段 `QPainterPath` 液体主题揭示切换。
+
+## 版本和产物
+
+[版本定义](../../src/xytd_cam/ui/tokens.py) 中的 `APP_VERSION` 对应 `dist/XYTD_CAM_Setup_<APP_VERSION>.exe`，`RECORDER_VERSION` 对应 `dist/XYTD_Recorder_<RECORDER_VERSION>.exe`。`MODULE_VERSIONS` 以工具 ID 为键，与 [工具清单](../../README.md#工具清单) 逐项对应。
+
+| 场景 | 位置与含义 |
+| --- | --- |
+| 源码运行 | [requirements.txt](../../requirements.txt) 锁定依赖。[线宽几何模块](../../src/xytd_cam/modules/line_geometry.py) 和 [打包脚本](../../scripts/build_installer.py) 支持仓库内的 `.line_deps/`。 |
+| 构建与正式安装 | `build/` 存放构建中间文件。`dist/XYTD_CAM_Suite/` 内为 Dock、Runner 和共享的 `_internal/`。安装器将套件部署到所选安装目录。 |
+| 正式快捷键 | Genesis 根目录下的 `sys/bindings` 和 `sys/scripts/xytd_dock.csh` 负责 F10。已有绑定的备份名为 `bindings.xytd.bak`，恢复逻辑见 [安装服务](../../src/xytd_cam/modules/installer.py)。 |
+| 开发态 | [dev_dock.cmd](../../scripts/dev_dock.cmd) 使用 `dist/XYTD_Runner/XYTD_Runner.exe` 和当前仓库的 `src/`。[F11 脚本](../../scripts/bind_dev_hotkey.py) 管理开发快捷键。 |
+
+## 配置与日志
+
+- **安装配置** 位于 `<安装目录>/install_config.json`，记录安装关联和 Step 命名预设。安装路径默认优先 `D:/XYTD_CAM`，无 D 盘时用 `C:/XYTD_CAM`。先核对目录用途，避免与源码仓库混用。
+- **Step 命名** [读取逻辑](../../src/xytd_cam/core/step_naming.py) 优先使用用户偏好的 `step_naming`，缺失或不可用时读取安装预设。偏好路径优先取 `XYTD_THEME_PREFS_PATH`，通常为 `%APPDATA%/XYTD_CAM/dock_prefs.json`，无 AppData 配置时回退到用户主目录下的 `.xytd_cam_dock.json`。
+- **应用日志** [logging_utils.py](../../src/xytd_cam/core/logging_utils.py) 优先取 `XYTD_LOG_DIR`，否则在可执行文件目录或源码仓库根目录的 `logs/` 下写入 `xytd_cam_YYYYMMDD.log`。独立开发 Runner 默认写到 `dist/XYTD_Runner/logs/`。
+- **Genesis 日志** [活动上下文](../../src/xytd_cam/core/genesis_client.py) 查找 `log-genflex*`，常见目录为 `C:/tmp`。采集器候选目录见 [recorder.py](../../src/xytd_cam/modules/recorder.py)。宿主日志位置示例为 `<Genesis 根目录>/logs/GFX.*`。

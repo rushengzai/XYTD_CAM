@@ -16,7 +16,8 @@
 3. **Genesis 纯英文中转策略 `genesis_staging_dir(target_dir: Path, *, auto_sort: bool)`**：
    - Genesis 2000 导出命令不支持中文路径、空格与逗号。
    - 当 `auto_sort=True` 或 `target_dir` 的 POSIX 路径含非 ASCII 字符、空格或逗号时，创建纯英文无空格临时目录（优先 `%TEMP%` 若为纯 ASCII 且无空格/逗号，否则回退 `C:/tmp`）；Genesis 导出至该临时目录后，由 Python 安全搬运至最终目标目录，并在 `finally` 清理临时目录。
-   - 当 `auto_sort=False` 且 `target_dir` 为纯英文无空格无逗号路径时，保持直出到 `target_dir`（零额外开销，100% 兼容原有单测）。
+   - 通用流程在 `auto_sort=False` 且 `target_dir` 为纯英文无空格无逗号路径时，保持直出到 `target_dir`。
+   - [钻带输出](output_drl.md)单独使用 `genesis_export_tempdir()` 隔离每一批，校验通过后按分拣开关确定正式目录，采用钻带专用的批量交付与恢复流程。
 4. **安全搬运原语**：
    - 复制至目标路径（自动建目录、同名覆盖）→ 校验源文件与目标文件字节长度一致 → 剪切模式删除临时源文件。
 5. **同料号目录记忆（跨 5 窗体共享）**：

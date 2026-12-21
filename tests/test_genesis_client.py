@@ -85,12 +85,95 @@ class GenesisTests(unittest.TestCase):
     def test_command_scope_preserves_first_error_when_restore_fails(self):
         self.transport.send_line.side_effect = [None, OSError("pipe")]
         notes = []
-        with self.assertRaisesRegex(RuntimeError, "original"):
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"), self.assertRaisesRegex(RuntimeError, "original"):
             with self.client.command_scope(notes):
                 with self.client.command_scope(notes):
                     raise RuntimeError("original")
         self.assertIn("VON", notes[0])
         self.assertFalse(self.client._command_scope_active)
+        self.assertTrue(self.client.communication_failed)
+
+    def test_short_vof_write_never_starts_scope_or_retries(self):
+        writer = Mock()
+        writer.write.return_value = 2
+        with patch.object(sys, "stdout", buffer=writer):
+            client = GenesisClient(PipeTransport())
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            with self.assertRaisesRegex(GenesisCommunicationError, "VOF.*未写入完整命令"):
+                with client.command_scope([]):
+                    self.fail("VOF 未写完不能执行后续命令")
+        self.assertTrue(client.communication_failed)
+        self.assertFalse(client._command_scope_active)
+        self.assertIn("f01_", client.delete_layers_quietly(("f01_",))[0])
+        writer.write.assert_called_once_with(b"@%#%@VOF \n")
+        writer.flush.assert_not_called()
+
+    def test_machine_rejection_then_flush_failure_stops_cleanup_and_keeps_first_error(self):
+        writer = Mock(wraps=io.BytesIO())
+        writer.flush.side_effect = [None, None, OSError(22, "Invalid argument"), None]
+        with patch.object(sys, "stdout", buffer=writer), patch.object(
+            sys, "stdin", buffer=io.BytesIO(b"402003\nFile does not exist\n")
+        ):
+            client = GenesisClient(PipeTransport())
+        notes = []
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            with self.assertRaisesRegex(RuntimeError, "ncd_set_machine.*402003.*File does not exist"):
+                with client.command_scope(notes), client.command_scope(notes):
+                    try:
+                        client.checked_com("ncd_set_machine", machine="lt_excellon")
+                    finally:
+                        with self.assertRaisesRegex(GenesisCommunicationError, "display_layer.*22"):
+                            client.checked_com("display_layer", name="f01")
+        self.assertTrue(client.communication_failed)
+        self.assertFalse(client._command_scope_active)
+        self.assertIn("VON", notes[0])
+        for operation in (client.vof, client.von, client.su_off, lambda: client.aux("set_group"),
+                          lambda: client.com("units"), lambda: client.pause("wait")):
+            with self.assertRaisesRegex(GenesisCommunicationError, "display_layer.*22"):
+                operation()
+        client.close()
+        self.assertEqual(writer.write.call_args_list, [
+            call(b"@%#%@VOF \n"), call(b"@%#%@COM ncd_set_machine,machine=lt_excellon\n"),
+            call(b"@%#%@COM display_layer,name=f01\n"),
+        ])
+        self.assertEqual(writer.flush.call_count, 3)
+
+    def test_eof_while_reading_answer_preserves_status_and_blocks_more_writes(self):
+        self.transport.recv_line.side_effect = ["402003", EOFError("unexpected EOF")]
+        self.transport.close.side_effect = OSError(22, "close failed")
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            with self.assertRaisesRegex(GenesisCommunicationError, "ncd_set_machine.*402003.*unexpected EOF"):
+                self.client.com("ncd_set_machine", machine="lt_excellon")
+            with self.assertRaisesRegex(GenesisCommunicationError, "ncd_set_machine.*402003"):
+                self.client.checked_com("work_layer", name="f01")
+            self.client.close()
+        self.transport.close.assert_called_once_with()
+        self.transport.send_line.assert_called_once_with("@%#%@COM ncd_set_machine,machine=lt_excellon")
+        self.assertTrue(self.client.communication_failed)
+
+    def test_delete_layers_disconnect_reports_remaining_layers_without_retry_or_von(self):
+        self.transport.recv_line.side_effect = ["0", "", EOFError("broken pipe")]
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            errors = self.client.delete_layers_quietly(("done", "failed", "untouched"))
+        self.assertIn("failed", errors[0])
+        self.assertIn("broken pipe", errors[0])
+        self.assertIn("untouched", " ".join(errors))
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@VOF "), call("@%#%@COM delete_layer,layer=done"),
+            call("@%#%@COM delete_layer,layer=failed"),
+        ])
+
+    def test_delete_layers_rejection_keeps_pipe_for_remaining_layers_and_restore(self):
+        self.transport.recv_line.side_effect = ["19", "cannot delete", "0", ""]
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            errors = self.client.delete_layers_quietly(("failed", "done"))
+        self.assertFalse(self.client.communication_failed)
+        self.assertEqual(len(errors), 1)
+        self.assertRegex(errors[0], "failed.*19.*cannot delete")
+        self.assertEqual(self.transport.send_line.call_args_list, [
+            call("@%#%@VOF "), call("@%#%@COM delete_layer,layer=failed"),
+            call("@%#%@COM delete_layer,layer=done"), call("@%#%@VON "),
+        ])
 
     def test_communication_failure_does_not_report_missing_editor(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
@@ -324,6 +407,29 @@ class GenesisTests(unittest.TestCase):
         ])
         self.assertEqual(len(logs.output), 3)
 
+    def test_strict_snapshot_failure_stops_before_affecting_layers(self):
+        commands = ["get_work_layer", "get_affect_layer", "get_disp_layers"]
+        for index, command in enumerate(commands):
+            with self.subTest(command=command), patch.object(
+                self.client, "com", side_effect=[("0", "")] * index + [("15", "no editor")],
+            ) as com:
+                with self.assertRaisesRegex(RuntimeError, f"{command}.*15.*no editor"):
+                    with self.client.isolated_layer_scope("f01", strict_snapshot=True):
+                        self.fail("快照不完整不能修改图层")
+                self.assertEqual(com.call_args_list, [call(name) for name in commands[:index + 1]])
+                self.transport.send_line.assert_not_called()
+
+    def test_strict_snapshot_accepts_empty_successful_queries_and_restores_work_layer(self):
+        replies = [("0", "gko"), ("0", ""), ("0", "gko gko")] + [("0", "")] * 4
+        with patch.object(self.client, "com", side_effect=replies) as com:
+            with self.client.preserve_editor_state(strict_snapshot=True):
+                pass
+        self.assertEqual(com.call_args_list, [
+            call("get_work_layer"), call("get_affect_layer"), call("get_disp_layers"),
+            call("affected_layer", affected="no", mode="all"), call("clear_layers"),
+            call("display_layer", number=1, name="gko", display="yes"), call("work_layer", name="gko"),
+        ])
+
     def test_get_editor_layer_state_degrades_only_the_failed_query(self):
         for exc in (GenesisCommunicationError("断管"), RuntimeError("未打开编辑器"), OSError("读失败")):
             with self.subTest(exc=exc), patch.object(self.client, "com", side_effect=[
@@ -465,6 +571,20 @@ class GenesisTests(unittest.TestCase):
         self.assertFalse(out.closed)
 
     @patch("socket.create_connection")
+    def test_interactive_truncated_reply_disables_socket_writes_including_close(self, connect):
+        sock = connect.return_value
+        sock.makefile.return_value = io.BytesIO(b"END\n0\n\n10 5")
+        with patch.dict(os.environ, {}), self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            client = GenesisClient(host="localhost")
+            with self.assertRaisesRegex(GenesisCommunicationError, "MOUSE"):
+                client.mouse("point")
+            client.close()
+        self.assertEqual(sock.sendall.call_args_list, [
+            call(b"@%#%@GETENVIRONMENT \n"), call(b"@%#%@MOUSE point\n"),
+        ])
+        sock.close.assert_called_once()
+
+    @patch("socket.create_connection")
     def test_debug_socket(self, connect):
         sock = connect.return_value
         sock.makefile.return_value = io.BytesIO(b"JOB=test=1\nSTEP=edit\nEND\n0\nok\n")
@@ -479,6 +599,17 @@ class GenesisTests(unittest.TestCase):
             call(b"@%#%@CLOSEDOWN \n")
         ])
         sock.close.assert_called_once()
+
+    def test_info_failure_keeps_command_status_when_file_cleanup_also_fails(self):
+        self.transport.recv_line.side_effect = ["19", "matrix unavailable"]
+        path = Mock(spec=Path)
+        path.as_posix.return_value = "info.tmp"
+        path.unlink.side_effect = PermissionError("busy")
+        with patch("xytd_cam.core.genesis_client._temp_path", return_value=path), \
+                self.assertLogs("xytd_cam.core.genesis_client", "WARNING"), \
+                self.assertRaisesRegex(RuntimeError, "info.*19.*matrix unavailable"):
+            self.client.do_info_text("-t matrix -d ROW")
+        path.unlink.assert_called_once_with(missing_ok=True)
 
     def test_csh(self):
         self.assertEqual(parse_csh_info("""

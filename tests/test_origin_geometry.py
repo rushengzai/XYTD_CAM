@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.origin_contours import bounds, distinct, outer_profile, read_edges
-from xytd_cam.modules.origin_geometry import OriginGeometryService
+from xytd_cam.modules.origin_geometry import OriginGeometryService, _matches_frame
 from xytd_cam.modules.origin_translation import LayerSnapshot, verify_translation
 from xytd_cam.ui.contracts import LayerMeta, OriginRequest
 
@@ -13,6 +13,28 @@ def rectangle(x=1, y=2, size=4):
     return "\n".join(f"#L {a} {b} {c} {d} r100 P 0" for a, b, c, d in (
         (x, y, x+size, y), (x+size, y, x+size, y+size),
         (x+size, y+size, x, y+size), (x, y+size, x, y)))
+
+
+# 左侧凸台只延伸至 Y=5。实际底边始于 (6, 2)，包围框左下角 (1, 2) 落在板外。
+_STEPPED_OUTLINE = """#L 6 2 10 2 r100 P 0
+#L 10 2 10 8 r100 P 0
+#L 10 8 1 8 r100 P 0
+#L 1 8 1 5 r100 P 0
+#L 1 5 6 5 r100 P 0
+#L 6 5 6 2 r100 P 0"""
+
+
+# 两条近乎相切的反向 R0.3 圆弧，其余板边简化为直线。底边留 1 mm 供一键归零。
+_TANGENT_OUTLINE = """#L 0 1 16.7860975 1 r100 P 0
+#L 16.7860975 1 16.7860975 4.1132775 r100 P 0
+#A 16.7860975 4.1132775 17.085565 4.41325 17.0860725 4.1132775 r100 P 0 Y
+#A 17.085565 4.41325 17.378425 4.713225 17.0782775 4.7133075 r100 P 0 N
+#L 17.378425 4.713225 17.378425 6 r100 P 0
+#L 17.378425 6 0 6 r100 P 0
+#L 0 6 0 1 r100 P 0"""
+_TANGENT_PROFILE = (_TANGENT_OUTLINE.replace("17.085565", "17.0854225")
+                    .replace("17.0860725 4.1132775", "17.08607 4.1132775")
+                    .replace("17.0782775 4.7133075", "17.07828 4.71331"))
 
 
 class Contours(unittest.TestCase):
@@ -41,6 +63,35 @@ class Contours(unittest.TestCase):
     def test_two_semicircles(self):
         edges = read_edges("#A 1 0 -1 0 0 0 r1 P 0 Y\n#A -1 0 1 0 0 0 r1 P 0 Y")
         self.assertFalse(outer_profile(edges)[1])
+
+    def test_profile_joint_limits_and_split_reversed_edges(self):
+        outline = """#L 0 0 2 0 r1 P 0
+#A 2 0 3 1 2 1 r1 P 0 N
+#L 3 1 3 2 r1 P 0
+#L 3 2 0 2 r1 P 0
+#L 0 2 0 0 r1 P 0"""
+        target = read_edges(outline)
+        adjusted = outline.replace(" 2 0 ", " 2.0005 0 ", 2).replace(
+            "#L 0 0 2.0005 0 r1 P 0", "#L 1 0 2.0005 0 r1 P 0\n#L 0 0 1 0 r1 P 0")
+        split = read_edges(adjusted)
+        self.assertTrue(_matches_frame(tuple(e.reverse() for e in reversed(split)), target))
+        self.assertFalse(_matches_frame(read_edges(adjusted.replace("2.0005", "2.000501")), target))
+        self.assertFalse(_matches_frame(tuple(e.shift(.000101, 0) for e in split), target))
+        self.assertFalse(_matches_frame(split + (split[0],), target))
+
+    def test_profile_joint_cannot_shorten_a_cusp(self):
+        outline = """#L 0 0 4 0 r1 P 0
+#L 4 0 4 1 r1 P 0
+#L 4 1 2 1 r1 P 0
+#A 2 1 3 2 2 2 r1 P 0 N
+#L 3 2 3 3 r1 P 0
+#L 3 3 0 3 r1 P 0
+#L 0 3 0 0 r1 P 0"""
+        target = read_edges(outline)
+        shorter = read_edges(outline.replace(" 2 1 ", " 2.0004 1 "))
+        self.assertFalse(outer_profile(shorter)[1])
+        self.assertEqual(bounds(shorter), bounds(target))
+        self.assertFalse(_matches_frame(shorter, target))
 
 
 def _verify_move(layer, before, after, dx, dy):
@@ -322,6 +373,95 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(bounds(read_edges(self.client.data["gko"])), (0, 0, 4, 4))
                 self.assertEqual(bounds(read_edges(self.client.data["top"])), (-10, -12, 40, 38))
 
+    def test_pipeline_moves_all_layers_once_to_actual_bottom_left_then_stays_put(self):
+        self.client.data.update(gko=_STEPPED_OUTLINE, bot=rectangle(-6, -4, 40),
+                                drl=rectangle(7, 4, 1), empty="")
+        for offset in ((-6, -2), (0, 0)):
+            service, req = self.prepare("prepare_origin")
+            preview = service.preview(req)
+            self.assertEqual((preview.dx, preview.dy), offset)
+            self.assertFalse(preview.requires_confirmation)
+            result = service.run(req)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual((result.dx, result.dy), offset)
+            self.assertEqual(self.client.moves, [(("gko", "top", "bot", "drl"), "gko",
+                                                  {"dx": "-6", "dy": "-2"})])
+            self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+            self.assertEqual(self.client.profile, self.client.data["gko"])
+            self.assertIn((0, 0, 4, 0), result.segments)
+            self.assertEqual(bounds(read_edges(self.client.profile)), (-5, 0, 4, 6))
+            self.assertEqual(bounds(read_edges(self.client.data["top"])), (-1, 0, 3, 4))
+            self.assertEqual(bounds(read_edges(self.client.data["bot"])), (-12, -6, 28, 34))
+            self.assertEqual(bounds(read_edges(self.client.data["drl"])), (1, 2, 2, 3))
+            self.assertEqual(self.client.data["empty"], "")
+        resumed = service.preview(replace(req, completed=("tidy_outline", "zero_point")))
+        self.assertTrue(resumed.ok, resumed.message)
+        self.assertEqual(resumed.completed, ("tidy_outline", "zero_point"))
+
+    def test_zero_shifts_existing_profile_by_bottom_edge_offset_preserving_its_shape(self):
+        self.client.data["gko"] = _STEPPED_OUTLINE
+        self.client.profile = rectangle(3, 3, 2)
+        service, req = self.prepare("zero_point")
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.dx, result.dy), (-6, -2))
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (-5, 0, 4, 6))
+        self.assertEqual(bounds(read_edges(self.client.profile)), (-3, 1, -1, 3))
+        self.assertEqual(bounds(read_edges(self.client.data["top"])), (-1, 0, 3, 4))
+
+    def test_lowest_edge_wins_before_leftmost_regardless_of_order_and_direction(self):
+        for left_y, dx in ((2, -5), (2.00005, -9)):
+            points = ((5, left_y), (7, left_y), (7, 4), (9, 4), (9, 2),
+                      (13, 2), (13, 8), (1, 8), (1, 5), (5, 5))
+            pairs = list(zip(points, points[1:] + points[:1]))
+            shuffled = [pairs[i] for i in (4, 1, 8, 3, 2, 7, 6, 9, 0, 5)]
+            for edges in (shuffled, [(b, a) for a, b in reversed(pairs)]):
+                with self.subTest(left_y=left_y, first=edges[0]):
+                    self.client.data["gko"] = "\n".join(
+                        f"#L {a} {b} {c} {d} r100 P 0" for (a, b), (c, d) in edges)
+                    service, req = self.prepare("zero_point")
+                    preview = service.preview(req)
+                    self.assertEqual((preview.dx, preview.dy), (dx, -2))
+
+    def test_slanted_sides_meeting_at_lowest_vertex_use_that_vertex(self):
+        # 原包围框已在 (0, 0)，实际最低顶点仍须向左移动 5 mm。
+        self.client.data["gko"] = "#L 5 0 9 6 r100 P 0\n#L 9 6 0 6 r100 P 0\n#L 0 6 5 0 r100 P 0"
+        service, req = self.prepare("zero_point")
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.dx, result.dy), (-5, 0))
+        self.assertEqual(bounds(read_edges(self.client.data["gko"])), (-5, 0, 4, 6))
+
+    def test_bottom_inside_arc_or_full_circle_uses_exact_lowest_point(self):
+        for outline in ("#A 4 6 10 6 7 6 r100 P 0 N\n#L 10 6 4 6 r100 P 0",
+                        "#A 10 6 10 6 7 6 r100 P 0 Y", "#A 7 9 7 9 7 6 r100 P 0 N"):
+            with self.subTest(outline=outline):
+                self.client = Fake()
+                self.client.data["gko"] = outline
+                service, req = self.prepare("prepare_origin")
+                result = service.run(req)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual((result.dx, result.dy), (-7, -3))
+                arc = read_edges(self.client.profile)[0]
+                self.assertEqual(arc.center, (0, 3))
+                self.assertEqual(bounds((arc,))[:2], (-3, 0))
+
+    def test_full_circle_rounding_does_not_trigger_another_move(self):
+        self.client.data["gko"] = "#A 1.6186925 1.34 1.6186925 1.34 1.2345675 0.9876525 r1 P 0 Y"
+        service, req = self.prepare("prepare_origin")
+        result = service.run(req)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((result.dx, result.dy), (-1.234568, -.466403))
+        moved = self.client.data.copy()
+        for action in ("zero_point", "prepare_origin"):
+            service, req = self.prepare(action)
+            result = service.run(req)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual((result.dx, result.dy), (0, 0))
+            self.assertEqual(self.client.data, moved)
+        self.assertEqual(len(self.client.moves), 1)
+        self.assertEqual(self.client.log.count("sel_create_profile"), 1)
+
     def test_pipeline_uses_outline_read_back_after_tidy(self):
         service, req = self.prepare("prepare_origin")
         native = self.client.checked_com
@@ -345,7 +485,8 @@ class Workflow(unittest.TestCase):
         self.assertTrue(result.ok, result)
         self.assertIn("sel_change_sym", self.client.log)
         self.assertNotIn("add_arc", self.client.log)
-        self.assertEqual(bounds(read_edges(self.client.profile)), (0, 0, 2, 2))
+        self.assertEqual((result.dx, result.dy), (-2, -1))
+        self.assertEqual(bounds(read_edges(self.client.profile)), (-1, 0, 1, 2))
         self.assertEqual(self.client.data["gko"], self.client.profile)
 
     def test_duplicate_arc_redraw_uses_e105_direction_and_center(self):
@@ -698,7 +839,7 @@ class Workflow(unittest.TestCase):
                     raise RuntimeError("恢复写入失败")
             result = native(cmd, **params)
             if cmd == "sel_create_profile" and len(writes) == 1:
-                self.client.profile = first
+                self.client.profile = first(self.client.profile) if callable(first) else first
             return result
 
         self.client.checked_com = simulate
@@ -723,6 +864,112 @@ class Workflow(unittest.TestCase):
         result = service.run(req)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(len(writes), 1)
+
+    def test_tangent_arc_joint_rounding_passes_readback_and_skips_second_write(self):
+        for action in ("prepare_origin", "build_profile"):
+            with self.subTest(action=action):
+                self.client = Fake()
+                self.client.data["gko"] = _TANGENT_OUTLINE
+                # 单独建框使用原始精度的实测圆心。一键平移后 Fake 将图元舍入至六位。
+                readback = (_TANGENT_PROFILE if action == "build_profile" else
+                            lambda written: written.replace("17.085565", "17.0854225"))
+                writes = self._simulate_profile_readback(readback)
+                for _ in range(2):
+                    service, req = self.prepare(action)
+                    self.assertFalse(service.preview(req).requires_confirmation)
+                    result = service.run(req)
+                    self.assertTrue(result.ok, result.message)
+                    self.assertEqual(len(writes), 1)
+                    self.assertEqual(len(self.client.moves), int(action == "prepare_origin"))
+                    gko = self.client.data["gko"]
+                    self.assertEqual(gko.count("17.085565"), 2)
+                    expected = (_TANGENT_PROFILE if action == "build_profile" else
+                                gko.replace("17.085565", "17.0854225"))
+                    self.assertEqual(self.client.profile, expected)
+
+    def test_zero_accepts_rounded_arc_joint_in_auto_moved_or_rewritten_profile(self):
+        for automatic in (True, False):
+            with self.subTest(automatic=automatic):
+                self.client = Fake()
+                self.client.profile = self.client.data["gko"] = _TANGENT_OUTLINE
+                service, req = self.prepare("zero_point")
+                native = self.client.checked_com
+
+                def round_joint(cmd, **params):
+                    answer = native(cmd, **params)
+                    if automatic and cmd == "sel_move":
+                        self.client.profile = self.client.data["gko"].replace("17.085565", "17.0854225")
+                    elif not automatic and cmd == "sel_create_profile":
+                        self.client.profile = self.client.profile.replace("17.085565", "17.0854225")
+                    return answer
+
+                self.client.checked_com = round_joint
+                result = service.run(req)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.client.data["gko"].count("17.085565"), 2)
+                self.assertEqual(self.client.profile.count("17.0854225"), 2)
+                self.assertEqual(bounds(read_edges(self.client.profile)), bounds(read_edges(self.client.data["gko"])))
+                self.assertEqual(self.client.log.count("sel_create_profile"), int(not automatic))
+                self.assertEqual(len(self.client.moves), 1)
+
+    def test_profile_temporary_layer_cannot_adjust_arc_joint(self):
+        self.client.data["gko"] = _TANGENT_OUTLINE
+        service, req = self.prepare("build_profile")
+        native = self.client.checked_com
+
+        def alter_copy(cmd, **params):
+            result = native(cmd, **params)
+            if cmd == "sel_copy_other" and params["target_layer"].startswith("xytd_pf_"):
+                self.client.data[params["target_layer"]] = _TANGENT_PROFILE
+            return result
+
+        self.client.checked_com = alter_copy
+        result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("临时轮廓校验失败", result.message)
+        self.assertNotIn("sel_create_profile", self.client.log)
+
+    def test_tangent_arc_profile_rejects_gap_or_changed_geometry(self):
+        gap = _TANGENT_OUTLINE.replace("17.085565", "17.0854225", 1)
+        shifted = (_TANGENT_OUTLINE.replace("17.085565", "17.0854225")
+                   .replace("17.378425", "17.379425").replace("17.0782775", "17.0792775"))
+        # 保留端点和整板尺寸，沿弦的中垂线移动弧心。
+        distorted = _TANGENT_PROFILE.replace("17.08607 4.1132775", "17.08627 4.1130775")
+        self.assertTrue(outer_profile(read_edges(gap))[1])
+        self.assertFalse(outer_profile(read_edges(shifted))[1])
+        self.assertFalse(outer_profile(read_edges(distorted))[1])
+        self.assertEqual(bounds(read_edges(distorted)), bounds(read_edges(_TANGENT_OUTLINE)))
+        for name, invalid in (("缺口", gap), ("弧心和右边偏移", shifted), ("板内圆弧变形", distorted)):
+            with self.subTest(name=name):
+                self.client = Fake()
+                self.client.data["gko"] = _TANGENT_OUTLINE
+                self.client.profile = rectangle()
+                service, req = self.prepare("build_profile")
+                writes = self._simulate_profile_readback(invalid)
+                result = service.run(replace(req, confirmed=True))
+                self.assertFalse(result.ok)
+                self.assertIn("Profile 写后复核不一致", result.message)
+                self.assertEqual(len(writes), 2)
+                self.assertEqual(self.client.profile, rectangle())
+
+    def test_tangent_arc_joint_shift_still_fails_gko_translation_check(self):
+        self.client.data["gko"] = _TANGENT_OUTLINE
+        service, req = self.prepare("zero_point")
+        native = self.client.checked_com
+
+        def shift_joint(cmd, **params):
+            result = native(cmd, **params)
+            if cmd == "sel_move":
+                self.client.data["gko"] = self.client.data["gko"].replace("17.085565", "17.0854225")
+            return result
+
+        self.client.checked_com = shift_joint
+        with self.assertLogs("xytd_cam.modules.origin_translation", "ERROR") as logs:
+            result = service.run(req)
+        self.assertFalse(result.ok)
+        self.assertIn("0.000142500", " ".join(logs.output))
+        self.assertEqual(self.client.data, {"gko": _TANGENT_OUTLINE, "top": rectangle(5)})
+        self.assertNotIn("sel_create_profile", self.client.log)
 
     def test_equivalent_profile_does_not_prompt_or_rewrite(self):
         self.client.profile = rectangle(1.00005)

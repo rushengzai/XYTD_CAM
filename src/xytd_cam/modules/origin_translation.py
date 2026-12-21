@@ -8,10 +8,11 @@ import math
 import re
 
 from .origin_common import fingerprint
-from .origin_contours import Edge, bounds, read_edges
+from .origin_contours import Edge, bounds, outer_profile, read_edges
 
 logger = logging.getLogger(__name__)
 _TOL = 0.0001  # mm
+_PROFILE_JOINT_LIMIT = 0.0005  # mm，仅限最终 Profile 圆弧接点沿轮廓的微调
 _FEATURE = re.compile(r"^(?:#\d+\s+)?(?:#([A-Z]+)|(L|A|P|T|B|S|OB|OS|OC|OE|SE))(?=\s|;|$)")
 _LENGTHS = {"L": 4, "A": 6, "P": 2, "T": 2, "B": 2, "OB": 2, "OS": 2, "OC": 4,
             "S": 0, "OE": 0, "SE": 0}
@@ -314,15 +315,123 @@ def _profile_records(edges):
     return records
 
 
-def _profile_matches(actual, expected, stage="", log=logger):
+def _ordered_frame(edges):
+    """单一闭环按首尾连接定向。拒绝被 outer_profile 去重或排除的额外图元。"""
+    ring, issues = outer_profile(edges)
+    if issues or not ring or len(ring) != len(edges):
+        return ()
+    ordered = [ring[0]]
+    for edge in ring[1:]:
+        ordered.append(edge if edge.a == ordered[-1].b else edge.reverse())
+    return tuple(ordered)
+
+
+def _same_support(a, b):
+    """核对两条有向边的支撑直线或圆，限制垂直于轮廓的偏差。"""
+    if a.negative != b.negative or bool(a.center) != bool(b.center) or a.cw != b.cw:
+        return False
+    dx, dy = a.b[0] - a.a[0], a.b[1] - a.a[1]
+    ux, uy = b.b[0] - b.a[0], b.b[1] - b.a[1]
+    if dx * ux + dy * uy <= 0:
+        return False
+    if not a.center:
+        for p, q in ((a.a, b.a), (a.b, b.b)):
+            x, y = q[0] - p[0], q[1] - p[1]
+            if (abs(x * dy - y * dx) > (_TOL + 1e-12) * math.hypot(dx, dy)
+                    or abs(x * uy - y * ux) > (_TOL + 1e-12) * math.hypot(ux, uy)):
+                return False
+        return True
+
+    def sweep(edge):
+        cx, cy = edge.center
+        start, end = (math.atan2(y - cy, x - cx) for x, y in (edge.a, edge.b))
+        return ((start - end) if edge.cw else (end - start)) % math.tau
+
+    # 圆心距离与半径差之和是同角度下两条弧的距离上界。排除短弧变成长弧。
+    radius_error = max(abs(math.dist(p, a.center) - math.dist(q, b.center))
+                       for p, q in ((a.a, b.a), (a.b, b.b)))
+    return (math.dist(a.center, b.center) + radius_error <= _TOL + 1e-12
+            and abs(sweep(a) - sweep(b)) < math.pi)
+
+
+def _along_joint(incoming, outgoing, other_point):
+    """超出普通坐标容差时，两边必须顺接，接点只能沿两边的切向微调。"""
+    if not (incoming.center or outgoing.center):
+        return False
+    x, y = incoming.b
+    dx, dy = other_point[0] - x, other_point[1] - y
+    if math.hypot(dx, dy) > _PROFILE_JOINT_LIMIT + 1e-12:
+        return False
+
+    def tangent(edge):
+        if not edge.center:
+            return edge.b[0] - edge.a[0], edge.b[1] - edge.a[1]
+        u, v = x - edge.center[0], y - edge.center[1]
+        return (v, -u) if edge.cw else (-v, u)
+
+    a, b = tangent(incoming), tangent(outgoing)
+    return (a[0] * b[0] + a[1] * b[1] > 0
+            and all(abs(dx * v - dy * u) <= (_TOL + 1e-12) * math.hypot(u, v)
+                    for u, v in (a, b)))
+
+
+def _adjusted_joints_match(actual, expected):
+    """Genesis 建框可能重算近相切的交点。只允许同一闭环上对应的圆弧接点微调。"""
+    if not actual or len(actual) != len(expected) or not any(e.center for e in expected):
+        return False
+
+    def limits(edges):
+        x, y, u, v = bounds(edges)
+        return x, y, u, v, u - x, v - y
+
+    try:
+        if _error(limits(actual), limits(expected)) > _TOL + 1e-12:
+            return False
+        source, result = _ordered_frame(expected), _ordered_frame(actual)
+    except ValueError:
+        # 半径异常等无效图元仍由严格匹配路径报告。
+        return False
+    if not source or not result:
+        return False
+
+    # 从最长弦的圆弧对齐，允许换起点与整圈反向，禁止局部重排或逐点吸附。
+    anchor = max((e for e in source if e.center), key=lambda e: math.dist(e.a, e.b))
+    start = source.index(anchor)
+    source = source[start:] + source[:start]
+    for ring in (result, tuple(e.reverse() for e in reversed(result))):
+        for offset, edge in enumerate(ring):
+            if not edge.center or math.dist(anchor.a, edge.a) > _PROFILE_JOINT_LIMIT + 1e-12:
+                continue
+            adjusted = False
+            for i, a in enumerate(source):
+                j = (offset + i) % len(ring)
+                b = ring[j]
+                if not _same_support(a, b):
+                    break
+                if _error(a.a, b.a) > _TOL + 1e-12:
+                    if not (_along_joint(source[i - 1], a, b.a) and _along_joint(ring[j - 1], b, a.a)):
+                        break
+                    adjusted = True
+            else:
+                if adjusted:
+                    return True
+    return False
+
+
+def _profile_matches(actual, expected, stage="", log=logger, *, final_frame=False):
     try:
         _match(_profile_records(expected), _profile_records(actual))
         return True
     except ValueError:
         pass
+    source, result = _merge_lines(expected), _merge_lines(actual)
     try:
-        _match(_profile_records(_merge_lines(expected)), _profile_records(_merge_lines(actual)))
+        _match(_profile_records(source), _profile_records(result))
     except ValueError as exc:
+        if final_frame and _adjusted_joints_match(result, source):
+            if stage:
+                log.info("%s：圆弧接点微调，闭合轮廓、位置与尺寸复核通过", stage)
+            return True
         if stage:
             log.error("%s：预期 %d 条边，实际 %d 条边，%s", stage, len(expected), len(actual), exc)
         return False

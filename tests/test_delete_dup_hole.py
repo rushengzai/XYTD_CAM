@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from .fakes import ChecklistFake
 else:
     from fakes import ChecklistFake
+from xytd_cam.core.genesis_client import GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import (
     CHECKLIST,
     DFM_PARAMS,
@@ -193,6 +195,178 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         self.assertIn("已清理本次新增临时层", result.message)
         self.assertEqual([layer.name for layer in self.genesis.layers], ["1.txt", "f01", "gtl"])
 
+    def test_only_selected_drill_temp_layers_can_be_deleted(self):
+        self.genesis.temp_layers = ("f01+++", "1.txt+++", "f01_", "other")
+        result = self.service.run(DeleteDupHoleRequest("JobX", "edit", ("f01",)))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.deleted, ["f01+++"])
+        self.assertEqual([layer.name for layer in self.genesis.layers][-3:], ["1.txt+++", "f01_", "other"])
+
+    def test_rechecks_for_name_collision_after_export_snapshot(self):
+        metadata = (self.genesis.steps, tuple(self.genesis.layers))
+        self.genesis.layers.append(LayerMeta("F01+++", "misc", _SIGNAL, "none"))
+        result = DeleteDupHoleService(self.genesis, metadata=metadata).run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("F01+++", result.message)
+        self.assertEqual(self.genesis.commands, [])
+        self.assertEqual(self.genesis.deleted, [])
+
+    def test_unknown_units_stop_before_editor_changes(self):
+        self.genesis.units = ""
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("get_units", result.message)
+        self.assertEqual(self.genesis.command_names(), ["open_step", "get_units"])
+
+    def test_failed_get_units_preserves_status_and_does_not_write(self):
+        original = self.genesis.com
+
+        def com(command, **params):
+            if command == "get_units":
+                return "403", "unavailable"
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=com):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, "get_units.*403.*unavailable")
+        self.assertEqual(self.genesis.command_names(), ["open_step"])
+
+    def test_incomplete_editor_snapshot_stops_before_any_layer_operation(self):
+        class SnapshotFailed(FakeGenesis):
+            def reply(self, command, params):
+                if command == self.failure:
+                    return "421", "snapshot unavailable"
+                return super().reply(command, params)
+
+        for field in ("get_work_layer", "get_affect_layer", "get_disp_layers"):
+            with self.subTest(field=field):
+                genesis = SnapshotFailed()
+                genesis.failure = field
+                result = DeleteDupHoleService(genesis).run(self.request)
+                self.assertFalse(result.ok)
+                self.assertRegex(result.message, field + ".*421.*snapshot unavailable")
+                self.assertNotIn("affected_layer", genesis.command_names())
+                self.assertNotIn("clear_layers", genesis.command_names())
+                self.assertNotIn("chklist_run", genesis.command_names())
+                self.assertEqual(genesis.units, "inch")
+
+    def test_does_not_delete_a_layer_if_run_never_started(self):
+        class FailsBeforeRun(FakeGenesis):
+            def reply(self, command, params):
+                if command == "chklist_cupd":
+                    self.layers.append(LayerMeta("f01+++", "misc", _SIGNAL, "none"))
+                    return "58010", "invalid params"
+                return super().reply(command, params)
+
+        genesis = FailsBeforeRun()
+        result = DeleteDupHoleService(genesis).run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("58010", result.message)
+        self.assertNotIn("chklist_run", genesis.command_names())
+        self.assertIn("chklist_close", genesis.command_names())
+        self.assertEqual(genesis.deleted, [])
+
+    def test_failed_matrix_read_after_checklist_reports_possible_residue(self):
+        self.genesis.temp_layers = ("f01+++",)
+        with patch.object(self.genesis, "list_layers", side_effect=[
+            tuple(self.genesis.layers), RuntimeError("无法读取矩阵"),
+        ]):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("已执行删除重孔", result.message)
+        self.assertIn("无法读取矩阵", result.message)
+        self.assertIn("f01+++", result.message)
+        self.assertEqual(self.genesis.deleted, [])
+
+    def test_delete_acknowledged_but_temp_still_exists(self):
+        self.genesis.temp_layers = ("f01+++", "1.txt+++")
+        original = self.genesis.com
+
+        def com(command, **params):
+            if command == "delete_layer" and params["layer"] == "f01+++":
+                return "0", ""
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=com):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message, r"残留.*f01\+\+\+")
+        successes = [note for note in result.cleanup_notes if "已清理" in note]
+        self.assertEqual(successes, ["已清理本次新增临时层：1.txt+++"])
+
+    def test_cleanup_errors_are_fatal_and_follow_the_original_failure(self):
+        self.genesis.temp_layers = ("f01+++",)
+        self.genesis.run_status = "13"
+        self.genesis.run_answer = "checklist failed"
+        original = self.genesis.com
+
+        def com(command, **params):
+            if command in ("chklist_close", "delete_layer"):
+                return "44", "cleanup failed"
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=com):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertRegex(result.message.splitlines()[0], "chklist_run.*13.*checklist failed")
+        self.assertRegex(result.message, "chklist_close.*44")
+        self.assertRegex(result.message, r"f01\+\+\+.*delete_layer.*44")
+        self.assertEqual(self.genesis.deleted, [])
+
+    def test_work_layer_restore_failure_stops_even_if_checklist_succeeded(self):
+        class RestoreFailed(FakeGenesis):
+            def reply(self, command, params):
+                if command == "work_layer":
+                    return "131004", "layer not displayed"
+                return super().reply(command, params)
+
+        genesis = RestoreFailed()
+        genesis.temp_layers = ("f01+++",)
+        result = DeleteDupHoleService(genesis).run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("已执行删除重孔", result.message)
+        self.assertRegex(result.message, "work_layer.*131004")
+        self.assertEqual(genesis.units, "inch")
+        self.assertEqual(genesis.deleted, ["f01+++"])
+
+    def test_unit_restore_failure_cannot_report_success(self):
+        original = self.genesis.com
+
+        def com(command, **params):
+            if command == "units" and params["type"] == "inch":
+                return "47", "unit failure"
+            return original(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=com):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("已执行删除重孔", result.message)
+        self.assertRegex(result.message, "inch.*47")
+        self.assertIn("chklist_close", self.genesis.command_names())
+
+    def test_disconnect_during_close_does_not_probe_or_delete_layers(self):
+        class Broken(FakeGenesis):
+            communication_failed = False
+
+            def reply(self, command, params):
+                if command == "chklist_close":
+                    self.communication_failed = True
+                    raise GenesisCommunicationError("chklist_close 断管")
+                return super().reply(command, params)
+
+        genesis = Broken()
+        genesis.temp_layers = ("f01+++",)
+        with patch.object(genesis, "list_layers", wraps=genesis.list_layers) as read_matrix:
+            result = DeleteDupHoleService(genesis).run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("chklist_close 断管", result.message)
+        self.assertIn("f01+++", result.message)
+        for field in ("工作层", "影响层", "单位"):
+            self.assertIn(field, result.message)
+        read_matrix.assert_called_once_with("JobX")
+        self.assertEqual(genesis.deleted, [])
+
     def test_run_reports_no_cleanup_when_nothing_new(self):
         result = self.service.run(self.request)
         self.assertEqual(result.cleanup_notes, ())
@@ -236,6 +410,7 @@ class DeleteDupHoleRunTests(unittest.TestCase):
         result = self.service.run(self.request)
         self.assertFalse(result.ok)
         self.assertIn("Step 打不开", result.message)
+        self.assertEqual(self.genesis.commands, [])
 
     def test_run_cleans_up_when_checklist_update_fails(self):
         # 58010 之类的失败也要收尾：关检查表、撤销 affected，不在现场留标记

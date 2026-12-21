@@ -15,9 +15,11 @@ class OriginDiagram(QWidget):
         self.outline = self.profile = ()
         self.bounds = None
         self.marker = None
+        self.anchor = None
 
-    def display(self, outline=(), profile=()):
+    def display(self, outline=(), profile=(), *, anchor=None):
         self.outline, self.profile = outline, profile
+        self.anchor = anchor
         points = [(x, y) for line in (*outline, *profile)
                   for x, y in (line[:2], line[2:]) if isfinite(x) and isfinite(y)]
         self.bounds = None
@@ -70,11 +72,19 @@ class OriginDiagram(QWidget):
             point = QPointF(x0 + (x - left) * scale, y0 - (y - bottom) * scale)
             painter.setPen(QPen(QColor(COLORS.status_danger_fg), 2))
             painter.drawEllipse(point, RADII.badge, RADII.badge)
+        elif self.anchor is not None:
+            x, y = self.anchor
+            center = QPointF(x0 + (x - left) * scale, y0 - (y - bottom) * scale)
+            painter.setPen(QPen(QColor(COLORS.text_primary), 2))
+            for arm in (QPointF(SPACING.sm, 0), QPointF(0, SPACING.sm)):
+                painter.drawLine(center - arm, center + arm)
         painter.setPen(QColor(COLORS.text_secondary))
         font = QFont(FONTS.mono)
         font.setPixelSize(FONTS.small_size)
         painter.setFont(font)
         painter.drawText(QRectF(0, 0, panel.width(), margin), Qt.AlignCenter,
                          f"{w:.4f} × {h:.4f} mm")
+        x, y = self.anchor if self.anchor is not None else (left, bottom)
+        label = "基准 " if self.anchor is not None else ""
         painter.drawText(QRectF(0, panel.bottom() - margin, panel.width(), margin),
-                         Qt.AlignCenter, f"X {left:.4f}   Y {bottom:.4f}")
+                         Qt.AlignCenter, f"{label}X {x:.4f}   Y {y:.4f}")

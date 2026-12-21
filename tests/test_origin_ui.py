@@ -107,6 +107,21 @@ class OriginWindowTests(unittest.TestCase):
         self.ctx = replace(self.ctx, job="other")
         self.assertEqual(self.window("build_profile").outline_combo.currentText(), "gko")
 
+    def test_preview_marks_real_bottom_vertex_and_zero_after_move(self):
+        self.service.preview.return_value = replace(
+            self.preview, dx=-5, dy=0, segments=((5, 0, 9, 6), (9, 6, 0, 6), (0, 6, 5, 0)),
+            old_segments=((-10, -3, 1, -3),))
+        window = self.window("prepare_origin")
+        self.assertEqual(window.diagram.anchor, (5, 0))
+        self.assertEqual(window.diagram.bounds, (-10, -3, 9, 6))
+        self.service.run.return_value = replace(
+            self.service.preview.return_value, completed=window._request().stages,
+            segments=((0, 0, 4, 6), (4, 6, -5, 6), (-5, 6, 0, 0)), old_segments=())
+        self.click(window)
+        self.assertEqual(window.diagram.anchor, (0, 0))
+        self.assertEqual(window.diagram.bounds, (-5, 0, 4, 6))
+        self.assertIsNone(self.window("build_profile").diagram.anchor)
+
     def test_resume_and_locate(self):
         window = self.window("prepare_origin")
         done = ("tidy_outline",)
@@ -115,6 +130,7 @@ class OriginWindowTests(unittest.TestCase):
         self.click(window)
         self.assertFalse(window._stages["tidy_outline"].isEnabled())
         self.assertTrue(window._stages["zero_point"].isEnabled())
+        self.assertIsNone(window.diagram.anchor)
         self.assertEqual(window.btn_ok.text(), "重新检查并继续")
         self.assertEqual(window.offset.text(), "")
         window.next.click()

@@ -21,10 +21,11 @@ SLOT_SHAPE = "slot"
 # tools_tab_add 的 type 只认 plate / nplate / via，刀具表 info 回显的是 plated 一类
 _TYPE_PARAM = {
     "plated": "plate", "plate": "plate",
-    "non-plated": "nplate", "nonplated": "nplate", "nplated": "nplate", "nplate": "nplate",
+    "non_plated": "nplate", "non-plated": "nplate", "nonplated": "nplate",
+    "nplated": "nplate", "nplate": "nplate",
     "via": "via",
 }
-_BAD_VALUE = re.compile(r"[\s,]")
+_BAD_VALUE = re.compile(r"[\s,=\x00]")
 
 
 def _to_um(value: object) -> int:
@@ -128,10 +129,11 @@ class _Row:
     bit: str = ""
     user_des: str = ""
     slot_len: str = "0"
+    count: int = 0
 
 
 def parse_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
-    """把 `info -t layer -d TOOL -o break_sr` 的回显解析为刀具行。"""
+    """只读解析。汇总报告中的行号不能用于 tools_tab_add。"""
     shapes = _column(info, "gTOOLshape")
     if not shapes:
         return ()
@@ -160,14 +162,43 @@ def parse_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
     return tuple(rows)
 
 
+def _local_tool_rows(info: Mapping[str, object]) -> Tuple[_Row, ...]:
+    """本层 TOOL 保留图元实际使用的刀号。break_sr 会合并同径刀和子 Step。"""
+    rows = parse_tool_rows(info)
+    numbers = _column(info, "gTOOLnum")
+    counts = _column(info, "gTOOLcount")
+    if (not all(key in info for key in ("gTOOLshape", "gTOOLnum", "gTOOLcount"))
+            or len(numbers) != len(rows) or len(counts) != len(rows)):
+        raise ValueError("本层刀号、加工数或刀型缺失或行数不一致，无法确认图元归属。")
+    # 即使 bit 和 user_des 全为空，正常的本层 TOOL 也逐刀返回空字符串。
+    # 缺列或错行时不能用通用解析器的默认值覆盖原属性。
+    for field in ("type", "type2", "min_tol", "max_tol", "bit", "user_des", "slot_len"):
+        if len(_column(info, "gTOOL" + field)) != len(rows):
+            raise ValueError(f"本层刀具属性 {field} 缺失或行数不一致。")
+    bound = []
+    seen = set()
+    for row, number, count in zip(rows, numbers, counts):
+        if not re.fullmatch(r"[1-9][0-9]*", number) or number in seen:
+            raise ValueError(f"本层刀号缺失、无效或重复（{number!r}），无法确认图元归属。")
+        if not re.fullmatch(r"[0-9]+", count):
+            raise ValueError(f"刀{number} 加工数缺失或无效（{count!r}）。")
+        if not row.tool.shape or _BAD_VALUE.search(row.tool.shape):
+            raise ValueError(f"刀{number} 刀型缺失或无效。")
+        seen.add(number)
+        bound.append(replace(row, tool=replace(row.tool, number=int(number)), count=int(count)))
+    return tuple(bound)
+
+
 def _safe(value: str, field_name: str) -> str:
     text = str(value).strip()
     if _BAD_VALUE.search(text):
-        raise ValueError(f"刀具属性 {field_name}={text!r} 含空白或逗号，无法安全写回刀具表。")
+        raise ValueError(f"刀具属性 {field_name}={text!r} 含空白或命令分隔符，无法安全写回刀具表。")
     return text
 
 
 def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
+    if tool.drill_size_um <= 0:
+        raise ValueError(f"刀 {tool.number}：drill_size 缺失或非正。")
     type_key = (row.type or "").strip().lower()
     type_param = _TYPE_PARAM.get(type_key)
     if type_param is None:
@@ -189,7 +220,7 @@ def _add_params(row: _Row, tool: SlotTool) -> Dict[str, object]:
         params["slot_len"] = _safe(row.slot_len, "slot_len")
     type2 = row.type2.strip().lower()
     if type2 and type2 != "standard":
-        params["type2"] = type2
+        params["type2"] = _safe(type2, "type2")
     return params
 
 
@@ -198,10 +229,8 @@ class SlotAddOneService(StepService):
 
     def _read_rows(self, job: str, step: str, layer: str,
                    planned: Optional[Sequence[SlotTool]] = None) -> Tuple[_Row, ...]:
-        info = self._client.do_info(
-            f"-t layer -e {job}/{step}/{layer} -d TOOL -o break_sr", units="mm"
-        )
-        rows = parse_tool_rows(info)
+        info = self._client.do_info(f"-t layer -e {job}/{step}/{layer} -d TOOL", units="mm")
+        rows = _local_tool_rows(info)
         tools = tuple(row.tool for row in rows)
         _check_dimensions(info, planned if planned is not None else tools)
         if planned is not None:
@@ -320,26 +349,36 @@ class SlotAddOneService(StepService):
             client.open_step(job, step)
             unit_errors: List[str] = []
             failure = ""
-            with client.metric_units(unit_errors):
-                for name, rows, planned in plans:
-                    current = name
-                    phase = "重建刀具表"
-                    try:
+            phase = "单位检查"
+            current = plans[0][0]
+            try:
+                with client.working_units("mm", unit_errors):
+                    for name, rows, planned in plans:
+                        current = name
+                        phase = "写前复核"
+                        # 打开编辑器或处理前一层后，原表可能已变，绝不能用旧快照覆盖。
+                        if self._read_rows(job, step, name) != rows:
+                            raise ValueError("本层刀具表已变化，未重建该层。请刷新并核对。")
+                        phase = "重建刀具表"
                         self._write_table(name, rows, planned)
                         written.append(name)
                         phase = "写后复核"
-                        self._read_rows(job, step, name, planned)
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        failure = f"{job}/{step}/{name} {phase}失败：{exc}"
-                        logger.exception("槽孔+2 %s，已下发层=%s", failure, written)
-                        break
-                    for row, tool in zip(rows, planned):
-                        if tool.changed:
-                            details.append(
-                                f"{name} 刀{tool.number}：{tool.drill_size_um} → "
-                                f"{tool.new_drill_size_um} µm"
-                            )
-                            changed += 1
+                        actual = self._read_rows(job, step, name, planned)
+                        for before, after in zip(rows, actual):
+                            if before.count != after.count:
+                                raise ValueError(f"刀{before.tool.number} 加工数不一致，"
+                                                 f"期望 {before.count}，实际 {after.count}。")
+                        for tool in planned:
+                            if tool.changed:
+                                details.append(
+                                    f"{name} 刀{tool.number}：{tool.drill_size_um} → "
+                                    f"{tool.new_drill_size_um} µm"
+                                )
+                                changed += 1
+                    phase = "单位恢复"
+            except (OSError, RuntimeError, ValueError) as exc:
+                failure = f"{job}/{step}/{current} {phase}失败：{exc}"
+                logger.exception("槽孔+2 %s，已下发层=%s", failure, written)
 
             messages = [text for text in (failure, *unit_errors) if text]
             if messages:

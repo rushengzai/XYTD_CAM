@@ -268,7 +268,7 @@ class GenesisTransport(Protocol):
 
 def _read_line(stream: BinaryIO) -> str:
     line = stream.readline()
-    if not line:
+    if not line.endswith(b"\n"):
         raise EOFError("Genesis 通信中断，未收到完整回复。")
     return line.rstrip(b"\r\n").decode(ENCODING, errors="replace")
 
@@ -306,7 +306,8 @@ def _windows_pipe(read: bool) -> BinaryIO:
     except OSError:
         _winapi.CloseHandle(copy)
         raise
-    return os.fdopen(fd, "rb" if read else "wb")
+    # 自管写管道不保留缓冲，避免发送失败后 close() 再次提交同一条命令。
+    return os.fdopen(fd, "rb" if read else "wb", buffering=-1 if read else 0)
 
 
 class PipeTransport:
@@ -318,7 +319,9 @@ class PipeTransport:
     def send_line(self, line: str) -> None:
         if self._writer is None:
             self._writer = self._owned.enter_context(_windows_pipe(False))
-        self._writer.write((line + "\n").encode(ENCODING))
+        data = (line + "\n").encode(ENCODING)
+        if self._writer.write(data) != len(data):
+            raise OSError("Genesis 管道未写入完整命令。")
         self._writer.flush()
 
     def recv_line(self) -> str:
@@ -353,10 +356,11 @@ class SocketTransport:
     def recv_line(self) -> str:
         return _read_line(self._reader)
 
-    def close(self) -> None:
+    def close(self, *, notify: bool = True) -> None:
         if not self._reader.closed:
             try:
-                self.send_line("@%#%@CLOSEDOWN ")
+                if notify:
+                    self.send_line("@%#%@CLOSEDOWN ")
             finally:
                 self._reader.close()
                 self._socket.close()
@@ -368,6 +372,7 @@ class GenesisCommunicationError(RuntimeError):
 
 class GenesisClient:
     _command_scope_active = False
+    _communication_error = ""
     _editor_restore_pending: Optional[bool] = None
     _restore_guard: Optional[Callable[[], None]] = None
 
@@ -388,20 +393,51 @@ class GenesisClient:
             self._log_dirs = _default_genesis_log_dirs()
         self._log_dir = self._log_dirs[0] if self._log_dirs else None
 
+    @property
+    def communication_failed(self) -> bool:
+        """一次收发不完整就不再复用该连接。普通 COM 非零状态仍允许收尾。"""
+        return bool(self._communication_error)
+
     def close(self) -> None:
-        self._transport.close()
+        try:
+            if self.communication_failed and isinstance(self._transport, SocketTransport):
+                self._transport.close(notify=False)
+            else:
+                self._transport.close()
+        except (OSError, RuntimeError, ValueError):
+            if not self.communication_failed:
+                raise
+            logger.warning("关闭已中断的 Genesis 连接失败", exc_info=True)
 
     def _send(self, kind: str, payload: str = "") -> None:
         payload = re.sub(r"[\r\n]+\s*", " ", payload)
         self._transport.send_line(f"@%#%@{kind} {payload}")
 
+    def _exchange(self, kind: str, payload: str = "", *, command: str = "",
+                  reply_lines: int = 0) -> Tuple[str, ...]:
+        if self.communication_failed:
+            raise GenesisCommunicationError(self._communication_error)
+        replies = []
+        try:
+            self._send(kind, payload)
+            for _ in range(reply_lines):
+                replies.append(self._transport.recv_line())
+        except Exception as exc:
+            status = f"（状态码 {replies[0]}）" if replies else ""
+            message = f"Genesis 命令 {command or kind} 通信失败{status}：{exc}"
+            if not isinstance(exc, UnicodeEncodeError):
+                self._communication_error = message
+            logger.exception("%s 通信失败%s", f"{kind} {payload}" if command else kind, status)
+            raise GenesisCommunicationError(message) from exc
+        return tuple(replies)
+
     def vof(self) -> None:
         if not self._command_scope_active:
-            self._send("VOF")
+            self._exchange("VOF")
 
     def von(self) -> None:
         if not self._command_scope_active:
-            self._send("VON")
+            self._exchange("VON")
 
     @contextmanager
     def command_scope(self, notes: List[str]) -> Iterator[None]:
@@ -418,16 +454,19 @@ class GenesisClient:
             yield
         finally:
             self._command_scope_active = False
-            try:
-                self.von()
-            except (OSError, RuntimeError) as exc:
-                notes.append(f"Genesis 通信失败，无法恢复 VON：{exc}")
+            if self.communication_failed:
+                notes.append("Genesis 通信中断，未恢复 VON。")
+            else:
+                try:
+                    self.von()
+                except (OSError, RuntimeError) as exc:
+                    notes.append(f"Genesis 通信失败，无法恢复 VON：{exc}")
 
     def su_on(self) -> None:
-        self._send("SU_ON")
+        self._exchange("SU_ON")
 
     def su_off(self) -> None:
-        self._send("SU_OFF")
+        self._exchange("SU_OFF")
 
     def com(self, command: str, **params: object) -> Tuple[str, str]:
         return self._command("COM", command, **params)
@@ -492,15 +531,17 @@ class GenesisClient:
             logger.warning("读取编辑器图层状态失败，%s：%s", command, exc)
         return ""
 
-    def get_editor_layer_state(self) -> Tuple[str, Tuple[str, ...]]:
+    def get_editor_layer_state(self, *, strict: bool = False) -> Tuple[str, Tuple[str, ...]]:
         """读取当前工作层和按编辑器顺序排列的影响层。"""
-        work_layer = self._query_editor_value("get_work_layer").strip()
-        affected_layers = tuple(dict.fromkeys(self._query_editor_value("get_affect_layer").split()))
+        query = self.checked_com if strict else self._query_editor_value
+        work_layer = query("get_work_layer").strip()
+        affected_layers = tuple(dict.fromkeys(query("get_affect_layer").split()))
         return work_layer, affected_layers
 
-    def get_displayed_layers(self) -> Tuple[str, ...]:
+    def get_displayed_layers(self, *, strict: bool = False) -> Tuple[str, ...]:
         """读取当前已显示的图层列表。"""
-        return tuple(dict.fromkeys(self._query_editor_value("get_disp_layers").split()))
+        query = self.checked_com if strict else self._query_editor_value
+        return tuple(dict.fromkeys(query("get_disp_layers").split()))
 
     def _cleanup_editor_layers(self, action: str, commands: Iterable[Tuple[str, Dict[str, object]]],
                                errors: Optional[List[str]]) -> None:
@@ -560,10 +601,11 @@ class GenesisClient:
 
     @contextmanager
     def preserve_editor_state(self, errors: Optional[List[str]] = None, *,
-                              guard: Optional[Callable[[], None]] = None) -> Iterator[None]:
-        """保存显示层、工作层和影响层，退出时尽力还原。"""
-        orig_work, orig_affected = self.get_editor_layer_state()
-        orig_displayed = self.get_displayed_layers()
+                              guard: Optional[Callable[[], None]] = None,
+                              strict_snapshot: bool = False) -> Iterator[None]:
+        """保存显示层、工作层和影响层，退出时尽力还原。严格模式下快照读取失败即中止。"""
+        orig_work, orig_affected = self.get_editor_layer_state(strict=strict_snapshot)
+        orig_displayed = self.get_displayed_layers(strict=strict_snapshot)
         # 内层隔离在收尾时遇到断管，外层还原也跳过余下命令。
         outermost = self._editor_restore_pending is None
         if outermost:
@@ -598,14 +640,14 @@ class GenesisClient:
     @contextmanager
     def isolated_layer_scope(self, layers: Union[str, Sequence[str]], *, work_layer: Optional[str] = None,
                              clear_selection: bool = True, restore_state: bool = True,
-                             errors: Optional[List[str]] = None) -> Iterator[None]:
+                             errors: Optional[List[str]] = None, strict_snapshot: bool = False) -> Iterator[None]:
         """将影响层限制为目标图层，并在退出时清理临时状态。"""
         names = (layers,) if isinstance(layers, str) else layers
         targets = tuple(dict.fromkeys(name for name in map(str.strip, names) if name))
         if not targets:
             raise ValueError("isolated_layer_scope 至少需要一个目标图层。")
 
-        with self.preserve_editor_state(errors) if restore_state else nullcontext():
+        with self.preserve_editor_state(errors, strict_snapshot=strict_snapshot) if restore_state else nullcontext():
             selection_isolated = False
             try:
                 self.checked_com("affected_layer", affected="no", mode="all")
@@ -700,9 +742,10 @@ class GenesisClient:
         attributes = dict(zip(names, values))
         return attributes.get(".rotated_of", "").strip() or attributes.get(".flipped_of", "").strip()
 
-    def resolve_dependent_steps(self, job: str, step: str) -> Tuple[Tuple[str, str], ...]:
+    def resolve_dependent_steps(self, job: str, step: str, *,
+                                related_steps: Optional[Sequence[str]] = None) -> Tuple[Tuple[str, str], ...]:
         """按源 Step 在前的顺序解析目标 S&R 树及其上游从属关系。"""
-        related = self.list_related_steps(job, step)
+        related = self.list_related_steps(job, step) if related_steps is None else related_steps
         names = {name.casefold(): name for name in related}
         visiting = set()
         visited = set()
@@ -788,39 +831,35 @@ class GenesisClient:
         errors: List[str] = []
         if not names:
             return errors
+        if self.communication_failed:
+            return ["Genesis 通信中断，未清理图层：" + "、".join(names)]
+        pending = iter(names)
         try:
-            self.vof()
-            for layer in names:
-                try:
-                    self.checked_com("delete_layer", layer=layer)
-                except RuntimeError as exc:
-                    logger.exception("删除图层 %s 失败", layer)
-                    errors.append(f"删除图层 {layer}：{exc}")
-        except RuntimeError as exc:
-            errors.append(f"VOF：{exc}")
-        finally:
-            try:
-                self.von()
-            except RuntimeError as exc:
-                errors.append(f"VON：{exc}")
+            with self.command_scope(errors):
+                for layer in pending:
+                    try:
+                        self.checked_com("delete_layer", layer=layer)
+                    except RuntimeError as exc:
+                        errors.append(f"删除图层 {layer}：{exc}")
+                        if isinstance(exc, GenesisCommunicationError):
+                            break
+                        logger.exception("删除图层 %s 失败", layer)
+        except GenesisCommunicationError as exc:
+            errors.append(str(exc))
+        remaining = "、".join(pending)
+        if remaining:
+            errors.append(f"未清理图层：{remaining}")
         return errors
 
     def _command(self, kind: str, command: str, /, **params: object) -> Tuple[str, str]:
         payload = command + "".join(f",{k}={v}" for k, v in params.items())
-        try:
-            self._send(kind, payload)
-            status = self._transport.recv_line()
-            answer = self._transport.recv_line()
-        except Exception as exc:
-            logger.exception("%s %s 通信失败", kind, payload)
-            raise GenesisCommunicationError(f"Genesis 命令 {command} 通信失败：{exc}") from exc
+        status, answer = self._exchange(kind, payload, command=command, reply_lines=2)
         logger.info("%s %s status=%s", kind, payload, status)
         return status, answer
 
     def _interactive(self, kind: str, text: str) -> tuple[str, str, str]:
-        self._send(kind, text)
-        read = self._transport.recv_line
-        return read(), read(), read()
+        status, answer, result = self._exchange(kind, text, reply_lines=3)
+        return status, answer, result
 
     def pause(self, text: str) -> tuple[str, str, str]:
         return self._interactive("PAUSE", text)
@@ -894,13 +933,21 @@ class GenesisClient:
         params = {"out_file": path.as_posix(), "write_mode": "replace"}
         if units is not None:
             params["units"] = units
+        completed = False
         try:
             status, answer = self.com("info", **params, args=" " + args)
             if status != "0":
                 raise RuntimeError(f"Genesis 命令 info {args} 失败，状态码 {status}：{answer}")
-            return _read_genesis_text(path)
+            text = _read_genesis_text(path)
+            completed = True
+            return text
         finally:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                if completed:
+                    raise
+                logger.warning("清理 info 临时文件失败，保留原始错误：%s", path, exc_info=True)
 
 
 class StepService:
