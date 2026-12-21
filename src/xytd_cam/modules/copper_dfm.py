@@ -1,4 +1,4 @@
-"""铜皮工具共用 DFM 检查表，以及加泪滴和快速填充网络间隙的工艺参数。"""
+"""铜皮工具共用 DFM 检查表，以及加泪滴、快速填充网络间隙与倒角的工艺参数。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import List, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.copper_common import (
+    DEFAULT_CHAMFER_RADIUS,
     DEFAULT_GAP_SIZE,
     DEFAULT_TEARDROP_COPPER,
     DEFAULT_TEARDROP_HOLE,
@@ -26,18 +27,23 @@ logger = logging.getLogger(__name__)
 
 TEARDROP_CHECKLIST = "frontline_dfm_tear_drop"
 FILL_GAP_CHECKLIST = "valor_dfm_clean_holes"
+CHAMFER_CHECKLIST = "smooth_joints"
 
-# E105 工艺上限（单位 µm）：20 mil / 270 mil / 200 mil
+# E105 工艺上限（单位 µm）：20 mil / 270 mil / 200 mil / 200 mil
 TEARDROP_SPACING_MAX = 508.0
 TEARDROP_HOLE_SPACING_MAX = 6858.0
 FILL_GAP_SIZE_MAX = 5080.0
+CHAMFER_RADIUS_MAX = 5080.0
 
 __all__ = [
+    "CHAMFER_CHECKLIST",
+    "CHAMFER_RADIUS_MAX",
     "FILL_GAP_CHECKLIST",
     "FILL_GAP_SIZE_MAX",
     "TEARDROP_CHECKLIST",
     "TEARDROP_HOLE_SPACING_MAX",
     "TEARDROP_SPACING_MAX",
+    "build_chamfer_params",
     "build_fill_gap_params",
     "build_teardrop_params",
     "dfm_parameters",
@@ -81,6 +87,20 @@ def build_fill_gap_params(gap_size: str) -> str:
     ))
 
 
+def build_chamfer_params(chamfer_radius: str) -> str:
+    """构造倒角（smooth_joints）的外层双括号参数串。"""
+    return format_dfm_params((
+        ("pp_layer", ".affected"),
+        ("pp_selected", "All"),
+        ("pp_fix", "Fix angles ; Fix bottlenecks"),
+        ("pp_max_angle", "179"),
+        ("pp_min_spacing", "70"),
+        ("pp_drill_spacing", "70"),
+        ("pp_rout_spacing", "70"),
+        ("pp_optimal_radius", chamfer_radius),
+    ))
+
+
 def dfm_parameters(action: str, request: CopperRequest) -> Tuple[str, str]:
     if action == "teardrop":
         copper, _ = parse_positive_number(
@@ -95,6 +115,11 @@ def dfm_parameters(action: str, request: CopperRequest) -> Tuple[str, str]:
             request.gap_size, DEFAULT_GAP_SIZE, "间隙阈值", max_value=FILL_GAP_SIZE_MAX,
         )
         return FILL_GAP_CHECKLIST, build_fill_gap_params(gap)
+    if action == "chamfer":
+        radius, _ = parse_positive_number(
+            request.chamfer_radius, DEFAULT_CHAMFER_RADIUS, "倒角半径", max_value=CHAMFER_RADIUS_MAX,
+        )
+        return CHAMFER_CHECKLIST, build_chamfer_params(radius)
     raise ValueError(f"不支持的 DFM 操作：{action}")
 
 
@@ -108,7 +133,7 @@ def run_dfm_action(
     notes: List[str],
     errors: List[str],
 ) -> Tuple[str, bool, str]:
-    """执行铜皮 DFM 检查表（teardrop / fill_gap），返回 (raw_echo, attempted, failure)。"""
+    """执行铜皮 DFM 检查表（teardrop / fill_gap / chamfer），返回 (raw_echo, attempted, failure)。"""
     try:
         checklist, params = dfm_parameters(action, request)
     except ValueError as exc:

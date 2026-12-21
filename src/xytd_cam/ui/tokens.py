@@ -223,6 +223,8 @@ MODULE_VERSIONS = {
     "mesh_to_copper": "V1.0",
     "fill_gap": "V1.0",
     "teardrop": "V1.0",
+    "chamfer": "V1.0",
+    "smooth_copper": "V1.0",
 }
 
 

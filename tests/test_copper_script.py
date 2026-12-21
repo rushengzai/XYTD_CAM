@@ -18,12 +18,15 @@ class CopperScriptServiceTests(unittest.TestCase):
     def _service(self, action: str) -> CopperScriptService:
         return CopperScriptService(self.client, action=action)
 
-    def test_all_six_tools_load_context_and_filter_layer_pools(self) -> None:
+    def test_all_eight_tools_load_context_and_filter_layer_pools(self) -> None:
         self.assertEqual(
             COPPER_TOOLS,
-            ("linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper", "fill_gap", "teardrop"),
+            (
+                "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
+                "fill_gap", "teardrop", "chamfer", "smooth_copper",
+            ),
         )
-        for action in ("linear_separate", "surface_separate", "fill_gap", "teardrop"):
+        for action in ("linear_separate", "surface_separate", "fill_gap", "teardrop", "chamfer", "smooth_copper"):
             with self.subTest(action=action):
                 ctx = self._service(action).load_context()
                 self.assertTrue(ctx.ready, ctx.error_message)
@@ -150,6 +153,8 @@ class CopperScriptServiceTests(unittest.TestCase):
             "copper_to_mesh": {"grid_spacing": "200"},
             "linear_separate": {"suffix": "+++"},
             "surface_separate": {"suffix": "++", "layers": ("gtl+",)},
+            "chamfer": {"chamfer_radius": "5081"},
+            "smooth_copper": {"smooth_mode": "invalid"},
         }
         for action, fields in cases.items():
             with self.subTest(action=action):
@@ -160,7 +165,7 @@ class CopperScriptServiceTests(unittest.TestCase):
                     active.assert_not_called()
                     self.assertFalse(self.client.commands)
 
-    def test_end_to_end_dispatch_all_six_tools_and_restore_units(self) -> None:
+    def test_end_to_end_dispatch_all_eight_tools_and_restore_units(self) -> None:
         for action in COPPER_TOOLS:
             with self.subTest(action=action):
                 fake = CopperGenesisFake(units="inch")

@@ -1,4 +1,4 @@
-"""单只处理铜皮/DFM 六工具共享前端窗体。"""
+"""单只处理铜皮/DFM 八工具共享前端窗体。"""
 
 from __future__ import annotations
 
@@ -26,10 +26,12 @@ from .base_dialog import (
     repolish,
 )
 from .contracts import (
+    DEFAULT_CHAMFER_RADIUS,
     DEFAULT_GAP_SIZE,
     DEFAULT_GRID_SPACING,
     DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD,
+    DEFAULT_SMOOTH_MODE,
     DEFAULT_SUFFIX,
     DEFAULT_TEARDROP_COPPER,
     DEFAULT_TEARDROP_HOLE,
@@ -44,7 +46,13 @@ from .window_utils import ensure_qt_app
 __all__ = ["CopperScriptWindow", "COPPER_WINDOW_DEFS"]
 
 _MODE_LABELS = {MODE_WHOLE: "整板", MODE_PARTIAL: "局部（先选图元）"}
-_SUBTITLES = {"separate": "单只处理 · 铜皮分离", "mesh": "单只处理 · 铜皮/网格互转", "dfm": "单只处理 · DFM 优化"}
+_SMOOTH_OPTIONS = (("较小 100", "small"), ("适中 200", "medium"), ("较大 300", "large"))
+_SUBTITLES = {
+    "separate": "单只处理 · 铜皮分离",
+    "mesh": "单只处理 · 铜皮/网格互转",
+    "dfm": "单只处理 · DFM 优化",
+    "smooth": "单只处理 · 铜皮优化",
+}
 _EMPTY_TEXT = {
     "interchange": "当前料号没有可用的非钻孔/非外形板层",
     "signal": "当前料号没有可用的信号/混合层",
@@ -91,6 +99,32 @@ _WINDOW_TEXT = {
             "按设定的单边参数（泪滴到铜 / 泪滴到孔，单位 µm）为所选信号/混合层添加焊盘与走线连接泪滴。"
         ),
     },
+    "chamfer": {
+        "list_title": "参与倒角的信号层",
+        "help_text": (
+            "按设定的倒角半径（µm，对应原工具「倒角角度」与 smooth_joints 参数 pp_optimal_radius）\n"
+            "对所选信号/混合层执行线路转角与瓶颈优化，自动预检并清理临时层。"
+        ),
+    },
+    "smooth_copper": {
+        "list_title": "参与圆滑的信号层",
+        "help_text": (
+            "在隔离临时层按选定档位（较小 100 / 适中 200 / 较大 300 µm）圆滑所选信号/混合层的铜皮（surface），\n"
+            "保留走线与焊盘；写回未确认时自动保留原铜皮备份层防止丢铜。"
+        ),
+    },
+}
+
+COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
+    tool_id: {
+        **_WINDOW_TEXT[tool_id],
+        "title": spec["title"],
+        "kind": spec["kind"],
+        "modes": spec["modes"],
+        "subtitle": _SUBTITLES[spec["kind"]],
+        "empty_text": _EMPTY_TEXT[spec["pool"]],
+    }
+    for tool_id, spec in TOOL_DEFS.items()
 }
 
 COPPER_WINDOW_DEFS: Dict[str, Dict[str, Any]] = {
@@ -189,6 +223,8 @@ class CopperScriptWindow(BaseToolDialog):
         self.gap_size_edit: Optional[QLineEdit] = None
         self.tear_copper_edit: Optional[QLineEdit] = None
         self.tear_hole_edit: Optional[QLineEdit] = None
+        self.chamfer_radius_edit: Optional[QLineEdit] = None
+        self.smooth_mode_control: Optional[SegmentedControl] = None
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
@@ -250,7 +286,7 @@ class CopperScriptWindow(BaseToolDialog):
     def _build_param_card(self) -> QFrame:
         card = self._param_card = QFrame(self)
         card.setProperty("card", True)
-        card.setMinimumWidth(236)
+        card.setMinimumWidth(252)
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -313,6 +349,25 @@ class CopperScriptWindow(BaseToolDialog):
             self.tear_copper_edit = self._add_field(layout, card, "泪滴到铜-单边(µm)", DEFAULT_TEARDROP_COPPER)
             self.tear_hole_edit = self._add_field(layout, card, "泪滴到孔-单边(µm)", DEFAULT_TEARDROP_HOLE)
 
+        elif self.tool_id == "chamfer":
+            self.chamfer_radius_edit = self._add_field(
+                layout,
+                card,
+                "倒角半径 (µm)",
+                DEFAULT_CHAMFER_RADIUS,
+                tooltip="对应原工具「倒角角度」与 smooth_joints 检查表参数 pp_optimal_radius（默认 300 µm）",
+            )
+
+        elif self.tool_id == "smooth_copper":
+            smooth_label = QLabel("模式选择", card)
+            smooth_label.setProperty("role", "secondary")
+            layout.addWidget(smooth_label)
+
+            self.smooth_mode_control = SegmentedControl(_SMOOTH_OPTIONS, parent=card)
+            self.smooth_mode_control.setToolTip("选择圆滑铜皮档位：较小=100 µm、适中=200 µm、较大=300 µm")
+            layout.addWidget(self.smooth_mode_control)
+            self._param_controls.append(self.smooth_mode_control)
+
         layout.addStretch(1)
         return card
 
@@ -322,6 +377,8 @@ class CopperScriptWindow(BaseToolDialog):
         parent: QWidget,
         label_text: str,
         default_value: str,
+        *,
+        tooltip: str = "",
     ) -> QLineEdit:
         block = QVBoxLayout()
         block.setContentsMargins(0, 0, 0, 0)
@@ -329,11 +386,15 @@ class CopperScriptWindow(BaseToolDialog):
 
         label = QLabel(label_text, parent)
         label.setProperty("role", "secondary")
+        if tooltip:
+            label.setToolTip(tooltip)
         block.addWidget(label)
 
         edit = QLineEdit(default_value, parent)
         mono_font = QFont(FONTS.mono)
         edit.setFont(mono_font)
+        if tooltip:
+            edit.setToolTip(tooltip)
         block.addWidget(edit)
 
         parent_layout.addLayout(block)
@@ -518,6 +579,11 @@ class CopperScriptWindow(BaseToolDialog):
             teardrop_copper=value(self.tear_copper_edit, DEFAULT_TEARDROP_COPPER),
             teardrop_hole=value(self.tear_hole_edit, DEFAULT_TEARDROP_HOLE),
             gap_size=value(self.gap_size_edit, DEFAULT_GAP_SIZE),
+            chamfer_radius=value(self.chamfer_radius_edit, DEFAULT_CHAMFER_RADIUS),
+            smooth_mode=(
+                str(self.smooth_mode_control.currentData() or DEFAULT_SMOOTH_MODE)
+                if self.smooth_mode_control is not None else DEFAULT_SMOOTH_MODE
+            ),
         )
 
     def _on_run(self) -> None:
@@ -568,5 +634,8 @@ class CopperScriptWindow(BaseToolDialog):
         if self.mode_control is not None:
             self.mode_control._sync_styles()
             self.mode_control.update()
+        if self.smooth_mode_control is not None:
+            self.smooth_mode_control._sync_styles()
+            self.smooth_mode_control.update()
         if self.outline_toggle is not None:
             self.outline_toggle.update()

@@ -108,7 +108,7 @@ class CopperScriptWindowTests(unittest.TestCase):
         self.addCleanup(win.close)
         return win
 
-    def test_all_six_tools_instantiate_and_follow_design_rules(self) -> None:
+    def test_all_eight_tools_instantiate_and_follow_design_rules(self) -> None:
         self.assertEqual(set(COPPER_WINDOW_DEFS.keys()), set(COPPER_TOOLS))
 
         for tool_id in COPPER_TOOLS:
@@ -171,6 +171,14 @@ class CopperScriptWindowTests(unittest.TestCase):
                 elif tool_id == "teardrop":
                     self.assertEqual(win.tear_copper_edit.text(), "100")
                     self.assertEqual(win.tear_hole_edit.text(), "100")
+                elif tool_id == "chamfer":
+                    self.assertIsNotNone(win.chamfer_radius_edit)
+                    self.assertEqual(win.chamfer_radius_edit.text(), "300")
+                    self.assertIn("倒角角度", win.chamfer_radius_edit.toolTip())
+                    self.assertIn("pp_optimal_radius", win.chamfer_radius_edit.toolTip())
+                elif tool_id == "smooth_copper":
+                    self.assertIsInstance(win.smooth_mode_control, SegmentedControl)
+                    self.assertEqual(win.smooth_mode_control.currentData(), "small")
 
                 # 2) 通过 service.action 自动解析
                 svc = _StubCopperService(tool_id, _make_context())
@@ -340,6 +348,23 @@ class CopperScriptWindowTests(unittest.TestCase):
         self.assertEqual(svc_td.run_requests[0].teardrop_copper, "120")
         self.assertEqual(svc_td.run_requests[0].teardrop_hole, "80")
 
+        svc_ch = _StubCopperService("chamfer")
+        win_ch = self._open_window("chamfer", service=svc_ch)
+        win_ch._on_toggle_layer("z_top")
+        win_ch.chamfer_radius_edit.setText("420")
+        win_ch._on_run()
+        self.assertTrue(win_ch.wait_for_idle())
+        self.assertEqual(svc_ch.run_requests[0].chamfer_radius, "420")
+
+        svc_sm = _StubCopperService("smooth_copper")
+        win_sm = self._open_window("smooth_copper", service=svc_sm)
+        win_sm._on_toggle_layer("z_top")
+        for mode in ("medium", "large", "small"):
+            win_sm.smooth_mode_control.setCurrentData(mode, animate=False)
+            win_sm._on_run()
+            self.assertTrue(win_sm.wait_for_idle())
+        self.assertEqual([req.smooth_mode for req in svc_sm.run_requests], ["medium", "large", "small"])
+
     def test_result_feedback_does_not_duplicate_cleanup_notes_and_errors_call_show_error(self) -> None:
         svc = _StubCopperService("linear_separate")
         svc.run_result = CopperResult(
@@ -384,19 +409,22 @@ class CopperScriptWindowTests(unittest.TestCase):
         manager = get_theme_manager()
         self.addCleanup(manager.apply_theme, get_active_theme(), persist=False)
 
-        win = self._open_window("copper_to_mesh")
-        win.mode_control.setCurrentData("partial", animate=False)
-        win.resize(win.minimumSize())
-        win.show()
+        for tool_id in ("copper_to_mesh", "chamfer", "smooth_copper"):
+            with self.subTest(tool_id=tool_id):
+                win = self._open_window(tool_id)
+                if win.mode_control is not None:
+                    win.mode_control.setCurrentData("partial", animate=False)
+                win.resize(win.minimumSize())
+                win.show()
 
-        for theme in (THEME_LIGHT, THEME_DARK):
-            manager.apply_theme(theme, persist=False)
-            self.app.processEvents()
-            self.assertEqual(win.layer_list.horizontalScrollBar().maximum(), 0)
-            self.assertGreaterEqual(
-                win.count_label.width(),
-                win.count_label.fontMetrics().horizontalAdvance(win.count_label.text()),
-            )
+                for theme in (THEME_LIGHT, THEME_DARK):
+                    manager.apply_theme(theme, persist=False)
+                    self.app.processEvents()
+                    self.assertEqual(win.layer_list.horizontalScrollBar().maximum(), 0)
+                    self.assertGreaterEqual(
+                        win.count_label.width(),
+                        win.count_label.fontMetrics().horizontalAdvance(win.count_label.text()),
+                    )
 
 
 if __name__ == "__main__":

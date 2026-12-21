@@ -1,7 +1,7 @@
-"""单只处理铜皮/DFM 六入口统一服务分派入口。
+"""单只处理铜皮/DFM 八入口统一服务分派入口。
 
-所有六个工具共享活体工单防呆、command_scope、metric_units、断管警示与收尾不吞错底座，
-具体工艺分别委托给 copper_dfm / copper_separate / copper_mesh 模块实现。
+所有八个工具共享活体工单防呆、command_scope、metric_units、断管警示与收尾不吞错底座，
+具体工艺分别委托给 copper_dfm / copper_separate / copper_mesh / copper_smooth 模块实现。
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from xytd_cam.modules.copper_common import (
 from xytd_cam.modules.copper_dfm import dfm_parameters, run_dfm_action
 from xytd_cam.modules.copper_mesh import mesh_parameters, run_mesh_action
 from xytd_cam.modules.copper_separate import run_separate_action, separation_suffix
+from xytd_cam.modules.copper_smooth import run_smooth_action, smooth_parameters
 from xytd_cam.ui.contracts import CopperContext, CopperRequest, CopperResult
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ __all__ = ["COPPER_TOOLS", "CopperScriptService"]
 
 
 class CopperScriptService(StepService):
-    """单只处理铜皮/DFM 六入口统一 RPC 服务（仅公开 load_context 与 run）。"""
+    """单只处理铜皮/DFM 八入口统一 RPC 服务（仅公开 load_context 与 run）。"""
 
     def __init__(
         self,
@@ -118,6 +119,8 @@ class CopperScriptService(StepService):
                 dfm_parameters(self.action, request)
             elif kind == "separate":
                 separation_suffix(request.suffix, raw_layers)
+            elif kind == "smooth":
+                smooth_parameters(request)
             else:
                 mesh_parameters(self.action, request)
         except ValueError as exc:
@@ -163,6 +166,10 @@ class CopperScriptService(StepService):
                     elif kind == "separate":
                         selected, attempted, failure = run_separate_action(
                             client, job, step, self.action, targets, request, notes, errors,
+                        )
+                    elif kind == "smooth":
+                        selected, attempted, failure = run_smooth_action(
+                            client, job, step, targets, request, notes, errors,
                         )
                     else:
                         selected, attempted, failure = run_mesh_action(

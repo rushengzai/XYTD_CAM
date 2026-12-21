@@ -1,4 +1,4 @@
-"""单只处理铜皮/DFM 六入口的公共校验、层筛选与安全辅助。"""
+"""单只处理铜皮/DFM 八入口的公共校验、层筛选与安全辅助。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from typing import Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
-    COPPER_TOOLS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
-    DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE, LayerMeta,
+    COPPER_TOOLS, DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
+    DEFAULT_HOLE_THRESHOLD, DEFAULT_SMOOTH_MODE, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER,
+    DEFAULT_TEARDROP_HOLE, LayerMeta,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,12 @@ TOOL_DEFS: Dict[str, _ToolDefinition] = {
     "teardrop": {
         "title": "加泪滴", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
     },
+    "chamfer": {
+        "title": "倒角", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
+    },
+    "smooth_copper": {
+        "title": "圆滑铜皮", "kind": "smooth", "modes": (MODE_WHOLE,), "pool": "signal",
+    },
 }
 
 INTERCHANGE_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "interchange")
@@ -78,10 +85,12 @@ __all__ = [
     "CONTOURIZE",
     "COPPER_TOOLS",
     "COPY_OTHER",
+    "DEFAULT_CHAMFER_RADIUS",
     "DEFAULT_GAP_SIZE",
     "DEFAULT_GRID_SPACING",
     "DEFAULT_GRID_WIDTH",
     "DEFAULT_HOLE_THRESHOLD",
+    "DEFAULT_SMOOTH_MODE",
     "DEFAULT_SUFFIX",
     "DEFAULT_TEARDROP_COPPER",
     "DEFAULT_TEARDROP_HOLE",

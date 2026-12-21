@@ -82,6 +82,8 @@ DEFAULT_HOLE_THRESHOLD = "500"
 DEFAULT_TEARDROP_COPPER = "100"
 DEFAULT_TEARDROP_HOLE = "100"
 DEFAULT_GAP_SIZE = "100"
+DEFAULT_CHAMFER_RADIUS = "300"
+DEFAULT_SMOOTH_MODE = "small"
 
 CopperContext = _record("CopperContext",
     ("job", str), ("step", str), _STEPS, _LAYERS,
@@ -96,6 +98,7 @@ CopperRequest = _record("CopperRequest",
     ("hole_threshold", str, DEFAULT_HOLE_THRESHOLD),
     ("teardrop_copper", str, DEFAULT_TEARDROP_COPPER), ("teardrop_hole", str, DEFAULT_TEARDROP_HOLE),
     ("gap_size", str, DEFAULT_GAP_SIZE),
+    ("chamfer_radius", str, DEFAULT_CHAMFER_RADIUS), ("smooth_mode", str, DEFAULT_SMOOTH_MODE),
 )
 CopperResult = _record("CopperResult",
     ("ok", bool), _MESSAGE, ("action", str, ""), ("mode", str, ""), ("work_layer", str, ""),
@@ -103,7 +106,8 @@ CopperResult = _record("CopperResult",
 )
 
 COPPER_TOOLS = (
-    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper", "fill_gap", "teardrop",
+    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
+    "fill_gap", "teardrop", "chamfer", "smooth_copper",
 )
 
 FengbianLayerStatus = _record("FengbianLayerStatus",

@@ -68,7 +68,7 @@ modules = ('dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_
            'add_mark_smt', 'stretch_edge',
            'gold_area', 'slot_add_one', 'delete_dup_hole', 'drill_big_small', 'drill_resize', 'drill_analysis',
            'line_check', 'netlist_compare',
-           'copper_common', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_script',
+           'copper_common', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_smooth', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = ('access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',

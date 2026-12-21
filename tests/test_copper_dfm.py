@@ -1,4 +1,4 @@
-"""铜皮工具 DFM 组（teardrop / fill_gap）单元测试。"""
+"""铜皮工具 DFM 组（teardrop / fill_gap / chamfer）单元测试。"""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ from typing import List
 from tests.copper_fakes import CopperGenesisFake
 from xytd_cam.modules.copper_common import RAW_TEXT_LIMIT
 from xytd_cam.modules.copper_dfm import (
+    CHAMFER_CHECKLIST,
+    CHAMFER_RADIUS_MAX,
     FILL_GAP_CHECKLIST,
     FILL_GAP_SIZE_MAX,
     TEARDROP_CHECKLIST,
     TEARDROP_HOLE_SPACING_MAX,
     TEARDROP_SPACING_MAX,
+    build_chamfer_params,
     build_fill_gap_params,
     build_teardrop_params,
     run_dfm_action,
@@ -45,6 +48,20 @@ class TestCopperDfm(unittest.TestCase):
             build_fill_gap_params("250.25"),
             "((pp_layer=.affected)(pp_size=250.25)(pp_overlap=20)(pp_mode=Width)"
             "(pp_hi=Cover holes)(pp_cover_f=Lines))",
+        )
+
+    def test_build_chamfer_params_exact_format(self) -> None:
+        self.assertEqual(
+            build_chamfer_params("300"),
+            "((pp_layer=.affected)(pp_selected=All)(pp_fix=Fix angles ; Fix bottlenecks)"
+            "(pp_max_angle=179)(pp_min_spacing=70)(pp_drill_spacing=70)(pp_rout_spacing=70)"
+            "(pp_optimal_radius=300))",
+        )
+        self.assertEqual(
+            build_chamfer_params("450.5"),
+            "((pp_layer=.affected)(pp_selected=All)(pp_fix=Fix angles ; Fix bottlenecks)"
+            "(pp_max_angle=179)(pp_min_spacing=70)(pp_drill_spacing=70)(pp_rout_spacing=70)"
+            "(pp_optimal_radius=450.5))",
         )
 
     def test_teardrop_default_and_custom_params_success(self) -> None:
@@ -127,6 +144,75 @@ class TestCopperDfm(unittest.TestCase):
                     [{"area": "profile", "nact": "1", "chklist": FILL_GAP_CHECKLIST}],
                 )
 
+    def test_chamfer_default_and_custom_params_success(self) -> None:
+        cases = [
+            ("", "300"),
+            ("350.5", "350.5"),
+            ("5080", "5080"),
+        ]
+        for radius_in, radius_exp in cases:
+            with self.subTest(chamfer_radius=radius_in):
+                client = CopperGenesisFake(
+                    work_layer="gtl", displayed=["gtl", "gts"], affected=["gbl"], dfm_creates_plus_layers=True,
+                )
+                req = CopperRequest(
+                    "JobX", "edit", "chamfer", layers=("gtl", "gbl"), chamfer_radius=radius_in,
+                )
+                notes: List[str] = []
+                errors: List[str] = []
+
+                raw_echo, attempted, failure = run_dfm_action(
+                    client, "JobX", "edit", "chamfer", ("gtl", "gbl"), req, notes, errors,
+                )
+
+                self.assertEqual(raw_echo, "chklist ok")
+                self.assertTrue(attempted)
+                self.assertEqual(failure, "")
+                self.assertEqual(errors, [])
+                self.assertEqual(client.open_checklists, set())
+                self.assertEqual(
+                    client.checklist_params[CHAMFER_CHECKLIST],
+                    build_chamfer_params(radius_exp),
+                )
+                cmd_names = [name for name, _ in client.commands]
+                self.assertTrue(
+                    cmd_names.index("clear_layers")
+                    < cmd_names.index("chklist_single")
+                    < cmd_names.index("chklist_cupd")
+                    < cmd_names.index("chklist_run")
+                    < cmd_names.index("chklist_close")
+                )
+                run_cmds = [params for name, params in client.commands if name == "chklist_run"]
+                self.assertEqual(
+                    run_cmds,
+                    [{"area": "profile", "nact": "1", "chklist": CHAMFER_CHECKLIST}],
+                )
+                # 自动清理本次生成的 +++ 备份层并还原编辑器状态
+                remaining = [layer.name for layer in client.layers]
+                self.assertNotIn("gtl+++", remaining)
+                self.assertNotIn("gbl+++", remaining)
+                self.assertEqual(client.work_layer, "gtl")
+                self.assertEqual(client.displayed_layers, ["gtl", "gts"])
+                self.assertEqual(client.affected_layers, ["gbl"])
+
+    def test_chamfer_preexisting_plus_layer_blocks_without_deleting_user_layer(self) -> None:
+        layers = [
+            LayerMeta("gtl", "board", "signal", "top"),
+            LayerMeta("gbl", "board", "signal", "bottom"),
+            LayerMeta("GTL+++", "misc", "document", "none"),
+        ]
+        client = CopperGenesisFake(layers=layers)
+        req = CopperRequest("JobX", "edit", "chamfer", layers=("gtl", "gbl"))
+        raw_echo, attempted, failure = run_dfm_action(
+            client, "JobX", "edit", "chamfer", ("gtl", "gbl"), req, [], [],
+        )
+        self.assertEqual(raw_echo, "")
+        self.assertFalse(attempted)
+        self.assertIn("DFM 临时层已存在", failure)
+        self.assertIn("GTL+++", failure)
+        self.assertEqual(client.commands, [])
+        self.assertIn("GTL+++", [layer.name for layer in client.layers])
+
     def test_batch_checklist_keeps_selection_and_restores_layers_before_closing(self) -> None:
         client = CopperGenesisFake(affected=["gts"], dfm_creates_plus_layers=True)
         client.features["gtl"][0]["selected"] = True
@@ -146,6 +232,7 @@ class TestCopperDfm(unittest.TestCase):
         teardrop_copper_bad = common_bad + (str(TEARDROP_SPACING_MAX + 0.1), "509")
         teardrop_hole_bad = common_bad + (str(TEARDROP_HOLE_SPACING_MAX + 0.1), "6859")
         fill_gap_bad = common_bad + (str(FILL_GAP_SIZE_MAX + 0.1), "5081")
+        chamfer_bad = common_bad + (str(CHAMFER_RADIUS_MAX + 0.1), "5081")
 
         for bad in teardrop_copper_bad:
             with self.subTest(action="teardrop", teardrop_copper=bad):
@@ -184,6 +271,20 @@ class TestCopperDfm(unittest.TestCase):
                 errors = []
                 raw_echo, attempted, failure = run_dfm_action(
                     client, "JobX", "edit", "fill_gap", ("gtl",), req, notes, errors,
+                )
+                self.assertEqual(raw_echo, "")
+                self.assertFalse(attempted)
+                self.assertTrue(failure.startswith("参数设置错误："), failure)
+                self.assertEqual(client.commands, [])
+
+        for bad in chamfer_bad:
+            with self.subTest(action="chamfer", chamfer_radius=bad):
+                client = CopperGenesisFake()
+                req = CopperRequest("JobX", "edit", "chamfer", layers=("gtl",), chamfer_radius=bad)
+                notes = []
+                errors = []
+                raw_echo, attempted, failure = run_dfm_action(
+                    client, "JobX", "edit", "chamfer", ("gtl",), req, notes, errors,
                 )
                 self.assertEqual(raw_echo, "")
                 self.assertFalse(attempted)
@@ -294,7 +395,7 @@ class TestCopperDfm(unittest.TestCase):
         self.assertFalse(any("已清理" in note for note in notes), notes)
 
     def test_layer_changed_to_drill_during_setup_blocks_checklist(self) -> None:
-        for action in ("fill_gap", "teardrop"):
+        for action in ("fill_gap", "teardrop", "chamfer"):
             with self.subTest(action=action):
                 client = CopperGenesisFake()
 

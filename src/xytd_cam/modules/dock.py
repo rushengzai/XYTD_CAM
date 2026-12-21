@@ -180,6 +180,18 @@ TOOLS = (
         description="调用 Genesis DFM frontline_dfm_tear_drop 按设定单边间距添加 Filleted 泪滴",
         enabled=True, badge=module_version("teardrop"),
     ),
+    DockToolItem(
+        tool_id="chamfer", name="倒角", group="单只处理",
+        keywords=("chamfer", "daojiao", "倒角", "线路倒角", "smooth_joints"),
+        description="调用 Genesis DFM smooth_joints 按设定倒角半径优化信号层转角与瓶颈",
+        enabled=True, badge=module_version("chamfer"),
+    ),
+    DockToolItem(
+        tool_id="smooth_copper", name="圆滑铜皮", group="单只处理",
+        keywords=("smooth", "yuanhua", "圆滑", "圆滑铜皮", "surface"),
+        description="在隔离临时层按档位（100/200/300 µm）圆滑信号层铜皮并安全写回，异常保留备份",
+        enabled=True, badge=module_version("smooth_copper"),
+    ),
 )
 
 
