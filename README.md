@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.04** | `dist/XYTD_CAM_Setup_V3.04.exe` |
+| CAM 套件 | **V3.05** | `dist/XYTD_CAM_Setup_V3.05.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -81,4 +81,4 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.7`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料导出 | **导出 DXF** | `output_dxf` | **`V1.15`** | 默认不选层，底层默认镜像。可在临时层预处理，遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料导出 | **导出 GBR** | `output_gerber` | **`V2.41`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
-| 资料导出 | **导出钻带** | `output_drl` | **`V1.13`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，对勾选层**不可撤销**地清重孔，失败即停。同步从属 Step 后逐层核验钻带内容，整批通过才交付 | [output_drl.md](specs/output_drl.md) |
+| 资料导出 | **导出钻带** | `output_drl` | **`V1.14`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，对勾选层**不可撤销**地清重孔，失败即停。同步从属 Step 后逐层核验钻带内容，整批通过才交付 | [output_drl.md](specs/output_drl.md) |
