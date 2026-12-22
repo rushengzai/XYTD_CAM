@@ -15,7 +15,9 @@ from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import (
     PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
 )
-from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
+from xytd_cam.core.drl_verify import (
+    DrillRegistration, DrillRepeat, has_drill_text, preflight_drill_features, verify_drl,
+)
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
@@ -33,7 +35,7 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.modules.output_drl_checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column,
-    _source_step, _sr_children,
+    _resolve_drill_steps, _source_step, _sr_children,
 )
 
 
@@ -64,85 +66,7 @@ def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -
 def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], current: str,
                       dedup: bool, notes: List[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
     """只读遍历一次有效引用关系，分别返回可写目标和由内到外的同步顺序。"""
-    actual = {name.casefold(): name for name in steps}
-    if len(actual) != len(steps):
-        raise RuntimeError(f"工单 {job} 有重名 Step，无法确认清孔对象。")
-    roots: Dict[str, str] = {}
-    visiting = set()
-    sync: List[str] = []
-    config = load_step_naming_config()
-    pieces: List[str] = []
-    roles: Dict[str, str] = {}
-
-    def role_of(step: str) -> str:
-        if step not in roles:
-            matches = [role for role in STEP_ROLES if is_step_role(step, role, config)]
-            if len(matches) > 1 or ROLE_ORIG in matches:
-                raise RuntimeError(f"Step {step} 为原稿或命名角色冲突，已停止删除重孔。")
-            roles[step] = matches[0] if matches else ""
-        return roles[step]
-
-    def visit(name: str, related: bool = True) -> str:
-        step = actual.get(name.casefold())
-        if not step:
-            raise RuntimeError(f"工单 {job} 缺少引用的 Step {name}。")
-        if any(char in step for char in ",=\r\n\0"):
-            raise RuntimeError(f"工单 {job} 的引用 Step 名称包含无效的命令分隔符。")
-        if step in visiting:
-            raise RuntimeError(f"Step {step} 的 S&R 或从属关系存在循环。")
-        if step in roots:
-            return roots[step]
-        visiting.add(step)
-        # 命名回退只追溯源，不展开无关拼板。已请求的 SR 则必须明确返回子表。
-        children: List[str] = []
-        if related:
-            sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
-            children = _sr_children(sr, step)
-        # 仅认可导出树内的精确角色名，拼板只限直接导出。命名回退和后缀变体均不放宽。
-        blank_roles = (ROLE_EDIT, ROLE_SET, ROLE_PNL) if step == current else (ROLE_EDIT, ROLE_SET)
-        allow_blank = related and any(
-            step.lower() in config.candidates_for(role) and role_of(step) == role for role in blank_roles
-        )
-        source = _source_step(client, job, step, allow_blank_source=allow_blank)
-        if source:
-            # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
-            root = visit(source, related)
-            role = role_of(step) if dedup else ""
-            if role and role_of(root) not in ("", role):
-                raise RuntimeError(f"从属 Step {step} 与源 {root} 的角色冲突，已停止删除重孔。")
-            if related:
-                sync.append(step)
-        else:
-            root = step
-            if dedup and role_of(step) == ROLE_EDIT and related:
-                pieces.append(step)
-            for child in children:
-                child_root = visit(child)
-                if dedup and child_root.casefold() != child.casefold() and not role_of(child_root):
-                    # 从属链明确指向普通源时，不能再按全工单名称选择其他单片。
-                    pieces.append(child_root)
-        visiting.remove(step)
-        roots[step] = root
-        return root
-
-    export_root = visit(current)
-    if not dedup:
-        notes.append("所选图层无钻孔层，跳过删除重孔")
-        return (), tuple(sync)
-
-    targets = list(pieces)
-    if current == export_root:
-        # 普通导出保留命名回退，从属导出只允许修改真实源及其关联单片。
-        for role in (ROLE_EDIT, ROLE_PNL):
-            if role == ROLE_EDIT and pieces:
-                continue
-            name = resolve_step_by_role(steps, role, config)
-            if name:
-                targets.append(visit(name, related=False))
-            else:
-                notes.append(f"{primary_step_name(role, config)}：工单无此 Step，跳过删除重孔")
-    targets.append(export_root)
-    return tuple(dict.fromkeys(targets)), tuple(sync)
+    return _resolve_drill_steps(client, job, steps, current, dedup, notes, load_step_naming_config)
 
 
 class _ExportCleanup:
@@ -229,6 +153,17 @@ class OutputDrlService(ExportService):
             request.angle, request.mirror,
         )
 
+    def _preflight_layers(self, job: str, step: str, request: OutputDrlRequest) -> None:
+        for layer in request.layers:
+            query = f"-t layer -e {job}/{step}/{layer}"
+            try:
+                tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+                features = self._client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
+                preflight_drill_features(layer, features, tools,
+                                         allow_lt_features=request.machine.strip() == _DEFAULT_MACHINE)
+            except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                raise RuntimeError(f"导出前预检未通过（未执行删除重孔，工单未修改）：图层 {layer}，{exc}") from exc
+
     def _confirm_nc(self, job: str, step: str, temp: str) -> None:
         current = self._client.checked_com("ncd_get_current").casefold().split()
         if current != [part.casefold() for part in (job, step, temp, temp)]:
@@ -285,9 +220,10 @@ class OutputDrlService(ExportService):
                         inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
                         if not inch_features:
                             raise ValueError("缺少英寸 FEATURES。")
-                        if "#T " in features or "r1299.97 " in features:
+                        has_text = has_drill_text(features)
+                        if has_text or "r1299.97 " in features:
                             source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
-                        if "#T " in features:
+                        if has_text:
                             font = read_drill_font()
                 except OSError as exc:
                     raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
@@ -443,6 +379,9 @@ class OutputDrlService(ExportService):
                         registration = self._registration(job, step, request)
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
+                    # 同步前的从属展开可能过期，此时只用同步后的展平证据核验。
+                    if not sync_steps:
+                        self._preflight_layers(job, step, request)
                 dedup_started, dedup_error = self._dedup_before_output(
                     job, steps, layer_types, clean_steps, layers, dedup_notes,
                 )

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import call, patch
+from zipfile import ZipFile
 
+from xytd_cam.core.diagnostics import export_report
 from xytd_cam.core.genesis_client import parse_csh_info
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 
@@ -37,6 +39,63 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
         self.genesis.calls.com.assert_not_called()
         self.assertNotIn("可能已修改工单", result.message)
         return result.message
+
+    def _assert_structure_stopped(self, layer):
+        with patch("xytd_cam.modules.output_drl.DeleteDupHoleService.run") as clean, \
+                patch("xytd_cam.modules.output_drl.deliver_drl_batch") as deliver:
+            message = self._assert_read_only()
+        clean.assert_not_called()
+        deliver.assert_not_called()
+        self.assertIn(f"导出前预检未通过（未执行删除重孔，工单未修改）：图层 {layer}，", message)
+        return message
+
+    def test_bad_source_stops_before_any_write(self):
+        self.genesis.sr_steps.clear()
+        tools = self.genesis.source_tools
+        for features, report, reason in (
+            ("#P 1 2 oval1480.52x501.88 P 5 45 N", tools, "FEATURES 第 2 行，符号 'oval1480.52x501.88'"),
+            (drl._FEATURES, tools.replace("plated plated", "plated laser"), "TOOL 第 2 行，钻孔类型（gTOOLtype）暂不支持：'laser'"),
+            ("#T 1 2 custom P 0 N", tools, "FEATURES 第 2 行，未核实的钻孔文字"),
+            ("", "", "无加工记录"), (drl._FEATURES, "", "TOOL 刀表为空"),
+        ):
+            with self.subTest(reason=reason):
+                self.genesis.source_features = features
+                self.genesis.source_tools = report
+                self.assertIn(reason, self._assert_structure_stopped("f01"))
+
+    def test_second_layer_read_failure_keeps_entire_batch_untouched(self):
+        self.genesis.sr_steps.clear()
+        self.request = replace(self.request, layers=("f01", "f02"))
+        read = self.genesis.do_info_text
+
+        def fail_second(args, units):
+            if args.endswith("/f02 -d FEATURES -o break_sr"):
+                raise OSError("读取中断")
+            return read(args, units)
+
+        with patch.object(self.genesis, "do_info_text", side_effect=fail_second) as info:
+            self.assertIn("读取中断", self._assert_structure_stopped("f02"))
+        self.assertEqual(info.call_args_list, [
+            call(f"-t layer -e JobX/pnl/{layer} -d {field} -o break_sr", units="mm")
+            for layer in ("f01", "f02") for field in ("TOOL", "FEATURES")
+        ])
+
+    def test_sync_skips_stale_expansion_but_still_verifies_nc_and_exports_field_error(self):
+        self.genesis.source_features = "#S"
+        self.genesis.table = drl._TABLE.replace("Plate Plate", "Plate Laser")
+        result = self.service.run(self.request)
+        self._assert_stopped(result)
+        self.assertIn("删除重孔可能已修改工单，未回滚", result.message)
+        self.assertFalse(any("-o break_sr" in item.args[0] for item in self.genesis.calls.do_info_text.call_args_list))
+        path = self.target.parent / "failure.zip"
+        export_report(dict(id="test", repeats=1, tool="output_drl", title="导出失败", time="", version="",
+                           category="", exception="", code="", result="", message="JobX " + result.message,
+                           context={"job": "JobX"}, calls=[], recent=[], environment={}, stack=[], commands=[],
+                           events=[]), path)
+        with ZipFile(path) as archive:
+            summary = archive.read("故障摘要.txt").decode("utf-8")
+        self.assertIn("NC 刀表镀别（ncrepTYPE）暂不支持：'Laser'。", summary)
+        self.assertNotIn("JobX", summary)
 
     @contextmanager
     def _step_attrs(self, step, names, values):

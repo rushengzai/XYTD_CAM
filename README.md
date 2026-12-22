@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.05** | `dist/XYTD_CAM_Setup_V3.05.exe` |
+| CAM 套件 | **V3.07** | `dist/XYTD_CAM_Setup_V3.07.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -26,7 +26,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 工具报错时，点击「导出诊断包」并选择 ZIP 保存位置。关闭弹窗后，点击工作台底栏齿轮左侧的脉搏图标，按功能、类型或故障编号找到记录，核对发生时间和详情后再导出。提示「记录未保存」时，请在关窗前直接导出或复制报错。
 
-诊断包只保存在本机。分享前请检查报错原文、层名和工艺参数，确认可以交给维护人员。若提示写入结果未确认，先核对 Genesis 现场和输出文件，不要重复执行。保留周期和资料范围见[配置与日志](docs/context/MAP.md#配置与日志)。
+诊断包只保存在本机。分享前请检查报错原文、层名、工艺参数和钻带核验失败时附带的异常图元坐标及属性，确认可以交给维护人员。若提示写入结果未确认，先核对 Genesis 现场和输出文件，不要重复执行。保留周期和资料范围见[配置与日志](docs/context/MAP.md#配置与日志)。
 
 ### 误关页面后继续
 
@@ -69,7 +69,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
 | 单片处理 | **铜皮平滑** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
 | 单片处理 | **转圆点字** | `char_edit` | **`V1.0`** | 按活动工单、Step 和工作层连续框选。隔离打散并按 X/Y 方向排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
-| 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.52`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。只将槽刀 `drill_size` 增加 2 µm，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
+| 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.53`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。槽刀 `drill_size` 按原值加 2 µm 写入，换算回显另列实读值，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | 钻孔处理 | **钻孔检查与取整** | `drill_resize` | **`V1.2`** | [钻孔分析](specs/drill_analysis.md)后显示全部钻孔层和单层的[最大最小孔径](specs/drill_big_small.md)及预计值。板内圆孔就近取整，自动勾选取整后孔距 ≥ 0.100 mm 的可改刀，确认后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
 | SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
@@ -81,4 +81,4 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.7`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料导出 | **导出 DXF** | `output_dxf` | **`V1.15`** | 默认不选层，底层默认镜像。可在临时层预处理，遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料导出 | **导出 GBR** | `output_gerber` | **`V2.41`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
-| 资料导出 | **导出钻带** | `output_drl` | **`V1.14`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，对勾选层**不可撤销**地清重孔，失败即停。同步从属 Step 后逐层核验钻带内容，整批通过才交付 | [output_drl.md](specs/output_drl.md) |
+| 资料导出 | **导出钻带** | `output_drl` | **`V1.16`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step，普通入口无待同步从属 Step 时先只读预检全部勾选层。清重孔**不可撤销**。同步后逐层核验圆孔、有向直槽和横竖长圆焊盘槽，支持 `Plate`/`Nplate`/`Via` 镀别，刀表异常指出字段，整批通过才交付 | [output_drl.md](specs/output_drl.md) |

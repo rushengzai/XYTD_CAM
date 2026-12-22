@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import patch
-from xytd_cam.modules.slot_add_one import SlotAddOneService
+from xytd_cam.modules.slot_add_one import SlotAddOneService, verify_slot_table
 from xytd_cam.ui.contracts import SlotAddOneRequest
 
 if __package__:
@@ -13,6 +13,101 @@ else:
 
 
 class _SlotReadbackCases:
+    def test_slot_host_mil_echo_keeps_original_write_and_refresh_checks(self):
+        from dataclasses import replace
+
+        self.client.tables["f01"] = [dict(_tool("slot", 499.87), num=2), dict(_tool("slot", 500.13), num=3)]
+        preview = dict(self.service.load_context().tools_by_layer)
+        original = self.client.com
+
+        def com(command, **params):
+            reply = original(command, **params)
+            if command == "tools_set":
+                self.client.tables["f01"][0]["drill_size"] = "501.88"
+            return reply
+
+        with patch.object(self.client, "com", side_effect=com):
+            result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01",)), preview=preview)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.changed, 2)
+        self.assertIn("实际回读 501.88", result.message)
+        self.assertEqual([p["drill_size"] for c, p in self.client.commands if c == "tools_tab_add"],
+                         ["501.87", "502.13"])
+        actual = dict(self.service.load_context().tools_by_layer)["f01"]
+        verify_slot_table("JobX/edit/f01", preview["f01"], actual, "刷新复核")
+        for index, patch_values in ((0, dict(drill_size_um=501.86)), (0, dict(drill_size_um=501.89)),
+                                    (0, dict(finish_size_um=0.01)), (1, dict(drill_size_um=502.14)),
+                                    (0, dict(number=9)), (0, dict(shape="hole"))):
+            rows = list(actual)
+            rows[index] = replace(rows[index], **patch_values)
+            with self.subTest(values=patch_values), self.assertRaises(ValueError):
+                verify_slot_table("JobX/edit/f01", preview["f01"], rows, "刷新复核")
+
+    def test_fractional_slots_survive_preview_rpc_write_and_refresh(self):
+        from xytd_cam.core.rpc_codec import decode_request, decode_response, encode_request, encode_response
+
+        self.client.tables["f01"] = [
+            dict(_tool("hole", 400, 400), num=1, count=47),
+            dict(_tool("slot", 499.87), num=2, count=1),
+            dict(_tool("slot", 500.13), num=3, count=2),
+            dict(_tool("hole", 250.14, 249.875), num=26, count=5),
+            dict(_tool("slot", 1299.975, 1299.25), num=34, count=3),
+        ]
+        _, context, _, _ = decode_response(encode_response(True, self.service.load_context()))
+        self.assertEqual(context.default_layers, ("f01",))
+        self.assertEqual(context.layers[0].slot_count, 3)
+        preview = dict(context.tools_by_layer)
+        self.assertEqual([tool.new_drill_size_um for tool in preview["f01"]],
+                         [0, 501.87, 502.13, 0, 1301.975])
+        request = SlotAddOneRequest("JobX", "edit", ("f01",))
+        _, _, args, kwargs = decode_request(encode_request("slot_add_one", "apply", (request,),
+                                                          {"preview": preview}))
+        result = self.service.apply(*args, **kwargs)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.changed, 3)
+        self.assertIn("499.87 → 501.87", result.message)
+        adds = [p for cmd, p in self.client.commands if cmd == "tools_tab_add"]
+        self.assertEqual([(p["num"], p["shape"], p["finish_size"], p["drill_size"]) for p in adds], [
+            (1, "hole", 400, 400), (2, "slot", 0, "501.87"), (3, "slot", 0, "502.13"),
+            (26, "hole", "249.875", "250.14"), (34, "slot", "1299.25", "1301.975"),
+        ])
+        _, fresh, _, _ = decode_response(encode_response(True, self.service.load_context()))
+        actual = dict(fresh.tools_by_layer)["f01"]
+        verify_slot_table("JobX/edit/f01", preview["f01"], actual, "刷新复核")
+        self.assertEqual([t.drill_size_um for t in actual], [400, 501.87, 502.13, 250.14, 1301.975])
+
+    def test_fractional_conflict_or_precision_loss_on_second_layer_prevents_all_writes(self):
+        for rows, reason in (
+                ([_tool("slot", 499.87), _tool("hole", 501.87)], "重复"),
+                ([_tool("slot", 499.87), _tool("hole", 501.88)], "重复"),
+                ([_tool("slot", 499.87), _tool("slot", 499.88)], "重复"),
+                ([_tool("slot", 126.02), _tool("hole", 128.02)], "重复"),
+                ([_tool("slot", "499.87000000000000001")], "drill_size"),
+                ([_tool("slot", "0.1234567890123456")], "精度")):
+            with self.subTest(rows=rows):
+                self.client.tables["1.txt"] = rows
+                result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01", "1.txt")))
+                self.assertFalse(result.ok)
+                self.assertIn("1.txt", result.message)
+                self.assertIn(reason, result.message)
+                self.assertFalse(any(cmd.startswith("tools_") for cmd, _ in self.client.commands))
+
+    def test_fractional_slot_rounded_by_host_stops_before_next_layer(self):
+        self.client.tables["f01"] = [dict(_tool("slot", 499.87), num=26)]
+        self.client.tables["1.txt"] = [_tool("slot", 500.13)]
+        original = self.client.com
+
+        def com(command, **params):
+            reply = original(command, **params)
+            if command == "tools_set":
+                self.client.tables["f01"][0]["drill_size"] = "502"
+            return reply
+
+        with patch.object(self.client, "com", side_effect=com):
+            result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("f01", "1.txt")))
+        self._assert_readback_failure(result, 26, "501.87", "502")
+        self.assertEqual([p["layer"] for c, p in self.client.commands if c == "tools_set"], ["f01"])
+
     def test_conflict_anywhere_aborts_before_writing(self):
         self.client.tables["1.txt"] = [_tool("hole", 504), _tool("slot", 502, 500)]
         result = self.service.apply(SlotAddOneRequest("JobX", "edit", ("1.txt", "f01")))

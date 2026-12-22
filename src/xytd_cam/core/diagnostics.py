@@ -83,6 +83,8 @@ def _save(report):
     signature = [report[k] for k in ("tool", "title", "message", "context", "version", "category", "code")]
     signature.append([line for line in report["stack"] if not line.startswith("Runner ")])
     signature.append([(c["tool"], c["action"], c.get("parameters"), c.get("outcome")) for c in report["calls"]])
+    if report.get("drl_feature"):
+        signature.append(report["drl_feature"])
     fingerprint = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     with _database() as db:
         row = db.execute("SELECT id,repeats FROM faults WHERE fingerprint=? AND occurred BETWEEN ? AND ? "
@@ -150,6 +152,7 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
         stack = stack_lines(exc, tb) if exc else []
         events = []
         commands = []
+        feature = []
         for call in task.get("calls", [])[-8:]:
             data = runner_details(call)
             key = call.get("request", "未发送")
@@ -157,6 +160,9 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
             events.append(f"Dock {key} {call['tool']}.{call['action']} {call.get('ms', '?')}ms "
                           f"Gateway={call.get('gateway', '未知')}")
             events.extend(f"Runner {key} {s}" for s in data.get("events", []))
+            if data.get("drl_feature"):
+                feature = data["drl_feature"]
+                events.append(f"Runner {key} 钻带异常图元见日志末尾")
             commands.extend(f"{key} {s}" for s in data.get("commands", []))
             if data.get("stack"):
                 stack.extend([f"Runner {key}", *data["stack"]])
@@ -169,6 +175,8 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
                       exception=type(exc).__name__ if exc else "", code=code,
                       result="结果未确认，请先核对 Genesis 现场和输出文件，勿重复执行" if uncertain
                       else "执行失败，写入和清理状态见错误详情，未说明的部分未知")
+        if feature:
+            report["drl_feature"] = feature
         try:
             _save(report)
             report["saved"] = True
@@ -232,7 +240,7 @@ def export_report(report, path):
         "操作记录.json": json.dumps(operations, ensure_ascii=False, indent=2),
         "异常堆栈.txt": "\n".join(safe["stack"]) or "未捕获异常堆栈",
         "Genesis通信.log": "\n".join(safe["commands"]) or "未获取到本次请求的命令记录",
-        "应用日志.log": "\n".join(safe["events"]),
+        "应用日志.log": "\n".join([*safe["events"], *safe.get("drl_feature", [])]),
     }
     path = Path(path)
     with path.open("xb") as stream:

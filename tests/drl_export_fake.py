@@ -40,18 +40,26 @@ class FakeGenesis(PanelFake):
         self.failure = ""
         self.profile = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="250", gPROF_LIMITSymax="300")
         self.features = _FEATURES
+        # 源层和展平后回显分开，便于模拟清孔后才出现的差异。
+        self.source_features = _FEATURES
+        self.source_tools = ("set gTOOLdrill_size=(201 201)\nset gTOOLfinish_size=(0 0)\n"
+                             "set gTOOLshape=(hole slot)\nset gTOOLtype=(plated plated)\n"
+                             "set gTOOLtype2=(standard standard)\nset gTOOLcount=(1 1)\n"
+                             "set gTOOLmin_tol=(0 0)\nset gTOOLmax_tol=(0 0)\n")
         self.table = _TABLE
         self.output = _DRL
         self.nc = ""
 
     def do_info_text(self, args, units="mm"):
         self.calls.do_info_text(args, units=units)
-        if args.endswith(" -d TOOL -o break_sr"):
-            return ""
-        if units not in ("mm", "inch") or not args.endswith(" -d FEATURES"):
-            raise AssertionError(args)
         layer = args.split()[3].split("/")[-1]
         header = f"### Layer - {layer} features data ###\n"
+        if args.endswith(" -d TOOL -o break_sr"):
+            return self.source_tools
+        if units == "mm" and args.endswith(" -d FEATURES -o break_sr"):
+            return header + self.source_features
+        if units not in ("mm", "inch") or not args.endswith(" -d FEATURES"):
+            raise AssertionError(args)
         if units == "mm":
             return header + self.features
         rows = []

@@ -34,7 +34,7 @@ class SlotTool:
     shape: str = "hole"
     finish_size_um: float = 0
     drill_size_um: float = 0
-    new_drill_size_um: int = 0
+    new_drill_size_um: float = 0
 
     @property
     def changed(self) -> bool:

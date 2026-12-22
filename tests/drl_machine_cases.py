@@ -32,6 +32,7 @@ class _DrlMachineCases:
                 transport.replies.clear()
 
         with patch.object(client, "do_info", self.genesis.do_info), \
+                patch.object(client, "do_info_text", self.genesis.do_info_text), \
                 patch.object(transport, "send_line", side_effect=lose_reply):
             result = OutputDrlService(client).run(self.request)
         self.assertFalse(result.ok)

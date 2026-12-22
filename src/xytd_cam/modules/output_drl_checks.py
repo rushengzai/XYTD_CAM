@@ -7,11 +7,15 @@ import logging
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
 from xytd_cam.core.genesis_client import GenesisClient, Info
+from xytd_cam.core.step_naming import (
+    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, StepNamingConfig, is_step_role,
+    primary_step_name, resolve_step_by_role,
+)
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.ui.contracts import LayerMeta
 
@@ -146,3 +150,88 @@ def _sr_children(info: Info, step: str) -> List[str]:
     if any(not child for child in children):
         raise RuntimeError(f"Step {step} 的 S&R 子 Step 名称为空。")
     return children
+
+
+def _resolve_drill_steps(
+    client: GenesisClient, job: str, steps: Sequence[str], current: str,
+    dedup: bool, notes: List[str], load_config: Callable[[], StepNamingConfig],
+) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    actual = {name.casefold(): name for name in steps}
+    if len(actual) != len(steps):
+        raise RuntimeError(f"工单 {job} 有重名 Step，无法确认清孔对象。")
+    roots: Dict[str, str] = {}
+    visiting = set()
+    sync: List[str] = []
+    config = load_config()
+    pieces: List[str] = []
+    roles: Dict[str, str] = {}
+
+    def role_of(step: str) -> str:
+        if step not in roles:
+            matches = [role for role in STEP_ROLES if is_step_role(step, role, config)]
+            if len(matches) > 1 or ROLE_ORIG in matches:
+                raise RuntimeError(f"Step {step} 为原稿或命名角色冲突，已停止删除重孔。")
+            roles[step] = matches[0] if matches else ""
+        return roles[step]
+
+    def visit(name: str, related: bool = True) -> str:
+        step = actual.get(name.casefold())
+        if not step:
+            raise RuntimeError(f"工单 {job} 缺少引用的 Step {name}。")
+        if any(char in step for char in ",=\r\n\0"):
+            raise RuntimeError(f"工单 {job} 的引用 Step 名称包含无效的命令分隔符。")
+        if step in visiting:
+            raise RuntimeError(f"Step {step} 的 S&R 或从属关系存在循环。")
+        if step in roots:
+            return roots[step]
+        visiting.add(step)
+        # 命名回退只追溯源，不展开无关拼板。已请求的 SR 则必须明确返回子表。
+        children: List[str] = []
+        if related:
+            sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
+            children = _sr_children(sr, step)
+        # 仅认可导出树内的精确角色名，拼板只限直接导出。命名回退和后缀变体均不放宽。
+        blank_roles = (ROLE_EDIT, ROLE_SET, ROLE_PNL) if step == current else (ROLE_EDIT, ROLE_SET)
+        allow_blank = related and any(
+            step.lower() in config.candidates_for(role) and role_of(step) == role for role in blank_roles
+        )
+        source = _source_step(client, job, step, allow_blank_source=allow_blank)
+        if source:
+            # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
+            root = visit(source, related)
+            role = role_of(step) if dedup else ""
+            if role and role_of(root) not in ("", role):
+                raise RuntimeError(f"从属 Step {step} 与源 {root} 的角色冲突，已停止删除重孔。")
+            if related:
+                sync.append(step)
+        else:
+            root = step
+            if dedup and role_of(step) == ROLE_EDIT and related:
+                pieces.append(step)
+            for child in children:
+                child_root = visit(child)
+                if dedup and child_root.casefold() != child.casefold() and not role_of(child_root):
+                    # 从属链明确指向普通源时，不能再按全工单名称选择其他单片。
+                    pieces.append(child_root)
+        visiting.remove(step)
+        roots[step] = root
+        return root
+
+    export_root = visit(current)
+    if not dedup:
+        notes.append("所选图层无钻孔层，跳过删除重孔")
+        return (), tuple(sync)
+
+    targets = list(pieces)
+    if current == export_root:
+        # 普通导出保留命名回退，从属导出只允许修改真实源及其关联单片。
+        for role in (ROLE_EDIT, ROLE_PNL):
+            if role == ROLE_EDIT and pieces:
+                continue
+            name = resolve_step_by_role(steps, role, config)
+            if name:
+                targets.append(visit(name, related=False))
+            else:
+                notes.append(f"{primary_step_name(role, config)}：工单无此 Step，跳过删除重孔")
+    targets.append(export_root)
+    return tuple(dict.fromkeys(targets)), tuple(sync)

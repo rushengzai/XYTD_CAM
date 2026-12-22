@@ -6,20 +6,16 @@ import logging
 import math
 import re
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
+from xytd_cam.core.drl_types import TOOLS_TAB_TYPE_PARAM
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, StepService
 from xytd_cam.ui.contracts import SlotTool
 
 SLOT_SHAPE = "slot"
-# tools_tab_add 的 type 只认 plate / nplate / via，刀具表 info 回显的是 plated 一类
-_TYPE_PARAM = {
-    "plated": "plate", "plate": "plate",
-    "non_plated": "nplate", "non-plated": "nplate", "nonplated": "nplate",
-    "nplated": "nplate", "nplate": "nplate",
-    "via": "via",
-}
+# tools_tab_add 的 type 只认 plate / nplate / via，统一引用协议真相源
+_TYPE_PARAM = TOOLS_TAB_TYPE_PARAM
 _BAD_VALUE = re.compile(r"[\s,=\x00]")
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _ATTRIBUTES = ("type", "type2", "min_tol", "max_tol", "bit", "user_des", "slot_len")
@@ -57,6 +53,18 @@ def effective_drill_size(tool: SlotTool) -> float:
     return tool.new_drill_size_um if tool.new_drill_size_um > 0 else tool.drill_size_um
 
 
+def slot_readback_sizes(target: float) -> Tuple[float, ...]:
+    """仅为小数槽刀提供一个可解释的回显。计划和写表始终用原目标。"""
+    size = Decimal(str(target))
+    if size == size.to_integral_value() or size.as_tuple().exponent < -2:
+        return (target,)
+    mil = (size / Decimal("25.4")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    echoed = (mil * Decimal("25.4")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if abs(echoed - size) == Decimal("0.01") and echoed % 1:
+        return target, float(echoed)
+    return (target,)
+
+
 def verify_tool_table(path: str, planned: Sequence[SlotTool], actual: Sequence[SlotTool],
                       phase: str, *, operation: str, logger: logging.Logger) -> None:
     """复核本次计划。刷新得到的 new_drill_size_um 属于下一次预览，不能当成实测值。"""
@@ -64,8 +72,12 @@ def verify_tool_table(path: str, planned: Sequence[SlotTool], actual: Sequence[S
         raise ValueError(f"{path} {phase}刀具数量不一致，期望 {len(planned)}，实际 {len(actual)}。")
     for before, read in zip(planned, actual):
         target = effective_drill_size(before)
-        if (before.number, before.shape, before.finish_size_um, target) != (
-                read.number, read.shape, read.finish_size_um, read.drill_size_um):
+        sizes = (target,)
+        if (before.changed and before.shape == SLOT_SHAPE
+                and Decimal(str(target)) - Decimal(str(before.drill_size_um)) == 2):
+            sizes = slot_readback_sizes(target)
+        if ((before.number, before.shape, before.finish_size_um) !=
+                (read.number, read.shape, read.finish_size_um) or read.drill_size_um not in sizes):
             raise ValueError(
                 f"{path} {phase}刀{before.number} 不一致，原 drill_size={before.drill_size_um} µm。"
                 f"期望 {before.shape} finish_size={before.finish_size_um} drill_size={target} µm，"
@@ -87,7 +99,7 @@ def verify_slot_table(path: str, planned: Sequence[SlotTool], actual: Sequence[S
 
 def _check_dimensions(info: Mapping[str, object], rows: Sequence[ToolRow], *,
                       planned: Optional[Sequence[SlotTool]], fractional: bool) -> Tuple[ToolRow, ...]:
-    """核对原始十进制数。补整保留能无损往返的尺寸，槽刀 +2 仍要求整数微米。"""
+    """核对原始十进制数。启用小数微米时仅保留能无损往返的尺寸。"""
     checked = list(rows)
     for field in ("finish_size", "drill_size"):
         values = _column(info, "gTOOL" + field)
@@ -338,7 +350,12 @@ class DrillTableService(StepService):
                     _verify_preserved_fields(plan.rows, actual)
                     if check_positions:
                         check_positions(current, actual)
-                    details.extend(self._change_detail(current, tool) for tool in plan.tools if tool.changed)
+                    for tool, row in zip(plan.tools, actual):
+                        if tool.changed:
+                            detail = self._change_detail(current, tool)
+                            if row.tool.drill_size_um != tool.new_drill_size_um:
+                                detail += f"（实际回读 {row.tool.drill_size_um} µm）"
+                            details.append(detail)
                 phase = "单位恢复"
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
             failure = f"{job}/{step}/{current} {phase}失败：{exc}"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, List, Optional, Sequence, Tuple
 
+from xytd_cam.core.drl_types import DFM_DRILL_PARAM
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
@@ -20,7 +21,7 @@ CHECKLIST = "valor_dfm_nfpr"
 # 会返回 58010（参数串不合法），实机 V1.30/V1.31 两次失败都是这个原因。
 DFM_PARAMS = (
     "((pp_layer=.affected)(pp_delete=Duplicate)(pp_work=Features)"
-    "(pp_drill=PTH;NPTH;Via;PTH - Pressfit;Via - Laser;Via - Photo)"
+    f"(pp_drill={DFM_DRILL_PARAM})"
     "(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove))"
 )
 RAW_TEXT_LIMIT = 400

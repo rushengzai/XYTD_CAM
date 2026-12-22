@@ -21,6 +21,14 @@ _RECENT = deque(maxlen=20)
 _REQUEST = re.compile(r"req_(\d+_[0-9a-f]{8})\.json")
 _MARK = "xytd_cam.rpc_trace request="
 _RUNNER = ContextVar("runner_trace", default=None)
+_FEATURE_LIMIT = 4096
+
+
+def _feature_line(unit, line):
+    if line is None:
+        return f"{unit}=<无对应行>"
+    suffix = f"…已截断（原长 {len(line)}）" if len(line) > _FEATURE_LIMIT else ""
+    return f"{unit}={line[:_FEATURE_LIMIT]}{suffix}"
 
 
 def stack_lines(exc, tb=None):
@@ -41,6 +49,7 @@ class RunnerTrace(logging.Handler):
         self.commands = deque(maxlen=40)
         self.stack = []
         self.failed = False
+        self.drl_feature = []
 
     def emit(self, record):
         with suppress(Exception):
@@ -49,6 +58,11 @@ class RunnerTrace(logging.Handler):
                 self.stack = stack_lines(record.exc_info[1], record.exc_info[2])
             if record.levelno >= logging.ERROR:
                 self.failed = True
+                if (not self.drl_feature and record.name == "xytd_cam.core.drl_verify"
+                        and hasattr(record, "drl_feature")):
+                    layer, number, mm, inch = record.drl_feature
+                    self.drl_feature = [f"{layer[:128]} FEATURES 第 {number} 行",
+                                        _feature_line("mm", mm), _feature_line("inch", inch)]
 
 
 @contextmanager
@@ -68,6 +82,8 @@ def runner_trace(request):
         if match and trace.failed:
             with suppress(Exception):
                 payload = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
+                if trace.drl_feature:
+                    payload["drl_feature"] = trace.drl_feature
                 logging.getLogger("xytd_cam.rpc_trace").info(
                     "request=%s %s", match[1], json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
                 )
@@ -106,8 +122,15 @@ def runner_details(call):
                         if len(prefix) == 23 and body:
                             data = json.loads(body)
                             if isinstance(data, dict):
-                                return {k: [s[:180] for s in data.get(k, [])[:40] if isinstance(s, str)]
-                                        for k in ("stack", "commands", "events") if isinstance(data.get(k), list)}
+                                details = {k: [s[:180] for s in data.get(k, [])[:40] if isinstance(s, str)]
+                                           for k in ("stack", "commands", "events") if isinstance(data.get(k), list)}
+                                feature = data.get("drl_feature")
+                                if (call.get("tool") == "output_drl" and call.get("action") == "run"
+                                        and isinstance(feature, list) and len(feature) == 3
+                                        and all(isinstance(s, str) and len(s) <= _FEATURE_LIMIT + 64
+                                                and "\r" not in s and "\n" not in s for s in feature)):
+                                    details["drl_feature"] = feature
+                                return details
     return {}
 
 

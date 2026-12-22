@@ -79,6 +79,18 @@ class OutputDrlCase(unittest.TestCase):
 
 
 class OutputDrlTests(_DrlProfileCases, _DrlSourceCases, _DrlMachineCases, OutputDrlCase):
+    def test_bad_slot_logs_both_original_feature_lines_and_preserves_existing_output(self):
+        request, previous = next(self._delivery_cases())
+        self.genesis.features = _FEATURES.replace("#L 1 2 3 2 r201 P 0", "  #L 1 2 3 2 r201 P 0 extra ;.x=abc")
+        with self.assertLogs("xytd_cam.core.drl_verify", "ERROR") as captured:
+            result = self.service.run(request)
+        self._assert_no_delivery(result, request, previous)
+        self.assertIn("FEATURES 第 3 行", result.message)
+        self.assertNotIn(".x=abc", result.message)
+        self.assertEqual(captured.records[0].drl_feature, (
+            "f01_", 3, "  #L 1 2 3 2 r201 P 0 extra ;.x=abc",
+            "#L 0.0393701 0.0787402 0.1181102 0.0787402 r7.913 P 0 extra;.x=abc"))
+
     def test_previous_valid_output_cannot_fill_a_missing_export(self):
         self.target.mkdir()
         previous = self.target / "JOBX F01_.DRL"

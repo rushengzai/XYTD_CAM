@@ -100,7 +100,7 @@ core = (
     'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
-        'drl_preflight', 'drl_source', 'drl_text', 'drl_verify')
+        'drl_preflight', 'drl_registration', 'drl_source', 'drl_text', 'drl_types', 'drl_verify')
 a = Analysis(
     [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src), str(root / '.line_deps')],
     datas=assets, excludes=excludes,

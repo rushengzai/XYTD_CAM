@@ -105,6 +105,44 @@ class DiagnosticTests(unittest.TestCase):
             diag.export_report(report, path)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_drl_failure_exports_only_matching_raw_pair_with_redaction(self):
+        from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
+        from xytd_cam.core.drl_verify import _log_feature
+
+        mm = "  #49 #L 1 2 3 4 r501.88 P 2 ;.comment=" + "原" * 230 + " private_job  "
+        inch = "#49 #L .1 .2 .3 .4 r19.759 P 2 ;.comment=private_user"
+        call = dict(tool="output_drl", action="run", request="123_abc0def0")
+        with runner_trace(Path("req_123_abc0def0.json")):
+            _log_feature("f01_", 49, mm, inch, "字段错误")
+            _log_feature("f01_", 50, "unrelated", None, "其他")
+        with runner_trace(Path("req_124_abc0def0.json")):
+            _log_feature("f02_", 2, "unrelated", None, "其他")
+        self.assertNotIn("drl_feature", runner_details(dict(call, tool="makedwg")))
+        task = dict(tool="导出钻带", calls=[call], context=dict(job="private_job"))
+        report = diag.record(task, "导出失败", "FEATURES 第 49 行")
+        saved = diag.load_report(report["id"])
+        self.assertEqual(saved["drl_feature"], ["f01_ FEATURES 第 49 行", "mm=" + mm, "inch=" + inch])
+        path = self.root / "drl.zip"
+        diag.export_report(saved, path)
+        with ZipFile(path) as archive:
+            self.assertEqual(len(archive.namelist()), 6)
+            text = archive.read("应用日志.log").decode("utf-8")
+        self.assertIn("f01_ FEATURES 第 49 行", text)
+        self.assertIn("mm=" + mm.replace("private_job", "[隐藏]"), text)
+        self.assertIn("inch=" + inch.replace("private_user", "[隐藏]"), text)
+        self.assertNotIn("unrelated", text)
+        self.assertNotIn("private_", text)
+
+    def test_drl_raw_pair_marks_missing_and_truncated_lines(self):
+        from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
+        from xytd_cam.core.drl_verify import _log_feature
+
+        with runner_trace(Path("req_125_abc0def0.json")):
+            _log_feature("f01_", 22, "x" * 5000, None, "字段错误")
+        pair = runner_details(dict(tool="output_drl", action="run", request="125_abc0def0"))["drl_feature"]
+        self.assertIn("已截断（原长 5000）", pair[1])
+        self.assertEqual(pair[2], "inch=<无对应行>")
+
     def test_negative_receipt_and_unconfirmed_write_have_distinct_reports(self):
         request = MakeDwgRequest("board_498", "pcs", ("gko",))
 

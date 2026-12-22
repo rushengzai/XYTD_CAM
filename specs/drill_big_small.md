@@ -4,7 +4,7 @@
 
 ## 1. 读取与安全口径
 
-1. 通过 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `read_tool_rows` 查询本层刀具表 `info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。合并窗口启用小数微米，独立统计服务和槽刀 +2 沿用整数校验。
+1. 通过 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `read_tool_rows` 查询本层刀具表 `info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。合并窗口和[槽刀 +2](slot_add_one.md)启用小数微米，独立统计服务沿用整数校验。
 2. 通过 `_local_tool_rows` + `_check_dimensions` 绑定真实 `gTOOLnum` 刀号与 `gTOOLcount` 加工数，严禁按数组下标 `index + 1` 伪造刀号。
 3. [加载检查结果](../src/xytd_cam/modules/drill_resize.py)复用板内已读刀表，仅补读其他钻孔层。刀表查询指定毫米单位。孔距检查未通过时，核对活动工单和 Step 后可独立读取刀表，禁止补整。补读期间会话中断或活动工单、Step 变化时，检查快照失效，需重新刷新。写前重检不追加孔径查询。
 
