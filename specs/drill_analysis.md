@@ -26,11 +26,7 @@
 
 ## 3. 界面
 
-2026-12-21 起工作台只显示合并入口，取整窗口显示测量摘要和不完整告警。下列规则适用于保留的独立分析窗体组件。
-
-- 继承 `BaseToolDialog`，双主题联动，零 `QMessageBox`。
-- 所有 `result_badge` 状态变更均调用 `repolish`。
-- 当 `incomplete=True` 时展示琥珀色 `StatusBanner` 告警、`result_badge` 切为 `warn`（「结果不完整」），并将参考数值以警示色区分正常确认态。
+2026-12-21 起工作台只显示合并入口，独立分析窗体已下线；孔距摘要、不完整告警与取整操作统一由[钻孔检查与取整](drill_resize.md)窗口（`drill_resize_window.py`）承载，保持双主题联动与零 `QMessageBox`。
 
 ## 4. 测试要点
 

@@ -71,7 +71,7 @@ ui = (
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
-    'drill_widgets', 'drill_big_small_window', 'drill_resize_window', 'drill_analysis_window',
+    'drill_widgets', 'drill_resize_window',
     'line_check_window', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls',

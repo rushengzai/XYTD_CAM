@@ -3,25 +3,19 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.modules import drill_analysis as da
-from xytd_cam.modules.drill_analysis import DrillAnalysisService
-from xytd_cam.modules.drill_clearance import clearances
 from xytd_cam.ui.contracts import (
-    DrillAnalysisContext, DrillAnalysisResult, DrillBigSmallContext, DrillBigSmallResult,
-    DrillClearance, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick, DrillResizeResult,
-    DrillSpacingFinding, SlotTool,
+    DrillAnalysisResult, DrillClearance, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick,
+    DrillResizeResult, SlotTool,
 )
 
 if __package__:
-    from .drill_fakes import FakeDrillGenesis, ROOT
+    from .drill_fakes import ROOT
     from .drill_resize_cases import ClearanceTests
 else:
-    from drill_fakes import FakeDrillGenesis, ROOT
+    from drill_fakes import ROOT
     from drill_resize_cases import ClearanceTests
 
 
@@ -44,12 +38,10 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_no_qmessagebox_or_hardcoded_white_in_drill_windows(self):
         for rel in (
-            "src/xytd_cam/ui/drill_big_small_window.py",
             "src/xytd_cam/ui/drill_widgets.py",
             "src/xytd_cam/ui/drill_resize_window.py",
             "src/xytd_cam/ui/drill_resize_layout.py",
             "src/xytd_cam/ui/drill_resize_rows.py",
-            "src/xytd_cam/ui/drill_analysis_window.py",
         ):
             source = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("QMessageBox", source, rel)
@@ -115,33 +107,6 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(resize.need_badge.text(), "需补偿 1")
         self.assertTrue(resize.check_box.isEnabled())
         app.processEvents()
-
-    def test_drill_big_small_window_handles_success_and_partial_failure(self):
-        from xytd_cam.ui.drill_big_small_window import DrillBigSmallWindow
-        from xytd_cam.ui.preview import _PreviewDrillBigSmallService
-
-        win = self._track(DrillBigSmallWindow(_PreviewDrillBigSmallService()))
-        self.assertTrue(win.wait_for_idle())
-        self.assertEqual(win.max_value_label.text(), "2.000")
-        self.assertEqual(win.min_value_label.text(), "0.200")
-        self.assertEqual(win.result_badge.property("badge"), "countActive")
-        win.on_theme_changed("dark")
-
-        class _PartialFailSvc:
-            def load_context(self, step=None):
-                return DrillBigSmallContext("JobX", "edit", ("edit",), ("f01", "1.txt"))
-
-            def run(self, _req):
-                return DrillBigSmallResult(
-                    False, "edit", ("f01",), details=("1.txt：读取刀具表失败",),
-                    failed_layers=("1.txt",), message="edit：部分钻孔层读取失败（1.txt）",
-                )
-
-        fail_win = self._track(DrillBigSmallWindow(_PartialFailSvc()))
-        self.assertTrue(fail_win.wait_for_idle())
-        self.assertEqual(fail_win.result_badge.property("badge"), "danger")
-        self.assertFalse(fail_win.alert_banner.isHidden())
-        self.assertEqual(fail_win.max_value_label.text(), "—")
 
     def test_diameter_projection_recomputes_extremes_and_browsing_preserves_picks(self):
         from dataclasses import replace
@@ -405,60 +370,3 @@ class DrillWindowsUiTests(unittest.TestCase):
         self._tracked.remove(win)
         from PyQt5.QtCore import QEvent
         QApplication.sendPostedEvents(win, QEvent.DeferredDelete)
-
-    def test_drill_analysis_window_incomplete_warning_and_repolish(self):
-        from xytd_cam.ui.drill_analysis_window import DrillAnalysisWindow
-
-        class _IncompleteSvc:
-            def load_context(self, step=None):
-                return DrillAnalysisContext("JobX", "edit", ("edit",), ("f01",))
-
-            def run(self, _req):
-                finding = DrillSpacingFinding("via2via", "Via to Via", "f01", "1.0000", "2.0000", 260, 1)
-                return DrillAnalysisResult(
-                    False, "edit", 260, "via2via", "Via to Via", "f01", "1.0000", "2.0000",
-                    1, (finding,), "raw", ("Via to Via 共 90 处，超过单类上限 64 处，已截断",),
-                    True, "edit：结果不完整",
-                )
-
-        win = self._track(DrillAnalysisWindow(_IncompleteSvc()))
-        self.assertTrue(win.wait_for_idle())
-        self.assertEqual(win.result_badge.text(), "结果不完整")
-        self.assertEqual(win.result_badge.property("badge"), "warn")
-        self.assertEqual(win.alert_banner.level, "warn")
-        self.assertFalse(win.alert_banner.isHidden())
-        self.assertEqual(win.distance_value_label.text(), "0.260")
-        win.on_theme_changed("dark")
-
-    def test_drill_window_replaces_stale_distance_after_catalog_damage_and_recovers(self):
-        from xytd_cam.ui.drill_analysis_window import DrillAnalysisWindow
-
-        genesis = FakeDrillGenesis()
-        genesis.categories = {"via2via": ("Via to Via", 1)}
-        genesis.snapshots[("via2via", 1)] = ("f01", 1, 2, 180)
-        context = DrillAnalysisContext("JobX", "edit", ("edit",), ("f01",))
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)):
-            win = self._track(DrillAnalysisWindow(DrillAnalysisService(genesis), context))
-            self.assertTrue(win.wait_for_idle())
-            self.assertEqual(win.distance_value_label.text(), "0.180")
-            genesis.categories["via2via"] = ("Via to Via", "BAD")
-            win._on_run()
-            self.assertTrue(win.wait_for_idle())
-            self.assertEqual(win.result_badge.text(), "结果不完整")
-            self.assertEqual(win.distance_value_label.text(), "—")
-            self.assertEqual(win.alert_banner.level, "warn")
-            self.assertIn("via2via", win.alert_banner.label.text())
-            genesis.categories["pth2pth"] = ("PTH to PTH", 1)
-            genesis.snapshots[("pth2pth", 1)] = ("f01", 3, 4, 300)
-            win._on_run()
-            self.assertTrue(win.wait_for_idle())
-            self.assertEqual(win.distance_value_label.text(), "0.300")
-            self.assertIn("局部参考", win.distance_detail_label.text())
-            self.assertEqual(win.result_badge.property("badge"), "warn")
-            genesis.categories = {"via2via": ("Via to Via", 0)}
-            win._on_run()
-            self.assertTrue(win.wait_for_idle())
-            self.assertEqual(win.result_badge.text(), "未检出")
-            self.assertEqual(win.distance_value_label.text(), "—")
-            self.assertTrue(win.alert_banner.isHidden())
-            self.assertEqual(list(Path(tmp).iterdir()), [])

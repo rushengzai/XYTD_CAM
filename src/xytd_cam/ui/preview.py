@@ -38,9 +38,6 @@ from .contracts import (
     DrillAnalysisContext,
     DrillAnalysisRequest,
     DrillAnalysisResult,
-    DrillBigSmallContext,
-    DrillBigSmallRequest,
-    DrillBigSmallResult,
     DrillResizeContext,
     DrillResizeLayerInfo,
     DrillResizeRequest,
@@ -121,8 +118,7 @@ from .preview_checks import (
     _PreviewOriginService, _PreviewRecorderService, _PreviewSlotAddOneService,
 )
 from .preview_drills import (
-    _PREVIEW_DRILL_TABLES, _PREVIEW_RESIZE_TABLES, _PreviewDrillAnalysisService,
-    _PreviewDrillBigSmallService, _PreviewDrillResizeService,
+    _PREVIEW_RESIZE_TABLES, _PreviewDrillAnalysisService, _PreviewDrillResizeService,
 )
 from .preview_edits import _PreviewCharEditService, _PreviewCopperScriptService
 
@@ -135,7 +131,6 @@ __all__ = [
     "_PreviewDeleteDupHoleService",
     "_PreviewDockService",
     "_PreviewDrillAnalysisService",
-    "_PreviewDrillBigSmallService",
     "_PreviewDrillResizeService",
     "_PreviewEndholeService",
     "_PreviewFengbianService",
