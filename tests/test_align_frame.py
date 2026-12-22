@@ -22,6 +22,15 @@ else:
 
 
 class AlignFrameTests(AlignFrameFixture):
+    def test_legacy_width_mismatch_blocks_near_and_distant_right_edge(self):
+        for width in (249, 250.5, 260, 240):
+            with self.subTest(width=width):
+                self.profile = limits("gPROF_LIMITS", 0, 0, width, 350)
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn("仅五点定位模板支持宽度 X", result.message)
+                self.assert_no_editor_changes()
+
     def test_load_context_fills_steps_and_switches_step(self):
         context = self.service.load_context()
         self.assertEqual((context.job, context.step), ("board", "pnl"))

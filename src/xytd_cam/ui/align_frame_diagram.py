@@ -25,6 +25,14 @@ def _fmt_delta(delta: float) -> str:
     return f"↓ -{_fmt_mm(abs(delta))} mm"
 
 
+def _fmt_delta_x(delta: float) -> str:
+    if abs(delta) < 0.01:
+        return "0 mm（已对齐）"
+    if delta > 0:
+        return f"→ +{_fmt_mm(delta)} mm"
+    return f"← -{_fmt_mm(abs(delta))} mm"
+
+
 def format_spec_preview(width: float, height: float, pcs: int, sample: str = "") -> str:
     """复用后端 replace_spec_text 单一真源预览即将填入模板底边的板规格字符串。"""
     target_pcs = max(0, int(pcs))
@@ -43,6 +51,9 @@ class _AlignHeightDiagram(QWidget):
         self._profile_height = 0.0
         self._template_height = 0.0
         self._delta_y = 0.0
+        self._profile_width = 0.0
+        self._template_width = 0.0
+        self._delta_x = 0.0
         self._already_aligned = False
         self._error = False
         self.setFixedWidth(174)
@@ -57,10 +68,16 @@ class _AlignHeightDiagram(QWidget):
         delta_y: float,
         already_aligned: bool,
         error: bool,
+        profile_width: float = 0.0,
+        template_width: float = 0.0,
+        delta_x: float = 0.0,
     ) -> None:
         self._profile_height = float(profile_height)
         self._template_height = float(template_height)
         self._delta_y = float(delta_y)
+        self._profile_width = float(profile_width)
+        self._template_width = float(template_width)
+        self._delta_x = float(delta_x)
         self._already_aligned = bool(already_aligned)
         self._error = bool(error)
         self.update()
@@ -110,12 +127,30 @@ class _AlignHeightDiagram(QWidget):
         ruler_color = QColor(COLORS.status_danger_fg if invalid_data else COLORS.brand_fg)
         ruler_color.setAlpha(20)
         painter.setPen(QPen(ruler_color, 1.0))
-        top_pad = 16.0
+        has_width_delta = (not invalid_data) and abs(self._delta_x) >= 0.01
+        top_pad = 30.0 if has_width_delta else 16.0
         base_y = h - 24.0
         max_bar_h = max(44.0, base_y - top_pad)
         for step_idx in range(1, 4):
             gy = base_y - max_bar_h * (step_idx / 4.0)
             painter.drawLine(QPointF(6.0, gy), QPointF(w - 6.0, gy))
+
+        if has_width_delta:
+            w_accent = QColor(COLORS.brand_fg if self._delta_x > 0 else COLORS.accent_copper)
+            w_bg = QColor(w_accent)
+            w_bg.setAlpha(28)
+            badge_r = QRectF(8.0, 6.0, w - 16.0, 18.0)
+            painter.setPen(QPen(w_accent, 1.0))
+            painter.setBrush(w_bg)
+            painter.drawRoundedRect(badge_r, 6.0, 6.0)
+            painter.setPen(w_accent)
+            painter.setFont(QFont(FONTS.mono, 7, QFont.Bold))
+            sign = "+" if self._delta_x > 0 else "-"
+            w_label = (
+                f"W {_fmt_mm(self._template_width)}→{_fmt_mm(self._profile_width)} "
+                f"({sign}{_fmt_mm(abs(self._delta_x))})"
+            )
+            painter.drawText(badge_r, Qt.AlignCenter, w_label)
 
         # 公共底基准线
         painter.setPen(QPen(QColor(COLORS.border_strong), 1.0))
@@ -161,8 +196,8 @@ class _AlignHeightDiagram(QWidget):
             painter.end()
             return
 
-        # 情况 3：高度已对齐
-        if self._already_aligned or abs(self._delta_y) < 0.01:
+        # 情况 3：宽高已对齐
+        if self._already_aligned or (abs(self._delta_y) < 0.01 and not has_width_delta):
             eq_h = max_bar_h * 0.74
             eq_y = base_y - eq_h
             pnl_rect = QRectF(left_x, eq_y, bar_w, eq_h)
@@ -187,6 +222,48 @@ class _AlignHeightDiagram(QWidget):
             painter.setPen(ok_fg)
             painter.setFont(QFont(FONTS.mono, 9, QFont.Bold))
             painter.drawText(pill, Qt.AlignCenter, "=")
+            painter.end()
+            return
+
+        # 情况 3b：高度已对齐，仅调整宽度
+        if abs(self._delta_y) < 0.01 and has_width_delta:
+            eq_h = max_bar_h * 0.78
+            eq_y = base_y - eq_h
+            w_accent = QColor(COLORS.brand_fg if self._delta_x > 0 else COLORS.accent_copper)
+            w_fill = QColor(w_accent)
+            w_fill.setAlpha(38)
+            pnl_rect = QRectF(left_x, eq_y, bar_w, eq_h)
+            tpl_w = bar_w - 10.0 if self._delta_x > 0 else bar_w
+            tpl_rect = QRectF(right_x, eq_y, tpl_w, eq_h)
+
+            painter.setPen(QPen(QColor(COLORS.brand_primary), 1.5))
+            painter.setBrush(QColor(COLORS.bg_selected))
+            painter.drawRoundedRect(pnl_rect, 3.0, 3.0)
+            self._draw_bar_value(painter, pnl_rect, _fmt_mm(self._profile_width), QColor(COLORS.brand_fg))
+
+            painter.setPen(QPen(QColor(COLORS.border_strong if self._delta_x > 0 else COLORS.accent_copper), 1.4))
+            painter.setBrush(QColor(COLORS.bg_subtle))
+            painter.drawRoundedRect(tpl_rect, 3.0, 3.0)
+            if self._delta_x > 0:
+                ext_rect = QRectF(right_x + tpl_w, eq_y, 10.0, eq_h)
+                painter.setPen(QPen(w_accent, 1.2, Qt.DashLine))
+                painter.setBrush(w_fill)
+                painter.drawRoundedRect(ext_rect, 2.0, 2.0)
+                self._draw_bar_value(painter, tpl_rect, _fmt_mm(self._template_width), QColor(COLORS.text_secondary))
+            else:
+                trim_rect = QRectF(right_x + bar_w - 10.0, eq_y + 0.8, 9.2, eq_h - 1.6)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(w_fill)
+                painter.drawRect(trim_rect)
+                keep_rect = QRectF(right_x, eq_y, bar_w - 10.0, eq_h)
+                self._draw_bar_value(painter, keep_rect, _fmt_mm(self._template_width), QColor(COLORS.text_secondary))
+            painter.setPen(w_accent)
+            painter.setFont(QFont(FONTS.mono, 9, QFont.Bold))
+            painter.drawText(
+                QRectF(mid_x - 10.0, eq_y + eq_h * 0.5 - 9.0, 20.0, 18.0),
+                Qt.AlignCenter,
+                "→" if self._delta_x > 0 else "←",
+            )
             painter.end()
             return
 

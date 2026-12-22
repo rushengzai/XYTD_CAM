@@ -69,7 +69,7 @@ class _SmokeCamTools:
             ((), (), "无竖框线"),
         ):
             with self.subTest(label=label):
-                current = replace(ctx, vertical_lines=lines, frame_layers=layers)
+                current = replace(ctx, vertical_lines=lines, frame_layers=layers, horizontal_line_count=len(lines))
                 dlg = self._track(AlignFrameWindow(service, current))
                 self.assertTrue(dlg.btn_ok.isEnabled())
                 labels = {item.text(): item for item in dlg.findChildren(QLabel)}
@@ -77,6 +77,24 @@ class _SmokeCamTools:
                 self.assertIn("f01", labels[f"五点定位 · {len(ctx.reference_layers)} 层"].toolTip())
                 self.assertEqual(labels[label].property("badge"), "neutral")
                 self.assertIn("、".join(layers) if lines else "不新增框线", labels[label].toolTip())
+
+    def test_align_frame_width_alignment_displays_x_delta_and_diagram(self):
+        from PyQt5.QtWidgets import QLabel
+
+        for mode, expected_delta, expected_pill in (
+            ("widen", "→ +10 mm   ↑ +295 mm", "2 横 / 2 竖框线"),
+            ("widen_only", "→ +10 mm", "2 条横框线"),
+        ):
+            with self.subTest(mode=mode):
+                win = self._track(AlignFrameWindow(_PreviewAlignFrameService(mode)))
+                dlg = win.dialog
+                self.assertTrue(dlg.btn_ok.isEnabled())
+                self.assertEqual(dlg._delta_value_lbl.text(), expected_delta)
+                self.assertFalse(dlg._diagram.grab().isNull())
+                labels = {item.text() for item in dlg.findChildren(QLabel)}
+                self.assertIn(expected_pill, labels)
+                self.assertIn("右 X：250 → 260 mm", labels)
+                self.assertIn("260*", dlg.spec_preview_lbl.text())
 
     def test_add_mark_smt_margins_linkage_and_non_set_guard(self):
         win = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))

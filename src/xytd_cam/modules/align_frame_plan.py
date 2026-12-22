@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import Info
-from xytd_cam.modules._align_frame_geometry import frame_lines, LayerGeometry, middle_groups, VerticalLine
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.modules._align_frame_geometry import (
+    matches_moved_right, matches_moved_top, unchanged_horizontals,
+    frame_edges, has_x_cut_crossing_line, HorizontalLine, LayerGeometry, middle_groups, VerticalLine,
+)
+from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameResult, LayerMeta
 
 
 _LAYER = "mk"
@@ -37,6 +40,11 @@ class _AlignmentPlan:
     top: float
     cut_y: float
     moving_groups: Dict[str, Tuple[Tuple[float, float], ...]] = field(default_factory=dict)
+    horizontal_lines: Dict[str, Tuple[HorizontalLine, ...]] = field(default_factory=dict)
+    left: float = 0.0
+    right: float = 0.0
+    cut_x: float = 0.0
+    delta_x: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -88,14 +96,30 @@ def _alignment_plan(
                     (reference.ymax, candidate.ymax), (reference.inset, candidate.inset),
                 )):
                     raise ValueError(f"{name} 层五点定位基准冲突，请核对模板位置。")
+        delta_x = round(profile.xmax - reference.xmax, 6)
+        need_x = abs(delta_x) >= 0.01
+        cut_x = max((reference.xmin + reference.xmax) / 2, reference.xmax - 53.0)
+        if abs(reference.xmin - profile.xmin) > 0.01:
+            raise ValueError("模板左边界与当前 Profile 左边界不一致，无法安全对齐宽度，请核对模板位置。")
+        if need_x:
+            if profile.xmax - profile.xmin < 100:
+                raise ValueError("目标板宽小于 100 mm，无法安全对齐宽度。")
+            if cut_x + min(0.0, delta_x) <= reference.xmin + 65:
+                raise ValueError("右侧结构随宽度缩窄后将进入左侧固定区域，请核对目标板宽。")
         lines = {}
+        horizontal_lines = {}
         for name, layer in geometry.items():
             try:
-                pair = frame_lines(layer, reference)
+                pair, horizontal = frame_edges(layer, reference)
             except ValueError as exc:
                 raise ValueError(f"{name} 层{exc}") from exc
             if pair:
                 lines[name] = pair
+                horizontal_lines[name] = horizontal
+            if need_x and has_x_cut_crossing_line(
+                layer, cut_x, reference.ymin - 15, reference.ymax + 15, horizontal,
+            ):
+                raise ValueError(f"{name} 层存在跨越 X 切分线的非框线线段，无法安全自动拉宽，请核对图层。")
         groups = {}
         fixed_group = False
         for name, layer in geometry.items():
@@ -113,7 +137,8 @@ def _alignment_plan(
             fixed_top = reference.ymin + (fixed_height if fixed_group else 5.0)
             if lowest - 2.0 + min(0.0, profile.ymax - reference.ymax) <= fixed_top:
                 raise ValueError("中部孔组随顶边移动后将进入底部固定区域，请核对目标板高。")
-        return _AlignmentPlan(profile, tuple(geometry), lines, tuple(references), reference.ymax, cut, groups)
+        return _AlignmentPlan(profile, tuple(geometry), lines, tuple(references), reference.ymax, cut, groups,
+                              horizontal_lines, reference.xmin, reference.xmax, cut_x, delta_x)
 
     # 兼容仅有旧 mk 竖框线的模板，不能将任意层的长线当作边框。
     legacy = geometry.get(frame_layer)
@@ -128,7 +153,16 @@ def _alignment_plan(
                             key=lambda item: item.line.x))
     if len(selected) > 2 or (len(selected) == 2 and selected[1].line.x - selected[0].line.x < 4):
         raise ValueError(f"{frame_layer} 层存在重叠或不唯一的旧模板竖框线。")
-    return _AlignmentPlan(profile, tuple(geometry), {frame_layer: selected}, (), top, (profile.ymin + top) / 2)
+    width = profile.xmax - profile.xmin
+    if len(selected) == 2:
+        mismatch = abs(round(selected[1].line.x - selected[0].line.x - width, 6)) >= 0.01
+    else:
+        mismatch = any(abs(v.line.y_top - top) <= 0.01 and abs(v.line.x - selected[0].line.x) >= 4
+                       for v in legacy.verticals)
+    if mismatch:
+        raise ValueError("未识别到五点定位孔，仅五点定位模板支持宽度 X 自动对齐，请核对定位孔。")
+    return _AlignmentPlan(profile, tuple(geometry), {frame_layer: selected}, (), top, (profile.ymin + top) / 2,
+                          left=profile.xmin, right=profile.xmax)
 
 
 def _coord(value: float) -> str:
@@ -191,3 +225,109 @@ def _as_list(value: Optional[object]) -> List[str]:
     if isinstance(value, list):
         return value
     return [value] if isinstance(value, str) and value else []
+
+
+def _selection_box(plan: _AlignmentPlan, limits: _Bounds) -> Tuple[str, str, str, str]:
+    # X 已先行移动，最右侧辅助图元也可能超出原 LIMITS。
+    return (_coord(limits.xmin - 500), _coord(plan.cut_y),
+            _coord(limits.xmax + max(0.0, plan.delta_x) + 500), _coord(limits.ymax + 500))
+
+
+def _selection_box_x(plan: _AlignmentPlan, limits: _Bounds) -> Tuple[str, str, str, str]:
+    # 下方存放板外备件，不能沿用其他方向的 500 mm 余量。
+    return (_coord(plan.cut_x), _coord(plan.profile.ymin - 15),
+            _coord(limits.xmax + 500), _coord(max(limits.ymax, plan.profile.ymax) + 500))
+
+
+def _after_width_move(plan: _AlignmentPlan) -> _AlignmentPlan:
+    def moved(x: float) -> float:
+        return x + plan.delta_x if x >= plan.cut_x else x
+
+    lines = {name: tuple(replace(v, xs=moved(v.xs), xe=moved(v.xe),
+                                line=replace(v.line, x=moved(v.line.x))) for v in pair)
+             for name, pair in plan.lines.items()}
+    groups = {name: tuple((moved(x), y) for x, y in points) for name, points in plan.moving_groups.items()}
+    return replace(plan, lines=lines, moving_groups=groups, right=plan.profile.xmax)
+
+
+def _verify_width_layer(plan: _AlignmentPlan, name: str, geometry: LayerGeometry) -> None:
+    if name in plan.reference_layers and not any(
+        max(abs(ref.xmin - plan.left), abs(ref.xmax - plan.profile.xmax),
+            abs(ref.ymax - plan.top)) <= 0.01 for ref in geometry.references
+    ):
+        raise RuntimeError(f"右侧已移动，但 {name} 层五点定位孔未对齐，请核对现场。")
+    for x, y in plan.moving_groups.get(name, ()):
+        if not any(abs(a - x) <= 0.01 and abs(b - y) <= 0.01 for a, b in geometry.pads):
+            raise RuntimeError(f"右侧已移动，但 {name} 层中部孔组位置不符，请核对现场。")
+    pair = plan.horizontal_lines.get(name)
+    if pair:
+        if not matches_moved_right(geometry, pair, plan.profile.xmax, plan.profile.ymin, plan.top):
+            raise RuntimeError(f"右侧已移动，但 {name} 层右竖框线未正确对齐，已停止重绘。")
+        if not unchanged_horizontals(geometry, pair):
+            raise RuntimeError(f"右侧已移动，但 {name} 层原横框线发生变化，已停止重绘。")
+
+
+def _verify_height_layer(plan: _AlignmentPlan, layer: str, geometry: LayerGeometry, delta_y: float) -> None:
+    if layer in plan.reference_layers and not any(
+        abs(ref.ymax - plan.profile.ymax) <= 0.01 for ref in geometry.references
+    ):
+        raise RuntimeError(f"上半区已移动，但 {layer} 层五点定位孔未对齐，请核对现场。")
+    for x, y in plan.moving_groups.get(layer, ()):
+        if not any(abs(a - x) <= 0.01 and abs(b - y - delta_y) <= 0.01
+                   for a, b in geometry.pads):
+            raise RuntimeError(f"上半区已移动，但 {layer} 层中部孔组未完整随动，请核对现场。")
+    expected = plan.lines.get(layer)
+    if not expected:
+        return
+    if plan.reference_layers and not matches_moved_top(geometry, expected, plan.profile.ymax):
+        raise RuntimeError(f"上半区已移动，但 {layer} 层顶横线未正确对齐，已停止重绘。")
+    found = [item for item in geometry.verticals if abs(item.line.y_top - plan.top) <= 0.01
+             and any(abs(item.line.x - old.line.x) <= 0.01 for old in expected)]
+    if not found:
+        raise RuntimeError(f"上半区已移动，但在 {layer} 层未重新定位到待调整的贯穿竖线，请检查图层。")
+    if len(found) != len(expected):
+        raise RuntimeError(f"上半区已移动，但 {layer} 层贯穿竖线数量发生变化，请检查图层。")
+    for old in expected:
+        if not any(replace(item, line=replace(item.line, index=old.line.index)) == old for item in found):
+            raise RuntimeError(f"上半区已移动，但 {layer} 层原竖框线发生变化，已停止重绘。")
+
+
+def _alignment_result(
+    context: Optional[AlignFrameContext], moved_delta_x: float, moved_delta: float, stretched_h: int,
+    stretched: int, progress: _TextProgress, failure: str, cleanup_errors: List[str],
+) -> AlignFrameResult:
+    messages = []
+    if moved_delta_x:
+        status = "目标尺寸" if failure or cleanup_errors else "模板框已对齐至"
+        messages.append(f"{status} {context.profile_width:g}×{context.profile_height:g} mm"
+                        f"（已移动 dx={moved_delta_x:+g} mm，dy={moved_delta:+g} mm，"
+                        f"已重绘 {stretched_h} 条横框线、{stretched} 条竖框线）")
+    elif moved_delta:
+        if failure:
+            messages.append(f"已平移上半区 {moved_delta:+g} mm，已调整 {stretched} 条竖框线")
+        else:
+            messages.append(f"模板框已对齐至 {context.profile_height:g} mm"
+                            f"（移动 {moved_delta:+g} mm，已调整 {stretched} 条竖框线）")
+    if progress.updated_layers:
+        messages.append(f"已更新 {len(progress.updated_layers)} 层规格文字（{'、'.join(progress.updated_layers)}）")
+    if progress.broken_layers:
+        messages.append(f"已打散并转焊盘 {len(progress.broken_layers)} 层顶边文字（{'、'.join(progress.broken_layers)}）")
+    if progress.spec_text:
+        messages.append(f"已写入规格文字：{progress.spec_text}")
+    if progress.skipped_layers:
+        messages.append(f"未能确认待处理文字，已跳过 {'、'.join(progress.skipped_layers)}")
+
+    ok = not (failure or cleanup_errors)
+    if not ok:
+        details = messages
+        messages = [failure] if failure else []
+        if cleanup_errors:
+            messages.append("收尾失败：" + "、".join(cleanup_errors))
+        if progress.active_layer:
+            details.append(f"{progress.active_layer} 层{progress.active_action}已完成 {progress.completed_in_layer} 条")
+        if details:
+            hint = "，请核对现场，未自动重试。" if moved_delta_x else "，请核对现场后再执行。"
+            messages.append("；".join(details) + hint)
+    return AlignFrameResult(ok, moved_delta, stretched, "\n".join(messages) if not ok else "；".join(messages),
+                            tuple(progress.updated_layers), tuple(progress.broken_layers), progress.spec_text,
+                            delta_x=moved_delta_x, stretched_horizontal_lines=stretched_h)

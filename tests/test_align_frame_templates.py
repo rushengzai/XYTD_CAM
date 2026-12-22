@@ -1,5 +1,6 @@
 """用 mb 和 mb+4 的五点位置，在内存中验证全层平移和框线重绘。"""
 
+from dataclasses import replace
 from typing import NamedTuple, Optional
 
 if __package__:
@@ -15,13 +16,20 @@ class Feature(NamedTuple):
     xe: Optional[float] = None
     ye: Optional[float] = None
     polarity: str = "P"
+    text_width: float = 0.0
 
     def record(self):
+        if self.symbol.startswith("text"):
+            return f"#T {self.x} {self.y} simple P {self.symbol[4]} 2 4 .4 '{self.symbol[5:]}' 1"
         if self.xe is None:
             return f"#P {self.x} {self.y} {self.symbol} {self.polarity} 0 0"
         return f"#L {self.x} {self.y} {self.xe} {self.ye} {self.symbol} {self.polarity} 0"
 
-    def inside(self, xmin, ymin, xmax, ymax):
+    def inside(self, xmin, ymin, xmax, ymax, *, intersect=False):
+        if self.symbol.startswith("text"):
+            right = self.x + self.text_width
+            return ymin <= self.y <= ymax and (
+                self.x <= xmax and right >= xmin if intersect else xmin <= self.x and right <= xmax)
         # 模拟 inside_area=yes、intersect_area=no，粗线必须完整落入选区。
         radius = float(self.symbol[1:]) / 2000
         points = [(self.x, self.y)]
@@ -54,6 +62,9 @@ class TemplateAlignmentTests(AlignFrameFixture):
         self.layer_names = list(self.layers)
         self.layer_contexts = ["misc" if name in ("document", "0") else "board" for name in self.layers]
         self.layer_types = ["drill" if name == "f01" else "document" for name in self.layers]
+        self.text_only = False
+        self.unmoved_right_layer = None
+        self.moves = []
         self.selected = []
         self.lines_only = False
         self.wrong_selection = None
@@ -79,8 +90,9 @@ class TemplateAlignmentTests(AlignFrameFixture):
 
     def _com(self, command, /, **params):
         if command == "filter_reset":
-            self.lines_only = False
+            self.lines_only = self.text_only = False
         elif command == "filter_set":
+            self.text_only = params.get("feat_types") == "text"
             self.lines_only = params.get("feat_types") == "line"
         elif command == "sel_clear_feat":
             self.selected = []
@@ -89,30 +101,178 @@ class TemplateAlignmentTests(AlignFrameFixture):
         elif command == "filter_area_xy":
             self.box.extend((float(params["x"]), float(params["y"])))
         elif command == "filter_area_end":
-            self.assertEqual((params["inside_area"], params["intersect_area"]), ("yes", "no"))
+            self.assertEqual(params["inside_area"], "yes")
+            if not self.text_only:
+                self.assertEqual(params["intersect_area"], "no")
             self.selected.extend((name, item) for name in self.affected_layers for item in self.layers[name]
-                                 if (not self.lines_only or item.xe is not None) and item.inside(*self.box))
+                                 if (not self.text_only or item.symbol.startswith("text"))
+                                 and (not self.lines_only or item.xe is not None)
+                                 and item.inside(*self.box, intersect=params["intersect_area"] == "yes"))
         elif command == "get_select_count":
             return "0", str(len(self.selected))
         elif command == "sel_move":
             self.assertCountEqual(self.affected_layers, self.layer_names)
-            self.assertEqual(float(params["dx"]), 0)
-            dy = float(params["dy"])
+            dx, dy = float(params["dx"]), float(params["dy"])
+            self.assertNotEqual(bool(dx), bool(dy))
+            self.moves.append((dx, dy))
+            if dx:
+                self.assertEqual(self.box[1], float(self.profile["gPROF_LIMITSymin"]) - 15)
             for name, item in self.selected:
                 if name == self.unmoved_top_layer and item.y == item.ye:
                     continue
+                if name == self.unmoved_right_layer and item.x == item.xe:
+                    continue
                 items = self.layers[name]
-                items[items.index(item)] = item._replace(y=item.y + dy, ye=None if item.ye is None else item.ye + dy)
+                items[items.index(item)] = item._replace(
+                    x=item.x + dx, y=item.y + dy, xe=None if item.xe is None else item.xe + dx,
+                    ye=None if item.ye is None else item.ye + dy)
+        elif command in ("sel_change_txt", "sel_break", "sel_line2pad"):
+            (name, item), = self.selected
+            if command == "sel_change_txt":
+                updated = item._replace(symbol=item.symbol[:5] + params["text"])
+            elif command == "sel_break":
+                updated = Feature("r100", item.x, item.y, item.x + 1, item.y)
+            else:
+                updated = Feature("r100", item.x, item.y)
+            self.layers[name][self.layers[name].index(item)] = updated
         elif command == "sel_delete":
             self.assertEqual(len(self.selected), 1)
             name, item = self.selected.pop()
             self.assertEqual((self.work_layer, self.affected_layers), (name, (name,)))
             self.layers[name].remove(item)
-        elif command == "add_line":
+        elif command == "add_line" and params["xs"] != self.fail_redraw_x:
             self.assertEqual(self.affected_layers, (self.work_layer,))
             coords = [float(params[key]) for key in ("xs", "ys", "xe", "ye")]
             self.layers[self.work_layer].append(Feature(params["symbol"], *coords, params["polarity"][0].upper()))
         return super()._com(command, **params)
+
+    def _assert_frame(self, name, symbol, width, height):
+        edges = [item for item in self.layers[name] if item.xe is not None]
+        self.assertCountEqual(edges, [Feature(symbol, width, height, 0, height),
+                                      Feature(symbol, 0, height, 0, 0),
+                                      Feature(symbol, 0, 0, width, 0),
+                                      Feature(symbol, width, 0, width, height)])
+
+    def test_mb_width_and_combined_moves_keep_spares_and_process_text(self):
+        for height in (350, 645):
+            with self.subTest(height=height):
+                self._template(350, 2.5, [("mk", "r50.8"), ("t", "r50"), ("b", "r50"), ("ct", "r50")])
+                self.layers["ct"] = [Feature("text0JOB-FK", 143.6, 348)]
+                self.spec_layers = ("t", "b")
+                for name, x, orientation in (("t", 71, 0), ("b", 174, 4)):
+                    self.layers[name].append(Feature(f"text{orientation}250*350*8PCS/PNL", x, 4))
+                spares = [Feature("r2000", 220, -78), Feature("r100", 190, -78, 220, -78)]
+                self.layers["document"].extend(spares)
+                self.profile = limits("gPROF_LIMITS", 0, 0, 260, height)
+                ctx = self.service.load_context()
+                self.assertFalse(ctx.already_aligned)
+                self.assertEqual((ctx.template_width, ctx.template_xmax, ctx.delta_x, ctx.horizontal_line_count),
+                                 (250, 250, 10, 6))
+                result = self.service.run(replace(self.request, pcs_count=12))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.moves, [(10, 0)] + ([(0, 295)] if height == 645 else []))
+                self.assertEqual((result.stretched_horizontal_lines, result.stretched_lines),
+                                 (6, 6 if height == 645 else 0))
+                self.assertEqual(self.layers["document"][1:], spares)
+                self.assertIn(Feature("r2010", 257.5, height - 2.5), self.layers["f01"])
+                self.assertIn(Feature("r2010", 2.5, 2.5), self.layers["f01"])
+                self._assert_frame("mk", "r50.8", 260, height)
+                self.assertIn(Feature(f"text0260*{height}*12PCS/PNL", 71, 4), self.layers["t"])
+                self.assertIn(Feature(f"text4260*{height}*12PCS/PNL", 174, 4), self.layers["b"])
+                self.assertEqual(self.layers["ct"], [Feature("r100", 143.6, height - 2)])
+
+    def test_mb4_round_trip_six_frames_and_targets(self):
+        frames = list(zip(("0", "gko", "2", "3", "t", "b"), ("r9.906", "r50", "r100", "r150", "r1500", "r60")))
+        self._template(250, 3.5, frames)
+        self.layers["gtl"].extend([Feature("r3000", 50, 10), Feature("r3000", 200, 10),
+                                   Feature("r1200", 244.25, 125.0149), Feature("text0ABC", 71, 5)])
+        for width, height in ((260, 600), (250, 200)):
+            self.profile = limits("gPROF_LIMITS", 0, 0, width, height)
+            result = self.service.run(self.request)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual((result.stretched_horizontal_lines, result.stretched_lines), (12, 12))
+            for name, symbol in frames:
+                self._assert_frame(name, symbol, width, height)
+            self.assertEqual(self.layers["gtl"][1:3], [Feature("r3000", 50, 10), Feature("r3000", width - 50, 10)])
+            self.assertAlmostEqual(self.layers["gtl"][3].x, width - 5.75)
+            self.assertAlmostEqual(self.layers["gtl"][3].y, height - 124.9851)
+            self.assertEqual(self.layers["gtl"][4], Feature("text0ABC", 71, 5))
+            self.assertTrue(self.service.load_context().already_aligned)
+
+    def test_long_fk_crossing_cut_stays_fixed_on_width_round_trip(self):
+        self._template(350, 2.5, [("mk", "r50")])
+        self.spec_layers = ()
+        long_fk = Feature("text02S43484A0 ym-1 -FK", 143.6, 348, text_width=210 - 143.6)
+        self.layers["gtl"].append(long_fk)
+        for width in (260, 250):
+            self.profile = limits("gPROF_LIMITS", 0, 0, width, 350)
+            result = self.service.run(self.request)
+            self.assertTrue(result.ok, result.message)
+            self.assertIn(long_fk, self.layers["gtl"])
+            self._assert_frame("mk", "r50", width, 350)
+        self.assertEqual(self.moves, [(10, 0), (-10, 0)])
+
+    def test_right_side_text_blocks_width_move_even_without_text_scan(self):
+        self._template(350, 2.5)
+        self.profile = limits("gPROF_LIMITS", 0, 0, 260, 350)
+        self.layers["gtl"].append(Feature("text0RIGHT", 200, 348, text_width=10))
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("文字", result.message)
+        self.assertEqual(self.write_layers, [])
+
+    def test_unsafe_width_changes_stop_before_opening(self):
+        for left, width, extra, message in (
+            (1, 260, [], "左边界"), (0, 110, [], "左侧固定区域"), (0, 99, [], "100 mm"),
+            (0, 260, [Feature("r50", 196, 30, 198, 30)], "跨越 X"),
+            (0, 260, [Feature("r50", 196, 30, 198, 40)], "跨越 X"),
+            (0, 240, [Feature("text0ABC", 190, 5)], "文字"),
+        ):
+            with self.subTest(message=message):
+                self._template(350, 2.5)
+                self.spec_layers = ()
+                self.layers["gtl"].extend(extra)
+                self.profile = limits("gPROF_LIMITS", left, 0, width, 350)
+                result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn(message, result.message)
+                self.assert_no_editor_changes()
+
+    def test_horizontal_preflight_and_last_right_side_verification_stop_deletion(self):
+        self._template(350, 2.5, [("mk", "r50"), ("t", "r100")])
+        self.profile = limits("gPROF_LIMITS", 0, 0, 260, 645)
+        self.wrong_selection = "segment"
+        self.assertFalse(self.service.run(self.request).ok)
+        self.assertEqual(self.write_layers, [])
+        self.wrong_selection = None
+        self.unmoved_right_layer = "t"
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("右竖框线", result.message)
+        self.assertIn("dx=+10", result.message)
+        self.assertEqual((result.delta_x, result.delta_y, result.stretched_horizontal_lines), (10, 0, 0))
+        self.assertEqual([cmd for cmd, *_ in self.write_layers], ["sel_move"])
+
+    def test_partial_horizontal_redraw_reports_progress_and_blocks_retry(self):
+        self._template(350, 2.5, [("mk", "r50")])
+        self.profile = limits("gPROF_LIMITS", 0, 0, 260, 645)
+        self.fail_redraw_x = "260"
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertEqual((result.delta_x, result.delta_y, result.stretched_horizontal_lines), (10, 0, 1))
+        self.assertIn("未自动重试", result.message)
+        self.assertIn("未闭合", self.service.load_context().error_message)
+        self.assertEqual(self.moves, [(10, 0)])
+
+    def test_vertical_preflight_after_width_move_uses_new_right_edge(self):
+        self._template(350, 2.5, [("mk", "r1500")])
+        self.profile = limits("gPROF_LIMITS", 0, 0, 260, 645)
+        self.layers["mk"].append(Feature("r100", 249.5, 10, 249.5, 20))
+        result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("X=260", result.message)
+        self.assertEqual((result.delta_x, result.delta_y, result.stretched_horizontal_lines), (10, 0, 2))
+        self.assertEqual(self.moves, [(10, 0)])
 
     def test_unconfirmed_mm_stops_template_move_and_redraw(self):
         self._template(350, 2.5)

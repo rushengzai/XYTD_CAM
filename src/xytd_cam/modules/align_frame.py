@@ -3,22 +3,21 @@
 from __future__ import annotations
 
 import logging
-import re
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from math import isfinite
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient, Info
+from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name
 from xytd_cam.modules._align_frame_geometry import (
-    LayerGeometry, VerticalLine, frame_lines, matches_moved_top, matches_selected,
-    middle_groups, scan_geometry,
+    HorizontalLine, LayerGeometry, VerticalLine, matches_selected, matches_selected_horizontal, scan_geometry,
 )
 from xytd_cam.ui.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
 
 from .align_frame_plan import (
+    _after_width_move, _alignment_result, _selection_box, _selection_box_x, _verify_width_layer, _verify_height_layer,
     _alignment_plan, _AlignmentPlan, _as_list, _Bounds, _BREAK_LAYERS, _coord, _fmt_dim, _is_break_layer,
     _is_break_text, _LAYER, _LINE_MARGIN, _NO_PROFILE, _parse_text_features, _read_bounds,
     replace_spec_text, _SPEC_RE, _TEXT, _TEXT_MARGIN, _TextFeature, _TextProgress,
@@ -76,7 +75,7 @@ class AlignFrameService:
             return None
 
     def _scan_text_layers(
-        self, job: str, step: str, layers: Sequence[LayerMeta], mid_y: float,
+        self, job: str, step: str, layers: Sequence[LayerMeta], mid_y: float, check_width: bool = False,
     ) -> Tuple[Dict[str, Tuple[_TextFeature, ...]], Tuple[str, ...], Tuple[str, ...], str]:
         text_by_layer = {}
         spec_layers, break_layers = [], []
@@ -86,7 +85,7 @@ class AlignFrameService:
             name = layer.name.lower()
             allow_spec = layer.context == "board"
             allow_break = _is_break_layer(layer)
-            if name in seen or not (allow_spec or allow_break):
+            if name in seen or not (allow_spec or allow_break or check_width):
                 continue
             seen.add(name)
             entity = f"{job}/{step}/{layer.name}"
@@ -97,6 +96,8 @@ class AlignFrameService:
             except (RuntimeError, OSError, ValueError):
                 logger.debug("无法预判文字层 %s", entity, exc_info=True)
             features = self._read_text_features(entity)
+            if check_width and features is None:
+                raise ValueError(f"{layer.name} 层文字读取失败，无法安全对齐宽度。")
             if not features:
                 continue
             if allow_spec:
@@ -126,6 +127,7 @@ class AlignFrameService:
         if not all(isfinite(value) and value > 0 for value in (width, height)):
             return replace(context, error_message=_NO_PROFILE), None, {}
         context = replace(context, profile_width=width, profile_height=height,
+                          profile_xmin=profile.xmin, profile_xmax=profile.xmax,
                           profile_ymin=profile.ymin, profile_ymax=profile.ymax)
 
         geometry = {layer.name: self._read_geometry(f"{job}/{step}/{layer.name}", profile.ymin)
@@ -138,22 +140,31 @@ class AlignFrameService:
             return replace(context, error_message="目标板高小于 50 mm，无法可靠复核五点定位，请检查拼板外形。"), None, {}
         template_ymax = plan.top
         delta_y = round(profile.ymax - template_ymax, 6)
-        aligned = abs(delta_y) < 0.01
+        need_x = abs(plan.delta_x) >= 0.01
+        aligned = not need_x and abs(delta_y) < 0.01
         warning = ""
         naming = load_step_naming_config()
         if not is_step_role(step, ROLE_PNL, naming):
             expected = primary_step_name(ROLE_PNL, naming)
             warning = f"当前 Step（{step}）未识别为拼板 Step（{expected}），请确认是否需要在此 Step 执行模板框对齐。"
         pcs = self._count_step_pcs(job, step)
-        if request is not None:
+        if request is not None and not need_x:
             layers = tuple(item for item in layers if
                            (request.update_spec_text and item.context == "board") or
                            (request.break_top_text and _is_break_layer(item)))
         # 中部孔组可能下调框选边界。文字所属的上下半区仍由模板原始中线判断。
         text_by_layer, spec_layers, break_layers, sample = self._scan_text_layers(
-            job, step, layers, (profile.ymin + template_ymax) / 2,
+            job, step, layers, (profile.ymin + template_ymax) / 2, check_width=need_x,
         )
-        context = replace(context, template_height=round(template_ymax - profile.ymin, 6),
+        if need_x:
+            safe_x = plan.cut_x + min(0.0, plan.delta_x)
+            for name, features in text_by_layer.items():
+                if any(f.x >= safe_x and f.y >= profile.ymin - 15 for f in features):
+                    return replace(context, error_message=f"{name} 层文字位于右侧移动区域，无法安全对齐宽度。"), None, {}
+        context = replace(context, template_width=round(plan.right - plan.left, 6),
+                          template_xmax=plan.right, delta_x=plan.delta_x,
+                          horizontal_line_count=sum(map(len, plan.horizontal_lines.values())),
+                          template_height=round(template_ymax - profile.ymin, 6),
                           template_ymax=template_ymax, delta_y=delta_y, ready=True, already_aligned=aligned,
                           vertical_lines=tuple(item.line for group in plan.lines.values() for item in group),
                           frame_layers=tuple(plan.lines), reference_layers=plan.reference_layers,
@@ -175,9 +186,9 @@ class AlignFrameService:
             logger.exception("读取模板框对齐条件失败")
             return AlignFrameContext(job, target_step, error_message=str(exc))
 
-    def _selection_box(self, plan: _AlignmentPlan, context: AlignFrameContext) -> Tuple[str, str, str, str]:
+    def _selection_limits(self, plan: _AlignmentPlan, context: AlignFrameContext) -> _Bounds:
         profile = plan.profile
-        xs = [profile.xmin, profile.xmax, *(line.x for line in context.vertical_lines)]
+        xs = [profile.xmin, profile.xmax, plan.right, *(line.x for line in context.vertical_lines)]
         ymax = plan.top
         for name in plan.layers:
             entity = f"{context.job}/{context.step}/{name}"
@@ -185,8 +196,7 @@ class AlignFrameService:
             if bounds:
                 xs.extend((bounds.xmin, bounds.xmax))
                 ymax = max(ymax, bounds.ymax)
-        return (_coord(min(xs) - 500), _coord(plan.cut_y),
-                _coord(max(xs) + 500), _coord(ymax + 500))
+        return _Bounds(min(xs), profile.ymin, max(xs), ymax)
 
     def _cleanup(self, errors: List[str]) -> None:
         for command, params in (
@@ -227,32 +237,36 @@ class AlignFrameService:
         if not matches_selected(text, item):
             raise RuntimeError(f"{layer} 层 X={line.x:g} 选中图元与原竖框线不符，已停止，未删除该图元。")
 
+    def _check_horizontal(self, entity: str, item: HorizontalLine) -> None:
+        layer = entity.rsplit("/", 1)[-1]
+        margin = max(_LINE_MARGIN, item.width_mm / 2 + 0.01)
+        self._select_rectangle((_coord(item.x_left - margin), _coord(item.y - margin),
+                                _coord(item.x_right + margin), _coord(item.y + margin)))
+        count = self._selection_count(layer)
+        if count != 1:
+            raise RuntimeError(f"{layer} 层 Y={item.y:g} 处选中 {count} 个图元，无法唯一确认原横框线。")
+        text = self._client.do_info_text(f"-t layer -e {entity} -d FEATURES -o select", units="mm")
+        if not matches_selected_horizontal(text, item):
+            raise RuntimeError(f"{layer} 层 Y={item.y:g} 选中图元与原横框线不符，已停止，未删除该图元。")
+
+    def _verify_moved_x(self, plan: _AlignmentPlan, context: AlignFrameContext) -> None:
+        for name in dict.fromkeys((*plan.reference_layers, *plan.horizontal_lines, *plan.moving_groups)):
+            geometry = self._read_geometry(f"{context.job}/{context.step}/{name}", plan.profile.ymin)
+            _verify_width_layer(plan, name, geometry)
+
+    def _add_horizontal(self, layer: str, item: HorizontalLine, target_x: float) -> None:
+        xs, xe = (target_x, item.x_left) if item.start_at_right else (item.x_left, target_x)
+        try:
+            self._client.checked_com("add_line", attributes="no", xs=_coord(xs), ys=_coord(item.y),
+                                     xe=_coord(xe), ye=_coord(item.y), symbol=item.symbol, polarity=item.polarity)
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError(f"{layer} 层 Y={item.y:g} 处的旧横线已删除，重绘未确认：{exc}") from exc
+
     def _verify_moved(self, plan: _AlignmentPlan, context: AlignFrameContext) -> None:
         # 先核对所有层，再开始第一笔删除。移动可能改变图元索引，不能拿旧索引定位。
         for layer in dict.fromkeys((*plan.reference_layers, *plan.lines, *plan.moving_groups)):
             geometry = self._read_geometry(f"{context.job}/{context.step}/{layer}", plan.profile.ymin)
-            if layer in plan.reference_layers and not any(
-                abs(ref.ymax - plan.profile.ymax) <= 0.01 for ref in geometry.references
-            ):
-                raise RuntimeError(f"上半区已移动，但 {layer} 层五点定位孔未对齐，请核对现场。")
-            for x, y in plan.moving_groups.get(layer, ()):
-                if not any(abs(a - x) <= 0.01 and abs(b - y - context.delta_y) <= 0.01
-                           for a, b in geometry.pads):
-                    raise RuntimeError(f"上半区已移动，但 {layer} 层中部孔组未完整随动，请核对现场。")
-            expected = plan.lines.get(layer)
-            if not expected:
-                continue
-            if plan.reference_layers and not matches_moved_top(geometry, expected, plan.profile.ymax):
-                raise RuntimeError(f"上半区已移动，但 {layer} 层顶横线未正确对齐，已停止重绘。")
-            found = [item for item in geometry.verticals if abs(item.line.y_top - plan.top) <= 0.01
-                     and any(abs(item.line.x - old.line.x) <= 0.01 for old in expected)]
-            if not found:
-                raise RuntimeError(f"上半区已移动，但在 {layer} 层未重新定位到待调整的贯穿竖线，请检查图层。")
-            if len(found) != len(expected):
-                raise RuntimeError(f"上半区已移动，但 {layer} 层贯穿竖线数量发生变化，请检查图层。")
-            for old in expected:
-                if not any(replace(item, line=replace(item.line, index=old.line.index)) == old for item in found):
-                    raise RuntimeError(f"上半区已移动，但 {layer} 层原竖框线发生变化，已停止重绘。")
+            _verify_height_layer(plan, layer, geometry, context.delta_y)
 
     def _add_vertical(self, layer: str, item: VerticalLine, target_y: float) -> None:
         com = self._client.checked_com
@@ -352,20 +366,22 @@ class AlignFrameService:
         self, context: AlignFrameContext, profile: _Bounds, request: AlignFrameRequest,
         text_by_layer: Dict[str, Tuple[_TextFeature, ...]], progress: _TextProgress, cleanup_errors: List[str],
     ) -> None:
+        need_y = abs(context.delta_y) >= 0.01
+        moved = abs(context.delta_x) >= 0.01 or need_y
         pcs = context.detected_pcs if request.pcs_count is None else int(request.pcs_count)
         for update_spec, action, layers, completed in (
             (True, "更新规格文字", context.spec_text_layers if request.update_spec_text else (), progress.updated_layers),
             (False, "打散顶边文字并转焊盘", context.break_text_layers if request.break_top_text else (), progress.broken_layers),
         ):
             for layer in layers:
-                features = (text_by_layer[layer] if context.already_aligned
+                features = (text_by_layer[layer] if not moved
                             else self._read_text_features(f"{context.job}/{context.step}/{layer}"))
                 if update_spec:
                     matches = tuple(f for f in features or () if _SPEC_RE.search(f.text))
                 else:
                     original_mid = (profile.ymin + context.template_ymax) / 2
                     originals = [f for f in text_by_layer[layer] if _is_break_text(f, original_mid)]
-                    dy = 0 if context.already_aligned else context.delta_y
+                    dy = context.delta_y if need_y else 0.0
                     # 缩矮模板后，原本不动的底部文字也可能进入新的上半区，必须对应原顶边。
                     matches = tuple(f for f in features or () if
                                     _is_break_text(f, (profile.ymin + profile.ymax) / 2) and
@@ -393,88 +409,90 @@ class AlignFrameService:
         client = self._client
         com = client.checked_com
         cleanup_errors: List[str] = []
+        context = None
         failure = ""
-        moved_delta = 0.0
-        stretched = 0
+        moved_delta = moved_delta_x = 0.0
+        stretched_h = stretched = 0
         progress = _TextProgress()
         try:
             context, plan, text_by_layer = self._inspect(job, step, layer, request)
             if plan is None or not context.ready:
                 return AlignFrameResult(False, message=context.error_message)
-            need_align = not context.already_aligned
             need_spec = request.update_spec_text and bool(context.spec_text_layers)
             need_break = request.break_top_text and bool(context.break_text_layers)
-            if not (need_align or need_spec or need_break):
+            if context.already_aligned and not (need_spec or need_break):
                 return AlignFrameResult(True, message="模板框高度已与当前 PNL 一致，且无需更新文字。")
 
-            profile = plan.profile
-            box = self._selection_box(plan, context) if need_align else None
+            limits = self._selection_limits(plan, context) if not context.already_aligned else None
+            box_x = _selection_box_x(plan, limits) if limits and abs(context.delta_x) >= 0.01 else None
+            box_y = _selection_box(plan, limits) if limits and abs(context.delta_y) >= 0.01 else None
             client.open_step(job, step)
             with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
                 try:
-                    if box is not None:
-                        for name, lines in plan.lines.items():
+                    for along_x, box in ((True, box_x), (False, box_y)):
+                        if box is None:
+                            continue
+                        edges = plan.horizontal_lines if along_x else plan.lines
+                        check = self._check_horizontal if along_x else self._check_vertical
+                        for name, lines in edges.items():
                             with client.isolated_layer_scope(name, work_layer=name, restore_state=False,
                                                              errors=cleanup_errors):
                                 for item in lines:
                                     self._filter_features("line")
-                                    self._check_vertical(f"{job}/{step}/{name}", item)
+                                    check(f"{job}/{step}/{name}", item)
                         if cleanup_errors:
                             raise RuntimeError("预检后未能清理图层状态，已停止移动。")
                         work = plan.reference_layers[0] if plan.reference_layers else layer
                         with client.isolated_layer_scope(plan.layers, work_layer=work, restore_state=False,
                                                          errors=cleanup_errors):
+                            if along_x:
+                                # 与实际平移一样只选完整落入右区的文字，避免误拦跨切分线的长料号。
+                                self._filter_features("text")
+                                self._select_rectangle((_coord(plan.cut_x + min(0.0, plan.delta_x)), *box[1:]),
+                                                       intersect="no")
+                                if self._selection_count(work) != 0:
+                                    raise RuntimeError("右侧移动区域内存在文字，已停止移动。")
+                                com("sel_clear_feat")
                             com("filter_reset", filter_name="popup")
                             self._select_rectangle(box)
                             if self._selection_count(work) <= 0:
-                                raise RuntimeError("未选中模板上半区图元，已停止移动。")
-                            com("sel_move", dx=0, dy=_coord(context.delta_y))
-                            moved_delta = context.delta_y
+                                region = "右侧" if along_x else "上半区"
+                                raise RuntimeError(f"未选中模板{region}图元，已停止移动。")
+                            if along_x:
+                                com("sel_move", dx=_coord(context.delta_x), dy=0)
+                                moved_delta_x = context.delta_x
+                            else:
+                                com("sel_move", dx=0, dy=_coord(context.delta_y))
+                                moved_delta = context.delta_y
                         if cleanup_errors:
                             raise RuntimeError("移动后未能清理图层状态，已停止重绘。")
-                        self._verify_moved(plan, context)
-                        for name, lines in plan.lines.items():
+                        if along_x:
+                            plan = _after_width_move(plan)
+                            self._verify_moved_x(plan, context)
+                        else:
+                            self._verify_moved(plan, context)
+                        for name, lines in edges.items():
                             with client.isolated_layer_scope(name, work_layer=name, restore_state=False,
                                                              errors=cleanup_errors):
                                 for item in lines:
                                     self._filter_features("line")
-                                    self._check_vertical(f"{job}/{step}/{name}", item)
+                                    check(f"{job}/{step}/{name}", item)
                                     com("sel_delete")
-                                    self._add_vertical(name, item, profile.ymax)
-                                    stretched += 1
+                                    if along_x:
+                                        self._add_horizontal(name, item, plan.profile.xmax)
+                                        stretched_h += 1
+                                    else:
+                                        self._add_vertical(name, item, plan.profile.ymax)
+                                        stretched += 1
+                            if cleanup_errors:
+                                raise RuntimeError("重绘后未能清理图层状态，已停止后续调整。")
                     if need_spec or need_break:
-                        self._process_text_layers(context, profile, request, text_by_layer, progress, cleanup_errors)
+                        self._process_text_layers(context, plan.profile, request, text_by_layer, progress, cleanup_errors)
                 finally:
                     self._cleanup(cleanup_errors)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("模板框对齐失败")
             failure = f"模板框对齐失败：{exc}"
 
-        messages = []
-        if moved_delta:
-            if failure:
-                messages.append(f"已平移上半区 {moved_delta:+g} mm，已调整 {stretched} 条竖框线")
-            else:
-                messages.append(f"模板框已对齐至 {context.profile_height:g} mm"
-                                f"（移动 {moved_delta:+g} mm，已调整 {stretched} 条竖框线）")
-        if progress.updated_layers:
-            messages.append(f"已更新 {len(progress.updated_layers)} 层规格文字（{'、'.join(progress.updated_layers)}）")
-        if progress.broken_layers:
-            messages.append(f"已打散并转焊盘 {len(progress.broken_layers)} 层顶边文字（{'、'.join(progress.broken_layers)}）")
-        if progress.spec_text:
-            messages.append(f"已写入规格文字：{progress.spec_text}")
-        if progress.skipped_layers:
-            messages.append(f"未能确认待处理文字，已跳过 {'、'.join(progress.skipped_layers)}")
-
-        ok = not (failure or cleanup_errors)
-        if not ok:
-            details = messages
-            messages = [failure] if failure else []
-            if cleanup_errors:
-                messages.append("收尾失败：" + "、".join(cleanup_errors))
-            if progress.active_layer:
-                details.append(f"{progress.active_layer} 层{progress.active_action}已完成 {progress.completed_in_layer} 条")
-            if details:
-                messages.append("；".join(details) + "，请核对现场后再执行。")
-        return AlignFrameResult(ok, moved_delta, stretched, "\n".join(messages) if not ok else "；".join(messages),
-                                tuple(progress.updated_layers), tuple(progress.broken_layers), progress.spec_text)
+        return _alignment_result(context, moved_delta_x, moved_delta, stretched_h, stretched,
+                                 progress, failure, cleanup_errors)

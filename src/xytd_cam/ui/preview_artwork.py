@@ -47,6 +47,69 @@ class _PreviewAlignFrameService:
                 error_message=f"当前 Step（{step or 'edit'}）未识别到模板定位点或框线，请检查所选 Step。",
                 steps=steps,
             )
+        if mode == "widen":
+            return AlignFrameContext(
+                job="2S43484A0",
+                step=step or "pnl",
+                frame_layer="mk",
+                frame_layer_exists=True,
+                profile_width=260.0,
+                profile_height=645.0,
+                profile_ymin=0.0,
+                profile_ymax=645.0,
+                template_height=350.0,
+                template_ymax=350.0,
+                delta_y=295.0,
+                board_layer_count=10,
+                all_layer_count=18,
+                reference_layers=reference_layers,
+                frame_layers=("mk",),
+                vertical_lines=lines,
+                ready=True,
+                detected_pcs=10,
+                spec_text_layers=spec_layers,
+                break_text_layers=break_layers,
+                current_spec_sample=sample,
+                steps=steps,
+                profile_xmin=0.0,
+                profile_xmax=260.0,
+                template_width=250.0,
+                template_xmax=250.0,
+                delta_x=10.0,
+                horizontal_line_count=2,
+            )
+        if mode == "widen_only":
+            return AlignFrameContext(
+                job="2S43484A0",
+                step=step or "pnl",
+                frame_layer="mk",
+                frame_layer_exists=True,
+                profile_width=260.0,
+                profile_height=350.0,
+                profile_ymin=0.0,
+                profile_ymax=350.0,
+                template_height=350.0,
+                template_ymax=350.0,
+                delta_y=0.0,
+                board_layer_count=10,
+                all_layer_count=18,
+                reference_layers=reference_layers,
+                frame_layers=("mk",),
+                vertical_lines=lines,
+                ready=True,
+                already_aligned=False,
+                detected_pcs=10,
+                spec_text_layers=spec_layers,
+                break_text_layers=break_layers,
+                current_spec_sample=sample,
+                steps=steps,
+                profile_xmin=0.0,
+                profile_xmax=260.0,
+                template_width=250.0,
+                template_xmax=250.0,
+                delta_x=10.0,
+                horizontal_line_count=2,
+            )
         if mode == "aligned":
             return AlignFrameContext(
                 job="2S43484A0",
@@ -72,6 +135,12 @@ class _PreviewAlignFrameService:
                 break_text_layers=break_layers,
                 current_spec_sample=sample,
                 steps=steps,
+                profile_xmin=0.0,
+                profile_xmax=250.0,
+                template_width=250.0,
+                template_xmax=250.0,
+                delta_x=0.0,
+                horizontal_line_count=2,
             )
         if mode == "shrink":
             frame_layers = ("0", "2", "3", "b", "gko", "t")
@@ -98,6 +167,12 @@ class _PreviewAlignFrameService:
                 break_text_layers=break_layers,
                 current_spec_sample=sample,
                 steps=steps,
+                profile_xmin=0.0,
+                profile_xmax=250.0,
+                template_width=250.0,
+                template_xmax=250.0,
+                delta_x=0.0,
+                horizontal_line_count=2 * len(frame_layers),
             )
         return AlignFrameContext(
             job="2S43484A0",
@@ -122,6 +197,12 @@ class _PreviewAlignFrameService:
             break_text_layers=break_layers,
             current_spec_sample=sample,
             steps=steps,
+            profile_xmin=0.0,
+            profile_xmax=250.0,
+            template_width=250.0,
+            template_xmax=250.0,
+            delta_x=0.0,
+            horizontal_line_count=2,
         )
 
     def run(self, request: AlignFrameRequest) -> AlignFrameResult:

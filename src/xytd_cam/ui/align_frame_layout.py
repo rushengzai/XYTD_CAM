@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, 
 from .base_dialog import StatusBanner, ToggleOptionRow
 from .tokens import SPACING
 
-from .align_frame_diagram import _AlignHeightDiagram, _fmt_delta, _fmt_mm
+from .align_frame_diagram import _AlignHeightDiagram, _fmt_delta, _fmt_delta_x, _fmt_mm
 
 
 class _AlignFrameLayout:
@@ -22,14 +22,14 @@ class _AlignFrameLayout:
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
-        title = QLabel("高度契合预览", card)
+        title = QLabel("尺寸契合预览", card)
         title.setProperty("role", "sectionTitle")
         self.state_badge = QLabel(card)
         if ctx.error_message:
             self.state_badge.setText("无法执行")
             self.state_badge.setProperty("badge", "danger")
         elif ctx.already_aligned:
-            self.state_badge.setText("高度已对齐")
+            self.state_badge.setText("宽高已对齐")
             self.state_badge.setProperty("badge", "board")
         else:
             self.state_badge.setText("待对齐")
@@ -57,7 +57,7 @@ class _AlignFrameLayout:
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(SPACING.md)
 
-        # 左侧：自绘高度视差标尺图
+        # 左侧：自绘宽高视差标尺图
         self._diagram = _AlignHeightDiagram(card)
         self._diagram.set_state(
             profile_height=ctx.profile_height,
@@ -65,10 +65,13 @@ class _AlignFrameLayout:
             delta_y=ctx.delta_y,
             already_aligned=ctx.already_aligned,
             error=bool(ctx.error_message),
+            profile_width=ctx.profile_width,
+            template_width=ctx.template_width,
+            delta_x=ctx.delta_x,
         )
         body.addWidget(self._diagram, 0)
 
-        # 右侧：大号位移向量 + 顶 Y 变化对比 + 紧凑状态胶囊行
+        # 右侧：大号位移向量 + 边界变化对比 + 紧凑状态胶囊行
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(SPACING.sm)
@@ -80,18 +83,37 @@ class _AlignFrameLayout:
         kpi_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         kpi_col.setSpacing(4)
 
-        kpi_title = QLabel("预计垂直位移", kpi_box)
+        has_heights = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
+        need_x = has_heights and abs(ctx.delta_x) >= 0.01
+        need_y = has_heights and abs(ctx.delta_y) >= 0.01
+        if need_x and need_y:
+            kpi_title_text = "预计宽高位移"
+            delta_text = f"{_fmt_delta_x(ctx.delta_x)}   {_fmt_delta(ctx.delta_y)}"
+        elif need_x:
+            kpi_title_text = "预计水平位移"
+            delta_text = _fmt_delta_x(ctx.delta_x)
+        else:
+            kpi_title_text = "预计垂直位移"
+            delta_text = _fmt_delta(ctx.delta_y) if has_heights else "—"
+
+        kpi_title = QLabel(kpi_title_text, kpi_box)
         kpi_title.setProperty("role", "secondary")
         kpi_col.addWidget(kpi_title)
 
-        has_heights = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
-        delta_text = _fmt_delta(ctx.delta_y) if has_heights else "—"
         self._delta_value_lbl = QLabel(delta_text, kpi_box)
         self._delta_value_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._delta_value_lbl.setToolTip(delta_text)
         kpi_col.addWidget(self._delta_value_lbl)
 
-        if has_heights and ctx.already_aligned:
+        if need_x:
+            right_x_text = f"右 X：{_fmt_mm(ctx.template_xmax)} → {_fmt_mm(ctx.profile_xmax)} mm"
+            right_x_lbl = QLabel(right_x_text, kpi_box)
+            right_x_lbl.setProperty("role", "monoSmall")
+            right_x_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            right_x_lbl.setToolTip(right_x_text)
+            kpi_col.addWidget(right_x_lbl)
+
+        if has_heights and not need_y:
             top_y_text = f"顶 Y：{_fmt_mm(ctx.template_ymax)} mm（与 PNL 一致）"
         elif has_heights:
             top_y_text = f"顶 Y：{_fmt_mm(ctx.template_ymax)} → {_fmt_mm(ctx.profile_ymax)} mm"
@@ -107,7 +129,7 @@ class _AlignFrameLayout:
         kpi_col.addStretch(1)
         right.addWidget(kpi_box, 1)
 
-        # 下方紧凑状态胶囊行（拼板外形、贯穿竖线数，完整 X 坐标收进 Tooltip）
+        # 下方紧凑状态胶囊行（拼板外形、待重绘框线数，完整坐标收进 Tooltip）
         pills_row = QHBoxLayout()
         pills_row.setContentsMargins(0, 0, 0, 0)
         pills_row.setSpacing(6)
@@ -118,7 +140,8 @@ class _AlignFrameLayout:
             else "无 Profile"
         )
         pnl_tip = (
-            f"当前拼板外形：{_fmt_mm(ctx.profile_width)} × {_fmt_mm(ctx.profile_height)} mm（顶 Y = {_fmt_mm(ctx.profile_ymax)} mm）"
+            f"当前拼板外形：{_fmt_mm(ctx.profile_width)} × {_fmt_mm(ctx.profile_height)} mm"
+            f"（右 X = {_fmt_mm(ctx.profile_xmax)} mm，顶 Y = {_fmt_mm(ctx.profile_ymax)} mm）"
             if ctx.profile_height > 0
             else "未检测到有效 Profile 外形"
         )
@@ -127,16 +150,31 @@ class _AlignFrameLayout:
         pnl_pill.setToolTip(pnl_tip)
 
         lines_count = len(ctx.vertical_lines)
-        if lines_count:
-            lines_pill_text = f"{lines_count} 条竖框线"
+        h_count = int(ctx.horizontal_line_count)
+        if lines_count or h_count:
             frame_layers = "、".join(ctx.frame_layers or (ctx.frame_layer,))
             xs = ", ".join(_fmt_mm(x) for x in sorted({item.x for item in ctx.vertical_lines}))
-            lines_tip = f"框线图层：{frame_layers}\n贯穿竖框线 X = {xs} mm"
-            if self._want_align():
-                lines_tip += f"\n将 {lines_count} 条竖框线调整至 PNL 顶边。"
+            if need_x and need_y and h_count and lines_count:
+                lines_pill_text = f"{h_count} 横 / {lines_count} 竖框线"
+                lines_tip = (
+                    f"框线图层：{frame_layers}\n贯穿竖框线 X = {xs} mm\n"
+                    f"将重绘 {h_count} 条横框线至右 X={_fmt_mm(ctx.profile_xmax)} mm，"
+                    f"并重绘 {lines_count} 条竖框线至顶 Y={_fmt_mm(ctx.profile_ymax)} mm。"
+                )
+            elif need_x and not need_y and h_count:
+                lines_pill_text = f"{h_count} 条横框线"
+                lines_tip = (
+                    f"框线图层：{frame_layers}\n"
+                    f"将 {h_count} 条横框线调整至 PNL 右边（X={_fmt_mm(ctx.profile_xmax)} mm）。"
+                )
+            else:
+                lines_pill_text = f"{lines_count} 条竖框线"
+                lines_tip = f"框线图层：{frame_layers}\n贯穿竖框线 X = {xs} mm"
+                if self._want_align():
+                    lines_tip += f"\n将 {lines_count} 条竖框线调整至 PNL 顶边。"
         elif self._base_ready:
             lines_pill_text = "无竖框线"
-            lines_tip = "调整高度时移动顶部图元和已识别的中部孔组，不新增框线。"
+            lines_tip = "调整尺寸时移动对应区域图元和已识别的中部孔组，不新增框线。"
         else:
             lines_pill_text = "框线待确认"
             lines_tip = ctx.error_message
@@ -264,13 +302,13 @@ class _AlignFrameLayout:
         if ctx.already_aligned and not self._has_spec_layers and not self._has_break_layers:
             return StatusBanner(
                 self,
-                "模板框高度已对齐，且未检测到待处理的模板文字，无需操作。",
+                "模板框宽高已对齐，且未检测到待处理的模板文字，无需操作。",
                 level="success",
             )
         if ctx.already_aligned:
             return StatusBanner(
                 self,
-                "模板框高度已与当前 PNL 一致（跳过高度移动），仍可直接执行下方勾选的文字更新与打散。",
+                "模板框宽高已与当前 PNL 一致（跳过框线移动），仍可直接执行下方勾选的文字更新与打散。",
                 level="success",
             )
         return None

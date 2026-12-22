@@ -92,7 +92,7 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
 
         header, self.step_combo = self._build_header_card(
             "对齐模板框",
-            "高度 · 规格 · 打散",
+            "宽 · 高 · 规格 · 打散",
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -232,9 +232,11 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         if self._delta_value_lbl is not None:
             has_error = bool(self._context.error_message) or self._context.profile_height <= 0 or self._context.template_height <= 0
             delta_color = COLORS.status_danger_fg if has_error else COLORS.brand_fg
+            dual_axis = (not has_error) and abs(self._context.delta_x) >= 0.01 and abs(self._context.delta_y) >= 0.01
+            font_px = 17 if dual_axis else 20
             self._delta_value_lbl.setStyleSheet(
                 f"color: {delta_color}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
-                "font-size: 20px; font-weight: 700; background: transparent;"
+                f"font-size: {font_px}px; font-weight: 700; background: transparent;"
             )
 
         active = self._want_spec()
@@ -391,7 +393,7 @@ if __name__ == "__main__":
         from .preview import _PreviewAlignFrameService
 
         mode_arg = "grow"
-        for candidate in ("shrink", "aligned", "missing"):
+        for candidate in ("widen", "widen_only", "shrink", "aligned", "missing"):
             if f"--{candidate}" in sys.argv:
                 mode_arg = candidate
                 break

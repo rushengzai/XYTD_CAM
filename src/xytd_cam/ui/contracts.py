@@ -251,6 +251,8 @@ AlignFrameContext = _record("AlignFrameContext",
     ("break_text_layers", "Tuple[str, ...]", ()), ("current_spec_sample", str, ""), _STEPS,
     ("all_layer_count", int, 0), ("frame_layers", "Tuple[str, ...]", ()),
     ("reference_layers", "Tuple[str, ...]", ()),
+    ("profile_xmin", float, 0.0), ("profile_xmax", float, 0.0), ("template_width", float, 0.0),
+    ("template_xmax", float, 0.0), ("delta_x", float, 0.0), ("horizontal_line_count", int, 0),
 )
 AlignFrameRequest = _record("AlignFrameRequest",
     *_JOB_STEP, ("frame_layer", str, "mk"), ("update_spec_text", bool, True),
@@ -259,7 +261,7 @@ AlignFrameRequest = _record("AlignFrameRequest",
 AlignFrameResult = _record("AlignFrameResult",
     ("ok", bool), ("delta_y", float, 0.0), ("stretched_lines", int, 0), _MESSAGE,
     ("updated_text_layers", "Tuple[str, ...]", ()), ("broken_text_layers", "Tuple[str, ...]", ()),
-    ("spec_text", str, ""),
+    ("spec_text", str, ""), ("delta_x", float, 0.0), ("stretched_horizontal_lines", int, 0),
 )
 
 MarkSmtCorner = _record("MarkSmtCorner",

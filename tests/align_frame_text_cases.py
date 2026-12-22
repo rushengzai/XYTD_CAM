@@ -166,6 +166,7 @@ class _AlignFrameTextCases:
 
     def test_already_aligned_processes_selected_text_without_rereading_or_moving(self):
         self.profile = limits("gPROF_LIMITS", 0, 0, 250.5, 350)
+        self.features = self.features.replace("#L 250 350 250 0", "#L 250.5 350 250.5 0")
         result = self.service.run(replace(self.request, pcs_count=12))
         self.assertTrue(result.ok, result.message)
         self.assertEqual((result.delta_y, result.stretched_lines, result.updated_text_layers, result.broken_text_layers),
