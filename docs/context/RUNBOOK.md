@@ -51,7 +51,7 @@ py -3.8 -m xytd_cam.ui.preview recorder
 
 ## 构建与发布检查
 
-先确认 `build/` 和 `dist/` 中的目标产物可重建。默认构建共享套件、安装包和独立采集器。
+先确认 `build/` 和 `dist/` 中的目标产物可重建。默认构建共享套件、安装包和独立采集器。构建套件前校验[单体图预置规则](../../specs/makedwg.md#图层规则设置)，生成安装包后从内嵌套件 ZIP 回读规则文件，缺失或与仓库文件字节不一致时构建失败。
 
 ```powershell
 py -3.8 scripts/build_installer.py

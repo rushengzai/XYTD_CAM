@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
@@ -217,6 +218,24 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertIn("one", result.detail)
             self.assertIn("two", result.detail)
+
+    @patch("PyInstaller.archive.readers.CArchiveReader")
+    def test_installer_must_embed_current_drawing_rules(self, reader):
+        source = (ROOT / "assets/XYTD_DWG_Rules.json").read_bytes()
+        setup = ROOT / "test-setup.exe"
+        for data in (source, None, b"{}"):
+            with self.subTest(size=len(data) if data else None):
+                payload = io.BytesIO()
+                with zipfile.ZipFile(payload, "w") as archive:
+                    if data is not None:
+                        archive.writestr("_internal/assets/XYTD_DWG_Rules.json", data)
+                reader.return_value.extract.return_value = payload.getvalue()
+                if data == source:
+                    build_installer._check_setup_rules(setup)
+                    reader.return_value.extract.assert_called_once_with(str(Path("payload/XYTD_CAM_Suite.zip")))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "XYTD_DWG_Rules"):
+                        build_installer._check_setup_rules(setup)
 
     def test_build_evidence_hashes_current_artifacts_and_marks_unconfirmed_source(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:

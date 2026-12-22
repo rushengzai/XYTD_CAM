@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from xytd_cam.core.makedwg_rules import RULE_FILE, default_rules
 from xytd_cam.ui.tokens import APP_VERSION, RECORDER_VERSION
 
 BUILD = ROOT / "build"
@@ -52,6 +54,7 @@ def needed(entry):
 """
 
 _SUITE_SPEC = _SHARED + """
+assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
 entry_points = ('app_dock', 'app_runner')
 ui = (
     'diagnostic_actions', 'diagnostic_center',
@@ -202,6 +205,20 @@ def _zip_suite() -> None:
     print(f"共享套件 {total_size / 2**20:.2f} MiB，ZIP 载荷 {PAYLOAD.stat().st_size / 2**20:.2f} MiB", flush=True)
 
 
+def _check_setup_rules(setup: Path) -> None:
+    """从最终安装包的套件载荷回读，防止漏打包或混入旧版规则。"""
+    from PyInstaller.archive.readers import CArchiveReader
+
+    try:
+        payload = CArchiveReader(str(setup)).extract(str(Path("payload") / PAYLOAD.name))
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            bundled = archive.read(f"_internal/assets/{RULE_FILE}")
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise RuntimeError(f"安装包无法读取单体图规则 {RULE_FILE}") from exc
+    if bundled != (ROOT / "assets" / RULE_FILE).read_bytes():
+        raise RuntimeError(f"安装包中的 {RULE_FILE} 与仓库默认规则不一致")
+
+
 def _standalone(target, dist=DIST):
     recorder = target == "recorder"
     runner = target == "runner"
@@ -211,6 +228,8 @@ def _standalone(target, dist=DIST):
         if path.resolve() != path:
             raise RuntimeError(f"构建输出路径被重定向：{path}")
     args = ["--onefile" if recorder else "--onedir", "--console" if runner else "--windowed"]
+    if not recorder:
+        args += ["--add-data", f"{ROOT / 'assets' / RULE_FILE};assets"]
     if runner:
         from xytd_cam.ui.contracts import TOOL_SPECS
         args += ["--exclude-module", "PyQt5", "--paths", str(ROOT / ".line_deps")]
@@ -291,6 +310,8 @@ def main() -> None:
         if path.resolve() != path:
             raise RuntimeError(f"构建输出路径被重定向：{path}")
     BUILD.mkdir(exist_ok=True)
+    if target != "recorder":
+        default_rules()  # 打包前按工作台的版本、字段与层名冲突规则校验。
     if target == "runner":
         return _build_dev_runner()
     if target not in ("suite", "all"):
@@ -306,6 +327,7 @@ def main() -> None:
     _zip_suite()
     _build(SETUP, _SETUP_SPEC)
     data = _check_pe(setup, 2)
+    _check_setup_rules(setup)
     if not re.search(rb'requestedExecutionLevel\s+level=["\']requireAdministrator["\']', data):
         raise RuntimeError("安装包缺少管理员权限清单。")
     _standalone("recorder")

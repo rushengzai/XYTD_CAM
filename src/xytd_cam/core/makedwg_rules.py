@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import tempfile
 from dataclasses import asdict, fields, replace
 from pathlib import Path
@@ -18,25 +19,9 @@ RULE_FILE = "XYTD_DWG_Rules.json"
 
 
 def default_rules():
-    from .makedwg_layout import _LAYER_ALIASES
-
-    def row(name, title, side="none"):
-        keys = [name]
-        keys.extend(k for k, v in _LAYER_ALIASES.items() if v == _LAYER_ALIASES[name] and k != name)
-        return Standard(", ".join(keys), title, side)
-
-    entries = []
-    for top, bottom, label in (("gtl", "gbl", "线路"), ("ct", "cb", "开窗"), ("gts", "gbs", "阻焊"),
-                               ("ly1", "ly2", "绿油"), ("gto", "gbo", "字符"), ("gtp", "gbp", "锡膏"),
-                               ("ym-1", "ym-2", "电磁膜")):
-        entries.extend((row(top, "正面" + label, "top"), row(bottom, "反面" + label, "bottom")))
-    entries.extend((
-        Standard("l2, in2, mid2, sig2, l3, in3, mid3, sig3", "内层线路", "top"),
-        Standard("l4, in4, mid4, sig4, l5, in5, mid5, sig5", "内层线路", "bottom"),
-    ))
-    entries.extend((row("drl", "钻孔+外形"), row("gko", "外形"), row("mk", "模具外形"),
-                    row("outline", "外形")))
-    return Rules(tuple(entries), (Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))
+    """首用与恢复默认共用随套件发布的规则，独立于工作台个人配置。"""
+    root = Path(sys._MEIPASS) if hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parents[3]
+    return read_rules(root / "assets" / RULE_FILE)
 
 
 def split_names(value):

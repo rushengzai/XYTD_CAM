@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "standard": [
+    {
+      "names": "gtl, t, top, l1, g1, comp, component",
+      "title": "正面线路",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "gbl, b, bot, bottom, sold, solder",
+      "title": "反面线路",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "ct",
+      "title": "正面开窗",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "cb",
+      "title": "反面开窗",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "gts, tsm, sm-t, sm_t, mask-t, mask_t, solder_mask_top",
+      "title": "正面阻焊",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "gbs, bsm, sm-b, sm_b, mask-b, mask_b, solder_mask_bottom",
+      "title": "反面阻焊",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "ly1, ly-1, ly_1",
+      "title": "正面绿油",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "ly2, ly-2, ly_2",
+      "title": "反面绿油",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "gto, to, sst, ss-t, ss_t, silk-t, silk_t, gw-gto",
+      "title": "正面字符",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "gbo, bo, ssb, ss-b, ss_b, silk-b, silk_b, gw-gbo",
+      "title": "反面字符",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "gtp, tp, spt, sp-t, sp_t, paste-t, paste_t, gw-gtp",
+      "title": "正面锡膏",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "gbp, bp, spb, sp-b, sp_b, paste-b, paste_b, gw-gbp",
+      "title": "反面锡膏",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "ym-1, ym1, ym_1",
+      "title": "正面电磁膜",
+      "side": "top",
+      "enabled": true
+    },
+    {
+      "names": "ym-2, ym2, ym_2",
+      "title": "反面电磁膜",
+      "side": "bottom",
+      "enabled": true
+    },
+    {
+      "names": "drl, drill, pth, npth, slot, via,f01",
+      "title": "钻孔+外形",
+      "side": "none",
+      "enabled": true
+    },
+    {
+      "names": "gko",
+      "title": "外形",
+      "side": "none",
+      "enabled": true
+    }
+  ],
+  "materials": [
+    {
+      "title": "FR4补强",
+      "base": "fr4",
+      "top": "t-fr4",
+      "bottom": "b-fr4",
+      "enabled": true
+    },
+    {
+      "title": "PI补强",
+      "base": "pi",
+      "top": "t-pi",
+      "bottom": "b-pi",
+      "enabled": true
+    },
+    {
+      "title": "双面胶",
+      "base": "a",
+      "top": "t-a",
+      "bottom": "b-a",
+      "enabled": true
+    },
+    {
+      "title": "钢片",
+      "base": "sus",
+      "top": "t-sus",
+      "bottom": "b-sus",
+      "enabled": true
+    },
+    {
+      "title": "高温胶",
+      "base": "gwj",
+      "top": "t-gwj",
+      "bottom": "b-gwj",
+      "enabled": true
+    },
+    {
+      "title": "纯胶",
+      "base": "ad",
+      "top": "t-ad",
+      "bottom": "b-ad",
+      "enabled": true
+    },
+    {
+      "title": "泡棉",
+      "base": "pm",
+      "top": "t-pm",
+      "bottom": "b-pm",
+      "enabled": true
+    }
+  ],
+  "top_title": "正面辅料",
+  "bottom_title": "反面辅料"
+}

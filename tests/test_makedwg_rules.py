@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tempfile
 import unittest
@@ -10,8 +11,8 @@ from test_makedwg_frame import genesis_dxf, _pairs, _records, _section
 from xytd_cam.core.makedwg_frame import encode_dxf_unicode, inspect_makedwg_dxf
 from xytd_cam.core.makedwg_layout import relabel
 from xytd_cam.core.makedwg_rules import (
-    Material, Override, Standard, compare_rules, default_rules, load_rules, merge_rules, read_rules,
-    resolve_units, rules_path, save_rules, suggest_materials,
+    RULE_FILE, Material, Override, Standard, compare_rules, default_rules, load_rules, merge_rules, read_rules,
+    resolve_units, rules_path, save_rules, suggest_materials, write_rules,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest, MakeDwgExportRequest
@@ -32,16 +33,46 @@ class RuleCase(unittest.TestCase):
 
 
 class RuleTests(RuleCase):
+    def test_factory_rules_match_supplied_file_and_group_by_prefix(self):
+        source = Path(__file__).resolve().parents[1] / "assets" / RULE_FILE
+        digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        self.assertEqual(digest, "2d2948e1bbe14f00ef5139f76381bf769975b7531e5587fa8cfd4c873b65b107")
+        self.assertEqual(load_rules(), read_rules(source))
+        self.assertFalse(rules_path().exists())
+        self.assertEqual((len(self.rules.standard), len(self.rules.materials)), (16, 7))
+        bases = ("fr4", "pi", "a", "sus", "gwj", "ad", "pm")
+        top, bottom = [tuple(prefix + name for name in bases) for prefix in ("t-", "b-")]
+        names = ("GKO", "F01", "l2", "mk", "outline", "fr4-b") + bottom + top
+        units = resolve_units([LayerMeta(n) for n in names], self.rules)
+        self.assertEqual([(u.members, u.title) for u in units[:2]], [(("F01",), "钻孔+外形"), (("GKO",), "外形")])
+        self.assertEqual([u.unknown for u in units[2:-2]], [(n,) for n in names[2:6]])
+        self.assertEqual([(u.members, u.title, u.side) for u in units[-2:]],
+                         [(top, "正面辅料", "top"), (bottom, "反面辅料", "bottom")])
+
+    def test_frozen_defaults_are_independent_of_saved_preferences(self):
+        bundled = self.root / "_internal"
+        factory = replace(self.rules, top_title="包内正面")
+        write_rules(bundled / "assets" / RULE_FILE, factory)
+        with patch("sys._MEIPASS", str(bundled), create=True):
+            self.assertEqual(load_rules(), factory)
+            save_rules(self.rules)
+            self.assertEqual(load_rules(), self.rules)
+            self.assertEqual(default_rules(), factory)
+
     def test_inner_copper_aliases_resolve_independently_without_conflicts(self):
+        # 旧用户保存的内层规则在升级后仍可用。
+        inner = (Standard("l2, in2, mid2, sig2, l3, in3, mid3, sig3", "内层线路", "top"),
+                 Standard("l4, in4, mid4, sig4, l5, in5, mid5, sig5", "内层线路", "bottom"))
+        save_rules(replace(self.rules, standard=self.rules.standard + inner))
         layers = [LayerMeta(f"{prefix}{i}") for i in range(2, 6) for prefix in ("L", "in", "mid", "sig")]
-        units = resolve_units(layers, self.rules)
+        units = resolve_units(layers, load_rules())
         self.assertEqual([(u.members, u.title, u.side) for u in units],
                          [((layer.name,), "内层线路", "top" if i < 8 else "bottom")
                           for i, layer in enumerate(layers)])
 
     def test_round_trip_and_last_valid_backup(self):
         self.assertEqual(load_rules(), self.rules)
-        self.assertEqual(self.rules.materials, (Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))
+        self.assertEqual(self.rules.materials[0], Material("FR4补强", "fr4", "t-fr4", "b-fr4"))
         save_rules(self.rules)
         updated = replace(self.rules, top_title="正面补强", standard=self.rules.standard[::-1])
         save_rules(updated)
@@ -56,7 +87,7 @@ class RuleTests(RuleCase):
 
     def test_conflicts_and_import(self):
         addition = Standard("new", "新增", "none")
-        collision = Standard("fr4-B", "独立", "top")
+        collision = Standard("B-fr4", "独立", "top")
         for rule in (collision, Standard("a， A", "重名", "top"), Standard("x", "特殊", "left"),
                      Standard("x", "", "bottom"), Standard("y", "非法", "none", 1)):
             with self.assertRaises(ValueError):
@@ -73,14 +104,14 @@ class RuleTests(RuleCase):
         self.assertEqual(merged.materials, self.rules.materials)
         self.assertEqual(merged.bottom_title, self.rules.bottom_title)
         other = merge_rules(self.rules, other, [collision], use_titles=True)
-        self.assertEqual(other.materials, ())
+        self.assertEqual(other.materials, self.rules.materials[1:])
         self.assertEqual(other.bottom_title, "背面补强")
 
     def test_pairing_aliases_order_and_override(self):
         pi, gp = suggest_materials(["PI-T", "pi-b", "gp-b"])
         self.assertEqual((pi.top, pi.bottom, gp.top, gp.bottom), ("PI-T", "pi-b", "", "gp-b"))
         rules = replace(self.rules, standard=self.rules.standard[::-1],
-                        materials=self.rules.materials + (pi, gp))
+                        materials=(Material("FR4补强", "fr4", "fr4-t", "fr4-b"), pi, gp))
         layers = [LayerMeta(n) for n in ("fr4-b", "pi-b", "cad-t", "top", "gbo", "PI-T", "drl", "tape")]
         units = resolve_units(layers, rules)
         self.assertEqual([u.title for u in units], ["钻孔+外形", "反面字符", "正面线路", "cad-t", "tape",
@@ -98,7 +129,7 @@ class RuleTests(RuleCase):
 
     def test_disabled_and_unmatched_are_never_merged(self):
         rules = replace(self.rules, materials=(replace(self.rules.materials[0], enabled=False),))
-        units = resolve_units([LayerMeta("fr4-b"), LayerMeta("gp-b", side="bottom")], rules)
+        units = resolve_units([LayerMeta("b-fr4"), LayerMeta("gp-b", side="bottom")], rules)
         self.assertEqual([(u.side, u.material) for u in units], [("none", False), ("bottom", False)])
 
 
@@ -114,7 +145,7 @@ class DrawingFlowTests(RuleCase):
             self.cam.contents[n] = [f"#P {i} 1 r10 P 0 0 N"]
         self.cam.output = None
         self.cam.cells = [bounds(100, 40) for _ in range(8)]
-        rules = replace(self.rules, materials=self.rules.materials + suggest_materials(("gp-b", "pi-t", "ddj-b", "smj-t")))
+        rules = replace(self.rules, materials=suggest_materials(("fr4-t", "fr4-b", "gp-b", "pi-t", "ddj-b", "smj-t")))
         self.request = MakeDwgRequest("JobX", "edit", names, False, rules=rules, max_cols=4, row_gap_mm=1,
                                       label_height_mm=2, label_gap_mm=3, mirror_mode="y_mirror")
         self.cam.export_names = ("edit-dwg.dxf",)
@@ -127,7 +158,7 @@ class DrawingFlowTests(RuleCase):
                                     cleanup_after_export=False)
 
     def test_a4_ten_views_match_preview_genesis_and_exported_border(self):
-        names = ("gtl", "gbl", "ct", "cb", "ly2", "gto", "ym-1", "ym-2", "fr4-t", "fr4-b")
+        names = ("gtl", "gbl", "ct", "cb", "ly2", "gto", "ym-1", "ym-2", "t-fr4", "b-fr4")
         self.cam.set_layers(names)
         self.cam.outline = bounds(192, 78)
         self.cam.cells = [self.cam.outline] * (2 * len(names))

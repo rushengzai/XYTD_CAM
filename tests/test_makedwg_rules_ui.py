@@ -147,17 +147,17 @@ class RuleWindowTests(RuleCase):
         table.item(i, 2).setText("steel")
         self.assertEqual(table.item(i, 3).text(), "steel_top")
         self.assertEqual(table.item(i, 4).text(), "steel-b")
-        table.item(i, 4).setText("fr4-b")
+        table.item(i, 4).setText("b-fr4")
         dlg._save()
         self.assertTrue(dlg.isVisible())
         self.assertEqual(load_rules(), self.rules)
         table.item(i, 4).setText("steel-b")
         dlg.btn_ok.click()
-        self.assertEqual(load_rules().materials[1].top, "steel_top")
+        self.assertEqual(load_rules().materials[i].top, "steel_top")
         self.assertEqual(load_rules().standard[0].title, "反面线路")
 
     def test_add_from_job_and_replace_import_only_affect_draft(self):
-        layers = [LayerMeta(n) for n in ("gtl", "pi-t", "pi-b", "fr4-b")]
+        layers = [LayerMeta(n) for n in ("gtl", "pi-t", "pi-b", "b-fr4")]
         dialog = LayerRulesDialog(self.win, self.rules, layers)
         self.addCleanup(dialog.close)
         dialog.tabs.setCurrentIndex(1)
@@ -186,6 +186,7 @@ class RuleWindowTests(RuleCase):
         self.assertEqual(load_rules(), self.rules)
 
     def test_switch_member_rename_reset_and_cancel(self):
+        self.win._rules = replace(self.rules, materials=(Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))
         req = self.win._build_request(["gtl", "fr4-b", "steel"])
         preview = self.service.preview_layout(req)
         dlg = MakeDwgLayoutPreviewDialog(self.win, preview=preview, request=req,
