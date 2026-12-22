@@ -201,7 +201,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.10"
+APP_VERSION = "V3.11"
 RECORDER_VERSION = "V1.7"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.0",
@@ -210,7 +210,7 @@ MODULE_VERSIONS = {
     "build_profile": "V1.0",
     "construct_pads": "V1.0",
     "select_pad": "V1.0",
-    "analyze_width_spacing": "V1.1",
+    "analyze_width_spacing": "V1.2",
     "delete_plus_layers": "V1.0",
     "copy_edit": "V1.0",
     "makedwg": "V1.29",
@@ -229,7 +229,7 @@ MODULE_VERSIONS = {
     "slot_add_one": "V1.53",
     "delete_dup_hole": "V1.7",
     "drill_resize": "V1.2",
-    "line_check": "V1.19",
+    "line_check": "V1.20",
     "linear_separate": "V1.0",
     "surface_separate": "V1.0",
     "copper_to_mesh": "V1.1",

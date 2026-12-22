@@ -78,9 +78,9 @@ def _measure(layer, a, b, copper, radius):
     direction = _sub(a.end, a.start)
     axis = tuple(v/_length(direction) for v in direction) if span > _EPS else ()
     if gap <= 2*TOL:
-        return Finding("review", category, layer.name, gap, x, y, span, axis=axis,
+        return Finding("review", category, layer.name, gap, x, y, span, axis=axis, p1=p, p2=q,
                        note="同网细槽接近曲线离散精度，复核实际铜面" if kind == "same" else "异网细缝接近曲线离散精度")
-    return Finding(kind, category, layer.name, gap, x, y, span, axis=axis)
+    return Finding(kind, category, layer.name, gap, x, y, span, axis=axis, p1=p, p2=q)
 
 
 def _outside_grid(a, b, result):
@@ -110,7 +110,10 @@ def _outside_grid(a, b, result):
             spans.append((lo, hi))
     for lo, hi in spans:
         offset = (lo + hi) / 2
-        yield replace(result, x=result.x+axis[0]*offset, y=result.y+axis[1]*offset, span=hi-lo)
+        dx, dy = axis[0] * offset, axis[1] * offset
+        p1, p2 = (((result.p1[0] + dx, result.p1[1] + dy), (result.p2[0] + dx, result.p2[1] + dy))
+                  if result.p1 and result.p2 else ((), ()))
+        yield replace(result, x=result.x + dx, y=result.y + dy, span=hi - lo, p1=p1, p2=p2)
 
 
 @dataclass
@@ -218,7 +221,8 @@ def _joint_gap(center, contacts, index, profile):
            for f in index.query(window)):
         return None
     mid = axis.interpolate(r + gap/2)
-    return replace(first, value=gap, x=mid.x, y=mid.y)
+    return replace(first, value=gap, x=mid.x, y=mid.y,
+                   p1=axis.interpolate(r).coords[0], p2=axis.interpolate(r + gap).coords[0])
 
 
 def _merge_round_joints(edge, keys, collected, index, profile):
@@ -302,7 +306,11 @@ def _scan(layer, islands, grids, findings, errors, stats=None):
                 continue
             if any(middle.distance(f.geom) < radius for f in index.query(window)):
                 continue
-            collected[points[0]] = replace(first, x=(first.x+last.x)/2, y=(first.y+last.y)/2)
+            nx, ny = (first.x + last.x) / 2, (first.y + last.y) / 2
+            dx, dy = nx - first.x, ny - first.y
+            p1, p2 = (((first.p1[0] + dx, first.p1[1] + dy), (first.p2[0] + dx, first.p2[1] + dy))
+                      if first.p1 and first.p2 else ((), ()))
+            collected[points[0]] = replace(first, x=nx, y=ny, p1=p1, p2=p2)
             del collected[points[1]]
         for (i, _, _), keys in line_points.items():
             if len(keys) < 2:

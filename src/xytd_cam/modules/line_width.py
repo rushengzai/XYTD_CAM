@@ -238,9 +238,10 @@ def _surface_candidates(surface, near, profile, incomplete):
                             center, width = at(station)
                             endpoints = [center, center]
                         measured = LineString(endpoints)
-                        yield _Strip(measured, width, "Surface", kind, note)
+                        normal = (-direction[1], direction[0])
+                        yield _Strip(measured, width, "Surface", kind, note, normal)
                         if kind == "width" and expanded == 1 and not contacts:
-                            yield _Strip(measured, width, "Surface", "review", "单侧扩张，走线或铜面颈缩待复核")
+                            yield _Strip(measured, width, "Surface", "review", "单侧扩张，走线或铜面颈缩待复核", normal)
 
 
 def _merge(strips, layer):
@@ -270,8 +271,22 @@ def _merge(strips, layer):
         representative = max(group, key=lambda p: p.length)
         point = representative.interpolate(representative.length / 2) if representative.length else Point(representative.coords[0])
         span = max(math.dist(point.coords[0], xy) for path in group for xy in path.coords) * 2
+        normal = strip.normal
+        if representative.length > _EPS:
+            mid = representative.length / 2
+            step = min(mid / 2, 1e-4)
+            ta = representative.interpolate(mid - step).coords[0]
+            tb = representative.interpolate(mid + step).coords[0]
+            if math.dist(ta, tb) > _EPS:
+                dx, dy = _unit(ta, tb)
+                normal = (-dy, dx)
+        p1 = p2 = ()
+        if normal and strip.value > 0:
+            half = strip.value / 2
+            p1 = (point.x - normal[0] * half, point.y - normal[1] * half)
+            p2 = (point.x + normal[0] * half, point.y + normal[1] * half)
         yield Finding(strip.kind, strip.category, layer, strip.value, point.x, point.y,
-                      span=span, note=strip.note)
+                      span=span, note=strip.note, p1=p1, p2=p2)
 
 
 def _raster(features, neighbours):

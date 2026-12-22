@@ -166,14 +166,16 @@ class RunnerTests(unittest.TestCase):
              dto.LineCheckRequest(job, step, ("GTL",)),
              {"locate": (dto.LineCheckLocateRequest(
                  "spacing", dto.LineCheckPlace("c2c", "gtl", "7.5498", "16.3389")),),
-              "close_results": (job, step)}),
+              "close_results": (job, step),
+              "clear_ruler": (job, step, "")}),
         )
         from xytd_cam.modules.origin_geometry import OriginGeometryService
         from xytd_cam.modules.origin_operations import OriginOperationsService
         cases += (("analyze_width_spacing", LineCheckService, "",
                    dto.LineCheckRequest(job, step, ("top.art",)),
                    {"locate": (dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace()),),
-                    "close_results": (job, step)}),)
+                    "close_results": (job, step),
+                    "clear_ruler": (job, step, "")}),)
         for name in dto.COPPER_TOOLS:
             request = dto.CopperRequest(job, step, name, "whole", "gtl", ("gtl",))
             cases += ((name, CopperScriptService, "", request, {}),)

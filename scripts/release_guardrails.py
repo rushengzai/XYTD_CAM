@@ -19,11 +19,12 @@ def _info_args_text(node: Optional[ast.AST]) -> str:
 _ORIGIN_SOURCES = {
     "origin_common.py", "origin_geometry.py", "origin_move.py",
     "origin_operations.py", "origin_pad_batch.py",
-    "line_check.py", "line_check_actions.py", "line_measurements.py",
+    "line_check.py", "line_check_actions.py", "line_measurements.py", "line_ruler.py",
 }
 _E105_FIELDS = {
     "add_arc": "attributes direction polarity symbol xc xe xs yc ye ys",
     "add_line": "attributes polarity symbol xe xs ye ys",
+    "add_text": "angle attributes fontname mirror polarity text type ver w_factor x x_size y y_size",
     "affected_layer": "affected mode name",
     "chklist_close": "chklist mode",
     "chklist_cupd": "chklist mode nact params",
@@ -43,6 +44,7 @@ _E105_FIELDS = {
     "compare_layers": "area consider_sr ignore_attr job2 layer1 layer2 layer2_ext map_layer map_layer_res step2 tol",
     "copy_entity": "dest_database dest_job dest_name remove_from_sr source_job source_name type",
     "create_layer": "context ins_layer layer location polarity type",
+    "cur_atr_reset": "",
     "delete_layer": "layer",
     "display_get_conf": "file",
     "display_layer": "display name number",

@@ -169,6 +169,7 @@ class _Strip(NamedTuple):
     category: str
     kind: str = "width"
     note: str = ""
+    normal: tuple = ()
 
 
 def _cuts(path, near, half, index=None):

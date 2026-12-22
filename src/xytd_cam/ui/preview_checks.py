@@ -103,7 +103,10 @@ class _PreviewLineCheckService:
 
     def run(self, request: LineCheckRequest) -> LineCheckResult:
         def sample(kind, category, value, x, y, note="", layer="gtl"):
-            place = LineCheckPlace(category, layer, x, y, 0, request.job, request.step, value, "0.8")
+            half = float(value) / 2 if float(value) > 0 else 0.0
+            cx, cy = float(x), float(y)
+            ends = (f"{cx - half:.7f}", f"{cy:.7f}", f"{cx + half:.7f}", f"{cy:.7f}") if half > 0 else ("", "", "", "")
+            place = LineCheckPlace(category, layer, x, y, 0, request.job, request.step, value, "0.8", *ends)
             return LineFinding(kind, category, place, "自主几何", note)
 
         states = ("制程异常", "待复核", "网络短路")
@@ -149,6 +152,10 @@ class _PreviewLineCheckService:
                 step=request.step,
                 size_mm="0.045",
                 span_mm="0.045",
+                x1="7.5273000",
+                y1="16.3389000",
+                x2="7.5723000",
+                y2="16.3389000",
             ),
             width_place=LineCheckPlace(
                 "r2.754",
@@ -159,6 +166,10 @@ class _PreviewLineCheckService:
                 step=request.step,
                 size_mm="0.070",
                 span_mm="1.8000",
+                x1="6.3129000",
+                y1="16.7953000",
+                x2="6.3129000",
+                y2="16.8653000",
             ),
             min_annular="0.178",
             min_annular_count=2,
@@ -191,12 +202,23 @@ class _PreviewLineCheckService:
         if not request.place.ready:
             return LineCheckLocateResult(False, "没有可用的位置，请重新跑一次检查。")
         step = request.step or request.place.step or "edit"
+        if request.place.has_ruler:
+            ruler = request.ruler_layer or "xytd_lr_a1b2c3d4"
+            return LineCheckLocateResult(
+                True,
+                f"预览模式：已在 {step} / {request.place.layer} 绘制虚拟标尺（临时层 {ruler}），请到 Genesis 图形窗口查看",
+                ruler_layer=ruler,
+            )
         return LineCheckLocateResult(
             True,
             f"预览模式：已在 {step} / {request.place.layer} 高亮定位，请到 Genesis 图形窗口查看",
         )
 
-    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True) -> None:
+    def clear_ruler(self, job: str = "", step: str = "", ruler_layer: str = "") -> LineCheckLocateResult:
+        return LineCheckLocateResult(True, f"预览模式：已清除虚拟标尺层 {ruler_layer or 'xytd_lr_a1b2c3d4'}")
+
+    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True,
+                      ruler_layer: str = "") -> None:
         return None
 
 

@@ -6,10 +6,10 @@ import math
 import re
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Iterator, Tuple
+from typing import Iterator, List, Tuple
 from uuid import uuid4
 from xytd_cam.core.chklist_utils import category_rows as _category_rows, parse_category_catalog
-from xytd_cam.modules.origin_common import live_editor
+from xytd_cam.modules.origin_common import live_editor, require_active
 from .line_analysis import Inspection, timed
 from .line_geometry import Finding
 from xytd_cam.ui.contracts import (
@@ -462,3 +462,24 @@ class _LineCheckActions:
             check, stamp, catalog, PTH2C_CATEGORY_KEY[0], "PTH to Copper", check.pth2c, "pth2c",
             stop_on_first=True,
         )
+
+    def _cleanup(self, job: str, step: str, stamp: str, execution: _ChecklistRun,
+                 keep_results: bool = False) -> List[str]:
+        """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
+        client = self._client
+        self._cleanup_probe_files(stamp)
+        if execution.started:
+            self._close_checklist_results("hide" if keep_results else "close")
+        elif execution.opened:
+            self._try_com("chklist_close", mode="hide", chklist=CHECKLIST)
+        if not execution.created:
+            return []
+        try:
+            after = client.list_layers(job)
+            created = [layer.name for layer in after if layer in execution.created]
+            if not created:
+                return []
+            require_active(client, job, step)
+            return client.delete_layers_quietly(created, known_existing=(layer.name for layer in after))
+        except (RuntimeError, ValueError, OSError) as exc:
+            return [f"未能确认检查临时层的清理状态：{exc}"]

@@ -145,10 +145,18 @@ class LineCheckPlace:
     step: str = ""
     size_mm: str = ""
     span_mm: str = ""
+    x1: str = ""
+    y1: str = ""
+    x2: str = ""
+    y2: str = ""
 
     @property
     def ready(self) -> bool:
         return bool(self.layer and self.x and self.y)
+
+    @property
+    def has_ruler(self) -> bool:
+        return bool(self.ready and self.x1 and self.y1 and self.x2 and self.y2)
 
     @property
     def text(self) -> str:
@@ -193,9 +201,9 @@ LineCheckResult = _record("LineCheckResult",
 )
 LineCheckLocateRequest = _record("LineCheckLocateRequest",
     ("kind", str), ("place", LineCheckPlace, field(default_factory=LineCheckPlace)), ("index", int, 1),
-    ("job", str, ""), ("step", str, ""),
+    ("job", str, ""), ("step", str, ""), ("ruler_layer", str, ""),
 )
-LineCheckLocateResult = _record("LineCheckLocateResult", ("ok", bool), _MESSAGE)
+LineCheckLocateResult = _record("LineCheckLocateResult", ("ok", bool), _MESSAGE, ("ruler_layer", str, ""))
 
 InstallerContext = _record("InstallerContext",
     ("app_name", str), ("version", str), ("default_install_dir", str), ("detected_genesis_dir", str, ""),
@@ -408,7 +416,7 @@ TOOL_SPECS = {
     **{name: ToolSpec("xytd_cam.modules.origin_operations", "OriginOperationsService",
                       _ORIGIN_ACTIONS, {"action": name}) for name in OPERATION_TOOLS},
     "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
-                                     (*_RUN_ACTIONS, "locate", "close_results"), {"origin": True}),
+                                     (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler"), {"origin": True}),
     "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg", "preview_layout")),
     "makedwg_smt": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService",
                             (*_RUN_ACTIONS, "export_dwg", "preview_layout"), {"frame_variant": "smt"}),
@@ -430,7 +438,7 @@ TOOL_SPECS = {
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
     "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
-                           (*_RUN_ACTIONS, "locate", "close_results")),
+                           (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler")),
     **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",
                       _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
 }

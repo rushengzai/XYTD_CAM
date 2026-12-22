@@ -82,7 +82,7 @@ ui = (
 modules = (
     'char_boxes', 'char_features', 'installer_bindings', 'origin_move', 'origin_pad_batch',
     'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
-    'align_frame_plan', 'line_check_actions', 'line_measurements', 'stretch_plan',
+    'align_frame_plan', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',
     'makedwg_drawing',
     'dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',

@@ -18,7 +18,7 @@ _RULE_TOOLTIP = (
     "主线距取异网络正常间距最小值，顶部横幅仅报异网低于 0.040 mm 等异常；同网细缝不再在横幅报错，仍可在下方明细下拉框查看定位。\n"
     "线宽按有效走线的实际铜宽统计，不设下限。网格铜和铜面颈缩不计入主线宽。\n"
     "最小孔环尺寸取 PTH (Comp) Annular ring 分类最小值（mm）；异网络间距表附带 PTH to Copper 异网孔到铜最小值（mm），均仅作展示与定位、不触发红灯报错。\n"
-    "明细可逐处查看来源与坐标，并在 Genesis 中定位。"
+    "定位时几何线宽/线距自动在临时辅助层绘制虚拟双端标尺，可点「清除标尺」或关窗自动删除；纯 DFM 项沿用 Genesis 原生箭标。"
 )
 _LAYER_TOOLTIP = "按矩阵识别板内信号层与混合层，线宽和线距均只统计勾选层。"
 
@@ -114,6 +114,13 @@ class _LineCheckLayout:
         result_title = QLabel("检查结果", card)
         result_title.setProperty("role", "sectionTitle")
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
+        self.btn_clear_ruler = QPushButton("清除标尺", card)
+        self.btn_clear_ruler.setProperty("variant", "pill")
+        self.btn_clear_ruler.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_clear_ruler.setToolTip("删除定位时在 Genesis 中创建的临时虚拟标尺层")
+        self.btn_clear_ruler.setEnabled(False)
+        self.btn_clear_ruler.hide()
+        self.btn_clear_ruler.clicked.connect(self._on_clear_ruler)
         self.btn_copy = CopyButton("复制结果", card)
         self.btn_copy.setProperty("variant", "pill")
         self.btn_copy.setEnabled(False)
@@ -121,6 +128,7 @@ class _LineCheckLayout:
         top.addWidget(result_title)
         top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
         top.addStretch(1)
+        top.addWidget(self.btn_clear_ruler, 0, Qt.AlignVCenter)
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 

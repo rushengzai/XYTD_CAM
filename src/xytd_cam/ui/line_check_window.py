@@ -82,6 +82,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
         self._located = False
+        self._ruler_layer: str = ""
+        self._ruler_target: Optional[Tuple[str, str]] = None
         self._alert_level: str = ""
         self._alert_text: str = ""
         self._spacing_tone: str = "normal"
@@ -138,7 +140,34 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
     # ---------- 状态 ----------
 
+    def _sync_ruler_button(self) -> None:
+        has_ruler = bool(self._ruler_layer)
+        self.btn_clear_ruler.setVisible(has_ruler)
+        self.btn_clear_ruler.setEnabled((not self._busy) and has_ruler)
+
+    def _release_ruler_async(self) -> None:
+        ruler = self._ruler_layer
+        target = self._ruler_target
+        self._ruler_layer = ""
+        self._ruler_target = None
+        self._sync_ruler_button()
+        if not ruler or target is None:
+            return
+        clear_fn = getattr(self._service, "clear_ruler", None)
+        if not callable(clear_fn):
+            return
+        job, step = target
+
+        def _worker() -> None:
+            try:
+                clear_fn(job, step, ruler)
+            except Exception:
+                logger.warning("清理虚拟标尺层时未确认收尾状态", exc_info=True)
+
+        threading.Thread(target=_worker, daemon=True, name="xytd-line-ruler-cleanup").start()
+
     def _invalidate_results(self):
+        self._release_ruler_async()
         self._cached_results_target = None
         self._located = False
         self._last_result = None
@@ -181,6 +210,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             self.btn_ok.setText("检查中…" if busy else "开始检查")
         self._results_scroll.setEnabled(not busy)
         self.btn_copy.setEnabled((not busy) and self._last_result is not None)
+        self._sync_ruler_button()
         result = self._last_result
         for kind in ("spacing", "width", "annular"):
             place = getattr(result, f"{kind}_place") if result is not None else None
@@ -305,7 +335,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             return
         job = (place.job or self._context.job).strip()
         step = (place.step or result.step or self._current_step()).strip()
-        request = LineCheckLocateRequest(kind, place, index=place.index, job=job, step=step)
+        existing_ruler = self._ruler_layer if self._ruler_target == (job, step) else ""
+        request = LineCheckLocateRequest(kind, place, index=place.index, job=job, step=step,
+                                         ruler_layer=existing_ruler)
         self._set_busy(True, f"正在 Genesis 线路层显示{label}位置…")
 
         def _on_ok(located: LineCheckLocateResult) -> None:
@@ -313,6 +345,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             if not located.ok:
                 self.show_error("位置查看失败", located.message or "Genesis 定位失败。")
                 return
+            self._ruler_layer = (located.ruler_layer or "").strip()
+            self._ruler_target = (job, step) if self._ruler_layer and job and step else None
+            self._sync_ruler_button()
             if job and step:
                 self._cached_results_target = (job, step)
                 self._located = True
@@ -324,12 +359,54 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
         self.run_async(lambda: self._service.locate(request), on_success=_on_ok, on_error=_on_err)
 
+    def _on_clear_ruler(self) -> None:
+        if self._busy or not self._ruler_layer:
+            return
+        clear_fn = getattr(self._service, "clear_ruler", None)
+        if not callable(clear_fn):
+            self._ruler_layer = ""
+            self._ruler_target = None
+            self._sync_ruler_button()
+            return
+        job, step = self._ruler_target or (self._context.job, self._current_step())
+        ruler = self._ruler_layer
+        self._set_busy(True, f"正在清除虚拟标尺层 {ruler}…")
+
+        def _on_ok(res: LineCheckLocateResult) -> None:
+            self._set_busy(False, "")
+            if not res.ok:
+                self.show_error("清除标尺失败", res.message or "清除虚拟标尺失败。")
+                return
+            self._ruler_layer = ""
+            self._ruler_target = None
+            self._sync_ruler_button()
+            self.status_label.setText(res.message or "已清除虚拟标尺")
+
+        def _on_err(exc: Exception) -> None:
+            self._set_busy(False, "清除标尺失败")
+            self.show_error("清除标尺失败", str(exc))
+
+        self.run_async(lambda: clear_fn(job, step, ruler), on_success=_on_ok, on_error=_on_err)
+
     def _release_cached_results(self) -> None:
         target = self._cached_results_target
         located = self._located
+        ruler = self._ruler_layer
+        ruler_target = self._ruler_target
         self._cached_results_target = None
         self._located = False
-        if target is None or target != (self._context.job, self._current_step()):
+        self._ruler_layer = ""
+        self._ruler_target = None
+        self._sync_ruler_button()
+        current = (self._context.job, self._current_step())
+        if target is None or target != current:
+            if ruler and ruler_target == current:
+                clear_fn = getattr(self._service, "clear_ruler", None)
+                if callable(clear_fn):
+                    threading.Thread(
+                        target=lambda: clear_fn(ruler_target[0], ruler_target[1], ruler),
+                        daemon=True, name="xytd-line-ruler-cleanup",
+                    ).start()
             return
         close_fn = getattr(self._service, "close_results", None)
         if not callable(close_fn):
@@ -338,7 +415,12 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
         def _worker() -> None:
             try:
-                if located:
+                if ruler and ruler_target == target:
+                    if located:
+                        close_fn(job, step, ruler_layer=ruler)
+                    else:
+                        close_fn(job, step, clear_markers=False, ruler_layer=ruler)
+                elif located:
                     close_fn(job, step)
                 else:
                     close_fn(job, step, clear_markers=False)

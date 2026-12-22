@@ -43,6 +43,7 @@ from .line_measurements import (
     width_locate_half_span,
 )
 from .line_check_actions import _LineCheckActions
+from .line_ruler import clear_ruler_layer, draw_ruler, plan_ruler, ruler_endpoints
 
 
 PROBE_DIR = _DEFAULT_PROBE_DIR
@@ -79,6 +80,7 @@ class LineCheckService(_LineCheckActions, StepService):
     def __init__(self, client, job=None, step=None, *, origin=False):
         super().__init__(client, job, step)
         self._role = ROLE_ORIG if origin else ROLE_EDIT
+        self._ruler_layer: str = ""
 
     # ---------- 读取 ----------
 
@@ -154,6 +156,11 @@ class LineCheckService(_LineCheckActions, StepService):
         if not job or not step:
             return LineCheckLocateResult(False, "无法确定定位所需的工单与 Step，请重新跑一次检查。")
         size_mm = _measurement_mm(place.size_mm)
+        span_mm = _measurement_mm(place.span_mm)
+        endpoints = ruler_endpoints(place)
+        ruler_plan = plan_ruler(*endpoints, size_mm, span_mm) if endpoints else None
+        existing_ruler = (request.ruler_layer or self._ruler_layer).strip()
+        ruler_layer = ""
         unit_errors: List[str] = []
         client = self._client
         com = client.checked_com
@@ -167,24 +174,68 @@ class LineCheckService(_LineCheckActions, StepService):
                 with self._vof_scope():
                     self._clear_markers()
 
-                if request.kind == "width":
-                    span = width_locate_half_span(size_mm, _measurement_mm(place.span_mm))
-                    marker = self._mark_width(place, x, y, size_mm)
+                if ruler_plan is not None:
+                    ruler_layer = draw_ruler(client, job, step, place.layer, ruler_plan, existing_ruler)
+                    self._ruler_layer = ruler_layer
+                    span = ruler_plan.span_mm
+                    ruler_note = f"绘制虚拟标尺（{ruler_plan.label.text}，临时层 {ruler_layer}）"
+                    if request.kind != "width" and place.index > 0:
+                        native_note = self._mark_spacing(request, x, y, size_mm, label)
+                        com("display_layer", name=place.layer, display="yes", number="1")
+                        com("display_layer", name=ruler_layer, display="yes", number="2")
+                        com("work_layer", name=place.layer)
+                        marker = f"{native_note}并{ruler_note}" if "原生箭标" in native_note else ruler_note
+                    else:
+                        with self._vof_scope():
+                            self._close_checklist_results("hide")
+                        marker = ruler_note
                 else:
-                    span = max(spacing_locate_half_span(size_mm), _measurement_mm(place.span_mm) * 0.65)
-                    marker = self._mark_spacing(request, x, y, size_mm, label)
+                    if existing_ruler:
+                        try:
+                            clear_ruler_layer(client, job, step, existing_ruler)
+                        except Exception:
+                            logger.debug("清理旧虚拟标尺层未完成：%s", existing_ruler, exc_info=True)
+                        self._ruler_layer = ""
+                    if request.kind == "width":
+                        span = width_locate_half_span(size_mm, span_mm)
+                        marker = self._mark_width(place, x, y, size_mm)
+                    else:
+                        span = max(spacing_locate_half_span(size_mm), span_mm * 0.65)
+                        marker = self._mark_spacing(request, x, y, size_mm, label)
                 com("zoom_area", x1=f"{x - span:.4f}", y1=f"{y - span:.4f}",
                     x2=f"{x + span:.4f}", y2=f"{y + span:.4f}")
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("在 Genesis 线路层显示位置失败")
-            return LineCheckLocateResult(False, f"Genesis 定位失败：{exc}")
+            return LineCheckLocateResult(False, f"Genesis 定位失败：{exc}", ruler_layer=self._ruler_layer)
         view = f"{span * 2:.1f}"
         message = f"已在 {step} / {place.layer} {marker}并缩放到 {view} × {view} mm 视野"
         if unit_errors:
             message += "；" + "；".join(unit_errors)
-        return LineCheckLocateResult(True, message)
+        return LineCheckLocateResult(True, message, ruler_layer=ruler_layer)
 
-    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True) -> None:
+    def clear_ruler(self, job: str = "", step: str = "", ruler_layer: str = "") -> LineCheckLocateResult:
+        """手动清除本次定位绘制的临时虚拟标尺层。"""
+        target = (ruler_layer or self._ruler_layer).strip()
+        if not target:
+            return LineCheckLocateResult(True, "当前没有待清除的虚拟标尺。")
+        job, step = self._target_context(job.strip(), step.strip())
+        if not job or not step:
+            return LineCheckLocateResult(False, "无法确定工单与 Step，未清除虚拟标尺。", ruler_layer=target)
+        try:
+            errors = clear_ruler_layer(self._client, job, step, target)
+            with self._vof_scope():
+                self._clear_markers()
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("清除虚拟标尺层失败", exc_info=True)
+            return LineCheckLocateResult(False, f"清除虚拟标尺失败：{exc}", ruler_layer=target)
+        if errors:
+            return LineCheckLocateResult(False, "；".join(errors), ruler_layer=target)
+        if self._ruler_layer.casefold() == target.casefold():
+            self._ruler_layer = ""
+        return LineCheckLocateResult(True, f"已清除虚拟标尺层 {target}")
+
+    def close_results(self, job: str = "", step: str = "", *, clear_markers: bool = True,
+                      ruler_layer: str = "") -> None:
         try:
             job, step = job.strip(), step.strip()
             if job or step:
@@ -192,6 +243,11 @@ class LineCheckService(_LineCheckActions, StepService):
                 require_active(self._client, job, step)
                 self._client.open_step(job, step)
                 require_active(self._client, job, step)
+            target_ruler = (ruler_layer or self._ruler_layer).strip()
+            if target_ruler and job and step:
+                clear_ruler_layer(self._client, job, step, target_ruler)
+                if self._ruler_layer.casefold() == target_ruler.casefold():
+                    self._ruler_layer = ""
             with self._vof_scope():
                 self._close_checklist_results("close")
                 if clear_markers:
@@ -406,27 +462,6 @@ class LineCheckService(_LineCheckActions, StepService):
             return "", "", 0, "", "", "", ""
         layer, data = best
         return data.min_mm_text, data.min_symbol, data.min_count, layer, data.x_mm, data.y_mm, data.span_mm
-
-    def _cleanup(self, job: str, step: str, stamp: str, execution: _ChecklistRun,
-                 keep_results: bool = False) -> List[str]:
-        """收起检查表与结果窗口，清理本轮新增的临时层和探针文件。"""
-        client = self._client
-        self._cleanup_probe_files(stamp)
-        if execution.started:
-            self._close_checklist_results("hide" if keep_results else "close")
-        elif execution.opened:
-            self._try_com("chklist_close", mode="hide", chklist=CHECKLIST)
-        if not execution.created:
-            return []
-        try:
-            after = client.list_layers(job)
-            created = [layer.name for layer in after if layer in execution.created]
-            if not created:
-                return []
-            require_active(client, job, step)
-            return client.delete_layers_quietly(created, known_existing=(layer.name for layer in after))
-        except (RuntimeError, ValueError, OSError) as exc:
-            return [f"未能确认检查临时层的清理状态：{exc}"]
 
     @staticmethod
     def _cleanup_probe_files(stamp: Optional[str] = None) -> None:

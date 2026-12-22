@@ -54,6 +54,8 @@ class Finding:
     note: str = ""
     index: int = 0
     axis: tuple = ()
+    p1: tuple = ()
+    p2: tuple = ()
 
 
 def _resolution(r, tol):

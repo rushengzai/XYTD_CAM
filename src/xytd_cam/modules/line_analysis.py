@@ -299,7 +299,7 @@ class Inspection:
         if copper.intersects(LineString([connector.interpolate(1e-8), connector.interpolate(-1e-8)])):
             return None
         if location is not None and not item.index:
-            location.update(x=(p.x + q.x)/2, y=(p.y + q.y)/2)
+            location.update(x=(p.x + q.x)/2, y=(p.y + q.y)/2, p1=(p.x, p.y), p2=(q.x, q.y))
         return precise
 
     @staticmethod
@@ -359,7 +359,8 @@ class Inspection:
                 continue
             probe = Point(f.x, f.y)
             if all(abs(pad.geom.distance(probe)-f.value/2) <= 1e-8 for pad in pads):
-                matches.append((i, replace(f, value=gap, x=mid.x, y=mid.y)))
+                matches.append((i, replace(f, value=gap, x=mid.x, y=mid.y,
+                                           p1=segment.coords[0], p2=segment.coords[-1])))
         return matches
 
     def reconcile(self):
@@ -392,8 +393,10 @@ class Inspection:
                     self.findings[i] = replace(item, kind="review", note=reason+"，复算未确认")
                     continue
                 item = replace(item, value=precise, note=reason+f"，复算 {precise:.8f} mm")
+            p = ([tuple(c + d for c, d in zip(pt, (native.x - item.x, native.y - item.y)))
+                  for pt in (item.p1, item.p2)] if item.p1 and item.p2 else [(), ()])
             self.findings[i] = replace(item, category=native.category, source="Genesis + 几何验证",
-                                       index=native.index, x=native.x, y=native.y)
+                                       index=native.index, x=native.x, y=native.y, p1=p[0], p2=p[1])
         for i, f in enumerate(self.findings):
             if f.kind not in ("spacing", "same"):
                 continue
@@ -429,9 +432,13 @@ class Inspection:
             return item.value, item.layer, item.x, item.y
 
         def place_of(item):
+            ok = (len(item.p1) == 2 and len(item.p2) == 2
+                  and all(math.isfinite(v) for v in (*item.p1, *item.p2))
+                  and math.dist(item.p1, item.p2) > 1e-9)
+            ends = tuple(f"{v:.7f}" for v in (*item.p1, *item.p2)) if ok else ("", "", "", "")
             return LineCheckPlace(labels.get(item.category, item.category), item.layer,
                                   f"{item.x:.7f}", f"{item.y:.7f}", item.index, self.job, self.step,
-                                  f"{item.value:.9f}", f"{item.span:.7f}")
+                                  f"{item.value:.9f}", f"{item.span:.7f}", *ends)
 
         findings = []
         for item in sorted(self.findings, key=order):
