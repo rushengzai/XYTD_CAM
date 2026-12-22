@@ -14,6 +14,8 @@ logger = logging.getLogger("xytd_cam.modules.line_ruler")
 
 RULER_KIND = "lr"
 _RULER_NAME = re.compile(r"^xytd_lr_[a-f0-9]{8}$", re.IGNORECASE)
+# Genesis add_text 的 w_factor 以 12 mil (0.3048 mm) 为 1.0 单位，而非字高比例。
+GENESIS_TEXT_UNIT_MM = 0.3048
 
 
 class RulerSegment(NamedTuple):
@@ -127,9 +129,10 @@ def plan_ruler(
     text = format_ruler_text(measured)
     text_h = max(0.035, min(0.32, view_half * 0.075))
     x_size = text_h * 0.72
-    w_factor = max(0.08, min(0.35, text_h * 0.45))
+    stroke_mm = max(line_um / 1000.0, min(x_size * 0.16, text_h * 0.10))
+    w_factor = max(0.004, stroke_mm / GENESIS_TEXT_UNIT_MM)
     mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-    label_offset = cap + text_h * 0.7
+    label_offset = cap + text_h * 0.75
     label_x = mx + nx * label_offset - len(text) * x_size * 0.45
     label_y = my + ny * label_offset
     label = RulerLabel(text, label_x, label_y, x_size, text_h, w_factor, angle=0)

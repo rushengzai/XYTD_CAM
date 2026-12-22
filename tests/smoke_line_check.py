@@ -24,7 +24,7 @@ class _SmokeLineCheck:
         self.assertEqual(dlg._selected_layers(), dlg._context.layers)
         self.assertEqual(dlg.count_label.text(), "已选 12 / 12 层")
         self.assertTrue(dlg.btn_ok.isEnabled())
-        self.assertEqual(dlg.btn_ok.text(), "开始检查")
+        self.assertEqual(dlg.btn_ok.text(), "开始扫描")
 
         # 清空后禁用，全选恢复
         dlg._clear_selection()
@@ -94,6 +94,7 @@ class _SmokeLineCheck:
         self.assertNotIn("7.5498", dlg.spacing_place.text(), "查看栏不显示坐标")
         self.assertIn("edit：GTL", dlg.detail_label.text())
         self.assertTrue(dlg.btn_copy.isEnabled())
+        self.assertEqual(dlg.btn_ok.text(), "重新扫描")
         self.assertTrue(dlg.btn_view_spacing.isEnabled())
         self.assertTrue(dlg.btn_view_width.isEnabled())
 

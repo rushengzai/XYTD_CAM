@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 from dataclasses import replace
+from datetime import datetime
 from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
 
@@ -67,7 +68,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         service: Any,
         context: Optional[LineCheckContext] = None,
         parent: Optional[QWidget] = None,
-        *, origin: bool = False,
+        *,
+        origin: bool = False,
+        progress: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
@@ -76,6 +79,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         super().__init__(self._tool_title, parent, version=module_version(self._tool_id))
         self._service = service
         self._context = resolved_context
+        self._progress: Optional[Dict[str, Any]] = progress
+        self._restoring_progress: bool = False
+        self._last_saved_at: str = ""
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
         self._selected: Set[str] = set(resolved_context.layers)
         self._rows: Dict[str, _LineLayerRow] = {}
@@ -96,8 +102,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.finalize_window(1040, 768, min_w=880, min_h=500)
         self._fit_dynamic_content(self.alert_banner, self.spacing_card, self.width_card, self.annular_card)
         self._apply_theme_styles()
-        self._refresh_summary()
-        self._sync_context_alert()
+        if not self._restore_progress():
+            self._refresh_summary()
+            self._sync_context_alert()
 
     # ---------- 勾选 ----------
 
@@ -114,6 +121,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._refresh_summary()
         if self._last_result is None:
             self._sync_context_alert()
+        self._save_progress()
 
     def _select_all(self) -> None:
         if self._busy:
@@ -124,6 +132,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._refresh_summary()
         if self._last_result is None:
             self._sync_context_alert()
+        self._save_progress()
 
     def _clear_selection(self) -> None:
         if self._busy:
@@ -134,6 +143,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._refresh_summary()
         if self._last_result is None:
             self._sync_context_alert()
+        self._save_progress()
 
     def _selected_layers(self) -> Tuple[str, ...]:
         return tuple(name for name in self._context.layers if name in self._selected)
@@ -171,9 +181,12 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._cached_results_target = None
         self._located = False
         self._last_result = None
+        self._last_saved_at = ""
         self._set_findings(None)
         self._sync_context_alert()
         self.btn_copy.setEnabled(False)
+        if self.btn_ok is not None and not self._busy:
+            self.btn_ok.setText(self._run_button_text(False))
         self.detail_label.setText("尚未检查")
         self._spacing_tone = self._width_tone = self._annular_tone = "normal"
         for kind in ("spacing", "width", "annular"):
@@ -194,6 +207,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.count_label.setText(f"已选 {picked} / {total} 层")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
+            self.btn_ok.setText(self._run_button_text(self._busy))
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif not self._busy and self._last_result is None:
@@ -207,7 +221,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self.btn_ok is not None:
             picked = len(self._selected_layers())
             self.btn_ok.setEnabled((not busy) and self._context.ready and picked > 0)
-            self.btn_ok.setText("检查中…" if busy else "开始检查")
+            self.btn_ok.setText(self._run_button_text(busy))
         self._results_scroll.setEnabled(not busy)
         self.btn_copy.setEnabled((not busy) and self._last_result is not None)
         self._sync_ruler_button()
@@ -223,14 +237,15 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy:
             return
-        self._reload_context(self._current_step())
+        self._save_progress()
+        self._reload_context(self._current_step(), restore_cache=True)
 
     def _on_refresh(self) -> None:
         if self._busy:
             return
-        self._reload_context(None)
+        self._reload_context(None, restore_cache=False)
 
-    def _reload_context(self, step: Optional[str]) -> None:
+    def _reload_context(self, step: Optional[str], *, restore_cache: bool = False) -> None:
         previous_job = self._context.job
         self._invalidate_results()
 
@@ -242,8 +257,11 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
                 self.step_combo.setCurrentIndex(-1)
                 self.step_combo.blockSignals(False)
             self._rebuild_layer_list()
+            if restore_cache and self._restore_progress():
+                return
             self._refresh_summary()
             self._sync_context_alert()
+            self._save_progress()
 
         self.reload_step_context(step, "正在读取线路层…", _on_loaded)
 
@@ -285,10 +303,11 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
         def _on_ok(result: LineCheckResult) -> None:
             received = perf_counter()
-            self._set_busy(False, "")
             self._last_result = result if result.ok else None
+            self._set_busy(False, "")
             if not result.ok:
                 self._cached_results_target = None
+                self._save_progress(saved_at="")
                 self.status_label.setText((result.message or "检查失败").splitlines()[0])
                 _log_timing(received, "failed")
                 self.show_error("线宽线距检查失败", result.message or "线宽线距检查失败。")
@@ -301,13 +320,16 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             )
             self._cached_results_target = (request.job, result.step or step) if has_native else None
             self._render_result(result)
+            self._save_progress(saved_at=datetime.now().strftime("%H:%M"))
             self.status_label.setText((result.message or "检查完成").splitlines()[0])
             self.btn_copy.setEnabled(True)
             _log_timing(received, "ok")
 
         def _on_err(exc: Exception) -> None:
             received = perf_counter()
+            self._last_result = None
             self._set_busy(False, "检查失败")
+            self._save_progress(saved_at="")
             _log_timing(received, "error")
             self.show_error("线宽线距检查失败", str(exc))
 
@@ -436,6 +458,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
     def _cleanup_on_close(self) -> None:
         # 基类已确认窗口允许关闭，避免拒绝关闭时提前清理。
+        self._save_progress()
         self._release_cached_results()
         super()._cleanup_on_close()
 

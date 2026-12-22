@@ -200,3 +200,97 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.assertEqual((req.kind, req.place), ("pth2c", pth2c))
         dlg.close()
         self.service.close_results.assert_called_once_with("job", "edit")
+
+    def test_memory_restores_result_selection_finding_cursor_and_rescan_button_within_same_job(self):
+        ctx = LineCheckContext("JobA", "edit", ("edit", "orig"), ("gtl", "gbl"))
+        p1 = LineCheckPlace("l2l", "gtl", "1.0", "2.0", 0, "JobA", "edit", "0.035000000")
+        p2 = LineCheckPlace("l2l", "gtl", "3.0", "4.0", 0, "JobA", "edit", "0.038000000")
+        p3 = LineCheckPlace("c2c", "gtl", "5.0", "6.0", 1, "JobA", "edit", "0.120000000")
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
+            spacing_place=p3,
+            findings=(
+                LineFinding("limit", "l2l", p1, "自主几何"),
+                LineFinding("limit", "l2l", p2, "自主几何"),
+                LineFinding("spacing", "c2c", p3, "Genesis + 几何验证"),
+            ),
+            states=("制程异常",),
+            warning_banner="制程异常",
+            warning_level="danger",
+        )
+        progress = {}
+        first = LineCheckWindow(self.service, ctx, progress=progress)
+        self.assertEqual(first.btn_ok.text(), "开始扫描")
+        first._on_toggle_layer("gbl")
+        first._on_run()
+        self.assertTrue(first.wait_for_idle())
+        self.assertEqual(first.btn_ok.text(), "重新扫描")
+        first._kind_combo.setCurrentIndex(first._kind_combo.findData("limit"))
+        first._next.click()
+        self.assertEqual(first._position.text(), "2/2")
+        first.close()
+        self.service.close_results.assert_called_once_with("JobA", "edit", clear_markers=False)
+        self.service.close_results.reset_mock()
+
+        # 同料号重开：恢复上次勾选层、结果、明细定位游标和「重新扫描」按钮
+        reopened = LineCheckWindow(self.service, ctx, progress=progress)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened._selected_layers(), ("gtl",))
+        self.assertEqual(reopened.spacing_value.text(), "0.120")
+        self.assertEqual(reopened.btn_ok.text(), "重新扫描")
+        self.assertEqual(reopened._kind_combo.currentData(), "limit")
+        self.assertEqual(reopened._position.text(), "2/2")
+        self.assertIn("已恢复", reopened.status_label.text())
+        self.assertIn("重新扫描", reopened.status_label.text())
+        reopened.close()
+        # 刚恢复但未新定位时，不重复调用 close_results
+        self.service.close_results.assert_not_called()
+
+        # 改选层后清除旧结果、按钮恢复「开始扫描」
+        edited = LineCheckWindow(self.service, ctx, progress=progress)
+        self.addCleanup(edited.close)
+        edited._on_toggle_layer("gbl")
+        self.assertEqual(edited.btn_ok.text(), "开始扫描")
+        self.assertEqual(edited.spacing_value.text(), "—")
+        edited.close()
+
+        # 切换其他料号时自动清空旧料号记忆
+        other_ctx = LineCheckContext("JobB", "edit", ("edit",), ("gtl", "gbl"))
+        other = LineCheckWindow(self.service, other_ctx, progress=progress)
+        self.addCleanup(other.close)
+        self.assertEqual(other.btn_ok.text(), "开始扫描")
+        self.assertEqual(other._selected_layers(), ("gtl", "gbl"))
+        self.assertEqual(progress.get("job"), "JobB")
+
+    def test_memory_preserves_per_step_results_without_cross_contaminating_steps(self):
+        ctx_edit = LineCheckContext("JobA", "edit", ("edit", "orig"), ("gtl",))
+        ctx_orig = LineCheckContext("JobA", "orig", ("edit", "orig"), ("gtl",))
+        place = LineCheckPlace("c2c", "gtl", "1.0", "2.0", 0, "JobA", "edit", "0.120000000")
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
+            spacing_place=place,
+            findings=(LineFinding("spacing", "c2c", place, "自主几何"),),
+            states=("检查通过",),
+            warning_banner="检查通过",
+            warning_level="success",
+        )
+        progress = {}
+        dlg = LineCheckWindow(self.service, ctx_edit, progress=progress)
+        self.addCleanup(dlg.close)
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.btn_ok.text(), "重新扫描")
+
+        # 切到未扫描的 orig：不能把 edit 的结果串写到 orig
+        self.service.load_context.return_value = ctx_orig
+        dlg.step_combo.setCurrentText("orig")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.btn_ok.text(), "开始扫描")
+        self.assertEqual(dlg.spacing_value.text(), "—")
+
+        # 切回 edit：应自动恢复 edit 的扫描结果与「重新扫描」
+        self.service.load_context.return_value = ctx_edit
+        dlg.step_combo.setCurrentText("edit")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.btn_ok.text(), "重新扫描")
+        self.assertEqual(dlg.spacing_value.text(), "0.120")

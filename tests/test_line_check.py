@@ -443,6 +443,38 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
             self.assertEqual((result.min_pth2c, result.pth2c_place), ("", LineCheckPlace()))
             self.assertEqual((result.states, result.warning_level), (baseline.states, baseline.warning_level))
 
+    def test_annular_reads_and_locates_with_global_index_offset(self):
+        """模拟真实 Genesis 全局 Index 偏移（如起始 Index=737、共 276 处）下的孔环读取与定位。"""
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        request = LineCheckRequest("JobX", "edit", ("GTL",))
+        rows = ["gbl 1 2 90.00 R", "gtl 10 20 99.36 R", "gtl 11 21 99.36 R", "gtl 12 22 100.00 R"]
+        rows.extend(f"gtl {i} 1 126.17 R" for i in range(200))
+        rows.extend(f"gtl {i} 2 206.85 Y" for i in range(72))
+        with self._annular_viewer(rows, start_index=737):
+            result = self.service.run(request)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual((result.min_annular, result.min_annular_count), ("0.099", 2))
+            self.assertEqual(result.annular_place, LineCheckPlace(
+                "PTH (Comp) Annular ring", "GTL", "10.0000000", "20.0000000", 2, "JobX", "edit",
+                "0.099360000", "0.0000000"))
+            self.assertEqual(self._names().count("chklist_res_goto_measure"), 1)
+            self.assertEqual(self._names().count("chklist_next_meas"), 3)
+            self.assertNotIn("最小孔环尺寸读取未完成", result.notes)
+            located = self.service.locate(LineCheckLocateRequest("annular", result.annular_place))
+            self.assertTrue(located.ok, located.message)
+            self.assertIn("DFM 原生箭标高亮最小孔环尺寸", located.message)
+            self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_annular_all_unselected_beyond_limit_reports_incomplete(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        with self._annular_viewer([f"gbl 1 {i} 30 R" for i in range(129)]):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertIn("最小孔环尺寸读取未完成", result.notes)
+        self.assertEqual((result.min_annular, result.min_annular_count, result.annular_place),
+                         ("", 0, LineCheckPlace()))
+
 
 if __name__ == "__main__":
     unittest.main()

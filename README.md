@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.12** | `dist/XYTD_CAM_Setup_V3.12.exe` |
+| CAM 套件 | **V3.13** | `dist/XYTD_CAM_Setup_V3.13.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -34,6 +34,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 - **一键整理**会恢复外形图层和勾选步骤，重新检查当前图形、选区和 Profile。复核仍有效的步骤显示「已完成」。修复后如果线宽等条件已变，会重新开放需要返工的步骤。核对预览后点击「继续执行」。当前 Step 与有进度的默认原稿 Step 不同时，在顶栏选择要处理的 Step。
 - **生成单体图 / 生成贴片图**会分别恢复选层、排版、镜像及图框设置。贴片图另恢复裁剪设置。单体图同时恢复临时命名、面别、辅料归属和生成位置。已生成且目标层仍在时，可复核后「导出为 DWG」。单体图画布微调后可重新生成或本次不带名称导出。交付成功后自动删除本任务新建的单体图画布和参考框层（贴片图沿用摘要保护）。若上次导出失败，可调整目录后重试。详见[单体图规格](specs/makedwg.md)与[贴片图规格](specs/makedwg_smt.md)。
+- **原稿线宽线距 / 单片线宽线距**在同一料号内记住上次停留的 Step、勾选线路层、扫描结果及明细查看位置，重开窗口直接还原上次界面并将按钮切为「重新扫描」（状态栏提示扫描时间与改图重扫提醒）；切换至其他料号或退出工作台时自动清空记忆，关窗仍正常释放 Genesis 临时标尺层与 DFM 结果窗。
 
 「重新开始」只放弃当前工具、料号和 Step 的进度，不撤销已经写入 Genesis 的内容。整理成功或单体图导出成功后自动清除该项进度。退出工作台会清除全部未完成进度。
 
@@ -53,13 +54,13 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.0`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin_geometry.py) · [复核](src/xytd_cam/modules/origin_translation.py) |
 | 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.0`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **全选 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.2`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距（含异网 `PTH to Copper` 展示与定位），支持几何项定位虚拟标尺层，与单片共用测量和定位口径 | [line_check.md](specs/line_check.md) |
+| 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.3`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距（含异网 `PTH to Copper` 展示与定位），支持几何项定位虚拟标尺层与同料号会话记忆（重开恢复上次结果并切换「重新扫描」），与单片共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **创建单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单片处理 | **生成单体图** | `makedwg` | **`V1.29`** | 按矩阵顺序选层，主窗口支持切换 `PROFILE`/`GKO` 外形来源（默认 `PROFILE`，无则回退 `gko` 改 `r10`），「图层规则设置」可恢复安装包预置规则、排序、导入导出及合并同面辅料。「排版与预览」可改名称和面别，自动字高放大 1.5 倍。保留板外和跨界图元，生成 1:1 画布。图框顶部工艺文字横排 3 行、标题栏下方新增 7 行工艺说明。「导出为 DWG」交付含可编辑名称的 `<JOB>-单体图.dxf`，可分拣至 `DWG`，交付后强制删除本次新建的画布与参考框层 | [makedwg.md](specs/makedwg.md) |
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单片处理 | **单片线宽线距** | `line_check` | **`V1.20`** | 优先匹配单片 Step，按勾选层统计最小有效线宽、正常异网最小线距和最小孔环尺寸（`pth_ar`），异网络间距表附带 `PTH to Copper`（`pth2c`）展示与定位。顶部横幅仅报异网异常；几何项定位在临时辅助层绘制虚拟双端标尺并支持一键/关窗自动清除 | [line_check.md](specs/line_check.md) |
+| 单片处理 | **单片线宽线距** | `line_check` | **`V1.21`** | 优先匹配单片 Step，按勾选层统计最小有效线宽、正常异网最小线距和最小孔环尺寸（`pth_ar`），异网络间距表附带 `PTH to Copper`（`pth2c`）展示与定位。顶部横幅仅报异网异常；几何项定位在临时辅助层绘制虚拟双端标尺并支持一键/关窗自动清除；同料号内支持重开记忆恢复与「重新扫描」 | [line_check.md](specs/line_check.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
 | 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.1`** | 默认不选层，列非钻孔/非外形板层。支持整板（仅 `surface`，不动走线焊盘）与局部（单选当前工作层预选），在隔离临时层转为 45° 交叉网格（校验步距 > 线宽）并安全写回。局部模式支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |

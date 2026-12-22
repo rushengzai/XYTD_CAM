@@ -203,3 +203,23 @@ class _DockStatus:
             )
         )
         self._update_elided_status_text()
+
+
+def _restore_line_check_context(service, context, memory):
+    """同料号重开线宽线距时，若上次停留 Step 仍存在且不同于默认 Step，直接重载该 Step。"""
+    if not memory:
+        return context
+    saved_job = str(memory.get("job") or "").strip()
+    saved_step = str(memory.get("last_step") or "").strip()
+    current_job = str(getattr(context, "job", "") or "").strip()
+    current_step = str(getattr(context, "step", "") or "").strip()
+    if not (saved_job and saved_step and current_job.casefold() == saved_job.casefold()):
+        return context
+    steps = tuple(getattr(context, "steps", ()) or ())
+    matched = next((s for s in steps if s.casefold() == saved_step.casefold()), "")
+    if matched and matched.casefold() != current_step.casefold():
+        try:
+            return service.load_context(step=matched)
+        except Exception:
+            pass
+    return context

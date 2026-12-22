@@ -103,14 +103,19 @@ class _LineCheckActions:
 
     @contextmanager
     def _vof_scope(self) -> Iterator[None]:
+        depth = getattr(self, "_vof_depth", 0)
+        self._vof_depth = depth + 1
         try:
-            self._client.vof()
+            if depth == 0:
+                self._client.vof()
             yield
         finally:
-            try:
-                self._client.von()
-            except Exception:
-                logger.warning("恢复 Genesis VON 失败", exc_info=True)
+            self._vof_depth = max(0, getattr(self, "_vof_depth", 1) - 1)
+            if self._vof_depth == 0:
+                try:
+                    self._client.von()
+                except Exception:
+                    logger.warning("恢复 Genesis VON 失败", exc_info=True)
 
     def _try_com(self, command: str, **params: object) -> bool:
         try:
@@ -407,7 +412,7 @@ class _LineCheckActions:
             check.notes.append("PTH to Copper 读取未完成")
 
     def _read_category_minima(self, check, stamp, catalog, category_key, label, target, tag, *, stop_on_first=False):
-        """按升序读取勾选层附加分类最小值。整档读完或越过最小值后才提交结果。"""
+        """按升序读取勾选层附加分类最小值。首条后用 chklist_next_meas 顺移以避开全局 Index 偏移。"""
         key, screen, total = catalog_category(catalog, category_key)
         if not total:
             return
@@ -423,17 +428,26 @@ class _LineCheckActions:
                 if not (self._set_severity(severity) and self._try_com(
                         "chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)):
                     raise RuntimeError(f"{label}分类或严重度选择失败")
-                minimum = math.inf
-                places = []
+                minimum, places, visited = math.inf, [], set()
                 for index in range(1, min(count, _MAX_MEASURES) + 1):
                     sequence += 1
                     stem = directory / f"xytd_snap_{stamp}_{tag}_{sequence}"
-                    status = self._capture_measure(check.stats, stem, index)
+                    status = self._capture_measure(check.stats, stem, index, stepping=index > 1)
                     if status != "0":
                         raise RuntimeError(f"{label}第 {index} 处跳转失败（{status}）")
-                    native = self._read_snapshot(stem, key, None, index, severity=severity)
+                    issues = []
+                    native = self._read_snapshot(stem, key, None, index, issues, severity=severity)
                     if native is None:
-                        raise ValueError(f"{label}第 {index} 处快照无效")
+                        raise ValueError(f"{label}第 {index} 处快照无效" + (f"（{issues[0]}）" if issues else ""))
+                    location = _location(native)
+                    if location in visited:
+                        if places:
+                            target.extend(places)
+                            check.annular_count_capped |= category_key == ANNULAR_CATEGORY_KEY[0]
+                            check.notes.append(f"{label}存在重复位置或结果视图未前进，已保留最小值与首处定位")
+                            return
+                        raise RuntimeError(f"{label}第 {index} 处与已读位置重复，结果视图未前进")
+                    visited.add(location)
                     layer = selected.get(native.layer.casefold())
                     if not layer or native.value <= 0:
                         continue
@@ -445,22 +459,22 @@ class _LineCheckActions:
                         break
                 else:
                     if count > _MAX_MEASURES:
-                        raise RuntimeError(f"{label}处数超过读取上限，未确认同值处数")
+                        if not places:
+                            raise RuntimeError(f"{label}前 {_MAX_MEASURES} 处均不在勾选层，读取未完成")
+                        target.extend(places)
+                        check.annular_count_capped |= category_key == ANNULAR_CATEGORY_KEY[0]
+                        check.notes.append(f"{label}最小值超过 {_MAX_MEASURES} 处，已保留最小值与首处定位")
+                        return
                 if places:
                     target.extend(places)
                     return
 
     def _read_annular(self, check, stamp, catalog):
-        """按升序读取勾选层最小孔环及同值处数。整档读完或越过最小值后才提交结果。"""
-        self._read_category_minima(
-            check, stamp, catalog, ANNULAR_CATEGORY_KEY[0], "孔环", check.annular, "ann",
-        )
+        self._read_category_minima(check, stamp, catalog, ANNULAR_CATEGORY_KEY[0], "孔环", check.annular, "ann")
 
     def _read_pth2c(self, check, stamp, catalog):
-        """按升序读取勾选层最小 PTH to Copper 异网孔到铜距离。"""
         self._read_category_minima(
-            check, stamp, catalog, PTH2C_CATEGORY_KEY[0], "PTH to Copper", check.pth2c, "pth2c",
-            stop_on_first=True,
+            check, stamp, catalog, PTH2C_CATEGORY_KEY[0], "PTH to Copper", check.pth2c, "pth2c", stop_on_first=True,
         )
 
     def _cleanup(self, job: str, step: str, stamp: str, execution: _ChecklistRun,

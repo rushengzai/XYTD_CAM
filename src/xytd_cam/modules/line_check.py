@@ -296,6 +296,7 @@ class LineCheckService(_LineCheckActions, StepService):
             first = self._severity_for(bands, place.index)
             levels = ("3", "0") if extra and first == "3" and bands[0] < sum(bands) else (first,)
             for attempt, severity in enumerate(levels):
+                tag = "all_" if attempt else ""
                 if not (self._set_severity(severity)
                         and self._try_com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
                         and self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(place.index))):
@@ -305,34 +306,36 @@ class LineCheckService(_LineCheckActions, StepService):
                     return False
                 if matches(direct):
                     return True
-            if not 1 < place.index <= _MAX_MEASURES:
-                return False
-            # 单一红档长列表的 Index 有时包含前面分类的测量数。只试一次短偏移，
-            # 必须由目标快照独立证实。读取检查结果时没有目标坐标，不能这样跳读。
-            if bands[0] == sum(bands) and 0 < offset < place.index:
-                if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1",
-                                     ind=str(place.index + offset)):
+                if not 1 < place.index <= _MAX_MEASURES:
+                    continue
+                # 单一红档长列表的 Index 有时包含前面分类的测量数。只试一次短偏移，
+                # 必须由目标快照独立证实。读取检查结果时没有目标坐标，不能这样跳读。
+                if bands[0] == sum(bands) and 0 < offset < place.index:
+                    if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1",
+                                         ind=str(place.index + offset)):
+                        return False
+                    candidate = read(f"{tag}offset")
+                    if candidate is None:
+                        return False
+                    if matches(candidate):
+                        return True
+                # Index 可能在筛选后保留偏移。按可见顺序重放，最终仍须独立核对快照。
+                if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind="1"):
                     return False
-                candidate = read("offset")
-                if candidate is None:
-                    return False
-                if matches(candidate):
-                    return True
-            # Index 可能在筛选后保留偏移。按可见顺序重放，最终仍须独立核对快照。
-            if not self._try_com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind="1"):
-                return False
-            mixed = severity == "0" and bands[0] > 0
-            visited = set()
-            for rank in range(1, place.index + 1):
-                if rank > 1 and not self._try_com("chklist_next_meas"):
-                    return False
-                native = read(rank)
-                if native is None or _location(native) in visited:
-                    return False
-                visited.add(_location(native))
-                # 全档的非红项可能排在已读红档前。其他情况下须依次读到目标项。
-                if matches(native):
-                    return mixed or rank == place.index
+                mixed = severity == "0" and bands[0] > 0
+                visited = set()
+                for rank in range(1, place.index + 1):
+                    if rank > 1 and not self._try_com("chklist_next_meas"):
+                        return False
+                    native = read(f"{tag}{rank}")
+                    if native is None or _location(native) in visited:
+                        return False
+                    visited.add(_location(native))
+                    # 全档的非红项可能排在已读红档前。其他情况下须依次读到目标项。
+                    if matches(native):
+                        if mixed or rank == place.index:
+                            return True
+                        break
             return False
         except (OSError, RuntimeError, ValueError):
             logger.debug("校验 Genesis 原生箭标失败", exc_info=True)

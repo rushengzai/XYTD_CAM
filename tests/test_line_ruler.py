@@ -15,6 +15,7 @@ from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_check import LineCheckService
 from xytd_cam.modules.line_ruler import (
+    GENESIS_TEXT_UNIT_MM,
     clear_ruler_layer,
     format_ruler_text,
     is_ruler_layer,
@@ -53,6 +54,19 @@ class RulerGeometryTests(unittest.TestCase):
         # 宽距：主线(1) + 端帽(2) + 内箭头翼(4) = 7 条线
         self.assertEqual(len(wide.segments), 7)
         self.assertEqual(wide.label.text, "0.400mm")
+
+    def test_plan_ruler_w_factor_uses_genesis_12mil_unit_for_crisp_text(self):
+        for dist, span in ((0.035, 0.0), (0.050, 0.0), (0.100, 0.0), (0.200, 0.0), (1.000, 0.0), (0.050, 2.0)):
+            with self.subTest(dist=dist, span=span):
+                plan = plan_ruler(0.0, 0.0, dist, 0.0, size_mm=dist, span_mm=span)
+                self.assertIsNotNone(plan)
+                lbl = plan.label
+                stroke_mm = lbl.w_factor * GENESIS_TEXT_UNIT_MM
+                line_mm = int(plan.segments[0].symbol[1:]) / 1000.0
+                self.assertGreaterEqual(lbl.w_factor, 0.004)
+                self.assertGreaterEqual(stroke_mm, line_mm - 1e-9)
+                self.assertLessEqual(stroke_mm, lbl.x_size * 0.16 + 1e-9)
+                self.assertLessEqual(stroke_mm, lbl.y_size * 0.12 + 1e-9)
 
     def test_ruler_validation_and_rpc_round_trip(self):
         self.assertTrue(is_ruler_layer("xytd_lr_a1b2c3d4"))

@@ -59,23 +59,9 @@ from .liquid_theme import (
     load_dock_prefs as _load_dock_prefs,
     save_dock_prefs as _save_dock_prefs,
 )
-from .tokens import (
-    APP_TITLE_DOCK,
-    APP_VERSION,
-    BRAND_SHORT,
-    COLORS,
-    FONTS,
-    RADII,
-    SPACING,
-    THEME_DARK,
-)
+from .tokens import APP_TITLE_DOCK, APP_VERSION, BRAND_SHORT, COLORS, FONTS, RADII, SPACING, THEME_DARK
 from .window_utils import (
-    bring_to_front,
-    ensure_qt_app,
-    install_smooth_scroll,
-    load_logo_pixmap,
-    make_vector_icon,
-    set_window_topmost,
+    bring_to_front, ensure_qt_app, install_smooth_scroll, load_logo_pixmap, make_vector_icon, set_window_topmost,
 )
 
 from .step_naming_dialog import StepNamingDialog
@@ -84,7 +70,9 @@ from .dock_controls import (
 )
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
-from .dock_status import _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH
+from .dock_status import (
+    _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context,
+)
 
 
 __all__ = [
@@ -159,7 +147,9 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._tool_buttons: Dict[str, _ToolCardButton] = {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
-        self._tool_progress = {"prepare_origin": {}, "makedwg": {}, "makedwg_smt": {}}
+        self._tool_progress = {
+            k: {} for k in ("prepare_origin", "makedwg", "makedwg_smt", "line_check", "analyze_width_spacing")
+        }
         self._closed = False
         self._brought_once = False
         self._last_connected = False
@@ -266,7 +256,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._loading_tools.add(tool.tool_id)
         self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
-        resume_keys = tuple(self._tool_progress.get(tool.tool_id, ()))
+        resume_keys = (tuple(self._tool_progress.get(tool.tool_id, ()))
+                       if tool.tool_id in ("prepare_origin", "makedwg", "makedwg_smt") else ())
+        line_memory = (dict(self._tool_progress.get(tool.tool_id, {}))
+                       if tool.tool_id in ("line_check", "analyze_width_spacing") else None)
         task = self._launch_tasks[tool.tool_id] = new_task(self, tool)
 
         def worker() -> None:
@@ -287,7 +280,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                 elif resume_keys:
                     context = service.load_context(resume_keys=resume_keys)
                 else:
-                    context = service.load_context()
+                    context = _restore_line_check_context(service, service.load_context(), line_memory)
                 if tool.tool_id == "select_pad":
                     if context.ready and context.work_layer:
                         res = service.run(OriginRequest(context.job, context.step, tool.tool_id,

@@ -134,6 +134,7 @@ class Inspection:
     no_profile: bool = False
     network_uncertain: bool = False
     annular: list = field(default_factory=list)
+    annular_count_capped: bool = False
     pth2c: list = field(default_factory=list)
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -471,6 +472,8 @@ class Inspection:
         width, wc, wp = _summarize_places([f.place for f in findings if f.kind == "width"])
         valid = (f for f in self.annular if finite(f) and f.value > 0)
         annular, ac, ap = _summarize_places([place_of(f) for f in sorted(valid, key=order)])
+        if self.annular_count_capped and annular:
+            ac = 0
         valid_pth2c = (f for f in self.pth2c if finite(f) and f.value > 0)
         pth2c, _, pp = _summarize_places([place_of(f) for f in sorted(valid_pth2c, key=order)])
         final_states = tuple(states)

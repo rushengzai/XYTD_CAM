@@ -184,6 +184,36 @@ class _SmokeDock:
         self.assertTrue(fresh.export_panel.isHidden())
         self.assertEqual(fresh.get_selected_layers(), [])
 
+    def test_dock_line_check_memory_restores_and_clears_on_dock_close(self):
+        service = _PreviewDockService()
+
+        def launch(dock):
+            dock._on_click_tool(dock._tools_by_id["line_check"])
+            self.assertTrue(dock.wait_for_launches())
+            return dock._open_windows["line_check"].dialog
+
+        dock = self._track(DockWindow(service, preview_mode=True)).widget
+        first = launch(dock)
+        self.assertEqual(first.btn_ok.text(), "开始扫描")
+        first._on_run()
+        self.assertTrue(first.wait_for_idle())
+        self.assertEqual(first.btn_ok.text(), "重新扫描")
+        first._next.click()
+        saved_pos = first._position.text()
+        self.assertTrue(first.close())
+
+        reopened = launch(dock)
+        self.assertEqual(reopened.btn_ok.text(), "重新扫描")
+        self.assertEqual(reopened.spacing_value.text(), "0.045")
+        self.assertEqual(reopened._position.text(), saved_pos)
+        self.assertIn("已恢复", reopened.status_label.text())
+        self.assertTrue(reopened.close())
+        dock.close()
+
+        fresh = launch(self._track(DockWindow(service, preview_mode=True)).widget)
+        self.assertEqual(fresh.btn_ok.text(), "开始扫描")
+        self.assertEqual(fresh.spacing_value.text(), "—")
+
     def test_modeless_multi_window_theme_sync_and_async_lifecycle(self):
         from xytd_cam.ui.liquid_theme import get_theme_manager
 

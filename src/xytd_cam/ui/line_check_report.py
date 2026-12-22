@@ -163,6 +163,8 @@ class _LineCheckReport:
         if self.sender() in (self._next, self._prev, self._kind_combo):
             self._results_scroll.ensureWidgetVisible(self._finding_text)
         self._finding_text.setToolTip(text)
+        if hasattr(self, "_save_progress") and not getattr(self, "_restoring_progress", False):
+            self._save_progress()
 
     def _locate_category(self, key: str) -> None:
         if key == "pth2c":

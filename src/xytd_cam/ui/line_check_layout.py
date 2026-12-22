@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, StatusBanner
+from .contracts import LineCheckResult
 from .tokens import MOTION, SPACING
 from .window_utils import CollapsibleReveal
 
@@ -80,7 +81,7 @@ class _LineCheckLayout:
 
         root.addLayout(
             self._build_footer(
-                "开始检查",
+                "开始扫描",
                 cancel_text="关闭",
                 on_ok=self._on_run,
                 on_cancel=self._on_cancel,
@@ -310,6 +311,8 @@ class _LineCheckLayout:
         self._btn_toggle_detail.setText(
             "收起原始报告摘要 ▴" if self._detail_expanded else "展开原始报告摘要 ▾"
         )
+        if hasattr(self, "_save_progress"):
+            self._save_progress()
 
     def _scroll_to_report(self) -> None:
         if self._detail_expanded:
@@ -336,3 +339,101 @@ class _LineCheckLayout:
                 empty=name.lower() in empty_set,
             ),
         )
+
+    # ---------- 同料号会话记忆 ----------
+
+    def _run_button_text(self, busy: bool = False) -> str:
+        if busy:
+            return "扫描中…"
+        return "重新扫描" if self._last_result is not None else "开始扫描"
+
+    def _sync_progress_job(self) -> Optional[Dict[str, Any]]:
+        if self._progress is None:
+            return None
+        job = (self._context.job or "").strip()
+        if not job:
+            return None
+        saved_job = str(self._progress.get("job") or "").strip()
+        if saved_job and saved_job.casefold() != job.casefold():
+            self._progress.clear()
+        self._progress["job"] = job
+        steps = self._progress.get("steps")
+        if not isinstance(steps, dict):
+            steps = {}
+            self._progress["steps"] = steps
+        return steps
+
+    def _save_progress(self, *, saved_at: Optional[str] = None) -> None:
+        if self._restoring_progress:
+            return
+        steps = self._sync_progress_job()
+        step = (self._context.step or self._current_step() or "").strip()
+        if steps is None or not step:
+            return
+        if saved_at is not None:
+            self._last_saved_at = saved_at
+        self._progress["last_step"] = step
+        result = self._last_result
+        has_ok = result is not None and result.ok
+        steps[step.casefold()] = {
+            "step": step,
+            "selected": self._selected_layers(),
+            "result": result if has_ok else None,
+            "saved_at": self._last_saved_at if has_ok else "",
+            "kind": (self._kind_combo.currentData() if self._kind_combo.count() > 0 else None) if has_ok else None,
+            "cursor": getattr(self, "_cursor", 0) if has_ok else 0,
+            "scroll": self._results_scroll.verticalScrollBar().value() if has_ok else 0,
+            "detail_expanded": self._detail_expanded if has_ok else False,
+        }
+
+    def _restore_progress(self) -> bool:
+        steps = self._sync_progress_job()
+        step = (self._context.step or self._current_step() or "").strip()
+        if steps is None or not step:
+            return False
+        self._progress["last_step"] = step
+        entry = steps.get(step.casefold())
+        if not isinstance(entry, dict):
+            return False
+        layers = self._context.layers
+        saved_selected = entry.get("selected")
+        if isinstance(saved_selected, (tuple, list)):
+            restored = {name for name in saved_selected if name in layers}
+            self._selected = restored if (restored or not saved_selected) else set(layers)
+            self._rebuild_layer_list()
+        result = entry.get("result")
+        if not isinstance(result, LineCheckResult) or not result.ok or result.layers != self._selected_layers():
+            return False
+
+        self._restoring_progress = True
+        try:
+            self._last_result = result
+            self._last_saved_at = str(entry.get("saved_at") or "").strip()
+            self._cached_results_target = None
+            self._located = False
+            self._render_result(result)
+            saved_kind = entry.get("kind")
+            if saved_kind is not None:
+                idx = self._kind_combo.findData(saved_kind)
+                if idx >= 0:
+                    self._kind_combo.blockSignals(True)
+                    self._kind_combo.setCurrentIndex(idx)
+                    self._kind_combo.blockSignals(False)
+                    self._show_finding(0)
+            saved_cursor = int(entry.get("cursor") or 0)
+            if saved_cursor > 0:
+                group = self._groups.get(self._kind_combo.currentData(), ())
+                if group:
+                    self._show_finding(min(saved_cursor, len(group) - 1))
+            if bool(entry.get("detail_expanded", False)) != self._detail_expanded:
+                self._toggle_detail()
+            scroll = int(entry.get("scroll") or 0)
+            if scroll > 0:
+                QTimer.singleShot(0, lambda v=scroll: self._results_scroll.verticalScrollBar().setValue(v))
+            self.btn_copy.setEnabled(True)
+            self._refresh_summary()
+            stamp = f" {self._last_saved_at} " if self._last_saved_at else ""
+            self.status_label.setText(f"已恢复{stamp}的扫描结果（如已改图，请点「重新扫描」）")
+        finally:
+            self._restoring_progress = False
+        return True
