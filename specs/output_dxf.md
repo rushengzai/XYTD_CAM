@@ -1,6 +1,6 @@
 # 行为规格卡：导出 DXF（OutputDxf）
 
-2026-12-21 核对[DXF 服务](../src/xytd_cam/modules/output_dxf.py)和[窗口](../src/xytd_cam/ui/output_dxf_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-22 核对[DXF 服务](../src/xytd_cam/modules/output_dxf.py)和[窗口](../src/xytd_cam/ui/output_dxf_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：`C:\genesis\AutoCAM.LT\OutPutDxf.LT.exe`
 - **日志取证**：
@@ -38,8 +38,8 @@
 6. **轮廓与去重预处理阶段（仅当 `request.outline_preprocess` 为 `True`，全临时层无损执行，绝不修改原层）**：
    - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 DFM 与转轮廓），并基于 `core/step_naming.py` 按 `ROLE_EDIT` / `ROLE_PNL` 识别语义角色（兼容 `edit`/`pcs`、`pnl`/`panel` 等别名与变体）：
      - 预处理目标临时层名 `pre_name`：未涨缩时为 `<L>-`，需涨缩时为 `<L>--`；
-     - `ROLE_EDIT`（单片步骤）：`flatten_layer(<L> -> pre_name)` → 作用域外 `clear_layers` → 在 `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr`（`pp_layer=.affected`，删 `0..508 µm` 被覆盖线/弧）→ `valor_dfm_nfpr`（`pp_layer=.affected`，删重复/钻过 NPTH 孔）→ `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(...)`；
-     - `ROLE_PNL`（拼板步骤）：`sel_copy_other(<L> -> pre_name)` → 仅对实际生成的 `pre_name` 在作用域外 `clear_layers` + `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr` → `valor_dfm_nfpr` → `sel_design2rout`（不执行 `sel_cut_data`）；
+     - `ROLE_EDIT`（单片步骤）：`flatten_layer(<L> -> pre_name)` → 作用域外 `clear_layers` → 在 `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr`（`pp_layer=.affected`、`pp_delete=Duplicated`、`area=global`，仅删 `0..508 µm` 严格重复线/弧）→ `valor_dfm_nfpr`（`pp_layer=.affected`、`pp_delete=Duplicate`、`area=global`，仅删重复 PAD）；随后仅对 `should_convert_outline(name, layer_type)` 命中的开窗/阻焊/电磁膜/绿油/锡膏/线路等面层（如 `ct`/`cb`/`ym-1`/`ym-2`/`gts`/`gbs`/`gtp`/`gbp`/`ly1`/`ly2` 及矩阵 `solder_mask`/`solder_paste`/`signal`/`mixed`/`power_ground`，且排除 `gko*`/`outline*`/`rout*`/`mk*`/`drl*`/`f01*`/`gto*`/`gbo*` 与矩阵 `rout`/`drill`/`silk_screen`）追加 `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(..., con_tol=25.4, det_tol=25.4, rad_tol=2.54)`；其余纯线/外形/补强/Mark 层跳过转轮廓与熔合；
+     - `ROLE_PNL`（拼板步骤）：`sel_copy_other(<L> -> pre_name)` → 仅对实际生成的 `pre_name` 在作用域外 `clear_layers` + `isolated_layer_scope(pre_name, work_layer=pre_name)` 内仅执行 `valor_dfm_nflr`（`Duplicated`、`area=global`）→ `valor_dfm_nfpr`（`Duplicate`、`area=global`），不再执行 `sel_design2rout` 与 `sel_cut_data`；
      - 其余中间 Step（如 `set`）：仅执行 `sel_copy_other(<L> -> pre_name)`；
      - 每张检查表以双外层括号 `((...))` 下发，保持连接时在 `finally` 中尝试 `chklist_close(mode=hide)`。检查表失败即中止，不进入 DXF 输出。
    - 对相关 Step 追溯到可写的根源 Step，按名称去重后预处理各辅助源，再同步从属 Step 并打开目标。仅非从属目标直接执行预处理。导出前核实本次临时输出层在目标 Step 存在。单片工单可不含拼板。

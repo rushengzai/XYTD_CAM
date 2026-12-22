@@ -14,7 +14,8 @@ if __package__:
 else:
     from fakes import PanelFake, isolate_step_naming
 from xytd_cam.modules.output_dxf import (
-    OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir, is_scale_active,
+    OutputDxfService, build_dxf_output_suffix, build_dxf_scale_suffix, default_job_dxf_dir,
+    is_scale_active, should_convert_outline,
 )
 from xytd_cam.ui.contracts import DxfLayerOption, LayerMeta, OutputDxfRequest
 
@@ -263,9 +264,8 @@ class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
         self.assertEqual(names.count("sel_copy_other"), 4)
         self.assertIn(call("flatten_layer", target_layer="ct-", source_layer="ct"), self.commands())
         self.assertEqual(self.genesis.selection_writes, [
-            (step, command, layer, (layer,), False)
-            for step, writes in (("edit", ("sel_design2rout", "sel_cut_data")), ("pnl", ("sel_design2rout",)))
-            for layer in ("ct-", "cb-") for command in writes
+            ("edit", command, layer, (layer,), False)
+            for layer in ("ct-", "cb-") for command in ("sel_design2rout", "sel_cut_data")
         ])
         self.assertEqual(self.genesis.checklist_runs, [
             (step, checklist, layer, (layer,), "mm")
@@ -303,7 +303,7 @@ class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
         self.assertEqual(preprocess, {
             "pcs": ["flatten_layer", "valor_dfm_nflr", "valor_dfm_nfpr", "sel_design2rout", "sel_cut_data"],
             "set": ["sel_copy_other"],
-            "panel": ["sel_copy_other", "valor_dfm_nflr", "valor_dfm_nfpr", "sel_design2rout"],
+            "panel": ["sel_copy_other", "valor_dfm_nflr", "valor_dfm_nfpr"],
         })
         self.assertEqual(self.genesis.checklist_runs, [
             (step, checklist, "ct-", ("ct-",), "mm")
@@ -332,18 +332,21 @@ class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
             call("chklist_single", action="valor_dfm_nflr", show="yes"),
             call("chklist_cupd", chklist="valor_dfm_nflr", nact="1", mode="regular", params=(
                 "((pp_layer=.affected)(pp_min_line=0)(pp_max_line=508)(pp_margin=0)"
-                "(pp_remove_item=Line\\;Arc)(pp_delete=Covered)(pp_work=Features)(pp_remove_mark=Remove))"
+                "(pp_remove_item=Line\\;Arc)(pp_delete=Duplicated)(pp_work=Features)(pp_remove_mark=Remove))"
             )),
-            call("chklist_run", chklist="valor_dfm_nflr", nact="1", area="profile"),
+            call("chklist_run", chklist="valor_dfm_nflr", nact="1", area="global"),
             call("chklist_close", chklist="valor_dfm_nflr", mode="hide"),
             call("chklist_single", action="valor_dfm_nfpr", show="yes"),
             call("chklist_cupd", chklist="valor_dfm_nfpr", nact="1", mode="regular", params=(
-                "((pp_layer=.affected)(pp_delete=Duplicate\\;Drilled Over)(pp_work=Features)"
+                "((pp_layer=.affected)(pp_delete=Duplicate)(pp_work=Features)"
                 "(pp_drill=NPTH)(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove))"
             )),
-            call("chklist_run", chklist="valor_dfm_nfpr", nact="1", area="profile"),
+            call("chklist_run", chklist="valor_dfm_nfpr", nact="1", area="global"),
             call("chklist_close", chklist="valor_dfm_nfpr", mode="hide"),
         ])
+        self.assertIn(call("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
+                           start_positive="yes", polarity_of_touching="same", con_tol=25.4, det_tol=25.4,
+                           rad_tol=2.54, delete_doubles="no", ignore_holes="none"), commands)
 
     def test_missing_panel_copy_is_not_masked_by_other_step_or_scaling(self):
         for sr, temp, scale in ((True, "cb-", 1.0), (False, "cb--", 1.0009)):
@@ -387,3 +390,47 @@ class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
         self.assertFalse(any(name.startswith("chklist_") for name in names))
         self.assertNotIn(call("units", type="inch"), self.commands())
         self.assertNotIn("delete_layer", names)
+
+    def test_should_convert_outline_layer_classification(self):
+        for name, layer_type in (
+            ("ct", "solder_mask"), ("CB", "document"), ("ym-1", "document"), ("YM-2", ""),
+            ("ym1", "misc"), ("ym_2", ""), ("gts", ""), ("gbs", "solder_mask"),
+            ("gtp", ""), ("gw-gbp", "document"), ("ly1", ""), ("ly-2", ""),
+            ("gtl", "signal"), ("gbl", "mixed"), ("l2", "power_ground"),
+        ):
+            with self.subTest(convert=(name, layer_type)):
+                self.assertTrue(should_convert_outline(name, layer_type))
+
+        for name, layer_type in (
+            ("gko", "rout"), ("gko1", "document"), ("GKO1", "solder_mask"), ("gko-2", "signal"),
+            ("outline", "solder_mask"), ("rout_1", "signal"), ("mk", "document"), ("mk1", "solder_mask"),
+            ("drl", "drill"), ("f01", "signal"), ("gto", "silk_screen"), ("gbo", "document"),
+            ("fr4", "document"), ("t-fr4", "document"), ("pi", "misc"), ("t-a", ""), ("notes", "document"),
+            ("ct", "rout"), ("cb", "silk_screen"), ("ym-1", "drill"),
+        ):
+            with self.subTest(dedup_only=(name, layer_type)):
+                self.assertFalse(should_convert_outline(name, layer_type))
+
+    def test_outline_preprocess_only_converts_mask_layers_and_preserves_line_layers(self):
+        layers = ("gko1", "mk", "fr4", "ym-1", "ct")
+        for step in self.genesis.steps:
+            self.genesis.layers[step] = set(layers)
+        self.genesis.matrix = {
+            "gROWname": list(layers),
+            "gROWcontext": ["board"] * len(layers),
+            "gROWlayer_type": ["solder_mask", "document", "document", "document", "solder_mask"],
+            "gROWside": ["none", "none", "none", "top", "top"],
+        }
+        request = replace(self.request, layers=tuple(DxfLayerOption(name) for name in layers))
+        result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.selection_writes, [
+            ("edit", command, layer, (layer,), False)
+            for layer in ("ym-1-", "ct-") for command in ("sel_design2rout", "sel_cut_data")
+        ])
+        self.assertEqual(self.genesis.checklist_runs, [
+            (step, checklist, f"{layer}-", (f"{layer}-",), "mm")
+            for step in ("edit", "pnl") for layer in layers
+            for checklist in ("valor_dfm_nflr", "valor_dfm_nfpr")
+        ])
+        self.assertTrue(all(step_layers == set(layers) for step_layers in self.genesis.layers.values()))

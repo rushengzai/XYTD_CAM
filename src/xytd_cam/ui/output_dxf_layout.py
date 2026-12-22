@@ -199,7 +199,7 @@ class _OutputDxfLayout:
         self.opt_preprocess = ToggleOptionRow(
             "轮廓与去重预处理",
             checked=True,
-            tooltip="在临时层执行删重线重孔、转轮廓与熔合后再导出，不修改原层",
+            tooltip="在临时层执行严格去重；开窗/阻焊/电磁膜/线路等面层追加转轮廓熔合，外形/补强/Mark等纯线层保持原线条拓扑，不修改原层",
             on_change=lambda _c: self.hide_result_banner(),
             parent=opt_card,
         )

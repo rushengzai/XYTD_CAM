@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -22,12 +23,33 @@ CHECKLIST_LINE = "valor_dfm_nflr"
 CHECKLIST_HOLE = "valor_dfm_nfpr"
 LINE_DEDUP_PARAMS = (
     "((pp_layer=.affected)(pp_min_line=0)(pp_max_line=508)(pp_margin=0)"
-    "(pp_remove_item=Line\\;Arc)(pp_delete=Covered)(pp_work=Features)(pp_remove_mark=Remove))"
+    "(pp_remove_item=Line\\;Arc)(pp_delete=Duplicated)(pp_work=Features)(pp_remove_mark=Remove))"
 )
 HOLE_DEDUP_PARAMS = (
-    "((pp_layer=.affected)(pp_delete=Duplicate\\;Drilled Over)(pp_work=Features)"
+    "((pp_layer=.affected)(pp_delete=Duplicate)(pp_work=Features)"
     "(pp_drill=NPTH)(pp_non_drilled=No)(pp_in_selected=All)(pp_remove_mark=Remove))"
 )
+_OUTLINE_EXCLUDED_TYPES = frozenset({"rout", "drill", "silk_screen"})
+_OUTLINE_EXCLUDED_NAME = re.compile(r"^(?:gko|outline|rout|mk|drl|f01|gto|gbo)(?:$|\d|[-_])")
+_OUTLINE_CONVERT_TYPES = frozenset({"solder_mask", "solder_paste", "signal", "mixed", "power_ground"})
+_OUTLINE_CONVERT_NAMES = frozenset({
+    "ct", "cb",
+    "ym-1", "ym-2", "ym1", "ym2", "ym_1", "ym_2",
+    "gts", "gbs", "tsm", "bsm", "sm-t", "sm-b", "sm_t", "sm_b",
+    "mask-t", "mask-b", "mask_t", "mask_b", "solder_mask_top", "solder_mask_bottom",
+    "ly1", "ly2", "ly-1", "ly-2", "ly_1", "ly_2",
+    "gtp", "gbp", "tp", "bp", "spt", "spb", "sp-t", "sp-b", "sp_t", "sp_b",
+    "paste-t", "paste-b", "paste_t", "paste_b", "gw-gtp", "gw-gbp",
+})
+
+
+def should_convert_outline(layer_name: str, layer_type: str = "") -> bool:
+    """判定该层是否属于需转轮廓熔合的面/开窗层；外形、钻孔、字符、Mark 与补强纯线层仅做严格去重。"""
+    low_name = layer_name.strip().lower()
+    low_type = layer_type.strip().lower()
+    if low_type in _OUTLINE_EXCLUDED_TYPES or _OUTLINE_EXCLUDED_NAME.match(low_name):
+        return False
+    return low_name in _OUTLINE_CONVERT_NAMES or low_type in _OUTLINE_CONVERT_TYPES
 
 
 def default_job_dxf_dir(job: str, export_root: Optional[str] = None) -> str:
@@ -220,7 +242,7 @@ class OutputDxfService(ExportService):
             try:
                 com("chklist_cupd", chklist=checklist, nact="1", params=params, mode="regular")
                 with temps.creating(f"{layer}+++", checklist=True):
-                    status, answer = self._client.com("chklist_run", chklist=checklist, nact="1", area="profile")
+                    status, answer = self._client.com("chklist_run", chklist=checklist, nact="1", area="global")
                 if status != "0":
                     detail = (answer or "").strip()[:400]
                     raise RuntimeError(f"{step}/{layer} 检查表 {checklist} 返回非零状态码 {status}"
@@ -242,10 +264,12 @@ class OutputDxfService(ExportService):
                         errors.append(f"{label}：{exc}")
 
     def _preprocess_step(self, job: str, step: str, names: Tuple[str, ...], temps: _TemporaryLayers,
-                         errors: List[str], suffix: str = "-") -> None:
+                         errors: List[str], suffix: str = "-",
+                         layer_types: Optional[Dict[str, str]] = None) -> None:
         com = self._client.checked_com
         is_edit = is_step_role(step, ROLE_EDIT)
         is_pnl = is_step_role(step, ROLE_PNL)
+        types = layer_types or {}
         for name in names:
             temp = f"{name}{suffix}"
             self._work_layer(name)
@@ -258,11 +282,12 @@ class OutputDxfService(ExportService):
                     temp, work_layer=temp, clear_selection=True, restore_state=False, errors=errors,
                 ):
                     self._run_dedup_checklists(step, temp, errors, temps)
-                    com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
-                    with temps.creating(f"{temp}+++"):
-                        com("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
-                            start_positive="yes", polarity_of_touching="same", con_tol=1, det_tol=1,
-                            rad_tol=0.1, delete_doubles="no", ignore_holes="none")
+                    if should_convert_outline(name, types.get(name.casefold(), "")):
+                        com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
+                        with temps.creating(f"{temp}+++"):
+                            com("sel_cut_data", ignore_width="yes", filter_overlaps="no", use_order="yes",
+                                start_positive="yes", polarity_of_touching="same", con_tol=25.4, det_tol=25.4,
+                                rad_tol=2.54, delete_doubles="no", ignore_holes="none")
             else:
                 with temps.creating(temp):
                     com("sel_copy_other", dest="layer_name", target_layer=temp, invert="no", size=0)
@@ -277,7 +302,6 @@ class OutputDxfService(ExportService):
                     temp, work_layer=temp, clear_selection=True, restore_state=False, errors=errors,
                 ):
                     self._run_dedup_checklists(step, temp, errors, temps)
-                    com("sel_design2rout", det_tol=25.4, rad_tol=2.54, con_tol=25.4)
 
     def _flatten_and_scale(self, job: str, step: str, names: Tuple[str, ...],
                            temps: _TemporaryLayers, request: OutputDxfRequest, errors: List[str]) -> None:
@@ -357,7 +381,9 @@ class OutputDxfService(ExportService):
                 dir_path = export_dir.as_posix().rstrip("/")
                 if step not in client.list_steps(job):
                     return OutputDxfResult(False, output_dir, message=f"工单 {job} 中不存在 Step {step}。")
-                available = {layer.name for layer in client.list_layers(job)}
+                matrix_layers = client.list_layers(job)
+                available = {layer.name for layer in matrix_layers}
+                layer_types = {layer.name.casefold(): layer.layer_type for layer in matrix_layers}
                 missing = [name for name in names if name not in available]
                 if missing:
                     return OutputDxfResult(False, output_dir, message=f"Step {step} 缺少图层：{', '.join(missing)}")
@@ -391,7 +417,9 @@ class OutputDxfService(ExportService):
                             client.open_step(job, current)
                             try:
                                 with client.metric_units(errors):
-                                    self._preprocess_step(job, current, names, temps, errors, pre_suffix)
+                                    self._preprocess_step(
+                                        job, current, names, temps, errors, pre_suffix, layer_types,
+                                    )
                             finally:
                                 self._cleanup(errors, f"关闭辅助 Step {current}", client.checked_com, "editor_page_close")
                             if errors:
@@ -405,7 +433,7 @@ class OutputDxfService(ExportService):
 
                         with client.metric_units(errors):
                             if request.outline_preprocess and not target_is_dependent:
-                                self._preprocess_step(job, step, names, temps, errors, pre_suffix)
+                                self._preprocess_step(job, step, names, temps, errors, pre_suffix, layer_types)
                             if needs_scale:
                                 self._flatten_and_scale(job, step, names, temps, request, errors)
                             if planned:
