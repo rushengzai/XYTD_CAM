@@ -242,6 +242,8 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         self.frame_toggle.set_enabled(ready)
         self.btn_frame_settings.setEnabled(ready)
         self.btn_preview.setEnabled(ready)
+        if getattr(self, "outline_control", None) is not None:
+            self.outline_control.setEnabled(ready)
         if self._rules is not None:
             self.btn_rules.setEnabled(ready)
         self.dir_card.set_enabled(ready)
@@ -284,7 +286,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         cols = f"最多 {opt.max_cols} 列" if opt.max_cols else "自动列数"
         rotation = f"{opt.rotation_deg}°" if opt.rotation_deg >= 0 else "自动旋转"
         mirror = "左右翻转" if opt.mirror_mode == "y_mirror" else "原方向"
-        parts = [cols, rotation]
+        parts = [f"外形 {opt.outline_source.upper()}", cols, rotation] if self._frame_variant() == "dwg" else [cols, rotation]
         if self._frame_variant() == "smt":
             parts.append("裁剪板外" if opt.clip_outside else "保留板外")
         parts.append(f"底层{mirror}")

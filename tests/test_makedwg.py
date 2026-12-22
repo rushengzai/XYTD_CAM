@@ -403,6 +403,58 @@ class MakeDwgTests(
         self.assertEqual(self.cam.symbol_writes, [("r10", {"42gko"})])
         self.assertEqual(self.cam.special_layers, {"gko"})
 
+    def test_outline_source_rpc_defaults_for_legacy_requests_and_round_trips_gko(self):
+        from xytd_cam.core.rpc_codec import decode_value, encode_value
+
+        request = MakeDwgRequest("JobX", "edit", ("a",), False, outline_source="gko")
+        payload = encode_value(request)
+        self.assertEqual(decode_value(payload), request)
+        del payload["fields"]["outline_source"]
+        self.assertEqual(decode_value(payload), MakeDwgRequest("JobX", "edit", ("a",), False))
+        self.assertEqual(decode_value(payload).outline_source, "profile")
+
+    def test_gko_source_bypasses_live_profile_and_only_resizes_the_outline_copy(self):
+        self.cam.profile_length = 280
+        original = list(self.cam.contents["gko"])
+        request = MakeDwgRequest("JobX", "edit", ("a", "b"), False, outline_source="gko")
+        result = self.service.run(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.output_layer, "edit-dwg")
+        self.assertFalse(any("PROF_LENGTH" in args for args, _ in self.cam.params("info")))
+        self.assertFalse(self.cam.params("profile_to_rout"))
+        self.assertEqual(self.cam.params("sel_copy_other")[0]["target_layer"], "42gko")
+        self.assertEqual(self.cam.params("sel_change_sym"), [{"symbol": "r10", "reset_angle": "no"}])
+        self.assertEqual(self.cam.symbol_writes, [("r10", {"42gko"})])
+        self.assertEqual(self.cam.contents["gko"], original)
+        self.assertEqual(self.cam.contents[result.output_layer].count(original[0]), 2)
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+
+    def test_profile_source_uses_live_profile_or_falls_back_on_zero_length(self):
+        for length in (280, 0):
+            with self.subTest(length=length):
+                cam = FakeGenesis()
+                cam.profile_length = length
+                request = MakeDwgRequest("JobX", "edit", ("a",), False, outline_source="profile")
+                result = MakeDwgService(cam, "JobX", "edit", 42).run(request)
+                self.assertTrue(result.ok, result.message)
+                self.assertIn(("-t step -e JobX/edit -d PROF_LENGTH", "mm"), cam.params("info"))
+                self.assertEqual(cam.params("profile_to_rout"), [{"layer": "42gko", "width": 1}] if length else [])
+                self.assertEqual(cam.symbol_writes, [] if length else [("r10", {"42gko"})])
+
+    def test_invalid_or_smt_outline_source_rejected_before_genesis_access(self):
+        for variant, source, message in (
+            ("dwg", "invalid", "外形来源仅支持 profile 或 gko。"),
+            ("dwg", 123, "外形来源仅支持 profile 或 gko。"),
+            ("smt", "gko", "贴片图不支持切换外形来源。"),
+        ):
+            request = MakeDwgRequest("JobX", "edit", ("a",), False, frame_variant=variant, outline_source=source)
+            for operation in (self.service.preview_layout, self.service.run):
+                with self.subTest(variant=variant, source=source, operation=operation.__name__):
+                    result = operation(request)
+                    self.assertFalse(result.ok)
+                    self.assertIn(message, result.message)
+                    self.assertFalse(self.cam.calls)
+
     def test_default_request_uses_dwg_variant_without_touching_smt_canvas(self):
         self.cam.special_layers.add("edit-smt")
         self.cam.contents["edit-smt"] = ["#L 5 5 15 5 r10 P 0"]

@@ -28,6 +28,7 @@ class _LayoutOptions:
     show_labels: bool = True
     label_height_mm: float = 0.0
     label_gap_mm: float = 0.0
+    outline_source: str = "profile"
 
 
 def _layout_field_box(parent: QWidget, label_text: str, field: QWidget, tooltip: str) -> QWidget:
@@ -176,7 +177,8 @@ class _MakedwgPreviewParams:
                               self.rotation_combo.currentData(), clip, self.mirror.currentData(),
                               self.editor.toggle.is_checked() if self.editor else True,
                               self.editor.height_spin.value() if self.editor else 0.0,
-                              self.editor.gap_spin.value() if self.editor else 0.0)
+                              self.editor.gap_spin.value() if self.editor else 0.0,
+                              getattr(self._base_request, "outline_source", "profile"))
 
     def _build_request(self):
         request = replace(self._base_request, **asdict(self.layout_options()))

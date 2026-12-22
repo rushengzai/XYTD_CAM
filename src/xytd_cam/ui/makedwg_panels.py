@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolic
 from xytd_cam.core.makedwg_frame import save_makedwg_frame_config
 from xytd_cam.core.makedwg_rules import resolve_units
 from .makedwg_rules_dialog import LayerRulesDialog
-from .base_dialog import LayerSelectCard, repolish, StatusBanner, ToggleOptionRow
+from .base_dialog import LayerSelectCard, repolish, SegmentedControl, StatusBanner, ToggleOptionRow
 from .export_widgets import OutputDirCard
 from .tokens import COLORS, SPACING
 from .window_utils import make_vector_icon
@@ -57,6 +57,22 @@ class _MakedwgPanels:
         self.btn_preview.clicked.connect(self._on_preview_layout)
         layout_row.addWidget(self.btn_preview)
         root.addLayout(layout_row)
+        self.outline_control = None
+        if self._frame_variant() == "dwg":
+            outline_row = QHBoxLayout()
+            outline_row.setContentsMargins(2, 0, 2, 0)
+            outline_row.setSpacing(SPACING.sm)
+            outline_lbl = QLabel("外形来源", self)
+            outline_lbl.setProperty("role", "secondary")
+            outline_tip = "PROFILE：优先实时板框，无 PROFILE 时自动回退 GKO；GKO：使用 gko 层副本并统一改为 r10。"
+            outline_lbl.setToolTip(outline_tip)
+            self.outline_control = SegmentedControl((("PROFILE", "profile"), ("GKO", "gko")), self)
+            self.outline_control.setToolTip(outline_tip)
+            self.outline_control.changed.connect(self._on_outline_source_changed)
+            outline_row.addWidget(outline_lbl, 0, Qt.AlignVCenter)
+            outline_row.addStretch(1)
+            outline_row.addWidget(self.outline_control, 0, Qt.AlignVCenter)
+            root.addLayout(outline_row)
         root.addWidget(self._build_frame_card())
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
@@ -117,6 +133,15 @@ class _MakedwgPanels:
     def _refresh_frame_summary(self) -> None:
         if getattr(self.frame_toggle, "_sub", None) is not None:
             self.frame_toggle._sub.setText(self._frame_summary_text())
+
+    def _on_outline_source_changed(self, source: str) -> None:
+        if self._busy or self._blocked or source == self._options.outline_source:
+            return
+        self._options = replace(self._options, outline_source=source)
+        self._clear_validation()
+        self._update_layout_summary()
+        self._update_export_hint()
+        self._save_progress()
 
     def _on_frame_toggled(self, checked: bool) -> None:
         self._frame_config = replace(self._frame_config, enabled=bool(checked))
@@ -232,5 +257,7 @@ class _MakedwgPanels:
             repolish(self.btn_ok)
         if hasattr(self, "btn_export_dwg"):
             repolish(self.btn_export_dwg)
+        if getattr(self, "outline_control", None) is not None:
+            self.outline_control.update()
         if hasattr(self, "dir_card") and self.dir_card.auto_sort_switch is not None:
             self.dir_card.auto_sort_switch.update()

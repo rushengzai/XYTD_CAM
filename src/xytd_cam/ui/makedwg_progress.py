@@ -43,6 +43,8 @@ class _MakedwgProgress:
         if not self._options.show_labels:
             generated = replace(generated, show_labels=False, label_height_mm=self._options.label_height_mm,
                                 label_gap_mm=self._options.label_gap_mm)
+        if generated.outline_source != self._options.outline_source:
+            raise ValueError("外形已变，请重新生成")
         if generated != self._options:
             raise ValueError("排版已变，请重新生成")
         current = resolve_units([l for l in self._layers if l.name in self._selected], self._rules, self._overrides)
@@ -54,7 +56,8 @@ class _MakedwgProgress:
         changed = self._generated_layer and self._generated_from != self._selected
         hint = "选层已变，仍导出现有图" if changed else "可先微调画布"
         if self._generated_layer and self._generated_options != self._options:
-            hint = "排版已变，仍导出现有图"
+            hint = ("外形已变，仍导出现有图" if self._generated_options.outline_source != self._options.outline_source
+                    else "排版已变，仍导出现有图")
         if self._units and self._generated_layer:
             try:
                 hint = "导出时添加名称" if self._export_labels() else "可先微调画布"
@@ -143,6 +146,8 @@ class _MakedwgProgress:
         self._labels = saved.labels if saved else ()
         self._bom = saved.bom if saved and variant == "smt" else None
         self._frame_config = saved.frame_config if saved else load_makedwg_frame_config(variant)
+        if getattr(self, "outline_control", None) is not None:
+            self.outline_control.setCurrentData(self._options.outline_source, animate=False, emit_signal=False)
         self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
         self._refresh_frame_summary()

@@ -271,7 +271,83 @@ class _SmokeDrawingPreview:
                 self.assertFalse(dlg.grab().isNull())
                 self.assertNotEqual(dlg.btn_preview.property("variant"), "ghost")
                 self.assertGreaterEqual(dlg.export_hint.width(), dlg.export_hint.sizeHint().width())
-                for control in (dlg.status_label, dlg.btn_restart, dlg.btn_ok, dlg.btn_export_dwg, dlg.btn_preview):
+                for control in (
+                    dlg.status_label, dlg.btn_restart, dlg.btn_ok, dlg.btn_export_dwg,
+                    dlg.btn_preview, dlg.outline_control,
+                ):
                     self.assertTrue(control.isVisible())
                     self.assertGreaterEqual(control.width(), control.sizeHint().width())
                 dlg.close()
+
+    def test_makedwg_outline_source_switch_preview_resume_and_smt_isolation(self):
+        class _UnitsMockService(_PreviewMockService):
+            def run(self, request):
+                preview = self.preview_layout(request)
+                return replace(super().run(request), units=preview.units, labels=preview.labels)
+
+        service = mock.Mock(wraps=_UnitsMockService())
+        progress = {}
+        win = self._track(MakeDwgWindow(service, progress=progress))
+        self.assertIsNotNone(win.outline_control)
+        self.assertEqual(win.outline_control.currentData(), "profile")
+        self.assertIn("外形 PROFILE", win.layout_summary.text())
+
+        smt_service = _PreviewMockService(frame_variant="smt")
+        smt_win = self._track(MakeDwgSmtWindow(smt_service, progress={}))
+        self.assertIsNone(smt_win.outline_control)
+        self.assertNotIn("外形", smt_win.layout_summary.text())
+
+        win._toggle_layer("gtl")
+        win.outline_control.setCurrentData("gko", animate=False)
+        self.assertEqual(win._options.outline_source, "gko")
+        self.assertIn("外形 GKO", win.layout_summary.text())
+
+        def tune(dialog):
+            self.assertFalse(hasattr(dialog, "outline_control"))
+            self.assertEqual(dialog.preview_request.outline_source, "gko")
+            dialog.col_gap_spin.setValue(8.0)
+            dialog._on_apply()
+            dialog.wait_for_idle()
+            return dialog.result()
+
+        with patch.object(MakeDwgLayoutPreviewDialog, "show_modal", tune):
+            win.btn_preview.click()
+            self.assertTrue(win.wait_for_idle())
+        self.assertEqual(service.preview_layout.call_args.args[0].outline_source, "gko")
+        self.assertEqual(win._options.outline_source, "gko")
+        self.assertEqual(win.outline_control.currentData(), "gko")
+
+        win._on_confirm()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(service.run.call_args.args[0].outline_source, "gko")
+
+        # 生成后切换外形来源须拦截导出并提示重新生成
+        win.outline_control.setCurrentData("profile", animate=False)
+        self.assertIn("外形已变", win.export_hint.text())
+        win.dir_card.path_input.setText(self._export_state_dir.name)
+        win._on_export_dwg()
+        service.export_dwg.assert_not_called()
+        self.assertIn("外形已变", win.validation_banner.label.text())
+
+        # 切回 GKO 后恢复当前任务进度，但不跨任务/新 Step 持久化记忆
+        win.outline_control.setCurrentData("gko", animate=False)
+        win.step_combo.setCurrentText("set")
+        self.assertEqual(win._options.outline_source, "profile")
+        self.assertEqual(win.outline_control.currentData(), "profile")
+        win.step_combo.setCurrentText("edit")
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win._options.outline_source, "gko")
+        self.assertEqual(win.outline_control.currentData(), "gko")
+
+        win.close()
+        ctx = replace(service.load_context(), layers=service.load_context().layers + (LayerMeta("edit-dwg"),))
+        resumed = self._track(MakeDwgWindow(service, ctx, progress=progress))
+        self.assertEqual(resumed._options.outline_source, "gko")
+        self.assertEqual(resumed.outline_control.currentData(), "gko")
+        resumed.btn_restart.click()
+        self.assertEqual(resumed._options.outline_source, "profile")
+        self.assertEqual(resumed.outline_control.currentData(), "profile")
+
+        fresh = self._track(MakeDwgWindow(service, replace(ctx, job="OTHER-JOB"), progress={}))
+        self.assertEqual(fresh._options.outline_source, "profile")
+        self.assertEqual(fresh.outline_control.currentData(), "profile")

@@ -108,6 +108,7 @@ MakeDwgRequest = _record("MakeDwgRequest",
     ("bom", "Optional[SmtBom]", None),
     ("rules", "Optional[MakeDwgRules]", None), ("overrides", "Tuple[MakeDwgOverride, ...]", ()),
     ("show_labels", bool, True), ("label_height_mm", float, 0.0), ("label_gap_mm", float, 0.0),
+    ("outline_source", str, "profile"),
 )
 MakeDwgResult = _record("MakeDwgResult",
     ("ok", bool), ("output_layer", str, ""), ("processed_layers", "Tuple[str, ...]", ()), _MESSAGE,

@@ -25,6 +25,16 @@ from .makedwg_groups import (
 )
 
 AUTO_LABEL_HEIGHT_SCALE = 1.5
+OUTLINE_SOURCES = ("profile", "gko")
+
+
+def resolve_outline_source(request: MakeDwgRequest) -> str:
+    source = getattr(request, "outline_source", "profile")
+    if not isinstance(source, str) or source not in OUTLINE_SOURCES:
+        raise ValueError("外形来源仅支持 profile 或 gko。")
+    if getattr(request, "frame_variant", "dwg") == "smt" and source != "profile":
+        raise ValueError("贴片图不支持切换外形来源。")
+    return source
 
 
 def group_layers_for_makedwg(layers: Sequence[LayerMeta]) -> _Groups:

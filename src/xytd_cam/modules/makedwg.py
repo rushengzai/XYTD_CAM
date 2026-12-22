@@ -26,7 +26,7 @@ from xytd_cam.core.makedwg_layout import (
     GAP_MM, GROUP_GAP_MM, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, SMT_FIXED_LAYERS,
     _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
-    smt_cell_groups, sort_layers_for_makedwg, drawing_plan, clip_smt_outside,
+    smt_cell_groups, sort_layers_for_makedwg, drawing_plan, clip_smt_outside, resolve_outline_source,
 )
 from xytd_cam.core.makedwg_rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, drawing_digest
@@ -136,6 +136,7 @@ class MakeDwgService(_MakedwgDrawing):
         job, step = request.job, request.step
         try:
             variant = validate_frame_variant(getattr(request, "frame_variant", "dwg"))
+            outline_source = resolve_outline_source(request)
             col_gap, row_gap, cols, angle = _layout_options(request)
             config = _frame_config(request)
             names = tuple(dict.fromkeys(request.selected_layers))
@@ -162,7 +163,7 @@ class MakeDwgService(_MakedwgDrawing):
                 if any(name not in layers for name in ("gko", *names)):
                     raise ValueError("图层缺失，请刷新后再试。")
             base = f"{job}/{step}"
-            length = _profile_length(self._client, base)
+            length = 0.0 if outline_source == "gko" else _profile_length(self._client, base)
             bounds = (_limits(self._client.do_info(f"-t step -e {base} -d PROF_LIMITS", units="mm"),
                               "gPROF_LIMITS") if length else self._bounds(base, "gko"))
             x0, x1, y0, y1 = bounds
@@ -290,6 +291,7 @@ class MakeDwgService(_MakedwgDrawing):
         frame_applied, frame_scale = False, 0.0
         drawing = ()
         try:
+            outline_source = resolve_outline_source(request)
             options = _layout_options(request)
             config = _frame_config(request)
             if variant == "smt":
@@ -342,7 +344,7 @@ class MakeDwgService(_MakedwgDrawing):
             self._publisher.verify_editor(request)
             with client.working_units("mm", cleanup_errors):
                 self._publisher.clear()
-                has_profile = _profile_length(client, f"{request.job}/{request.step}") > 0
+                has_profile = False if outline_source == "gko" else _profile_length(client, f"{request.job}/{request.step}") > 0
                 self._publisher.verify_editor(request)
                 self._publisher.create(draft)
                 scratch.append(draft)

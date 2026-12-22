@@ -207,7 +207,7 @@ class _PreviewMockService:
 
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
         from dataclasses import replace
-        from xytd_cam.core.makedwg_layout import build_layout_preview, clip_smt_outside
+        from xytd_cam.core.makedwg_layout import build_layout_preview, clip_smt_outside, resolve_outline_source
         from xytd_cam.core.makedwg_rules import resolve_units
 
         names = tuple(dict.fromkeys(request.selected_layers))
@@ -238,6 +238,7 @@ class _PreviewMockService:
             request.frame_config is None or request.frame_config.enabled
         )
         try:
+            outline_source = resolve_outline_source(request)
             units = ()
             if request.rules is not None and variant == "dwg":
                 units = resolve_units([layers[name] for name in names], request.rules, request.overrides)
@@ -251,7 +252,7 @@ class _PreviewMockService:
                 max_cols=request.max_cols, rotation_deg=angle, outline_size=outline,
                 add_frame=frame_enabled, frame_config=request.frame_config,
                 variant=variant, bom=request.bom,
-            ), message="离线模拟尺寸", mirror_mode=request.mirror_mode,
+            ), message=f"离线模拟尺寸（{outline_source.upper()}）", mirror_mode=request.mirror_mode,
                 outline_segments=((0.0, 0.0, 0.8, 0.0), (0.8, 0.0, 0.8, 0.25),
                                   (0.8, 0.25, 1.0, 0.25), (1.0, 0.25, 1.0, 1.0),
                                   (1.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.0, 0.0)))

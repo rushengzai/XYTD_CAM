@@ -285,6 +285,26 @@ class _DrawingPreviewCases:
         self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))
         self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info", "features"})
 
+    def test_gko_preview_skips_profile_and_reuses_selected_gko_bounds(self):
+        self.cam.profile_length = 280
+        request = MakeDwgRequest("JobX", "edit", ("a", "gko"), False, outline_source="gko")
+        result = self.service.preview_layout(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("GKO 轮廓示意", result.message)
+        self.assertTrue(result.outline_segments)
+        self.assertEqual((result.outline_width, result.outline_height), (100, 40))
+        info = self.cam.params("info")
+        self.assertFalse(any("PROF_LENGTH" in args or "PROF_LIMITS" in args for args, _ in info))
+        self.assertEqual(info.count(("-t layer -e JobX/edit/gko -d LIMITS", "mm")), 1)
+        self.assertEqual(self.cam.params("features"), [("-t layer -e JobX/edit/gko -d FEATURES", "mm")])
+        self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info", "features"})
+
+        self.cam.contents["gko"] = []
+        result = self.service.preview_layout(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("GKO 外接矩形", result.message)
+        self.assertFalse(result.outline_segments)
+
     def test_preview_only_uses_saved_profile_with_matching_extents_and_length(self):
         self.cam.profile_length = 280
         path = self.scratch / "profile"
