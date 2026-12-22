@@ -173,6 +173,18 @@ class _PreviewLineCheckService:
                 size_mm="0.178",
                 span_mm="0.178",
             ),
+            min_pth2c="0.195",
+            pth2c_place=LineCheckPlace(
+                "PTH to Copper",
+                "gtl",
+                "5.1280",
+                "11.4020",
+                1,
+                job="2P43217A0",
+                step=request.step,
+                size_mm="0.195100000",
+                span_mm="0.195100000",
+            ),
         )
 
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:

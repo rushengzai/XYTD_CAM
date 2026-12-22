@@ -17,12 +17,11 @@ else:
 
 
 class _LineMeasurementCases:
-    def _annular_viewer(self, rows, *, fail=None):
-        """按当前严重度和序号生成孔环快照，行内尺寸单位为微米。"""
+    def _annular_viewer(self, rows, *, fail=None, key="pth_ar", screen="PTH (Comp) Annular ring"):
+        """按当前严重度和序号生成附加分类快照，行内尺寸单位为微米。"""
         original = self.genesis.reply
         red = [r for r in rows if r.endswith(" R")]
-        screen = "PTH (Comp) Annular ring"
-        self.genesis.categories["pth_ar"] = (screen, len(red), "")
+        self.genesis.categories[key] = (screen, len(red), "")
         visible = rows
 
         def reply(command, params):
@@ -37,11 +36,11 @@ class _LineMeasurementCases:
             elif command == "chklist_res_set_severity":
                 visible = red if params["severity"] == "3" else rows
             elif command == "chklist_res_snapshot":
-                self.assertEqual(self.genesis.selected_key, "pth_ar")
+                self.assertEqual(self.genesis.selected_key, key)
                 self.assertEqual(self.genesis.units, "mm")
                 stem = Path(params["dir_path"])
                 row = visible[self.genesis.goto_index - 1]
-                (stem / (stem.name + ".txt")).write_text(f"{CHECKLIST} 1 {CHECKLIST} pth_ar {row} 200")
+                (stem / (stem.name + ".txt")).write_text(f"{CHECKLIST} 1 {CHECKLIST} {key} {row} 200")
             return status
 
         return patch.object(self.genesis, "reply", side_effect=reply)

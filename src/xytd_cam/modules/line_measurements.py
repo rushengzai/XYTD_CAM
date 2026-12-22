@@ -42,6 +42,7 @@ SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
 )
 WIDTH_CATEGORY_KEY: Tuple[str, str] = ("conductor_width", "Conductor width")
 ANNULAR_CATEGORY_KEY: Tuple[str, str] = ("pth_ar", "PTH (Comp) Annular ring")
+PTH2C_CATEGORY_KEY: Tuple[str, str] = ("pth2c", "PTH to Copper")
 _MAX_MEASURES = 128
 # 结果快照/分类清单的落盘目录（Genesis 现场可写目录）
 
@@ -82,11 +83,19 @@ def _location(item):
     return item.layer, item.x, item.y, item.value
 
 
-def annular_category(text: str) -> Tuple[str, str, int]:
+def catalog_category(text: str, category_key: str) -> Tuple[str, str, int]:
     for key, screen, total in parse_category_catalog(text):
-        if key == ANNULAR_CATEGORY_KEY[0] and total > 0:
+        if key == category_key and total > 0:
             return key, screen, total
     return "", "", 0
+
+
+def annular_category(text: str) -> Tuple[str, str, int]:
+    return catalog_category(text, ANNULAR_CATEGORY_KEY[0])
+
+
+def pth2c_category(text: str) -> Tuple[str, str, int]:
+    return catalog_category(text, PTH2C_CATEGORY_KEY[0])
 
 
 def result_categories(text: str) -> Tuple[List[Tuple[str, str, int]], Tuple[str, str, int]]:

@@ -169,13 +169,12 @@ class LineFinding:
 
 def line_check_level(states: Tuple[str, ...]) -> str:
     """原稿和单只线检共用的状态优先级。未知状态保守提示复核。"""
-    if {"制程异常", "网络短路", "检查不完整"}.intersection(states):
+    filtered = tuple(state for state in states if state != "同网提示")
+    if {"制程异常", "网络短路", "检查不完整"}.intersection(filtered):
         return "danger"
-    if "待复核" in states:
+    if "待复核" in filtered:
         return "warn"
-    if "同网提示" in states:
-        return "info"
-    return "success" if states == ("检查通过",) else "warn"
+    return "success" if filtered == ("检查通过",) else "warn"
 
 
 LineCheckResult = _record("LineCheckResult",
@@ -189,6 +188,8 @@ LineCheckResult = _record("LineCheckResult",
     ("findings", "Tuple[LineFinding, ...]", ()), ("states", "Tuple[str, ...]", ()),
     ("min_annular", str, ""), ("min_annular_count", int, 0),
     ("annular_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
+    ("min_pth2c", str, ""),
+    ("pth2c_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
 )
 LineCheckLocateRequest = _record("LineCheckLocateRequest",
     ("kind", str), ("place", LineCheckPlace, field(default_factory=LineCheckPlace)), ("index", int, 1),

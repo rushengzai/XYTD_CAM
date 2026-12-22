@@ -267,6 +267,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             has_native = (
                 any(f.place.ready and f.place.index > 0 for f in result.findings)
                 or (result.annular_place.ready and result.annular_place.index > 0)
+                or (result.pth2c_place.ready and result.pth2c_place.index > 0)
             )
             self._cached_results_target = (request.job, result.step or step) if has_native else None
             self._render_result(result)
@@ -291,8 +292,12 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             "spacing": result.spacing_place,
             "width": result.width_place,
             "annular": result.annular_place,
+            "pth2c": result.pth2c_place,
         }.get(kind, result.spacing_place)
-        label = {"spacing": "最小线距", "width": "最小线宽", "annular": "最小孔环尺寸"}.get(kind, "最小线距")
+        label = {
+            "spacing": "最小线距", "width": "最小线宽",
+            "annular": "最小孔环尺寸", "pth2c": "PTH to Copper",
+        }.get(kind, "最小线距")
         if item:
             place, label = item.place, _KINDS[item.kind]
         if not place.ready:

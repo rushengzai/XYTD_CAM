@@ -150,9 +150,16 @@ class _SmokeLineCheck:
         self.assertEqual(dlg.alert_banner.level, "danger")
         self.assertIn("待复核", dlg.alert_label.text())
         self.assertIn("未建立 Profile", dlg.alert_label.text())
-        self.assertEqual(len(dlg._category_rows), 5)
+        self.assertEqual(len(dlg._category_rows), 6)
         minimum, count, locate = dlg._category_rows["p2p"]
         self.assertEqual((minimum.text(), count.text()), ("0.085", "2 处"))
+        pth_min, pth_cnt, pth_loc = dlg._category_rows["pth2c"]
+        self.assertEqual((pth_min.text(), pth_cnt.text()), ("0.1951", "—"))
+        self.assertTrue(pth_loc.isEnabled())
+        pth_loc.click()
+        self.assertTrue(dlg.wait_for_idle())
+        pth_req = service.locate.call_args.args[0]
+        self.assertEqual((pth_req.kind, pth_req.place.size_mm), ("pth2c", "0.195100000"))
         locate.click()
         self.assertTrue(dlg.wait_for_idle())
         request = service.locate.call_args.args[0]

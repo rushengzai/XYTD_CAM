@@ -125,8 +125,8 @@ class SpacingTests(unittest.TestCase):
                     original = layer.copper
                     run.calculate([])
                     report = run.result({}, "0.254")
-                    self.assertEqual(report.states, ("检查通过", "同网提示"))
-                    self.assertEqual(report.warning_level, "info")
+                    self.assertEqual(report.states, ("检查通过",))
+                    self.assertEqual(report.warning_level, "success")
                     self.assertEqual([f.kind for f in report.findings], ["same_limit"])
                     place = report.findings[0].place
                     self.assertAlmostEqual(float(place.size_mm), .03)

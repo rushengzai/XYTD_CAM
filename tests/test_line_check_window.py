@@ -75,24 +75,26 @@ class LineCheckOwnershipTests(unittest.TestCase):
         dlg.close()
         self.service.close_results.assert_not_called()
 
-    def test_same_net_limit_renders_as_info_hint_without_process_error(self):
+    def test_same_net_limit_does_not_alert_banner_but_keeps_dropdown_finding(self):
         place = LineCheckPlace("l2l", "gtl", "1.2000", "3.4000", job="job", step="edit", size_mm="0.018300000")
         self.service.run.return_value = LineCheckResult(
             True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
             spacing_place=LineCheckPlace("c2c", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.120"),
             width_place=LineCheckPlace("r8", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.200"),
             findings=(LineFinding("same_limit", "l2l", place, "自主几何"),),
-            states=("检查通过", "同网提示"),
-            warning_banner="检查通过 · 同网提示",
-            warning_level="info",
+            states=("检查通过",),
+            warning_banner="检查通过",
+            warning_level="success",
         )
         dlg = LineCheckWindow(self.service, self.ctx)
         dlg._on_run()
         self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._alert_level, "info")
-        self.assertIn("检查通过 · 同网提示", dlg._alert_text)
-        self.assertIn("同网提示 1 处", dlg._alert_text)
+        self.assertEqual(dlg._alert_level, "success")
+        self.assertEqual(dlg._alert_text, "检查通过")
+        self.assertNotIn("同网提示", dlg._alert_text)
+        self.assertNotIn("低于 0.040", dlg._alert_text)
         self.assertIn("same_limit", dlg._groups)
+        self.assertGreaterEqual(dlg._kind_combo.findData("same_limit"), 0)
         dlg.close()
 
     def test_banner_matches_backend_levels_after_rpc_and_preserves_legacy_results(self):
@@ -103,7 +105,7 @@ class LineCheckOwnershipTests(unittest.TestCase):
         dlg = LineCheckWindow(self.service, self.ctx)
         self.addCleanup(dlg.close)
         for kinds, empty, expected in (
-            ((), False, "success"), ((), True, "danger"), (("same_limit",), False, "info"),
+            ((), False, "success"), ((), True, "danger"), (("same_limit",), False, "success"),
             (("review", "same_limit"), False, "warn"), (("short", "same_limit"), False, "danger"),
             (("review", "same_limit"), True, "danger"),
         ):
@@ -168,3 +170,33 @@ class LineCheckOwnershipTests(unittest.TestCase):
         with patch.object(dlg.btn_copy, "copy") as copy_mock:
             dlg._on_copy()
         self.assertNotIn("最小孔环尺寸", copy_mock.call_args[0][0])
+
+    def test_pth2c_row_renders_locates_copies_and_releases_native_results(self):
+        pth2c = LineCheckPlace(
+            "PTH to Copper", "gtl", "5.1280", "11.4020", 1,
+            job="job", step="edit", size_mm="0.195100000",
+        )
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
+            states=("检查通过",), warning_banner="检查通过", warning_level="success",
+            min_pth2c="0.195", pth2c_place=pth2c,
+        )
+        dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        minimum, count, locate = dlg._category_rows["pth2c"]
+        self.assertEqual((minimum.text(), count.text()), ("0.1951", "—"))
+        self.assertEqual(count.property("badge"), "")
+        self.assertTrue(locate.isEnabled())
+        with patch.object(dlg.btn_copy, "copy") as copy_mock:
+            dlg._on_copy()
+        copied = copy_mock.call_args[0][0]
+        self.assertIn("PTH to Copper 0.195 mm", copied)
+        self.assertIn("PTH to Copper  0.1951 mm", copied)
+        locate.click()
+        self.assertTrue(dlg.wait_for_idle())
+        req = self.service.locate.call_args[0][0]
+        self.assertEqual((req.kind, req.place), ("pth2c", pth2c))
+        dlg.close()
+        self.service.close_results.assert_called_once_with("job", "edit")

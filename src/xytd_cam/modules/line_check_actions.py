@@ -16,9 +16,10 @@ from xytd_cam.ui.contracts import (
     line_check_level, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult,
 )
 from .line_measurements import (
-    build_params, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF, EXPANDED_SPACING_UM,
-    _feature_records, line_layers, _location, logger, _MAX_MEASURES, result_categories,
-    ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS, symbol_size_mil,
+    build_params, catalog_category, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF,
+    EXPANDED_SPACING_UM, _feature_records, line_layers, _location, logger, _MAX_MEASURES,
+    result_categories, ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY, SPACING_CATEGORY_KEYS,
+    symbol_size_mil,
 )
 
 
@@ -62,7 +63,10 @@ class _LineCheckActions:
         place = request.place
         com = self._client.checked_com
         with self._vof_scope():
-            categories = (ANNULAR_CATEGORY_KEY,) if request.kind == "annular" else SPACING_CATEGORY_KEYS
+            categories = {
+                "annular": (ANNULAR_CATEGORY_KEY,),
+                "pth2c": (PTH2C_CATEGORY_KEY,),
+            }.get(request.kind, SPACING_CATEGORY_KEYS)
             target = next(((k, s) for k, s in categories if place.category in (k, s)), None)
             # 旧请求的 index 默认为 1，也可传 0 表示沿用位置序号。其余冲突不尝试原生跳转。
             if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
@@ -270,7 +274,10 @@ class _LineCheckActions:
             return invalid("尺寸格式或单位未确认")
         if not math.isfinite(microns) or microns < 0:
             return invalid("尺寸非有限值或为负数")
-        kind = "annular" if key == ANNULAR_CATEGORY_KEY[0] else "spacing"
+        kind = (
+            "annular" if key == ANNULAR_CATEGORY_KEY[0]
+            else ("pth2c" if key == PTH2C_CATEGORY_KEY[0] else "spacing")
+        )
         native = Finding(kind, key, layer, microns / 1000, x, y, source="Genesis", index=index)
         if known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G"):
             if (fields[8] == "R") != (_location(native) in known_red):
@@ -337,12 +344,15 @@ class _LineCheckActions:
             logger.exception("Genesis 检查表执行失败")
             check.errors.append(f"Genesis 检查失败：{exc}")
         finally:
-            stats["valid_snapshots"] = len(check.dfm) + len(check.annular)
+            stats["valid_snapshots"] = len(check.dfm) + len(check.annular) + len(check.pth2c)
             with timed(stats, "cleanup"):
-                keep_results = bool(check.dfm or check.annular)
+                keep_results = bool(check.dfm or check.annular or check.pth2c)
                 check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=keep_results))
         check.calculate(vias)
-        result = check.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY,)), threshold, _clip(raw))
+        result = check.result(
+            dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY)),
+            threshold, _clip(raw),
+        )
         if not result.findings and not check.boards.keys() & set(layers):
             return replace(result, ok=False)
         return result
@@ -390,3 +400,65 @@ class _LineCheckActions:
         except (OSError, RuntimeError, ValueError):
             logger.debug("最小孔环尺寸读取未完成", exc_info=True)
             check.notes.append("最小孔环尺寸读取未完成")
+        try:
+            self._read_pth2c(check, stamp, catalog)
+        except (OSError, RuntimeError, ValueError):
+            logger.debug("PTH to Copper 读取未完成", exc_info=True)
+            check.notes.append("PTH to Copper 读取未完成")
+
+    def _read_category_minima(self, check, stamp, catalog, category_key, label, target, tag, *, stop_on_first=False):
+        """按升序读取勾选层附加分类最小值。整档读完或越过最小值后才提交结果。"""
+        key, screen, total = catalog_category(catalog, category_key)
+        if not total:
+            return
+        bands = {name: counts for name, _, counts in _category_rows(catalog)}
+        red = bands[key][0]
+        selected = {name.casefold(): name for name in check.selected}
+        directory = self._probe_dir()
+        sequence = 0
+        with self._vof_scope():
+            for severity, count in (("3", red), ("0", total)):
+                if not count:
+                    continue
+                if not (self._set_severity(severity) and self._try_com(
+                        "chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)):
+                    raise RuntimeError(f"{label}分类或严重度选择失败")
+                minimum = math.inf
+                places = []
+                for index in range(1, min(count, _MAX_MEASURES) + 1):
+                    sequence += 1
+                    stem = directory / f"xytd_snap_{stamp}_{tag}_{sequence}"
+                    status = self._capture_measure(check.stats, stem, index)
+                    if status != "0":
+                        raise RuntimeError(f"{label}第 {index} 处跳转失败（{status}）")
+                    native = self._read_snapshot(stem, key, None, index, severity=severity)
+                    if native is None:
+                        raise ValueError(f"{label}第 {index} 处快照无效")
+                    layer = selected.get(native.layer.casefold())
+                    if not layer or native.value <= 0:
+                        continue
+                    if native.value > minimum + 1e-8:
+                        break
+                    minimum = min(minimum, native.value)
+                    places.append(replace(native, layer=layer))
+                    if stop_on_first:
+                        break
+                else:
+                    if count > _MAX_MEASURES:
+                        raise RuntimeError(f"{label}处数超过读取上限，未确认同值处数")
+                if places:
+                    target.extend(places)
+                    return
+
+    def _read_annular(self, check, stamp, catalog):
+        """按升序读取勾选层最小孔环及同值处数。整档读完或越过最小值后才提交结果。"""
+        self._read_category_minima(
+            check, stamp, catalog, ANNULAR_CATEGORY_KEY[0], "孔环", check.annular, "ann",
+        )
+
+    def _read_pth2c(self, check, stamp, catalog):
+        """按升序读取勾选层最小 PTH to Copper 异网孔到铜距离。"""
+        self._read_category_minima(
+            check, stamp, catalog, PTH2C_CATEGORY_KEY[0], "PTH to Copper", check.pth2c, "pth2c",
+            stop_on_first=True,
+        )

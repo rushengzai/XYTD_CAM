@@ -31,12 +31,13 @@ from xytd_cam.ui.contracts import (
 )
 
 from .line_measurements import (
-    ANNULAR_CATEGORY_KEY, annular_category,
+    ANNULAR_CATEGORY_KEY, annular_category, catalog_category,
     build_params, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, _disk_minimum, ERF,
     EXPANDED_SPACING_UM, _feature_position, _feature_records, _histogram, INCH_TO_MM, _LayerFeatures,
     line_layers, _locate_histogram_minimum, _location, logger, _MAX_MEASURES, _measurement_mm, MIL_TO_MM,
     mil_to_mm_text, min_width_from_features, min_width_place, PARAM_TEMPLATE, parse_features,
-    _parse_live_features, place_from_snapshot, RAW_TEXT_LIMIT, _record_kind, result_categories,
+    _parse_live_features, place_from_snapshot, PTH2C_CATEGORY_KEY, pth2c_category, RAW_TEXT_LIMIT,
+    _record_kind, result_categories,
     _scan_disk, _SIZE_FIELD, size_from_snapshot, SPACING_CATEGORY_KEYS, spacing_locate_half_span,
     _SYMBOL_FIELD, _SYMBOL_SIZE, symbol_size_mil, _trace_symbol, WIDTH_CATEGORY_KEY,
     width_locate_half_span,
@@ -134,7 +135,10 @@ class LineCheckService(_LineCheckActions, StepService):
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:
         """绑定结果所属 Step，隔离目标线路层并高亮测量位置。"""
         place = request.place
-        label = {"spacing": "最小线距", "width": "最小线宽", "annular": "最小孔环尺寸"}.get(request.kind, "")
+        label = {
+            "spacing": "最小线距", "width": "最小线宽",
+            "annular": "最小孔环尺寸", "pth2c": "PTH to Copper",
+        }.get(request.kind, "")
         if not label:
             return LineCheckLocateResult(False, f"未知的查看类型：{request.kind}")
         if not place.ready:
@@ -204,10 +208,10 @@ class LineCheckService(_LineCheckActions, StepService):
         try:
             offset = 0
             spacing_keys = dict(SPACING_CATEGORY_KEYS)
-            annular = key == ANNULAR_CATEGORY_KEY[0]
+            extra = key in (ANNULAR_CATEGORY_KEY[0], PTH2C_CATEGORY_KEY[0])
             for name, category, bands in _category_rows(self._category_catalog(stamp)):
                 if name == key:
-                    if annular:
+                    if extra:
                         screen = category
                     break
                 if key in spacing_keys and name in spacing_keys:
@@ -230,11 +234,11 @@ class LineCheckService(_LineCheckActions, StepService):
                 return (native.layer.casefold() == place.layer.casefold()
                         and round(native.x, 7) == round(x, 7) and round(native.y, 7) == round(y, 7)
                         and abs(native.value - size_mm) <= 3 * TOL
-                        and (annular or (native.value < LIMIT) == (size_mm < LIMIT)))
+                        and (extra or (native.value < LIMIT) == (size_mm < LIMIT)))
 
-            # 红档仅有未勾选层时，孔环位置记录的是全档内的实际序号。
+            # 红档仅有未勾选层时，孔环与孔到铜位置记录的是全档内的实际序号。
             first = self._severity_for(bands, place.index)
-            levels = ("3", "0") if annular and first == "3" and bands[0] < sum(bands) else (first,)
+            levels = ("3", "0") if extra and first == "3" and bands[0] < sum(bands) else (first,)
             for attempt, severity in enumerate(levels):
                 if not (self._set_severity(severity)
                         and self._try_com("chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)
@@ -327,47 +331,8 @@ class LineCheckService(_LineCheckActions, StepService):
             index += 1
         return True
 
-    def _read_annular(self, check, stamp, catalog):
-        """按升序读取勾选层最小孔环及同值处数。整档读完或越过最小值后才提交结果。"""
-        key, screen, total = annular_category(catalog)
-        if not total:
-            return
-        bands = {name: counts for name, _, counts in _category_rows(catalog)}
-        red = bands[key][0]
-        selected = {name.casefold(): name for name in check.selected}
-        directory = _resolve_probe_dir()
-        sequence = 0
-        with self._vof_scope():
-            for severity, count in (("3", red), ("0", total)):
-                if not count:
-                    continue
-                if not (self._set_severity(severity) and self._try_com(
-                        "chklist_res_sel_category", chklist=CHECKLIST, nact="1", category=screen)):
-                    raise RuntimeError("孔环分类或严重度选择失败")
-                minimum = math.inf
-                places = []
-                for index in range(1, min(count, _MAX_MEASURES) + 1):
-                    sequence += 1
-                    stem = directory / f"xytd_snap_{stamp}_ann_{sequence}"
-                    status = self._capture_measure(check.stats, stem, index)
-                    if status != "0":
-                        raise RuntimeError(f"孔环第 {index} 处跳转失败（{status}）")
-                    native = self._read_snapshot(stem, key, None, index, severity=severity)
-                    if native is None:
-                        raise ValueError(f"孔环第 {index} 处快照无效")
-                    layer = selected.get(native.layer.casefold())
-                    if not layer or native.value <= 0:
-                        continue
-                    if native.value > minimum + 1e-8:
-                        break
-                    minimum = min(minimum, native.value)
-                    places.append(replace(native, layer=layer))
-                else:
-                    if count > _MAX_MEASURES:
-                        raise RuntimeError("孔环处数超过读取上限，未确认同值处数")
-                if places:
-                    check.annular.extend(places)
-                    return
+    def _probe_dir(self) -> Path:
+        return _resolve_probe_dir()
 
     def _category_catalog(self, stamp: str) -> str:
         """用 `chklist_report_cat` 导出分类清单文本；失败返回空串。"""

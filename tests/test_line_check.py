@@ -117,16 +117,21 @@ class FeaturesPathTests(unittest.TestCase):
 class PlaceTests(unittest.TestCase):
     def test_annular_contract_round_trip_and_legacy_defaults(self):
         place = LineCheckPlace("PTH (Comp) Annular ring", "gtl", "1", "2", 3, "job", "edit", "0.030000000")
-        report = LineCheckResult(True, "edit", min_annular="0.030", min_annular_count=2, annular_place=place)
-        self.assertEqual(tuple(report.__dataclass_fields__)[-3:],
-                         ("min_annular", "min_annular_count", "annular_place"))
+        pth2c = LineCheckPlace("PTH to Copper", "gtl", "4", "5", 1, "job", "edit", "0.195100000")
+        report = LineCheckResult(
+            True, "edit", min_annular="0.030", min_annular_count=2, annular_place=place,
+            min_pth2c="0.195", pth2c_place=pth2c,
+        )
+        self.assertEqual(tuple(report.__dataclass_fields__)[-5:],
+                         ("min_annular", "min_annular_count", "annular_place", "min_pth2c", "pth2c_place"))
         payload = encode_value(report)
         self.assertEqual(decode_value(payload), report)
-        for name in ("min_annular", "min_annular_count", "annular_place"):
+        for name in ("min_annular", "min_annular_count", "annular_place", "min_pth2c", "pth2c_place"):
             del payload["fields"][name]
         legacy = decode_value(payload)
-        self.assertEqual((legacy.min_annular, legacy.min_annular_count, legacy.annular_place),
-                         ("", 0, LineCheckPlace()))
+        self.assertEqual((legacy.min_annular, legacy.min_annular_count, legacy.annular_place,
+                          legacy.min_pth2c, legacy.pth2c_place),
+                         ("", 0, LineCheckPlace(), "", LineCheckPlace()))
 
     def test_disk_minimum_with_late_symbol_table_and_invalid_first_point(self):
         text = ("L bad 0 1 1 0 P 0\nL 1 1 3 1 1 P 0\nL 5 5 7 5 0 P 0\n"
@@ -393,6 +398,50 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
         )
         self.assertTrue(any(f.place.size_mm == "0.095000000" for f in result.findings))
         self.assertIn("检查不完整", result.states)
+
+    def test_pth2c_reads_first_selected_minimum_falls_back_and_locates(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        request = LineCheckRequest("JobX", "edit", ("GTL",))
+        baseline = self.service.run(request)
+        self.assertEqual((baseline.min_pth2c, baseline.pth2c_place), ("", LineCheckPlace()))
+
+        with self._annular_viewer(
+            ["gbl 1 2 180 R", "gtl 3 4 195.1 R", "gtl 5 6 220 R"],
+            key="pth2c", screen="PTH to Copper",
+        ):
+            self.genesis.commands.clear()
+            result = self.service.run(request)
+            self.assertEqual(result.min_pth2c, "0.195")
+            self.assertEqual(result.pth2c_place, LineCheckPlace(
+                "PTH to Copper", "GTL", "3.0000000", "4.0000000", 2, "JobX", "edit",
+                "0.195100000", "0.0000000"))
+            self.assertEqual((result.states, result.warning_level), (baseline.states, baseline.warning_level))
+            self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "hide")
+            self.assertEqual(self._names().count("chklist_res_snapshot"), 2)
+            located = self.service.locate(LineCheckLocateRequest("pth2c", result.pth2c_place))
+            self.assertIn("DFM 原生箭标高亮PTH to Copper", located.message)
+
+        with self._annular_viewer(
+            ["gtl 7 8 235 Y", "gbl 2 3 150 R"],
+            key="pth2c", screen="PTH to Copper",
+        ):
+            self.genesis.commands.clear()
+            result = self.service.run(request)
+            self.assertEqual(result.min_pth2c, "0.235")
+            self.assertEqual(result.pth2c_place.index, 1)
+            located = self.service.locate(LineCheckLocateRequest("pth2c", result.pth2c_place))
+            self.assertIn("原生箭标高亮PTH to Copper", located.message)
+
+        with self._annular_viewer(
+            ["gbl 1 2 180 R", "gtl 3 4 195.1 R"],
+            key="pth2c", screen="PTH to Copper", fail="chklist_res_snapshot",
+        ):
+            self.genesis.commands.clear()
+            result = self.service.run(request)
+            self.assertIn("PTH to Copper 读取未完成", result.notes)
+            self.assertEqual((result.min_pth2c, result.pth2c_place), ("", LineCheckPlace()))
+            self.assertEqual((result.states, result.warning_level), (baseline.states, baseline.warning_level))
 
 
 if __name__ == "__main__":

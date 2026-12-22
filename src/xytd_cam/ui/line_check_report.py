@@ -13,7 +13,7 @@ from .tokens import COLORS, FONTS, RADII, SPACING
 
 _CATEGORIES = {
     "p2p": "Pad to Pad", "p2c": "Pad to Circuit", "c2c": "Circuit to Circuit",
-    "l2l": "Line to Line", "c2l": "Circuit to Line",
+    "l2l": "Line to Line", "c2l": "Circuit to Line", "pth2c": "PTH to Copper",
 }
 _KINDS = {
     "limit": "异网络超限", "same_limit": "同网细缝提示", "review": "待复核",
@@ -103,16 +103,26 @@ class _LineCheckReport:
                 previous = self._minima.get(key)
                 if not previous or float(item.place.size_mm) < float(previous.place.size_mm):
                     self._minima[key] = item
+        if result and (result.pth2c_place.size_mm or result.min_pth2c):
+            pth2c_place = result.pth2c_place
+            if not pth2c_place.size_mm and result.min_pth2c:
+                pth2c_place = replace(pth2c_place, size_mm=result.min_pth2c)
+            self._minima["pth2c"] = LineFinding("pth2c", "pth2c", pth2c_place, "Genesis")
         for key, (minimum, count, locate) in self._category_rows.items():
             item = self._minima.get(key)
-            minimum.setText(self._size_text(item.place.size_mm) if item else "—")
+            minimum.setText(self._size_text(item.place.size_mm) if item and item.place.size_mm else "—")
             minimum.setToolTip(self._finding_description(item) if item else "")
-            amount = counts.get(key, 0)
-            count.setText(f"{amount} 处" if amount or (result and result.states and "检查不完整" not in result.states) else "—")
-            count.setProperty("badge", "danger" if amount else "")
+            if key == "pth2c":
+                count.setText("—")
+                count.setProperty("badge", "")
+                locate.setEnabled(bool(result and result.pth2c_place.ready))
+            else:
+                amount = counts.get(key, 0)
+                count.setText(f"{amount} 处" if amount or (result and result.states and "检查不完整" not in result.states) else "—")
+                count.setProperty("badge", "danger" if amount else "")
+                locate.setEnabled(bool(item and item.place.ready))
             count.style().unpolish(count)
             count.style().polish(count)
-            locate.setEnabled(bool(item and item.place.ready))
         self._kind_combo.blockSignals(True)
         self._kind_combo.clear()
         for kind, title in _KINDS.items():
@@ -155,6 +165,9 @@ class _LineCheckReport:
         self._finding_text.setToolTip(text)
 
     def _locate_category(self, key: str) -> None:
+        if key == "pth2c":
+            self._on_locate("pth2c")
+            return
         self._locate_finding(self._minima.get(key))
 
     def _locate_finding(self, item: Optional[LineFinding]) -> None:
@@ -247,18 +260,16 @@ class _LineCheckReport:
 
         self._set_findings(result)
         if result.states:
-            states = result.states
+            states = tuple(s for s in result.states if s != "同网提示")
+            if not states:
+                states = ("检查通过",)
             if "short" in self._groups and "网络短路" not in states:
                 states = (*states, "网络短路")
             level = line_check_level(states)
             state = " · ".join(states)
-            limits = []
-            for kind, title in (("limit", "异网"), ("same_limit", "同网提示")):
-                amount = sum(item.count for item in self._groups.get(kind, ()))
-                if amount:
-                    limits.append(f"{title} {amount} 处")
-            if limits:
-                state += "   低于 0.040 mm  " + "、".join(limits)
+            amount = sum(item.count for item in self._groups.get("limit", ()))
+            if amount:
+                state += f"   低于 0.040 mm  异网 {amount} 处"
             messages = [n for n in result.notes if "Profile" in n]
             if "检查不完整" in result.states:
                 reason = next(iter(result.notes), result.warning_banner)
@@ -308,15 +319,22 @@ class _LineCheckReport:
         )
         if result.min_annular:
             text += f"，最小孔环尺寸 {result.min_annular} mm"
+        if result.min_pth2c:
+            text += f"，PTH to Copper {result.min_pth2c} mm"
         if result.states:
-            text += "\n" + " · ".join(result.states)
+            copied_states = tuple(s for s in result.states if s != "同网提示") or ("检查通过",)
+            text += "\n" + " · ".join(copied_states)
             for key, title in _CATEGORIES.items():
                 minimum, count, _ = self._category_rows[key]
-                text += f"\n{title}  {minimum.text()} mm，低于 0.040 mm  {count.text()}"
+                if key == "pth2c":
+                    text += f"\n{title}  {minimum.text()} mm"
+                else:
+                    text += f"\n{title}  {minimum.text()} mm，低于 0.040 mm  {count.text()}"
             text += "\n" + "\n".join(self._kind_combo.itemText(i) for i in range(self._kind_combo.count()))
             if result.notes:
                 text += "\n" + "\n".join(result.notes)
-        if result.spacing_place.ready or result.width_place.ready or result.annular_place.ready:
+        if (result.spacing_place.ready or result.width_place.ready
+                or result.annular_place.ready or result.pth2c_place.ready):
             text += "\n位置可在对应指标卡点「Genesis 定位」，在 Genesis 对应线路层显示"
         self.btn_copy.copy(text)
         self.status_label.setText("结果已复制到剪贴板")

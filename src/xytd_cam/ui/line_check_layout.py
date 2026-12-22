@@ -15,9 +15,9 @@ from .window_utils import CollapsibleReveal
 
 _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"
-    "主线距取异网络正常间距最小值，异网低于 0.040 mm 报制程异常；同网低于 0.040 mm 仅作低优先级提示不阻断放行。\n"
+    "主线距取异网络正常间距最小值，顶部横幅仅报异网低于 0.040 mm 等异常；同网细缝不再在横幅报错，仍可在下方明细下拉框查看定位。\n"
     "线宽按有效走线的实际铜宽统计，不设下限。网格铜和铜面颈缩不计入主线宽。\n"
-    "最小孔环尺寸取 PTH (Comp) Annular ring 分类最小值（mm），供核对孔环。\n"
+    "最小孔环尺寸取 PTH (Comp) Annular ring 分类最小值（mm）；异网络间距表附带 PTH to Copper 异网孔到铜最小值（mm），均仅作展示与定位、不触发红灯报错。\n"
     "明细可逐处查看来源与坐标，并在 Genesis 中定位。"
 )
 _LAYER_TOOLTIP = "按矩阵识别板内信号层与混合层，线宽和线距均只统计勾选层。"

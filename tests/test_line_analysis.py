@@ -45,13 +45,33 @@ class LineAnalysisTests(unittest.TestCase):
         self.assertEqual((report.findings, report.states, report.warning_level, report.notes),
                          (baseline.findings, baseline.states, baseline.warning_level, baseline.notes))
 
+    def test_pth2c_minimum_uses_only_finite_positive_places_and_preserves_states(self):
+        from xytd_cam.modules.line_measurements import PTH2C_CATEGORY_KEY
+
+        run = inspection(pairs(.05))
+        baseline = result(run)
+        run.pth2c = [
+            Finding("pth2c", "pth2c", "t", 0, 1, 2, index=1),
+            Finding("pth2c", "pth2c", "t", -0.1, 1, 2, index=2),
+            Finding("pth2c", "pth2c", "t", float("nan"), 1, 2, index=3),
+            Finding("pth2c", "pth2c", "t", 0.1951, 3, 4, index=4),
+            Finding("pth2c", "pth2c", "t", 0.2500, 5, 6, index=5),
+        ]
+        report = run.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY)), "0.254")
+        self.assertEqual(report.min_pth2c, "0.195")
+        self.assertEqual(report.pth2c_place, LineCheckPlace(
+            "PTH to Copper", "t", "3.0000000", "4.0000000", 4, "job", "edit", "0.195100000", "0.0000000"))
+        self.assertIn("PTH to Copper 0.195 mm", report.message)
+        self.assertEqual((report.findings, report.states, report.warning_level, report.notes),
+                         (baseline.findings, baseline.states, baseline.warning_level, baseline.notes))
+
     def test_warning_level_matches_final_states_including_empty_and_mixed_results(self):
         cases = (
             ((), False, ("检查通过",), "success"),
             ((), True, ("检查不完整",), "danger"),
-            (("same_limit",), False, ("检查通过", "同网提示"), "info"),
-            (("review", "same_limit"), False, ("待复核", "同网提示"), "warn"),
-            (("review", "same_limit"), True, ("待复核", "检查不完整", "同网提示"), "danger"),
+            (("same_limit",), False, ("检查通过",), "success"),
+            (("review", "same_limit"), False, ("待复核",), "warn"),
+            (("review", "same_limit"), True, ("待复核", "检查不完整"), "danger"),
             (("short", "review"), False, ("制程异常", "网络短路", "待复核"), "danger"),
         )
         for kinds, empty, states, level in cases:
@@ -161,8 +181,8 @@ class LineAnalysisTests(unittest.TestCase):
                 if split:
                     rows += [line(.18, y, 1.4, y) for y in (.09, .18)]
                 report = result(inspection("\n".join(rows)))
-                self.assertEqual(report.states, ("检查通过", "同网提示"))
-                self.assertEqual(report.warning_level, "info")
+                self.assertEqual(report.states, ("检查通过",))
+                self.assertEqual(report.warning_level, "success")
                 self.assertEqual((report.min_width_count, report.no_trace_layers), (2, ()))
                 self.assertEqual((report.min_spacing, report.min_spacing_count), ("", 0))
                 self.assertEqual([(f.kind, f.place.size_mm) for f in report.findings],
@@ -175,8 +195,8 @@ class LineAnalysisTests(unittest.TestCase):
         run.findings.extend([Finding("same", "l2l", "t", .02, 4, 5),
                              Finding("width", "r0.1", "t", .00254, 6, 7)])
         report = result(run)
-        self.assertEqual(report.states, ("检查通过", "同网提示"))
-        self.assertEqual(report.warning_level, "info")
+        self.assertEqual(report.states, ("检查通过",))
+        self.assertEqual(report.warning_level, "success")
         self.assertEqual(report.min_spacing, "0.100")
         self.assertEqual(report.min_width, "0.003")
         self.assertIn("same_limit", {f.kind for f in report.findings})

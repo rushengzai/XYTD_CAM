@@ -134,6 +134,7 @@ class Inspection:
     no_profile: bool = False
     network_uncertain: bool = False
     annular: list = field(default_factory=list)
+    pth2c: list = field(default_factory=list)
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -450,8 +451,6 @@ class Inspection:
             states.append("检查不完整")
         if not states:
             states.append("检查通过")
-        if "same_limit" in kinds:
-            states.append("同网提示")
 
         def _summarize_places(places):
             if not places:
@@ -465,6 +464,8 @@ class Inspection:
         width, wc, wp = _summarize_places([f.place for f in findings if f.kind == "width"])
         valid = (f for f in self.annular if finite(f) and f.value > 0)
         annular, ac, ap = _summarize_places([place_of(f) for f in sorted(valid, key=order)])
+        valid_pth2c = (f for f in self.pth2c if finite(f) and f.value > 0)
+        pth2c, _, pp = _summarize_places([place_of(f) for f in sorted(valid_pth2c, key=order)])
         final_states = tuple(states)
         banner = " · ".join(final_states)
         if self.empty:
@@ -473,6 +474,8 @@ class Inspection:
         message = [f"{self.step}：{banner}", f"最小线宽 {width or '—'} mm，正常最小线距 {spacing or '—'} mm"]
         if annular:
             message.append(f"最小孔环尺寸 {annular} mm")
+        if pth2c:
+            message.append(f"PTH to Copper {pth2c} mm")
         if raw:
             message.append(f"Genesis 回显：{raw}")
         message.extend(notes)
@@ -483,4 +486,5 @@ class Inspection:
                                spacing_place=sp, width_place=wp, empty_layers=tuple(self.empty), no_trace_layers=no_trace,
                                spacing_threshold_mm=threshold, warning_banner=banner,
                                warning_level=line_check_level(final_states), findings=tuple(findings), states=final_states,
-                               min_annular=annular, min_annular_count=ac, annular_place=ap)
+                               min_annular=annular, min_annular_count=ac, annular_place=ap,
+                               min_pth2c=pth2c, pth2c_place=pp)
