@@ -383,6 +383,44 @@ class OriginWindowTests(unittest.TestCase):
         self.assertEqual(window.destination.text(), "PCS")
         self.assertFalse(window.btn_ok.isEnabled())
 
+    def test_copy_warns_only_for_verified_differences_and_blocks_retry(self):
+        from xytd_cam.core.rpc_codec import decode_value, encode_value
+        detail = "PCS/1-1-.txt 图元数量变化，预期 2，实际 1。"
+        warning = OriginResult(False, "单片 PCS 已创建，数据校验存在差异，未自动打开。\n" + detail,
+                               issues=(detail,))
+        for result, level in ((warning, "warn"), (OriginResult(False, "单片创建未确认"), "danger")):
+            with self.subTest(level=level):
+                self.service.run.return_value = decode_value(encode_value(result))
+                window = self.window("copy_edit")
+                self.click(window)
+                self.assertEqual(window.banner.level, level)
+                self.assertEqual(window.banner.label.text(), result.message)
+                self.assertFalse(window.btn_ok.isEnabled())
+                if result.issues:
+                    self.assertIn("勿重复创建", window.status_label.text())
+
+    def test_copy_long_coordinate_warning_fits_narrow_window(self):
+        detail = ("PCS/1-1-1-1-1-1-1-1-1-1-1-1-1-.txt 图元 102465 (L) 无法一一匹配，"
+                  "坐标项 4 预期 -1135.000000000，最近候选 -1135.001000000，"
+                  "最大偏差 0.001000000 mm，容差 0.0001 mm。")
+        self.service.run.return_value = OriginResult(
+            False, "单片 PCS 已创建，数据校验存在差异，未自动打开。\n" + detail, issues=(detail,))
+        for theme in ("light", "dark"):
+            with self.subTest(theme=theme):
+                window = self.window("copy_edit")
+                window.setStyleSheet(build_app_stylesheet(theme=theme))
+                window.resize(window.minimumWidth(), window.height())
+                window.show()
+                self.app.processEvents()
+                self.click(window)
+                self.app.processEvents()
+                label = window.banner.label
+                self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+                window.btn_refresh.click()
+                self.assertTrue(window.wait_for_idle())
+                self.assertEqual(window.banner.minimumHeight(), 0)
+                window.close()
+
     def test_selective_delete(self):
         window = self.window("delete_plus_layers")
         self.assertEqual(window._request().layers, ("top+++", "bot+++"))

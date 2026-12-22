@@ -55,7 +55,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 原稿处理 | **全选 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.0`** | 优先匹配原稿 Step，按勾选层的实时铜面检查有效线宽与线距，与单片检查共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.0`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **创建单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **创建单片** | `copy_edit` | **`V1.0`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单片处理 | **生成单体图** | `makedwg` | **`V1.27`** | 按矩阵顺序选层，「图层规则设置」可排序、导入导出及合并同面辅料。「排版与预览」可改名称和面别。默认裁剪板外图元，生成 1:1 画布。「导出为 DWG」交付含可编辑名称的 `<STEP>-dwg.dxf`，可分拣至 `DWG`。交付后自动删除经核实的新建层 | [makedwg.md](specs/makedwg.md) |
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.2`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.7`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |

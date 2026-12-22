@@ -227,6 +227,8 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         if self.layer_card:
             self.layer_card.count.setText(f"已选 {len(req.layers)} / {len(self._rows)}")
         refreshed = bool(self._refresh_notice)
+        if self.action == "copy_edit":
+            self.banner.setMinimumHeight(0)
         self.banner.set_banner("warn", self._refresh_notice or reason)
         self._refresh_notice = ""
         self._set_busy(False, "" if reason else ("目标单片可创建" if req.target else "等待执行"))
@@ -420,11 +422,19 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         if result.ok and self.action == "construct_pads":
             self.diff.setText(f"已写回 {result.added_pads} 个 PAD")
         self._blocked = self.action in ("copy_edit", "delete_plus_layers")
-        self._set_busy(False, "请刷新料号后再操作" if self._blocked else
-                       ("已完成" if result.ok else "请检查提示后再试"))
+        copy_mismatch = self.action == "copy_edit" and not result.ok and bool(result.issues)
+        status = "已完成" if result.ok else "请检查提示后再试"
+        if self._blocked:
+            status = "请核对差异，勿重复创建" if copy_mismatch else "请刷新料号后再操作"
+        self._set_busy(False, status)
         if self._blocked:
             self.body.setEnabled(False)
-        self.banner.set_banner("success" if result.ok else "danger", result.message)
+        level = "success" if result.ok else "danger"
+        self.banner.set_banner("warn" if copy_mismatch else level, result.message)
+        if copy_mismatch:
+            margins = self.layout().contentsMargins()
+            width = self.minimumWidth() - margins.left() - margins.right()
+            self.banner.setMinimumHeight(self.banner.heightForWidth(width))
 
     def on_theme_changed(self, _theme):
         if self.diagram:

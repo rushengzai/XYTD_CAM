@@ -21,6 +21,10 @@ from .origin_pad_batch import (
 )
 
 
+class _CopyMismatch(RuntimeError):
+    """目标已创建，回读结果与原稿快照不一致。"""
+
+
 class OriginOperationsService(StepService):
     def __init__(self, client, job=None, step=None, *, action="construct_pads"):
         super().__init__(client, job, step)
@@ -174,7 +178,7 @@ class OriginOperationsService(StepService):
             logger.error("Profile 校验失败 %s/%s 预期=%d 实际=%d 首个缺失=%r 首个新增=%r",
                          job, step, len(expected), len(actual),
                          next(iter(before - after), None), next(iter(after - before), None))
-            raise RuntimeError(message)
+            raise _CopyMismatch(message)
 
     def _place_copy_after_source(self, job, source, target):
         client = self._client
@@ -199,6 +203,20 @@ class OriginOperationsService(StepService):
         client.checked_com("matrix_move_col", job=job, matrix="matrix", col=old + 1, ins_col=new + 1)
         if columns() != order:
             raise RuntimeError("矩阵列顺序与预期不符，请核查单片位置。")
+
+    def _verify_copy_data(self, context, content):
+        job = context.job
+        for name in (context.step, context.target):
+            features, length, limits = self._step_data(job, name, context.layers)
+            if bool(length) != bool(content[1]) or abs(length - content[1]) > _TOL + 1e-12:
+                raise _CopyMismatch(f"{name} Profile 周长变化，预期 {content[1]} mm，实际 {length} mm。")
+            for axis, expected, actual in zip(("Xmin", "Ymin", "Xmax", "Ymax"), content[2], limits):
+                if abs(actual - expected) > _TOL + 1e-12:
+                    raise _CopyMismatch(f"{name} Profile 边界 {axis} 变化，预期 {expected} mm，实际 {actual} mm。")
+            for layer, original, copied in zip(context.layers, content[0], features):
+                reason = original.difference(copied, for_copy=True)
+                if reason:
+                    raise _CopyMismatch(f"{name}/{layer.name} {reason}。")
 
     def _copy_step(self, context, request, mode):
         client = self._client
@@ -226,38 +244,49 @@ class OriginOperationsService(StepService):
                                dest_name=target, source_job=job, type="step")
             if not client.exists("step", f"{job}/{target}"):
                 raise RuntimeError(f"复制后未检测到 {target}。")
-            self._place_copy_after_source(job, step, target)
-            if tuple(client.list_layers(job)) != context.layers:
-                raise RuntimeError("矩阵图层已变化，未打开目标。")
-            for name in (step, target):
-                features, length, limits = self._step_data(job, name, context.layers)
-                if (bool(length) != bool(content[1]) or abs(length - content[1]) > _TOL + 1e-12
-                        or any(abs(a-b) > _TOL + 1e-12 for a, b in zip(limits, content[2]))):
-                    logger.error("%s/%s Profile 周长和边界：预期 %s，实际 %s", job, name,
-                                 content[1:], (length, limits))
-                    raise RuntimeError(f"{name} 的 Profile 长度或边界与预览不符，未打开目标。")
-                for layer, original, copied in zip(context.layers, content[0], features):
-                    if not original.matches(copied, f"{job}/{name}/{layer.name}"):
-                        raise RuntimeError(f"{name}/{layer.name} 图元与预览不符，未打开目标。")
-            require_active(client, job, step)
-            if profile:
-                self._check_profile(job, step, profile, "源轮廓已变化，未打开目标。")
-            require_active(client, job, step)
-            client.open_step(job, target)
-            try:
-                require_active(client, job, target)
-                if profile:
-                    self._check_profile(job, target, profile, "目标 Profile 轮廓与原稿不一致。")
-            except _ERRORS as err:
-                require_active(client, job, target)
-                client.open_step(job, step)
-                raise RuntimeError(f"{err} 已返回源 Step，保留目标供核查。") from err
         except _ERRORS as exc:
             try:
                 status = "已存在" if client.exists("step", f"{job}/{target}") else "未检出"
             except _ERRORS:
                 status = "状态未知"
-            raise RuntimeError(f"复制或打开失败，{target} {status}，请核查。{exc}") from exc
+            raise RuntimeError(f"单片创建未确认，{target} {status}，请核查。{exc}") from exc
+
+        stage = "矩阵检查未完成"
+        opened = False
+        try:
+            self._place_copy_after_source(job, step, target)
+            if tuple(client.list_layers(job)) != context.layers:
+                raise RuntimeError("矩阵图层已变化，未打开目标。")
+            stage = "数据校验未完成"
+            self._verify_copy_data(context, content)
+            require_active(client, job, step)
+            if profile:
+                self._check_profile(job, step, profile, f"{step} 原稿 Profile 轮廓已变化。")
+            require_active(client, job, step)
+            stage = "打开单片未确认"
+            client.open_step(job, target)
+            opened = True
+            try:
+                require_active(client, job, target)
+                stage = "目标 Profile 校验未完成"
+                if profile:
+                    self._check_profile(job, target, profile, "目标 Profile 轮廓与原稿不一致。")
+            except _ERRORS as err:
+                require_active(client, job, target)
+                stage = "返回源 Step 未确认"
+                client.open_step(job, step)
+                require_active(client, job, step)
+                if isinstance(err, _CopyMismatch):
+                    raise
+                stage = "目标校验未完成"
+                raise RuntimeError(f"{err} 已返回源 Step，保留目标供核查。") from err
+        except _CopyMismatch as exc:
+            logger.error("%s/%s 单片校验差异：%s", job, target, exc)
+            state = "已返回源 Step" if opened else "未自动打开"
+            return OriginResult(False, f"单片 {target} 已创建，数据校验存在差异，{state}。\n{exc}",
+                                issues=(str(exc),))
+        except _ERRORS as exc:
+            raise RuntimeError(f"单片 {target} 已创建，{stage}，请核查。{exc}") from exc
         return OriginResult(True, f"{step} 已复制为 {target}，已打开单片。")
 
     def _delete(self, context, request, mode):

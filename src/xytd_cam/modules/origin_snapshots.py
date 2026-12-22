@@ -206,30 +206,39 @@ class LayerSnapshot:
         return snapshot
 
     def matches(self, other, stage=""):
+        reason = self.difference(other)
+        if reason and stage:
+            logger.error("%s：%s", stage, reason)
+        return not reason
+
+    def difference(self, other, *, for_copy=False):
+        """返回首处无法核对的原因。单片复制允许固定字段间的分隔空白变化。"""
+        if self.count != other.count:
+            return f"图元数量变化，预期 {self.count}，实际 {other.count}"
+        if self.headers != other.headers:
+            return "面数量或面属性发生变化"
+        if self.headers and (self.count != 1 or not self.geometry or not other.geometry):
+            return "面摘要缺少可复核的轮廓"
         try:
-            if self.headers != other.headers or self.count != other.count:
-                raise ValueError(f"图元数量或面属性变化，预期 {self.count}，实际 {other.count}")
-            if self.headers and (self.count != 1 or not self.geometry or not other.geometry):
-                raise ValueError("面摘要缺少可复核的轮廓")
+            _match_layer(self.geometry, other.geometry)
+        except ValueError:
             try:
-                _match_layer(self.geometry, other.geometry)
-            except ValueError:
-                _match_layer(_direction_independent(self.geometry), _direction_independent(other.geometry))
-        except ValueError as exc:
-            if stage:
-                logger.error("%s：%s", stage, exc)
-            return False
-        return True
+                _match_layer(_direction_independent(self.geometry, for_copy),
+                             _direction_independent(other.geometry, for_copy), reverse_lines=True)
+            except ValueError as exc:
+                return str(exc)
+        return ""
 
 
-def _direction_independent(geometry):
-    """独立线弧允许反向，保留符号和属性。面边界按原有顺序复核。"""
+def _direction_independent(geometry, for_copy=False):
+    """独立弧统一方向。直线在匹配时尝试两个方向，每条仍只占一个名额。"""
     records = []
     for key, coords in geometry:
         kind = key[0][0]
-        if kind == "L":
-            records.append((key, coords[2:] + coords[:2]))
-        elif kind == "A" and len(key[0]) == 2:
+        if for_copy and kind in ("L", "A", "P") and len(key[0]) == 2:
+            fields, sep, attrs = key[0][1].partition(";")
+            key = ((kind, " ".join(fields.split()) + sep + attrs),)
+        if kind == "A" and len(key[0]) == 2:
             fields, sep, attrs = key[0][1].partition(";")
             prefix, space, direction = fields.rstrip().rpartition(" ")
             if direction == "N":
@@ -279,7 +288,7 @@ def _same_arcs(key, source, result):
     return True
 
 
-def _match_layer(expected, actual, *, before=None):
+def _match_layer(expected, actual, *, before=None, reverse_lines=False):
     """逐段分配，禁止跨极性边界寻找同形候选，保留全层下标。"""
     if len(expected) != len(actual):
         raise ValueError(f"图元数量变化，预期 {len(expected)}，实际 {len(actual)}")
@@ -292,20 +301,30 @@ def _match_layer(expected, actual, *, before=None):
         if any(_geometry_polarity(item) != sign for item in found):
             raise ValueError("图元极性或正负片绘制顺序发生变化")
         partial = _match(run, found, before=None if before is None else before[start:end],
-                         layer=True, ordered=sign is None)
+                         layer=True, ordered=sign is None, reverse_lines=reverse_lines and sign is not None,
+                         offset=start)
         match.update((start+i, start+j) for i, j in partial.items())
         start = end
     return match
 
 
-def _match(expected, actual, *, before=None, layer=False, ordered=False):
+def _match(expected, actual, *, before=None, layer=False, ordered=False, reverse_lines=False, offset=0):
     """同属性图元按首点分区，候选重叠时用增广路径重新分配，避免贪心误判。"""
     if len(expected) != len(actual):
         raise ValueError(f"图元数量变化，预期 {len(expected)}，实际 {len(actual)}")
+
+    def oriented(key, p, q):
+        if reverse_lines and key[0][0] == "L":
+            rev = q[2:] + q[:2]
+            if _error(p, rev) < _error(p, q):
+                return rev
+        return q
+
     def eligible(i, j):
         key, coords = expected[i]
+        candidate = oriented(key, coords, actual[j][1])
         return ((before is None or before[i] != actual[j])
-                and _error(coords, actual[j][1]) <= _TOL + 1e-12
+                and _error(coords, candidate) <= _TOL + 1e-12
                 and (not layer or key[0][0] not in ("A", "S") or _same_arcs(key, coords, actual[j][1])))
 
     if all(k == m and eligible(i, i)
@@ -316,8 +335,17 @@ def _match(expected, actual, *, before=None, layer=False, ordered=False):
     wanted, found = Counter(k for k, _ in expected), Counter(k for k, _ in actual)
     if wanted != found:
         missing = next(iter(wanted - found))
-        raise ValueError(f"图元 {missing[0][0]} 类型、符号、极性、属性或面边界结构变化，"
-                         f"同属性预期 {wanted[missing]}，实际 {found[missing]}")
+        added = next(iter(found - wanted))
+        kind = missing[0][0]
+        counts = f"同属性预期 {wanted[missing]}，实际 {found[missing]}"
+        if kind != added[0][0]:
+            raise ValueError(f"图元类型或数量变化，{kind} {counts}，另有多出的 {added[0][0]} 图元")
+        if kind in ("L", "A", "P") and len(missing[0]) == len(added[0]) == 2:
+            left, right = (row[0][1].partition(";")[0].split() for row in (missing, added))
+            if left and right and left[0] != right[0]:
+                raise ValueError(f"图元 {kind} 符号 {left[0]} {counts}，另有多出的 {right[0]} 图元")
+        reason = {"S": "面属性或边界结构", "T": "文字内容或属性", "B": "条码内容或属性"}.get(kind, "属性或参数")
+        raise ValueError(f"图元 {kind} {reason}变化，{counts}")
 
     def cell(point):
         return math.floor(point[0]/(2*_TOL)), math.floor(point[1]/(2*_TOL))
@@ -325,6 +353,8 @@ def _match(expected, actual, *, before=None, layer=False, ordered=False):
     bins = defaultdict(list)
     for j, (key, point) in enumerate(actual):
         bins[(key, *cell(point))].append(j)
+        if reverse_lines and key[0][0] == "L" and cell(point) != cell(point[2:]):
+            bins[(key, *cell(point[2:]))].append(j)
     def candidates(key, p):
         x, y = cell(p)
         for u in range(x-1, x+2):
@@ -355,10 +385,15 @@ def _match(expected, actual, *, before=None, layer=False, ordered=False):
             break
         else:
             if before is not None and before[start] in actual:
-                raise ValueError(f"图元 {start+1} 未移动或无法一一匹配")
-            closest = min((q for k, q in actual if k == key), key=lambda q: _error(point, q))
+                raise ValueError(f"图元 {offset+start+1} 未移动或无法一一匹配")
+            closest = min((oriented(key, point, q) for k, q in actual if k == key), key=lambda q: _error(point, q))
+            label = f"图元 {offset+start+1} ({key[0][0]})"
+            if _error(point, closest) <= _TOL + 1e-12:
+                if layer and key[0][0] in ("A", "S") and not _same_arcs(key, point, closest):
+                    raise ValueError(f"{label} 圆弧路径或边界变化")
+                raise ValueError(f"{label} 无法一一匹配，请核对重叠图元数量")
             axis = max(range(len(point)), key=lambda a: abs(point[a]-closest[a]))
-            raise ValueError(f"图元 {start+1} ({key[0][0]}) 无法一一匹配，坐标项 {axis+1} "
+            raise ValueError(f"{label} 无法一一匹配，坐标项 {axis+1} "
                              f"预期 {point[axis]:.9f}，最近候选 {closest[axis]:.9f}，"
                              f"最大偏差 {_error(point, closest):.9f} mm，容差 {_TOL} mm")
     return match

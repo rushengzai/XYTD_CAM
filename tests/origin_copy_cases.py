@@ -206,6 +206,9 @@ class _OriginCopyCases:
         result = service.run(replace(request, token=service.preview(request).token))
         self.assertFalse(result.ok)
         self.assertIn("轮廓", result.message)
+        self.assertIn("已返回源 Step", result.message)
+        self.assertNotIn("未自动打开", result.message)
+        self.assertTrue(result.issues)
         self.assertEqual(self.client.active, ("JobX", "orig"))
         self.assertEqual(self.client.steps, ("orig", "edit", "pnl"))
 
@@ -220,8 +223,109 @@ class _OriginCopyCases:
         self.client.do_info_text = changed
         result = service.run(replace(request, token=service.preview(request).token))
         self.assertFalse(result.ok)
+        self.assertIn("单片 edit 已创建", result.message)
+        self.assertIn("数据校验存在差异", result.message)
+        self.assertIn("未自动打开", result.message)
+        self.assertIn("edit/front.art", result.message)
+        self.assertIn("图元数量变化，预期 2，实际 1", result.message)
+        self.assertTrue(result.issues)
+        self.assertFalse(result.stale)
         self.assertFalse(any(k == "open_step" and p["step"] == "edit" for k, p in self.client.commands))
         self.assertIn("edit", self.client.steps)
+
+    def _copy_layer(self, source, copied):
+        self.client = OperationsFake()
+        self.client.add("1-1-.txt", source)
+        native = self.client.do_info_text
+
+        def read(args, units="mm"):
+            return copied if "/edit/1-1-.txt " in args else native(args, units)
+
+        self.client.do_info_text = read
+        service, req = self.tool("copy_edit", target="edit")
+        return service.run(replace(req, token=service.preview(req).token))
+
+    def test_copy_ignores_field_padding_and_matches_each_reversed_line_once(self):
+        source = "#P 2 3 r200 P 0 ;id=1\n#L 1 0 1 5 r100 P 0\n#L 2 0 2 5 r100 P 0"
+        copied = "#L 2 5 2 0 r100 P 0\n#P 2 3 r200   P  0;id=1\n#L .99995 5 1.00005 0 r100 P 0"
+        result = self._copy_layer(source, copied)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.client.active, ("JobX", "edit"))
+
+    def test_copy_explains_differences_without_relaxing_verification(self):
+        line = "#L 1 0 1 5 r100 P 0"
+        for source, copied, reason in (
+            (line, line.replace("r100", "r101"), "符号"),
+            (line, "#L 1 0 1 5.001 r100 P 0", "最大偏差 0.001"),
+            (line + "\n" + line, line + "\n#L 2 0 2 5 r100 P 0", "图元 2"),
+            (line, line.replace(" P ", " N "), "极性"),
+            ("#P 2 3 r200 P 0 ;id=a b", "#P 2 3 r200 P 0 ;id=a  b", "属性"),
+            ("#T 0 0 standard P 0 'A B'", "#T 0 0 standard P 0 'A  B'", "属性"),
+            ("#A 1 0 1 0 0 0 r1 P 0 N", "#A 1 0 1 .00005 0 0 r1 P 0 N", "弧"),
+        ):
+            with self.subTest(copied=copied):
+                result = self._copy_layer(source, copied)
+                self.assertFalse(result.ok)
+                self.assertIn("edit/1-1-.txt", result.message)
+                self.assertIn(reason, result.message)
+                self.assertIn("edit", self.client.steps)
+                self.assertEqual(self.client.active, ("JobX", "orig"))
+
+    def test_copy_unconfirmed_command_does_not_claim_creation(self):
+        native = self.client.com
+
+        def fail(command, **params):
+            if command == "copy_entity":
+                raise RuntimeError("未收到回执")
+            return native(command, **params)
+
+        self.client.com = fail
+        service, req = self.tool("copy_edit", target="edit")
+        result = service.run(replace(req, token=service.preview(req).token))
+        self.assertFalse(result.ok)
+        self.assertFalse(result.issues)
+        self.assertNotIn("已创建", result.message)
+        self.assertIn("未检出", result.message)
+        self.assertIn("未收到回执", result.message)
+
+    def test_copy_identifies_changed_source_and_distinguishes_unreadable_target(self):
+        for entry, reason, mismatch in (("orig", "orig/front.art", True), ("edit", "数据校验未完成", False)):
+            with self.subTest(entry=entry):
+                self.client = OperationsFake()
+                native = self.client.do_info_text
+
+                def read(args, units="mm"):
+                    if "edit" in self.client.steps and f"/{entry}/front.art " in args:
+                        if entry == "orig":
+                            return ""
+                        raise RuntimeError("图元回读失败")
+                    return native(args, units)
+
+                self.client.do_info_text = read
+                service, req = self.tool("copy_edit", target="edit")
+                result = service.run(replace(req, token=service.preview(req).token))
+                self.assertFalse(result.ok)
+                self.assertIn("单片 edit 已创建", result.message)
+                self.assertIn(reason, result.message)
+                self.assertEqual(bool(result.issues), mismatch)
+                self.assertEqual(self.client.active, ("JobX", "orig"))
+
+    def test_copy_open_failure_is_distinct_from_data_mismatch(self):
+        native = self.client.open_step
+
+        def fail(job, step):
+            if step == "edit":
+                raise RuntimeError("打开异常")
+            native(job, step)
+
+        self.client.open_step = fail
+        service, req = self.tool("copy_edit", target="edit")
+        result = service.run(replace(req, token=service.preview(req).token))
+        self.assertFalse(result.ok)
+        self.assertFalse(result.issues)
+        self.assertIn("单片 edit 已创建", result.message)
+        self.assertIn("打开异常", result.message)
+        self.assertNotIn("数据校验存在差异", result.message)
 
     def test_delete_detects_second_layer_edit_between_commands(self):
         service, request = self.tool("delete_plus_layers", ("t+++", "gko+++"))
