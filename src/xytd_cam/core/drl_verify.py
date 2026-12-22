@@ -153,7 +153,7 @@ def _tool_map(table: str, drl: DrlFile, allow_text: bool):
         slot = shape == "slot"
         if shape == "text":
             if (not allow_text or text_hits or raw != 400 or plating != "Nplate"
-                    or _decimal(finish, "文字成品径") not in (-1, 0)):
+                    or _decimal(finish, "文字成品径") not in (-1, 0, raw)):
                 raise ValueError("NC 文字刀组未核实。")
             text_hits = int(hits)
         if tools.setdefault((raw, shape), tool) != tool:
@@ -408,8 +408,9 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
         raise ValueError("文字点阵与 NC 文字加工数不符。")
     if text_count:
         rows = [r for r in _source_rows(source_tools) if r[0] == 400 and r[2:4] == ("hole", "non_plated")]
-        if rows != [(400, 0, "hole", "non_plated", "standard", text_count, 0, 0)]:
-            raise ValueError("文字点阵与展平 TOOL 的刀径、镀别或加工数不符。")
+        if (len(rows) != 1 or rows[0][1] not in (0, 400)
+                or rows[0][4:] != ("standard", text_count, 0, 0)):
+            raise ValueError("文字点阵与展平 TOOL 的刀径、成品径、镀别或加工数不符。")
     actual = Counter((s.tool.number, op.start, op.end) for s in drl.sections for op in s.operations)
     if expected != actual:
         missing, extra = expected - actual, actual - expected

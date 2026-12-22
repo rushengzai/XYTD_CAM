@@ -2,6 +2,8 @@
 
 import unittest
 from dataclasses import replace
+from decimal import Decimal
+from unittest.mock import patch
 
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
@@ -169,6 +171,42 @@ class DrillVerificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_drl(drl, "f01_", mm, nc.replace("FINISH_SIZE=(1300)", "FINISH_SIZE=(1299)"),
                        reg, inch_features=inch, source_tools=report)
+
+    def test_lt_text_shared_tool_accepts_matching_finish_and_still_checks_each_hole(self):
+        # 同一把刀分别加工普通镀孔和非镀文字孔。仅替代外部字体的点阵展开。
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        raw = _DRL.replace("0.201", "0.400").replace("X2.000Y2.000", "X2.540Y2.540")
+        nc = (_SPLIT.replace("(1 2)", "(1 1)").replace("201.1 201.2", "400 400")
+              .replace("hole hole", "hole text").replace("Plate Plate", "Plate Nplate")
+              .replace("-1 -1", "400 400"))
+        mm = _HEADER + ("#P 1 1 r400 P 0 0 N\n#T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 "
+                        "'$$job $$layer -FK' 1;.canned_text,.nomenclature,.drill=non_plated")
+        inch = mm.replace("1 1 r400", "0.0393701 0.0393701 r15.748").replace("3.0226 4.2164", "0.119 0.166")
+        report = ("set gTOOLdrill_size=(400)\nset gTOOLfinish_size=(400)\n"
+                  "set gTOOLshape=(hole)\nset gTOOLtype=(non_plated)\nset gTOOLtype2=(standard)\n"
+                  "set gTOOLcount=(1)\nset gTOOLmin_tol=(0)\nset gTOOLmax_tol=(0)\n")
+
+        def check(finish=400, source=report, payload=raw, table=nc):
+            table = table.replace("FINISH_SIZE=(400 400)", f"FINISH_SIZE=(400 {finish})")
+            verify_drl(parse_drl(payload.encode()), "f01_", mm, table, reg, inch_features=inch,
+                       source_tools=source, job="board")
+
+        dots = [(Decimal("0.1"), Decimal("0.1"), Decimal("15.748"))]
+        with patch("xytd_cam.core.drl_verify.expand_lt_text", return_value=dots):
+            check()
+            zero = report.replace("finish_size=(400)", "finish_size=(0)")
+            for finish in (-1, 0, 400):
+                check(finish, zero)
+            with self.assertRaisesRegex(ValueError, "文字刀组"):
+                check(399)
+            with self.assertRaisesRegex(ValueError, "文字刀组"):
+                check(table=nc.replace("Nplate", "Plate"))
+            for bad in (report.replace("finish_size=(400)", "finish_size=(399)"),
+                        report.replace("count=(1)", "count=(2)")):
+                with self.assertRaisesRegex(ValueError, "展平 TOOL"):
+                    check(source=bad)
+            with self.assertRaisesRegex(ValueError, "孔位"):
+                check(payload=raw.replace("X2.540", "X2.541"))
 
     def test_lt_text_cannot_be_accepted_from_count_or_an_unverified_font(self):
         reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
