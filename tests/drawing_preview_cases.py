@@ -209,30 +209,27 @@ class _DrawingPreviewCases:
         self.assertEqual(custom.frame_scale, round(
             compute_frame_placement((0.0, 0.0, 210.0, 130.0), max_fill_ratio=0.72).scale, 6))
 
-    def test_profile_clipped_once_per_cell_before_combined_mirror_and_rotation(self):
+    def test_profile_preserves_all_cells_before_combined_mirror_and_rotation(self):
         self.cam.profile_length = 280.0
+        outside = "#P 150 10 r100 P 0 0 N"
+        self.cam.contents["a"].append(outside)
         self.cam.cells = [bounds(40, 100)] * 3
         req = MakeDwgRequest("JobX", "edit", ("a", "b", "mask"), False, col_gap_mm=12, row_gap_mm=8,
-                             max_cols=2, rotation_deg=270, mirror_mode="y_mirror")
+                             max_cols=2, rotation_deg=270, mirror_mode="y_mirror", clip_outside=True)
         result = self.service.run(req)
         self.assertTrue(result.ok, result.message)
         self.assertFalse(result.rotated_90)
         self.assertEqual(self.cam.params("profile_to_rout"), [{"layer": "42gko", "width": 1}])
         self.assertFalse(self.cam.params("sel_change_sym"))
-        self.assertEqual(self.cam.params("lyr_profile_create"),
-                         [dict(apply_to="layers", layers="42gko", oper="replace")])
-        for name in ("42_2", "42", "42_3"):
-            self.assertIn(dict(apply_to="layers", layers=name, from_layer="42gko"),
-                          self.cam.params("lyr_profile_copy"))
-            self.assertIn(dict(layers_mode="layer_name", layer=name, area="lyr_profile", area_type="rectangle",
-                               inout="outside", contour_cut="no", margin=0), self.cam.params("clip_area_end"))
-        self.assertEqual(len(self.cam.params("clip_area_end")), 3)
+        for command in ("lyr_profile_create", "lyr_profile_copy", "clip_area_end"):
+            self.assertFalse(self.cam.params(command))
+        self.assertIn(outside, self.cam.contents["edit-dwg"])
+        self.assertEqual(self.cam.contents["edit-dwg"].count("#L 0 0 100 0 r1 P 0"), 3)
         self.assertEqual([(p["oper"], p["angle"]) for p in self.cam.params("sel_transform")],
                          [("y_mirror", 0), ("rotate", 270), ("rotate", 270), ("rotate", 270)])
         self.assertEqual([(p["dx"], p["dy"]) for p in self.cam.params("sel_move_other")],
                          [(0, 0), (0, -108), (52, -108)])
-        operations = [c for c, _ in self.cam.calls]
-        self.assertLess(operations.index("clip_area_end"), operations.index("sel_transform"))
+        self.assertEqual(self.cam.params("sel_surf2outline"), [{"width": 0}])
         self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
 
     def test_clip_disabled_retains_profile_and_uses_manual_rotation(self):
@@ -257,7 +254,7 @@ class _DrawingPreviewCases:
                 self.assertFalse(self.service.run(value).ok)
         self.assertFalse(self.cam.calls)
 
-    def test_invalid_profile_or_clip_failure_preserves_previous_canvas(self):
+    def test_invalid_profile_or_outline_failure_preserves_previous_canvas(self):
         previous = self._manually_adjusted()
         for value in (None, -1, float("nan"), "bad", float("inf")):
             self.cam.profile_length = value
@@ -265,26 +262,26 @@ class _DrawingPreviewCases:
             self.assertFalse(result.ok)
             self.assertIn("PROFILE", result.message)
         self.assertFalse(self.cam.params("sel_change_sym"))
-        self.cam.profile_length = 0
-        self.cam.errors["clip_area_end", "42"] = ("13", "clip failed")
+        self.cam.profile_length = 280
+        self.cam.errors["profile_to_rout", "42gko"] = ("13", "outline failed")
         result = self.generate("a")
         self.assertFalse(result.ok)
-        self.assertIn("clip failed", result.message)
+        self.assertIn("outline failed", result.message)
         self.assertFalse(self.cam.params("sel_delete"))
         for layer, content in previous.items():
             self.assertEqual(self.cam.contents[layer], content)
 
-    def test_preview_read_only_matches_clipped_bounds_and_shows_unclipped_offsets(self):
+    def test_preview_read_only_includes_outside_offsets_even_for_legacy_requests(self):
         req = MakeDwgRequest("JobX", "edit", ("b",), True, MakeDwgFrameConfig(max_fill_ratio=0.72),
                              rotation_deg=90, mirror_mode="y_mirror")
-        self.cam.cells = [bounds(140, 45)]
+        self.cam.cells = [bounds(140, 45)] * 2
         preview = self.service.preview_layout(req)
         self.assertTrue(preview.ok, preview.message)
         self.assertTrue(preview.outline_segments)
-        self.assertEqual((preview.width, preview.height), (40, 100))
-        self.assertEqual(preview.frame_scale, round(100 / (522 * 0.72) * 841 * 286.5 / (1189 * 199.5), 6))
+        self.assertEqual((preview.width, preview.height), (45, 140))
+        self.assertEqual(preview.frame_scale, round(140 / (522 * 0.72) * 841 * 286.5 / (1189 * 199.5), 6))
         other = self.service.preview_layout(replace(req, clip_outside=False))
-        self.assertEqual((other.width, other.height), (45, 140))
+        self.assertEqual(preview, other)
         self.assertEqual((other.cells[0].outline_x, other.cells[0].outline_y), (5, 0))
         self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info", "features"})
 

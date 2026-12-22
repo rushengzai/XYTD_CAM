@@ -69,21 +69,33 @@ _SMT_LAYERS = _LAYERS + ((_NOTE, 7, 25),)
 _BOM_LINE, _BOM_TEXT = "XYTD_BOM_LINE", "XYTD_BOM_TEXT"
 _VALID_VARIANTS = ("dwg", "smt")
 
-# 单体图固定模板，导出后按料号在 CAD 中编辑。两组白字底部对齐。
-_DWG_FINGER_NOTE = ("细手指：", "菲林线宽：0.07MM", "蚀刻线宽：0.07±0.02MM")
-_DWG_LINE_NOTE = (
-    "最小线宽：0.050±0.02",
-    "最小线距：0.050±0.02",
-    "补偿后：",
-    "最小线宽：0.054",
-    "最小线距：0.045",
+# 单体图固定模板，导出后按料号在 CAD 中编辑。顶部仍预留五行净空。
+_DWG_PROCESS_NOTE = (
+    "最小线宽：0.000±0.02    最小线距：0.000±0.02",
+    "补偿后：最小线宽：0.000    最小线距：0.000",
+    "细手指：菲林线宽：0.00MM    蚀刻线宽：0.00±0.15MM",
 )
 _DWG_GROUND_NOTE = ("钢片地阻值小于3欧姆", "钢片地阻值小于10欧姆")
 _DWG_COVER_NOTE = ("覆盖膜颜色：黄色、黑色、白色", "有周期")
 _DWG_NOTE_ROW = 22.0
 _DWG_NOTE_TOP = _TOP - 5.0
-_DWG_NOTE_BOTTOM = _DWG_NOTE_TOP - len(_DWG_LINE_NOTE) * _DWG_NOTE_ROW
+_DWG_NOTE_BOTTOM = _DWG_NOTE_TOP - 5 * _DWG_NOTE_ROW
 _DWG_TOLERANCE_RIGHT = 248.0
+_DWG_SPEC_LEFT = (
+    "高亮线差分阻抗：100±10Ω",
+    "高亮线单端阻抗：50±5Ω",
+)
+_DWG_SPEC_RIGHT = (
+    "FPC+PI补强=0.2±0.03MM",
+    "FPC+PI补强=0.3±0.03MM",
+    "0.1FPC+0.025纯胶+0.2钢片 补强=0.325±0.05MM",
+    "0.1FPC+0.05导电胶+0.2钢片 补强（接地）=0.35±0.05MM",
+    "0.1FPC+0.025纯胶+0.2FR4补强 =0.325±0.05MM",
+)
+_DWG_SPEC_ROW = 24.0
+_DWG_SPEC_TOP = _BOTTOM - 26.0
+_DWG_SPEC_BOX_LEFT = (_LEFT, _DWG_SPEC_TOP - len(_DWG_SPEC_LEFT) * _DWG_SPEC_ROW, 312.0, _DWG_SPEC_TOP)
+_DWG_SPEC_BOX_RIGHT = (320.0, _DWG_SPEC_TOP - len(_DWG_SPEC_RIGHT) * _DWG_SPEC_ROW, _RIGHT, _DWG_SPEC_TOP)
 
 # 贴片图专属工艺说明与注意事项（原生可编辑 AC1015 TEXT，落于 XYTD_FRAME_NOTE 层）。
 _SMT_ASSEMBLY_NOTE = (

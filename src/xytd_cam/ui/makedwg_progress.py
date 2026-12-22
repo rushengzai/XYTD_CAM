@@ -130,7 +130,10 @@ class _MakedwgProgress:
         self.hide_result_banner()
         self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}{self._output_suffix()}")
         # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
-        self._options = saved.options if saved else _LayoutOptions(**load_makedwg_layout_defaults(self._frame_variant()))
+        variant = self._frame_variant()
+        self._options = saved.options if saved else _LayoutOptions(
+            clip_outside=variant == "smt", **load_makedwg_layout_defaults(variant),
+        )
         self._generated_options = saved.generated_options if saved else _LayoutOptions()
         self._canvas_digest = saved.canvas_digest if saved else ""
         self._frame_digest = saved.frame_digest if saved else ""
@@ -138,8 +141,8 @@ class _MakedwgProgress:
         self._overrides = saved.overrides if saved else ()
         self._units = saved.units if saved else ()
         self._labels = saved.labels if saved else ()
-        self._bom = saved.bom if saved and self._frame_variant() == "smt" else None
-        self._frame_config = saved.frame_config if saved else load_makedwg_frame_config(self._frame_variant())
+        self._bom = saved.bom if saved and variant == "smt" else None
+        self._frame_config = saved.frame_config if saved else load_makedwg_frame_config(variant)
         self._update_layout_summary()
         self.frame_toggle.set_checked(self._frame_config.enabled)
         self._refresh_frame_summary()

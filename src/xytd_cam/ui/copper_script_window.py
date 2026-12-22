@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +26,7 @@ from .base_dialog import (
     make_layer_type_badge,
     repolish,
 )
+from .char_controls import _SelectionBar, _SelectionBarMixin
 from .contracts import (
     DEFAULT_CHAMFER_RADIUS,
     DEFAULT_GAP_SIZE,
@@ -41,7 +43,7 @@ from .contracts import (
     LayerMeta,
 )
 from .tokens import FONTS, SPACING, module_version
-from .window_utils import ensure_qt_app
+from .window_utils import bring_to_front, ensure_qt_app
 
 from .copper_script_layout import (
     COPPER_WINDOW_DEFS, _CopperLayerRow, _CopperScriptLayout, _EMPTY_TEXT, _MODE_LABELS, _SIDE_BADGES,
@@ -51,7 +53,7 @@ from .copper_script_layout import (
 
 __all__ = ["CopperScriptWindow", "COPPER_WINDOW_DEFS"]
 
-class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
+class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelectionDialog):
     """单片处理铜皮/DFM 共享弹窗：左卡选层 + 右卡参数 + 底栏异步执行反馈。"""
 
     def __init__(
@@ -82,6 +84,7 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
         self.mode_control: Optional[SegmentedControl] = None
         self.partial_hint_box: Optional[QFrame] = None
         self.partial_hint_label: Optional[QLabel] = None
+        self.partial_select_button: Optional[QPushButton] = None
         self.grid_width_edit: Optional[QLineEdit] = None
         self.grid_spacing_edit: Optional[QLineEdit] = None
         self.hole_threshold_edit: Optional[QLineEdit] = None
@@ -91,8 +94,13 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
         self.chamfer_radius_edit: Optional[QLineEdit] = None
         self.smooth_mode_control: Optional[SegmentedControl] = None
 
+        self._selection_bar: Optional[_SelectionBar] = None
+        self._done_count = 0
+
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
+        if self.partial_select_button is not None:
+            self.partial_select_button.clicked.connect(self._on_partial_select)
         self.finalize_window(680, 460, min_w=600, min_h=400)
         self._update_partial_hint()
         self._refresh_summary()
@@ -160,6 +168,10 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
         locked = self._busy or self._needs_refresh
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not locked and self._context.ready and picked > 0)
+        if self.partial_select_button is not None:
+            self.partial_select_button.setEnabled(
+                not locked and self._context.ready and self._current_mode() == MODE_PARTIAL and picked > 0
+            )
 
         if self._context.error_message:
             self._set_status(self._context.error_message)
@@ -190,6 +202,11 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
             picked = len(self._selected_layers())
             self.btn_ok.setEnabled(not locked and self._context.ready and picked > 0)
             self.btn_ok.setText("执行中…" if busy else "确定")
+        if self.partial_select_button is not None:
+            picked = len(self._selected_layers())
+            self.partial_select_button.setEnabled(
+                not locked and self._context.ready and self._current_mode() == MODE_PARTIAL and picked > 0
+            )
         self._set_status(text or ("执行中…" if busy else ""))
 
     # ---------- 刷新与切 Step ----------
@@ -243,22 +260,101 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
             ),
         )
 
-    def _on_run(self) -> None:
-        if self._busy or self._needs_refresh or not self._context.ready:
-            return
+    def _validate_run_layers(self, *, partial_only: bool = False) -> Optional[Tuple[str, ...]]:
         layers = self._selected_layers()
         if not layers:
             self.show_error("未选择图层", f"请至少勾选一个要处理的{pool_label(self.tool_id)}。")
-            return
-
-        mode = self._current_mode()
-        if mode == MODE_PARTIAL and len(layers) > 1:
+            return None
+        if (partial_only or self._current_mode() == MODE_PARTIAL) and len(layers) > 1:
             self._set_status(f"局部模式仅支持单层，当前已选 {len(layers)} 层")
             self.show_error(
                 "局部模式限制",
                 f"局部模式仅支持处理单个激活工作层，当前已勾选 {len(layers)} 层：{'、'.join(layers)}。\n"
                 "请仅保留 1 个图层后重试，或切换为「整板」模式。",
             )
+            return None
+        return layers
+
+    # ---------- 连续框选（铜皮/网格互转） ----------
+
+    def _selection_exit_summary(self, count: int) -> str:
+        return f"框选完成，共转换 {count} 组" if count else "已退出框选，未执行转换"
+
+    def _on_partial_select(self) -> None:
+        """点「连续框选」后隐藏主窗体，弹出右上角置顶悬浮栏，可连续框选执行。"""
+        if self._busy or self._needs_refresh or not self._context.ready:
+            return
+        if self._current_mode() != MODE_PARTIAL:
+            return
+        layers = self._validate_run_layers(partial_only=True)
+        if layers is None:
+            return
+        work_layer = layers[0]
+        title = self._spec["title"]
+        self._open_selection_bar(
+            f"{title} · 局部模式 · 层 {work_layer}",
+            work_layer=work_layer,
+            on_execute=self._on_selection_execute,
+            on_cancel=self._on_selection_cancel,
+            status_message="已让位到 Genesis，请在图形上框选目标图元",
+            title=f"连续框选 · {title}",
+            hint="请在 Genesis 图形上框选目标图元，选好后点「执行转换」。",
+            execute_text="执行转换",
+            busy_text="转换中…",
+            done_prefix="已转换",
+            done_unit="组",
+            idle_tip="可继续框选下一组",
+            object_name="copperPartialSelectionBar",
+            window_title=f"{title} · 框选栏",
+        )
+
+    def _on_selection_execute(self) -> None:
+        """悬浮栏「执行转换」：连续框选模式，每次执行后不唤回主窗体。"""
+        if self._busy or self._needs_refresh or self._current_mode() != MODE_PARTIAL:
+            return
+        bar = self._selection_bar
+        if bar is None:
+            return
+        layers = self._selected_layers()
+        if len(layers) != 1:
+            msg = "未选图层" if not layers else f"局部模式仅支持单层（已选 {len(layers)} 层）"
+            bar.set_done_count(self._done_count, msg, is_error=True)
+            return
+        work_layer = layers[0]
+        title = self._spec["title"]
+        request = self._build_request(layers)
+        self._set_busy(True, f"正在执行{title}…")
+        bar.set_busy(True)
+
+        def _finish(ok: bool, raw: str) -> None:
+            self._set_busy(False)
+            if self._selection_bar is not bar:
+                return
+            bar.set_busy(False)
+            if ok:
+                self._done_count += 1
+                bar.set_done_count(self._done_count, f"层 {work_layer} 已转换，可继续框选")
+            else:
+                bar.set_done_count(self._done_count, f"上组失败：{self._format_selection_error(raw)}", is_error=True)
+            bring_to_front(bar, keep_on_top=True)
+
+        self.run_async(
+            lambda: self._service.run(request),
+            on_success=lambda result: _finish(result.ok, result.message or "执行失败"),
+            on_error=lambda exc: _finish(False, str(exc) or exc.__class__.__name__),
+        )
+
+    def _on_selection_cancel(self) -> None:
+        """悬浮栏「完成退出」：唤回主窗体并汇总已转换组数。"""
+        if self._busy:
+            return
+        self._restore_from_selection(self._selection_exit_summary(self._done_count))
+
+    def _on_run(self) -> None:
+        if self._busy or self._needs_refresh or not self._context.ready:
+            return
+        layers = self._validate_run_layers()
+        if layers is None:
             return
 
         title = self._spec["title"]
@@ -296,3 +392,8 @@ class CopperScriptWindow(_CopperScriptLayout, LayerSelectionDialog):
             self.smooth_mode_control.update()
         if self.outline_toggle is not None:
             self.outline_toggle.update()
+        self._refresh_selection_bar_theme()
+
+    def _cleanup_on_close(self) -> None:
+        self._close_selection_bar()
+        super()._cleanup_on_close()

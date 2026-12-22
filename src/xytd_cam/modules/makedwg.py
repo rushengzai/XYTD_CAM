@@ -26,7 +26,7 @@ from xytd_cam.core.makedwg_layout import (
     GAP_MM, GROUP_GAP_MM, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, SMT_FIXED_LAYERS,
     _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
-    smt_cell_groups, sort_layers_for_makedwg, drawing_plan,
+    smt_cell_groups, sort_layers_for_makedwg, drawing_plan, clip_smt_outside,
 )
 from xytd_cam.core.makedwg_rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, drawing_digest
@@ -180,9 +180,10 @@ class MakeDwgService(_MakedwgDrawing):
                 cells = [(u.members[0], u.members, u.side == "bottom") for u in drawing]
             else:
                 cells = [(n, (n,), layers[n].side == "bottom") for n in names]
+            clip = clip_smt_outside(request)
             for rep, members, mirrored in cells:
                 left = top = right = bottom = 0.0
-                if not request.clip_outside:
+                if not clip:
                     for name in members:
                         a, b, d, e = bounds if not length and name == "gko" else self._bounds(base, name)
                         left, top = max(left, x0 - a), max(top, e - y1)
@@ -420,7 +421,7 @@ class MakeDwgService(_MakedwgDrawing):
             if count <= 0:
                 return MakeDwgExportResult(False, message=f"Step {step} 的 {layer} 为空，请检查或重新生成{title}。")
 
-            export_filename = f"{job.upper()}-贴片图.dxf" if variant == "smt" else f"{step}-dwg.dxf"
+            export_filename = f"{job.upper()}-贴片图.dxf" if variant == "smt" else f"{job.upper()}-单体图.dxf"
             validate_export_names((export_filename,))
             validate_export_names((f"{layer}.dxf",))
             self._check_job(job)
@@ -435,7 +436,7 @@ class MakeDwgService(_MakedwgDrawing):
                     polarity="positive", setupfile="", setupfiletmp="", line_units="inch",
                     gscl_file="", step_scale="no",
                 )
-                # 手动微调后的内容也会交付。禁止删除导出期间再次变化的画布。
+                # 带名称时须核实坐标仍与画布匹配。清理时另核实本次生成与导出记录。
                 exported_digest = ""
                 labels = request.labels if variant == "dwg" else ()
                 if labels or (request.cleanup_after_export and request.created_layers and request.canvas_digest):

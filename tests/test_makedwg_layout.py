@@ -5,16 +5,29 @@ from unittest.mock import patch
 
 from test_makedwg import FakeGenesis, bounds
 from xytd_cam.core import makedwg_layout as layout
+from xytd_cam.core.makedwg_rules import default_rules, resolve_units
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
 
 
 class MakeDwgLayoutTests(unittest.TestCase):
+    def test_only_automatic_label_height_is_scaled(self):
+        layers = {"gtl": LayerMeta("gtl")}
+        units = resolve_units(layers.values(), default_rules())
+        self.assertEqual(layout.AUTO_LABEL_HEIGHT_SCALE, 1.5)
+        for manual, ratio, expected in ((0, None, 3.9), (2, None, 2), (2, 0.99, 2)):
+            with self.subTest(manual=manual, ratio=ratio):
+                request = MakeDwgRequest("JobX", "edit", ("gtl",), label_height_mm=manual)
+                _, labels = layout.drawing_plan(units, layers, {"gtl": (100, 40)}, request, 2,
+                                                col_gap_mm=0, row_gap_mm=0, max_cols=1, a4_ratio=ratio)
+                self.assertAlmostEqual(labels[0].height, expected)
+
     def test_preview_and_generation_each_classify_once_and_move_to_same_offsets(self):
         cam = FakeGenesis()
         names = ("steel", "l4", "gbl", "gtl", "l3", "l2", "gbs", "gts", "tape")
         cam.set_layers(names)
-        cam.cells = [bounds(100, 40)] * len(names)
+        # 预览读取各源层，生成再读取变换后的临时单元。
+        cam.cells = [bounds(100, 40)] * (2 * len(names))
         service = MakeDwgService(cam, "JobX", "edit", 42)
         req = MakeDwgRequest("JobX", "edit", names, False, col_gap_mm=10, row_gap_mm=20, max_cols=4)
         with patch.object(layout, "classify_makedwg_layer", wraps=layout.classify_makedwg_layer) as classify:

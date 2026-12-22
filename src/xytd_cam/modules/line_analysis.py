@@ -133,6 +133,7 @@ class Inspection:
     profile: object = None
     no_profile: bool = False
     network_uncertain: bool = False
+    annular: list = field(default_factory=list)
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -419,15 +420,24 @@ class Inspection:
             self.errors.append(f"高精度核验未完成（{exc}）")
             self.findings = [replace(f, kind="review") if f.kind in ("spacing", "same") else f
                              for f in self.findings]
+
+        def finite(item):
+            return all(math.isfinite(v) for v in (item.value, item.x, item.y, item.span))
+
+        def order(item):
+            return item.value, item.layer, item.x, item.y
+
+        def place_of(item):
+            return LineCheckPlace(labels.get(item.category, item.category), item.layer,
+                                  f"{item.x:.7f}", f"{item.y:.7f}", item.index, self.job, self.step,
+                                  f"{item.value:.9f}", f"{item.span:.7f}")
+
         findings = []
-        for item in sorted(self.findings, key=lambda f: (f.value, f.layer, f.x, f.y)):
-            if not all(math.isfinite(v) for v in (item.value, item.x, item.y, item.span)):
+        for item in sorted(self.findings, key=order):
+            if not finite(item):
                 self.errors.append(f"{item.layer} 非有限测量数据")
                 continue
-            place = LineCheckPlace(labels.get(item.category, item.category), item.layer,
-                                   f"{item.x:.7f}", f"{item.y:.7f}", item.index, self.job, self.step,
-                                   f"{item.value:.9f}", f"{item.span:.7f}")
-            findings.append(LineFinding(item.kind, item.category, place, item.source, item.note))
+            findings.append(LineFinding(item.kind, item.category, place_of(item), item.source, item.note))
         kinds = {f.kind for f in findings}
         states = []
         if kinds & {"limit", "short"}:
@@ -443,22 +453,26 @@ class Inspection:
         if "same_limit" in kinds:
             states.append("同网提示")
 
-        def minimum(kind):
-            group = [f.place for f in findings if f.kind == kind]
-            if not group:
+        def _summarize_places(places):
+            if not places:
                 return "", 0, LineCheckPlace()
-            value = float(group[0].size_mm)
-            count = sum(abs(float(p.size_mm) - value) < 1e-8 for p in group)
-            return (f"{value:.3f}" if value >= 0.001 else group[0].size_mm), count, group[0]
+            value = float(places[0].size_mm)
+            # 位置尺寸固定九位小数，排除二进制相减使恰好 1e-8 的差值落入同值范围。
+            count = sum(round(abs(float(p.size_mm) - value), 9) < 1e-8 for p in places)
+            return (f"{value:.3f}" if value >= 0.001 else places[0].size_mm), count, places[0]
 
-        spacing, sc, sp = minimum("spacing")
-        width, wc, wp = minimum("width")
+        spacing, sc, sp = _summarize_places([f.place for f in findings if f.kind == "spacing"])
+        width, wc, wp = _summarize_places([f.place for f in findings if f.kind == "width"])
+        valid = (f for f in self.annular if finite(f) and f.value > 0)
+        annular, ac, ap = _summarize_places([place_of(f) for f in sorted(valid, key=order)])
         final_states = tuple(states)
         banner = " · ".join(final_states)
         if self.empty:
             self.notes.append("空层：" + "、".join(self.empty))
         notes = tuple(dict.fromkeys(self.errors + self.notes))
         message = [f"{self.step}：{banner}", f"最小线宽 {width or '—'} mm，正常最小线距 {spacing or '—'} mm"]
+        if annular:
+            message.append(f"最小孔环尺寸 {annular} mm")
         if raw:
             message.append(f"Genesis 回显：{raw}")
         message.extend(notes)
@@ -468,4 +482,5 @@ class Inspection:
                                raw_text=raw, notes=notes, message="\n".join(message),
                                spacing_place=sp, width_place=wp, empty_layers=tuple(self.empty), no_trace_layers=no_trace,
                                spacing_threshold_mm=threshold, warning_banner=banner,
-                               warning_level=line_check_level(final_states), findings=tuple(findings), states=final_states)
+                               warning_level=line_check_level(final_states), findings=tuple(findings), states=final_states,
+                               min_annular=annular, min_annular_count=ac, annular_place=ap)

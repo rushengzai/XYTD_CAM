@@ -130,3 +130,41 @@ class LineCheckOwnershipTests(unittest.TestCase):
         dlg._render_result(LineCheckResult(True, "edit", ("gtl",), states=("待复核",), findings=(short,)))
         self.assertEqual(dlg.alert_banner.level, "danger")
         self.assertIn("网络短路", dlg._alert_text)
+
+    def test_annular_card_renders_locates_copies_and_releases_native_results(self):
+        annular = LineCheckPlace(
+            "PTH (Comp) Annular ring", "gtl", "4.2000", "8.9000", 1,
+            job="job", step="edit", size_mm="0.178000000",
+        )
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
+            min_annular="0.178", min_annular_count=2, annular_place=annular,
+        )
+        dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.annular_value.text(), "0.178")
+        self.assertIn("2 处", dlg.annular_count.text())
+        self.assertTrue(dlg.btn_view_annular.isEnabled())
+        with patch.object(dlg.btn_copy, "copy") as copy_mock:
+            dlg._on_copy()
+        self.assertIn("最小孔环尺寸 0.178 mm", copy_mock.call_args[0][0])
+        dlg._on_locate("annular")
+        self.assertTrue(dlg.wait_for_idle())
+        req = self.service.locate.call_args[0][0]
+        self.assertEqual((req.kind, req.place), ("annular", annular))
+        dlg.close()
+        self.service.close_results.assert_called_once_with("job", "edit")
+
+    def test_annular_absent_omits_placeholder_from_copied_summary(self):
+        self.service.run.return_value = LineCheckResult(True, "edit", ("gtl",), "0.120", 1, "0.200", 1)
+        dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.annular_value.text(), "—")
+        self.assertFalse(dlg.btn_view_annular.isEnabled())
+        with patch.object(dlg.btn_copy, "copy") as copy_mock:
+            dlg._on_copy()
+        self.assertNotIn("最小孔环尺寸", copy_mock.call_args[0][0])

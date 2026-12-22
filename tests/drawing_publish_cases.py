@@ -128,7 +128,7 @@ class _DrawingPublishCases:
         for name, rows in previous.items():
             self.assertEqual(self.cam.contents[name], rows)
 
-    def test_wrong_temporary_isolation_stops_before_clipping(self):
+    def test_wrong_temporary_isolation_stops_before_copying_outline(self):
         send = self.cam.com
 
         def wrong_outline(command, **params):
@@ -142,6 +142,7 @@ class _DrawingPublishCases:
         self.assertIn("影响层", result.message)
         self.assertEqual(self.cam.params("sel_copy_other")[0]["target_layer"], "42gko")
         self.assertFalse(self.cam.params("sel_all_feat"))
+        self.assertFalse(self.cam.params("sel_move_other"))
         self.assertFalse(self.cam.params("clip_area_end"))
 
     def test_cleanup_rechecks_live_step_after_file_delivery(self):

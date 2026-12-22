@@ -40,18 +40,34 @@ class _DrawingCleanupCases:
         self.assertEqual(self.cam.params("delete_layer"), [{"layer": n} for n in result.deleted_layers])
         self.assertFalse(self.cam.params("sel_delete"))
 
-    def test_cleanup_deletes_exported_edits_but_keeps_modified_reference(self):
+    def test_cleanup_deletes_both_owned_layers_despite_manual_edits(self):
         req = self._cleanup_request()
         self.cam.contents["edit-dwg-frame"].append("#P 0 0 r10 P 0 0 N")
         self.cam.contents["edit-dwg"].append("#P 5 5 r10 P 0 0 N")
-        frame = list(self.cam.contents["edit-dwg-frame"])
         result = self.service.export_dwg(req)
         self.assertTrue(result.ok and result.cleaned, result.message)
-        self.assertEqual(result.deleted_layers, ("edit-dwg",))
-        self.assertEqual(self.cam.contents["edit-dwg-frame"], frame)
-        self.assertNotIn("edit-dwg", self.cam.special_layers)
-        self.assertIn("已保留微调", result.message)
+        self.assertEqual(result.deleted_layers, ("edit-dwg-frame", "edit-dwg"))
+        for name in result.deleted_layers:
+            self.assertNotIn(name, self.cam.contents)
+            self.assertNotIn(name, self.cam.special_layers)
+        self.assertNotIn("已保留微调", result.message)
         self.assertFalse(self.cam.params("sel_delete"))
+
+    def test_smt_cleanup_still_preserves_modified_reference(self):
+        layer, frame = "edit-smt", "edit-smt-frame"
+        self.cam.special_layers.update((layer, frame))
+        self.cam.contents[layer] = ["#L 0 0 10 0 r10 P 0"]
+        self.cam.contents[frame] = ["#L 0 0 11 0 r10 P 0"]
+        self.cam.export_names = ("edit-smt.dxf",)
+        self.cam.export_data["edit-smt.dxf"] = genesis_dxf()
+        req = MakeDwgExportRequest("JobX", "edit", layer, str(self.scratch), False, frame_variant="smt",
+                                   canvas_digest="generated", frame_digest="previous", created_layers=(layer, frame))
+        result = self.service.export_dwg(req)
+        self.assertTrue(result.ok and result.cleaned, result.message)
+        self.assertEqual(Path(result.exported_file).name, "JOBX-贴片图.dxf")
+        self.assertEqual(result.deleted_layers, (layer,))
+        self.assertIn("已保留微调", result.message)
+        self.assertIn(frame, self.cam.special_layers)
 
     def test_cleanup_skips_unverified_or_shared_matrix_layers(self):
         req = self._cleanup_request(frame=False)
@@ -76,7 +92,7 @@ class _DrawingCleanupCases:
         self.assertEqual(self.cam.params("delete_layer"), [{"layer": "edit-dwg-frame"}])
         self.assertTrue(self.cam.contents["edit-dwg"])
 
-    def test_edits_during_export_prevent_layer_deletion(self):
+    def test_edits_during_unlabelled_export_do_not_prevent_owned_layer_deletion(self):
         req = self._cleanup_request()
         send = self.cam.com
 
@@ -89,9 +105,9 @@ class _DrawingCleanupCases:
         with patch.object(self.cam, "com", side_effect=edit):
             result = self.service.export_dwg(req)
         self.assertTrue(result.ok)
-        self.assertFalse(result.cleaned)
-        self.assertFalse(self.cam.params("delete_layer"))
-        self.assertIn("画布已变化", result.message)
+        self.assertTrue(result.cleaned, result.message)
+        self.assertEqual(result.deleted_layers, ("edit-dwg-frame", "edit-dwg"))
+        self.assertEqual(self.cam.params("delete_layer"), [{"layer": n} for n in result.deleted_layers])
 
     def test_layer_delete_requires_readback_and_stops_before_next_layer(self):
         req = self._cleanup_request()
@@ -127,11 +143,11 @@ class _DrawingCleanupCases:
 
     def test_invalid_dxf_preserves_previous_file_and_skips_requested_cleanup(self):
         req = self._cleanup_request()
-        old = self.scratch / "edit-dwg.dxf"
+        old = self.scratch / "JOBX-单体图.dxf"
         original = genesis_dxf(seed="AF")
         old.write_bytes(original)
         layers = {name: list(self.cam.contents[name]) for name in ("edit-dwg", "edit-dwg-frame")}
-        self.cam.export_data[old.name] = genesis_dxf()[:-10]
+        self.cam.export_data["edit-dwg.dxf"] = genesis_dxf()[:-10]
         result = self.service.export_dwg(req)
         self.assertFalse(result.ok)
         self.assertIn("EOF", result.message)
@@ -150,14 +166,14 @@ class _DrawingCleanupCases:
         for sorted_output in (False, True):
             folder = self.scratch / "A0" / "DWG" if sorted_output else self.scratch
             folder.mkdir(parents=True, exist_ok=True)
-            old = folder / "edit-dwg.dxf"
+            old = folder / "JOBX-单体图.dxf"
             old.write_bytes(original)
             for frame in (False, True):
                 for record in (b"  0\r\nLINE\r\n", b"  0\r\nENDTAB\r\n",
                                original[start:end].replace(b"91.25", b"nan"),
                                original[start:end] + b"  0\r\nLINE\r\n"):
                     with self.subTest(auto_sort=sorted_output, frame=frame, record=record):
-                        self.cam.export_data[old.name] = original[:start] + record + original[end:]
+                        self.cam.export_data["edit-dwg.dxf"] = original[:start] + record + original[end:]
                         result = self.service.export_dwg(replace(request, auto_sort=sorted_output, add_frame=frame))
                         self.assertFalse(result.ok)
                         self.assertFalse(result.cleaned)

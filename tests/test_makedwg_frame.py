@@ -10,12 +10,26 @@ from xytd_cam.core import makedwg_frame as frame
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
 
 
-# 文字、图层及各自可用的 A0 区域。上下两排分别避开标识、公差和标题栏。
-
 if __package__:
     from .frame_fixture import DWG_NOTES, genesis_dxf, _pairs, _records, _section, _table
 else:
     from frame_fixture import DWG_NOTES, genesis_dxf, _pairs, _records, _section, _table
+
+# 替换旧版顶部白字，保留原有地阻、覆盖膜区域，并检查外框下方两列。
+PROCESS_NOTES = (
+    ("XYTD_FRAME_TEXT", (258, 744, 580, 810), (
+        "最小线宽：0.000±0.02    最小线距：0.000±0.02",
+        "补偿后：最小线宽：0.000    最小线距：0.000",
+        "细手指：菲林线宽：0.00MM    蚀刻线宽：0.00±0.15MM",
+    )),
+    ("XYTD_FRAME_TEXT", (28, -48, 312, 0), ("高亮线差分阻抗：100±10Ω", "高亮线单端阻抗：50±5Ω")),
+    ("XYTD_FRAME_TEXT", (320, -120, 1161, 0), (
+        "FPC+PI补强=0.2±0.03MM", "FPC+PI补强=0.3±0.03MM",
+        "0.1FPC+0.025纯胶+0.2钢片 补强=0.325±0.05MM",
+        "0.1FPC+0.05导电胶+0.2钢片 补强（接地）=0.35±0.05MM",
+        "0.1FPC+0.025纯胶+0.2FR4补强 =0.325±0.05MM",
+    )),
+) + DWG_NOTES[2:]
 
 
 class FramePrefsTests(unittest.TestCase):
@@ -302,6 +316,9 @@ class NativeDxfTests(unittest.TestCase):
         self.assertTrue(all(record.count((100, "AcDbText")) == 2 for record in letters))
         self.assertTrue(all(dict(record)[73] == "2" and dict(record)[7] == "XYTD_CN" for record in letters))
         text_layers = {dict(record)[1]: dict(record)[8] for record in letters}
+        for _, _, old_labels in DWG_NOTES[:2]:
+            for old_label in old_labels:
+                self.assertNotIn(frame.encode_dxf_unicode(old_label), text_layers)
         for label, layer in (("RoHS2.0", "XYTD_FRAME_GREEN"), ("HF无卤", "XYTD_FRAME_GREEN"),
                              ("受控文件", "XYTD_FRAME_RED"), ("鑫盈通达电子科技有限公司", "XYTD_FRAME_TEXT"),
                              ("2S43600A0-单体图", "XYTD_FRAME_TEXT"), ("单体图", "XYTD_FRAME_TEXT"),
@@ -360,7 +377,7 @@ class NativeDxfTests(unittest.TestCase):
                         )
                         rows = [dict(r) for r in _records(_section(self.inject(), "ENTITIES"))
                                 if r[0] == (0, "TEXT")]
-                        for layer, (left, bottom, right, top), labels in DWG_NOTES:
+                        for layer, (left, bottom, right, top), labels in PROCESS_NOTES:
                             previous = top
                             for label in labels:
                                 matches = [r for r in rows if r[1] == frame.encode_dxf_unicode(label)]
@@ -459,6 +476,6 @@ class NativeDxfTests(unittest.TestCase):
             self.assertEqual(text_layers[frame.encode_dxf_unicode(label)], expected_layer)
         self.assertNotIn(frame.encode_dxf_unicode("一般公差:"), text_layers)
         self.assertNotIn(frame.encode_dxf_unicode("单体图"), text_layers)
-        for _, _, labels in DWG_NOTES:
+        for _, _, labels in PROCESS_NOTES + DWG_NOTES[:2]:
             for label in labels:
                 self.assertNotIn(frame.encode_dxf_unicode(label), text_layers)

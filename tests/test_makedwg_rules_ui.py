@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QFileDialog
+from PyQt5.QtWidgets import QFileDialog, QLineEdit
 
 from test_makedwg_rules import RuleCase
 from xytd_cam.core.makedwg_rules import Material, load_rules, write_rules
@@ -53,6 +53,73 @@ class RuleWindowTests(RuleCase):
         self.assertTrue(button.hasFocus())
         image = button.grab().toImage()
         self.assertEqual(image.pixelColor(image.width() // 2, 0).name(), COLORS.border_strong.lower())
+
+    def test_rule_headers_stay_still_and_only_current_cell_has_focus(self):
+        manager = get_theme_manager()
+        self.addCleanup(manager.apply_theme, get_active_theme(), persist=False)
+        dlg = LayerRulesDialog(self.win, self.rules, [])
+        self.addCleanup(dlg.close)
+        dlg.resize(700, 450)
+        dlg.show()
+        dlg.activateWindow()
+        for theme in ("light", "dark"):
+            manager.apply_theme(theme, persist=False)
+            for tab, table in enumerate((dlg.standard, dlg.materials)):
+                with self.subTest(theme=theme, tab=tab):
+                    dlg.tabs.setCurrentIndex(tab)
+                    table.clearSelection()
+                    table.setFocus()
+                    self.app.processEvents()
+                    view = table.viewport()
+                    first = table.visualItemRect(table.item(0, 1))
+                    next_cell = table.visualItemRect(table.item(0, 2))
+                    before = view.grab(next_cell).toImage()
+                    QTest.mouseClick(view, Qt.LeftButton, pos=first.center())
+                    self.assertEqual(table.currentItem(), table.item(0, 1))
+                    self.assertEqual(view.grab(next_cell).toImage(), before)
+                    focused = view.grab(first).toImage()
+                    self.assertEqual(focused.pixelColor(0, focused.height() // 2).name(),
+                                     COLORS.brand_primary.lower())
+                    header = table.horizontalHeader().viewport()
+                    pos = next_cell.center()
+                    pos.setY(header.rect().center().y())
+                    normal = header.grab().toImage()
+                    QTest.mousePress(header, Qt.LeftButton, pos=pos)
+                    pressed = header.grab().toImage()
+                    QTest.mouseRelease(header, Qt.LeftButton, pos=pos)
+                    self.assertEqual(pressed, normal)
+                    self.assertEqual(table.currentItem(), table.item(0, 1))
+                    self.assertFalse(table.findChildren(QLineEdit))
+        self.assertEqual(dlg._draft(), self.rules)
+
+    def test_rule_name_edit_and_move_use_the_clicked_row(self):
+        dlg = LayerRulesDialog(self.win, self.rules, [])
+        self.addCleanup(dlg.close)
+        dlg.show()
+        dlg.activateWindow()
+        self.app.processEvents()
+        table = dlg.standard
+        self.assertGreater(table.columnWidth(1), table.columnWidth(2))
+        pos = table.visualItemRect(table.item(1, 2)).center()
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=pos)
+        QTest.mouseDClick(table.viewport(), Qt.LeftButton, pos=pos)
+        editor = table.findChild(QLineEdit)
+        editor.setText("新名称")
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.app.processEvents()
+        table.move_current(-1)
+        self.assertEqual(dlg._draft().standard[0], replace(self.rules.standard[1], title="新名称"))
+        dlg.tabs.setCurrentIndex(1)
+        table = dlg.materials
+        pos = table.visualItemRect(table.item(0, 1)).center()
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=pos)
+        QTest.keyClick(table, Qt.Key_F2)
+        editor = table.findChild(QLineEdit)
+        editor.setText("补强板")
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(dlg._draft().materials[0].title, "补强板")
+        self.assertEqual(load_rules(), self.rules)
 
     def test_narrow_themes_order_and_auto_names(self):
         manager = get_theme_manager()
@@ -134,7 +201,11 @@ class RuleWindowTests(RuleCase):
         self.assertEqual(tree.topLevelItemCount(), 2)
         group = tree.topLevelItem(1)
         self.assertEqual(group.childCount(), 2)
-        group.setExpanded(True)
+        arrow = tree.visualItemRect(group).center()
+        arrow.setX(tree.indentation() // 2)
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=arrow)
+        self.assertTrue(group.isExpanded())
+        self.assertFalse(tree.selectedItems())
         tree.itemWidget(group.child(0), 2).setCurrentIndex(3)
         dlg._refresh_preview()
         self.assertTrue(dlg.wait_for_idle())

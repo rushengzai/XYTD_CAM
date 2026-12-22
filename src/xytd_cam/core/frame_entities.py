@@ -12,7 +12,8 @@ from xytd_cam.ui.contracts import MakeDwgFrameConfig
 
 from .frame_geometry import (
     _BADGES, _BOM_LINE, _BOM_TEXT, _BORDER, _BOTTOM, Bounds, _CHANGE_BOX, _CHANGE_X, _CHANGE_Y,
-    clear_box, _corners, _DWG_COVER_NOTE, _DWG_FINGER_NOTE, _DWG_GROUND_NOTE, _DWG_LINE_NOTE,
+    clear_box, _corners, _DWG_COVER_NOTE, _DWG_GROUND_NOTE, _DWG_PROCESS_NOTE,
+    _DWG_SPEC_LEFT, _DWG_SPEC_RIGHT, _DWG_SPEC_ROW, _DWG_SPEC_BOX_LEFT, _DWG_SPEC_BOX_RIGHT,
     _DWG_NOTE_BOTTOM, _DWG_NOTE_ROW, _DWG_NOTE_TOP, _DWG_TOLERANCE_RIGHT, FramePlacement, _GREEN, _INNER,
     _LEFT, _NAMES_X, _NOTE, _OUTER, _placed_point, Point, _PRODUCT_X, _RED, _RIGHT, Segment,
     _SMT_ASSEMBLY_NOTE, _SMT_CAUTION_BOX, _SMT_CAUTION_NOTE, _SMT_NOTE_X, _SMT_SOURCE_NOTE, _STYLE,
@@ -160,11 +161,10 @@ def _labels(job: str, config: MakeDwgFrameConfig, date_text: str, *, variant: st
                         22, _NOTE, left_align=True)
         yield from _stacked_rows(_SMT_CAUTION_NOTE[1:], (_LEFT, _BOTTOM, 500.0, 126.0), 13, gap=5)
     else:
-        finger_top = _DWG_NOTE_BOTTOM + len(_DWG_FINGER_NOTE) * _DWG_NOTE_ROW
-        yield from _stacked_rows(_DWG_FINGER_NOTE, (56, _DWG_NOTE_BOTTOM, 268, finger_top),
+        yield from _stacked_rows(_DWG_PROCESS_NOTE, (258, _DWG_NOTE_BOTTOM, 580, _DWG_NOTE_TOP),
                                  _DWG_NOTE_ROW, gap=0, layer=_TEXT)
-        yield from _stacked_rows(_DWG_LINE_NOTE, (282, _DWG_NOTE_BOTTOM, 560, _DWG_NOTE_TOP),
-                                 _DWG_NOTE_ROW, gap=0, layer=_TEXT)
+        yield from _stacked_rows(_DWG_SPEC_LEFT, _DWG_SPEC_BOX_LEFT, _DWG_SPEC_ROW, gap=0, layer=_TEXT)
+        yield from _stacked_rows(_DWG_SPEC_RIGHT, _DWG_SPEC_BOX_RIGHT, _DWG_SPEC_ROW, gap=0, layer=_TEXT)
         yield from _stacked_rows(_DWG_GROUND_NOTE, (320, 114, _TITLE_BOX[0], 150), 18, gap=0, layer=_GREEN)
         yield from _stacked_rows(_DWG_COVER_NOTE, (_DWG_TOLERANCE_RIGHT, 34, _TITLE_BOX[0], 78),
                                  _DWG_NOTE_ROW, gap=0, layer=_RED)

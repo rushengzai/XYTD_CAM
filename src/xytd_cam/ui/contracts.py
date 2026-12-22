@@ -187,6 +187,8 @@ LineCheckResult = _record("LineCheckResult",
     ("empty_layers", "Tuple[str, ...]", ()), ("no_trace_layers", "Tuple[str, ...]", ()),
     ("spacing_threshold_mm", str, ""), ("warning_banner", str, ""), ("warning_level", str, ""),
     ("findings", "Tuple[LineFinding, ...]", ()), ("states", "Tuple[str, ...]", ()),
+    ("min_annular", str, ""), ("min_annular_count", int, 0),
+    ("annular_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
 )
 LineCheckLocateRequest = _record("LineCheckLocateRequest",
     ("kind", str), ("place", LineCheckPlace, field(default_factory=LineCheckPlace)), ("index", int, 1),

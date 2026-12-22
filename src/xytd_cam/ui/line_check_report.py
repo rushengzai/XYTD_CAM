@@ -229,6 +229,22 @@ class _LineCheckReport:
             self.width_count.setText("未取到线宽结果")
             self._width_tone = "danger"
 
+        if result.min_annular:
+            self.annular_value.setText(result.min_annular)
+            self.annular_count.setText(
+                f"最小值出现 {result.min_annular_count} 处"
+                if result.min_annular_count else "已取到最小值"
+            )
+            self._annular_tone = "normal"
+        elif all_empty:
+            self.annular_value.setText("空层")
+            self.annular_count.setText("所选线路层无图元")
+            self._annular_tone = "danger"
+        else:
+            self.annular_value.setText("—")
+            self.annular_count.setText("未检出孔环测量")
+            self._annular_tone = "normal"
+
         self._set_findings(result)
         if result.states:
             states = result.states
@@ -256,25 +272,20 @@ class _LineCheckReport:
             self.alert_banner.setToolTip("\n".join(result.notes) or result.warning_banner)
         else:
             self._set_alert(result.warning_level, result.warning_banner)
-        self._set_layer_badge(self._spacing_layer_badge, result.spacing_place.layer)
-        self._set_layer_badge(self._width_layer_badge, result.width_place.layer)
-
-        spacing_place_text = (
-            f"最小线距：{result.spacing_place.category or '—'} · "
-            f"{result.spacing_place.layer or '—'}"
-            + ("" if result.spacing_place.ready else "（位置未取到）")
-        )
-        width_place_text = (
-            f"最小线宽：{result.width_place.category or '—'} · "
-            f"{result.width_place.layer or '—'}"
-            + ("" if result.width_place.ready else "（位置未取到）")
-        )
-        self.spacing_place.setText(spacing_place_text)
-        self.spacing_place.setToolTip(spacing_place_text)
-        self.width_place.setText(width_place_text)
-        self.width_place.setToolTip(width_place_text)
-        self.btn_view_spacing.setEnabled(result.spacing_place.ready)
-        self.btn_view_width.setEnabled(result.width_place.ready)
+        for kind, prefix, place in (
+            ("spacing", "最小线距", result.spacing_place),
+            ("width", "最小线宽", result.width_place),
+            ("annular", "最小孔环", result.annular_place),
+        ):
+            self._set_layer_badge(getattr(self, f"_{kind}_layer_badge"), place.layer)
+            place_text = (
+                f"{prefix}：{place.category or '—'} · {place.layer or '—'}"
+                + ("" if place.ready else "（位置未取到）")
+            )
+            place_lbl = getattr(self, f"{kind}_place")
+            place_lbl.setText(place_text)
+            place_lbl.setToolTip(place_text)
+            getattr(self, f"btn_view_{kind}").setEnabled(place.ready)
         self._apply_theme_styles()
         detail = [f"{result.step}：{'、'.join(result.layers)}"]
         if result.warning_banner:
@@ -295,6 +306,8 @@ class _LineCheckReport:
             f"最小线距 {result.min_spacing or '—'} mm，"
             f"最小线宽 {result.min_width or '—'} mm（{result.min_width_count} 处）"
         )
+        if result.min_annular:
+            text += f"，最小孔环尺寸 {result.min_annular} mm"
         if result.states:
             text += "\n" + " · ".join(result.states)
             for key, title in _CATEGORIES.items():
@@ -303,7 +316,7 @@ class _LineCheckReport:
             text += "\n" + "\n".join(self._kind_combo.itemText(i) for i in range(self._kind_combo.count()))
             if result.notes:
                 text += "\n" + "\n".join(result.notes)
-        if result.spacing_place.ready or result.width_place.ready:
+        if result.spacing_place.ready or result.width_place.ready or result.annular_place.ready:
             text += "\n位置可在对应指标卡点「Genesis 定位」，在 Genesis 对应线路层显示"
         self.btn_copy.copy(text)
         self.status_label.setText("结果已复制到剪贴板")
@@ -389,31 +402,22 @@ class _LineCheckReport:
 
     def _apply_theme_styles(self) -> None:
         self._apply_alert_style()
-        self._style_stat_card(
-            self.spacing_card,
-            self._spacing_title,
-            self.spacing_value,
-            self.spacing_count,
-            self._spacing_divider,
-            self.spacing_place,
-            self.btn_view_spacing,
-            self._spacing_tone,
-        )
-        self._style_stat_card(
-            self.width_card,
-            self._width_title,
-            self.width_value,
-            self.width_count,
-            self._width_divider,
-            self.width_place,
-            self.btn_view_width,
-            self._width_tone,
-        )
+        for kind in ("spacing", "width", "annular"):
+            self._style_stat_card(
+                getattr(self, f"{kind}_card"),
+                getattr(self, f"_{kind}_title"),
+                getattr(self, f"{kind}_value"),
+                getattr(self, f"{kind}_count"),
+                getattr(self, f"_{kind}_divider"),
+                getattr(self, f"{kind}_place"),
+                getattr(self, f"btn_view_{kind}"),
+                getattr(self, f"_{kind}_tone"),
+            )
+            badge = getattr(self, f"_{kind}_layer_badge")
+            badge.style().unpolish(badge)
+            badge.style().polish(badge)
         self._detail_scroll.viewport().setStyleSheet("background: transparent;")
         self.detail_label.setStyleSheet(
             f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px;"
             f" background: transparent; border: none;"
         )
-        for badge in (self._spacing_layer_badge, self._width_layer_badge):
-            badge.style().unpolish(badge)
-            badge.style().polish(badge)

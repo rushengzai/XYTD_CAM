@@ -9,7 +9,7 @@ from typing import List, Mapping, Tuple
 from xytd_cam.core.genesis_client import GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import layout_aspect
 from xytd_cam.core.makedwg_layout import (
-    _adaptive_plan, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored, SMT_FIXED_LAYERS,
+    _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored, SMT_FIXED_LAYERS,
 )
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
 
@@ -145,7 +145,7 @@ class _MakedwgDrawing:
         self._publisher.verify_editor(request)
         com("sel_clear_feat")
         if has_profile:
-            # PROFILE 和图元在原始坐标下裁剪，一次建轮廓即可供所有单元复用。
+            # 在原始坐标下一次建立外形线，供所有单元复用。
             gx0, gx1, gy0, gy1 = self._bounds(base, "gko")
             _rotation(angle, gx1 - gx0, gy1 - gy0)
             self._publisher.verify_editor(request)
@@ -166,7 +166,8 @@ class _MakedwgDrawing:
         xmin, xmax, ymin, ymax = self._bounds(base, outline)
         angle = _rotation(angle, xmax - xmin, ymax - ymin)
         cx, cy = (xmin + xmax) / 2, (ymin + ymax) / 2
-        if request.clip_outside:
+        clip = clip_smt_outside(request)
+        if clip:
             with client.isolated_layer_scope(outline, restore_state=False, errors=cleanup_errors):
                 self._select_temporary(request, outline)
                 com("lyr_profile_create", apply_to="layers", layers=outline, oper="replace")
@@ -209,19 +210,19 @@ class _MakedwgDrawing:
             for member in members:
                 self._publisher.copy(member.name, tmp, request)
             com("clear_layers")
-            if request.clip_outside or has_solder_mask:
+            if clip or has_solder_mask:
                 with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                     if has_solder_mask:
                         self._select_temporary(request, tmp)
                         com("sel_surf2outline", width=0)
-                    if request.clip_outside:
+                    if clip:
                         self._select_temporary(request, tmp)
                         com("lyr_profile_copy", apply_to="layers", layers=tmp, from_layer=outline)
                         com("clip_area_end", layers_mode="layer_name", layer=tmp, area="lyr_profile",
                             area_type="rectangle", inout="outside", contour_cut="no", margin=0)
                 if cleanup_errors:
-                    raise RuntimeError("临时层裁剪收尾失败")
-            # 裁剪后再叠加完整外形，和内容一起变换，避免边界线被裁掉。
+                    raise RuntimeError("临时层隔离收尾失败")
+            # 单元内容处理完后叠加完整外形，一起镜像、旋转。
             self._publisher.copy(outline, tmp, request)
             if drawing:
                 mirrored = mirrored_by_rep[name]

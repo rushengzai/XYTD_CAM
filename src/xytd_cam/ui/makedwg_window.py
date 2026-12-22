@@ -283,9 +283,12 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         opt = self._options
         cols = f"最多 {opt.max_cols} 列" if opt.max_cols else "自动列数"
         rotation = f"{opt.rotation_deg}°" if opt.rotation_deg >= 0 else "自动旋转"
-        clipping = "裁剪板外" if opt.clip_outside else "保留板外"
         mirror = "左右翻转" if opt.mirror_mode == "y_mirror" else "原方向"
-        text = f"{cols} · {rotation} · {clipping} · 底层{mirror}"
+        parts = [cols, rotation]
+        if self._frame_variant() == "smt":
+            parts.append("裁剪板外" if opt.clip_outside else "保留板外")
+        parts.append(f"底层{mirror}")
+        text = " · ".join(parts)
         self.layout_summary.setText(text)
         self.layout_summary.setToolTip(
             f"{text}\n列间距 {opt.col_gap_mm or '自动'}，行间距 {opt.row_gap_mm or '自动'}（mm）"

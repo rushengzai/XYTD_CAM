@@ -20,10 +20,7 @@ from PyQt5.QtWidgets import QMessageBox, QTableWidgetSelectionRange
 from test_makedwg import FakeGenesis, bounds
 from test_makedwg_frame import _pairs, _records, _section, _table, genesis_dxf
 from xytd_cam.core.makedwg_frame import (
-    clear_box,
-    compute_frame_placement,
-    encode_dxf_unicode,
-    inspect_makedwg_dxf,
+    clear_box, compute_frame_placement, encode_dxf_unicode, inspect_makedwg_dxf,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.core.smt_excel import Sheet
@@ -109,6 +106,15 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         # 两组合并：仅产生 2 个单元临时层（42 和 42_2）及 2 次移入 draft（42new）。
         draft_moves = [p for p in cam.params("sel_move_other") if p["target_layer"] == "42new"]
         self.assertEqual(len(draft_moves), 2)
+        self.assertEqual(cam.params("lyr_profile_create"),
+                         [dict(apply_to="layers", layers="42gko", oper="replace")])
+        self.assertEqual(cam.params("lyr_profile_copy"), [
+            dict(apply_to="layers", layers=name, from_layer="42gko") for name in ("42", "42_2")])
+        self.assertEqual(cam.params("clip_area_end"), [
+            dict(layers_mode="layer_name", layer=name, area="lyr_profile", area_type="rectangle",
+                 inout="outside", contour_cut="no", margin=0) for name in ("42", "42_2")])
+        operations = [cmd for cmd, _ in cam.calls]
+        self.assertLess(operations.index("clip_area_end"), operations.index("sel_transform"))
         # 底层组即使 side=none 也默认按 request.mirror_mode 镜像一次；顶层组不镜像。
         mirror_ops = [p for p in cam.params("sel_transform") if p["oper"] == "mirror"]
         self.assertEqual(len(mirror_ops), 1)
@@ -148,6 +154,19 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         ))
         self.assertFalse(bad.ok)
         self.assertIn("固定源层", bad.message)
+
+    def test_clip_failure_preserves_previous_smt_canvas(self):
+        cam = _smt_cam()
+        cam.special_layers.add("edit-smt")
+        previous = ["#L 1 2 3 4 r10 P 0"]
+        cam.contents["edit-smt"] = previous.copy()
+        cam.errors["clip_area_end", "42"] = ("13", "clip failed")
+        service = MakeDwgService(cam, "JobX", "edit", 42, frame_variant="smt")
+        result = service.run(MakeDwgRequest("JobX", "edit", ("gw-gtp",), False, frame_variant="smt"))
+        self.assertFalse(result.ok)
+        self.assertIn("clip failed", result.message)
+        self.assertFalse(cam.params("sel_delete"))
+        self.assertEqual(cam.contents["edit-smt"], previous)
 
     def test_preview_layout_merges_groups_and_uses_smt_left_half_frame(self):
         cam = _smt_cam(("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"))

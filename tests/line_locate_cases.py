@@ -10,6 +10,27 @@ from xytd_cam.ui.contracts import LineCheckLocateRequest, LineCheckPlace
 
 
 class _LineLocateCases:
+    def test_annular_marker_ignores_spacing_threshold_and_confirms_location(self):
+        self.genesis.categories["pth_ar"] = ("PTH (Comp) Annular ring", 4, "40")
+        place = lc.replace(self.place, category="PTH (Comp) Annular ring", size_mm="0.040")
+        request = LineCheckLocateRequest("annular", place)
+        result = self._locate_with_snapshot(request, "pth_ar GTL 7.54980002 16.33889996 39.999")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("DFM 原生箭标高亮最小孔环尺寸", result.message)
+        self.assertNotIn("filter_area_end", dict(self.genesis.commands))
+        for row in ("pth_ar gbl 7.5498 16.3389 40", "pth_ar gtl 7.5498 16.3389 50",
+                    "pth_ar gtl 7.5499 16.3389 40", "p2p gtl 7.5498 16.3389 40"):
+            with self.subTest(row=row):
+                self.genesis.commands.clear()
+                fallback = self._locate_with_snapshot(request, row)
+                self.assertIn("选中最小孔环尺寸附近图元作局部高亮", fallback.message)
+                self.assertNotIn("最小线距", fallback.message)
+                self.assertIn("filter_area_end", dict(self.genesis.commands))
+                self.assertFalse(list(self.report_dir.iterdir()))
+        self.genesis.result_show_status = "7"
+        self.genesis.selection_count = "0"
+        self.assertIn("定位到最小孔环尺寸位置", self.service.locate(request).message)
+
     def _locate_with_snapshot(self, request, row):
         original = self.genesis.reply
 

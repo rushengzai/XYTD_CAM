@@ -17,6 +17,7 @@ _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"
     "主线距取异网络正常间距最小值，异网低于 0.040 mm 报制程异常；同网低于 0.040 mm 仅作低优先级提示不阻断放行。\n"
     "线宽按有效走线的实际铜宽统计，不设下限。网格铜和铜面颈缩不计入主线宽。\n"
+    "最小孔环尺寸取 PTH (Comp) Annular ring 分类最小值（mm），供核对孔环。\n"
     "明细可逐处查看来源与坐标，并在 Genesis 中定位。"
 )
 _LAYER_TOOLTIP = "按矩阵识别板内信号层与混合层，线宽和线距均只统计勾选层。"
@@ -153,6 +154,18 @@ class _LineCheckLayout:
         ) = self._build_stat_card(
             stats, card, "最小线宽（mm）", "最小线宽", "width", "Genesis 定位线宽",
         )
+        (
+            self.annular_card,
+            self._annular_title,
+            self._annular_layer_badge,
+            self.annular_value,
+            self.annular_count,
+            self._annular_divider,
+            self.annular_place,
+            self.btn_view_annular,
+        ) = self._build_stat_card(
+            stats, card, "最小孔环尺寸（mm）", "最小孔环", "annular", "Genesis 定位孔环",
+        )
         layout.addLayout(stats)
 
         scroll = QScrollArea(card)
@@ -238,7 +251,7 @@ class _LineCheckLayout:
         layer_badge = QLabel("—", box)
         layer_badge.setProperty("badge", "monoNeutral")
         layer_badge.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        layer_badge.setMaximumWidth(140)
+        layer_badge.setMaximumWidth(116)
         layer_badge.setToolTip("暂未命中线路层")
         header_row.addWidget(title_lbl)
         header_row.addStretch(1)

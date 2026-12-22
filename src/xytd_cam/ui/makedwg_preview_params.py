@@ -23,7 +23,7 @@ class _LayoutOptions:
     row_gap_mm: float = 0.0
     max_cols: int = 0
     rotation_deg: int = -1
-    clip_outside: bool = True
+    clip_outside: bool = False
     mirror_mode: str = "mirror"
     show_labels: bool = True
     label_height_mm: float = 0.0
@@ -76,20 +76,22 @@ class _MakedwgPreviewParams:
         outer.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         outer.setSpacing(SPACING.xs)
 
-        head = QHBoxLayout()
-        self.clip_toggle = ToggleOptionRow(
-            "裁剪外形以外图元", checked=request.clip_outside, parent=card,
-            tooltip="仅裁剪临时副本。如需保留板外补强或定位标记，请关闭。",
-            on_change=self._on_param_changed,
-        )
         self.mirror = SegmentedControl((("原方向", "mirror"), ("左右翻转", "y_mirror")), card)
         self.mirror.setToolTip("底层先镜像再旋转。原方向使用 mirror，左右翻转使用 y_mirror。")
         self.mirror.setCurrentIndex(int(request.mirror_mode == "y_mirror"), animate=False)
         self.mirror.changed.connect(self._on_param_changed)
-        head.addWidget(self.clip_toggle, 1)
-        head.addWidget(QLabel("底层镜像", card))
-        head.addWidget(self.mirror)
-        outer.addLayout(head)
+        self.clip_toggle = None
+        if self._variant == "smt":
+            head = QHBoxLayout()
+            self.clip_toggle = ToggleOptionRow(
+                "裁剪外形以外图元", checked=request.clip_outside, parent=card,
+                tooltip="仅裁剪临时副本。如需保留板外补强或定位标记，请关闭。",
+                on_change=self._on_param_changed,
+            )
+            head.addWidget(self.clip_toggle, 1)
+            head.addWidget(QLabel("底层镜像", card))
+            head.addWidget(self.mirror)
+            outer.addLayout(head)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(SPACING.sm)
@@ -146,9 +148,13 @@ class _MakedwgPreviewParams:
         row.addWidget(_layout_field_box(card, "图框填充率", self.fill_ratio_spin, ratio_tip), 1)
         outer.addLayout(row)
         tools = QHBoxLayout()
+        tools.setSpacing(SPACING.sm)
         legend = QLabel("加深底色表示底层，虚线表示外形参考", card)
         legend.setProperty("role", "muted")
         tools.addWidget(legend, 1)
+        if self._variant == "dwg":
+            tools.addWidget(QLabel("底层镜像", card))
+            tools.addWidget(self.mirror)
         self.reset_btn = QPushButton("恢复自动排版", card)
         self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
         self.reset_btn.clicked.connect(self._reset_layout)
@@ -165,8 +171,9 @@ class _MakedwgPreviewParams:
         self.rotation_combo.setCurrentIndex(0)
 
     def layout_options(self):
+        clip = self.clip_toggle is not None and self.clip_toggle.is_checked()
         return _LayoutOptions(self.col_gap_spin.value(), self.row_gap_spin.value(), self.max_cols_spin.value(),
-                              self.rotation_combo.currentData(), self.clip_toggle.is_checked(), self.mirror.currentData(),
+                              self.rotation_combo.currentData(), clip, self.mirror.currentData(),
                               self.editor.toggle.is_checked() if self.editor else True,
                               self.editor.height_spin.value() if self.editor else 0.0,
                               self.editor.gap_spin.value() if self.editor else 0.0)

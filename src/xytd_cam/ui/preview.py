@@ -207,7 +207,7 @@ class _PreviewMockService:
 
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
         from dataclasses import replace
-        from xytd_cam.core.makedwg_layout import build_layout_preview
+        from xytd_cam.core.makedwg_layout import build_layout_preview, clip_smt_outside
         from xytd_cam.core.makedwg_rules import resolve_units
 
         names = tuple(dict.fromkeys(request.selected_layers))
@@ -225,11 +225,12 @@ class _PreviewMockService:
             angle = 90 if outline_h > outline_w else 0
         rotated = angle % 180 == 90
         sizes = {}
+        clip = clip_smt_outside(request)
         for name in names:
             # 模拟部分层略超出外形边界，便于核对不等尺寸单元的排布
             extra_w = float((sum(map(ord, name)) % 3) * 6)
             extra_h = float((sum(map(ord, name)) % 2) * 5)
-            width, height = ((outline_w, outline_h) if request.clip_outside else
+            width, height = ((outline_w, outline_h) if clip else
                              (outline_w + extra_w, outline_h + extra_h))
             sizes[name] = (height, width) if rotated else (width, height)
         outline = (outline_h, outline_w) if rotated else (outline_w, outline_h)

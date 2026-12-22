@@ -1,8 +1,8 @@
-# 网格转铜皮（`mesh_to_copper` · V1.0）
+# 网格转铜皮（`mesh_to_copper` · V1.1）
 
 - **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：`V1.0`
+- **版本**：`V1.1`
 
 ---
 
@@ -13,7 +13,7 @@
 - **候选层池（`interchange`）**：矩阵中 `context=board` 且 `layer_type` 不为 `drill` / `rout` 的板层（自动排除 `+++` 与 `xytd_` 临时层）。
 - **支持模式**：
   - **整板模式（`whole`）**：可勾选一层或多层，逐层独立隔离转换并替换原层。
-  - **局部模式（`partial`）**：仅允许单选当前激活工作层，仅转换用户在 Genesis 中已预选的网格图元，原层其余走线/焊盘不受影响。
+  - **局部模式（`partial`）**：仅允许单选当前激活工作层，仅转换用户在 Genesis 中已预选的网格图元，原层其余走线/焊盘不受影响。局部模式提供「连续框选」入口：校验单层后隐藏主窗体，在屏幕右上角置顶显示悬浮栏，可反复在 Genesis 框选并执行转换，点「完成退出」才汇总并唤回主窗体。
 
 ---
 

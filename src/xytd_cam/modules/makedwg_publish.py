@@ -299,20 +299,21 @@ class DrawingPublisher:
 
     def finish_export(self, request: MakeDwgExportRequest, result: MakeDwgExportResult,
                       exported_digest: str) -> MakeDwgExportResult:
-        """仅删除已交付任务新建的图层。画布与导出前比较，参考框与生成时比较。"""
+        """交付后删除本次新建的单体图画布和参考框，微调不影响清理。贴片图沿用摘要保护。"""
         if not result.ok or request.cleanup_after_export is not True:
             return result
         if not request.created_layers:
             return replace(result, message=result.message + "，保留原有图层")
         context = MakeDwgRequest(request.job, request.step, ())
-        output = request.step + ("-smt" if request.frame_variant == "smt" else "-dwg")
+        smt = request.frame_variant == "smt"
+        output = request.step + ("-smt" if smt else "-dwg")
         frame = output + "-frame"
         owned = set(request.created_layers)
         deleted = []
         notes = []
         cleaned = False
 
-        def current_digest(name):
+        def smt_digest(name):
             return drawing_digest(request.job, request.step, name, self.features(context, name))
 
         try:
@@ -323,21 +324,23 @@ class DrawingPublisher:
                     or not request.canvas_digest or not exported_digest):
                 raise RuntimeError("未核实本次生成及导出记录")
             self.verify_editor(context)
-            if current_digest(output) != exported_digest:
-                raise RuntimeError("导出期间画布已变化，已保留现场")
-            self.verify_editor(context)
+            if smt:
+                if smt_digest(output) != exported_digest:
+                    raise RuntimeError("导出期间画布已变化，已保留现场")
+                self.verify_editor(context)
             self.clear()
             for name in (frame, output):
                 if name not in owned:
                     continue
                 self.verify_editor(context)
                 self._verify_deletable(context, name)
-                digest = current_digest(name)
-                if name == frame and digest != request.frame_digest:
-                    notes.append(f"已保留微调过的参考框 {name}")
-                    continue
-                if name == output and digest != exported_digest:
-                    raise RuntimeError(f"{name} 导出后已变化，已保留画布")
+                if smt:
+                    digest = smt_digest(name)
+                    if name == frame and digest != request.frame_digest:
+                        notes.append(f"已保留微调过的参考框 {name}")
+                        continue
+                    if name == output and digest != exported_digest:
+                        raise RuntimeError(f"{name} 导出后已变化，已保留画布")
                 self.verify_editor(context)
                 self._client.checked_com("delete_layer", layer=name)
                 remaining = self._client.list_layers(request.job, strict_metadata=True)

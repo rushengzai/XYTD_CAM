@@ -18,7 +18,7 @@ from xytd_cam.ui.contracts import (
 from .line_measurements import (
     build_params, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF, EXPANDED_SPACING_UM,
     _feature_records, line_layers, _location, logger, _MAX_MEASURES, result_categories,
-    SPACING_CATEGORY_KEYS, symbol_size_mil,
+    ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS, symbol_size_mil,
 )
 
 
@@ -58,17 +58,18 @@ class _LineCheckActions:
             return f"高亮最小线宽（{place.category}）"
         return "选中最小线宽图元" if selected else "定位到最小线宽位置"
 
-    def _mark_spacing(self, request: LineCheckLocateRequest, x: float, y: float, size_mm: float) -> str:
+    def _mark_spacing(self, request: LineCheckLocateRequest, x: float, y: float, size_mm: float, label: str) -> str:
         place = request.place
         com = self._client.checked_com
         with self._vof_scope():
-            target = next(((k, s) for k, s in SPACING_CATEGORY_KEYS if place.category in (k, s)), None)
+            categories = (ANNULAR_CATEGORY_KEY,) if request.kind == "annular" else SPACING_CATEGORY_KEYS
+            target = next(((k, s) for k, s in categories if place.category in (k, s)), None)
             # 旧请求的 index 默认为 1，也可传 0 表示沿用位置序号。其余冲突不尝试原生跳转。
             if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
                     and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)):
                 key, screen = target
                 if self._verify_spacing_marker(place, key, screen, x, y, size_mm):
-                    return "用 DFM 原生箭标高亮最小线距"
+                    return f"用 DFM 原生箭标高亮{label}"
                 # 命令成功也可能停留在其他分类或层，先撤掉旧箭标再按目标坐标框选。
                 self._close_checklist_results("hide")
                 self._clear_markers()
@@ -94,7 +95,7 @@ class _LineCheckActions:
                         selected = False
             finally:
                 com("affected_layer", mode="all", affected="no")
-        return "选中最小线距附近图元作局部高亮" if selected else "定位到最小线距位置"
+        return f"选中{label}附近图元作局部高亮" if selected else f"定位到{label}位置"
 
     @contextmanager
     def _vof_scope(self) -> Iterator[None]:
@@ -211,6 +212,25 @@ class _LineCheckActions:
     def _set_severity(self, severity: str) -> bool:
         return self._try_com("chklist_res_set_severity", chklist=CHECKLIST, nact="1", severity=severity)
 
+    def _capture_measure(self, stats, stem, rank, stepping=False):
+        """移动到指定测量并导出快照。跳转失败时不读取旧箭标。"""
+        com = self._client.com
+        if stepping and rank > 1:
+            stats["next"] += 1
+            with self._vof_scope():
+                status, _ = com("chklist_next_meas")
+        else:
+            stats["goto"] += 1
+            status, _ = com("chklist_res_goto_measure", chklist=CHECKLIST, nact="1", ind=str(rank))
+        if status != "0":
+            return status
+        stats["snapshots"] += 1
+        status, _ = com("chklist_res_snapshot", chklist=CHECKLIST, nact="1",
+                        mode="txt", note="xytd", dir_path=stem.as_posix())
+        if status != "0":
+            raise RuntimeError(f"测量快照导出失败（状态码 {status}）")
+        return status
+
     @staticmethod
     def _read_snapshot(stem, key, selected, index, issues=None, *, severity="0", known_red=None):
         def invalid(reason):
@@ -250,7 +270,8 @@ class _LineCheckActions:
             return invalid("尺寸格式或单位未确认")
         if not math.isfinite(microns) or microns < 0:
             return invalid("尺寸非有限值或为负数")
-        native = Finding("spacing", key, layer, microns / 1000, x, y, source="Genesis", index=index)
+        kind = "annular" if key == ANNULAR_CATEGORY_KEY[0] else "spacing"
+        native = Finding(kind, key, layer, microns / 1000, x, y, source="Genesis", index=index)
         if known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G"):
             if (fields[8] == "R") != (_location(native) in known_red):
                 return invalid("切换档位后红档测量与已读记录不符")
@@ -316,11 +337,12 @@ class _LineCheckActions:
             logger.exception("Genesis 检查表执行失败")
             check.errors.append(f"Genesis 检查失败：{exc}")
         finally:
-            stats["valid_snapshots"] = len(check.dfm)
+            stats["valid_snapshots"] = len(check.dfm) + len(check.annular)
             with timed(stats, "cleanup"):
-                check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=bool(check.dfm)))
+                keep_results = bool(check.dfm or check.annular)
+                check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=keep_results))
         check.calculate(vias)
-        result = check.result(dict(SPACING_CATEGORY_KEYS), threshold, _clip(raw))
+        result = check.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY,)), threshold, _clip(raw))
         if not result.findings and not check.boards.keys() & set(layers):
             return replace(result, ok=False)
         return result
@@ -363,3 +385,8 @@ class _LineCheckActions:
                     if total > _MAX_MEASURES:
                         check.errors.append(f"{screen} 已核对 {_MAX_MEASURES} 处超限测量，原生核对未完成")
                     break
+        try:
+            self._read_annular(check, stamp, catalog)
+        except (OSError, RuntimeError, ValueError):
+            logger.debug("最小孔环尺寸读取未完成", exc_info=True)
+            check.notes.append("最小孔环尺寸读取未完成")

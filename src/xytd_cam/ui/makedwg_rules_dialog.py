@@ -32,13 +32,24 @@ def _button(layout, title, action):
 
 def table_theme(view):
     view.setStyleSheet(f"""
-        QTableView, QTreeView {{ background: {COLORS.bg_surface}; color: {COLORS.text_primary};
-            selection-background-color: {COLORS.bg_selected}; selection-color: {COLORS.brand_fg};
+        QTableWidget, QTreeView {{ background: {COLORS.bg_surface}; color: {COLORS.text_primary};
             gridline-color: {COLORS.border}; border: none; }}
+        QTableWidget {{ outline: none; selection-background-color: {COLORS.bg_surface};
+            selection-color: {COLORS.text_primary}; }}
+        QTableWidget::item {{ border: 1px solid transparent; padding: 0; }}
+        QTableWidget::item:focus {{ border-color: {COLORS.brand_primary}; }}
+        QTableWidget QLineEdit {{ border: 1px solid {COLORS.brand_primary};
+            border-radius: 0; padding: 0; }}
         QHeaderView::section, QTableCornerButton::section {{
             background: {COLORS.bg_subtle}; color: {COLORS.text_secondary};
             padding: {SPACING.xs}px; border: none; }}
+        QTableWidget QHeaderView {{ background: {COLORS.bg_surface}; }}
+        QTableWidget QHeaderView::section:horizontal {{ font-weight: 600; }}
+        QTableWidget QHeaderView::section:vertical:checked {{
+            background: {COLORS.bg_selected}; color: {COLORS.brand_fg}; }}
+        QTreeView {{ selection-background-color: {COLORS.bg_selected}; selection-color: {COLORS.brand_fg}; }}
         QTreeView::item {{ min-height: {SPACING.lg * 2}px; }}
+        QTreeView[unitEditor="true"]::item:hover {{ background: {COLORS.bg_surface}; }}
     """)
 
 
@@ -136,12 +147,23 @@ class _RuleTable(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
                              | QAbstractItemView.AnyKeyPressed)
+        self.setCornerButtonEnabled(False)
         self.verticalHeader().setSectionsMovable(True)
+        self.verticalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.verticalHeader().setDefaultSectionSize(SPACING.lg * 2 + SPACING.xs)
-        self.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.horizontalHeader().setMinimumSectionSize(SPACING.lg * 3)
-        self.horizontalHeader().setToolTip("多个层名用逗号分隔。拖动左侧行号调整顺序。")
+        self.verticalHeader().setToolTip("拖动行号调整顺序")
+        header = self.horizontalHeader()
+        header.setSectionsClickable(False)
+        header.setHighlightSections(False)
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        header.setMinimumSectionSize(SPACING.lg * 3)
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        if not material:
+            # 别名列占用剩余空间，长自定义 CAD 名称不能挤掉别名。
+            header.setMaximumSectionSize(SPACING.lg * 12)
+            header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.itemChanged.connect(self._changed)
         self.verticalHeader().sectionMoved.connect(self._renumber)
 
@@ -226,10 +248,10 @@ class LayerRulesDialog(BaseToolDialog):
         root.addWidget(self.tabs)
         self.banner = StatusBanner(self)
         root.addWidget(self.banner)
-        hint = QLabel("双击编辑，多个层名用逗号分隔。拖动行号调整顺序，辅料始终按正面、反面排在最后。")
-        hint.setProperty("role", "secondary")
-        hint.setWordWrap(True)
-        root.addWidget(hint)
+        self.hint = QLabel(self)
+        self.hint.setProperty("role", "secondary")
+        self.hint.setWordWrap(True)
+        root.addWidget(self.hint)
         self.tables = QStackedWidget(self)
         self.standard = _RuleTable(self, False)
         self.materials = _RuleTable(self, True)
@@ -245,8 +267,8 @@ class LayerRulesDialog(BaseToolDialog):
             titles.addWidget(QLabel(label))
             titles.addWidget(field)
         root.addWidget(self.title_box)
-        self.title_box.hide()
         self.tabs.changed.connect(self._tab)
+        self._tab()
         actions = QHBoxLayout()
         _button(actions, "添加", self._add)
         _button(actions, "从当前料号添加", self._from_job)
@@ -271,7 +293,10 @@ class LayerRulesDialog(BaseToolDialog):
 
     def _tab(self, *_):
         self.tables.setCurrentIndex(self.tabs.currentData())
-        self.title_box.setVisible(self.tabs.currentData() == 1)
+        material = self.tables.currentWidget().material
+        self.title_box.setVisible(material)
+        detail = "辅料按正面、反面排在最后。" if material else "多个层名用逗号分隔。"
+        self.hint.setText("双击单元格或按 F2 编辑，拖动行号排序。" + detail)
 
     def on_theme_changed(self, theme):
         self.banner.refresh()

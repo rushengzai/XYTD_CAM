@@ -160,6 +160,19 @@ class _PreviewLineCheckService:
                 size_mm="0.070",
                 span_mm="1.8000",
             ),
+            min_annular="0.178",
+            min_annular_count=2,
+            annular_place=LineCheckPlace(
+                "PTH (Comp) Annular ring",
+                "gtl",
+                "4.2150",
+                "8.9020",
+                1,
+                job="2P43217A0",
+                step=request.step,
+                size_mm="0.178",
+                span_mm="0.178",
+            ),
         )
 
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:

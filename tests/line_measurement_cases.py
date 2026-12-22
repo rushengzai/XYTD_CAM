@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
     build_params, CHECKLIST, parse_category_catalog, result_categories, size_from_snapshot,
 )
-from xytd_cam.ui.contracts import LayerMeta, LineCheckRequest
+from xytd_cam.ui.contracts import LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest
 
 if __package__:
     from .line_check_fake import _FEATURES_SAMPLE, _SIGNAL
@@ -16,6 +17,117 @@ else:
 
 
 class _LineMeasurementCases:
+    def _annular_viewer(self, rows, *, fail=None):
+        """按当前严重度和序号生成孔环快照，行内尺寸单位为微米。"""
+        original = self.genesis.reply
+        red = [r for r in rows if r.endswith(" R")]
+        screen = "PTH (Comp) Annular ring"
+        self.genesis.categories["pth_ar"] = (screen, len(red), "")
+        visible = rows
+
+        def reply(command, params):
+            nonlocal visible
+            if command == fail and self._names().count(command) == 2:
+                return "7", ""
+            status = original(command, params)
+            if command == "chklist_report_cat":
+                path = Path(params["out_file"])
+                prefix = f"'{screen}' {len(red)} "
+                path.write_text(path.read_text().replace(prefix + "0", prefix + str(len(rows) - len(red))))
+            elif command == "chklist_res_set_severity":
+                visible = red if params["severity"] == "3" else rows
+            elif command == "chklist_res_snapshot":
+                self.assertEqual(self.genesis.selected_key, "pth_ar")
+                self.assertEqual(self.genesis.units, "mm")
+                stem = Path(params["dir_path"])
+                row = visible[self.genesis.goto_index - 1]
+                (stem / (stem.name + ".txt")).write_text(f"{CHECKLIST} 1 {CHECKLIST} pth_ar {row} 200")
+            return status
+
+        return patch.object(self.genesis, "reply", side_effect=reply)
+
+    def test_annular_only_keeps_results_and_stops_at_first_larger_selected_measurement(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0\n#L 0 0 1 0 r2.754 P 0"}
+        request = LineCheckRequest("JobX", "edit", ("GTL",))
+        baseline = self.service.run(request)
+        self.assertEqual((baseline.min_annular, baseline.min_annular_count, baseline.annular_place),
+                         ("", 0, LineCheckPlace()))
+        self.assertFalse(baseline.annular_place.ready)
+        self.genesis.commands.clear()
+        rows = ["gbl 1 2 5 R", "gtl 4 2 30 R", "GTL 3 2 30 R", "gtl 2 2 31 R"]
+        rows.extend(f"gtl {i} 1 40 R" for i in range(150))
+        rows.append("gtl 5 5 80 Y")
+        with self._annular_viewer(rows):
+            result = self.service.run(request)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual((result.min_annular, result.min_annular_count), ("0.030", 2))
+            self.assertEqual(result.annular_place, LineCheckPlace(
+                "PTH (Comp) Annular ring", "GTL", "3.0000000", "2.0000000", 3, "JobX", "edit",
+                "0.030000000", "0.0000000"))
+            self.assertEqual(result.message.splitlines()[2], "最小孔环尺寸 0.030 mm")
+            self.assertEqual((result.states, result.warning_level, result.findings, result.min_width),
+                             (baseline.states, baseline.warning_level, baseline.findings, baseline.min_width))
+            self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "hide")
+            self.assertEqual([p["severity"] for c, p in self.genesis.commands if c == "chklist_res_set_severity"],
+                             ["3"])
+            self.assertEqual(self._names().count("chklist_res_goto_measure"), 4)
+            snaps = [Path(p["dir_path"]).name for c, p in self.genesis.commands if c == "chklist_res_snapshot"]
+            self.assertEqual(len(snaps), 4)
+            for i, stem in enumerate(snaps, 1):
+                self.assertRegex(stem, rf"^xytd_snap_[a-f0-9]+_ann_{i}$")
+            self.assertEqual(list(self.report_dir.iterdir()), [])
+            located = self.service.locate(LineCheckLocateRequest("annular", result.annular_place))
+            self.assertIn("DFM 原生箭标高亮最小孔环尺寸", located.message)
+            self.assertEqual(list(self.report_dir.iterdir()), [])
+
+    def test_annular_falls_back_to_all_bands_and_locates_actual_all_band_index(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        request = LineCheckRequest("JobX", "edit", ("GTL",))
+        for red in ([], ["gbl 2 3 5 R"]):
+            with self.subTest(red=red), self._annular_viewer(["gtl 1 2 41 Y", "gtl 4 2 50 Y"] + red):
+                self.genesis.commands.clear()
+                result = self.service.run(request)
+                self.assertEqual((result.min_annular, result.min_annular_count), ("0.041", 1))
+                self.assertEqual(result.annular_place.index, 1)
+                self.assertEqual([p["severity"] for c, p in self.genesis.commands if c == "chklist_res_set_severity"],
+                                 ["3", "0"] if red else ["0"])
+                located = self.service.locate(LineCheckLocateRequest("annular", result.annular_place))
+                self.assertIn("原生箭标高亮最小孔环尺寸", located.message)
+                self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_annular_limit_cannot_report_partial_count(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        with self._annular_viewer([f"gtl 1 {i} 30 R" for i in range(129)]):
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+        self.assertEqual(self._names().count("chklist_res_snapshot"), 128)
+        self.assertIn("最小孔环尺寸读取未完成", result.notes)
+        self.assertEqual((result.min_annular, result.min_annular_count, result.annular_place),
+                         ("", 0, LineCheckPlace()))
+        self.assertEqual(result.states, ("检查通过",))
+        self.assertFalse(list(self.report_dir.iterdir()))
+
+    def test_annular_command_failure_stops_once_and_discards_partial_minimum(self):
+        self._prepare_gtl_without_profile()
+        self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0"}
+        request = LineCheckRequest("JobX", "edit", ("GTL",))
+        baseline = self.service.run(request)
+        for command in ("chklist_res_goto_measure", "chklist_res_snapshot"):
+            with self.subTest(command=command), self._annular_viewer(["gtl 1 2 30 R"] * 150, fail=command):
+                self.genesis.commands.clear()
+                result = self.service.run(request)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self._names().count("chklist_res_goto_measure"), 2)
+                self.assertEqual(self._names().count("chklist_res_snapshot"), 2 if command.endswith("snapshot") else 1)
+                self.assertEqual(result.notes.count("最小孔环尺寸读取未完成"), 1)
+                self.assertEqual((result.min_annular, result.min_annular_count, result.annular_place),
+                                 ("", 0, LineCheckPlace()))
+                self.assertEqual((result.states, result.warning_level), (baseline.states, baseline.warning_level))
+                self.assertEqual(dict(self.genesis.commands)["chklist_res_close"]["mode"], "close")
+                self.assertFalse(list(self.report_dir.iterdir()))
+
     def test_retest_retains_verified_first_pass_temps_only(self):
         self._clear_spacing_and_width_counts()
         self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "", "L2": ""}

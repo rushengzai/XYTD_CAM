@@ -24,6 +24,8 @@ from .makedwg_groups import (
     SMT_MERGE_PAIRS,
 )
 
+AUTO_LABEL_HEIGHT_SCALE = 1.5
+
 
 def group_layers_for_makedwg(layers: Sequence[LayerMeta]) -> _Groups:
     """每层仅分类一次，同组同优先级保持矩阵原序，保留同名输入。"""
@@ -217,11 +219,11 @@ def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_m
             raise ValueError("名称字高和间距必须是非负有限数值。")
     # 同一张图共用字高，长名称扩展所在列，不缩放产品。
     short = min(min(sizes[r.name]) for r in reps)
-    height = request.label_height_mm or max(0.01, short * 0.065)
+    height = request.label_height_mm or max(0.01, short * 0.065 * AUTO_LABEL_HEIGHT_SCALE)
     with _simsun_measurement() as measure:
         metrics = [measure(u.title) for u in units]
     font_ratio = max(h for w, h in metrics)
-    # DXF 字高以大写字母为基准。按 A4 实际净宽反推约 3 mm 的宋体字身，
+    # DXF 字高以大写字母为基准。按 A4 实际净宽及自动倍率反推宋体字身，
     # 重新试排以计入文字本身的占位。限制迭代和增幅，避免超长名称循环撑大画布。
     auto_height = a4_ratio is not None and not request.label_height_mm
     limit = math.inf
@@ -238,7 +240,7 @@ def drawing_plan(units, layers, sizes, request, aspect, *, col_gap_mm, row_gap_m
         width = max(x + slots[r.name][0] for r, x, _ in positions)
         depth = max(-y + slots[r.name][1] for r, _, y in positions)
         paper_scale = max(width, depth * aspect) / (DWG_PRINT_CLEAR_WIDTH * a4_ratio)
-        target = min(limit, max(0.01, 3.0 * paper_scale / font_ratio))
+        target = min(limit, max(0.01, 3.0 * AUTO_LABEL_HEIGHT_SCALE * paper_scale / font_ratio))
         if attempt == 0:
             limit = target * 1.5
         if math.isclose(target, height, rel_tol=0.001):
@@ -407,6 +409,11 @@ def build_layout_preview(
         outline_width=outline_w, outline_height=outline_h, rotation_deg=rotation_deg,
         columns=max(row_counts.values()) if row_counts else 0, rows=len(row_counts), units=units, labels=labels, **frame,
     )
+
+
+def clip_smt_outside(request: MakeDwgRequest) -> bool:
+    """裁剪仅用于贴片图。旧客户端的单体图请求也可能带有默认开启的开关。"""
+    return request.frame_variant == "smt" and request.clip_outside
 
 
 def _layout_options(

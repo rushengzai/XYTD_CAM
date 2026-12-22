@@ -24,7 +24,7 @@ class _DrawingExportCases:
             with patch.dict(os.environ, {"TEMP": str(root)}):
                 result = self.service.export_dwg(MakeDwgExportRequest("2S43556A0", "edit", "edit-dwg", str(target)))
             self.assertTrue(result.ok, result.message)
-            expected = target / "A0" / "DWG" / "edit-dwg.dxf"
+            expected = target / "A0" / "DWG" / "2S43556A0-单体图.dxf"
             self.assertEqual(result.output_dir, expected.parent.as_posix())
             self.assertEqual(result.exported_file, expected.as_posix())
             self.assertEqual(result.sorted_paths, (expected.as_posix(),))
@@ -57,13 +57,13 @@ class _DrawingExportCases:
             self.cam.export_names = ("generated.dxf",)
             self.cam.export_data = {"generated.dxf": genesis_dxf()}
             (target / "drawing.dxf").write_bytes(b"old export")
-            (target / "edit-dwg.dxf").write_bytes(b"old single drawing")
+            (target / "JOBX-单体图.dxf").write_bytes(b"old single drawing")
             result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "drawing", str(target), False))
             self.assertTrue(result.ok, result.message)
             self.assertEqual(result.output_dir, target.as_posix())
-            self.assertEqual(result.exported_file, (target / "edit-dwg.dxf").as_posix())
+            self.assertEqual(result.exported_file, (target / "JOBX-单体图.dxf").as_posix())
             self.assertEqual(result.sorted_paths, ())
-            self.assertEqual((target / "edit-dwg.dxf").read_bytes(), self.cam.export_data["generated.dxf"])
+            self.assertEqual((target / "JOBX-单体图.dxf").read_bytes(), self.cam.export_data["generated.dxf"])
             self.assertEqual((target / "drawing.dxf").read_bytes(), b"old export")
             self.assertFalse((target / "generated.dxf").exists())
             staging = Path(self.cam.params("output")[0]["dir_path"])
@@ -78,7 +78,7 @@ class _DrawingExportCases:
         end = original.index(b"  0\r\nENDSEC", start)
         for auto_sort in (False, True):
             target = self.scratch / "JobX"
-            old = target / "A0" / "DWG" / name if auto_sort else target / name
+            old = (target / "A0" / "DWG" if auto_sort else target) / "JOBX-单体图.dxf"
             old.parent.mkdir(parents=True, exist_ok=True)
             old.write_bytes(b"previous drawing")
             for data, frame, reason in (
@@ -104,7 +104,7 @@ class _DrawingExportCases:
 
     def test_missing_or_ambiguous_output_does_not_reuse_previous_drawing(self):
         self.cam.special_layers.add("edit-dwg")
-        old = self.scratch / "edit-dwg.dxf"
+        old = self.scratch / "JOBX-单体图.dxf"
         old.write_bytes(genesis_dxf())
         for names in ((), ("a.dxf", "b.dxf")):
             with self.subTest(names=names):
@@ -119,10 +119,10 @@ class _DrawingExportCases:
 
     def test_direct_export_restores_previous_drawing_if_delivery_fails(self):
         self.cam.special_layers.add("edit-dwg")
-        old = self.scratch / "edit-dwg.dxf"
+        old = self.scratch / "JOBX-单体图.dxf"
         old.write_bytes(b"previous drawing")
-        self.cam.export_names = (old.name,)
-        self.cam.export_data = {old.name: genesis_dxf()}
+        self.cam.export_names = ("edit-dwg.dxf",)
+        self.cam.export_data = {"edit-dwg.dxf": genesis_dxf()}
         rename = Path.rename
 
         def fail_publish(source, target):
@@ -140,10 +140,10 @@ class _DrawingExportCases:
 
     def test_invalid_framed_output_is_checked_before_replacing_previous_drawing(self):
         self.cam.special_layers.add("edit-dwg")
-        old = self.scratch / "edit-dwg.dxf"
+        old = self.scratch / "JOBX-单体图.dxf"
         old.write_bytes(b"previous drawing")
-        self.cam.export_names = (old.name,)
-        self.cam.export_data = {old.name: genesis_dxf()}
+        self.cam.export_names = ("edit-dwg.dxf",)
+        self.cam.export_data = {"edit-dwg.dxf": genesis_dxf()}
 
         def truncate(path, **kwargs):
             path.write_bytes(path.read_bytes()[:-10])
@@ -174,10 +174,10 @@ class _DrawingExportCases:
         staging = Path(self.cam.params("output")[0]["dir_path"])
         self.assertEqual(self.cam.params("output_layer_set")[0]["layer"], "edit-dwg")
         self.assertIn(("-t layer -e 2S43600A0/edit/edit-dwg -d LIMITS", "mm"), self.cam.params("info"))
-        inject.assert_called_once_with(staging / "edit-dwg.dxf", job="2S43600A0", config=explicit,
+        inject.assert_called_once_with(staging / "2S43600A0-单体图.dxf", job="2S43600A0", config=explicit,
                                       placement=compute_frame_placement((750, -220, 1950, 404)))
         self.assertFalse(staging.exists())
-        self.assertEqual(result.exported_file, (target / "A0" / "DWG" / "edit-dwg.dxf").as_posix())
+        self.assertEqual(result.exported_file, (target / "A0" / "DWG" / "2S43600A0-单体图.dxf").as_posix())
         output = Path(result.exported_file).read_bytes()
         for value in (b"XYTD_FRAME_BORDER", b"AcDbText", b"B3", encode_dxf_unicode("张工").encode("ascii")):
             self.assertIn(value, output)

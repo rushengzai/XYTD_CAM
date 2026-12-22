@@ -24,12 +24,12 @@ from .contracts import CharEditContext, CharEditRequest, CharEditResult
 from .tokens import SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
 
-from .char_controls import _mm_spin, _SelectionBar, _TIPS
+from .char_controls import _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS
 
 
 __all__ = ["CharEditWindow"]
 
-class CharEditWindow(BaseToolDialog):
+class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     """转圆点字主窗体：参数配置 + 单次确定 / 右上角悬浮连续框选模式。"""
 
     def __init__(
@@ -241,57 +241,21 @@ class CharEditWindow(BaseToolDialog):
 
         self.reload_step_context(step, "正在刷新工单与选区状态…", _loaded)
 
+    def _selection_exit_summary(self, count: int) -> str:
+        return f"框选完成，共修正 {count} 组" if count else "已退出框选，未执行修正"
+
     def _on_select(self) -> None:
         """点「连续框选」后隐藏主窗体，弹出右上角置顶悬浮栏。"""
         if self._busy:
             return
-        self._close_selection_bar()
         self._clear_banners()
-        self._done_count = 0
-        bar = _SelectionBar(
+        self._open_selection_bar(
             self._params_summary(),
             work_layer=self._context.work_layer,
-            parent=None,
-            on_closed=self._on_selection_bar_closed,
+            on_execute=self._on_selection_execute,
+            on_cancel=self._on_selection_cancel,
+            status_message="已让位到 Genesis，请在图形上框选文字",
         )
-        bar.set_done_count(self._done_count)
-        bar.execute_button.clicked.connect(self._on_selection_execute)
-        bar.cancel_button.clicked.connect(self._on_selection_cancel)
-        self._selection_bar = bar
-        bar.show()
-        bring_to_front(bar, keep_on_top=True)
-        self.hide()
-        self._set_status("已让位到 Genesis，请在图形上框选文字")
-
-    def _close_selection_bar(self) -> None:
-        bar = getattr(self, "_selection_bar", None)
-        if bar is None:
-            return
-        self._selection_bar = None
-        try:
-            bar._closing_silently = True
-            bar.hide()
-            bar.deleteLater()
-        except RuntimeError:
-            pass
-
-    def _restore_from_selection(self) -> None:
-        self._close_selection_bar()
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
-        bring_to_front(self, keep_on_top=False)
-
-    def _on_selection_bar_closed(self) -> None:
-        if self._selection_bar is None or self._closed:
-            return
-        self._selection_bar = None
-        count = self._done_count
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
-        bring_to_front(self, keep_on_top=False)
-        self._set_status(f"框选完成，共修正 {count} 组" if count else "已退出框选，未执行修正")
 
     def _on_selection_execute(self) -> None:
         """悬浮栏「执行修正」：连续框选模式，执行后不唤回主窗体。"""
@@ -317,30 +281,24 @@ class CharEditWindow(BaseToolDialog):
             bar.set_done_count(self._done_count, f"{layer_tip}，可继续框选", is_error=False)
         else:
             raw = (result.message if result is not None else error_text) or "执行失败"
-            first_line = raw.splitlines()[0]
-            short = first_line if len(first_line) <= 36 else first_line[:35] + "…"
-            bar.set_done_count(self._done_count, f"上组失败：{short}", is_error=True)
+            bar.set_done_count(self._done_count, f"上组失败：{self._format_selection_error(raw)}", is_error=True)
         bring_to_front(bar, keep_on_top=True)
 
     def _on_selection_cancel(self) -> None:
         """悬浮栏「完成退出」：唤回主窗体并汇总已修正组数，不额外下发请求。"""
         if self._busy:
             return
-        count = self._done_count
-        self._restore_from_selection()
-        summary = f"框选完成，共修正 {count} 组" if count else "已退出框选，未执行修正"
-        self._set_status(summary)
+        self._restore_from_selection(self._selection_exit_summary(self._done_count))
 
-    def closeEvent(self, event) -> None:
+    def _cleanup_on_close(self) -> None:
         self._close_selection_bar()
-        super().closeEvent(event)
+        super()._cleanup_on_close()
 
     def on_theme_changed(self, _theme: str) -> None:
         self.direction_control._sync_styles()
         self.direction_control.update()
         self.feedback_banner.refresh()
-        if self._selection_bar is not None:
-            self._selection_bar.refresh_theme()
+        self._refresh_selection_bar_theme()
 
     def _run_char_edit(
         self,

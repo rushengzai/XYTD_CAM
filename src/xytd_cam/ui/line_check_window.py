@@ -86,12 +86,13 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._alert_text: str = ""
         self._spacing_tone: str = "normal"
         self._width_tone: str = "normal"
+        self._annular_tone: str = "normal"
         self._detail_expanded: bool = False
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(936, 768, min_w=780, min_h=460)
-        self._fit_dynamic_content(self.alert_banner, self.spacing_card, self.width_card)
+        self.finalize_window(1040, 768, min_w=880, min_h=500)
+        self._fit_dynamic_content(self.alert_banner, self.spacing_card, self.width_card, self.annular_card)
         self._apply_theme_styles()
         self._refresh_summary()
         self._sync_context_alert()
@@ -145,8 +146,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._sync_context_alert()
         self.btn_copy.setEnabled(False)
         self.detail_label.setText("尚未检查")
-        self._spacing_tone = self._width_tone = "normal"
-        for kind in ("spacing", "width"):
+        self._spacing_tone = self._width_tone = self._annular_tone = "normal"
+        for kind in ("spacing", "width", "annular"):
             getattr(self, kind + "_value").setText("—")
             getattr(self, kind + "_count").setText("等待检查…")
             self._set_layer_badge(getattr(self, "_" + kind + "_layer_badge"), "")
@@ -181,10 +182,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._results_scroll.setEnabled(not busy)
         self.btn_copy.setEnabled((not busy) and self._last_result is not None)
         result = self._last_result
-        self.btn_view_spacing.setEnabled(
-            (not busy) and result is not None and result.spacing_place.ready)
-        self.btn_view_width.setEnabled(
-            (not busy) and result is not None and result.width_place.ready)
+        for kind in ("spacing", "width", "annular"):
+            place = getattr(result, f"{kind}_place") if result is not None else None
+            getattr(self, f"btn_view_{kind}").setEnabled((not busy) and place is not None and place.ready)
         self.status_label.setText(text or ("检查中…" if busy else ""))
         QApplication.processEvents()
 
@@ -264,7 +264,10 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
                 self.show_error("线宽线距检查失败", result.message or "线宽线距检查失败。")
                 return
             # 几何计算也能产生最小线距。只有可回放的原生测量需要在关窗时卸载。
-            has_native = any(f.place.ready and f.place.index > 0 for f in result.findings)
+            has_native = (
+                any(f.place.ready and f.place.index > 0 for f in result.findings)
+                or (result.annular_place.ready and result.annular_place.index > 0)
+            )
             self._cached_results_target = (request.job, result.step or step) if has_native else None
             self._render_result(result)
             self.status_label.setText((result.message or "检查完成").splitlines()[0])
@@ -284,8 +287,12 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self._busy or self._last_result is None:
             return
         result = self._last_result
-        place = result.spacing_place if kind == "spacing" else result.width_place
-        label = "最小线距" if kind == "spacing" else "最小线宽"
+        place = {
+            "spacing": result.spacing_place,
+            "width": result.width_place,
+            "annular": result.annular_place,
+        }.get(kind, result.spacing_place)
+        label = {"spacing": "最小线距", "width": "最小线宽", "annular": "最小孔环尺寸"}.get(kind, "最小线距")
         if item:
             place, label = item.place, _KINDS[item.kind]
         if not place.ready:

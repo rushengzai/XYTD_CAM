@@ -52,12 +52,14 @@ class _SmokeWindowLayout:
             lc = self._track(LineCheckWindow(_PreviewLineCheckService()))
             self.assertIsNone(lc.spacing_card.property("card"))
             self.assertIsNone(lc.width_card.property("card"))
+            self.assertIsNone(lc.annular_card.property("card"))
             self.assertTrue(lc._detail_box.isHidden())
             lc._toggle_detail()
             self.assertFalse(lc._detail_box.isHidden())
             mgr.apply_theme(THEME_DARK, persist=False)
             self.assertIn(DARK_COLORS.brand_fg, lc.spacing_value.styleSheet())
             self.assertIn(DARK_COLORS.brand_fg, lc.width_value.styleSheet())
+            self.assertIn(DARK_COLORS.brand_fg, lc.annular_value.styleSheet())
 
             # 4. 对齐模板框：横幅置于首位、视差标尺可渲染且关闭规格开关折叠子配置区
             align = self._track(AlignFrameWindow(_PreviewAlignFrameService("aligned")))
@@ -333,6 +335,49 @@ class _SmokeWindowLayout:
                 win = self._track(LineCheckWindow(_PreviewLineCheckService(step)))
                 self._run_at_minimum_size(win)
                 self.assertTrue(win.alert_label.text())
-                self._assert_full_height(win.alert_label, win.spacing_value, win.width_value,
-                                         win.spacing_place, win.width_place, win.btn_view_spacing, win.btn_view_width)
+                self._assert_full_height(win.alert_label, win.spacing_value, win.width_value, win.annular_value,
+                                         win.spacing_place, win.width_place, win.annular_place,
+                                         win.btn_view_spacing, win.btn_view_width, win.btn_view_annular)
                 self.assertGreaterEqual(win._results_scroll.height(), win._results_scroll.minimumSizeHint().height())
+
+    def test_copper_partial_continuous_selection_bar_flow_and_validation(self):
+        from unittest.mock import Mock, patch
+        from xytd_cam.modules.copper_common import MODE_PARTIAL
+        from xytd_cam.ui.contracts import CopperContext, CopperResult, LayerMeta
+        from xytd_cam.ui.copper_script_window import CopperScriptWindow
+
+        service = Mock()
+        ctx = CopperContext(
+            job="job",
+            step="edit",
+            steps=("edit",),
+            layers=(LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gbl", "board", "signal", "bottom")),
+            work_layer="gtl",
+            copper_layers=("gtl", "gbl"),
+        )
+        service.run.return_value = CopperResult(True, "edit", ("gtl",), "完成")
+        win = self._track(CopperScriptWindow(service, ctx, tool_id="copper_to_mesh"))
+        self.assertIsNotNone(win.partial_select_button)
+        self.assertNotEqual(win.partial_select_button.property("variant"), "primary")
+        win.mode_control.setCurrentData(MODE_PARTIAL, animate=False)
+        # 多选层进入连续框选被拦截，不会弹出悬浮栏
+        win._select_all()
+        with patch.object(win, "show_error") as err_mock:
+            win._on_partial_select()
+        err_mock.assert_called_once()
+        self.assertIsNone(win._selection_bar)
+        # 仅保留单层进入连续框选
+        win._on_toggle_layer("gbl")
+        win._on_partial_select()
+        bar = win._selection_bar
+        self.assertIsNotNone(bar)
+        self.assertTrue(win.isHidden())
+        bar.execute_button.click()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win._done_count, 1)
+        self.assertIn("已转换 1 组", bar.status_label.text())
+        self.assertEqual(service.run.call_args[0][0].layers, ("gtl",))
+        bar.cancel_button.click()
+        self.assertIsNone(win._selection_bar)
+        self.assertFalse(win.isHidden())
+        self.assertIn("共转换 1 组", win.status_label.text())

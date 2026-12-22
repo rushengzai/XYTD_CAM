@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PyQt5.QtGui import QCursor, QFont
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, TOOL_DEFS
 from .base_dialog import (
     LayerSelectCard, LayerSelectRow, make_layer_type_badge, SegmentedControl, ToggleOptionRow,
@@ -235,12 +235,20 @@ class _CopperScriptLayout:
             hint_box.setProperty("ruleBox", True)
             hint_layout = QVBoxLayout(hint_box)
             hint_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-            hint_layout.setSpacing(0)
+            hint_layout.setSpacing(SPACING.sm)
 
             self.partial_hint_label = QLabel("", hint_box)
             self.partial_hint_label.setProperty("role", "secondary")
             self.partial_hint_label.setWordWrap(True)
             hint_layout.addWidget(self.partial_hint_label)
+            self.partial_select_button = None
+            if self.tool_id in ("copper_to_mesh", "mesh_to_copper"):
+                btn = QPushButton("连续框选", hint_box)
+                btn.setAutoDefault(False)
+                btn.setCursor(QCursor(Qt.PointingHandCursor))
+                btn.setObjectName("copperPartialSelect")
+                hint_layout.addWidget(btn)
+                self.partial_select_button = btn
             self.partial_hint_box = hint_box
             layout.addWidget(hint_box)
 

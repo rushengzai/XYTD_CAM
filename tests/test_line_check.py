@@ -11,6 +11,7 @@ if __package__:
 else:
     from fakes import ChecklistFake
 from xytd_cam.modules import line_check as lc
+from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_geometry import build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
 from xytd_cam.modules.line_check import (
@@ -29,7 +30,7 @@ from xytd_cam.modules.line_check import (
     symbol_size_mil,
 )
 from xytd_cam.ui.contracts import (
-    LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest,
+    LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult,
 )
 
 if __package__:
@@ -114,6 +115,19 @@ class FeaturesPathTests(unittest.TestCase):
 
 
 class PlaceTests(unittest.TestCase):
+    def test_annular_contract_round_trip_and_legacy_defaults(self):
+        place = LineCheckPlace("PTH (Comp) Annular ring", "gtl", "1", "2", 3, "job", "edit", "0.030000000")
+        report = LineCheckResult(True, "edit", min_annular="0.030", min_annular_count=2, annular_place=place)
+        self.assertEqual(tuple(report.__dataclass_fields__)[-3:],
+                         ("min_annular", "min_annular_count", "annular_place"))
+        payload = encode_value(report)
+        self.assertEqual(decode_value(payload), report)
+        for name in ("min_annular", "min_annular_count", "annular_place"):
+            del payload["fields"][name]
+        legacy = decode_value(payload)
+        self.assertEqual((legacy.min_annular, legacy.min_annular_count, legacy.annular_place),
+                         ("", 0, LineCheckPlace()))
+
     def test_disk_minimum_with_late_symbol_table_and_invalid_first_point(self):
         text = ("L bad 0 1 1 0 P 0\nL 1 1 3 1 1 P 0\nL 5 5 7 5 0 P 0\n"
                 "$0 r2\n$1 r2\nP 1 2 0 P 0")

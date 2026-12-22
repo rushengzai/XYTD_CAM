@@ -7,8 +7,8 @@ from unittest.mock import Mock
 from xytd_cam.modules.line_analysis import Inspection, _vias
 from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, symbol_outline, TOL
 from xytd_cam.modules.origin_contours import Edge
-from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.modules.line_check import ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS
+from xytd_cam.ui.contracts import LayerMeta, LineCheckPlace
 from shapely.geometry import Point
 
 
@@ -29,6 +29,22 @@ def result(run):
 
 
 class LineAnalysisTests(unittest.TestCase):
+    def test_annular_minimum_uses_only_finite_positive_places_and_preserves_states(self):
+        run = inspection(pairs(.05))
+        baseline = result(run)
+        run.annular = [Finding("annular", "pth_ar", "t", v, x, 2, span, index=i)
+                       for i, (v, x, span) in enumerate((
+                           (0, 1, 0), (-1, 2, 0), (float("nan"), 1, 0), (.0001, float("inf"), 0),
+                           (.0001, 1, float("nan")), (.0005, 4, .25), (.0005, 3, .25),
+                           (.000500009, 2, .25), (.000500010, 1, .25), (.000500011, 1, .25),
+                       ), 1)]
+        report = run.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY,)), "0.254")
+        self.assertEqual((report.min_annular, report.min_annular_count), ("0.000500000", 3))
+        self.assertEqual(report.annular_place, LineCheckPlace(
+            "PTH (Comp) Annular ring", "t", "3.0000000", "2.0000000", 7, "job", "edit", "0.000500000", "0.2500000"))
+        self.assertEqual((report.findings, report.states, report.warning_level, report.notes),
+                         (baseline.findings, baseline.states, baseline.warning_level, baseline.notes))
+
     def test_warning_level_matches_final_states_including_empty_and_mixed_results(self):
         cases = (
             ((), False, ("检查通过",), "success"),

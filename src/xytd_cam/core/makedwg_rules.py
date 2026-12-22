@@ -30,6 +30,10 @@ def default_rules():
                                ("ly1", "ly2", "绿油"), ("gto", "gbo", "字符"), ("gtp", "gbp", "锡膏"),
                                ("ym-1", "ym-2", "电磁膜")):
         entries.extend((row(top, "正面" + label, "top"), row(bottom, "反面" + label, "bottom")))
+    entries.extend((
+        Standard("l2, in2, mid2, sig2, l3, in3, mid3, sig3", "内层线路", "top"),
+        Standard("l4, in4, mid4, sig4, l5, in5, mid5, sig5", "内层线路", "bottom"),
+    ))
     entries.extend((row("drl", "钻孔+外形"), row("gko", "外形"), row("mk", "模具外形"),
                     row("outline", "外形")))
     return Rules(tuple(entries), (Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))

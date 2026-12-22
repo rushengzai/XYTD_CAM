@@ -32,6 +32,13 @@ class RuleCase(unittest.TestCase):
 
 
 class RuleTests(RuleCase):
+    def test_inner_copper_aliases_resolve_independently_without_conflicts(self):
+        layers = [LayerMeta(f"{prefix}{i}") for i in range(2, 6) for prefix in ("L", "in", "mid", "sig")]
+        units = resolve_units(layers, self.rules)
+        self.assertEqual([(u.members, u.title, u.side) for u in units],
+                         [((layer.name,), "内层线路", "top" if i < 8 else "bottom")
+                          for i, layer in enumerate(layers)])
+
     def test_round_trip_and_last_valid_backup(self):
         self.assertEqual(load_rules(), self.rules)
         self.assertEqual(self.rules.materials, (Material("FR4补强", "fr4", "fr4-t", "fr4-b"),))
@@ -123,7 +130,7 @@ class DrawingFlowTests(RuleCase):
         names = ("gtl", "gbl", "ct", "cb", "ly2", "gto", "ym-1", "ym-2", "fr4-t", "fr4-b")
         self.cam.set_layers(names)
         self.cam.outline = bounds(192, 78)
-        self.cam.cells = [self.cam.outline] * len(names)
+        self.cam.cells = [self.cam.outline] * (2 * len(names))
         req = MakeDwgRequest("JobX", "edit", names, rules=self.rules)
         preview = self.service.preview_layout(req)
         self.assertTrue(preview.ok, preview.message)
@@ -132,7 +139,7 @@ class DrawingFlowTests(RuleCase):
         self.assertAlmostEqual(preview.frame_outer_width / preview.frame_outer_height, 286.5 / 199.5, places=6)
         mm = 286.5 / preview.frame_outer_width
         self.assertAlmostEqual(preview.cells[0].width * mm, 64, delta=0.5)
-        self.assertAlmostEqual(preview.labels[0].box_height * mm, 3.3, places=3)
+        self.assertAlmostEqual(preview.labels[0].box_height * mm, 4.95, places=3)
         result = self.service.run(req)
         export = self.export_request(result)
         self.assertEqual(len(result.labels), 10)
@@ -162,6 +169,7 @@ class DrawingFlowTests(RuleCase):
 
     def test_twelve_layers_eight_drawings_and_labels(self):
         before = dict(self.cam.contents)
+        self.cam.cells = [self.cam.outline] * (12 + 8)
         preview = self.service.preview_layout(self.request)
         self.assertTrue(preview.ok, preview.message)
         self.assertFalse(self.cam.params("create_layer"))
@@ -173,7 +181,8 @@ class DrawingFlowTests(RuleCase):
                                                            "正面字符", "钻孔+外形", "正面辅料", "反面辅料"])
         self.assertEqual([len(u.members) for u in result.units], [1] * 6 + [3, 3])
         self.assertEqual([p["oper"] for p in self.cam.params("sel_transform")], ["y_mirror"] * 3)
-        self.assertEqual(len(self.cam.params("clip_area_end")), 8)
+        for command in ("clip_area_end", "lyr_profile_create", "lyr_profile_copy"):
+            self.assertFalse(self.cam.params(command))
         self.assertCountEqual(result.processed_layers, self.request.selected_layers)
         self.assertEqual(self.cam.contents["edit-dwg"].count(before["gko"][0]), 8)
         for n, rows in before.items():
@@ -230,7 +239,7 @@ class DrawingFlowTests(RuleCase):
 
     def test_drawing_changed_during_output_preserves_old_file(self):
         request = self.export_request(self.service.run(self.request))
-        previous = self.root / "edit-dwg.dxf"
+        previous = self.root / "JOBX-单体图.dxf"
         previous.write_bytes(b"original")
         original = self.cam.com
 
@@ -268,7 +277,7 @@ class DrawingFlowTests(RuleCase):
     def test_no_labels_and_mixed_extents(self):
         self.cam.cells = [dict(gLIMITSxmin=-25, gLIMITSxmax=70, gLIMITSymin=10, gLIMITSymax=36),
                           dict(gLIMITSxmin=10, gLIMITSxmax=140, gLIMITSymin=-2, gLIMITSymax=25)]
-        req = replace(self.request, selected_layers=("fr4-b", "gp-b"), clip_outside=False, show_labels=False)
+        req = replace(self.request, selected_layers=("fr4-b", "gp-b"), show_labels=False)
         preview = self.service.preview_layout(req)
         self.assertTrue(preview.ok, preview.message)
         self.assertFalse(preview.labels)
