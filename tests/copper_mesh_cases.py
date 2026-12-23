@@ -349,6 +349,84 @@ class _CopperMeshCases:
                     self.assertFalse(attempted)
                     self.assertIn(name, failure)
                     self.assertIn("已存在", failure)
-                    self.assertEqual(client.features, {**before, name: [{"tag": "other"}]})
+                    expected = {
+                        layer: [dict(item, selected=False) for item in items]
+                        for layer, items in before.items()
+                    }
+                    expected[name] = [{"tag": "other", "selected": False}]
+                    actual = {
+                        layer: [dict(item, selected=False) for item in items]
+                        for layer, items in client.features.items()
+                    }
+                    self.assertEqual(actual, expected)
                     self.assertFalse(any(cmd == "delete_layer" and p["layer"] == name
                                          for cmd, p in client.commands))
+
+    def test_partial_mode_succeeds_in_place_on_mixed_layer_with_single_sel_copy_other(self) -> None:
+        for action in ("mesh_to_copper", "copper_to_mesh"):
+            with self.subTest(action=action):
+                client = CopperGenesisFake(work_layer="gbl")
+                client.features["gbl"][0]["selected"] = True
+                notes, errors = [], []
+                count, attempted, failure = run_mesh_action(
+                    client, "JobX", "edit", action, ("gbl",), MODE_PARTIAL,
+                    _make_request(action, mode=MODE_PARTIAL, work_layer="gbl", layers=("gbl",)),
+                    notes, errors,
+                )
+                self.assertEqual((count, attempted, failure, errors), (1, True, "", []))
+                tags = [f.get("tag") for f in client.features["gbl"]]
+                self.assertIn("gbl_trace", tags)
+                self.assertIn("gbl_pad", tags)
+                self.assertNotIn("gbl_surf", tags)
+                capture_copies = [
+                    p["target_layer"] for cmd, p in client.commands
+                    if cmd == "sel_copy_other" and p["target_layer"] in (
+                        "xytd_sel_ref_gbl", "xytd_m2c_tmp_gbl", "xytd_c2m_tmp_gbl",
+                    )
+                ]
+                self.assertEqual(len(capture_copies), 1)
+                self.assertTrue(any(
+                    cmd == "copy_layer" and p["dest_layer"] == "xytd_sel_ref_gbl"
+                    for cmd, p in client.commands
+                ))
+
+    def test_partial_mode_allows_misc_drill_rout_and_plus_layers_but_blocks_xytd_temp(self) -> None:
+        for layer, ctx, kind in (
+            ("1", "misc", "document"),
+            ("drl", "board", "drill"),
+            ("gko", "board", "rout"),
+            ("gtl+++", "board", "signal"),
+        ):
+            for action in ("mesh_to_copper", "copper_to_mesh"):
+                with self.subTest(layer=layer, action=action):
+                    client = CopperGenesisFake(
+                        work_layer=layer,
+                        layers=[LayerMeta(layer, ctx, kind, "none")],
+                        features={
+                            layer: [
+                                {"type": "surface", "symbol": "", "selected": True, "tag": "sel_item"},
+                                {"type": "pad", "symbol": "r600", "selected": False, "tag": "keep_item"},
+                            ],
+                        },
+                    )
+                    notes, errors = [], []
+                    count, attempted, failure = run_mesh_action(
+                        client, "JobX", "edit", action, (layer,), MODE_PARTIAL,
+                        _make_request(action, mode=MODE_PARTIAL, work_layer=layer, layers=(layer,)),
+                        notes, errors,
+                    )
+                    self.assertEqual((count, attempted, failure, errors), (1, True, "", []))
+                    self.assertIn("keep_item", [f.get("tag") for f in client.features[layer]])
+
+        client = CopperGenesisFake(
+            work_layer="xytd_tmp_1",
+            layers=[LayerMeta("xytd_tmp_1", "misc", "document", "none")],
+            features={"xytd_tmp_1": [{"type": "surface", "symbol": "", "selected": True, "tag": "s"}]},
+        )
+        _, attempted, failure = run_mesh_action(
+            client, "JobX", "edit", "mesh_to_copper", ("xytd_tmp_1",), MODE_PARTIAL,
+            _make_request("mesh_to_copper", mode=MODE_PARTIAL, work_layer="xytd_tmp_1", layers=("xytd_tmp_1",)),
+            [], [],
+        )
+        self.assertFalse(attempted)
+        self.assertIn("有效图层", failure)

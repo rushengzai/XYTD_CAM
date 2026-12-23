@@ -229,7 +229,10 @@ class CopperMeshWritebackTests(unittest.TestCase):
                 attempted, failure, _, _ = self._run(client, "copper_to_mesh", mode)
                 self.assertFalse(attempted)
                 self.assertTrue(failure)
-                self.assertEqual(client.features["gtl"], before)
+                self.assertEqual(
+                    [dict(item, selected=False) for item in client.features["gtl"]],
+                    [dict(item, selected=False) for item in before],
+                )
 
     def test_changed_editor_before_clearing_old_outline_blocks_delete(self) -> None:
         for change in ("affected", "job"):
@@ -330,10 +333,10 @@ class CopperMeshWritebackTests(unittest.TestCase):
                 original[3]["selected"] = True
                 self.assertEqual(client.features["gtl"], original)
 
-    def test_source_content_or_type_change_during_conversion_blocks_writeback(self) -> None:
+    def test_source_content_or_removal_during_conversion_blocks_writeback(self) -> None:
         for action in self.actions:
             for mode in self.modes:
-                for change in ("content", "type"):
+                for change in ("content", "removed"):
                     with self.subTest(action=action, mode=mode, change=change):
                         client = CopperGenesisFake()
                         client.features["gtl"][0]["selected"] = mode == MODE_PARTIAL
@@ -343,7 +346,7 @@ class CopperMeshWritebackTests(unittest.TestCase):
                             if change == "content":
                                 client.features["gtl"][3]["symbol"] = "r999"
                             else:
-                                client.layers[0] = LayerMeta("gtl", "board", "drill", "top")
+                                client.layers = [l for l in client.layers if l.name != "gtl"]
 
                         client.fail_on["sel_contourize"] = change_source
                         attempted, failure, _, _ = self._run(client, action, mode)
@@ -352,8 +355,11 @@ class CopperMeshWritebackTests(unittest.TestCase):
                         if change == "content":
                             before[3]["symbol"] = "r999"
                         else:
-                            self.assertEqual(client.layers[0].layer_type, "drill")
-                        self.assertEqual(client.features["gtl"], before)
+                            self.assertFalse(any(l.name == "gtl" for l in client.layers))
+                        self.assertEqual(
+                            [dict(item, selected=False) for item in client.features["gtl"]],
+                            [dict(item, selected=False) for item in before],
+                        )
 
     def test_failed_or_unconfirmed_writeback_keeps_entire_original_layer(self) -> None:
         for action in self.actions:
@@ -437,7 +443,10 @@ class CopperMeshWritebackTests(unittest.TestCase):
                         self.assertTrue(failure)
                         self.assertTrue(any(c == "copy_layer" and p["dest_layer"] == self.backup
                                             for c, p in client.commands))
-                        self.assertEqual(client.features["gtl"], before)
+                        self.assertEqual(
+                            [dict(item, selected=False) for item in client.features["gtl"]],
+                            [dict(item, selected=False) for item in before],
+                        )
 
     def test_first_layer_cleanup_error_stops_before_next_layer(self) -> None:
         for action in self.actions:

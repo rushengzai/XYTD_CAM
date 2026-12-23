@@ -1,21 +1,21 @@
-# 网格转铜皮（`mesh_to_copper` · V1.2）
+# 网格转铜皮（`mesh_to_copper` · V1.3）
 
 - **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：`V1.2`
+- **版本**：`V1.3`
 
 ---
 
 ## 1. 目标与适用层
 
-将目标板层中的网格图元合成正片实心铜皮（`surface`），同时根据「最大填孔阈值」过滤小网格孔并保留大于阈值的真实大开窗（如器件避让窗、安装孔开窗）。
+将目标图层中的网格图元合成正片实心铜皮（`surface`），同时根据「最大填孔阈值」过滤小网格孔并保留大于阈值的真实大开窗（如器件避让窗、安装孔开窗）。
 
-- **候选层池（`interchange`）**：矩阵中 `context=board` 且 `layer_type` 不为 `drill` / `rout` 的板层（自动排除 `+++` 与 `xytd_` 临时层）。
+- **候选层池（`interchange`）**：2026-12-23 V1.3 起放开层属性与 `board`/`misc` 限制，矩阵中任意图层均可处理（仅自动排除本工具自用的 `xytd_` 前缀临时层）。
 - **支持模式**：
   - **整板模式（`whole`）**：可勾选一层或多层，逐层独立隔离转换并替换原层。
-  - **局部模式（`partial`）**：仅处理 Genesis 当前激活工作层上已点选或框选的网格图元，原层其余走线与焊盘不受影响；执行前自动扫描候选池中其他板层，若存在残留选区则拦截提示防误改。临时层加工导致全局选区清空时，通过只读选区镜像层 `xytd_sel_ref_<layer>` 以 `sel_ref_feat(use="filter", mode="cover")` 恢复并完整核对快照后写回。支持右上角置顶「连续框选」悬浮栏。
+  - **局部模式（`partial`）**：仅处理 Genesis 当前激活工作层上已点选或框选的网格图元，原层其余走线与焊盘不受影响；直接忽略其他非工作层的残留选区（隔离作用域入口清空非目标层影响状态，不触碰其他层）。采图时仅对原层执行一次 `sel_copy_other` 到加工临时层，再通过 `copy_layer` 复制为选区镜像层 `xytd_sel_ref_<layer>`，避免真实 Genesis 执行 `sel_copy_other` 清空选区后二次复制误拷整层；写回前以 `sel_ref_feat(use="filter", mode="cover")` 恢复并完整核对快照后写回。支持右上角置顶「连续框选」悬浮栏。
 
-2026-12-23 V1.2 起工作台移除左侧板层勾选列表与「整板 / 局部」切换：打开后仅显示参数设置与当前工作层提示，执行时以 Genesis 实时激活工作层为准（不依赖窗口打开时缓存层）。后端整板模式与显式单层防呆规则保持不变。
+2026-12-23 V1.2 起工作台移除左侧板层勾选列表与「整板 / 局部」切换：打开后仅显示参数设置与当前工作层提示，执行时以 Genesis 实时激活工作层为准（不依赖窗口打开时缓存层）。V1.3 放开 `misc` 杂项层及全部层属性并修复同层采集清选区故障。后端整板模式与显式单层防呆规则保持不变。
 
 ---
 
@@ -59,7 +59,7 @@
 每层步骤均运行在独立的 `with client.isolated_layer_scope(..., strict_snapshot=True, errors=errors):` 作用域内，严禁同时影响原层与临时层：
 
 1. **源图元采集到 `temp`**：
-   - 局部模式（`clear_selection=False`）：读取 `get_select_count`，`> 0` 时 `sel_copy_other` 复制到 `temp`（先在临时层试算，中途失败原层零损失）。
+   - 局部模式（`clear_selection=False`）：读取 `get_select_count`，`> 0` 时仅调用一次 `sel_copy_other` 复制到 `temp` 并核对快照（先在临时层试算，中途失败原层零损失），再以 `copy_layer` 将 `temp` 完整复制为选区镜像层 `xytd_sel_ref_<layer>`。
    - 整板模式（`clear_selection=True`）：`sel_multi_feat(operation="select", feat_types="line;pad;surface;arc;text", include_syms="")`，`count == 0` 记录跳过，`> 0` 时复制到 `temp`。
 2. **轮廓化与分离岛孔（`temp`）**：
    - `sel_contourize`（`accuracy=6.35, break_to_islands=yes, clean_hole_size=76.2, clean_hole_mode=x_and_y`）→ `sel_break_isl_hole(islands_layer=islands, holes_layer=holes)`。
@@ -77,7 +77,8 @@
 
 ## 5. 验证范围
 
-- **自动化仿真单测（已通过）**：见 [test_copper_mesh.py](../tests/test_copper_mesh.py)（基于 [copper_fakes.py](../tests/copper_fakes.py) 高保真仿真客户端），覆盖：
+- **自动化仿真单测（已通过）**：见 [test_copper_mesh.py](../tests/test_copper_mesh.py) 与 [test_copper_script.py](../tests/test_copper_script.py)（基于 [copper_fakes.py](../tests/copper_fakes.py) 高保真仿真客户端，已真实模拟 `sel_copy_other` 执行后清除源层选区），覆盖：
+  - 混有未选走线/焊盘的原层同层局部转换（仅一次 `sel_copy_other` + `copy_layer` 建镜像）、`misc`/`drill`/`rout`/`+++` 层放行、`xytd_` 拦截及忽略其他层残留选区；
   - 局部模式多选层、非当前工作层、0 预选拦截及预选保留与未选中走线/焊盘保护；
   - 默认 500 µm 阈值过滤 200 µm 网格孔并保留 1200 µm 真实大开窗，以及自定义 1500 µm / 100 µm 阈值分支；
   - 多层整板零 `multi_layer_sel_ops`、零 `zero_selection_destructive_ops`；

@@ -18,22 +18,60 @@ class CopperScriptServiceTests(unittest.TestCase):
     def _service(self, action: str) -> CopperScriptService:
         return CopperScriptService(self.client, action=action)
 
-    def test_selection_driven_uses_live_layer_and_blocks_residual_selection(self):
+    def test_selection_driven_uses_live_layer_and_ignores_other_layer_selection(self):
         for action in ("mesh_to_copper", "copper_to_mesh"):
-            client = CopperGenesisFake(work_layer="gbl")
-            service = CopperScriptService(client, action=action)
-            request = CopperRequest("JobX", "edit", action, mode="partial")
-            client.features["gbl"][0]["selected"] = True
-            client.features["gtl"][0]["selected"] = True
-            result = service.run(request)
-            self.assertFalse(result.ok)
-            self.assertIn("残留选区：gtl", result.message)
-            self.assertFalse({"sel_copy_other", "copy_layer", "sel_delete", "create_layer"} &
-                             {name for name, _ in client.commands})
-            client.features["gtl"][0]["selected"] = False
-            result = service.run(request)
-            self.assertTrue(result.ok, result.message)
-            self.assertEqual(result.work_layer, "gbl")
+            with self.subTest(action=action):
+                client = CopperGenesisFake(work_layer="gbl")
+                service = CopperScriptService(client, action=action)
+                request = CopperRequest("JobX", "edit", action, mode="partial")
+                client.features["gbl"][0]["selected"] = True
+                client.features["gtl"][0]["selected"] = True
+                gtl_before = [dict(item) for item in client.features["gtl"]]
+                result = service.run(request)
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.work_layer, "gbl")
+                # 其他非工作层的残留选区与图元应被直接忽略且毫发无损
+                self.assertEqual(client.features["gtl"], gtl_before)
+
+        # misc 杂项层（如新建图层 1）也能直接识别并转换
+        for action in ("mesh_to_copper", "copper_to_mesh"):
+            with self.subTest(misc_action=action):
+                client = CopperGenesisFake(
+                    work_layer="1",
+                    layers=[
+                        LayerMeta("gtl", "board", "signal", "top"),
+                        LayerMeta("1", "misc", "document", "none"),
+                    ],
+                    features={
+                        "1": [
+                            {"type": "surface", "symbol": "", "selected": True, "tag": "misc_sel"},
+                            {"type": "pad", "symbol": "r600", "selected": False, "tag": "misc_keep"},
+                        ],
+                    },
+                )
+                service = CopperScriptService(client, action=action)
+                ctx = service.load_context()
+                self.assertTrue(ctx.ready, ctx.error_message)
+                self.assertEqual(ctx.work_layer, "1")
+                res = service.run(CopperRequest("JobX", "edit", action, mode="partial"))
+                self.assertTrue(res.ok, res.message)
+                self.assertEqual(res.work_layer, "1")
+                self.assertIn("misc_keep", [f.get("tag") for f in client.features["1"]])
+
+        # 工具自身临时层 xytd_ 仍拦截
+        client_tmp = CopperGenesisFake(
+            work_layer="xytd_tmp_1",
+            layers=[
+                LayerMeta("gtl", "board", "signal", "top"),
+                LayerMeta("xytd_tmp_1", "misc", "document", "none"),
+            ],
+            features={"xytd_tmp_1": [{"type": "surface", "symbol": "", "selected": True, "tag": "t"}]},
+        )
+        res_tmp = CopperScriptService(client_tmp, action="mesh_to_copper").run(
+            CopperRequest("JobX", "edit", "mesh_to_copper", mode="partial")
+        )
+        self.assertFalse(res_tmp.ok)
+        self.assertIn("工具临时层", res_tmp.message)
 
     def test_blank_layer_names_use_live_selection(self):
         self.client.features["gtl"][0]["selected"] = True
@@ -62,8 +100,8 @@ class CopperScriptServiceTests(unittest.TestCase):
             with self.subTest(action=action):
                 ctx = self._service(action).load_context()
                 self.assertTrue(ctx.ready, ctx.error_message)
-                # 互转排除 drill/rout/misc，保留非钻孔非外形板层
-                self.assertEqual(ctx.copper_layers, ("gtl", "gbl", "gts", "gto"))
+                # 互转放开所有非 xytd_ 图层（不限 board/misc 及层属性）
+                self.assertEqual(ctx.copper_layers, ("gtl", "gbl", "gts", "gto", "gko", "drl", "steel"))
 
     def test_rejects_live_job_switch_before_any_write(self) -> None:
         self.client.active_job = "OtherJob"
@@ -93,14 +131,23 @@ class CopperScriptServiceTests(unittest.TestCase):
         self.assertFalse(bad_mode.ok)
         self.assertIn("不支持执行模式", bad_mode.message)
 
-    def test_rejects_drill_and_rout_for_interchange(self) -> None:
+    def test_interchange_accepts_any_non_xytd_layer_and_rejects_xytd_temp(self) -> None:
         for layer in ("drl", "gko", "steel"):
             with self.subTest(layer=layer):
-                res = self._service("mesh_to_copper").run(
-                    CopperRequest("JobX", "edit", "mesh_to_copper", layers=(layer,))
+                client = CopperGenesisFake(
+                    work_layer=layer,
+                    features={layer: [{"type": "line", "symbol": "r200", "selected": True, "tag": "m"}]},
                 )
-                self.assertFalse(res.ok)
-                self.assertIn("有效板层", res.message)
+                res = CopperScriptService(client, action="mesh_to_copper").run(
+                    CopperRequest("JobX", "edit", "mesh_to_copper", mode="partial", layers=(layer,))
+                )
+                self.assertTrue(res.ok, res.message)
+
+        res_bad = self._service("mesh_to_copper").run(
+            CopperRequest("JobX", "edit", "mesh_to_copper", layers=("xytd_tmp_1",))
+        )
+        self.assertFalse(res_bad.ok)
+        self.assertIn("有效图层", res_bad.message)
 
     def test_unreliable_matrix_blocks_candidates_and_run_before_opening_step(self) -> None:
         service = self._service("mesh_to_copper")
@@ -135,12 +182,21 @@ class CopperScriptServiceTests(unittest.TestCase):
             self.client.layers[0] = LayerMeta("gtl", "board", "drill", "none")
 
         self.client.fail_on["open_step"] = change_type
-        res = self._service("mesh_to_copper").run(
-            CopperRequest("JobX", "edit", "mesh_to_copper", layers=("gtl",))
+        res = self._service("smooth_copper").run(
+            CopperRequest("JobX", "edit", "smooth_copper", layers=("gtl",))
         )
         self.assertFalse(res.ok)
-        self.assertIn("有效板层", res.message)
+        self.assertIn("有效信号层", res.message)
         self.assertEqual([name for name, _ in self.client.commands], ["open_step"])
+
+        client2 = CopperGenesisFake()
+        client2.fail_on["open_step"] = lambda _p: client2.layers.pop(0) and None
+        res2 = CopperScriptService(client2, action="mesh_to_copper").run(
+            CopperRequest("JobX", "edit", "mesh_to_copper", layers=("gtl",))
+        )
+        self.assertFalse(res2.ok)
+        self.assertIn("有效图层", res2.message)
+        self.assertEqual([name for name, _ in client2.commands], ["open_step"])
 
     def test_bad_selection_count_cannot_move_a_layer_without_surfaces(self) -> None:
         for answer in ("", "  ", "-1", "0/2", "1.0", "0 selected 3 total", "２"):

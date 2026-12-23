@@ -144,14 +144,15 @@ class _Conversion(CopperLayer):
                     raise RuntimeError(f"图层 {work} 选区与目标图元不符，已停止转换。")
             if self.partial:
                 self._prepare(temp, self.selection_mirror)
-                client.checked_com("sel_copy_other", target_layer=self.selection_mirror, **COPY_OTHER)
-                if not same_snapshot(self._snapshot(self.selection_mirror), selected):
-                    raise RuntimeError(f"图层 {work} 选区镜像不一致，已停止转换。")
             else:
                 self._prepare(temp)
             client.checked_com("sel_copy_other", target_layer=temp, **COPY_OTHER)
             if not same_snapshot(self._snapshot(temp), selected):
                 raise RuntimeError(f"图层 {work} 选区与临时副本不一致，已停止转换。")
+            if self.partial:
+                self._copy_layer(temp, self.selection_mirror)
+                if not same_snapshot(self._snapshot(self.selection_mirror), selected):
+                    raise RuntimeError(f"图层 {work} 选区镜像不一致，已停止转换。")
             self.count = count
             return original, selected
 

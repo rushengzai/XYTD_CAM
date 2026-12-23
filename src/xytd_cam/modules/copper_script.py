@@ -76,7 +76,7 @@ class CopperScriptService(StepService):
             status, answer = self._client.com("get_work_layer")
             if status == "0":
                 live_work = (answer or "").strip()
-                work = live_work if live_work in candidates else ""
+                work = next((name for name in candidates if name.casefold() == live_work.casefold()), "")
             error = ""
             if self.action not in TOOL_DEFS:
                 error = "未指定有效的铜皮/DFM 工具入口。"
@@ -164,14 +164,12 @@ class CopperScriptService(StepService):
                     live_work = (answer or "").strip()
                     if status != "0" or not live_work:
                         raise ValueError("请先在 Genesis 激活目标工作层。")
+                    if live_work.lower().startswith("xytd_"):
+                        raise ValueError(f"当前工作层 {live_work} 为工具临时层，请切换到业务图层后再试。")
                     matched_work = next((n for n in pool if n.casefold() == live_work.casefold()), "")
                     if not matched_work:
-                        raise ValueError(f"当前工作层 {live_work} 不在允许处理的板层池中。")
-                    selected_layers = detect_selected_layers(client, job, step, pool)
-                    others = [n for n in selected_layers if n.casefold() != matched_work.casefold()]
-                    if others:
-                        raise ValueError(f"其他候选层存在残留选区：{'、'.join(others)}。请清除后重试。")
-                    if matched_work not in selected_layers:
+                        raise ValueError(f"当前工作层 {live_work} 不在当前料号矩阵中，请刷新后重试。")
+                    if matched_work not in detect_selected_layers(client, job, step, (matched_work,)):
                         raise ValueError(f"请先在 Genesis 当前工作层 {matched_work} 点选或框选要转换的图元。")
                     targets = (matched_work,)
                 require_copper_targets(client, job, self.action, targets)

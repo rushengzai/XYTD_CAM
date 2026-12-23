@@ -213,7 +213,11 @@ def copper_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
 
 
 def interchange_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    return tuple(name for name, kind in _board_layers(layers) if kind not in ("", "drill", "rout"))
+    return tuple(
+        layer.name.strip()
+        for layer in layers
+        if layer.name.strip() and not layer.name.strip().lower().startswith("xytd_")
+    )
 
 
 def candidate_layer_names(action: str, layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
@@ -223,12 +227,12 @@ def candidate_layer_names(action: str, layers: Sequence[LayerMeta]) -> Tuple[str
 
 
 def pool_label(action: str) -> str:
-    return "板层" if action in INTERCHANGE_ACTIONS else "信号层"
+    return "图层" if action in INTERCHANGE_ACTIONS else "信号层"
 
 
 def pool_empty_message(action: str) -> str:
     if action in INTERCHANGE_ACTIONS:
-        return "当前料号没有可用的非钻孔/非外形板层，无法执行。"
+        return "当前料号没有可用的图层，无法执行。"
     return "当前料号没有可用的信号/混合层，无法执行。"
 
 

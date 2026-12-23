@@ -331,6 +331,7 @@ class CopperGenesisFake(GenesisClient):
                             copied["polarity"] = "negative"
                         self.features[dest].append(copied)
                         if command == "sel_copy_other":
+                            feat["selected"] = False
                             kept.append(feat)
                     else:
                         kept.append(feat)
