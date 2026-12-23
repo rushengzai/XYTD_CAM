@@ -85,6 +85,7 @@ REF_FEAT_TOUCH = {
     "f_types": "line;pad;surface;arc;text", "polarity": "positive;negative",
     "include_syms": "", "exclude_syms": "",
 }
+REF_FEAT_COVER_ALL = {**REF_FEAT_TOUCH, "mode": "cover"}
 REF_FEAT_COVER_LINE_ARC = {
     **REF_FEAT_TOUCH, "mode": "cover", "f_types": "line;arc",
 }
@@ -109,6 +110,7 @@ __all__ = [
     "MODE_WHOLE",
     "MOVE_OTHER",
     "RAW_TEXT_LIMIT",
+    "REF_FEAT_COVER_ALL",
     "REF_FEAT_COVER_LINE_ARC",
     "REF_FEAT_TOUCH",
     "SIGNAL_ACTIONS",

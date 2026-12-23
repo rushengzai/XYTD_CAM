@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from xytd_cam.modules.slot_add_one import SlotAddOneService
 from xytd_cam.modules.drill_big_small import read_tool_rows
-from xytd_cam.modules.drill_clearance import Hole, clearances, select_safe, write_order
+from xytd_cam.modules.drill_clearance import Hole, clearances, find_min_gap_place, select_safe, write_order
 from xytd_cam.modules.drill_resize import (
     COMPENSATION_GRID_UM, DrillResizeService, compensated_size, needs_compensation,
     plan_compensation,
@@ -375,12 +375,57 @@ class ClearanceTests(CheckedCase):
         self.assertEqual(len(reasons), 3)
         self.assertIn("原稿异常", reasons[("f01", 3)])
 
+    def test_custom_targets_and_dynamic_margin(self):
+        client = CheckedGenesis()
+        client.tables["f01"] = [_tool("hole", d, d, num=n, count=1) for n, d in ((1, 200), (2, 223))]
+        picks = (DrillResizePick("f01", 1, 211), DrillResizePick("f01", 2, 219))
+        result = self._apply(client, picks)
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("设定目标孔径", result.message)
+        self.assertEqual([t.drill_size_um for t in DrillResizeService(client).load_tools("JobX", "edit", "f01")],
+                         [211, 219])
+        for distance, target in ((0.38, 400), (1.5, 2700)):
+            client = CheckedGenesis()
+            client.tables["f01"] = [_tool("hole", 200, 200, num=1, count=2)]
+            client.features["f01"] = f"#P 0 0 r200 P 1\n#P {distance} 0 r200 P 1"
+            result = self._apply(client, (DrillResizePick("f01", 1, target),))
+            self.assertFalse(result.ok)
+            self.assertIn("孔距不足", result.message)
+            self.assertNotIn("tools_set", client.command_names())
+
+    def test_invalid_conflicting_or_unchanged_target_never_writes(self):
+        for sizes in ((-1,), (200,), (0, 220), (220, 230)):
+            client = CheckedGenesis()
+            result = self._apply(client, tuple(DrillResizePick("f01", 1, n) for n in sizes))
+            self.assertFalse(result.ok)
+            self.assertNotIn("tools_set", client.command_names())
+
+    def test_gap_endpoints_and_custom_order(self):
+        a, b = ("f01", 1), ("1.txt", 1)
+        holes = [Hole(a, 0, 0, 200), Hole(a, 500, 0, 200), Hole(b, 1600, 0, 200)]
+        self.assertEqual(find_min_gap_place(holes, expected_um=9999).gap_um, 300)
+        self.assertEqual(find_min_gap_place(holes, expected_um=898).gap_um, 900)
+        self.assertEqual(find_min_gap_place(holes, expected_um=897).gap_um, 300)
+        self.assertIsNone(find_min_gap_place([holes[0], Hole(b, 2e10, 0, 200)]))
+        self.assertEqual(find_min_gap_place(holes, expected_um=900, layer_hint="1.txt").layer, "1.txt")
+        for key in (a, b):
+            place = find_min_gap_place([Hole(a, 0, 0, 200), Hole(key, 3500, 0, 400)])
+            self.assertEqual((place.x1, place.x2, place.gap_um), ("0.100000", "3.300000", 3200))
+            self.assertEqual(place.layer2, "" if key == a else "1.txt")
+        self.assertEqual(Hole(a, 0, 0, 200).closest_endpoints(Hole(b, 500, 50, 200, 0, 100)),
+                         (100, 0, 400, 0, 300))
+        ctx = DrillResizeContext("J", "edit", tools_by_layer=tuple(
+            (k[0], (SlotTool(1, "hole", 200, 200),)) for k in (a, b)),
+            clearances=(DrillClearance(a, b, 105, "pair"),))
+        self.assertEqual(write_order(ctx, {a, b}, ("f01", "1.txt"), {a: 240, b: 160}), ("1.txt", "f01"))
+
     def test_cross_layer_order_and_slot_to_circle_minimum(self):
         a, b = ("f01", 1), ("1.txt", 1)
         holes = [Hole(a, 0, 0, 135), Hole(b, 250, 0, 165),
                  Hole(("f01", 2), -220, 0, 100, 0, 500)]
         edges = clearances(holes)
-        self.assertEqual(sorted(e.gap_um for e in edges), [100., 102.5])
+        self.assertEqual(sorted(e.gap_um for e in edges), [100., 102.5, 337.5])
+        self.assertEqual(sorted(e.gap_um for e in clearances(holes, margin_um=25)), [100., 102.5])
         ctx = DrillResizeContext("J", "edit", tools_by_layer=(
             ("f01", (SlotTool(1, "hole", 135, 135),)),
             ("1.txt", (SlotTool(1, "hole", 165, 165),))), clearances=edges)

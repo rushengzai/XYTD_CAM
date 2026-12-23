@@ -6,12 +6,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 import math
 import re
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
-from xytd_cam.ui.contracts import DrillClearance, DrillResizeContext
+from xytd_cam.ui.contracts import DrillClearance, DrillGapPlace, DrillResizeContext
 
 GRID = 50
 LIMIT = 100
+DEFAULT_CLEARANCE_MARGIN_UM = 1000
 Key = Tuple[str, int]
 
 
@@ -41,13 +42,29 @@ class Hole:
     def slot(self):
         return bool(self.dx or self.dy)
 
-    def distance(self, point):
+    def _axis_point(self, point):
+        if not self.slot:
+            return self.x, self.y
         x, y = point.x - self.x, point.y - self.y
-        if self.slot:
-            t = (x * self.dx + y * self.dy) / (self.dx ** 2 + self.dy ** 2)
-            t = min(1., max(-1., t))
-            x, y = x - t * self.dx, y - t * self.dy
-        return math.hypot(x, y) - (self.diameter + point.diameter) / 2
+        t = (x * self.dx + y * self.dy) / (self.dx ** 2 + self.dy ** 2)
+        t = min(1., max(-1., t))
+        return self.x + t * self.dx, self.y + t * self.dy
+
+    def closest_endpoints(self, other: "Hole") -> Tuple[float, float, float, float, float]:
+        x, y = self._axis_point(other)
+        u, v = other._axis_point(self)
+        length = math.hypot(u - x, v - y)
+        gap = length - (self.diameter + other.diameter) / 2
+        if gap <= 0 or not length:
+            mid = ((x + u) / 2, (y + v) / 2)
+            return (*mid, *mid, gap)
+        dx, dy = (u - x) / length / 2, (v - y) / length / 2
+        return (x + dx * self.diameter, y + dy * self.diameter,
+                u - dx * other.diameter, v - dy * other.diameter, gap)
+
+    def distance(self, point):
+        x, y = self._axis_point(point)
+        return math.hypot(point.x - x, point.y - y) - (self.diameter + point.diameter) / 2
 
 
 def _number(text, scale=1):
@@ -115,15 +132,13 @@ def parse_holes(layer, rows, text):
     return holes
 
 
-def clearances(holes, findings=()):
-    """两刀的直径变化作用于整组，保留每对刀最小值即可。只索引圆心，长槽按轴包围盒查找。"""
-    # 保留旧调用的 findings 参数。补整间距只取钻孔层的实际孔位和刀径。
-    nearest: Dict[Tuple[Key, Key], DrillClearance] = {}
+def _nearby_pairs(holes, limit):
+    """只索引圆心，长槽按轴包围盒查找。"""
     cells = defaultdict(list)
     radius = max((h.diameter / 2 for h in holes if not h.slot), default=0)
-    cell = max(500, radius)
+    cell = max(500, radius, limit)
     for h in sorted(holes, key=lambda h: h.slot):
-        reach = h.diameter / 2 + radius + LIMIT + GRID / 2
+        reach = h.diameter / 2 + radius + limit
         rx, ry = reach + abs(h.dx), reach + abs(h.dy)
         xs = range(math.floor((h.x-rx)/cell), math.floor((h.x+rx)/cell)+1)
         ys = range(math.floor((h.y-ry)/cell), math.floor((h.y+ry)/cell)+1)
@@ -133,26 +148,76 @@ def clearances(holes, findings=()):
                 if abs(point.x-h.x) > rx or abs(point.y-h.y) > ry:
                     continue
                 gap = h.distance(point)
-                if gap >= LIMIT + GRID / 2:
-                    continue
-                pair = tuple(sorted((h.key, point.key)))
-                if pair not in nearest or gap < nearest[pair].gap_um:
-                    pos = " / ".join(f"{p.key[0]} T{p.key[1]} ({p.x/1000:.5f}, {p.y/1000:.5f})"
-                                     for p in (h, point))
-                    nearest[pair] = DrillClearance(*pair, gap, pos + " mm")
+                if gap < limit:
+                    yield point, h, gap
         if not h.slot:
             cells[math.floor(h.x/cell), math.floor(h.y/cell)].append(h)
+
+
+def clearances(holes, findings=(), *, margin_um: float = DEFAULT_CLEARANCE_MARGIN_UM):
+    nearest: Dict[Tuple[Key, Key], DrillClearance] = {}
+    for point, h, gap in _nearby_pairs(holes, LIMIT + margin_um):
+        pair = tuple(sorted((h.key, point.key)))
+        if pair not in nearest or gap < nearest[pair].gap_um:
+            pos = " / ".join(f"{p.key[0]} T{p.key[1]} ({p.x/1000:.5f}, {p.y/1000:.5f})"
+                             for p in (h, point))
+            nearest[pair] = DrillClearance(*pair, gap, pos + " mm")
     return tuple(nearest.values())
 
 
-def select_safe(context: DrillResizeContext, wanted):
+def find_min_gap_place(holes, *, target_x_mm=None, target_y_mm=None, expected_um=None,
+                       layer_hint="") -> Optional[DrillGapPlace]:
+    if len(holes) < 2 or all(h.slot for h in holes):
+        return None
+    try:
+        tx, ty = float(target_x_mm) * 1000, float(target_y_mm) * 1000
+    except (ValueError, TypeError):
+        tx = ty = math.nan
+    hints = {s.strip().casefold() for s in re.split(r"[,;/]", layer_hint or "")}
+    # 扩大网格直到包含最近对。检查表有读数时同时覆盖其微米取整误差。
+    limit = max(500, (expected_um or 0) + 5)
+    best = None
+    place = None
+    while best is None and limit <= 1e10:
+        for a, b, gap in _nearby_pairs(holes, limit):
+            # 检查表以整数微米给出。无匹配读数时退回全板最小净距。
+            matched = bool(expected_um and abs(gap - expected_um) <= 2.0)
+            rank = (0, 0.) if matched else (1, gap)
+            if best is not None and rank > best[0]:
+                continue
+            if b.key[0].casefold() in hints and a.key[0].casefold() not in hints:
+                a, b = b, a
+            x1, y1, x2, y2, gap = a.closest_endpoints(b)
+            offset = math.hypot((x1+x2)/2 - tx, (y1+y2)/2 - ty) if math.isfinite(tx+ty) else 0
+            score = (rank, a.key[0].casefold() not in hints, offset, gap)
+            if best is None or score < best:
+                best = score
+                place = DrillGapPlace(a.key[0], b.key[0] if b.key[0] != a.key[0] else "",
+                                      *(f"{v/1000:.6f}" for v in (x1, y1, x2, y2)), gap)
+        limit *= 2
+    return place
+
+
+def _delta(tool, target):
+    if target > 0:
+        return target - tool.drill_size_um
+    if needs_compensation(tool.drill_size_um):
+        return compensated_size(tool.drill_size_um) - tool.drill_size_um
+    return 0
+
+
+def select_safe(context: DrillResizeContext, wanted, targets=None):
     """先同时缩径，反复撤销仍违规的整刀，再按增量、加工数、层序和刀号贪心扩径。"""
     counts = {(layer, n): count for layer, n, count in context.counts}
     order = {info.name: i for i, info in enumerate(context.layers)}
-    changes = {(layer, t.number): compensated_size(t.drill_size_um) - t.drill_size_um
-               for layer, tools in context.tools_by_layer for t in tools
-               if t.shape == "hole" and needs_compensation(t.drill_size_um)
-               and counts.get((layer, t.number), 1) > 0}
+    changes = {}
+    for layer, tools in context.tools_by_layer:
+        for tool in tools:
+            key = (layer, tool.number)
+            if tool.shape == "hole" and counts.get(key, 1) > 0:
+                delta = _delta(tool, (targets or {}).get(key, 0))
+                if delta:
+                    changes[key] = delta
     links = defaultdict(list)
     for edge in context.clearances:
         for key in {edge.first, edge.second}:
@@ -192,10 +257,10 @@ def select_safe(context: DrillResizeContext, wanted):
     return set(active), reasons
 
 
-def write_order(context, selected, layers):
+def write_order(context, selected, layers, targets=None):
     """若某层先扩径会导致孔距不足，必须先写提供余量的缩径层。"""
     dependencies = {layer: set() for layer in layers}
-    changes = {(name, t.number): compensated_size(t.drill_size_um) - t.drill_size_um
+    changes = {(name, t.number): _delta(t, (targets or {}).get((name, t.number), 0))
                for name, tools in context.tools_by_layer for t in tools if (name, t.number) in selected}
     for edge in context.clearances:
         a, b = edge.first, edge.second

@@ -288,7 +288,12 @@ class CopperGenesisFake(GenesisClient):
                     if not ref_feats:
                         continue
                     if mode == "cover":
-                        if feat.get("covered", False):
+                        geometry = {k: v for k, v in feat.items() if k != "selected"}
+                        matches = params.get("use") == "filter" and any(
+                            geometry == {k: v for k, v in ref.items() if k != "selected"} for ref in ref_feats
+                        )
+                        if matches or feat.get("hole_id") in ref_tags or (
+                                types == {"line", "arc"} and feat.get("covered", False)):
                             feat["selected"] = True
                     elif ref_tags:
                         if feat.get("hole_id") in ref_tags:

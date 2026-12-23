@@ -11,14 +11,14 @@ from xytd_cam.modules.drill_analysis import DrillAnalysisService
 from xytd_cam.modules.drill_big_small import holes_in_layer
 from xytd_cam.modules.drill_clearance import (
     GRID as COMPENSATION_GRID_UM, clearances, compensated_size, needs_compensation, parse_holes, select_safe,
-    write_order,
+    DEFAULT_CLEARANCE_MARGIN_UM, find_min_gap_place, write_order,
 )
 from xytd_cam.modules.origin_common import fingerprint, require_active
 from xytd_cam.modules.drill_table import (
     DrillTableService, ToolTablePlan, format_mm,
 )
 from xytd_cam.ui.contracts import (
-    DrillAnalysisRequest,
+    DrillAnalysisRequest, DrillAnalysisResult,
     DrillResizeContext,
     DrillResizeLayerInfo,
     DrillResizeRequest,
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 def plan_compensation(
     tools: Sequence[SlotTool],
     selected_numbers: Sequence[int],
+    targets: Optional[Mapping[int, int]] = None,
 ) -> Tuple[Tuple[SlotTool, ...], Tuple[str, ...]]:
     """返回（补偿后刀具列表, 冲突说明）；冲突非空时调用方必须整体中止。"""
     wanted = {int(number) for number in selected_numbers}
@@ -41,11 +42,11 @@ def plan_compensation(
         if tool.number not in wanted:
             planned.append(tool)
             continue
-        if tool.shape != "hole" or compensated_size(tool.drill_size_um) <= 0:
+        target = (targets or {}).get(tool.number, compensated_size(tool.drill_size_um))
+        if tool.shape != "hole" or target <= 0:
             conflicts.append(f"刀 {tool.number}：仅可补整目标刀径为正的圆孔刀（{tool.drill_size_um}）。")
             planned.append(tool)
             continue
-        target = compensated_size(tool.drill_size_um)
         if target == tool.drill_size_um:
             planned.append(tool)
             continue
@@ -67,6 +68,12 @@ class DrillResizeService(DrillTableService):
             f"{format_mm(tool.new_drill_size_um)} mm"
             f"（{tool.drill_size_um} → {tool.new_drill_size_um} µm）"
         )
+
+    def locate(self, request: DrillAnalysisRequest) -> DrillAnalysisResult:
+        return DrillAnalysisService(self._client, holes_only=True).locate(request)
+
+    def clear_ruler(self, job: str = "", step: str = "", ruler_layer: str = "") -> DrillAnalysisResult:
+        return DrillAnalysisService(self._client, holes_only=True).clear_ruler(job, step, ruler_layer)
 
     def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
         rows = self._read_rows((job or "").strip(), (step or "").strip(), (layer or "").strip())
@@ -134,9 +141,11 @@ class DrillResizeService(DrillTableService):
             return context
         return replace(context, diameters=tuple(diameters))
 
-    def _inspect(self, job, target, steps, *, include_diameters=False):
+    def _inspect(self, job, target, steps, *, include_diameters=False,
+                 clearance_margin_um=DEFAULT_CLEARANCE_MARGIN_UM):
         analysis = DrillAnalysisService(self._client, holes_only=True).run(DrillAnalysisRequest(job, target))
-        context = DrillResizeContext(job, target, steps, analysis=analysis)
+        context = DrillResizeContext(job, target, steps, analysis=analysis,
+                                     clearance_margin_um=clearance_margin_um)
         if not analysis.ok or analysis.incomplete:
             if include_diameters:
                 context = self._with_diameters(context, {})
@@ -181,11 +190,14 @@ class DrillResizeService(DrillTableService):
             for name, rows in rows_by_layer.items():
                 geometry[name] = self._features(job, target, name, rows)
             require_active(self._client, job, target)
-            edges = clearances([h for group in geometry.values() for h in group])
+            all_holes = [h for group in geometry.values() for h in group]
+            edges = clearances(all_holes, margin_um=clearance_margin_um)
+            place = find_min_gap_place(all_holes, target_x_mm=analysis.x, target_y_mm=analysis.y,
+                                       expected_um=analysis.min_distance_um, layer_hint=analysis.layer)
             counts = tuple((name, row.tool.number, row.count)
                            for name, rows in rows_by_layer.items() for row in rows)
             snapshot = fingerprint(job, target, layers, rows_by_layer, geometry, analysis.findings)
-            context = replace(context, clearances=edges, counts=counts, snapshot=snapshot)
+            context = replace(context, clearances=edges, min_gap_place=place, counts=counts, snapshot=snapshot)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
             context = replace(context, error_message=str(exc), snapshot="")
         if include_diameters:
@@ -205,9 +217,18 @@ class DrillResizeService(DrillTableService):
             return DrillResizeResult(False, step, message="请提供有效的工单与 Step。")
 
         picks: Dict[str, List[int]] = {}
+        targets = {}
         for pick in request.picks:
             layer = (pick.layer or "").strip()
-            number = int(pick.tool_number)
+            try:
+                number = int(pick.tool_number)
+                target_um = int(getattr(pick, "target_um", 0) or 0)
+            except (ValueError, TypeError, OverflowError):
+                return DrillResizeResult(False, step, message="刀号或目标孔径无效。")
+            key = layer, number
+            if target_um < 0 or targets.get(key, target_um) != target_um:
+                return DrillResizeResult(False, step, message=f"{layer} T{number} 目标孔径无效或冲突。")
+            targets[key] = target_um
             if not layer:
                 return DrillResizeResult(False, step, message="勾选的刀具缺少所属钻孔层。")
             if number <= 0:
@@ -235,11 +256,17 @@ class DrillResizeService(DrillTableService):
             if not request.snapshot or request.snapshot != context.snapshot or preview is None:
                 return DrillResizeResult(False, step, message="检查快照缺失或刀具表、孔位、检查结果已变化，请刷新。")
             requested = {(name, n) for name in layers for n in picks[name]}
-            safe, reasons = select_safe(context, requested)
+            max_expand = max((targets.get((name, t.number), 0) - t.drill_size_um
+                              for name, tools in context.tools_by_layer for t in tools), default=0)
+            if max_expand > context.clearance_margin_um:
+                holes = [h for group in geometry.values() for h in group]
+                context = replace(context, clearances=clearances(holes, margin_um=max_expand),
+                                  clearance_margin_um=max_expand)
+            safe, reasons = select_safe(context, requested, targets=targets)
             if requested != safe:
                 return DrillResizeResult(False, step, message="所选刀具不可补整，未写入。"
                                          + "；".join(reasons.values()))
-            layers = write_order(context, requested, layers)
+            layers = write_order(context, requested, layers, targets=targets)
             plans: List[ToolTablePlan] = []
             conflicts: List[str] = []
             logger.info("钻孔补整写前检查 %s/%s 层=%s", job, step, layers)
@@ -268,7 +295,8 @@ class DrillResizeService(DrillTableService):
                         f"{name}：刀具表不存在刀号 {'、'.join(str(n) for n in missing)}。"
                     )
                     continue
-                planned, layer_conflicts = plan_compensation(actual_tools, picks[name])
+                overrides = {n: targets[name, n] for n in picks[name] if targets[name, n]}
+                planned, layer_conflicts = plan_compensation(actual_tools, picks[name], overrides)
                 if layer_conflicts:
                     conflicts.extend(f"{name} {text}" for text in layer_conflicts)
                     continue
@@ -303,7 +331,7 @@ class DrillResizeService(DrillTableService):
                     raise ValueError(f"{name} 孔位、槽方向或刀号归属已改变。")
 
             written, details, failure = self._write_plans(job, step, plans, check_positions=check_positions)
-        except (OSError, RuntimeError, ValueError, EOFError) as exc:
+        except (OSError, RuntimeError, ValueError, OverflowError, EOFError) as exc:
             logger.exception("钻孔补整 %s/%s/%s 刀具表处理失败", job, step, current)
             return DrillResizeResult(
                 False, step, skipped=tuple(skipped),
@@ -318,6 +346,8 @@ class DrillResizeService(DrillTableService):
             f"{step}：{len(written)} 层 {changed} 把钻孔刀已按 0.05 mm 就近取整"
             f"（补偿后均为 0.05 mm 整数倍）"
         )
+        if any(targets.values()):
+            message = f"{step}：{len(written)} 层 {changed} 把钻孔刀已按设定目标孔径完成补整"
         if skipped:
             message += f"\n跳过（无需补偿）：{'、'.join(skipped)}"
         if details:

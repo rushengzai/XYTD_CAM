@@ -83,6 +83,13 @@ DrillClearance = _record("DrillClearance",
     ("first", "Tuple[str, int]"), ("second", "Tuple[str, int]"),
     ("gap_um", float), ("location", str),
 )
+DrillGapPlace = _record(
+    "DrillGapPlace",
+    ("layer", str, ""), ("layer2", str, ""),
+    ("x1", str, ""), ("y1", str, ""), ("x2", str, ""), ("y2", str, ""),
+    ("gap_um", float, 0.0),
+    has_ruler=property(lambda self: bool(self.layer and self.x1 and self.y1 and self.x2 and self.y2)),
+)
 DrillResizeContext = _record("DrillResizeContext",
     *_JOB_STEP, _STEPS, ("layers", "Tuple[DrillResizeLayerInfo, ...]", ()),
     ("tools_by_layer", "Tuple[Tuple[str, Tuple[SlotTool, ...]], ...]", ()),
@@ -95,11 +102,13 @@ DrillResizeContext = _record("DrillResizeContext",
     ("snapshot", str, ""),
     # 只读统计按矩阵层序保存实际在用的 (刀号, 刀径 µm)。None 表示读表失败，空元组表示空层。
     ("diameters", "Tuple[Tuple[str, Optional[Tuple[Tuple[int, float], ...]]], ...]", ()),
+    ("min_gap_place", "Optional[DrillGapPlace]", None),
+    ("clearance_margin_um", int, 1000),
     ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message
                                      and self.snapshot and not self.unread_layers and self.analysis
                                      and self.analysis.ok and not self.analysis.incomplete)),
 )
-DrillResizePick = _record("DrillResizePick", ("layer", str), ("tool_number", int))
+DrillResizePick = _record("DrillResizePick", ("layer", str), ("tool_number", int), ("target_um", int, 0))
 DrillResizeRequest = _record("DrillResizeRequest",
     *_JOB_STEP, ("picks", "Tuple[DrillResizePick, ...]", ()), ("snapshot", str, ""),
 )
@@ -116,13 +125,17 @@ DrillAnalysisContext = _record("DrillAnalysisContext",
     ("job", str), ("step", str), _STEPS, ("layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
     ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
 )
-DrillAnalysisRequest = _record("DrillAnalysisRequest", *_JOB_STEP)
+DrillAnalysisRequest = _record("DrillAnalysisRequest", *_JOB_STEP,
+    ("layer", str, ""), ("layer2", str, ""), ("x", str, ""), ("y", str, ""),
+    ("x1", str, ""), ("y1", str, ""), ("x2", str, ""), ("y2", str, ""),
+    ("size_mm", str, ""), ("ruler_layer", str, ""),
+)
 DrillAnalysisResult = _record("DrillAnalysisResult",
     ("ok", bool), ("step", str, ""), ("min_distance_um", int, 0),
     ("category", str, ""), ("screen", str, ""), ("layer", str, ""), ("x", str, ""), ("y", str, ""),
     ("finding_count", int, 0), ("findings", "Tuple[DrillSpacingFinding, ...]", ()),
     ("raw_text", str, ""), ("notes", "Tuple[str, ...]", ()),
-    ("incomplete", bool, False), _MESSAGE,
+    ("incomplete", bool, False), _MESSAGE, ("ruler_layer", str, ""),
 )
 
 LineCheckContext = _record("LineCheckContext",
@@ -438,7 +451,7 @@ TOOL_SPECS = {
     "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
-    "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", _TOOL_ACTIONS),
+    "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", (*_TOOL_ACTIONS, "locate", "clear_ruler")),
     "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler")),
     **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",

@@ -254,6 +254,31 @@ class CopperMeshWritebackTests(unittest.TestCase):
                 self.assertEqual(client.features["gtl"], before["gtl"])
                 self.assertEqual([dict(item, selected=False) for item in client.features["gbl"]], before["gbl"])
 
+    def test_restore_once_from_mirror_and_ignore_existing_mirror_in_whole_mode(self):
+        mirror = "xytd_sel_ref_gtl"
+        for action in self.actions:
+            client = CopperGenesisFake()
+            client.features["gtl"][0]["selected"] = True
+
+            def lose_once(params):
+                if self.backup in client.features and client.work_layer == "gtl":
+                    client.features["gtl"][0]["selected"] = False
+                    del client.fail_on["get_affect_layer"]
+
+            client.fail_on["get_affect_layer"] = lose_once
+            attempted, failure, _, errors = self._run(client, action, MODE_PARTIAL)
+            self.assertTrue(attempted, failure)
+            self.assertFalse(failure or errors)
+            self.assertIn(("filter", "cover", mirror), [
+                (p["use"], p["mode"], p["layers"]) for c, p in client.commands if c == "sel_ref_feat"])
+            self.assertNotIn(mirror, client.features)
+            client = CopperGenesisFake()
+            client.layers.append(LayerMeta(mirror, "misc", "signal", "none"))
+            attempted, failure, _, errors = self._run(client, action, MODE_WHOLE)
+            self.assertTrue(attempted, failure)
+            self.assertFalse(failure or errors)
+            self.assertNotIn(mirror, str(client.commands))
+
     def test_selection_lost_at_last_scope_check_never_triggers_empty_delete(self) -> None:
         for action in self.actions:
             with self.subTest(action=action):

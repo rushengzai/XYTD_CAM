@@ -119,11 +119,11 @@ TOOLS = (
         enabled=True, badge=module_version("delete_dup_hole"),
     ),
     DockToolItem(
-        tool_id="drill_resize", name="钻孔检查与取整", group="钻孔处理",
+        tool_id="drill_resize", name="钻孔取整", group="钻孔处理",
         keywords=("drill", "resize", "compensate", "analysis", "spacing", "check", "钻孔补整", "钻孔补偿",
-                  "钻孔分析检查", "孔距", "最小孔距", "取整", "0.05", "big", "small", "diameter",
+                  "钻孔取整", "钻孔距离", "最小钻孔距离", "钻孔距离分析检查", "钻孔分析检查", "孔距", "最小孔距", "取整", "0.05", "big", "small", "diameter",
                   "最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "最大最小孔", "钻孔检查与补整"),
-        description="查看最大、最小孔径和孔距，按 0.05 mm 就近取整圆孔刀，跳过间距不足的刀具",
+        description="查看最大、最小孔径，在 Genesis 用标尺定位最小孔距，圆孔刀按 0.05 mm 取整或自定义目标孔径",
         enabled=True, badge=module_version("drill_resize"),
     ),
     DockToolItem(
@@ -182,8 +182,8 @@ TOOLS = (
         enabled=True, badge=module_version("smooth_copper"),
     ),
     DockToolItem(
-        tool_id="char_edit", name="转圆点字", group="单片处理",
-        keywords=("char", "text", "zifu", "字符", "字符编辑", "字符处理", "圆点字", "丝印"),
+        tool_id="char_edit", name="字符编辑", group="单片处理",
+        keywords=("char", "text", "zifu", "转圆点字", "字符", "字符编辑", "字符处理", "圆点字", "丝印"),
         description="将当前活动工作层框选文字打散并重建为圆点阵列字符，支持连续框选与逐字缩放重排",
         enabled=True, badge=module_version("char_edit"),
     ),

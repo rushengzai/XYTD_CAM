@@ -21,7 +21,7 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.modules.drill_spacing import (
     DRILL_CATEGORIES, DRILL_CATEGORY_KEYS, _STRICT_COORD, _STRICT_NONNEG_NUMBER,
-    parse_spacing_snapshot, spacing_categories,
+    clear_spacing_ruler, locate_spacing, parse_spacing_snapshot, spacing_categories,
 )
 
 
@@ -107,6 +107,12 @@ class DrillAnalysisService(StepService):
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("读取钻孔分析检查上下文失败")
             return DrillAnalysisContext(job, step_hint, error_message=str(exc))
+
+    def clear_ruler(self, job: str = "", step: str = "", ruler_layer: str = "") -> DrillAnalysisResult:
+        return clear_spacing_ruler(self._client, job, step, ruler_layer)
+
+    def locate(self, request: DrillAnalysisRequest) -> DrillAnalysisResult:
+        return locate_spacing(self._client, request)
 
     # ---------- 检查 ----------
 

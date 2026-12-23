@@ -51,6 +51,8 @@ class RpcCodecTests(unittest.TestCase):
         unit = dto.MakeDwgUnit(("ct",), "正面开窗", "top")
         label = dto.MakeDwgLabel("正面开窗", 1, 2, 23, 2, 4)
         edit = dto.MakeDwgOverride("ct", "新名称")
+        gap_place = dto.DrillGapPlace("drl", "drl2", "0.875", "2", "1.125", "2", 250.0)
+        ruler = "xytd_lr_ab12cd34"
         samples = (
             standard, material, rules, unit, label, edit,
             dto.MakeDwgRequest(job, step, ("ct",), rules=rules, overrides=(edit,)),
@@ -102,17 +104,23 @@ class RpcCodecTests(unittest.TestCase):
             dto.DrillBigSmallResult(True, step, ("drl",), 1200, 300, "drl", 3, "drl", 1, 2, ("drl",)),
             dto.DrillClearance(("drl", 3), ("drl", 7), 102.5, "x=1"),
             dto.DrillResizeLayerInfo("drl", 3, 2),
+            gap_place,
             dto.DrillResizeContext(job, step, (step,), (dto.DrillResizeLayerInfo("drl", 3, 2),), (("drl", (slot_tool,)),),
                                    analysis=dto.DrillAnalysisResult(True, step), snapshot="snap",
+                                   min_gap_place=gap_place, clearance_margin_um=1500,
                                    counts=(("drl", 3, 8),),
                                    diameters=(("drl", ((3, 300),)), ("aux", None), ("empty", ())),
                                    clearances=(dto.DrillClearance(("drl", 3), ("drl", 7), 102.5, "x=1"),)),
             dto.DrillResizePick("drl", 3),
-            dto.DrillResizeRequest(job, step, (dto.DrillResizePick("drl", 3),)),
+            dto.DrillResizePick("drl", 3, target_um=325),
+            dto.DrillResizeRequest(job, step, (dto.DrillResizePick("drl", 3, target_um=325),)),
             dto.DrillResizeResult(True, step, ("drl",), 1, ("drl 刀3",)),
             dto.DrillSpacingFinding("pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 250, 1),
             dto.DrillAnalysisContext(job, step, (step,), ("drl",)),
             dto.DrillAnalysisRequest(job, step),
+            dto.DrillAnalysisRequest(job, step, layer="drl", layer2="drl2", x="1", y="2",
+                                     x1="0.875", y1="2", x2="1.125", y2="2", size_mm="0.25", ruler_layer=ruler),
+            dto.DrillAnalysisResult(True, step, message="已定位最小孔距。", ruler_layer=ruler),
             dto.DrillAnalysisResult(True, step, 250, "pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 1,
                                     (dto.DrillSpacingFinding("pth2pth", "PTH to PTH", "drl", "1.0000", "2.0000", 250, 1),)),
             dto.SmtBom((("位号", "规格"), ("C1", "0201")), (), "Sheet1!A1:B2"),

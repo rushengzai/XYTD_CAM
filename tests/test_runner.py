@@ -161,6 +161,8 @@ class RunnerTests(unittest.TestCase):
              dto.DeleteDupHoleRequest(job, step, ("f01",)), {}),
             ("drill_resize", DrillResizeService, "", None,
              {"load_tools": (job, step, "f01"),
+              "locate": (dto.DrillAnalysisRequest(job, step, "f01"),),
+              "clear_ruler": (job, step, ""),
               "apply": (dto.DrillResizeRequest(job, step, (dto.DrillResizePick("f01", 1),)),)}),
             ("line_check", LineCheckService, "",
              dto.LineCheckRequest(job, step, ("GTL",)),
@@ -205,6 +207,9 @@ class RunnerTests(unittest.TestCase):
                     factory = create_autospec(service_type)
                     method = getattr(factory.return_value, action)
                     result = (job, True, action)
+                    if tool_id == "drill_resize" and action == "load_context":
+                        place = dto.DrillGapPlace("f01", "1.txt", "0", "1", "0.2", "1", 200.)
+                        result = dto.DrillResizeContext(job, step, min_gap_place=place)
                     method.return_value = result
                     with patch(f"{tool.module}.{tool.class_name}", factory):
                         self.assertEqual(self.run_rpc(), 0)

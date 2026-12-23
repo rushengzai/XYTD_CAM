@@ -15,6 +15,7 @@ from xytd_cam.modules.copper_common import (
     DEFAULT_HOLE_THRESHOLD,
     MODE_PARTIAL,
     MODE_WHOLE,
+    REF_FEAT_COVER_ALL,
     REF_FEAT_TOUCH,
     cleanup_layers,
     clip_text,
@@ -30,7 +31,7 @@ from xytd_cam.modules.copper_common import (
 from xytd_cam.modules.copper_writeback import (
     CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
 )
-from xytd_cam.modules.origin_translation import LayerSnapshot
+from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
 from xytd_cam.ui.contracts import CopperRequest
 
 
@@ -48,9 +49,20 @@ __all__ = [
     "GRID_SPACING_MAX",
     "GRID_WIDTH_MAX",
     "HOLE_THRESHOLD_MAX",
+    "detect_selected_layers",
     "mesh_parameters",
     "run_mesh_action",
 ]
+
+
+def detect_selected_layers(client: GenesisClient, job: str, step: str, pool: Sequence[str]) -> Tuple[str, ...]:
+    selected = []
+    for layer in pool:
+        entity = f"{job}/{step}/{layer}"
+        text = client.do_info_text(f"-t layer -e {entity} -d FEATURES -o select", units="mm")
+        if layer_snapshot(text, entity).count > 0:
+            selected.append(layer)
+    return tuple(selected)
 
 
 def _validate_partial_mode(client: GenesisClient, layers: Sequence[str]) -> str:
@@ -84,6 +96,10 @@ class _Conversion(CopperLayer):
     """单层互转的源图、加工层和恢复副本各自管理，写回未确认时保留副本。"""
 
     partial: bool
+
+    @property
+    def selection_mirror(self) -> str:
+        return f"xytd_sel_ref_{self.work}"
 
     @property
     def backup(self) -> str:
@@ -126,7 +142,13 @@ class _Conversion(CopperLayer):
                 expected = surface_snapshot(original) if to_mesh else original
                 if not same_snapshot(selected, expected):
                     raise RuntimeError(f"图层 {work} 选区与目标图元不符，已停止转换。")
-            self._prepare(temp)
+            if self.partial:
+                self._prepare(temp, self.selection_mirror)
+                client.checked_com("sel_copy_other", target_layer=self.selection_mirror, **COPY_OTHER)
+                if not same_snapshot(self._snapshot(self.selection_mirror), selected):
+                    raise RuntimeError(f"图层 {work} 选区镜像不一致，已停止转换。")
+            else:
+                self._prepare(temp)
             client.checked_com("sel_copy_other", target_layer=temp, **COPY_OTHER)
             if not same_snapshot(self._snapshot(temp), selected):
                 raise RuntimeError(f"图层 {work} 选区与临时副本不一致，已停止转换。")
@@ -234,6 +256,8 @@ class _Conversion(CopperLayer):
                     work, work_layer=work, clear_selection=not self.partial, strict_snapshot=True, errors=self.errors,
                 ):
                     self._check_source(original)
+                    if self.partial and get_select_count(client) == 0:
+                        client.checked_com("sel_ref_feat", layers=self.selection_mirror, **REF_FEAT_COVER_ALL)
                     self._check_selection(selected, partial=self.partial)
                     self.attempted = True
                     client.checked_com("sel_delete")
@@ -318,6 +342,7 @@ def run_mesh_action(
         batch = [_Conversion(client, job, step, work, action, notes, errors, partial=mode == MODE_PARTIAL)
                  for work in targets]
         names = [name for item in batch for name in (*item.scratch, item.backup)]
+        names.extend(item.selection_mirror for item in batch if item.partial)
         validate_command_tokens(job, step, *targets, *names)
         matrix = require_copper_targets(client, job, action, targets)
         ensure_layers_absent(client, job, names, "互转临时层或备份层", matrix=matrix)

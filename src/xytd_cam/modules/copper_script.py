@@ -25,7 +25,7 @@ from xytd_cam.modules.copper_common import (
     verify_active_context,
 )
 from xytd_cam.modules.copper_dfm import dfm_parameters, run_dfm_action
-from xytd_cam.modules.copper_mesh import mesh_parameters, run_mesh_action
+from xytd_cam.modules.copper_mesh import detect_selected_layers, mesh_parameters, run_mesh_action
 from xytd_cam.modules.copper_separate import run_separate_action, separation_suffix
 from xytd_cam.modules.copper_smooth import run_smooth_action, smooth_parameters
 from xytd_cam.ui.contracts import CopperContext, CopperRequest, CopperResult
@@ -105,7 +105,8 @@ class CopperScriptService(StepService):
         raw_layers = normalize_layers(request.layers)
         if not raw_layers and request.work_layer and request.work_layer.strip():
             raw_layers = (request.work_layer.strip(),)
-        if not raw_layers:
+        selection_driven = mode == MODE_PARTIAL and not raw_layers and not (request.work_layer or "").strip()
+        if not raw_layers and not selection_driven:
             return CopperResult(
                 False, f"请至少勾选一个要处理的{pool_label(self.action)}。",
                 action=self.action, mode=mode,
@@ -151,12 +152,28 @@ class CopperScriptService(StepService):
             pool = candidate_layer_names(self.action, matrix)
             if not pool:
                 return CopperResult(False, pool_empty_message(self.action), action=self.action, mode=mode)
-            targets = self._resolve_targets(raw_layers, pool)
+            if not selection_driven:
+                targets = self._resolve_targets(raw_layers, pool)
 
             with client.command_scope(errors):
                 client.open_step(job, step)
-                if self._job is None and self._step is None:
+                if selection_driven or (self._job is None and self._step is None):
                     verify_active_context(client, job, step, check_step=True)
+                if selection_driven:
+                    status, answer = client.com("get_work_layer")
+                    live_work = (answer or "").strip()
+                    if status != "0" or not live_work:
+                        raise ValueError("请先在 Genesis 激活目标工作层。")
+                    matched_work = next((n for n in pool if n.casefold() == live_work.casefold()), "")
+                    if not matched_work:
+                        raise ValueError(f"当前工作层 {live_work} 不在允许处理的板层池中。")
+                    selected_layers = detect_selected_layers(client, job, step, pool)
+                    others = [n for n in selected_layers if n.casefold() != matched_work.casefold()]
+                    if others:
+                        raise ValueError(f"其他候选层存在残留选区：{'、'.join(others)}。请清除后重试。")
+                    if matched_work not in selected_layers:
+                        raise ValueError(f"请先在 Genesis 当前工作层 {matched_work} 点选或框选要转换的图元。")
+                    targets = (matched_work,)
                 require_copper_targets(client, job, self.action, targets)
                 with client.metric_units(errors):
                     if kind == "dfm":
@@ -210,7 +227,7 @@ class CopperScriptService(StepService):
             message=message,
             action=self.action,
             mode=mode,
-            work_layer=request.work_layer or (targets[0] if targets else ""),
+            work_layer=(request.work_layer or "").strip() or (targets[0] if targets else ""),
             selected_count=selected,
             cleanup_notes=tuple(notes + errors),
         )

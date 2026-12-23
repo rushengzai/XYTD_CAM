@@ -1,4 +1,4 @@
-"""钻孔间距结果的分类筛选和测量快照解析。"""
+"""钻孔间距结果的分类筛选、测量快照解析与标尺定位。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import re
 from typing import List, Optional, Tuple
 
 from xytd_cam.core.chklist_utils import category_entries
-from xytd_cam.ui.contracts import DrillSpacingFinding
+from xytd_cam.modules.delete_dup_hole import drill_layers
+from xytd_cam.modules.line_ruler import clear_ruler_layer, draw_ruler, plan_ruler
+from xytd_cam.ui.contracts import DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding
 
 
 # 严格纯十进制数字（拒绝未知单位后缀、百分号、NaN/Inf 等）
@@ -92,3 +94,83 @@ def spacing_categories(text: str, *, issues: Optional[List[str]] = None,
     if not targets:
         problems.append("分类清单中没有可识别的孔距长度分类。")
     return tuple(item for item in targets.values() if item and item[2] > 0)
+
+
+def _location_step(client, job: str, step: str) -> str:
+    if not job or not step:
+        raise ValueError("请提供有效的工单与 Step。")
+    for name in client.list_steps(job):
+        if name.casefold() == step.casefold():
+            return name
+    raise ValueError(f"工单 {job} 中不存在 Step {step}。")
+
+
+def clear_spacing_ruler(client, job: str = "", step: str = "", ruler_layer: str = "") -> DrillAnalysisResult:
+    if not ruler_layer:
+        return DrillAnalysisResult(True, step)
+    try:
+        job = (job or "").strip()
+        step = _location_step(client, job, (step or "").strip())
+        errors = clear_ruler_layer(client, job, step, ruler_layer)
+    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+        errors = [str(exc)]
+    return DrillAnalysisResult(not errors, step, message="；".join(errors),
+                               ruler_layer=ruler_layer if errors else "")
+
+
+def locate_spacing(client, request: DrillAnalysisRequest) -> DrillAnalysisResult:
+    job, step = (request.job or "").strip(), (request.step or "").strip()
+    ruler = request.ruler_layer or ""
+    scope_errors, unit_errors, errors = [], [], []
+    try:
+        step = _location_step(client, job, step)
+        available = {n.casefold(): n for n in drill_layers(client.list_layers(job))}
+        names = re.split(r"[,;/]", f"{request.layer},{request.layer2}")
+        layers = list(dict.fromkeys(available[n.strip().casefold()] for n in names
+                                    if n.strip().casefold() in available))
+        if len(layers) > 2:
+            raise ValueError("孔距定位最多支持两个钻孔层。")
+        try:
+            size = float(request.size_mm or 0)
+        except (ValueError, TypeError):
+            size = 0
+        try:
+            points = tuple(map(float, (request.x1, request.y1, request.x2, request.y2)))
+            plan = plan_ruler(*points, size_mm=size) if layers else None
+        except (ValueError, TypeError):
+            plan = None
+        com = client.checked_com
+        with client.command_scope(scope_errors):
+            client.open_step(job, step)
+            with client.working_units("mm", unit_errors):
+                if layers:
+                    com("affected_layer", mode="all", affected="no")
+                    com("clear_layers")
+                    for idx, name in enumerate(layers, 1):
+                        com("display_layer", name=name, display="yes", number=str(idx))
+                    com("work_layer", name=layers[0])
+                if plan:
+                    ruler = draw_ruler(client, job, step, layers[0], plan, ruler)
+                    if len(layers) == 2:
+                        com("clear_layers")
+                        for idx, name in enumerate((*layers, ruler), 1):
+                            com("display_layer", name=name, display="yes", number=str(idx))
+                        com("work_layer", name=layers[0])
+                    x1, y1, x2, y2 = points
+                    x, y, span = (x1+x2)/2, (y1+y2)/2, plan.span_mm
+                else:
+                    if ruler:
+                        errors.extend(clear_ruler_layer(client, job, step, ruler))
+                        if not errors:
+                            ruler = ""
+                    x, y, span = float(request.x), float(request.y), 2.0
+                if not all(math.isfinite(v) for v in (x, y, span)):
+                    raise ValueError("孔距定位坐标无效。")
+                com("zoom_area", x1=f"{x-span:.4f}", y1=f"{y-span:.4f}",
+                    x2=f"{x+span:.4f}", y2=f"{y+span:.4f}")
+    except (OSError, RuntimeError, ValueError, TypeError, OverflowError, EOFError) as exc:
+        errors.append(f"孔距定位失败：{exc}")
+    errors.extend(unit_errors)
+    errors.extend(scope_errors)
+    return DrillAnalysisResult(not errors, step, message="；".join(errors) or "已定位最小孔距。",
+                               ruler_layer=ruler)

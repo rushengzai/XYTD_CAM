@@ -18,6 +18,31 @@ class CopperScriptServiceTests(unittest.TestCase):
     def _service(self, action: str) -> CopperScriptService:
         return CopperScriptService(self.client, action=action)
 
+    def test_selection_driven_uses_live_layer_and_blocks_residual_selection(self):
+        for action in ("mesh_to_copper", "copper_to_mesh"):
+            client = CopperGenesisFake(work_layer="gbl")
+            service = CopperScriptService(client, action=action)
+            request = CopperRequest("JobX", "edit", action, mode="partial")
+            client.features["gbl"][0]["selected"] = True
+            client.features["gtl"][0]["selected"] = True
+            result = service.run(request)
+            self.assertFalse(result.ok)
+            self.assertIn("残留选区：gtl", result.message)
+            self.assertFalse({"sel_copy_other", "copy_layer", "sel_delete", "create_layer"} &
+                             {name for name, _ in client.commands})
+            client.features["gtl"][0]["selected"] = False
+            result = service.run(request)
+            self.assertTrue(result.ok, result.message)
+            self.assertEqual(result.work_layer, "gbl")
+
+    def test_blank_layer_names_use_live_selection(self):
+        self.client.features["gtl"][0]["selected"] = True
+        request = CopperRequest("JobX", "edit", "copper_to_mesh", mode="partial",
+                                layers=(" ", "", "\t"), work_layer=" ")
+        result = self._service("copper_to_mesh").run(request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.work_layer, "gtl")
+
     def test_all_eight_tools_load_context_and_filter_layer_pools(self) -> None:
         self.assertEqual(
             COPPER_TOOLS,

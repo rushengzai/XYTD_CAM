@@ -86,8 +86,11 @@ class DockTests(unittest.TestCase):
         self.assertIn("DFM", dup.description)
         resize = next(tool for tool in tools if tool.tool_id == "drill_resize")
         self.assertEqual((resize.name, resize.group, resize.badge),
-                         ("钻孔检查与取整", "钻孔处理", module_version("drill_resize")))
-        for keyword in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "孔距"):
+                         ("钻孔取整", "钻孔处理", module_version("drill_resize")))
+        char = next(tool for tool in tools if tool.tool_id == "char_edit")
+        self.assertIn("转圆点字", char.keywords)
+        for keyword in ("钻孔取整", "钻孔距离", "最小钻孔距离", "最小孔距", "钻孔距离分析检查",
+                        "最大孔", "最小孔", "孔径", "检测最大孔和最小孔", "孔距"):
             self.assertIn(keyword, resize.keywords)
         for tool in tools:
             if tool.tool_id.startswith("fengbian_"):
@@ -103,8 +106,8 @@ class DockTests(unittest.TestCase):
                 "原稿处理": ['一键整理', '整理外形', '图形归零', '建立 Profile', '焊盘转 PAD', '全选 PAD', '原稿线宽线距', '删除+++层', '创建单片'],
                 "单片处理": ["生成单体图", "生成贴片图", "批量拉边", "单片线宽线距",
                              "分离线性铜皮", "分离面铜", "铜皮转网格", "网格转铜皮", "填充网络间隙",
-                             "加泪滴", "倒角", "铜皮平滑", "转圆点字"],
-                "钻孔处理": ["槽刀 +2μm", "删除重孔", "钻孔检查与取整"],
+                             "加泪滴", "倒角", "铜皮平滑", "字符编辑"],
+                "钻孔处理": ["槽刀 +2μm", "删除重孔", "钻孔取整"],
                 "SET 处理": ["加 MARK 点与定位孔", "SET封边"],
                 "PNL 处理": ["对齐模板框", "加尾孔", "PNL封边", "计算金面积"],
                 "资料导出": ["导出 TGZ", "导出 DXF", "导出 GBR", "导出钻带"],

@@ -35,7 +35,45 @@ else:
     from drill_window_cases import DrillWindowsUiTests
 
 
+def setUpModule():
+    # 汇总运行时保留应用引用，避免各窗口用例之间销毁主题管理器。
+    global _app
+    from xytd_cam.ui.window_utils import ensure_qt_app
+    _app = ensure_qt_app()
+
+
 class ChklistUtilsAndIsolationTests(unittest.TestCase):
+    def test_locate_ruler_and_point_fallback(self):
+        from xytd_cam.modules.drill_resize import DrillResizeService
+        from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
+
+        client = CheckedGenesis()
+        service = DrillResizeService(client)
+        request = DrillAnalysisRequest("JobX", "edit", "F01 / 1.txt", "f01",
+                                       x1="1", y1="2", x2="1.2", y2="2")
+        result = service.locate(request)
+        self.assertTrue(result.ok, result.message)
+        layer = result.ruler_layer
+        self.assertRegex(layer, r"^xytd_lr_[0-9a-f]+$")
+        self.assertIn("add_line", client.command_names())
+        commands = client.command_names()
+        first_slot = [i for i, name in enumerate(commands) if name == "display_layer"][-3]
+        self.assertEqual(commands[first_slot - 1], "clear_layers")
+        self.assertEqual([(p["name"], p["number"]) for c, p in client.commands if c == "display_layer"][-3:],
+                         [("f01", "1"), ("1.txt", "2"), (layer, "3")])
+        zoom = next(p for c, p in client.commands if c == "zoom_area")
+        for value in zoom.values():
+            self.assertRegex(value, r"^-?\d+\.\d{4}$")
+        client.layers.append(LayerMeta(layer, "misc", "signal", "none"))
+        self.assertTrue(service.clear_ruler("JobX", "edit", "f01").ok)
+        self.assertFalse(client.deleted)
+        self.assertTrue(service.clear_ruler("JobX", "edit", layer).ok)
+        self.assertEqual(client.deleted, [layer])
+        result = service.locate(DrillAnalysisRequest("JobX", "edit", "f01", x="3", y="4"))
+        self.assertTrue(result.ok, result.message)
+        self.assertIn(("zoom_area", dict(x1="1.0000", y1="2.0000", x2="5.0000", y2="6.0000")), client.commands)
+        self.assertEqual(client.units, "inch")
+
     def test_resolve_probe_dir_and_parse_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -78,6 +116,7 @@ class ChklistUtilsAndIsolationTests(unittest.TestCase):
             "builtins.__import__ = guarded\n"
             "import xytd_cam.core.chklist_utils as cu\n"
             "import xytd_cam.modules.drill_analysis as da\n"
+            "import xytd_cam.modules.drill_resize\n"
             "assert 'PyQt5' not in sys.modules\n"
             "assert 'shapely' not in sys.modules\n"
             "assert len(da.DRILL_CATEGORIES) == 9\n"
