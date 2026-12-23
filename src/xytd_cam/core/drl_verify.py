@@ -20,7 +20,7 @@ from .drl_types import NC_REPORT_SHAPES, NC_REPORT_TYPES, TOOL_TYPE2_VALUES, TOO
 
 logger = logging.getLogger(__name__)
 
-_COLUMNS = ("TOOL", "SIZE", "HITS", "SHAPE", "STEP", "TYPE", "FINISH_SIZE")
+_COLUMNS = ("TOOL", "SIZE", "HITS", "SHAPE", "STEP", "TYPE")
 _ALLOWED_NC_SHAPES = NC_REPORT_SHAPES
 _ALLOWED_NC_TYPES = NC_REPORT_TYPES
 _ALLOWED_TOOL_TYPES = TOOL_TYPES
@@ -64,13 +64,13 @@ def _field_value(value: str) -> str:
 
 
 def _tool_map(table: str, drl: DrlFile, allow_text: bool):
-    """NC 报告分列文字与普通孔，成品按同一刀号合并核对圆孔次数。"""
+    """NC 报告分列文字与普通孔，钻带成品按同一刀号合并核对圆孔次数。"""
     tools = {}
     diameters = {}
     groups = set()
     counts = Counter()
     text_hits = 0
-    for number, size, hits, shape, step, plating, finish in _table_rows(table):
+    for number, size, hits, shape, step, plating in _table_rows(table):
         if not re.fullmatch(r"[0-9]{1,9}", number) or not int(number):
             raise ValueError(f"NC 刀表刀号（ncrepTOOL）无效：{_field_value(number)}。")
         if not re.fullmatch(r"[0-9]{1,10}", hits) or not int(hits):
@@ -87,8 +87,7 @@ def _tool_map(table: str, drl: DrlFile, allow_text: bool):
             raise ValueError(f"{tool} 刀径非正或处于未确认的半微米舍入边界。")
         slot = shape == "slot"
         if shape == "text":
-            if (not allow_text or text_hits or raw != 400 or plating != "Nplate"
-                    or _decimal(finish, "文字成品径") not in (-1, 0, raw)):
+            if not allow_text or text_hits or raw != 400 or plating != "Nplate":
                 raise ValueError("NC 文字刀组未核实。")
             text_hits = int(hits)
         if tools.setdefault((raw, shape), tool) != tool:
@@ -96,9 +95,6 @@ def _tool_map(table: str, drl: DrlFile, allow_text: bool):
         if (raw, shape, plating) in groups:
             raise ValueError(f"{tool} NC 刀表原组重复，无法确认加工次数。")
         groups.add((raw, shape, plating))
-        finished = _decimal(finish, "成品径")
-        if finished != -1 and not 0 <= finished <= raw:
-            raise ValueError(f"{tool} 成品径 {finish} µm 无法确认。")
         if diameters.setdefault(tool, raw) != raw:
             raise ValueError(f"NC 刀表 {tool} 对应多个刀径。")
         counts[tool, slot] += int(hits)
@@ -235,28 +231,28 @@ def _check_tool_type2(number: int, kind: str) -> None:
 
 
 def _source_rows(text: str):
-    fields = ("drill_size", "finish_size", "shape", "type", "type2", "count", "min_tol", "max_tol")
+    fields = ("drill_size", "shape", "type", "type2", "count", "min_tol", "max_tol")
     for number, row in enumerate(_table_rows(text, "gTOOL", fields), 1):
-        size, finish, shape, plating, kind, hits, lo, hi = row
+        size, shape, plating, kind, hits, lo, hi = row
         _check_tool_type(number, plating)
         _check_tool_type2(number, kind)
         if not re.fullmatch(r"[1-9][0-9]{0,9}", hits):
             raise ValueError("展平 TOOL 加工数无效。")
-        yield (_decimal(size, "TOOL 钻径"), _decimal(finish, "TOOL 成品径"), shape,
+        yield (_decimal(size, "TOOL 钻径"), shape,
                plating, kind, int(hits), _decimal(lo, "下公差"), _decimal(hi, "上公差"))
 
 
 def _slot_conversion(source: str, table: str) -> int:
     """仅限实导证实的 r51.18 槽。禁止按最近刀径猜分刀或补偿。"""
     size = Decimal("1299.97")
-    origin = [row for row in _source_rows(source) if row[2] == "slot" and row[0] in (size, 1300)]
+    origin = [row for row in _source_rows(source) if row[1] == "slot" and row[0] in (size, 1300)]
     assigned = [row for row in _table_rows(table) if row[3] == "slot" and Decimal(row[1]) == 1300]
     if len(origin) == len(assigned) == 1:
-        _, _, hits, _, _, plating, finish = assigned[0]
-        if (plating == "Plate" and Decimal(finish) == 1300
-                and origin[0] == (size, size, "slot", "plated", "standard", int(hits), 0, 0)):
+        _, _, hits, _, _, plating = assigned[0]
+        if (plating == "Plate"
+                and origin[0] == (size, "slot", "plated", "standard", int(hits), 0, 0)):
             return int(hits)
-    raise ValueError("1299.97 µm 直槽缺少唯一同批 TOOL、NC 刀径、成品径和加工数依据。")
+    raise ValueError("1299.97 µm 直槽缺少唯一同批 TOOL、NC 刀径和加工数依据。")
 
 
 _TEXT_FEATURE = re.compile(r"^[ \t]*#?T[ \t]", re.MULTILINE)
@@ -407,10 +403,10 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
     if text_count != text_hits:
         raise ValueError("文字点阵与 NC 文字加工数不符。")
     if text_count:
-        rows = [r for r in _source_rows(source_tools) if r[0] == 400 and r[2:4] == ("hole", "non_plated")]
-        if (len(rows) != 1 or rows[0][1] not in (0, 400)
-                or rows[0][4:] != ("standard", text_count, 0, 0)):
-            raise ValueError("文字点阵与展平 TOOL 的刀径、成品径、镀别或加工数不符。")
+        rows = [r for r in _source_rows(source_tools) if r[0] == 400 and r[1:3] == ("hole", "non_plated")]
+        if (len(rows) != 1 or rows[0][3] != "standard"
+                or rows[0][4:] != (text_count, 0, 0)):
+            raise ValueError("文字点阵与展平 TOOL 的刀径、镀别、子类型或加工数不符。")
     actual = Counter((s.tool.number, op.start, op.end) for s in drl.sections for op in s.operations)
     missing, extra = _operation_differences(expected, ovals, actual)
     if missing or extra:

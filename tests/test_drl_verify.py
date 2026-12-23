@@ -171,17 +171,26 @@ class DrillVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "同径分刀"):
             self.check(_PADS, _SPLIT.replace("201.1 201.2", "201 201"), raw)
 
-    def test_table_groups_and_finish_must_be_unambiguous(self):
+    def test_table_groups_must_be_unambiguous(self):
         rows = _SPLIT.replace("201.1 201.2", "201 201").replace("(1 2)", "(1 1)")
         self.check(table=rows.replace("Plate Plate", "Plate Nplate"))
-        for table in (rows, _TABLE.replace("-1", "-0.2"), _TABLE.replace("-1", "9999999999"),
-                      _TABLE.replace("(201)", "(201.5)"), _TABLE.replace("Plate", "other"),
+        for table in (rows, _TABLE.replace("(201)", "(201.5)"), _TABLE.replace("Plate", "other"),
                       _TABLE.replace("Plate", "via"), _TABLE.replace(".overlay", "edit"),
                       _TABLE.replace("hole", "text"), _TABLE + "set ncrepSIZE=(201)\n",
                       _TABLE.replace("(201)", "(201 201)"), _TABLE.replace("HITS=(2)", "HITS=(2x)"),
                       "", "not a table"):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.check(table=table)
+
+    def test_finished_diameter_is_not_checked(self):
+        # 现场 T03：钻径 150 µm、成品径 150.11 µm。成品径不参与导出核验。
+        raw = _DRL.replace("0.201", "0.150")
+        pads = _PADS.replace("r201", "r150")
+        table = _TABLE.replace("(201)", "(150)")
+        for finish in ("150.11", "-2", "9999999999", "unknown"):
+            with self.subTest(finish=finish):
+                self.check(pads, table.replace("FINISH_SIZE=(-1)", f"FINISH_SIZE=({finish})"), raw)
+        self.check(pads, table.replace("set ncrepFINISH_SIZE=(-1)\n", ""), raw)
 
     def test_via_plating_merges_holes_and_slots_while_keeping_guards(self):
         preflight_drill_features("f01_", _HEADER + _PADS, "set gTOOLtype=(plated via)", allow_lt_features=True)
@@ -376,7 +385,7 @@ class DrillVerificationTests(unittest.TestCase):
                   "set gTOOLshape=(slot)\nset gTOOLtype=(plated)\nset gTOOLtype2=(standard)\n"
                   "set gTOOLcount=(1)\nset gTOOLmin_tol=(0)\nset gTOOLmax_tol=(0)\n")
         verify_drl(drl, "f01_", mm, nc, reg, inch_features=inch, source_tools=report)
-        for bad in ("", report.replace("97", "98"), report.replace("(1)", "(2)"),
+        for bad in ("", report.replace("drill_size=(1299.97)", "drill_size=(1299.98)"), report.replace("(1)", "(2)"),
                     report.replace("plated", "non_plated"), report.replace("tol=(0)", "tol=(1)")):
             with self.assertRaises(ValueError):
                 verify_drl(drl, "f01_", mm, nc, reg, inch_features=inch, source_tools=bad)
@@ -384,11 +393,15 @@ class DrillVerificationTests(unittest.TestCase):
                     inch.replace("f01_", "f02_"), inch + "\n" + inch, ""):
             with self.assertRaises(ValueError):
                 verify_drl(drl, "f01_", mm, nc, reg, inch_features=bad, source_tools=report)
-        with self.assertRaises(ValueError):
-            verify_drl(drl, "f01_", mm, nc.replace("FINISH_SIZE=(1300)", "FINISH_SIZE=(1299)"),
-                       reg, inch_features=inch, source_tools=report)
+        for finish in ("1299", "150.11", "-2", "unknown"):
+            with self.subTest(finish=finish):
+                changed_nc = nc.replace("FINISH_SIZE=(1300)", f"FINISH_SIZE=({finish})")
+                changed_report = report.replace("finish_size=(1299.97)", f"finish_size=({finish})")
+                verify_drl(drl, "f01_", mm, changed_nc, reg, inch_features=inch, source_tools=changed_report)
+        verify_drl(drl, "f01_", mm, nc.replace("set ncrepFINISH_SIZE=(1300)\n", ""), reg,
+                   inch_features=inch, source_tools=report.replace("set gTOOLfinish_size=(1299.97)\n", ""))
 
-    def test_lt_text_shared_tool_accepts_matching_finish_and_still_checks_each_hole(self):
+    def test_lt_text_shared_tool_ignores_finish_and_still_checks_each_hole(self):
         # 同一把刀分别加工普通镀孔和非镀文字孔。仅替代外部字体的点阵展开。
         reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
         raw = _DRL.replace("0.201", "0.400").replace("X2.000Y2.000", "X2.540Y2.540")
@@ -413,16 +426,17 @@ class DrillVerificationTests(unittest.TestCase):
         with patch("xytd_cam.core.drl_verify.expand_lt_text", return_value=dots):
             check()
             check(marker="T")
-            zero = report.replace("finish_size=(400)", "finish_size=(0)")
-            for finish in (-1, 0, 400):
-                check(finish, zero)
-            with self.assertRaisesRegex(ValueError, "文字刀组"):
-                check(399)
+            for finish in (-1, 0, 399, "150.11", "unknown"):
+                check(finish)
+                check(finish, report.replace("finish_size=(400)", f"finish_size=({finish})"))
+            check(table=nc.replace("set ncrepFINISH_SIZE=(400 400)\n", ""),
+                  source=report.replace("set gTOOLfinish_size=(400)\n", ""))
             for bad_plating in ("Plate", "Via"):
                 with self.assertRaisesRegex(ValueError, "文字刀组"):
                     check(table=nc.replace("Nplate", bad_plating))
-            for bad in (report.replace("finish_size=(400)", "finish_size=(399)"),
-                        report.replace("count=(1)", "count=(2)")):
+            for bad in (report.replace("count=(1)", "count=(2)"),
+                        report.replace("gTOOLtype=(non_plated)", "gTOOLtype=(plated)"),
+                        report.replace("gTOOLtype2=(standard)", "gTOOLtype2=(laser)")):
                 with self.assertRaisesRegex(ValueError, "展平 TOOL"):
                     check(source=bad)
             with self.assertRaisesRegex(ValueError, "孔位"):
