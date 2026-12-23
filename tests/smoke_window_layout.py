@@ -355,19 +355,22 @@ class _SmokeWindowLayout:
             work_layer="gtl",
             copper_layers=("gtl", "gbl"),
         )
-        service.run.return_value = CopperResult(True, "edit", ("gtl",), "完成")
+        service.run.return_value = CopperResult(True, "edit", ("gtl",), "完成", work_layer="gtl")
         win = self._track(CopperScriptWindow(service, ctx, tool_id="copper_to_mesh"))
+        self.assertIsNone(win.count_label)
+        self.assertIsNone(win.mode_control)
+        self.assertEqual(win._current_mode(), MODE_PARTIAL)
         self.assertIsNotNone(win.partial_select_button)
         self.assertNotEqual(win.partial_select_button.property("variant"), "primary")
-        win.mode_control.setCurrentData(MODE_PARTIAL, animate=False)
-        # 多选层进入连续框选被拦截，不会弹出悬浮栏
-        win._select_all()
-        with patch.object(win, "show_error") as err_mock:
-            win._on_partial_select()
-        err_mock.assert_called_once()
-        self.assertIsNone(win._selection_bar)
-        # 仅保留单层进入连续框选
-        win._on_toggle_layer("gbl")
+        self.assertIn("Genesis", win.partial_hint_label.text())
+        self.assertNotIn("GenFlex", win.partial_hint_label.text())
+        # 去掉板层列表后直接点确定执行，传空 layers/work_layer 由后端实时取激活工作层
+        win._on_run()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(service.run.call_args[0][0].mode, MODE_PARTIAL)
+        self.assertEqual(service.run.call_args[0][0].layers, ())
+        self.assertEqual(service.run.call_args[0][0].work_layer, "")
+        # 连续框选同样不依赖侧栏勾选
         win._on_partial_select()
         bar = win._selection_bar
         self.assertIsNotNone(bar)
@@ -376,7 +379,8 @@ class _SmokeWindowLayout:
         self.assertTrue(win.wait_for_idle())
         self.assertEqual(win._done_count, 1)
         self.assertIn("已转换 1 组", bar.status_label.text())
-        self.assertEqual(service.run.call_args[0][0].layers, ("gtl",))
+        self.assertEqual(service.run.call_args[0][0].layers, ())
+        self.assertEqual(service.run.call_args[0][0].work_layer, "")
         bar.cancel_button.click()
         self.assertIsNone(win._selection_bar)
         self.assertFalse(win.isHidden())

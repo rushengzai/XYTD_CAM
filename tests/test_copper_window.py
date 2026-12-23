@@ -121,21 +121,25 @@ class CopperScriptWindowTests(unittest.TestCase):
                 self.assertFalse(hasattr(win, "_build_work_row"))
                 self.assertFalse(win.testAttribute(Qt.WA_TranslucentBackground))
 
-                # 默认全不勾选
+                # 互转按 Genesis 实时工作层选区执行，无板层勾选列表；其余工具默认全不勾选
                 self.assertEqual(win._selected_layers(), ())
-                self.assertFalse(win.btn_ok.isEnabled())
-                self.assertEqual(win.count_label.text(), "已选 0 / 3 层")
+                selection_only = tool_id in ("copper_to_mesh", "mesh_to_copper")
+                if selection_only:
+                    self.assertTrue(win.btn_ok.isEnabled())
+                    self.assertIsNone(win.count_label)
+                else:
+                    self.assertFalse(win.btn_ok.isEnabled())
+                    self.assertEqual(win.count_label.text(), "已选 0 / 3 层")
 
-                # 无原生 QCheckBox，有 LayerSelectCard 与 help_badge
+                # 无原生 QCheckBox，有 help_badge；仅非互转工具有 LayerSelectCard
                 self.assertEqual(win.findChildren(QCheckBox), [])
-                cards = win.findChildren(LayerSelectCard)
-                self.assertEqual(len(cards), 1)
+                self.assertEqual(len(win.findChildren(LayerSelectCard)), 0 if selection_only else 1)
                 self.assertIsNotNone(win.help_badge)
                 self.assertTrue(bool(win.help_badge.toolTip().strip()))
 
                 # 严禁嵌套 card=True
                 card_frames = [f for f in win.findChildren(QFrame) if f.property("card") is True]
-                self.assertEqual(len(card_frames), 2)
+                self.assertEqual(len(card_frames), 1 if selection_only else 2)
                 for frame in card_frames:
                     parent = frame.parentWidget()
                     while parent is not None:
@@ -154,16 +158,16 @@ class CopperScriptWindowTests(unittest.TestCase):
                     self.assertIsInstance(win.outline_toggle, ToggleOptionRow)
                     self.assertFalse(win.outline_toggle.is_checked())
                 elif tool_id == "copper_to_mesh":
-                    self.assertIsInstance(win.mode_control, SegmentedControl)
+                    self.assertIsNone(win.mode_control)
                     self.assertIsNotNone(win.partial_hint_label)
-                    self.assertTrue(win.partial_hint_label.isHidden())
+                    self.assertFalse(win.partial_hint_label.isHidden())
                     self.assertEqual(win.grid_width_edit.text(), "200")
                     self.assertEqual(win.grid_spacing_edit.text(), "400")
                     self.assertIsNone(win.hole_threshold_edit)
                 elif tool_id == "mesh_to_copper":
-                    self.assertIsInstance(win.mode_control, SegmentedControl)
+                    self.assertIsNone(win.mode_control)
                     self.assertIsNotNone(win.partial_hint_label)
-                    self.assertTrue(win.partial_hint_label.isHidden())
+                    self.assertFalse(win.partial_hint_label.isHidden())
                     self.assertEqual(win.hole_threshold_edit.text(), "500")
                     self.assertIsNone(win.grid_width_edit)
                 elif tool_id == "fill_gap":
@@ -192,7 +196,12 @@ class CopperScriptWindowTests(unittest.TestCase):
                 for field in ("title", "kind", "modes"):
                     self.assertEqual(COPPER_WINDOW_DEFS[action][field], TOOL_DEFS[action][field])
                 self.assertIn(TOOL_DEFS[action]["title"], win.windowTitle())
-                expected = CopperRequest("JobA", "edit", action, work_layer="z_top", layers=("z_top",))
+                if action in ("copper_to_mesh", "mesh_to_copper"):
+                    self.assertIsNone(win.count_label)
+                    self.assertIsNone(win.mode_control)
+                    expected = CopperRequest("JobA", "edit", action, mode="partial", work_layer="", layers=())
+                else:
+                    expected = CopperRequest("JobA", "edit", action, work_layer="z_top", layers=("z_top",))
                 self.assertEqual(win._build_request(expected.layers), expected)
                 for edit in win._param_card.findChildren(QLineEdit):
                     edit.setText("  ")
@@ -240,15 +249,13 @@ class CopperScriptWindowTests(unittest.TestCase):
 
     def test_step_change_keeps_valid_selection_and_job_change_clears_selection(self) -> None:
         ctx = _make_context(job="JobA", step="edit", copper_layers=("z_top", "a_mid", "m_bot"), work_layer="z_top")
-        svc = _StubCopperService("copper_to_mesh", ctx)
-        win = self._open_window("copper_to_mesh", service=svc, context=ctx)
-        win.mode_control.setCurrentData("partial", animate=False)
-        self.assertIn("z_top", win.partial_hint_label.text())
+        svc = _StubCopperService("fill_gap", ctx)
+        win = self._open_window("fill_gap", service=svc, context=ctx)
 
         win._on_toggle_layer("z_top")
         win._on_toggle_layer("a_mid")
 
-        # 同料号切 Step：仅保留仍存在的层，新增层不自动勾，更新激活工作层提示
+        # 同料号切 Step：仅保留仍存在的层，新增层不自动勾
         svc.next_context = replace(
             ctx,
             step="pnl",
@@ -259,7 +266,6 @@ class CopperScriptWindowTests(unittest.TestCase):
         self.assertTrue(win.wait_for_idle())
         self.assertEqual(win._selected_layers(), ("z_top",))
         self.assertFalse(win._rows["new_l4"].is_checked())
-        self.assertIn("m_bot", win.partial_hint_label.text())
 
         # 换料号刷新：即使存在同名层也必须自动清空勾选
         svc.next_context = replace(
@@ -276,26 +282,20 @@ class CopperScriptWindowTests(unittest.TestCase):
         self.assertFalse(win._rows["z_top"].is_checked())
         self.assertFalse(win.btn_ok.isEnabled())
 
-    def test_partial_mode_blocks_multi_selection_and_allows_single_layer(self) -> None:
-        # 1) copper_to_mesh
-        svc_c2m = _StubCopperService("copper_to_mesh")
-        win_c2m = self._open_window("copper_to_mesh", service=svc_c2m)
-        win_c2m.mode_control.setCurrentData("partial", animate=False)
+    def test_mesh_interchange_runs_from_live_genesis_selection_even_when_cached_work_layer_empty(self) -> None:
+        # 1) copper_to_mesh：无板层列表，即使打开时未缓存 work_layer 也可点确定与连续框选
+        empty_work_ctx = _make_context(work_layer="")
+        svc_c2m = _StubCopperService("copper_to_mesh", empty_work_ctx)
+        win_c2m = self._open_window("copper_to_mesh", service=svc_c2m, context=empty_work_ctx)
+        self.assertIsNone(win_c2m.count_label)
+        self.assertIsNone(win_c2m.mode_control)
         self.assertFalse(win_c2m.partial_hint_label.isHidden())
-        self.assertIn("z_top", win_c2m.partial_hint_label.text())
+        self.assertIn("Genesis", win_c2m.partial_hint_label.text())
+        self.assertNotIn("GenFlex", win_c2m.partial_hint_label.text())
+        win_c2m._set_busy(False)
+        self.assertTrue(win_c2m.btn_ok.isEnabled())
+        self.assertTrue(win_c2m.partial_select_button.isEnabled())
 
-        win_c2m._on_toggle_layer("z_top")
-        win_c2m._on_toggle_layer("m_bot")
-        self.assertIn("局部模式仅支持单层", win_c2m.status_label.text())
-
-        with patch.object(win_c2m, "show_error") as err:
-            win_c2m._on_run()
-        err.assert_called_once()
-        self.assertEqual(err.call_args.args[0], "局部模式限制")
-        self.assertEqual(svc_c2m.run_requests, [])
-
-        # 取消勾选至单层，修改参数后成功提交
-        win_c2m._on_toggle_layer("m_bot")
         win_c2m.grid_width_edit.setText("150")
         win_c2m.grid_spacing_edit.setText("350")
         win_c2m._on_run()
@@ -303,30 +303,24 @@ class CopperScriptWindowTests(unittest.TestCase):
         self.assertEqual(len(svc_c2m.run_requests), 1)
         req_c2m = svc_c2m.run_requests[0]
         self.assertEqual(req_c2m.mode, "partial")
-        self.assertEqual(req_c2m.layers, ("z_top",))
+        self.assertEqual(req_c2m.layers, ())
+        self.assertEqual(req_c2m.work_layer, "")
         self.assertEqual(req_c2m.grid_width, "150")
         self.assertEqual(req_c2m.grid_spacing, "350")
 
         # 2) mesh_to_copper
         svc_m2c = _StubCopperService("mesh_to_copper")
         win_m2c = self._open_window("mesh_to_copper", service=svc_m2c)
-        win_m2c.mode_control.setCurrentData("partial", animate=False)
-        win_m2c._select_all()
-        with patch.object(win_m2c, "show_error") as err:
-            win_m2c._on_run()
-        err.assert_called_once()
-        self.assertEqual(err.call_args.args[0], "局部模式限制")
-        self.assertEqual(svc_m2c.run_requests, [])
-
-        win_m2c._clear_selection()
-        win_m2c._on_toggle_layer("a_mid")
+        self.assertIsNone(win_m2c.count_label)
+        self.assertIsNone(win_m2c.mode_control)
         win_m2c.hole_threshold_edit.setText("650")
         win_m2c._on_run()
         self.assertTrue(win_m2c.wait_for_idle())
         self.assertEqual(len(svc_m2c.run_requests), 1)
         req_m2c = svc_m2c.run_requests[0]
         self.assertEqual(req_m2c.mode, "partial")
-        self.assertEqual(req_m2c.layers, ("a_mid",))
+        self.assertEqual(req_m2c.layers, ())
+        self.assertEqual(req_m2c.work_layer, "")
         self.assertEqual(req_m2c.hole_threshold, "650")
 
     def test_dfm_parameter_propagation(self) -> None:
@@ -420,11 +414,14 @@ class CopperScriptWindowTests(unittest.TestCase):
                 for theme in (THEME_LIGHT, THEME_DARK):
                     manager.apply_theme(theme, persist=False)
                     self.app.processEvents()
-                    self.assertEqual(win.layer_list.horizontalScrollBar().maximum(), 0)
-                    self.assertGreaterEqual(
-                        win.count_label.width(),
-                        win.count_label.fontMetrics().horizontalAdvance(win.count_label.text()),
-                    )
+                    if win.layer_list is None:
+                        self.assertFalse(win.partial_hint_label.isHidden())
+                    else:
+                        self.assertEqual(win.layer_list.horizontalScrollBar().maximum(), 0)
+                        self.assertGreaterEqual(
+                            win.count_label.width(),
+                            win.count_label.fontMetrics().horizontalAdvance(win.count_label.text()),
+                        )
 
 
 if __name__ == "__main__":

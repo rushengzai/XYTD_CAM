@@ -201,7 +201,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.13"
+APP_VERSION = "V3.14"
 RECORDER_VERSION = "V1.7"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.0",
@@ -228,12 +228,12 @@ MODULE_VERSIONS = {
     "gold_area": "V1.14",
     "slot_add_one": "V1.53",
     "delete_dup_hole": "V1.7",
-    "drill_resize": "V1.2",
+    "drill_resize": "V1.3",
     "line_check": "V1.21",
     "linear_separate": "V1.0",
     "surface_separate": "V1.0",
-    "copper_to_mesh": "V1.1",
-    "mesh_to_copper": "V1.1",
+    "copper_to_mesh": "V1.2",
+    "mesh_to_copper": "V1.2",
     "fill_gap": "V1.0",
     "teardrop": "V1.0",
     "chamfer": "V1.0",
@@ -344,5 +344,5 @@ def _build_app_stylesheet_cached(
     from .stylesheet_inputs import input_styles
 
     return input_styles(
-        c, r, f, brand_px, title_px, section_px, body_px, small_px, combo_arrow_css, spin_arrow_css
+        c, r, f, brand_px, title_px, section_px, body_px, small_px, combo_arrow_css, spin_arrow_css, px(26)
     ) + action_styles(c, r, f, icon_px, small_px)

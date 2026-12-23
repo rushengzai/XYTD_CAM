@@ -1,7 +1,7 @@
 """工作台基础控件、徽章和输入框样式。"""
 
 
-def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, combo_arrow_css, spin_arrow_css):
+def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, combo_arrow_css, spin_arrow_css, hero_px=26):
     return f"""
     QWidget {{
         font-family: "{f.ui}", "Segoe UI", sans-serif;
@@ -92,6 +92,17 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         font-family: "{f.mono}", monospace;
         font-size: {small_px}px;
         color: {c.text_muted};
+    }}
+    QLabel[role="metricHero"] {{
+        font-family: "{f.mono}", monospace;
+        font-size: {hero_px}px;
+        font-weight: 700;
+        color: {c.brand_fg};
+        background: transparent;
+        border: none;
+    }}
+    QLabel[role="metricHero"][warn="true"] {{
+        color: {c.status_warn_fg};
     }}
     QLabel[badge="brand"] {{
         background-color: {c.bg_selected};
@@ -218,6 +229,15 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         color: {c.text_primary};
         selection-background-color: {c.brand_primary};
         selection-color: #FFFFFF;
+    }}
+    QLineEdit#resizeTargetEdit {{
+        font-family: "{f.mono}", monospace;
+        font-size: {body_px}px;
+        padding: 3px 6px;
+        border-radius: {r.badge}px;
+    }}
+    QLineEdit#resizeTargetEdit:focus {{
+        padding: 2px 5px;
     }}
     QDoubleSpinBox, QSpinBox {{
         font-family: "{f.mono}", monospace;

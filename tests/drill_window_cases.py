@@ -25,12 +25,18 @@ class DrillWindowsUiTests(unittest.TestCase):
         self._tracked = []
 
     def tearDown(self):
+        from PyQt5.QtCore import QEvent
+        from PyQt5.QtWidgets import QApplication
         for widget in reversed(self._tracked):
             try:
                 widget.close()
                 widget.deleteLater()
             except RuntimeError:
                 pass
+        app = QApplication.instance()
+        if app is not None:
+            QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            app.processEvents()
 
     def _track(self, win):
         self._tracked.append(win)
@@ -167,8 +173,8 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertTrue(win.btn_ok.isEnabled())
         self.assertIn("0.25014 → 0.250", win.diameter_labels[0][0].text())
         self.assertEqual(win._preview_rows[0].before_label.text(), "0.25014")
-        self.assertEqual(win._preview_rows[0].after_label.text(), "→ 0.250 mm")
-        self.assertIn("-0.14", win._preview_rows[0].after_label.toolTip())
+        self.assertEqual(win._preview_rows[0].target_edit.text(), "0.250")
+        self.assertIn("-0.14", win._preview_rows[0].target_edit.toolTip())
         win._display_context(replace(ctx, snapshot="", error_message="图元未读全"))
         self.assertEqual(win._rows["f01"].need_badge.text(), "只读")
         self.assertIn("只读", win.preview_badge.text())
@@ -370,3 +376,112 @@ class DrillWindowsUiTests(unittest.TestCase):
         self._tracked.remove(win)
         from PyQt5.QtCore import QEvent
         QApplication.sendPostedEvents(win, QEvent.DeferredDelete)
+
+    def test_drill_resize_min_distance_ruler_locate_clear_and_warning_state(self):
+        from dataclasses import replace
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.preview import _PreviewDrillResizeService
+
+        service = _PreviewDrillResizeService()
+        win = self._track(DrillResizeWindow(service))
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win.min_distance_value_label.text(), "0.254")
+        self.assertIn("Via to Via", win.analysis_label.text())
+        self.assertIn("f01", win.analysis_label.text())
+        self.assertTrue(win.locate_button.isEnabled())
+        self.assertFalse(win.clear_ruler_button.isVisible())
+
+        with patch.object(service, "locate", wraps=service.locate) as locate:
+            win._on_locate()
+            self.assertTrue(win.wait_for_idle())
+        locate.assert_called_once()
+        req = locate.call_args.args[0]
+        self.assertEqual((req.job, req.step, req.layer, req.x1, req.x2),
+                         ("2P43217A0", "edit", "f01", "12.218600", "12.472600"))
+        self.assertTrue(bool(win._ruler_layer))
+        self.assertFalse(win.clear_ruler_button.isHidden())
+        self.assertTrue(win.clear_ruler_button.isEnabled())
+
+        with patch.object(service, "clear_ruler", wraps=service.clear_ruler) as clear:
+            win._on_clear_ruler()
+            self.assertTrue(win.wait_for_idle())
+        clear.assert_called_once()
+        self.assertEqual(win._ruler_layer, "")
+        self.assertTrue(win.clear_ruler_button.isHidden())
+
+        # 原稿异常时顶部高亮警示，但仍允许点击定位检查异常；检查不完整时禁用定位。
+        ctx = service.load_context()
+        orig_warn = replace(ctx, clearances=(DrillClearance(("f01", 1), ("f01", 2), 85.0, "pair"),))
+        warn_win = self._track(DrillResizeWindow(service, orig_warn))
+        self.assertEqual(warn_win.min_distance_value_label.property("warn"), "true")
+        self.assertEqual(warn_win.analysis_label.property("badge"), "warn")
+        self.assertTrue(warn_win.locate_button.isEnabled())
+
+        bad = replace(ctx, analysis=replace(ctx.analysis, incomplete=True))
+        bad_win = self._track(DrillResizeWindow(object(), bad))
+        self.assertFalse(bad_win.locate_button.isEnabled())
+        self.assertIn("检查不完整", bad_win.analysis_label.text())
+        self.assertIn("禁止写入", bad_win.analysis_label.text())
+
+    def test_drill_resize_any_hole_editable_readback_ok_and_no_switch_deadlock(self):
+        from xytd_cam.ui.drill_resize_window import DrillResizeWindow
+        from xytd_cam.ui.preview import _PreviewDrillResizeService
+
+        service = _PreviewDrillResizeService()
+        win = self._track(DrillResizeWindow(service))
+        self.assertTrue(win.wait_for_idle())
+        win._on_toggle_tool("1.txt", 1, False)
+
+        # 1) 非整档圆孔刀(T1=0.220)与已整档圆孔刀(T2=2.000)均可编辑，槽孔(T3)不可编辑
+        row1 = next(r for r in win._preview_rows if r.tool.number == 1)
+        row2 = next(r for r in win._preview_rows if r.tool.number == 2)
+        row3 = next(r for r in win._preview_rows if r.tool.number == 3)
+        self.assertEqual(row1.target_edit.text(), "0.200")
+        self.assertIsNotNone(row2.target_edit)
+        self.assertEqual(row2.target_edit.text(), "2.000")
+        self.assertFalse(row2.is_checked())
+        self.assertIsNone(row3.target_edit)
+        self.assertGreaterEqual(row1.target_edit.width(), 88)
+        # 扣除紧凑内边距 14px 后仍完整容纳 6 字符宽（如 12.345）
+        self.assertGreaterEqual(row1.target_edit.width() - 14, row1.target_edit.fontMetrics().horizontalAdvance("12.345"))
+
+        # 2) 输入非法值后切层再切回，保留错误原文不静默重置，修正后恢复不死锁
+        row1.target_edit.setText("0.1955")
+        row1._on_target_finished()
+        self.assertIn("最多 3 位小数", row1.reason.text())
+        win._on_preview_layer("1.txt")
+        win._on_preview_layer("f01")
+        row1 = next(r for r in win._preview_rows if r.tool.number == 1)
+        self.assertEqual(row1.target_edit.text(), "0.1955")
+        self.assertIn("最多 3 位小数", row1.reason.text())
+
+        # 填回原孔径 0.220 视为本刀不改，清除报错并取消勾选
+        row1.target_edit.setText("0.220")
+        row1._on_target_finished()
+        self.assertEqual(row1.reason.text(), "")
+        self.assertEqual(win._picked_picks(), ())
+
+        # 3) 同时自定义修改非整档刀 T1 -> 0.195 与原整档刀 T2 -> 1.950，写回并刷新复核必须成功不锁死
+        row1.target_edit.setText("0.195")
+        row1._on_target_finished()
+        row2 = next(r for r in win._preview_rows if r.tool.number == 2)
+        row2.target_edit.setText("1.950")
+        row2._on_target_finished()
+        self.assertEqual(
+            win._picked_picks(),
+            (DrillResizePick("f01", 1, 195), DrillResizePick("f01", 2, 1950)),
+        )
+        self.assertIn("0.195", win.diameter_labels[1][0].text())
+        self.assertIn("1.950", win.diameter_labels[1][1].text())
+
+        win._on_apply()
+        self.assertTrue(win._confirming)
+        self.assertIn("设定目标孔径", win.confirm_label.text())
+        win._on_apply()
+        self.assertTrue(win.wait_for_idle())
+        self.assertFalse(win._needs_refresh)
+        self.assertIn("已重新读取并核对刀具表", win.feedback_banner.label.text())
+        self.assertEqual(
+            [t.drill_size_um for t in service._tables["f01"][:2]],
+            [195, 1950],
+        )

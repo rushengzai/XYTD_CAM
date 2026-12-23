@@ -1,7 +1,7 @@
 # 行为规格卡：钻孔分析检查
 
-- **目标**：作为[钻孔检查与取整](drill_resize.md)的只读检查阶段，驱动 Genesis 钻孔分析检查表 `valor_analysis_brd_drill`，显示孔到孔最小距离及来源分类（mm，三位小数）。
-- **依赖边界**：仅依赖零 `shapely`、零 Qt 的公共辅助模块 `core/chklist_utils.py`，严禁跨模块导入 `line_check.py`。
+- **目标**：作为[钻孔取整](drill_resize.md)的只读检查与定位支撑模块，驱动 Genesis 钻孔分析检查表 `valor_analysis_brd_drill`，显示孔到孔最小距离及来源分类（mm，三位小数），并提供打开目标钻孔层、绘制临时虚拟双端标尺（复用 `line_ruler.py`）与一键清理能力。
+- **依赖边界**：仅依赖零 `shapely`、零 Qt 的公共辅助模块 `core/chklist_utils.py` 与 `modules/line_ruler.py`，严禁跨模块导入 `line_check.py`。
 
 ## 1. 检查表与分类口径
 
@@ -26,7 +26,7 @@
 
 ## 3. 界面
 
-2026-12-21 起工作台只显示合并入口，独立分析窗体已下线；孔距摘要、不完整告警与取整操作统一由[钻孔检查与取整](drill_resize.md)窗口（`drill_resize_window.py`）承载，保持双主题联动与零 `QMessageBox`。
+2026-12-21 起工作台只显示合并入口，独立分析窗体已下线；2026-12-23 V3.14 入口定名为[钻孔取整](drill_resize.md)（`drill_resize_window.py`），顶部放大展示最小孔距并支持打开目标钻孔层绘制虚拟双端标尺定位及一键/关窗清除，保持双主题联动与零 `QMessageBox`。
 
 ## 4. 测试要点
 

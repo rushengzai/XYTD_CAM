@@ -2,16 +2,34 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from decimal import Decimal, InvalidOperation
+from typing import Optional, Tuple
 
 from PyQt5.QtCore import QEvent, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
 from xytd_cam.modules.drill_resize import compensated_size, format_mm, needs_compensation
 
+
+def parse_target_um(raw: str) -> Tuple[Optional[int], str]:
+    """校验毫米目标孔径文本（正数、最多 3 位小数），返回 (微米值, 错误说明)。"""
+    text = (raw or "").strip()
+    if not text:
+        return None, ""
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None, "请输入以 mm 为单位的正数（最多 3 位小数）"
+    if not value.is_finite() or value <= 0:
+        return None, "请输入以 mm 为单位的正数（最多 3 位小数）"
+    scaled = value * 1000
+    if scaled != scaled.to_integral_value():
+        return None, "孔径最多 3 位小数（步进 0.001 mm）"
+    return int(scaled), ""
+
 from .base_dialog import repolish
-from .contracts import DrillResizeLayerInfo, SlotTool
+from .contracts import DrillAnalysisRequest, DrillResizeLayerInfo, SlotTool
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
 from .tokens import COLORS, FONTS, RADII, SPACING
 from .window_utils import render_vector_pixmap
@@ -210,7 +228,7 @@ class _ToolCheckBox(QWidget):
 
 
 class _ResizePreviewRow(QFrame):
-    """右侧刀具预览行：刀号 + 形状 + 补偿前孔径 → 补偿后孔径 + 单刀勾选。"""
+    """右侧刀具预览行：刀号 + 形状 + 补偿前孔径 → 目标孔径编辑 + 单刀勾选。"""
 
     def __init__(
         self,
@@ -220,13 +238,27 @@ class _ResizePreviewRow(QFrame):
         on_toggle,
         parent: Optional[QWidget] = None,
         *,
+        editable: bool = False,
+        target_um: Optional[int] = None,
+        raw_text: Optional[str] = None,
+        on_target=None,
         read_only: bool = False,
     ) -> None:
         super().__init__(parent)
         self.layer = layer
         self.tool = tool
-        self._needs = not read_only and tool.shape == "hole" and needs_compensation(tool.drill_size_um)
+        self._read_only = read_only
+        self._editable = bool(editable and not read_only and tool.shape == "hole")
         self._on_toggle = on_toggle
+        self._on_target = on_target
+        default_target = (
+            compensated_size(tool.drill_size_um)
+            if needs_compensation(tool.drill_size_um)
+            else tool.drill_size_um
+        )
+        self._target_um = int(target_um) if (self._editable and target_um is not None) else default_target
+        self._has_change = self._editable and self._target_um != tool.drill_size_um
+        self._needs = self._has_change
 
         row = QHBoxLayout(self)
         row.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
@@ -246,53 +278,90 @@ class _ResizePreviewRow(QFrame):
         self.before_label.setProperty("role", "mono")
         row.addWidget(self.before_label, 1)
 
-        self.after_label = QLabel("", self)
-        if self._needs:
-            self.after_label.setText(f"→ {format_mm(compensated_size(tool.drill_size_um))} mm")
-            row.addWidget(self.after_label, 0, Qt.AlignVCenter)
+        if self._editable:
+            arrow = QLabel("→", self)
+            arrow.setProperty("role", "secondary")
+            row.addWidget(arrow, 0, Qt.AlignVCenter)
+            shown = raw_text if raw_text is not None else format_mm(self._target_um)
+            self.target_edit = QLineEdit(shown, self)
+            self.target_edit.setObjectName("resizeTargetEdit")
+            self.target_edit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.target_edit.setFixedWidth(88)
+            self.target_edit.setMaxLength(10)
+            self.target_edit.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.target_edit.editingFinished.connect(self._on_target_finished)
+            row.addWidget(self.target_edit, 0, Qt.AlignVCenter)
+            unit = QLabel("mm", self)
+            unit.setProperty("role", "secondary")
+            row.addWidget(unit, 0, Qt.AlignVCenter)
+            self.after_label = self.target_edit
+            self.skip_badge = None
         else:
-            self.after_label.setVisible(False)
+            self.target_edit = None
             skip = "槽孔不改" if tool.shape == "slot" else (
                 "目标为零" if compensated_size(tool.drill_size_um) == 0 else "整档")
             if read_only:
                 skip = "只读"
-            skip_badge = QLabel(skip, self)
-            skip_badge.setProperty("badge", "monoNeutral")
-            skip_badge.setToolTip(skip + "，保持原值")
-            row.addWidget(skip_badge, 0, Qt.AlignVCenter)
+            self.skip_badge = QLabel(skip, self)
+            self.skip_badge.setProperty("badge", "monoNeutral")
+            self.skip_badge.setToolTip(skip + "，保持原值")
+            row.addWidget(self.skip_badge, 0, Qt.AlignVCenter)
+            self.after_label = self.skip_badge
 
         self.reason = QLabel(self)
         self.reason.setProperty("badge", "warn")
         self.reason.hide()
         row.addWidget(self.reason)
-        self.check_box = _ToolCheckBox(bool(checked) and self._needs, self)
-        self.check_box.setEnabled(self._needs)
+        self.check_box = _ToolCheckBox(bool(checked) and self._has_change, self)
+        self.check_box.setEnabled(self._has_change)
         self.check_box.setToolTip(
-            "勾选该刀按 0.05 mm 就近取整" if self._needs
-            else "已是 0.05 mm 整数倍，无需补偿"
+            "勾选该刀按目标孔径写入" if self._has_change
+            else "目标孔径与当前一致，修改数值后可参与写入"
         )
-        self.check_box.setVisible(self._needs)
+        self.check_box.setVisible(self._has_change)
         self.check_box.toggled.connect(self._on_toggled)
         row.addWidget(self.check_box, 0, Qt.AlignVCenter)
+        self._sync_tooltip()
         self.apply_theme_style()
 
     def apply_theme_style(self) -> None:
-        if self._needs:
-            self.after_label.setStyleSheet(
-                f"color: {COLORS.brand_fg}; font-family: '{FONTS.mono}', monospace; "
-                "font-weight: 700; background: transparent; border: none;"
-            )
         self.check_box.update()
+
+    def _sync_tooltip(self, reason: str = "") -> None:
+        self.setToolTip(reason)
+        if self.target_edit is not None:
+            delta = self._target_um - self.tool.drill_size_um
+            tip = f"可编辑目标孔径（mm），变化 {delta:+g} µm" if delta else "可编辑目标孔径（mm），当前保持原孔径"
+            self.target_edit.setToolTip(reason or tip)
+
+    def set_target(self, target_um: float) -> None:
+        """外部回写格式化后的目标孔径（µm），不触发提交回调。"""
+        if self.target_edit is None:
+            return
+        self._target_um = target_um
+        self._has_change = self._editable and target_um != self.tool.drill_size_um
+        self._needs = self._has_change
+        self.target_edit.blockSignals(True)
+        self.target_edit.setText(format_mm(target_um))
+        self.target_edit.blockSignals(False)
+        self.check_box.setToolTip(
+            "勾选该刀按目标孔径写入" if self._has_change
+            else "目标孔径与当前一致，修改数值后可参与写入"
+        )
+        self._sync_tooltip()
+
+    def _on_target_finished(self) -> None:
+        if self._on_target is not None and self.target_edit is not None:
+            self._on_target(self.layer, self.tool.number, self.target_edit.text().strip())
 
     def set_reason(self, reason: str) -> None:
         self.reason.setText(reason.split(" · ")[0] if reason else "")
         self.reason.setVisible(bool(reason))
-        self.setToolTip(reason)
         self.reason.setToolTip(reason)
-        self.check_box.setEnabled(self._needs and not reason)
-        self.check_box.setVisible(self._needs and not reason)
-        delta = compensated_size(self.tool.drill_size_um) - self.tool.drill_size_um
-        self.after_label.setToolTip(reason or f"变化 {delta:+g} µm")
+        allow = self._has_change and not reason
+        self.check_box.setEnabled(allow)
+        self.check_box.setVisible(allow)
+        self._sync_tooltip(reason)
 
     def _on_toggled(self, checked: bool) -> None:
         self._on_toggle(self.layer, self.tool.number, bool(checked))
@@ -310,3 +379,115 @@ class _ResizePreviewRow(QFrame):
     @property
     def needs_compensation(self) -> bool:
         return self._needs
+
+
+class _DrillResizeInteractionMixin:
+    """目标孔径即时编辑与最小孔距虚拟标尺定位/清除交互。"""
+
+    def _on_target_changed(self, layer: str, number: int, text: str) -> None:
+        if self._busy or self._needs_refresh:
+            return
+        key = (layer, number)
+        raw = (text or "").strip()
+        tool = next((item for item in self._tools_of(layer) if item.number == number), None)
+        if tool is None or key not in self._tool_index.editable_holes:
+            self._custom_targets.pop(key, None)
+            self._custom_errors[key] = "该刀具不支持修改目标孔径"
+            self._custom_inputs[key] = raw
+            self._cancel_confirm()
+            self._recalculate()
+            return
+        target, err = parse_target_um(raw)
+        if err:
+            self._custom_targets.pop(key, None)
+            self._custom_errors[key] = err
+            self._custom_inputs[key] = raw
+            self._wanted.add(key)
+            self._cancel_confirm()
+            self._recalculate()
+            return
+        self._custom_errors.pop(key, None)
+        self._custom_inputs.pop(key, None)
+        if target is None or target == tool.drill_size_um:
+            self._custom_targets.pop(key, None)
+            self._wanted.discard(key)
+            shown = tool.drill_size_um
+        else:
+            self._custom_targets[key] = target
+            self._wanted.add(key)
+            shown = target
+        for row in self._preview_rows:
+            if row.layer == layer and row.tool.number == number:
+                row.set_target(shown)
+                break
+        self._cancel_confirm()
+        self._recalculate()
+
+    def _commit_pending_targets(self) -> None:
+        for row in self._preview_rows:
+            if row.target_edit is None:
+                continue
+            key = (row.layer, row.tool.number)
+            text = row.target_edit.text().strip()
+            if text != format_mm(row._target_um) or key in self._custom_errors:
+                self._on_target_changed(row.layer, row.tool.number, text)
+
+    def _projected_size(self, layer: str, number: int, current_um: float) -> float:
+        target = self._custom_targets.get((layer, number))
+        return target if target is not None else compensated_size(current_um)
+
+    def _clear_active_ruler_quietly(self) -> None:
+        ruler, clear_fn = self._ruler_layer, getattr(self._service, "clear_ruler", None)
+        if not ruler or not callable(clear_fn):
+            return
+        self._ruler_layer = ""
+        try:
+            clear_fn(self._context.job, self._context.step, ruler)
+        except Exception:
+            pass
+        self._update_locate_state()
+
+    def _on_locate(self) -> None:
+        loc = getattr(self, "_analysis_loc", None)
+        if self._busy or self._needs_refresh or loc is None:
+            return
+        req = DrillAnalysisRequest(**{**loc.__dict__, "ruler_layer": self._ruler_layer})
+        self._set_busy(True, "正在定位最小孔距位置…", stale_diameters=False)
+
+        def _on_ok(result) -> None:
+            self._ruler_layer = (getattr(result, "ruler_layer", "") or "").strip()
+            msg = (result.message or "定位完成").strip()
+            self._set_busy(False, msg, stale_diameters=False)
+            self.feedback_banner.set_banner("info" if result.ok else "warn", "" if result.ok else msg)
+            self._set_status(msg.splitlines()[0], msg)
+
+        def _on_err(exc: Exception) -> None:
+            detail = str(exc).strip() or exc.__class__.__name__
+            self._set_busy(False, "定位失败", stale_diameters=False)
+            self.feedback_banner.set_banner("danger", detail)
+            self._set_status(detail.splitlines()[0], detail)
+
+        self.run_async(lambda: self._service.locate(req), on_success=_on_ok, on_error=_on_err)
+
+    def _on_clear_ruler(self) -> None:
+        if self._busy or not self._ruler_layer:
+            return
+        ruler = self._ruler_layer
+        self._set_busy(True, "正在清除虚拟标尺…", stale_diameters=False)
+
+        def _on_ok(result) -> None:
+            self._ruler_layer = (getattr(result, "ruler_layer", "") or "").strip()
+            msg = (result.message or "已清除虚拟标尺").strip()
+            self._set_busy(False, msg, stale_diameters=False)
+            if not result.ok:
+                self.feedback_banner.set_banner("warn", msg)
+
+        def _on_err(exc: Exception) -> None:
+            detail = str(exc).strip() or exc.__class__.__name__
+            self._set_busy(False, "清除标尺失败", stale_diameters=False)
+            self.feedback_banner.set_banner("danger", detail)
+
+        self.run_async(
+            lambda: self._service.clear_ruler(self._context.job, self._current_step(), ruler),
+            on_success=_on_ok, on_error=_on_err,
+        )

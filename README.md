@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.13** | `dist/XYTD_CAM_Setup_V3.13.exe` |
+| CAM 套件 | **V3.14** | `dist/XYTD_CAM_Setup_V3.14.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -63,16 +63,16 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.21`** | 优先匹配单片 Step，按勾选层统计最小有效线宽、正常异网最小线距和最小孔环尺寸（`pth_ar`），异网络间距表附带 `PTH to Copper`（`pth2c`）展示与定位。顶部横幅仅报异网异常；几何项定位在临时辅助层绘制虚拟双端标尺并支持一键/关窗自动清除；同料号内支持重开记忆恢复与「重新扫描」 | [line_check.md](specs/line_check.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
-| 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.1`** | 默认不选层，列非钻孔/非外形板层。支持整板（仅 `surface`，不动走线焊盘）与局部（单选当前工作层预选），在隔离临时层转为 45° 交叉网格（校验步距 > 线宽）并安全写回。局部模式支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
-| 单片处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.1`** | 默认不选层，列非钻孔/非外形板层。支持整板与局部（单选当前工作层预选），在隔离临时层轮廓化、分离岛孔并按最大填孔阈值保留大开窗，整板替换或局部追加写回。局部模式支持右上角置顶「连续框选」悬浮栏 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
+| 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.2`** | 无板层勾选列表：在 Genesis 当前激活工作层点选或框选目标铜皮图元，确认网格线宽与步距后点「确定」执行（其他板层有残留选区时自动拦截保护）；隔离临时层转为 45° 交叉网格并经 `cover` 镜像复核安全写回；支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
+| 单片处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.2`** | 无板层勾选列表：在 Genesis 当前激活工作层点选或框选目标网格图元，确认最大填孔阈值后点「确定」执行（其他板层有残留选区时自动拦截保护）；隔离临时层轮廓化、分离岛孔并按阈值保留大开窗，经 `cover` 镜像复核追加写回；支持右上角置顶「连续框选」悬浮栏 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
 | 单片处理 | **填充网络间隙** | `fill_gap` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定间隙阈值（µm，上限 5080）调用 `valor_dfm_clean_holes` 填充碎缝，自动预检并清理 `+++` 备份层，失败必关检查表 | [fill_gap.md](specs/fill_gap.md) |
 | 单片处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
 | 单片处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
 | 单片处理 | **铜皮平滑** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
-| 单片处理 | **转圆点字** | `char_edit` | **`V1.0`** | 按活动工单、Step 和工作层连续框选。隔离打散并按 X/Y 方向排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
+| 单片处理 | **字符编辑** | `char_edit` | **`V1.0`** | 按活动工单、Step 和工作层连续框选。隔离打散并按 X/Y 方向排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
 | 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.53`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。槽刀 `drill_size` 按原值加 2 µm 写入，换算回显另列实读值，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
-| 钻孔处理 | **钻孔检查与取整** | `drill_resize` | **`V1.2`** | [钻孔分析](specs/drill_analysis.md)后显示全部钻孔层和单层的[最大最小孔径](specs/drill_big_small.md)及预计值。板内圆孔就近取整，自动勾选取整后孔距 ≥ 0.100 mm 的可改刀，确认后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
+| 钻孔处理 | **钻孔取整** | `drill_resize` | **`V1.3`** | [钻孔分析](specs/drill_analysis.md)后显示全部钻孔层和单层的[最大最小孔径](specs/drill_big_small.md)及预计值，顶部放大展示 Genesis 最小孔距并支持打开目标钻孔层绘制虚拟双端标尺定位及一键/关窗清除。板内非整档圆孔默认按 0.05 mm 就近取整，任意有加工数圆孔刀均可直接编辑目标孔径并经动态扩径孔距门禁（≥ 0.100 mm）核验后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
 | SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | SET 处理 | **SET封边** | `fengbian_set` | **`V1.0`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **对齐模板框** | `align_frame` | **`V1.14`** | 五点定位兼容 `mb` 和 `mb+4`，支持宽度 `X` 与高度 `Y` 自动对齐（如 250→260 宽幅拉宽、缩窄及二次微调），无 `mk` 也可全层平移，自动避开底边文字与板外备件区并保持中部孔组相对位置。逐层核验并重绘完整横/竖框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |

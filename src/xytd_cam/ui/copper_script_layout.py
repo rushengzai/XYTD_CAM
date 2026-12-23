@@ -8,7 +8,7 @@ from PyQt5.QtGui import QCursor, QFont
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, TOOL_DEFS
 from .base_dialog import (
-    LayerSelectCard, LayerSelectRow, make_layer_type_badge, SegmentedControl, ToggleOptionRow,
+    LayerSelectCard, LayerSelectRow, make_help_badge, make_layer_type_badge, SegmentedControl, ToggleOptionRow,
 )
 from .contracts import (
     DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
@@ -18,6 +18,7 @@ from .tokens import FONTS, SPACING
 
 
 _MODE_LABELS = {MODE_WHOLE: "整板", MODE_PARTIAL: "局部（先选图元）"}
+_SELECTION_ONLY_TOOLS = frozenset({"copper_to_mesh", "mesh_to_copper"})
 _SMOOTH_OPTIONS = (("较小 100", "small"), ("适中 200", "medium"), ("较大 300", "large"))
 _SUBTITLES = {
     "separate": "单片处理 · 铜皮分离",
@@ -47,15 +48,15 @@ _WINDOW_TEXT = {
     "copper_to_mesh": {
         "list_title": "参与转换的板层",
         "help_text": (
-            "将所选板层的实心铜皮按设定网格线宽与步距转换为网格。\n"
-            "整板模式支持多选板层批量处理；局部模式需先在 Genesis 框选目标图元，且仅处理当前激活工作层。"
+            "在 Genesis 当前激活工作层点选或框选目标铜皮图元，确认网格线宽与步距后点「确定」执行。\n"
+            "仅处理当前激活工作层已选图元；若其他板层存在未取消选区，系统将拦截提示防止误改。"
         ),
     },
     "mesh_to_copper": {
         "list_title": "参与转换的板层",
         "help_text": (
-            "将所选板层的网格填充还原为整面实心铜皮，按最大填孔阈值自动填平网格小孔并保留大开窗。\n"
-            "整板模式支持多选板层；局部模式需先在 Genesis 框选目标图元，且仅处理当前激活工作层。"
+            "在 Genesis 当前激活工作层点选或框选目标网格图元，确认最大填孔阈值后点「确定」执行。\n"
+            "仅处理当前激活工作层已选图元；若其他板层存在未取消选区，系统将拦截提示防止误改。"
         ),
     },
     "fill_gap": {
@@ -163,8 +164,15 @@ class _CopperScriptLayout:
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(SPACING.md)
-        body.addWidget(self._build_layer_card(), 3)
-        body.addWidget(self._build_param_card(), 2)
+        selection_only = self.tool_id in _SELECTION_ONLY_TOOLS
+        if not selection_only:
+            body.addWidget(self._build_layer_card(), 3)
+        else:
+            self.help_badge = None
+            self.count_label = None
+            self.layer_list = None
+            self.empty_label = None
+        body.addWidget(self._build_param_card(), 1 if selection_only else 2)
         root.addLayout(body, 1)
 
         root.addLayout(
@@ -202,11 +210,45 @@ class _CopperScriptLayout:
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
+        heading_row = QHBoxLayout()
         heading = QLabel("参数设置", card)
         heading.setProperty("role", "sectionTitle")
-        layout.addWidget(heading)
+        heading_row.addWidget(heading)
+        if self.tool_id in _SELECTION_ONLY_TOOLS:
+            self.help_badge = make_help_badge(self._spec["help_text"], card)
+            heading_row.addWidget(self.help_badge, 0, Qt.AlignVCenter)
+        heading_row.addStretch(1)
+        layout.addLayout(heading_row)
 
-        if self._spec["kind"] == "separate":
+        if self.tool_id in _SELECTION_ONLY_TOOLS:
+            hint_box = QFrame(card)
+            hint_box.setProperty("ruleBox", True)
+            hint_layout = QVBoxLayout(hint_box)
+            hint_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+            hint_layout.setSpacing(SPACING.sm)
+
+            self.partial_hint_label = QLabel("", hint_box)
+            self.partial_hint_label.setProperty("role", "secondary")
+            self.partial_hint_label.setWordWrap(True)
+            hint_layout.addWidget(self.partial_hint_label)
+            btn = QPushButton("连续框选", hint_box)
+            btn.setAutoDefault(False)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setObjectName("copperPartialSelect")
+            hint_layout.addWidget(btn)
+            self.partial_select_button = btn
+            self.partial_hint_box = hint_box
+            layout.addWidget(hint_box)
+
+            if self.tool_id == "copper_to_mesh":
+                self.grid_width_edit = self._add_field(layout, card, "网格线宽(µm)", DEFAULT_GRID_WIDTH)
+                self.grid_spacing_edit = self._add_field(layout, card, "网格步距(µm)", DEFAULT_GRID_SPACING)
+            else:
+                self.hole_threshold_edit = self._add_field(
+                    layout, card, "最大填孔阈值(µm)", DEFAULT_HOLE_THRESHOLD
+                )
+
+        elif self._spec["kind"] == "separate":
             self.suffix_edit = self._add_field(layout, card, "铜皮层后缀", DEFAULT_SUFFIX)
             if self.tool_id == "surface_separate":
                 self.outline_toggle = ToggleOptionRow(

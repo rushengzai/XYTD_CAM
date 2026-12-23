@@ -77,14 +77,15 @@ class _SmokeDock:
         self.assertEqual(origin["buttons"][-1][0].name, "创建单片")
         self.assertFalse(origin["card"].isHidden())
 
-        # 孔径、孔距和补整共用一个入口。
+        # 孔径、孔距标尺定位和取整共用一个入口。
         drill = widget._group_sections["钻孔处理"]
         self.assertEqual(
             [button[0].name for button in drill["buttons"]],
-            ["槽刀 +2μm", "删除重孔", "钻孔检查与取整"],
+            ["槽刀 +2μm", "删除重孔", "钻孔取整"],
         )
         self.assertEqual(drill["count_lbl"].text(), "3")
-        for term in ("最大孔", "最小孔", "孔径", "检测最大孔和最小孔"):
+        for term in ("最大孔", "孔径", "检测最大孔和最小孔", "最小孔",
+                     "钻孔距离", "最小钻孔距离", "最小孔距", "钻孔距离分析检查"):
             widget.search_input.setText(term)
             widget._filter_groups()
             self.assertEqual([tool.tool_id for tool, button in drill["buttons"] if not button.isHidden()],

@@ -46,8 +46,8 @@ from .tokens import FONTS, SPACING, module_version
 from .window_utils import bring_to_front, ensure_qt_app
 
 from .copper_script_layout import (
-    COPPER_WINDOW_DEFS, _CopperLayerRow, _CopperScriptLayout, _EMPTY_TEXT, _MODE_LABELS, _SIDE_BADGES,
-    _SMOOTH_OPTIONS, _SUBTITLES, _WINDOW_TEXT,
+    COPPER_WINDOW_DEFS, _CopperLayerRow, _CopperScriptLayout, _EMPTY_TEXT, _MODE_LABELS,
+    _SELECTION_ONLY_TOOLS, _SIDE_BADGES, _SMOOTH_OPTIONS, _SUBTITLES, _WINDOW_TEXT,
 )
 
 
@@ -71,6 +71,7 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         self._app = ensure_qt_app()
         self.tool_id = resolved_tool_id
         self.action = resolved_tool_id
+        self._selection_only = resolved_tool_id in _SELECTION_ONLY_TOOLS
         self._spec = COPPER_WINDOW_DEFS[resolved_tool_id]
         self._service = service
         self._context: CopperContext = context if context is not None else service.load_context()
@@ -101,7 +102,10 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
         if self.partial_select_button is not None:
             self.partial_select_button.clicked.connect(self._on_partial_select)
-        self.finalize_window(680, 460, min_w=600, min_h=400)
+        if self._selection_only:
+            self.finalize_window(480, 420, min_w=420, min_h=360)
+        else:
+            self.finalize_window(680, 460, min_w=600, min_h=400)
         self._update_partial_hint()
         self._refresh_summary()
 
@@ -114,6 +118,8 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         return self._context.copper_layers
 
     def _rebuild_layer_list(self) -> None:
+        if self._selection_only:
+            return
         layers = self._layer_names()
         meta_map = self._layer_meta_map()
         self._selected = {name for name in self._selected if name in layers}
@@ -134,6 +140,8 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
     # ---------- 模式与状态 ----------
 
     def _current_mode(self) -> str:
+        if self._selection_only:
+            return MODE_PARTIAL
         if self.mode_control is None:
             return MODE_WHOLE
         return str(self.mode_control.currentData() or MODE_WHOLE)
@@ -147,7 +155,10 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             return
         is_partial = self._current_mode() == MODE_PARTIAL
         work_layer = (self._context.work_layer or "").strip()
-        if work_layer:
+        if self._selection_only:
+            work_hint = f"（当前工作层：{work_layer}，执行时以 Genesis 实时工作层为准）" if work_layer else "（执行时自动读取 Genesis 实时激活工作层）"
+            text = f"在 Genesis 当前激活工作层点选或框选目标图元，确认参数后点「确定」执行{work_hint}"
+        elif work_layer:
             text = f"局部模式仅处理当前激活工作层：{work_layer}（请先在 Genesis 框选目标图元）"
         else:
             text = "局部模式仅处理当前激活工作层（未检测到激活工作层，请先在 Genesis 设定工作层后刷新）"
@@ -157,6 +168,19 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             self.partial_hint_box.setVisible(is_partial)
 
     def _refresh_summary(self) -> None:
+        locked = self._busy or self._needs_refresh
+        if self._selection_only:
+            enabled = not locked and self._context.ready
+            if self.btn_ok is not None:
+                self.btn_ok.setEnabled(enabled)
+            if self.partial_select_button is not None:
+                self.partial_select_button.setEnabled(enabled)
+            if self._context.error_message:
+                self._set_status(self._context.error_message)
+            elif not locked:
+                self._set_status("在 Genesis 当前激活工作层选中目标图元，确认参数后点「确定」执行")
+            return
+
         total = len(self._context.copper_layers)
         picked = len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
@@ -165,7 +189,6 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             self.count_label.setProperty("badge", badge_name)
             repolish(self.count_label)
 
-        locked = self._busy or self._needs_refresh
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not locked and self._context.ready and picked > 0)
         if self.partial_select_button is not None:
@@ -190,7 +213,8 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
     def _set_busy(self, busy: bool, text: str = "") -> None:
         locked = busy or self._needs_refresh
         self.set_busy_controls(busy, self.btn_cancel, self.btn_refresh)
-        self._layer_card.set_enabled(not locked)
+        if hasattr(self, "_layer_card"):
+            self._layer_card.set_enabled(not locked)
         if self.step_combo is not None:
             self.step_combo.setEnabled(not locked)
         for ctrl in self._param_controls:
@@ -199,14 +223,17 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             else:
                 ctrl.setEnabled(not locked)
         if self.btn_ok is not None:
-            picked = len(self._selected_layers())
-            self.btn_ok.setEnabled(not locked and self._context.ready and picked > 0)
+            enabled = not locked and self._context.ready and (
+                True if self._selection_only else len(self._selected_layers()) > 0
+            )
+            self.btn_ok.setEnabled(enabled)
             self.btn_ok.setText("执行中…" if busy else "确定")
         if self.partial_select_button is not None:
-            picked = len(self._selected_layers())
-            self.partial_select_button.setEnabled(
-                not locked and self._context.ready and self._current_mode() == MODE_PARTIAL and picked > 0
+            enabled = not locked and self._context.ready and (
+                True if self._selection_only
+                else self._current_mode() == MODE_PARTIAL and len(self._selected_layers()) > 0
             )
+            self.partial_select_button.setEnabled(enabled)
         self._set_status(text or ("执行中…" if busy else ""))
 
     # ---------- 刷新与切 Step ----------
@@ -214,16 +241,18 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
     def _reload_context(self, step: Optional[str]) -> None:
         previous_job = self._context.job.strip().casefold()
         selected = set(self._selected)
-        self._clear_selection()
+        if not self._selection_only:
+            self._clear_selection()
         self._needs_refresh = True
 
         def _on_loaded(context: CopperContext) -> None:
             self._needs_refresh = False
-            if context.ready and previous_job and previous_job == context.job.strip().casefold():
-                self._selected = {name for name in selected if name in context.copper_layers}
-            else:
-                self._selected.clear()
-            self._rebuild_layer_list()
+            if not self._selection_only:
+                if context.ready and previous_job and previous_job == context.job.strip().casefold():
+                    self._selected = {name for name in selected if name in context.copper_layers}
+                else:
+                    self._selected.clear()
+                self._rebuild_layer_list()
             self._update_partial_hint()
             self._set_busy(False)
             self._refresh_summary()
@@ -237,14 +266,20 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             return (edit.text().strip() if edit is not None else "") or default
 
         mode = self._current_mode()
-        work_layer = layers[0] if (mode == MODE_PARTIAL and len(layers) == 1) else self._context.work_layer
+        if self._selection_only:
+            # 选区驱动模式由后端实时读取 Genesis 激活工作层并拦截跨层残留选区。
+            request_layers: Tuple[str, ...] = ()
+            work_layer = ""
+        else:
+            request_layers = layers
+            work_layer = layers[0] if (mode == MODE_PARTIAL and len(layers) == 1) else self._context.work_layer
         return CopperRequest(
             job=self._context.job,
             step=self.current_step(),
             action=self.tool_id,
             mode=mode,
             work_layer=work_layer,
-            layers=layers,
+            layers=request_layers,
             suffix=value(self.suffix_edit, DEFAULT_SUFFIX),
             outline=self.outline_toggle.is_checked() if self.outline_toggle is not None else False,
             grid_width=value(self.grid_width_edit, DEFAULT_GRID_WIDTH),
@@ -261,6 +296,8 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         )
 
     def _validate_run_layers(self, *, partial_only: bool = False) -> Optional[Tuple[str, ...]]:
+        if self._selection_only:
+            return ()
         layers = self._selected_layers()
         if not layers:
             self.show_error("未选择图层", f"请至少勾选一个要处理的{pool_label(self.tool_id)}。")
@@ -284,15 +321,15 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         """点「连续框选」后隐藏主窗体，弹出右上角置顶悬浮栏，可连续框选执行。"""
         if self._busy or self._needs_refresh or not self._context.ready:
             return
-        if self._current_mode() != MODE_PARTIAL:
+        if not self._selection_only and self._current_mode() != MODE_PARTIAL:
             return
         layers = self._validate_run_layers(partial_only=True)
         if layers is None:
             return
-        work_layer = layers[0]
+        work_layer = "当前工作层" if self._selection_only else layers[0]
         title = self._spec["title"]
         self._open_selection_bar(
-            f"{title} · 局部模式 · 层 {work_layer}",
+            f"{title} · 局部模式 · {work_layer}",
             work_layer=work_layer,
             on_execute=self._on_selection_execute,
             on_cancel=self._on_selection_cancel,
@@ -310,37 +347,43 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
 
     def _on_selection_execute(self) -> None:
         """悬浮栏「执行转换」：连续框选模式，每次执行后不唤回主窗体。"""
-        if self._busy or self._needs_refresh or self._current_mode() != MODE_PARTIAL:
+        if self._busy or self._needs_refresh or (not self._selection_only and self._current_mode() != MODE_PARTIAL):
             return
         bar = self._selection_bar
         if bar is None:
             return
-        layers = self._selected_layers()
-        if len(layers) != 1:
-            msg = "未选图层" if not layers else f"局部模式仅支持单层（已选 {len(layers)} 层）"
-            bar.set_done_count(self._done_count, msg, is_error=True)
-            return
-        work_layer = layers[0]
+        if self._selection_only:
+            layers: Tuple[str, ...] = ()
+            fallback_layer = ""
+        else:
+            layers = self._selected_layers()
+            if len(layers) != 1:
+                msg = "未选图层" if not layers else f"局部模式仅支持单层（已选 {len(layers)} 层）"
+                bar.set_done_count(self._done_count, msg, is_error=True)
+                return
+            fallback_layer = layers[0]
         title = self._spec["title"]
         request = self._build_request(layers)
         self._set_busy(True, f"正在执行{title}…")
         bar.set_busy(True)
 
-        def _finish(ok: bool, raw: str) -> None:
+        def _finish(ok: bool, raw: str, actual_layer: str = "") -> None:
             self._set_busy(False)
             if self._selection_bar is not bar:
                 return
             bar.set_busy(False)
             if ok:
                 self._done_count += 1
-                bar.set_done_count(self._done_count, f"层 {work_layer} 已转换，可继续框选")
+                shown_layer = (actual_layer or fallback_layer).strip()
+                prefix = f"层 {shown_layer} " if shown_layer else ""
+                bar.set_done_count(self._done_count, f"{prefix}已转换，可继续框选")
             else:
                 bar.set_done_count(self._done_count, f"上组失败：{self._format_selection_error(raw)}", is_error=True)
             bring_to_front(bar, keep_on_top=True)
 
         self.run_async(
             lambda: self._service.run(request),
-            on_success=lambda result: _finish(result.ok, result.message or "执行失败"),
+            on_success=lambda result: _finish(result.ok, result.message or "执行失败", result.work_layer),
             on_error=lambda exc: _finish(False, str(exc) or exc.__class__.__name__),
         )
 

@@ -40,7 +40,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     ) -> None:
         self._app = ensure_qt_app()
         resolved = context if context is not None else service.load_context()
-        super().__init__("转圆点字", parent, version=module_version("char_edit"))
+        super().__init__("字符编辑", parent, version=module_version("char_edit"))
         self._service = service
         self._context: CharEditContext = resolved
         self._selection_bar: Optional[_SelectionBar] = None
@@ -63,7 +63,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         root.setSpacing(SPACING.sm)
 
         header, self.step_combo = self._build_header_card(
-            "转圆点字",
+            "字符编辑",
             self._subtitle_text(),
             self._context.job,
             step=self._context.step,

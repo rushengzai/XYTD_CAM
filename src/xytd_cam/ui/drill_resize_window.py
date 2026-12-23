@@ -19,24 +19,19 @@ from .base_dialog import (
     BaseToolDialog, LayerSelectCard, StatusBanner, _ElidedStatusLabel, make_help_badge, repolish,
 )
 from .contracts import (
-    DrillResizeContext, DrillResizeLayerInfo, DrillResizePick, DrillResizeRequest, DrillResizeResult,
-    SlotTool,
+    DrillAnalysisRequest, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick,
+    DrillResizeRequest, DrillResizeResult, SlotTool,
 )
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
 from .window_utils import ensure_qt_app, install_smooth_scroll, render_vector_pixmap
 from .drill_resize_layout import _DrillResizeLayout, _RULE_TOOLTIP, _valid_tools
-from .drill_resize_rows import _ResizeCheckBox, _ResizeLayerRow, _ToolCheckBox, _ResizePreviewRow
+from .drill_resize_rows import (
+    _DrillResizeInteractionMixin, _ResizeCheckBox, _ResizeLayerRow, _ToolCheckBox, _ResizePreviewRow,
+)
 
 
-__all__ = [
-    "DrillResizeContext",
-    "DrillResizePick",
-    "DrillResizeRequest",
-    "DrillResizeResult",
-    "DrillResizeWindow",
-]
-
+__all__ = ["DrillResizeContext", "DrillResizePick", "DrillResizeRequest", "DrillResizeResult", "DrillResizeWindow"]
 logger = logging.getLogger(__name__)
 
 
@@ -54,27 +49,29 @@ class _ToolIndex:
         self.needs = {layer: _need_numbers(tools) for layer, tools in self.tables.items()}
         self.empty = {(layer, n) for layer, n, count in context.counts if count <= 0}
         self.eligible = {(layer, number) for layer in self.order for number in self.needs.get(layer, ())} - self.empty
+        self.editable_holes = {(layer, t.number) for layer in self.order
+                               for t in _valid_tools(self.tables.get(layer, ())) if t.shape == "hole"} - self.empty
         self.diameters = dict(context.diameters)
         self.failed = tuple(name for name, values in context.diameters if values is None)
         self.all_sizes = tuple((name, number, size) for name, values in context.diameters
                                for number, size in values or ())
 
 
-class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
+class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseToolDialog):
     """钻孔检查与取整对话框：选层预览 → 内联确认 → 安全写回并全字段复核。"""
 
-    def __init__(
-        self,
-        service: Any,
-        context: Optional[DrillResizeContext] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
+    def __init__(self, service: Any, context: Optional[DrillResizeContext] = None,
+                 parent: Optional[QWidget] = None) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
-        super().__init__("钻孔检查与取整", parent, version=module_version("drill_resize"))
+        super().__init__("钻孔取整", parent, version=module_version("drill_resize"))
         self._service = service
         self._context = resolved_context
         self._index = _ToolIndex(resolved_context)
+        self._custom_targets: Dict[Tuple[str, int], int] = {}
+        self._custom_errors: Dict[Tuple[str, int], str] = {}
+        self._custom_inputs: Dict[Tuple[str, int], str] = {}
+        self._ruler_layer = ""
         self._reset_selection()
         self._rows: Dict[str, _ResizeLayerRow] = {}
         self._preview_layer = ""
@@ -88,7 +85,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         self._rebuild_layer_list()
         self._sync_context_banner()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        extra_height = self.diameter_card.sizeHint().height() + SPACING.md
+        extra_height = self.diameter_card.sizeHint().height() + self.analysis_card.sizeHint().height() + SPACING.md
         self.finalize_window(880, 580 + extra_height, min_w=800, min_h=480 + extra_height)
         self._pick_initial_preview()
         if self._needs_refresh:
@@ -112,30 +109,40 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
     def _tools_of(self, layer: str) -> Tuple[SlotTool, ...]:
         return tuple(self._tool_index.tables.get(layer, ()))
 
+    def _effective_eligible(self) -> set:
+        return self._tool_index.eligible | (set(self._custom_targets) & self._tool_index.editable_holes)
+
     def _need_numbers(self, layer: str) -> Tuple[int, ...]:
-        return tuple(n for n in self._tool_index.needs.get(layer, ())
-                     if (layer, n) in self._tool_index.eligible and (layer, n) not in self._reasons)
+        eligible = self._effective_eligible()
+        nums = list(dict.fromkeys((*self._tool_index.needs.get(layer, ()),
+                                   *(n for lyr, n in self._custom_targets if lyr == layer))))
+        return tuple(n for n in nums if (layer, n) in eligible and (layer, n) not in self._reasons)
 
     def _layer_fully_selected(self, layer: str) -> bool:
         needs = self._need_numbers(layer)
         return bool(needs) and all((layer, number) in self._picked for number in needs)
 
     def _selected_layers(self) -> Tuple[str, ...]:
-        return tuple(
-            info.name for info in self._context.layers if self._layer_fully_selected(info.name)
-        )
+        return tuple(info.name for info in self._context.layers if self._layer_fully_selected(info.name))
 
     def _layer_selected_count(self, layer: str) -> int:
         return sum((layer, number) in self._picked for number in set(self._need_numbers(layer)))
 
     def _picked_picks(self) -> Tuple[DrillResizePick, ...]:
         index = self._tool_index
-        picked = sorted(self._picked & index.eligible, key=lambda item: (index.order[item[0]], item[1]))
-        return tuple(DrillResizePick(layer, number) for layer, number in picked)
+        picked = sorted(self._picked & self._effective_eligible(), key=lambda item: (index.order[item[0]], item[1]))
+        result = []
+        for layer, number in picked:
+            tool = next((t for t in self._tools_of(layer) if t.number == number), None)
+            target = self._custom_targets.get((layer, number), 0)
+            if tool is not None and needs_compensation(tool.drill_size_um) and target == compensated_size(tool.drill_size_um):
+                target = 0
+            result.append(DrillResizePick(layer, number, target))
+        return tuple(result)
 
     def _reset_selection(self):
         self._wanted = self._tool_index.eligible.copy() if self._context.ready else set()
-        self._picked, self._reasons = select_safe(self._context, self._wanted)
+        self._picked, self._reasons = select_safe(self._context, self._wanted, targets=self._custom_targets)
 
     # ---------- 确认态 ----------
 
@@ -149,9 +156,10 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
 
     def _enter_confirm(self, picks: Tuple[DrillResizePick, ...]) -> None:
         layers = tuple(dict.fromkeys(pick.layer for pick in picks))
+        mode_text = "按设定目标孔径补整" if any(p.target_um for p in picks) else "按 0.05 mm 就近取整"
         self._confirming = True
         self.confirm_label.setText(
-            f"即将在 {self._current_step()} 对 {'、'.join(layers)} 共 {len(picks)} 把钻孔刀按 0.05 mm 就近取整，"
+            f"即将在 {self._current_step()} 对 {'、'.join(layers)} 共 {len(picks)} 把钻孔刀{mode_text}，"
             "写入后不可撤销。请再次点击「确认写入」执行。"
         )
         self.confirm_bar.setVisible(True)
@@ -172,7 +180,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         if not needs:
             return
         self._cancel_confirm()
-        keys = {key for key in self._tool_index.eligible if key[0] == name}
+        keys = {key for key in self._effective_eligible() if key[0] == name}
         if self._layer_fully_selected(name):
             self._wanted.difference_update(keys)
         else:
@@ -196,7 +204,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         if self._busy or self._needs_refresh:
             return
         self._cancel_confirm()
-        self._wanted = self._tool_index.eligible.copy()
+        self._wanted = self._effective_eligible().copy()
         self._recalculate()
 
     def _clear_selection(self) -> None:
@@ -207,7 +215,10 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         self._recalculate()
 
     def _recalculate(self):
-        self._picked, self._reasons = select_safe(self._context, self._wanted)
+        wanted = {key for key in self._wanted if key not in self._custom_errors}
+        picked, reasons = select_safe(self._context, wanted, targets=self._custom_targets)
+        self._picked = picked
+        self._reasons = {**reasons, **{key: text for key, text in self._custom_errors.items() if key in self._wanted}}
         for name, row in self._rows.items():
             row.set_metrics(row.info, len(self._need_numbers(name)),
                             len(_valid_tools(self._tools_of(name))), self._is_unread(name))
@@ -235,7 +246,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
     def _refresh_summary(self) -> None:
         self._update_analysis()
         self._update_diameters()
-        picked = len(self._picked & self._tool_index.eligible)
+        picked = len(self._picked & self._effective_eligible())
         selected_layers = self._selected_layers()
         self.count_label.setText(f"已选 {len({k[0] for k in self._picked})} 层")
         locked = self._busy or self._needs_refresh
@@ -253,10 +264,12 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         elif self._needs_refresh:
             self._set_status("请核对 Genesis 刀具表后点击「刷新」，不要重复执行。")
         elif not self._busy:
+            has_custom = any(k in self._custom_targets for k in self._picked)
             if self._confirming and picked:
                 self._set_status(f"待确认：将补偿 {picked} 把钻孔刀（点击「确认写入」立即写回）")
             elif picked:
-                self._set_status(f"待补偿 {picked} 把刀（按 0.05 mm 就近取整）")
+                note = "含自定义目标孔径" if has_custom else "按 0.05 mm 就近取整"
+                self._set_status(f"待补偿 {picked} 把刀（{note}）")
             else:
                 self._set_status("请勾选需要补偿的刀（左侧勾选整层或右侧逐刀勾选）")
         repolish(self.count_label, badge="countActive" if selected_layers else "count")
@@ -268,9 +281,9 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         else:
             repolish(self.preview_badge, badge="countActive" if picked else "count")
 
-    def _set_busy(self, busy: bool, text: str = "") -> None:
+    def _set_busy(self, busy: bool, text: str = "", *, stale_diameters: bool = True) -> None:
         locked = busy or self._needs_refresh
-        if busy or (self._needs_refresh and self._context.ready):
+        if stale_diameters and (busy or (self._needs_refresh and self._context.ready)):
             self._diameters_stale = True
             self._update_diameters()
         self.set_busy_controls(busy, self.btn_cancel, self.btn_refresh)
@@ -282,7 +295,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         for row in self._preview_rows:
             row.setEnabled(not locked)
         if self.btn_ok is not None:
-            can_apply = (not locked) and self._context.ready and not self._picked.isdisjoint(self._tool_index.eligible)
+            can_apply = (not locked) and self._context.ready and not self._picked.isdisjoint(self._effective_eligible())
             self.btn_ok.setEnabled(can_apply)
             if busy:
                 self.btn_ok.setText("补偿中…")
@@ -290,6 +303,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
                 self.btn_ok.setText("确认写入")
             else:
                 self.btn_ok.setText("执行补偿")
+        self._update_locate_state()
         if text or busy:
             self._set_status(text or "补偿中…")
         QApplication.processEvents()
@@ -299,6 +313,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
     def _on_step_changed(self, _step: str = "") -> None:
         if self._busy or (self._needs_refresh and self._context.ready):
             return
+        self._clear_active_ruler_quietly()
         self._picked.clear()
         self._cancel_confirm()
         self._reload_context(self._current_step())
@@ -306,6 +321,7 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
     def _on_refresh(self) -> None:
         if self._busy:
             return
+        self._clear_active_ruler_quietly()
         self._picked.clear()
         self._cancel_confirm()
         self._reload_context(None)
@@ -322,6 +338,9 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
 
     def _display_context(self, context: DrillResizeContext) -> None:
         self._context = context
+        self._custom_targets.clear()
+        self._custom_errors.clear()
+        self._custom_inputs.clear()
         self._diameters_stale = False
         self._needs_refresh = not context.ready
         self._confirming = False
@@ -334,6 +353,10 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         self._set_busy(False, "")
         self._pick_initial_preview()
 
+    def _cleanup_on_close(self) -> None:
+        self._clear_active_ruler_quietly()
+        super()._cleanup_on_close()
+
     def _lock_after_failure(self, banner_text: str, status_text: str) -> None:
         self._needs_refresh = True
         self._confirming = False
@@ -344,6 +367,10 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
 
     def _on_apply(self) -> None:
         if self._busy or self._needs_refresh or not self._context.ready:
+            return
+        self._commit_pending_targets()
+        if any(key in self._wanted for key in self._custom_errors):
+            self._set_status("目标孔径有误，请按提示修正后再执行")
             return
         picks = self._picked_picks()
         if not picks:
@@ -363,8 +390,9 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
             self._set_status("刀具表未就绪，请先刷新")
             return
 
+        pick_targets = {(pick.layer, pick.tool_number): pick.target_um for pick in picks if pick.target_um}
         try:
-            layers = write_order(self._context, self._picked, layers)
+            layers = write_order(self._context, self._picked, layers, targets=pick_targets)
         except ValueError as exc:
             self._cancel_confirm()
             self.feedback_banner.set_banner("warn", str(exc))
@@ -375,7 +403,8 @@ class DrillResizeWindow(_DrillResizeLayout, BaseToolDialog):
         for pick in picks:
             by_layer.setdefault(pick.layer, []).append(pick.tool_number)
         for name in layers:
-            planned, _ = plan_compensation(preview[name], by_layer[name])
+            overrides = {n: pick_targets[(name, n)] for n in by_layer[name] if (name, n) in pick_targets}
+            planned, _ = plan_compensation(preview[name], by_layer[name], overrides)
             expected_plans[name] = planned
 
         request = DrillResizeRequest(job=self._context.job, step=step, picks=picks, snapshot=self._context.snapshot)

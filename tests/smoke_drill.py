@@ -205,9 +205,20 @@ class _SmokeDrill:
         self.assertEqual(dlg._preview_tools[-1].drill_size_um, 510)
         service.apply.assert_not_called()
 
+    def test_copper_mesh_interchange_uses_live_genesis_selection_without_layer_list(self):
+        for tool_id in ("copper_to_mesh", "mesh_to_copper"):
+            dlg = self._track(CopperScriptWindow(_PreviewCopperScriptService(tool_id)))
+            self.assertIsNone(dlg.count_label)
+            self.assertIsNone(dlg.mode_control)
+            self.assertEqual(dlg._selected_layers(), ())
+            request = dlg._build_request(())
+            self.assertEqual(request.mode, "partial")
+            self.assertEqual(request.layers, ())
+            self.assertEqual(request.work_layer, "")
+
     def test_copper_and_duplicate_hole_selection_locks_and_matrix_order(self):
         for dlg in (
-            self._track(CopperScriptWindow(_PreviewCopperScriptService("copper_to_mesh"))),
+            self._track(CopperScriptWindow(_PreviewCopperScriptService("fill_gap"))),
             self._track(DeleteDupHoleWindow(_PreviewDeleteDupHoleService())),
         ):
             with self.subTest(window=type(dlg).__name__):
