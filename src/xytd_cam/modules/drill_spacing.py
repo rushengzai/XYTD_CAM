@@ -74,6 +74,13 @@ def parse_spacing_snapshot(
 
 def spacing_categories(text: str, *, issues: Optional[List[str]] = None,
                        holes_only: bool = False) -> Tuple[Tuple[str, str, int], ...]:
+    return tuple((key, screen, sum(counts)) for key, screen, counts in
+                 spacing_category_bands(text, issues=issues, holes_only=holes_only))
+
+
+def spacing_category_bands(
+    text: str, *, issues: Optional[List[str]] = None, holes_only: bool = False,
+) -> Tuple[Tuple[str, str, Tuple[int, ...]], ...]:
     """只选择明确有测量的长度分类。重复或损坏的分类不参与最小值比较。"""
     problems = issues if issues is not None else []
     targets = {}
@@ -90,10 +97,19 @@ def spacing_categories(text: str, *, issues: Optional[List[str]] = None,
             problems.append(f"孔距分类 {key} 名称或计数损坏。")
             targets[key] = None
         else:
-            targets[key] = (key, screen, sum(counts))
+            targets[key] = (key, screen, counts)
     if not targets:
         problems.append("分类清单中没有可识别的孔距长度分类。")
-    return tuple(item for item in targets.values() if item and item[2] > 0)
+    return tuple(item for item in targets.values() if item and sum(item[2]) > 0)
+
+
+def select_spacing_severity(counts: Tuple[int, ...]) -> Tuple[str, int]:
+    """同分类 ERF 区间递增，最严重的非空档包含最小孔距。"""
+    if counts and counts[0] > 0:
+        return "3", counts[0]
+    if len(counts) >= 2 and counts[1] > 0:
+        return "2", counts[1]
+    return "0", sum(counts)
 
 
 def _location_step(client, job: str, step: str) -> str:

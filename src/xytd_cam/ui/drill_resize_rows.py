@@ -449,7 +449,7 @@ class _DrillResizeInteractionMixin:
 
     def _on_locate(self) -> None:
         loc = getattr(self, "_analysis_loc", None)
-        if self._busy or self._needs_refresh or loc is None:
+        if self._busy or (self._needs_refresh and self._context.ready) or loc is None:
             return
         req = DrillAnalysisRequest(**{**loc.__dict__, "ruler_layer": self._ruler_layer})
         self._set_busy(True, "正在定位最小孔距位置…", stale_diameters=False)

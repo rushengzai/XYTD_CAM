@@ -297,20 +297,22 @@ class _DrillResizeLayout:
         details = [result.message if result else self._context.error_message]
         details.extend(f"{e.location} 原距 {e.gap_um:.4f} µm" for e in original)
         details.extend(self._reasons.values())
-        # 视觉告警覆盖原稿异常/风险跳过/禁止写入；定位仅受检查有效性与坐标有效性约束。
+        # 视觉告警覆盖原稿异常/风险跳过/禁止写入；存在有效坐标时即允许只读定位，不完整结果仍禁止写入。
         warning = bad_analysis or bool(original) or bool(self._reasons) or not self._context.ready
         self.min_distance_value_label.setText(value)
         repolish(self.min_distance_value_label, warn="true" if warning else "false")
         self.analysis_label.setText(text)
         self.analysis_label.setToolTip("\n".join(details))
         repolish(self.analysis_label, badge="warn" if warning else "monoNeutral")
-        self._analysis_loc = None if bad_analysis else self._build_locate_request(result)
+        self._analysis_loc = self._build_locate_request(result)
+        self._analysis_loc_partial = bad_analysis and self._analysis_loc is not None
         self._update_locate_state()
 
     def _build_locate_request(self, result) -> Optional[DrillAnalysisRequest]:
-        if not result or not result.ok or result.incomplete or result.finding_count <= 0:
+        if not result or result.finding_count <= 0:
             return None
-        place = getattr(self._context, "min_gap_place", None)
+        bad_analysis = not result.ok or result.incomplete
+        place = None if bad_analysis else getattr(self._context, "min_gap_place", None)
         size_mm = format_mm(result.min_distance_um) if result.min_distance_um > 0 else ""
         if place is not None and place.has_ruler:
             return DrillAnalysisRequest(
@@ -336,12 +338,16 @@ class _DrillResizeLayout:
         button = getattr(self, "locate_button", None)
         if button is not None:
             loc = getattr(self, "_analysis_loc", None)
-            button.setEnabled(loc is not None and not self._busy and not self._needs_refresh)
+            partial = bool(getattr(self, "_analysis_loc_partial", False))
+            stale = self._needs_refresh and self._context.ready
+            button.setEnabled(loc is not None and not self._busy and not stale)
             button.setToolTip(
-                "在 Genesis 打开目标钻孔层、绘制虚拟双端标尺并缩放定位"
-                if (loc is not None and loc.x1 and loc.x2)
-                else ("在 Genesis 打开目标钻孔层并定位最小孔距（±2 mm）" if loc is not None
-                      else "检测到有效最小孔距后可定位")
+                "检测到有效最小孔距后可定位" if loc is None else (
+                    "检查未完整，仅定位当前已采集的局部最小孔距（±2 mm）" if partial else (
+                        "在 Genesis 打开目标钻孔层、绘制虚拟双端标尺并缩放定位"
+                        if (loc.x1 and loc.x2) else "在 Genesis 打开目标钻孔层并定位最小孔距（±2 mm）"
+                    )
+                )
             )
         clear_btn = getattr(self, "clear_ruler_button", None)
         if clear_btn is not None:
@@ -468,15 +474,9 @@ class _DrillResizeLayout:
             key = (layer, tool.number)
             editable = self._context.ready and key in self._tool_index.editable_holes
             row_w = _ResizePreviewRow(
-                layer,
-                tool,
-                key in self._picked,
-                self._on_toggle_tool,
-                self.preview_list,
-                editable=editable,
-                target_um=self._custom_targets.get(key),
-                raw_text=self._custom_inputs.get(key),
-                on_target=self._on_target_changed,
+                layer, tool, key in self._picked, self._on_toggle_tool, self.preview_list,
+                editable=editable, target_um=self._custom_targets.get(key),
+                raw_text=self._custom_inputs.get(key), on_target=self._on_target_changed,
                 read_only=not self._context.ready,
             )
             row_w.set_reason(self._reason(layer, tool.number))

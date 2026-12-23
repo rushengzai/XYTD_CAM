@@ -50,8 +50,58 @@ class DrillAnalysisTests(unittest.TestCase):
         self.assertFalse(mismatch.ok)
         self.assertEqual([f.category for f in mismatch.findings], ["pth2rout"])
 
+    def test_category_bands_preserve_counts_and_legacy_total(self):
+        catalog = ".category 'pth2pth' 'PTH to PTH ' 1 33 55 0 0 0"
+        self.assertEqual(da.spacing_category_bands(catalog),
+                         (("pth2pth", "PTH to PTH", (1, 33, 55, 0, 0, 0)),))
+        self.assertEqual(spacing_categories(catalog), (("pth2pth", "PTH to PTH", 89),))
+        self.assertEqual(da.select_spacing_severity((0, 0, 3, 2)), ("0", 5))
+
+    def test_reads_only_most_severe_nonempty_band(self):
+        for counts, severity, size in (("1 33 55", "3", 1), ("0 2 80", "2", 2), ("0 0 3", "0", 3)):
+            with self.subTest(counts=counts):
+                genesis = FakeDrillGenesis()
+                genesis.categories = {"pth2pth": ("PTH to PTH", size)}
+                for index in range(1, size + 1):
+                    genesis.snapshots[("pth2pth", index)] = ("f01", index, 2, 300 - index)
+                result = self._run_catalog(genesis, f".category 'pth2pth' 'PTH to PTH ' {counts} 0 0 0")
+                self.assertTrue(result.ok, result.message)
+                self.assertFalse(result.incomplete)
+                self.assertEqual(result.finding_count, size)
+                self.assertNotIn("截断", "\n".join(result.notes))
+                self.assertEqual([p for cmd, p in genesis.commands if cmd == "chklist_res_set_severity"],
+                                 [dict(chklist=da.CHECKLIST, nact="1", severity=severity)])
+                self.assertEqual(genesis.command_names().count("chklist_next_meas"), size - 1)
+                self.assertEqual(genesis.command_names().count("chklist_res_snapshot"), size)
+
+    def test_switches_before_selection_and_skips_only_failed_band(self):
+        catalog = (".category 'via2via' 'Via to Via' 1 3 4\n"
+                   ".category 'pth2pth' 'PTH to PTH' 0 1 0\n"
+                   ".category 'npth2npth' 'NPTH to NPTH' 0 0 1")
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                genesis = FakeDrillGenesis()
+                genesis.categories = {"via2via": ("Via to Via", 1), "pth2pth": ("PTH to PTH", 1),
+                                      "npth2npth": ("NPTH to NPTH", 1)}
+                for index, key in enumerate(genesis.categories, 1):
+                    genesis.snapshots[(key, 1)] = ("f01", index, 2, 100 * index)
+                if fail:
+                    genesis.fail_severities.add("2")
+                result = self._run_catalog(genesis, catalog)
+                self.assertEqual(result.ok, not fail, result.message)
+                self.assertEqual(result.incomplete, fail)
+                expected = ["3", "via2via", "2", "pth2pth", "0", "npth2npth"]
+                if fail:
+                    expected.remove("pth2pth")
+                    self.assertIn("结果分类「PTH to PTH」严重度切换失败（Sv=2，状态码 9）", result.notes)
+                self.assertEqual([p.get("severity", p.get("category")) for cmd, p in genesis.commands
+                                  if cmd in ("chklist_res_set_severity", "chklist_res_sel_category")], expected)
+                self.assertEqual([f.category for f in result.findings],
+                                 [key for key in genesis.categories if key in expected])
+                self.assertEqual(genesis.command_names().count("VOF"), genesis.command_names().count("VON"))
+
     def test_steps_through_category_and_detects_stuck_measurement(self):
-        catalog = ".category 'pth2pth' 'PTH to PTH ' 0 2 1 0 0 0"
+        catalog = ".category 'pth2pth' 'PTH to PTH ' 0 3 0 0 0 0"
         for mode in ("ok", "stuck", "failure"):
             with self.subTest(mode=mode):
                 genesis = FakeDrillGenesis()

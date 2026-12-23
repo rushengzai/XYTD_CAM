@@ -22,6 +22,7 @@ from xytd_cam.ui.contracts import (
 from xytd_cam.modules.drill_spacing import (
     DRILL_CATEGORIES, DRILL_CATEGORY_KEYS, _STRICT_COORD, _STRICT_NONNEG_NUMBER,
     clear_spacing_ruler, locate_spacing, parse_spacing_snapshot, spacing_categories,
+    select_spacing_severity, spacing_category_bands,
 )
 
 
@@ -333,11 +334,20 @@ class DrillAnalysisService(StepService):
         findings: List[DrillSpacingFinding],
     ) -> bool:
         issues: List[str] = []
-        targets = spacing_categories(catalog, issues=issues, holes_only=self._holes_only)
+        targets = spacing_category_bands(catalog, issues=issues, holes_only=self._holes_only)
         notes.extend(issues)
         incomplete = bool(issues)
         directory = _resolve_probe_dir()
-        for key, screen, total in targets:
+        for key, screen, counts in targets:
+            severity, band_total = select_spacing_severity(counts)
+            with self._client.command_scope(notes):
+                status, _ = self._client.com(
+                    "chklist_res_set_severity", chklist=CHECKLIST, nact="1", severity=severity,
+                )
+            if status != "0":
+                incomplete = True
+                notes.append(f"结果分类「{screen}」严重度切换失败（Sv={severity}，状态码 {status}）")
+                continue
             status, _ = self._client.com(
                 "chklist_res_sel_category",
                 chklist=CHECKLIST,
@@ -349,7 +359,7 @@ class DrillAnalysisService(StepService):
                 incomplete = True
                 notes.append(f"结果分类「{screen}」选择失败（状态码 {status}）")
                 continue
-            limit = min(total, MAX_MEASUREMENTS_PER_CATEGORY)
+            limit = min(band_total, MAX_MEASUREMENTS_PER_CATEGORY)
             seen = set()
             for index in range(1, limit + 1):
                 # E105 的测量编号不一定是分类内序号。逐个 goto 可能一直停在首条。
@@ -392,10 +402,10 @@ class DrillAnalysisService(StepService):
                     break
                 seen.add(location)
                 findings.append(finding)
-            if total > MAX_MEASUREMENTS_PER_CATEGORY:
+            if band_total > MAX_MEASUREMENTS_PER_CATEGORY:
                 incomplete = True
                 notes.append(
-                    f"{screen} 共 {total} 处，超过单类上限 {MAX_MEASUREMENTS_PER_CATEGORY} 处，已截断"
+                    f"{screen} 当前档共 {band_total} 处，超过单档上限 {MAX_MEASUREMENTS_PER_CATEGORY} 处，已截断"
                 )
         return incomplete
 

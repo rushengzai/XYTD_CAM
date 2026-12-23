@@ -98,6 +98,8 @@ class FakeDrillGenesis(ChecklistFake):
         self.selected_key = ""
         self.measure_index = 0
         self.fail_sel_categories = set()
+        self.severity = "3"
+        self.fail_severities = set()
         self.fail_goto_indices = set()
         self.snapshot_status = "0"
         self.snapshot_raise_on = None
@@ -183,6 +185,13 @@ class FakeDrillGenesis(ChecklistFake):
             for key, (screen, total) in self.categories.items():
                 lines.append(f".category '{key}' '{screen}' {total} 0 0 0 0 0")
             Path(str(params["out_file"])).write_text("\n".join(lines), encoding="utf-8")
+            return "0", ""
+        if command == "chklist_res_set_severity":
+            self.commands.append((command, params))
+            severity = str(params["severity"])
+            if severity in self.fail_severities:
+                return "9", "severity fail"
+            self.severity = severity
             return "0", ""
         if command == "chklist_res_sel_category":
             self.commands.append((command, params))

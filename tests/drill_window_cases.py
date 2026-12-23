@@ -409,7 +409,7 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(win._ruler_layer, "")
         self.assertTrue(win.clear_ruler_button.isHidden())
 
-        # 原稿异常时顶部高亮警示，但仍允许点击定位检查异常；检查不完整时禁用定位。
+        # 原稿异常或检查不完整时顶部高亮警示；只要已采到有效局部坐标即允许只读定位，但无坐标时禁用。
         ctx = service.load_context()
         orig_warn = replace(ctx, clearances=(DrillClearance(("f01", 1), ("f01", 2), 85.0, "pair"),))
         warn_win = self._track(DrillResizeWindow(service, orig_warn))
@@ -417,11 +417,25 @@ class DrillWindowsUiTests(unittest.TestCase):
         self.assertEqual(warn_win.analysis_label.property("badge"), "warn")
         self.assertTrue(warn_win.locate_button.isEnabled())
 
-        bad = replace(ctx, analysis=replace(ctx.analysis, incomplete=True))
-        bad_win = self._track(DrillResizeWindow(object(), bad))
-        self.assertFalse(bad_win.locate_button.isEnabled())
-        self.assertIn("检查不完整", bad_win.analysis_label.text())
-        self.assertIn("禁止写入", bad_win.analysis_label.text())
+        bad = replace(ctx, analysis=replace(ctx.analysis, ok=False, incomplete=True),
+                      layers=(), tools_by_layer=(), snapshot="", error_message="结果不完整")
+        bad_win = self._track(DrillResizeWindow(service, bad))
+        self.assertTrue(bad_win.locate_button.isEnabled())
+        self.assertIn("局部最小孔距", bad_win.locate_button.toolTip())
+        self.assertEqual((bad_win._analysis_loc.x1, bad_win._analysis_loc.x2), ("", ""))
+        self.assertFalse(bad_win.btn_ok.isEnabled())
+        self.assertTrue("检查不完整" in bad_win.analysis_label.text() and "禁止写入" in bad_win.analysis_label.text())
+        with patch.object(service, "locate", wraps=service.locate) as partial_locate:
+            bad_win._on_locate()
+            self.assertTrue(bad_win.wait_for_idle())
+        partial_locate.assert_called_once()
+        req = partial_locate.call_args.args[0]
+        self.assertEqual((req.layer, req.x, req.y, req.x1), ("f01", "12.3456", "7.8900", ""))
+        no_coord = replace(bad, analysis=replace(bad.analysis, finding_count=0, x="", y=""))
+        self.assertFalse(self._track(DrillResizeWindow(object(), no_coord)).locate_button.isEnabled())
+        # 写后失败锁定（ready=True 且 _needs_refresh=True）仍须禁用定位，防止操作脏状态。
+        warn_win._lock_after_failure("写入失败", "锁定")
+        self.assertFalse(warn_win.locate_button.isEnabled())
 
     def test_drill_resize_any_hole_editable_readback_ok_and_no_switch_deadlock(self):
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
@@ -467,21 +481,13 @@ class DrillWindowsUiTests(unittest.TestCase):
         row2 = next(r for r in win._preview_rows if r.tool.number == 2)
         row2.target_edit.setText("1.950")
         row2._on_target_finished()
-        self.assertEqual(
-            win._picked_picks(),
-            (DrillResizePick("f01", 1, 195), DrillResizePick("f01", 2, 1950)),
-        )
+        self.assertEqual(win._picked_picks(), (DrillResizePick("f01", 1, 195), DrillResizePick("f01", 2, 1950)))
         self.assertIn("0.195", win.diameter_labels[1][0].text())
         self.assertIn("1.950", win.diameter_labels[1][1].text())
-
         win._on_apply()
-        self.assertTrue(win._confirming)
-        self.assertIn("设定目标孔径", win.confirm_label.text())
+        self.assertTrue(win._confirming and "设定目标孔径" in win.confirm_label.text())
         win._on_apply()
         self.assertTrue(win.wait_for_idle())
         self.assertFalse(win._needs_refresh)
         self.assertIn("已重新读取并核对刀具表", win.feedback_banner.label.text())
-        self.assertEqual(
-            [t.drill_size_um for t in service._tables["f01"][:2]],
-            [195, 1950],
-        )
+        self.assertEqual([t.drill_size_um for t in service._tables["f01"][:2]], [195, 1950])
