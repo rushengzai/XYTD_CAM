@@ -17,6 +17,7 @@ from xytd_cam.modules.copper_common import (
     MODE_WHOLE,
     REF_FEAT_COVER_ALL,
     REF_FEAT_TOUCH,
+    cleanup_command,
     cleanup_layers,
     clip_text,
     ensure_layers_absent,
@@ -89,6 +90,58 @@ def _validate_partial_mode(client: GenesisClient, layers: Sequence[str]) -> str:
 _ERRORS = (RuntimeError, OSError, EOFError, ValueError)
 _ISLAND_TYPES = "surface;line;arc;pad"
 _GRID_TYPES = "line;arc;surface"
+_TYPE_FILTER_MAP = {
+    "L": "line",
+    "P": "pad",
+    "S": "surface",
+    "A": "arc",
+    "T": "text",
+}
+_TYPE_FILTER_ORDER = ("line", "pad", "surface", "arc", "text")
+
+
+def _selection_ref_filter(selected: LayerSnapshot) -> Dict[str, str]:
+    """按原始选区快照精准收敛 sel_ref_feat(mode='cover') 的类型、极性与符号，避免大铜皮误选下压焊盘/走线。"""
+    types = set()
+    polarities = set()
+    symbols: List[str] = []
+    seen_syms = set()
+    all_symbol_kinds = bool(selected.geometry)
+    for item in selected.geometry:
+        head = item[0][0]
+        kind = head[0]
+        mapped = _TYPE_FILTER_MAP.get(kind)
+        if not mapped:
+            return dict(REF_FEAT_COVER_ALL)
+        types.add(mapped)
+        tail = head[1] if len(head) > 1 else ""
+        tokens = tail.partition(";")[0].split()
+        pol_index = 0 if kind == "S" else 1
+        if len(tokens) > pol_index and tokens[pol_index] in ("P", "N"):
+            polarities.add("positive" if tokens[pol_index] == "P" else "negative")
+        elif kind == "P" and len(tokens) == 1:
+            polarities.add("positive")
+        else:
+            polarities.update(("positive", "negative"))
+        if kind in ("L", "P", "A") and tokens:
+            sym = tokens[0]
+            if not sym or any(ch in sym for ch in ";,=/ \t\r\n"):
+                all_symbol_kinds = False
+            elif sym not in seen_syms:
+                seen_syms.add(sym)
+                symbols.append(sym)
+        else:
+            all_symbol_kinds = False
+
+    f_types = ";".join(name for name in _TYPE_FILTER_ORDER if name in types) or REF_FEAT_COVER_ALL["f_types"]
+    polarity = ";".join(p for p in ("positive", "negative") if p in polarities) or REF_FEAT_COVER_ALL["polarity"]
+    include_syms = ";".join(symbols) if (all_symbol_kinds and 0 < len(symbols) <= 20) else ""
+    return {
+        **REF_FEAT_COVER_ALL,
+        "f_types": f_types,
+        "polarity": polarity,
+        "include_syms": include_syms,
+    }
 
 
 @dataclass
@@ -229,6 +282,27 @@ class _Conversion(CopperLayer):
             client.checked_com("sel_clear_feat")
             return self._product(temp, _GRID_TYPES, "网格")
 
+    def _restore_partial_selection(self, selected: LayerSnapshot) -> None:
+        client = self.client
+        ref_filter = _selection_ref_filter(selected)
+        popup_filter: Dict[str, str] = {
+            "filter_name": "popup",
+            "update_popup": "no",
+            "feat_types": ref_filter["f_types"],
+        }
+        if ref_filter["polarity"] in ("positive", "negative"):
+            popup_filter["polarity"] = ref_filter["polarity"]
+        if ref_filter["include_syms"]:
+            popup_filter["include_syms"] = ref_filter["include_syms"]
+        client.checked_com("filter_reset", filter_name="popup")
+        try:
+            client.checked_com("filter_set", **popup_filter)
+            client.checked_com("sel_ref_feat", layers=self.selection_mirror, **ref_filter)
+        finally:
+            cleanup_command(client, self.errors, "复位选区过滤器", "filter_reset", filter_name="popup")
+        if self.errors:
+            raise RuntimeError("复位选区过滤器失败，已中止写回。")
+
     def _writeback(self, original: LayerSnapshot, selected: LayerSnapshot, output: str, types: str,
                    product: LayerSnapshot) -> None:
         client, work = self.client, self.work
@@ -258,7 +332,7 @@ class _Conversion(CopperLayer):
                 ):
                     self._check_source(original)
                     if self.partial and get_select_count(client) == 0:
-                        client.checked_com("sel_ref_feat", layers=self.selection_mirror, **REF_FEAT_COVER_ALL)
+                        self._restore_partial_selection(selected)
                     self._check_selection(selected, partial=self.partial)
                     self.attempted = True
                     client.checked_com("sel_delete")

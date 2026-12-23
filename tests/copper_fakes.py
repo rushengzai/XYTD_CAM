@@ -87,6 +87,7 @@ class CopperGenesisFake(GenesisClient):
         self.open_checklists: Set[str] = set()
         self.checklist_params: Dict[str, str] = {}
         self.fill_params_state: Dict[str, object] = {}
+        self.popup_filter: Dict[str, str] = {}
         self.zero_selection_destructive_ops: List[Tuple[str, Tuple[str, ...]]] = []
         self.multi_layer_sel_ops: List[Tuple[str, Tuple[str, ...]]] = []
         self.fail_on: Dict[str, Callable[[Dict[str, object]], Tuple[str, str]]] = {}
@@ -258,6 +259,12 @@ class CopperGenesisFake(GenesisClient):
         if command == "get_select_count":
             return "0", str(self._selected_in_targets())
         if command == "filter_reset":
+            self.popup_filter.clear()
+            return "0", ""
+        if command == "filter_set":
+            for key in ("feat_types", "polarity", "include_syms"):
+                if key in params:
+                    self.popup_filter[key] = str(params[key])
             return "0", ""
         if command == "sel_multi_feat":
             targets = self._active_targets()
@@ -278,12 +285,32 @@ class CopperGenesisFake(GenesisClient):
                 self.multi_layer_sel_ops.append((command, tuple(targets)))
             ref_layers = [n for n in str(params.get("layers", "")).split(";") if n]
             mode = str(params.get("mode", "touch"))
-            types = set(str(params.get("f_types", "")).split(";")) - {""}
-            ref_feats = [f for r in ref_layers for f in self.features.get(r, [])]
+            ref_types = set(str(params.get("f_types", "")).split(";")) - {""}
+            ref_pols = set(str(params.get("polarity", "")).split(";")) - {""}
+            ref_syms = set(str(params.get("include_syms", "")).split(";")) - {""}
+            legacy_outline = not self.popup_filter and ref_types == {"line", "arc"}
+            target_types = (set(self.popup_filter.get("feat_types", "").split(";")) - {""}
+                            if self.popup_filter else (ref_types if legacy_outline else set()))
+            target_pols = set(self.popup_filter.get("polarity", "").split(";")) - {""}
+            target_syms = set(self.popup_filter.get("include_syms", "").split(";")) - {""}
+            ref_feats = [
+                ref for r in ref_layers for ref in self.features.get(r, [])
+                if legacy_outline or (
+                    (not ref_types or ref.get("type") in ref_types)
+                    and (not ref_pols or ("negative" if ref.get("polarity") in ("negative", "N") else "positive") in ref_pols)
+                    and (not ref_syms or str(ref.get("symbol") or "r100") in ref_syms)
+                )
+            ]
             ref_tags = {f.get("hole_id") for f in ref_feats if f.get("hole_id")}
+            ref_has_surface = any(f.get("type") == "surface" for f in ref_feats)
             for layer in targets:
                 for feat in self.features.get(layer, []):
-                    if types and feat.get("type") not in types:
+                    if target_types and feat.get("type") not in target_types:
+                        continue
+                    pol = "negative" if feat.get("polarity") in ("negative", "N") else "positive"
+                    if target_pols and pol not in target_pols:
+                        continue
+                    if target_syms and str(feat.get("symbol") or "r100") not in target_syms:
                         continue
                     if not ref_feats:
                         continue
@@ -293,7 +320,7 @@ class CopperGenesisFake(GenesisClient):
                             geometry == {k: v for k, v in ref.items() if k != "selected"} for ref in ref_feats
                         )
                         if matches or feat.get("hole_id") in ref_tags or (
-                                types == {"line", "arc"} and feat.get("covered", False)):
+                                ref_has_surface and feat.get("covered", False)):
                             feat["selected"] = True
                     elif ref_tags:
                         if feat.get("hole_id") in ref_tags:

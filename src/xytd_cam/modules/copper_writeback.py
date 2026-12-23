@@ -88,8 +88,11 @@ class CopperLayer:
         """紧邻删除或移出前复核原选区。局部模式必须沿用现场选择。"""
         count = get_select_count(self.client) if partial else select_features(self.client, "surface")
         self._guard(self.work)
-        if not same_snapshot(self._snapshot(self.work, selection_count=count), selected):
-            raise RuntimeError(f"原层 {self.work} 选区已变化，已中止写回。")
+        actual = self._snapshot(self.work, selection_count=count)
+        if not same_snapshot(actual, selected):
+            raise RuntimeError(
+                f"原层 {self.work} 选区已变化（预期 {selected.count} 处，当前 {actual.count} 处），已中止写回。"
+            )
         require_selection_count(self.client, count)
 
     def _append_product(self, output: str, types: str, retained: LayerSnapshot,

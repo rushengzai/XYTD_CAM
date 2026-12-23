@@ -1,8 +1,8 @@
-# 网格转铜皮（`mesh_to_copper` · V1.3）
+# 网格转铜皮（`mesh_to_copper` · V1.4）
 
 - **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：`V1.3`
+- **版本**：`V1.4`
 
 ---
 
@@ -13,7 +13,7 @@
 - **候选层池（`interchange`）**：2026-12-23 V1.3 起放开层属性与 `board`/`misc` 限制，矩阵中任意图层均可处理（仅自动排除本工具自用的 `xytd_` 前缀临时层）。
 - **支持模式**：
   - **整板模式（`whole`）**：可勾选一层或多层，逐层独立隔离转换并替换原层。
-  - **局部模式（`partial`）**：仅处理 Genesis 当前激活工作层上已点选或框选的网格图元，原层其余走线与焊盘不受影响；直接忽略其他非工作层的残留选区（隔离作用域入口清空非目标层影响状态，不触碰其他层）。采图时仅对原层执行一次 `sel_copy_other` 到加工临时层，再通过 `copy_layer` 复制为选区镜像层 `xytd_sel_ref_<layer>`，避免真实 Genesis 执行 `sel_copy_other` 清空选区后二次复制误拷整层；写回前以 `sel_ref_feat(use="filter", mode="cover")` 恢复并完整核对快照后写回。支持右上角置顶「连续框选」悬浮栏。
+  - **局部模式（`partial`）**：仅处理 Genesis 当前激活工作层上已点选或框选的网格图元，原层其余走线与焊盘不受影响；直接忽略其他非工作层的残留选区（隔离作用域入口清空非目标层影响状态，不触碰其他层）。采图时仅对原层执行一次 `sel_copy_other` 到加工临时层，再通过 `copy_layer` 复制为选区镜像层 `xytd_sel_ref_<layer>`；写回前先通过 `filter_reset` + `filter_set(filter_name="popup")` 锁定目标层过滤并按原始选区快照同步收敛 `sel_ref_feat(use="filter", mode="cover")` 的 `f_types`、`polarity` 与 `include_syms`，执行后必复位过滤器并完整核对快照后写回。支持右上角置顶「连续框选」悬浮栏。
 
 2026-12-23 V1.2 起工作台移除左侧板层勾选列表与「整板 / 局部」切换：打开后仅显示参数设置与当前工作层提示，执行时以 Genesis 实时激活工作层为准（不依赖窗口打开时缓存层）。V1.3 放开 `misc` 杂项层及全部层属性并修复同层采集清选区故障。后端整板模式与显式单层防呆规则保持不变。
 

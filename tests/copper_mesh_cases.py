@@ -430,3 +430,70 @@ class _CopperMeshCases:
         )
         self.assertFalse(attempted)
         self.assertIn("有效图层", failure)
+
+    def test_partial_ref_filter_narrows_to_selected_types_polarity_and_symbols(self) -> None:
+        # 铜皮转网格：选中的正片铜皮下压着走线、焊盘、圆弧和负片铜皮，恢复选区时不能误选这些下压图元
+        client = CopperGenesisFake(
+            work_layer="gtl",
+            features={
+                "gtl": [
+                    {"type": "surface", "symbol": "", "selected": True, "tag": "selected_copper"},
+                    {"type": "line", "symbol": "r100", "selected": False, "tag": "under_line", "covered": True},
+                    {"type": "pad", "symbol": "r600", "selected": False, "tag": "under_pad", "covered": True},
+                    {"type": "arc", "symbol": "r100", "selected": False, "tag": "under_arc", "covered": True},
+                    {
+                        "type": "surface", "symbol": "", "polarity": "negative",
+                        "selected": False, "tag": "under_neg_surface", "covered": True,
+                    },
+                ],
+            },
+        )
+        count, attempted, failure = run_mesh_action(
+            client, "JobX", "edit", "copper_to_mesh", ("gtl",), MODE_PARTIAL,
+            _make_request("copper_to_mesh", mode=MODE_PARTIAL, work_layer="gtl", layers=("gtl",)),
+            [], [],
+        )
+        self.assertEqual((count, attempted, failure), (1, True, ""))
+        tags = [f.get("tag") for f in client.features["gtl"]]
+        for kept in ("under_line", "under_pad", "under_arc", "under_neg_surface", "mesh_grid"):
+            self.assertIn(kept, tags)
+        self.assertNotIn("selected_copper", tags)
+        ref_calls = [p for c, p in client.commands if c == "sel_ref_feat" and p["layers"] == "xytd_sel_ref_gtl"]
+        self.assertEqual(len(ref_calls), 1)
+        self.assertEqual(ref_calls[0]["f_types"], "surface")
+        self.assertEqual(ref_calls[0]["polarity"], "positive")
+        self.assertEqual(ref_calls[0]["include_syms"], "")
+        filter_sets = [p for c, p in client.commands if c == "filter_set"]
+        self.assertEqual(filter_sets, [{
+            "filter_name": "popup", "update_popup": "no", "feat_types": "surface", "polarity": "positive",
+        }])
+        self.assertEqual(client.popup_filter, {})
+
+        # 网格转铜皮：仅选中 r200 正片网格线时，同步收窄 filter_set 与 sel_ref_feat
+        client_m = CopperGenesisFake(
+            work_layer="gbl",
+            features={
+                "gbl": [
+                    {"type": "line", "symbol": "r200", "selected": True, "tag": "mesh_line"},
+                    {"type": "line", "symbol": "r100", "selected": False, "tag": "other_trace"},
+                    {"type": "pad", "symbol": "r600", "selected": False, "tag": "other_pad"},
+                ],
+            },
+        )
+        count2, attempted2, failure2 = run_mesh_action(
+            client_m, "JobX", "edit", "mesh_to_copper", ("gbl",), MODE_PARTIAL,
+            _make_request("mesh_to_copper", mode=MODE_PARTIAL, work_layer="gbl", layers=("gbl",)),
+            [], [],
+        )
+        self.assertEqual((count2, attempted2, failure2), (1, True, ""))
+        ref_calls_m = [p for c, p in client_m.commands if c == "sel_ref_feat" and p["layers"] == "xytd_sel_ref_gbl"]
+        self.assertEqual(len(ref_calls_m), 1)
+        self.assertEqual(ref_calls_m[0]["f_types"], "line")
+        self.assertEqual(ref_calls_m[0]["polarity"], "positive")
+        self.assertEqual(ref_calls_m[0]["include_syms"], "r200")
+        filter_sets_m = [p for c, p in client_m.commands if c == "filter_set"]
+        self.assertEqual(filter_sets_m, [{
+            "filter_name": "popup", "update_popup": "no", "feat_types": "line",
+            "polarity": "positive", "include_syms": "r200",
+        }])
+        self.assertEqual(client_m.popup_filter, {})
