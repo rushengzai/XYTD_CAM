@@ -413,7 +413,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
             netlist_cur_step=cur_step,
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         busy_msg = (
             f"正在网络检测（{ref_step} ↔ {cur_step}）并导出 {len(selected)} 层…"
             if netlist_check

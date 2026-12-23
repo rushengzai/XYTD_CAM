@@ -113,6 +113,7 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_confirm=self._on_install, on_cancel=self._on_cancel)
         self.finalize_window(580, min_w=500, auto_height=True)
+        self._fit_dynamic_content()
 
     def _on_browse_install(self) -> None:
         current = self.install_dir_input.text().strip() or "D:/"
@@ -265,7 +266,7 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         )
         self.uninstall_confirm_card.setVisible(False)
         self.warning_banner.setVisible(False)
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         self.progress_card.setVisible(True)
         self.progress_bar.setValue(0)
         self.progress_label.setText("正在卸载并还原…" if uninstall else "正在准备安装…")

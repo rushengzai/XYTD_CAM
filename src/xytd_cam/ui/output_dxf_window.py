@@ -292,7 +292,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
             outline_preprocess=self.opt_preprocess.is_checked(),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         self._set_busy(True, f"正在导出 {len(selected)} 个 DXF 图层…")
 
         def _on_ok(result: OutputDxfResult) -> None:

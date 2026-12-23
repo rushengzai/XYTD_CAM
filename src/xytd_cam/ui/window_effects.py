@@ -365,6 +365,8 @@ class CollapsibleReveal(QWidget):
         """展开态文本变更后同步适配最新高度。"""
         if not self._revealed:
             return
+        if not self._child.isVisible():
+            self._child.setVisible(True)
         w = self._resolve_width()
         full_h = self._calc_child_height(w)
         if full_h <= 0:

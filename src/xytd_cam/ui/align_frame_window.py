@@ -157,11 +157,18 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         if banner is not None:
             self._notice_banner = banner
             self._body_layout.addWidget(banner)
+            if self.isVisible():
+                banner.show()
 
-        self._body_layout.addWidget(self._build_summary_card())
+        summary_card = self._build_summary_card()
+        self._body_layout.addWidget(summary_card)
+        if self.isVisible():
+            summary_card.show()
         if self._base_ready:
             self._text_card = self._build_text_card()
             self._body_layout.addWidget(self._text_card)
+            if self.isVisible():
+                self._text_card.show()
 
         if self.btn_ok is not None:
             self.btn_ok.setVisible(self._base_ready)
@@ -188,7 +195,6 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
             hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height())
         target_h = min(max(hint_h, self.minimumSizeHint().height()), max_h)
         self.setMinimumHeight(target_h)
-        self.resize(cur_w, target_h)
 
     def _reload_context(self, step: Optional[str]) -> None:
         if self._busy or self._reloading:

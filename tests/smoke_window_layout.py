@@ -389,3 +389,85 @@ class _SmokeWindowLayout:
         self.assertIsNone(win._selection_bar)
         self.assertFalse(win.isHidden())
         self.assertIn("共转换 1 组", win.status_label.text())
+
+    def test_windows_keep_size_and_result_banner_after_success_and_refresh(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QApplication
+        from xytd_cam.ui.contracts import InstallResult, OutputTgzContext, OutputTgzResult
+
+        class _TgzSvc:
+            def load_context(self):
+                return OutputTgzContext("2S43710A0", "orig", "D:/CAM/2S43710A0", "2s43710a0.tgz")
+
+            def run(self, req):
+                return OutputTgzResult(
+                    ok=True, message="TGZ 导出完成", output_dir=req.output_dir,
+                    output_file="D:/CAM/2S43710A0/2s43710a0.tgz", file_size_bytes=462827,
+                )
+
+        with patch("xytd_cam.ui.export_widgets.OutputDirCard.remember_current_dir"):
+            # 1. 导出 TGZ：执行成功与二次导出不缩宽、不覆盖用户拉大尺寸、结果横幅不丢失
+            tgz = self._track(OutputTgzWindow(_TgzSvc()))
+            tgz.dir_card.path_input.setText("D:/CAM/2S43710A0")
+            tgz.show(); QApplication.processEvents()
+            init_w, init_h = tgz.width(), tgz.height()
+            tgz.btn_ok.click(); self.assertTrue(tgz.wait_for_idle()); QApplication.processEvents()
+            self.assertEqual(tgz.width(), init_w)
+            self.assertGreaterEqual(tgz.height(), init_h)
+            self.assertTrue(tgz.result_card.isVisible())
+            tgz.resize(init_w + 80, tgz.height() + 60); QApplication.processEvents()
+            big_size = (tgz.width(), tgz.height())
+            tgz.btn_ok.click(); self.assertTrue(tgz.wait_for_idle()); QApplication.processEvents()
+            self.assertEqual((tgz.width(), tgz.height()), big_size)
+            self.assertTrue(tgz.result_card.isVisible())
+
+            # 2. 导出 DRL / DXF / GBR 二次导出结果横幅仍可见
+            for factory, prep in (
+                (lambda: OutputDrlWindow(_PreviewOutputDrlService()), lambda w: w._toggle_select(w._layers[0].name)),
+                (lambda: OutputDxfWindow(_PreviewOutputDxfService()), lambda w: w._select_board_layers()),
+                (lambda: OutputGerberWindow(_PreviewOutputGerberService()), lambda w: w._select_board_layers()),
+            ):
+                win = self._track(factory()); win.show(); prep(win)
+                win.dir_card.path_input.setText("D:/CAM/OUT")
+                for _ in range(2):
+                    win.btn_ok.click(); self.assertTrue(win.wait_for_idle()); QApplication.processEvents()
+                    self.assertTrue(win.result_card.isVisible(), type(win).__name__)
+
+        # 3. 安装器与采集器：用户拉大或拉窄至最小宽时，完成后不缩高不弹宽且结果条可见
+        inst = self._track(InstallerWindow(_PreviewInstallerService()))
+        inst.show(); QApplication.processEvents()
+        inst.resize(inst.minimumWidth(), inst.height() + 60); QApplication.processEvents()
+        inst_size = (inst.width(), inst.height())
+        inst._on_finished(InstallResult(ok=True, message="完成", install_dir="D:/XYTD", genesis_dir="C:/genesis"), uninstall=False)
+        QApplication.processEvents()
+        self.assertEqual(inst.width(), inst_size[0])
+        self.assertGreaterEqual(inst.height(), inst_size[1])
+        self.assertTrue(inst.result_card.isVisible())
+
+        rec = self._track(RecorderWindow(_PreviewRecorderService()))
+        rec.show(); QApplication.processEvents()
+        rec.resize(rec.minimumWidth(), rec.height() + 80); QApplication.processEvents()
+        rec_size = (rec.width(), rec.height())
+        for _ in range(2):
+            rec._start_recording(); rec._stop_and_export(); QApplication.processEvents()
+            self.assertEqual(rec.width(), rec_size[0])
+            self.assertGreaterEqual(rec.height(), rec_size[1])
+            self.assertTrue(rec.result_card.isVisible())
+
+        # 4. 对齐模板框与封边：刷新与切换选项不塌陷也不把用户拉大的窗体缩回
+        af = self._track(AlignFrameWindow(_PreviewAlignFrameService("aligned")))
+        af.show(); QApplication.processEvents()
+        af_init_h = af.height()
+        af._reload_context(None); self.assertTrue(af.wait_for_idle()); QApplication.processEvents()
+        self.assertGreaterEqual(af.height(), af_init_h)
+        af.resize(af.width() + 60, af.height() + 60); QApplication.processEvents()
+        af_big = (af.width(), af.height())
+        af.spec_toggle.set_checked(False); af._on_option_changed(); QApplication.processEvents()
+        self.assertEqual((af.width(), af.height()), af_big)
+
+        fb = self._track(FengbianWindow(_PreviewFengbianService("2l")))
+        fb.show(); QApplication.processEvents()
+        fb.resize(fb.width() + 60, fb.height() + 60); QApplication.processEvents()
+        fb_big = (fb.width(), fb.height())
+        fb._on_refresh(); self.assertTrue(fb.wait_for_idle()); QApplication.processEvents()
+        self.assertEqual((fb.width(), fb.height()), fb_big)

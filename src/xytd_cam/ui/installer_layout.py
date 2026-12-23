@@ -256,10 +256,11 @@ class _InstallerLayout:
         return self.warning_banner
 
     def _fit_height_keep_width(self) -> None:
-        w = max(self.width(), 580)
         if self.layout() is not None:
             self.layout().activate()
-        self.resize(w, self.sizeHint().height())
+        content_height = getattr(self, "_content_height", None)
+        if content_height is not None:
+            content_height.sync(self)
 
     def _build_action_footer(self) -> QHBoxLayout:
         footer = QHBoxLayout()

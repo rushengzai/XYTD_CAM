@@ -88,15 +88,17 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_cancel=self._on_close_clicked)
         self.finalize_window(560, min_w=480, auto_height=True)
+        self._fit_dynamic_content()
 
     def _on_toggle_log_editor(self) -> None:
         self._set_log_editor_expanded(not self._log_editor_expanded)
 
     def _fit_height_keep_width(self) -> None:
-        w = max(self.width(), 560)
         if self.layout() is not None:
             self.layout().activate()
-        self.resize(w, self.sizeHint().height())
+        content_height = getattr(self, "_content_height", None)
+        if content_height is not None:
+            content_height.sync(self)
 
     def _set_log_editor_expanded(self, expanded: bool) -> None:
         self._log_editor_expanded = expanded
@@ -273,7 +275,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
                 return
             if dlg.choice != "continue":
                 return
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         try:
             self._service.start_recording(self._log_dir)
         except Exception as exc:

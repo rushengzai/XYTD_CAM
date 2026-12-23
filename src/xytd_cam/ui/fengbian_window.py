@@ -190,6 +190,8 @@ class FengbianWindow(BaseToolDialog):
                 st.setProperty("badge", "danger")
             row.addWidget(st, 0, Qt.AlignVCenter)
             self._rows_layout.addWidget(row_frame)
+            if self._layers_card.isVisible():
+                row_frame.show()
 
     def _fit_window_height(self) -> None:
         layout = self.layout()
@@ -200,7 +202,6 @@ class FengbianWindow(BaseToolDialog):
         hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height()) + 8
         target_h = min(hint_h, max_h)
         self.setMinimumHeight(target_h)
-        self.resize(self.width(), target_h)
 
     def _refresh_context_ui(self, *, resize_window: bool = True) -> None:
         self._missing = self._context.missing_layers

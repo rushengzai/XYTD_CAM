@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtWidgets import QApplication, QLayout, QPushButton, QWidget
+from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
 from xytd_cam.modules.output_drl import (
@@ -61,7 +61,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._update_filename_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(840, 600, min_w=720, min_h=500)
-        self.layout().setSizeConstraint(QLayout.SetMinimumSize)
+        self._fit_dynamic_content()
 
     def _on_refresh(self) -> None:
         if self._busy:
@@ -266,7 +266,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             angle=int(self.angle_combo.currentData() or 0),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
 
         def _on_ok(result: OutputDrlResult) -> None:

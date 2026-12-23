@@ -55,6 +55,7 @@ class OutputTgzWindow(BaseToolDialog):
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(560, min_w=520, auto_height=True)
+        self._fit_dynamic_content()
 
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
@@ -179,10 +180,7 @@ class OutputTgzWindow(BaseToolDialog):
 
     def _clear_validation(self) -> None:
         if hasattr(self, "validation_banner"):
-            was_visible = not self.validation_banner.isHidden()
             self.validation_banner.set_banner("info", "")
-            if was_visible:
-                self.adjustSize()
 
     def hide_result_banner(self) -> None:
         super().hide_result_banner()
@@ -196,7 +194,6 @@ class OutputTgzWindow(BaseToolDialog):
             self.validation_banner.set_banner("warn", "请先选择料号文件夹或 TGZ 输出目录。")
             self.dir_card.path_input.setFocus()
             shake_widget(self.dir_card.path_input)
-            self.adjustSize()
             return
         self._clear_validation()
         self.dir_card.remember_current_dir()
@@ -207,7 +204,7 @@ class OutputTgzWindow(BaseToolDialog):
             save_before_export=self.opt_save_first.is_checked(),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
-        self.result_card.setVisible(False)
+        self.hide_result_banner()
         self._set_busy(True, "正在导出 TGZ 归档…")
 
         def _on_ok(result: OutputTgzResult) -> None:
@@ -224,7 +221,6 @@ class OutputTgzWindow(BaseToolDialog):
                 f"导出成功：{result.output_file or result.output_dir}{size_text}",
                 result.output_file or result.output_dir,
             )
-            self.adjustSize()
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")
