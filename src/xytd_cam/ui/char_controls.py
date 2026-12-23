@@ -17,6 +17,7 @@ from .window_utils import apply_win10_window_chrome, bring_to_front
 _TIPS = (
     "1. 请先在 Genesis 当前工作层框选一组文字再执行",
     "2. 连续框选期间切换工作层时，后端将实时按活动工作层处理",
+    "3. 字符高度与间距均按油墨外轮廓（表面到表面）计算",
 )
 
 

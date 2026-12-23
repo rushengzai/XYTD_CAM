@@ -1,4 +1,4 @@
-"""线宽线距检查前端窗体：勾选线路层 → 跑 DFM 信号层分析 → 报最小线距/最小线宽。"""
+"""线宽线距检查前端窗体：勾选线路层与可选门禁 → 跑 DFM 信号层分析 → 报最小线宽/最小线距/最小孔环。"""
 
 from __future__ import annotations
 
@@ -6,49 +6,26 @@ import logging
 import os
 import sys
 import threading
-from dataclasses import replace
 from datetime import datetime
 from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QGridLayout,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import QTimer
+from PyQt5.QtWidgets import QApplication, QWidget
 
-from .base_dialog import (
-    BaseToolDialog,
-    CopyButton,
-    LayerSelectCard,
-    LayerSelectRow,
-    StatusBanner,
-    make_help_badge,
-)
+from .base_dialog import BaseToolDialog
 from .contracts import (
     LineCheckContext,
-    LineFinding,
     LineCheckLocateRequest,
     LineCheckLocateResult,
     LineCheckRequest,
     LineCheckResult,
-    line_check_level,
+    LineFinding,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app, shake_widget
-
 from .line_check_layout import _LAYER_TOOLTIP, _LineCheckLayout, _LineLayerRow, _RULE_TOOLTIP
 from .line_check_report import _CATEGORIES, _KINDS, _LineCheckReport
+from .tokens import module_version
+from .window_utils import ensure_qt_app, shake_widget
 
 
 __all__ = [
@@ -60,8 +37,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+
 class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
-    """线宽线距检查对话框：选层 → 检查 → 报最小值与数量。"""
+    """线宽线距检查对话框：选层与可选门禁 → 检查 → 报最小值与明细。"""
 
     def __init__(
         self,
@@ -90,8 +68,6 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self._located = False
         self._ruler_layer: str = ""
         self._ruler_target: Optional[Tuple[str, str]] = None
-        self._alert_level: str = ""
-        self._alert_text: str = ""
         self._spacing_tone: str = "normal"
         self._width_tone: str = "normal"
         self._annular_tone: str = "normal"
@@ -99,12 +75,12 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
-        self.finalize_window(1040, 768, min_w=880, min_h=500)
-        self._fit_dynamic_content(self.alert_banner, self.spacing_card, self.width_card, self.annular_card)
+        self.finalize_window(1040, 768, min_w=880, min_h=520)
+        self._fit_dynamic_content(self._limit_card, self.width_card, self.spacing_card, self.annular_card)
         self._apply_theme_styles()
         if not self._restore_progress():
+            self._sync_limit_controls()
             self._refresh_summary()
-            self._sync_context_alert()
 
     # ---------- 勾选 ----------
 
@@ -119,8 +95,6 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if row is not None:
             row.set_checked(name in self._selected)
         self._refresh_summary()
-        if self._last_result is None:
-            self._sync_context_alert()
         self._save_progress()
 
     def _select_all(self) -> None:
@@ -130,8 +104,6 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         for row in self._rows.values():
             row.set_checked(True)
         self._refresh_summary()
-        if self._last_result is None:
-            self._sync_context_alert()
         self._save_progress()
 
     def _clear_selection(self) -> None:
@@ -141,8 +113,6 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         for row in self._rows.values():
             row.set_checked(False)
         self._refresh_summary()
-        if self._last_result is None:
-            self._sync_context_alert()
         self._save_progress()
 
     def _selected_layers(self) -> Tuple[str, ...]:
@@ -176,34 +146,37 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
         threading.Thread(target=_worker, daemon=True, name="xytd-line-ruler-cleanup").start()
 
-    def _invalidate_results(self):
+    def _invalidate_results(self) -> None:
         self._release_ruler_async()
         self._cached_results_target = None
         self._located = False
         self._last_result = None
         self._last_saved_at = ""
         self._set_findings(None)
-        self._sync_context_alert()
         self.btn_copy.setEnabled(False)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setText(self._run_button_text(False))
         self.detail_label.setText("尚未检查")
         self._spacing_tone = self._width_tone = self._annular_tone = "normal"
-        for kind in ("spacing", "width", "annular"):
+        prefixes = {"width": "最小线宽", "spacing": "最小线距", "annular": "最小孔环"}
+        for kind in ("width", "spacing", "annular"):
             getattr(self, kind + "_value").setText("—")
+            getattr(self, f"_{kind}_unit").hide()
             getattr(self, kind + "_count").setText("等待检查…")
             self._set_layer_badge(getattr(self, "_" + kind + "_layer_badge"), "")
             place = getattr(self, kind + "_place")
-            place.setText("等待检查…")
+            place.setText(f"{prefixes[kind]}：等待检查…")
             place.setToolTip("")
             getattr(self, "btn_view_" + kind).setEnabled(False)
+        self._sync_limit_controls()
         self._apply_theme_styles()
 
     def _refresh_summary(self) -> None:
         if self._last_result is not None and self._last_result.layers != self._selected_layers():
             self._invalidate_results()
         total = len(self._context.layers)
-        picked = len(self._selected_layers())
+        selected = self._selected_layers()
+        picked = len(selected)
         self.count_label.setText(f"已选 {picked} / {total} 层")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not self._busy) and self._context.ready and picked > 0)
@@ -211,13 +184,26 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self._context.error_message:
             self.status_label.setText(self._context.error_message)
         elif not self._busy and self._last_result is None:
-            if picked:
-                self.status_label.setText(f"待检查 {picked} 个线路层")
-            else:
+            empty_set = {name.lower() for name in self._context.empty_layers}
+            selected_empty = tuple(name for name in selected if name.lower() in empty_set)
+            if not picked:
                 self.status_label.setText(f"请至少勾选一个线路层（共 {total} 层）")
+            elif len(selected_empty) == picked:
+                self.status_label.setText(f"所选线路层均为空层（{'、'.join(selected_empty)}），无图元可检查")
+            elif selected_empty:
+                self.status_label.setText(f"待检查 {picked} 个线路层（含空层：{'、'.join(selected_empty)}）")
+            else:
+                self.status_label.setText(f"待检查 {picked} 个线路层")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
-        self.set_busy_controls(busy, self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh)
+        self.set_busy_controls(
+            busy,
+            self._layer_card,
+            self._limit_card,
+            self.step_combo,
+            self.btn_cancel,
+            self.btn_refresh,
+        )
         if self.btn_ok is not None:
             picked = len(self._selected_layers())
             self.btn_ok.setEnabled((not busy) and self._context.ready and picked > 0)
@@ -226,7 +212,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.btn_copy.setEnabled((not busy) and self._last_result is not None)
         self._sync_ruler_button()
         result = self._last_result
-        for kind in ("spacing", "width", "annular"):
+        for kind in ("width", "spacing", "annular"):
             place = getattr(result, f"{kind}_place") if result is not None else None
             getattr(self, f"btn_view_{kind}").setEnabled((not busy) and place is not None and place.ready)
         self.status_label.setText(text or ("检查中…" if busy else ""))
@@ -259,8 +245,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             self._rebuild_layer_list()
             if restore_cache and self._restore_progress():
                 return
+            self._sync_limit_controls()
             self._refresh_summary()
-            self._sync_context_alert()
             self._save_progress()
 
         self.reload_step_context(step, "正在读取线路层…", _on_loaded)
@@ -271,12 +257,25 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         clicked = perf_counter()
         layers = self._selected_layers()
         if not layers:
-            self._set_alert("warn", "请至少勾选一个要检查的线路层。")
+            self.status_label.setText("请至少勾选一个要检查的线路层。")
             self.layer_list.setFocus()
             shake_widget(self._layer_card)
             return
+        limit_mm, valid, limit_error = self._parse_spacing_limit()
+        if not valid:
+            self._sync_limit_controls()
+            self.status_label.setText(limit_error)
+            self.spacing_limit_input.setFocus()
+            shake_widget(self._limit_card)
+            return
         step = self._current_step()
-        request = LineCheckRequest(job=self._context.job, step=step, layers=layers, check_job=True)
+        request = LineCheckRequest(
+            job=self._context.job,
+            step=step,
+            layers=layers,
+            check_job=True,
+            spacing_limit_mm=limit_mm,
+        )
         self._invalidate_results()
         self._set_busy(True, f"正在检查 {len(layers)} 个线路层…")
         service_started = service_returned = clicked
@@ -295,9 +294,14 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             logger.info(
                 "线宽线距计时 tool=%s service=%s status=%s layers=%d service_ms=%.3f "
                 "click_to_return_ms=%.3f dispatch_ms=%.3f ui_ms=%.3f total_ms=%.3f",
-                self._tool_id, type(self._service).__name__, status, len(layers),
-                (service_returned - service_started) * 1000, (received - clicked) * 1000,
-                (received - service_returned) * 1000, (updated - received) * 1000,
+                self._tool_id,
+                type(self._service).__name__,
+                status,
+                len(layers),
+                (service_returned - service_started) * 1000,
+                (received - clicked) * 1000,
+                (received - service_returned) * 1000,
+                (updated - received) * 1000,
                 (updated - clicked) * 1000,
             )
 
@@ -320,8 +324,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             )
             self._cached_results_target = (request.job, result.step or step) if has_native else None
             self._render_result(result)
+            self._sync_limit_controls()
             self._save_progress(saved_at=datetime.now().strftime("%H:%M"))
-            self.status_label.setText((result.message or "检查完成").splitlines()[0])
+            self.status_label.setText(self._build_status_summary(result))
             self.btn_copy.setEnabled(True)
             _log_timing(received, "ok")
 
@@ -336,7 +341,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.run_async(_run, on_success=_on_ok, on_error=_on_err)
 
     def _on_locate(self, kind: str, item: Optional[LineFinding] = None) -> None:
-        """点「查看」：让 Genesis 图形窗口切到该线路层并缩放到那一处，直接看到具体位置。"""
+        """点「定位」：让 Genesis 图形窗口切到该线路层并缩放到那一处，直接看到具体位置。"""
         if self._busy or self._last_result is None:
             return
         result = self._last_result
@@ -347,8 +352,10 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             "pth2c": result.pth2c_place,
         }.get(kind, result.spacing_place)
         label = {
-            "spacing": "最小线距", "width": "最小线宽",
-            "annular": "最小孔环尺寸", "pth2c": "PTH to Copper",
+            "spacing": "最小线距",
+            "width": "最小线宽",
+            "annular": "最小孔环尺寸",
+            "pth2c": "PTH to Copper",
         }.get(kind, "最小线距")
         if item:
             place, label = item.place, _KINDS[item.kind]
@@ -358,8 +365,15 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         job = (place.job or self._context.job).strip()
         step = (place.step or result.step or self._current_step()).strip()
         existing_ruler = self._ruler_layer if self._ruler_target == (job, step) else ""
-        request = LineCheckLocateRequest(kind, place, index=place.index, job=job, step=step,
-                                         ruler_layer=existing_ruler)
+        request = LineCheckLocateRequest(
+            kind,
+            place,
+            index=place.index,
+            job=job,
+            step=step,
+            ruler_layer=existing_ruler,
+            spacing_limit_mm=result.spacing_limit_mm,
+        )
         self._set_busy(True, f"正在 Genesis 线路层显示{label}位置…")
 
         def _on_ok(located: LineCheckLocateResult) -> None:
@@ -427,7 +441,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
                 if callable(clear_fn):
                     threading.Thread(
                         target=lambda: clear_fn(ruler_target[0], ruler_target[1], ruler),
-                        daemon=True, name="xytd-line-ruler-cleanup",
+                        daemon=True,
+                        name="xytd-line-ruler-cleanup",
                     ).start()
             return
         close_fn = getattr(self._service, "close_results", None)
@@ -467,6 +482,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         for row in self._rows.values():
             row._refresh()
         self.layer_list.doItemsLayout()
+        self._sync_limit_controls()
         self._refresh_summary()
 
 

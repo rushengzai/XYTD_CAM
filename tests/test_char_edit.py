@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import copy
 import unittest
-from contextlib import contextmanager
-from dataclasses import dataclass
 from itertools import combinations
-from typing import Dict, List, Optional, Tuple
+from typing import List
 from unittest.mock import patch
 
-from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules import char_edit
 from xytd_cam.modules.char_edit import (
     CharEditService,
@@ -21,12 +18,12 @@ from xytd_cam.modules.char_edit import (
     scale_for_char,
     validate_params,
 )
-from xytd_cam.ui.contracts import CharEditRequest, LayerMeta
+from xytd_cam.ui.contracts import CharEditRequest
 
 if __package__:
-    from .char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
+    from .char_edit_fake import InkGeometryCases, _make_rect_char_lines, _SimFeature, _SimGenesisClient
 else:
-    from char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
+    from char_edit_fake import InkGeometryCases, _make_rect_char_lines, _SimFeature, _SimGenesisClient
 
 
 class CharEditPureFunctionTests(unittest.TestCase):
@@ -88,13 +85,19 @@ class CharEditPureFunctionTests(unittest.TestCase):
         self.assertIsNone(validate_params(0.8, 0.12, 0.0, "y"))
         self.assertIn("高度", validate_params(0, 0.12, 0.1, "X"))
         self.assertIn("D 码", validate_params(0.8, 0, 0.1, "X"))
-        self.assertIn("不能大于", validate_params(0.1, 0.12, 0.1, "X"))
+        for height in (0.1, 0.12):
+            self.assertEqual(validate_params(height, 0.12, 0.1, "X"), "字符 D 码必须小于字符高度。")
+        self.assertIsNone(validate_params(0.121, 0.12, 0.1, "X"))
         self.assertIn("间距", validate_params(0.8, 0.12, -0.01, "X"))
         self.assertIn("方向", validate_params(0.8, 0.12, 0.1, "Z"))
 
         self.assertAlmostEqual(scale_for_char(0.8, 0.4), 2.0)
         self.assertIsNone(scale_for_char(0.8, 0.0))
         self.assertIsNone(scale_for_char(0.8, -1.0))
+
+        self.assertAlmostEqual(scale_for_char(0.8, 0.4, ink_pad=0.12), 1.7)
+        for pad in (0.8, 0.9, -0.1, float("nan"), float("inf")):
+            self.assertIsNone(scale_for_char(0.8, 0.4, pad))
 
     def test_parse_features_strips_line_numbers_and_keeps_endpoints_and_arcs(self):
         """回归缺陷 2：剥离行首图元序号，完整抽取线段起终点、弧段极值与轮廓顶点。"""
@@ -176,7 +179,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
         self.assertAlmostEqual(split_boxes[1].xmin, 0.6)
 
 
-class CharEditServiceSafetyTests(unittest.TestCase):
+class CharEditServiceSafetyTests(InkGeometryCases, unittest.TestCase):
     def test_allocate_three_names_from_one_fresh_matrix_per_batch(self):
         client = _SimGenesisClient()
         service = CharEditService(client)
@@ -217,18 +220,22 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         background = _SimFeature("L", (0, 2, 5, 2), "r100", tag="frame")
         strokes = []
         for i, height in enumerate((0.4, 1.2, 0.8)):
-            strokes.extend(_make_rect_char_lines(1 + 0.4 * i, 1, 0.3, height, tag=str(i)))
+            strokes.extend(_make_rect_char_lines(1 + 0.5 * i, 1, 0.3, height, tag=str(i)))
         client = _SimGenesisClient(broken_features=strokes, extra_unselected_features=[background])
         result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", spacing=0.0))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(client.layers["gto"][0], background)
-        for i, (left, right) in enumerate(((0.85, 1.45), (1.45, 1.65), (1.65, 1.95))):
+        for i, (left, right) in enumerate(((0.895, 1.405), (1.525, 1.695), (1.815, 2.07))):
             points = [p for f in client.layers["gto"] if f.tag == str(i) for p in f.points()]
             self.assertEqual(len(set(points)), 4)
             xs, ys = zip(*points)
             self.assertAlmostEqual(min(xs), left, places=5)
             self.assertAlmostEqual(max(xs), right, places=5)
-            self.assertAlmostEqual(max(ys) - min(ys), 0.8, places=5)
+            self.assertAlmostEqual(max(ys) - min(ys), 0.68, places=5)
+            if i:
+                self.assertAlmostEqual(min(xs) - prev_right, 0.12, places=5)
+                self.assertAlmostEqual((min(xs) - 0.06) - (prev_right + 0.06), 0.0, places=5)
+            prev_right = max(xs)
 
     def test_dense_enlargement_preserves_every_stroke_and_gap(self):
         for direction in ("X", "Y"):
@@ -246,9 +253,9 @@ class CharEditServiceSafetyTests(unittest.TestCase):
                     self.assertTrue(result.ok, result.message)
                     self.assertEqual(result.processed_chars, 3)
                     for i in range(3):
-                        left = 0.85 + (0.7 * i if direction == "X" else 0)
-                        bottom = 0.8 + (0.9 * i if direction == "Y" else 0)
-                        expected = _make_rect_char_lines(left, bottom, 0.6, 0.8)
+                        left = 0.895 + (0.73 * i if direction == "X" else 0)
+                        bottom = 0.86 + (0.9 * i if direction == "Y" else 0)
+                        expected = _make_rect_char_lines(left, bottom, 0.51, 0.68)
                         actual = [f for f in client.layers["gto"] if f.tag == str(i)]
                         self.assertEqual(len(actual), 4)
                         for old, new in zip(expected, actual):
@@ -388,7 +395,6 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         # 最终写回工作层的图元全为 r120 线段，没有任何未打散原字残留
         self.assertEqual(len(client.layers["gto"]), 12)
         self.assertTrue(all(f.kind == "L" and f.symbol == "r120" for f in client.layers["gto"]))
-        # 临时层已被彻底清理
         for temp in created:
             self.assertNotIn(temp, client.layers)
 
@@ -409,7 +415,6 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.processed_chars, 3)
 
-        # 每次 sel_transform 前必有 sel_clear_feat
         scale_indices = [i for i, (c, p) in enumerate(client.calls) if c == "sel_transform" and p.get("oper") == "scale"]
         self.assertEqual(len(scale_indices), 3)
         for idx in scale_indices:
@@ -417,15 +422,14 @@ class CharEditServiceSafetyTests(unittest.TestCase):
             self.assertIn("sel_clear_feat", window_cmds)
             self.assertIn("get_select_count", window_cmds)
 
-        # 验证最终写回工作层的 3 个字符真实几何高度与字符间距
         out_text = "\n".join(f.to_feature_line(i + 1) for i, f in enumerate(client.layers["gto"]))
         out_boxes = _char_boxes_from_features(out_text, direction="X", dot_diameter=0.12)
         self.assertEqual(len(out_boxes), 3)
         for box in out_boxes:
-            self.assertAlmostEqual(box.height, target_h, places=4, msg="任一字符不得被二次累加缩放")
-        # 字符间精确间距等于 target_spacing
-        self.assertAlmostEqual(out_boxes[1].xmin - out_boxes[0].xmax, target_spacing, places=4)
-        self.assertAlmostEqual(out_boxes[2].xmin - out_boxes[1].xmax, target_spacing, places=4)
+            self.assertAlmostEqual(box.height, target_h - 0.12, places=4)
+            self.assertAlmostEqual(box.ink_height, target_h, places=4, msg="任一字符不得被二次累加缩放")
+        self.assertAlmostEqual(out_boxes[1].ink_xmin - out_boxes[0].ink_xmax, target_spacing, places=4)
+        self.assertAlmostEqual(out_boxes[2].ink_xmin - out_boxes[1].ink_xmax, target_spacing, places=4)
 
         # 重排 sel_move 仅对单字符操作，绝不整组全选（area_type="none"）
         area_ends = self._cmds(client, "filter_area_end")
@@ -451,9 +455,10 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         out_boxes = _char_boxes_from_features(out_text, direction="Y", dot_diameter=0.12)
         self.assertEqual(len(out_boxes), 3)
         for box in out_boxes:
-            self.assertAlmostEqual(box.height, 0.8, places=4)
-        self.assertAlmostEqual(out_boxes[1].ymin - out_boxes[0].ymax, 0.25, places=4)
-        self.assertAlmostEqual(out_boxes[2].ymin - out_boxes[1].ymax, 0.25, places=4)
+            self.assertAlmostEqual(box.height, 0.68, places=4)
+            self.assertAlmostEqual(box.ink_height, 0.8, places=4)
+        self.assertAlmostEqual(out_boxes[1].ink_ymin - out_boxes[0].ink_ymax, 0.25, places=4)
+        self.assertAlmostEqual(out_boxes[2].ink_ymin - out_boxes[1].ink_ymax, 0.25, places=4)
 
     def test_delete_uses_cover_mode_and_aborts_on_zero_match(self):
         """回归缺陷 6：删除原文字必须使用 mode='cover' 并在 sel_delete 前校验命中数 > 0。"""

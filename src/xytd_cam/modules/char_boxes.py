@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 from typing import Dict, Iterable, List, Sequence, Tuple
 
@@ -20,6 +20,10 @@ class _CharBox:
     ymin: float
     ymax: float
     members: Tuple[int, ...] = ()
+    pad_left: float = 0.0
+    pad_right: float = 0.0
+    pad_bottom: float = 0.0
+    pad_top: float = 0.0
 
     @property
     def x(self) -> float:
@@ -36,6 +40,45 @@ class _CharBox:
     @property
     def height(self) -> float:
         return max(0.0, self.ymax - self.ymin)
+
+    @property
+    def ink_xmin(self) -> float:
+        return self.xmin - self.pad_left
+
+    @property
+    def ink_xmax(self) -> float:
+        return self.xmax + self.pad_right
+
+    @property
+    def ink_ymin(self) -> float:
+        return self.ymin - self.pad_bottom
+
+    @property
+    def ink_ymax(self) -> float:
+        return self.ymax + self.pad_top
+
+    @property
+    def ink_width(self) -> float:
+        return max(0.0, self.ink_xmax - self.ink_xmin)
+
+    @property
+    def ink_height(self) -> float:
+        return max(0.0, self.ink_ymax - self.ink_ymin)
+
+
+def _union_boxes(items: Sequence[_CharBox]) -> _CharBox:
+    """分别合并中心和油墨边界，轮廓与圆点混排时各侧外扩量可能不同。"""
+    xmin = min(b.xmin for b in items)
+    xmax = max(b.xmax for b in items)
+    ymin = min(b.ymin for b in items)
+    ymax = max(b.ymax for b in items)
+    return _CharBox(
+        xmin, xmax, ymin, ymax, tuple(i for b in items for i in b.members),
+        pad_left=max(0.0, xmin - min(b.ink_xmin for b in items)),
+        pad_right=max(0.0, max(b.ink_xmax for b in items) - xmax),
+        pad_bottom=max(0.0, ymin - min(b.ink_ymin for b in items)),
+        pad_top=max(0.0, max(b.ink_ymax for b in items) - ymax),
+    )
 
 
 def _point_to_segment_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
@@ -200,16 +243,7 @@ def _merge_split_strokes(boxes: List[_CharBox], direction: str) -> List[_CharBox
             grouped.setdefault(groups.find(idx), []).append(box)
         if len(grouped) == len(current):
             break
-        current = [
-            _CharBox(
-                min(item.xmin for item in items),
-                max(item.xmax for item in items),
-                min(item.ymin for item in items),
-                max(item.ymax for item in items),
-                tuple(i for item in items for i in item.members),
-            )
-            for items in grouped.values()
-        ]
+        current = [_union_boxes(items) for items in grouped.values()]
     return current
 
 
@@ -246,16 +280,12 @@ def _char_boxes_from_features(
     for idx in range(n):
         components.setdefault(groups.find(idx), []).append(idx)
 
-    boxes = [
-        _CharBox(
-            min(geoms[i].bbox[0] for i in items),
-            max(geoms[i].bbox[1] for i in items),
-            min(geoms[i].bbox[2] for i in items),
-            max(geoms[i].bbox[3] for i in items),
-            tuple(items),
-        )
-        for items in components.values()
-    ]
+    def feature_box(i: int) -> _CharBox:
+        geom = geoms[i]
+        radius = dot_diameter / 2.0 if geom.kind in ("L", "A", "P", "T", "B") else 0.0
+        return _CharBox(*geom.bbox, (i,), radius, radius, radius, radius)
+
+    boxes = [_union_boxes([feature_box(i) for i in items]) for items in components.values()]
     boxes = _merge_split_strokes(boxes, axis)
     if axis == "X":
         boxes.sort(key=lambda b: (b.xmin, b.ymin))
@@ -267,7 +297,8 @@ def _char_boxes_from_features(
 def _scale_box(box: _CharBox, ratio: float) -> _CharBox:
     half_w = box.width * ratio / 2.0
     half_h = box.height * ratio / 2.0
-    return _CharBox(box.x - half_w, box.x + half_w, box.y - half_h, box.y + half_h, box.members)
+    return replace(box, xmin=box.x - half_w, xmax=box.x + half_w,
+                   ymin=box.y - half_h, ymax=box.y + half_h)
 
 
 def _safe_select_rect(
@@ -276,31 +307,32 @@ def _safe_select_rect(
     index: int,
 ) -> Tuple[float, float, float, float]:
     """为单字符计算安全的框选矩形，避免浮点舍入漏选边界，同时绝不跨入邻居字符。"""
+    def limit(pad: float, gap: float) -> float:
+        return min(pad, max(_MIN_SELECT_PAD, gap * 0.3) if gap > 0 else 0.0)
+
     pad_left = pad_right = pad_bottom = pad_top = _DEFAULT_SELECT_PAD
     for other_idx, other in enumerate(boxes):
         if other_idx == index:
             continue
-        y_near = not (other.ymax + _DEFAULT_SELECT_PAD < box.ymin or other.ymin - _DEFAULT_SELECT_PAD > box.ymax)
-        x_near = not (other.xmax + _DEFAULT_SELECT_PAD < box.xmin or other.xmin - _DEFAULT_SELECT_PAD > box.xmax)
-        if y_near:
-            if other.xmax <= box.xmin:
-                gap = box.xmin - other.xmax
-                pad_left = min(pad_left, max(_MIN_SELECT_PAD, gap * 0.3))
-            elif other.xmin >= box.xmax:
-                gap = other.xmin - box.xmax
-                pad_right = min(pad_right, max(_MIN_SELECT_PAD, gap * 0.3))
-        if x_near:
-            if other.ymax <= box.ymin:
-                gap = box.ymin - other.ymax
-                pad_bottom = min(pad_bottom, max(_MIN_SELECT_PAD, gap * 0.3))
-            elif other.ymin >= box.ymax:
-                gap = other.ymin - box.ymax
-                pad_top = min(pad_top, max(_MIN_SELECT_PAD, gap * 0.3))
+        left = box.ink_xmin - other.ink_xmax
+        right = other.ink_xmin - box.ink_xmax
+        bottom = box.ink_ymin - other.ink_ymax
+        top = other.ink_ymin - box.ink_ymax
+        if max(bottom, top) <= _DEFAULT_SELECT_PAD:
+            if other.x < box.x:
+                pad_left = limit(pad_left, left)
+            elif other.x > box.x:
+                pad_right = limit(pad_right, right)
+        if max(left, right) <= _DEFAULT_SELECT_PAD:
+            if other.y < box.y:
+                pad_bottom = limit(pad_bottom, bottom)
+            elif other.y > box.y:
+                pad_top = limit(pad_top, top)
     return (
-        box.xmin - pad_left,
-        box.ymin - pad_bottom,
-        box.xmax + pad_right,
-        box.ymax + pad_top,
+        box.ink_xmin - pad_left,
+        box.ink_ymin - pad_bottom,
+        box.ink_xmax + pad_right,
+        box.ink_ymax + pad_top,
     )
 
 
@@ -316,21 +348,21 @@ def _plan_rearrange_moves(
     axis = direction.strip().upper()
     deltas: List[Tuple[int, float]] = []
     if axis == "X":
-        prev_edge = boxes[0].xmax
+        prev_edge = boxes[0].ink_xmax
         for idx in range(1, len(boxes)):
             cur = boxes[idx]
-            target_xmin = prev_edge + spacing
-            delta = target_xmin - cur.xmin
-            prev_edge = target_xmin + cur.width
+            target_ink_xmin = prev_edge + spacing
+            delta = target_ink_xmin - cur.ink_xmin
+            prev_edge = target_ink_xmin + cur.ink_width
             if abs(delta) >= 1e-6:
                 deltas.append((idx, delta))
     else:
-        prev_edge = boxes[0].ymax
+        prev_edge = boxes[0].ink_ymax
         for idx in range(1, len(boxes)):
             cur = boxes[idx]
-            target_ymin = prev_edge + spacing
-            delta = target_ymin - cur.ymin
-            prev_edge = target_ymin + cur.height
+            target_ink_ymin = prev_edge + spacing
+            delta = target_ink_ymin - cur.ink_ymin
+            prev_edge = target_ink_ymin + cur.ink_height
             if abs(delta) >= 1e-6:
                 deltas.append((idx, delta))
 

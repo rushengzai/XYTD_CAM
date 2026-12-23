@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.modules.char_edit import CharEditService, _char_boxes_from_features
+from xytd_cam.ui.contracts import CharEditRequest, LayerMeta
 
 
 @dataclass
@@ -26,7 +28,15 @@ class _SimFeature:
     def inside_rect(self, x1: float, y1: float, x2: float, y2: float) -> bool:
         xmin, xmax = min(x1, x2), max(x1, x2)
         ymin, ymax = min(y1, y2), max(y1, y2)
-        return all(xmin <= px <= xmax and ymin <= py <= ymax for px, py in self.points())
+        match = re.fullmatch(r"r([0-9]+)", self.symbol)
+        radius = int(match.group(1)) / 2000.0 if match else 0.0
+        # 消除十进制边界转为浮点后的舍入误差，远小于命令的 6 位小数精度。
+        eps = 1e-12
+        return all(
+            xmin - eps <= px - radius and px + radius <= xmax + eps
+            and ymin - eps <= py - radius and py + radius <= ymax + eps
+            for px, py in self.points()
+        )
 
     def to_feature_line(self, index: int) -> str:
         if self.kind == "L":
@@ -362,3 +372,62 @@ class _SimGenesisClient(GenesisClient):
         if status != "0":
             raise RuntimeError(f"Genesis 命令 {command} 失败，状态码 {status}：{answer}")
         return answer
+
+
+class InkGeometryCases:
+    """由字符编辑测试类加载的油墨轮廓与仿真用例。"""
+
+    def test_surface_and_mixed_ink_bounds(self):
+        surface = "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OS 1 1\n#OS 0 1\n#OS 0 0\n#OE\n#SE"
+        box, = _char_boxes_from_features(surface)
+        self.assertEqual((box.ink_height, box.ink_width), (1.0, 1.0))
+        self.assertEqual(box.height, box.ink_height)
+        mixed, = _char_boxes_from_features(surface + "\n#P 0.98 1 r120 P 0")
+        self.assertEqual((mixed.pad_left, mixed.pad_bottom), (0, 0))
+        self.assertAlmostEqual(mixed.pad_right, 0.04)
+        self.assertAlmostEqual(mixed.pad_top, 0.06)
+
+    def test_inside_rect_requires_entire_round_symbol(self):
+        point = _SimFeature("P", (0, 0), "r120")
+        self.assertFalse(point.inside_rect(-0.06, -0.06, 0.059, 0.06))
+        self.assertTrue(point.inside_rect(-0.06, -0.06, 0.06, 0.06))
+        self.assertTrue(_SimFeature("T", (0, 0), "standard").inside_rect(0, 0, 0, 0))
+
+    def test_dot_matrix_ink_height_and_gap_on_both_axes(self):
+        for direction in ("X", "Y"):
+            with self.subTest(direction=direction):
+                dots = [
+                    _SimFeature("P", (col * 0.1 + (i if direction == "X" else 0),
+                                      row * 0.1 + (i if direction == "Y" else 0)),
+                                "r50", broken=True, tag=str(i))
+                    for i in range(3) for col in range(3) for row in range(4)
+                ]
+                client = _SimGenesisClient(broken_features=dots)
+                result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", direction=direction))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.processed_chars, 3)
+                for i in range(3):
+                    features = [f for f in client.layers["gto"] if f.tag == str(i)]
+                    self.assertTrue(all(f.symbol == "r120" for f in features))
+                    self.assertEqual(len({f.coords for f in features}), 12)
+                    xs, ys = zip(*(f.coords for f in features))
+                    self.assertAlmostEqual(max(ys) - min(ys), 0.68, places=5)
+                    self.assertAlmostEqual(max(ys) + 0.06 - (min(ys) - 0.06), 0.8, places=5)
+                    axis = xs if direction == "X" else ys
+                    if i:
+                        self.assertAlmostEqual(min(axis) - prev_max, 0.22, places=5)
+                        self.assertAlmostEqual(min(axis) - 0.06 - (prev_max + 0.06), 0.1, places=5)
+                    prev_max = max(axis)
+
+    def test_zero_height_point_and_horizontal_line_keep_size_and_ink_gap(self):
+        features = [_SimFeature("P", (0, 0), "r50", broken=True),
+                    _SimFeature("L", (1, 0, 1.4, 0), "r50", broken=True)]
+        client = _SimGenesisClient(broken_features=features)
+        result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.processed_chars, 2)
+        self.assertFalse(any(cmd == "sel_transform" for cmd, _ in client.calls))
+        point, line = client.layers["gto"]
+        self.assertEqual(point.coords, (0, 0))
+        self.assertAlmostEqual(line.coords[2] - line.coords[0], 0.4)
+        self.assertAlmostEqual(line.coords[0] - point.coords[0] - 0.12, 0.1)

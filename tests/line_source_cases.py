@@ -136,6 +136,7 @@ class _LineSourceCases:
         self.assertNotIn("chklist_res_exp", self._names())
 
     def test_seam_advances_to_next_measure_and_preserves_index(self):
+        self.request = lc.replace(self.request, spacing_limit_mm=.040)
         self.genesis.categories["p2p"] = ("Pad to pad", 3, "1")
         self.genesis.layer_features = {"GTL": SEAM_PADS, "GBL": "", "L2": "", "drl": "", "f01": ""}
         original = self.genesis.com
@@ -412,7 +413,12 @@ class _LineSourceCases:
             return status
 
         with patch.object(self.genesis, "reply", side_effect=reply):
-            result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+            default = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+            self.assertTrue(default.ok, default.message)
+            self.assertEqual(self._names().count("chklist_res_snapshot"), 1)
+            self.assertEqual([f.place.size_mm for f in default.findings], ["0.030000000"])
+            self.genesis.commands.clear()
+            result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",), spacing_limit_mm=.040))
             self.assertEqual([(f.place.index, f.place.size_mm) for f in result.findings],
                              [(1, "0.030000000"), (2, "0.200000000")])
             self.assertEqual([args["severity"] for name, args in self.genesis.commands

@@ -70,7 +70,7 @@ class RoundedRectangleTests(unittest.TestCase):
     def _pair(self, dx, dy, angle=0):
         text = (f"#P 0 0 {self.symbol} P 0 {angle} N\n"
                 f"#P {dx/25.4:.15f} {dy/25.4:.15f} {self.symbol} P 0 {angle} N")
-        check = Inspection("j", "edit", ("gtl",))
+        check = Inspection("j", "edit", ("gtl",), spacing_limit_mm=0.040)
         check.raw["gtl"] = text
         check.boards["gtl"] = build_layer("gtl", text)
         check.calculate([])
@@ -107,7 +107,7 @@ class RoundedRectangleTests(unittest.TestCase):
                 profile = box(-3, -3, 15, 4)
                 if clipped:
                     profile = profile.difference(box(x-.001, y-.001, x+.001, y+.001))
-                check = Inspection("j", "edit", ("t",), profile=profile)
+                check = Inspection("j", "edit", ("t",), profile=profile, spacing_limit_mm=0.040)
                 check.raw["t"] = text
                 check.boards["t"] = build_layer("t", text, profile)
                 check.calculate([])

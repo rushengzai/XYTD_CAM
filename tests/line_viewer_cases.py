@@ -93,13 +93,14 @@ class _LineViewerCases:
         for units in ("inch", "mm"):
             with self.subTest(units=units), self._filtered_viewer(rows):
                 self.genesis.units = units
-                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",), spacing_limit_mm=0.040))
                 self.assertEqual(result.states, ("制程异常",), result.message)
                 self.assertEqual([(f.kind, f.place.index, f.place.size_mm) for f in result.findings],
                                  [("limit", 1, "0.000508000"), ("limit", 2, "0.010160000"),
                                   ("limit", 3, "0.030480000"), ("spacing", 4, "0.228600000")])
                 self.assertEqual(self.genesis.units, units)
-                located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[0].place))
+                self.assertEqual((result.min_spacing, result.min_spacing_count), ("0.000508000", 1))
+                located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[0].place, spacing_limit_mm=result.spacing_limit_mm))
                 self.assertIn("原生箭标", located.message)
                 self.assertEqual(self.genesis.units, units)
                 self.assertFalse(list(self.report_dir.iterdir()))
@@ -113,16 +114,17 @@ class _LineViewerCases:
             for x in (3 - .127 - gap / 2000, 3 + .127 + gap / 2000))
         rows = [f"gtl 3 {y} {gap:.2f} R 200" for y, gap in enumerate(gaps, 1)]
         with self._filtered_viewer(rows, first=27):
-            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",), spacing_limit_mm=0.040))
             self.assertEqual(result.states, ("制程异常",), result.message)
             verified = [f for f in result.findings if f.place.index]
             self.assertEqual([(f.kind, f.place.index, f.place.size_mm) for f in verified],
                              [("limit", 1, "0.000508000"), ("limit", 2, "0.010160000"),
                               ("limit", 3, "0.030480000"), ("spacing", 4, "0.050800000")])
-            self.assertEqual(result.spacing_place, verified[3].place)
+            self.assertEqual((result.min_spacing, result.min_spacing_count), ("0.000508000", 1))
+            self.assertEqual(result.spacing_place, verified[0].place)
             for i in (3, 2, 4, 1, 2):
                 p = verified[i-1].place
-                located = self.service.locate(LineCheckLocateRequest("spacing", p))
+                located = self.service.locate(LineCheckLocateRequest("spacing", p, spacing_limit_mm=result.spacing_limit_mm))
                 self.assertIn("原生箭标", located.message)
                 self.assertEqual(self.genesis.units, "inch")
                 self.assertFalse(list(self.report_dir.iterdir()))
@@ -136,11 +138,11 @@ class _LineViewerCases:
         self.genesis.layer_features = {"GTL": "#P 0 0 r8 P 0", "GBL": "#P 2 2 r8 P 0"}
         rows = ["gtl 3 5 225 Y 250", "gbl 3 1 20 R 200", "gbl 3 2 30 R 200"]
         with self._filtered_viewer(rows):
-            result = self.service.run(self.request)
+            result = self.service.run(lc.replace(self.request, spacing_limit_mm=0.040))
             self.assertEqual(result.states, ("待复核",), result.message)
             self.assertEqual([(f.place.index, f.place.layer, f.place.y) for f in result.findings],
                              [(1, "GBL", "1.0000000"), (2, "GBL", "2.0000000"), (3, "GTL", "5.0000000")])
-            located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[2].place))
+            located = self.service.locate(LineCheckLocateRequest("spacing", result.findings[2].place, spacing_limit_mm=result.spacing_limit_mm))
             self.assertIn("原生箭标", located.message)
         self.assertFalse(list(self.report_dir.iterdir()))
 
@@ -150,7 +152,7 @@ class _LineViewerCases:
         rows = ["gtl 3 1 20 R 200", "gtl 3 1 20 R 200", "gtl 3 2 50 R 200"]
         for status, reason in (("8002", "8002"), ("0", "与第 1 处")):
             with self.subTest(status=status), self._filtered_viewer(rows, first=27, next_status=status):
-                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+                result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",), spacing_limit_mm=0.040))
                 self.assertIn("检查不完整", result.states)
                 self.assertIn(reason, result.message)
                 self.assertEqual([f.place.index for f in result.findings], [1])
@@ -162,7 +164,7 @@ class _LineViewerCases:
         self.genesis.layer_features["GTL"] = "#P 0 0 r8 P 0"
         rows = [f"gtl 3 {y} 20 R 200" for y in range(1, 130)]
         with self._filtered_viewer(rows, first=27):
-            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",), spacing_limit_mm=0.040))
         self.assertIn("检查不完整", result.states)
         self.assertIn("128", result.message)
         self.assertEqual([f.place.index for f in result.findings], list(range(1, 129)))
@@ -173,7 +175,7 @@ class _LineViewerCases:
         self.genesis.layer_features["GTL"] = "#P 0 0 r8 P 0"
         rows = ["gtl 3 1 20 R 200", "gtl 3 3 225 Y 250"]
         with self._filtered_viewer(rows, all_rows=["gtl 3 2 30 R 200", rows[1]]):
-            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",)))
+            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL",), spacing_limit_mm=0.040))
         self.assertIn("检查不完整", result.states)
         self.assertIn("切换档位后红档测量与已读记录不符", result.message)
         self.assertEqual([f.place.index for f in result.findings], [1])
@@ -214,7 +216,7 @@ class _LineViewerCases:
                 ("p2c gtl 1 2 1", 2, "与第 1 处的图层、位置和尺寸重复")):
             with self.subTest(row=row), patch.object(self.genesis, "reply", side_effect=snapshot), \
                     self.assertLogs(lc.logger, "INFO") as logs:
-                result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",)))
+                result = self.service.run(LineCheckRequest("JobX", "orig", ("GTL",), spacing_limit_mm=0.040))
                 self.assertIn("检查不完整", result.states)
                 self.assertIn(f"Pad to circuit 第 {index} 处", result.message)
                 self.assertIn(reason, result.message)

@@ -115,7 +115,7 @@ class SpacingTests(unittest.TestCase):
                     rows.extend("#OS " + xy(*p) for p in upper)
                     rows.append(f"#OC {xy(end, .105)} {xy(end, .12)} Y")
                     rows.extend("#OS " + xy(*p) for p in lower)
-                    run = Inspection("j", "edit", ("gtl",))
+                    run = Inspection("j", "edit", ("gtl",), spacing_limit_mm=.040)
                     run.profile = profile
                     run._symbols["part"] = "\n".join(rows + ["#OE"])
                     run.raw["gtl"] = "#P 0 0 part P 0 0 N"
@@ -254,7 +254,8 @@ class SpacingTests(unittest.TestCase):
             dy = (target - gap.value)*math.sqrt(2)/25.4
             run.raw["gtl"] = rows.replace("1.0580315", f"{1.0580315+dy:.15f}").replace(
                 "1.1057874", f"{1.1057874+dy:.15f}")
-            values = scan(run._build("gtl"))
+            values, errors = analyze_spacing({"gtl": run._build("gtl")}, ("gtl",), {}, [], spacing_limit_mm=.040)
+            self.assertFalse(errors)
             self.assertEqual(len(values), 2)
             self.assertAlmostEqual(min(f.value for f in values), target, places=12)
 
@@ -301,7 +302,9 @@ class SpacingTests(unittest.TestCase):
     def test_distant_normal_minimum_survives_closer_limit_violation(self):
         layer = board(("P", box(0, 0, 1, 1)), ("P", box(1.001, 0, 2, 1)),
                       ("P", box(3, 0, 4, 1)))
-        self.assertEqual(sorted(round(v.value, 5) for v in scan(layer)), [.001, 1.])
+        values, errors = analyze_spacing({"gtl": layer}, ("gtl",), {}, [], spacing_limit_mm=.040)
+        self.assertFalse(errors)
+        self.assertEqual(sorted(round(v.value, 5) for v in values), [.001, 1.])
 
     def test_independent_segments_count_separately(self):
         layer = board(("L", box(0, 0, 1, .1)), ("L", box(0, .15, .4, .25)),
@@ -460,9 +463,9 @@ class SpacingSearchTests(unittest.TestCase):
         layer = board(("P", box(0, 0, 1, 1)), ("P", box(1.01, 0, 2, 1)), ("P", box(2.2, 0, 3, 1)))
         args = ({"gtl": layer}, ("gtl",), {}, [])
         with patch.object(line_spacing, "_ScanRound", side_effect=AssertionError("默认无需计数")):
-            reference = analyze_spacing(*args)
+            reference = analyze_spacing(*args, spacing_limit_mm=.040)
         rounds = []
-        self.assertEqual(analyze_spacing(*args, stats=rounds), reference)
+        self.assertEqual(analyze_spacing(*args, spacing_limit_mm=.040, stats=rounds), reference)
         self.assertEqual(sorted(round(f.value, 6) for f in reference[0]), [.01, .2])
         self.assertEqual([round(r.radius, 4) for r in rounds], [.0401, .0802, .1604, .3208])
         for r in rounds:
@@ -476,7 +479,7 @@ class SpacingSearchTests(unittest.TestCase):
         # 只容许第一轮的精算量，后续触发上限仍应保留近处的超限明细。
         capped = []
         with patch.object(line_spacing, "_MAX_CANDIDATES", rounds[0].measurements):
-            results, errors = analyze_spacing(*args, stats=capped)
+            results, errors = analyze_spacing(*args, spacing_limit_mm=.040, stats=capped)
         self.assertTrue(capped[-1].capped)
         self.assertEqual(sum(r.measurements for r in capped), rounds[0].measurements)
         self.assertEqual(errors, ["gtl 铜边候选过多，远距搜索未完成"])

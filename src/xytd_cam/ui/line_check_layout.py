@@ -2,33 +2,86 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+import math
+from typing import Optional, Tuple
+
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
-from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, StatusBanner
-from .contracts import LineCheckResult
+
+from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, repolish
+from .line_check_state import _LineCheckStateMixin
 from .tokens import MOTION, SPACING
 from .window_utils import CollapsibleReveal
 
 
 _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"
-    "主线距取异网络正常间距最小值，顶部横幅仅报异网低于 0.040 mm 等异常；同网细缝不再在横幅报错，仍可在下方明细下拉框查看定位。\n"
-    "线宽按有效走线的实际铜宽统计，不设下限。网格铜和铜面颈缩不计入主线宽。\n"
-    "最小孔环尺寸取 PTH (Comp) Annular ring 分类最小值（mm）；异网络间距表附带 PTH to Copper 异网孔到铜最小值（mm），均仅作展示与定位、不触发红灯报错。\n"
+    "「最小线宽」按有效走线的实际铜宽统计，不设下限；网格铜和铜面颈缩不计入主线宽。\n"
+    "「最小线距」显示所选层全部已确认异网络间距的最小值（包含低于门禁的数值）。\n"
+    "线距门禁默认留空不报警；填写正数（mm）并重新扫描后，下方异网络间距表将按该门禁以红字标出超限处数。\n"
+    "「最小孔环尺寸」取 PTH (Comp) Annular ring 最小值，「PTH to Copper」取异网孔到铜最小值，均仅作展示与定位。\n"
     "定位时几何线宽/线距自动在临时辅助层绘制虚拟双端标尺，可点「清除标尺」或关窗自动删除；纯 DFM 项沿用 Genesis 原生箭标。"
 )
 _LAYER_TOOLTIP = "按矩阵识别板内信号层与混合层，线宽和线距均只统计勾选层。"
+_LIMIT_TOOLTIP = (
+    "默认留空，表示不设线距门禁、不标红报警。\n"
+    "输入大于 0 且不超过 10 mm 的数值后，点击「开始扫描 / 重新扫描」，"
+    "低于该值的异网络间距将在右侧下框明细表以红字统计处数，并支持逐处定位。"
+)
+
+
+def format_limit_mm(value: float) -> str:
+    """将门禁毫米数格式化为至少 3 位小数、不截断有效精度。"""
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    whole, dot, frac = text.partition(".")
+    if not dot:
+        return f"{whole}.000"
+    return f"{whole}.{frac.ljust(3, '0')}"
+
+
+def parse_spacing_limit_text(raw: str) -> Tuple[Optional[float], bool, str]:
+    """解析线距门禁输入框文本，返回 (值或None, 是否合法, 错误文案)。"""
+    text = (raw or "").strip()
+    if not text:
+        return None, True, ""
+    try:
+        value = float(text)
+    except ValueError:
+        return None, False, "线距门禁须为有效数字（单位 mm），或留空表示不设门禁。"
+    if not math.isfinite(value) or not (0.0 < value <= 10.0):
+        return None, False, "线距门禁须为大于 0 且不超过 10 mm 的有效数值。"
+    return value, True, ""
+
+
+def same_limit(a: Optional[float], b: Optional[float]) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) <= 1e-9
 
 
 class _LineLayerRow(LayerSelectRow):
     """线路层勾选行（制程指示条 + 统一复选框 + 层名 + 空层徽标 + 参与状态）。"""
 
-    def __init__(self, name: str, checked: bool, on_click,
-                 parent: Optional[QWidget] = None, *, empty: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        checked: bool,
+        on_click,
+        parent: Optional[QWidget] = None,
+        *,
+        empty: bool = False,
+    ) -> None:
         super().__init__(parent, name, checked, on_click, "lineLayerRow")
         self.empty = empty
         row = self.layout()
@@ -50,7 +103,7 @@ class _LineLayerRow(LayerSelectRow):
         super()._refresh()
 
 
-class _LineCheckLayout:
+class _LineCheckLayout(_LineCheckStateMixin):
     # ---------- 布局 ----------
 
     def _build_layout(self) -> None:
@@ -101,14 +154,60 @@ class _LineCheckLayout:
         self.layer_list = card.layers
         self.empty_label = card.empty
         self._rebuild_layer_list()
+        card.layout().addWidget(self._build_limit_box(card))
         return card
+
+    def _build_limit_box(self, parent: QWidget) -> QFrame:
+        """左栏主卡底部的「线距门禁」同心内圆角分区（10px ruleBox，与右侧下框左右呼应）。"""
+        box = self._limit_card = QFrame(parent)
+        box.setProperty("ruleBox", True)
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setSpacing(SPACING.xs)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        title = QLabel("线距门禁", box)
+        title.setProperty("role", "sectionTitle")
+        self.limit_help_badge = make_help_badge(_LIMIT_TOOLTIP, box)
+        self.limit_state_badge = QLabel("未启用", box)
+        self.limit_state_badge.setProperty("badge", "monoNeutral")
+        top.addWidget(title)
+        top.addWidget(self.limit_help_badge, 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        top.addWidget(self.limit_state_badge, 0, Qt.AlignVCenter)
+        layout.addLayout(top)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(SPACING.xs)
+        self.spacing_limit_input = QLineEdit(box)
+        self.spacing_limit_input.setObjectName("spacingLimitInput")
+        self.spacing_limit_input.setPlaceholderText("留空不设门禁，如 0.040")
+        self.spacing_limit_input.setClearButtonEnabled(True)
+        self.spacing_limit_input.setProperty("role", "mono")
+        self.spacing_limit_input.textChanged.connect(self._on_limit_text_changed)
+        self.spacing_limit_input.returnPressed.connect(self._on_run)
+
+        unit_lbl = QLabel("mm", box)
+        unit_lbl.setProperty("role", "muted")
+        input_row.addWidget(self.spacing_limit_input, 1)
+        input_row.addWidget(unit_lbl, 0, Qt.AlignVCenter)
+        layout.addLayout(input_row)
+
+        self._limit_hint_label = QLabel("", box)
+        self._limit_hint_label.setProperty("role", "muted")
+        self._limit_hint_label.setWordWrap(True)
+        self._limit_hint_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._limit_hint_label.hide()
+        layout.addWidget(self._limit_hint_label)
+        return box
 
     def _build_result_card(self) -> QFrame:
         card = QFrame(self)
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
         top.setSpacing(6)
@@ -133,48 +232,49 @@ class _LineCheckLayout:
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
-        self.alert_banner = StatusBanner(card)
-        self.alert_label = self.alert_banner.label
-        layout.addWidget(self.alert_banner)
-
+        # 三张核心仪表卡：严格按「最小线宽 → 最小线距 → 最小孔环尺寸」排布
         stats = QHBoxLayout()
         stats.setSpacing(SPACING.sm)
-        (
-            self.spacing_card,
-            self._spacing_title,
-            self._spacing_layer_badge,
-            self.spacing_value,
-            self.spacing_count,
-            self._spacing_divider,
-            self.spacing_place,
-            self.btn_view_spacing,
-        ) = self._build_stat_card(
-            stats, card, "正常最小线距（mm）", "最小线距", "spacing", "Genesis 定位线距",
-        )
         (
             self.width_card,
             self._width_title,
             self._width_layer_badge,
             self.width_value,
+            self._width_unit,
             self.width_count,
             self._width_divider,
             self.width_place,
             self.btn_view_width,
         ) = self._build_stat_card(
-            stats, card, "最小线宽（mm）", "最小线宽", "width", "Genesis 定位线宽",
+            stats, card, "最小线宽", "最小线宽", "width", "Genesis 定位线宽",
+        )
+        (
+            self.spacing_card,
+            self._spacing_title,
+            self._spacing_layer_badge,
+            self.spacing_value,
+            self._spacing_unit,
+            self.spacing_count,
+            self._spacing_divider,
+            self.spacing_place,
+            self.btn_view_spacing,
+        ) = self._build_stat_card(
+            stats, card, "最小线距", "最小线距", "spacing", "Genesis 定位线距",
         )
         (
             self.annular_card,
             self._annular_title,
             self._annular_layer_badge,
             self.annular_value,
+            self._annular_unit,
             self.annular_count,
             self._annular_divider,
             self.annular_place,
             self.btn_view_annular,
         ) = self._build_stat_card(
-            stats, card, "最小孔环尺寸（mm）", "最小孔环", "annular", "Genesis 定位孔环",
+            stats, card, "最小孔环尺寸", "最小孔环", "annular", "Genesis 定位孔环",
         )
+        self._stats_layout = stats
         layout.addLayout(stats)
 
         scroll = QScrollArea(card)
@@ -186,19 +286,20 @@ class _LineCheckLayout:
         # setWidget 会开启背景填充。只让内容容器透出卡片底色，避免透明样式传到下拉弹窗。
         body.setAutoFillBackground(False)
         layout.addWidget(scroll, 1)
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING.sm)
+
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(SPACING.sm)
         self._results_scroll = scroll
         body.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._build_findings(body, layout)
+        self._build_findings(body, body_layout)
 
         # 可折叠原始报告摘要：默认收起，避免原始长文本挤压核心仪表卡
-        self._btn_toggle_detail = QPushButton("展开原始报告摘要 ▾", card)
+        self._btn_toggle_detail = QPushButton("展开原始报告摘要 ▾", body)
         self._btn_toggle_detail.setProperty("variant", "groupHeader")
         self._btn_toggle_detail.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn_toggle_detail.clicked.connect(self._toggle_detail)
-        layout.addWidget(self._btn_toggle_detail)
+        body_layout.addWidget(self._btn_toggle_detail)
 
         self._detail_box = QFrame(body)
         self._detail_box.setProperty("ruleBox", True)
@@ -231,8 +332,8 @@ class _LineCheckLayout:
         # 避免父容器无选择器内联样式级联覆盖 _detail_box[ruleBox="true"] 的应用级 QSS 底色
         self._detail_reveal.setStyleSheet("")
         self._detail_reveal.setAutoFillBackground(False)
-        layout.addWidget(self._detail_reveal)
-        layout.addStretch(1)
+        body_layout.addWidget(self._detail_reveal)
+        body_layout.addStretch(1)
         return card
 
     def _build_stat_card(
@@ -243,7 +344,7 @@ class _LineCheckLayout:
         place_prefix: str,
         kind: str,
         locate_text: str,
-    ) -> Tuple[QFrame, QLabel, QLabel, QLabel, QLabel, QFrame, QLabel, QPushButton]:
+    ) -> Tuple[QFrame, QLabel, QLabel, QLabel, QLabel, QLabel, QFrame, QLabel, QPushButton]:
         """构建「指标 + 来源 + 定位」三位一体同心内圆角仪表卡（10px 内圆角，零卡片套卡片）。"""
         box = QFrame(card)
         box.setObjectName("lineCheckStatCard")
@@ -260,21 +361,31 @@ class _LineCheckLayout:
         layer_badge = QLabel("—", box)
         layer_badge.setProperty("badge", "monoNeutral")
         layer_badge.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        layer_badge.setMaximumWidth(116)
+        layer_badge.setMaximumWidth(104)
         layer_badge.setToolTip("暂未命中线路层")
         header_row.addWidget(title_lbl)
         header_row.addStretch(1)
         header_row.addWidget(layer_badge, 0, Qt.AlignVCenter)
         column.addLayout(header_row)
 
-        # 2) 主数字行：大号 Consolas 数值 + 次数说明
+        # 2) 主数字行：大号 Consolas 数值 + 柔和 mm 单位 + 次数说明
         kpi_box = QVBoxLayout()
         kpi_box.setContentsMargins(0, 0, 0, 0)
         kpi_box.setSpacing(2)
+        value_row = QHBoxLayout()
+        value_row.setContentsMargins(0, 0, 0, 0)
+        value_row.setSpacing(SPACING.xs)
         value_lbl = QLabel("—", box)
+        unit_lbl = QLabel("mm", box)
+        unit_lbl.setProperty("role", "muted")
+        unit_lbl.hide()
+        value_row.addWidget(value_lbl, 0, Qt.AlignBottom)
+        value_row.addWidget(unit_lbl, 0, Qt.AlignBottom)
+        value_row.addStretch(1)
+
         count_lbl = QLabel("等待检查…", box)
         count_lbl.setWordWrap(True)
-        kpi_box.addWidget(value_lbl)
+        kpi_box.addLayout(value_row)
         kpi_box.addWidget(count_lbl)
         column.addLayout(kpi_box)
 
@@ -300,7 +411,7 @@ class _LineCheckLayout:
         column.addWidget(locate_btn)
 
         parent_layout.addWidget(box, 1)
-        return box, title_lbl, layer_badge, value_lbl, count_lbl, divider, place_lbl, locate_btn
+        return box, title_lbl, layer_badge, value_lbl, unit_lbl, count_lbl, divider, place_lbl, locate_btn
 
     def _toggle_detail(self) -> None:
         self._detail_expanded = not self._detail_expanded
@@ -321,11 +432,9 @@ class _LineCheckLayout:
     @staticmethod
     def _set_layer_badge(badge: QLabel, layer: str) -> None:
         text = (layer or "").strip()
-        badge.setText(badge.fontMetrics().elidedText(text, Qt.ElideMiddle, 112) or "—")
-        badge.setProperty("badge", "brand" if text else "monoNeutral")
+        badge.setText(badge.fontMetrics().elidedText(text, Qt.ElideMiddle, 100) or "—")
+        repolish(badge, badge="brand" if text else "monoNeutral")
         badge.setToolTip(f"命中线路层：{text}" if text else "暂未命中线路层")
-        badge.style().unpolish(badge)
-        badge.style().polish(badge)
 
     def _rebuild_layer_list(self) -> None:
         layers = self._context.layers
@@ -335,105 +444,45 @@ class _LineCheckLayout:
         self._rows = self._layer_card.populate(
             layers,
             lambda name: _LineLayerRow(
-                name, name in self._selected, self._on_toggle_layer, self.layer_list,
+                name,
+                name in self._selected,
+                self._on_toggle_layer,
+                self.layer_list,
                 empty=name.lower() in empty_set,
             ),
         )
 
-    # ---------- 同料号会话记忆 ----------
+    # ---------- 门禁输入状态 ----------
 
-    def _run_button_text(self, busy: bool = False) -> str:
-        if busy:
-            return "扫描中…"
-        return "重新扫描" if self._last_result is not None else "开始扫描"
+    def _parse_spacing_limit(self) -> Tuple[Optional[float], bool, str]:
+        return parse_spacing_limit_text(self.spacing_limit_input.text())
 
-    def _sync_progress_job(self) -> Optional[Dict[str, Any]]:
-        if self._progress is None:
-            return None
-        job = (self._context.job or "").strip()
-        if not job:
-            return None
-        saved_job = str(self._progress.get("job") or "").strip()
-        if saved_job and saved_job.casefold() != job.casefold():
-            self._progress.clear()
-        self._progress["job"] = job
-        steps = self._progress.get("steps")
-        if not isinstance(steps, dict):
-            steps = {}
-            self._progress["steps"] = steps
-        return steps
+    def _sync_limit_controls(self) -> None:
+        limit, valid, error = self._parse_spacing_limit()
+        if not valid:
+            self.limit_state_badge.setText("格式无效")
+            repolish(self.limit_state_badge, badge="danger")
+        elif limit is None:
+            self.limit_state_badge.setText("未启用")
+            repolish(self.limit_state_badge, badge="monoNeutral")
+        else:
+            self.limit_state_badge.setText(f"< {format_limit_mm(limit)} mm")
+            repolish(self.limit_state_badge, badge="brand")
 
-    def _save_progress(self, *, saved_at: Optional[str] = None) -> None:
-        if self._restoring_progress:
-            return
-        steps = self._sync_progress_job()
-        step = (self._context.step or self._current_step() or "").strip()
-        if steps is None or not step:
-            return
-        if saved_at is not None:
-            self._last_saved_at = saved_at
-        self._progress["last_step"] = step
-        result = self._last_result
-        has_ok = result is not None and result.ok
-        steps[step.casefold()] = {
-            "step": step,
-            "selected": self._selected_layers(),
-            "result": result if has_ok else None,
-            "saved_at": self._last_saved_at if has_ok else "",
-            "kind": (self._kind_combo.currentData() if self._kind_combo.count() > 0 else None) if has_ok else None,
-            "cursor": getattr(self, "_cursor", 0) if has_ok else 0,
-            "scroll": self._results_scroll.verticalScrollBar().value() if has_ok else 0,
-            "detail_expanded": self._detail_expanded if has_ok else False,
-        }
+        if not valid:
+            self._limit_hint_label.setText(error)
+            self._limit_hint_label.setProperty("role", "danger")
+            self._limit_hint_label.show()
+        elif self._last_result is not None and not same_limit(limit, self._last_result.spacing_limit_mm):
+            self._limit_hint_label.setText("门禁已调整，请点「重新扫描」按新门禁统计超限。")
+            self._limit_hint_label.setProperty("role", "secondary")
+            self._limit_hint_label.show()
+        else:
+            self._limit_hint_label.setText("")
+            self._limit_hint_label.hide()
+        self._apply_limit_hint_style()
 
-    def _restore_progress(self) -> bool:
-        steps = self._sync_progress_job()
-        step = (self._context.step or self._current_step() or "").strip()
-        if steps is None or not step:
-            return False
-        self._progress["last_step"] = step
-        entry = steps.get(step.casefold())
-        if not isinstance(entry, dict):
-            return False
-        layers = self._context.layers
-        saved_selected = entry.get("selected")
-        if isinstance(saved_selected, (tuple, list)):
-            restored = {name for name in saved_selected if name in layers}
-            self._selected = restored if (restored or not saved_selected) else set(layers)
-            self._rebuild_layer_list()
-        result = entry.get("result")
-        if not isinstance(result, LineCheckResult) or not result.ok or result.layers != self._selected_layers():
-            return False
-
-        self._restoring_progress = True
-        try:
-            self._last_result = result
-            self._last_saved_at = str(entry.get("saved_at") or "").strip()
-            self._cached_results_target = None
-            self._located = False
-            self._render_result(result)
-            saved_kind = entry.get("kind")
-            if saved_kind is not None:
-                idx = self._kind_combo.findData(saved_kind)
-                if idx >= 0:
-                    self._kind_combo.blockSignals(True)
-                    self._kind_combo.setCurrentIndex(idx)
-                    self._kind_combo.blockSignals(False)
-                    self._show_finding(0)
-            saved_cursor = int(entry.get("cursor") or 0)
-            if saved_cursor > 0:
-                group = self._groups.get(self._kind_combo.currentData(), ())
-                if group:
-                    self._show_finding(min(saved_cursor, len(group) - 1))
-            if bool(entry.get("detail_expanded", False)) != self._detail_expanded:
-                self._toggle_detail()
-            scroll = int(entry.get("scroll") or 0)
-            if scroll > 0:
-                QTimer.singleShot(0, lambda v=scroll: self._results_scroll.verticalScrollBar().setValue(v))
-            self.btn_copy.setEnabled(True)
-            self._refresh_summary()
-            stamp = f" {self._last_saved_at} " if self._last_saved_at else ""
-            self.status_label.setText(f"已恢复{stamp}的扫描结果（如已改图，请点「重新扫描」）")
-        finally:
-            self._restoring_progress = False
-        return True
+    def _on_limit_text_changed(self, _text: str = "") -> None:
+        self._sync_limit_controls()
+        if not self._restoring_progress:
+            self._save_progress()

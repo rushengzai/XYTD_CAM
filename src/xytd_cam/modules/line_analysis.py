@@ -7,6 +7,7 @@ import logging
 import math
 import re
 from time import perf_counter
+from typing import Optional
 
 from .line_geometry import (TOL, aperture, build_layer, profile_polygon,
                             symbol_outline, _pad_angle, _rows, _xy)
@@ -136,6 +137,7 @@ class Inspection:
     annular: list = field(default_factory=list)
     annular_count_capped: bool = False
     pth2c: list = field(default_factory=list)
+    spacing_limit_mm: Optional[float] = None
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -242,7 +244,7 @@ class Inspection:
                 self.errors.append(f"{name} 线宽计算失败（{exc}）")
         try:
             with timed(self.stats, "spacing"):
-                gaps, errors = analyze_spacing(self.boards, self.selected, grids, vias)
+                gaps, errors = analyze_spacing(self.boards, self.selected, grids, vias, spacing_limit_mm=self.spacing_limit_mm)
             self.findings.extend(gaps)
             self.errors.extend(errors)
         except _ERRORS as exc:
@@ -365,8 +367,7 @@ class Inspection:
         return matches
 
     def reconcile(self):
-        fine = {}
-        paired = set()
+        limit, fine, paired = self.spacing_limit_mm, {}, set()
         for native in self.dfm:
             # 快照只有中点，无图元 ID。要求同层、唯一且同位置，不能把邻近另一处合并。
             matches = [(i, f) for i, f in enumerate(self.findings)
@@ -387,7 +388,8 @@ class Inspection:
             if item.kind == "same":
                 self.findings.append(replace(native, kind="review", note="原生异网与几何同网判定冲突"))
                 continue
-            if abs(item.value - native.value) > TOL * 3 or (item.value < LIMIT) != (native.value < LIMIT):
+            if abs(item.value - native.value) > TOL * 3 or (
+                    limit is not None and (item.value < limit) != (native.value < limit)):
                 precise = self._recheck(item, fine)
                 reason = f"原生 {native.value:.7f} mm，几何 {item.value:.7f} mm"
                 if precise is None or abs(precise-item.value) > TOL * 4:
@@ -404,15 +406,15 @@ class Inspection:
             if self.network_uncertain and f.kind == "spacing" and not f.index:
                 self.findings[i] = replace(f, kind="review", note="未确认跨层网络归属")
                 continue
-            if abs(f.value - LIMIT) <= TOL * 4:
+            if limit is not None and abs(f.value - limit) <= TOL * 4:
                 location = {}
                 precise = self._recheck(f, fine, location)
                 if precise is None or abs(precise-f.value) > TOL * 4 or (
-                        1e-10 < abs(precise - LIMIT) <= TOL / 4):
+                        1e-10 < abs(precise - limit) <= TOL / 4):
                     self.findings[i] = replace(f, kind="review", note=f.note+" 临界值需复核")
                     continue
-                f = replace(f, value=LIMIT if abs(precise-LIMIT) <= 1e-10 else precise, **location)
-            if f.value < LIMIT:
+                f = replace(f, value=limit if abs(precise-limit) <= 1e-10 else precise, **location)
+            if limit is not None and f.value < limit:
                 f = replace(f, kind="limit" if f.kind == "spacing" else "same_limit")
             self.findings[i] = f
 
@@ -457,8 +459,7 @@ class Inspection:
             states.append("待复核")
         if self.errors or len(self.empty) == len(self.selected):
             states.append("检查不完整")
-        if not states:
-            states.append("检查通过")
+        states = tuple(states) or ("检查通过",)
 
         def _summarize_places(places):
             if not places:
@@ -468,7 +469,7 @@ class Inspection:
             count = sum(round(abs(float(p.size_mm) - value), 9) < 1e-8 for p in places)
             return (f"{value:.3f}" if value >= 0.001 else places[0].size_mm), count, places[0]
 
-        spacing, sc, sp = _summarize_places([f.place for f in findings if f.kind == "spacing"])
+        spacing, sc, sp = _summarize_places([f.place for f in findings if f.kind in ("spacing", "limit")])
         width, wc, wp = _summarize_places([f.place for f in findings if f.kind == "width"])
         valid = (f for f in self.annular if finite(f) and f.value > 0)
         annular, ac, ap = _summarize_places([place_of(f) for f in sorted(valid, key=order)])
@@ -476,12 +477,11 @@ class Inspection:
             ac = 0
         valid_pth2c = (f for f in self.pth2c if finite(f) and f.value > 0)
         pth2c, _, pp = _summarize_places([place_of(f) for f in sorted(valid_pth2c, key=order)])
-        final_states = tuple(states)
-        banner = " · ".join(final_states)
+        banner = " · ".join(states)
         if self.empty:
             self.notes.append("空层：" + "、".join(self.empty))
         notes = tuple(dict.fromkeys(self.errors + self.notes))
-        message = [f"{self.step}：{banner}", f"最小线宽 {width or '—'} mm，正常最小线距 {spacing or '—'} mm"]
+        message = [f"{self.step}：{banner}", f"最小线宽 {width or '—'} mm，最小线距 {spacing or '—'} mm"]
         if annular:
             message.append(f"最小孔环尺寸 {annular} mm")
         if pth2c:
@@ -495,6 +495,6 @@ class Inspection:
                                raw_text=raw, notes=notes, message="\n".join(message),
                                spacing_place=sp, width_place=wp, empty_layers=tuple(self.empty), no_trace_layers=no_trace,
                                spacing_threshold_mm=threshold, warning_banner=banner,
-                               warning_level=line_check_level(final_states), findings=tuple(findings), states=final_states,
+                               warning_level=line_check_level(states), findings=tuple(findings), states=states,
                                min_annular=annular, min_annular_count=ac, annular_place=ap,
-                               min_pth2c=pth2c, pth2c_place=pp)
+                               min_pth2c=pth2c, pth2c_place=pp, spacing_limit_mm=self.spacing_limit_mm)

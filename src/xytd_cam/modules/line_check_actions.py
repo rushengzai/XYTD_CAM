@@ -6,7 +6,7 @@ import math
 import re
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Iterator, List, Tuple
+from typing import Iterator, List, Optional, Tuple
 from uuid import uuid4
 from xytd_cam.core.chklist_utils import category_rows as _category_rows, parse_category_catalog
 from xytd_cam.modules.origin_common import live_editor, require_active
@@ -72,7 +72,7 @@ class _LineCheckActions:
             if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
                     and self._try_com("chklist_res_show", chklist=CHECKLIST, nact="1", x=0, y=0, w=0, h=0)):
                 key, screen = target
-                if self._verify_spacing_marker(place, key, screen, x, y, size_mm):
+                if self._verify_spacing_marker(place, key, screen, x, y, size_mm, request.spacing_limit_mm):
                     return f"用 DFM 原生箭标高亮{label}"
                 # 命令成功也可能停留在其他分类或层，先撤掉旧箭标再按目标坐标框选。
                 self._close_checklist_results("hide")
@@ -135,7 +135,7 @@ class _LineCheckActions:
         self._try_com("clear_highlight")
         self._try_com("sel_clear_feat")
 
-    def _run_checklist(self, check, stamp, execution: _ChecklistRun):
+    def _run_checklist(self, check, stamp, execution: _ChecklistRun, spacing_limit_mm: Optional[float] = None):
         com = self._client.checked_com
         layers, notes = check.selected, check.notes
         area = "global" if check.no_profile else "profile"
@@ -144,26 +144,26 @@ class _LineCheckActions:
             execution.opened = True
             com("chklist_erf", chklist=CHECKLIST, nact="1", erf=ERF)
             spacing_um = DEFAULT_SPACING_UM
+            if spacing_limit_mm is not None and spacing_limit_mm > 0.254:
+                spacing_um = str(min(int(EXPANDED_SPACING_UM),
+                                     max(int(DEFAULT_SPACING_UM), math.ceil(spacing_limit_mm * 1000))))
+            initial = f"{int(spacing_um) / 1000:.3f}"
             com("chklist_cupd", params=build_params(layers, spacing_um), mode="regular", nact="1", chklist=CHECKLIST)
             answer, catalog = self._run_spacing_check(stamp, area, spacing_um, check, execution)
             spacing_zero = self._spacing_counts_are_zero(catalog)
-            if spacing_zero and any(not b.copper.is_empty for name, b in check.boards.items() if name in layers):
-                self._client.vof()
-                try:
+            if spacing_zero and spacing_um != EXPANDED_SPACING_UM and any(
+                    not b.copper.is_empty for name, b in check.boards.items() if name in layers):
+                with self._vof_scope():
                     status, _ = self._client.com(
                         "chklist_cupd", params=build_params(layers, EXPANDED_SPACING_UM),
                         mode="regular", nact="1", chklist=CHECKLIST,
                     )
-                finally:
-                    try:
-                        self._client.von()
-                    except (OSError, RuntimeError, ValueError):
-                        logger.warning("复测参数更新后恢复 Genesis VON 失败", exc_info=True)
                 if status != "0":
-                    notes.append(f"自动放大至 0.508 mm 复测被 Genesis 拒绝（状态码 {status}），保留 0.254 mm 阈值结果")
+                    notes.append(f"自动放大至 0.508 mm 复测被 Genesis 拒绝（状态码 {status}），保留 {initial} mm 阈值结果")
                 else:
                     spacing_um = EXPANDED_SPACING_UM
-                    notes.append("默认 0.254 mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
+                    label = "默认" if initial == "0.254" else "初始"
+                    notes.append(f"{label} {initial} mm 阈值内无间距检出，已自动放大至 Genesis DFM 上限 0.508 mm（20 mil）复测")
                     answer, catalog = self._run_spacing_check(f"{stamp}_expanded", area, spacing_um, check, execution)
             with timed(check.stats, "snapshots"):
                 self._read_results(check, stamp, catalog)
@@ -293,6 +293,10 @@ class _LineCheckActions:
         client = self._client
         job, step = self._target_context(request.job.strip(), request.step.strip())
         layers = tuple(name.strip() for name in request.layers if name and name.strip())
+        try:
+            limit = self._spacing_limit(request.spacing_limit_mm)
+        except (TypeError, ValueError, OverflowError):
+            return LineCheckResult(False, step, layers=layers, message="线距门禁须为大于 0 且不超过 10 mm 的有效数值。")
         if not job or not step:
             return LineCheckResult(False, step, message="请提供有效的工单与 Step。")
         if not layers:
@@ -310,15 +314,12 @@ class _LineCheckActions:
                 return LineCheckResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             step = actual_step
             matrix_layers = client.list_layers(job)
-            all_layers = line_layers(matrix_layers)
-            known = set(all_layers)
+            known = set(line_layers(matrix_layers))
             unknown = [name for name in layers if name not in known]
             if unknown:
-                return LineCheckResult(
-                    False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。",
-                )
+                return LineCheckResult(False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。")
 
-            check = Inspection(job, step, layers)
+            check = Inspection(job, step, layers, spacing_limit_mm=limit)
             check.stats = stats
             for layer in layers:
                 try:
@@ -333,7 +334,7 @@ class _LineCheckActions:
                 banner = f"所选线路层均为空层（{'、'.join(layers)}），无图元可检查"
                 states = ("检查不完整",)
                 return LineCheckResult(True, step, layers, message=f"{step}：{banner}",
-                                       notes=("已跳过 Genesis DFM 检查表",), empty_layers=layers,
+                                       notes=("已跳过 Genesis DFM 检查表",), empty_layers=layers, spacing_limit_mm=limit,
                                        states=states, warning_banner=banner, warning_level=line_check_level(states))
             client.open_step(job, step)
             vias = check.read(client, matrix_layers)
@@ -344,7 +345,7 @@ class _LineCheckActions:
         execution = _ChecklistRun()
         raw = threshold = ""
         try:
-            raw, threshold = self._run_checklist(check, stamp, execution)
+            raw, threshold = self._run_checklist(check, stamp, execution, check.spacing_limit_mm)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("Genesis 检查表执行失败")
             check.errors.append(f"Genesis 检查失败：{exc}")
@@ -394,7 +395,7 @@ class _LineCheckActions:
                 if severity == "0" and key in bands:
                     known_red = {_location(f): f.index for f in check.dfm[start:]}
                 if not self._read_band(check, f"{stamp}_{order}", key, screen, selected,
-                                       severity, count, known_red):
+                                       severity, count, known_red, check.spacing_limit_mm):
                     break
                 if len(check.dfm) - start >= _MAX_MEASURES:
                     if total > _MAX_MEASURES:

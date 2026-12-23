@@ -43,8 +43,8 @@ def validate_params(
         return "字符高度必须为大于 0 的数值。"
     if not math.isfinite(dot_diameter) or dot_diameter <= 0:
         return "字符 D 码必须为大于 0 的数值。"
-    if dot_diameter > height:
-        return "字符 D 码不能大于字符高度。"
+    if dot_diameter >= height:
+        return "字符 D 码必须小于字符高度。"
     if not math.isfinite(spacing) or spacing < 0:
         return "字符间距不能为负数。"
     if (direction or "").strip().upper() not in VALID_DIRECTIONS:
@@ -52,16 +52,19 @@ def validate_params(
     return None
 
 
-def scale_for_char(target_height: float, measured_height: float) -> Optional[float]:
-    """按目标高度 / 单字符实测高度计算缩放比；实测无效时返回 None。"""
+def scale_for_char(target_height: float, measured_height: float, ink_pad: float = 0.0) -> Optional[float]:
+    """扣除不随中心坐标缩放的油墨外扩高度。"""
+    effective_target = target_height - ink_pad
     if (
         not math.isfinite(target_height)
-        or target_height <= 0
+        or not math.isfinite(ink_pad)
+        or ink_pad < 0
+        or effective_target <= 0
         or not math.isfinite(measured_height)
         or measured_height <= 1e-6
     ):
         return None
-    ratio = target_height / measured_height
+    ratio = effective_target / measured_height
     return ratio if math.isfinite(ratio) and ratio > 0 else None
 
 

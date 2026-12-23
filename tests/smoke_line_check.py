@@ -85,13 +85,13 @@ class _SmokeLineCheck:
         dlg._on_run()
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(seen, [dlg._context.layers])
-        self.assertEqual(dlg.spacing_value.text(), "0.045")
-        self.assertEqual(dlg.spacing_count.text(), "最小值出现 2 处")
+        self.assertEqual(dlg.spacing_value.text(), "0.032")
+        self.assertEqual(dlg.spacing_count.text(), "最小值出现 1 处")
         self.assertEqual(dlg.width_value.text(), "0.070")
         self.assertEqual(dlg.width_count.text(), "出现 81 处")
-        self.assertEqual(dlg.spacing_place.text(), "最小线距：Circuit to circuit · gtl")
+        self.assertEqual(dlg.spacing_place.text(), "最小线距：Pad to pad · gtl")
         self.assertEqual(dlg.width_place.text(), "最小线宽：r2.754 · gtl")
-        self.assertNotIn("7.5498", dlg.spacing_place.text(), "查看栏不显示坐标")
+        self.assertNotIn("7.1182", dlg.spacing_place.text(), "查看栏不显示坐标")
         self.assertIn("edit：GTL", dlg.detail_label.text())
         self.assertTrue(dlg.btn_copy.isEnabled())
         self.assertEqual(dlg.btn_ok.text(), "重新扫描")
@@ -146,14 +146,16 @@ class _SmokeLineCheck:
         service = _PreviewLineCheckService("orig")
         service.locate = mock.Mock(wraps=service.locate)
         dlg = self._track(LineCheckWindow(service, origin=True)).dialog
+        dlg.spacing_limit_input.setText("0.040")
         dlg._on_run()
         self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg.alert_banner.level, "danger")
-        self.assertIn("待复核", dlg.alert_label.text())
-        self.assertIn("未建立 Profile", dlg.alert_label.text())
+        self.assertFalse(hasattr(dlg, "alert_banner"))
+        self.assertIn("待复核", dlg.status_label.text())
+        self.assertEqual(dlg._limit_col_header.text(), "低于 0.040 mm")
         self.assertEqual(len(dlg._category_rows), 6)
         minimum, count, locate = dlg._category_rows["p2p"]
-        self.assertEqual((minimum.text(), count.text()), ("0.085", "2 处"))
+        self.assertEqual((minimum.text(), count.text()), ("0.032", "2 处"))
+        self.assertEqual(count.property("badge"), "danger")
         pth_min, pth_cnt, pth_loc = dlg._category_rows["pth2c"]
         self.assertEqual((pth_min.text(), pth_cnt.text()), ("0.1951", "—"))
         self.assertTrue(pth_loc.isEnabled())
@@ -164,7 +166,7 @@ class _SmokeLineCheck:
         locate.click()
         self.assertTrue(dlg.wait_for_idle())
         request = service.locate.call_args.args[0]
-        self.assertEqual((request.place.size_mm, request.index, request.step), ("0.085", 0, "orig"))
+        self.assertEqual((request.place.size_mm, request.index, request.step), ("0.032", 0, "orig"))
         dlg._next.click()
         dlg._locate_btn.click()
         self.assertTrue(dlg.wait_for_idle())
@@ -181,10 +183,10 @@ class _SmokeLineCheck:
         self.assertTrue(dlg.wait_for_idle())
         req = service.locate.call_args.args[0]
         self.assertEqual((req.kind, req.index, req.place.index), ("spacing", 0, 0))
-        from dataclasses import replace
-        dlg._render_result(replace(dlg._last_result, states=("检查不完整",),
-                                   notes=("GTL 铜面解析失败", "GBL 网络未知")))
-        self.assertIn("GTL 铜面解析失败", dlg.alert_label.text())
+        incomplete = replace(dlg._last_result, states=("检查不完整",),
+                             notes=("GTL 铜面解析失败", "GBL 网络未知"))
+        dlg._render_result(incomplete)
+        self.assertIn("GTL 铜面解析失败", dlg._build_status_summary(incomplete))
         self.assertIn("GBL 网络未知", dlg.detail_label.text())
         self.assertFalse(dlg._detail_box.isHidden())
         dlg._clear_selection()
@@ -222,11 +224,11 @@ class _SmokeLineCheck:
         win = self._track(LineCheckWindow(svc))
         dlg = win.dialog
         self.assertTrue(dlg.wait_for_idle())
-        # 打开即见空层徽标与窗体内警示横幅
+        # 打开即见空层徽标与底栏提示（无顶部横幅）
         self.assertFalse(dlg._rows["gtl"].empty_badge.isVisibleTo(dlg))
         self.assertTrue(dlg._rows["gbl"].empty_badge.isVisibleTo(dlg))
-        self.assertFalse(dlg.alert_banner.isHidden())
-        self.assertIn("gbl", dlg.alert_label.text())
+        self.assertFalse(hasattr(dlg, "alert_banner"))
+        self.assertIn("gbl", dlg.status_label.text())
 
         # 超阈值未检出线距 + 内存读出 2.500 mm 线宽
         dlg._on_run()
@@ -235,10 +237,9 @@ class _SmokeLineCheck:
         self.assertEqual(dlg.width_value.text(), "2.500")
         self.assertEqual(dlg._spacing_tone, "warn")
         self.assertEqual(dlg._width_tone, "normal")
-        self.assertFalse(dlg.alert_banner.isHidden())
-        self.assertIn("0.508 mm", dlg.alert_label.text())
+        self.assertIn("0.508 mm", dlg.status_label.text())
 
-        # 全空层检查：双指标卡转红色“空层”，横幅切 danger
+        # 全空层检查：指标卡转红色“空层”，底栏与摘要明确提示
         svc.result = LineCheckResult(
             True, "edit", ("gtl", "gbl"),
             empty_layers=("gtl", "gbl"),
@@ -251,8 +252,7 @@ class _SmokeLineCheck:
         self.assertEqual(dlg.spacing_value.text(), "空层")
         self.assertEqual(dlg.width_value.text(), "空层")
         self.assertEqual((dlg._spacing_tone, dlg._width_tone), ("danger", "danger"))
-        self.assertEqual(dlg._alert_level, "danger")
-        self.assertFalse(dlg.alert_banner.isHidden())
+        self.assertIn("空层", dlg.status_label.text())
 
         # 无直线层（Line）：线宽卡显示“无直线”琥珀态
         svc.result = LineCheckResult(

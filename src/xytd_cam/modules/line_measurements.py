@@ -32,7 +32,7 @@ PARAM_TEMPLATE = (
 )
 # 结果窗口的间距类分类（截图红框那 5 项）：内部名 → 屏幕名。
 # `chklist_report_cat` 会列出 60+ 个分类，只有这几个属于「线距」。
-# `self_spacing` 不参与五类异网快照核对。同网间距另由几何测量，仍按 LIMIT 判定超限。
+# `self_spacing` 不参与五类异网快照核对。同网间距另由几何测量，仅在设置线距门禁时判定超限。
 SPACING_CATEGORY_KEYS: Tuple[Tuple[str, str], ...] = (
     ("p2p", "Pad to pad"),
     ("p2c", "Pad to circuit"),

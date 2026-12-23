@@ -334,12 +334,12 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         win.dir_card.path_input.setText(self._tmp.name)
         self.assertTrue(win.validation_banner.isHidden())
 
-    def test_line_check_unselected_layers_reuses_alert_banner(self) -> None:
+    def test_line_check_unselected_layers_shakes_and_reports_in_status_bar(self) -> None:
         svc = Mock()
         ctx = LineCheckContext("job1", "edit", ("edit",), ("gtl", "gbl"))
         win = self._track(LineCheckWindow(svc, ctx))
         win._clear_selection()
-        self.assertTrue(win.alert_banner.isHidden())
+        self.assertFalse(hasattr(win, "alert_banner"))
 
         with patch.object(QMessageBox, "warning") as warn_box, patch(
             "xytd_cam.ui.line_check_window.shake_widget"
@@ -348,13 +348,11 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
             warn_box.assert_not_called()
             shake.assert_called_once_with(win._layer_card)
 
-        self.assertFalse(win.alert_banner.isHidden())
-        self.assertEqual(win.alert_banner.level, "warn")
-        self.assertIn("请至少勾选一个要检查的线路层。", win.alert_banner.label.text())
+        self.assertIn("请至少勾选一个要检查的线路层。", win.status_label.text())
         svc.run.assert_not_called()
 
         win._on_toggle_layer("gtl")
-        self.assertTrue(win.alert_banner.isHidden())
+        self.assertIn("待检查 1 个线路层", win.status_label.text())
 
 
 if __name__ == "__main__":

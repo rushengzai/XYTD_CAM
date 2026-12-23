@@ -12,8 +12,8 @@ from xytd_cam.ui.contracts import LayerMeta, LineCheckPlace
 from shapely.geometry import Point
 
 
-def inspection(text):
-    run = Inspection("job", "edit", ("t",))
+def inspection(text, spacing_limit_mm=None):
+    run = Inspection("job", "edit", ("t",), spacing_limit_mm=spacing_limit_mm)
     run.raw["t"] = text
     run.boards["t"] = build_layer("t", text)
     run.calculate([])
@@ -161,13 +161,38 @@ class LineAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_layer("t", surface[:-8])
 
+    def test_optional_spacing_limit_preserves_all_confirmed_minima(self):
+        for limit in (None, .050, .060):
+            with self.subTest(limit=limit):
+                run = inspection(pairs(.030), spacing_limit_mm=limit)
+                run.findings.extend([Finding("spacing", "p2p", "t", .030, 4, 5),
+                                     Finding("spacing", "p2p", "t", .080, 6, 7),
+                                     Finding("same", "l2l", "t", .010, 8, 9)])
+                report = result(run)
+                self.assertEqual(report.spacing_limit_mm, limit)
+                self.assertEqual(report.states, ("检查通过",) if limit is None else ("制程异常",))
+                self.assertEqual([f.kind for f in report.findings],
+                                 ["same", "spacing", "spacing", "spacing"] if limit is None else
+                                 ["same_limit", "limit", "limit", "spacing"])
+                self.assertEqual((report.min_spacing, report.min_spacing_count), ("0.030", 2))
+                self.assertEqual(report.spacing_place, report.findings[1].place)
+                self.assertIn("，最小线距 0.030 mm", report.message)
+
+    def test_custom_limit_above_legacy_boundary(self):
+        for limit, kind in ((.050, "spacing"), (.060, "limit")):
+            with self.subTest(limit=limit):
+                report = result(inspection(pairs(.055), spacing_limit_mm=limit))
+                self.assertEqual(report.findings[0].kind, kind)
+                self.assertEqual(report.min_spacing, "0.055")
+                self.assertEqual("制程异常" in report.states, kind == "limit")
+
     def test_lower_limit_uses_full_precision(self):
         for gap, state in [(.0396, "制程异常"), (.039999, "待复核"),
                            (.040, "检查通过"), (.0405, "检查通过")]:
             with self.subTest(gap=gap):
-                report = result(inspection(pairs(gap)))
+                report = result(inspection(pairs(gap), spacing_limit_mm=.040))
                 self.assertIn(state, report.states)
-                self.assertEqual(bool(report.min_spacing), gap >= .04)
+                self.assertEqual(bool(report.min_spacing), state != "待复核")
                 self.assertAlmostEqual(float(report.findings[0].place.size_mm), gap, places=8)
 
     def test_mesh_exits_are_independent_of_feature_segmentation(self):
@@ -180,7 +205,7 @@ class LineAnalysisTests(unittest.TestCase):
                 rows += [line(0, y, .18 if split or not y else 1.4, y) for y in (0., .09, .18)]
                 if split:
                     rows += [line(.18, y, 1.4, y) for y in (.09, .18)]
-                report = result(inspection("\n".join(rows)))
+                report = result(inspection("\n".join(rows), spacing_limit_mm=.040))
                 self.assertEqual(report.states, ("检查通过",))
                 self.assertEqual(report.warning_level, "success")
                 self.assertEqual((report.min_width_count, report.no_trace_layers), (2, ()))
@@ -191,7 +216,7 @@ class LineAnalysisTests(unittest.TestCase):
                 self.assertTrue(all(.18 < float(f.place.x) < 1.4 for f in report.findings))
 
     def test_both_network_types_and_short(self):
-        run = inspection(pairs(.1))
+        run = inspection(pairs(.1), spacing_limit_mm=.040)
         run.findings.extend([Finding("same", "l2l", "t", .02, 4, 5),
                              Finding("width", "r0.1", "t", .00254, 6, 7)])
         report = result(run)
@@ -202,17 +227,17 @@ class LineAnalysisTests(unittest.TestCase):
         self.assertIn("same_limit", {f.kind for f in report.findings})
         report = result(inspection("#P 0 0 r10 P 0 ;.net_name=A\n#P .005 0 r10 P 0 ;.net_name=B"))
         self.assertIn("short", {f.kind for f in report.findings})
-        self.assertNotIn("检查通过", report.states)
+        self.assertTrue({"制程异常", "网络短路"}.issubset(report.states))
 
     def test_matched_native_conflict_and_missed_category(self):
-        run = inspection(pairs(.038))
+        run = inspection(pairs(.038), spacing_limit_mm=.040)
         match = next(i for i in run.findings if i.kind == "spacing")
         run.dfm.append(Finding("spacing", "p2p", "t", .045, match.x, match.y, index=2))
         report = result(run)
         self.assertIn("制程异常", report.states)
         self.assertIn("复算", report.findings[0].note)
         self.assertEqual(report.findings[0].place.index, 2)
-        self.assertEqual(report.min_spacing, "")
+        self.assertEqual(report.min_spacing, "0.038")
 
     def test_pair_native_round_pad_by_exact_midpoint_and_unique_support(self):
         circles = "#P 0 0 r25.591 P 0\n#P .0161417 -.0287008 r25.591 P 0"

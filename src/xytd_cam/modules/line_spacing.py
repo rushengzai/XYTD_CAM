@@ -6,6 +6,7 @@ import warnings
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations_with_replacement
+from typing import Optional
 
 from .line_geometry import Finding, TOL, _resolution, _sweep
 
@@ -184,7 +185,7 @@ def _round_core(feature):
     return None
 
 
-def _joint_gap(center, contacts, index, profile):
+def _joint_gap(center, contacts, index, profile, spacing_limit_mm: Optional[float] = None):
     """两次测量须由同一端圆和对侧同一图元支持，并有唯一的解析最短连线。"""
     (first, a, p, q), (last, b, u, v) = contacts
     opposite = _single_owner(index, q)
@@ -199,8 +200,10 @@ def _joint_gap(center, contacts, index, profile):
     axis = LineString([center, target])
     r, s = a.width/2, opposite.width/2
     gap = axis.length - r - s
-    if (gap <= 2*TOL or min(abs(g-_LIMIT) for g in (gap, first.value, last.value)) <= 4*TOL
-            or max(abs(first.value-gap), abs(last.value-gap)) > 2*TOL):
+    if gap <= 2*TOL or max(abs(first.value-gap), abs(last.value-gap)) > 2*TOL:
+        return None
+    if spacing_limit_mm is not None and min(
+            abs(g - spacing_limit_mm) for g in (gap, first.value, last.value)) <= 4*TOL:
         return None
     # 两段都必须从公共端点严格远离对侧，排除平行等距边或真实的第二个线端。
     origin, end = axis.coords
@@ -225,7 +228,7 @@ def _joint_gap(center, contacts, index, profile):
                    p1=axis.interpolate(r).coords[0], p2=axis.interpolate(r + gap).coords[0])
 
 
-def _merge_round_joints(edge, keys, collected, index, profile):
+def _merge_round_joints(edge, keys, collected, index, profile, spacing_limit_mm: Optional[float] = None):
     """按原始端点及直径归组，不按中点距离合并相邻间距。"""
     if edge.kind == "L" and not edge.straight:
         return
@@ -248,13 +251,13 @@ def _merge_round_joints(edge, keys, collected, index, profile):
         if len(group) != 2:
             continue
         contacts = [(collected[key], line, p, q) for key, line, p, q in group]
-        gap = _joint_gap(Point(xy), contacts, index, profile)
+        gap = _joint_gap(Point(xy), contacts, index, profile, spacing_limit_mm)
         if gap is not None:
             collected[group[0][0]] = gap
             del collected[group[1][0]]
 
 
-def _scan(layer, islands, grids, findings, errors, stats=None):
+def _scan(layer, islands, grids, findings, errors, stats=None, spacing_limit_mm: Optional[float] = None):
     index = _Index((f.geom, f) for f in layer.features)
     edges = list(_edges(layer, islands, index, grids, findings))
     if not edges:
@@ -267,7 +270,7 @@ def _scan(layer, islands, grids, findings, errors, stats=None):
               if len(groups[a] | groups[b]) > 1}
     left, bottom, right, top = layer.copper.bounds
     diagonal = math.hypot(right-left, top-bottom)
-    radius = _LIMIT + 5*TOL
+    radius = max(spacing_limit_mm or 0.0, _LIMIT) + 5*TOL
     previous = -1.
     span_ends = set()
     collected = {}
@@ -317,7 +320,7 @@ def _scan(layer, islands, grids, findings, errors, stats=None):
                 continue
             points = [k for k in keys if k not in span_ends and k in collected]
             if len(points) >= 2:
-                _merge_round_joints(edges[i], points, collected, index, layer.profile)
+                _merge_round_joints(edges[i], points, collected, index, layer.profile, spacing_limit_mm)
         findings.extend(val for key, val in collected.items() if key not in span_ends)
 
     best = {}
@@ -419,7 +422,7 @@ def _scan(layer, islands, grids, findings, errors, stats=None):
                         for offset in (-result.span/2, result.span/2):
                             span_ends.add(identity(result.kind, result.x+u[0]*offset,
                                                    result.y+u[1]*offset, result.value))
-                    if result.value >= _LIMIT + 2*TOL or key == "same":
+                    if spacing_limit_mm is None or result.value >= spacing_limit_mm + 2*TOL or key == "same":
                         best[key] = min(best.get(key, math.inf), result.value)
         if radius >= diagonal or (needed.issubset(best) and ("same" in best or not same_possible)):
             finish()
@@ -479,7 +482,7 @@ def _baseline(layers, islands, selected, findings):
     return {name: [(p, alias.get(key, key)) for p, key in group] for name, group in islands.items()}
 
 
-def analyze_spacing(layers, selected, grids, vias, *, stats=None):
+def analyze_spacing(layers, selected, grids, vias, stats=None, *, spacing_limit_mm: Optional[float] = None):
     """返回选层连续间距区域及未完成原因。传入列表时追加逐层逐轮的搜索统计。"""
     findings, errors = [], []
     contacts = {name: set() for name in selected}
@@ -491,5 +494,5 @@ def analyze_spacing(layers, selected, grids, vias, *, stats=None):
             continue
         for x, y in sorted(contacts[name]):
             findings.append(Finding("review", "unknown", name, 0., x, y, note="铜岛仅单点相接，复核连接意图"))
-        _scan(layers[name], islands[name], grids.get(name, set()), findings, errors, stats)
+        _scan(layers[name], islands[name], grids.get(name, set()), findings, errors, stats, spacing_limit_mm)
     return findings, errors

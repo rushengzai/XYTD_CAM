@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 if __package__:
-    from .fakes import ChecklistFake
+    from .fakes import ChecklistFake, FakeGenesisClient
 else:
-    from fakes import ChecklistFake
+    from fakes import ChecklistFake, FakeGenesisClient
 from xytd_cam.modules import line_check as lc
 from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_geometry import build_layer
@@ -122,8 +122,8 @@ class PlaceTests(unittest.TestCase):
             True, "edit", min_annular="0.030", min_annular_count=2, annular_place=place,
             min_pth2c="0.195", pth2c_place=pth2c,
         )
-        self.assertEqual(tuple(report.__dataclass_fields__)[-5:],
-                         ("min_annular", "min_annular_count", "annular_place", "min_pth2c", "pth2c_place"))
+        self.assertEqual(tuple(report.__dataclass_fields__)[-6:],
+                         ("min_annular", "min_annular_count", "annular_place", "min_pth2c", "pth2c_place", "spacing_limit_mm"))
         payload = encode_value(report)
         self.assertEqual(decode_value(payload), report)
         for name in ("min_annular", "min_annular_count", "annular_place", "min_pth2c", "pth2c_place"):
@@ -248,7 +248,6 @@ class ParamsTests(unittest.TestCase):
 
 class HistogramTests(unittest.TestCase):
     def test_mixed_symbols_and_short_records(self):
-        from fakes import FakeGenesisClient
         client = FakeGenesisClient(info={
             "FEAT_HIST": {"gFEAT_HISTtotal": "3", "gFEAT_HISTline": "2", "gFEAT_HISTarc": "1"},
             "SYMS_HIST": {"gSYMS_HISTsymbol": ["custom", "r2.0", "r2"],
@@ -363,6 +362,27 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
     def _clear_spacing_and_width_counts(self):
         for key, screen in (*lc.SPACING_CATEGORY_KEYS, lc.WIDTH_CATEGORY_KEY):
             self.genesis.categories[key] = (screen, 0, "")
+
+    def test_invalid_spacing_limits(self):
+        for limit in (0, -.04, float("nan"), float("inf"), 10.1, True, "bad"):
+            with self.subTest(limit=limit):
+                result = self.service.run(lc.replace(self.request, spacing_limit_mm=limit))
+                self.assertFalse(result.ok)
+                self.assertEqual(result.message, "线距门禁须为大于 0 且不超过 10 mm 的有效数值。")
+        self.assertNotIn("chklist_single", self._names())
+
+    def test_custom_spacing_search_ceiling_and_retest(self):
+        self.genesis.layer_features = {"GTL": "#L 0 0 1 1 r98.43 P", "GBL": "", "L2": ""}
+        for limit, expected in ((.300, ["300", "508"]), (.8, ["508"]), (10, ["508"])):
+            with self.subTest(limit=limit):
+                self.genesis.commands.clear()
+                self._clear_spacing_and_width_counts()
+                result = self.service.run(lc.replace(self.request, spacing_limit_mm=limit))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.spacing_limit_mm, limit)
+                params = [p["params"] for name, p in self.genesis.commands if name == "chklist_cupd"]
+                self.assertEqual(params, [build_params(self.request.layers, v) for v in expected])
+                self.assertEqual(self._names().count("chklist_run"), len(expected))
 
     def test_run_never_uses_conductor_width_without_features(self):
         """无 Line 数据时不能用导体宽度冒充线宽。"""

@@ -143,7 +143,9 @@ LineCheckContext = _record("LineCheckContext",
     ("empty_layers", "Tuple[str, ...]", ()),
     ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
 )
-LineCheckRequest = _record("LineCheckRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()), ("check_job", bool, False))
+LineCheckRequest = _record("LineCheckRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()), ("check_job", bool, False),
+    ("spacing_limit_mm", "Optional[float]", None),
+)
 
 @dataclass(frozen=True)
 class LineCheckPlace:
@@ -211,10 +213,12 @@ LineCheckResult = _record("LineCheckResult",
     ("annular_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
     ("min_pth2c", str, ""),
     ("pth2c_place", LineCheckPlace, field(default_factory=LineCheckPlace)),
+    ("spacing_limit_mm", "Optional[float]", None),
 )
 LineCheckLocateRequest = _record("LineCheckLocateRequest",
     ("kind", str), ("place", LineCheckPlace, field(default_factory=LineCheckPlace)), ("index", int, 1),
     ("job", str, ""), ("step", str, ""), ("ruler_layer", str, ""),
+    ("spacing_limit_mm", "Optional[float]", None),
 )
 LineCheckLocateResult = _record("LineCheckLocateResult", ("ok", bool), _MESSAGE, ("ruler_layer", str, ""))
 

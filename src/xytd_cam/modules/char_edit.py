@@ -16,7 +16,7 @@ import logging
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -179,7 +179,10 @@ class CharEditService:
         client = self._client
         com = client.checked_com
         axis = request.direction.strip().upper()
-        ratios = [scale_for_char(request.height, box.height) or 1.0 for box in boxes]
+        ratios = [
+            scale_for_char(request.height, box.height, box.pad_bottom + box.pad_top) or 1.0
+            for box in boxes
+        ]
         ratios = [round(r, 9) if abs(r - 1.0) >= 1e-6 else 1.0 for r in ratios]
         final_sizes = [_scale_box(box, r) for box, r in zip(boxes, ratios)]
         moves = _plan_rearrange_moves(final_sizes, axis, request.spacing)
@@ -200,8 +203,10 @@ class CharEditService:
                         dx = round(delta, 6) if axis == "X" else 0
                         dy = round(delta, 6) if axis == "Y" else 0
                         com("sel_move", dx=dx, dy=dy)
-                        current[idx] = _CharBox(box.xmin + dx, box.xmax + dx,
-                                                box.ymin + dy, box.ymax + dy, box.members)
+                        current[idx] = replace(
+                            box, xmin=box.xmin + dx, xmax=box.xmax + dx,
+                            ymin=box.ymin + dy, ymax=box.ymax + dy,
+                        )
                 for idx, ratio in enumerate(ratios):
                     if ratio == 1 or (ratio > 1) != enlarging:
                         continue

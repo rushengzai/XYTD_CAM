@@ -122,6 +122,15 @@ class LineCheckService(_LineCheckActions, StepService):
             logger.exception("读取线宽线距检查上下文失败")
             return LineCheckContext(job, step_hint, error_message=str(exc))
 
+    @staticmethod
+    def _spacing_limit(value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        limit = float(value)
+        if isinstance(value, bool) or not math.isfinite(limit) or not 0 < limit <= 10:
+            raise ValueError
+        return limit
+
     def run(self, request: LineCheckRequest) -> LineCheckResult:
         """在请求指定的 Step 读取图元并执行检查表。"""
         stats = {"ok": False}
@@ -258,7 +267,7 @@ class LineCheckService(_LineCheckActions, StepService):
             logger.warning("卸载线宽线距结果失败", exc_info=True)
 
     def _verify_spacing_marker(self, place: LineCheckPlace, key: str, screen: str,
-                               x: float, y: float, size_mm: float) -> bool:
+                               x: float, y: float, size_mm: float, limit: Optional[float] = None) -> bool:
         """按当前箭标重新导出快照。快照没有序号，核对该序号应对应的测量位置和尺寸。"""
         stamp = uuid4().hex
         try:
@@ -290,7 +299,7 @@ class LineCheckService(_LineCheckActions, StepService):
                 return (native.layer.casefold() == place.layer.casefold()
                         and round(native.x, 7) == round(x, 7) and round(native.y, 7) == round(y, 7)
                         and abs(native.value - size_mm) <= 3 * TOL
-                        and (extra or (native.value < LIMIT) == (size_mm < LIMIT)))
+                        and (extra or limit is None or (native.value < limit) == (size_mm < limit)))
 
             # 红档仅有未勾选层时，孔环与孔到铜位置记录的是全档内的实际序号。
             first = self._severity_for(bands, place.index)
@@ -343,7 +352,8 @@ class LineCheckService(_LineCheckActions, StepService):
         finally:
             self._cleanup_probe_files(stamp)
 
-    def _read_band(self, check, stamp, key, screen, selected, severity, count, known_red):
+    def _read_band(self, check, stamp, key, screen, selected, severity, count, known_red,
+                   limit: Optional[float] = None):
         """读一个筛选档。返回 True 仅表示该档全部读完且仍需后续档。"""
         stats = check.stats
         directory = _resolve_probe_dir()
@@ -385,7 +395,7 @@ class LineCheckService(_LineCheckActions, StepService):
             if known_red and location in known_red:
                 continue
             check.dfm.append(native)
-            if native.value >= LIMIT:
+            if limit is None or native.value >= limit:
                 return False
             index += 1
         return True

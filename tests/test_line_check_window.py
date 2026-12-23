@@ -75,7 +75,96 @@ class LineCheckOwnershipTests(unittest.TestCase):
         dlg.close()
         self.service.close_results.assert_not_called()
 
-    def test_same_net_limit_does_not_alert_banner_but_keeps_dropdown_finding(self):
+    def test_no_top_alert_banner_and_stat_card_order(self):
+        dlg = self.run_check()
+        self.assertFalse(hasattr(dlg, "alert_banner"))
+        self.assertFalse(hasattr(dlg, "alert_label"))
+        self.assertEqual(dlg._width_title.text(), "最小线宽")
+        self.assertEqual(dlg._spacing_title.text(), "最小线距")
+        self.assertEqual(dlg._annular_title.text(), "最小孔环尺寸")
+        ordered = [dlg._stats_layout.itemAt(i).widget() for i in range(dlg._stats_layout.count())]
+        self.assertEqual(ordered, [dlg.width_card, dlg.spacing_card, dlg.annular_card])
+
+    def test_spacing_limit_default_unset_and_custom_threshold_in_table(self):
+        p_small = LineCheckPlace("p2c", "gtl", "1.0", "2.0", 1, "job", "edit", "0.036000000")
+        p_norm = LineCheckPlace("p2c", "gtl", "3.0", "4.0", 2, "job", "edit", "0.052000000")
+
+        # 1) 默认留空：不设门禁，请求传 None，下框列显示「门禁(未设)」与「—」
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.036", 1, "0.065", 5,
+            spacing_place=p_small,
+            width_place=LineCheckPlace("r2.564", "gtl", "5.0", "6.0", 0, "job", "edit", "0.065"),
+            findings=(
+                LineFinding("spacing", "p2c", p_small, "Genesis + 几何验证"),
+                LineFinding("spacing", "p2c", p_norm, "Genesis + 几何验证"),
+            ),
+            states=("检查通过",),
+            warning_banner="检查通过",
+            warning_level="success",
+            spacing_limit_mm=None,
+        )
+        dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
+        self.assertEqual(dlg.spacing_limit_input.text(), "")
+        self.assertEqual(dlg.limit_state_badge.text(), "未启用")
+        self.assertEqual(dlg._limit_col_header.text(), "门禁(未设)")
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertIsNone(self.service.run.call_args[0][0].spacing_limit_mm)
+        self.assertEqual(dlg.spacing_value.text(), "0.036")
+        minimum, count, locate = dlg._category_rows["p2c"]
+        self.assertEqual((minimum.text(), count.text()), ("0.036", "—"))
+        self.assertEqual(count.property("badge"), "")
+        self.assertTrue(locate.isEnabled())
+
+        # 2) 设置自定义门禁 0.050 mm：提示重新扫描；重扫后下框表头变为「低于 0.050 mm」，超限红字显示且最小值仍为 0.036
+        dlg.spacing_limit_input.setText("0.050")
+        self.assertEqual(dlg.spacing_limit_input.text(), "0.050")
+        self.assertEqual(dlg.limit_state_badge.text(), "< 0.050 mm")
+        self.assertFalse(dlg._limit_hint_label.isHidden())
+        self.assertIn("重新扫描", dlg._limit_hint_label.text())
+
+        self.service.run.return_value = LineCheckResult(
+            True, "edit", ("gtl",), "0.036", 1, "0.065", 5,
+            spacing_place=p_small,
+            width_place=LineCheckPlace("r2.564", "gtl", "5.0", "6.0", 0, "job", "edit", "0.065"),
+            findings=(
+                LineFinding("limit", "p2c", p_small, "Genesis + 几何验证"),
+                LineFinding("spacing", "p2c", p_norm, "Genesis + 几何验证"),
+            ),
+            states=("制程异常",),
+            warning_banner="制程异常",
+            warning_level="danger",
+            spacing_limit_mm=0.050,
+        )
+        dlg._on_run()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertAlmostEqual(self.service.run.call_args[0][0].spacing_limit_mm, 0.050, places=6)
+        self.assertEqual(dlg.spacing_value.text(), "0.036")
+        self.assertEqual(dlg._limit_col_header.text(), "低于 0.050 mm")
+        self.assertEqual((minimum.text(), count.text()), ("0.036", "1 处"))
+        self.assertEqual(count.property("badge"), "danger")
+        self.assertTrue(dlg._limit_hint_label.isHidden())
+
+        # 定位请求透传当前结果门禁
+        dlg._on_locate("spacing")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertAlmostEqual(self.service.locate.call_args[0][0].spacing_limit_mm, 0.050, places=6)
+
+        # 清空输入框恢复未启用门禁
+        dlg.spacing_limit_input.clear()
+        self.assertEqual(dlg.spacing_limit_input.text(), "")
+        self.assertEqual(dlg.limit_state_badge.text(), "未启用")
+
+        # 非法门禁阻断扫描并提示
+        self.service.run.reset_mock()
+        dlg.spacing_limit_input.setText("-0.04")
+        self.assertEqual(dlg.limit_state_badge.text(), "格式无效")
+        dlg._on_run()
+        self.service.run.assert_not_called()
+        self.assertIn("大于 0", dlg.status_label.text())
+
+    def test_same_net_limit_keeps_dropdown_finding_without_top_banner(self):
         place = LineCheckPlace("l2l", "gtl", "1.2000", "3.4000", job="job", step="edit", size_mm="0.018300000")
         self.service.run.return_value = LineCheckResult(
             True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
@@ -85,19 +174,18 @@ class LineCheckOwnershipTests(unittest.TestCase):
             states=("检查通过",),
             warning_banner="检查通过",
             warning_level="success",
+            spacing_limit_mm=0.040,
         )
         dlg = LineCheckWindow(self.service, self.ctx)
+        self.addCleanup(dlg.close)
         dlg._on_run()
         self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._alert_level, "success")
-        self.assertEqual(dlg._alert_text, "检查通过")
-        self.assertNotIn("同网提示", dlg._alert_text)
-        self.assertNotIn("低于 0.040", dlg._alert_text)
+        self.assertNotIn("同网提示", dlg.status_label.text())
+        self.assertNotIn("低于 0.040", dlg.status_label.text())
         self.assertIn("same_limit", dlg._groups)
         self.assertGreaterEqual(dlg._kind_combo.findData("same_limit"), 0)
-        dlg.close()
 
-    def test_banner_matches_backend_levels_after_rpc_and_preserves_legacy_results(self):
+    def test_status_summary_and_detail_after_rpc_roundtrip(self):
         from xytd_cam.core.rpc_codec import decode_response, encode_response
         from xytd_cam.modules.line_analysis import Inspection
         from xytd_cam.modules.line_geometry import Finding
@@ -110,7 +198,7 @@ class LineCheckOwnershipTests(unittest.TestCase):
             (("review", "same_limit"), True, "danger"),
         ):
             with self.subTest(kinds=kinds, empty=empty):
-                run = Inspection("job", "edit", ("gtl",))
+                run = Inspection("job", "edit", ("gtl",), spacing_limit_mm=0.040)
                 if empty:
                     run.empty.append("gtl")
                 run.findings.extend(Finding(kind, "l2l", "gtl", .02, 1, 2) for kind in kinds)
@@ -118,20 +206,11 @@ class LineCheckOwnershipTests(unittest.TestCase):
                 _, decoded, _, _ = decode_response(encode_response(True, report))
                 dlg._render_result(decoded)
                 self.assertEqual(decoded.warning_level, expected)
-                self.assertEqual(dlg._alert_level, expected)
-                self.assertEqual(dlg.alert_banner.level, expected)
-        for level in ("info", "success", "warn", "danger"):
-            with self.subTest(legacy=level):
-                dlg._render_result(LineCheckResult(True, "edit", ("gtl",),
-                                                   warning_banner="旧版结果", warning_level=level))
-                self.assertEqual(dlg.alert_banner.level, level)
-                self.assertEqual(dlg._alert_level, level)
-        dlg._render_result(LineCheckResult(True, "edit", ("gtl",), states=("检查不完整",)))
-        self.assertEqual(dlg.alert_banner.level, "danger")
+                self.assertEqual(dlg._limit_col_header.text(), "低于 0.040 mm")
         short = LineFinding("short", "unknown", LineCheckPlace(layer="gtl"), "自主几何")
-        dlg._render_result(LineCheckResult(True, "edit", ("gtl",), states=("待复核",), findings=(short,)))
-        self.assertEqual(dlg.alert_banner.level, "danger")
-        self.assertIn("网络短路", dlg._alert_text)
+        res = LineCheckResult(True, "edit", ("gtl",), states=("待复核",), findings=(short,))
+        dlg._render_result(res)
+        self.assertIn("网络短路", dlg._build_status_summary(res))
 
     def test_annular_card_renders_locates_copies_and_releases_native_results(self):
         annular = LineCheckPlace(
@@ -207,8 +286,8 @@ class LineCheckOwnershipTests(unittest.TestCase):
         p2 = LineCheckPlace("l2l", "gtl", "3.0", "4.0", 0, "JobA", "edit", "0.038000000")
         p3 = LineCheckPlace("c2c", "gtl", "5.0", "6.0", 1, "JobA", "edit", "0.120000000")
         self.service.run.return_value = LineCheckResult(
-            True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
-            spacing_place=p3,
+            True, "edit", ("gtl",), "0.035", 1, "0.200", 1,
+            spacing_place=p1,
             findings=(
                 LineFinding("limit", "l2l", p1, "自主几何"),
                 LineFinding("limit", "l2l", p2, "自主几何"),
@@ -217,10 +296,12 @@ class LineCheckOwnershipTests(unittest.TestCase):
             states=("制程异常",),
             warning_banner="制程异常",
             warning_level="danger",
+            spacing_limit_mm=0.040,
         )
         progress = {}
         first = LineCheckWindow(self.service, ctx, progress=progress)
         self.assertEqual(first.btn_ok.text(), "开始扫描")
+        first.spacing_limit_input.setText("0.040")
         first._on_toggle_layer("gbl")
         first._on_run()
         self.assertTrue(first.wait_for_idle())
@@ -232,11 +313,13 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.service.close_results.assert_called_once_with("JobA", "edit", clear_markers=False)
         self.service.close_results.reset_mock()
 
-        # 同料号重开：恢复上次勾选层、结果、明细定位游标和「重新扫描」按钮
+        # 同料号重开：恢复上次勾选层、门禁输入、结果、明细定位游标和「重新扫描」按钮
         reopened = LineCheckWindow(self.service, ctx, progress=progress)
         self.addCleanup(reopened.close)
         self.assertEqual(reopened._selected_layers(), ("gtl",))
-        self.assertEqual(reopened.spacing_value.text(), "0.120")
+        self.assertEqual(reopened.spacing_limit_input.text(), "0.040")
+        self.assertEqual(reopened._limit_col_header.text(), "低于 0.040 mm")
+        self.assertEqual(reopened.spacing_value.text(), "0.035")
         self.assertEqual(reopened.btn_ok.text(), "重新扫描")
         self.assertEqual(reopened._kind_combo.currentData(), "limit")
         self.assertEqual(reopened._position.text(), "2/2")
@@ -259,6 +342,7 @@ class LineCheckOwnershipTests(unittest.TestCase):
         other = LineCheckWindow(self.service, other_ctx, progress=progress)
         self.addCleanup(other.close)
         self.assertEqual(other.btn_ok.text(), "开始扫描")
+        self.assertEqual(other.spacing_limit_input.text(), "")
         self.assertEqual(other._selected_layers(), ("gtl", "gbl"))
         self.assertEqual(progress.get("job"), "JobB")
 

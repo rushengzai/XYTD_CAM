@@ -333,11 +333,15 @@ class _SmokeWindowLayout:
         for step in ("orig", "edit"):
             with self.subTest(step=step):
                 win = self._track(LineCheckWindow(_PreviewLineCheckService(step)))
+                win.spacing_limit_input.setText("0.040")
                 self._run_at_minimum_size(win)
-                self.assertTrue(win.alert_label.text())
-                self._assert_full_height(win.alert_label, win.spacing_value, win.width_value, win.annular_value,
-                                         win.spacing_place, win.width_place, win.annular_place,
-                                         win.btn_view_spacing, win.btn_view_width, win.btn_view_annular)
+                self.assertFalse(hasattr(win, "alert_banner"))
+                self._assert_full_height(
+                    win.spacing_limit_input, win._limit_col_header,
+                    win.width_value, win.spacing_value, win.annular_value,
+                    win.width_place, win.spacing_place, win.annular_place,
+                    win.btn_view_width, win.btn_view_spacing, win.btn_view_annular,
+                )
                 self.assertGreaterEqual(win._results_scroll.height(), win._results_scroll.minimumSizeHint().height())
 
     def test_copper_partial_continuous_selection_bar_flow_and_validation(self):

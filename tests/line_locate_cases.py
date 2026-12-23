@@ -107,9 +107,16 @@ class _LineLocateCases:
                 self.assertEqual(self.genesis.units, "inch")
                 self.assertEqual(list(self.report_dir.iterdir()), [])
 
-    def test_locate_spacing_rejects_marker_across_process_limit_even_within_size_tolerance(self):
+    def test_locate_without_limit_accepts_size_within_tolerance(self):
         place = lc.replace(self.place, size_mm="0.040")
         result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", place, 4),
+                                            "c2c gtl 7.5498 16.3389 39.999")
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("原生箭标", result.message)
+
+    def test_locate_spacing_rejects_marker_across_process_limit_even_within_size_tolerance(self):
+        place = lc.replace(self.place, size_mm="0.040")
+        result = self._locate_with_snapshot(LineCheckLocateRequest("spacing", place, 4, spacing_limit_mm=.040),
                                             "c2c gtl 7.5498 16.3389 39.999")
         self.assertTrue(result.ok, result.message)
         self.assertIn("局部高亮", result.message)

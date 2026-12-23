@@ -338,7 +338,8 @@ class _LineMeasurementCases:
 
     def test_run_skips_checklist_when_all_selected_layers_are_empty(self):
         self.genesis.layer_features = {"GTL": "", "GBL": "# comment\n", "L2": "#L 0 0 1 1 r100 P"}
-        result = self.service.run(self.request)
+        result = self.service.run(lc.replace(self.request, spacing_limit_mm=.060))
+        self.assertEqual(result.spacing_limit_mm, .060)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.empty_layers, self.request.layers)
         self.assertEqual((result.min_spacing, result.min_width, result.spacing_threshold_mm), ("", "", ""))

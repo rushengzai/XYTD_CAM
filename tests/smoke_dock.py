@@ -205,7 +205,7 @@ class _SmokeDock:
 
         reopened = launch(dock)
         self.assertEqual(reopened.btn_ok.text(), "重新扫描")
-        self.assertEqual(reopened.spacing_value.text(), "0.045")
+        self.assertEqual(reopened.spacing_value.text(), "0.032")
         self.assertEqual(reopened._position.text(), saved_pos)
         self.assertIn("已恢复", reopened.status_label.text())
         self.assertTrue(reopened.close())

@@ -12,6 +12,19 @@ from xytd_cam.ui import contracts as dto
 
 
 class RpcCodecTests(unittest.TestCase):
+    def test_line_check_optional_spacing_limit(self):
+        for cls, args in ((dto.LineCheckRequest, ("job", "edit")),
+                          (dto.LineCheckResult, (True,)),
+                          (dto.LineCheckLocateRequest, ("spacing",))):
+            with self.subTest(cls=cls):
+                record = cls(*args, spacing_limit_mm=.050)
+                payload = encode_value(record)
+                self.assertEqual(decode_value(payload), record)
+                del payload["fields"]["spacing_limit_mm"]
+                legacy = decode_value(payload)
+                self.assertIsNone(legacy.spacing_limit_mm)
+                self.assertEqual(decode_value(encode_value(legacy)), cls(*args))
+
     def test_lazy_hints_reused_and_checked(self):
         from xytd_cam.core import rpc_codec as codec
         from unittest.mock import patch
