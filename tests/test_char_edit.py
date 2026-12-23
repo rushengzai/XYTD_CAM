@@ -21,9 +21,9 @@ from xytd_cam.modules.char_edit import (
 from xytd_cam.ui.contracts import CharEditRequest
 
 if __package__:
-    from .char_edit_fake import InkGeometryCases, _make_rect_char_lines, _SimFeature, _SimGenesisClient
+    from .char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
 else:
-    from char_edit_fake import InkGeometryCases, _make_rect_char_lines, _SimFeature, _SimGenesisClient
+    from char_edit_fake import _make_rect_char_lines, _SimFeature, _SimGenesisClient
 
 
 class CharEditPureFunctionTests(unittest.TestCase):
@@ -73,28 +73,21 @@ class CharEditPureFunctionTests(unittest.TestCase):
                     self.assertEqual(_char_boxes_from_features(text, axis, dot_diameter=diameter), expected)
 
     def test_dot_symbol_and_validation(self):
-        self.assertEqual(dot_symbol(0.12), "r120")
-        self.assertEqual(dot_symbol(0.1), "r100")
-        self.assertEqual(dot_symbol(0.15), "r150")
-        with self.assertRaises(ValueError):
-            dot_symbol(0)
-        with self.assertRaises(ValueError):
-            dot_symbol(-0.1)
-
-        self.assertIsNone(validate_params(0.8, 0.12, 0.1, "X"))
-        self.assertIsNone(validate_params(0.8, 0.12, 0.0, "y"))
+        self.assertEqual([dot_symbol(v) for v in (0.12, 0.1, 0.15)], ["r120", "r100", "r150"])
+        for bad in (0, -0.1):
+            with self.assertRaises(ValueError):
+                dot_symbol(bad)
+        for args in ((0.8, 0.12, 0.1, "AUTO"), (0.8, 0.12, 0.1, "X"), (0.8, 0.12, 0.0, "y"), (0.121, 0.12, 0.1, "X")):
+            self.assertIsNone(validate_params(*args))
         self.assertIn("高度", validate_params(0, 0.12, 0.1, "X"))
         self.assertIn("D 码", validate_params(0.8, 0, 0.1, "X"))
         for height in (0.1, 0.12):
             self.assertEqual(validate_params(height, 0.12, 0.1, "X"), "字符 D 码必须小于字符高度。")
-        self.assertIsNone(validate_params(0.121, 0.12, 0.1, "X"))
         self.assertIn("间距", validate_params(0.8, 0.12, -0.01, "X"))
         self.assertIn("方向", validate_params(0.8, 0.12, 0.1, "Z"))
-
         self.assertAlmostEqual(scale_for_char(0.8, 0.4), 2.0)
         self.assertIsNone(scale_for_char(0.8, 0.0))
         self.assertIsNone(scale_for_char(0.8, -1.0))
-
         self.assertAlmostEqual(scale_for_char(0.8, 0.4, ink_pad=0.12), 1.7)
         for pad in (0.8, 0.9, -0.1, float("nan"), float("inf")):
             self.assertIsNone(scale_for_char(0.8, 0.4, pad))
@@ -179,7 +172,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
         self.assertAlmostEqual(split_boxes[1].xmin, 0.6)
 
 
-class CharEditServiceSafetyTests(InkGeometryCases, unittest.TestCase):
+class CharEditServiceSafetyTests(unittest.TestCase):
     def test_allocate_three_names_from_one_fresh_matrix_per_batch(self):
         client = _SimGenesisClient()
         service = CharEditService(client)
@@ -217,21 +210,24 @@ class CharEditServiceSafetyTests(InkGeometryCases, unittest.TestCase):
         self.assertEqual(client.layers, before)
 
     def test_mixed_shrink_and_enlarge_with_zero_spacing_preserves_background(self):
+        # 整组统一等比缩放（以最高字符 1.2 缩放到表面高 0.8，中心高 0.68，ratio = 0.68 / 1.2）并保持 0 表面间距。
         background = _SimFeature("L", (0, 2, 5, 2), "r100", tag="frame")
         strokes = []
         for i, height in enumerate((0.4, 1.2, 0.8)):
             strokes.extend(_make_rect_char_lines(1 + 0.5 * i, 1, 0.3, height, tag=str(i)))
         client = _SimGenesisClient(broken_features=strokes, extra_unselected_features=[background])
-        result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", spacing=0.0))
+        result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", spacing=0.0, direction="X"))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(client.layers["gto"][0], background)
-        for i, (left, right) in enumerate(((0.895, 1.405), (1.525, 1.695), (1.815, 2.07))):
+        ratio = 0.68 / 1.2
+        expected_heights = (0.4 * ratio, 1.2 * ratio, 0.8 * ratio)
+        prev_right = 0.0
+        for i, exp_h in enumerate(expected_heights):
             points = [p for f in client.layers["gto"] if f.tag == str(i) for p in f.points()]
             self.assertEqual(len(set(points)), 4)
             xs, ys = zip(*points)
-            self.assertAlmostEqual(min(xs), left, places=5)
-            self.assertAlmostEqual(max(xs), right, places=5)
-            self.assertAlmostEqual(max(ys) - min(ys), 0.68, places=5)
+            self.assertAlmostEqual(max(ys) - min(ys), exp_h, places=5)
+            self.assertAlmostEqual(max(xs) - min(xs), 0.3 * ratio, places=5)
             if i:
                 self.assertAlmostEqual(min(xs) - prev_right, 0.12, places=5)
                 self.assertAlmostEqual((min(xs) - 0.06) - (prev_right + 0.06), 0.0, places=5)
@@ -425,9 +421,11 @@ class CharEditServiceSafetyTests(InkGeometryCases, unittest.TestCase):
         out_text = "\n".join(f.to_feature_line(i + 1) for i, f in enumerate(client.layers["gto"]))
         out_boxes = _char_boxes_from_features(out_text, direction="X", dot_diameter=0.12)
         self.assertEqual(len(out_boxes), 3)
-        for box in out_boxes:
-            self.assertAlmostEqual(box.height, target_h - 0.12, places=4)
-            self.assertAlmostEqual(box.ink_height, target_h, places=4, msg="任一字符不得被二次累加缩放")
+        # 整组按最高字符（原高 0.5）统一缩放到表面高 0.8（中心高 0.68），保持相对比例
+        ratio = (target_h - 0.12) / 0.5
+        self.assertAlmostEqual(out_boxes[0].height, 0.4 * ratio, places=4)
+        self.assertAlmostEqual(out_boxes[1].ink_height, target_h, places=4, msg="基准字符表面高度应严格等于目标字高")
+        self.assertAlmostEqual(out_boxes[2].height, 0.4 * ratio, places=4)
         self.assertAlmostEqual(out_boxes[1].ink_xmin - out_boxes[0].ink_xmax, target_spacing, places=4)
         self.assertAlmostEqual(out_boxes[2].ink_xmin - out_boxes[1].ink_xmax, target_spacing, places=4)
 

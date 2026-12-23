@@ -112,7 +112,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         card_layout.addLayout(fields)
 
         self.direction_control = SegmentedControl(
-            (("X 横向", "X"), ("Y 纵向", "Y")),
+            (("自动", "AUTO"), ("X 横向", "X"), ("Y 纵向", "Y")),
             parent=card,
         )
         direction_row = QHBoxLayout()
@@ -151,7 +151,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.direction_control.changed.connect(lambda _v: self._clear_banners())
 
     def current_direction(self) -> str:
-        return str(self.direction_control.currentData() or "X").upper()
+        return str(self.direction_control.currentData() or "AUTO").upper()
 
     def _clear_banners(self, *_args) -> None:
         if self.result_card.isHidden() and self.feedback_banner.isHidden():
@@ -201,9 +201,12 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         QApplication.processEvents()
 
     def _params_summary(self) -> str:
+        direction_text = {"AUTO": "自动", "X": "X", "Y": "Y"}.get(
+            self.current_direction(), self.current_direction(),
+        )
         return (
             f"高度 {self.height_spin.value():.3f} mm · D码 {self.dot_spin.value():.3f} mm"
-            f" · 间距 {self.spacing_spin.value():.3f} mm · 方向 {self.current_direction()}"
+            f" · 间距 {self.spacing_spin.value():.3f} mm · 方向 {direction_text}"
         )
 
     def _sync_work_layer_display(self, work_layer: str) -> None:

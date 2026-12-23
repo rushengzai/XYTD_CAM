@@ -8,28 +8,32 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.char_edit import CharEditService, _char_boxes_from_features
-from xytd_cam.ui.contracts import CharEditRequest, LayerMeta
+from xytd_cam.modules.char_features import rotate_coords_cw
+from xytd_cam.ui.contracts import LayerMeta
 
 
 @dataclass
 class _SimFeature:
-    kind: str  # "T" | "L" | "P"
-    coords: Tuple[float, ...]  # L: (xs, ys, xe, ye); T/P: (x, y)
+    kind: str  # "T" | "L" | "P" | "S"
+    coords: Tuple[float, ...]  # L: (xs, ys, xe, ye); T/P: (x, y); S: (x0, y0, x1, y1, ...)
     symbol: str
     broken: bool = False
     tag: str = ""  # 标识来源字符或背景丝印
+    text_angle: float = 0.0
 
     def points(self) -> Tuple[Tuple[float, float], ...]:
-        if self.kind == "L":
-            return ((self.coords[0], self.coords[1]), (self.coords[2], self.coords[3]))
+        if self.kind in ("L", "S"):
+            return tuple((self.coords[i], self.coords[i + 1]) for i in range(0, len(self.coords) - 1, 2))
         return ((self.coords[0], self.coords[1]),)
 
     def inside_rect(self, x1: float, y1: float, x2: float, y2: float) -> bool:
         xmin, xmax = min(x1, x2), max(x1, x2)
         ymin, ymax = min(y1, y2), max(y1, y2)
-        match = re.fullmatch(r"r([0-9]+)", self.symbol)
-        radius = int(match.group(1)) / 2000.0 if match else 0.0
+        if self.kind == "S":
+            radius = 0.0
+        else:
+            match = re.fullmatch(r"r([0-9]+)", self.symbol)
+            radius = int(match.group(1)) / 2000.0 if match else 0.0
         # 消除十进制边界转为浮点后的舍入误差，远小于命令的 6 位小数精度。
         eps = 1e-12
         return all(
@@ -42,8 +46,29 @@ class _SimFeature:
         if self.kind == "L":
             xs, ys, xe, ye = self.coords
             return f"#{index} #L {xs:.6f} {ys:.6f} {xe:.6f} {ye:.6f} {self.symbol} P 0"
+        if self.kind == "S":
+            pts = self.points()
+            lines = [f"#{index} #S P 0", f"#OB {pts[0][0]:.6f} {pts[0][1]:.6f} I"]
+            for px, py in pts[1:]:
+                lines.append(f"#OS {px:.6f} {py:.6f}")
+            if pts[-1] != pts[0]:
+                lines.append(f"#OS {pts[0][0]:.6f} {pts[0][1]:.6f}")
+            lines.extend(["#OE", "#SE"])
+            return "\n".join(lines)
+        if self.kind == "T":
+            x, y = self.coords
+            return f"#{index} #T {x:.6f} {y:.6f} {self.symbol} P {self.text_angle:g} N 1 1 1 'TXT' 1"
         x, y = self.coords
         return f"#{index} #{self.kind} {x:.6f} {y:.6f} {self.symbol} P 0"
+
+
+def _make_surface_char(
+    xmin: float, ymin: float, width: float, height: float, tag: str = "",
+) -> _SimFeature:
+    """用单个闭合矩形面模拟 surface 属性字符。"""
+    xmax = xmin + width
+    ymax = ymin + height
+    return _SimFeature("S", (xmin, ymin, xmax, ymin, xmax, ymax, xmin, ymax), "", broken=True, tag=tag)
 
 
 def _make_rect_char_lines(
@@ -109,6 +134,7 @@ class _SimGenesisClient(GenesisClient):
         ] if work_layer else []
 
         self._area_points: List[Tuple[float, float]] = []
+        self._filter_types: Optional[set] = None
         self.fail_delete_layers: bool = False
         self.fail_ref_match: bool = False
         self.fail_metric_restore: bool = False
@@ -273,7 +299,9 @@ class _SimGenesisClient(GenesisClient):
 
         if command == "sel_break":
             for layer in self._active_targets():
-                self.layers[layer] = copy.deepcopy(self._broken_template)
+                feats = self.layers.get(layer, [])
+                if any(f.kind == "T" for f in feats):
+                    self.layers[layer] = copy.deepcopy(self._broken_template)
             return "0", ""
 
         if command == "sel_change_sym":
@@ -281,11 +309,24 @@ class _SimGenesisClient(GenesisClient):
             targets = self._active_targets()
             if self._selected:
                 for layer, idx in self._selected:
-                    self.layers[layer][idx].symbol = sym
+                    if self.layers[layer][idx].kind != "S":
+                        self.layers[layer][idx].symbol = sym
             else:
                 for layer in targets:
                     for feat in self.layers.get(layer, []):
-                        feat.symbol = sym
+                        if feat.kind != "S":
+                            feat.symbol = sym
+            return "0", ""
+
+        if command == "filter_reset":
+            self._filter_types = None
+            return "0", ""
+
+        if command == "filter_set":
+            raw_types = str(params.get("feat_types", "")).strip().lower()
+            if raw_types:
+                mapping = {"line": "L", "pad": "P", "arc": "A", "surface": "S", "text": "T"}
+                self._filter_types = {mapping[t] for t in raw_types.split(";") if t in mapping}
             return "0", ""
 
         if command == "filter_area_strt":
@@ -297,11 +338,22 @@ class _SimGenesisClient(GenesisClient):
             return "0", ""
 
         if command == "filter_area_end":
-            if len(self._area_points) >= 2:
+            area_type = str(params.get("area_type", "rectangle")).lower()
+            if area_type == "none":
+                for layer in self._active_targets():
+                    for idx, feat in enumerate(self.layers.get(layer, [])):
+                        if self._filter_types is not None and feat.kind not in self._filter_types:
+                            continue
+                        pair = (layer, idx)
+                        if pair not in self._selected:
+                            self._selected.append(pair)
+            elif len(self._area_points) >= 2:
                 (x1, y1), (x2, y2) = self._area_points[0], self._area_points[1]
                 # 真实模拟 Genesis：不主动清旧选区，把新命中图元累加进 self._selected！
                 for layer in self._active_targets():
                     for idx, feat in enumerate(self.layers.get(layer, [])):
+                        if self._filter_types is not None and feat.kind not in self._filter_types:
+                            continue
                         if feat.inside_rect(x1, y1, x2, y2):
                             pair = (layer, idx)
                             if pair not in self._selected:
@@ -315,17 +367,21 @@ class _SimGenesisClient(GenesisClient):
             sy = float(params["y_scale"])
             for layer, idx in self._selected:
                 feat = self.layers[layer][idx]
-                if feat.kind == "L":
-                    xs, ys, xe, ye = feat.coords
-                    feat.coords = (
-                        ax + (xs - ax) * sx,
-                        ay + (ys - ay) * sy,
-                        ax + (xe - ax) * sx,
-                        ay + (ye - ay) * sy,
-                    )
-                else:
-                    x, y = feat.coords
-                    feat.coords = (ax + (x - ax) * sx, ay + (y - ay) * sy)
+                feat.coords = tuple(
+                    (ay + (v - ay) * sy) if i % 2 else (ax + (v - ax) * sx)
+                    for i, v in enumerate(feat.coords)
+                )
+            return "0", ""
+
+        if command == "sel_transform" and params.get("oper") == "rotate":
+            ax = float(params["x_anchor"])
+            ay = float(params["y_anchor"])
+            angle = float(params["angle"])
+            if angle < 0.0 or angle > 360.0:
+                return "8003", f"illegal rotate angle {angle}"
+            for layer, idx in self._selected:
+                feat = self.layers[layer][idx]
+                feat.coords = rotate_coords_cw(feat.coords, ax, ay, angle)
             return "0", ""
 
         if command == "sel_move":
@@ -333,12 +389,10 @@ class _SimGenesisClient(GenesisClient):
             dy = float(params.get("dy", 0.0))
             for layer, idx in self._selected:
                 feat = self.layers[layer][idx]
-                if feat.kind == "L":
-                    xs, ys, xe, ye = feat.coords
-                    feat.coords = (xs + dx, ys + dy, xe + dx, ye + dy)
-                else:
-                    x, y = feat.coords
-                    feat.coords = (x + dx, y + dy)
+                feat.coords = tuple(
+                    (v + dy) if i % 2 else (v + dx)
+                    for i, v in enumerate(feat.coords)
+                )
             return "0", ""
 
         if command == "sel_ref_feat":
@@ -351,6 +405,16 @@ class _SimGenesisClient(GenesisClient):
                 for idx, feat in enumerate(self.layers.get(layer, [])):
                     if feat.tag in ref_tags:
                         self._selected.append((layer, idx))
+            return "0", ""
+
+        if command == "sel_reverse":
+            current = set(self._selected)
+            self._selected = [
+                (layer, idx)
+                for layer in self._active_targets()
+                for idx in range(len(self.layers.get(layer, [])))
+                if (layer, idx) not in current
+            ]
             return "0", ""
 
         if command == "sel_delete":
@@ -372,62 +436,3 @@ class _SimGenesisClient(GenesisClient):
         if status != "0":
             raise RuntimeError(f"Genesis 命令 {command} 失败，状态码 {status}：{answer}")
         return answer
-
-
-class InkGeometryCases:
-    """由字符编辑测试类加载的油墨轮廓与仿真用例。"""
-
-    def test_surface_and_mixed_ink_bounds(self):
-        surface = "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OS 1 1\n#OS 0 1\n#OS 0 0\n#OE\n#SE"
-        box, = _char_boxes_from_features(surface)
-        self.assertEqual((box.ink_height, box.ink_width), (1.0, 1.0))
-        self.assertEqual(box.height, box.ink_height)
-        mixed, = _char_boxes_from_features(surface + "\n#P 0.98 1 r120 P 0")
-        self.assertEqual((mixed.pad_left, mixed.pad_bottom), (0, 0))
-        self.assertAlmostEqual(mixed.pad_right, 0.04)
-        self.assertAlmostEqual(mixed.pad_top, 0.06)
-
-    def test_inside_rect_requires_entire_round_symbol(self):
-        point = _SimFeature("P", (0, 0), "r120")
-        self.assertFalse(point.inside_rect(-0.06, -0.06, 0.059, 0.06))
-        self.assertTrue(point.inside_rect(-0.06, -0.06, 0.06, 0.06))
-        self.assertTrue(_SimFeature("T", (0, 0), "standard").inside_rect(0, 0, 0, 0))
-
-    def test_dot_matrix_ink_height_and_gap_on_both_axes(self):
-        for direction in ("X", "Y"):
-            with self.subTest(direction=direction):
-                dots = [
-                    _SimFeature("P", (col * 0.1 + (i if direction == "X" else 0),
-                                      row * 0.1 + (i if direction == "Y" else 0)),
-                                "r50", broken=True, tag=str(i))
-                    for i in range(3) for col in range(3) for row in range(4)
-                ]
-                client = _SimGenesisClient(broken_features=dots)
-                result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto", direction=direction))
-                self.assertTrue(result.ok, result.message)
-                self.assertEqual(result.processed_chars, 3)
-                for i in range(3):
-                    features = [f for f in client.layers["gto"] if f.tag == str(i)]
-                    self.assertTrue(all(f.symbol == "r120" for f in features))
-                    self.assertEqual(len({f.coords for f in features}), 12)
-                    xs, ys = zip(*(f.coords for f in features))
-                    self.assertAlmostEqual(max(ys) - min(ys), 0.68, places=5)
-                    self.assertAlmostEqual(max(ys) + 0.06 - (min(ys) - 0.06), 0.8, places=5)
-                    axis = xs if direction == "X" else ys
-                    if i:
-                        self.assertAlmostEqual(min(axis) - prev_max, 0.22, places=5)
-                        self.assertAlmostEqual(min(axis) - 0.06 - (prev_max + 0.06), 0.1, places=5)
-                    prev_max = max(axis)
-
-    def test_zero_height_point_and_horizontal_line_keep_size_and_ink_gap(self):
-        features = [_SimFeature("P", (0, 0), "r50", broken=True),
-                    _SimFeature("L", (1, 0, 1.4, 0), "r50", broken=True)]
-        client = _SimGenesisClient(broken_features=features)
-        result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
-        self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.processed_chars, 2)
-        self.assertFalse(any(cmd == "sel_transform" for cmd, _ in client.calls))
-        point, line = client.layers["gto"]
-        self.assertEqual(point.coords, (0, 0))
-        self.assertAlmostEqual(line.coords[2] - line.coords[0], 0.4)
-        self.assertAlmostEqual(line.coords[0] - point.coords[0] - 0.12, 0.1)

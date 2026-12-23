@@ -80,7 +80,7 @@ ui = (
     'copper_script_window', 'char_edit_window',
 )
 modules = (
-    'char_boxes', 'char_features', 'installer_bindings', 'origin_move', 'origin_pad_batch',
+    'char_arrange', 'char_boxes', 'char_features', 'char_groups', 'installer_bindings', 'origin_move', 'origin_pad_batch',
     'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
     'align_frame_plan', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',
     'makedwg_drawing',

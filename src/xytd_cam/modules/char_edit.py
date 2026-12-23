@@ -29,26 +29,23 @@ from xytd_cam.ui.contracts import (
     CharEditResult,
 )
 
+from .char_arrange import _CharArrangeMixin, _parse_count, _snapshots_match_rotated
 from .char_features import (
     _ARC_EPS, _arc_points, _bbox_from_points, bounds_of, DEFAULT_DOT_DIAMETER, DEFAULT_HEIGHT,
     _DEFAULT_SELECT_PAD, DEFAULT_SPACING, _detect_arc_cw, dot_symbol, _FEATURE_LINE_RE, _FeatureGeom,
-    _MIN_SELECT_PAD, _parse_feature_geoms, parse_feature_points, _parse_floats, scale_for_char,
-    _TEMP_KINDS, VALID_DIRECTIONS, validate_params,
+    _MIN_SELECT_PAD, _parse_feature_geoms, _parse_text_metas, parse_feature_points, _parse_floats,
+    rotate_coords_cw, scale_for_char, _TEMP_KINDS, VALID_DIRECTIONS, validate_params,
 )
 from .char_boxes import (
     _char_boxes_from_features, _CharBox, _Components, _geometry_pairs, _geoms_connected,
-    _merge_split_strokes, _nearby_pairs, _plan_rearrange_moves, _point_to_segment_dist,
-    _safe_select_rect, _scale_box, _segment_to_segment_dist, _segments_intersect,
+    _group_uniform_scale, _merge_split_strokes, _nearby_pairs, _plan_rearrange_moves,
+    _point_to_segment_dist, _safe_select_rect, _scale_box, _segment_to_segment_dist,
+    _segments_intersect, _union_boxes,
 )
+from .char_groups import _CharGroupPlan, plan_char_groups
 
 
 logger = logging.getLogger(__name__)
-
-def _parse_count(raw: str) -> int:
-    try:
-        return int(str(raw).strip())
-    except (ValueError, TypeError):
-        return 0
 
 
 def _retained_features(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
@@ -61,7 +58,7 @@ def _retained_features(original: LayerSnapshot, selected: LayerSnapshot) -> Laye
     return LayerSnapshot(len(kept), kept)
 
 
-class CharEditService:
+class CharEditService(_CharArrangeMixin):
     """字符编辑后端：安全操作 Genesis 当前活动工作层选区。"""
 
     def __init__(
@@ -127,33 +124,6 @@ class CharEditService:
         src, stage, orig = temporary_names(self._client, job, _TEMP_KINDS)
         return src, stage, orig
 
-    def _select_single_box(
-        self,
-        box: _CharBox,
-        boxes: Sequence[_CharBox],
-        index: int,
-        stage_desc: str,
-    ) -> None:
-        com = self._client.checked_com
-        xmin, ymin, xmax, ymax = _safe_select_rect(box, boxes, index)
-        com("sel_clear_feat")
-        com("filter_area_strt")
-        com("filter_area_xy", x=round(xmin, 6), y=round(ymin, 6))
-        com("filter_area_xy", x=round(xmax, 6), y=round(ymax, 6))
-        com(
-            "filter_area_end",
-            filter_name="popup",
-            operation="select",
-            inside_area="yes",
-            intersect_area="no",
-            area_type="rectangle",
-        )
-        selected = _parse_count(com("get_select_count"))
-        if selected != len(box.members):
-            raise RuntimeError(
-                f"第 {index + 1} 个字符{stage_desc}选区不符（预期 {len(box.members)}，实际 {selected}），已中止。"
-            )
-
     def _require_isolated(self, job: str, step: str, layer: str) -> None:
         require_active(self._client, job, step)
         work, affected = self._client.get_editor_layer_state(strict=True)
@@ -173,62 +143,36 @@ class CharEditService:
             raise RuntimeError(f"{entity} 图元数量与回读不一致，已停止操作。")
         return snapshot
 
-    def _arrange(self, request: CharEditRequest, stage: str, boxes: Tuple[_CharBox, ...],
-                 source: LayerSnapshot, errors: List[str]) -> LayerSnapshot:
-        """先缩小、后移位、最后放大。各次框选只覆盖当前字符的实际位置。"""
-        client = self._client
-        com = client.checked_com
-        axis = request.direction.strip().upper()
-        ratios = [
-            scale_for_char(request.height, box.height, box.pad_bottom + box.pad_top) or 1.0
-            for box in boxes
-        ]
-        ratios = [round(r, 9) if abs(r - 1.0) >= 1e-6 else 1.0 for r in ratios]
-        final_sizes = [_scale_box(box, r) for box, r in zip(boxes, ratios)]
-        moves = _plan_rearrange_moves(final_sizes, axis, request.spacing)
-        current = list(boxes)
-        if sum(len(box.members) for box in boxes) != source.count:
-            raise RuntimeError("无法将打散图元逐一归属到字符，已中止。")
-        expected = list(source.geometry)
-        with client.isolated_layer_scope(
-            stage, work_layer=stage, clear_selection=True, restore_state=False, errors=errors,
+    def _apply_symbol_to_strokes(
+        self,
+        job: str,
+        step: str,
+        layer: str,
+        symbol: str,
+        has_surface: bool,
+        errors: List[str],
+    ) -> None:
+        com = self._client.checked_com
+        with self._client.isolated_layer_scope(
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=errors,
         ):
-            self._require_isolated(request.job.strip(), request.step.strip(), stage)
-            com("filter_reset", filter_name="popup")
-            for enlarging in (False, True):
-                if enlarging:
-                    for idx, delta in moves:
-                        box = current[idx]
-                        self._select_single_box(box, current, idx, "重排")
-                        dx = round(delta, 6) if axis == "X" else 0
-                        dy = round(delta, 6) if axis == "Y" else 0
-                        com("sel_move", dx=dx, dy=dy)
-                        current[idx] = replace(
-                            box, xmin=box.xmin + dx, xmax=box.xmax + dx,
-                            ymin=box.ymin + dy, ymax=box.ymax + dy,
-                        )
-                for idx, ratio in enumerate(ratios):
-                    if ratio == 1 or (ratio > 1) != enlarging:
-                        continue
-                    box = current[idx]
-                    self._select_single_box(box, current, idx, "缩放")
-                    com("sel_transform", mode="anchor", oper="scale", duplicate="no",
-                        x_anchor=round(box.x, 6), y_anchor=round(box.y, 6), angle=0,
-                        x_scale=ratio, y_scale=ratio, x_offset=0, y_offset=0)
-                    current[idx] = _scale_box(box, ratio)
-            com("sel_clear_feat")
-            com("filter_reset", filter_name="popup")
-
-        # 以原始笔画归属独立推算目标坐标，数量相同也不能放过串字、断笔或静默失败。
-        for old, new, ratio in zip(boxes, current, ratios):
-            for index in old.members:
-                signature, coords = source.geometry[index]
-                transformed = tuple(
-                    new.y + (v - old.y) * ratio if i % 2 else new.x + (v - old.x) * ratio
-                    for i, v in enumerate(coords)
+            self._require_isolated(job, step, layer)
+            if has_surface:
+                com("filter_reset", filter_name="popup")
+                com("filter_set", filter_name="popup", update_popup="no", feat_types="line;pad;arc")
+                com(
+                    "filter_area_end",
+                    filter_name="popup",
+                    operation="select",
+                    area_type="none",
+                    inside_area="no",
+                    intersect_area="no",
                 )
-                expected[index] = (signature, transformed)
-        return LayerSnapshot(len(expected), tuple(expected))
+                com("sel_change_sym", symbol=symbol, reset_angle="no")
+                com("sel_clear_feat")
+                com("filter_reset", filter_name="popup")
+            else:
+                com("sel_change_sym", symbol=symbol, reset_angle="no")
 
     def run(self, request: CharEditRequest) -> CharEditResult:
         job = (request.job or "").strip()
@@ -299,7 +243,14 @@ class CharEditService:
                 ):
                     try:
                         original = self._snapshot(base, work)
-                        selected_copy = self._snapshot(base, work, selected)
+                        selected_raw = client.do_info_text(
+                            f"-t layer -e {base}/{work} -d FEATURES -o select",
+                            units="mm",
+                        )
+                        text_metas = _parse_text_metas(selected_raw)
+                        selected_copy = layer_snapshot(selected_raw, f"{base}/{work}")
+                        if selected_copy.count != selected:
+                            raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
                         retained = _retained_features(original, selected_copy)
                         # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
                         for temp_layer in (src, stage, orig):
@@ -317,38 +268,91 @@ class CharEditService:
                             raise RuntimeError("选区复制不一致，已停止加工。")
                         self._copy_layer(src, orig)
 
-                        # 6) 在隔离作用域内对 src 打散并换圆点符号，再将干净圆点图元唯一一次拷入 stage。
+                        # 6) 在隔离作用域内打散原文字；加工期先换极细符号 r10 防密排粗 D 码中间态粘连，
+                        #    完整保留 surface 实体，待全部缩放与间距拉开后再统一换回目标 D 码。
                         with client.isolated_layer_scope(
                             src, work_layer=src, clear_selection=True, restore_state=False,
                             errors=cleanup_errors,
                         ):
                             self._require_isolated(job, step, src)
                             com("sel_break")
-                            com("sel_change_sym", symbol=symbol, reset_angle="no")
-                        self._copy_layer(src, stage)
+                            broken_geoms = _parse_feature_geoms(
+                                client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
+                            )
+                            has_stroke = any(g.kind in ("L", "A", "P", "T", "B") for g in broken_geoms)
+                            has_surface = any(g.kind == "S" for g in broken_geoms)
 
-                        # 7) 读取 stage 图元并按几何连通与排版方向聚类得到有序字符包围盒。
-                        feature_text = client.do_info_text(
-                            f"-t layer -e {job}/{step}/{stage} -d FEATURES",
-                            units="mm",
-                        )
-                        boxes = _char_boxes_from_features(
-                            feature_text,
+                        work_diameter = min(0.01, request.dot_diameter)
+                        work_symbol = dot_symbol(work_diameter) if request.dot_diameter > 0.01 else symbol
+                        work_radius = work_diameter / 2.0
+                        if has_stroke:
+                            self._apply_symbol_to_strokes(
+                                job, step, src, work_symbol, has_surface, cleanup_errors,
+                            )
+
+                        # 7) 自动拆分组并识别每组角度与排向，逐组隔离加工与复核。
+                        src_text = client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
+                        src_snapshot = layer_snapshot(src_text, src)
+                        plans = plan_char_groups(
+                            src_text,
                             direction=direction,
                             dot_diameter=request.dot_diameter,
+                            spacing=request.spacing,
+                            text_metas=text_metas,
                         )
-                        if not boxes:
+                        if not plans or not src_snapshot.count:
                             raise RuntimeError("未能从打散后的选中文字读取有效图元坐标，无法重建字符。")
-                        processed = len(boxes)
 
-                        # 8) 按原始笔画归属排版，复核临时层和原字备份后才进入替换阶段。
-                        source = layer_snapshot(feature_text, stage)
-                        if not source.count or not source.matches(self._snapshot(base, src)):
-                            raise RuntimeError("打散图元与排版副本不一致，已中止。")
-                        expected = self._arrange(request, stage, boxes, source, cleanup_errors)
-                        product = self._snapshot(base, stage)
-                        if cleanup_errors or not expected.matches(product):
-                            raise RuntimeError("排版后笔画、尺寸或位置复核失败，原字未删除。")
+                        if len(plans) == 1:
+                            self._copy_layer(src, stage)
+                            if not src_snapshot.matches(self._snapshot(base, stage)):
+                                raise RuntimeError("打散图元与排版副本不一致，已中止。")
+                            processed, product = self._process_group_layer(
+                                request, base, stage, plans[0], cleanup_errors,
+                                select_radius=work_radius,
+                            )
+                        else:
+                            (grp_layer,) = temporary_names(client, job, ("cegrp",))
+                            self._create_temp_layer(grp_layer)
+                            created_temps.append(grp_layer)
+                            src_geoms = _parse_feature_geoms(src_text)
+                            stage_items = []
+                            for idx, plan in enumerate(plans):
+                                if idx > 0:
+                                    self._clear_layer(job, step, grp_layer, cleanup_errors)
+                                self._copy_layer(src, grp_layer)
+                                if abs(plan.rotate_to_align_deg) >= 1e-4:
+                                    self._rotate_layer(
+                                        job, step, grp_layer, plan.rotate_to_align_deg,
+                                        plan.anchor_x, plan.anchor_y, cleanup_errors,
+                                    )
+                                self._isolate_aligned_group(
+                                    job, step, grp_layer, plan, plans, src_geoms,
+                                    request.dot_diameter, cleanup_errors,
+                                    select_radius=work_radius,
+                                )
+                                count_g, group_product = self._process_group_layer(
+                                    request, base, grp_layer, plan, cleanup_errors,
+                                    already_rotated=True,
+                                    select_radius=work_radius,
+                                )
+                                processed += count_g
+                                stage_items.extend(group_product.geometry)
+                                self._copy_layer(grp_layer, stage)
+                            expected_stage = LayerSnapshot(len(stage_items), tuple(stage_items))
+                            product = self._snapshot(base, stage)
+                            if cleanup_errors or not expected_stage.matches(product):
+                                raise RuntimeError("多组文字汇总复核失败，原字未删除。")
+
+                        if has_stroke and work_symbol != symbol:
+                            pre_sym = product
+                            self._apply_symbol_to_strokes(
+                                job, step, stage, symbol, has_surface, cleanup_errors,
+                            )
+                            product = self._snapshot(base, stage)
+                            if cleanup_errors or product.count != pre_sym.count:
+                                raise RuntimeError("换回目标圆点符号后图元复核失败，原字未删除。")
+
                         require_active(client, job, step)
                         if not selected_copy.matches(self._snapshot(base, orig)):
                             raise RuntimeError("原字备份已变化，已停止替换。")

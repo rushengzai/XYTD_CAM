@@ -45,9 +45,9 @@ class _SmokeCharEdit:
         self.assertEqual([win.btn_select.text(), win.btn_cancel.text(), win.btn_ok.text()], ["连续框选", "退出", "确定"])
         labels = win.findChildren(QLabel)
         help_badge = next(label for label in labels if label.property("badge") == "help")
-        self.assertIn("框选一组文字", help_badge.toolTip())
-        self.assertIn("切换工作层", help_badge.toolTip())
-        self.assertFalse(any("框选一组文字" in label.text() for label in labels))
+        self.assertIn("框选一组", help_badge.toolTip())
+        self.assertIn("工作层", help_badge.toolTip())
+        self.assertFalse(any("框选一组" in label.text() for label in labels))
 
         width = win.width()
         win.btn_refresh.click()
@@ -136,11 +136,12 @@ class _SmokeCharEdit:
         self.assertEqual(win.height_spin.sizePolicy().horizontalPolicy(), QSizePolicy.Expanding)
         self.assertEqual(win.height_spin.sizePolicy().verticalPolicy(), QSizePolicy.Fixed)
 
-        # 主窗体单次执行：动态回传 work_layer 并刷新副标题
+        # 主窗体默认方向为自动识别（AUTO），支持切换至 Y 纵向并动态回传 work_layer
+        self.assertEqual(win.current_direction(), "AUTO")
         win.height_spin.setValue(1.2)
         win.dot_spin.setValue(0.15)
         win.spacing_spin.setValue(0.2)
-        win.direction_control.setCurrentIndex(1)
+        win.direction_control.setCurrentIndex(2)
         win.btn_ok.click()
         self.assertTrue(win.wait_for_idle())
         self.assertEqual(len(captured), 1)

@@ -5,11 +5,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from itertools import combinations
-from typing import Dict, Iterable, List, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .char_features import (
     DEFAULT_DOT_DIAMETER, _DEFAULT_SELECT_PAD, _FeatureGeom, _MIN_SELECT_PAD, _parse_feature_geoms,
-    VALID_DIRECTIONS,
+    scale_for_char, VALID_DIRECTIONS,
 )
 
 
@@ -247,21 +247,14 @@ def _merge_split_strokes(boxes: List[_CharBox], direction: str) -> List[_CharBox
     return current
 
 
-def _char_boxes_from_features(
-    text: str,
-    direction: str = "X",
+def _connected_boxes(
+    geoms: Sequence[_FeatureGeom],
     *,
     dot_diameter: float = DEFAULT_DOT_DIAMETER,
 ) -> Tuple[_CharBox, ...]:
-    """按几何连通组件与主轴投影构建字符包围盒，并按排版方向有序排列。"""
-    geoms = _parse_feature_geoms(text)
+    """按旋转不变的欧氏连通距离构建独立笔画组件包围盒。"""
     if not geoms:
         return ()
-
-    axis = (direction or "X").strip().upper()
-    if axis not in VALID_DIRECTIONS:
-        axis = "X"
-
     seg_tol = max(0.02, min(dot_diameter * 0.35, 0.04))
     point_tol = max(0.02, dot_diameter + 0.01)
 
@@ -285,7 +278,25 @@ def _char_boxes_from_features(
         radius = dot_diameter / 2.0 if geom.kind in ("L", "A", "P", "T", "B") else 0.0
         return _CharBox(*geom.bbox, (i,), radius, radius, radius, radius)
 
-    boxes = [_union_boxes([feature_box(i) for i in items]) for items in components.values()]
+    return tuple(_union_boxes([feature_box(i) for i in items]) for items in components.values())
+
+
+def _char_boxes_from_features(
+    text: str,
+    direction: str = "X",
+    *,
+    dot_diameter: float = DEFAULT_DOT_DIAMETER,
+) -> Tuple[_CharBox, ...]:
+    """按几何连通组件与主轴投影构建字符包围盒，并按排版方向有序排列。"""
+    geoms = _parse_feature_geoms(text)
+    if not geoms:
+        return ()
+
+    axis = (direction or "X").strip().upper()
+    if axis not in ("X", "Y"):
+        axis = "X"
+
+    boxes = list(_connected_boxes(geoms, dot_diameter=dot_diameter))
     boxes = _merge_split_strokes(boxes, axis)
     if axis == "X":
         boxes.sort(key=lambda b: (b.xmin, b.ymin))
@@ -294,30 +305,67 @@ def _char_boxes_from_features(
     return tuple(boxes)
 
 
-def _scale_box(box: _CharBox, ratio: float) -> _CharBox:
-    half_w = box.width * ratio / 2.0
-    half_h = box.height * ratio / 2.0
-    return replace(box, xmin=box.x - half_w, xmax=box.x + half_w,
-                   ymin=box.y - half_h, ymax=box.y + half_h)
+def _scale_box(
+    box: _CharBox,
+    ratio: float,
+    *,
+    x_anchor: Optional[float] = None,
+    y_anchor: Optional[float] = None,
+) -> _CharBox:
+    ax = box.x if x_anchor is None else x_anchor
+    ay = box.y if y_anchor is None else y_anchor
+    return replace(
+        box,
+        xmin=ax + (box.xmin - ax) * ratio,
+        xmax=ax + (box.xmax - ax) * ratio,
+        ymin=ay + (box.ymin - ay) * ratio,
+        ymax=ay + (box.ymax - ay) * ratio,
+    )
+
+
+def _group_uniform_scale(boxes: Sequence[_CharBox], target_height: float) -> float:
+    """按组内正常全高基准字符计算整组统一缩放比，保护标点与大小写比例。"""
+    candidates = [box for box in boxes if box.height > 1e-6]
+    if not candidates:
+        return 1.0
+    ref = max(candidates, key=lambda b: (b.ink_height, b.height))
+    ratio = scale_for_char(target_height, ref.height, ref.pad_bottom + ref.pad_top)
+    if ratio is None or abs(ratio - 1.0) < 1e-6:
+        return 1.0
+    return round(ratio, 9)
 
 
 def _safe_select_rect(
     box: _CharBox,
     boxes: Sequence[_CharBox],
     index: int,
+    *,
+    max_pad: Optional[float] = None,
 ) -> Tuple[float, float, float, float]:
     """为单字符计算安全的框选矩形，避免浮点舍入漏选边界，同时绝不跨入邻居字符。"""
+    def phys(b: _CharBox) -> Tuple[float, float, float, float]:
+        if max_pad is None:
+            return b.ink_xmin, b.ink_xmax, b.ink_ymin, b.ink_ymax
+        return (
+            b.xmin - min(b.pad_left, max_pad),
+            b.xmax + min(b.pad_right, max_pad),
+            b.ymin - min(b.pad_bottom, max_pad),
+            b.ymax + min(b.pad_top, max_pad),
+        )
+
     def limit(pad: float, gap: float) -> float:
         return min(pad, max(_MIN_SELECT_PAD, gap * 0.3) if gap > 0 else 0.0)
 
+    b_xmin, b_xmax, b_ymin, b_ymax = phys(box)
     pad_left = pad_right = pad_bottom = pad_top = _DEFAULT_SELECT_PAD
     for other_idx, other in enumerate(boxes):
         if other_idx == index:
             continue
-        left = box.ink_xmin - other.ink_xmax
-        right = other.ink_xmin - box.ink_xmax
-        bottom = box.ink_ymin - other.ink_ymax
-        top = other.ink_ymin - box.ink_ymax
+        o_xmin, o_xmax, o_ymin, o_ymax = phys(other)
+        left = b_xmin - o_xmax
+        right = o_xmin - b_xmax
+        bottom = b_ymin - o_ymax
+        top = o_ymin - b_ymax
         if max(bottom, top) <= _DEFAULT_SELECT_PAD:
             if other.x < box.x:
                 pad_left = limit(pad_left, left)
@@ -329,10 +377,10 @@ def _safe_select_rect(
             elif other.y > box.y:
                 pad_top = limit(pad_top, top)
     return (
-        box.ink_xmin - pad_left,
-        box.ink_ymin - pad_bottom,
-        box.ink_xmax + pad_right,
-        box.ink_ymax + pad_top,
+        b_xmin - pad_left,
+        b_ymin - pad_bottom,
+        b_xmax + pad_right,
+        b_ymax + pad_top,
     )
 
 

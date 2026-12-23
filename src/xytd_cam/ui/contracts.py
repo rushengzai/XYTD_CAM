@@ -354,7 +354,7 @@ CharEditContext = _record("CharEditContext",
 )
 CharEditRequest = _record("CharEditRequest",
     *_JOB_STEP, ("work_layer", str, ""), ("height", float, 0.8), ("dot_diameter", float, 0.12),
-    ("spacing", float, 0.1), ("direction", str, "X"), ("selected_count", int, 0),
+    ("spacing", float, 0.1), ("direction", str, "AUTO"), ("selected_count", int, 0),
 )
 CharEditResult = _record("CharEditResult",
     ("ok", bool), ("work_layer", str, ""), ("processed_chars", int, 0), ("symbol", str, ""),

@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.17** | `dist/XYTD_CAM_Setup_V3.17.exe` |
+| CAM 套件 | **V3.18** | `dist/XYTD_CAM_Setup_V3.18.exe` |
 | 需求采集器 | **V1.7** | `dist/XYTD_Recorder_V1.7.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -69,7 +69,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
 | 单片处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
 | 单片处理 | **铜皮平滑** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
-| 单片处理 | **字符编辑** | `char_edit` | **`V1.1`** | 按活动工单、Step 和工作层连续框选。隔离打散并按油墨外轮廓（表面到表面）口径计算高度与 X/Y 间距排版，复核笔画后以 `cover` 匹配原字。删旧后若写回未确认，保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
+| 单片处理 | **字符编辑** | `char_edit` | **`V1.2`** | 按活动工单、Step 和工作层单次或连续框选（支持原文字、已打散线/圆点及 `surface` 实体）。默认自动识别横排、旋转竖排、正立竖排、任意斜角与多组混选，逐组旋转摆平后按油墨外轮廓（表面到表面）整组等比缩放与排版，复核后以 `cover` 匹配替换原字；写回未确认时保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
 | 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.53`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。槽刀 `drill_size` 按原值加 2 µm 写入，换算回显另列实读值，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | 钻孔处理 | **钻孔取整** | `drill_resize` | **`V1.5`** | [钻孔分析](specs/drill_analysis.md)按严重度分档读取最小孔距后，顶部以 4:6 并排双仪表卡呈现 Genesis 最小孔距（含实体键帽定位、虚拟双端标尺及局部单点只读定位排查）与全部/单层[最大最小孔径](specs/drill_big_small.md)及预计值；主工作区左侧选钻孔层、右侧带列头与色阶行预览并支持任意有加工数圆孔刀直接编辑目标孔径，经动态扩径孔距门禁（≥ 0.100 mm）核验后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |

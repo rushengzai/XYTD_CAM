@@ -9,7 +9,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 from xytd_cam.ui.contracts import CharEditRequest
 
 
-VALID_DIRECTIONS = ("X", "Y")
+VALID_DIRECTIONS = ("AUTO", "X", "Y")
 # 保留原有导入名，统一沿用请求契约的默认值。
 DEFAULT_HEIGHT = CharEditRequest.height
 DEFAULT_DOT_DIAMETER = CharEditRequest.dot_diameter
@@ -17,6 +17,8 @@ DEFAULT_SPACING = CharEditRequest.spacing
 
 _TEMP_KINDS = ("cesrc", "cestg", "ceorg")
 _FEATURE_LINE_RE = re.compile(r"^\s*(?:#\d+\s+#?|#)([A-Za-z]{1,2})\b(.*)$")
+_TEXT_LINE_RE = re.compile(r"^\s*(?:#\d+\s+)?#?T\s+([^']+?)(?:\s+'|\s*$)")
+_ORIENT_ANGLES = (0.0, 90.0, 180.0, 270.0, 0.0, 90.0, 180.0, 270.0)
 _ARC_EPS = 1e-9
 _DEFAULT_SELECT_PAD = 0.005
 _MIN_SELECT_PAD = 1e-4
@@ -48,7 +50,7 @@ def validate_params(
     if not math.isfinite(spacing) or spacing < 0:
         return "字符间距不能为负数。"
     if (direction or "").strip().upper() not in VALID_DIRECTIONS:
-        return "字符方向只能是 X 或 Y。"
+        return "字符方向只能是 AUTO、X 或 Y。"
     return None
 
 
@@ -295,6 +297,76 @@ def parse_feature_points(text: str) -> Tuple[Tuple[float, float], ...]:
     for geom in _parse_feature_geoms(text):
         points.extend(geom.points)
     return tuple(points)
+
+
+@dataclass(frozen=True)
+class _TextMeta:
+    x: float
+    y: float
+    angle_deg: float
+    mirror: bool = False
+
+
+def _parse_text_metas(text: str) -> Tuple[_TextMeta, ...]:
+    """解析 Genesis #T 文字位置与顺时针旋转角，兼容 0..7 朝向枚举与任意小数角。"""
+    metas: List[_TextMeta] = []
+    for line in text.splitlines():
+        match = _TEXT_LINE_RE.match(line)
+        if not match:
+            continue
+        tokens = match.group(1).split()
+        if len(tokens) < 5:
+            continue
+        xy = _parse_floats(tokens, 2)
+        if xy is None:
+            continue
+        raw_orient = tokens[4]
+        if len(tokens) >= 6 and tokens[5].upper() in ("Y", "N"):
+            try:
+                angle = float(raw_orient)
+            except ValueError:
+                continue
+            if not math.isfinite(angle):
+                continue
+            mirror = tokens[5].upper() == "Y"
+            metas.append(_TextMeta(xy[0], xy[1], angle % 360.0, mirror))
+            continue
+        if raw_orient.isdigit():
+            code = int(raw_orient)
+            if 0 <= code <= 7:
+                metas.append(_TextMeta(xy[0], xy[1], _ORIENT_ANGLES[code], code >= 4))
+    return tuple(metas)
+
+
+def rotate_point_cw(x: float, y: float, cx: float, cy: float, angle_deg: float) -> Tuple[float, float]:
+    """按 Genesis sel_transform(oper='rotate') 顺时针角度约定旋转二维点。"""
+    rad = math.radians(angle_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+    dx = x - cx
+    dy = y - cy
+    return cx + dx * cos_a + dy * sin_a, cy - dx * sin_a + dy * cos_a
+
+
+def rotate_coords_cw(
+    coords: Sequence[float],
+    cx: float,
+    cy: float,
+    angle_deg: float,
+) -> Tuple[float, ...]:
+    """按顺时针角度旋转成对坐标序列 (x0, y0, x1, y1, ...)。"""
+    rad = math.radians(angle_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+    out: List[float] = []
+    for idx in range(0, len(coords) - 1, 2):
+        dx = coords[idx] - cx
+        dy = coords[idx + 1] - cy
+        out.append(cx + dx * cos_a + dy * sin_a)
+        out.append(cy - dx * sin_a + dy * cos_a)
+    if len(coords) % 2:
+        out.append(coords[-1])
+    return tuple(out)
 
 
 def bounds_of(points: Iterable[Tuple[float, float]]) -> Optional[Tuple[float, float, float, float]]:
