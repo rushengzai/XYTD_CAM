@@ -81,20 +81,26 @@ class _SmokeCamTools:
     def test_align_frame_width_alignment_displays_x_delta_and_diagram(self):
         from PyQt5.QtWidgets import QLabel
 
-        for mode, expected_delta, expected_pill in (
-            ("widen", "→ +10 mm   ↑ +295 mm", "2 横 / 2 竖框线"),
-            ("widen_only", "→ +10 mm", "2 条横框线"),
+        for mode, expected_x, expected_y, expected_right_x, expected_pill in (
+            ("widen", "→ +10 mm", "↑ +295 mm", "右 X：250 → 260 mm", "2 横 / 2 竖框线"),
+            ("widen_only", "→ +10 mm", "0 mm · 已对齐", "右 X：250 → 260 mm", "2 条横框线"),
+            ("shrink", "0 mm · 已对齐", "↓ -70 mm", "右 X：250 mm（与 PNL 一致）", "12 条竖框线"),
+            ("aligned", "0 mm · 已对齐", "0 mm · 已对齐", "右 X：250 mm（与 PNL 一致）", "2 条竖框线"),
         ):
             with self.subTest(mode=mode):
                 win = self._track(AlignFrameWindow(_PreviewAlignFrameService(mode)))
                 dlg = win.dialog
                 self.assertTrue(dlg.btn_ok.isEnabled())
-                self.assertEqual(dlg._delta_value_lbl.text(), expected_delta)
+                self.assertEqual(dlg._delta_x_lbl.text(), expected_x)
+                self.assertEqual(dlg._delta_y_lbl.text(), expected_y)
                 self.assertFalse(dlg._diagram.grab().isNull())
                 labels = {item.text() for item in dlg.findChildren(QLabel)}
+                self.assertIn("水平 X（宽）", labels)
+                self.assertIn("垂直 Y（高）", labels)
+                self.assertIn(expected_right_x, labels)
                 self.assertIn(expected_pill, labels)
-                self.assertIn("右 X：250 → 260 mm", labels)
-                self.assertIn("260*", dlg.spec_preview_lbl.text())
+                if mode in ("widen", "widen_only"):
+                    self.assertIn("260*", dlg.spec_preview_lbl.text())
 
     def test_add_mark_smt_margins_linkage_and_non_set_guard(self):
         win = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("set")))

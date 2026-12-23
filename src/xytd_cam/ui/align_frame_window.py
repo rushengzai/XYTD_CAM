@@ -66,7 +66,9 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         self.step_combo = None
         self._notice_banner: Optional[StatusBanner] = None
         self._diagram: Optional[_AlignHeightDiagram] = None
-        self._delta_value_lbl: Optional[QLabel] = None
+        self._delta_x_lbl: Optional[QLabel] = None
+        self._delta_y_lbl: Optional[QLabel] = None
+        self._kpi_divider: Optional[QFrame] = None
         self._text_card: Optional[QFrame] = None
         self._spec_group_box: Optional[QFrame] = None
         self._spec_detail_box: Optional[QWidget] = None
@@ -142,7 +144,9 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
                 delattr(self, attr)
         self._notice_banner = None
         self._diagram = None
-        self._delta_value_lbl = None
+        self._delta_x_lbl = None
+        self._delta_y_lbl = None
+        self._kpi_divider = None
         self._text_card = None
         self._spec_group_box = None
         self._spec_detail_box = None
@@ -235,15 +239,30 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         self._reload_context(clean)
 
     def _apply_dynamic_styles(self) -> None:
-        if self._delta_value_lbl is not None:
-            has_error = bool(self._context.error_message) or self._context.profile_height <= 0 or self._context.template_height <= 0
-            delta_color = COLORS.status_danger_fg if has_error else COLORS.brand_fg
-            dual_axis = (not has_error) and abs(self._context.delta_x) >= 0.01 and abs(self._context.delta_y) >= 0.01
-            font_px = 17 if dual_axis else 20
-            self._delta_value_lbl.setStyleSheet(
-                f"color: {delta_color}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
-                f"font-size: {font_px}px; font-weight: 700; background: transparent;"
+        has_error = bool(self._context.error_message) or self._context.profile_height <= 0 or self._context.template_height <= 0
+        all_aligned = (not has_error) and self._context.already_aligned
+
+        def _style_axis(lbl: Optional[QLabel], delta: float) -> None:
+            if lbl is None:
+                return
+            if has_error:
+                color, size_px, weight = COLORS.status_danger_fg, 16, 700
+            elif abs(delta) >= 0.01:
+                color = COLORS.brand_fg if delta > 0 else COLORS.accent_copper
+                size_px, weight = 16, 700
+            else:
+                color = COLORS.brand_fg if all_aligned else COLORS.text_secondary
+                size_px, weight = 13, 600
+            lbl.setStyleSheet(
+                f"color: {color}; font-family: '{FONTS.mono}', '{FONTS.ui}';"
+                f"font-size: {size_px}px; font-weight: {weight}; background: transparent;"
             )
+
+        _style_axis(self._delta_x_lbl, self._context.delta_x)
+        _style_axis(self._delta_y_lbl, self._context.delta_y)
+
+        if self._kpi_divider is not None:
+            self._kpi_divider.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
 
         active = self._want_spec()
         if self._spec_group_box is not None:

@@ -71,7 +71,7 @@ class _AlignFrameLayout:
         )
         body.addWidget(self._diagram, 0)
 
-        # 右侧：大号位移向量 + 边界变化对比 + 紧凑状态胶囊行
+        # 右侧：X/Y 双轴常驻位移仪表卡 + 底部紧凑状态胶囊行
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(SPACING.sm)
@@ -81,42 +81,65 @@ class _AlignFrameLayout:
         kpi_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         kpi_col = QVBoxLayout(kpi_box)
         kpi_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        kpi_col.setSpacing(4)
+        kpi_col.setSpacing(6)
+        kpi_col.addStretch(1)
 
-        has_heights = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
-        need_x = has_heights and abs(ctx.delta_x) >= 0.01
-        need_y = has_heights and abs(ctx.delta_y) >= 0.01
-        if need_x and need_y:
-            kpi_title_text = "预计宽高位移"
-            delta_text = f"{_fmt_delta_x(ctx.delta_x)}   {_fmt_delta(ctx.delta_y)}"
-        elif need_x:
-            kpi_title_text = "预计水平位移"
-            delta_text = _fmt_delta_x(ctx.delta_x)
-        else:
-            kpi_title_text = "预计垂直位移"
-            delta_text = _fmt_delta(ctx.delta_y) if has_heights else "—"
+        has_dims = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
+        need_x = has_dims and abs(ctx.delta_x) >= 0.01
+        need_y = has_dims and abs(ctx.delta_y) >= 0.01
 
-        kpi_title = QLabel(kpi_title_text, kpi_box)
-        kpi_title.setProperty("role", "secondary")
-        kpi_col.addWidget(kpi_title)
+        # 水平 X（宽）分区
+        x_top = QHBoxLayout()
+        x_top.setContentsMargins(0, 0, 0, 0)
+        x_top.setSpacing(SPACING.sm)
+        x_title = QLabel("水平 X（宽）", kpi_box)
+        x_title.setProperty("role", "secondary")
+        delta_x_text = _fmt_delta_x(ctx.delta_x) if has_dims else "—"
+        self._delta_x_lbl = QLabel(delta_x_text, kpi_box)
+        self._delta_x_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._delta_x_lbl.setToolTip(delta_x_text)
+        x_top.addWidget(x_title)
+        x_top.addStretch(1)
+        x_top.addWidget(self._delta_x_lbl)
+        kpi_col.addLayout(x_top)
 
-        self._delta_value_lbl = QLabel(delta_text, kpi_box)
-        self._delta_value_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._delta_value_lbl.setToolTip(delta_text)
-        kpi_col.addWidget(self._delta_value_lbl)
-
-        if need_x:
+        if has_dims and need_x:
             right_x_text = f"右 X：{_fmt_mm(ctx.template_xmax)} → {_fmt_mm(ctx.profile_xmax)} mm"
-            right_x_lbl = QLabel(right_x_text, kpi_box)
-            right_x_lbl.setProperty("role", "monoSmall")
-            right_x_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            right_x_lbl.setToolTip(right_x_text)
-            kpi_col.addWidget(right_x_lbl)
+        elif has_dims:
+            right_x_text = f"右 X：{_fmt_mm(ctx.template_xmax)} mm（与 PNL 一致）"
+        elif ctx.profile_width > 0:
+            right_x_text = f"PNL 右 X：{_fmt_mm(ctx.profile_xmax)} mm · 模板未识别"
+        else:
+            right_x_text = "未检测到有效 Profile 外形"
+        right_x_lbl = QLabel(right_x_text, kpi_box)
+        right_x_lbl.setProperty("role", "monoSmall")
+        right_x_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        right_x_lbl.setToolTip(right_x_text)
+        kpi_col.addWidget(right_x_lbl)
 
-        if has_heights and not need_y:
-            top_y_text = f"顶 Y：{_fmt_mm(ctx.template_ymax)} mm（与 PNL 一致）"
-        elif has_heights:
+        self._kpi_divider = QFrame(kpi_box)
+        self._kpi_divider.setFixedHeight(1)
+        kpi_col.addWidget(self._kpi_divider)
+
+        # 垂直 Y（高）分区
+        y_top = QHBoxLayout()
+        y_top.setContentsMargins(0, 0, 0, 0)
+        y_top.setSpacing(SPACING.sm)
+        y_title = QLabel("垂直 Y（高）", kpi_box)
+        y_title.setProperty("role", "secondary")
+        delta_y_text = _fmt_delta(ctx.delta_y) if has_dims else "—"
+        self._delta_y_lbl = QLabel(delta_y_text, kpi_box)
+        self._delta_y_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._delta_y_lbl.setToolTip(delta_y_text)
+        y_top.addWidget(y_title)
+        y_top.addStretch(1)
+        y_top.addWidget(self._delta_y_lbl)
+        kpi_col.addLayout(y_top)
+
+        if has_dims and need_y:
             top_y_text = f"顶 Y：{_fmt_mm(ctx.template_ymax)} → {_fmt_mm(ctx.profile_ymax)} mm"
+        elif has_dims:
+            top_y_text = f"顶 Y：{_fmt_mm(ctx.template_ymax)} mm（与 PNL 一致）"
         elif ctx.profile_height > 0:
             top_y_text = f"PNL 顶 Y：{_fmt_mm(ctx.profile_ymax)} mm · 模板未识别"
         else:

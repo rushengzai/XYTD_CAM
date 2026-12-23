@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.21** | `dist/XYTD_CAM_Setup_V3.21.exe` |
+| CAM 套件 | **V3.22** | `dist/XYTD_CAM_Setup_V3.22.exe` |
 | 需求采集器 | **V1.8** | `dist/XYTD_Recorder_V1.8.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -75,7 +75,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 钻孔处理 | **钻孔取整** | `drill_resize` | **`V1.5`** | [钻孔分析](specs/drill_analysis.md)按严重度分档读取最小孔距后，顶部以 4:6 并排双仪表卡呈现 Genesis 最小孔距（含实体键帽定位、虚拟双端标尺及局部单点只读定位排查）与全部/单层[最大最小孔径](specs/drill_big_small.md)及预计值；主工作区左侧选钻孔层、右侧带列头与色阶行预览并支持任意有加工数圆孔刀直接编辑目标孔径，经动态扩径孔距门禁（≥ 0.100 mm）核验后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |
 | SET 处理 | **加 MARK 点与定位孔** | `add_mark_smt` | **`V1.10`** | 顶栏支持切换 STEP 与一键刷新；`QPainter` 等比板框空间蓝图（实时绘制工艺边、SMT 铜环、MARK 靶点与右下角 `+5mm` 防呆标尺）+ 2×2 紧凑坐标矩阵 + 2 列目标层芯片网格；按连片 Step 角色识别并读取四角 `PROF_LIMITS` 精确生成 9 层标准 MARK 点与 SMT 定位孔，写入前后通过 `preserve_editor_state` / `isolated_layer_scope` 保护并恢复现场 | [add_mark_smt.md](specs/add_mark_smt.md) |
 | SET 处理 | **SET封边** | `fengbian_set` | **`V1.1`** | 自动定位唯一连片 Step，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.2 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
-| PNL 处理 | **对齐模板框** | `align_frame` | **`V1.15`** | 五点定位兼容 `mb` 和 `mb+4`，支持宽度 `X` 与高度 `Y` 自动对齐（如 250→260 宽幅拉宽、缩窄及二次微调），无 `mk` 也可全层平移，自动避开底边文字与板外备件区并保持中部孔组相对位置。逐层核验并重绘完整横/竖框线，保留规格文字更新和非钻孔层顶边打散。 | [align_frame.md](specs/align_frame.md) |
+| PNL 处理 | **对齐模板框** | `align_frame` | **`V1.16`** | 五点定位兼容 `mb` 和 `mb+4`，支持宽度 `X` 与高度 `Y` 自动对齐（如 250→260 宽幅拉宽、缩窄及二次微调），界面提供二维左下锚点叠加预览与 X/Y 双轴常驻位移展示；无 `mk` 也可全层平移，自动避开底边文字与板外备件区并保持中部孔组相对位置，逐层核验并重绘完整横/竖框线，保留规格文字更新和非钻孔层顶边打散 | [align_frame.md](specs/align_frame.md) |
 | PNL 处理 | **加尾孔** | `endhole` | **`V1.10`** | 仅列钻孔属性层，默认不选，换料号刷新后清空。按微米刀径本地预览，核实毫米单位、目标和刀径后直接写入 `.drill_first_last=last` 的 PAD，回读核对新增孔。中断可能部分写入，先核对再处理 | [endhole.md](specs/endhole.md) |
 | PNL 处理 | **PNL封边** | `fengbian_pnl` | **`V1.1`** | 仅在角色唯一的拼板 Step 执行，按 2~10 层实际存在层对自适应封边（整对缺层跳过，不成对拦截）。`sr_margin=0.3 mm`，先临时层试算再备份写回并复核 | [fengbian.md](specs/fengbian.md) |
 | PNL 处理 | **计算金面积** | `gold_area` | **`V1.14`** | 仅 PNL 结果可作生产依据，其他 Step 结果待确认。按线路与阻焊配对计算，`1S` 料号 `gtl/ct` 齐全时只算顶面。自动清理本次确认的拍平层、填铜备份层和距离图，参与面辅助层重名时保留原层并停止计算 | [gold_area.md](specs/gold_area.md) |
