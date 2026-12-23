@@ -85,8 +85,7 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         self._rebuild_layer_list()
         self._sync_context_banner()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
-        extra_height = self.diameter_card.sizeHint().height() + self.analysis_card.sizeHint().height() + SPACING.md
-        self.finalize_window(880, 580 + extra_height, min_w=800, min_h=480 + extra_height)
+        self.finalize_window(940, 660, min_w=840, min_h=540)
         self._pick_initial_preview()
         if self._needs_refresh:
             self._set_busy(False, self._context.error_message)

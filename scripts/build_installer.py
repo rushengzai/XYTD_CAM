@@ -76,7 +76,7 @@ ui = (
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls',
     'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
-    'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
+    'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
     'copper_script_window', 'char_edit_window',
 )
 modules = (

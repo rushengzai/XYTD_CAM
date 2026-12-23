@@ -48,6 +48,7 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
     def test_source_hygiene_no_qmessagebox_and_no_qcheckbox(self) -> None:
         targets = (
             "src/xytd_cam/ui/drill_resize_window.py",
+            "src/xytd_cam/ui/drill_resize_cards.py",
             "src/xytd_cam/ui/drill_resize_layout.py",
             "src/xytd_cam/ui/drill_resize_rows.py",
             "src/xytd_cam/ui/add_mark_smt_window.py",

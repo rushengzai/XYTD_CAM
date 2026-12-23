@@ -43,20 +43,9 @@ class _ResizeLayerRow(DrillLayerRow):
     row_name = "resizeLayerRow"
     check_type = _ResizeCheckBox
 
-    def __init__(
-        self,
-        info: DrillResizeLayerInfo,
-        need_count: int,
-        valid_count: int,
-        checked: bool,
-        previewing: bool,
-        unread: bool,
-        on_toggle,
-        on_preview,
-        parent: Optional[QWidget] = None,
-        *,
-        read_only: bool = False,
-    ) -> None:
+    def __init__(self, info: DrillResizeLayerInfo, need_count: int, valid_count: int, checked: bool,
+                 previewing: bool, unread: bool, on_toggle, on_preview, parent: Optional[QWidget] = None,
+                 *, read_only: bool = False) -> None:
         super().__init__(info, checked, previewing, on_toggle, on_preview, parent)
         self._read_only = read_only
         self._need_count = int(need_count)
@@ -195,12 +184,7 @@ class _ToolCheckBox(QWidget):
         y = (float(self.height()) - side) / 2.0
         box = QRectF(x, y, side, side)
         if self._checked:
-            if not enabled:
-                fill = COLORS.brand_disabled
-            elif self._hovered:
-                fill = COLORS.brand_hover
-            else:
-                fill = COLORS.brand_primary
+            fill = COLORS.brand_disabled if not enabled else (COLORS.brand_hover if self._hovered else COLORS.brand_primary)
             painter.setPen(QPen(QColor(fill), 1.0))
             painter.setBrush(QColor(fill))
             painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
@@ -209,18 +193,11 @@ class _ToolCheckBox(QWidget):
             check_pix = render_vector_pixmap("check", 12, COLORS.switch_knob, stroke_width=2.2)
             painter.drawPixmap(int(round(box.center().x() - 6.0)), int(round(box.center().y() - 6.0)), check_pix)
         else:
-            if not enabled:
-                border = COLORS.border
-                bg = COLORS.bg_subtle
-                width = 1.0
-            elif self._hovered:
-                border = COLORS.brand_primary
-                bg = COLORS.bg_surface
-                width = 1.2
-            else:
-                border = COLORS.border_strong
-                bg = COLORS.bg_surface
-                width = 1.0
+            border, bg, width = (
+                (COLORS.border, COLORS.bg_subtle, 1.0) if not enabled
+                else (COLORS.brand_primary, COLORS.bg_surface, 1.2) if self._hovered
+                else (COLORS.border_strong, COLORS.bg_surface, 1.0)
+            )
             painter.setPen(QPen(QColor(border), width))
             painter.setBrush(QColor(bg))
             painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
@@ -230,20 +207,9 @@ class _ToolCheckBox(QWidget):
 class _ResizePreviewRow(QFrame):
     """右侧刀具预览行：刀号 + 形状 + 补偿前孔径 → 目标孔径编辑 + 单刀勾选。"""
 
-    def __init__(
-        self,
-        layer: str,
-        tool: SlotTool,
-        checked: bool,
-        on_toggle,
-        parent: Optional[QWidget] = None,
-        *,
-        editable: bool = False,
-        target_um: Optional[int] = None,
-        raw_text: Optional[str] = None,
-        on_target=None,
-        read_only: bool = False,
-    ) -> None:
+    def __init__(self, layer: str, tool: SlotTool, checked: bool, on_toggle, parent: Optional[QWidget] = None,
+                 *, editable: bool = False, target_um: Optional[int] = None, raw_text: Optional[str] = None,
+                 on_target=None, read_only: bool = False) -> None:
         super().__init__(parent)
         self.layer = layer
         self.tool = tool
@@ -260,23 +226,29 @@ class _ResizePreviewRow(QFrame):
         self._has_change = self._editable and self._target_um != tool.drill_size_um
         self._needs = self._has_change
 
+        self._reason_text = ""
+        self.setObjectName("resizePreviewRow")
         row = QHBoxLayout(self)
-        row.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
-        self.setMinimumHeight(SPACING.lg * 2 + SPACING.xs)
+        row.setContentsMargins(SPACING.sm + 2, SPACING.xs + 2, SPACING.sm + 2, SPACING.xs + 2)
+        self.setMinimumHeight(SPACING.lg * 2 + SPACING.sm)
         row.setSpacing(SPACING.sm)
 
         self.number_label = QLabel(f"#{tool.number}", self)
         self.number_label.setProperty("role", "monoSmall")
-        self.number_label.setMinimumWidth(30)
+        self.number_label.setFixedWidth(34)
         row.addWidget(self.number_label)
 
         self.shape_label = QLabel("槽孔" if tool.shape == "slot" else "圆孔", self)
         self.shape_label.setProperty("badge", "brand" if tool.shape == "slot" else "monoNeutral")
+        self.shape_label.setAlignment(Qt.AlignCenter)
+        self.shape_label.setFixedWidth(46)
         row.addWidget(self.shape_label)
 
         self.before_label = QLabel(format_mm(tool.drill_size_um), self)
         self.before_label.setProperty("role", "mono")
-        row.addWidget(self.before_label, 1)
+        self.before_label.setMinimumWidth(52)
+        self.before_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row.addWidget(self.before_label, 0, Qt.AlignVCenter)
 
         if self._editable:
             arrow = QLabel("→", self)
@@ -286,13 +258,13 @@ class _ResizePreviewRow(QFrame):
             self.target_edit = QLineEdit(shown, self)
             self.target_edit.setObjectName("resizeTargetEdit")
             self.target_edit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.target_edit.setFixedWidth(88)
+            self.target_edit.setFixedWidth(90)
             self.target_edit.setMaxLength(10)
             self.target_edit.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.target_edit.editingFinished.connect(self._on_target_finished)
             row.addWidget(self.target_edit, 0, Qt.AlignVCenter)
             unit = QLabel("mm", self)
-            unit.setProperty("role", "secondary")
+            unit.setProperty("role", "muted")
             row.addWidget(unit, 0, Qt.AlignVCenter)
             self.after_label = self.target_edit
             self.skip_badge = None
@@ -308,6 +280,7 @@ class _ResizePreviewRow(QFrame):
             row.addWidget(self.skip_badge, 0, Qt.AlignVCenter)
             self.after_label = self.skip_badge
 
+        row.addStretch(1)
         self.reason = QLabel(self)
         self.reason.setProperty("badge", "warn")
         self.reason.hide()
@@ -325,6 +298,16 @@ class _ResizePreviewRow(QFrame):
         self.apply_theme_style()
 
     def apply_theme_style(self) -> None:
+        if self._reason_text:
+            bg, accent = COLORS.status_warn_bg, COLORS.status_warn_border
+        elif self.check_box.isChecked() and self._has_change:
+            bg, accent = COLORS.bg_selected, COLORS.brand_primary
+        else:
+            bg, accent = COLORS.bg_canvas, "transparent"
+        self.setStyleSheet(
+            f"QFrame#resizePreviewRow {{ background-color: {bg}; border: none; "
+            f"border-left: 3px solid {accent}; border-radius: {RADII.badge}px; }}"
+        )
         self.check_box.update()
 
     def _sync_tooltip(self, reason: str = "") -> None:
@@ -355,6 +338,7 @@ class _ResizePreviewRow(QFrame):
             self._on_target(self.layer, self.tool.number, self.target_edit.text().strip())
 
     def set_reason(self, reason: str) -> None:
+        self._reason_text = reason or ""
         self.reason.setText(reason.split(" · ")[0] if reason else "")
         self.reason.setVisible(bool(reason))
         self.reason.setToolTip(reason)
@@ -362,8 +346,10 @@ class _ResizePreviewRow(QFrame):
         self.check_box.setEnabled(allow)
         self.check_box.setVisible(allow)
         self._sync_tooltip(reason)
+        self.apply_theme_style()
 
     def _on_toggled(self, checked: bool) -> None:
+        self.apply_theme_style()
         self._on_toggle(self.layer, self.tool.number, bool(checked))
 
     def set_checked(self, checked: bool) -> None:
@@ -372,6 +358,7 @@ class _ResizePreviewRow(QFrame):
             self.check_box.blockSignals(True)
             self.check_box.setChecked(target)
             self.check_box.blockSignals(False)
+        self.apply_theme_style()
 
     def is_checked(self) -> bool:
         return self.check_box.isChecked()
