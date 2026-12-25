@@ -322,3 +322,76 @@ class _GenesisLogCases:
             client = GenesisClient(Mock())
             client._log_dirs = (Path("C:/__no_such_dir__"), Path(tmp))
             self.assertEqual(client._detect_active_step_from_logs(), ("job", "edit"))
+
+    def test_capture_cursor_skips_temp_when_primary_hits_and_falls_back_when_empty(self):
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor, read_genesis_log_delta
+
+        real_scandir = os.scandir
+        c_tmp_key = os.path.normcase(os.path.normpath("C:/tmp"))
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            primary = root / "genesis_tmp"
+            fallback_tmp = root / "sys_tmp"
+            fallback_temp = root / "sys_temp"
+            for folder in (primary, fallback_tmp, fallback_temp):
+                folder.mkdir()
+            primary_log = primary / "log-genflex9.9"
+            fallback_log = fallback_temp / "log-genflex8.8"
+            primary_log.write_text("primary\n", encoding="utf-8")
+            fallback_log.write_text("fallback\n", encoding="utf-8")
+            now = time.time()
+            os.utime(primary_log, (now + 60, now + 60))
+            os.utime(fallback_log, (now + 120, now + 120))
+
+            scanned = []
+
+            def spy_scandir(path):
+                norm = os.path.normcase(os.path.normpath(str(path)))
+                scanned.append(norm)
+                if norm == c_tmp_key:
+                    raise FileNotFoundError(path)
+                return real_scandir(path)
+
+            env = {"GENESIS_TMP": str(primary), "TMP": str(fallback_tmp), "TEMP": str(fallback_temp)}
+            with patch.dict(os.environ, env, clear=True), patch("os.scandir", side_effect=spy_scandir):
+                cursor = capture_genesis_log_cursor()
+                self.assertEqual(cursor.path, primary_log)
+                self.assertNotIn(os.path.normcase(os.path.normpath(str(fallback_tmp))), scanned)
+                self.assertNotIn(os.path.normcase(os.path.normpath(str(fallback_temp))), scanned)
+                scanned.clear()
+                read_genesis_log_delta(cursor)
+                self.assertNotIn(os.path.normcase(os.path.normpath(str(fallback_tmp))), scanned)
+                self.assertNotIn(os.path.normcase(os.path.normpath(str(fallback_temp))), scanned)
+
+            primary_log.unlink()
+            scanned.clear()
+            with patch.dict(os.environ, env, clear=True), patch("os.scandir", side_effect=spy_scandir):
+                cursor = capture_genesis_log_cursor()
+                self.assertEqual(cursor.path, fallback_log)
+                self.assertIn(os.path.normcase(os.path.normpath(str(primary))), scanned)
+                self.assertIn(os.path.normcase(os.path.normpath(str(fallback_temp))), scanned)
+
+    def test_read_recent_genesis_log_reuses_hint_and_runner_cursor_without_rescan(self):
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+        from xytd_cam.core.diagnostic_trace import runner_trace
+        from xytd_cam.core.genesis_log import _LOG_CACHE
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            log_dir = Path(tmp)
+            log_file = log_dir / "log-genflex9.9"
+            body = self._log_text("open_entity,job=job,type=step,name=edit,iconic=no (-1)")
+            log_file.write_bytes(body.encode("utf-8"))
+            with patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": str(log_dir)}, clear=True):
+                cursor = capture_genesis_log_cursor()
+                self.assertEqual(cursor.path, log_file)
+                _LOG_CACHE.clear()
+                with patch("os.scandir", side_effect=AssertionError("unexpected rescan")):
+                    self.assertEqual(_read_recent_genesis_log(log_dir, hint_path=cursor.path), body)
+                    self.assertEqual(_read_recent_genesis_log(log_dir, cursor=cursor), body)
+
+                _LOG_CACHE.clear()
+                with runner_trace(Path("req_301_abcdef12.json")):
+                    with patch("os.scandir", side_effect=AssertionError("unexpected rescan")):
+                        self.assertEqual(_read_recent_genesis_log(log_dir), body)
+                        client = GenesisClient(Mock(), log_dir=log_dir)
+                        self.assertEqual(client._detect_active_step_from_logs(), ("job", "edit"))

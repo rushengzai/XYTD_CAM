@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 from functools import lru_cache
 import os
 import re
 import shlex
+import stat
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from .genesis_transport import Info
 
@@ -20,21 +22,42 @@ _NON_INTERACTIVE_COMMANDS = frozenset({
 })
 
 
-def _default_genesis_log_dirs() -> Tuple[Path, ...]:
-    env_dir = (os.environ.get("XYTD_GENESIS_LOG_DIR") or "").strip()
-    if env_dir:
-        return (Path(env_dir),)
-    seen = set()
-    dirs = []
-    for candidate in ("C:/tmp", (os.environ.get("TMP") or "").strip(), (os.environ.get("TEMP") or "").strip()):
-        if not candidate:
+def _dedupe_log_dirs(candidates: Sequence[str], seen: Optional[set] = None) -> Tuple[Path, ...]:
+    if seen is None:
+        seen = set()
+    dirs: List[Path] = []
+    for candidate in candidates:
+        text = (candidate or "").strip()
+        if not text:
             continue
-        key = os.path.normcase(os.path.normpath(candidate))
+        key = os.path.normcase(os.path.normpath(text))
         if key in seen:
             continue
         seen.add(key)
-        dirs.append(Path(candidate))
+        dirs.append(Path(text))
     return tuple(dirs)
+
+
+def _genesis_log_dir_tiers() -> Tuple[Tuple[Path, ...], Tuple[Path, ...]]:
+    """返回 (首选层目录, 回退层目录)，两层之间已规范化去重。"""
+    env_dir = (os.environ.get("XYTD_GENESIS_LOG_DIR") or "").strip()
+    if env_dir:
+        return (Path(env_dir),), ()
+    seen: set = set()
+    primary = _dedupe_log_dirs(
+        (os.environ.get("GENESIS_TMP") or "", "C:/tmp"),
+        seen,
+    )
+    fallback = _dedupe_log_dirs(
+        (os.environ.get("TMP") or "", os.environ.get("TEMP") or ""),
+        seen,
+    )
+    return primary, fallback
+
+
+def _default_genesis_log_dirs() -> Tuple[Path, ...]:
+    primary, fallback = _genesis_log_dir_tiers()
+    return primary + fallback
 
 
 def _genesis_log_prefix(name: str) -> Optional[str]:
@@ -43,17 +66,69 @@ def _genesis_log_prefix(name: str) -> Optional[str]:
 
 
 _LOG_CACHE = {}
+_ACTIVE_LOG_HINT: ContextVar[Optional[Path]] = ContextVar("genesis_log_hint", default=None)
+
+
+def set_active_genesis_log_hint(path: Optional[Path]) -> Token:
+    return _ACTIVE_LOG_HINT.set(Path(path) if path is not None else None)
+
+
+def reset_active_genesis_log_hint(token: Token) -> None:
+    _ACTIVE_LOG_HINT.reset(token)
 
 
 def _log_signature(path):
-    stat = os.stat(path)
-    return stat.st_mtime_ns, stat.st_size
+    stat_result = os.stat(path)
+    return stat_result.st_mtime_ns, stat_result.st_size
 
 
-def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str:
+def _read_log_tail(path: Union[str, Path], size: int) -> Optional[str]:
+    if not size:
+        return ""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(0, size - 262144))
+            data = handle.read(262144)
+    except OSError:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin1")
+
+
+def _read_recent_genesis_log(
+    log_dir: Path,
+    max_age_sec: float = 86400.0,
+    *,
+    hint_path: Optional[Union[str, Path]] = None,
+    cursor: Optional[Any] = None,
+) -> str:
     """发现最新活跃 Genesis 日志，取其同进程前缀至多 2 个文件截尾拼接。"""
     if log_dir is None:
         return ""
+    resolved_hint: Optional[Path] = None
+    if hint_path is not None:
+        resolved_hint = Path(hint_path)
+    elif cursor is not None and getattr(cursor, "path", None) is not None:
+        resolved_hint = Path(cursor.path)
+    else:
+        resolved_hint = _ACTIVE_LOG_HINT.get()
+    if resolved_hint is not None:
+        if (os.path.normcase(os.path.abspath(str(resolved_hint.parent)))
+                == os.path.normcase(os.path.abspath(str(log_dir)))
+                and resolved_hint.name.startswith("log-genflex")
+                and _genesis_log_prefix(resolved_hint.name) is not None):
+            try:
+                st = os.stat(resolved_hint)
+                if stat.S_ISREG(st.st_mode):
+                    if time.time() - st.st_mtime > max_age_sec:
+                        return ""
+                    tail = _read_log_tail(resolved_hint, st.st_size)
+                    if tail is not None:
+                        return tail
+            except OSError:
+                pass
     entries = []
     try:
         key = os.path.normcase(os.path.abspath(str(log_dir))), max_age_sec
@@ -74,8 +149,8 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
                     continue
                 try:
                     if entry.is_file():
-                        stat = entry.stat()
-                        entries.append((entry, stat.st_mtime, stat.st_size))
+                        st = entry.stat()
+                        entries.append((entry, st.st_mtime, st.st_size))
                 except OSError:
                     continue
     except OSError:
@@ -95,19 +170,9 @@ def _read_recent_genesis_log(log_dir: Path, max_age_sec: float = 86400.0) -> str
         selected = [latest]
     chunks: List[str] = []
     for path, _, size in selected:
-        if not size:
-            chunks.append("")
-            continue
-        try:
-            with open(path.path, "rb") as handle:
-                handle.seek(max(0, size - 262144))
-                data = handle.read(262144)
-        except OSError:
-            continue
-        try:
-            chunks.append(data.decode("utf-8"))
-        except UnicodeDecodeError:
-            chunks.append(data.decode("latin1"))
+        chunk = _read_log_tail(path.path, size)
+        if chunk is not None:
+            chunks.append(chunk)
     text = "".join(chunks)
     if len(chunks) == len(selected):
         signatures = [(entry.path, (entry.stat().st_mtime_ns, size)) for entry, _, size in selected]

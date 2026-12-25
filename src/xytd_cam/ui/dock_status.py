@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from contextlib import suppress
 from typing import Optional, Tuple
 from PyQt5.QtCore import QPoint, Qt
@@ -20,20 +21,77 @@ from .window_utils import bring_to_front, set_window_topmost
 
 _EXPANDED_WIDTH = 308
 _EDGE_MARGIN = 10
+_POLL_INTERVAL_ACTIVE_MS = 15000
+_POLL_INTERVAL_IDLE_MS = 45000
 
 # 旧分组名也用于侧栏搜索和已保存的折叠状态。
 
 
 class _DockStatus:
+    def _focus_search(self) -> None:
+        if self._collapsed:
+            self._set_collapsed(False)
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+
+    def _record_recent_tool(self, tool_id: str) -> None:
+        if tool_id not in self._tools_by_id:
+            return
+        self._recent_tools = ([tool_id] + [tid for tid in self._recent_tools if tid != tool_id])[:8]
+        self._sync_view_tab_labels()
+        self._persist_prefs()
+        if self._active_view_tab == "recent":
+            self._filter_groups()
+
+    def _update_active_context_strip(self, context: object) -> None:
+        if not hasattr(self, "context_strip"):
+            return
+        job = str(getattr(context, "job", "") or "").strip()
+        step = str(getattr(context, "step", "") or "").strip()
+        if not job:
+            return
+        self.ctx_job_badge.setText(f"JOB: {job.upper()}")
+        self.ctx_job_badge.setToolTip(f"最近活跃工单：{job}")
+        self.ctx_step_badge.setText(step.upper() if step else "—")
+        self.ctx_step_badge.setVisible(bool(step))
+        self.context_strip.setVisible(True)
+
+    def wait_for_launches(self, timeout_ms: int = 5000) -> bool:
+        """等待侧栏正在进行的工具上下文拉取完成（供单测使用）。"""
+        deadline = time.monotonic() + max(0.05, timeout_ms / 1000.0)
+        while self._loading_tools and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        return not self._loading_tools
+
     def _record_context_error(self, task, context):
         with suppress(Exception):
             if task and getattr(context, "error_message", ""):
                 task["context"] = {k: getattr(context, k, "") for k in ("job", "step", "work_layer")}
                 record(task, "读取工具上下文失败", context.error_message)
 
+    def _update_poll_interval(self, *, restart: bool = False) -> None:
+        timer = getattr(self, "_poll_timer", None)
+        if timer is None or getattr(self, "_closed", False):
+            return
+        is_active_expanded = (not getattr(self, "_collapsed", False)) and bool(getattr(self, "_window_active", True))
+        target = _POLL_INTERVAL_ACTIVE_MS if is_active_expanded else _POLL_INTERVAL_IDLE_MS
+        was_running = timer.isActive()
+        if timer.interval() != target:
+            timer.setInterval(target)
+        if restart and was_running:
+            timer.start(target)
+
+    def _mark_rpc_connected(self) -> None:
+        if not self._last_connected:
+            self._apply_connection_status(GenesisConnectionStatus(connected=True, message="Genesis 已连接"))
+        self._update_poll_interval(restart=True)
+
     def _on_launch_finished(self, result: DockLaunchResult, task=None) -> None:
         self._sync_tool_button_state(result.tool_id)
         if result.ok:
+            self._mark_rpc_connected()
             self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
             return
         message = result.message or "启动失败"
@@ -74,27 +132,42 @@ class _DockStatus:
         )
 
     def _refresh_connection_async(self) -> None:
+        if getattr(self, "_conn_check_in_flight", False) or getattr(self, "_closed", False) or getattr(self, "_loading_tools", None):
+            return
+        self._conn_check_in_flight = True
+
         def worker() -> None:
             try:
-                status = self._service.check_connection()
-            except Exception as exc:
-                status = GenesisConnectionStatus(connected=False, message=f"检测异常：{exc}")
-            self.connection_updated.emit(status)
+                try:
+                    status = self._service.check_connection()
+                except Exception as exc:
+                    status = GenesisConnectionStatus(connected=False, message=f"检测异常：{exc}")
+                if not getattr(self, "_closed", False):
+                    with suppress(RuntimeError):
+                        self.connection_updated.emit(status)
+            finally:
+                self._conn_check_in_flight = False
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _apply_connection_status(self, status: GenesisConnectionStatus) -> None:
-        was_connected = self._last_connected
         is_connected = bool(status.connected)
+        raw_text = status.message or ("已连接" if is_connected else "未连接")
+        session_id = str(getattr(status, "session_id", "") or "")
+        snapshot = (is_connected, raw_text, session_id)
+        if getattr(self, "_last_conn_status", None) == snapshot and self._last_connected == is_connected:
+            return
+        self._last_conn_status = snapshot
+        was_connected = self._last_connected
         self._last_connected = is_connected
         self._refresh_status_card_style()
         if not was_connected and is_connected and hasattr(self.status_dot, "trigger_pulse"):
             self.status_dot.trigger_pulse()
         elif not is_connected and hasattr(self.status_dot, "stop_pulse"):
             self.status_dot.stop_pulse()
-        self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
+        self._raw_status_text = raw_text
         self._update_elided_status_text()
-        self.status_text.setToolTip(status.session_id or self._raw_status_text)
+        self.status_text.setToolTip(session_id or self._raw_status_text)
         if hasattr(self, "floating_ball") and self.floating_ball is not None:
             self.floating_ball.set_status(is_connected, self._raw_status_text)
 
@@ -261,6 +334,7 @@ class _DockStatus:
             self.hide()
             self.floating_ball.show()
             set_window_topmost(self.floating_ball, True)
+            self._update_poll_interval()
             self._persist_prefs()
         else:
             anchor = self.floating_ball.pos() if self.floating_ball.isVisible() else (self._ball_pos or self.pos())
@@ -272,10 +346,12 @@ class _DockStatus:
             self._dock_pos = QPoint(pos)
             if screen is not None and hasattr(screen, "name") and screen.name():
                 self._dock_screen = screen.name().strip() or self._dock_screen
+            self._window_active = True
             self.show()
             bring_to_front(self, keep_on_top=True)
             self._restore_quit_policy()
             self._update_elided_status_text()
+            self._update_poll_interval()
             self._persist_prefs()
 
 

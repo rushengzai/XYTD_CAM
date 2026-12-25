@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 from xytd_cam.core.chklist_utils import parse_category_catalog
 from xytd_cam.modules.origin_common import copper_layers
-from .line_analysis import LIMIT
 from xytd_cam.ui.contracts import LayerMeta, LineCheckPlace
 
 

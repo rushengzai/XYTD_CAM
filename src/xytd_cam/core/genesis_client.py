@@ -277,7 +277,10 @@ class GenesisClient(_GenesisEditor):
     def _command(self, kind: str, command: str, /, **params: object) -> Tuple[str, str]:
         payload = command + "".join(f",{k}={v}" for k, v in params.items())
         status, answer = self._exchange(kind, payload, command=command, reply_lines=2)
-        logger.info("%s %s status=%s", kind, payload, status)
+        if status == "0":
+            logger.debug("%s %s status=%s", kind, payload, status)
+        else:
+            logger.info("%s %s status=%s", kind, payload, status)
         return status, answer
 
     def _interactive(self, kind: str, text: str) -> tuple[str, str, str]:

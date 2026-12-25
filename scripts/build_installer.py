@@ -37,25 +37,30 @@ assets = [(str(root / 'assets' / name), 'assets') for name in ('xytd_logo.png', 
 icon = str(root / 'assets/xytd_logo.ico')
 excludes = ['tkinter', 'numpy', 'matplotlib']
 
-# Windows Widgets 不使用 WebGL、桌面门户、TUIO 及其专属依赖。
+# Windows Widgets 不使用 WebGL、桌面门户、TUIO、软件 OpenGL/ANGLE 及其专属依赖。
 unused_qt = {
     'plugins/platforms/qwebgl.dll', 'plugins/platformthemes/qxdgdesktopportal.dll',
     'plugins/generic/qtuiotouchplugin.dll', 'bin/Qt5DBus.dll', 'bin/Qt5Quick.dll',
     'bin/Qt5Qml.dll', 'bin/Qt5QmlModels.dll', 'bin/Qt5WebSockets.dll', 'bin/Qt5Network.dll',
+    'bin/opengl32sw.dll', 'bin/d3dcompiler_47.dll', 'bin/libGLESv2.dll',
 }
+unused_qt_lower = {item.lower() for item in unused_qt}
+excluded_dll_names = {'opengl32sw.dll', 'd3dcompiler_47.dll', 'libglesv2.dll'}
 
 def needed(entry):
     name = entry[0].replace(chr(92), '/')
-    prefix = 'PyQt5/Qt5/'
-    if not name.startswith(prefix):
+    lower = name.lower()
+    if lower.rsplit('/', 1)[-1] in excluded_dll_names:
+        return False
+    prefix = 'pyqt5/qt5/'
+    if not lower.startswith(prefix):
         return True
-    relative = name[len(prefix):]
-    return relative not in unused_qt and not relative.startswith('translations/')
+    relative = lower[len(prefix):]
+    return relative not in unused_qt_lower and not relative.startswith('translations/')
 """
 
 _SUITE_SPEC = _SHARED + """
 assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
-entry_points = ('app_dock', 'app_runner')
 ui = (
     'diagnostic_actions', 'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
@@ -101,24 +106,63 @@ core = (
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_panel', 'drl_parser',
         'drl_preflight', 'drl_registration', 'drl_source', 'drl_text', 'drl_types', 'drl_verify')
-a = Analysis(
-    [str(src / 'xytd_cam' / (name + '.py')) for name in entry_points], pathex=[str(src), str(root / '.line_deps')],
+runner_ui = (
+    'contracts', 'contract_records', 'tokens', 'theme_palette',
+    'stylesheet_inputs', 'stylesheet_actions',
+)
+runner_excludes = [
+    *excludes, 'PyQt5', 'PyQt5.QtCore', 'PyQt5.QtGui', 'PyQt5.QtWidgets',
+    'PyQt5.sip', 'sip', 'multiprocessing',
+]
+runner_blocked_scripts = {'pyi_rth_pyqt5', 'pyi_rth_multiprocessing'}
+
+a_dock = Analysis(
+    [str(src / 'xytd_cam/app_dock.py')], pathex=[str(src), str(root / '.line_deps')],
     datas=assets, excludes=excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in ui]
                   + ['xytd_cam.modules.' + name for name in modules]
                   + ['xytd_cam.core.' + name for name in core],
 )
-pyz = PYZ(a.pure)
+a_runner = Analysis(
+    [str(src / 'xytd_cam/app_runner.py')], pathex=[str(src), str(root / '.line_deps')],
+    datas=assets, excludes=runner_excludes,
+    hiddenimports=['xytd_cam.ui.' + name for name in runner_ui]
+                  + ['xytd_cam.modules.' + name for name in modules]
+                  + ['xytd_cam.core.' + name for name in core],
+)
+pyz_dock = PYZ(a_dock.pure)
+pyz_runner = PYZ(a_runner.pure)
 
-def make_exe(name, entry_point, console):
-    scripts = [script for script in a.scripts if script[0] not in entry_points or script[0] == entry_point]
-    assert sum(script[0] == entry_point for script in scripts) == 1
-    return EXE(pyz, scripts, [], name=name, console=console, icon=icon, exclude_binaries=True, upx=False)
+runner_scripts = [
+    script for script in a_runner.scripts
+    if Path(script[0]).stem not in runner_blocked_scripts
+]
+assert sum(script[0] == 'app_dock' for script in a_dock.scripts) == 1
+assert sum(script[0] == 'app_runner' for script in runner_scripts) == 1
 
-dock = make_exe('XYTD_Dock', 'app_dock', False)
-runner = make_exe('XYTD_Runner', 'app_runner', True)
-suite = COLLECT(dock, runner, list(filter(needed, a.binaries)), list(filter(needed, a.datas)),
-                name='XYTD_CAM_Suite', upx=False)
+dock = EXE(pyz_dock, a_dock.scripts, [], name='XYTD_Dock', console=False,
+           icon=icon, exclude_binaries=True, upx=False)
+runner = EXE(pyz_runner, runner_scripts, [], name='XYTD_Runner', console=True,
+             icon=icon, exclude_binaries=True, upx=False)
+
+def merge_toc(*tocs):
+    merged, seen = [], set()
+    for toc in tocs:
+        for entry in toc:
+            if not needed(entry):
+                continue
+            key = entry[0].replace(chr(92), '/').lower()
+            if key not in seen:
+                seen.add(key)
+                merged.append(entry)
+    return merged
+
+suite = COLLECT(
+    dock, runner,
+    merge_toc(a_dock.binaries, a_runner.binaries),
+    merge_toc(a_dock.datas, a_runner.datas),
+    name='XYTD_CAM_Suite', upx=False,
+)
 """
 
 _SETUP_SPEC = _SHARED + f"""

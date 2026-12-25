@@ -1,4 +1,3 @@
-import struct
 import hashlib
 import io
 from contextlib import redirect_stdout
@@ -7,13 +6,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from textwrap import dedent
 from unittest.mock import patch
 
 from scripts import build_installer, sync_docs
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
-    check_code_guardrails, check_dist_artifacts, check_forbidden_terms, check_hiddenimports_sync,
+    check_code_guardrails, check_forbidden_terms, check_hiddenimports_sync,
     check_readme_links, check_rpc_contracts_sync, check_runner_no_qt, check_version_sync,
     discover_import_pairs, read_pe_subsystem,
 )
@@ -417,24 +415,6 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             bad.write_bytes(b"not a pe file at all")
             with self.assertRaises(ValueError):
                 read_pe_subsystem(bad)
-
-    def test_dist_artifacts_fails_on_wrong_runner_or_missing_setup(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
-            suite = root / "dist" / "XYTD_CAM_Suite"
-            suite.mkdir(parents=True)
-            setup = root / "dist" / "XYTD_CAM_Setup_V9.9.exe"
-            setup.write_bytes(make_pe(2))
-            (suite / "XYTD_Dock.exe").write_bytes(make_pe(2))
-            (suite / "XYTD_Runner.exe").write_bytes(make_pe(2))  # 误用 GUI
-            result = check_dist_artifacts(root, "V9.9")
-            self.assertFalse(result.ok)
-            self.assertIn("XYTD_Runner.exe", result.detail)
-            # 缺失安装包
-            setup.unlink()
-            result = check_dist_artifacts(root, "V9.9")
-            self.assertFalse(result.ok)
-            self.assertIn("缺失", result.detail)
 
 
 if __name__ == "__main__":

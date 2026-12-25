@@ -8,11 +8,13 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
+from typing import Dict, Optional, Tuple
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .diagnostic_trace import recent_actions, runner_details, stack_lines
@@ -23,6 +25,8 @@ _MAX_AGE = 30 * 86400
 _LOG = logging.getLogger(__name__)
 _REMINDERS = ("未选择图层", "刀具表未就绪", "网络检测配置无效", "未选择工作层")
 _UNCERTAIN = ("未确认", "可能已", "无法确认", "不要重复执行", "回执不明")
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_INITIALIZED: Dict[str, Tuple[int, int, int]] = {}
 
 
 def _directory():
@@ -32,34 +36,75 @@ def _directory():
     return directory
 
 
+def _db_file_signature(path: Path) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if st.st_size <= 0:
+        return None
+    return (st.st_dev, st.st_ino, st.st_ctime_ns)
+
+
 @contextmanager
-def _database():
+def _database(*, autocommit: bool = False):
     import sqlite3
 
     directory = _directory()
     directory.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(str(directory / "xytd_faults.sqlite3"), timeout=0.25)) as db:
+    db_path = directory / "xytd_faults.sqlite3"
+    key = os.path.normcase(os.path.abspath(str(db_path)))
+    sig_before = _db_file_signature(db_path)
+    with _SCHEMA_LOCK:
+        initialized = sig_before is not None and _SCHEMA_INITIALIZED.get(key) == sig_before
+    with closing(sqlite3.connect(str(db_path), timeout=0.25)) as db:
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA auto_vacuum=INCREMENTAL")
-        page_size = db.execute("PRAGMA page_size").fetchone()[0]
-        db.execute(f"PRAGMA max_page_count={max(1, _MAX_BYTES // page_size)}")
-        db.execute("PRAGMA secure_delete=ON")
-        with db:
-            db.execute("""CREATE TABLE IF NOT EXISTS faults (
-                id TEXT PRIMARY KEY, occurred REAL, tool TEXT, category TEXT, title TEXT,
-                fingerprint TEXT, repeats INTEGER, body TEXT)""")
-            db.execute("CREATE INDEX IF NOT EXISTS faults_time ON faults(occurred)")
-            db.execute("DELETE FROM faults WHERE occurred < ?", (time.time() - _MAX_AGE,))
+        db.execute("PRAGMA busy_timeout=250")
+        if not initialized:
+            with _SCHEMA_LOCK:
+                sig_now = _db_file_signature(db_path)
+                initialized = sig_now is not None and _SCHEMA_INITIALIZED.get(key) == sig_now
+                if not initialized:
+                    db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.execute("PRAGMA synchronous=NORMAL")
+                    page_size = db.execute("PRAGMA page_size").fetchone()[0]
+                    db.execute(f"PRAGMA max_page_count={max(1, _MAX_BYTES // page_size)}")
+                    with db:
+                        db.execute("""CREATE TABLE IF NOT EXISTS faults (
+                            id TEXT PRIMARY KEY, occurred REAL, tool TEXT, category TEXT, title TEXT,
+                            fingerprint TEXT, repeats INTEGER, body TEXT)""")
+                        db.execute("CREATE INDEX IF NOT EXISTS faults_time ON faults(occurred)")
+                    sig_after = _db_file_signature(db_path)
+                    if sig_after is not None:
+                        if len(_SCHEMA_INITIALIZED) >= 64:
+                            _SCHEMA_INITIALIZED.clear()
+                        _SCHEMA_INITIALIZED[key] = sig_after
+        if initialized:
+            db.execute("PRAGMA synchronous=NORMAL")
+            page_size = db.execute("PRAGMA page_size").fetchone()[0]
+            db.execute(f"PRAGMA max_page_count={max(1, _MAX_BYTES // page_size)}")
+        if autocommit:
             yield db
-        with suppress(sqlite3.Error):
-            db.execute("PRAGMA incremental_vacuum(128)")
+        else:
+            with db:
+                yield db
 
 
 def prune_history():
+    import sqlite3
+
     with suppress(Exception):
         if (_directory() / "xytd_faults.sqlite3").is_file():
-            with _database():
-                pass
+            with _database(autocommit=True) as db:
+                with db:
+                    deleted = db.execute(
+                        "DELETE FROM faults WHERE occurred < ?",
+                        (time.time() - _MAX_AGE,),
+                    ).rowcount
+                if deleted and deleted > 0:
+                    with suppress(sqlite3.Error):
+                        db.execute("PRAGMA incremental_vacuum(64)")
 
 
 def history():
@@ -78,6 +123,8 @@ def load_report(fault_id):
 
 
 def _save(report):
+    import sqlite3
+
     now = time.time()
     stamp = datetime.fromtimestamp(now)
     signature = [report[k] for k in ("tool", "title", "message", "context", "version", "category", "code")]
@@ -86,30 +133,36 @@ def _save(report):
     if report.get("drl_feature"):
         signature.append(report["drl_feature"])
     fingerprint = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
-    with _database() as db:
-        row = db.execute("SELECT id,repeats FROM faults WHERE fingerprint=? AND occurred BETWEEN ? AND ? "
-                         "ORDER BY occurred DESC LIMIT 1", (fingerprint, now - 60, now)).fetchone()
-        prefix = stamp.strftime("XY-%Y%m%d-")
-        repeated = row and row["id"].startswith(prefix)
-        fault_id = row["id"] if repeated else prefix + uuid.uuid4().hex[:12].upper()
-        report.update(id=fault_id, time=stamp.isoformat(timespec="seconds"),
-                      repeats=row["repeats"] + 1 if repeated else 1)
-        body = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
-        # 为新记录、索引与页分裂预留空间。仅回收这个库内最旧的故障。
-        page = db.execute("PRAGMA page_size").fetchone()[0]
-        required = len(body.encode("utf-8")) + 8 * page
-        while True:
-            pages = db.execute("PRAGMA page_count").fetchone()[0]
-            free = db.execute("PRAGMA freelist_count").fetchone()[0]
-            if (pages - free) * page + required <= _MAX_BYTES:
-                break
-            if not db.execute("DELETE FROM faults WHERE id=(SELECT id FROM faults ORDER BY occurred LIMIT 1)").rowcount:
-                raise OSError("诊断记录超过容量限制")
-        if repeated:
-            db.execute("DELETE FROM faults WHERE id=?", (fault_id,))
-        db.execute("INSERT INTO faults VALUES(?,?,?,?,?,?,?,?)",
-                   (fault_id, now, report["tool"], report["category"], report["title"],
-                    fingerprint, report["repeats"], body))
+    evicted = 0
+    with _database(autocommit=True) as db:
+        with db:
+            row = db.execute("SELECT id,repeats FROM faults WHERE fingerprint=? AND occurred BETWEEN ? AND ? "
+                             "ORDER BY occurred DESC LIMIT 1", (fingerprint, now - 60, now)).fetchone()
+            prefix = stamp.strftime("XY-%Y%m%d-")
+            repeated = row and row["id"].startswith(prefix)
+            fault_id = row["id"] if repeated else prefix + uuid.uuid4().hex[:12].upper()
+            report.update(id=fault_id, time=stamp.isoformat(timespec="seconds"),
+                          repeats=row["repeats"] + 1 if repeated else 1)
+            body = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+            # 为新记录、索引与页分裂预留空间。仅回收这个库内最旧的故障。
+            page = db.execute("PRAGMA page_size").fetchone()[0]
+            required = len(body.encode("utf-8")) + 8 * page
+            while True:
+                pages = db.execute("PRAGMA page_count").fetchone()[0]
+                free = db.execute("PRAGMA freelist_count").fetchone()[0]
+                if (pages - free) * page + required <= _MAX_BYTES:
+                    break
+                if not db.execute("DELETE FROM faults WHERE id=(SELECT id FROM faults ORDER BY occurred LIMIT 1)").rowcount:
+                    raise OSError("诊断记录超过容量限制")
+                evicted += 1
+            if repeated:
+                db.execute("DELETE FROM faults WHERE id=?", (fault_id,))
+            db.execute("INSERT INTO faults VALUES(?,?,?,?,?,?,?,?)",
+                       (fault_id, now, report["tool"], report["category"], report["title"],
+                        fingerprint, report["repeats"], body))
+        if evicted:
+            with suppress(sqlite3.Error):
+                db.execute("PRAGMA incremental_vacuum(64)")
 
 
 def _environment(task, snapshot=None, genesis_log=None):

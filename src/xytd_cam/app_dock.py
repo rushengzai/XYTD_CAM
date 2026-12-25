@@ -12,6 +12,8 @@ from pathlib import Path
 if not __package__ and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from PyQt5.QtCore import QTimer
+
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.diagnostics import prune_history, record
 from xytd_cam.ui.diagnostic_actions import new_task
@@ -101,6 +103,27 @@ def _install_excepthook() -> None:
     threading.excepthook = _thread_hook
 
 
+def _run_prune_history_safely() -> None:
+    try:
+        prune_history()
+    except Exception:
+        _LOGGER.debug("后台清理诊断历史失败", exc_info=True)
+
+
+def _schedule_history_prune() -> None:
+    def _start_thread() -> None:
+        try:
+            threading.Thread(
+                target=_run_prune_history_safely,
+                name="xytd-prune-history",
+                daemon=True,
+            ).start()
+        except Exception:
+            _LOGGER.debug("启动后台诊断清理线程失败", exc_info=True)
+
+    QTimer.singleShot(3000, _start_thread)
+
+
 def main() -> int:
     if "--preview" in sys.argv:
         from xytd_cam.ui.preview import _PreviewDockService
@@ -114,13 +137,13 @@ def main() -> int:
             if not first_instance:
                 return 0
             setup_logging()
-            prune_history()
             _install_excepthook()
             if dev_mode:
                 _ensure_dev_runner()
             dock = DockWindow(DockService())
             if dev_mode:
                 dock.setWindowTitle(title)
+            _schedule_history_prune()
             return dock.run()
     except Exception as exc:
         _LOGGER.exception("鑫盈通达 CAM 启动失败")

@@ -111,21 +111,23 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._tool_progress = {
             k: {} for k in ("prepare_origin", "makedwg", "makedwg_smt", "line_check", "analyze_width_spacing")
         }
-        self._closed = self._brought_once = self._last_connected = self._feedback_is_error = False
+        self._closed = self._brought_once = self._last_connected = self._feedback_is_error = self._conn_check_in_flight = False
+        self._last_conn_status: Optional[Tuple[bool, str, str]] = None
+        self._window_active = True
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._hide_feedback)
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
-        raw_folded = prefs.get("group_collapsed")
+        raw_folded, raw_recent = prefs.get("group_collapsed"), prefs.get("recent_tools")
         self._group_collapsed: Dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
         )
-        raw_recent = prefs.get("recent_tools")
-        self._recent_tools: List[str] = [
-            str(tid) for tid in raw_recent if isinstance(tid, str) and tid in self._tools_by_id
-        ][:8] if isinstance(raw_recent, list) else []
+        self._recent_tools: List[str] = (
+            [str(tid) for tid in raw_recent if isinstance(tid, str) and tid in self._tools_by_id][:8]
+            if isinstance(raw_recent, list) else []
+        )
         self._active_view_tab: str = "all"
         for group, previous in _PREVIOUS_GROUP_NAMES.items():
             if previous in self._group_collapsed:
@@ -134,7 +136,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self.setWindowTitle(APP_TITLE_DOCK)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
         self.setProperty("canvas", True)
-
         self.connection_updated.connect(self._apply_connection_status)
         self.launch_finished.connect(self._on_launch_finished)
         self.tool_ready.connect(self._on_tool_ready)
@@ -150,18 +151,16 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._rebuild_groups()
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)
         self._liquid_controller = LiquidThemeController(
-            self,
-            initial_theme=get_theme_manager().current_theme,
-            apply_theme_fn=self._apply_theme_from_controller,
+            self, initial_theme=get_theme_manager().current_theme, apply_theme_fn=self._apply_theme_from_controller,
         )
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
         self._refresh_theme_styles()
         self._apply_geometry()
 
-        # 周期性低开销检测 Genesis 在线状态
+        # 周期性低开销检测 Genesis 在线状态（展开激活 15s，收起或非激活 45s）
         self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(8000)
         self._poll_timer.timeout.connect(self._refresh_connection_async)
+        self._update_poll_interval()
         self._poll_timer.start()
         QTimer.singleShot(150, self._refresh_connection_async)
 
@@ -180,35 +179,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             payload["dock_screen"] = self._dock_screen
         _save_dock_prefs(payload)
 
-    def _focus_search(self) -> None:
-        if self._collapsed:
-            self._set_collapsed(False)
-        self.search_input.setFocus()
-        self.search_input.selectAll()
-
-    def _record_recent_tool(self, tool_id: str) -> None:
-        if tool_id not in self._tools_by_id:
-            return
-        updated = [tool_id] + [tid for tid in self._recent_tools if tid != tool_id]
-        self._recent_tools = updated[:8]
-        self._sync_view_tab_labels()
-        self._persist_prefs()
-        if self._active_view_tab == "recent":
-            self._filter_groups()
-
-    def _update_active_context_strip(self, context: object) -> None:
-        if not hasattr(self, "context_strip"):
-            return
-        job = str(getattr(context, "job", "") or "").strip()
-        step = str(getattr(context, "step", "") or "").strip()
-        if not job:
-            return
-        self.ctx_job_badge.setText(f"JOB: {job.upper()}")
-        self.ctx_job_badge.setToolTip(f"最近活跃工单：{job}")
-        self.ctx_step_badge.setText(step.upper() if step else "—")
-        self.ctx_step_badge.setVisible(bool(step))
-        self.context_strip.setVisible(True)
-
     @staticmethod
     def _window_factory(tool_id: str):
         cached = _WINDOW_FACTORY_CACHE.get(tool_id)
@@ -217,20 +187,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         spec = _WINDOW_FACTORY_SPECS.get(tool_id)
         if spec is None:
             return None
-        module_name, cls_name = spec
-        module = importlib.import_module(module_name, __package__)
-        factory = getattr(module, cls_name)
+        module = importlib.import_module(spec[0], __package__)
+        factory = getattr(module, spec[1])
         _WINDOW_FACTORY_CACHE[tool_id] = factory
         return factory
-
-    def wait_for_launches(self, timeout_ms: int = 5000) -> bool:
-        """等待侧栏正在进行的工具上下文拉取完成（供单测使用）。"""
-        deadline = time.monotonic() + max(0.05, timeout_ms / 1000.0)
-        while self._loading_tools and time.monotonic() < deadline:
-            QApplication.processEvents()
-            time.sleep(0.005)
-        QApplication.processEvents()
-        return not self._loading_tools
 
     def _on_click_tool(self, tool: DockToolItem) -> None:
         existing = self._open_windows.get(tool.tool_id)
@@ -294,19 +254,13 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                     if not plus_layers(context.layers):
                         res = OriginResult(True, "当前料号没有以三个加号结尾的图层。")
                 if res is not None:
-                    if res.ok:
-                        msg = res.message or f"{tool.name}已完成。"
-                        self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(True, tool.tool_id, msg)))
-                    else:
-                        msg = res.message or f"{tool.name}执行失败。"
-                        self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, msg)))
+                    msg = res.message or (f"{tool.name}已完成。" if res.ok else f"{tool.name}执行失败。")
+                    self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(bool(res.ok), tool.tool_id, msg)))
                     return
                 self.tool_ready.emit((tool.tool_id, service, context, None))
             except Exception as exc:
                 task["exc"] = exc
-                self.tool_ready.emit(
-                    (tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}"))
-                )
+                self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}")))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -356,11 +310,21 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._open_windows[tool_id] = win
         self._sync_tool_button_state(tool_id)
 
-        def _unregister(tid: str = tool_id, w: object = win) -> None:
+        def _unregister(tid: str = tool_id, w: object = win, d: object = dlg) -> None:
+            if hasattr(d, "window_closed"):
+                try:
+                    d.window_closed.disconnect(_unregister)
+                except (TypeError, RuntimeError):
+                    pass
             if self._open_windows.get(tid) is w:
                 self._open_windows.pop(tid, None)
                 if not self._closed:
                     self._sync_tool_button_state(tid)
+            if hasattr(d, "deleteLater"):
+                try:
+                    d.deleteLater()
+                except RuntimeError:
+                    pass
 
         if hasattr(dlg, "window_closed"):
             dlg.window_closed.connect(_unregister)
@@ -458,14 +422,32 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.ActivationChange:
+            self._window_active = self.isActiveWindow()
+            self._update_poll_interval()
+        super().changeEvent(event)
+
+    def event(self, event) -> bool:
+        kind = event.type()
+        if kind == QEvent.WindowActivate:
+            self._window_active = True
+            self._update_poll_interval()
+        elif kind == QEvent.WindowDeactivate:
+            self._window_active = False
+            self._update_poll_interval()
+        return super().event(event)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._collapsed and not self._closed:
             # 被外部单实例热键唤醒时，自动隐藏悬浮球并同步回展开态，防止双窗并存
             self._collapsed = False
+            self._window_active = True
             if hasattr(self, "floating_ball") and self.floating_ball is not None:
                 self.floating_ball.hide()
             self._restore_quit_policy()
+            self._update_poll_interval()
         if not self._brought_once:
             self._brought_once = True
             QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=True))

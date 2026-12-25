@@ -6,53 +6,32 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-if __package__:
-    from .fakes import ChecklistFake, FakeGenesisClient
-else:
-    from fakes import ChecklistFake, FakeGenesisClient
 from xytd_cam.modules import line_check as lc
 from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_geometry import build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
 from xytd_cam.modules.line_check import (
-    CHECKLIST,
-    ERF,
-    LineCheckService,
-    build_params,
-    line_layers,
-    min_width_from_features,
-    min_width_place,
-    parse_features,
-    parse_category_catalog,
-    place_from_snapshot,
-    result_categories,
-    size_from_snapshot,
-    symbol_size_mil,
+    CHECKLIST, ERF, LineCheckService, build_params, line_layers,
+    min_width_from_features, min_width_place, parse_features, parse_category_catalog,
+    place_from_snapshot, result_categories, size_from_snapshot, symbol_size_mil,
 )
 from xytd_cam.ui.contracts import (
-    LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult,
-)
+    LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 
 if __package__:
+    from .fakes import ChecklistFake, FakeGenesisClient
     from .line_check_fake import FakeGenesis, _FEATURES_SAMPLE, SEAM_PADS, _SIGNAL
-else:
-    from line_check_fake import FakeGenesis, _FEATURES_SAMPLE, SEAM_PADS, _SIGNAL
-if __package__:
     from .line_locate_cases import _LineLocateCases
-else:
-    from line_locate_cases import _LineLocateCases
-if __package__:
+    from .line_measurement_cases import _LineMeasurementCases
     from .line_source_cases import _LineSourceCases
-else:
-    from line_source_cases import _LineSourceCases
-if __package__:
     from .line_viewer_cases import _LineViewerCases
 else:
-    from line_viewer_cases import _LineViewerCases
-if __package__:
-    from .line_measurement_cases import _LineMeasurementCases
-else:
+    from fakes import ChecklistFake, FakeGenesisClient
+    from line_check_fake import FakeGenesis, _FEATURES_SAMPLE, SEAM_PADS, _SIGNAL
+    from line_locate_cases import _LineLocateCases
     from line_measurement_cases import _LineMeasurementCases
+    from line_source_cases import _LineSourceCases
+    from line_viewer_cases import _LineViewerCases
 
 
 class LineLayerFilterTests(unittest.TestCase):

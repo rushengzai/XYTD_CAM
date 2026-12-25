@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Callable, Optional, Sequence, Tuple
+import weakref
 
-from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
+from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -34,7 +35,7 @@ class _HeaderCard(QFrame):
 
     def _on_step(self, value: object) -> None:
         self._phase = float(value)
-        self.update()
+        self.update(0, max(0, self.height() - 3), self.width(), 3)
 
     def set_busy(self, busy: bool) -> None:
         busy = bool(busy)
@@ -165,12 +166,62 @@ class _ContentHeight(QObject):
         super().__init__(window)
         self._floor = window.minimumHeight()
         self._minimum_only = minimum_only
+        self._sync_scheduled = False
+        self._watched_reveals: "weakref.WeakSet[CollapsibleReveal]" = weakref.WeakSet()
         window.installEventFilter(self)
+
+    def _watch_running(self, window: QWidget) -> bool:
+        running = CollapsibleReveal.running_in(window)
+        if not running:
+            return False
+        w_ref = weakref.ref(window)
+        for reveal in running:
+            if reveal not in self._watched_reveals:
+                self._watched_reveals.add(reveal)
+                r_ref = weakref.ref(reveal)
+                reveal._anim.finished.connect(
+                    lambda _rr=r_ref, _wr=w_ref: self._on_reveal_finished(_rr, _wr)
+                )
+        return True
+
+    def _on_reveal_finished(self, reveal_ref, window_ref) -> None:
+        reveal = reveal_ref()
+        if reveal is not None:
+            self._watched_reveals.discard(reveal)
+        window = window_ref()
+        if window is None:
+            return
+        try:
+            if not CollapsibleReveal.running_in(window):
+                self._schedule_sync(window)
+        except RuntimeError:
+            pass
+
+    def _schedule_sync(self, window: QWidget) -> None:
+        if self._sync_scheduled:
+            return
+        self._sync_scheduled = True
+        w_ref = weakref.ref(window)
+
+        def _run() -> None:
+            self._sync_scheduled = False
+            win = w_ref()
+            if win is None:
+                return
+            try:
+                if self._watch_running(win):
+                    return
+                self.sync(win)
+            except RuntimeError:
+                pass
+
+        QTimer.singleShot(0, _run)
 
     def sync(self, window: QWidget) -> None:
         layout = window.layout()
         if layout is None:
             return
+        self._watch_running(window)
         required = max(self._floor, layout.minimumSize().height())
         if not self._minimum_only:
             height = layout.totalHeightForWidth(window.width())
@@ -193,7 +244,9 @@ class _ContentHeight(QObject):
         if event.type() == QEvent.LayoutRequest or (
             event.type() == QEvent.Resize and event.size().width() != event.oldSize().width()
         ):
-            self.sync(window)
+            if self._watch_running(window):
+                return False
+            self._schedule_sync(window)
         return False
 
 

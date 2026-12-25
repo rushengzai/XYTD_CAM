@@ -18,6 +18,7 @@ from .diagnostic_snapshot import (
     capture_genesis_log_cursor, collect_environment_fingerprint, format_command_brief,
     read_genesis_log_delta,
 )
+from .genesis_log import reset_active_genesis_log_hint, set_active_genesis_log_hint
 from .logging_utils import active_log_directory
 
 _TASK = ContextVar("diagnostic_task", default=None)
@@ -127,12 +128,14 @@ def runner_trace(request):
     cursor = None
     with suppress(Exception):
         cursor = capture_genesis_log_cursor()
+    hint_token = set_active_genesis_log_hint(cursor.path if cursor is not None else None)
     token = _RUNNER.set(trace)
     logger.addHandler(trace)
     try:
         yield trace
     finally:
         _RUNNER.reset(token)
+        reset_active_genesis_log_hint(hint_token)
         logger.removeHandler(trace)
         trace.close()
         if match and trace.failed:

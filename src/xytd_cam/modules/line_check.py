@@ -23,8 +23,6 @@ from xytd_cam.core.chklist_utils import (
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
 from xytd_cam.modules.origin_common import copper_layers, live_editor, require_active
-from .line_analysis import Inspection, LIMIT, timed
-from .line_geometry import Finding, TOL
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
     LineCheckPlace, LineCheckRequest, LineCheckResult, line_check_level,
@@ -133,6 +131,8 @@ class LineCheckService(_LineCheckActions, StepService):
 
     def run(self, request: LineCheckRequest) -> LineCheckResult:
         """在请求指定的 Step 读取图元并执行检查表。"""
+        from .line_analysis import timed
+
         stats = {"ok": False}
         try:
             with timed(stats, "total"):
@@ -295,6 +295,8 @@ class LineCheckService(_LineCheckActions, StepService):
                 return self._read_snapshot(stem, key, None, place.index, severity=severity)
 
             def matches(native):
+                from .line_geometry import TOL
+
                 # Inspection.result 保留原生坐标至 7 位小数，尺寸则来自几何核验。
                 return (native.layer.casefold() == place.layer.casefold()
                         and round(native.x, 7) == round(x, 7) and round(native.y, 7) == round(y, 7)

@@ -9,7 +9,7 @@ from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from .contracts import DockToolItem
 from .tokens import COLORS, FONTS, MOTION, RADII, SPACING
-from .window_effects import is_reduced_motion_enabled, motion_duration
+from .window_effects import is_reduced_motion_enabled, motion_duration, repolish
 
 _BG_COLOR_RE = re.compile(r"background-color\s*:\s*([^;]+)", re.IGNORECASE)
 
@@ -41,9 +41,7 @@ class _ChevronIcon(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.translate(self.width() / 2.0, self.height() / 2.0)
         painter.rotate(-90.0 * (1.0 - self._progress))
-        color = QColor(COLORS.brand_fg if self._hovered else COLORS.text_secondary)
-        pen = QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        painter.setPen(pen)
+        painter.setPen(QPen(QColor(COLORS.brand_fg if self._hovered else COLORS.text_secondary), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         path = QPainterPath(QPointF(-3.6, -1.7))
         path.lineTo(QPointF(0.0, 2.0))
@@ -88,27 +86,22 @@ class _LoadingSpinnerLabel(QLabel):
             if not self._timer.isActive():
                 self._elapsed.start()
                 self._timer.start()
-        else:
-            if self._timer.isActive():
-                self._timer.stop()
+        elif self._timer.isActive():
+            self._timer.stop()
 
     def _on_tick(self) -> None:
         if not self.isVisible() or is_reduced_motion_enabled():
             self._timer.stop()
             self.update()
             return
-        dt = float(self._elapsed.restart()) if self._elapsed.isValid() else 16.0
-        dt = max(4.0, min(64.0, dt))
+        dt = max(4.0, min(64.0, float(self._elapsed.restart()) if self._elapsed.isValid() else 16.0))
         # 每 750ms 旋转一圈，顺滑且不焦躁
         self._angle = (self._angle + dt * (360.0 / 750.0)) % 360.0
         self.update()
 
     def setVisible(self, visible: bool) -> None:
         super().setVisible(visible)
-        if not visible:
-            self._timer.stop()
-        else:
-            self._sync_timer()
+        self._sync_timer()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -122,18 +115,14 @@ class _LoadingSpinnerLabel(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(2.0, 2.0, 12.0, 12.0)
-
-        track_color = QColor(COLORS.brand_fg)
-        track_color.setAlpha(46)
-        painter.setPen(QPen(track_color, 1.8, Qt.SolidLine, Qt.RoundCap))
+        track = QColor(COLORS.brand_fg)
+        track.setAlpha(46)
+        painter.setPen(QPen(track, 1.8, Qt.SolidLine, Qt.RoundCap))
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(rect)
-
-        fg_color = QColor(COLORS.brand_fg)
-        painter.setPen(QPen(fg_color, 1.8, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(QColor(COLORS.brand_fg), 1.8, Qt.SolidLine, Qt.RoundCap))
         angle = 0.0 if is_reduced_motion_enabled() else self._angle
-        start_angle = int(round((90.0 - angle) * 16.0))
-        painter.drawArc(rect, start_angle, -115 * 16)
+        painter.drawArc(rect, int(round((90.0 - angle) * 16.0)), -115 * 16)
         painter.end()
 
 
@@ -173,13 +162,12 @@ class _StatusDot(QLabel):
     def trigger_pulse(self) -> bool:
         """在可见且非减动效时播放单次 520ms OutCubic 扩散光环，结束后完全静止。"""
         self._pulse_anim.stop()
+        self._pulse_progress = 0.0
         if not self.isVisible() or is_reduced_motion_enabled():
             self._pulsing = False
-            self._pulse_progress = 0.0
             self.update()
             return False
         self._pulsing = True
-        self._pulse_progress = 0.0
         self._pulse_anim.setDuration(520)
         self._pulse_anim.setStartValue(0.0)
         self._pulse_anim.setEndValue(1.0)
@@ -190,17 +178,14 @@ class _StatusDot(QLabel):
     def stop_pulse(self) -> None:
         self._pulse_anim.stop()
         if self._pulsing or self._pulse_progress != 0.0:
-            self._pulsing = False
-            self._pulse_progress = 0.0
-            self.update()
+            self._on_pulse_finished()
 
     def _on_pulse_step(self, value: object) -> None:
         self._pulse_progress = max(0.0, min(1.0, float(value)))
         self.update()
 
     def _on_pulse_finished(self) -> None:
-        self._pulsing = False
-        self._pulse_progress = 0.0
+        self._pulsing, self._pulse_progress = False, 0.0
         self.update()
 
     def hideEvent(self, event) -> None:
@@ -211,19 +196,15 @@ class _StatusDot(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         center = QPointF(self.width() / 2.0, self.height() / 2.0)
-
         if self._pulsing:
             t = self._pulse_progress
-            ring_r = 4.0 + 3.4 * t
             ring_alpha = max(0, min(255, int(round(160.0 * (1.0 - t)))))
             if ring_alpha > 0:
                 ring_color = QColor(self._dot_color)
                 ring_color.setAlpha(ring_alpha)
-                ring_width = 1.6 - 0.8 * t
-                painter.setPen(QPen(ring_color, ring_width))
+                painter.setPen(QPen(ring_color, 1.6 - 0.8 * t))
                 painter.setBrush(Qt.NoBrush)
-                painter.drawEllipse(center, ring_r, ring_r)
-
+                painter.drawEllipse(center, 4.0 + 3.4 * t, 4.0 + 3.4 * t)
         painter.setPen(Qt.NoPen)
         painter.setBrush(self._dot_color)
         painter.drawEllipse(center, 4.0, 4.0)
@@ -293,25 +274,16 @@ class _CollapsibleSection(QWidget):
 
     def set_expanded(self, expanded: bool, *, animate: bool = True) -> None:
         expanded = bool(expanded)
-        if not animate or is_reduced_motion_enabled():
-            self.sync_static_state(expanded=expanded)
-            return
-
-        full_h = self._calc_content_height()
+        full_h = self._calc_content_height() if (animate and not is_reduced_motion_enabled()) else 0
         if full_h <= 0:
             self.sync_static_state(expanded=expanded)
             return
-
-        self._expanded = expanded
-        self._full_h = full_h
+        self._expanded, self._full_h = expanded, full_h
         self._anim.stop()
-
-        start_t = self._progress
-        end_t = 1.0 if expanded else 0.0
+        start_t, end_t = self._progress, (1.0 if expanded else 0.0)
         if abs(end_t - start_t) < 1e-3:
             self.sync_static_state(expanded=expanded)
             return
-
         if expanded:
             base_dur = max(MOTION.panel, min(MOTION.panel + 36, int(MOTION.panel - 12 + full_h * 0.12)))
             self._anim.setEasingCurve(QEasingCurve.OutQuint)
@@ -322,12 +294,10 @@ class _CollapsibleSection(QWidget):
         if dur <= 0:
             self.sync_static_state(expanded=expanded)
             return
-
         # 全程保持真实 ClearType 子控件可见且几何锁死在 (0, 0, w, full_h)，由父容器原生裁切，零快照切换零闪烁
         self._lock_inner_geometry(full_h)
         self._content.setVisible(True)
         self.setVisible(True)
-
         self._anim.setDuration(dur)
         self._anim.setStartValue(start_t)
         self._anim.setEndValue(end_t)
@@ -335,34 +305,31 @@ class _CollapsibleSection(QWidget):
         self._anim.start()
 
     def _on_anim_step(self, value: object) -> None:
-        t = max(0.0, min(1.0, float(value)))
-        self._progress = t
-        cur_h = max(0, int(round(self._full_h * t)))
-        self.setFixedHeight(cur_h)
-        if self._on_progress is not None:
-            self._on_progress(t)
-
-    def _on_anim_finished(self) -> None:
-        if self._expanded:
-            full_h = self._calc_content_height()
-            self._full_h = full_h
-            self._progress = 1.0
-            self._lock_inner_geometry(full_h)
-            self._content.setVisible(True)
-            self.setFixedHeight(full_h)
-            self.setVisible(True)
-        else:
-            self._progress = 0.0
-            self._content.setVisible(False)
-            self.setFixedHeight(0)
-            self.setVisible(False)
+        self._progress = max(0.0, min(1.0, float(value)))
+        self.setFixedHeight(max(0, int(round(self._full_h * self._progress))))
         if self._on_progress is not None:
             self._on_progress(self._progress)
+
+    def _on_anim_finished(self) -> None:
+        self.sync_static_state(expanded=self._expanded)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self.width() > 0 and self._full_h > 0:
             self._lock_inner_geometry(self._full_h)
+
+
+class _AccentBarMetrics:
+    """兼容既有单测对 `_accent_bar.height()` 的只读查询，避免每帧触发子控件布局重排。"""
+
+    def __init__(self, owner: "_ToolCardButton") -> None:
+        self._owner = owner
+
+    def height(self) -> int:
+        return int(round(self._owner._bar_height))
+
+    def width(self) -> int:
+        return 3
 
 
 class _ToolCardButton(QPushButton):
@@ -371,31 +338,29 @@ class _ToolCardButton(QPushButton):
     def __init__(self, tool: DockToolItem, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.tool = tool
-        self._hovered, self._keyboard_active, self._opened, self._loading = False, False, False, False
+        self._hovered = self._keyboard_active = self._opened = self._loading = False
+        self._bar_height = 14.0
         self.setProperty("variant", "toolItem")
-        self.setProperty("keyboardActive", "false")
+        for prop in ("hovered", "active", "keyboardActive", "loading"):
+            self.setProperty(prop, "false")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
         self.setMinimumHeight(34)
-        tip_parts = [f"{tool.name} {tool.badge}".strip()]
-        if tool.description:
-            tip_parts.append(tool.description)
-        self.setToolTip("\n".join(tip_parts))
+        self.setToolTip("\n".join(p for p in (f"{tool.name} {tool.badge}".strip(), tool.description) if p))
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 3, 8, 3)
+        # 左侧预留 8px 边距 + 3px 自绘品牌竖条 + SPACING.sm(8px) 间距，与原布局文字对齐完全一致
+        layout.setContentsMargins(8 + 3 + SPACING.sm, 3, 8, 3)
         layout.setSpacing(SPACING.sm)
 
-        self._accent_bar = QLabel(self)
-        self._accent_bar.setFixedSize(3, 14)
-        layout.addWidget(self._accent_bar, 0, Qt.AlignVCenter)
-
+        self._accent_bar = _AccentBarMetrics(self)
         self._bar_anim = QVariantAnimation(self)
         self._bar_anim.setDuration(MOTION.fast)
         self._bar_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._bar_anim.valueChanged.connect(self._on_bar_height)
 
         self._name_lbl = QLabel(tool.name, self)
+        self._name_lbl.setProperty("toolItemName", "true")
         self._name_lbl.setWordWrap(True)
         layout.addWidget(self._name_lbl, 1)
 
@@ -415,81 +380,107 @@ class _ToolCardButton(QPushButton):
             badge.setProperty("badge", "planned")
             layout.addWidget(badge, 0, Qt.AlignVCenter)
             self._planned_badge = badge
-
         self._refresh_visuals()
+
+    def _target_bar_height(self) -> int:
+        return 20 if (self._hovered or self._keyboard_active or self._opened) else 14
 
     def set_keyboard_active(self, active: bool) -> None:
         target = bool(active) if self.tool.enabled else False
         if self._keyboard_active == target:
             return
         self._keyboard_active = target
-        self._refresh_visuals()
+        self._sync_state_props()
+        self._sync_keyboard_stylesheet()
         if self.tool.enabled:
-            self._animate_bar(20 if (self._hovered or self._keyboard_active) else 14)
+            self._animate_bar(self._target_bar_height())
 
     def set_runtime_state(self, *, opened: bool = False, loading: bool = False) -> None:
         self._opened = bool(opened) if self.tool.enabled else False
         self._loading = bool(loading) if self.tool.enabled else False
         self._loading_lbl.setVisible(self._loading)
-        show_open = self._opened and not self._loading
-        self._open_dot.setVisible(show_open)
+        self._open_dot.setVisible(self._opened and not self._loading)
         if self.tool.enabled:
-            self._animate_bar(20 if (self._hovered or self._keyboard_active or self._opened) else 14)
-        self._refresh_visuals()
+            self._animate_bar(self._target_bar_height())
+        self._sync_state_props()
+        self._loading_lbl.update()
 
     def _on_bar_height(self, value: object) -> None:
-        h = max(8, min(22, int(round(float(value)))))
-        self._accent_bar.setFixedHeight(h)
+        h = max(8.0, min(22.0, float(value)))
+        if abs(h - self._bar_height) > 1e-3:
+            self._bar_height = h
+            self.update(7, 0, 5, self.height())
 
     def _animate_bar(self, target_h: int) -> None:
         self._bar_anim.stop()
         dur = motion_duration(MOTION.fast) if self.isVisible() else 0
         if dur > 0:
             self._bar_anim.setDuration(dur)
-            self._bar_anim.setStartValue(float(self._accent_bar.height()))
+            self._bar_anim.setStartValue(float(self._bar_height))
             self._bar_anim.setEndValue(float(target_h))
             self._bar_anim.start()
         else:
-            self._accent_bar.setFixedHeight(target_h)
+            self._bar_height = float(target_h)
+            self.update(7, 0, 5, self.height())
+
+    def _accent_bar_color(self) -> str:
+        if not self.tool.enabled:
+            return COLORS.border
+        return COLORS.brand_fg if (self._hovered or self._keyboard_active or self._opened) else COLORS.border_brand
+
+    def _sync_state_props(self) -> None:
+        en = self.tool.enabled
+        is_active_visual = en and (self._hovered or self._keyboard_active or self._opened)
+        props = {
+            "hovered": "true" if (en and self._hovered) else "false",
+            "active": "true" if (en and (self._keyboard_active or self._opened)) else "false",
+            "keyboardActive": "true" if self._keyboard_active else "false",
+            "loading": "true" if self._loading else "false",
+        }
+        if any(self.property(k) != v for k, v in props.items()):
+            repolish(self, **props)
+        name_state = "disabled" if not en else ("active" if is_active_visual else "normal")
+        if self._name_lbl.property("toolState") != name_state:
+            repolish(self._name_lbl, toolState=name_state)
+        self.update()
+
+    def _sync_keyboard_stylesheet(self) -> None:
+        css = (
+            f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
+            f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 5px 10px; }}'
+            f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
+        ) if self._keyboard_active else ""
+        if self.styleSheet() != css:
+            self.setStyleSheet(css)
 
     def _refresh_visuals(self) -> None:
-        is_active = self.tool.enabled and (self._hovered or self._keyboard_active or self._opened)
-        if not self.tool.enabled:
-            bar_color, name_color, weight = COLORS.border, COLORS.text_muted, "400"
-        elif is_active:
-            bar_color, name_color, weight = COLORS.brand_fg, COLORS.brand_fg, "700"
-        else:
-            bar_color, name_color, weight = COLORS.border_brand, COLORS.text_primary, "600"
-
-        self.setProperty("keyboardActive", "true" if self._keyboard_active else "false")
-        if self._keyboard_active or self._opened:
-            self.setStyleSheet(
-                f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
-                f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 5px 10px; }}'
-                f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
-            )
-        else:
-            self.setStyleSheet("")
-
-        self._accent_bar.setStyleSheet(f"background-color: {bar_color}; border-radius: 1px; border: none;")
-        self._name_lbl.setStyleSheet(f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;")
-        self._open_dot.setStyleSheet(f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;")
-        self._loading_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace;"
-            f"color: {COLORS.brand_fg}; background: transparent; border: none;"
-        )
+        self._sync_state_props()
+        self._sync_keyboard_stylesheet()
+        dot_css = f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;"
+        if self._open_dot.styleSheet() != dot_css:
+            self._open_dot.setStyleSheet(dot_css)
         self._loading_lbl.update()
 
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._refresh_visuals()
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self._accent_bar_color()))
+        bar_h = max(8.0, min(22.0, float(self._bar_height)))
+        painter.drawRoundedRect(QRectF(8.0, (self.height() - bar_h) / 2.0, 3.0, bar_h), 1.0, 1.0)
+        painter.end()
+
+    def _set_hovered(self, hovered: bool) -> None:
+        self._hovered = hovered
+        self._sync_state_props()
         if self.tool.enabled:
-            self._animate_bar(20)
+            self._animate_bar(self._target_bar_height())
+
+    def enterEvent(self, event) -> None:
+        self._set_hovered(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._refresh_visuals()
-        if self.tool.enabled:
-            self._animate_bar(20 if (self._keyboard_active or self._opened) else 14)
+        self._set_hovered(False)
         super().leaveEvent(event)

@@ -14,12 +14,23 @@ import sys
 from dataclasses import dataclass
 from importlib.util import resolve_name
 from pathlib import Path
-from typing import Dict, Iterator, Optional, Set, Tuple
+from typing import Dict, Set, Tuple
 
 if __package__:
     from . import sync_docs
 else:
     import sync_docs
+
+if __package__:
+    from .release_carchive import (
+        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
+        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc,
+    )
+else:
+    from release_carchive import (
+        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
+        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc,
+    )
 
 if __package__:
     from .release_guardrails import (
@@ -354,10 +365,13 @@ sys.exit(not result.wasSuccessful() or not result.testsRun)
 
 def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
     dist = root / "dist"
+    suite_dir = dist / "XYTD_CAM_Suite"
+    dock_exe = suite_dir / "XYTD_Dock.exe"
+    runner_exe = suite_dir / "XYTD_Runner.exe"
     targets = (
         (dist / f"XYTD_CAM_Setup_{app_version}.exe", 2),
-        (dist / "XYTD_CAM_Suite" / "XYTD_Dock.exe", 2),
-        (dist / "XYTD_CAM_Suite" / "XYTD_Runner.exe", 3),
+        (dock_exe, 2),
+        (runner_exe, 3),
     )
     failures = []
     for path, expected in targets:
@@ -371,9 +385,19 @@ def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
             continue
         if actual != expected:
             failures.append(f"{path.name} Subsystem={actual}（期望 {expected}）")
+
+    bundle_failures, dock_pyz, runner_pyz = inspect_suite_carchive_and_dlls(
+        suite_dir, dock_exe, runner_exe, read_toc=read_carchive_toc,
+    )
+    failures.extend(bundle_failures)
+
     if failures:
         return CheckResult("dist_artifacts", False, "；".join(failures))
-    return CheckResult("dist_artifacts", True, "安装包与执行器 PE 子系统正确")
+    return CheckResult(
+        "dist_artifacts", True,
+        f"安装包与执行器 PE 子系统正确，Runner {runner_pyz.name}（{runner_pyz.length} B）"
+        f"< Dock {dock_pyz.name}（{dock_pyz.length} B），无禁用脚本与已排除 DLL",
+    )
 
 
 def check_git_clean(root: Path) -> CheckResult:

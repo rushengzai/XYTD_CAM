@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .gateway_client import GENESIS_ROOTS, configured_genesis_dir
-from .genesis_log import _default_genesis_log_dirs, _genesis_log_prefix
+from .genesis_log import _default_genesis_log_dirs, _genesis_log_dir_tiers, _genesis_log_prefix
 
 _SAFE_COM_KEYS = frozenset({
     "machine", "units", "type", "thickness", "create_drill", "xscale", "yscale",
@@ -49,6 +49,7 @@ class GenesisLogCursor:
     size: int
     mtime_ns: int
     prefix: Optional[str]
+    fallback_dirs: Tuple[Path, ...] = ()
 
 
 def format_command_brief(command: str, payload: str) -> str:
@@ -77,20 +78,12 @@ def format_command_brief(command: str, payload: str) -> str:
     return f"[{','.join(items)}]" if items else ""
 
 
+def _candidate_log_dir_tiers() -> Tuple[Tuple[Path, ...], Tuple[Path, ...]]:
+    return _genesis_log_dir_tiers()
+
+
 def _candidate_log_dirs() -> Tuple[Path, ...]:
-    seen = set()
-    dirs: List[Path] = []
-    genesis_tmp = (os.environ.get("GENESIS_TMP") or "").strip()
-    candidates: List[Path] = []
-    if genesis_tmp:
-        candidates.append(Path(genesis_tmp))
-    candidates.extend(_default_genesis_log_dirs())
-    for item in candidates:
-        key = os.path.normcase(os.path.normpath(str(item)))
-        if key not in seen:
-            seen.add(key)
-            dirs.append(item)
-    return tuple(dirs)
+    return _default_genesis_log_dirs()
 
 
 def _scan_latest_log(dirs: Sequence[Path], *, prefix: Optional[str] = None) -> Optional[Tuple[Path, int, int, float]]:
@@ -115,15 +108,30 @@ def _scan_latest_log(dirs: Sequence[Path], *, prefix: Optional[str] = None) -> O
     return best
 
 
+def _scan_latest_log_tiered(
+    primary: Sequence[Path],
+    fallback: Sequence[Path] = (),
+    *,
+    prefix: Optional[str] = None,
+) -> Optional[Tuple[Path, int, int, float]]:
+    """仅当首选层未命中任何有效日志时，才回退扫描系统临时目录。"""
+    latest = _scan_latest_log(primary, prefix=prefix)
+    if latest is not None or not fallback:
+        return latest
+    return _scan_latest_log(fallback, prefix=prefix)
+
+
 def capture_genesis_log_cursor() -> GenesisLogCursor:
     """请求开始前仅 stat 最新日志文件，零正文读取开销。"""
     started_at = time.time()
-    dirs = _candidate_log_dirs()
-    latest = _scan_latest_log(dirs)
+    primary, fallback = _candidate_log_dir_tiers()
+    latest = _scan_latest_log_tiered(primary, fallback)
     if latest is None:
-        return GenesisLogCursor(started_at, dirs, None, 0, 0, None)
+        return GenesisLogCursor(started_at, primary, None, 0, 0, None, fallback)
     path, size, mtime_ns, _ = latest
-    return GenesisLogCursor(started_at, dirs, path, size, mtime_ns, _genesis_log_prefix(path.name))
+    return GenesisLogCursor(
+        started_at, primary, path, size, mtime_ns, _genesis_log_prefix(path.name), fallback,
+    )
 
 
 def _decode_bytes(data: bytes) -> str:
@@ -194,7 +202,9 @@ def read_genesis_log_delta(
                 mode = "delta"
                 version = _extract_genesis_version(target)
         if not text:
-            latest = _scan_latest_log(cursor.dirs, prefix=cursor.prefix) or _scan_latest_log(cursor.dirs)
+            latest = _scan_latest_log_tiered(cursor.dirs, cursor.fallback_dirs, prefix=cursor.prefix)
+            if latest is None and cursor.prefix is not None:
+                latest = _scan_latest_log_tiered(cursor.dirs, cursor.fallback_dirs)
             if latest is None:
                 return {"mode": "unavailable", "version": "", "note": "未定位到活跃 Genesis 日志文件",
                         "lines": [], "error_highlights": []}

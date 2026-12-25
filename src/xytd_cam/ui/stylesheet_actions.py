@@ -292,8 +292,17 @@ def action_styles(c, r, f, icon_px, small_px):
         padding: 5px 10px;
         font-weight: 600;
     }}
-    QPushButton[variant="toolItem"]:hover {{
+    QPushButton[variant="toolItem"]:hover,
+    QPushButton[variant="toolItem"][hovered="true"] {{
         background-color: {c.bg_hover};
+        color: {c.brand_fg};
+    }}
+    QPushButton[variant="toolItem"][active="true"],
+    QPushButton[variant="toolItem"][active="true"]:hover,
+    QPushButton[variant="toolItem"][active="true"][hovered="true"],
+    QPushButton[variant="toolItem"][keyboardActive="true"],
+    QPushButton[variant="toolItem"][keyboardActive="true"]:hover {{
+        background-color: {c.bg_selected};
         color: {c.brand_fg};
     }}
     QPushButton[variant="toolItem"]:pressed {{
@@ -305,6 +314,20 @@ def action_styles(c, r, f, icon_px, small_px):
         background-color: transparent;
         border: none;
         color: {c.text_muted};
+    }}
+    QLabel[toolItemName="true"] {{
+        color: {c.text_primary};
+        font-weight: 600;
+        background: transparent;
+        border: none;
+    }}
+    QLabel[toolItemName="true"][toolState="active"] {{
+        color: {c.brand_fg};
+        font-weight: 700;
+    }}
+    QLabel[toolItemName="true"][toolState="disabled"] {{
+        color: {c.text_muted};
+        font-weight: 400;
     }}
     QListWidget {{
         background-color: transparent;

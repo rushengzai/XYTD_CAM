@@ -119,15 +119,14 @@ class _ErrorDialog(QDialog):
         btn_row.setSpacing(SPACING.sm)
         self.btn_copy = CopyButton("复制报错", self)
         self.btn_log = QPushButton("打开日志目录", self)
-        self.btn_log.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_close = QPushButton("关闭", self)
         self.btn_close.setProperty("variant", "primary")
         self.btn_close.setDefault(True)
-        self.btn_close.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_export = QPushButton("导出诊断包", self)
-        self.btn_export.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_export.setVisible(bool(report))
         self.btn_export.clicked.connect(self._on_export)
+        for btn in (self.btn_log, self.btn_close, self.btn_export):
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
         for btn in (self.btn_copy, self.btn_export, self.btn_log):
             btn_row.addWidget(btn)
         btn_row.addStretch(1)
@@ -161,14 +160,9 @@ class _ErrorDialog(QDialog):
             self.note.show()
 
     def _refresh_theme_styles(self) -> None:
-        self._icon_lbl.setStyleSheet(
-            f"background-color: {COLORS.status_danger_bg};"
-            "border: none; border-radius: 16px;"
-        )
+        self._icon_lbl.setStyleSheet(f"background-color: {COLORS.status_danger_bg}; border: none; border-radius: 16px;")
         self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
-        self._head_lbl.setStyleSheet(
-            f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;"
-        )
+        self._head_lbl.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;")
 
     def _on_theme_changed(self, _theme: str) -> None:
         apply_win10_window_chrome(self)
@@ -195,19 +189,10 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
 
     window_closed = pyqtSignal()
 
-    def __init__(
-        self,
-        window_title: str,
-        parent: Optional[QWidget] = None,
-        *,
-        version: Optional[str] = None,
-    ) -> None:
+    def __init__(self, window_title: str, parent: Optional[QWidget] = None, *, version: Optional[str] = None) -> None:
         super().__init__(parent)
-        self._busy_flag = False
-        self._pinned = False
-        self._brought_once = False
+        self._busy_flag = self._pinned = self._brought_once = self._closed = self._modeless_auto_delete = False
         self._last_result_path = ""
-        self._closed = False
         self._pending_tasks = 0
         self._task_bridges: Set[_AsyncTaskBridge] = set()
         self.btn_refresh: Optional[QPushButton] = None
@@ -240,6 +225,7 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
 
     def show_modal(self) -> int:
         """模态显示并强制前台唤醒（不覆写 QDialog.show()）。"""
+        self._modeless_auto_delete = False
         self.show()
         bring_to_front(self, keep_on_top=False)
         return self.exec_()
@@ -247,6 +233,7 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
     def open_modeless(self) -> "BaseToolDialog":
         """以非模态独立顶层窗体打开，不阻塞侧栏与 Genesis 交互。"""
         self._closed = False
+        self._modeless_auto_delete = True
         self.setModal(False)
         self.setWindowModality(Qt.NonModal)
         self.setWindowFlag(Qt.Window, True)
@@ -314,28 +301,16 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
         super().keyPressEvent(event)
 
     def bind_standard_shortcuts(
-        self,
-        on_confirm: Optional[Callable[[], None]] = None,
-        on_cancel: Optional[Callable[[], None]] = None,
+        self, on_confirm: Optional[Callable[[], None]] = None, on_cancel: Optional[Callable[[], None]] = None,
     ) -> None:
         cancel_fn = on_cancel if on_cancel is not None else self._on_cancel
-        QShortcut(
-            QKeySequence(Qt.Key_Escape),
-            self,
-            activated=lambda: self._handle_escape(cancel_fn),
-        )
+        QShortcut(QKeySequence(Qt.Key_Escape), self, activated=lambda: self._handle_escape(cancel_fn))
         if on_confirm is not None:
             QShortcut(QKeySequence("Ctrl+Return"), self, activated=on_confirm)
             QShortcut(QKeySequence("Ctrl+Enter"), self, activated=on_confirm)
 
     def finalize_window(
-        self,
-        preferred_w: int,
-        preferred_h: int = 0,
-        *,
-        min_w: int = 480,
-        min_h: int = 0,
-        auto_height: bool = False,
+        self, preferred_w: int, preferred_h: int = 0, *, min_w: int = 480, min_h: int = 0, auto_height: bool = False,
     ) -> None:
         """在布局全部构建完毕后再确定窗体尺寸，防止硬编码高度压扁内容行。"""
         screen = QApplication.primaryScreen()
@@ -383,26 +358,32 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
         except (TypeError, RuntimeError):
             pass
         self.window_closed.emit()
+        try:
+            self.window_closed.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+        if self._modeless_auto_delete:
+            self.deleteLater()
+
+    def _block_if_busy(self) -> bool:
+        if self._busy or self._pending_tasks > 0:
+            if hasattr(self, "status_label"):
+                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+            return True
+        return False
 
     def _on_cancel(self) -> None:
-        if self._busy or self._pending_tasks > 0:
-            if hasattr(self, "status_label"):
-                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
-            return
-        self.close()
+        if not self._block_if_busy():
+            self.close()
 
     def done(self, result: int) -> None:
-        if self._busy or self._pending_tasks > 0:
-            if hasattr(self, "status_label"):
-                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+        if self._block_if_busy():
             return
         self._cleanup_on_close()
         super().done(result)
 
     def closeEvent(self, event) -> None:
-        if self._busy or self._pending_tasks > 0:
-            if hasattr(self, "status_label"):
-                self.status_label.setText("任务正在执行中，请稍候完成后再关闭")
+        if self._block_if_busy():
             event.ignore()
             return
         self._cleanup_on_close()
@@ -449,12 +430,7 @@ class LayerSelectionDialog(BaseToolDialog):
         anchor = self._last_anchor_layer
         visible_names = self._visible_layer_names()
         targets = (name,)
-        if (
-            (modifiers & Qt.ShiftModifier)
-            and anchor is not None
-            and anchor in visible_names
-            and name in visible_names
-        ):
+        if (modifiers & Qt.ShiftModifier) and anchor is not None and anchor in visible_names and name in visible_names:
             s_idx, e_idx = visible_names.index(anchor), visible_names.index(name)
             low, high = (s_idx, e_idx) if s_idx <= e_idx else (e_idx, s_idx)
             targets = visible_names[low : high + 1]

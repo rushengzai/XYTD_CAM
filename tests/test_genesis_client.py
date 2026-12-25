@@ -28,7 +28,10 @@ else:
 
 class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
     def test_step_spelling(self):
-        from fakes import FakeGenesisClient
+        if __package__:
+            from .fakes import FakeGenesisClient
+        else:
+            from fakes import FakeGenesisClient
         client = FakeGenesisClient(steps=("EDIT", "PNL"))
         for preferred, expected in (("pnl", "PNL"), ("EdIt", "EDIT"), ("other", "EDIT")):
             with self.subTest(preferred=preferred):
@@ -334,3 +337,52 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                 self.assertEqual(self.client.get_active_context(), ("JobX", "Edit"))
         self.transport.send_line.assert_not_called()
         self.transport.recv_line.assert_not_called()
+
+    def test_command_logs_debug_on_zero_and_info_on_nonzero_status(self):
+        self.transport.recv_line.side_effect = ["0", "ok", "17", "failed"]
+        with self.assertLogs("xytd_cam.core.genesis_client", "DEBUG") as debug_logs:
+            self.assertEqual(self.client.com("zoom_home"), ("0", "ok"))
+            self.assertEqual(self.client.com("delete_layer", layer="tmp"), ("17", "failed"))
+        self.assertEqual(len(debug_logs.records), 2)
+        self.assertEqual(debug_logs.records[0].levelno, logging.DEBUG)
+        self.assertEqual(debug_logs.records[0].getMessage(), "COM zoom_home status=0")
+        self.assertEqual(debug_logs.records[1].levelno, logging.INFO)
+        self.assertEqual(debug_logs.records[1].getMessage(), "COM delete_layer,layer=tmp status=17")
+
+        self.transport.recv_line.side_effect = ["0", "ok"]
+        with self.assertLogs("xytd_cam.core.genesis_client", "INFO") as info_logs:
+            with self.client.time_commands("batch"):
+                self.client.com("zoom_home")
+        self.assertEqual(len(info_logs.records), 1)
+        self.assertIn("batch wall_ms=", info_logs.records[0].getMessage())
+        self.assertNotIn("status=0", info_logs.records[0].getMessage())
+
+    def test_runner_trace_preserves_recent_commands_and_events_after_debug_downgrade(self):
+        from xytd_cam.core.diagnostic_trace import runner_details, runner_trace
+
+        root_logger = logging.getLogger("xytd_cam")
+        app_logger = logging.getLogger("xytd_cam.core.test_trace")
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+                patch.object(root_logger, "handlers", []), patch.object(root_logger, "level", logging.NOTSET):
+            setup_logging()
+            replies = ["0", ""] * 125 + ["19", "rejected"]
+            self.transport.recv_line.side_effect = replies
+            with runner_trace(Path("req_42_abcdef01.json")):
+                for idx in range(125):
+                    self.client.com("clear_layers")
+                self.client.com("delete_layer", layer="bad")
+                for idx in range(44):
+                    app_logger.warning("warn-%d", idx)
+                app_logger.error("boom")
+
+            details = runner_details({"request": "42_abcdef01"})
+            self.assertEqual(len(details["commands"]), 120)
+            self.assertIn("COM clear_layers status=0", details["commands"][0])
+            self.assertIn("COM delete_layer status=19", details["commands"][-1])
+            self.assertEqual(len(details["events"]), 40)
+            self.assertIn("boom", details["events"][-1])
+            log_path = Path(tmp) / datetime.now().strftime("xytd_cam_%Y%m%d.log")
+            log_text = log_path.read_text(encoding="utf-8")
+            non_trace_lines = [line for line in log_text.splitlines() if "xytd_cam.rpc_trace" not in line]
+            self.assertFalse(any("COM clear_layers status=0" in line for line in non_trace_lines))
+            self.assertTrue(any("COM delete_layer,layer=bad status=19" in line for line in non_trace_lines))

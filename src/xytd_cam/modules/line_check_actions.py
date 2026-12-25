@@ -6,21 +6,21 @@ import math
 import re
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Iterator, List, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple, TYPE_CHECKING
 from uuid import uuid4
 from xytd_cam.core.chklist_utils import category_rows as _category_rows, parse_category_catalog
 from xytd_cam.modules.origin_common import live_editor, require_active
-from .line_analysis import Inspection, timed
-from .line_geometry import Finding
 from xytd_cam.ui.contracts import (
-    line_check_level, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult,
-)
+    line_check_level, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 from .line_measurements import (
     build_params, catalog_category, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, ERF,
     EXPANDED_SPACING_UM, _feature_records, line_layers, _location, logger, _MAX_MEASURES,
     result_categories, ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY, SPACING_CATEGORY_KEYS,
     symbol_size_mil,
 )
+
+if TYPE_CHECKING:
+    from .line_analysis import Inspection
 
 
 class _LineCheckActions:
@@ -55,18 +55,15 @@ class _LineCheckActions:
                                          tol=f"{tol:.4f}", cyclic="no")
         finally:
             com("affected_layer", mode="all", affected="no")
-        if highlighted:
-            return f"高亮最小线宽（{place.category}）"
-        return "选中最小线宽图元" if selected else "定位到最小线宽位置"
+        return (f"高亮最小线宽（{place.category}）" if highlighted
+                else "选中最小线宽图元" if selected else "定位到最小线宽位置")
 
     def _mark_spacing(self, request: LineCheckLocateRequest, x: float, y: float, size_mm: float, label: str) -> str:
         place = request.place
         com = self._client.checked_com
         with self._vof_scope():
-            categories = {
-                "annular": (ANNULAR_CATEGORY_KEY,),
-                "pth2c": (PTH2C_CATEGORY_KEY,),
-            }.get(request.kind, SPACING_CATEGORY_KEYS)
+            categories = {"annular": (ANNULAR_CATEGORY_KEY,), "pth2c": (PTH2C_CATEGORY_KEY,)}.get(
+                request.kind, SPACING_CATEGORY_KEYS)
             target = next(((k, s) for k, s in categories if place.category in (k, s)), None)
             # 旧请求的 index 默认为 1，也可传 0 表示沿用位置序号。其余冲突不尝试原生跳转。
             if (target and place.index > 0 and request.index in (0, 1, place.index) and size_mm > 0
@@ -136,6 +133,7 @@ class _LineCheckActions:
         self._try_com("sel_clear_feat")
 
     def _run_checklist(self, check, stamp, execution: _ChecklistRun, spacing_limit_mm: Optional[float] = None):
+        from .line_analysis import timed
         com = self._client.checked_com
         layers, notes = check.selected, check.notes
         area = "global" if check.no_profile else "profile"
@@ -154,10 +152,8 @@ class _LineCheckActions:
             if spacing_zero and spacing_um != EXPANDED_SPACING_UM and any(
                     not b.copper.is_empty for name, b in check.boards.items() if name in layers):
                 with self._vof_scope():
-                    status, _ = self._client.com(
-                        "chklist_cupd", params=build_params(layers, EXPANDED_SPACING_UM),
-                        mode="regular", nact="1", chklist=CHECKLIST,
-                    )
+                    status, _ = self._client.com("chklist_cupd", params=build_params(layers, EXPANDED_SPACING_UM),
+                                                 mode="regular", nact="1", chklist=CHECKLIST)
                 if status != "0":
                     notes.append(f"自动放大至 0.508 mm 复测被 Genesis 拒绝（状态码 {status}），保留 {initial} mm 阈值结果")
                 else:
@@ -171,6 +167,7 @@ class _LineCheckActions:
 
     def _run_spacing_check(self, stamp: str, area: str, spacing_um: str, check: Inspection,
                            execution: _ChecklistRun) -> Tuple[str, str]:
+        from .line_analysis import timed
         # 只认本次 chklist_run 前后新增的层。首轮产生的同名层可供复测使用。
         expected = {name.casefold() + "+++" for name in check.selected}
         matrix = self._client.list_layers(check.job)
@@ -246,7 +243,6 @@ class _LineCheckActions:
             if issues is not None:
                 issues.append(reason)
             return None
-
         path = stem / f"{stem.name}.txt"
         try:
             text = path.read_text(encoding="utf-8", errors="replace").strip()
@@ -279,14 +275,12 @@ class _LineCheckActions:
             return invalid("尺寸格式或单位未确认")
         if not math.isfinite(microns) or microns < 0:
             return invalid("尺寸非有限值或为负数")
-        kind = (
-            "annular" if key == ANNULAR_CATEGORY_KEY[0]
-            else ("pth2c" if key == PTH2C_CATEGORY_KEY[0] else "spacing")
-        )
+        from .line_geometry import Finding
+        kind = {ANNULAR_CATEGORY_KEY[0]: "annular", PTH2C_CATEGORY_KEY[0]: "pth2c"}.get(key, "spacing")
         native = Finding(kind, key, layer, microns / 1000, x, y, source="Genesis", index=index)
-        if known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G"):
-            if (fields[8] == "R") != (_location(native) in known_red):
-                return invalid("切换档位后红档测量与已读记录不符")
+        if (known_red is not None and len(fields) > 8 and fields[8] in ("R", "Y", "G")
+                and (fields[8] == "R") != (_location(native) in known_red)):
+            return invalid("切换档位后红档测量与已读记录不符")
         return native
 
     def _run(self, request: LineCheckRequest, stats: dict) -> LineCheckResult:
@@ -301,24 +295,21 @@ class _LineCheckActions:
             return LineCheckResult(False, step, message="请提供有效的工单与 Step。")
         if not layers:
             return LineCheckResult(False, step, message="请至少勾选一个要检查的线路层。")
-
         if any(re.search(r"[,;()=\s]", name) for name in layers):
             return LineCheckResult(False, step, message="图层名含检查表参数分隔符，无法安全检查。")
         stamp = uuid4().hex
         try:
             if request.check_job and live_editor(client)[0].casefold() != job.casefold():
                 return LineCheckResult(False, step, message="当前料号已变化，请刷新后重新确认。")
-            step_map = {name.lower(): name for name in client.list_steps(job)}
-            actual_step = step_map.get(step.lower())
+            actual_step = {name.lower(): name for name in client.list_steps(job)}.get(step.lower())
             if actual_step is None:
                 return LineCheckResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
             step = actual_step
             matrix_layers = client.list_layers(job)
-            known = set(line_layers(matrix_layers))
-            unknown = [name for name in layers if name not in known]
+            unknown = [name for name in layers if name not in set(line_layers(matrix_layers))]
             if unknown:
                 return LineCheckResult(False, step, message=f"Step {step} 中不存在可检查的线路层：{'、'.join(unknown)}。")
-
+            from .line_analysis import Inspection, timed
             check = Inspection(job, step, layers, spacing_limit_mm=limit)
             check.stats = stats
             for layer in layers:
@@ -355,13 +346,9 @@ class _LineCheckActions:
                 keep_results = bool(check.dfm or check.annular or check.pth2c)
                 check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=keep_results))
         check.calculate(vias)
-        result = check.result(
-            dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY)),
-            threshold, _clip(raw),
-        )
-        if not result.findings and not check.boards.keys() & set(layers):
-            return replace(result, ok=False)
-        return result
+        result = check.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY)),
+                              threshold, _clip(raw))
+        return replace(result, ok=False) if not result.findings and not (check.boards.keys() & set(layers)) else result
 
     def _read_results(self, check, stamp, catalog):
         check.stats.update(goto=0, next=0, snapshots=0)
@@ -401,16 +388,13 @@ class _LineCheckActions:
                     if total > _MAX_MEASURES:
                         check.errors.append(f"{screen} 已核对 {_MAX_MEASURES} 处超限测量，原生核对未完成")
                     break
-        try:
-            self._read_annular(check, stamp, catalog)
-        except (OSError, RuntimeError, ValueError):
-            logger.debug("最小孔环尺寸读取未完成", exc_info=True)
-            check.notes.append("最小孔环尺寸读取未完成")
-        try:
-            self._read_pth2c(check, stamp, catalog)
-        except (OSError, RuntimeError, ValueError):
-            logger.debug("PTH to Copper 读取未完成", exc_info=True)
-            check.notes.append("PTH to Copper 读取未完成")
+        for reader, msg in ((self._read_annular, "最小孔环尺寸读取未完成"),
+                            (self._read_pth2c, "PTH to Copper 读取未完成")):
+            try:
+                reader(check, stamp, catalog)
+            except (OSError, RuntimeError, ValueError):
+                logger.debug(msg, exc_info=True)
+                check.notes.append(msg)
 
     def _read_category_minima(self, check, stamp, catalog, category_key, label, target, tag, *, stop_on_first=False):
         """按升序读取勾选层附加分类最小值。首条后用 chklist_next_meas 顺移以避开全局 Index 偏移。"""
@@ -474,9 +458,8 @@ class _LineCheckActions:
         self._read_category_minima(check, stamp, catalog, ANNULAR_CATEGORY_KEY[0], "孔环", check.annular, "ann")
 
     def _read_pth2c(self, check, stamp, catalog):
-        self._read_category_minima(
-            check, stamp, catalog, PTH2C_CATEGORY_KEY[0], "PTH to Copper", check.pth2c, "pth2c", stop_on_first=True,
-        )
+        self._read_category_minima(check, stamp, catalog, PTH2C_CATEGORY_KEY[0],
+                                   "PTH to Copper", check.pth2c, "pth2c", stop_on_first=True)
 
     def _cleanup(self, job: str, step: str, stamp: str, execution: _ChecklistRun,
                  keep_results: bool = False) -> List[str]:
