@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
@@ -19,6 +20,35 @@ _DEFAULT_ASYM = 5.0
 
 def _fmt_mm(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def _estimate_conflict_points(
+    xmin: float,
+    ymin: float,
+    xmax: float,
+    ymax: float,
+    edge_side: str,
+    edge_x: float,
+    edge_y: float,
+) -> Tuple[Tuple[float, float, float, float, bool], ...]:
+    """越界态下估算四角理论点位，用于绘制半透明红虚线冲突位置。"""
+    if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax, edge_x, edge_y)):
+        return ()
+    lx, rx = xmin + edge_x, xmax - edge_x
+    by, ty = ymin + edge_y, ymax - edge_y
+    if edge_side == "top_bottom":
+        return (
+            (lx, by, lx + _DEFAULT_SPACING, by, False),
+            (lx, ty, lx + _DEFAULT_SPACING, ty, False),
+            (rx, ty, rx - _DEFAULT_SPACING, ty, False),
+            (rx, by, rx - _DEFAULT_SPACING - _DEFAULT_ASYM, by, True),
+        )
+    return (
+        (lx, by, lx, by + _DEFAULT_SPACING, False),
+        (lx, ty, lx, ty - _DEFAULT_SPACING, False),
+        (rx, ty, rx, ty - _DEFAULT_SPACING, False),
+        (rx, by, rx, by + _DEFAULT_SPACING + _DEFAULT_ASYM, True),
+    )
 
 
 def compute_mark_smt_corners(
@@ -129,10 +159,13 @@ class _MarkSmtBlueprintCanvas(QWidget):
             painter.end()
             return
 
-        # 2. 等比计算板框区域（限制极端纵横比以保四角可读）
-        pad_x, pad_y = 32.0, 24.0
+        # 2. 顶部简洁图例（纯 QPainter 矢量自绘，零字符图标）
+        self._draw_legend(painter, w)
+
+        # 3. 等比计算板框区域（限制极端纵横比以保四角可读）
+        pad_x, pad_top, pad_bottom = 28.0, 28.0, 18.0
         avail_w = max(80.0, w - pad_x * 2.0)
-        avail_h = max(80.0, h - pad_y * 2.0)
+        avail_h = max(80.0, h - pad_top - pad_bottom)
         ratio = max(0.45, min(2.4, prof_w / prof_h))
         if avail_w / avail_h > ratio:
             bh = avail_h
@@ -141,7 +174,7 @@ class _MarkSmtBlueprintCanvas(QWidget):
             bw = avail_w
             bh = bw / ratio
         bx = (w - bw) / 2.0
-        by = (h - bh) / 2.0
+        by = pad_top + (avail_h - bh) / 2.0
         board_rect = QRectF(bx, by, bw, bh)
 
         board_fill = QColor(COLORS.status_danger_bg if self._error else COLORS.bg_hover)
@@ -180,7 +213,11 @@ class _MarkSmtBlueprintCanvas(QWidget):
         dim_line = f"{_fmt_mm(prof_w)} × {_fmt_mm(prof_h)} mm"
         painter.drawText(QRectF(bx, by + bh / 2.0 + 1.0, bw, 16.0), Qt.AlignCenter, dim_line)
 
-        if self._error or not self._corners:
+        if self._error:
+            self._draw_conflict_overlay(painter, board_rect, prof_w, prof_h)
+            painter.end()
+            return
+        if not self._corners:
             painter.end()
             return
 
@@ -265,3 +302,117 @@ class _MarkSmtBlueprintCanvas(QWidget):
                 painter.drawText(QRectF(lx, mp.y() - 7.0, 14.0, 14.0), Qt.AlignCenter, "M")
 
         painter.end()
+
+    def _draw_legend(self, painter: QPainter, w: float) -> None:
+        y_mid = 13.0
+        painter.setFont(QFont(FONTS.ui, 7))
+        if self._error:
+            danger = QColor(COLORS.status_danger_fg)
+            danger_soft = QColor(danger)
+            danger_soft.setAlpha(185)
+            x1 = 12.0
+            painter.setPen(QPen(danger_soft, 1.4, Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawEllipse(QPointF(x1 + 4.5, y_mid), 4.0, 4.0)
+            painter.setPen(danger)
+            painter.drawText(QRectF(x1 + 12.0, 5.0, 128.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, "冲突位置（越界）")
+
+            x2 = min(w - 92.0, max(152.0, w * 0.56))
+            painter.setPen(QPen(danger_soft, 1.3, Qt.DashLine))
+            painter.drawLine(QPointF(x2, y_mid), QPointF(x2 + 12.0, y_mid))
+            painter.setPen(QColor(COLORS.text_secondary))
+            painter.drawText(QRectF(x2 + 16.0, 5.0, 80.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, "超界/重叠带")
+            return
+
+        x = 12.0
+        copper = QColor(COLORS.accent_copper)
+        painter.setPen(QPen(copper, 1.5))
+        painter.setBrush(QColor(COLORS.bg_surface))
+        painter.drawEllipse(QPointF(x + 4.0, y_mid), 3.6, 3.6)
+        painter.setPen(QColor(COLORS.text_secondary))
+        painter.drawText(QRectF(x + 11.0, 5.0, 34.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, "SMT")
+
+        x += 48.0
+        brand = QColor(COLORS.brand_fg)
+        ring = QColor(brand)
+        ring.setAlpha(135)
+        painter.setPen(QPen(ring, 1.1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(x + 4.5, y_mid), 4.4, 4.4)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(brand)
+        painter.drawEllipse(QPointF(x + 4.5, y_mid), 2.1, 2.1)
+        painter.setPen(QColor(COLORS.text_secondary))
+        painter.drawText(QRectF(x + 12.0, 5.0, 42.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, "MARK")
+
+        x += 58.0
+        painter.setPen(QPen(QColor(COLORS.status_warn_fg), 1.4, Qt.DashLine))
+        painter.drawLine(QPointF(x, y_mid), QPointF(x + 12.0, y_mid))
+        painter.setPen(QColor(COLORS.text_secondary))
+        painter.drawText(QRectF(x + 16.0, 5.0, 68.0, 16.0), Qt.AlignVCenter | Qt.AlignLeft, f"防呆 +{_fmt_mm(_DEFAULT_ASYM)}")
+
+    def _draw_conflict_overlay(
+        self,
+        painter: QPainter,
+        board_rect: QRectF,
+        prof_w: float,
+        prof_h: float,
+    ) -> None:
+        points = _estimate_conflict_points(
+            self._xmin, self._ymin, self._xmax, self._ymax,
+            self._edge_side, self._edge_x, self._edge_y,
+        )
+        if not points:
+            return
+        bx, by, bw, bh = board_rect.x(), board_rect.y(), board_rect.width(), board_rect.height()
+        danger = QColor(COLORS.status_danger_fg)
+        danger_line = QColor(danger)
+        danger_line.setAlpha(185)
+        danger_fill = QColor(danger)
+        danger_fill.setAlpha(36)
+
+        x_conflict = (
+            self._edge_x <= 0.0
+            or self._edge_x * 2.0 >= prof_w
+            or (self._edge_side == "top_bottom" and self._edge_x * 2.0 + _DEFAULT_SPACING * 2.0 + _DEFAULT_ASYM >= prof_w)
+        )
+        y_conflict = (
+            self._edge_y <= 0.0
+            or self._edge_y * 2.0 >= prof_h
+            or (self._edge_side == "left_right" and self._edge_y * 2.0 + _DEFAULT_SPACING * 2.0 + _DEFAULT_ASYM >= prof_h)
+        )
+
+        # 绘制超界/中线重叠半透明红虚线冲突带
+        painter.setPen(QPen(danger_line, 1.2, Qt.DashLine))
+        painter.setBrush(danger_fill)
+        if x_conflict:
+            band_w = max(18.0, bw * 0.24)
+            painter.drawRect(QRectF(bx + (bw - band_w) / 2.0, by + 2.0, band_w, bh - 4.0))
+        if y_conflict:
+            band_h = max(18.0, bh * 0.24)
+            painter.drawRect(QRectF(bx + 2.0, by + (bh - band_h) / 2.0, bw - 4.0, band_h))
+
+        def _map_clamped(x_mm: float, y_mm: float) -> QPointF:
+            nx = (x_mm - self._xmin) / prof_w
+            ny = (y_mm - self._ymin) / prof_h
+            px = max(10.0, min(float(self.width()) - 10.0, bx + nx * bw))
+            py = max(26.0, min(float(self.height()) - 10.0, by + bh - ny * bh))
+            return QPointF(px, py)
+
+        dash_pen = QPen(danger_line, 1.4, Qt.DashLine)
+        for sx, sy, mx, my, _asym in points:
+            sp = _map_clamped(sx, sy)
+            mp = _map_clamped(mx, my)
+            painter.setPen(dash_pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawLine(sp, mp)
+
+            painter.setBrush(danger_fill)
+            painter.drawEllipse(sp, 5.2, 5.2)
+            painter.drawLine(QPointF(sp.x() - 6.5, sp.y()), QPointF(sp.x() + 6.5, sp.y()))
+            painter.drawLine(QPointF(sp.x(), sp.y() - 6.5), QPointF(sp.x(), sp.y() + 6.5))
+
+            painter.drawEllipse(mp, 6.4, 6.4)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(danger_line)
+            painter.drawEllipse(mp, 2.6, 2.6)

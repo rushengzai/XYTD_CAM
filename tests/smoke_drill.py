@@ -26,25 +26,43 @@ class _SmokeDrill:
         self.assertIn("shape=slot", dlg.help_badge.toolTip())
         self.assertTrue(dlg.wait_for_idle())
 
-        # 默认只勾选含槽孔刀的层，预览跟随默认层
+        # 默认只勾选含槽孔刀的层，预览跟随默认层且列头可见
         self.assertEqual(dlg._selected_layers(), ("f01",))
         self.assertEqual(dlg._preview_layer, "f01")
+        self.assertEqual(dlg.count_label.property("badge"), "countActive")
+        self.assertFalse(dlg._preview_header.isHidden())
         rows = {label.text() for label in dlg.preview_list.findChildren(type(dlg.preview_badge))}
         self.assertIn("→ 502 µm", rows)
 
-        # 勾选/取消按层独立生效，并切换该层刀具预览
+        # 无槽刀层禁止勾选但点击行可预览；预览区支持「仅看槽刀」快速切换
+        self.assertFalse(dlg._rows["pth"].check_box.isEnabled())
         dlg._on_toggle_layer("pth")
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._selected_layers(), ("f01", "pth"))
-        self.assertEqual(dlg._preview_layer, "pth")
-        self.assertEqual(dlg.count_label.text(), "已选 2 层")
-
-        dlg._on_toggle_layer("f01")
-        self.assertTrue(dlg.wait_for_idle())
-        self.assertEqual(dlg._selected_layers(), ("pth",))
-        # 点哪层看哪层：取消勾选 f01 后预览切到 f01（勾选态与预览互不影响）
+        self.assertEqual(dlg._selected_layers(), ("f01",))
         self.assertEqual(dlg._preview_layer, "f01")
+
+        dlg._on_preview_layer("pth")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg._preview_layer, "pth")
+        self.assertEqual(dlg._selected_layers(), ("f01",))
+        self.assertEqual(dlg.preview_list.count(), 2)
+
+        # 勾选/取消与预览解耦：取消 f01 勾选不会把预览从 pth 切回 f01
+        dlg._on_toggle_layer("f01")
+        self.assertEqual(dlg._selected_layers(), ())
+        self.assertEqual(dlg._preview_layer, "pth")
+        self.assertEqual(dlg.count_label.text(), "已选 0 层")
+        self.assertEqual(dlg.count_label.property("badge"), "count")
+
+        # 「仅看槽刀」在无槽刀层展示空态，在槽刀层只展示槽孔刀
+        dlg.btn_only_slot.setChecked(True)
+        self.assertTrue(dlg.preview_list.isHidden())
+        self.assertIn("没有槽孔刀", dlg.preview_empty.text())
+        dlg._on_preview_layer("f01")
+        self.assertFalse(dlg.preview_list.isHidden())
+        self.assertEqual(dlg.preview_list.count(), 1)
         self.assertEqual(dlg.preview_badge.text(), "f01 · 改 1 把")
+        dlg.btn_only_slot.setChecked(False)
+        self.assertEqual(dlg.preview_list.count(), 3)
 
         # 只选槽孔层 / 清空
         dlg._select_slot_layers()
@@ -114,6 +132,10 @@ class _SmokeDrill:
         with patch.object(dlg, "show_error", return_value=0) as error:
             service.attach_mock(error, "error")
             dlg._on_apply()
+            self.assertTrue(dlg._confirming)
+            self.assertFalse(dlg.confirm_bar.isHidden())
+            service.apply.assert_not_called()
+            dlg._on_apply()
             self.assertTrue(dlg.wait_for_idle())
         request = SlotAddOneRequest("JobX", "edit", ("f01",))
         preview = dict(self._slot_readback_context(500).tools_by_layer)
@@ -151,6 +173,7 @@ class _SmokeDrill:
         service.load_context.side_effect = [RuntimeError("断管"), self._slot_readback_context(502)]
         dlg = self._track(SlotAddOneWindow(service, context=self._slot_readback_context(500))).dialog
         with patch.object(dlg, "show_error", return_value=0) as error:
+            dlg._on_apply()
             dlg._on_apply()
             self.assertTrue(dlg.wait_for_idle())
             self.assertIn("结果未知", error.call_args.args[1])
@@ -336,6 +359,37 @@ class _SmokeDrill:
         self.assertEqual(dlg.feedback_banner.level, "success")
         self.assertEqual(seen, [("f01",)])
 
+    def test_slot_add_one_inline_confirm_and_read_error_keeps_ok_disabled(self):
+        service = mock.Mock()
+        service.load_tools.side_effect = RuntimeError("读取失败")
+        context = SlotAddOneContext(
+            "JobX", "edit", ("edit",),
+            (SlotLayerInfo("f01", 2, 1), SlotLayerInfo("bad", 0, 0)),
+            ("f01",),
+            tools_by_layer=(("f01", (SlotTool(1, "hole", 200, 200), SlotTool(2, "slot", 500, 500, 502))),),
+        )
+        dlg = self._track(SlotAddOneWindow(service, context=context)).dialog
+        # 内联二次确认：首次点击仅展开警示条，取消确认或改选后自动收起
+        dlg._on_apply()
+        self.assertTrue(dlg._confirming)
+        self.assertFalse(dlg.confirm_bar.isHidden())
+        self.assertEqual(dlg.btn_ok.text(), "确认写入")
+        dlg._cancel_confirm()
+        self.assertFalse(dlg._confirming)
+        self.assertTrue(dlg.confirm_bar.isHidden())
+        self.assertEqual(dlg.btn_ok.text(), "执行槽刀 +2μm")
+        dlg._on_apply()
+        dlg._clear_selection()
+        self.assertFalse(dlg._confirming)
+        self.assertTrue(dlg.confirm_bar.isHidden())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        # 清空选择后点击未读层且读刀失败，绝不能误点亮主按钮
+        dlg._on_preview_layer("bad")
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+        self.assertEqual(dlg.preview_badge.property("badge"), "danger")
+        self.assertFalse(dlg._rows["bad"].check_box.isEnabled())
+
     def test_slot_add_one_prefetched_tools_skips_redundant_load_tools_rpc(self):
         load_tools_calls = []
 
@@ -362,6 +416,6 @@ class _SmokeDrill:
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(load_tools_calls, [])
         self.assertIn("f01", dlg.preview_badge.text())
-        dlg._on_toggle_layer("1.txt")
+        dlg._on_preview_layer("1.txt")
         self.assertEqual(load_tools_calls, [])
         self.assertIn("1.txt", dlg.preview_badge.text())

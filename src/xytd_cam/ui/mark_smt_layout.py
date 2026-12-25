@@ -41,17 +41,18 @@ class _MarkSmtLayout:
 
         if ctx.warning_message or (ctx.step and not ctx.is_set_step):
             box = QFrame(self)
+            box.setProperty("ruleBox", True)
             self._non_set_box = box
             col = QVBoxLayout(box)
-            col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-            col.setSpacing(SPACING.sm)
+            col.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+            col.setSpacing(SPACING.xs)
 
             expected_set = primary_step_name(ROLE_SET)
             msg = ctx.warning_message or f"当前 Step 为 {ctx.step}（非连片 {expected_set}），请确认是否需要在此 Step 添加 MARK 点与 SMT 孔。"
-            warn_lbl = QLabel(msg, box)
-            warn_lbl.setWordWrap(True)
-            self._non_set_label = warn_lbl
-            col.addWidget(warn_lbl)
+            warn_banner = StatusBanner(box, msg, level="warn")
+            self._non_set_banner = warn_banner
+            self._non_set_label = warn_banner.label
+            col.addWidget(warn_banner)
 
             self._non_set_guard = ToggleOptionRow(
                 f"确认在当前 Step（{ctx.step}）继续添加",
@@ -61,7 +62,6 @@ class _MarkSmtLayout:
                 parent=box,
             )
             col.addWidget(self._non_set_guard)
-            self._style_non_set_box()
             return box
 
         return None
@@ -112,12 +112,13 @@ class _MarkSmtLayout:
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(SPACING.sm)
-        grid.setVerticalSpacing(SPACING.sm)
-        for text, spin, col_idx in (("距边 X (mm)", self.edge_x_spin, 0), ("距边 Y (mm)", self.edge_y_spin, 2)):
+        grid.setVerticalSpacing(SPACING.xs)
+        for col_idx, (text, spin) in enumerate((("距边 X (mm)", self.edge_x_spin), ("距边 Y (mm)", self.edge_y_spin))):
             lbl = QLabel(text, card)
             lbl.setProperty("role", "secondary")
             grid.addWidget(lbl, 0, col_idx)
-            grid.addWidget(spin, 0, col_idx + 1)
+            grid.addWidget(spin, 1, col_idx)
+            grid.setColumnStretch(col_idx, 1)
         layout.addLayout(grid)
 
         self.labels_toggle = ToggleOptionRow(
@@ -157,6 +158,7 @@ class _MarkSmtLayout:
             item = self._chips_grid.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                self._disconnect_theme_signals(widget)
                 widget.setParent(None)
                 widget.deleteLater()
 

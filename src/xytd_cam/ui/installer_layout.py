@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout,
 )
 from xytd_cam.core.step_naming import normalize_preset_name, PRESET_LABELS, PRESET_NET_PCS, PRESET_ORIG_EDIT
-from .base_dialog import SegmentedControl, StatusBanner
+from .base_dialog import InlineConfirmBar, SegmentedControl, StatusBanner, _ElidedStatusLabel, _HeaderCard
 from .tokens import SPACING
 from .window_utils import load_logo_pixmap
 
@@ -46,9 +46,9 @@ class _InstallerLayout:
         root.addWidget(self._build_result_banner())
         root.addLayout(self._build_action_footer())
 
-    def _build_setup_header(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("headerCard", True)
+    def _build_setup_header(self) -> _HeaderCard:
+        card = _HeaderCard(self)
+        self._header_card = card
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -191,36 +191,26 @@ class _InstallerLayout:
         layout.addWidget(self.hotkey_banner)
         return card
 
-    def _build_uninstall_confirm_bar(self) -> QFrame:
-        self.uninstall_confirm_card = QFrame(self)
-        self.uninstall_confirm_card.setProperty("card", True)
-        self.uninstall_confirm_card.setVisible(False)
-        layout = QVBoxLayout(self.uninstall_confirm_card)
-        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        layout.setSpacing(SPACING.sm)
-
-        self.uninstall_confirm_banner = StatusBanner(self.uninstall_confirm_card)
-        self.uninstall_confirm_banner.set_banner(
-            "warn",
-            f"将移除 {self._context.hotkey} 快捷键脚本、还原原 bindings 配置并清理安装目录，请确认是否继续。",
+    def _build_uninstall_confirm_bar(self) -> InlineConfirmBar:
+        bar = InlineConfirmBar(
+            self,
+            badge_text="卸载确认",
+            cancel_text="取消",
         )
-        layout.addWidget(self.uninstall_confirm_banner)
+        bar.cancelled.connect(self._hide_uninstall_confirm)
+        bar._reveal_anim.finished.connect(self._fit_height_keep_width)
 
-        actions = QHBoxLayout()
-        actions.setContentsMargins(0, 0, 0, 0)
-        actions.setSpacing(SPACING.sm)
-        actions.addStretch(1)
-        self.btn_cancel_uninstall = QPushButton("取消卸载", self.uninstall_confirm_card)
-        self.btn_cancel_uninstall.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_cancel_uninstall.clicked.connect(self._hide_uninstall_confirm)
-        self.btn_confirm_uninstall = QPushButton("确认卸载并还原", self.uninstall_confirm_card)
+        self.btn_confirm_uninstall = QPushButton("确认卸载并还原", bar)
         self.btn_confirm_uninstall.setProperty("variant", "primary")
+        self.btn_confirm_uninstall.setAutoDefault(False)
         self.btn_confirm_uninstall.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_confirm_uninstall.clicked.connect(self._confirm_uninstall)
-        actions.addWidget(self.btn_cancel_uninstall)
-        actions.addWidget(self.btn_confirm_uninstall)
-        layout.addLayout(actions)
-        return self.uninstall_confirm_card
+        bar.layout().addWidget(self.btn_confirm_uninstall, 0, Qt.AlignVCenter)
+
+        self.confirm_bar = bar
+        self.uninstall_confirm_card = bar
+        self.btn_cancel_uninstall = bar.btn_cancel
+        return bar
 
     def _build_progress_card(self) -> QFrame:
         self.progress_card = QFrame(self)
@@ -266,7 +256,7 @@ class _InstallerLayout:
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("", self)
+        self.status_label = _ElidedStatusLabel("", self)
         self.status_label.setProperty("role", "secondary")
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status_label, 1)

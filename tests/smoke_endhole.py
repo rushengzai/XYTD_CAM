@@ -258,3 +258,64 @@ class _SmokeEndhole:
         dlg._on_select_layer("f02")
         self.assertEqual(load_tools_calls, [])
         self.assertEqual(dlg.tool_count_badge.text(), "共 3 把刀")
+
+    def test_endhole_splits_layer_and_preview_lists_into_independent_cards(self):
+        dlg = self._track(EndholeWindow(_PreviewEndholeService()))
+        self.assertIsNot(dlg._layer_card, dlg._preview_card)
+        self.assertTrue(dlg._layer_card.property("card"))
+        self.assertTrue(dlg._preview_card.property("card"))
+        self.assertIs(dlg.layer_list.parentWidget(), dlg._layer_card)
+        self.assertIs(dlg.preview_list.parentWidget(), dlg._preview_card)
+
+    def test_endhole_locked_and_missing_prereq_states_sync_right_controls(self):
+        # 1. 缺失钻孔层（缺前置条件）→ 右栏控件同步禁用
+        empty_ctx = EndholeContext("JOB_EMPTY", "pnl", ("pnl",), (LayerMeta("gtl", "board", "signal", "top"),))
+        empty_dlg = self._track(EndholeWindow(_PreviewEndholeService(), empty_ctx))
+        for widget in (empty_dlg.x_spin, empty_dlg.y_spin, empty_dlg.gap_spin, empty_dlg.dir_combo, empty_dlg.btn_reset):
+            self.assertFalse(widget.isEnabled())
+        self.assertFalse(empty_dlg.btn_ok.isEnabled())
+        self.assertFalse(empty_dlg.param_lock_badge.isHidden())
+
+        # 2. 执行中 / 待刷新锁定态 → 右栏控件同步禁用，手动刷新恢复后解锁
+        service = mock.Mock()
+        ctx = _PreviewEndholeService().load_context()
+        service.load_context.return_value = ctx
+        service.apply.side_effect = RuntimeError("lost reply")
+        dlg = self._track(EndholeWindow(service, ctx))
+        dlg._on_select_layer("f01")
+        for widget in (dlg.x_spin, dlg.y_spin, dlg.gap_spin, dlg.dir_combo, dlg.btn_reset):
+            self.assertTrue(widget.isEnabled())
+        with patch.object(dlg, "show_error"):
+            dlg._on_apply()
+            self.assertTrue(dlg.wait_for_idle())
+        self.assertTrue(dlg._needs_refresh)
+        for widget in (dlg.x_spin, dlg.y_spin, dlg.gap_spin, dlg.dir_combo, dlg.btn_reset):
+            self.assertFalse(widget.isEnabled())
+        self.assertEqual(dlg.param_lock_badge.text(), "待刷新锁定")
+
+        dlg._on_refresh()
+        self.assertTrue(dlg.wait_for_idle())
+        for widget in (dlg.x_spin, dlg.y_spin, dlg.gap_spin, dlg.dir_combo, dlg.btn_reset):
+            self.assertTrue(widget.isEnabled())
+        self.assertTrue(dlg.param_lock_badge.isHidden())
+
+    def test_endhole_vertical_diagram_flips_layout_for_negative_start_x(self):
+        dlg = self._track(EndholeWindow(_PreviewEndholeService()))
+        dlg._on_select_layer("f01")
+        dlg.dir_combo.setCurrentData("vertical")
+        canvas = dlg.diagram_canvas
+        canvas.resize(260, 160)
+
+        dlg.x_spin.setValue(20.0)
+        pos_board, pos_axis, pos_left = canvas._vertical_layout(260.0, 160.0)
+        self.assertFalse(pos_left)
+        self.assertGreater(pos_axis, pos_board.right())
+        pos_img = canvas.grab().toImage()
+
+        dlg.x_spin.setValue(-12.5)
+        neg_board, neg_axis, neg_left = canvas._vertical_layout(260.0, 160.0)
+        self.assertTrue(neg_left)
+        self.assertLess(neg_axis, neg_board.left())
+        neg_img = canvas.grab().toImage()
+        self.assertFalse(neg_img.isNull())
+        self.assertNotEqual(pos_img, neg_img)

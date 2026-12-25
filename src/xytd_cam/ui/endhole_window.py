@@ -7,32 +7,18 @@ import sys
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QEvent, QPointF, QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt5.QtCore import QEvent, QSize, Qt
 from PyQt5.QtWidgets import (
     QFrame,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
-    QListWidget,
     QListWidgetItem,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
     QWidget,
 )
 
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements, format_endhole_coordinate
 
-from .base_dialog import (
-    BaseToolDialog,
-    LayerSelectCard,
-    LayerSelectRow,
-    SegmentedControl,
-    StatusBanner,
-    make_scale_spin,
-    repolish,
-)
+from .base_dialog import BaseToolDialog, repolish
 from .contracts import (
     EndholeContext,
     EndholePlacement,
@@ -40,10 +26,9 @@ from .contracts import (
     EndholeResult,
     LayerMeta,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll
+from .tokens import SPACING, module_version
+from .window_utils import ensure_qt_app
 
-from .endhole_diagram import _EndholeDiagramCanvas
 from .endhole_layout import _DrillLayerRow, _EndholeLayout
 
 
@@ -87,6 +72,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
 
         self._build_layout()
         self._refresh_preview_list()
+        self._sync_controls_state()
         self.bind_standard_shortcuts(on_confirm=self._on_apply, on_cancel=self._on_cancel)
         self.finalize_window(760, 560, min_w=640, min_h=480)
         self._fit_dynamic_content(self.span_label.parentWidget(), self.feedback_banner)
@@ -109,6 +95,8 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
             "点选一个 DRILL 钻孔层（单选，仅显示钻孔属性层）" if has_layers
             else "当前工单无 DRILL 钻孔层（层属性 drill）"
         )
+        if hasattr(self, "x_spin"):
+            self._sync_controls_state()
 
     def _on_select_layer(self, name: str) -> None:
         """单选：点选某 DRILL 层，取消其它层的勾选并重新加载刀径。"""
@@ -141,18 +129,58 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         )
 
     def _reset_defaults(self) -> None:
+        if self._busy or self._needs_refresh or not self._has_prerequisites():
+            return
         self.x_spin.setValue(20.0)
         self.y_spin.setValue(-10.0)
         self.gap_spin.setValue(1.0)
         self.dir_combo.setCurrentIndex(0)
         self._refresh_preview_list()
 
+    def _has_prerequisites(self) -> bool:
+        return bool(self._context.job) and bool(self._current_step()) and bool(self._layers)
+
+    def _sync_controls_state(self) -> None:
+        locked = self._busy or self._needs_refresh
+        prereq_ok = self._has_prerequisites()
+        right_enabled = (not locked) and prereq_ok
+        for widget in (self.x_spin, self.y_spin, self.gap_spin, self.dir_combo, self.btn_reset):
+            widget.setEnabled(right_enabled)
+        self.layer_list.setEnabled((not locked) and bool(self._layers))
+        if self.step_combo is not None:
+            self.step_combo.setEnabled((not locked) and bool(self._context.job))
+        if self.btn_refresh is not None:
+            self.btn_refresh.setEnabled(not self._busy)
+        if self.btn_cancel is not None:
+            self.btn_cancel.setEnabled(not self._busy)
+        if self.btn_ok is not None:
+            can_apply = right_enabled and bool(self._current_layer()) and bool(self._tool_sizes)
+            self.btn_ok.setEnabled(can_apply)
+            self.btn_ok.setText("写入中…" if self._busy else "添加尾孔")
+        if hasattr(self, "param_lock_badge"):
+            if self._busy:
+                badge_text, badge_tone, tip = "执行中", "neutral", "正在执行任务，参数暂不可编辑"
+            elif self._needs_refresh:
+                badge_text, badge_tone, tip = "待刷新锁定", "warn", "预览已失效或写入结果待核对，请点击顶栏「刷新」解锁"
+            elif not self._context.job or not self._current_step():
+                badge_text, badge_tone, tip = "未就绪", "warn", "未检测到有效工单或 Step，请刷新后重试"
+            elif not self._layers:
+                badge_text, badge_tone, tip = "无钻孔层", "warn", "当前工单缺少 DRILL 钻孔层，无法设置尾孔参数"
+            else:
+                badge_text, badge_tone, tip = "", "neutral", ""
+            self.param_lock_badge.setText(badge_text)
+            self.param_lock_badge.setToolTip(tip)
+            self.param_lock_badge.setVisible(bool(badge_text))
+            if badge_text:
+                repolish(self.param_lock_badge, badge=badge_tone)
+
     def _invalidate_preview(self) -> None:
-        """工单读取或写入结果未确认时，禁用旧刀表和快捷键，等用户手动刷新。"""
+        """工单读取或写入结果未确认时，禁用旧刀表、右栏参数和快捷键，等用户手动刷新。"""
         self._needs_refresh = True
         self._tool_cache.clear()
         self._tool_sizes = ()
         self._refresh_preview_list()
+        self._sync_controls_state()
 
     def _on_refresh(self) -> None:
         """从 Genesis 重读最新工单、STEP 与钻孔层列表，并按需刷新已选层刀径。"""
@@ -259,8 +287,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         )
         self._preview_rows.clear()
         self.preview_list.clear()
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled(bool(layer) and bool(placements) and not self._busy)
+        self._sync_controls_state()
 
         if not layer:
             self.tool_count_badge.setText("未选层")
@@ -346,24 +373,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self._busy = busy
-        controls = [
-            self.x_spin,
-            self.y_spin,
-            self.gap_spin,
-            self.dir_combo,
-            self.btn_reset,
-            self.btn_cancel,
-        ]
-        self.layer_list.setEnabled(not busy and not self._needs_refresh)
-        if self.step_combo is not None:
-            self.step_combo.setEnabled(not busy and not self._needs_refresh)
-        if self.btn_refresh is not None:
-            controls.append(self.btn_refresh)
-        for w in controls:
-            w.setEnabled(not busy)
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled(not busy and not self._needs_refresh and bool(self._current_layer()) and bool(self._tool_sizes))
-            self.btn_ok.setText("写入中…" if busy else "添加尾孔")
+        self._sync_controls_state()
         self.status_label.setText(text or ("处理中…" if busy else ""))
         self.status_label.setToolTip(self.status_label.text())
 

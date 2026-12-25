@@ -69,7 +69,7 @@ class ConfirmDialog(QDialog):
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
         self._refresh_theme_styles()
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(SPACING.sm)
@@ -171,7 +171,7 @@ class InlineConfirmBar(QFrame):
         self._reveal_anim.valueChanged.connect(self._on_reveal_step)
         self._reveal_anim.finished.connect(self._on_reveal_finished)
         self._apply_warn_style()
-        get_theme_manager().theme_changed.connect(self._apply_warn_style)
+        get_theme_manager().subscribe(self, "_apply_warn_style")
 
     def _apply_warn_style(self, _theme: str = "") -> None:
         self.setStyleSheet(
@@ -251,7 +251,7 @@ class StatusBanner(QFrame):
         layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         layout.addWidget(self.label, 1)
         self.refresh()
-        get_theme_manager().theme_changed.connect(self.refresh)
+        get_theme_manager().subscribe(self, "refresh")
         if not text:
             self.hide()
 
@@ -330,7 +330,7 @@ class _HelpBadge(QLabel):
         self._hover_anim = QVariantAnimation(self)
         self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._hover_anim.valueChanged.connect(self._on_hover_step)
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()

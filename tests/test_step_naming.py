@@ -207,3 +207,19 @@ class StepRoleTests(unittest.TestCase):
         self.assertEqual(resolve_step_by_role(("PCS_1", "pcs_2"), ROLE_EDIT, config), "pcs_2")
         shared = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "set": ["pcs_1"], "edit": ["pcs_1"]})
         self.assertTrue(is_step_role("PCS_1", ROLE_EDIT, shared))
+
+
+class StepNamingDialogUiTests(unittest.TestCase):
+    def test_header_status_and_custom_clear_selection(self):
+        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.step_naming_dialog import StepNamingDialog
+
+        dlg = StepNamingDialog(config=StepNamingConfig.from_preset(PRESET_ORIG_EDIT))
+        self.addCleanup(dlg.close)
+        self.assertIsInstance(dlg._header_card, _HeaderCard)
+        self.assertIsInstance(dlg.status_label, _ElidedStatusLabel)
+        self.assertEqual(dlg.preset_segment.currentData(), PRESET_ORIG_EDIT)
+        dlg._role_inputs[ROLE_ORIG].setText("custom_orig, net")
+        self.assertEqual(dlg.preset_segment.currentIndex(), -1)
+        self.assertIn("自定义", dlg.status_label.text())
+        self.assertFalse(dlg.grab().isNull())

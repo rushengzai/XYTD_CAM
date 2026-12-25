@@ -6,7 +6,8 @@ from typing import Optional
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from .base_dialog import StatusBanner, ToggleOptionRow
-from .tokens import SPACING
+from .tokens import MOTION, SPACING
+from .window_utils import CollapsibleReveal
 
 from .align_frame_diagram import _AlignHeightDiagram, _fmt_delta, _fmt_delta_x, _fmt_mm
 
@@ -255,7 +256,7 @@ class _AlignFrameLayout:
         group_col.addWidget(self.spec_toggle)
 
         self._spec_detail_box = QWidget(self._spec_group_box)
-        self._spec_detail_box.setStyleSheet("background: transparent;")
+        self._spec_detail_box.setAutoFillBackground(False)
         pcs_col = QVBoxLayout(self._spec_detail_box)
         pcs_col.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         pcs_col.setSpacing(SPACING.sm)
@@ -289,10 +290,20 @@ class _AlignFrameLayout:
         pcs_col.addLayout(pcs_row)
 
         self.spec_preview_lbl = QLabel("", self._spec_detail_box)
+        self.spec_preview_lbl.setProperty("role", "monoSmall")
         self.spec_preview_lbl.setWordWrap(True)
         pcs_col.addWidget(self.spec_preview_lbl)
 
-        group_col.addWidget(self._spec_detail_box)
+        self._spec_detail_reveal = CollapsibleReveal(
+            self._spec_detail_box,
+            self._spec_group_box,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+            on_progress=self._on_spec_reveal_progress,
+        )
+        self._spec_detail_reveal.setStyleSheet("")
+        self._spec_detail_reveal.setAutoFillBackground(False)
+        group_col.addWidget(self._spec_detail_reveal)
         layout.addWidget(self._spec_group_box)
 
         break_layers_full = ", ".join(ctx.break_text_layers)

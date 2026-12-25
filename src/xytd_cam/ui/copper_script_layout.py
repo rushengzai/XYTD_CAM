@@ -2,24 +2,55 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+import math
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor, QFont
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
-from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, TOOL_DEFS
+from PyQt5.QtWidgets import (
+    QAbstractSpinBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from xytd_cam.modules.copper_common import TOOL_DEFS
+from xytd_cam.modules.copper_dfm import (
+    CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX,
+)
+from xytd_cam.modules.copper_mesh import GRID_SPACING_MAX, GRID_WIDTH_MAX, HOLE_THRESHOLD_MAX
 from .base_dialog import (
-    LayerSelectCard, LayerSelectRow, make_help_badge, make_layer_type_badge, SegmentedControl, ToggleOptionRow,
+    LayerSelectCard, LayerSelectRow, SegmentedControl, ToggleOptionRow,
+    make_help_badge, make_layer_type_badge,
 )
 from .contracts import (
     DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
-    DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE, LayerMeta,
+    DEFAULT_HOLE_THRESHOLD, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE,
+    LayerMeta,
 )
 from .tokens import FONTS, SPACING
 
-
-_MODE_LABELS = {MODE_WHOLE: "整板", MODE_PARTIAL: "局部（先选图元）"}
+_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _SELECTION_ONLY_TOOLS = frozenset({"copper_to_mesh", "mesh_to_copper"})
-_SMOOTH_OPTIONS = (("较小 100", "small"), ("适中 200", "medium"), ("较大 300", "large"))
+_SMOOTH_OPTIONS: Tuple[Tuple[str, str], ...] = (
+    ("100 µm", "small"),
+    ("200 µm", "medium"),
+    ("300 µm", "large"),
+)
+_SMOOTH_DESCS: Dict[str, str] = {
+    "small": "较小档位（100 µm）：轻度圆滑锐角，尽量保留细微铜皮轮廓。",
+    "medium": "适中档位（200 µm）：通用均衡圆滑，兼顾轮廓精度与平整度。",
+    "large": "较大档位（300 µm）：强力平滑大块铜皮毛刺与锯齿边缘。",
+}
+_SUFFIX_PRESETS: Tuple[str, ...] = ("_cu", "_tp", "_surf")
+_NUMBER_SPECS: Dict[str, Tuple[float, float, float, Tuple[float, ...]]] = {
+    "grid_width": (1.0, GRID_WIDTH_MAX, 10.0, (100.0, 150.0, 200.0, 250.0)),
+    "grid_spacing": (1.0, GRID_SPACING_MAX, 50.0, (300.0, 400.0, 500.0, 600.0)),
+    "hole_threshold": (1.0, HOLE_THRESHOLD_MAX, 50.0, (300.0, 500.0, 800.0, 1000.0)),
+    "gap_size": (1.0, FILL_GAP_SIZE_MAX, 10.0, (50.0, 100.0, 150.0, 200.0)),
+    "tear_copper": (1.0, TEARDROP_SPACING_MAX, 10.0, (75.0, 100.0, 125.0, 150.0)),
+    "tear_hole": (1.0, TEARDROP_HOLE_SPACING_MAX, 10.0, (75.0, 100.0, 125.0, 150.0)),
+    "chamfer_radius": (1.0, CHAMFER_RADIUS_MAX, 50.0, (150.0, 200.0, 300.0, 500.0)),
+}
 _SUBTITLES = {
     "separate": "单片处理 · 铜皮分离",
     "mesh": "单片处理 · 铜皮/网格互转",
@@ -68,9 +99,7 @@ _WINDOW_TEXT = {
     },
     "teardrop": {
         "list_title": "参与加泪滴的信号层",
-        "help_text": (
-            "按设定的单边参数（泪滴到铜 / 泪滴到孔，单位 µm）为所选信号/混合层添加焊盘与走线连接泪滴。"
-        ),
+        "help_text": "按设定的单边参数（泪滴到铜 / 泪滴到孔，单位 µm）为所选信号/混合层添加焊盘与走线连接泪滴。",
     },
     "chamfer": {
         "list_title": "参与倒角的信号层",
@@ -80,9 +109,9 @@ _WINDOW_TEXT = {
         ),
     },
     "smooth_copper": {
-        "list_title": "参与圆滑的信号层",
+        "list_title": "参与平滑的信号层",
         "help_text": (
-            "在隔离临时层按选定档位（较小 100 / 适中 200 / 较大 300 µm）圆滑所选信号/混合层的铜皮（surface），\n"
+            "在隔离临时层按选定档位（较小 100 / 适中 200 / 较大 300 µm）平滑所选信号/混合层的铜皮（surface），\n"
             "保留走线与焊盘；写回未确认时自动保留原铜皮备份层防止丢铜。"
         ),
     },
@@ -107,36 +136,95 @@ _SIDE_BADGES: Dict[str, Tuple[str, str]] = {
 }
 
 
+def _fmt_num(val: float, decimals: int = 2) -> str:
+    return f"{val:.{decimals}f}".rstrip("0").rstrip(".") or "0"
+
+
+class _CopperNumberSpin(QDoubleSpinBox):
+    """精密 µm 数值微调框：带范围约束、去尾零展示，并禁止空值静默回退。"""
+
+    def __init__(
+        self, parent: Optional[QWidget], *, label: str, low: float, high: float,
+        default: float, step: float = 10.0, decimals: int = 2, suffix: str = " µm",
+        tooltip: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.field_label = label
+        self.setDecimals(decimals)
+        self.setRange(low, high)
+        self.setSingleStep(step)
+        self.setSuffix(suffix)
+        self.setCorrectionMode(QAbstractSpinBox.CorrectToPreviousValue)
+        self.setFont(QFont(FONTS.mono))
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setValue(max(low, min(high, float(default))))
+        range_tip = f"有效范围：{_fmt_num(low, decimals)}–{_fmt_num(high, decimals)} µm（不能为空）"
+        self.setToolTip(f"{tooltip}\n{range_tip}" if tooltip else range_tip)
+
+    def textFromValue(self, val: float) -> str:
+        return _fmt_num(val, self.decimals())
+
+    def raw_number_text(self) -> str:
+        raw = self.lineEdit().text().strip()
+        unit = self.suffix().strip()
+        return raw[:-len(unit)].strip() if (unit and raw.endswith(unit)) else raw
+
+    def _range_text(self) -> str:
+        return f"{_fmt_num(self.minimum(), self.decimals())}–{_fmt_num(self.maximum(), self.decimals())} µm"
+
+    def validate_value(self) -> Tuple[Optional[str], str]:
+        raw = self.raw_number_text()
+        if not raw:
+            return None, f"请输入{self.field_label}（{self._range_text()}），不能为空。"
+        if not _DECIMAL_RE.match(raw):
+            return None, f"{self.field_label}必须是有效正数（{self._range_text()}）：{raw}"
+        num = float(raw)
+        if not math.isfinite(num) or num < self.minimum() or num > self.maximum():
+            return None, f"{self.field_label}须在 {self._range_text()} 之间（当前：{raw}）。"
+        return _fmt_num(round(num, self.decimals()), self.decimals()), ""
+
+    def setText(self, text: str) -> None:
+        cleaned = (text or "").strip()
+        unit = self.suffix().strip()
+        if unit and cleaned.endswith(unit):
+            cleaned = cleaned[:-len(unit)].strip()
+        if _DECIMAL_RE.match(cleaned):
+            num = float(cleaned)
+            if math.isfinite(num) and self.minimum() <= num <= self.maximum():
+                self.setValue(num)
+                return
+        self.lineEdit().setText(text)
+
+    def focusOutEvent(self, event) -> None:
+        raw = self.raw_number_text()
+        super().focusOutEvent(event)
+        if not raw:
+            edit = self.lineEdit()
+            edit.blockSignals(True)
+            edit.setText("")
+            edit.blockSignals(False)
+
+
 class _CopperLayerRow(LayerSelectRow):
     """铜皮/板层勾选行：层名 + 层类型徽章 + 面别徽章 + 参与状态。"""
 
     def __init__(
-        self,
-        name: str,
-        meta: Optional[LayerMeta],
-        checked: bool,
-        on_click,
+        self, name: str, meta: Optional[LayerMeta], checked: bool, on_click,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent, name, checked, on_click, "copperLayerRow")
         row = self.layout()
-
-        layer_type = meta.layer_type if meta is not None else ""
-        type_badge = make_layer_type_badge(layer_type, self, layer_name=name)
+        type_badge = make_layer_type_badge(meta.layer_type if meta is not None else "", self, layer_name=name)
         if type_badge is not None:
             row.addWidget(type_badge)
-
-        side_key = (meta.side if meta is not None else "").strip().lower()
-        side_info = _SIDE_BADGES.get(side_key)
+        side_info = _SIDE_BADGES.get((meta.side if meta is not None else "").strip().lower())
         if side_info is not None:
             side_badge = QLabel(side_info[0], self)
             side_badge.setProperty("badge", side_info[1])
             row.addWidget(side_badge)
-
         self.state_label = QLabel("", self)
         self.state_label.setProperty("badge", "monoNeutral")
         row.addWidget(self.state_label)
-
         self._refresh()
 
     def _refresh(self) -> None:
@@ -149,15 +237,10 @@ class _CopperScriptLayout:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.md)
-
         header, self.step_combo = self._build_header_card(
-            self._spec["title"],
-            self._spec["subtitle"],
-            self._context.job,
-            step=self._context.step,
-            steps=self._context.steps,
-            on_step_changed=self._on_step_changed,
-            on_refresh=self._on_refresh,
+            self._spec["title"], self._spec["subtitle"], self._context.job,
+            step=self._context.step, steps=self._context.steps,
+            on_step_changed=self._on_step_changed, on_refresh=self._on_refresh,
         )
         root.addWidget(header)
 
@@ -168,44 +251,32 @@ class _CopperScriptLayout:
         if not selection_only:
             body.addWidget(self._build_layer_card(), 3)
         else:
-            self.help_badge = None
-            self.count_label = None
-            self.layer_list = None
-            self.empty_label = None
+            self.help_badge = self.count_label = self.layer_list = self.empty_label = None
         body.addWidget(self._build_param_card(), 1 if selection_only else 2)
         root.addLayout(body, 1)
 
-        root.addLayout(
-            self._build_footer(
-                "确定",
-                cancel_text="关闭",
-                on_ok=self._on_run,
-                on_cancel=self._on_cancel,
-            )
-        )
+        result_banner = self._build_result_banner()
+        self.btn_open_result.setVisible(False)
+        root.addWidget(result_banner)
+        root.addLayout(self._build_footer("确定", cancel_text="关闭", on_ok=self._on_run, on_cancel=self._on_cancel))
 
     def _build_layer_card(self) -> LayerSelectCard:
         card = self._layer_card = LayerSelectCard(
-            self,
-            self._spec["list_title"],
+            self, self._spec["list_title"],
             (("全选", self._select_all), ("清空", self._clear_selection)),
-            enable_search=True,
-            empty=self._spec["empty_text"],
-            help_text=self._spec["help_text"],
+            enable_search=True, empty=self._spec["empty_text"], help_text=self._spec["help_text"],
         )
-        self.help_badge = card.help_badge
-        self.count_label = card.count
-        self.layer_list = card.layers
+        self.help_badge, self.count_label, self.layer_list, self.empty_label = (
+            card.help_badge, card.count, card.layers, card.empty,
+        )
         self.layer_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.empty_label = card.empty
         self._rebuild_layer_list()
         return card
 
     def _build_param_card(self) -> QFrame:
         card = self._param_card = QFrame(self)
         card.setProperty("card", True)
-        card.setMinimumWidth(252)
-
+        card.setMinimumWidth(268)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
@@ -221,144 +292,171 @@ class _CopperScriptLayout:
         layout.addLayout(heading_row)
 
         if self.tool_id in _SELECTION_ONLY_TOOLS:
-            hint_box = QFrame(card)
+            hint_box = self.partial_hint_box = QFrame(card)
             hint_box.setProperty("ruleBox", True)
             hint_layout = QVBoxLayout(hint_box)
             hint_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
             hint_layout.setSpacing(SPACING.sm)
-
             self.partial_hint_label = QLabel("", hint_box)
             self.partial_hint_label.setProperty("role", "secondary")
             self.partial_hint_label.setWordWrap(True)
             hint_layout.addWidget(self.partial_hint_label)
-            btn = QPushButton("连续框选", hint_box)
+            btn = self.partial_select_button = QPushButton("连续框选", hint_box)
             btn.setAutoDefault(False)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.setObjectName("copperPartialSelect")
             hint_layout.addWidget(btn)
-            self.partial_select_button = btn
-            self.partial_hint_box = hint_box
             layout.addWidget(hint_box)
-
             if self.tool_id == "copper_to_mesh":
-                self.grid_width_edit = self._add_field(layout, card, "网格线宽(µm)", DEFAULT_GRID_WIDTH)
-                self.grid_spacing_edit = self._add_field(layout, card, "网格步距(µm)", DEFAULT_GRID_SPACING)
+                self.grid_width_edit = self._add_number_field(layout, card, "网格线宽", "grid_width", DEFAULT_GRID_WIDTH)
+                self.grid_spacing_edit = self._add_number_field(layout, card, "网格步距", "grid_spacing", DEFAULT_GRID_SPACING)
             else:
-                self.hole_threshold_edit = self._add_field(
-                    layout, card, "最大填孔阈值(µm)", DEFAULT_HOLE_THRESHOLD
-                )
+                self.hole_threshold_edit = self._add_number_field(layout, card, "最大填孔阈值", "hole_threshold", DEFAULT_HOLE_THRESHOLD)
 
         elif self._spec["kind"] == "separate":
-            self.suffix_edit = self._add_field(layout, card, "铜皮层后缀", DEFAULT_SUFFIX)
+            self.suffix_edit = self._add_suffix_field(layout, card, "铜皮层后缀", DEFAULT_SUFFIX)
             if self.tool_id == "surface_separate":
                 self.outline_toggle = ToggleOptionRow(
-                    "铜皮外框线",
-                    "同步移出被铜皮包络的外框线与弧",
-                    checked=False,
-                    parent=card,
+                    "铜皮外框线", "同步移出被铜皮包络的外框线与弧", checked=False,
+                    on_change=lambda _c: self._on_param_edited(), parent=card,
                 )
                 layout.addWidget(self.outline_toggle)
                 self._param_controls.append(self.outline_toggle)
-
-        elif self._spec["kind"] == "mesh":
-            mode_label = QLabel("处理范围", card)
-            mode_label.setProperty("role", "secondary")
-            layout.addWidget(mode_label)
-
-            self.mode_control = SegmentedControl(
-                tuple((_MODE_LABELS[mode], mode) for mode in self._spec["modes"]),
-                parent=card,
-            )
-            self.mode_control.changed.connect(self._on_mode_changed)
-            layout.addWidget(self.mode_control)
-            self._param_controls.append(self.mode_control)
-
-            hint_box = QFrame(card)
-            hint_box.setProperty("ruleBox", True)
-            hint_layout = QVBoxLayout(hint_box)
-            hint_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-            hint_layout.setSpacing(SPACING.sm)
-
-            self.partial_hint_label = QLabel("", hint_box)
-            self.partial_hint_label.setProperty("role", "secondary")
-            self.partial_hint_label.setWordWrap(True)
-            hint_layout.addWidget(self.partial_hint_label)
-            self.partial_select_button = None
-            if self.tool_id in ("copper_to_mesh", "mesh_to_copper"):
-                btn = QPushButton("连续框选", hint_box)
-                btn.setAutoDefault(False)
-                btn.setCursor(QCursor(Qt.PointingHandCursor))
-                btn.setObjectName("copperPartialSelect")
-                hint_layout.addWidget(btn)
-                self.partial_select_button = btn
-            self.partial_hint_box = hint_box
-            layout.addWidget(hint_box)
-
-            if self.tool_id == "copper_to_mesh":
-                self.grid_width_edit = self._add_field(layout, card, "网格线宽(µm)", DEFAULT_GRID_WIDTH)
-                self.grid_spacing_edit = self._add_field(layout, card, "网格步距(µm)", DEFAULT_GRID_SPACING)
-            else:
-                self.hole_threshold_edit = self._add_field(
-                    layout, card, "最大填孔阈值(µm)", DEFAULT_HOLE_THRESHOLD
-                )
+            layout.addWidget(self._build_separate_preview_box(card))
 
         elif self.tool_id == "fill_gap":
-            self.gap_size_edit = self._add_field(layout, card, "网络间隙(µm)", DEFAULT_GAP_SIZE)
+            self.gap_size_edit = self._add_number_field(layout, card, "网络间隙", "gap_size", DEFAULT_GAP_SIZE)
 
         elif self.tool_id == "teardrop":
-            self.tear_copper_edit = self._add_field(layout, card, "泪滴到铜-单边(µm)", DEFAULT_TEARDROP_COPPER)
-            self.tear_hole_edit = self._add_field(layout, card, "泪滴到孔-单边(µm)", DEFAULT_TEARDROP_HOLE)
+            self.tear_copper_edit = self._add_number_field(layout, card, "泪滴到铜-单边", "tear_copper", DEFAULT_TEARDROP_COPPER)
+            self.tear_hole_edit = self._add_number_field(layout, card, "泪滴到孔-单边", "tear_hole", DEFAULT_TEARDROP_HOLE)
 
         elif self.tool_id == "chamfer":
-            self.chamfer_radius_edit = self._add_field(
-                layout,
-                card,
-                "倒角半径 (µm)",
-                DEFAULT_CHAMFER_RADIUS,
+            self.chamfer_radius_edit = self._add_number_field(
+                layout, card, "倒角半径", "chamfer_radius", DEFAULT_CHAMFER_RADIUS,
                 tooltip="对应原工具「倒角角度」与 smooth_joints 检查表参数 pp_optimal_radius（默认 300 µm）",
             )
 
         elif self.tool_id == "smooth_copper":
-            smooth_label = QLabel("模式选择", card)
+            smooth_label = QLabel("平滑档位 (µm)", card)
             smooth_label.setProperty("role", "secondary")
             layout.addWidget(smooth_label)
-
             self.smooth_mode_control = SegmentedControl(_SMOOTH_OPTIONS, parent=card)
             self.smooth_mode_control.setToolTip("选择铜皮平滑档位：较小=100 µm、适中=200 µm、较大=300 µm")
+            self.smooth_mode_control.changed.connect(lambda _v: self._on_smooth_mode_changed())
             layout.addWidget(self.smooth_mode_control)
             self._param_controls.append(self.smooth_mode_control)
+            desc_box = QFrame(card)
+            desc_box.setProperty("ruleBox", True)
+            desc_layout = QVBoxLayout(desc_box)
+            desc_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+            self.smooth_desc_label = QLabel(_SMOOTH_DESCS["small"], desc_box)
+            self.smooth_desc_label.setProperty("role", "secondary")
+            self.smooth_desc_label.setWordWrap(True)
+            desc_layout.addWidget(self.smooth_desc_label)
+            layout.addWidget(desc_box)
 
         layout.addStretch(1)
         return card
 
-    def _add_field(
-        self,
-        parent_layout: QVBoxLayout,
-        parent: QWidget,
-        label_text: str,
-        default_value: str,
-        *,
-        tooltip: str = "",
-    ) -> QLineEdit:
+    def _build_separate_preview_box(self, parent: QWidget) -> QFrame:
+        box = self.separate_preview_box = QFrame(parent)
+        box.setProperty("ruleBox", True)
+        box.setObjectName("copperSeparatePreviewBox")
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        layout.setSpacing(SPACING.xs)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(SPACING.xs)
+        title = QLabel("目标层映射预览", box)
+        title.setProperty("role", "secondary")
+        top.addWidget(title)
+        top.addStretch(1)
+        badge = self.separate_preview_badge = QLabel("待选层", box)
+        badge.setProperty("badge", "monoNeutral")
+        top.addWidget(badge, 0, Qt.AlignVCenter)
+        layout.addLayout(top)
+        preview = self.separate_preview_label = QLabel("", box)
+        preview.setProperty("role", "secondary")
+        preview.setFont(QFont(FONTS.mono))
+        preview.setWordWrap(True)
+        preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(preview)
+        return box
+
+    def _build_preset_row(
+        self, parent: QWidget, presets: Sequence[Tuple[str, Any]], on_pick,
+    ) -> Tuple[QHBoxLayout, List[Tuple[Any, QPushButton]]]:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING.xs)
+        tag = QLabel("常用", parent)
+        tag.setProperty("role", "muted")
+        row.addWidget(tag, 0, Qt.AlignVCenter)
+        buttons: List[Tuple[Any, QPushButton]] = []
+        for text, value in presets:
+            btn = QPushButton(text, parent)
+            btn.setProperty("variant", "inlineChip")
+            btn.setAutoDefault(False)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.clicked.connect(lambda _checked=False, v=value: on_pick(v))
+            row.addWidget(btn)
+            self._param_controls.append(btn)
+            buttons.append((value, btn))
+        row.addStretch(1)
+        return row, buttons
+
+    def _add_suffix_field(self, parent_layout: QVBoxLayout, parent: QWidget, label_text: str, default_value: str) -> QLineEdit:
         block = QVBoxLayout()
         block.setContentsMargins(0, 0, 0, 0)
         block.setSpacing(SPACING.xs)
-
         label = QLabel(label_text, parent)
         label.setProperty("role", "secondary")
-        if tooltip:
-            label.setToolTip(tooltip)
         block.addWidget(label)
-
         edit = QLineEdit(default_value, parent)
-        mono_font = QFont(FONTS.mono)
-        edit.setFont(mono_font)
-        if tooltip:
-            edit.setToolTip(tooltip)
+        edit.setFont(QFont(FONTS.mono))
+        edit.setPlaceholderText("如 _cu、_tp（不能为空，≤10 字符）")
+        edit.setMaxLength(10)
+        edit.textChanged.connect(lambda _t: self._on_param_edited())
         block.addWidget(edit)
-
+        preset_row, buttons = self._build_preset_row(
+            parent, tuple((val, val) for val in _SUFFIX_PRESETS),
+            lambda val, target=edit: self._apply_suffix_preset(target, str(val)),
+        )
+        block.addLayout(preset_row)
+        self._preset_groups.append((edit, buttons))
         parent_layout.addLayout(block)
         self._param_controls.append(edit)
         return edit
 
-    # ---------- 图层列表与勾选 ----------
+    def _add_number_field(
+        self, parent_layout: QVBoxLayout, parent: QWidget, label_text: str, spec_key: str,
+        default_value: str, *, tooltip: str = "",
+    ) -> _CopperNumberSpin:
+        low, high, step, presets = _NUMBER_SPECS[spec_key]
+        block = QVBoxLayout()
+        block.setContentsMargins(0, 0, 0, 0)
+        block.setSpacing(SPACING.xs)
+        label = QLabel(f"{label_text} (µm)", parent)
+        label.setProperty("role", "secondary")
+        if tooltip:
+            label.setToolTip(tooltip)
+        block.addWidget(label)
+        spin = _CopperNumberSpin(
+            parent, label=label_text, low=low, high=high, default=float(default_value),
+            step=step, tooltip=tooltip,
+        )
+        spin.valueChanged.connect(lambda _v: self._on_param_edited())
+        spin.lineEdit().textChanged.connect(lambda _t: self._on_param_edited())
+        block.addWidget(spin)
+        preset_row, buttons = self._build_preset_row(
+            parent, tuple((_fmt_num(val), val) for val in presets),
+            lambda val, target=spin: self._apply_number_preset(target, float(val)),
+        )
+        block.addLayout(preset_row)
+        self._preset_groups.append((spin, buttons))
+        parent_layout.addLayout(block)
+        self._param_controls.append(spin)
+        self._number_fields.append(spin)
+        return spin

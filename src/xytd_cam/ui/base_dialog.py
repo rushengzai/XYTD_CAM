@@ -110,7 +110,7 @@ class _ErrorDialog(QDialog):
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
         self._refresh_theme_styles()
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
         self.note = QLabel(self)
         setup_notice(self.note, report)
         root.addWidget(self.note)

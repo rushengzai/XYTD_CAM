@@ -15,8 +15,14 @@
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
+
+try:
+    from PyQt5 import sip as _sip
+except ImportError:
+    import sip as _sip  # type: ignore[no-redef]
 
 from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
@@ -25,17 +31,8 @@ from PyQt5.QtWidgets import QApplication, QWidget
 from xytd_cam.core.step_naming import load_dock_prefs, update_dock_prefs
 
 from .tokens import (
-    COLORS,
-    THEME_DARK,
-    THEME_LIGHT,
-    ThemeSpec,
-    get_active_theme,
-    get_active_theme_spec,
-    get_theme_colors,
-    normalize_theme,
-    parse_theme_spec_from_prefs,
-    set_active_theme,
-    set_active_theme_spec,
+    COLORS, THEME_DARK, THEME_LIGHT, ThemeSpec, get_active_theme, get_active_theme_spec,
+    get_theme_colors, normalize_theme, parse_theme_spec_from_prefs, set_active_theme, set_active_theme_spec,
 )
 
 from .liquid_geometry import (
@@ -409,6 +406,23 @@ class ThemeManager(QObject):
     def __init__(self) -> None:
         super().__init__()
         self._initialized = False
+        self._subscribers: List[Tuple[weakref.ReferenceType, str]] = []
+
+    def subscribe(self, widget: QObject, method_name: str) -> None:
+        self._subscribers.append((weakref.ref(widget), method_name))
+
+    def _notify_subscribers(self, mode: str) -> None:
+        alive: List[Tuple[weakref.ReferenceType, str]] = []
+        for ref, method_name in self._subscribers:
+            obj = ref()
+            if obj is None or _sip.isdeleted(obj):
+                continue
+            alive.append((ref, method_name))
+            try:
+                getattr(obj, method_name)(mode)
+            except RuntimeError:
+                pass
+        self._subscribers = alive
 
     @property
     def current_theme(self) -> ThemeMode:
@@ -448,6 +462,7 @@ class ThemeManager(QObject):
             for widget in qt_app.topLevelWidgets():
                 if widget is not None:
                     widget.update()
+        self._notify_subscribers(resolved.mode)
         self.theme_spec_changed.emit(resolved)
         self.theme_changed.emit(resolved.mode)
         return resolved

@@ -38,7 +38,7 @@ class AnimatedSwitch(QWidget):
         self._press_anim = QVariantAnimation(self)
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._press_anim.valueChanged.connect(self._on_press_value)
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()
@@ -182,7 +182,7 @@ class SegmentedControl(QFrame):
             self._buttons.append(btn)
             self._btn_color_cache.append("")
         self._sync_styles()
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         if self._slide_anim.state() == QVariantAnimation.Running and self.isEnabled():
@@ -371,7 +371,7 @@ class ToggleOptionRow(QFrame):
         self._bg_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._bg_anim.valueChanged.connect(self._on_bg_step)
         self._refresh(animate=False)
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _target_bg_color(self) -> str:
         if not self._enabled:

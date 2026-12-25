@@ -202,9 +202,7 @@ class _LineCheckStateMixin:
     def _apply_limit_hint_style(self) -> None:
         role = self._limit_hint_label.property("role")
         color = COLORS.status_danger_fg if role == "danger" else COLORS.text_secondary
-        self._limit_hint_label.setStyleSheet(
-            f"color: {color}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
-        )
+        self._limit_hint_label.setStyleSheet(f"color: {color}; background: transparent; border: none;")
 
     def _style_stat_card(
         self,
@@ -240,30 +238,23 @@ class _LineCheckStateMixin:
             f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border_c};"
             f" border-radius: {RADII.control}px; }}"
         )
-        title_lbl.setStyleSheet(
-            f"color: {title_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
-            f" background: transparent; border: none;"
-        )
+        title_lbl.setStyleSheet(f"color: {title_fg}; font-weight: 600; background: transparent; border: none;")
         value_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {font_px}px; font-weight: 700;"
             f" color: {val_fg}; background: transparent; border: none;"
         )
         unit_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px; font-weight: 600;"
+            f"font-family: '{FONTS.mono}', monospace; font-weight: 600;"
             f" color: {unit_fg}; padding-bottom: 3px; background: transparent; border: none;"
         )
-        count_lbl.setStyleSheet(
-            f"color: {cnt_fg}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
-        )
+        count_lbl.setStyleSheet(f"color: {cnt_fg}; background: transparent; border: none;")
         divider.setStyleSheet(f"background-color: {div_color}; border: none;")
-        place_lbl.setStyleSheet(
-            f"color: {place_fg}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
-        )
+        place_lbl.setStyleSheet(f"color: {place_fg}; background: transparent; border: none;")
         locate_btn.setStyleSheet(
             f"QPushButton {{"
             f" background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.border_brand};"
             f" border-radius: {RADII.badge}px; padding: 5px 8px;"
-            f" color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            f" color: {COLORS.brand_fg}; font-weight: 600;"
             f"}}"
             f"QPushButton:hover {{ background-color: {COLORS.bg_hover}; border-color: {COLORS.brand_primary}; }}"
             f"QPushButton:pressed {{ background-color: {COLORS.bg_selected}; border-color: {COLORS.brand_primary}; }}"
@@ -324,7 +315,4 @@ class _LineCheckStateMixin:
         if hasattr(self, "_limit_hint_label"):
             self._apply_limit_hint_style()
         self._detail_scroll.viewport().setStyleSheet("background: transparent;")
-        self.detail_label.setStyleSheet(
-            f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px;"
-            f" background: transparent; border: none;"
-        )
+        self.detail_label.setStyleSheet(f"color: {COLORS.text_secondary}; background: transparent; border: none;")

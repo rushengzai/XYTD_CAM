@@ -5,20 +5,20 @@ from dataclasses import replace
 
 from PyQt5.QtCore import Qt, QSignalBlocker, QSize
 from PyQt5.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLayout,
-    QPushButton, QSizePolicy, QVBoxLayout,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout,
 )
 
 from xytd_cam.modules.origin_common import copper_layers, plus_layers
 from .base_dialog import (
-    BaseToolDialog, LayerSelectCard, LayerSelectRow, StatusBanner, ToggleOptionRow,
-    make_help_badge, progress_key, show_confirm_dialog, tool_progress,
+    BaseToolDialog, LayerSelectRow, StatusBanner,
+    progress_key, repolish, show_confirm_dialog, tool_progress,
 )
 from .contracts import OriginRequest
-from .origin_diagram import OriginDiagram
 from .tokens import SPACING, module_version
 
-from .origin_layout import _button, _card, _heading, _label, _OriginLayout, _OUTLINES, _STAGES, _TITLES
+from .origin_layout import (
+    _OriginLayout, _OUTLINES, _STAGES, _TITLES, _button, _label,
+)
 
 
 class OriginWindow(_OriginLayout, BaseToolDialog):
@@ -39,7 +39,11 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         self._stages = {}
         self._blocked = False
         self._refresh_notice = ""
+        self._pending_banner = None
+        self._last_anchor_layer = None
         self.layer_card = self.outline_combo = self.diagram = None
+        self.stage_progress = None
+        self._outline_legend = self._flow_arrow = None
 
         root = QVBoxLayout(self)
         root.setSizeConstraint(QLayout.SetMinimumSize)
@@ -49,6 +53,7 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
             title, "原稿处理", ctx.job, step=ctx.step, steps=ctx.steps,
             on_step_changed=self._load, on_refresh=lambda: self._load(""),
         )
+        self._upgrade_header_job_badge(header)
         self.step_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         root.addWidget(header)
         self.banner = StatusBanner(self)
@@ -84,6 +89,7 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         if not self._busy:
             self._blocked = True
             self._preview = None
+            self._pending_banner = None
             self.reload_step_context(step, "读取料号…", self._populate, resume_keys=tuple(self._progress))
 
     @property
@@ -109,11 +115,9 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         self._preview = None
         self._context = ctx
         self._resuming = False
+        self._last_anchor_layer = None
         job = f"JOB: {ctx.job.upper() or '—'}"
-        self._header_job_badge.setTextFormat(Qt.PlainText)
-        self._header_job_badge.setToolTip(job)
-        self._header_job_badge.setText(
-            self._header_job_badge.fontMetrics().elidedText(job, Qt.ElideMiddle, 140))
+        self._header_job_badge.setText(job)
         self.sync_step_combo(self.step_combo, ctx.steps, ctx.step)
         if not ctx.step:
             with QSignalBlocker(self.step_combo):
@@ -163,16 +167,42 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
                 item.setSizeHint(item.sizeHint().expandedTo(QSize(0, 32)))
         else:
             for field, name in ((self.source, ctx.step), (self.destination, ctx.target)):
-                field.setToolTip(name)
-                field.setText(field.fontMetrics().elidedText(name or "—", Qt.ElideMiddle, 180))
+                field.setText(name or "—")
         self._changed(loaded=True)
 
+    def _visible_layer_names(self):
+        names = tuple(self._rows)
+        if not self.layer_card or not self.layer_card.items:
+            return names
+        hidden = {key for key, item in self.layer_card.items if item.isHidden()}
+        if not hidden:
+            return names
+        return tuple(name for name in names if name.lower() not in hidden)
+
     def _toggle(self, name):
-        row = self._rows[name]
-        row.set_checked(not row.is_checked())
+        if name not in self._rows:
+            return
+        select_target = not self._rows[name].is_checked()
+        modifiers = QApplication.keyboardModifiers()
+        anchor = self._last_anchor_layer
+        visible_names = self._visible_layer_names()
+        targets = (name,)
+        if (
+            (modifiers & Qt.ShiftModifier)
+            and anchor is not None
+            and anchor in visible_names
+            and name in visible_names
+        ):
+            s_idx, e_idx = visible_names.index(anchor), visible_names.index(name)
+            low, high = (s_idx, e_idx) if s_idx <= e_idx else (e_idx, s_idx)
+            targets = visible_names[low:high + 1]
+        for layer_name in targets:
+            self._rows[layer_name].set_checked(select_target)
+        self._last_anchor_layer = name
         self._changed()
 
     def _select(self, checked):
+        self._last_anchor_layer = None
         for row in self._rows.values():
             row.set_checked(checked)
         self._changed()
@@ -225,22 +255,36 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         req = self._request()
         reason = self._reason(req)
         if self.layer_card:
-            self.layer_card.count.setText(f"已选 {len(req.layers)} / {len(self._rows)}")
+            selected_count = len(req.layers)
+            self.layer_card.count.setText(f"已选 {selected_count} / {len(self._rows)}")
+            active_badge = "danger" if self.action == "delete_plus_layers" else "countActive"
+            repolish(self.layer_card.count, badge=active_badge if selected_count else "count")
         refreshed = bool(self._refresh_notice)
+        pending_banner = self._pending_banner if loaded else None
+        self._pending_banner = None
         if self.action == "copy_edit":
             self.banner.setMinimumHeight(0)
-        self.banner.set_banner("warn", self._refresh_notice or reason)
+        if pending_banner and not self._refresh_notice:
+            self.banner.set_banner(*pending_banner)
+        else:
+            self.banner.set_banner("warn", self._refresh_notice or reason)
         self._refresh_notice = ""
-        self._set_busy(False, "" if reason else ("目标单片可创建" if req.target else "等待执行"))
+        if pending_banner and not reason:
+            idle_status = "等待执行"
+        elif pending_banner and self.action == "delete_plus_layers" and not self._rows:
+            idle_status = "已清空残留+++层"
+        else:
+            idle_status = "" if reason else ("目标单片可创建" if req.target else "等待执行")
+        self._set_busy(False, idle_status)
         if self._geometry and not reason and not refreshed:
             self._check(req)
 
     def _set_busy(self, busy, text):
         self.set_busy_controls(busy, self.body, self.btn_refresh, self.btn_cancel, self.btn_restart)
         self.step_combo.setEnabled(not busy and self.action != "delete_plus_layers")
-        self.status_label.setToolTip(text)
-        self.status_label.setText(self.status_label.fontMetrics().elidedText(
-            text.split("\n")[0], Qt.ElideRight, max(180, self.width() - 300)))
+        first_line = text.split("\n")[0]
+        self.status_label.setToolTip(text if "\n" in text else "")
+        self.status_label.setText(first_line)
         req = self._request()
         ready = not busy and not self._reason(req)
         if self.btn_restart is not None:
@@ -279,19 +323,9 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
             # 窄窗只在两个坐标之间换行，轴名、读数与单位保持相邻。
             self.offset.setText(f"ΔX\u00a0{result.dx:+.6f}   ΔY\u00a0{result.dy:+.6f}\u00a0mm"
                                 if anchor is not None else "")
-            for stage, toggle in self._stages.items():
-                done = stage in self._completed
-                toggle.set_enabled(not done)
-                toggle.set_checked(done or toggle.is_checked())
-                toggle.setToolTip("已完成" if done else "")
-                toggle._title.setText(_TITLES[stage][0] + ("  ✓ 已完成" if done else ""))
+            self._sync_stage_cards()
         if self.action == "construct_pads":
-            if result and result.ok and result.added_pads:
-                self.diff.setText(f"新增 {result.added_pads} 个 PAD · 差异 {result.count} 处")
-            elif result and result.ok and not result.count:
-                self.diff.setText("无新增 PAD")
-            else:
-                self.diff.setText("等待检查")
+            self._sync_diff_badge(result)
         if self._geometry or self.action == "construct_pads":
             self._show_issue(result)
 
@@ -307,8 +341,7 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         elif n:
             x, y = result.points[self._index]
             text = f"X {x:.4f}   Y {y:.4f}"
-        self.issue.setToolTip(text)
-        self.issue.setText(self.issue.fontMetrics().elidedText(text, Qt.ElideRight, 232))
+        self.issue.setText(text)
         self.issue.setVisible(bool(text))
         self.position.setText(f"定位 {self._index + 1}/{n}" if n else "定位")
         self.position.setVisible(bool(n))
@@ -380,18 +413,19 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
     def _write(self, req):
         needs_confirmation = self._preview.requires_confirmation or self.action == "delete_plus_layers"
         if needs_confirmation:
-            if self.action == "delete_plus_layers":
+            is_delete = self.action == "delete_plus_layers"
+            if is_delete:
                 detail = (f"将从整个料号删除 {len(req.layers)} 层，不可撤销。\n"
                           + "、".join(req.layers))
             else:
                 detail = self._preview.message + "\n确认执行此操作？"
             if not show_confirm_dialog(
                 self,
-                _TITLES[self.action][0],
+                "确认删除+++层" if is_delete else _TITLES[self.action][0],
                 f"{req.job} / {req.step}\n{detail}",
-                confirm_text="确认继续",
+                confirm_text="确认删除" if is_delete else "确认继续",
                 cancel_text="取消",
-                tone="warn",
+                tone="danger" if is_delete else "warn",
             ):
                 return
         request = replace(req, confirmed=needs_confirmation)
@@ -421,7 +455,15 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
         self._display(result)
         if result.ok and self.action == "construct_pads":
             self.diff.setText(f"已写回 {result.added_pads} 个 PAD")
-        self._blocked = self.action in ("copy_edit", "delete_plus_layers")
+            repolish(self.diff, badge="board")
+        if result.ok and self.action == "delete_plus_layers":
+            self._blocked = False
+            msg = result.message or "已删除所选图层"
+            self._pending_banner = ("success", msg)
+            self.banner.set_banner("success", msg)
+            self.reload_step_context("", "正在刷新图层列表…", self._populate)
+            return
+        self._blocked = self.action == "copy_edit"
         copy_mismatch = self.action == "copy_edit" and not result.ok and bool(result.issues)
         status = "已完成" if result.ok else "请检查提示后再试"
         if self._blocked:
@@ -435,7 +477,3 @@ class OriginWindow(_OriginLayout, BaseToolDialog):
             margins = self.layout().contentsMargins()
             width = self.minimumWidth() - margins.left() - margins.right()
             self.banner.setMinimumHeight(self.banner.heightForWidth(width))
-
-    def on_theme_changed(self, _theme):
-        if self.diagram:
-            self.diagram.update()

@@ -349,7 +349,7 @@ class LayerSelectRow(QFrame):
         self._name_label = QLabel(name, self)
         self._name_label.setProperty("role", "mono")
         row.addWidget(self._name_label, 1)
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()

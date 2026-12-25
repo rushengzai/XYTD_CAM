@@ -382,6 +382,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         value_row.addStretch(1)
 
         count_lbl = QLabel("等待检查…", box)
+        count_lbl.setProperty("role", "muted")
         count_lbl.setWordWrap(True)
         kpi_box.addLayout(value_row)
         kpi_box.addWidget(count_lbl)
@@ -393,6 +394,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         column.addWidget(divider)
 
         place_lbl = QLabel(f"{place_prefix}：等待检查…", box)
+        place_lbl.setProperty("role", "secondary")
         place_lbl.setWordWrap(True)
         place_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         place_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)

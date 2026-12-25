@@ -66,7 +66,7 @@ class _DotMatrixPreview(QWidget):
         self.setFixedHeight(52)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.set_params(self._height, self._dot, self._spacing)
-        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         try:
@@ -280,7 +280,7 @@ class _SelectionBar(QWidget):
         QShortcut(QKeySequence(Qt.Key_Space), self, activated=self._trigger_execute_shortcut)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self._trigger_cancel_shortcut)
 
-        get_theme_manager().theme_changed.connect(self._on_theme_signal)
+        get_theme_manager().subscribe(self, "_on_theme_signal")
         self.refresh_theme()
 
     def _trigger_preset(self, value: Any) -> None:

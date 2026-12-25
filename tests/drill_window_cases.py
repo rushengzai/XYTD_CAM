@@ -44,10 +44,10 @@ class DrillWindowsUiTests(unittest.TestCase):
 
     def test_no_qmessagebox_or_hardcoded_white_in_drill_windows(self):
         for rel in (
-            "src/xytd_cam/ui/drill_widgets.py",
-            "src/xytd_cam/ui/drill_resize_window.py",
-            "src/xytd_cam/ui/drill_resize_layout.py",
-            "src/xytd_cam/ui/drill_resize_rows.py",
+            "src/xytd_cam/ui/drill_widgets.py", "src/xytd_cam/ui/drill_resize_window.py",
+            "src/xytd_cam/ui/drill_resize_layout.py", "src/xytd_cam/ui/drill_resize_rows.py",
+            "src/xytd_cam/ui/slot_add_one_window.py", "src/xytd_cam/ui/slot_add_one_layout.py",
+            "src/xytd_cam/ui/delete_dup_hole_window.py",
         ):
             source = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("QMessageBox", source, rel)
@@ -56,12 +56,22 @@ class DrillWindowsUiTests(unittest.TestCase):
     def test_drill_layer_mouse_targets_separate_preview_from_selection(self):
         from PyQt5.QtCore import Qt
         from PyQt5.QtTest import QTest
+        from xytd_cam.ui.contracts import SlotAddOneContext, SlotLayerInfo
         from xytd_cam.ui.drill_resize_window import DrillResizeWindow
-        from xytd_cam.ui.preview import _PreviewDrillResizeService, _PreviewSlotAddOneService
+        from xytd_cam.ui.preview import _PreviewDrillResizeService
         from xytd_cam.ui.slot_add_one_window import SlotAddOneWindow
 
+        t = SlotTool
+        slot_ctx = SlotAddOneContext(
+            "JobX", "edit", ("edit",),
+            (SlotLayerInfo("f01", 2, 1), SlotLayerInfo("1.txt", 1, 0), SlotLayerInfo("pth", 2, 1)), ("f01",),
+            tools_by_layer=(("f01", (t(1, "hole", 200, 200), t(2, "slot", 500, 500, 502))),
+                            ("1.txt", (t(1, "hole", 200, 200),)),
+                            ("pth", (t(1, "hole", 300, 300), t(2, "slot", 600, 600, 602)))),
+        )
+        slot_win = self._track(SlotAddOneWindow(object(), slot_ctx))
         for dialog, name, initial in (
-            (self._track(SlotAddOneWindow(_PreviewSlotAddOneService())), "pth", ("f01",)),
+            (slot_win, "pth", ("f01",)),
             (self._track(DrillResizeWindow(_PreviewDrillResizeService())), "1.txt", ()),
         ):
             with self.subTest(window=type(dialog).__name__):
@@ -72,21 +82,24 @@ class DrillWindowsUiTests(unittest.TestCase):
                 self.assertEqual(dialog._selected_layers(), initial)
                 QTest.mouseClick(row, Qt.LeftButton)
                 self.assertTrue(dialog.wait_for_idle())
-                self.assertEqual(dialog._preview_layer, name)
-                self.assertTrue(row.is_previewing())
-                self.assertFalse(dialog._rows["f01"].is_previewing())
+                self.assertEqual((dialog._preview_layer, row.is_previewing(), dialog._rows["f01"].is_previewing()),
+                                 (name, True, False))
                 self.assertEqual(dialog._selected_layers(), initial)
                 QTest.mouseClick(row.check_box, Qt.RightButton)
                 self.assertFalse(row.is_checked())
                 QTest.mouseClick(row.check_box, Qt.LeftButton)
                 self.assertTrue(dialog.wait_for_idle())
                 self.assertEqual(dialog._selected_layers(), initial + (name,))
-                self.assertTrue(row.is_checked())
-                self.assertTrue(row.check_box.is_checked())
+                self.assertTrue(row.is_checked() and row.check_box.is_checked())
                 QTest.mouseClick(dialog._rows["f01"], Qt.LeftButton)
                 self.assertTrue(dialog.wait_for_idle())
                 self.assertFalse(row.is_previewing())
                 self.assertEqual(dialog._selected_layers(), initial + (name,))
+        QTest.mouseClick(slot_win._rows["pth"].check_box, Qt.LeftButton)
+        self.assertEqual((slot_win._preview_layer, slot_win._selected_layers()), ("f01", ("f01",)))
+        self.assertFalse(slot_win._rows["1.txt"].check_box.isEnabled())
+        QTest.mouseClick(slot_win._rows["1.txt"], Qt.LeftButton)
+        self.assertEqual(slot_win._preview_layer, "1.txt")
 
     def test_drill_layer_badges_and_enablement_survive_busy_state(self):
         from xytd_cam.ui.contracts import SlotLayerInfo
@@ -102,16 +115,16 @@ class DrillWindowsUiTests(unittest.TestCase):
             row.setEnabled(False)
             self.assertFalse(row.check_box.isEnabled())
             row.setEnabled(True)
-        self.assertEqual(slot.slot_badge.text(), "无槽孔刀")
+        self.assertEqual((slot.slot_badge.text(), slot.check_box.isEnabled()), ("无槽孔刀", False))
+        slot.set_info(SlotLayerInfo("pth", 2, 1))
         self.assertTrue(slot.check_box.isEnabled())
-        self.assertEqual(resize.need_badge.text(), "无需补偿")
-        self.assertFalse(resize.check_box.isEnabled())
+        slot.show_unread()
+        self.assertFalse(slot.check_box.isEnabled())
+        self.assertEqual((resize.need_badge.text(), resize.check_box.isEnabled()), ("无需补偿", False))
         resize.set_metrics(info, 1, 2, unread=True)
-        self.assertEqual(resize.need_badge.text(), "读取失败")
-        self.assertFalse(resize.check_box.isEnabled())
+        self.assertEqual((resize.need_badge.text(), resize.check_box.isEnabled()), ("读取失败", False))
         resize.set_metrics(info, 1, 2)
-        self.assertEqual(resize.need_badge.text(), "需补偿 1")
-        self.assertTrue(resize.check_box.isEnabled())
+        self.assertEqual((resize.need_badge.text(), resize.check_box.isEnabled()), ("需补偿 1", True))
         app.processEvents()
 
     def test_diameter_projection_recomputes_extremes_and_browsing_preserves_picks(self):
@@ -447,16 +460,11 @@ class DrillWindowsUiTests(unittest.TestCase):
         win._on_toggle_tool("1.txt", 1, False)
 
         # 1) 非整档圆孔刀(T1=0.220)与已整档圆孔刀(T2=2.000)均可编辑，槽孔(T3)不可编辑
-        row1 = next(r for r in win._preview_rows if r.tool.number == 1)
-        row2 = next(r for r in win._preview_rows if r.tool.number == 2)
-        row3 = next(r for r in win._preview_rows if r.tool.number == 3)
-        self.assertEqual(row1.target_edit.text(), "0.200")
-        self.assertIsNotNone(row2.target_edit)
-        self.assertEqual(row2.target_edit.text(), "2.000")
+        row1, row2, row3 = (next(r for r in win._preview_rows if r.tool.number == n) for n in (1, 2, 3))
+        self.assertEqual((row1.target_edit.text(), row2.target_edit.text()), ("0.200", "2.000"))
         self.assertFalse(row2.is_checked())
         self.assertIsNone(row3.target_edit)
         self.assertGreaterEqual(row1.target_edit.width(), 88)
-        # 扣除紧凑内边距 14px 后仍完整容纳 6 字符宽（如 12.345）
         self.assertGreaterEqual(row1.target_edit.width() - 14, row1.target_edit.fontMetrics().horizontalAdvance("12.345"))
 
         # 2) 输入非法值后切层再切回，保留错误原文不静默重置，修正后恢复不死锁
@@ -468,12 +476,9 @@ class DrillWindowsUiTests(unittest.TestCase):
         row1 = next(r for r in win._preview_rows if r.tool.number == 1)
         self.assertEqual(row1.target_edit.text(), "0.1955")
         self.assertIn("最多 3 位小数", row1.reason.text())
-
-        # 填回原孔径 0.220 视为本刀不改，清除报错并取消勾选
         row1.target_edit.setText("0.220")
         row1._on_target_finished()
-        self.assertEqual(row1.reason.text(), "")
-        self.assertEqual(win._picked_picks(), ())
+        self.assertEqual((row1.reason.text(), win._picked_picks()), ("", ()))
 
         # 3) 同时自定义修改非整档刀 T1 -> 0.195 与原整档刀 T2 -> 1.950，写回并刷新复核必须成功不锁死
         row1.target_edit.setText("0.195")

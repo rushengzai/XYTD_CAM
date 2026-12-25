@@ -292,3 +292,31 @@ class DiagnosticTests(unittest.TestCase):
             center.btn_ok.click()
         self.assertTrue((self.root / "包.zip").is_file())
         self.assertTrue(center.isVisible())
+
+    def test_diagnostic_center_header_shortcuts_and_aligned_columns(self):
+        from PyQt5.QtGui import QKeySequence
+        from PyQt5.QtWidgets import QShortcut
+        from xytd_cam.ui.dialog_layout import _HeaderCard
+        from xytd_cam.ui.diagnostic_center import _ROW_DATA_ROLE, _RecordRowDelegate
+
+        diag.record(new_task(), "对齐检验", "列对齐测试", critical=True)
+        center = DiagnosticCenter()
+        self.addCleanup(center.close)
+        self.assertIsInstance(center._header_card, _HeaderCard)
+        self.assertIsInstance(center.records.itemDelegate(), _RecordRowDelegate)
+        keys = {sc.key().toString() for sc in center.findChildren(QShortcut)}
+        self.assertIn(QKeySequence("Esc").toString(), keys)
+        self.assertIn(QKeySequence("Ctrl+Return").toString(), keys)
+        self.assertIn(QKeySequence("Ctrl+Enter").toString(), keys)
+        payload = center.records.item(0).data(_ROW_DATA_ROLE)
+        self.assertEqual(len(payload), 5)
+        self.assertEqual(payload[2], "严重故障")
+        self.assertEqual(payload[4], "对齐检验")
+        center.show()
+        self.app.processEvents()
+        self.assertFalse(center.records.grab().isNull())
+        center.search.setFocus()
+        center.search.setText("对齐")
+        center._handle_escape(center._on_cancel)
+        self.assertEqual(center.search.text(), "")
+        self.assertTrue(center.isVisible())

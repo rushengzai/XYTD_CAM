@@ -222,6 +222,21 @@ class _EndholeDiagramCanvas(QWidget):
             horizontal=True,
         )
 
+    def _vertical_layout(self, w: float, h: float) -> Tuple[QRectF, float, bool]:
+        """按 start_x 符号计算垂直排布几何：start_x < 0 时尾孔在板左、PCB 板边在右。"""
+        holes_on_left = self._start_x < 0
+        board_w = max(54.0, w * 0.28)
+        board_h = max(46.0, h - 52.0)
+        if holes_on_left:
+            board_rect = QRectF(w - 12.0 - board_w, 28.0, board_w, board_h)
+            axis_x = min(board_rect.left() - 20.0, max(58.0, board_rect.left() - 34.0))
+            axis_x = max(42.0, axis_x)
+        else:
+            board_rect = QRectF(12.0, 28.0, board_w, board_h)
+            axis_x = max(board_rect.right() + 20.0, min(w - 58.0, board_rect.right() + 34.0))
+            axis_x = min(w - 42.0, axis_x)
+        return board_rect, axis_x, holes_on_left
+
     def _paint_vertical(
         self,
         painter: QPainter,
@@ -235,8 +250,8 @@ class _EndholeDiagramCanvas(QWidget):
         board_fill: QColor,
         board_border: QColor,
     ) -> None:
-        # 左侧示意 PCB 板边，右侧自下而上排布尾孔
-        board_rect = QRectF(12.0, 28.0, max(54.0, w * 0.28), max(46.0, h - 52.0))
+        # start_x >= 0 时板边在左、尾孔在右；start_x < 0 时尾孔在左、板边在右
+        board_rect, axis_x, holes_on_left = self._vertical_layout(w, h)
         painter.setPen(QPen(board_border, 1.0, Qt.DashLine))
         painter.setBrush(board_fill)
         painter.drawRoundedRect(board_rect, 4.0, 4.0)
@@ -244,7 +259,6 @@ class _EndholeDiagramCanvas(QWidget):
         painter.setFont(QFont(FONTS.ui, 7))
         painter.drawText(board_rect, Qt.AlignCenter, "PCB\n板边")
 
-        axis_x = min(w - 58.0, board_rect.right() + 34.0)
         top_y = 28.0
         bot_y = h - 26.0
         axis_color = QColor(brand)
@@ -289,6 +303,7 @@ class _EndholeDiagramCanvas(QWidget):
             brand,
             copper,
             horizontal=False,
+            vertical_label_left=holes_on_left,
         )
 
     def _draw_holes_and_marks(
@@ -302,6 +317,7 @@ class _EndholeDiagramCanvas(QWidget):
         copper: QColor,
         *,
         horizontal: bool,
+        vertical_label_left: bool = False,
     ) -> None:
         fill_c = QColor(brand)
         fill_c.setAlpha(28 if is_placeholder else 56)
@@ -324,6 +340,13 @@ class _EndholeDiagramCanvas(QWidget):
                 painter.setFont(QFont(FONTS.mono, 7))
                 if horizontal:
                     painter.drawText(QRectF(cx - 24.0, cy + r + 2.0, 48.0, 13.0), Qt.AlignCenter, sym)
+                elif vertical_label_left:
+                    label_w = max(24.0, min(56.0, cx - r - 9.0))
+                    painter.drawText(
+                        QRectF(cx - r - 5.0 - label_w, cy - 7.0, label_w, 14.0),
+                        Qt.AlignRight | Qt.AlignVCenter,
+                        sym,
+                    )
                 else:
                     painter.drawText(QRectF(cx + r + 5.0, cy - 7.0, 56.0, 14.0), Qt.AlignLeft | Qt.AlignVCenter, sym)
 
@@ -347,14 +370,22 @@ class _EndholeDiagramCanvas(QWidget):
                     )
             else:
                 e1, e2 = y1 - r1, y2 + r2
-                dim_x = x1 + max(r1, r2) + 8.0
+                dim_x = (x1 - max(r1, r2) - 8.0) if vertical_label_left else (x1 + max(r1, r2) + 8.0)
                 if e1 - e2 >= 3.0:
                     painter.drawLine(QPointF(dim_x, e1), QPointF(dim_x, e2))
                     painter.drawLine(QPointF(dim_x - 2.5, e1), QPointF(dim_x + 2.5, e1))
                     painter.drawLine(QPointF(dim_x - 2.5, e2), QPointF(dim_x + 2.5, e2))
                     painter.setFont(QFont(FONTS.mono, 7, QFont.Bold))
-                    painter.drawText(
-                        QRectF(dim_x + 3.0, (e1 + e2) / 2.0 - 6.0, 42.0, 12.0),
-                        Qt.AlignLeft | Qt.AlignVCenter,
-                        f"{self._gap_mm:g}",
-                    )
+                    if vertical_label_left:
+                        text_w = max(20.0, min(42.0, dim_x - 6.0))
+                        painter.drawText(
+                            QRectF(dim_x - 3.0 - text_w, (e1 + e2) / 2.0 - 6.0, text_w, 12.0),
+                            Qt.AlignRight | Qt.AlignVCenter,
+                            f"{self._gap_mm:g}",
+                        )
+                    else:
+                        painter.drawText(
+                            QRectF(dim_x + 3.0, (e1 + e2) / 2.0 - 6.0, 42.0, 12.0),
+                            Qt.AlignLeft | Qt.AlignVCenter,
+                            f"{self._gap_mm:g}",
+                        )

@@ -34,7 +34,7 @@ from .contracts import (
     RecorderNote,
     RecorderSnapshot,
 )
-from .tokens import COLORS, FONTS, RADII, RECORDER_VERSION, SPACING
+from .tokens import COLORS, RADII, RECORDER_VERSION, SPACING
 from .window_utils import apply_win10_window_chrome, ensure_qt_app, load_logo_pixmap, render_vector_pixmap
 
 from .recorder_layout import _format_duration, _LogDirWarningDialog, _RecorderLayout
@@ -142,27 +142,25 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             color = COLORS.status_warn_fg
         else:
             color = COLORS.status_success_fg
-        self.log_hint.setStyleSheet(
-            f"color: {color}; font-size: {FONTS.small_size}px; background: transparent;"
-        )
+        self.log_hint.setStyleSheet(f"color: {color}; background: transparent;")
 
     def _refresh_state_badge_style(self) -> None:
         if self._last_snapshot.recording:
-            self.state_badge.setStyleSheet(
-                f"background-color: {COLORS.status_danger_bg}; color: {COLORS.status_danger_fg};"
-                f"border: none; border-radius: {RADII.badge}px;"
-                f"padding: 3px 9px; font-family: '{FONTS.mono}', '{FONTS.ui}', monospace;"
-                f"font-size: {FONTS.small_size}px; font-weight: 700;"
-            )
+            bg, fg, dot, weight = COLORS.status_danger_bg, COLORS.status_danger_fg, COLORS.status_danger_fg, 700
+        elif self._pending_export:
+            bg, fg, dot, weight = COLORS.status_warn_bg, COLORS.status_warn_fg, COLORS.status_warn_fg, 600
         else:
-            self.state_badge.setStyleSheet("")
-            repolish(self.state_badge, badge="neutral")
+            bg, fg, dot, weight = COLORS.bg_subtle, COLORS.text_secondary, COLORS.text_muted, 600
+        self.state_pill.setStyleSheet(
+            f"QFrame#recorderStatePill {{ background-color: {bg}; border: none; border-radius: {RADII.badge}px; }}"
+        )
+        self.state_badge.setStyleSheet(f"color: {fg}; font-weight: {weight}; background: transparent; border: none;")
+        self.state_dot.set_color(dot)
 
     def _refresh_recent_box_style(self) -> None:
         self.recent_box.setStyleSheet(
             f"background-color: {COLORS.bg_canvas}; border: none;"
             f"border-radius: {RADII.control}px; padding: 8px 10px;"
-            f"font-family: '{FONTS.mono}', '{FONTS.ui}'; font-size: {FONTS.small_size}px;"
             f"color: {COLORS.text_secondary};"
         )
 
@@ -194,7 +192,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             if self._last_snapshot.recent_commands:
                 for cmd in self._last_snapshot.recent_commands[-3:]:
                     lines.append(
-                        f'<span style="color: {COLORS.text_secondary};">› {html.escape(cmd)}</span>'
+                        f'<span style="color: {COLORS.text_secondary};">&gt; {html.escape(cmd)}</span>'
                     )
             else:
                 lines.append(
@@ -219,6 +217,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._refresh_theme_styles()
 
     def _refresh_recording_ui(self, snap: RecorderSnapshot) -> None:
+        was_recording = self._last_snapshot.recording
         self._last_snapshot = snap
         note_count = max(int(snap.note_count), len(self._recorded_notes))
         self.metrics_label.setText(
@@ -228,10 +227,14 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         if self._pending_export:
             self.state_badge.setText("待打包")
         elif snap.recording:
-            self.state_badge.setText(f"● 录制中 {_format_duration(snap.elapsed_seconds)}")
+            self.state_badge.setText(f"录制中 {_format_duration(snap.elapsed_seconds)}")
         else:
             self.state_badge.setText("待开始")
         self._refresh_state_badge_style()
+        if snap.recording and not was_recording:
+            self.state_dot.trigger_pulse()
+        elif not snap.recording:
+            self.state_dot.stop_pulse()
         self._refresh_monitor_box()
 
         note_was_visible = self.note_row_widget.isVisible()

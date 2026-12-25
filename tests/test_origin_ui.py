@@ -92,8 +92,14 @@ class OriginWindowTests(unittest.TestCase):
                         self.assertGreaterEqual(offset.height(), offset.heightForWidth(offset.width()))
                         for toggle in window._stages.values():
                             title = toggle._title
-                            self.assertIn("已完成", title.text())
+                            self.assertNotIn("✓", title.text())
                             self.assertGreaterEqual(title.width(), title.fontMetrics().horizontalAdvance(title.text()))
+                            self.assertEqual(toggle.state_badge.text(), "已完成")
+                            self.assertEqual(toggle.state_badge.property("badge"), "board")
+                            self.assertGreaterEqual(
+                                toggle.state_badge.width(),
+                                toggle.state_badge.fontMetrics().horizontalAdvance(toggle.state_badge.text()),
+                            )
                     window.close()
 
     def test_blank_role_does_not_silently_pick_first_step(self):

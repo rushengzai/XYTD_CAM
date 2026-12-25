@@ -396,3 +396,35 @@ class InstallerTests(unittest.TestCase):
         alt.write_text("#!/bin/csh\n", encoding="ascii")
         with patch.dict(os.environ, {"GENESIS_EDIR": "e109"}):
             self.assertEqual(find_scr_start(self.genesis), alt)
+
+
+class InstallerWindowUiTests(unittest.TestCase):
+    def test_header_elided_status_and_inline_confirm_bar(self):
+        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.dialog_prompts import InlineConfirmBar
+        from xytd_cam.ui.installer_window import InstallerWindow
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.preview import _PreviewInstallerService
+        from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
+
+        win = InstallerWindow(_PreviewInstallerService())
+        self.addCleanup(win.close)
+        self.assertIsInstance(win._header_card, _HeaderCard)
+        self.assertIsInstance(win.status_label, _ElidedStatusLabel)
+        self.assertIsInstance(win.confirm_bar, InlineConfirmBar)
+        self.assertIs(win.uninstall_confirm_card, win.confirm_bar)
+        self.assertTrue(win.confirm_bar.isHidden())
+        win.show()
+        win._on_uninstall()
+        self.assertFalse(win.confirm_bar.isHidden())
+        self.assertIn("卸载", win.confirm_bar.badge.text())
+        self.assertIn("bindings", win.confirm_bar.label.text())
+        # Esc 分层退避优先关闭内联确认条而不关闭窗体
+        win._handle_escape(win._on_cancel)
+        self.assertTrue(win.confirm_bar.isHidden())
+        self.assertTrue(win.isVisible())
+        mgr = get_theme_manager()
+        self.addCleanup(mgr.apply_theme, mgr.current_theme, persist=False)
+        for theme in (THEME_DARK, THEME_LIGHT):
+            mgr.apply_theme(theme, persist=False)
+            self.assertFalse(win.grab().isNull())

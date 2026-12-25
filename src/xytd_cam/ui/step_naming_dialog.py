@@ -6,14 +6,15 @@ from typing import Dict, Optional
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout,
+    QWidget,
 )
 from xytd_cam.core.step_naming import (
     load_step_naming_config, parse_alias_text, PRESET_CUSTOM, PRESET_LABELS, PRESET_NET_PCS,
     PRESET_ORIG_EDIT, ROLE_LABELS, save_step_naming_config, STEP_NAMING_PRESETS, STEP_ROLES,
     StepNamingConfig,
 )
-from .base_dialog import BaseToolDialog, repolish, SegmentedControl
+from .base_dialog import BaseToolDialog, SegmentedControl, _ElidedStatusLabel, _HeaderCard, repolish
 from .tokens import SPACING
 from .window_utils import ensure_qt_app
 
@@ -38,8 +39,8 @@ class StepNamingDialog(BaseToolDialog):
         root.setSpacing(SPACING.md)
 
         # 1. 顶部说明卡
-        header = QFrame(self)
-        header.setProperty("headerCard", True)
+        header = _HeaderCard(self)
+        self._header_card = header
         h_layout = QHBoxLayout(header)
         h_layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
         h_layout.setSpacing(SPACING.sm)
@@ -123,19 +124,26 @@ class StepNamingDialog(BaseToolDialog):
         footer.setSpacing(SPACING.sm)
         self.btn_reset = QPushButton("恢复默认", self)
         self.btn_reset.setProperty("variant", "ghost")
+        self.btn_reset.setAutoDefault(False)
         self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset.clicked.connect(lambda: self._apply_preset(PRESET_ORIG_EDIT))
         footer.addWidget(self.btn_reset)
-        footer.addStretch(1)
+
+        self.status_label = _ElidedStatusLabel("", self)
+        self.status_label.setProperty("role", "secondary")
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status_label, 1)
 
         self.btn_cancel = QPushButton("取消", self)
+        self.btn_cancel.setAutoDefault(False)
         self.btn_cancel.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_cancel.clicked.connect(self.reject)
         footer.addWidget(self.btn_cancel)
 
         self.btn_ok = QPushButton("保存", self)
         self.btn_ok.setProperty("variant", "primary")
-        self.btn_ok.setDefault(True)
+        self.btn_ok.setAutoDefault(False)
+        self.btn_ok.setDefault(False)
         self.btn_ok.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_ok.clicked.connect(self._on_save)
         footer.addWidget(self.btn_ok)
@@ -181,9 +189,11 @@ class StepNamingDialog(BaseToolDialog):
         if active in (PRESET_ORIG_EDIT, PRESET_NET_PCS):
             self.preset_segment.setCurrentData(active, animate=False, emit_signal=False)
             repolish(self.preset_badge, badge="brand")
+            self.status_label.setText(f"当前预设：{PRESET_LABELS[active]}")
         else:
             self._clear_preset_segment()
             repolish(self.preset_badge, badge="warn")
+            self.status_label.setText("当前为自定义映射，保存后覆盖默认预设")
         self.preset_badge.setText(PRESET_LABELS.get(active, "自定义映射"))
 
     def on_theme_changed(self, _theme: str) -> None:

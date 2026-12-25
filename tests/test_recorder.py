@@ -324,3 +324,36 @@ class RecorderTests(unittest.TestCase):
         with recorder._open_shared(self.main) as stream:
             self.main.rename(archive)
             self.assertEqual(stream.read(), b"log")
+
+
+class RecorderWindowUiTests(unittest.TestCase):
+    def test_header_status_dot_and_log_dir_warning_live_theme(self):
+        from xytd_cam.ui.dialog_layout import _ElidedStatusLabel, _HeaderCard
+        from xytd_cam.ui.dock_controls import _StatusDot
+        from xytd_cam.ui.liquid_theme import get_theme_manager
+        from xytd_cam.ui.preview import _PreviewRecorderService
+        from xytd_cam.ui.recorder_layout import _LogDirWarningDialog
+        from xytd_cam.ui.recorder_window import RecorderWindow
+        from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
+
+        win = RecorderWindow(_PreviewRecorderService())
+        self.addCleanup(win.close)
+        self.assertIsInstance(win._header_card, _HeaderCard)
+        self.assertIsInstance(win.status_label, _ElidedStatusLabel)
+        self.assertIsInstance(win.state_dot, _StatusDot)
+        win._refresh_recording_ui(RecorderSnapshot(recording=True, elapsed_seconds=12, clean_command_count=3))
+        self.assertNotIn("●", win.state_badge.text())
+        self.assertIn("录制中 00:12", win.state_badge.text())
+
+        mgr = get_theme_manager()
+        self.addCleanup(mgr.apply_theme, mgr.current_theme, persist=False)
+        dlg = _LogDirWarningDialog(win, "C:/genesis", "C:/tmp")
+        self.addCleanup(dlg.close)
+        mgr.apply_theme(THEME_DARK, persist=False)
+        self.assertIn(COLORS.status_warn_fg, dlg._head_lbl.styleSheet())
+        mgr.apply_theme(THEME_LIGHT, persist=False)
+        self.assertIn(COLORS.status_warn_fg, dlg._head_lbl.styleSheet())
+        self.assertFalse(dlg.grab().isNull())
+        dlg.reject()
+        # 关闭后切主题不应触发悬挂信号异常
+        mgr.apply_theme(THEME_DARK, persist=False)

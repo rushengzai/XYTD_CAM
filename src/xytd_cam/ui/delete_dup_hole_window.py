@@ -18,6 +18,7 @@ from .base_dialog import (
     LayerSelectCard,
     LayerSelectRow,
     StatusBanner,
+    repolish,
     show_confirm_dialog,
 )
 from .contracts import (
@@ -44,24 +45,20 @@ _WARN_TOOLTIP = "直接删除 STEP 内的重复孔图元，Genesis 侧无撤销�
 
 
 class _DupLayerRow(LayerSelectRow):
-    """钻孔层勾选行（制程指示条 + 统一复选框 + 层名 + drill 徽标 + 参与状态）。"""
+    """钻孔层勾选行（制程指示条 + 统一复选框 + 层名 + 参与状态）。"""
 
     def __init__(self, name: str, checked: bool, on_click, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, name, checked, on_click, "dupLayerRow")
         row = self.layout()
 
-        self.drill_badge = QLabel("drill", self)
-        self.drill_badge.setProperty("badge", "brand")
-        row.addWidget(self.drill_badge)
-
         self.state_label = QLabel("", self)
-        self.state_label.setProperty("badge", "monoNeutral")
         row.addWidget(self.state_label)
 
         self._refresh()
 
     def _refresh(self) -> None:
         self.state_label.setText("参与检查" if self._checked else "不参与")
+        repolish(self.state_label, badge="brand" if self._checked else "monoNeutral")
         super()._refresh()
 
 
@@ -138,10 +135,18 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
         layers = self._layer_names()
         # 刷新/换 Step 后只保留仍然存在的层的勾选状态；新出现的层默认不勾（不自动补选）
         self._selected = {name for name in self._selected if name in layers}
-        self._rows = self._layer_card.populate(
-            layers,
-            lambda name: _DupLayerRow(name, name in self._selected, self._on_toggle_layer, self.layer_list),
-        )
+        if tuple(self._rows.keys()) == tuple(layers):
+            for name, row in self._rows.items():
+                row.set_checked(name in self._selected)
+            return
+        self.layer_list.setUpdatesEnabled(False)
+        try:
+            self._rows = self._layer_card.populate(
+                layers,
+                lambda name: _DupLayerRow(name, name in self._selected, self._on_toggle_layer, self.layer_list),
+            )
+        finally:
+            self.layer_list.setUpdatesEnabled(True)
 
     # ---------- 状态 ----------
 
@@ -149,6 +154,7 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
         total = len(self._context.layers)
         picked = len(self._selected_layers())
         self.count_label.setText(f"已选 {picked} / {total} 层")
+        repolish(self.count_label, badge="countActive" if picked > 0 else "count")
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not self._busy and not self._needs_refresh and self._context.ready and picked > 0)
         if self._context.error_message:
@@ -156,8 +162,10 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
         elif not self._busy and not self._needs_refresh:
             if picked:
                 self.status_label.setText(f"待检查 {picked} 个钻孔层")
+            elif total:
+                self.status_label.setText("请至少勾选一个钻孔层")
             else:
-                self.status_label.setText(f"请至少勾选一个钻孔层（共 {total} 层）")
+                self.status_label.setText("")
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.set_busy_controls(busy, self.btn_cancel, self.btn_refresh)
@@ -187,27 +195,53 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
     def _reload_context(self, step: Optional[str], *, keep_banner: bool = False) -> None:
         if not keep_banner:
             self.feedback_banner.set_banner("info", "")
-        previous = self._context.job.strip().casefold()
-        selected = self._selected.copy()
-        super()._clear_selection()
+        prev_job = self._context.job
+        prev_step = self.current_step()
+        was_locked = self._needs_refresh
+        selected = set() if was_locked else self._selected.copy()
         self._needs_refresh = True
+        self._set_busy(True, "正在读取钻孔层…")
 
         def _on_loaded(context: DeleteDupHoleContext) -> None:
-            self._needs_refresh = False
-            if context.ready and previous == context.job.strip().casefold():
+            self._context = context
+            self.update_header_job(context.job)
+            steps = getattr(context, "steps", ())
+            target = getattr(context, "step", "")
+            if not step and prev_job and prev_job.strip().lower() == context.job.strip().lower():
+                step_map = {name.strip().lower(): name.strip() for name in steps if name.strip()}
+                target = step_map.get(prev_step.lower(), target)
+            self.sync_step_combo(self.step_combo, steps, target)
+            self._needs_refresh = not context.ready
+            if context.ready and not was_locked and prev_job.strip().casefold() == context.job.strip().casefold():
                 self._selected = selected
+            else:
+                self._selected.clear()
             self._rebuild_layer_list()
             self._set_busy(False)
             self._refresh_summary()
 
-        self.reload_step_context(step, "正在读取钻孔层…", _on_loaded)
+        def _on_err(exc: Exception) -> None:
+            self._needs_refresh = True
+            self._selected.clear()
+            for row in self._rows.values():
+                row.set_checked(False)
+            self._set_busy(False, f"刷新失败：{exc}")
+            total = len(self._context.layers)
+            self.count_label.setText(f"已选 0 / {total} 层")
+            repolish(self.count_label, badge="count")
+
+        self.run_async(
+            lambda: self._service.load_context(step) if step else self._service.load_context(),
+            on_success=_on_loaded,
+            on_error=_on_err,
+        )
 
     def _on_run(self) -> None:
         if self._busy or self._needs_refresh or not self._context.ready:
             return
         layers = self._selected_layers()
         if not layers:
-            self.feedback_banner.set_banner("warn", "请至少勾选一个要参与删除重孔的钻孔层。")
+            self.feedback_banner.set_banner("warn", "请至少勾选一个钻孔层。")
             shake_widget(self._layer_card)
             return
         request = DeleteDupHoleRequest(self._context.job, self._current_step(), layers)
@@ -242,8 +276,6 @@ class DeleteDupHoleWindow(LayerSelectionDialog):
             if not result.ok:
                 _stop("删除重孔未完成", result.message or "删除重孔失败。")
                 return
-            self._set_busy(False, "")
-            self.status_label.setText((result.message or "完成").splitlines()[0])
             self.feedback_banner.set_banner("success", result.message or "已完成删除重孔。")
             self._reload_context(self._current_step(), keep_banner=True)
 

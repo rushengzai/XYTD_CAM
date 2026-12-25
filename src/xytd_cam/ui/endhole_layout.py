@@ -97,9 +97,13 @@ class _EndholeLayout:
             )
         )
 
-    def _build_left_card(self) -> QFrame:
-        card = self._layer_card = LayerSelectCard(self, "目标钻孔层")
-        layout = card.layout()
+    def _build_left_card(self) -> QWidget:
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(SPACING.md)
+
+        card = self._layer_card = LayerSelectCard(panel, "目标钻孔层")
         self.layer_count_badge = card.count
         self.layer_list = card.layers
 
@@ -107,32 +111,42 @@ class _EndholeLayout:
         self.layer_hint.setProperty("role", "muted")
         card.insert_hint(self.layer_hint)
 
-        self.layer_list.setMaximumHeight(132)
+        self.layer_list.setMinimumHeight(74)
+        self.layer_list.setMaximumHeight(140)
         self._rebuild_layer_list()
+        panel_layout.addWidget(card, 0)
+
+        preview_card = self._preview_card = QFrame(panel)
+        preview_card.setProperty("card", True)
+        preview_layout = QVBoxLayout(preview_card)
+        preview_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
+        preview_layout.setSpacing(SPACING.sm)
 
         tool_top = QHBoxLayout()
-        sub = QLabel("尾孔刀径与坐标列表", card)
+        sub = QLabel("尾孔刀径与坐标列表", preview_card)
         sub.setProperty("role", "sectionTitle")
-        self.tool_count_badge = QLabel("未选层", card)
+        self.tool_count_badge = QLabel("未选层", preview_card)
         self.tool_count_badge.setProperty("badge", "count")
         tool_top.addWidget(sub)
         tool_top.addStretch(1)
         tool_top.addWidget(self.tool_count_badge, 0, Qt.AlignVCenter)
-        layout.addLayout(tool_top)
+        preview_layout.addLayout(tool_top)
 
-        self.preview_list = QListWidget(card)
+        self.preview_list = QListWidget(preview_card)
         self.preview_list.setSelectionMode(QListWidget.NoSelection)
         self.preview_list.setFocusPolicy(Qt.NoFocus)
+        self.preview_list.setMinimumHeight(104)
         self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.preview_list.viewport().installEventFilter(self)
         install_smooth_scroll(self.preview_list, step_px=38)
-        layout.addWidget(self.preview_list, 1)
+        preview_layout.addWidget(self.preview_list, 1)
 
-        self.empty_label = QLabel("请在上方选择目标钻孔层", card)
+        self.empty_label = QLabel("请在上方选择目标钻孔层", preview_card)
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setProperty("role", "muted")
-        layout.addWidget(self.empty_label, 1)
-        return card
+        preview_layout.addWidget(self.empty_label, 1)
+        panel_layout.addWidget(preview_card, 1)
+        return panel
 
     def _build_right_card(self) -> QFrame:
         card = QFrame(self)
@@ -142,14 +156,19 @@ class _EndholeLayout:
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
+        top.setSpacing(SPACING.sm)
         title = QLabel("排布参数", card)
         title.setProperty("role", "sectionTitle")
+        self.param_lock_badge = QLabel("", card)
+        self.param_lock_badge.setProperty("badge", "warn")
+        self.param_lock_badge.hide()
         self.btn_reset = QPushButton("恢复默认", card)
         self.btn_reset.setToolTip("重置为起始 (20, -10) mm、净距 1.0 mm、水平向右")
         self.btn_reset.setProperty("variant", "ghost")
         self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_reset.clicked.connect(self._reset_defaults)
         top.addWidget(title)
+        top.addWidget(self.param_lock_badge, 0, Qt.AlignVCenter)
         top.addStretch(1)
         top.addWidget(self.btn_reset)
         layout.addLayout(top)

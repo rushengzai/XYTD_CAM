@@ -188,7 +188,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         color: {c.text_muted};
         border: none;
         border-radius: 9px;
-        font-size: 11px;
+        font-size: {max(10, small_px - 1)}px;
         font-weight: 700;
     }}
     QLabel[badge="help"]:hover {{
@@ -219,7 +219,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         border-radius: {r.badge}px;
         padding: 1px 5px;
         font-family: "{f.mono}", monospace;
-        font-size: 11px;
+        font-size: {max(10, small_px - 1)}px;
         font-weight: 600;
     }}
     QLabel[badge="planned"] {{

@@ -9,6 +9,9 @@ from PyQt5.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy,
     QVBoxLayout, QWidget,
 )
+from .base_dialog import _ElidedStatusLabel, _HeaderCard
+from .dock_controls import _StatusDot
+from .liquid_theme import get_theme_manager
 from .tokens import COLORS, RECORDER_VERSION, SPACING
 from .window_utils import apply_win10_window_chrome, load_logo_pixmap, render_vector_pixmap
 
@@ -44,21 +47,16 @@ class _LogDirWarningDialog(QDialog):
         card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         card_row.setSpacing(SPACING.md)
 
-        icon_lbl = QLabel(card)
-        icon_lbl.setFixedSize(32, 32)
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        icon_lbl.setStyleSheet(
-            f"background-color: {COLORS.status_warn_bg}; border: none; border-radius: 16px;"
-        )
-        icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_warn_fg, stroke_width=1.8))
-        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+        self._icon_lbl = QLabel(card)
+        self._icon_lbl.setFixedSize(32, 32)
+        self._icon_lbl.setAlignment(Qt.AlignCenter)
+        card_row.addWidget(self._icon_lbl, 0, Qt.AlignTop)
 
         msg_col = QVBoxLayout()
         msg_col.setContentsMargins(0, 0, 0, 0)
         msg_col.setSpacing(4)
-        head_lbl = QLabel("当前目录未发现 Genesis 日志", card)
-        head_lbl.setProperty("role", "sectionTitle")
-        head_lbl.setStyleSheet(f"color: {COLORS.status_warn_fg}; font-weight: 700; background: transparent;")
+        self._head_lbl = QLabel("当前目录未发现 Genesis 日志", card)
+        self._head_lbl.setProperty("role", "sectionTitle")
         msg_lbl = QLabel(
             f"当前目录（{log_dir}）未检测到 log-genflex* 日志文件。\n\n"
             "Genesis 实时日志通常位于 C:/tmp（不是 C:/genesis 安装目录）。\n"
@@ -68,10 +66,12 @@ class _LogDirWarningDialog(QDialog):
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         msg_lbl.setStyleSheet("background: transparent;")
-        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(self._head_lbl)
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
+        self._refresh_theme_styles()
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(SPACING.sm)
@@ -104,9 +104,35 @@ class _LogDirWarningDialog(QDialog):
         self.btn_cancel.setFocus()
         self.adjustSize()
 
+    def _refresh_theme_styles(self) -> None:
+        self._icon_lbl.setStyleSheet(
+            f"background-color: {COLORS.status_warn_bg}; border: none; border-radius: 16px;"
+        )
+        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_warn_fg, stroke_width=1.8))
+        self._head_lbl.setStyleSheet(f"color: {COLORS.status_warn_fg}; font-weight: 700; background: transparent;")
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        apply_win10_window_chrome(self)
+        self._refresh_theme_styles()
+        self.update()
+
+    def _disconnect_theme(self) -> None:
+        try:
+            get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
+        except (TypeError, RuntimeError):
+            pass
+
     def _choose(self, value: str) -> None:
         self.choice = value
         self.accept()
+
+    def done(self, result: int) -> None:
+        self._disconnect_theme()
+        super().done(result)
+
+    def closeEvent(self, event) -> None:
+        self._disconnect_theme()
+        super().closeEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -125,9 +151,9 @@ class _RecorderLayout:
         root.addWidget(self._build_result_banner())
         root.addLayout(self._build_recorder_footer())
 
-    def _build_recorder_header(self) -> QFrame:
-        card = QFrame(self)
-        card.setProperty("headerCard", True)
+    def _build_recorder_header(self) -> _HeaderCard:
+        card = _HeaderCard(self)
+        self._header_card = card
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QHBoxLayout(card)
         layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
@@ -151,9 +177,17 @@ class _RecorderLayout:
         layout.addLayout(col)
         layout.addStretch(1)
 
-        self.state_badge = QLabel("待开始", card)
-        self.state_badge.setProperty("badge", "neutral")
-        layout.addWidget(self.state_badge, 0, Qt.AlignVCenter)
+        self.state_pill = QFrame(card)
+        self.state_pill.setObjectName("recorderStatePill")
+        pill_row = QHBoxLayout(self.state_pill)
+        pill_row.setContentsMargins(8, 3, 9, 3)
+        pill_row.setSpacing(4)
+        self.state_dot = _StatusDot(self.state_pill)
+        self.state_badge = QLabel("待开始", self.state_pill)
+        self.state_badge.setProperty("role", "monoSmall")
+        pill_row.addWidget(self.state_dot, 0, Qt.AlignVCenter)
+        pill_row.addWidget(self.state_badge, 0, Qt.AlignVCenter)
+        layout.addWidget(self.state_pill, 0, Qt.AlignVCenter)
         return card
 
     def _build_info_card(self) -> QFrame:
@@ -245,6 +279,7 @@ class _RecorderLayout:
         layout.addLayout(top)
 
         self.recent_box = QLabel(card)
+        self.recent_box.setProperty("role", "monoSmall")
         self.recent_box.setTextFormat(Qt.RichText)
         self.recent_box.setWordWrap(True)
         self.recent_box.setMinimumHeight(56)
@@ -272,7 +307,7 @@ class _RecorderLayout:
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
 
-        self.status_label = QLabel("", self)
+        self.status_label = _ElidedStatusLabel("", self)
         self.status_label.setProperty("role", "secondary")
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status_label, 1)

@@ -6,31 +6,19 @@ import os
 import sys
 from typing import Any, List, Optional, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
-from xytd_cam.modules.add_mark_smt import calculate_corners
-
 from .base_dialog import (
     BaseToolDialog,
-    SegmentedControl,
     StatusBanner,
     ToggleOptionRow,
-    make_help_badge,
-    make_layer_type_badge,
-    make_scale_spin,
     repolish,
 )
 from .contracts import (
@@ -40,14 +28,14 @@ from .contracts import (
     MarkSmtCorner,
     MarkSmtLayerTarget,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .liquid_theme import get_theme_manager
+from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
 from .mark_smt_diagram import (
     compute_mark_smt_corners, _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, _fmt_mm,
-    _MarkSmtBlueprintCanvas,
 )
-from .mark_smt_layout import _MarkSmtLayout, _ROLE_FALLBACK_TYPE, _RULE_TOOLTIP
+from .mark_smt_layout import _MarkSmtLayout
 
 
 __all__ = [
@@ -81,6 +69,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self.step_combo = None
         self._non_set_guard: Optional[ToggleOptionRow] = None
         self._non_set_box: Optional[QFrame] = None
+        self._non_set_banner: Optional[StatusBanner] = None
         self._non_set_label: Optional[QLabel] = None
         self._corner_views: List[Tuple[QLabel, QLabel, QLabel, QLabel]] = []
         self._current_corners: Tuple[MarkSmtCorner, ...] = ()
@@ -138,15 +127,29 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self.status_label.setSizePolicy(policy)
         self._rebuild_notice()
 
+    @staticmethod
+    def _disconnect_theme_signals(widget: QWidget) -> None:
+        theme_signal = get_theme_manager().theme_changed
+        for child in (widget, *widget.findChildren(QWidget)):
+            for slot_name in ("refresh", "_on_theme_changed"):
+                slot = getattr(child, slot_name, None)
+                if callable(slot):
+                    try:
+                        theme_signal.disconnect(slot)
+                    except (TypeError, RuntimeError):
+                        pass
+
     def _rebuild_notice(self) -> None:
         while self._notice_layout.count():
             item = self._notice_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                self._disconnect_theme_signals(widget)
                 widget.setParent(None)
                 widget.deleteLater()
         self._non_set_guard = None
         self._non_set_box = None
+        self._non_set_banner = None
         self._non_set_label = None
         notice = self._build_notice_section()
         if notice is not None:
@@ -177,6 +180,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
             self._context = new_ctx
             if new_ctx.job:
                 self.update_header_job(new_ctx.job)
+            self.sync_step_combo(self.step_combo, new_ctx.steps, new_ctx.step)
             self._reloading = False
             self._set_busy(False)
             self._rebuild_notice()
@@ -218,18 +222,6 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
             if ctx.profile_width > 0 and ctx.profile_height > 0
             else "当前 Step 未检测到有效 Profile 外形"
         )
-
-    def _style_non_set_box(self) -> None:
-        if self._non_set_box is not None:
-            self._non_set_box.setStyleSheet(
-                f"background-color: {COLORS.status_warn_bg};"
-                f"border: none; border-left: 4px solid {COLORS.status_warn_fg}; border-radius: {RADII.control}px;"
-            )
-        if self._non_set_label is not None:
-            self._non_set_label.setStyleSheet(
-                f"color: {COLORS.status_warn_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
-                "background: transparent; border: none;"
-            )
 
     def _current_edge_side(self) -> str:
         return str(self.edge_side_combo.currentData() or "left_right")
@@ -390,7 +382,8 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
 
     def on_theme_changed(self, _theme: str) -> None:
         self.status_banner.refresh()
-        self._style_non_set_box()
+        if self._non_set_banner is not None:
+            self._non_set_banner.refresh()
         self._rebuild_target_chips()
         self.blueprint_canvas.update()
 

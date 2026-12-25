@@ -21,8 +21,18 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
         self.service = Mock()
         self.first = DeleteDupHoleContext("JobA", "edit", ("edit", "pnl"), ("f01", "f02"))
         self.window = DeleteDupHoleWindow(self.service, self.first)
-        self.addCleanup(self.window.close)
         self.window._on_toggle_layer("f01")
+
+    def tearDown(self):
+        from PyQt5.QtCore import QEvent
+        from PyQt5.QtWidgets import QApplication
+        try:
+            self.window.close()
+            self.window.deleteLater()
+        except RuntimeError:
+            pass
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.app.processEvents()
 
     def test_same_named_layer_does_not_follow_new_job(self):
         self.service.load_context.return_value = replace(self.first, job="JobB")
@@ -137,3 +147,28 @@ class DeleteDupHoleWindowTests(unittest.TestCase):
         self.assertRegex(message, "JobA.*edit.*f01")
         self.assertIn("核对", message)
         self.assertFalse(self.window.btn_ok.isEnabled())
+
+    def test_no_drill_badge_count_active_and_local_sync_refresh(self):
+        row = self.window._rows["f01"]
+        self.assertFalse(hasattr(row, "drill_badge"))
+        self.assertEqual(self.window.count_label.property("badge"), "countActive")
+        self.window._clear_selection()
+        self.assertEqual(self.window.count_label.property("badge"), "count")
+        self.window._on_toggle_layer("f01")
+        self.assertEqual(self.window.count_label.property("badge"), "countActive")
+
+        # 同层集合刷新时复用现有行对象，不闪白销毁重建
+        before_rows = dict(self.window._rows)
+        self.service.load_context.return_value = self.first
+        self.window._on_refresh()
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertIs(self.window._rows["f01"], before_rows["f01"])
+        self.assertIs(self.window._rows["f02"], before_rows["f02"])
+        self.assertEqual(self.window._selected_layers(), ("f01",))
+
+        # 层集合变更时正常重建
+        self.service.load_context.return_value = replace(self.first, layers=("f01", "f03"))
+        self.window._on_refresh()
+        self.assertTrue(self.window.wait_for_idle())
+        self.assertEqual(tuple(self.window._rows.keys()), ("f01", "f03"))
+        self.assertEqual(self.window._selected_layers(), ("f01",))

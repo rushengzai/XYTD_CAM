@@ -36,7 +36,7 @@ from .contracts import (
     InstallResult,
     InstallerContext,
 )
-from .tokens import COLORS, FONTS, SPACING
+from .tokens import COLORS, SPACING
 from .window_utils import ensure_qt_app, load_logo_pixmap
 
 from .installer_layout import _InstallerLayout, _SegmentPresetProxy
@@ -188,15 +188,9 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         password_color = (
             COLORS.status_success_fg if self._is_upgrade or self._password_valid else COLORS.text_secondary
         )
-        self.install_hint.setStyleSheet(
-            f"color: {install_color}; font-size: {FONTS.small_size}px; background: transparent;"
-        )
-        self.genesis_hint.setStyleSheet(
-            f"color: {genesis_color}; font-size: {FONTS.small_size}px; background: transparent;"
-        )
-        self.password_hint.setStyleSheet(
-            f"color: {password_color}; font-size: {FONTS.small_size}px; background: transparent;"
-        )
+        self.install_hint.setStyleSheet(f"color: {install_color}; background: transparent;")
+        self.genesis_hint.setStyleSheet(f"color: {genesis_color}; background: transparent;")
+        self.password_hint.setStyleSheet(f"color: {password_color}; background: transparent;")
 
     def _refresh_theme_styles(self) -> None:
         self.progress_bar.setStyleSheet(
@@ -209,8 +203,8 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             self.hotkey_banner.refresh()
         if hasattr(self, "warning_banner"):
             self.warning_banner.refresh()
-        if hasattr(self, "uninstall_confirm_banner"):
-            self.uninstall_confirm_banner.refresh()
+        if hasattr(self, "confirm_bar"):
+            self.confirm_bar._apply_warn_style()
 
     def on_theme_changed(self, _theme: str) -> None:
         self._refresh_theme_styles()
@@ -246,12 +240,15 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._fit_height_keep_width()
 
     def _hide_uninstall_confirm(self) -> None:
-        if not self.uninstall_confirm_card.isHidden():
-            self.uninstall_confirm_card.setVisible(False)
+        if not self.confirm_bar.isHidden():
+            self.confirm_bar.clear_prompt()
             self._fit_height_keep_width()
 
+    def _cancel_confirm(self) -> None:
+        self._hide_uninstall_confirm()
+
     def _confirm_uninstall(self) -> None:
-        self.uninstall_confirm_card.setVisible(False)
+        self.confirm_bar.clear_prompt()
         self._start_worker(uninstall=True)
 
     def _start_worker(self, *, uninstall: bool) -> None:
@@ -264,7 +261,7 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             step_naming_preset=self._selected_step_naming_preset(),
             password=self.password_input.text().strip(),
         )
-        self.uninstall_confirm_card.setVisible(False)
+        self.confirm_bar.clear_prompt()
         self.warning_banner.setVisible(False)
         self.hide_result_banner()
         self.progress_card.setVisible(True)
@@ -321,9 +318,7 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         if not (self._install_valid and self._genesis_valid) or self._busy:
             return
         if not self._is_upgrade and not self.password_input.text().strip():
-            self.password_hint.setStyleSheet(
-                f"color: {COLORS.status_danger_fg}; font-size: {FONTS.small_size}px; background: transparent;"
-            )
+            self.password_hint.setStyleSheet(f"color: {COLORS.status_danger_fg}; background: transparent;")
             self._show_inline_notice("danger", "首次安装需要口令，请在安装口令框中输入后重试。")
             self.password_input.setFocus()
             return
@@ -333,7 +328,9 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         if not self._genesis_valid or self._busy:
             return
         self.warning_banner.setVisible(False)
-        self.uninstall_confirm_card.setVisible(True)
+        self.confirm_bar.show_prompt(
+            f"将移除 {self._context.hotkey} 快捷键脚本、还原原 bindings 配置并清理安装目录，请确认是否继续。"
+        )
         self._fit_height_keep_width()
 
 
