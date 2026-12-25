@@ -326,6 +326,7 @@ class FengbianTests(unittest.TestCase):
             self.assertFalse(self.transport.operations())
 
             self.transport.set_layers(("t", "gtl", "2", "l2", "3", "l3", "b", "gbl"))
+            self.client.invalidate_cache()
             context, result = service.run_if_ready()
             self.assertTrue(result.ok, result.message)
             self.assertEqual(self.transport.operations().count("COM sel_delete"), 4)

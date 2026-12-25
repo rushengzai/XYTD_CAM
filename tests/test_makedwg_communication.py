@@ -110,7 +110,7 @@ class DrawingCommunicationTests(unittest.TestCase):
                 self.assertEqual(self.client.get_units(), "mm")
             with self.assertRaisesRegex(GenesisCommunicationError, "closed"):
                 with self.client.time_commands("run"):
-                    self.client.get_units()
+                    self.client.get_units(fresh=True)
         self.assertEqual(report.call_count, 2)
         self.assertIsNone(self.client._timing)
 
@@ -124,7 +124,7 @@ class DrawingCommunicationTests(unittest.TestCase):
                 with client.time_commands("run"):
                     self.assertEqual(client.get_units(), "mm")
                     with self.assertRaisesRegex(GenesisCommunicationError, "closed"):
-                        client.get_units()
+                        client.get_units(fresh=True)
                     self.assertTrue(client.communication_failed)
                     with self.assertRaisesRegex(GenesisCommunicationError, "closed"):
                         client.get_units()

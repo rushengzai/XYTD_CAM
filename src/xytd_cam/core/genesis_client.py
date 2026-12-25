@@ -13,7 +13,7 @@ import sys
 import time
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
-from typing import BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
+from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Sequence, Tuple, Union
 
 from xytd_cam.core.gateway_client import DEFAULT_ROOT, configured_genesis_dir
 from xytd_cam.ui.contracts import LayerMeta
@@ -29,7 +29,7 @@ from .genesis_log import (
     _log_signature, _NAME, _NON_INTERACTIVE_COMMANDS, parse_active_step_from_log, _parse_command_body,
     parse_csh_info, _read_recent_genesis_log, _split_words, _WORD,
 )
-from .genesis_editor import _GenesisEditor
+from .genesis_editor import _GenesisEditor, _is_readonly_command, _UNITS_CACHE_KEY
 
 
 def _iter_binary_lines(stream: BinaryIO) -> Iterator[str]:
@@ -87,6 +87,7 @@ class GenesisClient(_GenesisEditor):
         else:
             self._log_dirs = _default_genesis_log_dirs()
         self._log_dir = self._log_dirs[0] if self._log_dirs else None
+        self._tx_cache: Dict[Any, Any] = {}
 
     @property
     def communication_failed(self) -> bool:
@@ -94,6 +95,7 @@ class GenesisClient(_GenesisEditor):
         return bool(self._communication_error)
 
     def close(self) -> None:
+        self.invalidate_cache()
         try:
             if self.communication_failed and isinstance(self._transport, SocketTransport):
                 self._transport.close(notify=False)
@@ -137,6 +139,8 @@ class GenesisClient(_GenesisEditor):
                   reply_lines: int = 0) -> Tuple[str, ...]:
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
+        if not _is_readonly_command(kind, payload, command):
+            self.invalidate_cache()
         replies = []
         diagnostic_start = command_start()
         timing = self._timing
@@ -147,6 +151,7 @@ class GenesisClient(_GenesisEditor):
             for _ in range(reply_lines):
                 replies.append(self._transport.recv_line())
         except Exception as exc:
+            self.invalidate_cache()
             command_end(diagnostic_start, kind, command, replies[0] if replies else "", payload)
             status = f"（状态码 {replies[0]}）" if replies else ""
             message = f"Genesis 命令 {command or kind} 通信失败{status}：{exc}"
@@ -210,10 +215,12 @@ class GenesisClient(_GenesisEditor):
             raise RuntimeError(f"Genesis 命令 {command} 失败，状态码 {status}：{answer}")
         return answer
 
-    def get_units(self) -> str:
-        status, answer = self.com("get_units")
-        units = answer.strip().lower()
-        return units if status == "0" and units in ("mm", "inch") else ""
+    def get_units(self, *, fresh: bool = False) -> str:
+        def _load() -> str:
+            status, answer = self.com("get_units")
+            units = answer.strip().lower()
+            return units if status == "0" and units in ("mm", "inch") else ""
+        return self._cached_tx_call(_UNITS_CACHE_KEY, _load, should_cache=bool, fresh=fresh)
 
     @contextmanager
     def metric_units(self, errors: Optional[List[str]] = None) -> Iterator[None]:
@@ -226,22 +233,22 @@ class GenesisClient(_GenesisEditor):
         """按当前编辑器单位嵌套切换，退出时恢复本次进入前的单位。"""
         if target not in ("mm", "inch"):
             raise ValueError("工作单位仅支持 mm 或 inch。")
-        original = self.get_units()
+        original = self._read_units(fresh=verify)
         if verify and not original:
             raise RuntimeError("无法读取 Genesis 当前单位，已停止操作。")
         failed = True
         try:
             if original != target:
                 self.checked_com("units", type=target)
-                if verify and self.get_units() != target:
+                if verify and self._read_units(fresh=True) != target:
                     raise RuntimeError(f"Genesis 未切换到 {target}，已停止操作。")
             yield
             failed = False
         finally:
             try:
-                if original and (original != target or (verify and self.get_units() != original)):
+                if original and (original != target or (verify and self._read_units(fresh=True) != original)):
                     self.checked_com("units", type=original)
-                    if verify and self.get_units() != original:
+                    if verify and self._read_units(fresh=True) != original:
                         raise RuntimeError("回读单位不一致")
             except (RuntimeError, OSError) as exc:
                 message = f"恢复 Genesis 单位 {original} 失败：{exc}"
@@ -262,6 +269,7 @@ class GenesisClient(_GenesisEditor):
                 notes.extend(result)
 
     def cleanup_new_layers(self, job, before, label="临时层") -> List[str]:
+        self.invalidate_cache()
         try:
             after = [layer.name.strip() for layer in self.list_layers(job)]
         except (OSError, RuntimeError, ValueError):
@@ -301,6 +309,7 @@ class GenesisClient(_GenesisEditor):
                         logger.exception("删除图层 %s 失败", layer)
         except GenesisCommunicationError as exc:
             errors.append(str(exc))
+        self.invalidate_cache()
         remaining = "、".join(pending)
         if remaining:
             errors.append(f"未清理图层：{remaining}")
@@ -436,6 +445,10 @@ class GenesisClient(_GenesisEditor):
 
 
 _BASE_DO_INFO_TEXT = GenesisClient.do_info_text
+GenesisClient._base_tx_methods = (
+    GenesisClient.com, GenesisClient._command, GenesisClient._exchange,
+    GenesisClient.do_info, _BASE_DO_INFO_TEXT,
+)
 
 
 class StepService:

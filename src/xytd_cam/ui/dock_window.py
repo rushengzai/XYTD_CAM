@@ -117,6 +117,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._hide_feedback)
+        self._init_prefs_persistence()
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
@@ -165,18 +166,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         QTimer.singleShot(150, self._refresh_connection_async)
 
     def _persist_prefs(self) -> None:
-        if self._preview_mode:
-            return
-        payload: Dict[str, object] = {
-            "group_collapsed": self._group_collapsed,
-            "recent_tools": list(self._recent_tools[:8]),
-        }
-        if self._dock_pos is not None:
-            payload["dock_pos"] = [self._dock_pos.x(), self._dock_pos.y()]
-        if self._ball_pos is not None:
-            payload["ball_pos"] = [self._ball_pos.x(), self._ball_pos.y()]
-        if self._dock_screen:
-            payload["dock_screen"] = self._dock_screen
+        self._schedule_prefs_save()
+
+    @staticmethod
+    def _write_dock_prefs(payload: Dict[str, object]) -> None:
         _save_dock_prefs(payload)
 
     @staticmethod
@@ -241,8 +234,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                             res = service.run(FengbianRequest(context.job, context.step, context.mode))
                 elif resume_keys:
                     context = service.load_context(resume_keys=resume_keys)
+                elif line_memory is not None:
+                    context = _restore_line_check_context(service, memory=line_memory)
                 else:
-                    context = _restore_line_check_context(service, service.load_context(), line_memory)
+                    context = service.load_context()
                 if tool.tool_id == "select_pad":
                     if context.ready and context.work_layer:
                         res = service.run(OriginRequest(context.job, context.step, tool.tool_id,
@@ -367,6 +362,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             self._poll_timer.stop()
         if hasattr(self, "_feedback_timer"):
             self._feedback_timer.stop()
+        self.flush_prefs()
         try:
             get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
         except (TypeError, RuntimeError):

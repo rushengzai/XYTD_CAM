@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, Optional, Sequence, Tuple
 
 from xytd_cam.core.gateway_client import read_install_config
 
@@ -161,27 +164,129 @@ def save_step_naming_config(config: StepNamingConfig) -> None:
     update_dock_prefs({"step_naming": config.to_dict()})
 
 
+_PREFS_IO_LOCK = threading.Lock()
+
+
 def update_dock_prefs(changes: Dict[str, object], *, remove: Tuple[str, ...] = ()) -> None:
     """各入口只更新自己的键。原文件缺失时才新建，无法解析时禁止覆盖。"""
-    path = dock_prefs_path()
-    try:
-        existing = _read_dock_prefs(path)
-    except FileNotFoundError:
-        existing = {}
-    existing.update(changes)
-    for key in remove:
-        existing.pop(key, None)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
-    temp_path = Path(stream.name)
-    try:
-        with stream:
-            json.dump(existing, stream, ensure_ascii=False, indent=2, allow_nan=False)
-            stream.write("\n")
-        temp_path.replace(path)
-    finally:
-        temp_path.unlink(missing_ok=True)
-    _read_cached_config.cache_clear()
+    with _PREFS_IO_LOCK:
+        path = dock_prefs_path()
+        try:
+            existing = _read_dock_prefs(path)
+        except FileNotFoundError:
+            existing = {}
+        existing.update(changes)
+        for key in remove:
+            existing.pop(key, None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stream = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+        temp_path = Path(stream.name)
+        try:
+            with stream:
+                json.dump(existing, stream, ensure_ascii=False, indent=2, allow_nan=False)
+                stream.write("\n")
+            temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+        _read_cached_config.cache_clear()
+
+
+class SerialPrefsWriter:
+    """单线程串行最新快照写盘协调器，避免并发写盘竞争并支持退出同步刷盘。"""
+
+    def __init__(self, logger: Optional[logging.Logger] = None) -> None:
+        self._logger = logger or logging.getLogger(__name__)
+        self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._pending: Optional[Tuple[Callable[[Dict[str, object]], None], Dict[str, object]]] = None
+        self._worker: Optional[threading.Thread] = None
+        self._busy = False
+
+    def _invoke(self, writer_fn: Callable[[Dict[str, object]], None], payload: Dict[str, object]) -> None:
+        try:
+            writer_fn(payload)
+        except Exception:
+            self._logger.warning("写入工作台偏好文件失败", exc_info=True)
+
+    def _start_worker_locked(self) -> None:
+        worker = threading.Thread(target=self._drain, name="xytd-prefs-writer", daemon=True)
+        self._worker = worker
+        self._busy = True
+        worker.start()
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                with self._idle:
+                    item = self._pending
+                    self._pending = None
+                    if item is None:
+                        if self._worker is threading.current_thread():
+                            self._worker = None
+                        self._busy = False
+                        self._idle.notify_all()
+                        return
+                self._invoke(item[0], item[1])
+        finally:
+            with self._idle:
+                if self._worker is threading.current_thread():
+                    self._worker = None
+                if self._busy:
+                    self._busy = False
+                    self._idle.notify_all()
+
+    def submit(self, writer_fn: Callable[[Dict[str, object]], None], payload: Dict[str, object]) -> None:
+        with self._idle:
+            self._pending = (writer_fn, payload)
+            if not self._busy:
+                self._start_worker_locked()
+
+    def flush(
+        self,
+        writer_fn: Optional[Callable[[Dict[str, object]], None]] = None,
+        payload: Optional[Dict[str, object]] = None,
+        timeout: Optional[float] = 5.0,
+    ) -> bool:
+        deadline = None if timeout is None else (time.monotonic() + max(0.0, float(timeout)))
+        with self._idle:
+            if writer_fn is not None and payload is not None:
+                self._pending = None
+                pending_sync: Optional[Tuple[Callable[[Dict[str, object]], None], Dict[str, object]]] = (
+                    writer_fn,
+                    payload,
+                )
+            else:
+                pending_sync = self._pending
+                self._pending = None
+            worker = self._worker
+            while self._busy:
+                worker = self._worker
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._idle.wait(remaining)
+                else:
+                    self._idle.wait()
+            acquired = not self._busy
+            if pending_sync is not None and acquired:
+                self._busy = True
+        if worker is not None and worker is not threading.current_thread():
+            join_timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+            worker.join(timeout=join_timeout)
+        if pending_sync is not None:
+            try:
+                self._invoke(pending_sync[0], pending_sync[1])
+            finally:
+                if acquired:
+                    with self._idle:
+                        if self._pending is not None:
+                            self._start_worker_locked()
+                        else:
+                            self._busy = False
+                            self._idle.notify_all()
+        with self._idle:
+            return not self._busy and self._pending is None
 
 
 def _is_safe_variant(step_lower: str, alias_lower: str) -> bool:

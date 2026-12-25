@@ -4,13 +4,115 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager, nullcontext
-from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 from xytd_cam.ui.contracts import LayerMeta
 
 from .genesis_transport import GenesisCommunicationError, logger, _NO_ACTIVE_EDITOR
 
+_UNITS_CACHE_KEY = ("get_units",)
+_READONLY_PROTO_KINDS = frozenset({"VOF", "VON", "DO_INFO"})
+_READONLY_COM_COMMANDS = frozenset({
+    "info",
+    "get_units",
+    "get_work_layer",
+    "get_affect_layer",
+    "get_disp_layers",
+    "get_select_count",
+    "display_get_conf",
+    "vof",
+    "von",
+    "zoom_area",
+    "zoom_home",
+    "ncd_get_current",
+})
+
+
+def _extract_command_name(text: str) -> str:
+    raw = text.strip()
+    if not raw:
+        return ""
+    head = raw.split(",", 1)[0].strip()
+    parts = head.split()
+    if not parts:
+        return ""
+    if parts[0].upper() in ("COM", "AUX") and len(parts) > 1:
+        return parts[1].split(",", 1)[0].strip().lower()
+    return parts[0].lower()
+
+
+def _is_readonly_command(kind: str, payload: str = "", command: str = "") -> bool:
+    proto = kind.strip().upper()
+    if proto in _READONLY_PROTO_KINDS:
+        return True
+    if proto == "COM":
+        return _extract_command_name(command or payload) in _READONLY_COM_COMMANDS
+    return False
+
 
 class _GenesisEditor:
+    _base_tx_methods: Tuple[Any, ...] = ()
+
+    def _tx_cache_store(self) -> Dict[Any, Any]:
+        cache = getattr(self, "_tx_cache", None)
+        if cache is None:
+            cache = {}
+            self._tx_cache = cache
+        return cache
+
+    def invalidate_cache(self) -> None:
+        """立即清空当前事务内的只读元数据缓存。"""
+        cache = getattr(self, "_tx_cache", None)
+        if cache:
+            cache.clear()
+
+    def _drop_tx_cache_key(self, key: Any) -> None:
+        cache = getattr(self, "_tx_cache", None)
+        if cache:
+            cache.pop(key, None)
+
+    def _read_units(self, *, fresh: bool = False) -> str:
+        if fresh:
+            self._drop_tx_cache_key(_UNITS_CACHE_KEY)
+        return self.get_units()
+
+    def _can_use_tx_cache(self, *, require_info: bool = False) -> bool:
+        base = self._base_tx_methods
+        if len(base) != 5:
+            return False
+        base_com, base_command, base_exchange, base_do_info, base_do_info_text = base
+        cls = type(self)
+        inst = self.__dict__
+        if (
+            "com" in inst or getattr(cls, "com", None) is not base_com
+            or "_command" in inst or getattr(cls, "_command", None) is not base_command
+            or "_exchange" in inst or getattr(cls, "_exchange", None) is not base_exchange
+        ):
+            return False
+        if require_info and (
+            "do_info" in inst or getattr(cls, "do_info", None) is not base_do_info
+            or "do_info_text" in inst or getattr(cls, "do_info_text", None) is not base_do_info_text
+        ):
+            return False
+        return True
+
+    def _cached_tx_call(self, key: Any, loader: Callable[[], Any], *,
+                        require_info: bool = False,
+                        should_cache: Optional[Callable[[Any], bool]] = None,
+                        fresh: bool = False) -> Any:
+        if getattr(self, "communication_failed", False):
+            self.invalidate_cache()
+            return loader()
+        if not self._can_use_tx_cache(require_info=require_info):
+            return loader()
+        cache = self._tx_cache_store()
+        if not fresh and key in cache:
+            return cache[key]
+        value = loader()
+        if should_cache is None or should_cache(value):
+            cache[key] = value
+        else:
+            cache.pop(key, None)
+        return value
     def _query_editor_value(self, command: str) -> str:
         try:
             status, answer = self.com(command)
@@ -198,11 +300,14 @@ class _GenesisEditor:
         names = {s.casefold(): s for s in steps}
         return names.get(preferred.casefold(), names.get(step.casefold(), step)), steps
 
-    def list_steps(self, job: str) -> Tuple[str, ...]:
-        values = self.do_info(f"-t job -e {job} -d STEPS_LIST", units="mm").get("gSTEPS_LIST")
-        if isinstance(values, str):
-            values = [values]
-        return tuple(name.strip() for name in values if name.strip()) if isinstance(values, list) else ()
+    def list_steps(self, job: str, *, fresh: bool = False) -> Tuple[str, ...]:
+        def _load() -> Tuple[str, ...]:
+            values = self.do_info(f"-t job -e {job} -d STEPS_LIST", units="mm").get("gSTEPS_LIST")
+            if isinstance(values, str):
+                values = [values]
+            return tuple(name.strip() for name in values if name.strip()) if isinstance(values, list) else ()
+
+        return self._cached_tx_call(("list_steps", str(job)), _load, require_info=True, fresh=fresh)
 
     def list_related_steps(self, job: str, step: str) -> Tuple[str, ...]:
         """按首次出现的顺序遍历目标 Step 及其 S&R 子 Step。"""
@@ -276,38 +381,43 @@ class _GenesisEditor:
         return steps
 
     def list_layers(self, job: str, *, strict_types: bool = False,
-                    strict_metadata: bool = False) -> Tuple[LayerMeta, ...]:
-        matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
-        names = matrix.get("gROWname")
-        if not isinstance(names, list):
-            raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
-        if strict_types or strict_metadata:
-            # 检查归属时保留空值，避免将默认的 misc/document/none 误当成实读属性。
-            columns = ("gROWlayer_type", "gROWcontext", "gROWside") if strict_metadata else ("gROWlayer_type",)
-            for key in columns:
-                values = matrix.get(key)
-                if (not isinstance(values, list) or len(values) != len(names)
-                        or any(not isinstance(value, str) for value in values)):
-                    raise RuntimeError(f"矩阵 {key} 缺失或与图层列表不一致，无法确认所选层类型。")
-            seen = set()
-            for name in names:
-                if not isinstance(name, str):
-                    raise RuntimeError("矩阵图层名无效。")
-                key = name.strip().casefold()
-                if key and key in seen:
-                    raise RuntimeError(f"矩阵存在同名图层 {name}，无法确认层类型。")
-                seen.add(key)
+                    strict_metadata: bool = False, fresh: bool = False) -> Tuple[LayerMeta, ...]:
+        key = ("list_layers", str(job), bool(strict_types), bool(strict_metadata))
 
-        def field(key: str, index: int, default: str) -> str:
-            values = matrix.get(key)
-            if strict_metadata:
-                return values[index].strip().lower()
-            if isinstance(values, list) and index < len(values):
-                return values[index].strip().lower() or default
-            return default
+        def _load() -> Tuple[LayerMeta, ...]:
+            matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
+            names = matrix.get("gROWname")
+            if not isinstance(names, list):
+                raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
+            if strict_types or strict_metadata:
+                # 检查归属时保留空值，避免将默认的 misc/document/none 误当成实读属性。
+                columns = ("gROWlayer_type", "gROWcontext", "gROWside") if strict_metadata else ("gROWlayer_type",)
+                for col in columns:
+                    values = matrix.get(col)
+                    if (not isinstance(values, list) or len(values) != len(names)
+                            or any(not isinstance(value, str) for value in values)):
+                        raise RuntimeError(f"矩阵 {col} 缺失或与图层列表不一致，无法确认所选层类型。")
+                seen = set()
+                for name in names:
+                    if not isinstance(name, str):
+                        raise RuntimeError("矩阵图层名无效。")
+                    name_key = name.strip().casefold()
+                    if name_key and name_key in seen:
+                        raise RuntimeError(f"矩阵存在同名图层 {name}，无法确认层类型。")
+                    seen.add(name_key)
 
-        return tuple(
-            LayerMeta(name.strip(), field("gROWcontext", i, "misc"),
-                      field("gROWlayer_type", i, "" if strict_types else "document"), field("gROWside", i, "none"))
-            for i, name in enumerate(names) if name.strip()
-        )
+            def field(col: str, index: int, default: str) -> str:
+                values = matrix.get(col)
+                if strict_metadata:
+                    return values[index].strip().lower()
+                if isinstance(values, list) and index < len(values):
+                    return values[index].strip().lower() or default
+                return default
+
+            return tuple(
+                LayerMeta(name.strip(), field("gROWcontext", i, "misc"),
+                          field("gROWlayer_type", i, "" if strict_types else "document"), field("gROWside", i, "none"))
+                for i, name in enumerate(names) if name.strip()
+            )
+
+        return self._cached_tx_call(key, _load, require_info=True, fresh=fresh)

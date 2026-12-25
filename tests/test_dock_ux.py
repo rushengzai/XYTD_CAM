@@ -186,6 +186,7 @@ class DockUxTests(unittest.TestCase):
                     dock.search_input.clear()
                     self.assertTrue(host.isHidden())
             dock._toggle_group("单片处理")
+            dock.flush_prefs()
             folded = save.call_args.args[0]["group_collapsed"]
             self.assertFalse(folded["单片处理"])
             self.assertTrue(folded["资料导出"])
@@ -374,6 +375,7 @@ class DockUxTests(unittest.TestCase):
                     Qt.NoModifier,
                 )
                 dock.mouseReleaseEvent(release)
+            dock.flush_prefs()
             self.assertEqual(dock.x(), 2520)
             self.assertEqual(dock.y(), 160)
             self.assertEqual(dock._dock_screen, "DISPLAY2")
@@ -421,6 +423,7 @@ class DockUxTests(unittest.TestCase):
             )
             dock_preview._set_collapsed(True)
             dock_preview._set_collapsed(False)
+            dock_preview.flush_prefs()
             save_mock.assert_not_called()
 
     def test_feedback_single_timer_anti_stomp_and_borderless_style(self) -> None:

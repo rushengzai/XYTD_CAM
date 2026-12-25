@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
+import logging
 import sys
 import threading
 import time
 from contextlib import suppress
-from typing import Optional, Tuple
-from PyQt5.QtCore import QPoint, Qt
+from typing import Dict, Optional, Tuple
+from PyQt5.QtCore import QPoint, Qt, QTimer
 from PyQt5.QtGui import QFontMetrics
 from PyQt5.QtWidgets import QApplication
 from xytd_cam.core.diagnostics import record
+from xytd_cam.core.step_naming import SerialPrefsWriter
 from .contracts import DockLaunchResult, GenesisConnectionStatus
 from .diagnostic_actions import new_task
 from .dock_ball import BALL_DIAMETER
@@ -23,11 +26,67 @@ _EXPANDED_WIDTH = 308
 _EDGE_MARGIN = 10
 _POLL_INTERVAL_ACTIVE_MS = 15000
 _POLL_INTERVAL_IDLE_MS = 45000
+_PREFS_DEBOUNCE_MS = 500
+_LOGGER = logging.getLogger(__name__)
 
 # 旧分组名也用于侧栏搜索和已保存的折叠状态。
 
 
 class _DockStatus:
+    def _init_prefs_persistence(self) -> None:
+        self._prefs_writer = SerialPrefsWriter(_LOGGER)
+        self._pending_prefs: Optional[Dict[str, object]] = None
+        self._prefs_timer = QTimer(self)
+        self._prefs_timer.setSingleShot(True)
+        self._prefs_timer.setInterval(_PREFS_DEBOUNCE_MS)
+        self._prefs_timer.timeout.connect(self._submit_pending_prefs)
+
+    def _build_prefs_payload(self) -> Dict[str, object]:
+        payload: Dict[str, object] = {
+            "group_collapsed": dict(self._group_collapsed),
+            "recent_tools": list(self._recent_tools[:8]),
+        }
+        if self._dock_pos is not None:
+            payload["dock_pos"] = [self._dock_pos.x(), self._dock_pos.y()]
+        if self._ball_pos is not None:
+            payload["ball_pos"] = [self._ball_pos.x(), self._ball_pos.y()]
+        if self._dock_screen:
+            payload["dock_screen"] = self._dock_screen
+        return payload
+
+    def _schedule_prefs_save(self) -> None:
+        if self._preview_mode or getattr(self, "_closed", False):
+            return
+        self._pending_prefs = self._build_prefs_payload()
+        self._prefs_timer.start()
+
+    def _submit_pending_prefs(self) -> None:
+        payload = self._pending_prefs
+        self._pending_prefs = None
+        if payload is None or self._preview_mode:
+            return
+        self._prefs_writer.submit(self._write_dock_prefs, payload)
+
+    def flush_prefs(self, timeout_ms: int = 5000) -> bool:
+        """立即停止防抖定时器，将最新待写偏好同步刷盘并等待后台写盘完成。"""
+        timer = getattr(self, "_prefs_timer", None)
+        if timer is not None:
+            timer.stop()
+        payload = getattr(self, "_pending_prefs", None)
+        self._pending_prefs = None
+        if self._preview_mode:
+            payload = None
+        writer = getattr(self, "_prefs_writer", None)
+        if writer is None:
+            if payload is not None:
+                self._write_dock_prefs(payload)
+            return True
+        return writer.flush(
+            self._write_dock_prefs if payload is not None else None,
+            payload,
+            timeout=max(0.05, timeout_ms / 1000.0),
+        )
+
     def _focus_search(self) -> None:
         if self._collapsed:
             self._set_collapsed(False)
@@ -355,15 +414,40 @@ class _DockStatus:
             self._persist_prefs()
 
 
-def _restore_line_check_context(service, context, memory):
-    """同料号重开线宽线距时，若上次停留 Step 仍存在且不同于默认 Step，直接重载该 Step。"""
-    if not memory:
+def _supports_preferred_step(load_context) -> bool:
+    try:
+        params = inspect.signature(load_context).parameters
+    except (TypeError, ValueError):
+        return False
+    param = params.get("preferred_step")
+    if param is not None:
+        return param.kind != inspect.Parameter.POSITIONAL_ONLY
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _restore_line_check_context(service, context=None, memory=None):
+    """重开线宽线距时优先通过 preferred_step 单次 RPC 直达上次 Step，旧替身自动回退。"""
+    saved_job = str(memory.get("job") or "").strip() if isinstance(memory, dict) else ""
+    saved_step = str(memory.get("last_step") or "").strip() if isinstance(memory, dict) else ""
+    if context is None:
+        if saved_step and _supports_preferred_step(service.load_context):
+            try:
+                loaded = service.load_context(preferred_step=saved_step)
+            except TypeError:
+                loaded = None
+            if loaded is not None:
+                loaded_job = str(getattr(loaded, "job", "") or "").strip()
+                loaded_step = str(getattr(loaded, "step", "") or "").strip()
+                if (saved_job and loaded_job and loaded_job.casefold() != saved_job.casefold()
+                        and loaded_step.casefold() == saved_step.casefold()):
+                    return service.load_context()
+                return loaded
+        context = service.load_context()
+    if not (saved_job and saved_step):
         return context
-    saved_job = str(memory.get("job") or "").strip()
-    saved_step = str(memory.get("last_step") or "").strip()
     current_job = str(getattr(context, "job", "") or "").strip()
     current_step = str(getattr(context, "step", "") or "").strip()
-    if not (saved_job and saved_step and current_job.casefold() == saved_job.casefold()):
+    if current_job.casefold() != saved_job.casefold():
         return context
     steps = tuple(getattr(context, "steps", ()) or ())
     matched = next((s for s in steps if s.casefold() == saved_step.casefold()), "")

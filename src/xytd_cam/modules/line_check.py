@@ -2,30 +2,23 @@
 
 from __future__ import annotations
 
-import logging
-from functools import lru_cache
 import math
-import re
 import shutil
-from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from xytd_cam.core.chklist_utils import (
-    DEFAULT_PROBE_DIR as _DEFAULT_PROBE_DIR,
-    category_rows as _category_rows,
-    genesis_roots as _core_genesis_roots,
-    parse_category_catalog,
-    resolve_probe_dir,
+    DEFAULT_PROBE_DIR as _DEFAULT_PROBE_DIR, category_rows as _category_rows,
+    genesis_roots as _core_genesis_roots, parse_category_catalog, resolve_probe_dir,
 )
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, resolve_step_by_role
-from xytd_cam.modules.origin_common import copper_layers, live_editor, require_active
+from xytd_cam.modules.origin_common import live_editor, require_active
 from xytd_cam.ui.contracts import (
-    LayerMeta, LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
-    LineCheckPlace, LineCheckRequest, LineCheckResult, line_check_level,
+    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult,
+    LineCheckPlace, LineCheckRequest, LineCheckResult,
 )
 
 from .line_measurements import (
@@ -82,7 +75,8 @@ class LineCheckService(_LineCheckActions, StepService):
 
     # ---------- 读取 ----------
 
-    def load_context(self, step: Optional[str] = None) -> LineCheckContext:
+    def load_context(self, step: Optional[str] = None, *,
+                     preferred_step: Optional[str] = None) -> LineCheckContext:
         job = step_hint = ""
         try:
             if self._job or self._step:
@@ -97,21 +91,17 @@ class LineCheckService(_LineCheckActions, StepService):
                 return LineCheckContext(job, requested, steps,
                                        error_message=f"工单 {job} 中不存在 Step {requested}。")
             if not requested:
-                target = resolve_step_by_role(steps, self._role) or ""
+                preferred = preferred_step.strip() if isinstance(preferred_step, str) else ""
+                matched = next((s for s in steps if s.casefold() == preferred.casefold()), "") if preferred else ""
+                target = matched or resolve_step_by_role(steps, self._role) or ""
             step_hint = target
             layers = line_layers(self._client.list_layers(job))
             if not target:
                 return LineCheckContext(job, "", steps, layers, "未识别到对应的 Step，请手动选择。")
             if not layers:
-                return LineCheckContext(
-                    job, target, steps, layers,
-                    error_message="当前料号没有可检查的线路层。",
-                )
+                return LineCheckContext(job, target, steps, layers, error_message="当前料号没有可检查的线路层。")
             try:
-                empty_layers = tuple(
-                    layer for layer in layers
-                    if self._empty_layer(job, target, layer)
-                )
+                empty_layers = tuple(layer for layer in layers if self._empty_layer(job, target, layer))
             except Exception:
                 logger.debug("无法实时探测空层", exc_info=True)
                 empty_layers = ()
