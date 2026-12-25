@@ -326,16 +326,25 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         layers = self._validate_run_layers(partial_only=True)
         if layers is None:
             return
-        work_layer = "当前工作层" if self._selection_only else layers[0]
+        work_layer = "" if self._selection_only else layers[0]
         title = self._spec["title"]
+        if self.tool_id == "copper_to_mesh":
+            gw = (self.grid_width_edit.text().strip() if self.grid_width_edit is not None else "") or DEFAULT_GRID_WIDTH
+            gs = (self.grid_spacing_edit.text().strip() if self.grid_spacing_edit is not None else "") or DEFAULT_GRID_SPACING
+            summary = f"{title} · 线宽 {gw} µm · 步距 {gs} µm"
+        elif self.tool_id == "mesh_to_copper":
+            ht = (self.hole_threshold_edit.text().strip() if self.hole_threshold_edit is not None else "") or DEFAULT_HOLE_THRESHOLD
+            summary = f"{title} · 最大填孔 {ht} µm"
+        else:
+            summary = f"{title} · 局部模式 · {work_layer or '当前工作层'}"
         self._open_selection_bar(
-            f"{title} · 局部模式 · {work_layer}",
+            summary,
             work_layer=work_layer,
             on_execute=self._on_selection_execute,
             on_cancel=self._on_selection_cancel,
             status_message="已让位到 Genesis，请在图形上框选目标图元",
             title=f"连续框选 · {title}",
-            hint="请在 Genesis 图形上框选目标图元，选好后点「执行转换」。",
+            hint="请在 Genesis 图形上框选目标图元，选好后按 Space 或点「执行转换」。",
             execute_text="执行转换",
             busy_text="转换中…",
             done_prefix="已转换",
@@ -375,6 +384,8 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
             if ok:
                 self._done_count += 1
                 shown_layer = (actual_layer or fallback_layer).strip()
+                if shown_layer:
+                    bar.set_work_layer(shown_layer)
                 prefix = f"层 {shown_layer} " if shown_layer else ""
                 bar.set_done_count(self._done_count, f"{prefix}已转换，可继续框选")
             else:

@@ -6,31 +6,59 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
-THEME_LIGHT = "light"
-THEME_DARK = "dark"
+from .theme_palette import (
+    DEFAULT_ACCENT,
+    PRESET_AMETHYST,
+    PRESET_COPPER,
+    PRESET_CUSTOM,
+    PRESET_GRAPHITE,
+    PRESET_PINE,
+    PRESET_TITANIUM,
+    SURFACE_NEUTRAL,
+    SURFACE_OLED,
+    SURFACE_TINTED,
+    SURFACE_TONE_LABELS,
+    SURFACE_WARM,
+    THEME_DARK,
+    THEME_LIGHT,
+    THEME_PRESETS,
+    ThemePresetInfo,
+    ThemeSpec,
+    contrast_ratio,
+    derive_palette_fields,
+    normalize_hex,
+    normalize_mode,
+    normalize_preset,
+    normalize_surface,
+    normalize_theme_spec,
+    parse_theme_spec_from_prefs,
+)
 
 
 @dataclass(frozen=True)
 class Colors:
-    bg_canvas: str = "#F4F6F1"
+    bg_canvas: str = "#F2F5F0"
     bg_surface: str = "#FFFFFF"
-    bg_header_tint: str = "#F7FAF5"
-    bg_subtle: str = "#EAEFE6"
-    bg_hover: str = "#EDF4EA"
-    bg_selected: str = "#E2F0E6"
-    border: str = "#DCE3D8"
-    border_strong: str = "#C1CDBE"
-    border_brand: str = "#9AC8AD"
+    bg_header_tint: str = "#F6FAF4"
+    bg_subtle: str = "#E9EFE6"
+    bg_hover: str = "#ECF4EA"
+    bg_selected: str = "#E1EFE5"
+    border: str = "#D6DFD3"
+    border_strong: str = "#BAC8B6"
+    border_brand: str = "#8EC0A3"
+    card_border: str = "#D6DFD3"
+    rule_border: str = "#DCE4D9"
     brand_primary: str = "#1F6E43"
-    brand_fg: str = "#1F6E43"
+    brand_on_primary: str = "#FFFFFF"
+    brand_fg: str = "#1A633B"
     brand_hover: str = "#175835"
     brand_pressed: str = "#114227"
     brand_disabled: str = "#9BBFA9"
     brand_accent: str = "#2E8B57"
     accent_copper: str = "#B4692E"
-    text_primary: str = "#1C2A22"
-    text_secondary: str = "#4E5E54"
-    text_muted: str = "#7F8F85"
+    text_primary: str = "#18241D"
+    text_secondary: str = "#4B5B51"
+    text_muted: str = "#7A8B81"
     status_success_bg: str = "#E3F4E8"
     status_success_fg: str = "#166534"
     status_success_border: str = "#A7D7B7"
@@ -46,95 +74,88 @@ class Colors:
     status_danger_bg: str = "#FDECEC"
     status_danger_fg: str = "#B42318"
     status_danger_border: str = "#F2B8B5"
-    card_shadow_border: str = "#CFD9CC"
-    hairline: str = "rgba(28, 42, 34, 0.08)"
-    key_ledge: str = "#B7C5B3"
+    card_shadow_border: str = "#BAC8B6"
+    hairline: str = "rgba(20, 30, 24, 0.09)"
+    key_ledge: str = "#BAC8B6"
     brand_ledge: str = "#114227"
-    scrollbar_handle: str = "#C4D0C0"
-    scrollbar_handle_hover: str = "#9DB298"
-    switch_off_hover: str = "#B3C2B0"
+    scrollbar_handle: str = "#BAC8B6"
+    scrollbar_handle_hover: str = "#93A68E"
+    switch_off_hover: str = "#A8B8A4"
     switch_knob: str = "#FFFFFF"
-    segment_hover_bg: str = "rgba(31, 110, 67, 0.06)"
-    tooltip_bg: str = "#1C2A22"
+    segment_hover_bg: str = "rgba(26, 99, 59, 0.08)"
+    tooltip_bg: str = "#18241D"
     tooltip_fg: str = "#FFFFFF"
-    tooltip_border: str = "#1C2A22"
+    tooltip_border: str = "#18241D"
 
 
-LIGHT_COLORS = Colors()
-DARK_COLORS = Colors(
-    bg_canvas="#111814",
-    bg_surface="#19231D",
-    bg_header_tint="#1E2C24",
-    bg_subtle="#222F28",
-    bg_hover="#27392F",
-    bg_selected="#1D3C2C",
-    border="#2B3B32",
-    border_strong="#3D5346",
-    border_brand="#397E57",
-    brand_primary="#258550",
-    brand_fg="#58DA93",
-    brand_hover="#2FA062",
-    brand_pressed="#1D6C40",
-    brand_disabled="#2A543E",
-    brand_accent="#45C982",
-    accent_copper="#D99252",
-    text_primary="#E6EFE9",
-    text_secondary="#A6BBB0",
-    text_muted="#738A7E",
-    status_success_bg="#183424",
-    status_success_fg="#7CE3A8",
-    status_success_border="#2E6D49",
-    status_info_bg="#17303C",
-    status_info_fg="#7BD0ED",
-    status_info_border="#2C5E73",
-    status_warn_bg="#362816",
-    status_warn_fg="#F4BE74",
-    status_warn_border="#6B4D24",
-    status_purple_bg="#2B2038",
-    status_purple_fg="#CBA8F5",
-    status_purple_border="#543B73",
-    status_danger_bg="#391D1F",
-    status_danger_fg="#F89B95",
-    status_danger_border="#763338",
-    card_shadow_border="#0B110E",
-    hairline="rgba(230, 239, 233, 0.08)",
-    key_ledge="#0C130F",
-    brand_ledge="#134D2C",
-    scrollbar_handle="#384C40",
-    scrollbar_handle_hover="#4F6B5B",
-    switch_off_hover="#4D6658",
-    switch_knob="#F4FAF6",
-    segment_hover_bg="rgba(88, 218, 147, 0.12)",
-    tooltip_bg="#25342C",
-    tooltip_fg="#EEF5F0",
-    tooltip_border="#3E5548",
-)
+@lru_cache(maxsize=64)
+def build_colors_for_spec(spec: ThemeSpec) -> Colors:
+    """按 ThemeSpec 生成并缓存完整色板（带 WCAG 对比度护栏与语义色锁定）。"""
+    return Colors(**derive_palette_fields(spec))
+
+
+LIGHT_COLORS = build_colors_for_spec(ThemeSpec(mode=THEME_LIGHT))
+DARK_COLORS = build_colors_for_spec(ThemeSpec(mode=THEME_DARK))
 THEME_PALETTES: Dict[str, Colors] = {
     THEME_LIGHT: LIGHT_COLORS,
     THEME_DARK: DARK_COLORS,
 }
+_ACTIVE_SPEC: ThemeSpec = ThemeSpec()
 _ACTIVE_THEME: str = THEME_LIGHT
 
 
 def normalize_theme(theme: Optional[str]) -> str:
     """规范化主题名称，非法值安全回退为浅色主题。"""
-    key = (theme or "").strip().lower()
-    return THEME_DARK if key == THEME_DARK else THEME_LIGHT
+    return normalize_mode(theme)
 
 
 def get_active_theme() -> str:
-    return _ACTIVE_THEME
+    return _ACTIVE_SPEC.mode
+
+
+def get_active_theme_spec() -> ThemeSpec:
+    return _ACTIVE_SPEC
 
 
 def set_active_theme(theme: str) -> str:
-    global _ACTIVE_THEME
-    _ACTIVE_THEME = normalize_theme(theme)
+    global _ACTIVE_SPEC, _ACTIVE_THEME
+    mode = normalize_theme(theme)
+    _ACTIVE_SPEC = ThemeSpec(
+        mode=mode,
+        preset=_ACTIVE_SPEC.preset,
+        accent=_ACTIVE_SPEC.accent,
+        surface=_ACTIVE_SPEC.surface,
+    )
+    _ACTIVE_THEME = mode
     return _ACTIVE_THEME
 
 
-def get_theme_colors(theme: Optional[str] = None) -> Colors:
-    key = _ACTIVE_THEME if theme is None else normalize_theme(theme)
-    return THEME_PALETTES[key]
+def set_active_theme_spec(spec: ThemeSpec) -> ThemeSpec:
+    global _ACTIVE_SPEC, _ACTIVE_THEME
+    normalized = normalize_theme_spec(
+        spec.mode,
+        preset=spec.preset,
+        accent=spec.accent,
+        surface=spec.surface,
+    )
+    _ACTIVE_SPEC = normalized
+    _ACTIVE_THEME = normalized.mode
+    return _ACTIVE_SPEC
+
+
+def get_theme_colors(theme: Optional[str] = None, *, spec: Optional[ThemeSpec] = None) -> Colors:
+    if spec is not None:
+        return build_colors_for_spec(spec)
+    if theme is None:
+        return build_colors_for_spec(_ACTIVE_SPEC)
+    mode = normalize_theme(theme)
+    resolved = ThemeSpec(
+        mode=mode,
+        preset=_ACTIVE_SPEC.preset,
+        accent=_ACTIVE_SPEC.accent,
+        surface=_ACTIVE_SPEC.surface,
+    )
+    return build_colors_for_spec(resolved)
 
 
 class _ActiveColorsProxy:
@@ -152,9 +173,9 @@ class _ActiveColorsProxy:
 
 @dataclass(frozen=True)
 class Radii:
-    card: int = 14
-    control: int = 10
-    badge: int = 6
+    card: int = 10
+    control: int = 6
+    badge: int = 4
     pill: int = 999
 
 
@@ -201,7 +222,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.23"
+APP_VERSION = "V3.24"
 RECORDER_VERSION = "V1.8"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.0",
@@ -232,13 +253,13 @@ MODULE_VERSIONS = {
     "line_check": "V1.22",
     "linear_separate": "V1.0",
     "surface_separate": "V1.0",
-    "copper_to_mesh": "V1.4",
-    "mesh_to_copper": "V1.4",
+    "copper_to_mesh": "V1.41",
+    "mesh_to_copper": "V1.41",
     "fill_gap": "V1.0",
     "teardrop": "V1.0",
     "chamfer": "V1.0",
     "smooth_copper": "V1.0",
-    "char_edit": "V1.2",
+    "char_edit": "V1.21",
 }
 
 
@@ -251,20 +272,21 @@ def build_app_stylesheet(
     scale: float = 1.0,
     arrows: Optional[Dict[str, str]] = None,
     theme: Optional[str] = None,
+    *,
+    spec: Optional[ThemeSpec] = None,
 ) -> str:
-    """生成全局精密工作台 QSS（支持护眼松绿浅色与暗夜松林深色双主题），所有色彩、圆角、字号均源自 Token。"""
-    resolved_theme = get_active_theme() if theme is None else normalize_theme(theme)
+    """生成全局精密仪控工作台 QSS（支持明暗与档位 2 自定义换肤），所有色彩、圆角、字号均源自 Token。"""
+    palette = get_theme_colors(theme, spec=spec)
     arrow_items = tuple(sorted((arrows or {}).items()))
-    return _build_app_stylesheet_cached(float(scale), resolved_theme, arrow_items)
+    return _build_app_stylesheet_cached(float(scale), palette, arrow_items)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=32)
 def _build_app_stylesheet_cached(
     scale: float,
-    theme: str,
+    c: Colors,
     arrow_items: Tuple[Tuple[str, str], ...],
 ) -> str:
-    c = get_theme_colors(theme)
     r = RADII
     f = FONTS
     arr = dict(arrow_items)

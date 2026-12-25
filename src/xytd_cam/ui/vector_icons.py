@@ -6,13 +6,13 @@ import math
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from PyQt5.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QApplication, QPushButton
 
-from .tokens import COLORS, get_active_theme, get_theme_colors, normalize_theme
+from .tokens import COLORS, ThemeSpec, get_active_theme, get_theme_colors, normalize_theme
 
 
 def _screen_dpr() -> float:
@@ -169,6 +169,27 @@ def _cached_vector_pixmap(
             x2 = 8.0 + 6.2 * math.cos(angle)
             y2 = 8.0 + 6.2 * math.sin(angle)
             painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+    elif name == "palette":
+        # 极简调色盘图标（工作台外观与自定义换肤入口）
+        painter.setBrush(Qt.NoBrush)
+        path = QPainterPath()
+        path.moveTo(8.0, 2.2)
+        path.cubicTo(11.6, 2.2, 13.8, 4.7, 13.8, 7.6)
+        path.cubicTo(13.8, 9.6, 12.4, 10.6, 10.9, 10.6)
+        path.cubicTo(9.9, 10.6, 9.4, 11.2, 9.6, 12.1)
+        path.cubicTo(9.8, 13.0, 9.1, 13.8, 7.8, 13.8)
+        path.cubicTo(4.4, 13.8, 2.2, 11.3, 2.2, 8.0)
+        path.cubicTo(2.2, 4.6, 4.6, 2.2, 8.0, 2.2)
+        painter.drawPath(path)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(qcolor)
+        for dx, dy in ((5.4, 6.2), (8.0, 4.9), (10.7, 6.4), (5.7, 9.4)):
+            painter.drawEllipse(QPointF(dx, dy), 1.0, 1.0)
+    elif name == "more":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(qcolor)
+        for dx in (3.8, 8.0, 12.2):
+            painter.drawEllipse(QPointF(dx, 8.0), 1.25, 1.25)
 
     painter.end()
     pix.setDevicePixelRatio(ratio)
@@ -223,16 +244,21 @@ def _cached_vector_icon(
     return icon
 
 
-_ARROW_CACHE: Dict[str, Dict[str, str]] = {}
+_ARROW_CACHE: Dict[Tuple[str, str, str], Dict[str, str]] = {}
 
 
-def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
-    """按主题在系统临时目录缓存 2x 抗锯齿下拉/微调箭头 PNG，供全局 QSS url() 稳定渲染。"""
-    theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
-    cached = _ARROW_CACHE.get(theme_key)
+def ensure_qss_arrow_icons(
+    theme: Optional[str] = None,
+    *,
+    spec: Optional[ThemeSpec] = None,
+) -> Dict[str, str]:
+    """按实际色板在系统临时目录缓存 2x 抗锯齿下拉/微调箭头 PNG，供全局 QSS url() 稳定渲染。"""
+    theme_key = spec.mode if spec is not None else (normalize_theme(theme) if theme is not None else get_active_theme())
+    palette = get_theme_colors(theme_key, spec=spec)
+    cache_key = (theme_key, palette.text_secondary, palette.border_strong)
+    cached = _ARROW_CACHE.get(cache_key)
     if cached is not None and all(Path(p).is_file() for p in cached.values()):
         return cached
-    palette = get_theme_colors(theme_key)
     specs = {
         "down": ("chevron_down", 12, palette.text_secondary, 1.8),
         "down_disabled": ("chevron_down", 12, palette.border_strong, 1.8),
@@ -243,7 +269,8 @@ def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
     }
     result: Dict[str, str] = {}
     try:
-        cache_dir = Path(tempfile.gettempdir()) / "xytd_cam_icons_v2" / theme_key
+        tag = f"{theme_key}_{palette.text_secondary.lstrip('#')}_{palette.border_strong.lstrip('#')}"
+        cache_dir = Path(tempfile.gettempdir()) / "xytd_cam_icons_v3" / tag
         cache_dir.mkdir(parents=True, exist_ok=True)
         for key, (shape, size, color, stroke) in specs.items():
             out = cache_dir / f"{key}.png"
@@ -254,7 +281,7 @@ def ensure_qss_arrow_icons(theme: Optional[str] = None) -> Dict[str, str]:
                 result[key] = out.as_posix()
     except Exception:
         return {}
-    _ARROW_CACHE[theme_key] = result
+    _ARROW_CACHE[cache_key] = result
     return result
 
 

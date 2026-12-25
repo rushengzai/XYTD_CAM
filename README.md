@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.23** | `dist/XYTD_CAM_Setup_V3.23.exe` |
+| CAM 套件 | **V3.24** | `dist/XYTD_CAM_Setup_V3.24.exe` |
 | 需求采集器 | **V1.8** | `dist/XYTD_Recorder_V1.8.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -63,13 +63,13 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.22`** | 优先匹配单片 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字标出超限处数（附 `PTH to Copper` 展示定位）；几何项定位绘制虚拟双端标尺并支持一键/关窗清除；同料号内支持重开记忆恢复与「重新扫描」 | [line_check.md](specs/line_check.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.0`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
-| 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.4`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标铜皮图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认网格线宽与步距后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层转为 45° 交叉网格后安全写回；支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
-| 单片处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.4`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标网格图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认最大填孔阈值后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层轮廓化、分离岛孔并按阈值保留大开窗后安全写回；支持右上角置顶「连续框选」悬浮栏 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
+| 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.41`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标铜皮图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认网格线宽与步距后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层转为 45° 交叉网格后安全写回；支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
+| 单片处理 | **网格转铜皮** | `mesh_to_copper` | **`V1.41`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标网格图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认最大填孔阈值后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层轮廓化、分离岛孔并按阈值保留大开窗后安全写回；支持右上角置顶「连续框选」悬浮栏 | [mesh_to_copper.md](specs/mesh_to_copper.md) |
 | 单片处理 | **填充网络间隙** | `fill_gap` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定间隙阈值（µm，上限 5080）调用 `valor_dfm_clean_holes` 填充碎缝，自动预检并清理 `+++` 备份层，失败必关检查表 | [fill_gap.md](specs/fill_gap.md) |
 | 单片处理 | **加泪滴** | `teardrop` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定单边间距（泪滴到铜 ≤ 508 µm、泪滴到孔 ≤ 6858 µm）调用 `frontline_dfm_tear_drop` 添加 Filleted 泪滴，自动清理 `+++` 备份层 | [teardrop.md](specs/teardrop.md) |
 | 单片处理 | **倒角** | `chamfer` | **`V1.0`** | 默认不选层，仅列信号/混合层。按设定倒角半径（µm，上限 5080，对应 `pp_optimal_radius`）调用 `smooth_joints` 优化转角与瓶颈，自动预检并清理 `+++` 备份层 | [chamfer.md](specs/chamfer.md) |
 | 单片处理 | **铜皮平滑** | `smooth_copper` | **`V1.0`** | 默认不选层，仅列信号/混合层。按档位（较小 100 / 适中 200 / 较大 300 µm）在隔离临时层圆滑 `surface` 后备份写回，保留走线与焊盘；写回异常保留备份层不丢铜 | [smooth_copper.md](specs/smooth_copper.md) |
-| 单片处理 | **字符编辑** | `char_edit` | **`V1.2`** | 按活动工单、Step 和工作层单次或连续框选（支持原文字、已打散线/圆点及 `surface` 实体）。默认自动识别横排、旋转竖排、正立竖排、任意斜角与多组混选，逐组旋转摆平后按油墨外轮廓（表面到表面）整组等比缩放与排版，复核后以 `cover` 匹配替换原字；写回未确认时保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
+| 单片处理 | **字符编辑** | `char_edit` | **`V1.21`** | 按活动工单、Step 和工作层单次或连续框选（支持原文字、已打散线/圆点及 `surface` 实体）。默认自动识别横排、旋转竖排、正立竖排、任意斜角与多组混选，逐组旋转摆平后按油墨外轮廓（表面到表面）整组等比缩放与排版，复核后以 `cover` 匹配替换原字；写回未确认时保留原字备份并提示层名 | [char_edit.md](specs/char_edit.md) |
 | 钻孔处理 | **槽刀 +2μm** | `slot_add_one` | **`V1.53`** | 默认勾选含槽孔刀的层，预览不改变勾选。全批预检后逐层按本层原刀号写回、复核。槽刀 `drill_size` 按原值加 2 µm 写入，换算回显另列实读值，成品径和圆孔刀不变。执行失败后锁定，先核对实表再刷新 | [slot_add_one.md](specs/slot_add_one.md) |
 | 钻孔处理 | **删除重孔** | `delete_dup_hole` | **`V1.7`** | 仅列钻孔层，默认全不勾，换料号刷新后清空。确认料号、Step 和所选层后执行 DFM 删除重孔。**不可撤销**，失败可能已部分执行，须核对现场及临时层 | [delete_dup_hole.md](specs/delete_dup_hole.md) |
 | 钻孔处理 | **钻孔取整** | `drill_resize` | **`V1.5`** | [钻孔分析](specs/drill_analysis.md)按严重度分档读取最小孔距后，顶部以 4:6 并排双仪表卡呈现 Genesis 最小孔距（含实体键帽定位、虚拟双端标尺及局部单点只读定位排查）与全部/单层[最大最小孔径](specs/drill_big_small.md)及预计值；主工作区左侧选钻孔层、右侧带列头与色阶行预览并支持任意有加工数圆孔刀直接编辑目标孔径，经动态扩径孔距门禁（≥ 0.100 mm）核验后按原刀号写回并复核 | [drill_resize.md](specs/drill_resize.md) |

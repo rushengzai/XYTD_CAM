@@ -352,12 +352,12 @@ class UiUxBatch1Tests(unittest.TestCase):
         finally:
             copy_btn.close()
 
-        # HelpBadge 热区 26x26 且点击不报错
+        # HelpBadge 热区 28x28 且点击不报错
         badge = make_help_badge("口径说明")
         badge.show()
         try:
-            self.assertEqual(badge.width(), 26)
-            self.assertEqual(badge.height(), 26)
+            self.assertEqual(badge.width(), 28)
+            self.assertEqual(badge.height(), 28)
             QTest.mouseClick(badge, Qt.LeftButton)
             self.assertFalse(badge.grab().isNull())
         finally:

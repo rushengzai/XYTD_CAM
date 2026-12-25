@@ -73,7 +73,7 @@ ui = (
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
     'drill_widgets', 'drill_resize_window',
     'line_check_window', 'origin_window', 'origin_diagram',
-    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'liquid_theme',
+    'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls',
     'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',

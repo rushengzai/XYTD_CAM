@@ -248,7 +248,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         return f"框选完成，共修正 {count} 组" if count else "已退出框选，未执行修正"
 
     def _on_select(self) -> None:
-        """点「连续框选」后隐藏主窗体，弹出右上角置顶悬浮栏。"""
+        """点「连续框选」后隐藏主窗体，弹出右上角置顶精密 HUD 悬浮栏。"""
         if self._busy:
             return
         self._clear_banners()
@@ -258,7 +258,20 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             on_execute=self._on_selection_execute,
             on_cancel=self._on_selection_cancel,
             status_message="已让位到 Genesis，请在图形上框选文字",
+            quick_presets=(("0.6", 0.6), ("0.8", 0.8), ("1.0", 1.0)),
+            preset_label="字高 (mm)",
+            active_preset=self.height_spin.value(),
+            on_preset_selected=self._on_hud_height_preset,
         )
+
+    def _on_hud_height_preset(self, value: object) -> None:
+        try:
+            height = float(value)
+        except (TypeError, ValueError):
+            return
+        self.height_spin.setValue(height)
+        if self._selection_bar is not None:
+            self._selection_bar.set_summary(self._params_summary())
 
     def _on_selection_execute(self) -> None:
         """悬浮栏「执行修正」：连续框选模式，执行后不唤回主窗体。"""

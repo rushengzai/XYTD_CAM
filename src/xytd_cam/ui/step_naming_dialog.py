@@ -174,11 +174,7 @@ class StepNamingDialog(BaseToolDialog):
         self._apply_preset(preset)
 
     def _clear_preset_segment(self) -> None:
-        self.preset_segment._slide_anim.stop()
-        self.preset_segment._index = -1
-        self.preset_segment._pill_initialized = False
-        self.preset_segment._sync_styles()
-        self.preset_segment.update()
+        self.preset_segment.clearSelection()
 
     def _refresh_preset_state(self) -> None:
         active = self._detect_preset()

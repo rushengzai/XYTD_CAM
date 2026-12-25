@@ -65,21 +65,22 @@ class _DockMenu:
             chevron.setParent(header_btn)
             hdr_inner.addWidget(chevron, 0, Qt.AlignVCenter)
             name_lbl = QLabel(group_name, header_btn)
+            name_lbl.setProperty("role", "secondary")
             name_lbl.setStyleSheet(
-                f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+                f"color: {COLORS.text_secondary}; font-weight: 700;"
                 "background: transparent; border: none;"
             )
             name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             count_lbl = QLabel(str(len(items)), header_btn)
             count_lbl.setProperty("role", "monoSmall")
             count_lbl.setStyleSheet(
-                f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', monospace;"
                 f"color: {COLORS.text_muted}; background: transparent; border: none;"
             )
             count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             hdr_inner.addWidget(name_lbl, 1)
             hdr_inner.addWidget(count_lbl)
-            header_btn.setFixedHeight(26 if is_empty else 28)
+            header_btn.setMinimumHeight(28)
 
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = []
             if is_empty:
@@ -128,8 +129,24 @@ class _DockMenu:
         self.menu_layout.addWidget(self.empty_label)
         self.menu_layout.addStretch(1)
 
+    def _on_view_tab_changed(self, tab: object) -> None:
+        self._active_view_tab = str(tab or "all")
+        self._filter_groups()
+
+    def _sync_view_tab_labels(self) -> None:
+        tabs = getattr(self, "view_tabs", None)
+        if tabs is None:
+            return
+        open_cnt = len(getattr(self, "_open_windows", {}))
+        recent_cnt = len(getattr(self, "_recent_tools", ()))
+        tabs.setItemText(1, f"常用 ({recent_cnt})" if recent_cnt else "常用")
+        tabs.setItemText(2, f"已开 ({open_cnt})" if open_cnt else "已开")
+
     def _filter_groups(self) -> None:
         keyword = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
+        active_tab = getattr(self, "_active_view_tab", "all") if not keyword else "all"
+        recent_set = set(getattr(self, "_recent_tools", ()))
+        open_set = set(getattr(self, "_open_windows", {}).keys())
         any_visible = False
         for group_name, sec in self._group_sections.items():
             card: QFrame = sec["card"]  # type: ignore[assignment]
@@ -145,14 +162,19 @@ class _DockMenu:
                 if keyword:
                     haystack = " ".join((tool.name, tool.tool_id, tool.group, *tool.keywords)).lower()
                     matched = keyword in haystack or keyword in previous_group
+                elif active_tab == "recent":
+                    matched = tool.tool_id in recent_set
+                elif active_tab == "open":
+                    matched = tool.tool_id in open_set
                 btn.setVisible(matched)
                 if matched:
                     matched_count += 1
 
             if not buttons:
-                # 空分组无工具可筛：无关键词时常驻显示，输入搜索词时让位给命中分组
-                card.setVisible(not keyword)
-                if not keyword:
+                # 空分组无工具可筛：仅在「全部」且无搜索词时常驻显示
+                show_empty = (not keyword) and active_tab == "all"
+                card.setVisible(show_empty)
+                if show_empty:
                     any_visible = True
                     is_folded = self._group_collapsed.get(group_name, False)
                     items_host.setVisible(not is_folded)
@@ -163,13 +185,23 @@ class _DockMenu:
             if matched_count == 0:
                 continue
             any_visible = True
-            is_folded = self._group_collapsed.get(group_name, False) and not keyword
+            force_expand = bool(keyword) or active_tab != "all"
+            is_folded = self._group_collapsed.get(group_name, False) and not force_expand
             if isinstance(items_host, _CollapsibleSection):
                 items_host.sync_static_state(expanded=not is_folded)
             else:
                 items_host.setVisible(not is_folded)
                 chevron.set_progress(0.0 if is_folded else 1.0)
             count_lbl.setText(str(matched_count))
+        if not any_visible:
+            if keyword:
+                self.empty_label.setText("未匹配到相关功能")
+            elif active_tab == "open":
+                self.empty_label.setText("当前暂无已打开的工具窗体")
+            elif active_tab == "recent":
+                self.empty_label.setText("使用过的常用工具将显示在此处")
+            else:
+                self.empty_label.setText("未匹配到相关功能")
         self.empty_label.setVisible(not any_visible)
         if keyword:
             candidates = self._visible_enabled_buttons()
@@ -234,12 +266,14 @@ class _DockMenu:
 
     def _sync_tool_button_state(self, tool_id: str) -> None:
         btn = self._tool_buttons.get(tool_id)
-        if btn is None:
-            return
-        btn.set_runtime_state(
-            opened=tool_id in self._open_windows,
-            loading=tool_id in self._loading_tools,
-        )
+        if btn is not None:
+            btn.set_runtime_state(
+                opened=tool_id in self._open_windows,
+                loading=tool_id in self._loading_tools,
+            )
+        self._sync_view_tab_labels()
+        if getattr(self, "_active_view_tab", "all") == "open":
+            self._filter_groups()
 
     def eventFilter(self, obj, event) -> bool:
         if obj is getattr(self, "search_input", None) and event.type() == QEvent.KeyPress:

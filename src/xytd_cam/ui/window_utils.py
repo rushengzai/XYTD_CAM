@@ -16,7 +16,8 @@ from PyQt5.QtGui import QIcon, QPixmap
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from .tokens import (
-    COLORS, THEME_DARK, build_app_stylesheet, get_active_theme, get_theme_colors, normalize_theme,
+    COLORS, THEME_DARK, ThemeSpec, build_app_stylesheet, get_active_theme, get_active_theme_spec,
+    get_theme_colors, normalize_theme,
 )
 from .vector_icons import (
     _screen_dpr, render_vector_pixmap, _cached_vector_pixmap, make_vector_icon, _cached_vector_icon,
@@ -173,11 +174,26 @@ def apply_win10_window_chrome(
             pass
 
 
-def apply_app_theme_stylesheet(app: QApplication, theme: Optional[str] = None) -> str:
-    """按指定主题（或当前活跃主题）即时刷新全局 QApplication 样式表、矢量箭头与 Win10/11 标题栏。"""
-    theme_key = normalize_theme(theme) if theme is not None else get_active_theme()
-    arrows = ensure_qss_arrow_icons(theme_key)
-    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows, theme=theme_key))
+def apply_app_theme_stylesheet(
+    app: QApplication,
+    theme: Optional[str] = None,
+    *,
+    spec: Optional[ThemeSpec] = None,
+) -> str:
+    """按指定主题/规格即时刷新全局 QApplication 样式表、矢量箭头与 Win10/11 标题栏。"""
+    active_spec = spec if spec is not None else get_active_theme_spec()
+    if theme is not None and spec is None:
+        theme_key = normalize_theme(theme)
+        active_spec = ThemeSpec(
+            mode=theme_key,
+            preset=active_spec.preset,
+            accent=active_spec.accent,
+            surface=active_spec.surface,
+        )
+    else:
+        theme_key = active_spec.mode
+    arrows = ensure_qss_arrow_icons(theme_key, spec=active_spec)
+    app.setStyleSheet(build_app_stylesheet(compute_ui_scale(), arrows=arrows, spec=active_spec))
     is_dark = theme_key == THEME_DARK
     for top in app.topLevelWidgets():
         if top.isVisible() or top.testAttribute(Qt.WA_WState_Created):

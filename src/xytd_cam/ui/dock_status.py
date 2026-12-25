@@ -68,9 +68,10 @@ class _DockStatus:
     def _refresh_feedback_style(self) -> None:
         bg = COLORS.status_danger_bg if self._feedback_is_error else COLORS.status_success_bg
         fg = COLORS.status_danger_fg if self._feedback_is_error else COLORS.status_success_fg
+        self.feedback_label.setProperty("role", "secondary")
         self.feedback_label.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: none;"
-            f"border-radius: {RADII.control}px; padding: 6px 10px; font-size: {FONTS.small_size}px;"
+            f"border-radius: {RADII.control}px; padding: 6px 10px;"
         )
 
     def _refresh_connection_async(self) -> None:
@@ -102,7 +103,7 @@ class _DockStatus:
         if self._last_connected:
             self.status_card.setStyleSheet(
                 f"QFrame {{ background-color: {COLORS.bg_header_tint};"
-                f"border: none; border-radius: {RADII.card}px; }}"
+                f"border: 1px solid {COLORS.card_border}; border-radius: {RADII.card}px; }}"
             )
         else:
             self.status_card.setStyleSheet("")

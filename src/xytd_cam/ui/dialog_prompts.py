@@ -49,30 +49,27 @@ class ConfirmDialog(QDialog):
         card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         card_row.setSpacing(SPACING.md)
 
-        is_danger = tone == "danger"
-        badge_bg = COLORS.status_danger_bg if is_danger else COLORS.status_warn_bg
-        badge_fg = COLORS.status_danger_fg if is_danger else COLORS.status_warn_fg
-        icon_lbl = QLabel(card)
-        icon_lbl.setFixedSize(32, 32)
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        icon_lbl.setStyleSheet(f"background-color: {badge_bg}; border: none; border-radius: 16px;")
-        icon_lbl.setPixmap(render_vector_pixmap("error", 18, badge_fg, stroke_width=1.8))
-        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+        self._tone = tone
+        self._icon_lbl = QLabel(card)
+        self._icon_lbl.setFixedSize(32, 32)
+        self._icon_lbl.setAlignment(Qt.AlignCenter)
+        card_row.addWidget(self._icon_lbl, 0, Qt.AlignTop)
 
         msg_col = QVBoxLayout()
         msg_col.setContentsMargins(0, 0, 0, 0)
         msg_col.setSpacing(4)
-        head_lbl = QLabel(title, card)
-        head_lbl.setProperty("role", "sectionTitle")
-        head_lbl.setStyleSheet(f"color: {badge_fg}; font-weight: 700; background: transparent;")
+        self._head_lbl = QLabel(title, card)
+        self._head_lbl.setProperty("role", "sectionTitle")
         msg_lbl = QLabel(message, card)
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         msg_lbl.setStyleSheet("background: transparent;")
-        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(self._head_lbl)
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
+        self._refresh_theme_styles()
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(SPACING.sm)
@@ -93,6 +90,19 @@ class ConfirmDialog(QDialog):
         self.btn_confirm.clicked.connect(self.accept)
         self.btn_cancel.setFocus()
         self.adjustSize()
+
+    def _refresh_theme_styles(self) -> None:
+        is_danger = self._tone == "danger"
+        badge_bg = COLORS.status_danger_bg if is_danger else COLORS.status_warn_bg
+        badge_fg = COLORS.status_danger_fg if is_danger else COLORS.status_warn_fg
+        self._icon_lbl.setStyleSheet(f"background-color: {badge_bg}; border: none; border-radius: 16px;")
+        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, badge_fg, stroke_width=1.8))
+        self._head_lbl.setStyleSheet(f"color: {badge_fg}; font-weight: 700; background: transparent;")
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        apply_win10_window_chrome(self)
+        self._refresh_theme_styles()
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -270,8 +280,9 @@ class StatusBanner(QFrame):
 
     def refresh(self, *_args) -> None:
         fg = getattr(COLORS, f"status_{self.level}_fg", COLORS.status_info_fg)
+        self.label.setProperty("role", "secondary")
         self.label.setStyleSheet(
-            f"color: {fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
+            f"color: {fg}; font-weight: 600;"
             "background: transparent; border: none;"
         )
         self.update()
@@ -302,7 +313,7 @@ class _HelpBadge(QLabel):
         super().__init__("?", parent)
         self._hovered = False
         self._hover_t = 0.0
-        self.setFixedSize(26, 26)
+        self.setFixedSize(28, 28)
         self.setAlignment(Qt.AlignCenter)
         self.setProperty("badge", "help")
         self.setStyleSheet("background: transparent; border: none;")
@@ -311,6 +322,10 @@ class _HelpBadge(QLabel):
         self._hover_anim = QVariantAnimation(self)
         self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._hover_anim.valueChanged.connect(self._on_hover_step)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        self.update()
 
     def _on_hover_step(self, value: object) -> None:
         self._hover_t = max(0.0, min(1.0, float(value)))

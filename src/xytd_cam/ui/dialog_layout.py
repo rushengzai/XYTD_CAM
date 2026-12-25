@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Optional, Sequence, Tuple
 
 from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
-from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QLinearGradient, QPainter, QPainterPath
+from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -73,11 +73,15 @@ class _HeaderCard(QFrame):
         grad.setColorAt(1.0, QColor(COLORS.bg_surface))
         painter.fillRect(QRectF(0.0, 0.0, w, h), grad)
 
-        # 顶部 3px 松林绿品牌识别边（严格随圆角裁切，无尖角毛刺）
-        painter.fillRect(QRectF(0.0, 0.0, w, 3.0), QColor(COLORS.brand_primary))
+        # 顶部 2px 品牌识别边（严格随精密圆角裁切，无尖角毛刺）
+        painter.fillRect(QRectF(0.0, 0.0, w, 2.0), QColor(COLORS.brand_primary))
 
-        # 底部 1px 细分割线
-        painter.fillRect(QRectF(0.0, h - 1.0, w, 1.0), QColor(COLORS.border))
+        # 方案 B 1px 精密结构包边
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor(COLORS.card_border), 1.0))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), float(RADII.card), float(RADII.card))
+        painter.setClipPath(clip)
 
         # 忙碌态 2px 松绿流光进度条（零布局占位跳动）
         if self._busy:
@@ -214,7 +218,7 @@ class _DialogLayout:
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         if stacked_context:
             rows = QVBoxLayout(card)
-            rows.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+            rows.setContentsMargins(SPACING.md, 6, SPACING.md, 6)
             rows.setSpacing(SPACING.xs)
             heading = QHBoxLayout()
             layout = QHBoxLayout()
@@ -222,11 +226,11 @@ class _DialogLayout:
             rows.addLayout(layout)
         else:
             heading = layout = QHBoxLayout(card)
-            layout.setContentsMargins(SPACING.md, 10, SPACING.md, 10)
+            layout.setContentsMargins(SPACING.md, 7, SPACING.md, 7)
         heading.setSpacing(SPACING.sm)
         layout.setSpacing(SPACING.sm)
 
-        pix = load_logo_pixmap(28)
+        pix = load_logo_pixmap(24)
         if pix is not None:
             logo = QLabel(card)
             logo.setPixmap(pix)

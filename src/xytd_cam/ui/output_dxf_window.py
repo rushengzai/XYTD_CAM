@@ -83,7 +83,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         self._build_layout()
         self._rebuild_layer_list()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
-        self.finalize_window(840, 620, min_w=720, min_h=520)
+        self.finalize_window(840, 620, min_w=720, min_h=460)
         self._fit_dynamic_content()
 
     def _on_refresh(self) -> None:

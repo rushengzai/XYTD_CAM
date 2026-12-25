@@ -8,7 +8,9 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
+from .choice_controls import SegmentedControl
 from .contracts import DockToolItem
+from .dialog_layout import _HeaderCard
 from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
 from .window_utils import (
@@ -49,11 +51,14 @@ class _DockLayout:
         layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
         layout.setSpacing(SPACING.sm)
 
-        # 1. 顶部品牌 + 操作按钮栏（带松林绿识别顶边，可拖拽）
-        top_card = QFrame(panel)
-        top_card.setProperty("headerCard", True)
-        top_layout = QHBoxLayout(top_card)
-        top_layout.setContentsMargins(6, 6, 4, 6)
+        # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
+        top_card = _HeaderCard(panel)
+        top_col = QVBoxLayout(top_card)
+        top_col.setContentsMargins(7, 6, 5, 6)
+        top_col.setSpacing(4)
+
+        top_layout = QHBoxLayout()
+        top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(1)
 
         pix = load_logo_pixmap(18)
@@ -65,6 +70,11 @@ class _DockLayout:
         title = QLabel(BRAND_SHORT, top_card)
         title.setProperty("role", "brandTitle")
         top_layout.addWidget(title, 1)
+
+        self.btn_palette = self._make_icon_btn("palette", "外观与自定义换肤")
+        self.btn_palette.setAccessibleName("外观与自定义换肤")
+        self.btn_palette.clicked.connect(self._open_theme_dialog)
+        top_layout.addWidget(self.btn_palette)
 
         self.btn_theme = self._make_icon_btn("moon", "切换深色主题")
         self.btn_theme.clicked.connect(self._on_toggle_theme)
@@ -96,17 +106,42 @@ class _DockLayout:
         self.btn_close = self._make_icon_btn("close", "退出工作台", danger=True)
         self.btn_close.clicked.connect(self.close)
         top_layout.addWidget(self.btn_close)
+        top_col.addLayout(top_layout)
+
+        # 活跃料号/Step 紧凑上下文条（有活跃工具上下文时自动显露）
+        self.context_strip = QWidget(top_card)
+        self.context_strip.setStyleSheet("background: transparent;")
+        ctx_row = QHBoxLayout(self.context_strip)
+        ctx_row.setContentsMargins(0, 0, 2, 0)
+        ctx_row.setSpacing(4)
+        self.ctx_job_badge = QLabel("", self.context_strip)
+        self.ctx_job_badge.setProperty("badge", "brand")
+        ctx_row.addWidget(self.ctx_job_badge)
+        self.ctx_step_badge = QLabel("", self.context_strip)
+        self.ctx_step_badge.setProperty("badge", "monoNeutral")
+        ctx_row.addWidget(self.ctx_step_badge)
+        ctx_row.addStretch(1)
+        self.context_strip.setVisible(False)
+        top_col.addWidget(self.context_strip)
 
         self.drag_bar = top_card
         layout.addWidget(top_card)
 
-        # 2. 即时搜索框
+        # 2. 即时命令搜索框（支持 Ctrl+K 聚焦、拼音/旧名筛选与键盘上下回车）
         self.search_input = QLineEdit(panel)
-        self.search_input.setPlaceholderText("搜索功能…")
+        self.search_input.setPlaceholderText("搜索功能…  (Ctrl+K)")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._filter_groups)
         self.search_input.installEventFilter(self)
         layout.addWidget(self.search_input)
+
+        # 2.5 方案 B 三分段视图切换：全部 / 常用 / 已开
+        self.view_tabs = SegmentedControl(
+            (("全部", "all"), ("常用", "recent"), ("已开", "open")),
+            panel,
+        )
+        self.view_tabs.changed.connect(self._on_view_tab_changed)
+        layout.addWidget(self.view_tabs)
 
         # 3. 可滚动分组菜单区
         scroll = QScrollArea(panel)
@@ -205,8 +240,9 @@ class _DockLayout:
 
         self._collapsed_title = QLabel(BRAND_SHORT, panel)
         self._collapsed_title.setAlignment(Qt.AlignVCenter)
+        self._collapsed_title.setProperty("role", "secondary")
         self._collapsed_title.setStyleSheet(
-            f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.brand_fg}; font-weight: 700;"
             "background: transparent; border: none;"
         )
         layout.addWidget(self._collapsed_title, 1, Qt.AlignVCenter)
@@ -262,6 +298,15 @@ class _DockLayout:
 
     def _refresh_theme_styles(self) -> None:
         is_dark = get_theme_manager().current_theme == THEME_DARK
+        if hasattr(self, "btn_palette"):
+            self.btn_palette.setIcon(
+                make_vector_icon(
+                    "palette",
+                    size=14,
+                    color=COLORS.text_secondary,
+                    active_color=COLORS.brand_fg,
+                )
+            )
         self.btn_theme.setIcon(
             make_vector_icon(
                 "sun" if is_dark else "moon",
@@ -318,20 +363,22 @@ class _DockLayout:
             f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
         )
         self._collapsed_title.setStyleSheet(
-            f"color: {COLORS.brand_fg}; font-weight: 700; font-size: {FONTS.small_size}px;"
+            f"color: {COLORS.brand_fg}; font-weight: 700;"
             "background: transparent; border: none;"
         )
+        if hasattr(self, "drag_bar"):
+            self.drag_bar.update()
         for group_name, sec in self._group_sections.items():
             chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
             name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]
             count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
             name_lbl.setStyleSheet(
-                f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px; font-weight: 700;"
+                f"color: {COLORS.text_secondary}; font-weight: 700;"
                 "background: transparent; border: none;"
             )
             count_lbl.setStyleSheet(
-                f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+                f"font-family: '{FONTS.mono}', monospace;"
                 f"color: {COLORS.text_muted}; background: transparent; border: none;"
             )
             chevron.update()

@@ -38,6 +38,10 @@ class AnimatedSwitch(QWidget):
         self._press_anim = QVariantAnimation(self)
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._press_anim.valueChanged.connect(self._on_press_value)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        self.update()
 
     def _on_press_value(self, value: object) -> None:
         self._press_t = max(0.0, min(1.0, float(value)))
@@ -270,13 +274,10 @@ class SegmentedControl(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         x = max(2.0, min(float(self.width()) - max(0.0, self._pill_w) - 2.0, self._pill_x))
-        rect = QRectF(x, target.y(), max(0.0, self._pill_w), max(0.0, target.height() - 1.5))
-        painter.setPen(Qt.NoPen)
-        if self.isEnabled():
-            painter.setBrush(QColor(COLORS.key_ledge))
-            painter.drawRoundedRect(QRectF(rect.x(), rect.y() + 1.5, rect.width(), rect.height()), 7.0, 7.0)
+        rect = QRectF(x, target.y(), max(0.0, self._pill_w), max(0.0, target.height()))
+        painter.setPen(QPen(QColor(COLORS.border_strong), 1.0) if self.isEnabled() else Qt.NoPen)
         painter.setBrush(QColor(COLORS.bg_surface if self.isEnabled() else COLORS.bg_canvas))
-        painter.drawRoundedRect(rect, 7.0, 7.0)
+        painter.drawRoundedRect(QRectF(rect.x() + 0.5, rect.y() + 0.5, max(0.0, rect.width() - 1.0), max(0.0, rect.height() - 1.0)), float(RADII.badge), float(RADII.badge))
         painter.end()
 
     def currentIndex(self) -> int:
@@ -304,6 +305,14 @@ class SegmentedControl(QFrame):
             if data == value:
                 self.setCurrentIndex(idx, animate=animate, emit_signal=emit_signal)
                 return
+
+    def clearSelection(self) -> None:
+        """清除当前分段选中态（用于自定义覆盖态）。"""
+        self._slide_anim.stop()
+        self._index = -1
+        self._pill_initialized = False
+        self._sync_styles()
+        self.update()
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
@@ -339,14 +348,12 @@ class ToggleOptionRow(QFrame):
         self.setMinimumHeight(40)
         if tooltip:
             self.setToolTip(tooltip)
-
         row = QHBoxLayout(self)
         row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         row.setSpacing(SPACING.sm)
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
-
         self._title = QLabel(title, self)
         self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;")
         text_col.addWidget(self._title)
@@ -355,11 +362,9 @@ class ToggleOptionRow(QFrame):
             self._sub.setProperty("role", "muted")
             text_col.addWidget(self._sub)
         row.addLayout(text_col, 1)
-
         self._switch = AnimatedSwitch(checked=checked, parent=self, interactive=False)
         self._box = self._switch  # 兼容旧代码对 _box 的只读引用
         row.addWidget(self._switch, 0, Qt.AlignVCenter)
-
         init_bg = QColor(self._target_bg_color())
         self._bg_from, self._bg_to, self._bg_current = QColor(init_bg), QColor(init_bg), QColor(init_bg)
         self._bg_anim = QVariantAnimation(self)
@@ -427,7 +432,7 @@ class ToggleOptionRow(QFrame):
     def _refresh_text_styles(self) -> None:
         self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary if self._enabled else COLORS.text_muted}; background: transparent;")
         if self._sub is not None:
-            self._sub.setStyleSheet(f"font-size: {FONTS.small_size}px; color: {COLORS.text_muted}; background: transparent;")
+            self._sub.setStyleSheet(f"color: {COLORS.text_muted}; background: transparent;")
 
     def _refresh(self, *, animate: bool = True) -> None:
         self._switch.set_checked(self._checked, animate=animate)
@@ -439,12 +444,9 @@ class ToggleOptionRow(QFrame):
         painter.setRenderHint(QPainter.Antialiasing, True)
         if self._bg_anim.state() != QVariantAnimation.Running:
             self._bg_current = QColor(self._target_bg_color())
-        if self.hasFocus() and self._enabled:
-            painter.setPen(QPen(QColor(COLORS.brand_primary), 2.0))
-            rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
-        else:
-            painter.setPen(Qt.NoPen)
-            rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
+        focused = self.hasFocus() and self._enabled
+        painter.setPen(QPen(QColor(COLORS.brand_primary), 2.0) if focused else Qt.NoPen)
+        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0) if focused else QRectF(0.0, 0.0, float(self.width()), float(self.height()))
         painter.setBrush(self._bg_current)
         painter.drawRoundedRect(rect, float(RADII.control), float(RADII.control))
         painter.end()
@@ -464,8 +466,7 @@ class ToggleOptionRow(QFrame):
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._pressed = False
+        self._hovered = self._pressed = False
         self._switch.set_pressed(False)
         self._sync_bg(animate=True)
         super().leaveEvent(event)
@@ -486,8 +487,7 @@ class ToggleOptionRow(QFrame):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        was_pressed = self._pressed
-        self._pressed = False
+        was_pressed, self._pressed = self._pressed, False
         self._switch.set_pressed(False)
         if was_pressed and self._enabled and event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
             self._trigger_toggle()

@@ -25,12 +25,17 @@ from PyQt5.QtWidgets import QApplication, QWidget
 from xytd_cam.core.step_naming import load_dock_prefs, update_dock_prefs
 
 from .tokens import (
+    COLORS,
     THEME_DARK,
     THEME_LIGHT,
+    ThemeSpec,
     get_active_theme,
+    get_active_theme_spec,
     get_theme_colors,
     normalize_theme,
+    parse_theme_spec_from_prefs,
     set_active_theme,
+    set_active_theme_spec,
 )
 
 from .liquid_geometry import (
@@ -55,7 +60,7 @@ class _LiquidRevealOverlay(QWidget):
         self._state: Optional[LiquidFrameState] = None
         self._clip_path: Optional[QPainterPath] = None
         self._crest_path: Optional[QPainterPath] = None
-        self._edge_color = QColor("#2E8B57")
+        self._edge_color = QColor(COLORS.brand_accent)
         self._edge_highlight = True
 
     def configure(
@@ -374,24 +379,32 @@ def save_dock_prefs(data: Dict[str, object], *, remove: Tuple[str, ...] = ()) ->
         pass
 
 
+def load_persisted_theme_spec() -> ThemeSpec:
+    """从本地偏好文件恢复持久化主题规格（兼容旧版仅保存 theme 字段的文件）。"""
+    return parse_theme_spec_from_prefs(load_dock_prefs())
+
+
+def save_persisted_theme_spec(spec: ThemeSpec) -> None:
+    """将当前主题规格合并写入本地偏好文件，保留 dock_side 等其他配置项。"""
+    save_dock_prefs(dict(spec.to_prefs_dict()))
+
+
 def load_persisted_theme() -> ThemeMode:
-    """从本地偏好文件恢复持久化主题（读取失败时回退浅色主题）。"""
-    raw = load_dock_prefs()
-    if "theme" in raw:
-        return normalize_theme(str(raw.get("theme")))
-    return THEME_LIGHT
+    """从本地偏好文件恢复持久化明暗模式（读取失败时回退浅色主题）。"""
+    return load_persisted_theme_spec().mode
 
 
 def save_persisted_theme(theme: ThemeMode) -> None:
-    """将当前主题合并写入本地偏好文件，保留 dock_side 等其他配置项。"""
+    """将当前明暗模式合并写入本地偏好文件，保留自定义配色与 dock_side 等其他配置项。"""
     resolved = normalize_theme(theme)
     save_dock_prefs({"theme": resolved})
 
 
 class ThemeManager(QObject):
-    """XYTD_CAM 全局主题真源：首屏恢复、样式表切换、持久化与多窗体广播。"""
+    """XYTD_CAM 全局主题真源：首屏恢复、样式表切换、自定义换肤持久化与多窗体广播。"""
 
     theme_changed = pyqtSignal(str)
+    theme_spec_changed = pyqtSignal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -401,16 +414,43 @@ class ThemeManager(QObject):
     def current_theme(self) -> ThemeMode:
         return get_active_theme()
 
+    @property
+    def current_spec(self) -> ThemeSpec:
+        return get_active_theme_spec()
+
     def init_app_theme(self, app: QApplication, *, force_reload: bool = False) -> ThemeMode:
-        """首屏初始化即恢复持久化主题并一次性设置全局 QSS，避免启动闪现错误主题。"""
+        """首屏初始化即恢复持久化主题规格并一次性设置全局 QSS，避免启动闪现错误主题。"""
         if not self._initialized or force_reload:
-            saved = load_persisted_theme()
-            set_active_theme(saved)
+            saved_spec = load_persisted_theme_spec()
+            set_active_theme_spec(saved_spec)
             self._initialized = True
         from .window_utils import apply_app_theme_stylesheet
 
-        theme = apply_app_theme_stylesheet(app, get_active_theme())
+        theme = apply_app_theme_stylesheet(app, spec=get_active_theme_spec())
         return theme
+
+    def apply_theme_spec(
+        self,
+        spec: ThemeSpec,
+        *,
+        persist: bool = True,
+        app: Optional[QApplication] = None,
+    ) -> ThemeSpec:
+        resolved = set_active_theme_spec(spec)
+        self._initialized = True
+        if persist:
+            save_persisted_theme_spec(resolved)
+        qt_app = app if app is not None else QApplication.instance()
+        if isinstance(qt_app, QApplication):
+            from .window_utils import apply_app_theme_stylesheet
+
+            apply_app_theme_stylesheet(qt_app, spec=resolved)
+            for widget in qt_app.topLevelWidgets():
+                if widget is not None:
+                    widget.update()
+        self.theme_spec_changed.emit(resolved)
+        self.theme_changed.emit(resolved.mode)
+        return resolved
 
     def apply_theme(
         self,
@@ -419,20 +459,15 @@ class ThemeManager(QObject):
         persist: bool = True,
         app: Optional[QApplication] = None,
     ) -> ThemeMode:
-        resolved = set_active_theme(theme)
-        self._initialized = True
-        if persist:
-            save_persisted_theme(resolved)
-        qt_app = app if app is not None else QApplication.instance()
-        if isinstance(qt_app, QApplication):
-            from .window_utils import apply_app_theme_stylesheet
-
-            apply_app_theme_stylesheet(qt_app, resolved)
-            for widget in qt_app.topLevelWidgets():
-                if widget is not None:
-                    widget.update()
-        self.theme_changed.emit(resolved)
-        return resolved
+        cur = get_active_theme_spec()
+        target_spec = ThemeSpec(
+            mode=normalize_theme(theme),
+            preset=cur.preset,
+            accent=cur.accent,
+            surface=cur.surface,
+        )
+        resolved = self.apply_theme_spec(target_spec, persist=persist, app=app)
+        return resolved.mode
 
 
 _THEME_MANAGER: Optional[ThemeManager] = None

@@ -14,74 +14,41 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from PyQt5.QtCore import (
     QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
 )
-from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
-    QApplication,
-    QFormLayout,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QShortcut, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from xytd_cam.core.diagnostic_trace import observe_task
-from .diagnostic_actions import new_task
 from xytd_cam.core.step_naming import (
-    PRESET_CUSTOM,
-    PRESET_LABELS,
-    PRESET_NET_PCS,
-    PRESET_ORIG_EDIT,
-    ROLE_LABELS,
-    STEP_NAMING_PRESETS,
-    STEP_ROLES,
-    StepNamingConfig,
-    load_step_naming_config,
-    parse_alias_text,
-    save_step_naming_config,
+    PRESET_CUSTOM, PRESET_LABELS, PRESET_NET_PCS, PRESET_ORIG_EDIT, ROLE_LABELS,
+    STEP_NAMING_PRESETS, STEP_ROLES, StepNamingConfig, load_step_naming_config,
+    parse_alias_text, save_step_naming_config,
 )
-
 from .base_dialog import BaseToolDialog, SegmentedControl, repolish
 from .contracts import (
-    COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, OriginRequest, OriginResult,
-    DockLaunchResult,
-    DockToolItem,
-    FengbianRequest,
-    GenesisConnectionStatus,
+    COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
+    FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
 )
-from .liquid_theme import (
-    LiquidThemeController,
-    get_theme_manager,
-    load_dock_prefs as _load_dock_prefs,
-    save_dock_prefs as _save_dock_prefs,
-)
-from .tokens import APP_TITLE_DOCK, APP_VERSION, BRAND_SHORT, COLORS, FONTS, RADII, SPACING, THEME_DARK
-from .window_utils import (
-    bring_to_front, ensure_qt_app, install_smooth_scroll, load_logo_pixmap, make_vector_icon, set_window_topmost,
-)
-
-from .step_naming_dialog import StepNamingDialog
+from .diagnostic_actions import new_task
 from .dock_controls import (
     _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _LoadingSpinnerLabel, _StatusDot, _ToolCardButton,
 )
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
-from .dock_status import (
-    _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context,
+from .dock_status import _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context
+from .liquid_theme import (
+    LiquidThemeController, get_theme_manager,
+    load_dock_prefs as _load_dock_prefs, save_dock_prefs as _save_dock_prefs,
+)
+from .step_naming_dialog import StepNamingDialog
+from .tokens import APP_TITLE_DOCK, APP_VERSION, BRAND_SHORT, COLORS, FONTS, RADII, SPACING, THEME_DARK
+from .window_utils import (
+    bring_to_front, ensure_qt_app, install_smooth_scroll, load_logo_pixmap, make_vector_icon, set_window_topmost,
 )
 
-
-__all__ = [
-    "DockLaunchResult",
-    "DockToolItem",
-    "DockWindow",
-    "GenesisConnectionStatus",
-    "StepNamingDialog",
-]
+__all__ = ["DockLaunchResult", "DockToolItem", "DockWindow", "GenesisConnectionStatus", "StepNamingDialog"]
 
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),
@@ -117,12 +84,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
     launch_finished = pyqtSignal(object)
     tool_ready = pyqtSignal(object)
 
-    def __init__(
-        self,
-        service: Any,
-        *,
-        preview_mode: bool = False,
-    ) -> None:
+    def __init__(self, service: Any, *, preview_mode: bool = False) -> None:
         self._app = ensure_qt_app()
         super().__init__()
         self._service = service
@@ -133,27 +95,18 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._group_order: Tuple[str, ...] = tuple(raw_group_order()) if callable(raw_group_order) else ()
         self._collapsed = False
         prefs = {} if preview_mode else _load_dock_prefs()
-        raw_side = prefs.get("dock_side")
+        raw_side, raw_screen = prefs.get("dock_side"), prefs.get("dock_screen")
         self._dock_side = raw_side if raw_side in ("left", "right") else "right"
-        raw_screen = prefs.get("dock_screen")
-        self._dock_screen: Optional[str] = (
-            raw_screen.strip() or None if isinstance(raw_screen, str) else None
-        )
-        self._geometry_initialized = False
-        self._pinned = True
+        self._dock_screen: Optional[str] = raw_screen.strip() or None if isinstance(raw_screen, str) else None
+        self._geometry_initialized, self._pinned = False, True
         self._loading_tools: Set[str] = set()
-        self._launch_tasks = {}
-        self._open_windows: Dict[str, Any] = {}
-        self._tool_buttons: Dict[str, _ToolCardButton] = {}
+        self._launch_tasks, self._open_windows, self._tool_buttons = {}, {}, {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
         self._tool_progress = {
             k: {} for k in ("prepare_origin", "makedwg", "makedwg_smt", "line_check", "analyze_width_spacing")
         }
-        self._closed = False
-        self._brought_once = False
-        self._last_connected = False
-        self._feedback_is_error = False
+        self._closed = self._brought_once = self._last_connected = self._feedback_is_error = False
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._hide_feedback)
@@ -165,6 +118,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._group_collapsed: Dict[str, bool] = (
             {str(k): bool(v) for k, v in raw_folded.items()} if isinstance(raw_folded, dict) else {}
         )
+        raw_recent = prefs.get("recent_tools")
+        self._recent_tools: List[str] = [
+            str(tid) for tid in raw_recent if isinstance(tid, str) and tid in self._tools_by_id
+        ][:8] if isinstance(raw_recent, list) else []
+        self._active_view_tab: str = "all"
         for group, previous in _PREVIOUS_GROUP_NAMES.items():
             if previous in self._group_collapsed:
                 self._group_collapsed.setdefault(group, self._group_collapsed.pop(previous))
@@ -179,7 +137,9 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
 
         self._build_ui()
         self._init_menu_sections()
+        self._sync_view_tab_labels()
         self._rebuild_groups()
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)
         self._liquid_controller = LiquidThemeController(
             self,
             initial_theme=get_theme_manager().current_theme,
@@ -202,10 +162,40 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         payload: Dict[str, object] = {
             "dock_side": self._dock_side,
             "group_collapsed": self._group_collapsed,
+            "recent_tools": list(self._recent_tools[:8]),
         }
         if self._dock_screen:
             payload["dock_screen"] = self._dock_screen
-        _save_dock_prefs(payload, remove=("recent_tools",))
+        _save_dock_prefs(payload)
+
+    def _focus_search(self) -> None:
+        if self._collapsed:
+            self._set_collapsed(False)
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+
+    def _record_recent_tool(self, tool_id: str) -> None:
+        if tool_id not in self._tools_by_id:
+            return
+        updated = [tool_id] + [tid for tid in self._recent_tools if tid != tool_id]
+        self._recent_tools = updated[:8]
+        self._sync_view_tab_labels()
+        self._persist_prefs()
+        if self._active_view_tab == "recent":
+            self._filter_groups()
+
+    def _update_active_context_strip(self, context: object) -> None:
+        if not hasattr(self, "context_strip"):
+            return
+        job = str(getattr(context, "job", "") or "").strip()
+        step = str(getattr(context, "step", "") or "").strip()
+        if not job:
+            return
+        self.ctx_job_badge.setText(f"JOB: {job.upper()}")
+        self.ctx_job_badge.setToolTip(f"最近活跃工单：{job}")
+        self.ctx_step_badge.setText(step.upper() if step else "—")
+        self.ctx_step_badge.setVisible(bool(step))
+        self.context_strip.setVisible(True)
 
     @staticmethod
     def _window_factory(tool_id: str):
@@ -349,6 +339,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             return
 
         self._record_context_error(task, context)
+        self._update_active_context_strip(context)
+        self._record_recent_tool(tool_id)
         self._open_windows[tool_id] = win
         self._sync_tool_button_state(tool_id)
 
@@ -365,6 +357,16 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
 
     def _on_toggle_theme(self) -> None:
         self._liquid_controller.toggle(origin_widget=self.btn_theme)
+
+    def _open_theme_dialog(self) -> None:
+        from .theme_dialog import ThemeSettingsDialog
+
+        dlg = ThemeSettingsDialog(parent=self)
+        if dlg.show_modal() and dlg.saved_spec is not None:
+            spec = dlg.saved_spec
+            mode_txt = "深色" if spec.mode == THEME_DARK else "浅色"
+            self._show_feedback(f"已应用外观主题（{mode_txt} · {spec.accent}）", is_error=False, auto_hide_ms=2600)
+        dlg.deleteLater()
 
     def _open_step_naming_dialog(self) -> None:
         dlg = StepNamingDialog(parent=self)

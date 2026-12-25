@@ -13,7 +13,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
     }}
     QFrame[card="true"] {{
         background-color: {c.bg_surface};
-        border: none;
+        border: 1px solid {c.card_border};
         border-radius: {r.card}px;
     }}
     QFrame[headerCard="true"] {{
@@ -21,9 +21,8 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
             x1: 0, y1: 0, x2: 0, y2: 1,
             stop: 0 {c.bg_header_tint}, stop: 1 {c.bg_surface}
         );
-        border: none;
-        border-top: 3px solid {c.brand_primary};
-        border-bottom: 1px solid {c.hairline};
+        border: 1px solid {c.card_border};
+        border-top: 2px solid {c.brand_primary};
         border-radius: {r.card}px;
     }}
     QFrame[headerCard="true"][headerPainted="true"] {{
@@ -37,12 +36,12 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
     }}
     QFrame[dockGroup="true"] {{
         background-color: {c.bg_surface};
-        border: none;
+        border: 1px solid {c.card_border};
         border-radius: {r.card}px;
     }}
     QFrame[ruleBox="true"] {{
-        background-color: {c.bg_canvas};
-        border: none;
+        background-color: {c.bg_subtle};
+        border: 1px solid {c.rule_border};
         border-radius: {r.control}px;
     }}
     QFrame[resultBanner="true"] {{
@@ -213,6 +212,16 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         font-family: "{f.mono}", "{f.ui}", monospace;
         font-size: {small_px}px;
     }}
+    QLabel[badge="kbd"] {{
+        background-color: {c.bg_subtle};
+        color: {c.text_secondary};
+        border: 1px solid {c.border_strong};
+        border-radius: {r.badge}px;
+        padding: 1px 5px;
+        font-family: "{f.mono}", monospace;
+        font-size: 11px;
+        font-weight: 600;
+    }}
     QLabel[badge="planned"] {{
         background-color: {c.bg_subtle};
         color: {c.text_muted};
@@ -225,10 +234,15 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         background-color: {c.bg_surface};
         border: 1px solid {c.border};
         border-radius: {r.control}px;
-        padding: 6px 10px;
+        padding: 5px 9px;
         color: {c.text_primary};
         selection-background-color: {c.brand_primary};
-        selection-color: #FFFFFF;
+        selection-color: {c.brand_on_primary};
+    }}
+    QLineEdit[invalid="true"] {{
+        border: 1px solid {c.status_danger_fg};
+        background-color: {c.status_danger_bg};
+        color: {c.status_danger_fg};
     }}
     QLineEdit#resizeTargetEdit {{
         font-family: "{f.mono}", monospace;
@@ -250,14 +264,14 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         padding: 6px 8px;
         color: {c.text_primary};
         selection-background-color: {c.brand_primary};
-        selection-color: #FFFFFF;
+        selection-color: {c.brand_on_primary};
     }}
     QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QPlainTextEdit:hover {{
         border-color: {c.border_strong};
     }}
     QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus {{
         border: 2px solid {c.brand_primary};
-        padding: 5px 9px;
+        padding: 4px 8px;
         background-color: {c.bg_surface};
     }}
     QDoubleSpinBox:focus, QSpinBox:focus {{

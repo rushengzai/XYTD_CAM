@@ -170,15 +170,18 @@ class _SmokeWindowLayout:
         )
         from xytd_cam.ui.window_utils import apply_win10_window_chrome, shake_widget
 
-        # 1. 原有双主题核心配色完整保留，且 QSS 去除卡片/列表/工具项套边框、保留实体键帽底厚
-        self.assertEqual(LIGHT_COLORS.bg_canvas, "#F4F6F1")
+        # 1. 方案 B 精密仪控默认双主题核心配色完整保留，QSS 采用 1px 精密结构边与利落按钮边框
+        self.assertEqual(LIGHT_COLORS.bg_canvas, "#F2F5F0")
         self.assertEqual(LIGHT_COLORS.brand_primary, "#1F6E43")
-        self.assertEqual(DARK_COLORS.bg_canvas, "#111814")
+        self.assertEqual(DARK_COLORS.bg_canvas, "#0E1411")
         self.assertEqual(DARK_COLORS.brand_primary, "#258550")
         qss_light = build_app_stylesheet(1.0, theme=THEME_LIGHT)
-        self.assertIn("QFrame[card=\"true\"] {\n        background-color: #FFFFFF;\n        border: none;", qss_light)
+        self.assertIn(
+            f"QFrame[card=\"true\"] {{\n        background-color: #FFFFFF;\n        border: 1px solid {LIGHT_COLORS.card_border};",
+            qss_light,
+        )
         self.assertIn("QListWidget {\n        background-color: transparent;\n        border: none;", qss_light)
-        self.assertIn(f"border-bottom: 3px solid {LIGHT_COLORS.brand_ledge};", qss_light)
+        self.assertIn(f"border: 1px solid {LIGHT_COLORS.brand_primary};", qss_light)
 
         # 2. 业务弹窗与录屏器已移除置顶按钮，仅贴边侧栏保留图钉按钮
         dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))

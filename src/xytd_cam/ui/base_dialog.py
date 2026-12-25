@@ -90,31 +90,27 @@ class _ErrorDialog(QDialog):
         card_row.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         card_row.setSpacing(SPACING.md)
 
-        icon_lbl = QLabel(card)
-        icon_lbl.setFixedSize(32, 32)
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        icon_lbl.setStyleSheet(
-            f"background-color: {COLORS.status_danger_bg};"
-            "border: none; border-radius: 16px;"
-        )
-        icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
-        card_row.addWidget(icon_lbl, 0, Qt.AlignTop)
+        self._icon_lbl = QLabel(card)
+        self._icon_lbl.setFixedSize(32, 32)
+        self._icon_lbl.setAlignment(Qt.AlignCenter)
+        card_row.addWidget(self._icon_lbl, 0, Qt.AlignTop)
 
         msg_col = QVBoxLayout()
         msg_col.setContentsMargins(0, 0, 0, 0)
         msg_col.setSpacing(4)
-        head_lbl = QLabel(title, card)
-        head_lbl.setProperty("role", "sectionTitle")
-        head_lbl.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;")
+        self._head_lbl = QLabel(title, card)
+        self._head_lbl.setProperty("role", "sectionTitle")
         msg_lbl = QLabel(message, card)
         msg_lbl.setTextFormat(Qt.PlainText)
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         msg_lbl.setStyleSheet("background: transparent;")
-        msg_col.addWidget(head_lbl)
+        msg_col.addWidget(self._head_lbl)
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
         root.addWidget(card)
+        self._refresh_theme_styles()
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
         self.note = QLabel(self)
         setup_notice(self.note, report)
         root.addWidget(self.note)
@@ -128,14 +124,12 @@ class _ErrorDialog(QDialog):
         self.btn_close.setProperty("variant", "primary")
         self.btn_close.setDefault(True)
         self.btn_close.setCursor(QCursor(Qt.PointingHandCursor))
-
-        btn_row.addWidget(self.btn_copy)
         self.btn_export = QPushButton("导出诊断包", self)
         self.btn_export.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_export.setVisible(bool(report))
         self.btn_export.clicked.connect(self._on_export)
-        btn_row.addWidget(self.btn_export)
-        btn_row.addWidget(self.btn_log)
+        for btn in (self.btn_copy, self.btn_export, self.btn_log):
+            btn_row.addWidget(btn)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_close)
         root.addLayout(btn_row)
@@ -165,6 +159,21 @@ class _ErrorDialog(QDialog):
         except OSError:
             self.note.setText("无法打开日志目录，请检查权限。")
             self.note.show()
+
+    def _refresh_theme_styles(self) -> None:
+        self._icon_lbl.setStyleSheet(
+            f"background-color: {COLORS.status_danger_bg};"
+            "border: none; border-radius: 16px;"
+        )
+        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
+        self._head_lbl.setStyleSheet(
+            f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;"
+        )
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        apply_win10_window_chrome(self)
+        self._refresh_theme_styles()
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -437,31 +446,21 @@ class LayerSelectionDialog(BaseToolDialog):
         modifiers = QApplication.keyboardModifiers()
         anchor = self._last_anchor_layer
         visible_names = self._visible_layer_names()
+        targets = (name,)
         if (
             (modifiers & Qt.ShiftModifier)
             and anchor is not None
             and anchor in visible_names
             and name in visible_names
         ):
-            start_idx = visible_names.index(anchor)
-            end_idx = visible_names.index(name)
-            low, high = (start_idx, end_idx) if start_idx <= end_idx else (end_idx, start_idx)
-            for layer_name in visible_names[low : high + 1]:
-                if select_target:
-                    self._selected.add(layer_name)
-                else:
-                    self._selected.discard(layer_name)
-                row = self._rows.get(layer_name)
-                if row is not None:
-                    row.set_checked(layer_name in self._selected)
-        else:
-            if select_target:
-                self._selected.add(name)
-            else:
-                self._selected.discard(name)
-            row = self._rows.get(name)
+            s_idx, e_idx = visible_names.index(anchor), visible_names.index(name)
+            low, high = (s_idx, e_idx) if s_idx <= e_idx else (e_idx, s_idx)
+            targets = visible_names[low : high + 1]
+        for layer_name in targets:
+            (self._selected.add if select_target else self._selected.discard)(layer_name)
+            row = self._rows.get(layer_name)
             if row is not None:
-                row.set_checked(name in self._selected)
+                row.set_checked(layer_name in self._selected)
         self._last_anchor_layer = name
         self._refresh_summary()
 

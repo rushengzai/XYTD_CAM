@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .dialog_prompts import _HelpBadge, make_help_badge
+from .liquid_theme import get_theme_manager
 from .tokens import COLORS, MOTION, RADII, SPACING
 from .window_effects import lerp_color, motion_duration
 from .window_utils import install_smooth_scroll, render_vector_pixmap
@@ -111,12 +112,7 @@ def paint_animated_checkbox(
     fill_color = lerp_color(fill_off, fill_on, t)
     border_color = lerp_color(border_off, border_on, t)
 
-    # 实体键帽微底厚
-    ledge = QRectF(box.x(), box.y() + 1.5, box.width(), box.height())
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(ledge_color)
-    painter.drawRoundedRect(ledge, float(RADII.badge), float(RADII.badge))
-
+    check_fg = COLORS.brand_on_primary if check_color == "#FFFFFF" else check_color
     border_w = 1.2 if (hovered and t < 0.5) else 1.0
     painter.setPen(QPen(border_color, border_w))
     painter.setBrush(fill_color)
@@ -136,7 +132,7 @@ def paint_animated_checkbox(
             u = (t - split) / (1.0 - split)
             path.lineTo(p1)
             path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u))
-        pen = QPen(QColor(check_color), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        pen = QPen(QColor(check_fg), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
@@ -353,6 +349,10 @@ class LayerSelectRow(QFrame):
         self._name_label = QLabel(name, self)
         self._name_label.setProperty("role", "mono")
         row.addWidget(self._name_label, 1)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _theme: str) -> None:
+        self.update()
 
     def _on_check_step(self, value: object) -> None:
         self._check_progress = float(value)

@@ -5,9 +5,8 @@ def action_styles(c, r, f, icon_px, small_px):
     return f"""    QPushButton {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
-        border-bottom: 3px solid {c.key_ledge};
         border-radius: {r.control}px;
-        padding: 7px 14px 6px 14px;
+        padding: 6px 12px;
         color: {c.text_primary};
         font-weight: 600;
         outline: none;
@@ -15,7 +14,6 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        border-bottom: 3px solid {c.brand_primary};
         color: {c.brand_fg};
     }}
     QPushButton[tabFocus="true"]:focus:!pressed {{
@@ -23,27 +21,24 @@ def action_styles(c, r, f, icon_px, small_px):
     }}
     QPushButton:pressed {{
         background-color: {c.bg_selected};
-        border-bottom: 1px solid {c.brand_primary};
-        padding-top: 9px;
-        padding-bottom: 6px;
+        border-color: {c.brand_primary};
+        padding-top: 7px;
+        padding-bottom: 5px;
     }}
     QPushButton:disabled {{
         background-color: {c.bg_subtle};
         border: 1px solid {c.border};
-        border-bottom: 1px solid {c.border};
-        padding: 8px 14px 7px 14px;
+        padding: 6px 12px;
         color: {c.text_muted};
     }}
     QPushButton[copied="true"] {{
         background-color: {c.status_success_bg};
         border: 1px solid {c.status_success_border};
-        border-bottom: 3px solid {c.status_success_border};
         color: {c.status_success_fg};
     }}
     QPushButton[copied="true"]:hover {{
         background-color: {c.status_success_bg};
         border-color: {c.status_success_border};
-        border-bottom: 3px solid {c.status_success_border};
         color: {c.status_success_fg};
     }}
     QPushButton[variant="pill"][copied="true"],
@@ -55,58 +50,54 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="primary"] {{
         background-color: {c.brand_primary};
         border: 1px solid {c.brand_primary};
-        border-bottom: 3px solid {c.brand_ledge};
-        color: #FFFFFF;
+        color: {c.brand_on_primary};
         font-weight: 700;
-        padding: 8px 20px 7px 20px;
+        padding: 6px 18px;
     }}
     QPushButton[variant="primary"]:hover {{
         background-color: {c.brand_hover};
         border-color: {c.brand_hover};
-        border-bottom: 3px solid {c.brand_ledge};
-        color: #FFFFFF;
+        color: {c.brand_on_primary};
     }}
     QPushButton[variant="primary"][tabFocus="true"]:focus:!pressed {{
         border-color: {c.text_primary};
     }}
     QPushButton[variant="primary"]:pressed {{
         background-color: {c.brand_pressed};
-        border-color: {c.brand_pressed};
-        border-bottom: 1px solid {c.brand_ledge};
-        padding-top: 10px;
-        padding-bottom: 7px;
+        border-color: {c.brand_ledge};
+        padding-top: 7px;
+        padding-bottom: 5px;
     }}
     QPushButton[variant="primary"]:disabled {{
         background-color: {c.brand_disabled};
         border: 1px solid {c.brand_disabled};
-        border-bottom: 1px solid {c.brand_disabled};
-        padding: 9px 20px 8px 20px;
-        color: #FFFFFF;
+        padding: 6px 18px;
+        color: {c.brand_on_primary};
     }}
     QPushButton[variant="pill"] {{
         background-color: {c.bg_subtle};
-        border: none;
-        border-radius: 13px;
-        padding: 5px 12px;
+        border: 1px solid transparent;
+        border-radius: 12px;
+        padding: 4px 10px;
         color: {c.text_secondary};
         font-size: {small_px}px;
         font-weight: 600;
     }}
     QPushButton[variant="pill"]:hover {{
         background-color: {c.bg_selected};
+        border-color: {c.border_brand};
         color: {c.brand_fg};
     }}
     QPushButton[variant="pill"]:pressed {{
         background-color: {c.status_success_bg};
-        padding-top: 6px;
-        padding-bottom: 4px;
+        padding-top: 5px;
+        padding-bottom: 3px;
     }}
     QPushButton[variant="inlineChip"] {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
-        border-bottom: 2px solid {c.key_ledge};
-        border-radius: 10px;
-        padding: 3px 10px 2px 10px;
+        border-radius: {r.control}px;
+        padding: 3px 9px;
         min-height: 18px;
         color: {c.text_secondary};
         font-size: {small_px}px;
@@ -115,41 +106,35 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="inlineChip"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        border-bottom: 2px solid {c.brand_primary};
         color: {c.brand_fg};
     }}
     QPushButton[variant="inlineChip"]:pressed {{
         background-color: {c.bg_selected};
-        border-bottom: 1px solid {c.brand_primary};
+        border-color: {c.brand_primary};
         padding-top: 4px;
         padding-bottom: 2px;
     }}
     QPushButton[variant="inlineChip"][chipTone="purple"] {{
         background-color: {c.status_purple_bg};
         border: 1px solid {c.status_purple_border};
-        border-bottom: 2px solid {c.status_purple_border};
         color: {c.status_purple_fg};
         font-weight: 600;
     }}
     QPushButton[variant="inlineChip"][chipTone="purple"]:hover {{
         border-color: {c.status_purple_fg};
-        border-bottom: 2px solid {c.status_purple_fg};
     }}
     QPushButton[variant="inlineChip"][chipTone="warn"] {{
         background-color: {c.status_warn_bg};
         border: 1px solid {c.status_warn_border};
-        border-bottom: 2px solid {c.status_warn_border};
         color: {c.status_warn_fg};
         font-weight: 600;
     }}
     QPushButton[variant="inlineChip"][chipTone="warn"]:hover {{
         border-color: {c.status_warn_fg};
-        border-bottom: 2px solid {c.status_warn_fg};
     }}
     QPushButton[variant="inlineChip"][chipTone="brand"] {{
         background-color: {c.bg_selected};
         border: 1px solid {c.border_brand};
-        border-bottom: 2px solid {c.border_brand};
         color: {c.brand_fg};
         font-family: "{f.mono}", "{f.ui}", sans-serif;
         font-weight: 600;
@@ -157,34 +142,29 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="inlineChip"][chipTone="brand"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        border-bottom: 2px solid {c.brand_primary};
     }}
     QPushButton[variant="inlineChip"]:disabled {{
         background-color: {c.bg_subtle};
         border: 1px solid {c.border};
-        border-bottom: 1px solid {c.border};
-        padding: 3px 10px 3px 10px;
+        padding: 3px 9px;
         color: {c.text_muted};
     }}
     QPushButton[variant="choice"] {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
-        border-bottom: 2px solid {c.key_ledge};
         border-radius: {r.control}px;
-        padding: 6px 12px 5px 12px;
+        padding: 5px 11px;
         color: {c.text_primary};
         font-weight: 500;
     }}
     QPushButton[variant="choice"]:hover {{
         background-color: {c.bg_hover};
         border-color: {c.brand_primary};
-        border-bottom: 2px solid {c.brand_primary};
         color: {c.brand_fg};
     }}
     QPushButton[variant="choice"][active="true"] {{
         background-color: {c.bg_selected};
-        border: 1px solid {c.border_brand};
-        border-bottom: 2px solid {c.brand_primary};
+        border: 1px solid {c.brand_primary};
         color: {c.brand_fg};
         font-weight: 600;
     }}
@@ -192,22 +172,21 @@ def action_styles(c, r, f, icon_px, small_px):
         border-color: {c.brand_primary};
     }}
     QPushButton[variant="choice"]:pressed {{
-        border-bottom: 1px solid {c.brand_primary};
-        padding-top: 7px;
-        padding-bottom: 5px;
+        border-color: {c.brand_primary};
+        padding-top: 6px;
+        padding-bottom: 4px;
     }}
     QPushButton[variant="choice"]:disabled {{
         background-color: {c.bg_subtle};
         border: 1px solid {c.border};
-        border-bottom: 1px solid {c.border};
-        padding: 6px 12px 6px 12px;
+        padding: 5px 11px;
         color: {c.text_muted};
     }}
     QPushButton[variant="segment"] {{
         background-color: transparent;
         border: 1px solid transparent;
-        border-radius: 7px;
-        padding: 5px 10px;
+        border-radius: {r.badge}px;
+        padding: 4px 9px;
         color: {c.text_secondary};
         font-size: {small_px}px;
         font-weight: 600;
@@ -310,7 +289,7 @@ def action_styles(c, r, f, icon_px, small_px):
         border-radius: {r.control}px;
         color: {c.text_primary};
         text-align: left;
-        padding: 8px 12px;
+        padding: 5px 10px;
         font-weight: 600;
     }}
     QPushButton[variant="toolItem"]:hover {{
@@ -319,8 +298,8 @@ def action_styles(c, r, f, icon_px, small_px):
     }}
     QPushButton[variant="toolItem"]:pressed {{
         background-color: {c.bg_selected};
-        padding-top: 9px;
-        padding-bottom: 7px;
+        padding-top: 6px;
+        padding-bottom: 4px;
     }}
     QPushButton[variant="toolItem"]:disabled {{
         background-color: transparent;

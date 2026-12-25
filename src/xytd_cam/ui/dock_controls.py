@@ -376,14 +376,14 @@ class _ToolCardButton(QPushButton):
         self.setProperty("keyboardActive", "false")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
-        self.setFixedHeight(38)
+        self.setMinimumHeight(34)
         tip_parts = [f"{tool.name} {tool.badge}".strip()]
         if tool.description:
             tip_parts.append(tool.description)
         self.setToolTip("\n".join(tip_parts))
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setContentsMargins(8, 3, 8, 3)
         layout.setSpacing(SPACING.sm)
 
         self._accent_bar = QLabel(self)
@@ -431,7 +431,10 @@ class _ToolCardButton(QPushButton):
         self._opened = bool(opened) if self.tool.enabled else False
         self._loading = bool(loading) if self.tool.enabled else False
         self._loading_lbl.setVisible(self._loading)
-        self._open_dot.setVisible(self._opened and not self._loading)
+        show_open = self._opened and not self._loading
+        self._open_dot.setVisible(show_open)
+        if self.tool.enabled:
+            self._animate_bar(20 if (self._hovered or self._keyboard_active or self._opened) else 14)
         self._refresh_visuals()
 
     def _on_bar_height(self, value: object) -> None:
@@ -450,35 +453,29 @@ class _ToolCardButton(QPushButton):
             self._accent_bar.setFixedHeight(target_h)
 
     def _refresh_visuals(self) -> None:
-        is_active = self.tool.enabled and (self._hovered or self._keyboard_active)
+        is_active = self.tool.enabled and (self._hovered or self._keyboard_active or self._opened)
         if not self.tool.enabled:
-            bar_color = COLORS.border
-            name_color = COLORS.text_muted
-            weight = "400"
+            bar_color, name_color, weight = COLORS.border, COLORS.text_muted, "400"
         elif is_active:
-            bar_color = COLORS.brand_primary
-            name_color = COLORS.brand_fg
-            weight = "700"
+            bar_color, name_color, weight = COLORS.brand_fg, COLORS.brand_fg, "700"
         else:
-            bar_color = COLORS.border_brand
-            name_color = COLORS.text_primary
-            weight = "600"
+            bar_color, name_color, weight = COLORS.border_brand, COLORS.text_primary, "600"
 
         self.setProperty("keyboardActive", "true" if self._keyboard_active else "false")
-        if self._keyboard_active:
+        if self._keyboard_active or self._opened:
             self.setStyleSheet(
                 f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
-                f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 8px 12px; }}'
+                f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 5px 10px; }}'
                 f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
             )
         else:
             self.setStyleSheet("")
 
-        self._accent_bar.setStyleSheet(f"background-color: {bar_color}; border-radius: 2px; border: none;")
+        self._accent_bar.setStyleSheet(f"background-color: {bar_color}; border-radius: 1px; border: none;")
         self._name_lbl.setStyleSheet(f"color: {name_color}; font-weight: {weight}; background: transparent; border: none;")
         self._open_dot.setStyleSheet(f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;")
         self._loading_lbl.setStyleSheet(
-            f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px;"
+            f"font-family: '{FONTS.mono}', monospace;"
             f"color: {COLORS.brand_fg}; background: transparent; border: none;"
         )
         self._loading_lbl.update()
@@ -494,5 +491,5 @@ class _ToolCardButton(QPushButton):
         self._hovered = False
         self._refresh_visuals()
         if self.tool.enabled:
-            self._animate_bar(20 if self._keyboard_active else 14)
+            self._animate_bar(20 if (self._keyboard_active or self._opened) else 14)
         super().leaveEvent(event)
