@@ -20,9 +20,17 @@ from dataclasses import dataclass, replace
 from itertools import combinations
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.origin_common import require_active, temporary_names
-from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
+from xytd_cam.modules.origin_snapshots import (
+    LayerDigest,
+    LayerSnapshot,
+    layer_digest_from_lines,
+    layer_snapshot,
+    layer_snapshot_from_lines,
+    snapshot_digest,
+    snapshot_digest_chain,
+)
 from xytd_cam.ui.contracts import (
     CharEditContext,
     CharEditRequest,
@@ -132,16 +140,25 @@ class CharEditService(_CharArrangeMixin):
 
     def _snapshot(self, base: str, layer: str, selected: Optional[int] = None) -> LayerSnapshot:
         entity = f"{base}/{layer}"
-        args = f"-t layer -e {entity} -d FEATURES"
-        if selected is not None:
-            args += " -o select"
-        snapshot = layer_snapshot(self._client.do_info_text(args, units="mm"), entity)
+        args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selected is not None else "")
+        with info_lines(self._client, args, units="mm") as lines:
+            snapshot = layer_snapshot_from_lines(lines, entity)
         if selected is None:
-            hist = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
-            selected = hist.get("gFEAT_HISTtotal")
+            selected = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
         if str(snapshot.count) != str(selected):
             raise RuntimeError(f"{entity} 图元数量与回读不一致，已停止操作。")
         return snapshot
+
+    def _digest(self, base: str, layer: str, selected: Optional[int] = None) -> LayerDigest:
+        entity = f"{base}/{layer}"
+        args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selected is not None else "")
+        with info_lines(self._client, args, units="mm") as lines:
+            digest = layer_digest_from_lines(lines, entity)
+        if selected is None:
+            selected = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
+        if str(digest.count) != str(selected):
+            raise RuntimeError(f"{entity} 图元数量与回读不一致，已停止操作。")
+        return digest
 
     def _apply_symbol_to_strokes(
         self,
@@ -264,7 +281,7 @@ class CharEditService(_CharArrangeMixin):
                                 or _parse_count(com("get_select_count")) != selected):
                             raise RuntimeError("工作层或选区已变化，已停止复制。")
                         com("sel_copy_other", dest="layer_name", target_layer=src, invert="no", size=0)
-                        if not selected_copy.matches(self._snapshot(base, src)):
+                        if self._digest(base, src) != snapshot_digest(selected_copy):
                             raise RuntimeError("选区复制不一致，已停止加工。")
                         self._copy_layer(src, orig)
 
@@ -305,7 +322,7 @@ class CharEditService(_CharArrangeMixin):
 
                         if len(plans) == 1:
                             self._copy_layer(src, stage)
-                            if not src_snapshot.matches(self._snapshot(base, stage)):
+                            if self._digest(base, stage) != snapshot_digest(src_snapshot):
                                 raise RuntimeError("打散图元与排版副本不一致，已中止。")
                             processed, product = self._process_group_layer(
                                 request, base, stage, plans[0], cleanup_errors,
@@ -354,7 +371,7 @@ class CharEditService(_CharArrangeMixin):
                                 raise RuntimeError("换回目标圆点符号后图元复核失败，原字未删除。")
 
                         require_active(client, job, step)
-                        if not selected_copy.matches(self._snapshot(base, orig)):
+                        if self._digest(base, orig) != snapshot_digest(selected_copy):
                             raise RuntimeError("原字备份已变化，已停止替换。")
 
                         # 9) 在 work 隔离作用域内以 orig 精准匹配（mode="cover"）选中并核验原文字，再删旧写新。
@@ -379,8 +396,8 @@ class CharEditService(_CharArrangeMixin):
                                     f"在工作层 {work} 未精准匹配到原文字（0 图元），已中止删除与写回，原图形未改动。"
                                 )
                             if (matched != selected
-                                    or not selected_copy.matches(self._snapshot(base, work, matched))
-                                    or not original.matches(self._snapshot(base, work))):
+                                    or self._digest(base, work, matched) != snapshot_digest(selected_copy)
+                                    or self._digest(base, work) != snapshot_digest(original)):
                                 raise RuntimeError("工作层或匹配原字与初始选区不一致，已中止删除。")
                             self._require_isolated(job, step, work)
                             if _parse_count(com("get_select_count")) != matched:
@@ -388,13 +405,12 @@ class CharEditService(_CharArrangeMixin):
                             replacement_pending = True
                             com("sel_delete")
                         require_active(client, job, step)
-                        if (cleanup_errors or not retained.matches(self._snapshot(base, work))
-                                or not product.matches(self._snapshot(base, stage))):
+                        if (cleanup_errors or self._digest(base, work) != snapshot_digest(retained)
+                                or self._digest(base, stage) != snapshot_digest(product)):
                             raise RuntimeError("删旧后工作层或加工层复核失败，已停止写回。")
                         self._copy_layer(stage, work)
                         require_active(client, job, step)
-                        final = LayerSnapshot(retained.count + product.count, retained.geometry + product.geometry)
-                        if not final.matches(self._snapshot(base, work)):
+                        if self._digest(base, work) != snapshot_digest_chain(retained, product):
                             raise RuntimeError("写回图元与预期不一致。")
                         replacement_pending = False
                     finally:

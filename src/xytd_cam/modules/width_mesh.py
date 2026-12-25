@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import math
-import warnings
 from collections import defaultdict
 from dataclasses import replace
 from typing import NamedTuple
-from shapely.errors import ShapelyDeprecationWarning
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
@@ -19,10 +17,22 @@ _MAX_SURFACE_PROJECTIONS = 1_000_000
 _MAX_SURFACE_SECTIONS = 20_000
 
 
+class _GeomIndex:
+    """Shapely 2.x STRtree 几何索引封装，按索引映射回原几何对象。"""
+    __slots__ = ("_geoms", "_tree")
+
+    def __init__(self, geoms):
+        self._geoms = tuple(geoms)
+        self._tree = STRtree(self._geoms)
+
+    def query(self, geom):
+        if not self._geoms:
+            return ()
+        return [self._geoms[i] for i in self._tree.query(geom)]
+
+
 def _index(geoms):
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ShapelyDeprecationWarning)
-        return STRtree(geoms)
+    return _GeomIndex(geoms)
 
 
 def _pieces(g):
@@ -198,7 +208,7 @@ def _cuts(path, near, half, index=None):
         # 弧的细分点只控制绘制误差。仅在两侧铜边接触关系改变处切分，
         # 不能把每条离散弦都当成一次独立测量。
         for geom in near:
-            for shape in (geom, geom.buffer(half, resolution=4)):
+            for shape in (geom, geom.buffer(half, quad_segs=4)):
                 for piece in _pieces(path.intersection(shape)):
                     coords = piece.coords
                     for xy in (coords[0], coords[-1]):

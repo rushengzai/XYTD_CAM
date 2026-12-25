@@ -184,10 +184,10 @@ class _DrawingPublishCases:
             ("get_units", {}), ("affected_layer", dict(affected="no", mode="all")), ("clear_layers", {}),
         ])
         self.assertEqual([args.split()[5] for args, _ in self.cam.params("info")], [
-            "ROW", "PROF_LENGTH", *(["LIMITS"] * 6), "ROW", *(["FEAT_HIST"] * 4),
+            "ROW", "PROF_LENGTH", *(["LIMITS"] * 6), "ROW", *(["FEAT_HIST"] * 3),
         ])
         self.assertEqual([args.split()[3].split("/")[-1] for args, _ in self.cam.params("features")],
-                         ["42new", "edit-dwg", "edit-dwg", "edit-dwg"])
+                         ["42new", "edit-dwg"])
         self.assertEqual(self.cam.params("sel_copy_other")[-1]["target_layer"], "edit-dwg")
         self.assertEqual(self.cam.params("sel_change_sym"), [dict(symbol="r10", reset_angle="no")])
         self.assertEqual(self.cam.params("sel_transform"), [

@@ -1,21 +1,21 @@
 # 鑫盈通达工程自动化（XYTD_CAM）开发与打包依赖锁定清单
-# 运行时要求：Windows x64 + Python 3.8.10 (64-bit, `py -3.8`)
-# 红线：请勿升级至 Python 3.9+ 或 PyQt6（会破坏 Windows 7 64 位原生兼容）。
+# 运行时要求：Windows 10 / 11 x64 + Python 3.12 x64（优先 `.venv312\Scripts\python.exe`，回退 `py -3.12`）
+# 说明：不再兼容 Windows 7；GUI 保持 PyQt5 5.15 稳定分支，几何计算升级至 Shapely 2.2 + NumPy 2.5。
 
 # 运行时 GUI 依赖
 PyQt5==5.15.11
 PyQt5-Qt5==5.15.2
-PyQt5_sip==12.15.0
+PyQt5-sip==12.20.2
+
+# 几何与数值计算依赖
+shapely==2.2.0
+numpy==2.5.5
 
 # 打包与图标构建依赖
 pyinstaller==6.22.3
-pyinstaller-hooks-contrib==2026.10
+pyinstaller-hooks-contrib==2026.11
 altgraph==0.17.5
 pefile==2024.8.26
 pywin32-ctypes==0.2.3
-packaging==26.2
-importlib_metadata==8.5.0
-zipp==3.20.2
-pillow==10.4.0
-
-Shapely==1.8.5.post1
+packaging==26.4
+pillow==13.0.0

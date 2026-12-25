@@ -32,6 +32,38 @@ from .genesis_log import (
 from .genesis_editor import _GenesisEditor
 
 
+def _iter_binary_lines(stream: BinaryIO) -> Iterator[str]:
+    """逐行流式解码 Genesis 输出：剥离 UTF-8-SIG BOM，遇非法 UTF-8 回退本地编码。"""
+    use_utf8 = True
+    first = True
+    for raw in stream:
+        if raw.endswith(b"\n"):
+            raw = raw[:-1]
+        if raw.endswith(b"\r"):
+            raw = raw[:-1]
+        if use_utf8:
+            try:
+                text = raw[3:].decode("utf-8") if first and raw.startswith(b"\xef\xbb\xbf") else raw.decode("utf-8")
+            except UnicodeDecodeError:
+                use_utf8 = False
+                text = raw.decode(ENCODING)
+        else:
+            text = raw.decode(ENCODING)
+        first = False
+        yield text
+
+
+@contextmanager
+def info_lines(client: object, args: str, units: Optional[str] = "mm") -> Iterator[Iterator[str]]:
+    """优先走流式行读取；若测试替身仅实现 do_info_text 则平滑回退。"""
+    reader = getattr(client, "iter_info_lines", None)
+    if callable(reader):
+        with reader(args, units=units) as lines:
+            yield lines
+        return
+    yield iter(client.do_info_text(args, units=units).splitlines())
+
+
 class GenesisClient(_GenesisEditor):
     _timing: Optional[_CommandTiming] = None
     _command_scope_active = False
@@ -374,6 +406,36 @@ class GenesisClient(_GenesisEditor):
                 if completed:
                     raise
                 logger.warning("清理 info 临时文件失败，保留原始错误：%s", path, exc_info=True)
+
+
+    @contextmanager
+    def iter_info_lines(self, args: str, units: Optional[str] = "mm") -> Iterator[Iterator[str]]:
+        """复用 COM info 临时文件逐行流式读取，退出（含异常）关闭句柄并清理临时文件。"""
+        if "do_info_text" in self.__dict__ or type(self).do_info_text is not _BASE_DO_INFO_TEXT:
+            yield iter(self.do_info_text(args, units=units).splitlines())
+            return
+        path = _temp_path(f"info_csh.{os.getpid()}")
+        params: Dict[str, object] = {"out_file": path.as_posix(), "write_mode": "replace"}
+        if units is not None:
+            params["units"] = units
+        completed = False
+        try:
+            status, answer = self.com("info", **params, args=" " + args)
+            if status != "0":
+                raise RuntimeError(f"Genesis 命令 info {args} 失败，状态码 {status}：{answer}")
+            with path.open("rb") as fh:
+                yield _iter_binary_lines(fh)
+            completed = True
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                if completed:
+                    raise
+                logger.warning("清理 info 临时文件失败，保留原始错误：%s", path, exc_info=True)
+
+
+_BASE_DO_INFO_TEXT = GenesisClient.do_info_text
 
 
 class StepService:

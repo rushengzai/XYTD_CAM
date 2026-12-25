@@ -43,7 +43,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 
 | 场景 | 位置与含义 |
 | --- | --- |
-| 源码运行 | [requirements.txt](../../requirements.txt) 锁定依赖。[线宽几何模块](../../src/xytd_cam/modules/line_geometry.py) 和 [打包脚本](../../scripts/build_installer.py) 支持仓库内的 `.line_deps/`。 |
+| 源码运行 | 面向 Windows 10/11 x64 与 64 位 Python 3.12（优先 `.venv312\Scripts\python.exe`，回退 `py -3.12`），由 [requirements.txt](../../requirements.txt) 统一锁定 PyQt5、Shapely 2.2 与 NumPy 2.5；[打包脚本](../../scripts/build_installer.py) 不再注入旧 Python 3.8 的 `.line_deps/` 目录。 |
 | 构建与正式安装 | `build/` 存放构建中间文件。`dist/XYTD_CAM_Suite/` 内为 Dock、Runner 和共享的 `_internal/`。安装器将套件部署到所选安装目录。 |
 | 正式快捷键 | Genesis 根目录下的 `sys/bindings` 和 `sys/scripts/xytd_dock.csh` 负责 F10。已有绑定的备份名为 `bindings.xytd.bak`，恢复逻辑见 [安装服务](../../src/xytd_cam/modules/installer.py)。 |
 | 开发态 | [dev_dock.cmd](../../scripts/dev_dock.cmd) 使用 `dist/XYTD_Runner/XYTD_Runner.exe` 和当前仓库的 `src/`。[F11 脚本](../../scripts/bind_dev_hotkey.py) 管理开发快捷键。 |

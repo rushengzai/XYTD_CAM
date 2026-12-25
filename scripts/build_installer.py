@@ -1,4 +1,4 @@
-"""用 Python 3.8 x64 构建共享套件、ZIP 载荷和单文件安装包。"""
+"""用 Python 3.12 x64 构建共享套件、ZIP 载荷和单文件安装包。"""
 
 from __future__ import annotations
 
@@ -35,7 +35,10 @@ root = Path(SPECPATH).resolve().parent
 src = root / 'src'
 assets = [(str(root / 'assets' / name), 'assets') for name in ('xytd_logo.png', 'xytd_logo.ico')]
 icon = str(root / 'assets/xytd_logo.ico')
-excludes = ['tkinter', 'numpy', 'matplotlib']
+excludes = [
+    'tkinter', 'matplotlib', 'scipy', 'pytest',
+    'numpy.testing', 'numpy.tests', 'numpy.f2py', 'numpy.distutils',
+]
 
 # Windows Widgets 不使用 WebGL、桌面门户、TUIO、软件 OpenGL/ANGLE 及其专属依赖。
 unused_qt = {
@@ -117,14 +120,14 @@ runner_excludes = [
 runner_blocked_scripts = {'pyi_rth_pyqt5', 'pyi_rth_multiprocessing'}
 
 a_dock = Analysis(
-    [str(src / 'xytd_cam/app_dock.py')], pathex=[str(src), str(root / '.line_deps')],
+    [str(src / 'xytd_cam/app_dock.py')], pathex=[str(src)],
     datas=assets, excludes=excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in ui]
                   + ['xytd_cam.modules.' + name for name in modules]
                   + ['xytd_cam.core.' + name for name in core],
 )
 a_runner = Analysis(
-    [str(src / 'xytd_cam/app_runner.py')], pathex=[str(src), str(root / '.line_deps')],
+    [str(src / 'xytd_cam/app_runner.py')], pathex=[str(src)],
     datas=assets, excludes=runner_excludes,
     hiddenimports=['xytd_cam.ui.' + name for name in runner_ui]
                   + ['xytd_cam.modules.' + name for name in modules]
@@ -169,7 +172,8 @@ _SETUP_SPEC = _SHARED + f"""
 from filecmp import cmp
 
 a = Analysis([str(src / 'xytd_cam/app_installer.py')], pathex=[str(src)],
-             datas=[*assets, (str(root / 'build/payload/XYTD_CAM_Suite.zip'), 'payload')], excludes=excludes)
+             datas=[*assets, (str(root / 'build/payload/XYTD_CAM_Suite.zip'), 'payload')],
+             excludes=[*excludes, 'numpy'])
 shared_runtime = root / 'dist/XYTD_CAM_Suite/_internal'
 
 def in_payload(entry):
@@ -276,16 +280,23 @@ def _standalone(target, dist=DIST):
         args += ["--add-data", f"{ROOT / 'assets' / RULE_FILE};assets"]
     if runner:
         from xytd_cam.ui.contracts import TOOL_SPECS
-        args += ["--exclude-module", "PyQt5", "--paths", str(ROOT / ".line_deps")]
+        args += ["--exclude-module", "PyQt5"]
         for module in sorted({spec.module for spec in TOOL_SPECS.values()}):
             args += ["--hidden-import", module]
+    excludes = [
+        "tkinter", "matplotlib", "scipy", "pytest",
+        "numpy.testing", "numpy.tests", "numpy.f2py", "numpy.distutils",
+    ]
+    if recorder:
+        excludes.append("numpy")
+    for module in excludes:
+        args += ["--exclude-module", module]
     subprocess.run([
         sys.executable, "-m", "PyInstaller", *args, "--noconfirm", "--clean", "--name", name,
         "--specpath", str(BUILD), "--workpath", str(BUILD), "--distpath", str(dist),
         "--paths", str(ROOT / "src"), "--icon", str(ROOT / "assets/xytd_logo.ico"),
         "--add-data", f"{ROOT / 'assets/xytd_logo.png'};assets",
         "--add-data", f"{ROOT / 'assets/xytd_logo.ico'};assets",
-        "--exclude-module", "tkinter", "--exclude-module", "numpy", "--exclude-module", "matplotlib",
         str(ROOT / f"src/xytd_cam/app_{target}.py"),
     ], cwd=ROOT, check=True, env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(BUILD)})
     data = _check_pe(exe, 3 if runner else 2)
@@ -347,8 +358,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=("all", "suite", "dock", "runner", "recorder"), default="all")
     target = parser.parse_args().target
-    if os.name != "nt" or sys.version_info[:2] != (3, 8) or struct.calcsize("P") != 8:
-        raise RuntimeError("请在 Windows 上使用 Python 3.8 64 位构建。")
+    if os.name != "nt" or sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
+        raise RuntimeError("请在 Windows 上使用 Python 3.12 64 位构建。")
     setup = DIST / f"{SETUP}.exe"
     for path in (BUILD, DIST, SUITE, setup, PAYLOAD):
         if path.resolve() != path:

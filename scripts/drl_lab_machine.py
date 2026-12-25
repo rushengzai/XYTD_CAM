@@ -47,7 +47,10 @@ def input_sha256(data: Fields) -> str:
     """按跨站核对的口径记录单次原始输入。宿主从独立 LT 实录生成，候选侧仅作比较。"""
     # 隔离站最小解释器只有 _sha256。旧调用无需引入摘要模块。
     import json
-    from _sha256 import sha256
+    try:
+        from hashlib import sha256
+    except ImportError:  # 兼容隔离站仅内置 _sha256 的最小解释器
+        from _sha256 import sha256
 
     if data.get("ncMACHINE") not in (("lt_excellon",), (_COMMON["ncMACHINE"],)):
         raise ValueError("不是 LT 或专用机台的 Hook 输入")

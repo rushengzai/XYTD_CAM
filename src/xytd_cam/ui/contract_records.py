@@ -12,8 +12,8 @@ _CONTRACT_MODULE = __package__ + ".contracts"
 
 def _record(name, *fields, **properties):
     """标准 dataclass 字段元组和只读属性。复杂计算保留显式类定义。"""
-    return make_dataclass(name, fields, frozen=True,
-                          namespace={"__module__": _CONTRACT_MODULE, **properties})
+    return make_dataclass(name, fields, frozen=True, module=_CONTRACT_MODULE,
+                          namespace=properties or None)
 
 
 _JOB_STEP = (("job", str), ("step", str))

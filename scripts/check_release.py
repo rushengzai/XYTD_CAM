@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一键发版体检脚本（零第三方依赖，兼容 Python 3.8 x64）。"""
+"""一键发版体检脚本（零第三方依赖，兼容 Python 3.12 x64）。"""
 
 from __future__ import annotations
 

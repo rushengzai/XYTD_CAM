@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
-from itertools import groupby
+import hashlib
+from itertools import chain, groupby
 import logging
 import math
 import re
@@ -19,11 +20,19 @@ _FEATURE = re.compile(r"^(?:#\d+\s+)?(?:#([A-Z]+)|(L|A|P|T|B|S|OB|OS|OC|OE|SE))(
 _LENGTHS = {"L": 4, "A": 6, "P": 2, "T": 2, "B": 2, "OB": 2, "OS": 2, "OC": 4,
             "S": 0, "OE": 0, "SE": 0}
 _BOUNDARY = {"OB", "OS", "OC", "OE", "SE"}
+_MASK256 = (1 << 256) - 1
 
 
-def _records(text, extras=False):
-    rows = []
-    for raw in text.splitlines():
+@dataclass(frozen=True)
+class LayerDigest:
+    """整层图元的 O(1) 流式摘要：同连续极性段内允许换序，跨极性或极性不明严守顺序。"""
+
+    count: int
+    sha256: str
+
+
+def _iter_records(lines, extras=False):
+    for raw in lines:
         line = raw.strip()
         m = _FEATURE.match(line)
         if not m:
@@ -32,23 +41,103 @@ def _records(text, extras=False):
         if extras and kind in _BOUNDARY | {"L", "A", "S"}:
             continue
         tail = line[m.end():].strip()
-        rows.append((kind + " " + tail).rstrip())
-    return tuple(rows)
+        yield (kind + " " + tail).rstrip()
+
+
+def _records(text, extras=False):
+    return tuple(_iter_records(text.splitlines(), extras=extras))
+
+
+def _iter_layer_records(lines, layer):
+    """单遍流式校验可选图层标题与每行记录合法性，不留存整层文本。"""
+    header = f"### Layer - {layer.rsplit('/', 1)[-1]} features data ###".casefold()
+    first_seen = False
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if not first_seen:
+            first_seen = True
+            if line.casefold() == header:
+                continue
+        m = _FEATURE.match(line)
+        if not m:
+            raise ValueError("图元回读层名不符或含未知记录")
+        kind = m[1] or m[2]
+        tail = line[m.end():].strip()
+        yield (kind + " " + tail).rstrip()
+
+
+def _digest_items(items, headers=()):
+    """按连续同极性段增量哈希：有极性段内多重集等价（O(1) 内存），无极性严守顺序。"""
+    outer = hashlib.sha256()
+    if headers:
+        outer.update(b"H" + repr(tuple(headers)).encode("utf-8") + b"\0")
+    total = 0
+    active_sign = None
+    run_count = run_sum = run_xor = 0
+
+    def flush_run():
+        nonlocal active_sign, run_count, run_sum, run_xor
+        if run_count:
+            outer.update(f"R:{active_sign}:{run_count}:".encode("ascii"))
+            outer.update(run_sum.to_bytes(32, "big"))
+            outer.update(run_xor.to_bytes(32, "big"))
+            run_count = run_sum = run_xor = 0
+        active_sign = None
+
+    for item in items:
+        total += 1
+        sign = _geometry_polarity(item)
+        h1 = hashlib.sha256(repr(item).encode("utf-8")).digest()
+        if sign is None:
+            flush_run()
+            outer.update(b"O" + h1)
+            continue
+        if sign != active_sign:
+            flush_run()
+            active_sign = sign
+        h2 = hashlib.sha256(b"2" + h1).digest()
+        run_count += 1
+        run_sum = (run_sum + int.from_bytes(h1, "big")) & _MASK256
+        run_xor ^= int.from_bytes(h2, "big")
+    flush_run()
+    outer.update(f"C:{total}".encode("ascii"))
+    return LayerDigest(total, outer.hexdigest())
+
+
+def snapshot_digest(snapshot: "LayerSnapshot") -> LayerDigest:
+    return _digest_items(snapshot.geometry, snapshot.headers)
+
+
+def snapshot_digest_chain(*snapshots: "LayerSnapshot") -> LayerDigest:
+    headers = tuple(sorted(h for snap in snapshots for h in snap.headers))
+    return _digest_items(chain.from_iterable(snap.geometry for snap in snapshots), headers)
+
+
+def layer_snapshot_from_lines(lines, layer):
+    try:
+        return LayerSnapshot.complete(_iter_layer_records(lines, layer))
+    except ValueError as exc:
+        raise RuntimeError(f"{layer} 图元复核失败：{exc}") from exc
+
+
+def layer_digest_from_lines(lines, layer) -> LayerDigest:
+    """单遍流式扫描并校验整层图元，返回 O(1) 轻量摘要（不构建整层 geometry 列表）。"""
+    def _complete_geometries():
+        for group in _groups(_iter_layer_records(lines, layer)):
+            if len(group) == 1 and group[0].split()[0] == "S":
+                raise ValueError("面图元缺少完整边界，无法安全复核")
+            yield _geometry(group)
+
+    try:
+        return _digest_items(_complete_geometries())
+    except ValueError as exc:
+        raise RuntimeError(f"{layer} 图元复核失败：{exc}") from exc
 
 
 def layer_snapshot(text, layer):
-    try:
-        rows = _records(text)
-        # 兼容无标题的图元流。存在标题时核对图层，不能把错页回显或未知行当成空层。
-        header = f"### Layer - {layer.rsplit('/', 1)[-1]} features data ###"
-        raw = (line.strip() for line in text.splitlines() if line.strip())
-        first = next(raw, "")
-        count = sum(1 for _ in raw) + int(bool(first) and first.casefold() != header.casefold())
-        if count != len(rows):
-            raise ValueError("图元回读层名不符或含未知记录")
-        return LayerSnapshot.complete(rows)
-    except ValueError as exc:
-        raise RuntimeError(f"{layer} 图元复核失败：{exc}") from exc
+    return layer_snapshot_from_lines(text.splitlines(), layer)
 
 
 def _groups(records):

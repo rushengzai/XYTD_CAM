@@ -402,6 +402,40 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Runner 冒烟失败"):
                     _smoke_runner(runner)
 
+    def test_build_installer_py312_and_numpy_excludes_contract(self):
+        namespace = {"SPECPATH": str(ROOT / "build")}
+        exec(build_installer._SHARED, namespace)
+        excludes = set(namespace["excludes"])
+        self.assertNotIn("numpy", excludes)
+        for item in ("tkinter", "matplotlib", "scipy", "pytest",
+                     "numpy.testing", "numpy.tests", "numpy.f2py", "numpy.distutils"):
+            self.assertIn(item, excludes)
+        self.assertNotIn(".line_deps", build_installer._SUITE_SPEC)
+        with patch.object(build_installer.sys, "argv", ["build_installer.py", "--target", "suite"]), \
+             patch.object(build_installer.sys, "version_info", (3, 8, 10)):
+            with self.assertRaisesRegex(RuntimeError, "Python 3.12"):
+                build_installer.main()
+
+    @patch("scripts.build_installer._smoke_runner")
+    @patch("scripts.build_installer._check_pe", return_value=b"asInvoker")
+    @patch("scripts.build_installer.subprocess.run")
+    def test_standalone_runner_keeps_numpy_without_line_deps_while_recorder_excludes_numpy(
+        self, run, _check_pe, _smoke,
+    ):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            dist = Path(tmp)
+            build_installer._standalone("runner", dist=dist)
+            runner_cmd = run.call_args.args[0]
+            self.assertNotIn(str(ROOT / ".line_deps"), runner_cmd)
+            excluded = {runner_cmd[i + 1] for i, arg in enumerate(runner_cmd[:-1]) if arg == "--exclude-module"}
+            self.assertNotIn("numpy", excluded)
+            self.assertIn("numpy.testing", excluded)
+            self.assertIn("PyQt5", excluded)
+            build_installer._standalone("recorder", dist=dist)
+            recorder_cmd = run.call_args.args[0]
+            rec_excluded = {recorder_cmd[i + 1] for i, arg in enumerate(recorder_cmd[:-1]) if arg == "--exclude-module"}
+            self.assertIn("numpy", rec_excluded)
+
     def test_read_pe_subsystem_distinguishes_gui_console_and_bad(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             root = Path(tmp)

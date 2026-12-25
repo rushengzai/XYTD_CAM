@@ -9,7 +9,10 @@ from __future__ import annotations
 import json
 import re
 import stat
-from _sha256 import sha256
+try:
+    from hashlib import sha256
+except ImportError:  # 兼容隔离站仅内置 _sha256 的最小解释器
+    from _sha256 import sha256
 from pathlib import Path
 
 if __package__:

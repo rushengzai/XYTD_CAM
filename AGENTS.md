@@ -2,7 +2,7 @@
 
 ## 工程边界
 
-- 使用中文沟通。使用 64 位 Python 3.8（`py -3.8`），依赖见 [requirements.txt](requirements.txt)。
+- 使用中文沟通。面向 Windows 10/11 x64（不再兼容 Win7），使用 64 位 Python 3.12（优先 `.venv312\Scripts\python.exe`，回退 `py -3.12`），依赖见 [requirements.txt](requirements.txt)。
 - 禁止修改 `C:\genesis\e105\`。仓库和安装路径只用 ASCII 字符且不含空格。Win32 `ctypes` 调用显式声明 `wintypes.HWND`。
 - 修改界面前查阅 [design.md](design.md)，复用现有设计变量、组件和交互。工艺行为查对应 [规格](specs/)，保留接口、协议和已有用户改动。
 
@@ -18,9 +18,9 @@
 2. 每类事实保留一个权威来源，其他位置用简短摘要和项目内相对链接。版本以 [tokens.py](src/xytd_cam/ui/tokens.py) 为准，README 保留门禁要求的产物名及工具版本表。冲突先核对来源，缺乏证据时标注“待核实”。
 3. 直接修订当前状态，值得追溯的过程归档并更新历史索引。不堆叠互相矛盾的快照，不抄录完整对话或操作流水。标题写明主题，记录核验日期、对象和范围，避免秘密及个人设备私有路径。
 4. 分开记录事实、计划、建议、已确认决策和待核实项。分别说明实现、测试、安装、实机验证、用户验收和发布授权。命令列出不代表执行成功，历史结果仅适用于当时范围，操作说明不授予执行权限。
-5. 涉及代码、工艺或文档变更时，开发助手在交付前运行 `py -3.8 scripts/sync_docs.py`。逐项核对受影响入口、规格、风险和验收清单。先看差异，仅对确定性字段按[文档核验](docs/context/RUNBOOK.md#文档核验)执行 `--write` 并再次预览。人工修订行为说明，涉及工艺决策先确认。无需改文档时说明理由。只读询问与审查不执行写入。
+5. 涉及代码、工艺或文档变更时，开发助手在交付前运行 `.venv312\Scripts\python.exe scripts/sync_docs.py`（或 `py -3.12 scripts/sync_docs.py`）。逐项核对受影响入口、规格、风险和验收清单。先看差异，仅对确定性字段按[文档核验](docs/context/RUNBOOK.md#文档核验)执行 `--write` 并再次预览。人工修订行为说明，涉及工艺决策先确认。无需改文档时说明理由。只读询问与审查不执行写入。
 
 ## 验证与交付
 
-- 在仓库根目录运行 `$env:PYTHONPATH="src"; py -3.8 -m unittest discover -s tests` 和 `py -3.8 scripts/check_release.py`。发版时加 `--check-dist`，按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
+- 在仓库根目录运行 `$env:PYTHONPATH="src"; .venv312\Scripts\python.exe -m unittest discover -s tests` 和 `.venv312\Scripts\python.exe scripts/check_release.py`（无 `.venv312` 时可用 `py -3.12`）。发版时加 `--check-dist`，按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
 - 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

@@ -279,7 +279,7 @@ class _DrawingCleanupCases:
                     if name == "sel_copy_other":
                         self.assertEqual(commands[i - 2], "get_affect_layer")
                         self.assertEqual(commands[i + 1], "live")
-                self.assertEqual(commands.count("features"), 4 if stage == "first" else 9)
+                self.assertEqual(commands.count("features"), 2 if stage == "first" else 5)
 
     def test_preview_reuses_only_its_own_gko_bounds_without_profile(self):
         req = MakeDwgRequest("JobX", "edit", ("gko", "a"), False, clip_outside=False)

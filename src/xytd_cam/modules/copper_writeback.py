@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.copper_common import (
     COPY_OTHER,
     get_select_count,
@@ -16,7 +16,14 @@ from xytd_cam.modules.copper_common import (
     verify_active_context,
     verify_write_scope,
 )
-from xytd_cam.modules.origin_translation import LayerSnapshot, layer_snapshot
+from xytd_cam.modules.origin_snapshots import (
+    LayerDigest,
+    LayerSnapshot,
+    layer_digest_from_lines,
+    layer_snapshot_from_lines,
+    snapshot_digest,
+    snapshot_digest_chain,
+)
 
 
 def select_features(client: GenesisClient, types: str) -> int:
@@ -68,7 +75,8 @@ class CopperLayer:
     def _snapshot(self, layer: str, *, selection_count: Optional[int] = None) -> LayerSnapshot:
         entity = f"{self.job}/{self.step}/{layer}"
         args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selection_count is not None else "")
-        snapshot = layer_snapshot(self.client.do_info_text(args, units="mm"), entity)
+        with info_lines(self.client, args, units="mm") as lines:
+            snapshot = layer_snapshot_from_lines(lines, entity)
         if selection_count is not None:
             count = selection_count
         else:
@@ -78,18 +86,32 @@ class CopperLayer:
             raise RuntimeError(f"{layer} 图元数量与回读不一致，已停止处理。")
         return snapshot
 
+    def _digest(self, layer: str, *, selection_count: Optional[int] = None) -> LayerDigest:
+        entity = f"{self.job}/{self.step}/{layer}"
+        args = f"-t layer -e {entity} -d FEATURES" + (" -o select" if selection_count is not None else "")
+        with info_lines(self.client, args, units="mm") as lines:
+            digest = layer_digest_from_lines(lines, entity)
+        if selection_count is not None:
+            count = selection_count
+        else:
+            hist = self.client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm")
+            count = hist.get("gFEAT_HISTtotal")
+        if str(digest.count) != str(count):
+            raise RuntimeError(f"{layer} 图元数量与回读不一致，已停止处理。")
+        return digest
+
     def _check_source(self, original: LayerSnapshot) -> None:
         self._active()
         require_copper_targets(self.client, self.job, self.action, (self.work,))
-        if not same_snapshot(self._snapshot(self.work), original):
+        if self._digest(self.work) != snapshot_digest(original):
             raise RuntimeError(f"原层 {self.work} 图元已变化，已停止写回。")
 
     def _check_selection(self, selected: LayerSnapshot, *, partial: bool = False) -> None:
         """紧邻删除或移出前复核原选区。局部模式必须沿用现场选择。"""
         count = get_select_count(self.client) if partial else select_features(self.client, "surface")
         self._guard(self.work)
-        actual = self._snapshot(self.work, selection_count=count)
-        if not same_snapshot(actual, selected):
+        actual = self._digest(self.work, selection_count=count)
+        if actual != snapshot_digest(selected):
             raise RuntimeError(
                 f"原层 {self.work} 选区已变化（预期 {selected.count} 处，当前 {actual.count} 处），已中止写回。"
             )
@@ -104,13 +126,12 @@ class CopperLayer:
             self._check_source(retained)
             count = select_features(self.client, types)
             self._guard(output)
-            if not same_snapshot(self._snapshot(output, selection_count=count), product):
+            if self._digest(output, selection_count=count) != snapshot_digest(product):
                 raise RuntimeError(failure)
             require_selection_count(self.client, count)
             self.client.checked_com("sel_copy_other", target_layer=self.work, **COPY_OTHER)
 
     def _verify_result(self, retained: LayerSnapshot, product: LayerSnapshot, *, failure: str) -> None:
-        expected = LayerSnapshot(retained.count + product.count, retained.geometry + product.geometry)
         self._active()
-        if not same_snapshot(self._snapshot(self.work), expected):
+        if self._digest(self.work) != snapshot_digest_chain(retained, product):
             raise RuntimeError(failure)

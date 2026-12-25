@@ -195,15 +195,17 @@ class DrlLabCaptureTests(unittest.TestCase):
             f"import sys; sys.path.insert(0, {repo!r}); from pathlib import Path\n"
             "from scripts.drl_lab_capture import _observe\n"
             "_observe(Path(__file__).parent / sys.argv[2], int(sys.argv[3]))\n", encoding="utf-8")
+        # 虚拟环境下的 sys.executable 可能是 Windows stub launcher，会多出一层中间父进程。
+        real_py = getattr(sys, "_base_executable", sys.executable)
         proxy = (
             "import sys; from pathlib import Path; from scripts import drl_lab_capture as c; "
-            f"c.__file__ = {str(helper)!r}; c._watch_shell(Path({str(folder)!r}), Path(sys.executable))"
+            f"c.__file__ = {str(helper)!r}; c._watch_shell(Path({str(folder)!r}), Path({real_py!r}))"
         )
         parent = (
             "import sys, subprocess; "
-            f"subprocess.run([sys.executable, '-B', '-c', {proxy!r}], check=True); sys.exit(11)"
+            f"subprocess.run([{real_py!r}, '-B', '-c', {proxy!r}], check=True); sys.exit(11)"
         )
-        result = subprocess.run([sys.executable, "-B", "-c", parent], capture_output=True, timeout=10)
+        result = subprocess.run([real_py, "-B", "-c", parent], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 11, result.stderr)
         for _ in range(100):
             if (folder / "exit_code").exists():

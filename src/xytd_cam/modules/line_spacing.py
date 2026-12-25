@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import warnings
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from itertools import combinations_with_replacement
@@ -10,11 +9,9 @@ from typing import Optional
 
 from .line_geometry import Finding, TOL, _resolution, _sweep
 
-from shapely.errors import ShapelyDeprecationWarning
 from shapely.geometry import LineString, Point, box
 from shapely.ops import nearest_points
 from shapely.prepared import prep
-from shapely.strtree import STRtree
 
 from .spacing_edges import (
     _CATEGORIES, _chains, _dot, _Edge, _edges, _EPS, _Index, _length, _LIMIT, _MAX_CANDIDATES, _networks,
@@ -180,7 +177,7 @@ def _round_core(feature):
         x, y, u, v = feature.geom.bounds
         center = Point((x+u)/2, (y+v)/2)
         radius = feature.width/2
-        if feature.geom.equals(center.buffer(radius, resolution=_resolution(radius, TOL))):
+        if feature.geom.equals(center.buffer(radius, quad_segs=_resolution(radius, TOL))):
             return center
     return None
 

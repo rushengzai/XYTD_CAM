@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-import warnings
 from collections import defaultdict
 from dataclasses import dataclass
-from .line_geometry import Finding
-from shapely.errors import ShapelyDeprecationWarning
+from .drill_table import parse_tool_rows
+from .line_geometry import Finding, aperture, _pad_angle, _rows, _xy
+from shapely.affinity import rotate
 from shapely.geometry import box, LineString, Point
 from shapely.strtree import STRtree
 
@@ -20,21 +20,24 @@ _CATEGORIES = {"PP": "p2p", "LP": "p2c", "PS": "p2c", "SS": "c2c",
 
 
 class _Index:
-    """Shapely 1.8 STRtree 按原几何对象返回。"""
+    """Shapely 2.x STRtree 按索引返回，查表映射回原始记录。"""
     def __init__(self, pairs):
-        self.items = defaultdict(list)
-        objects = {}
+        buckets = defaultdict(list)
+        geoms = []
         for shape, record in pairs:
             if not shape.is_empty:
-                objects[id(shape)] = shape
-                self.items[id(shape)].append(record)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ShapelyDeprecationWarning)
-            self.tree = STRtree(list(objects.values()))
+                key = id(shape)
+                if key not in buckets:
+                    geoms.append(shape)
+                buckets[key].append(record)
+        self._records = [buckets[id(g)] for g in geoms]
+        self.tree = STRtree(geoms)
 
     def query(self, shape):
-        for geom in self.tree.query(shape):
-            yield from self.items[id(geom)]
+        if not self._records:
+            return
+        for idx in self.tree.query(shape):
+            yield from self._records[idx]
 
 
 def _parts(shape, kind):
@@ -53,6 +56,106 @@ class SlotVia:
     axis: LineString
     diameter: float
     layers: tuple
+
+
+def _column(matrix, name, key):
+    names = matrix.get("gROWname", ())
+    values = matrix.get("gROW" + key, ())
+    if isinstance(names, list) and isinstance(values, list) and name in names:
+        index = names.index(name)
+        if index < len(values):
+            return values[index].strip().lower()
+    return ""
+
+
+def _drill_span(matrix, drill, stack):
+    """E105 的 drl_start/end 可指向阻焊或丝印层，只保留区间内的板内铜层。"""
+    rows = [name.strip().lower() for name in matrix.get("gROWname", ())]
+    copper = [name.lower() for name in stack]
+    listed = [name for name in rows if name in copper]
+    if listed and listed != copper:
+        return ()
+    order = rows if listed else copper
+    span = None
+    for prefix in ("drl", "drill"):
+        if not any("gROW" + prefix + suffix in matrix for suffix in ("_start", "_end")):
+            continue
+        if rows.count(drill.lower()) != 1:
+            return ()
+        start = _column(matrix, drill, prefix + "_start")
+        end = _column(matrix, drill, prefix + "_end")
+        if not start or not end or start == end:
+            return ()
+        if order.count(start) != 1 or order.count(end) != 1:
+            return ()
+        i, j = sorted((order.index(start), order.index(end)))
+        enclosed = set(order[i:j+1])
+        current = tuple(name for name in stack if name.lower() in enclosed)
+        if len(current) < 2 or (span is not None and span != current):
+            return ()
+        span = current
+    return span if span is not None else (stack if len(stack) == 2 else ())
+
+
+def _vias(client, job, step, drill, matrix, stack, *, issues=None):
+    path = f"-t layer -e {job}/{step}/{drill}"
+    raw = client.do_info_text(path + " -d FEATURES", units="inch")
+    if not raw.strip():
+        return []
+    tools = parse_tool_rows(client.do_info(path + " -d TOOL -o break_sr", units="mm"))
+    span = _drill_span(matrix, drill, stack)
+    vias = []
+    for kind, row in _rows(raw):
+        if kind != "P" or row[4] != "P":
+            raise ValueError("钻孔图元不支持或含负片孔")
+        shape, w, h = aperture(row[3])
+        if shape not in ("r", "oval") or (shape == "oval" and w == h):
+            raise ValueError(f"钻孔形状未确认 {row[3]}")
+        diameter = min(w, h)
+        tool_shape = "slot" if shape == "oval" else "hole"
+        types = {t.type.lower() for t in tools if t.tool.shape == tool_shape and any(
+            size > 0 and abs(size - diameter * 1000) < 0.51
+            for size in (t.tool.finish_size_um, t.tool.drill_size_um))}
+        if types and types <= {"nplate", "nplated", "non-plated", "non_plated", "nonplated"}:
+            continue
+        if not types or not types <= {"plate", "plated", "via"}:
+            reason = f"{row[3]} 金属化属性缺失或同形同径刀具冲突"
+            if issues is None:
+                raise ValueError(reason)
+            issues.add(reason)
+            continue
+        if not span:
+            raise ValueError("钻孔起止层未确认")
+        x, y = _xy(row)
+        if shape == "r":
+            vias.append((x, y, diameter, span))
+        else:
+            dx, dy = (w - diameter) / 2, (h - diameter) / 2
+            axis = LineString([(x - dx, y - dy), (x + dx, y + dy)])
+            vias.append(SlotVia(rotate(axis, -_pad_angle(row), origin=(x, y)), diameter, span))
+    return vias
+
+
+def _reachable_copper(selected, vias):
+    """从选中层沿过孔跨度做层间 BFS，返回可达铜层集合与各层过孔计数。"""
+    hits = defaultdict(int)
+    adj = defaultdict(set)
+    for via in vias:
+        span = via.layers if isinstance(via, SlotVia) else via[3]
+        for name in span:
+            hits[name] += 1
+        if len(span) >= 2:
+            for a in span:
+                adj[a].update(span)
+    seen = set(selected)
+    queue = list(seen)
+    while queue:
+        cur = queue.pop()
+        for nxt in adj.get(cur, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+    return seen, hits
 
 
 def _touches_wall(poly, axis, radius, window):

@@ -7,11 +7,11 @@ import logging
 import math
 import os
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import List, Mapping, Sequence, Tuple
+from typing import Iterable, List, Mapping, Sequence, Tuple, Union
 
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, info_lines
 from xytd_cam.core.makedwg_groups import smt_output_layers
 from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest
 
@@ -22,14 +22,49 @@ _FEATURE_FIELDS = {
     "L": (7, 4), "A": (10, 6), "P": (5, 2), "T": (5, 2), "B": (5, 2),
     "S": (2, 0), "OB": (4, 2), "OS": (3, 2), "OC": (6, 4), "OE": (1, 0), "SE": (1, 0),
 }
+_INDEX_PREFIX_RE = re.compile(r"^#\d+\s+")
 
 
-def _feature_count(rows, layer):
-    total = 0
+@dataclass(frozen=True)
+class LayerFingerprint:
+    """整层 FEATURES 单遍流式轻量摘要（O(1) 内存，不留存整层文本或图元列表）。"""
+    count: int
+    sha256: str
+    layer_sha256: str = ""
+    entity: Tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return self.count > 0
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LayerFingerprint):
+            return self.count == other.count and self.sha256 == other.sha256
+        return NotImplemented
+
+
+EMPTY_FINGERPRINT = LayerFingerprint(0, "")
+
+
+def _scan_features(lines: Iterable[str], layer: str, *, job: str = "", step: str = "",
+                   digest_layer: str = "") -> LayerFingerprint:
+    iterator = iter(lines)
+    if next(iterator, "").strip().casefold() != f"### Layer - {layer} features data ###".casefold():
+        raise RuntimeError(f"{layer} 图元回读层名不符。")
+    content_hash = hashlib.sha256()
+    target_layer = digest_layer or layer
+    layer_hash = hashlib.sha256() if job and step else None
+    if layer_hash is not None:
+        for field in (job, step, target_layer):
+            layer_hash.update(field.encode("utf-8") + b"\0")
+    total = row_count = straight_edges = 0
     surface = contour = has_arc = False
-    straight_edges = 0
     previous = ""
-    for number, row in enumerate(rows, 1):
+    for raw in iterator:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        row = _INDEX_PREFIX_RE.sub("", stripped)
+        row_count += 1
         parts = row.lstrip("#").partition(";")[0].split()
         kind = parts[0] if parts else ""
         try:
@@ -43,25 +78,37 @@ def _feature_count(rows, layer):
         elif kind == "OS" and contour:
             straight_edges += 1
         elif kind == "OC" and contour and parts[5] in ("Y", "N"):
-            # 整圆可能只有一条圆弧。直线环即使隐式闭合，也至少要有两条边。
-            has_arc = True
+            has_arc = True  # 整圆可能只有一条圆弧；直线环即使隐式闭合也至少需两条边。
         elif kind == "OE" and contour and (has_arc or straight_edges >= 2):
             contour = False
         elif kind == "SE" and previous == "OE":
             surface = False
-        # E105 可省略 SE。仅在已校验的 OE 后，下一图元或文件末尾才可结束该面。
         elif kind in ("L", "A", "P", "T", "B", "S") and (not surface or previous == "OE"):
-            total += 1
+            total += 1  # E105 可省略 SE；仅在已校验 OE 后下一图元或文件末尾可结束该面。
             surface = kind == "S"
         else:
-            raise RuntimeError(f"{layer} 面图元记录不完整或顺序异常（第 {number} 条 {kind}，前一条 {previous or '无'}）。")
+            raise RuntimeError(f"{layer} 面图元记录不完整或顺序异常（第 {row_count} 条 {kind}，前一条 {previous or '无'}）。")
         previous = kind
+        encoded = row.encode("utf-8") + b"\n"
+        content_hash.update(encoded)
+        if layer_hash is not None:
+            layer_hash.update(encoded)
     if surface and previous != "OE":
         raise RuntimeError(f"{layer} 面图元记录未结束（末条 {previous}，缺少完整轮廓或 OE）。")
-    return total
+    if not row_count:
+        return EMPTY_FINGERPRINT
+    return LayerFingerprint(total, content_hash.hexdigest(),
+                            layer_hash.hexdigest() if layer_hash is not None else "",
+                            (job, step, target_layer) if layer_hash is not None else ())
 
 
-def drawing_digest(job: str, step: str, layer: str, rows: Sequence[str]) -> str:
+def drawing_digest(job: str, step: str, layer: str, rows: Union[Sequence[str], LayerFingerprint]) -> str:
+    if isinstance(rows, LayerFingerprint):
+        if not rows.count:
+            return ""
+        if rows.layer_sha256 and rows.entity == (job, step, layer):
+            return rows.layer_sha256
+        raise ValueError(f"{layer} 摘要与目标实体不匹配。")
     if not rows:
         return ""
     digest = hashlib.sha256()
@@ -72,7 +119,7 @@ def drawing_digest(job: str, step: str, layer: str, rows: Sequence[str]) -> str:
     return digest.hexdigest()
 
 
-def canvas_digest(job: str, step: str, layers: Sequence[Tuple[str, Sequence[str]]]) -> str:
+def canvas_digest(job: str, step: str, layers: Sequence[Tuple[str, Union[Sequence[str], LayerFingerprint]]]) -> str:
     """按输出层顺序汇总画布摘要；单层保持原摘要算法，多层逐层摘要后再汇总。"""
     layers = tuple(layers)
     if not layers:
@@ -157,30 +204,31 @@ class DrawingPublisher:
             errors.append(f"{exc}，未清理 {'、'.join(layers[i:])}")
         return errors
 
-    def features(self, request: MakeDwgRequest | MakeDwgExportRequest, layer: str) -> Tuple[str, ...]:
-        # 保留正负片、属性、面边界及图元次序，只去掉与图层有关的标题和图元索引。
+    def _layer_count(self, request: MakeDwgRequest | MakeDwgExportRequest, layer: str) -> int:
         entity = f"{request.job}/{request.step}/{layer}"
-        text = self._client.do_info_text(f"-t layer -e {entity} -d FEATURES", units="mm")
-        lines = iter(text.splitlines())
-        if next(lines, "").strip().casefold() != f"### Layer - {layer} features data ###".casefold():
-            raise RuntimeError(f"{layer} 图元回读层名不符。")
-        rows = tuple(re.sub(r"^#\d+\s+", "", line.strip()) for line in lines if line.strip())
         count = self._client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
-        if not str(count).isdecimal() or int(count) != _feature_count(rows, layer):
+        if not str(count).isdecimal():
             raise RuntimeError(f"{layer} 图元数量无法核实。")
-        return rows
+        return int(count)
+
+    def features(self, request: MakeDwgRequest | MakeDwgExportRequest, layer: str,
+                 *, digest_layer: str = "") -> LayerFingerprint:
+        # 保留正负片、属性、面边界及图元次序，只去掉与图层有关的标题和图元索引；单遍流式摘要 O(1) 内存。
+        entity = f"{request.job}/{request.step}/{layer}"
+        with info_lines(self._client, f"-t layer -e {entity} -d FEATURES", units="mm") as lines:
+            fp = _scan_features(lines, layer, job=request.job, step=request.step, digest_layer=digest_layer)
+        if self._layer_count(request, layer) != fp.count:
+            raise RuntimeError(f"{layer} 图元数量无法核实。")
+        return fp
 
     def _show(self, outputs, reference: str) -> None:
         com = self._client.checked_com
-        if isinstance(outputs, str):
-            outputs = (outputs,)
-        slot = 1
-        first = ""
+        outputs = (outputs,) if isinstance(outputs, str) else outputs
+        slot, first = 1, ""
         for name in outputs:
             if not name:
                 continue
-            if not first:
-                first = name
+            first = first or name
             com("display_layer", number=slot, name=name, display="yes")
             slot += 1
         if reference and slot <= 4:
@@ -191,8 +239,8 @@ class DrawingPublisher:
 
     def publish(
         self, request: MakeDwgRequest, output, reference: str, replacements: Mapping[str, str],
-        previous: Mapping[str, Tuple[str, ...]], scratch: List[str],
-    ) -> Mapping[str, Tuple[str, ...]]:
+        previous: Mapping[str, LayerFingerprint], scratch: List[str],
+    ) -> Mapping[str, LayerFingerprint]:
         """共同替换或清空目标图元，空来源表示清空。变动前验证备份，异常时逆序恢复。"""
         client = self._client
         present = {m.name for m in client.list_layers(request.job)}
@@ -200,14 +248,13 @@ class DrawingPublisher:
         target_keys = {n.casefold() for n in replacements}
         if set(previous) != {name for name in present if name.casefold() in target_keys}:
             raise RuntimeError("旧画布或图框已变化，请刷新后再生成。")
-        proposed = {name: self.features(request, layer) for name, layer in replacements.items() if layer}
-        if any(not rows for rows in proposed.values()):
+        proposed = {name: self.features(request, layer, digest_layer=name)
+                    for name, layer in replacements.items() if layer}
+        if any(not fp for fp in proposed.values()):
             raise RuntimeError("临时画布或参考框为空，已保留原图。")
-        backups = {}
-        touched = []
+        backups, last_backed_up, touched = {}, "", []
         for index, name in enumerate(replacements):
             if name not in previous:
-                # 新层无需读取旧图。创建前在下方写入循环中实时核对编辑器。
                 continue
             self.verify_editor(request)
             if self.features(request, name) != previous[name]:
@@ -225,36 +272,50 @@ class DrawingPublisher:
             self.copy(name, backup, request)
             if self.features(request, backup) != previous[name]:
                 raise RuntimeError(f"{name} 备份复核失败，已保留原图。")
-            backups[name] = backup
+            backups[name], last_backed_up = backup, name
 
-        def check_content(name, restoring):
-            current = self.features(request, name)
+        def check_content(name, restoring, current=None):
+            actual = self.features(request, name) if current is None else current
             if restoring:
-                if current not in ((), proposed.get(name)):
+                if actual not in (EMPTY_FINGERPRINT, proposed.get(name)):
                     raise RuntimeError(f"{name} 出现非本次写入的图元，保留现场")
-            elif current != previous.get(name, ()):
+            elif actual != previous.get(name, EMPTY_FINGERPRINT):
                 raise RuntimeError(f"{name} 备份后出现微调，已停止替换。")
-            return current
+            return actual
 
-        def replace_content(name, source, expected, *, restoring=False):
+        def replace_content(name, source, expected, *, restoring=False, current=None):
             # 只清当前 Step 的目标层，保留其他 Step 的同名图层和图元。
             self.verify_editor(request)
             self.clear()
-            current = check_content(name, restoring)
-            if current:
+            prior = previous.get(name, EMPTY_FINGERPRINT)
+            if restoring:
+                has_existing = bool(check_content(name, True, current))
+            elif prior:
+                has_existing = True
+            else:
+                if self._layer_count(request, name) != 0:
+                    raise RuntimeError(f"{name} 备份后出现微调，已停止替换。")
+                has_existing = False
+            if has_existing:
                 errors = []
                 with client.isolated_layer_scope(name, restore_state=False, errors=errors):
                     if client.checked_com("get_affect_layer").split() != [name]:
                         raise RuntimeError(f"影响层与 {name} 不符，已停止清空。")
-                    if check_content(name, restoring) != current:
-                        raise RuntimeError("清空前图元已变化。")
+                    if restoring:
+                        if current is None:
+                            check_content(name, True)
+                    elif name == last_backed_up:
+                        if self._layer_count(request, name) != prior.count:
+                            raise RuntimeError(f"{name} 备份后出现微调，已停止替换。")
+                    else:
+                        check_content(name, False)
                     self.verify_editor(request)
                     if not restoring:
                         touched.append(name)
                     client.checked_com("sel_delete")
                 if errors:
                     raise RuntimeError("；".join(errors))
-                if self.features(request, name):
+                if self._layer_count(request, name) != 0:
                     raise RuntimeError(f"{name} 清空未确认。")
             elif not restoring and name in previous:
                 touched.append(name)
@@ -262,7 +323,7 @@ class DrawingPublisher:
                 self.verify_editor(request)
                 client.checked_com("sel_clear_feat")
                 self.copy(source, name, request)
-            if self.features(request, name) != expected:
+            if restoring and self.features(request, name) != expected:
                 raise RuntimeError(f"{name} 图元回读不符。")
 
         try:
@@ -274,9 +335,9 @@ class DrawingPublisher:
                     self.create(name)
                     # 创建后即承担恢复责任。回滚前仍须确认空层或完整的本次内容。
                     touched.append(name)
-                replace_content(name, source, proposed.get(name, ()))
+                replace_content(name, source, proposed.get(name, EMPTY_FINGERPRINT))
             for name in touched:
-                if self.features(request, name) != proposed.get(name, ()):
+                if self.features(request, name) != proposed.get(name, EMPTY_FINGERPRINT):
                     raise RuntimeError(f"{name} 写回后内容已变化。")
             self.verify_editor(request)
             if output:
@@ -295,8 +356,9 @@ class DrawingPublisher:
                     else:
                         if backup and self.features(request, backup) != previous[name]:
                             raise RuntimeError("备份已变化")
-                        if self.features(request, name) != previous[name]:
-                            replace_content(name, backup, previous[name], restoring=True)
+                        current = self.features(request, name)
+                        if current != previous[name]:
+                            replace_content(name, backup, previous[name], restoring=True, current=current)
                 except Exception as recovery:
                     if backup:
                         scratch.remove(backup)
@@ -347,23 +409,18 @@ class DrawingPublisher:
         expected_frame = base + "-frame"
         expected_outputs = smt_output_layers(request.step) if smt else (base,)
         expected_output_keys = {name.casefold() for name in expected_outputs}
-        requested = tuple(getattr(request, "output_layers", ()) or ())
-        if not requested:
-            requested = (request.output_layer,) if request.output_layer else ()
+        requested = (tuple(getattr(request, "output_layers", ()) or ())
+                     or ((request.output_layer,) if request.output_layer else ()))
         owned = set(request.created_layers)
         owned_by_key = {name.casefold(): name for name in owned}
         requested_by_key = {name.casefold(): name for name in requested}
         # 还原矩阵实际大小写层名并保持工艺顺序，兼容 Step 与矩阵层名大小写不一致的场景。
-        outputs = tuple(
-            requested_by_key.get(name.casefold()) or owned_by_key.get(name.casefold()) or name
-            for name in expected_outputs
-        )
+        outputs = tuple(requested_by_key.get(n.casefold()) or owned_by_key.get(n.casefold()) or n
+                        for n in expected_outputs)
         frame = owned_by_key.get(expected_frame.casefold(), expected_frame)
         allowed_owned_keys = expected_output_keys | {expected_frame.casefold()}
         expected_layer_digests = {k.casefold(): v for k, v in (layer_digests or {}).items()}
-        deleted = []
-        notes = []
-        cleaned = False
+        deleted, notes, cleaned = [], [], False
 
         def layer_digest(name):
             return drawing_digest(request.job, request.step, name, self.features(context, name))
@@ -371,18 +428,14 @@ class DrawingPublisher:
         def verify_canvas_unchanged(*, before_cleanup: bool) -> None:
             pairs = tuple((name, self.features(context, name)) for name in outputs)
             if expected_layer_digests:
-                changed = [
-                    name for name, rows in pairs
-                    if drawing_digest(request.job, request.step, name, rows) != expected_layer_digests.get(name.casefold())
-                ]
+                changed = [n for n, rows in pairs
+                           if drawing_digest(request.job, request.step, n, rows) != expected_layer_digests.get(n.casefold())]
                 if changed:
-                    if before_cleanup:
-                        raise RuntimeError(f"导出期间 {'、'.join(changed)} 已变化，已保留现场")
-                    raise RuntimeError(f"{'、'.join(changed)} 导出后已变化，已保留画布")
+                    raise RuntimeError(f"导出期间 {'、'.join(changed)} 已变化，已保留现场" if before_cleanup
+                                       else f"{'、'.join(changed)} 导出后已变化，已保留画布")
             if canvas_digest(request.job, request.step, pairs) != exported_digest:
-                if before_cleanup:
-                    raise RuntimeError("导出期间画布已变化，已保留现场")
-                raise RuntimeError(f"{'、'.join(outputs)} 导出后已变化，已保留画布")
+                raise RuntimeError("导出期间画布已变化，已保留现场" if before_cleanup
+                                   else f"{'、'.join(outputs)} 导出后已变化，已保留画布")
 
         try:
             delivered = Path(result.exported_file)
@@ -406,8 +459,8 @@ class DrawingPublisher:
                     self._verify_deletable(context, name)
                 self.verify_editor(context)
                 self._client.checked_com("delete_layer", layer=name)
-                remaining = self._client.list_layers(request.job, strict_metadata=True)
-                if any(item.name.casefold() == name.casefold() for item in remaining):
+                if any(item.name.casefold() == name.casefold()
+                       for item in self._client.list_layers(request.job, strict_metadata=True)):
                     raise RuntimeError(f"{name} 删除未确认")
                 deleted.append(name)
 

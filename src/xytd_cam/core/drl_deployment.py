@@ -7,7 +7,7 @@ import json
 import os
 import re
 import stat
-from _sha256 import sha256
+from hashlib import sha256
 from ctypes import wintypes
 from pathlib import Path
 from typing import Dict

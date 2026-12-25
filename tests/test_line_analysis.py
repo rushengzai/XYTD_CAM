@@ -122,14 +122,13 @@ class LineAnalysisTests(unittest.TestCase):
     def test_frozen_dev_src_imports_local_shapely(self):
         root = Path(__file__).resolve().parents[1]
         deps = root / ".line_deps"
-        if not deps.is_dir():
-            self.skipTest(".line_deps 未安装")
         script = (
             "import sys\n"
             f"sys.path.insert(0, {str(root / 'src')!r})\n"
             "sys.frozen = True\n"
-            "import xytd_cam.modules.line_geometry\n"
-            f"assert {str(deps)!r} in sys.path, sys.path\n"
+            "import shapely, xytd_cam.modules.line_geometry\n"
+            "assert int(shapely.__version__.split('.')[0]) >= 2, shapely.__version__\n"
+            f"assert {str(deps)!r} not in sys.path, sys.path\n"
         )
         done = subprocess.run(
             [sys.executable, "-I", "-B", "-c", script],

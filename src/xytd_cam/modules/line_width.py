@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import math
-import warnings
 from collections import defaultdict
 from dataclasses import replace
 from typing import NamedTuple
 
 from .line_geometry import Finding
-from shapely.errors import ShapelyDeprecationWarning, ShapelyError
+from shapely import union_all as unary_union
+from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points, unary_union
+from shapely.ops import nearest_points
 from shapely.strtree import STRtree
 from shapely.prepared import prep
 
@@ -249,8 +249,7 @@ def _merge(strips, layer):
     if not strips:
         return
     paths = [item.path for item in strips]
-    tree = _index(paths)
-    positions = {id(path): i for i, path in enumerate(paths)}
+    tree = STRtree(paths)
     seen = set()
     for i, strip in enumerate(strips):
         if i in seen:
@@ -261,11 +260,11 @@ def _merge(strips, layer):
             pos = stack.pop()
             path = paths[pos]
             group.append(path)
-            for candidate in tree.query(path.envelope.buffer(_EPS, resolution=1)):
-                j = positions[id(candidate)]
+            for j in tree.query(path.envelope.buffer(_EPS, quad_segs=1)):
+                j = int(j)
                 if (j not in seen and strips[j].kind == strip.kind
                         and abs(strips[j].value - strip.value) <= _EPS
-                        and path.distance(candidate) < _EPS):
+                        and path.distance(paths[j]) < _EPS):
                     seen.add(j)
                     stack.append(j)
         representative = max(group, key=lambda p: p.length)
@@ -425,18 +424,22 @@ def analyze_width(layer):
     by_geom = defaultdict(list)
     for f in features:
         by_geom[id(f.geom)].append(f)
-    tree = _index([items[0].geom for items in by_geom.values()])
+    groups = list(by_geom.values())
+    geoms = [items[0].geom for items in groups]
+    tree = STRtree(geoms)
 
     contacts = {}
 
     def neighbours(f):
         if f.index not in contacts:
             adjacent = []
-            for g in tree.query(f.geom):
-                if g is f.geom and len(by_geom[id(g)]) == 1:
+            for idx in tree.query(f.geom):
+                g = geoms[idx]
+                group = groups[idx]
+                if g is f.geom and len(group) == 1:
                     continue
                 if f.geom.intersects(g):
-                    adjacent.extend(other for other in by_geom[id(g)] if other.index != f.index)
+                    adjacent.extend(other for other in group if other.index != f.index)
             contacts[f.index] = adjacent
         return contacts[f.index]
 

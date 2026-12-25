@@ -109,14 +109,14 @@ class DrlDeliveryTests(_DrlRecoveryCases, unittest.TestCase):
                 self.assert_originals()
 
     def test_backup_copy_must_also_match_before_publication(self):
-        copy = shutil.copyfile
+        copy = shutil.copy2
 
         def corrupt_old(src, dst, **kwargs):
             if src == self.second:
                 return Path(dst).write_bytes(b"bad\xff\x02")
             return copy(src, dst, **kwargs)
 
-        with patch.object(shutil, "copyfile", corrupt_old), patch.object(Path, "replace") as replace:
+        with patch.object(shutil, "copy2", corrupt_old), patch.object(Path, "replace") as replace:
             with self.assertRaisesRegex(DrlDeliveryError, "备份"):
                 self.deliver()
             replace.assert_not_called()

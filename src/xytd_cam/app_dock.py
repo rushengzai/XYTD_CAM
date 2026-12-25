@@ -70,7 +70,7 @@ def _ensure_dev_runner() -> None:
     except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
         raise RuntimeError(
             f"开发 Runner 自动重建或复检失败：{exc}\n"
-            "请在仓库根目录运行 py -3.8 scripts/build_installer.py --target runner 排查。"
+            "请在仓库根目录运行 .venv312\\Scripts\\python.exe scripts/build_installer.py --target runner（或 py -3.12）排查。"
         ) from exc
     _LOGGER.info("开发 Runner 已重建，源码自检通过")
 

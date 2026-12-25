@@ -9,17 +9,18 @@ import re
 from time import perf_counter
 from typing import Optional
 
-from .line_geometry import (TOL, aperture, build_layer, profile_polygon,
-                            symbol_outline, _pad_angle, _rows, _xy)
-from shapely.affinity import rotate
+from .line_geometry import (
+    TOL, build_layer, compress_feature_source, decompress_feature_source,
+    filter_features_in_window, profile_polygon, symbol_outline,
+)
 from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Point
 from shapely.ops import linemerge, nearest_points
 
 from .line_width import analyze_width
 from .line_spacing import SlotVia, analyze_spacing
+from .spacing_edges import _column, _drill_span, _reachable_copper, _vias
 from .origin_operations import OriginOperationsService
-from .drill_table import parse_tool_rows
 from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
 logger = logging.getLogger(__name__)
@@ -35,87 +36,6 @@ def timed(stats, phase):
         yield
     finally:
         stats[phase + "_ms"] = round((perf_counter() - start) * 1000, 3)
-
-
-def _column(matrix, name, key):
-    names = matrix.get("gROWname", ())
-    values = matrix.get("gROW" + key, ())
-    if isinstance(names, list) and isinstance(values, list) and name in names:
-        index = names.index(name)
-        if index < len(values):
-            return values[index].strip().lower()
-    return ""
-
-
-def _drill_span(matrix, drill, stack):
-    """E105 的 drl_start/end 可指向阻焊或丝印层，只保留区间内的板内铜层。"""
-    rows = [name.strip().lower() for name in matrix.get("gROWname", ())]
-    copper = [name.lower() for name in stack]
-    listed = [name for name in rows if name in copper]
-    if listed and listed != copper:
-        return ()
-    # 兼容只给出钻孔行且两端直接指定铜层的矩阵回显。
-    order = rows if listed else copper
-    span = None
-    for prefix in ("drl", "drill"):
-        if not any("gROW" + prefix + suffix in matrix for suffix in ("_start", "_end")):
-            continue
-        if rows.count(drill.lower()) != 1:
-            return ()
-        start = _column(matrix, drill, prefix + "_start")
-        end = _column(matrix, drill, prefix + "_end")
-        if not start or not end or start == end:
-            return ()
-        if order.count(start) != 1 or order.count(end) != 1:
-            return ()
-        i, j = sorted((order.index(start), order.index(end)))
-        enclosed = set(order[i:j+1])
-        current = tuple(name for name in stack if name.lower() in enclosed)
-        if len(current) < 2 or (span is not None and span != current):
-            return ()
-        span = current
-    # 旧接口完全没有起止字段时，仅双层板沿用两铜层范围。
-    return span if span is not None else (stack if len(stack) == 2 else ())
-
-
-def _vias(client, job, step, drill, matrix, stack, *, issues=None):
-    path = f"-t layer -e {job}/{step}/{drill}"
-    raw = client.do_info_text(path + " -d FEATURES", units="inch")
-    if not raw.strip():
-        return []
-    tools = parse_tool_rows(client.do_info(path + " -d TOOL -o break_sr", units="mm"))
-    span = _drill_span(matrix, drill, stack)
-    vias = []
-    for kind, row in _rows(raw):
-        if kind != "P" or row[4] != "P":
-            raise ValueError("钻孔图元不支持或含负片孔")
-        shape, w, h = aperture(row[3])
-        if shape not in ("r", "oval") or (shape == "oval" and w == h):
-            raise ValueError(f"钻孔形状未确认 {row[3]}")
-        # FEATURES 长圆短边为刀径，长边决定孔长。同径圆刀与槽刀不能互证镀性。
-        diameter = min(w, h)
-        tool_shape = "slot" if shape == "oval" else "hole"
-        types = {t.type.lower() for t in tools if t.tool.shape == tool_shape and any(
-            size > 0 and abs(size - diameter * 1000) < 0.51
-            for size in (t.tool.finish_size_um, t.tool.drill_size_um))}
-        if types and types <= {"nplate", "nplated", "non-plated", "non_plated", "nonplated"}:
-            continue
-        if not types or not types <= {"plate", "plated", "via"}:
-            reason = f"{row[3]} 金属化属性缺失或同形同径刀具冲突"
-            if issues is None:
-                raise ValueError(reason)
-            issues.add(reason)
-            continue
-        if not span:
-            raise ValueError("钻孔起止层未确认")
-        x, y = _xy(row)
-        if shape == "r":
-            vias.append((x, y, diameter, span))
-        else:
-            dx, dy = (w - diameter) / 2, (h - diameter) / 2
-            axis = LineString([(x - dx, y - dy), (x + dx, y + dy)])
-            vias.append(SlotVia(rotate(axis, -_pad_angle(row), origin=(x, y)), diameter, span))
-    return vias
 
 
 @dataclass
@@ -140,11 +60,16 @@ class Inspection:
     spacing_limit_mm: Optional[float] = None
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _recheck_src: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def layer_stats(self, name):
         return self.stats.setdefault("layers", {}).setdefault(name, {"selected": name in self.selected})
 
-    def _build(self, name, client=None, tol=TOL):
+    def _budget(self, layer):
+        board = self.boards.get(layer)
+        return max(TOL, getattr(board, "arc_tol", TOL))
+
+    def _build(self, name, client=None, tol=TOL, raw_text=None):
         # 同次检查只读一次实时符号。临界复算从同一份原始轮廓重建，不复用粗算弦线。
         outlines = {}
 
@@ -162,7 +87,8 @@ class Inspection:
                 outlines[symbol] = symbol_outline(symbol, self._symbols[symbol], tol)
             return outlines[symbol]
 
-        return build_layer(name, self.raw[name], self.profile, name in self.negative, tol, outline=outline)
+        text = self.raw[name] if raw_text is None else raw_text
+        return build_layer(name, text, self.profile, name in self.negative, tol, outline=outline)
 
     def read(self, client, matrix_layers):
         job, step = self.job, self.step
@@ -187,7 +113,16 @@ class Inspection:
             self.errors.append(f"矩阵极性未取得（{exc}）")
         stack = tuple(m.name for m in matrix_layers if m.context == "board" and
                       m.layer_type in ("signal", "mixed", "power_ground") and not m.name.endswith("+++"))
+        drills = [m for m in matrix_layers if len(stack) >= 2 and m.context == "board" and m.layer_type == "drill"]
+        candidate_unselected = set()
+        for m in drills:
+            span = _drill_span(matrix, m.name, stack)
+            candidate_unselected.update(span if span else stack)
+        selected_set = set(self.selected)
+        pending_unselected = {}
         for name in stack:
+            if name not in selected_set and name not in candidate_unselected:
+                continue
             layer_stats = self.layer_stats(name)
             try:
                 sign = _column(matrix, name, "polarity")
@@ -195,35 +130,59 @@ class Inspection:
                     self.errors.append(f"{name} 极性未确认，暂按正片分析")
                 if sign == "negative":
                     self.negative.add(name)
-                query = f"-t layer -e {job}/{step}/{name} -d FEATURES"
-                if name not in self.raw:
+                if name in self.raw:
+                    text = self.raw.pop(name)
+                else:
+                    query = f"-t layer -e {job}/{step}/{name} -d FEATURES"
                     with timed(layer_stats, "features"):
-                        self.raw[name] = client.do_info_text(query, units="inch")
-                if self.raw[name] is None:
+                        text = client.do_info_text(query, units="inch")
+                if text is None:
                     self.network_uncertain = True
                     continue
-                with timed(layer_stats, "build"):
-                    board = self._build(name, client)
-                layer_stats["copper_features"] = len(board.features)
-                self.boards[name] = board
-                if board.copper.is_empty and name in self.selected:
-                    self.empty.append(name)
+                if name in selected_set:
+                    with timed(layer_stats, "build"):
+                        board = self._build(name, client, raw_text=text)
+                    layer_stats["copper_features"] = len(board.features)
+                    self.boards[name] = board
+                    if board.copper.is_empty:
+                        self.empty.append(name)
+                    else:
+                        self._recheck_src[name] = compress_feature_source(text)
+                else:
+                    pending_unselected[name] = text
             except _ERRORS as exc:
                 self.errors.append(f"{name} 铜面读取失败（{exc}）")
                 self.network_uncertain = True
-        vias = []
+                self.raw.pop(name, None)
+        vias, drill_failed = [], False
         with timed(self.stats, "vias"):
-            for m in matrix_layers:
-                if len(stack) < 2 or m.context != "board" or m.layer_type != "drill":
-                    continue
+            for m in drills:
                 issues = set()
                 try:
                     vias.extend(_vias(client, job, step, m.name, matrix, stack, issues=issues))
                 except _ERRORS as exc:
                     issues.add(str(exc))
                 if issues:
+                    drill_failed = True
                     self.network_uncertain = True
                     self.errors.append(f"{m.name} 跨层网络未确认（{'、'.join(sorted(issues))}）")
+        if pending_unselected:
+            reachable, via_hits = _reachable_copper(selected_set, vias)
+            for name, text in pending_unselected.items():
+                layer_stats = self.layer_stats(name)
+                if not (drill_failed or (name in reachable and (via_hits[name] >= 2 or ".net_name=" in text))):
+                    layer_stats["copper_features"] = 0
+                    layer_stats["build_ms"] = 0.0
+                    continue
+                try:
+                    with timed(layer_stats, "build"):
+                        board = self._build(name, client, tol=TOL * 10, raw_text=text)
+                    layer_stats["copper_features"] = len(board.features)
+                    self.boards[name] = board
+                except _ERRORS as exc:
+                    self.errors.append(f"{name} 铜面读取失败（{exc}）")
+                    self.network_uncertain = True
+            pending_unselected.clear()
         self.stats["via_count"] = len(vias)
         if not any(f.net for board in self.boards.values() for f in board.features):
             self.notes.append("无独立网络名基准，按实际铜岛、可确认的金属化孔和原生分类核对连接")
@@ -253,11 +212,19 @@ class Inspection:
 
     def _recheck(self, item, fine, location=None):
         """从原始图元缩小弦高预算重建铜面，在测量点附近寻找两侧最近边界。"""
-        if item.layer not in self.raw:
-            return None
-        if item.layer not in fine:
-            fine[item.layer] = self._build(item.layer, tol=TOL / 16)
-        copper = fine[item.layer].copper
+        raw_text = self.raw.get(item.layer)
+        if raw_text is None:
+            packed = self._recheck_src.get(item.layer)
+            if packed is None:
+                return None
+            raw_text = decompress_feature_source(packed)
+        if len(raw_text) > 8192:
+            window_text = filter_features_in_window(raw_text, item.x, item.y, max(item.value * 2.0, 0.5))
+            copper = self._build(item.layer, tol=TOL / 16, raw_text=window_text).copper
+        else:
+            if item.layer not in fine:
+                fine[item.layer] = self._build(item.layer, tol=TOL / 16, raw_text=raw_text)
+            copper = fine[item.layer].copper
         mid = Point(item.x, item.y)
         if copper.is_empty or copper.covers(mid):
             return None
@@ -265,7 +232,7 @@ class Inspection:
         mirror = Point(2 * mid.x - point.x, 2 * mid.y - point.y)
         boundary = copper.boundary
         opposite = nearest_points(mirror, boundary)[1]
-        if mirror.distance(opposite) > TOL * 6:
+        if mirror.distance(opposite) > self._budget(item.layer) * 6:
             return None
         gap = point.distance(opposite)
         if gap <= 2*TOL:
@@ -388,11 +355,12 @@ class Inspection:
             if item.kind == "same":
                 self.findings.append(replace(native, kind="review", note="原生异网与几何同网判定冲突"))
                 continue
-            if abs(item.value - native.value) > TOL * 3 or (
+            budget = self._budget(item.layer)
+            if abs(item.value - native.value) > budget * 3 or (
                     limit is not None and (item.value < limit) != (native.value < limit)):
                 precise = self._recheck(item, fine)
                 reason = f"原生 {native.value:.7f} mm，几何 {item.value:.7f} mm"
-                if precise is None or abs(precise-item.value) > TOL * 4:
+                if precise is None or abs(precise-item.value) > budget * 4:
                     self.findings[i] = replace(item, kind="review", note=reason+"，复算未确认")
                     continue
                 item = replace(item, value=precise, note=reason+f"，复算 {precise:.8f} mm")
@@ -406,10 +374,11 @@ class Inspection:
             if self.network_uncertain and f.kind == "spacing" and not f.index:
                 self.findings[i] = replace(f, kind="review", note="未确认跨层网络归属")
                 continue
-            if limit is not None and abs(f.value - limit) <= TOL * 4:
+            budget = self._budget(f.layer)
+            if limit is not None and abs(f.value - limit) <= budget * 4:
                 location = {}
                 precise = self._recheck(f, fine, location)
-                if precise is None or abs(precise-f.value) > TOL * 4 or (
+                if precise is None or abs(precise-f.value) > budget * 4 or (
                         1e-10 < abs(precise - limit) <= TOL / 4):
                     self.findings[i] = replace(f, kind="review", note=f.note+" 临界值需复核")
                     continue
@@ -417,6 +386,7 @@ class Inspection:
             if limit is not None and f.value < limit:
                 f = replace(f, kind="limit" if f.kind == "spacing" else "same_limit")
             self.findings[i] = f
+        self._recheck_src.clear()
 
     def result(self, labels, threshold, raw=""):
         try:
