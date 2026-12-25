@@ -14,6 +14,10 @@ from dataclasses import fields, is_dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .diagnostic_snapshot import (
+    capture_genesis_log_cursor, collect_environment_fingerprint, format_command_brief,
+    read_genesis_log_delta,
+)
 from .logging_utils import active_log_directory
 
 _TASK = ContextVar("diagnostic_task", default=None)
@@ -22,6 +26,9 @@ _REQUEST = re.compile(r"req_(\d+_[0-9a-f]{8})\.json")
 _MARK = "xytd_cam.rpc_trace request="
 _RUNNER = ContextVar("runner_trace", default=None)
 _FEATURE_LIMIT = 4096
+_MAX_COMMANDS = 120
+_MAX_EVENTS = 40
+_EVENT_MSG_LIMIT = 160
 
 
 def _feature_line(unit, line):
@@ -44,18 +51,28 @@ def stack_lines(exc, tb=None):
 
 class RunnerTrace(logging.Handler):
     def __init__(self):
-        super().__init__(logging.WARNING)
-        self.events = deque(maxlen=20)
-        self.commands = deque(maxlen=40)
+        super().__init__(logging.DEBUG)
+        self.events = deque(maxlen=_MAX_EVENTS)
+        self.commands = deque(maxlen=_MAX_COMMANDS)
         self.stack = []
         self.failed = False
         self.drl_feature = []
+        self.stage_snapshot = {}
+        self.machine = ""
 
     def emit(self, record):
         with suppress(Exception):
-            self.events.append(f"{record.levelname} {record.name}:{record.lineno} {record.funcName}")
-            if record.exc_info:
+            if record.exc_info and record.exc_info[1] is not None:
                 self.stack = stack_lines(record.exc_info[1], record.exc_info[2])
+            if record.levelno < logging.WARNING:
+                return
+            brief = ""
+            if not hasattr(record, "drl_feature"):
+                with suppress(Exception):
+                    first = (record.getMessage() or "").splitlines()[0].strip()
+                    if first:
+                        brief = f" | {first[:_EVENT_MSG_LIMIT]}"
+            self.events.append(f"{record.levelname} {record.name}:{record.lineno} {record.funcName}{brief}")
             if record.levelno >= logging.ERROR:
                 self.failed = True
                 if (not self.drl_feature and record.name == "xytd_cam.core.drl_verify"
@@ -65,12 +82,51 @@ class RunnerTrace(logging.Handler):
                                         _feature_line("mm", mm), _feature_line("inch", inch)]
 
 
+def note_stage(stage: str, **data) -> None:
+    """在 Runner 侧记录轻量工艺子阶段与统计快照（仅内存，失败时落盘）。"""
+    trace = _RUNNER.get()
+    if trace is None:
+        return
+    with suppress(Exception):
+        trace.stage_snapshot["stage"] = str(stage)[:64]
+        for key, value in data.items():
+            if not re.fullmatch(r"[a-z_][a-z_0-9]{0,40}", str(key)):
+                continue
+            if value is None or isinstance(value, (bool, int, float)):
+                trace.stage_snapshot[key] = value
+            elif isinstance(value, str):
+                trace.stage_snapshot[key] = value[:128]
+            elif isinstance(value, (list, tuple)):
+                trace.stage_snapshot[key] = [str(item)[:64] for item in value[:20]]
+            elif isinstance(value, dict):
+                trace.stage_snapshot[key] = {
+                    str(k)[:48]: (v if isinstance(v, (bool, int, float)) else str(v)[:64])
+                    for k, v in list(value.items())[:24]
+                }
+
+
+def note_machine(machine: str) -> None:
+    trace = _RUNNER.get()
+    if trace is not None and isinstance(machine, str):
+        trace.machine = machine.strip()[:64]
+
+
+def note_exception(exc: BaseException) -> None:
+    trace = _RUNNER.get()
+    if trace is not None and exc is not None:
+        with suppress(Exception):
+            trace.stack = stack_lines(exc, exc.__traceback__)
+
+
 @contextmanager
 def runner_trace(request):
     """临时执行器一次只处理一条请求。只在异常或失败时追加有界摘要。"""
     trace = RunnerTrace()
     match = _REQUEST.fullmatch(request.name)
     logger = logging.getLogger("xytd_cam")
+    cursor = None
+    with suppress(Exception):
+        cursor = capture_genesis_log_cursor()
     token = _RUNNER.set(trace)
     logger.addHandler(trace)
     try:
@@ -84,6 +140,13 @@ def runner_trace(request):
                 payload = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
                 if trace.drl_feature:
                     payload["drl_feature"] = trace.drl_feature
+                with suppress(Exception):
+                    payload["genesis_log"] = read_genesis_log_delta(cursor)
+                with suppress(Exception):
+                    snapshot = collect_environment_fingerprint(machine=trace.machine or None)
+                    if trace.stage_snapshot:
+                        snapshot["stage_snapshot"] = trace.stage_snapshot
+                    payload["snapshot"] = snapshot
                 logging.getLogger("xytd_cam.rpc_trace").info(
                     "request=%s %s", match[1], json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
                 )
@@ -93,14 +156,29 @@ def command_start():
     return time.perf_counter() if _RUNNER.get() is not None else None
 
 
-def command_end(start, kind, command, status):
+def command_end(start, kind, command, status, payload=""):
     if start is None:
         return
     with suppress(Exception):
         name = command if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", command) else "-"
         code = status if re.fullmatch(r"-?\d{1,10}", status) else "?"
         elapsed = (time.perf_counter() - start) * 1000
-        _RUNNER.get().commands.append(f"{kind} {name} status={code} {elapsed:.2f}ms")
+        brief = format_command_brief(name, payload) if isinstance(payload, str) else ""
+        _RUNNER.get().commands.append(f"{kind} {name}{brief} status={code} {elapsed:.2f}ms")
+
+
+def _clean_genesis_log(raw):
+    if not isinstance(raw, dict):
+        return None
+    lines = [s[:320] for s in raw.get("lines", [])[:200] if isinstance(s, str)]
+    highlights = [s[:320] for s in raw.get("error_highlights", [])[:8] if isinstance(s, str)]
+    return {
+        "mode": str(raw.get("mode", ""))[:32],
+        "version": str(raw.get("version", ""))[:80],
+        "note": str(raw.get("note", ""))[:120],
+        "lines": lines,
+        "error_highlights": highlights,
+    }
 
 
 def runner_details(call):
@@ -116,20 +194,29 @@ def runner_details(call):
         for day in (now, now - timedelta(days=1)):
             with suppress(OSError, ValueError, RecursionError):
                 with (directory / day.strftime("xytd_cam_%Y%m%d.log")).open("rb") as stream:
-                    stream.seek(max(0, stream.seek(0, 2) - 131072))
+                    stream.seek(max(0, stream.seek(0, 2) - 262144))
                     for line in reversed(stream.read().splitlines()):
                         prefix, _, body = line.partition(marker)
                         if len(prefix) == 23 and body:
                             data = json.loads(body)
                             if isinstance(data, dict):
-                                details = {k: [s[:180] for s in data.get(k, [])[:40] if isinstance(s, str)]
-                                           for k in ("stack", "commands", "events") if isinstance(data.get(k), list)}
+                                limits = {"stack": (32, 180), "commands": (_MAX_COMMANDS, 240),
+                                          "events": (_MAX_EVENTS, 260)}
+                                details = {
+                                    k: [s[:max_len] for s in data.get(k, [])[:max_n] if isinstance(s, str)]
+                                    for k, (max_n, max_len) in limits.items() if isinstance(data.get(k), list)
+                                }
                                 feature = data.get("drl_feature")
                                 if (call.get("tool") == "output_drl" and call.get("action") == "run"
                                         and isinstance(feature, list) and len(feature) == 3
                                         and all(isinstance(s, str) and len(s) <= _FEATURE_LIMIT + 64
                                                 and "\r" not in s and "\n" not in s for s in feature)):
                                     details["drl_feature"] = feature
+                                glog = _clean_genesis_log(data.get("genesis_log"))
+                                if glog is not None:
+                                    details["genesis_log"] = glog
+                                if isinstance(data.get("snapshot"), dict):
+                                    details["snapshot"] = data["snapshot"]
                                 return details
     return {}
 

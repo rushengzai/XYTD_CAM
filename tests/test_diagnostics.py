@@ -85,8 +85,10 @@ class DiagnosticTests(unittest.TestCase):
         diag.export_report(diag.load_report(report["id"]), path)
         with ZipFile(path) as archive:
             self.assertIsNone(archive.testzip())
-            self.assertEqual(set(archive.namelist()), {"故障摘要.txt", "运行环境.json", "操作记录.json",
-                                                     "异常堆栈.txt", "Genesis通信.log", "应用日志.log"})
+            self.assertEqual(set(archive.namelist()), {
+                "故障摘要.txt", "运行环境.json", "操作记录.json", "异常堆栈.txt",
+                "Genesis通信.log", "应用日志.log", "Genesis原生日志.log", "现场快照.json",
+            })
             contents = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
         for secret in ("secret_", "private_", "unrelated", "客户", str(self.root)):
             self.assertNotIn(secret, "".join(contents.values()))
@@ -125,7 +127,7 @@ class DiagnosticTests(unittest.TestCase):
         path = self.root / "drl.zip"
         diag.export_report(saved, path)
         with ZipFile(path) as archive:
-            self.assertEqual(len(archive.namelist()), 6)
+            self.assertEqual(len(archive.namelist()), 8)
             text = archive.read("应用日志.log").decode("utf-8")
         self.assertIn("f01_ FEATURES 第 49 行", text)
         self.assertIn("mm=" + mm.replace("private_job", "[隐藏]"), text)
@@ -320,3 +322,89 @@ class DiagnosticTests(unittest.TestCase):
         center._handle_escape(center._on_cancel)
         self.assertEqual(center.search.text(), "")
         self.assertTrue(center.isVisible())
+
+    def test_genesis_log_delta_hook_fingerprint_com_brief_and_legacy_compat(self):
+        from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_stage, runner_trace
+
+        groot = self.root / "genesis"
+        for rel, body in (
+            ("sys/hooks/ncd/config/machines/lt_excellon", b"machine_cfg=1\n"),
+            ("sys/hooks/ncd/set_table", b"#!/bin/csh\necho ok\n"),
+            ("sys/hooks/ncd/out_file", b"#!/bin/csh\necho out\n"),
+            ("AutoCAM.LT/ncd_set_table.LT.exe", b"MZ_SET"),
+        ):
+            target = groot / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+        glog_dir = self.root / "gtmp"
+        glog_dir.mkdir()
+        glog_file = glog_dir / "log-genflex186a1.9999.20261225.1430"
+        glog_file.write_text(
+            "GFX Version 03.05(187654)(05)\nOLD_LINE unrelated_old_job\n", encoding="utf-8",
+        )
+        transport = Mock()
+        transport.recv_line.side_effect = ["0", "", "0", "", "10004", ""]
+        client = GenesisClient(transport)
+        with patch.dict(os.environ, {"GENESIS_DIR": str(groot), "XYTD_GENESIS_LOG_DIR": str(glog_dir)}):
+            with runner_trace(Path("req_201_deadbeef.json")) as trace:
+                note_machine("lt_excellon")
+                note_stage("ncd_cre_drill", current_layer="f02", feature_counts={"pads": 12, "lines": 2, "texts": 1})
+                client.com("info", units="mm", args=" -t layer -e private_job/pnl/f02_ -d FEATURES -o break_sr")
+                client.com("ncd_set_machine", thickness=0, machine="lt_excellon", secret_note="secret_val")
+                client.com("ncd_cre_drill")
+                with glog_file.open("a", encoding="utf-8") as handle:
+                    handle.write("sed: Command not found\nERROR Status raised 10004 in C:/secret_dir/private_job\n")
+                try:
+                    raise RuntimeError("Genesis 命令 ncd_cre_drill 失败，状态码 10004：")
+                except RuntimeError as exc:
+                    note_exception(exc)
+                    logging.getLogger("xytd_cam.modules.output_drl").error("钻带导出失败：ncd_cre_drill 10004")
+                trace.failed = True
+        call = dict(tool="output_drl", action="run", request="201_deadbeef", gateway=0, ms=2486.0)
+        task = dict(tool="导出钻带", version="V3.29", module_version="V1.21", calls=[call],
+                    context=dict(job="private_job", step="pnl"))
+        report = diag.record(task, "导出失败", "Genesis 命令 ncd_cre_drill 失败，状态码 10004：")
+        saved = diag.load_report(report["id"])
+        preview = diag.detail_summary(saved)
+        self.assertIn("【诊断关键摘录】", preview)
+        self.assertIn("ncd_cre_drill", preview)
+        self.assertIn("sed: Command not found", preview)
+        self.assertIn("4/5 项就绪", preview)
+        self.assertNotIn("private_job", preview)
+        self.assertNotIn("secret_", preview)
+        out = self.root / "enhanced.zip"
+        diag.export_report(saved, out)
+        with ZipFile(out) as archive:
+            files = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+        self.assertEqual(len(files), 8)
+        self.assertIn("info[-t layer -d FEATURES -o break_sr units=mm]", files["Genesis通信.log"])
+        self.assertIn("ncd_set_machine[thickness=0,machine=lt_excellon]", files["Genesis通信.log"])
+        self.assertNotIn("secret_", "".join(files.values()))
+        self.assertNotIn("private_job", "".join(files.values()))
+        self.assertNotIn("unrelated_old_job", files["Genesis原生日志.log"])
+        self.assertIn("sed: Command not found", files["Genesis原生日志.log"])
+        self.assertIn("RuntimeError", files["异常堆栈.txt"])
+        self.assertIn("钻带导出失败", files["应用日志.log"])
+        snap = json.loads(files["现场快照.json"])
+        self.assertEqual(snap["stage_snapshot"]["stage"], "ncd_cre_drill")
+        self.assertEqual(snap["stage_snapshot"]["feature_counts"]["pads"], 12)
+        self.assertTrue(snap["drl_hooks"]["files"]["sys/hooks/ncd/set_table"]["exists"])
+        self.assertEqual(len(snap["drl_hooks"]["files"]["sys/hooks/ncd/set_table"]["sha256_12"]), 12)
+        self.assertFalse(snap["drl_hooks"]["files"]["AutoCAM.LT/ncd_out_file.LT.exe"]["exists"])
+        env = json.loads(files["运行环境.json"])
+        self.assertIn("03.05(187654)", env["Genesis 版本"])
+        # 旧记录兼容：缺少 genesis_log 与 snapshot 字段时预览仍自动高亮异常 COM，纯旧记录平滑回退
+        legacy = {k: v for k, v in saved.items() if k not in ("genesis_log", "snapshot")}
+        self.assertIn("ncd_cre_drill status=10004", diag.detail_summary(legacy))
+        plain_legacy = dict(legacy, commands=[])
+        self.assertEqual(diag.detail_summary(plain_legacy), diag.summary(plain_legacy))
+        legacy_zip = self.root / "legacy.zip"
+        diag.export_report(legacy, legacy_zip)
+        with ZipFile(legacy_zip) as archive:
+            self.assertEqual(len(archive.namelist()), 8)
+            self.assertIn("未采集到", archive.read("Genesis原生日志.log").decode("utf-8"))
+            self.assertEqual(json.loads(archive.read("现场快照.json").decode("utf-8")), {})
+        center = DiagnosticCenter()
+        self.addCleanup(center.close)
+        self.assertIn("【诊断关键摘录】", center.detail.toPlainText())
+        self.assertIn("sed: Command not found", center.detail.toPlainText())

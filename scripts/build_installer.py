@@ -93,7 +93,7 @@ modules = (
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = (
-    'diagnostics', 'diagnostic_trace',
+    'diagnostics', 'diagnostic_snapshot', 'diagnostic_trace',
     'makedwg_groups',
     'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_log',
     'genesis_transport',

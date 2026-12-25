@@ -1,0 +1,281 @@
+"""故障诊断用的 Genesis 增量日志截取、协议参数白名单与环境/Hook 指纹采集。"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .gateway_client import GENESIS_ROOTS, configured_genesis_dir
+from .genesis_log import _default_genesis_log_dirs, _genesis_log_prefix
+
+_SAFE_COM_KEYS = frozenset({
+    "machine", "units", "type", "thickness", "create_drill", "xscale", "yscale",
+    "angle", "mirror", "stage", "split", "version", "context", "polarity",
+    "display", "number", "mode", "operation", "chklist", "action", "format",
+})
+_SAFE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,40}$")
+_INFO_FLAG_RE = re.compile(r"-(t|d|o)\s+([A-Za-z0-9_+-]{1,32})")
+_INFO_UNITS_RE = re.compile(r"(?:^|,)units=(mm|inch)(?:,|$)", re.IGNORECASE)
+_GENESIS_LOG_PREFIXES = ("log-genflex", "log-genesis")
+_VERSION_RE = re.compile(r"(?:GFX|Genesis|GenFlex)[^\r\n]{0,40}\d+\.\d+[^\r\n]{0,40}", re.IGNORECASE)
+_ERROR_LINE_RE = re.compile(
+    r"(?:^|\b)(?:error|fail(?:ed|ure)?|status\s+raised|command\s+not\s+found|"
+    r"expression\s+syntax|syntax\s+error|license|drlopti|cannot|denied|"
+    r"invalid|missing|abort(?:ed)?|exception|10004|402003)(?:\b|$)",
+    re.IGNORECASE,
+)
+_LT_MACHINE = "lt_excellon"
+_LT_HOOK_FILES = (
+    "sys/hooks/ncd/set_table",
+    "sys/hooks/ncd/out_file",
+    "AutoCAM.LT/ncd_set_table.LT.exe",
+    "AutoCAM.LT/ncd_out_file.LT.exe",
+)
+
+
+@dataclass(frozen=True)
+class GenesisLogCursor:
+    started_at: float
+    dirs: Tuple[Path, ...]
+    path: Optional[Path]
+    size: int
+    mtime_ns: int
+    prefix: Optional[str]
+
+
+def format_command_brief(command: str, payload: str) -> str:
+    """只提取白名单协议字段，不记录工单、路径或任意自由文本。"""
+    if not command or not payload:
+        return ""
+    if command == "info":
+        parts = [f"-{flag} {val}" for flag, val in _INFO_FLAG_RE.findall(payload)]
+        units_match = _INFO_UNITS_RE.search(payload)
+        if units_match:
+            parts.append(f"units={units_match.group(1).lower()}")
+        return f"[{' '.join(parts[:6])}]" if parts else ""
+    if "," not in payload:
+        return ""
+    items: List[str] = []
+    for seg in payload.split(",")[1:]:
+        key, sep, val = seg.partition("=")
+        if not sep:
+            continue
+        k = key.strip().lower()
+        v = val.strip()
+        if k in _SAFE_COM_KEYS and _SAFE_VALUE_RE.fullmatch(v):
+            items.append(f"{k}={v}")
+            if len(items) >= 8:
+                break
+    return f"[{','.join(items)}]" if items else ""
+
+
+def _candidate_log_dirs() -> Tuple[Path, ...]:
+    seen = set()
+    dirs: List[Path] = []
+    genesis_tmp = (os.environ.get("GENESIS_TMP") or "").strip()
+    candidates: List[Path] = []
+    if genesis_tmp:
+        candidates.append(Path(genesis_tmp))
+    candidates.extend(_default_genesis_log_dirs())
+    for item in candidates:
+        key = os.path.normcase(os.path.normpath(str(item)))
+        if key not in seen:
+            seen.add(key)
+            dirs.append(item)
+    return tuple(dirs)
+
+
+def _scan_latest_log(dirs: Sequence[Path], *, prefix: Optional[str] = None) -> Optional[Tuple[Path, int, int, float]]:
+    best: Optional[Tuple[Path, int, int, float]] = None
+    for directory in dirs:
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not name.startswith(_GENESIS_LOG_PREFIXES):
+                        continue
+                    if prefix is not None and _genesis_log_prefix(name) != prefix:
+                        continue
+                    with suppress(OSError):
+                        if not entry.is_file():
+                            continue
+                        st = entry.stat()
+                        if best is None or st.st_mtime_ns > best[2]:
+                            best = (Path(entry.path), st.st_size, st.st_mtime_ns, st.st_mtime)
+        except OSError:
+            continue
+    return best
+
+
+def capture_genesis_log_cursor() -> GenesisLogCursor:
+    """请求开始前仅 stat 最新日志文件，零正文读取开销。"""
+    started_at = time.time()
+    dirs = _candidate_log_dirs()
+    latest = _scan_latest_log(dirs)
+    if latest is None:
+        return GenesisLogCursor(started_at, dirs, None, 0, 0, None)
+    path, size, mtime_ns, _ = latest
+    return GenesisLogCursor(started_at, dirs, path, size, mtime_ns, _genesis_log_prefix(path.name))
+
+
+def _decode_bytes(data: bytes) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("gb18030", errors="replace")
+
+
+def _extract_genesis_version(path: Optional[Path]) -> str:
+    if path is None:
+        return ""
+    with suppress(OSError):
+        with path.open("rb") as handle:
+            head = _decode_bytes(handle.read(512))
+        for line in head.splitlines()[:8]:
+            match = _VERSION_RE.search(line.strip())
+            if match:
+                return match.group(0).strip()[:80]
+    return ""
+
+
+def _read_slice(path: Path, offset: int, limit: int) -> Tuple[str, bool]:
+    size = path.stat().st_size
+    if size <= offset:
+        return "", False
+    delta = size - offset
+    truncated = delta > limit
+    start = size - limit if truncated else offset
+    with path.open("rb") as handle:
+        handle.seek(max(0, start))
+        raw = handle.read(limit)
+    return _decode_bytes(raw), truncated
+
+
+def _select_lines(text: str, max_lines: int) -> Tuple[List[str], List[str]]:
+    raw_lines = [line.rstrip("\r")[:320] for line in text.splitlines() if line.strip()]
+    highlights: List[str] = []
+    for line in raw_lines:
+        if _ERROR_LINE_RE.search(line):
+            highlights.append(line)
+    if len(raw_lines) <= max_lines:
+        selected = raw_lines
+    else:
+        tail = raw_lines[-max_lines:]
+        tail_set = set(tail)
+        extra = [line for line in highlights if line not in tail_set][:16]
+        selected = extra + tail[-(max_lines - len(extra)):] if extra else tail
+    return selected, highlights[-8:]
+
+
+def read_genesis_log_delta(
+    cursor: Optional[GenesisLogCursor], *, max_bytes: int = 16384, max_lines: int = 200,
+) -> Dict[str, Any]:
+    """仅在失败时调用：增量截取本次请求期间的 Genesis 日志。"""
+    if cursor is None:
+        return {"mode": "unavailable", "version": "", "note": "未记录日志游标", "lines": [], "error_highlights": []}
+    target = cursor.path
+    mode = "no_delta"
+    text = ""
+    truncated = False
+    version = ""
+    with suppress(OSError):
+        if target is not None and target.is_file():
+            st = target.stat()
+            if st.st_size > cursor.size:
+                text, truncated = _read_slice(target, cursor.size, max_bytes)
+                mode = "delta"
+                version = _extract_genesis_version(target)
+        if not text:
+            latest = _scan_latest_log(cursor.dirs, prefix=cursor.prefix) or _scan_latest_log(cursor.dirs)
+            if latest is None:
+                return {"mode": "unavailable", "version": "", "note": "未定位到活跃 Genesis 日志文件",
+                        "lines": [], "error_highlights": []}
+            lpath, lsize, _, lmtime = latest
+            version = version or _extract_genesis_version(lpath)
+            if lmtime >= cursor.started_at - 1.0 and lsize > 0:
+                if target is not None and lpath == target and lsize > cursor.size:
+                    text, truncated = _read_slice(lpath, cursor.size, max_bytes)
+                    mode = "delta"
+                elif target is None or lpath != target or lsize < cursor.size:
+                    text, truncated = _read_slice(lpath, max(0, lsize - min(8192, max_bytes)), min(8192, max_bytes))
+                    mode = "tail_fallback"
+    if not text:
+        note = "本次请求期间活跃 Genesis 日志无新增内容" if version or target else "未定位到活跃 Genesis 日志文件"
+        return {"mode": mode if (version or target) else "unavailable", "version": version,
+                "note": note, "lines": [], "error_highlights": []}
+    lines, highlights = _select_lines(text, max_lines)
+    note = ("本次请求增量截取（已截尾）" if truncated else "本次请求增量截取") if mode == "delta" else "日志切换回退尾部截取"
+    return {"mode": mode, "version": version, "note": note, "lines": lines, "error_highlights": highlights}
+
+
+def _resolve_genesis_root_safe() -> Tuple[Optional[Path], str]:
+    directory = os.getenv("GENESIS_DIR", "").strip()
+    if not directory:
+        edir = os.getenv("GENESIS_EDIR", "").strip()
+        if edir:
+            prog = Path(edir)
+            if prog.is_absolute():
+                return prog.parent, "GENESIS_EDIR"
+        directory = configured_genesis_dir()
+        if directory:
+            root = Path(directory)
+            return (root, "install_config") if root.is_absolute() else (None, "invalid_config")
+    else:
+        root = Path(directory)
+        return (root, "GENESIS_DIR") if root.is_absolute() else (None, "invalid_env")
+    roots = [root for root in GENESIS_ROOTS if (root / "sys").is_dir()]
+    if len(roots) == 1:
+        return roots[0], "standard_root"
+    return None, "unresolved"
+
+
+def _file_fingerprint(path: Path) -> Dict[str, Any]:
+    try:
+        if not path.is_file():
+            return {"exists": False, "issue": "未找到文件"}
+        st = path.stat()
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                digest.update(chunk)
+        mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        return {"exists": True, "size": st.st_size, "sha256_12": digest.hexdigest()[:12], "mtime": mtime}
+    except OSError as exc:
+        return {"exists": False, "issue": type(exc).__name__}
+
+
+def collect_environment_fingerprint(machine: Optional[str] = None) -> Dict[str, Any]:
+    """仅失败时调用：采集脱敏的 Genesis 环境状态与机台 Hook 文件哈希指纹。"""
+    root, source = _resolve_genesis_root_safe()
+    log_dirs = _candidate_log_dirs()
+    readable_log_dirs = sum(1 for item in log_dirs if item.is_dir() and os.access(item, os.R_OK))
+    genesis_env: Dict[str, Any] = {
+        "genesis_dir_set": bool((os.getenv("GENESIS_DIR") or "").strip()),
+        "genesis_edir_set": bool((os.getenv("GENESIS_EDIR") or "").strip()),
+        "genesis_tmp_set": bool((os.getenv("GENESIS_TMP") or "").strip()),
+        "log_dir_override": bool((os.getenv("XYTD_GENESIS_LOG_DIR") or "").strip()),
+        "root_resolved": root is not None,
+        "root_source": source,
+        "root_label": root.name if root is not None else "",
+        "readable_log_dirs": readable_log_dirs,
+        "tools_in_path": {tool: bool(shutil.which(tool)) for tool in ("sed", "csh", "sh")},
+    }
+    result: Dict[str, Any] = {"genesis_env": genesis_env}
+    clean_machine = (machine or "").strip()
+    if clean_machine and root is not None and _SAFE_VALUE_RE.fullmatch(clean_machine):
+        targets = [f"sys/hooks/ncd/config/machines/{clean_machine}"]
+        if clean_machine == _LT_MACHINE:
+            targets.extend(_LT_HOOK_FILES)
+        result["drl_hooks"] = {
+            "machine": clean_machine,
+            "files": {rel: _file_fingerprint(root / rel) for rel in targets},
+        }
+    return result

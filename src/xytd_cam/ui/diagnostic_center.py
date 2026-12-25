@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
     QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.core.diagnostics import history, load_report, summary
+from xytd_cam.core.diagnostics import detail_summary, history, load_report
 from .base_dialog import BaseToolDialog, StatusBanner, _HeaderCard, resolve_log_dir
 from .diagnostic_actions import export_feedback
 from .export_widgets import open_in_explorer
@@ -270,7 +270,7 @@ class DiagnosticCenter(BaseToolDialog):
         if item:
             try:
                 report = load_report(item.data(Qt.UserRole))
-                self.detail.setPlainText(summary(report))
+                self.detail.setPlainText(detail_summary(report))
                 self.selected = report
             except Exception:
                 self.detail.setPlainText("当前记录无法读取，请刷新或查看应用日志。")

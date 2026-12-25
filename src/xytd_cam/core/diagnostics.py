@@ -112,7 +112,7 @@ def _save(report):
                     fingerprint, report["repeats"], body))
 
 
-def _environment(task):
+def _environment(task, snapshot=None, genesis_log=None):
     version = sys.getwindowsversion() if hasattr(sys, "getwindowsversion") else None
     calls = task.get("calls", [])
     gateway = calls[-1].get("gateway") if calls else None
@@ -121,7 +121,7 @@ def _environment(task):
         connection = "Gateway 调用成功"
     elif getattr(task.get("exc"), "code", None) == "no_session":
         connection = "无活动会话"
-    return {
+    env = {
         "系统": f"Windows {version.major}.{version.minor}.{version.build}" if version else sys.platform,
         "系统位数": 64 if sys.maxsize > 2**32 or os.getenv("PROCESSOR_ARCHITEW6432") else 32,
         "进程位数": 64 if sys.maxsize > 2**32 else 32,
@@ -132,6 +132,16 @@ def _environment(task):
         "工作台版本": task.get("version", "未知"),
         "工具版本": task.get("module_version", "未知"),
     }
+    if isinstance(genesis_log, dict) and genesis_log.get("version"):
+        env["Genesis 版本"] = genesis_log["version"]
+    genv = snapshot.get("genesis_env") if isinstance(snapshot, dict) else None
+    if isinstance(genv, dict):
+        label = f"已解析（{genv.get('root_label') or genv.get('root_source')}）" if genv.get("root_resolved") else "未定位"
+        env["Genesis 根目录状态"] = label
+        env["可读日志目录数"] = genv.get("readable_log_dirs", 0)
+        if isinstance(genv.get("tools_in_path"), dict):
+            env["关键工具可见性"] = genv["tools_in_path"]
+    return env
 
 
 def record(task, title, message, exc=None, *, critical=False, tb=None):
@@ -153,6 +163,8 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
         events = []
         commands = []
         feature = []
+        genesis_log = None
+        snapshot = {}
         for call in task.get("calls", [])[-8:]:
             data = runner_details(call)
             key = call.get("request", "未发送")
@@ -166,17 +178,26 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
             commands.extend(f"{key} {s}" for s in data.get("commands", []))
             if data.get("stack"):
                 stack.extend([f"Runner {key}", *data["stack"]])
+            if isinstance(data.get("genesis_log"), dict):
+                genesis_log = data["genesis_log"]
+            if isinstance(data.get("snapshot"), dict):
+                snapshot.update(data["snapshot"])
         code = getattr(exc, "code", "") if exc else ""
         category = "严重故障" if critical or uncertain else "执行错误"
         events.append(f"Dock {category} {title} {code}")
         report = dict(tool=task["tool"], version=task.get("version"), title=title, category=category,
-                      message=message, context=task.get("context", {}), environment=_environment(task),
+                      message=message, context=task.get("context", {}),
+                      environment=_environment(task, snapshot, genesis_log),
                       stack=stack, calls=calls, events=events, commands=commands, recent=recent_actions(),
                       exception=type(exc).__name__ if exc else "", code=code,
                       result="结果未确认，请先核对 Genesis 现场和输出文件，勿重复执行" if uncertain
                       else "执行失败，写入和清理状态见错误详情，未说明的部分未知")
         if feature:
             report["drl_feature"] = feature
+        if genesis_log is not None:
+            report["genesis_log"] = genesis_log
+        if snapshot:
+            report["snapshot"] = snapshot
         try:
             _save(report)
             report["saved"] = True
@@ -207,9 +228,63 @@ def summary(report):
     ))
 
 
+def _format_genesis_log(glog):
+    if not isinstance(glog, dict):
+        return "未采集到本次请求的 Genesis 原生日志（旧记录或未触发执行器采集）"
+    header = [f"# 模式: {glog.get('mode') or '未知'}"]
+    if glog.get("version"):
+        header.append(f"# Genesis 版本: {glog['version']}")
+    if glog.get("note"):
+        header.append(f"# 说明: {glog['note']}")
+    lines = glog.get("lines") or []
+    if not lines:
+        return "\n".join(header)
+    return "\n".join([*header, "", *lines])
+
+
+def detail_summary(report):
+    """故障诊断中心详情预览：在原有摘要下补充脱敏后的诊断关键摘录，兼容旧记录。"""
+    base = summary(report)
+    safe = _redacted(report)
+    extras = []
+    snapshot = safe.get("snapshot") if isinstance(safe.get("snapshot"), dict) else {}
+    stage_snap = snapshot.get("stage_snapshot") if isinstance(snapshot.get("stage_snapshot"), dict) else {}
+    if stage_snap.get("stage"):
+        extras.append(f"失败阶段    {stage_snap['stage']}")
+    failed_coms = [cmd for cmd in safe.get("commands", []) if "status=" in cmd and "status=0 " not in cmd]
+    if failed_coms:
+        extras.append(f"异常 COM    {failed_coms[-1]}")
+    hooks = snapshot.get("drl_hooks") if isinstance(snapshot.get("drl_hooks"), dict) else {}
+    hook_files = hooks.get("files") if isinstance(hooks.get("files"), dict) else {}
+    if hook_files:
+        present = sum(1 for item in hook_files.values() if isinstance(item, dict) and item.get("exists"))
+        missing = [name for name, item in hook_files.items() if isinstance(item, dict) and not item.get("exists")]
+        brief = f"{hooks.get('machine', '')}  {present}/{len(hook_files)} 项就绪"
+        if missing:
+            brief += "（缺失：" + "、".join(missing) + "）"
+        extras.append(f"机台 Hook   {brief}")
+    genv = snapshot.get("genesis_env") if isinstance(snapshot.get("genesis_env"), dict) else {}
+    tools = genv.get("tools_in_path") if isinstance(genv.get("tools_in_path"), dict) else {}
+    if tools:
+        status = "  ".join(f"{k}={'可用' if v else '缺失'}" for k, v in tools.items())
+        extras.append(f"运行依赖    {status}")
+    glog = safe.get("genesis_log") if isinstance(safe.get("genesis_log"), dict) else None
+    if glog is not None:
+        note = glog.get("note") or glog.get("mode") or "已检查"
+        ver = f"（{glog['version']}）" if glog.get("version") else ""
+        extras.append(f"原生日志    {note}{ver}")
+        highlights = glog.get("error_highlights") or []
+        if highlights:
+            extras.append("关键报错行：")
+            extras.extend(f"  {line}" for line in highlights[:5])
+    if not extras:
+        return base
+    return base + "\n\n【诊断关键摘录】\n" + "\n".join(extras)
+
+
 def _redacted(report):
-    secrets = [os.environ.get("USERNAME"), report["context"].get("job")]
-    secrets.extend(c.get("parameters", {}).get("job") for c in report["calls"])
+    secrets = [os.environ.get("USERNAME"), report.get("context", {}).get("job")]
+    secrets.extend(c.get("parameters", {}).get("job") for c in report.get("calls", []))
     names = sorted({s for s in secrets if isinstance(s, str) and s}, key=len, reverse=True)
 
     def clean(value):
@@ -219,7 +294,10 @@ def _redacted(report):
             return [clean(v) for v in value]
         if not isinstance(value, str):
             return value
-        value = re.sub(r"(?i)(?:[a-z]:[\\/]|\\\\|//|/Users/|/home/)[^\r\n，；。]*", "[路径]", value)
+        value = re.sub(
+            r"(?i)(?:[a-z]:[\\/]|\\\\|//|/Users/|/home/|/tmp/|/var/|/opt/)[^\r\n，；。\"']*",
+            "[路径]", value,
+        )
         for name in names:
             pattern = re.escape(name) if len(name) >= 3 else rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])"
             value = re.sub(pattern, "[隐藏]", value, flags=re.I)
@@ -231,9 +309,10 @@ def _redacted(report):
 
 
 def export_report(report, path):
-    """固定六个文本条目，不遍历目录，不包含日志原文、客户文件或进程环境。"""
+    """固定八个文本条目，不遍历目录，不包含整天日志、客户文件或进程环境。"""
     safe = _redacted(report)
     operations = {k: safe[k] for k in ("context", "calls", "recent")}
+    snapshot = safe.get("snapshot") if isinstance(safe.get("snapshot"), dict) else {}
     content = {
         "故障摘要.txt": summary(safe),
         "运行环境.json": json.dumps(safe["environment"], ensure_ascii=False, indent=2),
@@ -241,6 +320,8 @@ def export_report(report, path):
         "异常堆栈.txt": "\n".join(safe["stack"]) or "未捕获异常堆栈",
         "Genesis通信.log": "\n".join(safe["commands"]) or "未获取到本次请求的命令记录",
         "应用日志.log": "\n".join([*safe["events"], *safe.get("drl_feature", [])]),
+        "Genesis原生日志.log": _format_genesis_log(safe.get("genesis_log")),
+        "现场快照.json": json.dumps(snapshot, ensure_ascii=False, indent=2),
     }
     path = Path(path)
     with path.open("xb") as stream:

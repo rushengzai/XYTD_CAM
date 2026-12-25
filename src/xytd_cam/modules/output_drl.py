@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_stage
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import (
@@ -211,6 +212,7 @@ class OutputDrlService(ExportService):
             self._client.checked_com("matrix_layer_type", layer=temp, type="drill", matrix="matrix", job=job)
             self._client.checked_com("flatten_layer", target_layer=temp, source_layer=layer)
             self._work_layer(temp)
+            note_stage("read_features", current_layer=layer)
             if self._deployment is None:
                 try:
                     query = f"-t layer -e {job}/{step}/{temp}"
@@ -225,22 +227,36 @@ class OutputDrlService(ExportService):
                             source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
                         if has_text:
                             font = read_drill_font()
+                    note_stage(
+                        "nc_setup",
+                        current_layer=layer,
+                        feature_counts={
+                            "pads": features.count("\n#P ") + (1 if features.startswith("#P ") else 0),
+                            "lines": features.count("\n#L ") + (1 if features.startswith("#L ") else 0),
+                            "texts": features.count("\n#T ") + (1 if features.startswith("#T ") else 0),
+                        },
+                    )
                 except OSError as exc:
                     raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
             self._client.checked_com("ncset_cur", ncset="", layer=temp, step=step, job=job)
             self._client.checked_com("ncset_cur", ncset=temp, layer=temp, step=step, job=job)
             if self._deployment is None:
                 self._confirm_nc(job, step, temp)
+            note_stage("ncd_set_machine", current_layer=layer)
             self._client.checked_com("ncd_set_machine", thickness=0, machine=request.machine.strip())
             self._client.checked_com("ncset_units", units="mm")
+            note_stage("ncd_auto_all", current_layer=layer)
             self._client.checked_com("ncd_auto_all", create_drill="no")
+            note_stage("ncd_register", current_layer=layer)
             self._client.checked_com(
                 "ncd_register", xscale=format_drill_scale(request.x_scale), yorigin=0, yoff=0, yscale_o=0,
                 xorigin=0, xoff=0, yscale=format_drill_scale(request.y_scale), version=1,
                 mirror="yes" if request.mirror else "no", angle=request.angle, xscale_o=0,
             )
+            note_stage("ncd_cre_drill", current_layer=layer)
             self._client.checked_com("ncd_cre_drill")
             _check_export_slot(path)
+            note_stage("ncd_ncf_export", current_layer=layer)
             self._client.checked_com("ncd_ncf_export", stage=1, name=path.name, dir=path.parent.as_posix(), split=1)
             if self._deployment is None:
                 self._confirm_nc(job, step, temp)
@@ -333,6 +349,8 @@ class OutputDrlService(ExportService):
         if any(f"{name}_" in names for name in names):
             return OutputDrlResult(False, message="所选图层与临时钻孔层名冲突。")
         machine = request.machine.strip()
+        note_machine(machine)
+        note_stage("init", step=step, layers_count=len(request.layers), angle=request.angle, mirror=request.mirror)
         values = (job, step, machine, *request.layers)
         if any(any(char in value for char in ",=\r\n\0") for value in values):
             return OutputDrlResult(False, message="工单、Step、机台或图层名包含无效的 Genesis 命令分隔符。")
@@ -373,26 +391,33 @@ class OutputDrlService(ExportService):
                 drilling = set(drill_layers(matrix))
                 layers = tuple(name for name in request.layers if name in drilling)
                 clean_steps, sync_steps = _plan_drill_steps(client, job, steps, step, bool(layers), dedup_notes)
+                note_stage("plan", clean_steps=list(clean_steps), sync_steps=list(sync_steps), layer_types=layer_types)
                 registration = None
                 if self._deployment is None:
                     try:
                         registration = self._registration(job, step, request)
+                        note_stage("registration", profile_bounds=[str(v) for v in registration.profile_bounds])
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
                     # 同步前的从属展开可能过期，此时只用同步后的展平证据核验。
                     if not sync_steps:
+                        note_stage("preflight")
                         self._preflight_layers(job, step, request)
+                note_stage("dedup")
                 dedup_started, dedup_error = self._dedup_before_output(
                     job, steps, layer_types, clean_steps, layers, dedup_notes,
                 )
                 if dedup_error:
                     raise RuntimeError(dedup_error)
+                note_stage("sync")
                 client.sync_dependent_steps(job, step, dependent_steps=sync_steps)
                 client.open_step(job, step)
+                note_stage("export_layers")
                 digests = self._export_layers(job, step, export_dir, filenames, request, errors, layer_types,
                                               registration)
             # command_scope 退出时才报告 VON 恢复结果。收尾不完整时绝不发布。
             if not errors:
+                note_stage("deliver")
                 _check_manifest(export_dir, filenames)
                 batch = tuple((export_dir / path.name, path) for path in targets)
                 if expected_digest is not None and any(digests[path] != expected_digest for path, _ in batch):
@@ -411,6 +436,7 @@ class OutputDrlService(ExportService):
                     output_dir = base.as_posix()
                     sorted_paths = tuple(path.as_posix() for path in targets)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
+            note_exception(exc)
             logger.debug("钻带导出异常", exc_info=True)
             failure = f"钻带导出失败（机台 {machine}）：{exc}"
             if "ncd_set_machine" in failure and "402003" in failure:

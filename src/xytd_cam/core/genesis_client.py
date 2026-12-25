@@ -115,7 +115,7 @@ class GenesisClient(_GenesisEditor):
             for _ in range(reply_lines):
                 replies.append(self._transport.recv_line())
         except Exception as exc:
-            command_end(diagnostic_start, kind, command, replies[0] if replies else "")
+            command_end(diagnostic_start, kind, command, replies[0] if replies else "", payload)
             status = f"（状态码 {replies[0]}）" if replies else ""
             message = f"Genesis 命令 {command or kind} 通信失败{status}：{exc}"
             if not isinstance(exc, UnicodeEncodeError):
@@ -124,7 +124,7 @@ class GenesisClient(_GenesisEditor):
                 timing.finish(start, command or kind, payload, reply_lines, True)
             logger.exception("%s 通信失败%s", f"{kind} {payload}" if command else kind, status)
             raise GenesisCommunicationError(message) from exc
-        command_end(diagnostic_start, kind, command, replies[0] if replies else "")
+        command_end(diagnostic_start, kind, command, replies[0] if replies else "", payload)
         if timing is not None:
             timing.finish(start, command or kind, payload, reply_lines, bool(replies and replies[0] != "0"))
         return tuple(replies)
