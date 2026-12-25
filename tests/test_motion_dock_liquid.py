@@ -396,51 +396,47 @@ class DockAndLiquidMotionTests(unittest.TestCase):
     def _mouse_ev(kind: QEvent.Type, local: QPointF, global_pt: QPointF, buttons=Qt.NoButton) -> QMouseEvent:
         return QMouseEvent(kind, local, global_pt, Qt.LeftButton, buttons, Qt.NoModifier)
 
-    def test_drag_release_magnetic_snap_visible_vs_hidden_and_interrupt(self) -> None:
+    def test_drag_release_free_placement_and_ball_hover_opacity_motion(self) -> None:
+        from xytd_cam.ui.dock_ball import HOVER_OPACITY, IDLE_OPACITY
+
         screen = _FakeScreen("DISPLAY1", QRect(0, 0, 1920, 1080))
         with mock.patch.object(QApplication, "screens", return_value=[screen]), \
              mock.patch.object(QApplication, "primaryScreen", return_value=screen), \
              mock.patch.object(QApplication, "screenAt", return_value=screen):
-            # 1. 未显示态松手：必须立即同步 setGeometry 到位，不启动磁吸动画
-            hidden_dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
-            hidden_dock._drag_offset = QPoint(10, 10)
-            hidden_dock.move(260, 120)
-            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
-                hidden_dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(270, 130)))
-            self.assertEqual(hidden_dock._dock_side, "left")
-            self.assertEqual(hidden_dock.x(), 10)
-            self.assertTrue(hidden_dock._snap_anim is None or hidden_dock._snap_anim.state() != QPropertyAnimation.Running)
-
-            # 2. 可见态且非减动效松手：触发 OutQuint 磁吸动画，中途可被再次按下拖拽打断
+            # 1. 主窗口拖动释放后自由停放（不磁吸回左/右边缘），越界则钳位回屏幕内
             dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
             dock.show()
             self._app.processEvents()
             dock._drag_offset = QPoint(10, 10)
-            dock.move(340, 120)
-            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
-                dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(350, 130)))
-                self.assertIsNotNone(dock._snap_anim)
-                self.assertEqual(dock._snap_anim.state(), QPropertyAnimation.Running)
-                self.assertEqual(dock._snap_anim.duration(), MOTION.panel)
-                self.assertEqual(dock._snap_anim.easingCurve().type(), QEasingCurve.OutQuint)
-                self.assertEqual(dock._snap_anim.endValue().x(), 10)
+            dock.move(420, 140)
+            dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(430, 150)))
+            self.assertEqual((dock.x(), dock.y()), (420, 140))
 
-                bar_pt = dock.drag_bar.geometry().center()
-                dock.mousePressEvent(self._mouse_ev(QEvent.MouseButtonPress, QPointF(bar_pt), QPointF(dock.mapToGlobal(bar_pt)), Qt.LeftButton))
-                self.assertEqual(dock._snap_anim.state(), QPropertyAnimation.Stopped)
-
-                dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(bar_pt), QPointF(dock.mapToGlobal(bar_pt))))
-                QTest.qWait(MOTION.panel + 80)
-                self.assertEqual(dock._snap_anim.state(), QPropertyAnimation.Stopped)
-                self.assertEqual(dock.x(), 10)
-
-            # 3. 减动效开启时：即便可见也立即同步到位
             dock._drag_offset = QPoint(10, 10)
-            dock.move(320, 120)
+            dock.move(-80, -40)
+            dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(-70, -30)))
+            self.assertEqual((dock.x(), dock.y()), (0, 0))
+
+            # 2. 悬浮球在非减动效下悬停触发 micro 透明度过渡，减动效开启时直达目标透明度
+            dock._set_collapsed(True)
+            ball = dock.floating_ball
+            self._app.processEvents()
+            with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=False):
+                QApplication.sendEvent(ball, QEvent(QEvent.Enter))
+                self.assertIsNotNone(ball._opacity_anim)
+                self.assertEqual(ball._opacity_anim.duration(), MOTION.micro)
+                QTest.qWait(MOTION.micro + 60)
+                self.assertAlmostEqual(ball.windowOpacity(), HOVER_OPACITY, places=2)
+
+                QApplication.sendEvent(ball, QEvent(QEvent.Leave))
+                QTest.qWait(MOTION.micro + 60)
+                self.assertAlmostEqual(ball.windowOpacity(), IDLE_OPACITY, places=2)
+
             with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):
-                dock.mouseReleaseEvent(self._mouse_ev(QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(330, 130)))
-            self.assertEqual(dock._snap_anim.state(), QPropertyAnimation.Stopped)
-            self.assertEqual(dock.x(), 10)
+                QApplication.sendEvent(ball, QEvent(QEvent.Enter))
+                self.assertAlmostEqual(ball.windowOpacity(), HOVER_OPACITY, places=2)
+                QApplication.sendEvent(ball, QEvent(QEvent.Leave))
+                self.assertAlmostEqual(ball.windowOpacity(), IDLE_OPACITY, places=2)
 
     def test_liquid_config_default_duration_and_shared_reduced_motion(self) -> None:
         self.assertEqual(LiquidRevealConfig().duration_ms, MOTION.expressive)

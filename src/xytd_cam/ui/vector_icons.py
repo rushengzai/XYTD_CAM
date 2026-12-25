@@ -185,6 +185,13 @@ def _cached_vector_pixmap(
         painter.setBrush(qcolor)
         for dx, dy in ((5.4, 6.2), (8.0, 4.9), (10.7, 6.4), (5.7, 9.4)):
             painter.drawEllipse(QPointF(dx, dy), 1.0, 1.0)
+    elif name == "floating_ball":
+        # 收起为悬浮球图标：清晰外圆环 + 居中实心圆点
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QRectF(2.6, 2.6, 10.8, 10.8))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(qcolor)
+        painter.drawEllipse(QPointF(8.0, 8.0), 2.3, 2.3)
     elif name == "more":
         painter.setPen(Qt.NoPen)
         painter.setBrush(qcolor)

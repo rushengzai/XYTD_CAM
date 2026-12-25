@@ -32,12 +32,13 @@ from .contracts import (
     FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
 )
 from .diagnostic_actions import new_task
+from .dock_ball import _FloatingBallWidget
 from .dock_controls import (
     _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _LoadingSpinnerLabel, _StatusDot, _ToolCardButton,
 )
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
-from .dock_status import _COLLAPSED_HEIGHT, _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context
+from .dock_status import _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context
 from .liquid_theme import (
     LiquidThemeController, get_theme_manager,
     load_dock_prefs as _load_dock_prefs, save_dock_prefs as _save_dock_prefs,
@@ -78,7 +79,7 @@ _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
 
 
 class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
-    """无边框贴边侧栏主窗口，支持折叠、左右贴边吸附、搜索与非模态多窗体调度。"""
+    """无边框始终置顶工作台主窗口，支持自由拖动停放、半透明悬浮球收展、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
     launch_finished = pyqtSignal(object)
@@ -94,10 +95,14 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         raw_group_order = getattr(service, "list_groups", None)
         self._group_order: Tuple[str, ...] = tuple(raw_group_order()) if callable(raw_group_order) else ()
         self._collapsed = False
+        self._prev_quit_on_last_window_closed: Optional[bool] = None
+        self._in_run_loop = False
         prefs = {} if preview_mode else _load_dock_prefs()
         raw_side, raw_screen = prefs.get("dock_side"), prefs.get("dock_screen")
-        self._dock_side = raw_side if raw_side in ("left", "right") else "right"
+        self._legacy_side = raw_side if raw_side in ("left", "right") else "right"
         self._dock_screen: Optional[str] = raw_screen.strip() or None if isinstance(raw_screen, str) else None
+        self._dock_pos: Optional[QPoint] = self._parse_point(prefs.get("dock_pos"))
+        self._ball_pos: Optional[QPoint] = self._parse_point(prefs.get("ball_pos"))
         self._geometry_initialized, self._pinned = False, True
         self._loading_tools: Set[str] = set()
         self._launch_tasks, self._open_windows, self._tool_buttons = {}, {}, {}
@@ -112,7 +117,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._feedback_timer.timeout.connect(self._hide_feedback)
         self._raw_status_text = "检测连接中…"
         self._drag_offset: Optional[QPoint] = None
-        self._snap_anim: Optional[QPropertyAnimation] = None
         self._group_sections: "OrderedDict[str, Dict[str, object]]" = OrderedDict()
         raw_folded = prefs.get("group_collapsed")
         self._group_collapsed: Dict[str, bool] = (
@@ -136,6 +140,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self.tool_ready.connect(self._on_tool_ready)
 
         self._build_ui()
+        self.floating_ball = _FloatingBallWidget()
+        self.floating_ball.expand_requested.connect(lambda: self._set_collapsed(False))
+        self.floating_ball.exit_requested.connect(self.close)
+        self.floating_ball.position_changed.connect(self._on_ball_moved)
+        self.floating_ball.set_status(self._last_connected, self._raw_status_text)
         self._init_menu_sections()
         self._sync_view_tab_labels()
         self._rebuild_groups()
@@ -160,10 +169,13 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         if self._preview_mode:
             return
         payload: Dict[str, object] = {
-            "dock_side": self._dock_side,
             "group_collapsed": self._group_collapsed,
             "recent_tools": list(self._recent_tools[:8]),
         }
+        if self._dock_pos is not None:
+            payload["dock_pos"] = [self._dock_pos.x(), self._dock_pos.y()]
+        if self._ball_pos is not None:
+            payload["ball_pos"] = [self._ball_pos.x(), self._ball_pos.y()]
         if self._dock_screen:
             payload["dock_screen"] = self._dock_screen
         _save_dock_prefs(payload)
@@ -385,27 +397,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
             self._liquid_controller.cancel_and_commit()
 
-    def _set_collapsed(self, collapsed: bool) -> None:
-        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
-            self._liquid_controller.cancel_and_commit()
-        self._collapsed = collapsed
-        self.expanded_panel.setVisible(not collapsed)
-        self.collapsed_panel.setVisible(collapsed)
-        self._apply_geometry()
-
-    def _on_switch_side(self) -> None:
-        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
-            self._liquid_controller.cancel_and_commit()
-        screen = self._target_screen()
-        if screen is not None and hasattr(screen, "name") and screen.name():
-            self._dock_screen = screen.name().strip() or self._dock_screen
-        self._dock_side = "left" if self._dock_side == "right" else "right"
-        self._persist_prefs()
-        self._apply_geometry()
-
     def closeEvent(self, event) -> None:
         self._closed = True
-        self._stop_snap_animation()
         if hasattr(self, "_poll_timer"):
             self._poll_timer.stop()
         if hasattr(self, "_feedback_timer"):
@@ -414,6 +407,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
         except (TypeError, RuntimeError):
             pass
+        if hasattr(self, "floating_ball") and self.floating_ball is not None:
+            try:
+                self.floating_ball.close()
+            except RuntimeError:
+                pass
         for win in list(self._open_windows.values()):
             dlg = getattr(win, "dialog", win)
             try:
@@ -425,26 +423,16 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             progress.clear()
         if hasattr(self, "_liquid_controller"):
             self._liquid_controller.cleanup()
+        self._restore_quit_policy()
         super().closeEvent(event)
-
-    def _on_toggle_pin(self, checked: bool) -> None:
-        self._pinned = checked
-        self.btn_pin.setProperty("checked", "true" if checked else "false")
-        self.btn_pin.style().unpolish(self.btn_pin)
-        self.btn_pin.style().polish(self.btn_pin)
-        set_window_topmost(self, checked)
+        if self._in_run_loop:
+            self._app.quit()
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            if self._collapsed:
-                self._set_collapsed(False)
-                event.accept()
-                return
-            if self.drag_bar.geometry().contains(event.pos()):
-                self._stop_snap_animation()
-                self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
-                event.accept()
-                return
+        if event.button() == Qt.LeftButton and self.drag_bar.geometry().contains(event.pos()):
+            self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -459,22 +447,28 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             self._drag_offset = None
             screen = self._target_screen()
             if screen is not None:
-                geo = screen.availableGeometry()
-                center_x = self.x() + self.width() // 2
-                self._dock_side = "left" if center_x < geo.x() + geo.width() // 2 else "right"
+                clamped = self._clamp_pos_to_screen(self.x(), self.y(), self.width(), self.height(), screen)
+                if clamped != self.pos():
+                    self.move(clamped)
+                self._dock_pos = QPoint(self.pos())
                 screen_name = screen.name().strip() if hasattr(screen, "name") and screen.name() else ""
                 self._dock_screen = screen_name or None
                 self._persist_prefs()
-                self._apply_geometry(animate=True)
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if self._collapsed and not self._closed:
+            # 被外部单实例热键唤醒时，自动隐藏悬浮球并同步回展开态，防止双窗并存
+            self._collapsed = False
+            if hasattr(self, "floating_ball") and self.floating_ball is not None:
+                self.floating_ball.hide()
+            self._restore_quit_policy()
         if not self._brought_once:
             self._brought_once = True
-            QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=self._pinned))
+            QTimer.singleShot(0, lambda: self.isVisible() and bring_to_front(self, keep_on_top=True))
 
     @property
     def widget(self) -> "DockWindow":
@@ -482,10 +476,14 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         return self
 
     def run(self) -> int:
-        """显示贴边侧栏并进入 Qt 事件循环。"""
+        """显示工作台主窗口并进入 Qt 事件循环。"""
+        self._in_run_loop = True
         self.show()
         bring_to_front(self, keep_on_top=True)
-        return self._app.exec_()
+        try:
+            return self._app.exec_()
+        finally:
+            self._in_run_loop = False
 
 
 if __name__ == "__main__":

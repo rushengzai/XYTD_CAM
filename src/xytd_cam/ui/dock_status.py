@@ -5,21 +5,20 @@ from __future__ import annotations
 import sys
 import threading
 from contextlib import suppress
-from typing import Optional
-from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt
+from typing import Optional, Tuple
+from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtGui import QFontMetrics
-from PyQt5.QtWidgets import QApplication, QFrame
+from PyQt5.QtWidgets import QApplication
 from xytd_cam.core.diagnostics import record
 from .contracts import DockLaunchResult, GenesisConnectionStatus
 from .diagnostic_actions import new_task
+from .dock_ball import BALL_DIAMETER
 from .dock_controls import _StatusDot
-from .tokens import COLORS, FONTS, MOTION, RADII
-from .window_effects import motion_duration
-from .window_utils import make_vector_icon
+from .tokens import COLORS, RADII
+from .window_utils import bring_to_front, set_window_topmost
 
 
 _EXPANDED_WIDTH = 308
-_COLLAPSED_HEIGHT = 40
 _EDGE_MARGIN = 10
 
 # 旧分组名也用于侧栏搜索和已保存的折叠状态。
@@ -96,6 +95,8 @@ class _DockStatus:
         self._raw_status_text = status.message or ("已连接" if status.connected else "未连接")
         self._update_elided_status_text()
         self.status_text.setToolTip(status.session_id or self._raw_status_text)
+        if hasattr(self, "floating_ball") and self.floating_ball is not None:
+            self.floating_ball.set_status(is_connected, self._raw_status_text)
 
     def _refresh_status_card_style(self) -> None:
         color = COLORS.brand_accent if self._last_connected else COLORS.text_muted
@@ -119,8 +120,6 @@ class _DockStatus:
             self.status_dot.set_color(color)
         else:
             self.status_dot.setStyleSheet(css)
-        if hasattr(self, "collapsed_dot"):
-            self.collapsed_dot.setStyleSheet(css)
 
     def _find_screen_by_name(self, name: Optional[str]):
         if not name:
@@ -130,12 +129,24 @@ class _DockStatus:
                 return screen
         return None
 
+    def _screen_for_point(self, point: Optional[QPoint]):
+        if point is not None:
+            screen = QApplication.screenAt(point)
+            if screen is not None:
+                return screen
+        return None
+
     def _target_screen(self, *, prefer_saved: bool = False):
         if prefer_saved:
             saved = self._find_screen_by_name(self._dock_screen)
             if saved is not None:
                 return saved
-        screen = QApplication.screenAt(self.frameGeometry().center())
+        ref_point = (
+            self.floating_ball.frameGeometry().center()
+            if getattr(self, "_collapsed", False) and hasattr(self, "floating_ball") and self.floating_ball is not None
+            else self.frameGeometry().center()
+        )
+        screen = QApplication.screenAt(ref_point)
         if screen is not None:
             return screen
         saved = self._find_screen_by_name(self._dock_screen)
@@ -143,67 +154,129 @@ class _DockStatus:
             return saved
         return QApplication.primaryScreen()
 
-    def _stop_snap_animation(self) -> None:
-        anim = getattr(self, "_snap_anim", None)
-        if anim is not None:
-            anim.stop()
+    @staticmethod
+    def _expanded_size(screen) -> Tuple[int, int]:
+        geo = screen.availableGeometry()
+        width = min(_EXPANDED_WIDTH, int(geo.width() * 0.28))
+        height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
+        return width, height
 
-    def _apply_geometry(self, *, animate: bool = False) -> None:
-        self._stop_snap_animation()
+    @staticmethod
+    def _clamp_pos_to_screen(x: int, y: int, width: int, height: int, screen, *, margin: int = 0) -> QPoint:
+        geo = screen.availableGeometry()
+        min_x = geo.x() + margin
+        min_y = geo.y() + margin
+        max_x = max(min_x, geo.x() + geo.width() - width - margin)
+        max_y = max(min_y, geo.y() + geo.height() - height - margin)
+        return QPoint(max(min_x, min(int(x), max_x)), max(min_y, min(int(y), max_y)))
+
+    def _default_expanded_pos(self, screen, width: int, height: int) -> QPoint:
+        geo = screen.availableGeometry()
+        y = geo.y() + max(_EDGE_MARGIN, (geo.height() - height) // 2)
+        if self._legacy_side == "left":
+            x = geo.x() + _EDGE_MARGIN
+        else:
+            x = geo.x() + geo.width() - width - _EDGE_MARGIN
+        return self._clamp_pos_to_screen(x, y, width, height, screen, margin=_EDGE_MARGIN)
+
+    def _ball_pos_from_expanded(self) -> Tuple[QPoint, object]:
+        screen = self._target_screen()
+        if screen is None:
+            return QPoint(self.x() + max(0, self.width() - BALL_DIAMETER), self.y()), None
+        raw_x = self.x() + self.width() - BALL_DIAMETER
+        raw_y = self.y()
+        return self._clamp_pos_to_screen(raw_x, raw_y, BALL_DIAMETER, BALL_DIAMETER, screen), screen
+
+    def _expanded_pos_from_ball(self, ball_pos: QPoint) -> Tuple[QPoint, int, int, object]:
+        center = QPoint(ball_pos.x() + BALL_DIAMETER // 2, ball_pos.y() + BALL_DIAMETER // 2)
+        screen = self._screen_for_point(center) or self._target_screen()
+        if screen is None:
+            return QPoint(ball_pos), _EXPANDED_WIDTH, 600, None
+        width, height = self._expanded_size(screen)
+        geo = screen.availableGeometry()
+        if center.x() >= geo.x() + geo.width() // 2:
+            raw_x = ball_pos.x() + BALL_DIAMETER - width
+        else:
+            raw_x = ball_pos.x()
+        raw_y = ball_pos.y()
+        clamped = self._clamp_pos_to_screen(raw_x, raw_y, width, height, screen)
+        return clamped, width, height, screen
+
+    def _apply_geometry(self) -> None:
         screen = self._target_screen(prefer_saved=not self._geometry_initialized)
         if screen is None:
             return
-        geo = screen.availableGeometry()
-        width = min(_EXPANDED_WIDTH, int(geo.width() * 0.28))
-        if self._collapsed:
-            height = _COLLAPSED_HEIGHT
-            y = geo.y() + _EDGE_MARGIN
-            x = geo.x() + (geo.width() - width) // 2
-        else:
-            height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
-            y = geo.y() + max(_EDGE_MARGIN, (geo.height() - height) // 2)
-            if self._dock_side == "left":
-                x = geo.x() + _EDGE_MARGIN
-            else:
-                x = geo.x() + geo.width() - width - _EDGE_MARGIN
+        width, height = self._expanded_size(screen)
         self.setMinimumWidth(width)
         self.setMaximumWidth(width)
-        dur = motion_duration(MOTION.panel) if (animate and self.isVisible() and not self._collapsed) else 0
-        target_pos = QPoint(x, y)
-        if dur > 0 and self.pos() != target_pos:
-            if self.width() != width or self.height() != height:
-                self.resize(width, height)
-            anim = getattr(self, "_snap_anim", None)
-            if anim is None:
-                anim = QPropertyAnimation(self, b"pos", self)
-                anim.setEasingCurve(QEasingCurve.OutQuint)
-                self._snap_anim = anim
-            anim.setDuration(dur)
-            anim.setStartValue(self.pos())
-            anim.setEndValue(target_pos)
-            anim.start()
+        if self._dock_pos is not None:
+            pos = self._clamp_pos_to_screen(self._dock_pos.x(), self._dock_pos.y(), width, height, screen)
         else:
-            self.setGeometry(x, y, width, height)
+            pos = self._default_expanded_pos(screen, width, height)
+        self.setGeometry(pos.x(), pos.y(), width, height)
+        self._dock_pos = QPoint(pos)
         self._geometry_initialized = True
         if not self._dock_screen and hasattr(screen, "name") and screen.name():
             self._dock_screen = screen.name().strip() or None
-        self.btn_collapse.setIcon(
-            make_vector_icon(
-                "chevron_up",
-                size=14,
-                color=COLORS.text_secondary,
-                active_color=COLORS.brand_fg,
-            )
-        )
-        self.btn_expand.setIcon(
-            make_vector_icon(
-                "chevron_down",
-                size=14,
-                color=COLORS.text_secondary,
-                active_color=COLORS.brand_fg,
-            )
-        )
         self._update_elided_status_text()
+
+    @staticmethod
+    def _parse_point(raw: object) -> Optional[QPoint]:
+        if isinstance(raw, (list, tuple)) and len(raw) == 2:
+            try:
+                return QPoint(int(raw[0]), int(raw[1]))
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    def _restore_quit_policy(self) -> None:
+        if self._prev_quit_on_last_window_closed is not None:
+            self._app.setQuitOnLastWindowClosed(self._prev_quit_on_last_window_closed)
+            self._prev_quit_on_last_window_closed = None
+
+    def _on_ball_moved(self, pos: QPoint, screen_name: str) -> None:
+        self._ball_pos = QPoint(pos)
+        if screen_name:
+            self._dock_screen = screen_name
+        self._persist_prefs()
+
+    def _set_collapsed(self, collapsed: bool) -> None:
+        if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
+            self._liquid_controller.cancel_and_commit()
+        collapsed = bool(collapsed)
+        if collapsed == self._collapsed:
+            return
+        self._collapsed = collapsed
+        if collapsed:
+            self._dock_pos = QPoint(self.x(), self.y())
+            ball_pos, screen = self._ball_pos_from_expanded()
+            self._ball_pos = QPoint(ball_pos)
+            if screen is not None and hasattr(screen, "name") and screen.name():
+                self._dock_screen = screen.name().strip() or self._dock_screen
+            if self._prev_quit_on_last_window_closed is None:
+                self._prev_quit_on_last_window_closed = self._app.quitOnLastWindowClosed()
+                self._app.setQuitOnLastWindowClosed(False)
+            self.floating_ball.set_status(self._last_connected, self._raw_status_text)
+            self.floating_ball.move(ball_pos)
+            self.hide()
+            self.floating_ball.show()
+            set_window_topmost(self.floating_ball, True)
+            self._persist_prefs()
+        else:
+            anchor = self.floating_ball.pos() if self.floating_ball.isVisible() else (self._ball_pos or self.pos())
+            self.floating_ball.hide()
+            pos, width, height, screen = self._expanded_pos_from_ball(anchor)
+            self.setMinimumWidth(width)
+            self.setMaximumWidth(width)
+            self.setGeometry(pos.x(), pos.y(), width, height)
+            self._dock_pos = QPoint(pos)
+            if screen is not None and hasattr(screen, "name") and screen.name():
+                self._dock_screen = screen.name().strip() or self._dock_screen
+            self.show()
+            bring_to_front(self, keep_on_top=True)
+            self._restore_quit_policy()
+            self._update_elided_status_text()
+            self._persist_prefs()
 
 
 def _restore_line_check_context(service, context, memory):

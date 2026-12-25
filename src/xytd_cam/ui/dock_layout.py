@@ -38,11 +38,7 @@ class _DockLayout:
         shell_layout.setSpacing(0)
 
         self.expanded_panel = self._build_expanded_panel()
-        self.collapsed_panel = self._build_collapsed_panel()
-        self.collapsed_panel.hide()
-
         shell_layout.addWidget(self.expanded_panel, 1)
-        shell_layout.addWidget(self.collapsed_panel, 1)
         self._set_dot_color(COLORS.text_muted)
 
     def _build_expanded_panel(self) -> QWidget:
@@ -54,12 +50,12 @@ class _DockLayout:
         # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
         top_card = _HeaderCard(panel)
         top_col = QVBoxLayout(top_card)
-        top_col.setContentsMargins(7, 6, 5, 6)
+        top_col.setContentsMargins(8, 6, 6, 6)
         top_col.setSpacing(4)
 
         top_layout = QHBoxLayout()
         top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(1)
+        top_layout.setSpacing(2)
 
         pix = load_logo_pixmap(18)
         if pix is not None:
@@ -69,6 +65,7 @@ class _DockLayout:
 
         title = QLabel(BRAND_SHORT, top_card)
         title.setProperty("role", "brandTitle")
+        self.title_label = title
         top_layout.addWidget(title, 1)
 
         self.btn_palette = self._make_icon_btn("palette", "外观与自定义换肤")
@@ -80,23 +77,10 @@ class _DockLayout:
         self.btn_theme.clicked.connect(self._on_toggle_theme)
         top_layout.addWidget(self.btn_theme)
 
-        self.btn_pin = self._make_icon_btn(
-            "pin",
-            "切换始终置顶",
-            checkable=True,
-            checked=True,
-            filled_when_active=True,
-        )
-        self.btn_pin.toggled.connect(self._on_toggle_pin)
-        top_layout.addWidget(self.btn_pin)
-
-        self.btn_side = self._make_icon_btn("swap", "切换贴靠左/右侧边缘")
-        self.btn_side.clicked.connect(self._on_switch_side)
-        top_layout.addWidget(self.btn_side)
-
-        self.btn_collapse = self._make_icon_btn("chevron_up", "向上隐身（收起到顶部小条）")
-        self.btn_collapse.clicked.connect(lambda: self._set_collapsed(True))
-        top_layout.addWidget(self.btn_collapse)
+        self.btn_ball = self._make_icon_btn("floating_ball", "收起为悬浮球")
+        self.btn_ball.setAccessibleName("收起为悬浮球")
+        self.btn_ball.clicked.connect(lambda: self._set_collapsed(True))
+        top_layout.addWidget(self.btn_ball)
 
         self._top_sep = QFrame(top_card)
         self._top_sep.setFixedSize(1, 14)
@@ -214,48 +198,6 @@ class _DockLayout:
         dialog.show_modal()
         dialog.deleteLater()
 
-    def _build_collapsed_panel(self) -> QWidget:
-        """向上隐身：收起后只在屏幕顶部留一条细横条，点击任意处展开。"""
-        panel = QWidget(self.shell)
-        panel.setObjectName("collapsedDock")
-        panel.setCursor(QCursor(Qt.PointingHandCursor))
-        panel.setToolTip("点击展开鑫盈通达工作台")
-        panel.setStyleSheet(
-            f"QWidget#collapsedDock {{ background-color: {COLORS.bg_header_tint};"
-            f"border-top: 3px solid {COLORS.brand_primary}; }}"
-            f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
-        )
-        layout = QHBoxLayout(panel)
-        layout.setContentsMargins(8, 2, 6, 2)
-        layout.setSpacing(SPACING.sm)
-        layout.setAlignment(Qt.AlignVCenter)
-
-        pix = load_logo_pixmap(18)
-        if pix is not None:
-            logo = QLabel(panel)
-            logo.setPixmap(pix)
-            logo.setAlignment(Qt.AlignVCenter)
-            logo.setStyleSheet("background: transparent; border: none;")
-            layout.addWidget(logo, 0, Qt.AlignVCenter)
-
-        self._collapsed_title = QLabel(BRAND_SHORT, panel)
-        self._collapsed_title.setAlignment(Qt.AlignVCenter)
-        self._collapsed_title.setProperty("role", "secondary")
-        self._collapsed_title.setStyleSheet(
-            f"color: {COLORS.brand_fg}; font-weight: 700;"
-            "background: transparent; border: none;"
-        )
-        layout.addWidget(self._collapsed_title, 1, Qt.AlignVCenter)
-
-        self.btn_expand = self._make_icon_btn("chevron_down", "展开鑫盈通达工作台")
-        self.btn_expand.clicked.connect(lambda: self._set_collapsed(False))
-        layout.addWidget(self.btn_expand, 0, Qt.AlignVCenter)
-
-        self.collapsed_dot = QLabel(panel)
-        self.collapsed_dot.setFixedSize(8, 8)
-        layout.addWidget(self.collapsed_dot, 0, Qt.AlignVCenter)
-        return panel
-
     def _make_icon_btn(
         self,
         icon_name: str,
@@ -316,29 +258,9 @@ class _DockLayout:
             )
         )
         self.btn_theme.setToolTip("切换浅色主题（液体揭示）" if is_dark else "切换深色主题（液体揭示）")
-        self.btn_pin.setIcon(
+        self.btn_ball.setIcon(
             make_vector_icon(
-                "pin",
-                size=14,
-                color=COLORS.text_secondary,
-                active_color=COLORS.brand_fg,
-                filled_when_active=True,
-            )
-        )
-        self.btn_side.setIcon(
-            make_vector_icon("swap", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
-        )
-        self.btn_collapse.setIcon(
-            make_vector_icon(
-                "chevron_up",
-                size=14,
-                color=COLORS.text_secondary,
-                active_color=COLORS.brand_fg,
-            )
-        )
-        self.btn_expand.setIcon(
-            make_vector_icon(
-                "chevron_down",
+                "floating_ball",
                 size=14,
                 color=COLORS.text_secondary,
                 active_color=COLORS.brand_fg,
@@ -357,15 +279,8 @@ class _DockLayout:
             make_vector_icon("refresh", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
         )
         self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-        self.collapsed_panel.setStyleSheet(
-            f"QWidget#collapsedDock {{ background-color: {COLORS.bg_header_tint};"
-            f"border-top: 3px solid {COLORS.brand_primary}; }}"
-            f"QWidget#collapsedDock:hover {{ background-color: {COLORS.bg_hover}; }}"
-        )
-        self._collapsed_title.setStyleSheet(
-            f"color: {COLORS.brand_fg}; font-weight: 700;"
-            "background: transparent; border: none;"
-        )
+        if hasattr(self, "floating_ball") and self.floating_ball is not None:
+            self.floating_ball.refresh_theme()
         if hasattr(self, "drag_bar"):
             self.drag_bar.update()
         for group_name, sec in self._group_sections.items():

@@ -8,6 +8,7 @@ from xytd_cam.ui.base_dialog import AnimatedSwitch, SegmentedControl
 from xytd_cam.ui.dock_window import DockWindow, StepNamingDialog
 from xytd_cam.ui.endhole_window import EndholeWindow
 from xytd_cam.ui.fengbian_window import FengbianWindow
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QMessageBox
 from xytd_cam.ui.contracts import COPPER_TOOLS
 from xytd_cam.ui.line_check_window import LineCheckWindow
@@ -183,14 +184,17 @@ class _SmokeWindowLayout:
         self.assertIn("QListWidget {\n        background-color: transparent;\n        border: none;", qss_light)
         self.assertIn(f"border: 1px solid {LIGHT_COLORS.brand_primary};", qss_light)
 
-        # 2. 业务弹窗与录屏器已移除置顶按钮，仅贴边侧栏保留图钉按钮
+        # 2. 业务弹窗、录屏器与工作台均不再放置图钉按钮，工作台提供悬浮球收起按钮并默认置顶
         dxf = self._track(OutputDxfWindow(_PreviewOutputDxfService()))
         rec = self._track(RecorderWindow(_PreviewRecorderService()))
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         self.assertFalse(hasattr(dxf, "btn_pin"))
         self.assertFalse(hasattr(rec, "btn_pin"))
-        self.assertTrue(hasattr(dock.widget, "btn_pin"))
-        self.assertTrue(dock.widget.btn_pin.isCheckable())
+        self.assertFalse(hasattr(dock.widget, "btn_pin"))
+        self.assertFalse(hasattr(dock.widget, "btn_side"))
+        self.assertFalse(hasattr(dock.widget, "btn_collapse"))
+        self.assertTrue(hasattr(dock.widget, "btn_ball"))
+        self.assertTrue(bool(dock.widget.windowFlags() & Qt.WindowStaysOnTopHint))
 
         # 3. 微动效组件与 Win10/11 标题栏辅助在浅/深双主题下均可安全渲染
         mgr = get_theme_manager()

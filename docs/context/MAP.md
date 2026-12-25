@@ -6,7 +6,7 @@
 
 | 对象 | 定位 |
 | --- | --- |
-| 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py)。侧栏内部按[布局](../../src/xytd_cam/ui/dock_layout.py)、[菜单](../../src/xytd_cam/ui/dock_menu.py)、[控件](../../src/xytd_cam/ui/dock_controls.py)和[状态](../../src/xytd_cam/ui/dock_status.py)组织。 |
+| 常驻工作台 | [app_dock.py](../../src/xytd_cam/app_dock.py) → [工具注册与分组](../../src/xytd_cam/modules/dock.py) → [侧栏和工具窗](../../src/xytd_cam/ui/dock_window.py)。内部按[布局](../../src/xytd_cam/ui/dock_layout.py)、[悬浮球](../../src/xytd_cam/ui/dock_ball.py)、[菜单](../../src/xytd_cam/ui/dock_menu.py)、[控件](../../src/xytd_cam/ui/dock_controls.py)和[状态](../../src/xytd_cam/ui/dock_status.py)组织。 |
 | Genesis 通信 | 2026-12-21 核对拆分后的入口。[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 保留原导入路径。传输和命令计时见 [genesis_transport.py](../../src/xytd_cam/core/genesis_transport.py)，日志与 CSH 解析见 [genesis_log.py](../../src/xytd_cam/core/genesis_log.py)，编辑器状态与 Step 操作见 [genesis_editor.py](../../src/xytd_cam/core/genesis_editor.py)。 |
 | 工艺执行 | [app_runner.py](../../src/xytd_cam/app_runner.py) 分派请求。[modules](../../src/xytd_cam/modules/) 放业务服务，[core](../../src/xytd_cam/core/) 放宿主、通信和输出等共用逻辑。[ui/contracts.py](../../src/xytd_cam/ui/contracts.py) 统一导出交互数据和工具登记，部分数据类型定义在 [contract_records.py](../../src/xytd_cam/ui/contract_records.py)，保留原 RPC 模块名。 |
 | 刀具表 | [drill_table.py](../../src/xytd_cam/modules/drill_table.py) 负责本层刀具表读写及复核。槽孔加量与[钻孔取整](../../specs/drill_resize.md)分别生成计划。取整窗口内的[最大最小孔](../../specs/drill_big_small.md)只读全部钻孔层。线检只使用汇总解析，汇总行号不能写回。 |

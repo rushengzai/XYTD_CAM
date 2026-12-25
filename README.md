@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.26** | `dist/XYTD_CAM_Setup_V3.26.exe` |
+| CAM 套件 | **V3.27** | `dist/XYTD_CAM_Setup_V3.27.exe` |
 | 需求采集器 | **V1.9** | `dist/XYTD_Recorder_V1.9.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。

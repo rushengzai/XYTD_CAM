@@ -345,44 +345,52 @@ class DockUxTests(unittest.TestCase):
         self.assertTrue(btn_b._loading_lbl.isHidden())
         self.assertTrue(btn_b._open_dot.isHidden())
 
-    def test_multi_screen_restore_drag_snap_and_preview_isolation(self) -> None:
+    def test_multi_screen_free_position_restore_clamp_and_preview_isolation(self) -> None:
         primary = _FakeScreen("DISPLAY1", QRect(0, 0, 1920, 1080))
         secondary = _FakeScreen("DISPLAY2", QRect(1920, 0, 1920, 1080))
 
-        # 1. 初始化优先按持久化 dock_screen 匹配目标屏幕，不再强制拉回主屏
+        # 1. 初始化优先按持久化 dock_pos + dock_screen 恢复，不强制磁吸回边缘
         with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value={
-            "dock_side": "right",
+            "dock_pos": [2300, 140],
             "dock_screen": "DISPLAY2",
         }), mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save_mock, \
              mock.patch.object(QApplication, "screens", return_value=[primary, secondary]), \
              mock.patch.object(QApplication, "primaryScreen", return_value=primary), \
              mock.patch.object(QApplication, "screenAt", return_value=primary):
             dock = self._track(DockWindow(_PreviewDockService(), preview_mode=False))
-            self.assertGreaterEqual(dock.x(), 1920)
-            self.assertLessEqual(dock.x() + dock.width(), 3840)
+            self.assertEqual(dock.x(), 2300)
+            self.assertEqual(dock.y(), 140)
 
-            # 2. 拖拽到副屏左侧并释放：按落点屏幕自然吸附在副屏左侧并持久化 dock_screen
+            # 2. 拖拽到副屏任意坐标释放：停在原地不回弹贴边，并持久化 dock_pos 与 dock_screen
             dock._drag_offset = QPoint(10, 10)
-            dock.move(2050, 120)
+            dock.move(2520, 160)
             with mock.patch.object(QApplication, "screenAt", return_value=secondary):
                 release = QMouseEvent(
                     QEvent.MouseButtonRelease,
                     QPointF(10, 10),
-                    QPointF(2060, 130),
+                    QPointF(2530, 170),
                     Qt.LeftButton,
                     Qt.NoButton,
                     Qt.NoModifier,
                 )
                 dock.mouseReleaseEvent(release)
-            self.assertEqual(dock._dock_side, "left")
+            self.assertEqual(dock.x(), 2520)
+            self.assertEqual(dock.y(), 160)
             self.assertEqual(dock._dock_screen, "DISPLAY2")
-            self.assertEqual(dock.x(), 1920 + 10)
             save_mock.assert_called()
             saved_payload = save_mock.call_args.args[0]
-            self.assertEqual(saved_payload["dock_side"], "left")
+            self.assertEqual(saved_payload["dock_pos"], [2520, 160])
             self.assertEqual(saved_payload["dock_screen"], "DISPLAY2")
 
-        # 3. 找不到持久化屏幕时安全回退主屏
+            # 3. 拖出副屏外释放：自动钳位在副屏可用区域内防出屏
+            dock._drag_offset = QPoint(10, 10)
+            dock.move(3800, 950)
+            with mock.patch.object(QApplication, "screenAt", return_value=secondary):
+                dock.mouseReleaseEvent(release)
+            self.assertLessEqual(dock.x() + dock.width(), 3840)
+            self.assertLessEqual(dock.y() + dock.height(), 1080)
+
+        # 4. 找不到持久化屏幕时安全回退主屏，并兼容老配置 dock_side="left"
         with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value={
             "dock_side": "left",
             "dock_screen": "MISSING_DISPLAY",
@@ -393,25 +401,26 @@ class DockUxTests(unittest.TestCase):
             self.assertIs(dock_fallback._target_screen(), primary)
             self.assertEqual(dock_fallback.x(), 10)
 
-        # 4. preview_mode=True 拖放和切换侧边仍不写盘
+        # 5. preview_mode=True 拖放和收展悬浮球均不写盘
         with mock.patch("xytd_cam.ui.dock_window._save_dock_prefs") as save_mock, \
              mock.patch.object(QApplication, "screens", return_value=[primary, secondary]), \
              mock.patch.object(QApplication, "primaryScreen", return_value=primary), \
              mock.patch.object(QApplication, "screenAt", return_value=secondary):
             dock_preview = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
             dock_preview._drag_offset = QPoint(10, 10)
-            dock_preview.move(2050, 120)
+            dock_preview.move(2250, 120)
             dock_preview.mouseReleaseEvent(
                 QMouseEvent(
                     QEvent.MouseButtonRelease,
                     QPointF(10, 10),
-                    QPointF(2060, 130),
+                    QPointF(2260, 130),
                     Qt.LeftButton,
                     Qt.NoButton,
                     Qt.NoModifier,
                 )
             )
-            dock_preview._on_switch_side()
+            dock_preview._set_collapsed(True)
+            dock_preview._set_collapsed(False)
             save_mock.assert_not_called()
 
     def test_feedback_single_timer_anti_stomp_and_borderless_style(self) -> None:

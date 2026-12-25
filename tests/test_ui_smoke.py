@@ -410,16 +410,18 @@ class UiSmokeTests(
         finally:
             err.close()
 
-        # 3. Dock 向上隐身收起至 40px 顶部细条，展开恢复原高度，且折叠分组不销毁重建卡片对象
+        # 3. Dock 收起为 52px 圆形悬浮球，再展开恢复原尺寸，且折叠分组不销毁重建卡片对象
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         first_group_card = next(iter(dock.widget._group_sections.values()))["card"]
         dock.widget._toggle_group("单片处理")
         self.assertIs(next(iter(dock.widget._group_sections.values()))["card"], first_group_card)
         expanded_w, expanded_h = dock.widget.width(), dock.widget.height()
         dock.widget._set_collapsed(True)
-        self.assertEqual(dock.widget.height(), 40)
-        self.assertEqual(dock.widget.width(), expanded_w)
+        self.assertFalse(dock.widget.isVisible())
+        self.assertTrue(dock.widget.floating_ball.isVisible())
+        self.assertEqual((dock.widget.floating_ball.width(), dock.widget.floating_ball.height()), (52, 52))
         dock.widget._set_collapsed(False)
+        self.assertFalse(dock.widget.floating_ball.isVisible())
         self.assertEqual(dock.widget.width(), expanded_w)
         self.assertEqual(dock.widget.height(), expanded_h)
 
