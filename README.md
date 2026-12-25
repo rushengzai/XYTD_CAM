@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.29** | `dist/XYTD_CAM_Setup_V3.29.exe` |
+| CAM 套件 | **V3.30** | `dist/XYTD_CAM_Setup_V3.30.exe` |
 | 需求采集器 | **V1.9** | `dist/XYTD_Recorder_V1.9.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。目标平台为 Windows 10 和 Windows 11，现阶段保留 Windows 7 x64 兼容和抽检。部署前核对 [实机验证缺口](docs/context/RISKS.md) 和 [冒烟清单](specs/release_checklist.md)。
@@ -57,8 +57,8 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.6`** | 优先匹配原稿 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字统计超限处数（附 `PTH to Copper` 展示定位）；支持虚拟标尺层与同料号会话记忆，与单片共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.1`** | 勾选清理料号矩阵中以三个加号结尾的图层 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **创建单片** | `copy_edit` | **`V1.1`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 单片处理 | **生成单体图** | `makedwg` | **`V1.30`** | 按矩阵顺序选层，主窗口支持切换 `PROFILE`/`GKO` 外形来源（默认 `PROFILE`，无则回退 `gko` 改 `r10`），「图层规则设置」可恢复安装包预置规则、排序、导入导出及合并同面辅料。「排版与预览」可改名称和面别，自动字高放大 1.5 倍。保留板外和跨界图元，生成 1:1 画布。图框顶部工艺文字横排 3 行、标题栏下方新增 7 行工艺说明。「导出为 DWG」交付含可编辑名称的 `<JOB>-单体图.dxf`，可分拣至 `DWG`，交付后强制删除本次新建的画布与参考框层 | [makedwg.md](specs/makedwg.md) |
-| 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.3`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
+| 单片处理 | **生成单体图** | `makedwg` | **`V1.31`** | 按矩阵顺序选层，主窗口支持切换 `PROFILE`/`GKO` 外形来源（默认 `PROFILE`，无则回退 `gko` 改 `r10`），「图层规则设置」可恢复安装包预置规则、排序、导入导出及合并同面辅料。「排版与预览」可改名称和面别，自动字高放大 1.5 倍。保留板外和跨界图元，生成 1:1 画布。图框顶部工艺文字横排 3 行、标题栏下方新增 7 行工艺说明。「导出为 DWG」交付含可编辑名称的 `<JOB>-单体图.dxf`，可分拣至 `DWG`，交付后强制删除本次新建的画布与参考框层 | [makedwg.md](specs/makedwg.md) |
+| 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.4`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，按顶底两组合并生成 `<STEP>-smt`。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.8`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
 | 单片处理 | **单片线宽线距** | `line_check` | **`V1.24`** | 优先匹配单片 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字标出超限处数（附 `PTH to Copper` 展示定位）；几何项定位绘制虚拟双端标尺并支持一键/关窗清除；同料号内支持重开记忆恢复与「重新扫描」 | [line_check.md](specs/line_check.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.1`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，核验非空后保留输出层并移除原层被包络线弧 | [linear_separate.md](specs/linear_separate.md) |

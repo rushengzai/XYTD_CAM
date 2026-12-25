@@ -322,10 +322,10 @@ class MakeDwgService(_MakedwgDrawing):
             # PID 可复用，旧的同名层不能视为本次创建。冲突时换用独立的一组临时层。
             prefix = str(self._pid)
             for _ in range(8):
-                outline, frame_layer = prefix + "gko", prefix + "frm"
+                outline, frame_layer, neg_ref = prefix + "gko", prefix + "frm", prefix + "neg"
                 cell_layers = {name: prefix if i == 1 else f"{prefix}_{i}"
                                for i, name in enumerate(unit_names, 1)}
-                reserved = {outline, frame_layer, *cell_layers.values(), prefix + "new", prefix + "ref"}
+                reserved = {outline, frame_layer, neg_ref, *cell_layers.values(), prefix + "new", prefix + "ref"}
                 reserved.update(name for name in occupied if name.startswith(frame_layer + "."))
                 if reserved.union({output.casefold(), reference_layer.casefold()}).intersection(
                         name.casefold() for name in selected_names):
@@ -352,7 +352,7 @@ class MakeDwgService(_MakedwgDrawing):
                     with client.time_commands("layout"):
                         rotated, processed_layers, labels = self._layout(
                             request, draft, cell_layers, outline, layers, cleanup_errors, created, has_profile, options,
-                            variant=variant, unit_defs=unit_defs, drawing=drawing, frame_config=config,
+                            variant=variant, neg_ref=neg_ref, unit_defs=unit_defs, drawing=drawing, frame_config=config,
                         )
                     if config is not None:
                         with client.time_commands("frame"):
@@ -365,7 +365,7 @@ class MakeDwgService(_MakedwgDrawing):
                         scratch.append(frame)
                 finally:
                     owned = set(created)
-                    layout = (name for name in (outline, *cell_layers.values(), frame) if name in owned)
+                    layout = (name for name in (outline, neg_ref, *cell_layers.values(), frame) if name in owned)
                     with client.time_commands("layout_cleanup"):
                         cleanup_errors.extend(self._publisher.cleanup(request, (*layout, *frame_cleanup_layers)))
             if cleanup_errors:

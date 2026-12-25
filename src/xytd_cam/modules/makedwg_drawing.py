@@ -15,6 +15,15 @@ from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
 
 
 GKO_SYMBOL = "r10"
+_NEG_CONTOURIZE = {
+    "accuracy": "6.35", "break_to_islands": "yes",
+    "clean_hole_size": "0", "clean_hole_mode": "x_and_y",
+}
+_NEG_REF_TOUCH = {
+    "use": "filter", "mode": "touch", "pads_as": "shape",
+    "f_types": "line;pad;surface;arc;text", "polarity": "positive;negative",
+    "include_syms": "", "exclude_syms": "",
+}
 
 
 def _limits(info: Info, prefix: str = "gLIMITS") -> tuple[float, float, float, float]:
@@ -133,10 +142,86 @@ class _MakedwgDrawing:
             raise RuntimeError(f"影响层与临时层 {layer} 不符，已停止处理。")
         self._client.checked_com("sel_all_feat")
 
+    def _select_count(self) -> int:
+        raw = self._client.checked_com("get_select_count").strip()
+        if not raw.isdecimal():
+            raise RuntimeError(f"无法核实临时层选区数量：{raw or '回显为空'}。")
+        return int(raw)
+
+    def _select_negative(self, request, layer: str) -> int:
+        com = self._client.checked_com
+        self._publisher.verify_editor(request)
+        if com("get_affect_layer").split() != [layer]:
+            raise RuntimeError(f"影响层与临时层 {layer} 不符，已停止处理。")
+        com("sel_clear_feat")
+        com("filter_reset", filter_name="popup")
+        try:
+            com("filter_set", filter_name="popup", update_popup="no", polarity="negative")
+            com("filter_area_strt")
+            com("filter_area_end", filter_name="popup", layer="", operation="select",
+                inside_area="no", intersect_area="no", area_type="none")
+            return self._select_count()
+        finally:
+            com("filter_reset", filter_name="popup")
+
+    def _flatten_negative_features(
+        self, request: MakeDwgRequest, tmp: str, neg_ref: str,
+        cleanup_errors: List[str], created: List[str],
+    ) -> None:
+        """在叠加外形或轮廓化前清除临时层负片，避免导出 DXF 时负片扣减吞掉外形线。"""
+        client = self._client
+        com = client.checked_com
+        with client.isolated_layer_scope(tmp, clear_selection=True, restore_state=False, errors=cleanup_errors):
+            neg_count = self._select_negative(request, tmp)
+            if neg_count == 0:
+                return
+            if neg_ref not in created:
+                self._publisher.verify_editor(request)
+                self._publisher.create(neg_ref)
+                created.append(neg_ref)
+                if self._select_count() != neg_count:
+                    neg_count = self._select_negative(request, tmp)
+            self._publisher.verify_editor(request)
+            if com("get_affect_layer").split() != [tmp]:
+                raise RuntimeError(f"影响层与临时层 {tmp} 不符，已停止处理。")
+            # 负片反转成正片写入参考层，避免 Genesis 忽略纯负片参考图元。
+            com("sel_copy_other", dest="layer_name", target_layer=neg_ref, invert="yes", size=0)
+            com("sel_clear_feat")
+            com("filter_reset", filter_name="popup")
+            try:
+                com("sel_ref_feat", layers=neg_ref, **_NEG_REF_TOUCH)
+                com("filter_set", filter_name="popup", update_popup="no", polarity="negative")
+                com("filter_area_strt")
+                com("filter_area_end", filter_name="popup", layer="", operation="select",
+                    inside_area="no", intersect_area="no", area_type="none")
+                selected = self._select_count()
+            finally:
+                com("filter_reset", filter_name="popup")
+            if selected < neg_count:
+                raise RuntimeError(f"临时层 {tmp} 负片选区数量异常（预期至少 {neg_count}，实际 {selected}）。")
+            self._publisher.verify_editor(request)
+            if selected == neg_count:
+                com("sel_delete")
+            else:
+                com("sel_contourize", **_NEG_CONTOURIZE)
+            remaining = self._select_negative(request, tmp)
+            if remaining > 0:
+                self._publisher.verify_editor(request)
+                com("sel_delete")
+                if self._select_negative(request, tmp) != 0:
+                    raise RuntimeError(f"临时层 {tmp} 负片清除未确认，已停止处理。")
+        if cleanup_errors:
+            raise RuntimeError("负片清除隔离收尾失败")
+        with client.isolated_layer_scope(neg_ref, clear_selection=True, restore_state=False, errors=cleanup_errors):
+            self._select_temporary(request, neg_ref)
+            com("sel_delete")
+        if cleanup_errors:
+            raise RuntimeError("负片参考层清理失败")
+
     def _layout(self, request: MakeDwgRequest, output: str, cell_layers: Mapping[str, str],
                 outline: str, layers: Mapping[str, LayerMeta],
                 cleanup_errors: List[str], created: List[str], has_profile: bool, options,
-                *, variant: str = "dwg",
+                *, variant: str = "dwg", neg_ref: str = "",
                 unit_defs: Tuple[Tuple[str, Tuple[str, ...]], ...] = (), drawing=(), frame_config=None):
         base = f"{request.job}/{request.step}"
         client = self._client
@@ -200,6 +285,8 @@ class _MakedwgDrawing:
                 for member in masks:
                     self._publisher.copy(member.name, tmp, request)
                 com("clear_layers")
+                if neg_ref:
+                    self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
                 with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                     self._select_temporary(request, tmp)
                     com("sel_surf2outline", width=0)
@@ -210,6 +297,8 @@ class _MakedwgDrawing:
             for member in members:
                 self._publisher.copy(member.name, tmp, request)
             com("clear_layers")
+            if neg_ref:
+                self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
             if clip or has_solder_mask:
                 with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                     if has_solder_mask:

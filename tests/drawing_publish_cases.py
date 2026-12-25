@@ -71,7 +71,7 @@ class _DrawingPublishCases:
         surfaces = [
             "#S P 0 ;.tag=keep\n#OB 0 0 I\n#OS 4 0\n#OS 4 4\n#OS 0 4\n#OE\n"
             "#OB 1 1 H\n#OC 1 1 1.5 1 Y\n#OE",
-            "#S N 0\n#OB 5 5 I\n#OS 6 5\n#OS 5 6\n#OE",
+            "#S P 0\n#OB 5 5 I\n#OS 6 5\n#OS 5 6\n#OE",
         ]
         self.cam.contents["a"] = surfaces.copy()
         result = self.generate("a")
