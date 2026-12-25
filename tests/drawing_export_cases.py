@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 from test_makedwg_frame import genesis_dxf
 from xytd_cam.core.makedwg_frame import (
-    compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame, save_makedwg_frame_config,
+    compute_dim_scale, compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame,
+    inspect_makedwg_dxf, save_makedwg_frame_config,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest
@@ -28,7 +29,10 @@ class _DrawingExportCases:
             self.assertEqual(result.output_dir, expected.parent.as_posix())
             self.assertEqual(result.exported_file, expected.as_posix())
             self.assertEqual(result.sorted_paths, (expected.as_posix(),))
-            self.assertEqual(expected.read_bytes(), self.cam.export_data["EDIT-DWG.DXF"])
+            exported_bytes = expected.read_bytes()
+            self.assertTrue(inspect_makedwg_dxf(exported_bytes).eof)
+            self.assertIn(b"XYTD_DIM", exported_bytes)
+            self.assertIn(b"91.25", exported_bytes)
             self.assertFalse((target / "A0" / "JG").exists())
 
             commands = [(name, params) for name, params in self.cam.calls if name != "info"]
@@ -63,7 +67,10 @@ class _DrawingExportCases:
             self.assertEqual(result.output_dir, target.as_posix())
             self.assertEqual(result.exported_file, (target / "JOBX-单体图.dxf").as_posix())
             self.assertEqual(result.sorted_paths, ())
-            self.assertEqual((target / "JOBX-单体图.dxf").read_bytes(), self.cam.export_data["generated.dxf"])
+            exported_bytes = (target / "JOBX-单体图.dxf").read_bytes()
+            self.assertTrue(inspect_makedwg_dxf(exported_bytes).eof)
+            self.assertIn(b"XYTD_DIM", exported_bytes)
+            self.assertIn(b"91.25", exported_bytes)
             self.assertEqual((target / "drawing.dxf").read_bytes(), b"old export")
             self.assertFalse((target / "generated.dxf").exists())
             staging = Path(self.cam.params("output")[0]["dir_path"])
@@ -174,8 +181,11 @@ class _DrawingExportCases:
         staging = Path(self.cam.params("output")[0]["dir_path"])
         self.assertEqual(self.cam.params("output_layer_set")[0]["layer"], "edit-dwg")
         self.assertIn(("-t layer -e 2S43600A0/edit/edit-dwg -d LIMITS", "mm"), self.cam.params("info"))
-        inject.assert_called_once_with(staging / "2S43600A0-单体图.dxf", job="2S43600A0", config=explicit,
-                                      placement=compute_frame_placement((750, -220, 1950, 404)))
+        expected_placement = compute_frame_placement((750, -220, 1950, 404))
+        inject.assert_called_once_with(
+            staging / "2S43600A0-单体图.dxf", job="2S43600A0", config=explicit,
+            placement=expected_placement, dim_scale=compute_dim_scale((750, -220, 1950, 404), expected_placement),
+        )
         self.assertFalse(staging.exists())
         self.assertEqual(result.exported_file, (target / "A0" / "DWG" / "2S43600A0-单体图.dxf").as_posix())
         output = Path(result.exported_file).read_bytes()
@@ -183,19 +193,24 @@ class _DrawingExportCases:
             self.assertIn(value, output)
         self.assertIn(b"91.25", output)
 
-    def test_export_without_frame_preserves_ac1015_byte_for_byte(self):
+    def test_export_without_frame_still_injects_dwg_dimstyle_without_frame_entities(self):
         self.cam.special_layers.add("edit-dwg")
         self.cam.export_names = ("edit-dwg.dxf",)
+        self.cam.output = dict(gLIMITSxmin=0, gLIMITSymin=0, gLIMITSxmax=95, gLIMITSymax=55)
         original = genesis_dxf()
         self.cam.export_data = {"edit-dwg.dxf": original}
-        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame") as inject:
+        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame", wraps=inject_native_dxf_frame) as inject:
             result = self.service.export_dwg(
                 MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False, add_frame=False),
             )
         self.assertTrue(result.ok, result.message)
-        inject.assert_not_called()
-        self.assertFalse(any(" -d LIMITS" in args for args, _ in self.cam.params("info")))
-        self.assertEqual(Path(result.exported_file).read_bytes(), original)
+        inject.assert_called_once()
+        self.assertEqual(inject.call_args.kwargs["dim_scale"], compute_dim_scale((0, 0, 95, 55), None))
+        exported = Path(result.exported_file).read_bytes()
+        self.assertIn(b"XYTD_DIM", exported)
+        self.assertNotIn(b"XYTD_FRAME_BORDER", exported)
+        self.assertNotIn(b"XYTD_CN", exported)
+        self.assertIn(b"91.25", exported)
 
     def test_export_dwg_rejects_missing_layer_and_step_before_staging(self):
         for step, message in (("edit", "缺少单体图层"), ("unknown", "不存在 Step")):

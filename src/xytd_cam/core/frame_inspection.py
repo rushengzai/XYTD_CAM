@@ -212,7 +212,7 @@ def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
         elif section == b"TABLES":
             if kind == b"TABLE":
                 name = _tag_value(fields, 2).upper()
-                if name in (b"LTYPE", b"STYLE", b"LAYER", b"BLOCK_RECORD"):
+                if name in (b"LTYPE", b"STYLE", b"LAYER", b"DIMSTYLE", b"BLOCK_RECORD"):
                     table = _TableIndex(_tag_value(fields, 5), next((tag for tag in fields if tag.code == 70), None))
                     index.tables[name] = table
             elif kind == b"ENDTAB":

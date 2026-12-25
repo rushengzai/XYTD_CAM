@@ -266,7 +266,11 @@ class DrawingFlowTests(RuleCase):
         self.assertEqual(Path(exported.exported_file).read_bytes(), data)
         bare = self.service.export_dwg(replace(export, labels=()))
         self.assertTrue(bare.ok, bare.message)
-        self.assertEqual(Path(bare.exported_file).read_bytes(), genesis_dxf())
+        bare_data = Path(bare.exported_file).read_bytes()
+        self.assertIn(b"XYTD_DIM", bare_data)
+        self.assertNotIn(b"XYTD_FRAME_TEXT", bare_data)
+        self.assertNotIn(b"XYTD_DWG_LABEL", bare_data)
+        self.assertIn(b"91.25", bare_data)
 
     def test_drawing_changed_during_output_preserves_old_file(self):
         request = self.export_request(self.service.run(self.request))

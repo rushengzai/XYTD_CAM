@@ -64,6 +64,9 @@ _GREEN = "XYTD_FRAME_GREEN"
 _TOL = "XYTD_FRAME_TOL"
 _NOTE = "XYTD_FRAME_NOTE"
 _STYLE = "XYTD_CN"
+_DIM_STYLE = "XYTD_DIM"
+DIM_PAPER_TEXT_HEIGHT = 2.5
+DIM_PAPER_ARROW_SIZE = 2.5
 _LAYERS = ((_BORDER, 7, 50), (_TABLE, 7, 35), (_TEXT, 7, 25), (_RED, 1, 35), (_GREEN, 3, 25), (_TOL, 6, 25))
 _SMT_LAYERS = _LAYERS + ((_NOTE, 7, 25),)
 _BOM_LINE, _BOM_TEXT = "XYTD_BOM_LINE", "XYTD_BOM_TEXT"
@@ -205,6 +208,26 @@ def compute_frame_placement(
         (ox + left * sx, oy + bottom * sy, ox + right * sx, oy + top * sy),
         sx, sy, table,
     )
+
+
+def compute_dim_scale(
+    content_bounds: Bounds, placement: Optional[FramePlacement] = None, *, min_scale: float = 0.01,
+) -> float:
+    """按 A4 横向有效幅面换算全局标注比例（DIMSCALE），保证打印纸面字高与箭头恒定清晰。"""
+    if not math.isfinite(min_scale) or min_scale <= 0:
+        raise ValueError("标注最小缩放系数必须为有限正数。")
+    if placement is not None:
+        outer_w = placement.outer_bounds[2] - placement.outer_bounds[0]
+        outer_h = placement.outer_bounds[3] - placement.outer_bounds[1]
+        scale = max(outer_w / A4_FRAME_WIDTH, outer_h / A4_FRAME_HEIGHT)
+    else:
+        x0, y0, x1, y1 = content_bounds
+        if not all(map(math.isfinite, content_bounds)) or x1 < x0 or y1 < y0:
+            raise ValueError("单体图内容边界无效。")
+        scale = max((x1 - x0) / A4_FRAME_WIDTH, (y1 - y0) / A4_FRAME_HEIGHT)
+    if not math.isfinite(scale):
+        raise ValueError("单体图标注比例无效。")
+    return round(max(min_scale, scale), 4)
 
 
 def _corners(box: Bounds) -> Tuple[Point, ...]:

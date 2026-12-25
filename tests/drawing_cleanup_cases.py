@@ -32,7 +32,9 @@ class _DrawingCleanupCases:
         self.cam.export_data["edit-dwg.dxf"] = second
         result = self.service.export_dwg(req)
         self.assertTrue(result.ok and result.cleaned, result.message)
-        self.assertEqual(Path(result.exported_file).read_bytes(), second)
+        delivered = Path(result.exported_file).read_bytes()
+        self.assertIn(b"XYTD_DIM", delivered)
+        self.assertIn(b"91.25", delivered)
         self.assertEqual(result.deleted_layers, ("edit-dwg-frame", "edit-dwg"))
         for name in result.deleted_layers:
             self.assertNotIn(name, self.cam.special_layers)

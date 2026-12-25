@@ -16,10 +16,9 @@ from typing import List, Mapping, Tuple
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import (
-    FILL_RATIO_MAX, FILL_RATIO_MIN,
-    CLEAR_BOX_ASPECT, build_reference_frame_segments, clear_box_aspect, compute_frame_placement,
-    inject_native_dxf_frame, inspect_makedwg_dxf, load_makedwg_frame_config, validate_frame_variant,
-    write_r12_dxf, label_bounds,
+    FILL_RATIO_MAX, FILL_RATIO_MIN, CLEAR_BOX_ASPECT, build_reference_frame_segments,
+    clear_box_aspect, compute_dim_scale, compute_frame_placement, inject_native_dxf_frame,
+    inspect_makedwg_dxf, load_makedwg_frame_config, validate_frame_variant, write_r12_dxf, label_bounds,
 )
 # 原有排版函数仍可从此模块导入，生产路径只传递一次分组结果。
 from xytd_cam.core.makedwg_layout import (
@@ -472,21 +471,22 @@ class MakeDwgService(_MakedwgDrawing):
                                                    message="导出期间画布已变化，请核对后重试。")
                 placement = None
                 extra = {"variant": variant} if variant != "dwg" else {}
-                if config is not None:
+                if config is not None or variant == "dwg":
                     xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
-                    placement = compute_frame_placement(
-                        label_bounds((xmin, ymin, xmax, ymax), labels),
-                        max_fill_ratio=config.max_fill_ratio, bom=request.bom, **extra,
-                    )
+                    bounds = label_bounds((xmin, ymin, xmax, ymax), labels)
+                    if config is not None:
+                        placement = compute_frame_placement(bounds, max_fill_ratio=config.max_fill_ratio,
+                                                            bom=request.bom, **extra)
+                    if variant == "dwg":
+                        extra["dim_scale"] = compute_dim_scale(bounds, placement)
                 if labels:
                     extra["labels"] = labels
-                if config is not None or labels:
+                if config is not None or labels or "dim_scale" in extra:
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement, **extra)
                 inspect_makedwg_dxf(output.read_bytes())
                 # 两种模式都先交付，退出暂存目录后再核对可删除的图层。
                 result = sort_exported_files((output,), job=job, selected_dir=target,
-                                             kind="smt" if variant == "smt" else "dwg",
-                                             auto_sort=request.auto_sort)
+                                             kind=variant, auto_sort=request.auto_sort)
                 if staged:
                     response = MakeDwgExportResult(True, result.base_dir, result.target_paths[0],
                                                    result.target_paths, f"{title} DXF 导出完成")

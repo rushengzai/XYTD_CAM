@@ -22,8 +22,10 @@ from xytd_cam.ui.contracts import MakeDwgFrameConfig, MakeDwgLabel, MakeDwgReque
 from .frame_geometry import (
     _BADGE_HEIGHT, _BADGES, _BOM_LINE, _BOM_TEXT, _BORDER, _BOTTOM, Bounds,
     build_reference_frame_segments, _CHANGE_BOX, _CHANGE_HEIGHT, _CHANGE_X, _CHANGE_Y, clear_box,
-    CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, _CLEAR_INSET, compute_frame_placement,
-    _CONTROL_HEIGHT, _corners, DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DWG_COVER_NOTE,
+    CLEAR_BOX_ASPECT, clear_box_aspect, CLEAR_BOX_BASE, _CLEAR_INSET, compute_dim_scale,
+    compute_frame_placement,
+    _CONTROL_HEIGHT, _corners, DEFAULT_FILL_RATIO, DEFAULT_FRAME_CONFIG, _DIM_STYLE,
+    DIM_PAPER_ARROW_SIZE, DIM_PAPER_TEXT_HEIGHT, _DWG_COVER_NOTE,
     layout_aspect, DWG_PRINT_CLEAR_WIDTH,
     _DWG_GROUND_NOTE, _DWG_NOTE_BOTTOM, _DWG_NOTE_ROW, _DWG_NOTE_TOP,
     _DWG_TOLERANCE_RIGHT, FILL_RATIO_MAX, FILL_RATIO_MIN, FramePlacement, _GREEN, _INNER, _LABEL_LAYER,
@@ -176,17 +178,58 @@ def _drawing_text(labels, handles, owner):
             )
 
 
+def _dim_style_tags(dim_scale: float) -> Tags:
+    scale = round(float(dim_scale), 4)
+    return (
+        (40, scale),
+        (41, DIM_PAPER_ARROW_SIZE),
+        (42, 0.625),
+        (44, 1.25),
+        (73, 0),
+        (74, 0),
+        (77, 1),
+        (78, 0),
+        (140, DIM_PAPER_TEXT_HEIGHT),
+        (147, 0.625),
+        (179, 2),
+        (271, 2),
+        (278, 46),
+        (280, 0),
+    )
+
+
+def _dim_header_vars(dim_scale: float) -> Tuple[Tuple[str, int, object], ...]:
+    scale = round(float(dim_scale), 4)
+    return (
+        ("$DIMSTYLE", 2, _DIM_STYLE),
+        ("$DIMSCALE", 40, scale),
+        ("$DIMASZ", 40, DIM_PAPER_ARROW_SIZE),
+        ("$DIMEXO", 40, 0.625),
+        ("$DIMEXE", 40, 1.25),
+        ("$DIMTIH", 70, 0),
+        ("$DIMTOH", 70, 0),
+        ("$DIMTAD", 70, 1),
+        ("$DIMZIN", 70, 0),
+        ("$DIMTXT", 40, DIM_PAPER_TEXT_HEIGHT),
+        ("$DIMGAP", 40, 0.625),
+        ("$DIMADEC", 70, 2),
+        ("$DIMDEC", 70, 2),
+        ("$DIMDSEP", 70, 46),
+        ("$DIMJUST", 70, 0),
+    )
+
+
 def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str],
                           *, variant: str = "dwg", has_bom: bool = False,
-                          frame=True, labels=False) -> Iterator[Tags]:
+                          frame=True, labels=False, dim_scale: Optional[float] = None) -> Iterator[Tags]:
     owner = format(int(table.handle, 16), "X")
     prefix = ((330, owner), (100, "AcDbSymbolTableRecord"))
-    if name == b"LTYPE" and b"CONTINUOUS" not in table.names:
+    if name == b"LTYPE" and (frame or labels) and b"CONTINUOUS" not in table.names:
         yield ((0, "LTYPE"), (5, next(handles))) + prefix + (
             (100, "AcDbLinetypeTableRecord"), (2, "CONTINUOUS"), (70, 0), (3, "Solid line"),
             (72, 65), (73, 0), (40, 0.0),
         )
-    elif name == b"STYLE" and _STYLE.encode("ascii") not in table.names:
+    elif name == b"STYLE" and (frame or labels) and _STYLE.encode("ascii") not in table.names:
         yield ((0, "STYLE"), (5, next(handles))) + prefix + (
             (100, "AcDbTextStyleTableRecord"), (2, _STYLE), (70, 0), (40, 0.0), (41, 1.0),
             (50, 0.0), (71, 0), (42, 10.0), (3, "simsun.ttc"), (4, ""),
@@ -204,6 +247,10 @@ def _native_table_records(table: _TableIndex, name: bytes, handles: Iterator[str
                     (100, "AcDbLayerTableRecord"), (390, "0"), (2, layer), (70, 0),
                     (62, color), (6, "CONTINUOUS"), (370, lineweight),
                 )
+    elif name == b"DIMSTYLE" and dim_scale is not None and _DIM_STYLE.encode("ascii") not in table.names:
+        yield ((0, "DIMSTYLE"), (105, next(handles))) + prefix + (
+            (100, "AcDbDimStyleTableRecord"), (2, _DIM_STYLE), (70, 0),
+        ) + _dim_style_tags(dim_scale)
 
 
 def _dxf_bytes(tags: Iterable[Tuple[int, object]], newline: bytes) -> bytes:
@@ -213,8 +260,12 @@ def _dxf_bytes(tags: Iterable[Tuple[int, object]], newline: bytes) -> bytes:
 
 def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: Optional[MakeDwgFrameConfig],
                             placement: Optional[FramePlacement], date_text: Optional[str] = None,
-                            variant: str = "dwg", labels: Sequence[MakeDwgLabel] = ()) -> Path:
+                            variant: str = "dwg", labels: Sequence[MakeDwgLabel] = (),
+                            dim_scale: Optional[float] = None) -> Path:
     validate_frame_variant(variant)
+    if dim_scale is not None:
+        if isinstance(dim_scale, bool) or not isinstance(dim_scale, (int, float)) or not math.isfinite(dim_scale) or dim_scale <= 0:
+            raise ValueError("单体图标注比例必须为有限正数。")
     data = dxf_path.read_bytes()
     index = inspect_makedwg_dxf(data)
     model_space = index.model_space or index.first_entity_owner
@@ -226,13 +277,15 @@ def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: Optional[MakeDw
     first = max(int(seed.value, 16) if seed is not None else 0, index.max_handle + 1)
     handles = (format(value, "X") for value in count(first))
     edits = []
-    for name in (b"LTYPE", b"STYLE", b"LAYER"):
+    table_names = (b"LTYPE", b"STYLE", b"LAYER") + ((b"DIMSTYLE",) if dim_scale is not None else ())
+    for name in table_names:
         table = index.tables.get(name)
         if table is None or not table.handle or table.size_tag is None or table.end is None:
             raise ValueError(f"DXF 缺少完整的 {name.decode('ascii')} 表。")
         records = tuple(_native_table_records(table, name, handles, variant=variant,
                                               frame=placement is not None, labels=bool(labels),
-                                              has_bom=bool(placement and placement.table and placement.table.lines)))
+                                              has_bom=bool(placement and placement.table and placement.table.lines),
+                                              dim_scale=dim_scale))
         if records:
             tag = table.size_tag
             edits.append((tag.start, tag.end, _dxf_bytes(((70, table.records + len(records)),), newline)))
@@ -243,7 +296,10 @@ def inject_native_dxf_frame(dxf_path: Path, *, job: str, config: Optional[MakeDw
     frame = _native_entities(job, config, placement, stamp, handles, owner, variant=variant) if placement else ()
     entities = chain(frame, _drawing_text(labels, handles, owner))
     edits.append((index.entities_end, index.entities_end, _dxf_bytes(chain.from_iterable(entities), newline)))
-    for name, code, value in (("$HANDSEED", 5, next(handles)), ("$FILLMODE", 70, 1)):
+    header_vars = [("$HANDSEED", 5, next(handles)), ("$FILLMODE", 70, 1)]
+    if dim_scale is not None:
+        header_vars.extend(_dim_header_vars(dim_scale))
+    for name, code, value in header_vars:
         tag = index.header.get(name.encode("ascii"))
         if tag is None:
             edits.append((index.header_end, index.header_end, _dxf_bytes(((9, name), (code, value)), newline)))
