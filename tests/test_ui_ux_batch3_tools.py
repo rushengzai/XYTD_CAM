@@ -215,19 +215,125 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
             self.assertTrue(win.wait_for_idle())
             QApplication.processEvents()
 
-            # 保持窗口打开并显示无打断成功横幅
+            # 保持窗口打开并由成功横幅唯一播报（不与底栏状态文字重复）
             self.assertTrue(win.isVisible())
             self.assertTrue(win.status_banner.isVisible())
             self.assertEqual(win.status_banner.level, "success")
             self.assertIn("预览完成", win.status_banner.label.text())
             self.assertTrue(win.btn_ok.isEnabled())
-            self.assertIn("预览完成", win.status_label.text())
+            self.assertEqual(win.status_label.text(), "")
+            self.assertFalse(hasattr(win, "_edge_btns"))
 
             # 刷新与切 Step 后重置状态横幅
             win._on_refresh()
             self.assertTrue(win.wait_for_idle())
             QApplication.processEvents()
             self.assertFalse(win.status_banner.isVisible())
+        finally:
+            win.close()
+
+    def test_stretch_edge_stage23_refresh_presets_mutex_and_canvas_states(self) -> None:
+        from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext
+        from xytd_cam.ui.stretch_edge_paint import _canvas_font
+
+        layers = (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gko", "board", "rout", "none"))
+        ctx_a = StretchEdgeContext(
+            job="JOB_A", step="edit", work_layer="ct", selected_feature_count=8,
+            selected_box_count=2, layers=layers, steps=("orig", "edit", "pnl"),
+            profile_available=True, profile_source="live_profile", ready=True,
+        )
+        ctx_b = StretchEdgeContext(
+            job="JOB_B", step="pcs", work_layer="cb", selected_feature_count=4,
+            selected_box_count=1, layers=layers, steps=("orig", "pcs", "set"),
+            profile_available=False, profile_source="", ready=True,
+        )
+
+        class _SwitchableStretchService:
+            def __init__(self) -> None:
+                self.contexts = [ctx_a, ctx_b]
+                self.idx = 0
+
+            def load_context(self, step=None) -> StretchEdgeContext:
+                ctx = self.contexts[min(self.idx, len(self.contexts) - 1)]
+                self.idx += 1
+                return ctx
+
+        # 字体底线 >= 12px
+        self.assertGreaterEqual(_canvas_font("Microsoft YaHei UI", 8).pixelSize(), 12)
+        self.assertGreaterEqual(_canvas_font("Consolas", 10, bold=True).pixelSize(), 12)
+
+        win = StretchEdgeWindow(_SwitchableStretchService())
+        win.show()
+        QApplication.processEvents()
+        try:
+            # 1. 目标偏移 0 / 0.1 / 0.2 / 0.3 预设胶囊（inlineChip）与齐平 0.000 mm
+            preset_map = {val: btn for val, btn in win._offset_preset_btns}
+            self.assertEqual(list(preset_map.keys()), [0.0, 0.1, 0.2, 0.3])
+            for btn in preset_map.values():
+                self.assertEqual(btn.property("variant"), "inlineChip")
+            self.assertEqual(preset_map[0.3].property("chipTone"), "brand")
+
+            preset_map[0.0].click()
+            QApplication.processEvents()
+            self.assertAlmostEqual(win.offset_spin.value(), 0.0)
+            self.assertEqual(preset_map[0.0].property("chipTone"), "brand")
+            self.assertIn("齐平 0.000 mm", win.edge_canvas.formula_text())
+            self.assertTrue(win.btn_ok.isEnabled())
+            flush_pixels = _widget_pixels(win.edge_canvas)
+
+            preset_map[0.2].click()
+            QApplication.processEvents()
+            self.assertAlmostEqual(win.offset_spin.value(), 0.2)
+            self.assertNotEqual(flush_pixels, _widget_pixels(win.edge_canvas))
+
+            # 2. 自动贴边 <-> 固定增量互切在底部公式栏显性化因果说明
+            win.ref_type_combo.setCurrentIndex(2)
+            QApplication.processEvents()
+            self.assertEqual(win._mode, "manual_edges")
+            self.assertIn("固定增量无参考边", win.edge_canvas.mutex_hint())
+            self.assertFalse(preset_map[0.0].isEnabled())
+
+            # 手动模式右上角「全选 / 清空」胶囊显示且支持 TabFocus
+            btn_all = win.edge_canvas.select_all_btn
+            self.assertTrue(btn_all.isVisible())
+            self.assertEqual(btn_all.focusPolicy(), Qt.TabFocus)
+            self.assertEqual(btn_all.property("variant"), "inlineChip")
+            self.assertEqual(btn_all.text(), "全选")
+            btn_all.click()
+            QApplication.processEvents()
+            self.assertEqual(len(win._selected_edges), 4)
+            self.assertEqual(btn_all.text(), "清空")
+            btn_all.click()
+            QApplication.processEvents()
+            self.assertEqual(win._selected_edges, [])
+            self.assertEqual(btn_all.text(), "全选")
+
+            # 从固定增量切回自动贴边 -> 显性提示切回 Profile
+            win.mode_control.setCurrentIndex(0)
+            QApplication.processEvents()
+            self.assertEqual(win._current_ref_type(), "profile")
+            self.assertIn("自动贴边需参考边", win.edge_canvas.mutex_hint())
+            self.assertFalse(btn_all.isVisible())
+            self.assertTrue(preset_map[0.0].isEnabled())
+
+            # 3. 切料号热刷新闭环：同步更新 step_combo、无 Profile 态禁用容差带且拦截执行
+            win._on_refresh()
+            self.assertTrue(win.wait_for_idle())
+            QApplication.processEvents()
+            self.assertEqual(win._context.job, "JOB_B")
+            self.assertEqual(
+                [win.step_combo.itemText(i) for i in range(win.step_combo.count())],
+                ["orig", "pcs", "set"],
+            )
+            self.assertEqual(win.step_combo.currentText(), "pcs")
+            self.assertFalse(win.btn_ok.isEnabled())
+            self.assertFalse(win.edge_canvas.grab().isNull())
+
+            # 深色主题渲染不报错
+            set_active_theme(THEME_DARK)
+            win.on_theme_changed(THEME_DARK)
+            QApplication.processEvents()
+            self.assertFalse(win.edge_canvas.grab().isNull())
         finally:
             win.close()
 

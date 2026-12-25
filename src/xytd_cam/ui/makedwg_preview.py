@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
 from typing import Callable, Optional
 
 from PyQt5.QtCore import QLineF, QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-    QSpinBox, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QLineEdit,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.core.makedwg_frame import (
-    FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM, load_makedwg_frame_config,
-)
-
-from xytd_cam.core.makedwg_rules import Override
-from .base_dialog import BaseToolDialog, SegmentedControl, ToggleOptionRow
+from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
+from .base_dialog import BaseToolDialog
 from .makedwg_rules_dialog import table_theme
 from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
 from .tokens import COLORS, FONTS, RADII, SPACING, module_version
@@ -25,8 +19,7 @@ from .window_utils import ensure_qt_app
 
 from .makedwg_unit_editor import _UnitEditor
 from .makedwg_preview_params import (
-    _layout_field_box, _layout_summary_details, _layout_summary_title, _LayoutOptions,
-    _MakedwgPreviewParams, _ROTATION_CHOICES,
+    _layout_summary_details, _layout_summary_title, _LayoutOptions, _MakedwgPreviewParams,
 )
 
 
@@ -42,7 +35,11 @@ def _outline_point(preview, cell, x, y):
 
 
 class _LayoutPreviewCanvas(QWidget):
-    """排板预览画布：按毫米坐标等比绘制每个单体图单元与外形参考框。"""
+    """排板预览画布：按毫米坐标等比绘制每个单体图单元与外形参考框，支持滚轮缩放与拖拽平移。"""
+
+    _ZOOM_MIN = 1.0
+    _ZOOM_MAX = 8.0
+    _ZOOM_STEP = 1.15
 
     def __init__(
         self,
@@ -54,14 +51,130 @@ class _LayoutPreviewCanvas(QWidget):
         self._message = "" if preview is not None else "正在计算排板预览…"
         self._outline_size = None
         self._outline_lines = {}
+        self._zoom = 1.0
+        self._pan = QPointF(0.0, 0.0)
+        self._drag_pos: Optional[QPointF] = None
         self.setMinimumSize(360, 240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setToolTip("滚轮缩放预览，放大后可拖拽平移，双击恢复适应视图")
+
+    @property
+    def zoom_factor(self) -> float:
+        return self._zoom
+
+    def reset_zoom(self) -> None:
+        if self._zoom == 1.0 and self._pan.isNull():
+            return
+        self._zoom = 1.0
+        self._pan = QPointF(0.0, 0.0)
+        self._drag_pos = None
+        self.unsetCursor()
+        self.update()
 
     def set_preview(self, preview: MakeDwgLayoutPreview) -> None:
         self._preview = preview
         self._message = ""
         self._outline_lines.clear()
         self.update()
+
+    def _base_transform(self, preview: MakeDwgLayoutPreview, w: float, h: float):
+        pad = SPACING.lg
+        avail_w = max(1.0, w - pad * 2.0)
+        avail_h = max(1.0, h - pad * 2.0)
+        xs = [cell.x for cell in preview.cells] + [cell.x + cell.width for cell in preview.cells]
+        ys = [cell.y for cell in preview.cells] + [cell.y + cell.height for cell in preview.cells]
+        if preview.labels:
+            xs.extend((0, preview.width))
+            ys.append(0)
+        if preview.frame_applied:
+            for x1, y1, x2, y2 in preview.frame_segments:
+                xs.extend((x1, x2))
+                ys.extend((y1, y2))
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        span_w = max(1e-6, max_x - min_x)
+        span_h = max(1e-6, max_y - min_y)
+        base_scale = min(avail_w / span_w, avail_h / span_h)
+        base_x = (w - span_w * base_scale) / 2.0 - min_x * base_scale
+        base_y = (h - span_h * base_scale) / 2.0 - min_y * base_scale
+        return base_scale, base_x, base_y
+
+    def wheelEvent(self, event) -> None:
+        preview = self._preview
+        delta = event.angleDelta().y()
+        if not delta or preview is None or not preview.cells or preview.width <= 0 or preview.height <= 0:
+            super().wheelEvent(event)
+            return
+        factor = self._ZOOM_STEP if delta > 0 else (1.0 / self._ZOOM_STEP)
+        new_zoom = max(self._ZOOM_MIN, min(self._ZOOM_MAX, self._zoom * factor))
+        if new_zoom <= 1.02:
+            self.reset_zoom()
+            event.accept()
+            return
+        w, h = float(self.width()), float(self.height())
+        base_scale, base_x, base_y = self._base_transform(preview, w, h)
+        old_scale = base_scale * self._zoom
+        new_scale = base_scale * new_zoom
+        pos = event.posF()
+        model_x = (pos.x() - (base_x + self._pan.x())) / old_scale
+        model_y = (pos.y() - (base_y + self._pan.y())) / old_scale
+        self._zoom = new_zoom
+        self._pan = QPointF(pos.x() - model_x * new_scale - base_x, pos.y() - model_y * new_scale - base_y)
+        if self._drag_pos is None:
+            self.setCursor(Qt.OpenHandCursor)
+        self.update()
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        if self._zoom > 1.0 and event.button() in (Qt.LeftButton, Qt.MiddleButton):
+            self._drag_pos = event.localPos()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_pos is not None:
+            pos = event.localPos()
+            self._pan += pos - self._drag_pos
+            self._drag_pos = pos
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_pos is not None:
+            self._drag_pos = None
+            if self._zoom > 1.0:
+                self.setCursor(Qt.OpenHandCursor)
+            else:
+                self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._zoom > 1.0:
+            self.reset_zoom()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _draw_zoom_badge(self, painter: QPainter, card: QRectF) -> None:
+        text = f"{int(round(self._zoom * 100))}% · 双击复位"
+        font = QFont(FONTS.ui)
+        font.setPixelSize(FONTS.small_size)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        bw = metrics.horizontalAdvance(text) + SPACING.md
+        bh = metrics.height() + SPACING.xs * 2
+        rect = QRectF(card.right() - bw - SPACING.sm, card.top() + SPACING.sm, bw, bh)
+        painter.setPen(QPen(QColor(COLORS.border_strong), 1.0))
+        painter.setBrush(QColor(COLORS.bg_subtle))
+        painter.drawRoundedRect(rect, float(RADII.badge), float(RADII.badge))
+        painter.setPen(QColor(COLORS.text_secondary))
+        painter.drawText(rect, Qt.AlignCenter, text)
 
     def _draw_outline(self, painter, cell, inner):
         # 同一预览内只有正反两种方向。缓存局部坐标，平移由画笔完成，
@@ -103,24 +216,16 @@ class _LayoutPreviewCanvas(QWidget):
             painter.end()
             return
         pad = SPACING.lg
-        avail_w = max(1.0, w - pad * 2.0)
-        avail_h = max(1.0, h - pad * 2.0)
-        xs = [cell.x for cell in preview.cells] + [cell.x + cell.width for cell in preview.cells]
-        ys = [cell.y for cell in preview.cells] + [cell.y + cell.height for cell in preview.cells]
-        if preview.labels:
-            xs.extend((0, preview.width))
-            ys.append(0)
-        if preview.frame_applied:
-            for x1, y1, x2, y2 in preview.frame_segments:
-                xs.extend((x1, x2))
-                ys.extend((y1, y2))
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        span_w = max(1e-6, max_x - min_x)
-        span_h = max(1e-6, max_y - min_y)
-        scale = min(avail_w / span_w, avail_h / span_h)
-        origin_x = (w - span_w * scale) / 2.0 - min_x * scale
-        origin_y = (h - span_h * scale) / 2.0 - min_y * scale
+        base_scale, base_x, base_y = self._base_transform(preview, w, h)
+        scale = base_scale * self._zoom
+        origin_x = base_x + self._pan.x()
+        origin_y = base_y + self._pan.y()
+        zoomed = self._zoom > 1.0 or not self._pan.isNull()
+        if zoomed:
+            painter.save()
+            clip = QPainterPath()
+            clip.addRoundedRect(card.adjusted(0.75, 0.75, -0.75, -0.75), float(RADII.card), float(RADII.card))
+            painter.setClipPath(clip)
         if preview.frame_applied and preview.frame_segments:
             painter.setPen(QPen(QColor(COLORS.text_secondary), 1.0))
             painter.setBrush(Qt.NoBrush)
@@ -193,6 +298,9 @@ class _LayoutPreviewCanvas(QWidget):
                 label = metrics.elidedText(cell.name, Qt.ElideRight, max(1, int(label_rect.width())))
                 painter.setPen(QColor(COLORS.text_primary))
                 painter.drawText(label_rect, Qt.AlignCenter, label)
+        if zoomed:
+            painter.restore()
+            self._draw_zoom_badge(painter, card)
         painter.end()
 
 

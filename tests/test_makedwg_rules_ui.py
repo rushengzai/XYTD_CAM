@@ -229,6 +229,32 @@ class RuleWindowTests(RuleCase):
         dlg.reject()
         self.assertFalse(self.win._overrides)
 
+    def test_preview_collapses_label_params_and_rules_footer_keeps_two_buttons(self):
+        from PyQt5.QtWidgets import QPushButton
+
+        rules_dlg = LayerRulesDialog(self.win, self.rules, [])
+        self.addCleanup(rules_dlg.close)
+        footer = rules_dlg.layout().itemAt(rules_dlg.layout().count() - 1).layout()
+        footer_buttons = [
+            footer.itemAt(i).widget() for i in range(footer.count())
+            if isinstance(footer.itemAt(i).widget(), QPushButton)
+        ]
+        self.assertEqual([btn.text() for btn in footer_buttons], ["取消", "保存"])
+
+        req = self.win._build_request(["gtl"])
+        preview = self.service.preview_layout(req)
+        dlg = MakeDwgLayoutPreviewDialog(self.win, preview=preview, request=req,
+                                         preview_fn=self.service.preview_layout)
+        self.addCleanup(dlg.close)
+        self.assertTrue(dlg.editor._label_params_reveal.is_revealed())
+        self.assertFalse(dlg.editor.label_params_box.isHidden())
+        dlg.editor.toggle.set_checked(False)
+        dlg.editor._toggle(False, notify=False)
+        self.assertFalse(dlg.editor._label_params_reveal.is_revealed())
+        self.assertTrue(dlg.editor.label_params_box.isHidden())
+        self.assertFalse(dlg.editor.height_spin.isEnabled())
+        self.assertFalse(dlg.editor.gap_spin.isEnabled())
+
     def test_progress_rules_relabel_and_export_guard(self):
         def tune(dlg):
             dlg.editor._update("gtl", title="覆铜")

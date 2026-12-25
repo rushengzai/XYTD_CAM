@@ -244,8 +244,26 @@ class LayerRulesDialog(BaseToolDialog):
         self.rules = rules
         root = QVBoxLayout(self)
         root.setSpacing(SPACING.sm)
+        top_bar = QHBoxLayout()
+        top_bar.setContentsMargins(0, 0, 0, 0)
+        top_bar.setSpacing(SPACING.sm)
         self.tabs = SegmentedControl((("标准图层", 0), ("辅料设置", 1)), self)
-        root.addWidget(self.tabs)
+        self.tabs.setMinimumWidth(200)
+        top_bar.addWidget(self.tabs)
+        top_bar.addStretch(1)
+        for title, callback in (
+            ("导入规则", self._import),
+            ("导出规则", self._export),
+            ("恢复默认", lambda: self._load(default_rules())),
+            ("上次备份", self._restore),
+        ):
+            button = QPushButton(title, self)
+            button.setProperty("variant", "ghost")
+            button.setAutoDefault(False)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(callback)
+            top_bar.addWidget(button)
+        root.addLayout(top_bar)
         self.banner = StatusBanner(self)
         root.addWidget(self.banner)
         self.hint = QLabel(self)
@@ -278,13 +296,6 @@ class LayerRulesDialog(BaseToolDialog):
         _button(actions, "删除", self._remove)
         root.addLayout(actions)
         footer = self._build_footer("保存", cancel_text="取消", on_ok=self._save, on_cancel=self.reject)
-        for title, callback in reversed((("导入规则", self._import), ("导出规则", self._export),
-                                         ("恢复默认", lambda: self._load(default_rules())),
-                                         ("上次备份", self._restore))):
-            button = QPushButton(title)
-            button.setAutoDefault(False)
-            button.clicked.connect(callback)
-            footer.insertWidget(0, button)
         root.addLayout(footer)
         self.bind_standard_shortcuts(self._save, self.reject)
         self._load(rules)

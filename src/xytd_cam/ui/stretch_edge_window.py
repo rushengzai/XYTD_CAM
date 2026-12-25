@@ -4,42 +4,21 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
-from PyQt5.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QDoubleSpinBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLayout,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtWidgets import QApplication, QLayout, QWidget
 
-from .base_dialog import (
-    BaseToolDialog,
-    SegmentedControl,
-    StatusBanner,
-    make_help_badge,
-    repolish,
-)
+from .base_dialog import BaseToolDialog, repolish
 from .contracts import (
     StretchEdgeContext,
     StretchEdgeRequest,
     StretchEdgeResult,
 )
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .tokens import module_version
 from .window_utils import ensure_qt_app
 
-from .stretch_edge_canvas import _StretchEdgeCanvas
-from .stretch_edge_paint import _EDGE_BUTTONS, _EDGE_LABELS, _fmt_mm, _StretchEdgePaint
-from .stretch_edge_layout import _make_mm_spin, _REF_OPTIONS, _RULE_TOOLTIP, _StretchEdgeLayout
+from .stretch_edge_paint import _EDGE_BUTTONS, _EDGE_LABELS, _fmt_mm
+from .stretch_edge_layout import _StretchEdgeLayout
 
 
 __all__ = [
@@ -48,9 +27,6 @@ __all__ = [
     "StretchEdgeResult",
     "StretchEdgeWindow",
 ]
-
-def _set_choice_active(btn: QPushButton, active: bool) -> None:
-    repolish(btn, variant="choice", active="true" if active else "false")
 
 
 class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
@@ -70,8 +46,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         self._mode = "auto_near"
         self._direction = "out"
         self._selected_edges: List[str] = ["left"]
-        self._edge_btns: Dict[str, QPushButton] = {}
-        self._syncing_step = False
+        self._mutex_hint = ""
 
         self._build_layout()
         self._apply_context(resolved_context)
@@ -137,6 +112,9 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         self._mode = mode
         if mode == "auto_near" and self._current_ref_type() == "none":
             self.ref_type_combo.setCurrentIndex(0, emit_signal=False)
+            self._mutex_hint = "自动贴边需参考边，已自动切回 Profile"
+        else:
+            self._mutex_hint = ""
         self._sync_mode_ui()
 
     def _toggle_edge(self, edge_key: str) -> None:
@@ -148,6 +126,38 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             self._selected_edges.append(edge_key)
         self._sync_mode_ui()
 
+    def _toggle_all_edges(self) -> None:
+        if self._busy or self._mode != "manual_edges":
+            return
+        if len(self._selected_edges) >= len(_EDGE_BUTTONS):
+            self._selected_edges = []
+        else:
+            self._selected_edges = [key for key, _ in _EDGE_BUTTONS]
+        self._sync_mode_ui()
+
+    def _apply_offset_preset(self, value: float) -> None:
+        if self._busy:
+            return
+        if abs(value) <= 1e-6 and self._current_ref_type() == "none":
+            return
+        self.offset_spin.setValue(value)
+
+    def _sync_offset_presets(self) -> None:
+        cur = self.offset_spin.value()
+        ref_type = self._current_ref_type()
+        for val, btn in getattr(self, "_offset_preset_btns", ()):
+            is_zero = abs(val) <= 1e-6
+            blocked = is_zero and ref_type == "none"
+            btn.setEnabled(not self._busy and not blocked)
+            if blocked:
+                btn.setToolTip("固定增量模式下推拉增量须大于 0")
+            elif is_zero:
+                btn.setToolTip("与参考边齐平 (0.000 mm)")
+            else:
+                btn.setToolTip(f"设为 {_fmt_mm(val)} mm")
+            active = not blocked and abs(cur - val) <= 1e-6
+            repolish(btn, chipTone="brand" if active else "")
+
     def _set_direction(self, direction: str) -> None:
         if self._busy:
             return
@@ -158,6 +168,9 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         ref_type = self._current_ref_type()
         if ref_type == "none" and self._mode == "auto_near":
             self._mode = "manual_edges"
+            self._mutex_hint = "固定增量无参考边，已自动切为手动指定边"
+        else:
+            self._mutex_hint = ""
         self._sync_mode_ui()
 
     def _on_ref_layer_changed(self) -> None:
@@ -165,6 +178,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         self._update_action_state()
 
     def _on_param_value_changed(self) -> None:
+        self._sync_offset_presets()
         self._sync_canvas()
         self._update_action_state()
 
@@ -190,6 +204,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             threshold_mm=self.threshold_spin.value(),
             selected_edges=ordered,
             profile_available=self._context.profile_available,
+            mutex_hint=self._mutex_hint,
         )
 
     def _sync_mode_ui(self) -> None:
@@ -197,54 +212,39 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         self.mode_control.setCurrentData(self._mode, emit_signal=False)
         self.threshold_row_widget.setVisible(is_auto)
 
-        for key, btn in self._edge_btns.items():
-            _set_choice_active(btn, key in self._selected_edges)
-
         ref_type = self._current_ref_type()
         self.ref_layer_row.setVisible(ref_type == "layer")
         self.offset_title_lbl.setText("3. 推拉增量" if ref_type == "none" else "3. 目标位置")
         self.dir_control.setItemText(0, "向外扩" if ref_type == "none" else "向外")
         self.dir_control.setItemText(1, "向内缩" if ref_type == "none" else "向内")
         self.dir_control.setCurrentData(self._direction, emit_signal=False)
+        self._sync_offset_presets()
         self._sync_canvas()
         self._update_action_state()
 
     def _reload_context(self, step: Optional[str]) -> None:
-        if self._busy or self._syncing_step:
+        if self._busy:
             return
-        prev_step = self._context.step
-        self._syncing_step = True
-        self._set_busy(True, f"正在读取 {step or prev_step} 选中线框…")
+        self._mutex_hint = ""
+        label = step or self._current_step() or "当前 Step"
 
-        def _on_ok(new_ctx: StretchEdgeContext) -> None:
-            self._syncing_step = False
-            self._set_busy(False)
+        def _on_loaded(new_ctx: StretchEdgeContext) -> None:
+            current_step = self._current_step()
+            if not step and current_step and current_step.lower() != (new_ctx.step or "").lower():
+                self._reload_context(current_step)
+                return
             self._apply_context(new_ctx)
-            if new_ctx.job:
-                self.update_header_job(new_ctx.job)
 
-        def _on_err(exc: Exception) -> None:
-            self._syncing_step = False
-            self._set_busy(False, "刷新失败")
-            self.show_error("读取选区失败", str(exc))
-            if self.step_combo is not None and prev_step:
-                self.step_combo.blockSignals(True)
-                self.step_combo.setCurrentText(prev_step)
-                self.step_combo.blockSignals(False)
-            self._update_action_state()
-
-        self.run_async(
-            lambda: self._service.load_context(step=step) if step else self._service.load_context(),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
+        self.reload_step_context(step, f"正在读取 {label} 选中线框…", _on_loaded)
 
     def _on_refresh(self) -> None:
-        self._reload_context(self._current_step() or None)
+        if self._busy:
+            return
+        self._reload_context(None)
 
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
-        if self._busy or self._syncing_step or not clean or clean == self._context.step:
+        if self._busy or not clean or clean == self._context.step:
             return
         self._reload_context(clean)
 
@@ -264,9 +264,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             edges=ordered_edges if self._mode == "manual_edges" else (),
         )
 
-    def _update_action_state(self) -> None:
-        if self._busy or self.btn_ok is None:
-            return
+    def _validate_run_state(self) -> tuple:
         ref_type = self._current_ref_type()
         can_run = self._context.ready and self._context.selected_box_count > 0
         reason = ""
@@ -284,9 +282,15 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         elif ref_type == "none" and self.offset_spin.value() <= 0:
             can_run = False
             reason = "无基准模式下推拉增量须大于 0"
+        return can_run, reason
 
+    def _update_action_state(self) -> None:
+        if self._busy or self.btn_ok is None:
+            return
+        can_run, reason = self._validate_run_state()
         self.btn_ok.setEnabled(can_run)
         self.status_label.setText("" if can_run else reason)
+        self.status_label.setToolTip("" if can_run else reason)
 
     def _set_busy(self, busy: bool, status_text: str = "") -> None:
         self._busy = busy
@@ -301,14 +305,13 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         ):
             widget.setEnabled(not busy)
         self.edge_canvas.set_interactive(not busy)
-        for btn in self._edge_btns.values():
-            btn.setEnabled(not busy)
+        self._sync_offset_presets()
         if self.step_combo is not None:
             self.step_combo.setEnabled(not busy)
         if self.btn_refresh is not None:
             self.btn_refresh.setEnabled(not busy)
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled(not busy)
+            self.btn_ok.setEnabled(False if busy else self._validate_run_state()[0])
             self.btn_ok.setText("执行中…" if busy else "执行拉边")
         self.status_label.setText(status_text or ("处理中…" if busy else ""))
         QApplication.processEvents()
@@ -318,21 +321,21 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             return
         if self.status_banner.level == "success":
             self.status_banner.set_banner("info", "")
+        self._mutex_hint = ""
+        self._sync_canvas()
         req = self._build_request()
         self._set_busy(True, f"正在拉伸 {req.work_layer}（{self._context.selected_box_count} 个闭合框）…")
 
         def _on_ok(result: StretchEdgeResult) -> None:
-            self._set_busy(False, result.message or "完成")
             if not result.ok:
+                self._set_busy(False, "执行失败")
                 self.show_error("执行失败", result.message or "批量拉边失败。")
                 self._update_action_state()
                 return
             msg = (result.message or "批量拉边完成。").strip()
+            self._set_busy(False)
             self.status_banner.set_banner("success", msg)
             self._update_action_state()
-            if not self.status_label.text():
-                self.status_label.setText(msg.splitlines()[0])
-                self.status_label.setToolTip(msg)
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "执行失败")
@@ -343,6 +346,8 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
 
     def on_theme_changed(self, _theme: str) -> None:
         self.status_banner.refresh()
+        self._sync_offset_presets()
+        self.edge_canvas.select_all_btn.update()
         self.edge_canvas.update()
         self.mode_control.update()
         self.ref_type_combo.update()

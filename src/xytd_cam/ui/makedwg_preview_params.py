@@ -150,7 +150,7 @@ class _MakedwgPreviewParams:
         outer.addLayout(row)
         tools = QHBoxLayout()
         tools.setSpacing(SPACING.sm)
-        legend = QLabel("加深底色表示底层，虚线表示外形参考", card)
+        legend = QLabel("加深底色表示底层，虚线表示外形参考 · 滚轮缩放画布、双击复位", card)
         legend.setProperty("role", "muted")
         tools.addWidget(legend, 1)
         if self._variant == "dwg":

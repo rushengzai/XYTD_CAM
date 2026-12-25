@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt5.QtGui import QCursor
+from PyQt5.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 from .base_dialog import make_help_badge, SegmentedControl, StatusBanner
 from .tokens import SPACING
 
@@ -15,6 +25,13 @@ _REF_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("Profile", "profile"),
     ("参考图层", "layer"),
     ("固定增量", "none"),
+)
+
+_OFFSET_PRESETS: Tuple[Tuple[str, float], ...] = (
+    ("0", 0.0),
+    ("0.1", 0.1),
+    ("0.2", 0.2),
+    ("0.3", 0.3),
 )
 
 _RULE_TOOLTIP = (
@@ -122,7 +139,12 @@ class _StretchEdgeLayout:
         head.addWidget(self.edge_summary_badge, 0, Qt.AlignVCenter)
         layout.addLayout(head)
 
-        self.edge_canvas = _StretchEdgeCanvas(card, on_toggle_edge=self._toggle_edge)
+        self.edge_canvas = _StretchEdgeCanvas(
+            card,
+            on_toggle_edge=self._toggle_edge,
+            on_toggle_all=self._toggle_all_edges,
+        )
+        self.btn_select_all_edges = self.edge_canvas.select_all_btn
         layout.addWidget(self.edge_canvas, 1)
         return card
 
@@ -216,6 +238,23 @@ class _StretchEdgeLayout:
         dir_row.addWidget(self.dir_control, 1)
         dir_row.addWidget(self.offset_spin, 1)
         dir_box.addLayout(dir_row)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(SPACING.xs)
+        preset_lbl = QLabel("常用", card)
+        preset_lbl.setProperty("role", "muted")
+        preset_row.addWidget(preset_lbl, 0, Qt.AlignVCenter)
+        self._offset_preset_btns: List[Tuple[float, QPushButton]] = []
+        for label, val in _OFFSET_PRESETS:
+            btn = QPushButton(label, card)
+            btn.setProperty("variant", "inlineChip")
+            btn.setAutoDefault(False)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.clicked.connect(lambda _c=False, v=val: self._apply_offset_preset(v))
+            preset_row.addWidget(btn)
+            self._offset_preset_btns.append((val, btn))
+        preset_row.addStretch(1)
+        dir_box.addLayout(preset_row)
         layout.addLayout(dir_box)
 
         layout.addStretch(1)

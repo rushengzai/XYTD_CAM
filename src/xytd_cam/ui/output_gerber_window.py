@@ -118,7 +118,9 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
 
         def _on_loaded(new_ctx: OutputGerberContext) -> None:
             job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
-            self.dir_card._default_dir = new_ctx.default_output_dir
+            prev_default_dir = self.dir_card._default_dir
+            if new_ctx.default_output_dir:
+                self.dir_card._default_dir = new_ctx.default_output_dir
             if job_changed:
                 self.dir_card.set_job(new_ctx.job)
                 self._selected.clear()
@@ -129,6 +131,12 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
                 self.x_scale_spin.setValue(1.0)
                 self.y_scale_spin.setValue(1.0)
                 self.netlist_toggle.set_checked(True)
+            if (
+                not self.dir_card.auto_sort_enabled()
+                and new_ctx.default_output_dir
+                and (not self.dir_card.output_dir() or self.dir_card.output_dir() == prev_default_dir)
+            ):
+                self.dir_card.reset_default()
             if not self._prefix_touched:
                 cur_step = self.current_step()
                 default_prefix = f"{new_ctx.job.upper()}-" if is_step_role(cur_step, ROLE_PNL) else ""
@@ -317,6 +325,10 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
 
+    def _primary_button_text(self) -> str:
+        count = len(self._selected)
+        return f"导出 {count} 层 GBR" if count > 0 else "导出 GBR"
+
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
@@ -325,6 +337,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
         self.count_label.style().polish(self.count_label)
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
+            self.btn_ok.setText(self._primary_button_text())
         if not self._busy:
             self.status_label.setText("")
 
@@ -364,7 +377,7 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
         self._refresh_netlist_controls()
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("执行中…" if busy else "导出 GBR")
+            self.btn_ok.setText("执行中…" if busy else self._primary_button_text())
         self.status_label.setText(text or ("正在导出…" if busy else ""))
         QApplication.processEvents()
 
@@ -388,18 +401,25 @@ class OutputGerberWindow(_GerberLayout, BaseToolDialog):
             self.dir_card.path_input.setFocus()
             shake_widget(self.dir_card.path_input)
             return
-        self._clear_validation()
-        self.dir_card.remember_current_dir()
         netlist_check = self.netlist_toggle.is_checked()
         ref_step = self.netlist_ref_combo.currentText().strip()
         cur_step = self.netlist_cur_combo.currentText().strip()
         if netlist_check:
             if not ref_step or not cur_step:
-                self.show_error("网络检测配置无效", "请先选择有效的参考与目标 Step，或关闭「导出前网络检测」。")
+                target = self.netlist_ref_combo if not ref_step else self.netlist_cur_combo
+                self.validation_banner.set_banner(
+                    "warn", "请先选择有效的参考与目标 Step，或关闭「导出前网络检测」。"
+                )
+                target.setFocus()
+                shake_widget(target)
                 return
             if ref_step == cur_step:
-                self.show_error("网络检测配置无效", "网络检测的参考与目标 Step 不能相同。")
+                self.validation_banner.set_banner("warn", "网络检测的参考与目标 Step 不能相同。")
+                self.netlist_cur_combo.setFocus()
+                shake_widget(self.netlist_cur_combo)
                 return
+        self._clear_validation()
+        self.dir_card.remember_current_dir()
         step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
         req = OutputGerberRequest(
             job=self._context.job,

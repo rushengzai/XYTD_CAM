@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Callable, Dict, Optional, Sequence, Tuple
 from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import QSizePolicy, QWidget
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import QPushButton, QSizePolicy, QWidget
 from .tokens import COLORS, MOTION, RADII
 from .window_utils import is_reduced_motion_enabled, motion_duration
 
@@ -22,6 +22,7 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         parent: Optional[QWidget] = None,
         *,
         on_toggle_edge: Optional[Callable[[str], None]] = None,
+        on_toggle_all: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(parent)
         self._mode = "auto_near"
@@ -32,9 +33,20 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         self._threshold_mm = 1.0
         self._selected_edges: Tuple[str, ...] = ("left",)
         self._profile_available = True
+        self._mutex_hint = ""
         self._interactive = True
         self._hovered_edge: Optional[str] = None
         self._on_toggle_edge = on_toggle_edge
+        self._on_toggle_all = on_toggle_all
+
+        # 手动模式右上角「全选 / 清空」切换胶囊（支持 TabFocus 键盘流）
+        self.select_all_btn = QPushButton("全选", self)
+        self.select_all_btn.setProperty("variant", "inlineChip")
+        self.select_all_btn.setAutoDefault(False)
+        self.select_all_btn.setFocusPolicy(Qt.TabFocus)
+        self.select_all_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.select_all_btn.clicked.connect(self._on_select_all_clicked)
+        self.select_all_btn.setVisible(False)
 
         # 方向切换平滑插值（0.0 = out 向外扩, 1.0 = in 向内缩）
         self._dir_t: float = 0.0
@@ -116,10 +128,44 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
 
     def set_interactive(self, enabled: bool) -> None:
         self._interactive = bool(enabled)
+        self.select_all_btn.setEnabled(self._interactive)
         if not self._interactive:
             self._set_hovered_edge(None)
             self.setCursor(Qt.ArrowCursor)
         self.update()
+
+    def _on_select_all_clicked(self) -> None:
+        if self._interactive and self._mode == "manual_edges" and self._on_toggle_all is not None:
+            self._on_toggle_all()
+
+    def _position_select_all_btn(self) -> None:
+        hint = self.select_all_btn.sizeHint()
+        btn_w = max(48, hint.width())
+        btn_h = max(22, min(26, hint.height()))
+        self.select_all_btn.setGeometry(max(8, self.width() - btn_w - 8), 4, btn_w, btn_h)
+
+    def _sync_select_all_btn(self) -> None:
+        is_manual = self._mode == "manual_edges"
+        all_selected = len(self._selected_edges) >= len(_EDGE_KEYS)
+        self.select_all_btn.setText("清空" if all_selected else "全选")
+        self.select_all_btn.setToolTip(
+            "清空已选目标边" if all_selected else "一键选中上 / 下 / 左 / 右全部 4 条边"
+        )
+        self.select_all_btn.setEnabled(self._interactive)
+        self.select_all_btn.setVisible(is_manual)
+        self._position_select_all_btn()
+
+    def _right_action_reserve(self) -> float:
+        if self._mode == "manual_edges":
+            return float(max(48, self.select_all_btn.width()) + 16)
+        return 12.0
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._position_select_all_btn()
+
+    def mutex_hint(self) -> str:
+        return self._mutex_hint
 
     def set_state(
         self,
@@ -132,6 +178,7 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         threshold_mm: float,
         selected_edges: Sequence[str],
         profile_available: bool,
+        mutex_hint: str = "",
     ) -> None:
         self._mode = mode
         self._ref_type = ref_type
@@ -141,11 +188,16 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         self._threshold_mm = float(threshold_mm)
         self._selected_edges = tuple(selected_edges)
         self._profile_available = bool(profile_available)
+        self._mutex_hint = (mutex_hint or "").strip()
         if self._mode != "manual_edges":
             self._set_hovered_edge(None)
             self.setCursor(Qt.ArrowCursor)
+        self._sync_select_all_btn()
         self._animate_direction(0.0 if direction == "out" else 1.0)
-        self.setToolTip(self.formula_text())
+        tip = self.formula_text()
+        if self._mutex_hint:
+            tip = f"{tip}\n{self._mutex_hint}"
+        self.setToolTip(tip)
         self.update()
 
     def formula_text(self) -> str:
@@ -153,19 +205,21 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         if self._ref_type == "none":
             verb = "向外扩" if self._direction == "out" else "向内缩"
             return f"目标：固定增量{verb} {val} mm"
-        verb = "向外" if self._direction == "out" else "向内"
         if self._ref_type == "layer":
             ref_name = self._ref_layer or "参考层"
         else:
             ref_name = "Profile"
+        if self._is_flush_offset():
+            return f"目标：与 {ref_name} 边齐平 0.000 mm"
+        verb = "向外" if self._direction == "out" else "向内"
         return f"目标：相对 {ref_name} 边{verb} {val} mm"
 
     def _layout_geometry(self) -> Tuple[QRectF, QRectF, QRectF, QRectF, Dict[str, QRectF]]:
         w = float(self.width())
         h = float(self.height())
         outer = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
-        formula_h = 30.0
-        legend_h = 24.0
+        formula_h = 52.0 if self._mutex_hint else 32.0
+        legend_h = 30.0
         formula_rect = QRectF(1.0, max(1.0, h - formula_h), max(1.0, w - 2.0), formula_h - 1.0)
 
         stage = QRectF(

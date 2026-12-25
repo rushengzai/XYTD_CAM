@@ -5,8 +5,8 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Tuple
 
-from PyQt5.QtCore import QEvent, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
+from PyQt5.QtCore import QEasingCurve, QEvent, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QCursor, QPainter
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
 from xytd_cam.modules.drill_resize import compensated_size, format_mm, needs_compensation
@@ -31,8 +31,9 @@ def parse_target_um(raw: str) -> Tuple[Optional[int], str]:
 from .base_dialog import repolish
 from .contracts import DrillAnalysisRequest, DrillResizeLayerInfo, SlotTool
 from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
-from .tokens import COLORS, FONTS, RADII, SPACING
-from .window_utils import render_vector_pixmap
+from .layer_controls import paint_animated_checkbox
+from .tokens import COLORS, MOTION, RADII, SPACING
+from .window_effects import motion_duration
 
 
 class _ResizeCheckBox(DrillLayerCheckBox):
@@ -87,10 +88,7 @@ class _ResizeLayerRow(DrillLayerRow):
         self.check_box.setEnabled(self.isEnabled() and self._can_check())
 
     def set_metrics(self, info: DrillResizeLayerInfo, need_count: int, valid_count: int, unread: bool = False) -> None:
-        self.info = info
-        self._need_count = int(need_count)
-        self._valid_count = int(valid_count)
-        self._unread = bool(unread)
+        self.info, self._need_count, self._valid_count, self._unread = info, int(need_count), int(valid_count), bool(unread)
         self._apply_badges()
         self.refresh_visuals()
 
@@ -99,17 +97,25 @@ class _ResizeLayerRow(DrillLayerRow):
 
 
 class _ToolCheckBox(QWidget):
-    """单刀勾选自绘复选框：与 DrillLayerCheckBox 一致的护眼双主题视觉与松手触发交互。"""
+    """单刀勾选自绘复选框：复用 paint_animated_checkbox，统一渐绘与按压手感。"""
 
     toggled = pyqtSignal(bool)
 
     def __init__(self, checked: bool = False, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._checked = bool(checked)
-        self._hovered = False
-        self._pressed = False
+        self._hovered = self._pressed = False
+        self._check_progress = 1.0 if self._checked else 0.0
+        self._pop_t = 0.0
         self.setFixedSize(28, 28)
         self.setCursor(QCursor(Qt.PointingHandCursor))
+        self._check_anim = QVariantAnimation(self)
+        self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._check_anim.valueChanged.connect(self._on_check_step)
+
+    def _on_check_step(self, value: object) -> None:
+        self._check_progress = max(0.0, min(1.0, float(value)))
+        self.update()
 
     def isChecked(self) -> bool:
         return self._checked
@@ -118,7 +124,17 @@ class _ToolCheckBox(QWidget):
         target = bool(checked)
         if self._checked != target:
             self._checked = target
-            self.update()
+            end_v = 1.0 if target else 0.0
+            self._check_anim.stop()
+            dur = motion_duration(MOTION.normal, ratio=abs(end_v - self._check_progress), min_ms=65) if self.isVisible() else 0
+            if dur > 0:
+                self._check_anim.setDuration(dur)
+                self._check_anim.setStartValue(self._check_progress)
+                self._check_anim.setEndValue(end_v)
+                self._check_anim.start()
+            else:
+                self._check_progress = end_v
+                self.update()
             self.toggled.emit(self._checked)
 
     def is_checked(self) -> bool:
@@ -129,20 +145,18 @@ class _ToolCheckBox(QWidget):
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
-        if not enabled:
-            self._hovered = False
-            self._pressed = False
-        self.setCursor(QCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor))
-        self.update()
+        self._sync_enabled_visuals()
 
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.EnabledChange:
-            if not self.isEnabled():
-                self._hovered = False
-                self._pressed = False
-            self.setCursor(QCursor(Qt.PointingHandCursor if self.isEnabled() else Qt.ArrowCursor))
-            self.update()
+            self._sync_enabled_visuals()
         super().changeEvent(event)
+
+    def _sync_enabled_visuals(self) -> None:
+        if not self.isEnabled():
+            self._hovered = self._pressed = False
+        self.setCursor(QCursor(Qt.PointingHandCursor if self.isEnabled() else Qt.ArrowCursor))
+        self.update()
 
     def enterEvent(self, event) -> None:
         if self.isEnabled():
@@ -152,8 +166,7 @@ class _ToolCheckBox(QWidget):
 
     def leaveEvent(self, event) -> None:
         if self._hovered or self._pressed:
-            self._hovered = False
-            self._pressed = False
+            self._hovered = self._pressed = False
             self.update()
         super().leaveEvent(event)
 
@@ -178,29 +191,13 @@ class _ToolCheckBox(QWidget):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        enabled = self.isEnabled()
-        side = 16.0 if (self._pressed and enabled) else 17.0
-        x = (float(self.width()) - side) / 2.0
-        y = (float(self.height()) - side) / 2.0
-        box = QRectF(x, y, side, side)
-        if self._checked:
-            fill = COLORS.brand_disabled if not enabled else (COLORS.brand_hover if self._hovered else COLORS.brand_primary)
-            painter.setPen(QPen(QColor(fill), 1.0))
-            painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
-            if not enabled:
-                painter.setOpacity(0.75)
-            check_pix = render_vector_pixmap("check", 12, COLORS.switch_knob, stroke_width=2.2)
-            painter.drawPixmap(int(round(box.center().x() - 6.0)), int(round(box.center().y() - 6.0)), check_pix)
-        else:
-            border, bg, width = (
-                (COLORS.border, COLORS.bg_subtle, 1.0) if not enabled
-                else (COLORS.brand_primary, COLORS.bg_surface, 1.2) if self._hovered
-                else (COLORS.border_strong, COLORS.bg_surface, 1.0)
-            )
-            painter.setPen(QPen(QColor(border), width))
-            painter.setBrush(QColor(bg))
-            painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
+        paint_animated_checkbox(
+            painter, float(self.width()) / 2.0, float(self.height()) / 2.0,
+            progress=self._check_progress, pop_t=self._pop_t,
+            press_t=1.0 if (self._pressed and self.isEnabled()) else 0.0,
+            hovered=self._hovered and self.isEnabled(), enabled=self.isEnabled(),
+            check_color=COLORS.brand_on_primary,
+        )
         painter.end()
 
 
@@ -209,23 +206,16 @@ class _ResizePreviewRow(QFrame):
 
     def __init__(self, layer: str, tool: SlotTool, checked: bool, on_toggle, parent: Optional[QWidget] = None,
                  *, editable: bool = False, target_um: Optional[int] = None, raw_text: Optional[str] = None,
-                 on_target=None, read_only: bool = False) -> None:
+                 on_target=None, read_only: bool = False, col_widths: Tuple[int, int] = (34, 46)) -> None:
         super().__init__(parent)
         self.layer = layer
         self.tool = tool
         self._read_only = read_only
         self._editable = bool(editable and not read_only and tool.shape == "hole")
-        self._on_toggle = on_toggle
-        self._on_target = on_target
-        default_target = (
-            compensated_size(tool.drill_size_um)
-            if needs_compensation(tool.drill_size_um)
-            else tool.drill_size_um
-        )
+        self._on_toggle, self._on_target = on_toggle, on_target
+        default_target = compensated_size(tool.drill_size_um) if needs_compensation(tool.drill_size_um) else tool.drill_size_um
         self._target_um = int(target_um) if (self._editable and target_um is not None) else default_target
-        self._has_change = self._editable and self._target_um != tool.drill_size_um
-        self._needs = self._has_change
-
+        self._has_change = self._needs = self._editable and self._target_um != tool.drill_size_um
         self._reason_text = ""
         self.setObjectName("resizePreviewRow")
         row = QHBoxLayout(self)
@@ -233,15 +223,16 @@ class _ResizePreviewRow(QFrame):
         self.setMinimumHeight(SPACING.lg * 2 + SPACING.sm)
         row.setSpacing(SPACING.sm)
 
+        num_w, shape_w = col_widths
         self.number_label = QLabel(f"#{tool.number}", self)
         self.number_label.setProperty("role", "monoSmall")
-        self.number_label.setFixedWidth(34)
+        self.number_label.setFixedWidth(num_w)
         row.addWidget(self.number_label)
 
         self.shape_label = QLabel("槽孔" if tool.shape == "slot" else "圆孔", self)
         self.shape_label.setProperty("badge", "brand" if tool.shape == "slot" else "monoNeutral")
         self.shape_label.setAlignment(Qt.AlignCenter)
-        self.shape_label.setFixedWidth(46)
+        self.shape_label.setFixedWidth(shape_w)
         row.addWidget(self.shape_label)
 
         self.before_label = QLabel(format_mm(tool.drill_size_um), self)
@@ -261,6 +252,7 @@ class _ResizePreviewRow(QFrame):
             self.target_edit.setFixedWidth(90)
             self.target_edit.setMaxLength(10)
             self.target_edit.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.target_edit.textChanged.connect(self._on_target_text_changed)
             self.target_edit.editingFinished.connect(self._on_target_finished)
             row.addWidget(self.target_edit, 0, Qt.AlignVCenter)
             unit = QLabel("mm", self)
@@ -268,6 +260,7 @@ class _ResizePreviewRow(QFrame):
             row.addWidget(unit, 0, Qt.AlignVCenter)
             self.after_label = self.target_edit
             self.skip_badge = None
+            self._on_target_text_changed(shown)
         else:
             self.target_edit = None
             skip = "槽孔不改" if tool.shape == "slot" else (
@@ -283,14 +276,12 @@ class _ResizePreviewRow(QFrame):
         row.addStretch(1)
         self.reason = QLabel(self)
         self.reason.setProperty("badge", "warn")
+        self.reason.setMaximumWidth(156)
         self.reason.hide()
         row.addWidget(self.reason)
         self.check_box = _ToolCheckBox(bool(checked) and self._has_change, self)
         self.check_box.setEnabled(self._has_change)
-        self.check_box.setToolTip(
-            "勾选该刀按目标孔径写入" if self._has_change
-            else "目标孔径与当前一致，修改数值后可参与写入"
-        )
+        self.check_box.setToolTip("勾选该刀按目标孔径写入" if self._has_change else "目标孔径与当前一致，修改数值后可参与写入")
         self.check_box.setVisible(self._has_change)
         self.check_box.toggled.connect(self._on_toggled)
         row.addWidget(self.check_box, 0, Qt.AlignVCenter)
@@ -327,11 +318,18 @@ class _ResizePreviewRow(QFrame):
         self.target_edit.blockSignals(True)
         self.target_edit.setText(format_mm(target_um))
         self.target_edit.blockSignals(False)
-        self.check_box.setToolTip(
-            "勾选该刀按目标孔径写入" if self._has_change
-            else "目标孔径与当前一致，修改数值后可参与写入"
-        )
+        self.check_box.setToolTip("勾选该刀按目标孔径写入" if self._has_change else "目标孔径与当前一致，修改数值后可参与写入")
         self._sync_tooltip()
+
+    def _on_target_text_changed(self, text: str) -> None:
+        if self.target_edit is None:
+            return
+        _um, err = parse_target_um(text)
+        repolish(self.target_edit, invalid="true" if err else "false")
+        if err:
+            self.target_edit.setToolTip(err)
+        else:
+            self._sync_tooltip(self._reason_text)
 
     def _on_target_finished(self) -> None:
         if self._on_target is not None and self.target_edit is not None:
@@ -339,7 +337,10 @@ class _ResizePreviewRow(QFrame):
 
     def set_reason(self, reason: str) -> None:
         self._reason_text = reason or ""
-        self.reason.setText(reason.split(" · ")[0] if reason else "")
+        short = reason.split(" · ")[0] if reason else ""
+        if short and len(short) > 14:
+            short = short.split("（")[0].strip()
+        self.reason.setText(short)
         self.reason.setVisible(bool(reason))
         self.reason.setToolTip(reason)
         allow = self._has_change and not reason
@@ -370,6 +371,20 @@ class _ResizePreviewRow(QFrame):
 
 class _DrillResizeInteractionMixin:
     """目标孔径即时编辑与最小孔距虚拟标尺定位/清除交互。"""
+
+    def _on_reset_targets(self) -> None:
+        if self._busy or self._needs_refresh:
+            return
+        if not self._custom_targets and not self._custom_errors and not self._custom_inputs:
+            return
+        self._custom_targets.clear()
+        self._custom_errors.clear()
+        self._custom_inputs.clear()
+        self._cancel_confirm()
+        self._reset_selection()
+        if self._preview_layer:
+            self._render_preview(self._preview_layer, self._tools_of(self._preview_layer))
+        self._recalculate()
 
     def _on_target_changed(self, layer: str, number: int, text: str) -> None:
         if self._busy or self._needs_refresh:
@@ -474,7 +489,4 @@ class _DrillResizeInteractionMixin:
             self._set_busy(False, "清除标尺失败", stale_diameters=False)
             self.feedback_banner.set_banner("danger", detail)
 
-        self.run_async(
-            lambda: self._service.clear_ruler(self._context.job, self._current_step(), ruler),
-            on_success=_on_ok, on_error=_on_err,
-        )
+        self.run_async(lambda: self._service.clear_ruler(self._context.job, self._current_step(), ruler), on_success=_on_ok, on_error=_on_err)

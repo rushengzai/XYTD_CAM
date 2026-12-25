@@ -233,6 +233,7 @@ class _DrlLayout:
         p_head = QLabel("输出文件名预览", prev_box)
         p_head.setProperty("role", "secondary")
         self.preview_label = _FilenamePreview(prev_box)
+        self.preview_label.setProperty("role", "monoSmall")
         self._refresh_preview_style(has_selection=False)
         p_layout.addWidget(p_head)
         p_layout.addWidget(self.preview_label)

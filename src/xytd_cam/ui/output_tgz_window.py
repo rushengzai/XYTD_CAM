@@ -128,18 +128,15 @@ class OutputTgzWindow(BaseToolDialog):
             return
         self.hide_result_banner()
         prev_job = self._context.job
-        self._set_busy(True, "正在刷新工单上下文…")
+        prev_default_dir = self.dir_card._default_dir
 
         def _on_loaded(new_ctx: OutputTgzContext) -> None:
-            self._context = new_ctx
-            self.update_header_job(new_ctx.job)
             subtitle_lbl = getattr(self, "_header_subtitle_label", None)
             if subtitle_lbl is not None:
                 subtitle = f"归档 {new_ctx.archive_filename}" if new_ctx.archive_filename else ""
                 subtitle_lbl.setText(subtitle)
                 subtitle_lbl.setVisible(bool(subtitle))
             job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
-            prev_default_dir = self.dir_card._default_dir
             if new_ctx.default_output_dir:
                 self.dir_card._default_dir = new_ctx.default_output_dir
             if job_changed:
@@ -150,12 +147,9 @@ class OutputTgzWindow(BaseToolDialog):
                 and (not self.dir_card.output_dir() or self.dir_card.output_dir() == prev_default_dir)
             ):
                 self.dir_card.reset_default()
-            self._set_busy(False, f"已刷新：{new_ctx.job.upper()} · {new_ctx.archive_filename}")
+            self.status_label.setText(f"已刷新：{new_ctx.job.upper()} · {new_ctx.archive_filename}")
 
-        def _on_err(exc: Exception) -> None:
-            self._set_busy(False, f"刷新失败：{exc}")
-
-        self.run_async(self._service.load_context, on_success=_on_loaded, on_error=_on_err)
+        self.reload_step_context(None, "正在刷新工单上下文…", _on_loaded)
 
     def on_theme_changed(self, _theme: str) -> None:
         if self.dir_card.auto_sort_switch is not None:

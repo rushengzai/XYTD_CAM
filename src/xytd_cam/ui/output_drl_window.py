@@ -19,7 +19,7 @@ from .base_dialog import (
 )
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, FONTS, SPACING, module_version
+from .tokens import COLORS, module_version
 from .window_utils import ensure_qt_app, shake_widget
 from .output_drl_layout import _DrlLayout, _DrlLayerRow, _FilenamePreview
 
@@ -100,13 +100,12 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
 
     def _refresh_preview_style(self, *, has_selection: Optional[bool] = None) -> None:
         active = bool(self._selected) if has_selection is None else bool(has_selection)
-        color = COLORS.brand_fg if active else COLORS.text_muted
-        weight = "600" if active else "400"
-        self.preview_label.setStyleSheet(
-            f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif;"
-            f"font-size: {FONTS.small_size}px; color: {color};"
-            f"font-weight: {weight}; background: transparent;"
-        )
+        if active:
+            self.preview_label.setStyleSheet(
+                f"color: {COLORS.brand_fg}; font-weight: 600; background: transparent;"
+            )
+        else:
+            self.preview_label.setStyleSheet("background: transparent;")
 
     def _on_param_changed(self, *_args) -> None:
         self.hide_result_banner()
@@ -189,12 +188,17 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         if self.dir_card.auto_sort_switch is not None:
             self.dir_card.auto_sort_switch.update()
 
+    def _primary_button_text(self) -> str:
+        count = len(self._selected)
+        return f"导出 {count} 层钻孔" if count > 0 else "导出钻带"
+
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
         repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
+            self.btn_ok.setText(self._primary_button_text())
         if not self._busy:
             self.status_label.setText("")
             self.status_label.setToolTip("")
@@ -219,7 +223,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("导出中…" if busy else "导出钻带")
+            self.btn_ok.setText("导出中…" if busy else self._primary_button_text())
         status_text = text or ("正在导出…" if busy else "")
         self.status_label.setText(status_text)
         self.status_label.setToolTip(status_text)
@@ -270,11 +274,16 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
 
         def _on_ok(result: OutputDrlResult) -> None:
-            self._set_busy(False, result.message or "导出完成")
+            self._set_busy(False, "" if result.ok else result.message or "导出失败")
             if not result.ok:
                 self.show_error("导出失败", result.message or "钻带导出失败。")
                 return
-            count = len(result.exported_files) or len(selected)
+            count = len(result.exported_files)
+            if not count:
+                self._set_busy(False, "未确认导出文件")
+                self.show_error("导出失败", "未收到本次导出的钻带文件清单，请先核对输出目录。")
+                return
+            self.result_text.setToolTip(result.message)
             self.show_result_banner(
                 f"成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
                 result.output_dir or output_dir,

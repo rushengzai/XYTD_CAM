@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Tuple
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
@@ -21,13 +21,48 @@ from PyQt5.QtWidgets import (
 
 from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner, make_help_badge
 from .contracts import CharEditContext, CharEditRequest, CharEditResult
-from .tokens import SPACING, module_version
-from .window_utils import bring_to_front, ensure_qt_app
+from .liquid_theme import load_dock_prefs, save_dock_prefs
+from .tokens import MOTION, SPACING, module_version
+from .window_utils import CollapsibleReveal, bring_to_front, ensure_qt_app
 
-from .char_controls import _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS
+from .char_controls import _DotMatrixPreview, _mm_spin, _SelectionBar, _SelectionBarMixin, _TIPS
 
 
 __all__ = ["CharEditWindow"]
+
+_PREFS_KEY = "char_edit_params"
+_HEIGHT_RANGE = (0.05, 50.0)
+_DOT_RANGE = (0.01, 5.0)
+_SPACING_RANGE = (0.0, 50.0)
+_VALID_DIRECTIONS = ("AUTO", "X", "Y")
+
+
+def _load_saved_params() -> Tuple[float, float, float, str]:
+    defaults = (
+        float(CharEditRequest.height),
+        float(CharEditRequest.dot_diameter),
+        float(CharEditRequest.spacing),
+        str(CharEditRequest.direction),
+    )
+    raw = load_dock_prefs().get(_PREFS_KEY)
+    if not isinstance(raw, dict):
+        return defaults
+
+    def _num(key: str, fallback: float, bounds: Tuple[float, float]) -> float:
+        val = raw.get(key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return fallback
+        fval = float(val)
+        return fval if bounds[0] <= fval <= bounds[1] else fallback
+
+    raw_dir = str(raw.get("direction") or "").upper()
+    direction = raw_dir if raw_dir in _VALID_DIRECTIONS else defaults[3]
+    return (
+        _num("height", defaults[0], _HEIGHT_RANGE),
+        _num("dot_diameter", defaults[1], _DOT_RANGE),
+        _num("spacing", defaults[2], _SPACING_RANGE),
+        direction,
+    )
 
 class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     """转圆点字主窗体：参数配置 + 单次确定 / 右上角悬浮连续框选模式。"""
@@ -57,6 +92,20 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         work = (ctx.work_layer or "").strip() or "实时读取"
         return f"当前层 {work} · 已选 {ctx.selected_count} 项"
 
+    def _update_header_subtitle(self, context: Optional[CharEditContext] = None) -> None:
+        self._header_subtitle_label.setText(self._subtitle_text(context))
+        self._header_subtitle_label.setVisible(True)
+
+    def _save_current_params(self) -> None:
+        save_dock_prefs({
+            _PREFS_KEY: {
+                "height": round(self.height_spin.value(), 3),
+                "dot_diameter": round(self.dot_spin.value(), 3),
+                "spacing": round(self.spacing_spin.value(), 3),
+                "direction": self.current_direction(),
+            },
+        })
+
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -76,6 +125,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self.step_combo.currentTextChanged.connect(self.step_combo.setToolTip)
         root.addWidget(header)
 
+        init_h, init_d, init_s, init_dir = _load_saved_params()
+
         # 参数设置卡片
         card = QFrame(self)
         card.setProperty("card", True)
@@ -92,9 +143,9 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         heading.addStretch(1)
         card_layout.addLayout(heading)
 
-        self.height_spin = _mm_spin(card, CharEditRequest.height)
-        self.dot_spin = _mm_spin(card, CharEditRequest.dot_diameter, maximum=5.0)
-        self.spacing_spin = _mm_spin(card, CharEditRequest.spacing)
+        self.height_spin = _mm_spin(card, init_h, maximum=_HEIGHT_RANGE[1], minimum=_HEIGHT_RANGE[0])
+        self.dot_spin = _mm_spin(card, init_d, maximum=_DOT_RANGE[1], minimum=_DOT_RANGE[0])
+        self.spacing_spin = _mm_spin(card, init_s, maximum=_SPACING_RANGE[1], minimum=_SPACING_RANGE[0])
         fields = QGridLayout()
         fields.setHorizontalSpacing(SPACING.sm)
         fields.setVerticalSpacing(SPACING.xs)
@@ -115,6 +166,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             (("自动", "AUTO"), ("X 横向", "X"), ("Y 纵向", "Y")),
             parent=card,
         )
+        if init_dir != "AUTO":
+            self.direction_control.setCurrentData(init_dir, animate=False)
         direction_row = QHBoxLayout()
         direction_row.setSpacing(SPACING.sm)
         direction_label = QLabel("字符方向", card)
@@ -123,10 +176,34 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         direction_row.addWidget(self.direction_control, 1)
         card_layout.addLayout(direction_row)
 
+        self.btn_select = QPushButton("连续框选", card)
+        self.btn_select.setAutoDefault(False)
+        self.btn_select.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_select.setObjectName("charEditSelect")
+        self.btn_select.setToolTip("隐藏主窗并弹出置顶悬浮栏，在 Genesis 中连续框选多组文字")
+        self.btn_select.clicked.connect(self._on_select)
+        card_layout.addWidget(self.btn_select)
+
         root.addWidget(card)
 
+        self.preview_bar = _DotMatrixPreview(self)
+        self.preview_bar.set_params(
+            self.height_spin.value(),
+            self.dot_spin.value(),
+            self.spacing_spin.value(),
+        )
+        root.addWidget(self.preview_bar)
+
         self.feedback_banner = StatusBanner(self, "", "info")
-        root.addWidget(self.feedback_banner)
+        self._feedback_reveal = CollapsibleReveal(
+            self.feedback_banner,
+            self,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        self._feedback_reveal.setStyleSheet("")
+        self._feedback_reveal.setAutoFillBackground(False)
+        root.addWidget(self._feedback_reveal)
 
         result_banner = self._build_result_banner()
         self.btn_open_result.setVisible(False)
@@ -134,30 +211,39 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
 
         footer = self._build_footer(
             "确定",
-            cancel_text="退出",
+            cancel_text="关闭",
             on_ok=self._on_confirm,
             on_cancel=self._on_cancel,
         )
-        self.btn_select = QPushButton("连续框选", self)
-        self.btn_select.setAutoDefault(False)
-        self.btn_select.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_select.setObjectName("charEditSelect")
-        self.btn_select.clicked.connect(self._on_select)
-        footer.insertWidget(0, self.btn_select)
         root.addLayout(footer)
 
         for spin in (self.height_spin, self.dot_spin, self.spacing_spin):
-            spin.valueChanged.connect(self._clear_banners)
+            spin.valueChanged.connect(self._on_params_changed)
         self.direction_control.changed.connect(lambda _v: self._clear_banners())
 
     def current_direction(self) -> str:
         return str(self.direction_control.currentData() or "AUTO").upper()
 
+    def _on_params_changed(self, *_args) -> None:
+        self.preview_bar.set_params(
+            self.height_spin.value(),
+            self.dot_spin.value(),
+            self.spacing_spin.value(),
+        )
+        self._clear_banners()
+
+    def _sync_window_min_height(self, reveal_height: int) -> None:
+        layout = self.layout()
+        spacing = layout.spacing() if layout is not None else SPACING.sm
+        extra = (spacing + reveal_height) if reveal_height > 0 else 0
+        self.setMinimumHeight(self._compact_height + extra)
+
     def _clear_banners(self, *_args) -> None:
-        if self.result_card.isHidden() and self.feedback_banner.isHidden():
+        if self._result_reveal.isHidden() and self._feedback_reveal.isHidden():
             return
-        was_compact = self.height() == self.minimumHeight()
-        self.hide_result_banner()
+        was_compact = self.height() <= self.minimumHeight()
+        self._result_reveal.set_revealed(False, animate=False)
+        self._feedback_reveal.set_revealed(False, animate=False)
         self.feedback_banner.set_banner("info", "")
         self.setMinimumHeight(self._compact_height)
         if was_compact:
@@ -165,18 +251,19 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
 
     def _show_feedback(self, ok: bool, message: str) -> None:
         if ok:
+            self._feedback_reveal.set_revealed(False, animate=False)
+            self.feedback_banner.set_banner("info", "")
             self.show_result_banner(message, "")
-            banner = self.result_card
+            reveal = self._result_reveal
         else:
+            self._result_reveal.set_revealed(False, animate=False)
             self.feedback_banner.set_banner("danger", message)
-            banner = self.feedback_banner
-        # 按最窄窗口的换行高度为提示条留位，避免挤压参数区。
-        layout = self.layout()
-        margins = layout.contentsMargins()
-        width = self.minimumWidth() - margins.left() - margins.right()
-        height = banner.heightForWidth(width)
-        banner.setFixedHeight(height)
-        self.setMinimumHeight(self._compact_height + layout.spacing() + height)
+            if self._feedback_reveal.is_revealed():
+                self._feedback_reveal.sync_height()
+            else:
+                self._feedback_reveal.set_revealed(True)
+            reveal = self._feedback_reveal
+        self._sync_window_min_height(reveal._full_h)
 
     def _set_status(self, text: str, tooltip: Optional[str] = None) -> None:
         self.status_label.setText(text)
@@ -220,7 +307,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
                 work_layer=cleaned,
                 selected_count=self._context.selected_count,
             )
-            self._header_subtitle_label.setText(self._subtitle_text())
+            self._update_header_subtitle()
         if self._selection_bar is not None:
             self._selection_bar.set_work_layer(self._context.work_layer)
 
@@ -238,9 +325,12 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._clear_banners()
 
         def _loaded(context: CharEditContext) -> None:
-            self._header_subtitle_label.setText(self._subtitle_text(context))
+            self._update_header_subtitle(context)
             self.step_combo.setToolTip(self.step_combo.currentText())
-            self._set_status(f"已刷新：{context.job}/{context.step} · 层 {context.work_layer or '未设定'}")
+            self._set_status(
+                f"已刷新：{context.job}/{context.step} · 层 {context.work_layer or '未设定'}"
+                f" · 已选 {context.selected_count} 项"
+            )
 
         self.reload_step_context(step, "正在刷新工单与选区状态…", _loaded)
 
@@ -313,6 +403,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
     def on_theme_changed(self, _theme: str) -> None:
         self.direction_control._sync_styles()
         self.direction_control.update()
+        self.preview_bar.update()
         self.feedback_banner.refresh()
         self._refresh_selection_bar_theme()
 
@@ -338,6 +429,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         self._set_busy(True, "正在编辑字符…")
 
         def _on_ok(result: CharEditResult) -> None:
+            if result.ok:
+                self._save_current_params()
             if result.work_layer:
                 self._sync_work_layer_display(result.work_layer)
             self._set_busy(False)
@@ -353,7 +446,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             if on_done is not None:
                 on_done(None, detail)
             else:
-                self._show_feedback(False, detail)
+                self.show_error("字符编辑失败", detail)
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 

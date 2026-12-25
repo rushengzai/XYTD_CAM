@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtGui import QImage
+from PyQt5.QtCore import QPoint, QPointF, Qt
+from PyQt5.QtGui import QImage, QMouseEvent, QWheelEvent
 
 from xytd_cam.ui import makedwg_preview
 from xytd_cam.ui.contracts import MakeDwgLayoutPreview, MakeDwgPreviewCell
@@ -69,4 +70,23 @@ class MakeDwgPreviewTests(unittest.TestCase):
         self.assertNotEqual(self.render(), initial)
         self.assertFalse(self.canvas._outline_lines)
         self.canvas.set_preview(self.preview)
+        self.assertEqual(self.render(), initial)
+
+    def test_canvas_wheel_zoom_and_double_click_reset(self):
+        initial = self.render()
+        self.assertEqual(self.canvas.zoom_factor, 1.0)
+        center = QPointF(self.canvas.rect().center())
+        wheel_in = QWheelEvent(
+            center, center, QPoint(0, 0), QPoint(0, 120),
+            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False,
+        )
+        self.canvas.wheelEvent(wheel_in)
+        self.assertGreater(self.canvas.zoom_factor, 1.0)
+        self.assertNotEqual(self.render(), initial)
+
+        dbl = QMouseEvent(
+            QMouseEvent.MouseButtonDblClick, center, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
+        )
+        self.canvas.mouseDoubleClickEvent(dbl)
+        self.assertEqual(self.canvas.zoom_factor, 1.0)
         self.assertEqual(self.render(), initial)

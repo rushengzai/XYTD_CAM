@@ -42,7 +42,7 @@ from .contracts import (
     OutputDxfResult,
 )
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 
 from .output_dxf_layout import _DxfLayerRow, _OutputDxfLayout
@@ -197,17 +197,8 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         y_scale = float(self.y_scale_spin.value())
         active = is_scale_active(x_scale, y_scale)
         suffix = build_dxf_output_suffix(x_scale, y_scale)
+        self.scale_preview_label.setText(f"后缀{suffix}" if active else "")
         self.scale_preview_label.setVisible(active)
-        if active:
-            self.scale_preview_label.setText(f"后缀{suffix}")
-            self.scale_preview_label.setStyleSheet(
-                f"background-color: {COLORS.bg_selected}; color: {COLORS.brand_fg};"
-                f"border: none; border-radius: {RADII.badge}px;"
-                f"padding: 3px 9px; font-size: {FONTS.small_size}px;"
-                f"font-family: '{FONTS.mono}', '{FONTS.ui}', sans-serif; font-weight: 600;"
-            )
-        else:
-            self.scale_preview_label.setText("")
 
     def on_theme_changed(self, _theme: str) -> None:
         for row in self._rows.values():
@@ -217,12 +208,17 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         if self.dir_card.auto_sort_switch is not None:
             self.dir_card.auto_sort_switch.update()
 
+    def _primary_button_text(self) -> str:
+        count = len(self._selected)
+        return f"导出 {count} 层 DXF" if count > 0 else "导出 DXF"
+
     def _update_count(self) -> None:
         count = len(self._selected)
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
         repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setEnabled(count > 0)
+            self.btn_ok.setText(self._primary_button_text())
         if not self._busy:
             self.status_label.setText("")
             self.status_label.setToolTip("")
@@ -251,7 +247,7 @@ class OutputDxfWindow(_OutputDxfLayout, BaseToolDialog):
         )
         if self.btn_ok is not None:
             self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("导出中…" if busy else "导出 DXF")
+            self.btn_ok.setText("导出中…" if busy else self._primary_button_text())
         status_text = text or ("正在导出…" if busy else "")
         self.status_label.setText(status_text)
         self.status_label.setToolTip(status_text)

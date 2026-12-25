@@ -86,9 +86,16 @@ class _MakedwgProgress:
         """同步两阶段唯一主操作重心：生成前主按钮为「生成单体图」，生成后切换为「导出为 DWG」。"""
         has_generated = bool(self._generated_layer)
         self._update_export_hint()
-        self.export_panel.setVisible(has_generated)
         if has_generated:
             self.export_layer_badge.setText(self._generated_layer)
+        reveal = getattr(self, "_export_reveal", None)
+        if reveal is not None:
+            if has_generated and reveal.is_revealed():
+                reveal.sync_height()
+            else:
+                reveal.set_revealed(has_generated)
+        else:
+            self.export_panel.setVisible(has_generated)
         self.btn_export_dwg.setVisible(has_generated)
         self.btn_export_dwg.setDefault(has_generated)
         self._sync_action_buttons()

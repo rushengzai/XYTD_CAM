@@ -42,7 +42,23 @@ class _SmokeCharEdit:
             manager.apply_theme(THEME_LIGHT, persist=False)
 
         self.assertFalse(any(b.text() == "关于" for b in win.findChildren(QPushButton)))
-        self.assertEqual([win.btn_select.text(), win.btn_cancel.text(), win.btn_ok.text()], ["连续框选", "退出", "确定"])
+        self.assertEqual([win.btn_select.text(), win.btn_cancel.text(), win.btn_ok.text()], ["连续框选", "关闭", "确定"])
+        # 连续框选已移至参数卡底部，底栏仅保留状态、关闭、确定，且预览条正常渲染与风险联动
+        self.assertNotEqual(win.btn_select.parentWidget(), win)
+        self.assertGreater(win.height_spin.minimum(), 0.0)
+        self.assertGreater(win.dot_spin.minimum(), 0.0)
+        self.assertEqual(win.spacing_spin.minimum(), 0.0)
+        self.assertEqual(win.preview_bar.height(), 52)
+        self.assertEqual(win.preview_bar.risk_level, "ok")
+        self.assertFalse(win.preview_bar.grab().isNull())
+        win.dot_spin.setValue(0.25)
+        self.assertEqual(win.preview_bar.risk_level, "warn")
+        self.assertIn("糊字", win.preview_bar.risk_headline)
+        self.assertFalse(win.preview_bar.grab().isNull())
+        win.dot_spin.setValue(0.9)
+        self.assertEqual(win.preview_bar.risk_level, "danger")
+        win.dot_spin.setValue(0.12)
+        self.assertEqual(win.preview_bar.risk_level, "ok")
         labels = win.findChildren(QLabel)
         help_badge = next(label for label in labels if label.property("badge") == "help")
         self.assertIn("框选一组", help_badge.toolTip())
@@ -63,23 +79,24 @@ class _SmokeCharEdit:
 
     def test_char_edit_feedback_preserves_controls_and_restores_compact_height(self):
         from PyQt5.QtWidgets import QApplication
-        from unittest.mock import Mock
+        from unittest.mock import Mock, patch
 
         service = Mock()
         detail = "工作层 gtl 当前未选中任何文字，请先在 Genesis 中框选一组文字。"
+        err_msg = detail + "\n请核对原字备份 xytd_ceorg_12345678 后再处理。"
         service.run.side_effect = [
             CharEditResult(True, message="转圆点字完成（gtl），已处理 5 个字符，圆点符号 r120。"),
             CharEditResult(False, message=detail),
-            RuntimeError(detail + "\n请核对原字备份 xytd_ceorg_12345678 后再处理。"),
+            RuntimeError(err_msg),
         ]
         win = self._track(CharEditWindow(service, CharEditContext("2S43243A0-S", "edit", (), ("edit",), "gtl", 1)))
         win.resize(win.minimumWidth(), win.height())
         win.show()
         QApplication.processEvents()
         compact = win.height()
-        controls = (win.height_spin, win.dot_spin, win.spacing_spin, win.direction_control)
+        controls = (win.height_spin, win.dot_spin, win.spacing_spin, win.direction_control, win.btn_select)
         heights = [widget.height() for widget in controls]
-        for banner in (win.result_card, win.feedback_banner, win.feedback_banner):
+        for banner in (win.result_card, win.feedback_banner):
             win.btn_ok.click()
             self.assertTrue(win.wait_for_idle())
             QApplication.processEvents()
@@ -92,6 +109,15 @@ class _SmokeCharEdit:
             QApplication.processEvents()
             self.assertTrue(banner.isHidden())
             self.assertEqual(win.height(), compact)
+
+        # 后端异常改走 BaseToolDialog.show_error()，支持复制报错与导出诊断包
+        with patch.object(win, "show_error") as mock_err:
+            win.btn_ok.click()
+            self.assertTrue(win.wait_for_idle())
+            QApplication.processEvents()
+        mock_err.assert_called_once_with("字符编辑失败", err_msg)
+        self.assertTrue(win.feedback_banner.isHidden())
+        self.assertEqual(win.height(), compact)
 
     def test_char_edit_window_selection_bar_and_dual_theme(self):
         from PyQt5.QtWidgets import QApplication, QRadioButton, QSizePolicy
@@ -204,3 +230,11 @@ class _SmokeCharEdit:
             self.assertEqual([widget.height() for widget in controls], heights)
         finally:
             mgr.apply_theme(THEME_LIGHT, persist=False)
+
+        # 上次成功参数已持久化记忆，新开窗自动回填
+        reopened = self._track(CharEditWindow(_StubCharEditService()))
+        self.assertEqual(
+            (reopened.height_spin.value(), reopened.dot_spin.value(), reopened.spacing_spin.value()),
+            (1.2, 0.15, 0.2),
+        )
+        self.assertEqual(reopened.current_direction(), "Y")

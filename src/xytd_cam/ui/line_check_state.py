@@ -2,16 +2,90 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Dict, Optional, Tuple
 
 from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QFrame, QLabel, QPushButton
 
+from .base_dialog import repolish
 from .contracts import LineCheckResult
 from .tokens import COLORS, FONTS, RADII
 
 
+def format_limit_mm(value: float) -> str:
+    """将门禁毫米数格式化为至少 3 位小数、不截断有效精度。"""
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    whole, dot, frac = text.partition(".")
+    return f"{whole}.000" if not dot else f"{whole}.{frac.ljust(3, '0')}"
+
+
+def parse_spacing_limit_text(raw: str) -> Tuple[Optional[float], bool, str]:
+    """解析线距门禁输入框文本，返回 (值或None, 是否合法, 错误文案)。"""
+    text = (raw or "").strip()
+    if not text:
+        return None, True, ""
+    try:
+        value = float(text)
+    except ValueError:
+        return None, False, "线距门禁须为有效数字（单位 mm），或留空表示不设门禁。"
+    if not math.isfinite(value) or not (0.0 < value <= 10.0):
+        return None, False, "线距门禁须为大于 0 且不超过 10 mm 的有效数值。"
+    return value, True, ""
+
+
+def same_limit(a: Optional[float], b: Optional[float]) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) <= 1e-9
+
+
 class _LineCheckStateMixin:
+    # ---------- 门禁输入状态 ----------
+
+    def _parse_spacing_limit(self) -> Tuple[Optional[float], bool, str]:
+        return parse_spacing_limit_text(self.spacing_limit_input.text())
+
+    def _sync_limit_controls(self) -> None:
+        limit, valid, error = self._parse_spacing_limit()
+        if not valid:
+            repolish(self.spacing_limit_input, invalid="true")
+            self.limit_state_badge.setText("格式无效")
+            repolish(self.limit_state_badge, badge="danger")
+        elif limit is None:
+            repolish(self.spacing_limit_input, invalid="false")
+            self.limit_state_badge.setText("未启用")
+            repolish(self.limit_state_badge, badge="monoNeutral")
+        else:
+            repolish(self.spacing_limit_input, invalid="false")
+            self.limit_state_badge.setText(f"< {format_limit_mm(limit)} mm")
+            repolish(self.limit_state_badge, badge="brand")
+        for preset_val, btn in getattr(self, "_limit_preset_btns", ()):
+            p_limit = float(preset_val) if preset_val else None
+            repolish(btn, active="true" if (valid and same_limit(limit, p_limit)) else "false")
+        if not valid:
+            self._limit_hint_label.setText(error)
+            self._limit_hint_label.setProperty("role", "danger")
+            self._limit_hint_label.show()
+        elif self._last_result is not None and not same_limit(limit, self._last_result.spacing_limit_mm):
+            self._limit_hint_label.setText("门禁已调整，请点「重新扫描」按新门禁统计超限。")
+            self._limit_hint_label.setProperty("role", "secondary")
+            self._limit_hint_label.show()
+        else:
+            self._limit_hint_label.setText("")
+            self._limit_hint_label.hide()
+        self._apply_limit_hint_style()
+
+    def _apply_limit_preset(self, value: str) -> None:
+        if self._busy:
+            return
+        self.spacing_limit_input.setText(value)
+
+    def _on_limit_text_changed(self, _text: str = "") -> None:
+        self._sync_limit_controls()
+        if not self._restoring_progress:
+            self._save_progress()
+
     # ---------- 同料号会话记忆 ----------
 
     def _run_button_text(self, busy: bool = False) -> str:
@@ -145,26 +219,25 @@ class _LineCheckStateMixin:
         tone: str,
     ) -> None:
         if tone == "danger":
-            bg = COLORS.status_danger_bg
+            bg, border_c = COLORS.status_danger_bg, COLORS.status_danger_border
             val_fg = title_fg = unit_fg = cnt_fg = place_fg = COLORS.status_danger_fg
             div_color = COLORS.status_danger_border
-            font_px = 24 if len(value_lbl.text()) > 4 else 28
+            font_px = 20 if len(value_lbl.text()) > 4 else 24
         elif tone == "warn":
-            bg = COLORS.status_warn_bg
+            bg, border_c = COLORS.status_warn_bg, COLORS.status_warn_border
             val_fg = title_fg = unit_fg = cnt_fg = place_fg = COLORS.status_warn_fg
             div_color = COLORS.status_warn_border
-            font_px = 22 if len(value_lbl.text()) > 4 else 26
+            font_px = 20 if len(value_lbl.text()) > 4 else 24
         else:
-            bg = COLORS.bg_canvas
+            bg, border_c = COLORS.bg_canvas, COLORS.rule_border
             val_fg = COLORS.brand_fg
             title_fg = COLORS.text_secondary
-            unit_fg = COLORS.text_muted
-            cnt_fg = COLORS.text_muted
+            unit_fg = cnt_fg = COLORS.text_muted
             place_fg = COLORS.text_secondary
             div_color = COLORS.border
-            font_px = 28
+            font_px = 24
         card.setStyleSheet(
-            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: none;"
+            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border_c};"
             f" border-radius: {RADII.control}px; }}"
         )
         title_lbl.setStyleSheet(
@@ -177,7 +250,7 @@ class _LineCheckStateMixin:
         )
         unit_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {FONTS.small_size}px; font-weight: 600;"
-            f" color: {unit_fg}; padding-bottom: 4px; background: transparent; border: none;"
+            f" color: {unit_fg}; padding-bottom: 3px; background: transparent; border: none;"
         )
         count_lbl.setStyleSheet(
             f"color: {cnt_fg}; font-size: {FONTS.small_size}px; background: transparent; border: none;"
@@ -188,43 +261,37 @@ class _LineCheckStateMixin:
         )
         locate_btn.setStyleSheet(
             f"QPushButton {{"
-            f" background-color: {COLORS.bg_selected};"
-            f" border: 1px solid {COLORS.border_brand};"
-            f" border-bottom: 2px solid {COLORS.border_brand};"
-            f" border-radius: {RADII.badge}px;"
-            f" padding: 6px 8px 5px 8px;"
-            f" color: {COLORS.brand_fg};"
-            f" font-size: {FONTS.small_size}px;"
-            f" font-weight: 600;"
-            f" outline: none;"
+            f" background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.border_brand};"
+            f" border-radius: {RADII.badge}px; padding: 5px 8px;"
+            f" color: {COLORS.brand_fg}; font-size: {FONTS.small_size}px; font-weight: 600;"
             f"}}"
-            f"QPushButton:hover {{"
-            f" background-color: {COLORS.status_success_bg};"
-            f" border-color: {COLORS.brand_primary};"
-            f" border-bottom-color: {COLORS.brand_primary};"
-            f" color: {COLORS.brand_fg};"
-            f"}}"
-            f"QPushButton:pressed {{"
-            f" background-color: {COLORS.bg_selected};"
-            f" border-bottom: 1px solid {COLORS.brand_primary};"
-            f" padding-top: 7px; padding-bottom: 5px;"
-            f"}}"
+            f"QPushButton:hover {{ background-color: {COLORS.bg_hover}; border-color: {COLORS.brand_primary}; }}"
+            f"QPushButton:pressed {{ background-color: {COLORS.bg_selected}; border-color: {COLORS.brand_primary}; }}"
+            f"QPushButton:focus {{ border: 2px solid {COLORS.brand_primary}; padding: 4px 7px; }}"
             f"QPushButton:disabled {{"
-            f" background-color: {COLORS.bg_subtle};"
-            f" border-color: {COLORS.border};"
-            f" border-bottom: 1px solid {COLORS.border};"
-            f" padding: 6px 8px;"
-            f" color: {COLORS.text_muted};"
-            f" font-weight: 500;"
+            f" background-color: {COLORS.bg_subtle}; border: 1px solid {COLORS.border};"
+            f" padding: 5px 8px; color: {COLORS.text_muted}; font-weight: 500;"
             f"}}"
         )
+
+    def _style_auto_locate_btn(self) -> None:
+        if not hasattr(self, "_auto_locate_btn"):
+            return
+        active = bool(self._auto_locate_btn.isChecked())
+        if active:
+            self._auto_locate_btn.setStyleSheet(
+                f"QPushButton {{ background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.brand_primary};"
+                f" border-radius: {RADII.badge}px; padding: 3px 8px; color: {COLORS.brand_fg}; font-weight: 600; }}"
+            )
+        else:
+            self._auto_locate_btn.setStyleSheet("")
 
     def _apply_theme_styles(self) -> None:
         for kind in ("width", "spacing", "annular"):
             self._style_stat_card(
                 getattr(self, f"{kind}_card"),
                 getattr(self, f"_{kind}_title"),
-                getattr(self, f"{kind}_value"),
+                getattr(self, f"_{kind}_value") if hasattr(self, f"_{kind}_value") else getattr(self, f"{kind}_value"),
                 getattr(self, f"_{kind}_unit"),
                 getattr(self, f"{kind}_count"),
                 getattr(self, f"_{kind}_divider"),
@@ -235,8 +302,25 @@ class _LineCheckStateMixin:
             badge = getattr(self, f"_{kind}_layer_badge")
             badge.style().unpolish(badge)
             badge.style().polish(badge)
-        if hasattr(self, "_table_divider"):
-            self._table_divider.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        for div_attr in ("_table_divider", "_pth_divider"):
+            div = getattr(self, div_attr, None)
+            if div is not None:
+                div.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        if hasattr(self, "_badge_short"):
+            self._badge_short.setStyleSheet(
+                f"QPushButton {{ background-color: {COLORS.status_danger_bg}; border: 1px solid {COLORS.status_danger_border};"
+                f" border-radius: {RADII.badge}px; padding: 2px 8px; color: {COLORS.status_danger_fg}; font-weight: 600; }}"
+                f"QPushButton:hover {{ border-color: {COLORS.status_danger_fg}; }}"
+            )
+        if hasattr(self, "_badge_limit"):
+            self._badge_limit.setStyleSheet(
+                f"QPushButton {{ background-color: {COLORS.status_warn_bg}; border: 1px solid {COLORS.status_warn_border};"
+                f" border-radius: {RADII.badge}px; padding: 2px 8px; color: {COLORS.status_warn_fg}; font-weight: 600; }}"
+                f"QPushButton:hover {{ border-color: {COLORS.status_warn_fg}; }}"
+            )
+        self._style_auto_locate_btn()
+        if hasattr(self, "_sync_detail_toggle_visual"):
+            self._sync_detail_toggle_visual()
         if hasattr(self, "_limit_hint_label"):
             self._apply_limit_hint_style()
         self._detail_scroll.viewport().setStyleSheet("background: transparent;")

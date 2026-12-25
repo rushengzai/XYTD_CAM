@@ -10,31 +10,20 @@ from datetime import datetime
 from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
 
-from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QApplication, QWidget
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QKeySequence
+from PyQt5.QtWidgets import QApplication, QShortcut, QWidget
 
 from .base_dialog import BaseToolDialog
 from .contracts import (
-    LineCheckContext,
-    LineCheckLocateRequest,
-    LineCheckLocateResult,
-    LineCheckRequest,
-    LineCheckResult,
-    LineFinding,
+    LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult, LineFinding,
 )
 from .line_check_layout import _LAYER_TOOLTIP, _LineCheckLayout, _LineLayerRow, _RULE_TOOLTIP
 from .line_check_report import _CATEGORIES, _KINDS, _LineCheckReport
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 
-
-__all__ = [
-    "LineCheckContext",
-    "LineCheckRequest",
-    "LineCheckResult",
-    "LineCheckWindow",
-]
-
+__all__ = ["LineCheckContext", "LineCheckRequest", "LineCheckResult", "LineCheckWindow"]
 logger = logging.getLogger(__name__)
 
 
@@ -42,39 +31,32 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
     """线宽线距检查对话框：选层与可选门禁 → 检查 → 报最小值与明细。"""
 
     def __init__(
-        self,
-        service: Any,
-        context: Optional[LineCheckContext] = None,
-        parent: Optional[QWidget] = None,
-        *,
-        origin: bool = False,
+        self, service: Any, context: Optional[LineCheckContext] = None,
+        parent: Optional[QWidget] = None, *, origin: bool = False,
         progress: Optional[Dict[str, Any]] = None,
     ) -> None:
         self._app = ensure_qt_app()
         resolved_context = context if context is not None else service.load_context()
         self._tool_title = "原稿线宽线距" if origin else "单片线宽线距"
         self._tool_id = "analyze_width_spacing" if origin else "line_check"
+        self._origin = bool(origin)
         super().__init__(self._tool_title, parent, version=module_version(self._tool_id))
-        self._service = service
-        self._context = resolved_context
-        self._progress: Optional[Dict[str, Any]] = progress
-        self._restoring_progress: bool = False
-        self._last_saved_at: str = ""
+        self._service, self._context, self._progress = service, resolved_context, progress
+        self._restoring_progress, self._last_saved_at = False, ""
         # 只读检查，默认全选（与「删除重孔」相反：那里不可撤销才要求显式勾选）
         self._selected: Set[str] = set(resolved_context.layers)
+        self._last_anchor_layer: Optional[str] = None
         self._rows: Dict[str, _LineLayerRow] = {}
         self._last_result: Optional[LineCheckResult] = None
         self._cached_results_target: Optional[Tuple[str, str]] = None
-        self._located = False
-        self._ruler_layer: str = ""
-        self._ruler_target: Optional[Tuple[str, str]] = None
-        self._spacing_tone: str = "normal"
-        self._width_tone: str = "normal"
-        self._annular_tone: str = "normal"
-        self._detail_expanded: bool = False
+        self._located = self._auto_locate = self._detail_expanded = False
+        self._ruler_layer, self._ruler_target = "", None
+        self._spacing_tone = self._width_tone = self._annular_tone = "normal"
 
         self._build_layout()
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
+        QShortcut(QKeySequence(Qt.Key_F3), self, activated=lambda: self._step_finding(1))
+        QShortcut(QKeySequence("Shift+F3"), self, activated=lambda: self._step_finding(-1))
         self.finalize_window(1040, 768, min_w=880, min_h=520)
         self._fit_dynamic_content(self._limit_card, self.width_card, self.spacing_card, self.annular_card)
         self._apply_theme_styles()
@@ -84,16 +66,34 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
 
     # ---------- 勾选 ----------
 
+    def _visible_layer_names(self) -> Tuple[str, ...]:
+        names = self._context.layers
+        card = getattr(self, "_layer_card", None)
+        if card is None or not getattr(card, "items", None):
+            return names
+        hidden = {key for key, item in card.items if item.isHidden()}
+        return tuple(n for n in names if n.lower() not in hidden) if hidden else names
+
     def _on_toggle_layer(self, name: str) -> None:
         if self._busy:
             return
-        if name in self._selected:
-            self._selected.discard(name)
-        else:
-            self._selected.add(name)
-        row = self._rows.get(name)
-        if row is not None:
-            row.set_checked(name in self._selected)
+        select_target = name not in self._selected
+        visible = self._visible_layer_names()
+        targets: Tuple[str, ...] = (name,)
+        if (
+            (QApplication.keyboardModifiers() & Qt.ShiftModifier)
+            and self._last_anchor_layer in visible
+            and name in visible
+        ):
+            s_idx, e_idx = visible.index(self._last_anchor_layer), visible.index(name)
+            low, high = (s_idx, e_idx) if s_idx <= e_idx else (e_idx, s_idx)
+            targets = visible[low : high + 1]
+        for layer_name in targets:
+            (self._selected.add if select_target else self._selected.discard)(layer_name)
+            row = self._rows.get(layer_name)
+            if row is not None:
+                row.set_checked(layer_name in self._selected)
+        self._last_anchor_layer = name
         self._refresh_summary()
         self._save_progress()
 
@@ -101,6 +101,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self._busy:
             return
         self._selected = set(self._context.layers)
+        self._last_anchor_layer = None
         for row in self._rows.values():
             row.set_checked(True)
         self._refresh_summary()
@@ -110,6 +111,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self._busy:
             return
         self._selected.clear()
+        self._last_anchor_layer = None
         for row in self._rows.values():
             row.set_checked(False)
         self._refresh_summary()
@@ -157,6 +159,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         if self.btn_ok is not None and not self._busy:
             self.btn_ok.setText(self._run_button_text(False))
         self.detail_label.setText("尚未检查")
+        if hasattr(self, "_sync_summary_badges"):
+            self._sync_summary_badges()
         self._spacing_tone = self._width_tone = self._annular_tone = "normal"
         prefixes = {"width": "最小线宽", "spacing": "最小线距", "annular": "最小孔环"}
         for kind in ("width", "spacing", "annular"):
@@ -366,13 +370,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         step = (place.step or result.step or self._current_step()).strip()
         existing_ruler = self._ruler_layer if self._ruler_target == (job, step) else ""
         request = LineCheckLocateRequest(
-            kind,
-            place,
-            index=place.index,
-            job=job,
-            step=step,
-            ruler_layer=existing_ruler,
-            spacing_limit_mm=result.spacing_limit_mm,
+            kind, place, index=place.index, job=job, step=step,
+            ruler_layer=existing_ruler, spacing_limit_mm=result.spacing_limit_mm,
         )
         self._set_busy(True, f"正在 Genesis 线路层显示{label}位置…")
 
@@ -453,10 +452,7 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         def _worker() -> None:
             try:
                 if ruler and ruler_target == target:
-                    if located:
-                        close_fn(job, step, ruler_layer=ruler)
-                    else:
-                        close_fn(job, step, clear_markers=False, ruler_layer=ruler)
+                    close_fn(job, step, **({} if located else {"clear_markers": False}), ruler_layer=ruler)
                 elif located:
                     close_fn(job, step)
                 else:

@@ -183,7 +183,12 @@ class _OutputDxfLayout:
 
         scale_meta_row = QHBoxLayout()
         scale_meta_row.setSpacing(SPACING.sm)
-        self.scale_preview_label = QLabel("", opt_card)
+        self.scale_preview_label = QLabel(" ", opt_card)
+        self.scale_preview_label.setProperty("badge", "brand")
+        self.scale_preview_label.setTextFormat(Qt.PlainText)
+        policy = self.scale_preview_label.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.scale_preview_label.setSizePolicy(policy)
         self.scale_preview_label.setWordWrap(False)
         self.scale_preview_label.setToolTip("非 1:1 涨缩时将绕 Profile 中心执行实体缩放，并自动附加万分比后缀")
         self.btn_reset_scale = QPushButton("重置 1.0", opt_card)

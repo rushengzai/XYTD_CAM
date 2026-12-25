@@ -9,16 +9,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QPushButton, QSizePolicy, QWidget
+from PyQt5.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from xytd_cam.core.makedwg_layout import SMT_FIXED_LAYERS, filter_smt_layers
 from xytd_cam.core.smt_excel import read_bom_file
 
-from .base_dialog import StatusBanner, _ElidedStatusLabel
+from .base_dialog import SegmentedControl, _ElidedStatusLabel
 from .contracts import LayerMeta, MakeDwgContext, SmtBom
 from .smt_bom_dialog import SmtBomDialog
 from .makedwg_window import MakeDwgWindow, _DwgProgress, _LayerRowWidget
-from .tokens import APP_TITLE_MAKEDWG_SMT, SPACING
+from .tokens import APP_TITLE_MAKEDWG_SMT, MOTION, SPACING
+from .window_utils import CollapsibleReveal
 
 __all__ = ["MakeDwgSmtWindow", "SMT_VISIBLE_LAYERS"]
 
@@ -37,7 +38,11 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         *,
         progress: Optional[Dict[Tuple[str, str], _DwgProgress]] = None,
     ) -> None:
+        self._last_reserve_pct = 40
         super().__init__(service, context, parent, progress=progress)
+
+    def _window_size_spec(self) -> Tuple[int, int, int, int]:
+        return (620, 560, 540, 500)
 
     def _tool_id(self) -> str:
         return "makedwg_smt"
@@ -84,61 +89,127 @@ class MakeDwgSmtWindow(MakeDwgWindow):
             force_mirror=layer.name.strip().lower() in _SMT_BOTTOM_NAMES,
         )
 
-    def _build_layout(self) -> None:
-        super()._build_layout()
-        self.warning_banner = StatusBanner(self)
-        root = self.layout()
-        if root is not None:
-            row = QHBoxLayout()
-            row.setSpacing(SPACING.sm)
-            self.bom_label = _ElidedStatusLabel(parent=self)
-            self.bom_label.setTextFormat(Qt.PlainText)
-            self.bom_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            row.addWidget(self.bom_label, 1)
-            self.btn_bom = QPushButton("导入 Excel BOM", self)
-            self.btn_bom.setAutoDefault(False)
-            self.btn_bom.setCursor(Qt.PointingHandCursor)
-            self.btn_bom.clicked.connect(self._browse_bom)
-            row.addWidget(self.btn_bom)
-            self.reserve = QComboBox(self)
-            self.reserve.addItem("手动预留", 0)
-            for percent in range(30, 71, 10):
-                self.reserve.addItem(f"预留 {percent}%", percent)
-            self.reserve.setToolTip("在图框上方留空，供后续手动粘贴 BOM")
-            self.reserve.activated.connect(self._reserve_bom)
-            row.addWidget(self.reserve)
-            self.btn_remove_bom = QPushButton("移除", self)
-            self.btn_remove_bom.setCursor(Qt.PointingHandCursor)
-            self.btn_remove_bom.setAutoDefault(False)
-            self.btn_remove_bom.clicked.connect(lambda: self._apply_bom(None))
-            row.addWidget(self.btn_remove_bom)
-            root.insertLayout(root.indexOf(self._layer_card) + 1, row)
-            # 位于输出面板与结果条之前，仅在缺层或未选目录时展开。
-            insert_index = max(0, root.indexOf(self.result_card))
-            root.insertWidget(insert_index, self.warning_banner)
+    def _build_config_card_extra(self, card: QFrame, layout: QVBoxLayout) -> None:
+        mode_row = QHBoxLayout()
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.setSpacing(SPACING.sm)
+        mode_lbl = QLabel("BOM 方式", card)
+        mode_lbl.setProperty("role", "secondary")
+        self.bom_mode = SegmentedControl(
+            (("无 BOM", "none"), ("导入 Excel", "excel"), ("上方留白", "reserve")),
+            card,
+        )
+        self.bom_mode.setToolTip("选择无 BOM、从 Excel 框选导入，或在图框上方留白供后续手动粘贴")
+        self.bom_mode.changed.connect(self._on_bom_mode_changed)
+        mode_row.addWidget(mode_lbl, 0, Qt.AlignVCenter)
+        mode_row.addWidget(self.bom_mode, 1, Qt.AlignVCenter)
+        layout.addLayout(mode_row)
+
+        self._bom_detail_box = QWidget(card)
+        detail = QHBoxLayout(self._bom_detail_box)
+        detail.setContentsMargins(0, 0, 0, 0)
+        detail.setSpacing(SPACING.sm)
+        self.bom_label = _ElidedStatusLabel(parent=self._bom_detail_box)
+        self.bom_label.setTextFormat(Qt.PlainText)
+        self.bom_label.setProperty("role", "secondary")
+        self.bom_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        detail.addWidget(self.bom_label, 1, Qt.AlignVCenter)
+
+        self.btn_bom = QPushButton("重选 Excel", self._bom_detail_box)
+        self.btn_bom.setProperty("variant", "ghost")
+        self.btn_bom.setAutoDefault(False)
+        self.btn_bom.setCursor(Qt.PointingHandCursor)
+        self.btn_bom.clicked.connect(self._browse_bom)
+        detail.addWidget(self.btn_bom, 0, Qt.AlignVCenter)
+
+        self.reserve = QComboBox(self._bom_detail_box)
+        for percent in range(30, 71, 10):
+            self.reserve.addItem(f"预留 {percent}%", percent)
+        self.reserve.setToolTip("在图框上方留空，供后续手动粘贴 BOM")
+        self.reserve.activated.connect(self._reserve_bom)
+        detail.addWidget(self.reserve, 0, Qt.AlignVCenter)
+
+        self.btn_remove_bom = QPushButton("移除", self._bom_detail_box)
+        self.btn_remove_bom.setProperty("variant", "ghost")
+        self.btn_remove_bom.setCursor(Qt.PointingHandCursor)
+        self.btn_remove_bom.setAutoDefault(False)
+        self.btn_remove_bom.clicked.connect(lambda: self._apply_bom(None))
+        detail.addWidget(self.btn_remove_bom, 0, Qt.AlignVCenter)
+
+        self._bom_detail_reveal = CollapsibleReveal(
+            self._bom_detail_box,
+            card,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        self._bom_detail_reveal.setStyleSheet("")
+        self._bom_detail_reveal.setAutoFillBackground(False)
+        layout.addWidget(self._bom_detail_reveal)
+
+    def _bom_mode_value(self) -> str:
+        if self._bom is None:
+            return "none"
+        return "reserve" if self._bom.reserve_pct else "excel"
+
+    def _on_bom_mode_changed(self, mode: str) -> None:
+        if self._busy or self._blocked:
+            return
+        if mode == "none":
+            self._apply_bom(None)
+        elif mode == "reserve":
+            if not (self._bom and self._bom.reserve_pct):
+                self._apply_bom(SmtBom(reserve_pct=self._last_reserve_pct))
+        elif mode == "excel":
+            if not (self._bom and not self._bom.reserve_pct):
+                self._browse_bom()
 
     def _sync_action_buttons(self, action=""):
         super()._sync_action_buttons(action)
-        if not hasattr(self, "btn_bom"):
+        if not hasattr(self, "bom_mode"):
             return
         ready = not self._busy and not self._blocked
         bom = self._bom
+        mode = self._bom_mode_value()
+        if self.bom_mode.currentData() != mode:
+            self.bom_mode.setCurrentData(mode, animate=self.isVisible(), emit_signal=False)
+        self.bom_mode.setEnabled(ready)
+        is_excel = mode == "excel"
+        is_reserve = mode == "reserve"
+        self.btn_bom.setVisible(is_excel)
         self.btn_bom.setEnabled(ready)
-        self.btn_remove_bom.setVisible(bom is not None)
+        self.btn_remove_bom.setVisible(is_excel)
         self.btn_remove_bom.setEnabled(ready)
-        self.reserve.setVisible(not bom or bool(bom.reserve_pct))
-        self.reserve.setCurrentIndex(self.reserve.findData(bom.reserve_pct if bom else 0))
+        self.reserve.setVisible(is_reserve)
+        if is_reserve and bom is not None:
+            self._last_reserve_pct = bom.reserve_pct
+            idx = self.reserve.findData(bom.reserve_pct)
+            if idx >= 0:
+                self.reserve.setCurrentIndex(idx)
         self.reserve.setEnabled(ready)
         self.frame_toggle.set_enabled(ready and not bom)
-        self.bom_label.setText("BOM · 可选" if not bom else (
-            f"BOM · 上方预留 {bom.reserve_pct}%" if bom.reserve_pct else
-            f"BOM · {len(bom.rows)} 行 × {len(bom.rows[0])} 列 · {bom.source}"))
-        self.bom_label.setToolTip((self.bom_label.text() + "\n移除 BOM 后可关闭图框") if bom else
-                                  "自动识别或用鼠标框选导入范围，确认后启用图框")
+        if is_reserve and bom is not None:
+            self.bom_label.setText(f"图框上方预留 {bom.reserve_pct}% 区域")
+            self.bom_label.setToolTip("图框上方留白，移除或切回「无 BOM」后可关闭图框")
+        elif is_excel and bom is not None:
+            text = f"{len(bom.rows)} 行 × {len(bom.rows[0])} 列 · {bom.source}"
+            self.bom_label.setText(text)
+            self.bom_label.setToolTip(f"BOM · {text}\n切回「无 BOM」后可关闭图框")
+        else:
+            self.bom_label.setText("BOM · 可选")
+            self.bom_label.setToolTip("选择导入 Excel 或上方留白后将自动启用标准图框")
+        has_detail = bom is not None
+        if has_detail and self._bom_detail_reveal.is_revealed():
+            self._bom_detail_reveal.sync_height()
+        else:
+            self._bom_detail_reveal.set_revealed(has_detail)
 
     def _reserve_bom(self, index):
         pct = self.reserve.itemData(index)
-        self._apply_bom(SmtBom(reserve_pct=pct) if pct else None)
+        if pct:
+            self._last_reserve_pct = int(pct)
+            self._apply_bom(SmtBom(reserve_pct=int(pct)))
+        else:
+            self._apply_bom(None)
 
     def _apply_bom(self, bom):
         if self._busy or self._blocked or self._bom == bom:
@@ -164,6 +235,7 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         path, _ = QFileDialog.getOpenFileName(self, "选择 Excel BOM", self.dir_card.output_dir(),
                                               "Excel 工作簿 (*.xlsx *.xls *.xlsm)")
         if not path:
+            self._sync_action_buttons()
             return
         self._set_busy(True, "正在读取 Excel BOM…")
 
@@ -173,6 +245,8 @@ class MakeDwgSmtWindow(MakeDwgWindow):
             try:
                 if dialog.show_modal() == dialog.Accepted:
                     self._apply_bom(dialog.bom)
+                else:
+                    self._sync_action_buttons()
             finally:
                 dialog.deleteLater()
 
@@ -183,32 +257,21 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         self._clear_validation()
         self.run_async(lambda: read_bom_file(path), on_success=loaded, on_error=failed)
 
-    def _on_dir_changed(self) -> None:
-        super()._on_dir_changed()
-        if hasattr(self, "warning_banner"):
-            self.warning_banner.set_banner("info", "")
-
-    def _warn_missing_output_dir(self) -> None:
-        text = "请先选择料号文件夹或导出目录。"
-        self.warning_banner.set_banner("warn", text)
-        self._set_status(text)
-        self.dir_card.path_input.setFocus()
-
     def _rebuild_layer_list(self) -> None:
         super()._rebuild_layer_list()
-        if not hasattr(self, "warning_banner"):
+        if not hasattr(self, "validation_banner"):
             return
         if not self._visible_layers():
-            self.warning_banner.set_banner(
+            self.validation_banner.set_banner(
                 "warn", "当前料号缺少贴片图固定源层（GW-GTP、GW-GTO、GW-GBP、GW-GBO），无法生成贴片图。",
             )
-        elif self.warning_banner.isVisible() and "固定源层" in self.warning_banner.label.text():
-            self.warning_banner.set_banner("info", "")
+        elif self.validation_banner.isVisible() and "固定源层" in self.validation_banner.label.text():
+            self.validation_banner.set_banner("info", "")
 
     def on_theme_changed(self, theme: str) -> None:
         super().on_theme_changed(theme)
-        if hasattr(self, "warning_banner"):
-            self.warning_banner.refresh()
+        if hasattr(self, "bom_mode"):
+            self.bom_mode.update()
 
 
 if __name__ == "__main__":

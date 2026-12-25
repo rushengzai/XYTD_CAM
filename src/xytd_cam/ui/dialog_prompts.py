@@ -143,7 +143,7 @@ class InlineConfirmBar(QFrame):
         cancel_text: str = "取消确认",
     ) -> None:
         super().__init__(parent)
-        self.setProperty("ruleBox", True)
+        self.setObjectName("inlineConfirmBar")
         self.setVisible(False)
         row = QHBoxLayout(self)
         row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
@@ -170,6 +170,14 @@ class InlineConfirmBar(QFrame):
         self._reveal_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._reveal_anim.valueChanged.connect(self._on_reveal_step)
         self._reveal_anim.finished.connect(self._on_reveal_finished)
+        self._apply_warn_style()
+        get_theme_manager().theme_changed.connect(self._apply_warn_style)
+
+    def _apply_warn_style(self, _theme: str = "") -> None:
+        self.setStyleSheet(
+            f"QFrame#inlineConfirmBar {{ background-color: {COLORS.status_warn_bg};"
+            f" border: 1px solid {COLORS.status_warn_border}; border-radius: {RADII.control}px; }}"
+        )
 
     def _calc_full_height(self) -> int:
         layout = self.layout()

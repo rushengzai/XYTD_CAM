@@ -25,8 +25,8 @@ class _DrillResizeOverviewMixin:
         card = QFrame(self)
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setContentsMargins(SPACING.sm + 2, SPACING.sm, SPACING.sm + 2, SPACING.sm)
+        layout.setSpacing(SPACING.xs)
 
         head = QHBoxLayout()
         head.setSpacing(SPACING.xs)
@@ -34,16 +34,29 @@ class _DrillResizeOverviewMixin:
         caption.setProperty("role", "sectionTitle")
         head.addWidget(caption)
         head.addStretch(1)
-        source_tag = QLabel("Genesis", card)
-        source_tag.setProperty("role", "muted")
-        head.addWidget(source_tag)
+        self.locate_button = QPushButton("定位最小孔距", card)
+        self.locate_button.setProperty("variant", "inlineChip")
+        self.locate_button.setProperty("chipTone", "brand")
+        self.locate_button.setAutoDefault(False)
+        self.locate_button.setCursor(QCursor(Qt.PointingHandCursor))
+        self.locate_button.setEnabled(False)
+        self.locate_button.clicked.connect(self._on_locate)
+        head.addWidget(self.locate_button, 0, Qt.AlignVCenter)
+
+        self.clear_ruler_button = QPushButton("清除标尺", card)
+        self.clear_ruler_button.setProperty("variant", "inlineChip")
+        self.clear_ruler_button.setAutoDefault(False)
+        self.clear_ruler_button.setCursor(QCursor(Qt.PointingHandCursor))
+        self.clear_ruler_button.setVisible(False)
+        self.clear_ruler_button.clicked.connect(self._on_clear_ruler)
+        head.addWidget(self.clear_ruler_button, 0, Qt.AlignVCenter)
         layout.addLayout(head)
 
         metric_box = QFrame(card)
         metric_box.setProperty("ruleBox", True)
         metric_col = QVBoxLayout(metric_box)
-        metric_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        metric_col.setSpacing(SPACING.xs)
+        metric_col.setContentsMargins(SPACING.sm + 2, SPACING.xs, SPACING.sm + 2, SPACING.xs)
+        metric_col.setSpacing(2)
 
         value_row = QHBoxLayout()
         value_row.setSpacing(SPACING.xs)
@@ -67,38 +80,17 @@ class _DrillResizeOverviewMixin:
         meta_row.addStretch(1)
         metric_col.addLayout(meta_row)
         layout.addWidget(metric_box, 1)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(SPACING.sm)
-        self.locate_button = QPushButton("定位最小孔距", card)
-        self.locate_button.setProperty("variant", "inlineChip")
-        self.locate_button.setProperty("chipTone", "brand")
-        self.locate_button.setAutoDefault(False)
-        self.locate_button.setCursor(QCursor(Qt.PointingHandCursor))
-        self.locate_button.setEnabled(False)
-        self.locate_button.clicked.connect(self._on_locate)
-        actions.addWidget(self.locate_button, 0, Qt.AlignVCenter)
-
-        self.clear_ruler_button = QPushButton("清除标尺", card)
-        self.clear_ruler_button.setProperty("variant", "pill")
-        self.clear_ruler_button.setAutoDefault(False)
-        self.clear_ruler_button.setCursor(QCursor(Qt.PointingHandCursor))
-        self.clear_ruler_button.setVisible(False)
-        self.clear_ruler_button.clicked.connect(self._on_clear_ruler)
-        actions.addWidget(self.clear_ruler_button, 0, Qt.AlignVCenter)
-        actions.addStretch(1)
-        layout.addLayout(actions)
         return card
 
     def _build_diameters(self) -> QFrame:
         card = QFrame(self)
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setContentsMargins(SPACING.sm + 2, SPACING.sm, SPACING.sm + 2, SPACING.sm)
+        layout.setSpacing(SPACING.xs)
 
         head = QHBoxLayout()
-        head.setSpacing(SPACING.sm)
+        head.setSpacing(SPACING.xs)
         title = QLabel("孔径统计 (mm)", card)
         title.setProperty("role", "sectionTitle")
         head.addWidget(title)
@@ -106,50 +98,61 @@ class _DrillResizeOverviewMixin:
         sub.setProperty("role", "muted")
         head.addWidget(sub)
         head.addStretch(1)
-        layer_tag = QLabel("单层", card)
-        layer_tag.setProperty("role", "secondary")
-        head.addWidget(layer_tag)
         self.diameter_layer = QComboBox(card)
         self.diameter_layer.setFocusPolicy(Qt.ClickFocus)
         self.diameter_layer.setMinimumWidth(116)
         self.diameter_layer.setMaximumWidth(188)
         self.diameter_layer.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        self.diameter_layer.currentTextChanged.connect(self._update_diameters)
+        self.diameter_layer.currentTextChanged.connect(self._on_diameter_layer_changed)
         head.addWidget(self.diameter_layer)
         layout.addLayout(head)
 
         self.diameter_labels = []
         self.diameter_scope = QLabel("全部钻孔层", card)
         self.diameter_scope.setAlignment(Qt.AlignCenter)
-        self.diameter_scope.setMinimumWidth(82)
+        self.diameter_scope.setMinimumWidth(78)
         self._single_scope_badge = QLabel("当前单层", card)
         self._single_scope_badge.setAlignment(Qt.AlignCenter)
-        self._single_scope_badge.setMinimumWidth(82)
+        self._single_scope_badge.setMinimumWidth(78)
         self._single_scope_badge.setProperty("badge", "count")
 
-        for scope_badge in (self.diameter_scope, self._single_scope_badge):
-            slot = QFrame(card)
-            slot.setProperty("ruleBox", True)
-            grid = QGridLayout(slot)
-            grid.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.md, SPACING.sm)
-            grid.setHorizontalSpacing(SPACING.sm)
-            grid.setVerticalSpacing(2)
-            grid.addWidget(scope_badge, 0, 0, 2, 1, Qt.AlignVCenter)
+        slot = QFrame(card)
+        slot.setProperty("ruleBox", True)
+        grid = QGridLayout(slot)
+        grid.setContentsMargins(SPACING.sm, 4, SPACING.sm, 4)
+        grid.setHorizontalSpacing(SPACING.sm)
+        grid.setVerticalSpacing(4)
+        for idx, col_title in enumerate(("最小孔径", "最大孔径")):
+            cap = QLabel(col_title, slot)
+            cap.setProperty("role", "muted")
+            grid.addWidget(cap, 0, idx + 1)
+            grid.setColumnStretch(idx + 1, 1)
+        for r_idx, scope_badge in enumerate((self.diameter_scope, self._single_scope_badge), 1):
+            grid.addWidget(scope_badge, r_idx, 0, Qt.AlignVCenter)
             labels = []
-            for idx, col_title in enumerate(("最小孔径", "最大孔径")):
-                cap = QLabel(col_title, slot)
-                cap.setProperty("role", "muted")
+            for idx in range(2):
                 val = _ElidedStatusLabel(parent=slot)
                 val.setProperty("role", "mono")
                 val.setTextFormat(Qt.PlainText)
                 val.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                grid.addWidget(cap, 0, idx + 1)
-                grid.addWidget(val, 1, idx + 1)
-                grid.setColumnStretch(idx + 1, 1)
+                grid.addWidget(val, r_idx, idx + 1, Qt.AlignVCenter)
                 labels.append(val)
-            layout.addWidget(slot, 1)
             self.diameter_labels.append(labels)
+        layout.addWidget(slot, 1)
         return card
+
+    def _on_diameter_layer_changed(self, layer: str) -> None:
+        if (
+            layer
+            and hasattr(self, "_rows")
+            and layer in self._rows
+            and layer != getattr(self, "_preview_layer", "")
+            and not getattr(self, "_busy", False)
+            and not getattr(self, "_needs_refresh", False)
+        ):
+            self._load_preview(layer)
+            return
+        self._update_diameters()
 
     def _update_diameters(self):
         index = self._tool_index

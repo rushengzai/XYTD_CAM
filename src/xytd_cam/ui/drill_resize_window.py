@@ -149,19 +149,17 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         if not self._confirming:
             return
         self._confirming = False
-        self.confirm_bar.setVisible(False)
-        self.confirm_label.setText("")
+        self.confirm_bar.clear_prompt()
         self._refresh_summary()
 
     def _enter_confirm(self, picks: Tuple[DrillResizePick, ...]) -> None:
         layers = tuple(dict.fromkeys(pick.layer for pick in picks))
         mode_text = "按设定目标孔径补整" if any(p.target_um for p in picks) else "按 0.05 mm 就近取整"
         self._confirming = True
-        self.confirm_label.setText(
+        self.confirm_bar.show_prompt(
             f"即将在 {self._current_step()} 对 {'、'.join(layers)} 共 {len(picks)} 把钻孔刀{mode_text}，"
             "写入后不可撤销。请再次点击「确认写入」执行。"
         )
-        self.confirm_bar.setVisible(True)
         self._refresh_summary()
 
     # ---------- 交互 ----------
@@ -271,6 +269,10 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
                 self._set_status(f"待补偿 {picked} 把刀（{note}）")
             else:
                 self._set_status("请勾选需要补偿的刀（左侧勾选整层或右侧逐刀勾选）")
+        if hasattr(self, "btn_reset_targets"):
+            has_edits = bool(self._custom_targets or self._custom_errors or self._custom_inputs)
+            self.btn_reset_targets.setVisible(has_edits)
+            self.btn_reset_targets.setEnabled(has_edits and not locked)
         repolish(self.count_label, badge="countActive" if selected_layers else "count")
         self._update_badges(picked)
 
@@ -343,7 +345,7 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         self._diameters_stale = False
         self._needs_refresh = not context.ready
         self._confirming = False
-        self.confirm_bar.setVisible(False)
+        self.confirm_bar.clear_prompt()
         self._reset_selection()
         self._preview_layer = ""
         self._preview_tools = ()
@@ -359,7 +361,7 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
     def _lock_after_failure(self, banner_text: str, status_text: str) -> None:
         self._needs_refresh = True
         self._confirming = False
-        self.confirm_bar.setVisible(False)
+        self.confirm_bar.clear_prompt()
         self._set_busy(False, status_text)
         self.feedback_banner.set_banner("danger", banner_text)
         self._set_status(status_text, banner_text)
@@ -408,7 +410,7 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
 
         request = DrillResizeRequest(job=self._context.job, step=step, picks=picks, snapshot=self._context.snapshot)
         self._confirming = False
-        self.confirm_bar.setVisible(False)
+        self.confirm_bar.clear_prompt()
         self._set_busy(True, f"正在补偿 {len(picks)} 把钻孔刀…")
 
         def _apply_and_read_back():

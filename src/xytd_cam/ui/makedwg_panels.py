@@ -11,8 +11,8 @@ from xytd_cam.core.makedwg_rules import resolve_units
 from .makedwg_rules_dialog import LayerRulesDialog
 from .base_dialog import LayerSelectCard, repolish, SegmentedControl, StatusBanner, ToggleOptionRow
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, SPACING
-from .window_utils import make_vector_icon
+from .tokens import COLORS, MOTION, SPACING
+from .window_utils import CollapsibleReveal, make_vector_icon
 
 from .makedwg_controls import MakeDwgFrameDialog
 
@@ -32,7 +32,18 @@ class _MakedwgPanels:
             steps=self._context.steps,
             on_step_changed=self._on_step_changed,
             on_refresh=self._on_refresh,
+            stacked_context=True,
         )
+        self.btn_restart = QPushButton("重新开始", header)
+        self.btn_restart.setProperty("variant", "pin")
+        self.btn_restart.setAutoDefault(False)
+        self.btn_restart.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_restart.setToolTip("放弃此料号和 STEP 的进度，保留 Genesis 中的图层")
+        self.btn_restart.clicked.connect(self._restart)
+        heading = header.layout().itemAt(0).layout()
+        if heading is not None:
+            refresh_idx = heading.indexOf(self.btn_refresh) if self.btn_refresh is not None else heading.count()
+            heading.insertWidget(max(0, refresh_idx), self.btn_restart, 0, Qt.AlignVCenter)
         if self.btn_refresh is not None:
             self.btn_refresh.setIconSize(QSize(13, 13))
             self.btn_refresh.setIcon(make_vector_icon("refresh", 13, color=COLORS.text_secondary))
@@ -40,40 +51,8 @@ class _MakedwgPanels:
         self.validation_banner = StatusBanner(self)
         root.addWidget(self.validation_banner)
         root.addWidget(self._build_layers_card(), 1)
-        layout_row = QHBoxLayout()
-        self.layout_summary = QLabel(self)
-        self.layout_summary.setProperty("role", "secondary")
-        self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        layout_row.addWidget(self.layout_summary, 1)
-        if self._rules is not None:
-            self.btn_rules = QPushButton("图层规则设置", self)
-            self.btn_rules.setAutoDefault(False)
-            self.btn_rules.setCursor(QCursor(Qt.PointingHandCursor))
-            self.btn_rules.clicked.connect(self._open_rules)
-            layout_row.addWidget(self.btn_rules)
-        self.btn_preview = QPushButton("排版与预览", self)
-        self.btn_preview.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_preview.setAutoDefault(False)
-        self.btn_preview.clicked.connect(self._on_preview_layout)
-        layout_row.addWidget(self.btn_preview)
-        root.addLayout(layout_row)
-        self.outline_control = None
-        if self._frame_variant() == "dwg":
-            outline_row = QHBoxLayout()
-            outline_row.setContentsMargins(2, 0, 2, 0)
-            outline_row.setSpacing(SPACING.sm)
-            outline_lbl = QLabel("外形来源", self)
-            outline_lbl.setProperty("role", "secondary")
-            outline_tip = "PROFILE：优先实时板框，无 PROFILE 时自动回退 GKO；GKO：使用 gko 层副本并统一改为 r10。"
-            outline_lbl.setToolTip(outline_tip)
-            self.outline_control = SegmentedControl((("PROFILE", "profile"), ("GKO", "gko")), self)
-            self.outline_control.setToolTip(outline_tip)
-            self.outline_control.changed.connect(self._on_outline_source_changed)
-            outline_row.addWidget(outline_lbl, 0, Qt.AlignVCenter)
-            outline_row.addStretch(1)
-            outline_row.addWidget(self.outline_control, 0, Qt.AlignVCenter)
-            root.addLayout(outline_row)
-        root.addWidget(self._build_frame_card())
+        self.config_card = self._build_config_card()
+        root.addWidget(self.config_card)
         root.addWidget(self._build_export_panel())
         root.addWidget(self._build_result_banner())
         footer = self._build_footer(
@@ -82,13 +61,6 @@ class _MakedwgPanels:
             on_ok=self._on_confirm,
             on_cancel=self._on_cancel,
         )
-        self.btn_restart = QPushButton("重新开始", self)
-        self.btn_restart.setProperty("variant", "pill")
-        self.btn_restart.setAutoDefault(False)
-        self.btn_restart.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_restart.setToolTip("放弃此料号和 STEP 的进度，保留 Genesis 中的图层")
-        self.btn_restart.clicked.connect(self._restart)
-        footer.insertWidget(1, self.btn_restart)
         self.btn_export_dwg = QPushButton("导出为 DWG", self)
         self.btn_export_dwg.setProperty("variant", "primary")
         self.btn_export_dwg.setCursor(QCursor(Qt.PointingHandCursor))
@@ -103,13 +75,59 @@ class _MakedwgPanels:
             return f"已关闭 · 仅按紧凑网格输出 1:1 {self._drawing_label()}"
         return f"绘图：{self._frame_config.drawer} · 版本：{self._frame_config.revision}"
 
-    def _build_frame_card(self) -> QFrame:
+    def _build_config_card_extra(self, card: QFrame, layout: QVBoxLayout) -> None:
+        """子类覆写钩子：在统一出图配置卡顶部追加模式专属控件（如贴片图 BOM 切换）。"""
+        return
+
+    def _build_config_card(self) -> QFrame:
         card = QFrame(self)
         card.setProperty("card", True)
-        row = QHBoxLayout(card)
-        row.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        row.setSpacing(SPACING.sm)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        layout.setSpacing(SPACING.sm)
 
+        self.outline_control = None
+        if self._frame_variant() == "dwg":
+            outline_row = QHBoxLayout()
+            outline_row.setContentsMargins(0, 0, 0, 0)
+            outline_row.setSpacing(SPACING.sm)
+            outline_lbl = QLabel("外形来源", card)
+            outline_lbl.setProperty("role", "secondary")
+            outline_tip = "PROFILE：优先实时板框，无 PROFILE 时自动回退 GKO；GKO：使用 gko 层副本并统一改为 r10。"
+            outline_lbl.setToolTip(outline_tip)
+            self.outline_control = SegmentedControl((("PROFILE", "profile"), ("GKO", "gko")), card)
+            self.outline_control.setToolTip(outline_tip)
+            self.outline_control.changed.connect(self._on_outline_source_changed)
+            outline_row.addWidget(outline_lbl, 0, Qt.AlignVCenter)
+            outline_row.addStretch(1)
+            outline_row.addWidget(self.outline_control, 0, Qt.AlignVCenter)
+            layout.addLayout(outline_row)
+
+        self._build_config_card_extra(card, layout)
+
+        layout_row = QHBoxLayout()
+        layout_row.setContentsMargins(0, 0, 0, 0)
+        layout_row.setSpacing(SPACING.sm)
+        self.layout_summary = QLabel(card)
+        self.layout_summary.setProperty("role", "secondary")
+        self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout_row.addWidget(self.layout_summary, 1)
+        if self._rules is not None:
+            self.btn_rules = QPushButton("图层规则设置", card)
+            self.btn_rules.setAutoDefault(False)
+            self.btn_rules.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_rules.clicked.connect(self._open_rules)
+            layout_row.addWidget(self.btn_rules)
+        self.btn_preview = QPushButton("排版与预览", card)
+        self.btn_preview.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_preview.setAutoDefault(False)
+        self.btn_preview.clicked.connect(self._on_preview_layout)
+        layout_row.addWidget(self.btn_preview)
+        layout.addLayout(layout_row)
+
+        frame_row = QHBoxLayout()
+        frame_row.setContentsMargins(0, 0, 0, 0)
+        frame_row.setSpacing(SPACING.sm)
         self.frame_toggle = ToggleOptionRow(
             "添加标准图框",
             subtitle=self._frame_summary_text(),
@@ -118,7 +136,7 @@ class _MakedwgPanels:
             on_change=self._on_frame_toggled,
             parent=card,
         )
-        row.addWidget(self.frame_toggle, 1)
+        frame_row.addWidget(self.frame_toggle, 1)
 
         self.btn_frame_settings = QPushButton("图框设置", card)
         self.btn_frame_settings.setProperty("variant", "ghost")
@@ -127,7 +145,8 @@ class _MakedwgPanels:
         self.btn_frame_settings.setIconSize(QSize(14, 14))
         self.btn_frame_settings.setIcon(make_vector_icon("settings", 14, color=COLORS.text_secondary))
         self.btn_frame_settings.clicked.connect(self._on_open_frame_settings)
-        row.addWidget(self.btn_frame_settings, 0, Qt.AlignVCenter)
+        frame_row.addWidget(self.btn_frame_settings, 0, Qt.AlignVCenter)
+        layout.addLayout(frame_row)
         return card
 
     def _refresh_frame_summary(self) -> None:
@@ -185,8 +204,8 @@ class _MakedwgPanels:
                 f"已保存图框设置：绘图 {self._frame_config.drawer} · 版本 {self._frame_config.revision}"
             )
 
-    def _build_export_panel(self) -> QWidget:
-        """生成单体图后紧凑展开的导出区：仅承载目标层徽章与导出路径卡，主按钮统一收敛至底栏。"""
+    def _build_export_panel(self) -> CollapsibleReveal:
+        """生成单体图后通过 CollapsibleReveal 平滑展开的导出区，不挤跳列表。"""
         self.export_panel = QWidget(self)
         self.export_panel.setVisible(False)
         layout = QVBoxLayout(self.export_panel)
@@ -217,7 +236,15 @@ class _MakedwgPanels:
             on_changed=self._on_dir_changed,
         )
         layout.addWidget(self.dir_card)
-        return self.export_panel
+        self._export_reveal = CollapsibleReveal(
+            self.export_panel,
+            self,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        self._export_reveal.setStyleSheet("")
+        self._export_reveal.setAutoFillBackground(False)
+        return self._export_reveal
 
     def _build_layers_card(self) -> QFrame:
         card = self._layer_card = LayerSelectCard(

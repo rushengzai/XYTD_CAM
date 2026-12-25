@@ -26,13 +26,7 @@ from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.core.smt_excel import Sheet
 from xytd_cam.ui.smt_bom_dialog import SmtBomDialog
 from xytd_cam.ui.contracts import (
-    LayerMeta,
-    MakeDwgContext,
-    MakeDwgExportRequest,
-    MakeDwgFrameConfig,
-    MakeDwgRequest,
-    SmtBom,
-    TOOL_SPECS,
+    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, SmtBom, TOOL_SPECS,
 )
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
@@ -63,13 +57,8 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).absolute()
-        prefs = patch.dict(
-            os.environ,
-            {
-                "XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
-                "TEMP": str(self.scratch),
-            },
-        )
+        prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
+                                        "TEMP": str(self.scratch)})
         staging = patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.scratch)
         for setting in (prefs, staging):
             setting.start()
@@ -340,13 +329,10 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
     def setUp(self) -> None:
         self._windows = []
         self._tmp = tempfile.TemporaryDirectory(dir=".")
-        self._env = patch.dict(
-            os.environ,
-            {
-                "XYTD_EXPORT_STATE_PATH": str(Path(self._tmp.name) / "export_dir_state.json"),
-                "XYTD_THEME_PREFS_PATH": str(Path(self._tmp.name) / "dock_prefs.json"),
-            },
-        )
+        self._env = patch.dict(os.environ, {
+            "XYTD_EXPORT_STATE_PATH": str(Path(self._tmp.name) / "export_dir_state.json"),
+            "XYTD_THEME_PREFS_PATH": str(Path(self._tmp.name) / "dock_prefs.json"),
+        })
         self._env.start()
 
     def tearDown(self) -> None:
@@ -363,33 +349,24 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         return win
 
     def test_window_filters_four_fixed_layers_and_uses_no_qmessagebox(self):
-        # 源码层面杜绝 QMessageBox
         source = (Path(__file__).resolve().parents[1] / "src/xytd_cam/ui/makedwg_smt_window.py").read_text("utf-8")
         self.assertNotIn("QMessageBox", source)
-
-        captured_run = []
-        captured_export = []
+        captured_run, captured_export = [], []
 
         class _CaptureSmt(_PreviewMockService):
             def run(self, request):
-                captured_run.append(request)
-                return super().run(request)
+                captured_run.append(request); return super().run(request)
 
             def export_dwg(self, request):
-                captured_export.append(request)
-                return super().export_dwg(request)
+                captured_export.append(request); return super().export_dwg(request)
 
-        service = _CaptureSmt(frame_variant="smt")
-        dlg = self._track(MakeDwgSmtWindow(service))
+        dlg = self._track(MakeDwgSmtWindow(_CaptureSmt(frame_variant="smt")))
         self.assertIn(APP_TITLE_MAKEDWG_SMT, dlg.windowTitle())
         self.assertIn(module_version("makedwg_smt"), dlg.windowTitle())
         self.assertEqual(dlg._header_subtitle_label.text(), "输出 edit-smt")
-        self.assertEqual([layer.name for layer in dlg._visible_layers()],
-                         ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
+        self.assertEqual([layer.name for layer in dlg._visible_layers()], ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
         self.assertEqual(dlg.layer_list.count(), 4)
         self.assertEqual(dlg.btn_ok.text(), "生成贴片图")
-
-        # 选层并生成
         dlg._select_all_visible()
         self.assertEqual(dlg.get_selected_layers(), ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
         dlg._on_confirm()
@@ -398,19 +375,24 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertEqual(captured_run[0].frame_variant, "smt")
         self.assertEqual(dlg._generated_layer, "edit-smt")
 
-        # 未选目录时使用内联横幅与状态栏提示，严禁调用 QMessageBox.warning
+        # 窗高收敛至约 560px 且移除底部冗余 warning_banner
+        self.assertFalse(hasattr(dlg, "warning_banner"))
+        self.assertLessEqual(dlg.height(), 580)
+
+        # 未选目录时统一归口顶栏下 validation_banner 并触发 shake_widget，严禁调用 QMessageBox.warning
         dlg.dir_card.path_input.setText("")
-        with mock.patch.object(QMessageBox, "warning") as warn_box:
+        with mock.patch.object(QMessageBox, "warning") as warn_box, mock.patch("xytd_cam.ui.makedwg_window.shake_widget") as shake:
             dlg._on_export_dwg()
             warn_box.assert_not_called()
-        self.assertFalse(dlg.warning_banner.isHidden())
-        self.assertIn("请先选择", dlg.warning_banner.label.text())
+            shake.assert_called_once_with(dlg.dir_card.path_input)
+        self.assertFalse(dlg.validation_banner.isHidden())
+        self.assertIn("请先选择", dlg.validation_banner.label.text())
         self.assertIn("请先选择", dlg.status_label.text())
         self.assertEqual(len(captured_export), 0)
 
         # 填入目录后自动清除横幅并携带 frame_variant="smt" 导出
         dlg.dir_card.path_input.setText(self._tmp.name)
-        self.assertTrue(dlg.warning_banner.isHidden())
+        self.assertTrue(dlg.validation_banner.isHidden())
         dlg._on_export_dwg()
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(len(captured_export), 1)
@@ -435,6 +417,10 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         dlg.setAttribute(Qt.WA_DontShowOnScreen)
         dlg.show()
         self._app.processEvents()
+        self.assertIsNotNone(dlg._header_card)
+        notes_h = dlg.notes.height()
+        self.assertTrue(dlg.notes.isVisible())
+        self.assertFalse(dlg.notes.isEnabled())
         grid = dlg.grid
         viewport = grid.viewport()
         start = grid.visualRect(grid.model().index(1, 0)).center()
@@ -445,6 +431,7 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertTrue(dlg.btn_ok.isEnabled(), dlg.banner.label.text())
         self.assertEqual(dlg.range_label.text(), "A2:B4")
         self.assertEqual(dlg.bom.merges, ((1, 0, 2, 0),))
+        self.assertEqual(dlg.notes.height(), notes_h)
         dlg.auto.click()
         self.assertEqual(dlg.range_label.text(), "A2:C4")
 
@@ -462,13 +449,17 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         progress = {}
         svc = _PreviewMockService(frame_variant="smt")
         win = self._track(MakeDwgSmtWindow(svc, progress=progress))
+        self.assertEqual(win.bom_mode.currentData(), "none")
         win._apply_bom(dialog.bom)
+        self.assertEqual(win.bom_mode.currentData(), "excel")
         self.assertTrue(win.frame_toggle.is_checked())
         self.assertFalse(win.frame_toggle.isEnabled())
         restored = self._track(MakeDwgSmtWindow(svc, progress=progress))
         self.assertEqual(restored._bom, dialog.bom)
+        self.assertEqual(restored.bom_mode.currentData(), "excel")
         restored._on_step_changed("different")
         self.assertIsNone(restored._bom)
+        self.assertEqual(restored.bom_mode.currentData(), "none")
         restored._on_step_changed("edit")
         restored._select_all_visible()
         self.assertEqual(restored._build_request(restored.get_selected_layers()).bom, dialog.bom)
@@ -477,23 +468,26 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertTrue(restored._generated_layer)
         restored.btn_remove_bom.click()
         self.assertFalse(restored._generated_layer)
+        self.assertEqual(restored.bom_mode.currentData(), "none")
         self.assertTrue(restored.frame_toggle.isEnabled())
-        restored._reserve_bom(2)
+        restored.bom_mode.setCurrentData("reserve", animate=False)
         self.assertEqual(restored._bom.reserve_pct, 40)
+        restored._reserve_bom(2)
+        self.assertEqual(restored._bom.reserve_pct, 50)
         restored._restart()
         self.assertIsNone(restored._bom)
+        self.assertEqual(restored.bom_mode.currentData(), "none")
 
     def test_window_warns_inline_when_all_four_fixed_layers_missing(self):
         ctx = MakeDwgContext(
             "2S43600A0", "edit",
-            (LayerMeta("gko", "board", "rout", "none"), LayerMeta("gtl", "board", "signal", "top")),
-            ("edit",),
+            (LayerMeta("gko", "board", "rout", "none"), LayerMeta("gtl", "board", "signal", "top")), ("edit",),
         )
         dlg = self._track(MakeDwgSmtWindow(_PreviewMockService(frame_variant="smt"), ctx))
         self.assertEqual(dlg.layer_list.count(), 0)
         self.assertFalse(dlg.btn_ok.isEnabled())
-        self.assertFalse(dlg.warning_banner.isHidden())
-        self.assertIn("固定源层", dlg.warning_banner.label.text())
+        self.assertFalse(dlg.validation_banner.isHidden())
+        self.assertIn("固定源层", dlg.validation_banner.label.text())
 
 
 if __name__ == "__main__":

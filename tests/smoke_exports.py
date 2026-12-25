@@ -244,7 +244,7 @@ class _SmokeExports:
         self.assertFalse(captured[-1].netlist_check)
         self.assertFalse(dlg.result_card.isHidden())
 
-        # 3. 料号缺少 orig 时提示用户手选并在未选满时前置阻断
+        # 3. 料号缺少 orig 时提示用户手选并在未选满时归口 validation_banner 阻断
         missing_gbr = self._track(OutputGerberWindow(_StubGerberService(steps=("edit", "pnl"), block=False)))
         mdlg = missing_gbr.dialog
         self.assertEqual(mdlg.netlist_ref_combo.currentText(), "")
@@ -257,8 +257,10 @@ class _SmokeExports:
         before_calls = len(captured)
         mdlg._on_export()
         self.assertEqual(len(captured), before_calls)
-        self.assertEqual(len(missing_errors), 1)
-        self.assertIn("配置无效", missing_errors[0][0])
+        self.assertEqual(len(missing_errors), 0)
+        self.assertFalse(mdlg.validation_banner.isHidden())
+        self.assertEqual(mdlg.validation_banner.level, "warn")
+        self.assertIn("参考与目标 Step", mdlg.validation_banner.label.text())
 
     def test_export_auto_sort_remembered_dir_and_makedwg_two_step_export(self):
         from PyQt5.QtWidgets import QPushButton

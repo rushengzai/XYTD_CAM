@@ -13,7 +13,8 @@ from xytd_cam.core.makedwg_frame import LAYOUT_GAP_MAX_MM
 from xytd_cam.core.makedwg_rules import Override
 from .base_dialog import ToggleOptionRow
 from .makedwg_rules_dialog import table_theme
-from .tokens import COLORS, SPACING
+from .tokens import COLORS, MOTION, SPACING
+from .window_utils import CollapsibleReveal
 
 from .makedwg_preview_params import _layout_field_box
 
@@ -42,30 +43,43 @@ class _UnitEditor(QWidget):
         self.tree.setHorizontalScrollMode(QTreeWidget.ScrollPerPixel)
         self.tree.setMinimumWidth(SPACING.lg * 20)
         layout.addWidget(self.tree, 1)
-        row = QHBoxLayout()
         self.toggle = ToggleOptionRow("生成名称", checked=request.show_labels, parent=self,
                                       on_change=self._toggle)
-        row.addWidget(self.toggle, 1)
-        self.height_spin = self._spin(request.label_height_mm, "字高", row)
-        self.gap_spin = self._spin(request.label_gap_mm, "间距", row)
-        layout.addLayout(row)
+        layout.addWidget(self.toggle)
+        self.label_params_box = QWidget(self)
+        row = QHBoxLayout(self.label_params_box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING.sm)
+        self.height_spin = self._spin(request.label_height_mm, "字高", row, self.label_params_box)
+        self.gap_spin = self._spin(request.label_gap_mm, "间距", row, self.label_params_box)
+        self._label_params_reveal = CollapsibleReveal(
+            self.label_params_box,
+            self,
+            enter_ms=MOTION.normal,
+            exit_ms=MOTION.fast,
+        )
+        self._label_params_reveal.setStyleSheet("")
+        self._label_params_reveal.setAutoFillBackground(False)
+        layout.addWidget(self._label_params_reveal)
         self._toggle(request.show_labels, notify=False)
         self.load(preview)
         table_theme(self.tree)
 
-    def _spin(self, value, label, row):
-        spin = QDoubleSpinBox(self)
+    def _spin(self, value, label, row, parent):
+        spin = QDoubleSpinBox(parent)
         spin.setDecimals(2)
         spin.setRange(0, LAYOUT_GAP_MAX_MM)
         spin.setSpecialValueText("自动")
         spin.setSuffix(" mm")
         spin.setValue(value)
-        row.addWidget(_layout_field_box(self, label, spin, "0 表示自动，单位 mm"), 1)
+        row.addWidget(_layout_field_box(parent, label, spin, "0 表示自动，单位 mm"), 1)
         return spin
 
     def _toggle(self, enabled, notify=True):
+        enabled = bool(enabled)
         self.height_spin.setEnabled(enabled)
         self.gap_spin.setEnabled(enabled)
+        self._label_params_reveal.set_revealed(enabled, animate=notify)
         if notify:
             self.parentWidget()._on_param_changed()
 

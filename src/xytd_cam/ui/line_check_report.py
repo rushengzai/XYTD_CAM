@@ -73,8 +73,27 @@ class _LineCheckReport:
         self._table_divider.setFixedHeight(1)
         grid.addWidget(self._table_divider, 1, 0, 1, 4)
 
-        for row, (key, title) in enumerate(_CATEGORIES.items(), 2):
-            name = QLabel(title, self._table_box)
+        row = 2
+        for key, title in _CATEGORIES.items():
+            if key == "pth2c":
+                self._pth_divider = QFrame(self._table_box)
+                self._pth_divider.setFixedHeight(1)
+                grid.addWidget(self._pth_divider, row, 0, 1, 4)
+                row += 1
+                name_box = QFrame(self._table_box)
+                name_box.setStyleSheet("background: transparent; border: none;")
+                name_row = QHBoxLayout(name_box)
+                name_row.setContentsMargins(0, 0, 0, 0)
+                name_row.setSpacing(6)
+                name_lbl = QLabel(title, name_box)
+                ref_badge = QLabel("独立参考项", name_box)
+                ref_badge.setProperty("badge", "monoNeutral")
+                name_row.addWidget(name_lbl)
+                name_row.addWidget(ref_badge, 0, Qt.AlignVCenter)
+                name_row.addStretch(1)
+                name = name_box
+            else:
+                name = QLabel(title, self._table_box)
             minimum = QLabel("—", self._table_box)
             minimum.setProperty("role", "mono")
             count = QLabel("—", self._table_box)
@@ -85,6 +104,7 @@ class _LineCheckReport:
             for col, widget in enumerate((name, minimum, count, locate)):
                 grid.addWidget(widget, row, col, Qt.AlignLeft if col == 2 else Qt.Alignment())
             self._category_rows[key] = minimum, count, locate
+            row += 1
 
         table_layout.addLayout(grid)
         layout.addWidget(self._table_box)
@@ -107,15 +127,22 @@ class _LineCheckReport:
         self._kind_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self._kind_combo.currentIndexChanged.connect(lambda: self._show_finding(0))
         self._prev = self._action("上一处", self._finding_bar)
+        self._prev.setToolTip("上一处异常（Shift+F3）")
         self._next = self._action("下一处", self._finding_bar)
+        self._next.setToolTip("下一处异常（F3）")
         self._position = QLabel(self._finding_bar)
         self._position.setProperty("role", "monoSmall")
+        self._auto_locate_btn = self._action("自动定位", self._finding_bar)
+        self._auto_locate_btn.setCheckable(True)
+        self._auto_locate_btn.setChecked(False)
+        self._auto_locate_btn.setToolTip("开启后，切换上一处/下一处或按 F3 时自动在 Genesis 中高亮定位")
+        self._auto_locate_btn.toggled.connect(self._on_toggle_auto_locate)
         self._locate_btn = self._action("定位", self._finding_bar)
-        self._prev.clicked.connect(lambda: self._show_finding(self._cursor - 1))
-        self._next.clicked.connect(lambda: self._show_finding(self._cursor + 1))
+        self._prev.clicked.connect(lambda: self._step_finding(-1))
+        self._next.clicked.connect(lambda: self._step_finding(1))
         self._locate_btn.clicked.connect(lambda: self._locate_finding(self._finding))
         controls.addWidget(self._kind_combo, 1)
-        for widget in (self._prev, self._position, self._next, self._locate_btn):
+        for widget in (self._prev, self._position, self._next, self._auto_locate_btn, self._locate_btn):
             controls.addWidget(widget)
         finding_layout.addWidget(self._finding_bar)
 
@@ -201,7 +228,44 @@ class _LineCheckReport:
         self._finding_text.setVisible(visible)
         if visible:
             self._show_finding(0)
+        self._sync_summary_badges()
         self._results_scroll.verticalScrollBar().setValue(0)
+
+    def _sync_summary_badges(self) -> None:
+        if not hasattr(self, "_badge_short"):
+            return
+        short_cnt = sum(f.count for f in self._groups.get("short", ()))
+        limit_cnt = sum(f.count for f in self._groups.get("limit", ()))
+        self._badge_short.setText(f"短路 {short_cnt} 处")
+        self._badge_short.setVisible(short_cnt > 0)
+        self._badge_limit.setText(f"超限 {limit_cnt} 处")
+        self._badge_limit.setVisible(limit_cnt > 0)
+
+    def _jump_to_finding_kind(self, kind: str) -> None:
+        idx = self._kind_combo.findData(kind)
+        if idx < 0:
+            return
+        if self._kind_combo.currentIndex() != idx:
+            self._kind_combo.setCurrentIndex(idx)
+        else:
+            self._show_finding(0)
+        self._results_scroll.ensureWidgetVisible(self._finding_box)
+
+    def _on_toggle_auto_locate(self, checked: bool) -> None:
+        self._auto_locate = bool(checked)
+        if hasattr(self, "_style_auto_locate_btn"):
+            self._style_auto_locate_btn()
+
+    def _step_finding(self, delta: int) -> None:
+        if self._busy or self._finding_bar.isHidden():
+            return
+        group = self._groups.get(self._kind_combo.currentData(), ())
+        if not group:
+            return
+        target = getattr(self, "_cursor", 0) + delta
+        if not 0 <= target < len(group):
+            return
+        self._show_finding(target, from_step=True)
 
     @staticmethod
     def _size_text(value: str) -> str:
@@ -214,7 +278,7 @@ class _LineCheckReport:
         size = f"{item.place.size_mm} mm" if item.place.size_mm else ""
         return " · ".join(filter(None, (category, size, item.place.text, item.source, item.note)))
 
-    def _show_finding(self, index: int) -> None:
+    def _show_finding(self, index: int, *, from_step: bool = False) -> None:
         group = self._groups.get(self._kind_combo.currentData(), ())
         if not 0 <= index < len(group):
             return
@@ -226,11 +290,13 @@ class _LineCheckReport:
         self._locate_btn.setEnabled(self._finding.place.ready)
         text = self._finding_description(self._finding)
         self._finding_text.setText(text)
-        if self.sender() in (self._next, self._prev, self._kind_combo):
+        if from_step or self.sender() in (self._next, self._prev, self._kind_combo):
             self._results_scroll.ensureWidgetVisible(self._finding_box)
         self._finding_text.setToolTip(text)
         if hasattr(self, "_save_progress") and not getattr(self, "_restoring_progress", False):
             self._save_progress()
+        if from_step and getattr(self, "_auto_locate", False) and self._finding.place.ready:
+            self._locate_finding(self._finding)
 
     def _locate_category(self, key: str) -> None:
         if key == "pth2c":
@@ -303,7 +369,20 @@ class _LineCheckReport:
                 f"最小值出现 {result.min_spacing_count} 处"
                 if result.min_spacing_count else "已取到最小值"
             )
-            self._spacing_tone = "normal"
+            has_short = any(f.kind == "short" for f in result.findings)
+            has_limit = any(f.kind == "limit" for f in result.findings)
+            below_limit = False
+            if result.spacing_limit_mm is not None:
+                try:
+                    below_limit = float(result.min_spacing) < float(result.spacing_limit_mm) - 1e-9
+                except ValueError:
+                    below_limit = False
+            if has_short:
+                self._spacing_tone = "danger"
+            elif has_limit or below_limit:
+                self._spacing_tone = "warn"
+            else:
+                self._spacing_tone = "normal"
         elif all_empty:
             self.spacing_value.setText("空层")
             self._spacing_unit.hide()

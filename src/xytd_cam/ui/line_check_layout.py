@@ -2,27 +2,20 @@
 
 from __future__ import annotations
 
-import math
 from typing import Optional, Tuple
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import QSize, Qt, QTimer
+from PyQt5.QtGui import QCursor, QDoubleValidator
 from PyQt5.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, repolish
-from .line_check_state import _LineCheckStateMixin
-from .tokens import MOTION, SPACING
-from .window_utils import CollapsibleReveal
+from .line_check_state import (
+    _LineCheckStateMixin, format_limit_mm, parse_spacing_limit_text, same_limit,
+)
+from .tokens import COLORS, MOTION, SPACING
+from .window_utils import CollapsibleReveal, make_vector_icon
 
 
 _RULE_TOOLTIP = (
@@ -39,35 +32,6 @@ _LIMIT_TOOLTIP = (
     "输入大于 0 且不超过 10 mm 的数值后，点击「开始扫描 / 重新扫描」，"
     "低于该值的异网络间距将在右侧下框明细表以红字统计处数，并支持逐处定位。"
 )
-
-
-def format_limit_mm(value: float) -> str:
-    """将门禁毫米数格式化为至少 3 位小数、不截断有效精度。"""
-    text = f"{value:.6f}".rstrip("0").rstrip(".")
-    whole, dot, frac = text.partition(".")
-    if not dot:
-        return f"{whole}.000"
-    return f"{whole}.{frac.ljust(3, '0')}"
-
-
-def parse_spacing_limit_text(raw: str) -> Tuple[Optional[float], bool, str]:
-    """解析线距门禁输入框文本，返回 (值或None, 是否合法, 错误文案)。"""
-    text = (raw or "").strip()
-    if not text:
-        return None, True, ""
-    try:
-        value = float(text)
-    except ValueError:
-        return None, False, "线距门禁须为有效数字（单位 mm），或留空表示不设门禁。"
-    if not math.isfinite(value) or not (0.0 < value <= 10.0):
-        return None, False, "线距门禁须为大于 0 且不超过 10 mm 的有效数值。"
-    return value, True, ""
-
-
-def same_limit(a: Optional[float], b: Optional[float]) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    return abs(a - b) <= 1e-9
 
 
 class _LineLayerRow(LayerSelectRow):
@@ -111,9 +75,10 @@ class _LineCheckLayout(_LineCheckStateMixin):
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.md)
 
+        mode_subtitle = "原稿模式 · DFM · mm" if getattr(self, "_origin", False) else "单片模式 · DFM · mm"
         header, self.step_combo = self._build_header_card(
             self._tool_title,
-            "DFM · mm",
+            mode_subtitle,
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
@@ -146,6 +111,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
             self,
             "参与检查的线路层",
             (("全选", self._select_all), ("清空", self._clear_selection)),
+            enable_search=True,
             empty="当前料号没有可检查的线路层",
             help_text=_LAYER_TOOLTIP,
         )
@@ -182,17 +148,33 @@ class _LineCheckLayout(_LineCheckStateMixin):
         input_row.setSpacing(SPACING.xs)
         self.spacing_limit_input = QLineEdit(box)
         self.spacing_limit_input.setObjectName("spacingLimitInput")
-        self.spacing_limit_input.setPlaceholderText("留空不设门禁，如 0.040")
+        self.spacing_limit_input.setPlaceholderText("留空不设门禁，如 0.050")
         self.spacing_limit_input.setClearButtonEnabled(True)
         self.spacing_limit_input.setProperty("role", "mono")
+        validator = QDoubleValidator(0.0, 10.0, 6, self.spacing_limit_input)
+        validator.setNotation(QDoubleValidator.StandardNotation)
+        self.spacing_limit_input.setValidator(validator)
         self.spacing_limit_input.textChanged.connect(self._on_limit_text_changed)
-        self.spacing_limit_input.returnPressed.connect(self._on_run)
 
         unit_lbl = QLabel("mm", box)
         unit_lbl.setProperty("role", "muted")
         input_row.addWidget(self.spacing_limit_input, 1)
         input_row.addWidget(unit_lbl, 0, Qt.AlignVCenter)
         layout.addLayout(input_row)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(4)
+        self._limit_preset_btns = []
+        for label, val in (("0.05", "0.050"), ("0.075", "0.075"), ("0.10", "0.100"), ("不限", "")):
+            btn = QPushButton(label, box)
+            btn.setProperty("variant", "inlineChip")
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setToolTip("不设门禁" if not val else f"填入线距门禁 {val} mm（需点扫描生效）")
+            btn.clicked.connect(lambda _c=False, v=val: self._apply_limit_preset(v))
+            preset_row.addWidget(btn)
+            self._limit_preset_btns.append((val, btn))
+        preset_row.addStretch(1)
+        layout.addLayout(preset_row)
 
         self._limit_hint_label = QLabel("", box)
         self._limit_hint_label.setProperty("role", "muted")
@@ -214,6 +196,18 @@ class _LineCheckLayout(_LineCheckStateMixin):
         result_title = QLabel("检查结果", card)
         result_title.setProperty("role", "sectionTitle")
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
+        self._badge_short = QPushButton("", card)
+        self._badge_short.setProperty("variant", "inlineChip")
+        self._badge_short.setCursor(QCursor(Qt.PointingHandCursor))
+        self._badge_short.setToolTip("点击快速跳转到网络短路明细")
+        self._badge_short.clicked.connect(lambda: self._jump_to_finding_kind("short"))
+        self._badge_short.hide()
+        self._badge_limit = QPushButton("", card)
+        self._badge_limit.setProperty("variant", "inlineChip")
+        self._badge_limit.setCursor(QCursor(Qt.PointingHandCursor))
+        self._badge_limit.setToolTip("点击快速跳转到异网络超限明细")
+        self._badge_limit.clicked.connect(lambda: self._jump_to_finding_kind("limit"))
+        self._badge_limit.hide()
         self.btn_clear_ruler = QPushButton("清除标尺", card)
         self.btn_clear_ruler.setProperty("variant", "pill")
         self.btn_clear_ruler.setCursor(QCursor(Qt.PointingHandCursor))
@@ -227,6 +221,8 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self.btn_copy.clicked.connect(self._on_copy)
         top.addWidget(result_title)
         top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
+        top.addWidget(self._badge_short, 0, Qt.AlignVCenter)
+        top.addWidget(self._badge_limit, 0, Qt.AlignVCenter)
         top.addStretch(1)
         top.addWidget(self.btn_clear_ruler, 0, Qt.AlignVCenter)
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
@@ -295,10 +291,12 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._build_findings(body, body_layout)
 
         # 可折叠原始报告摘要：默认收起，避免原始长文本挤压核心仪表卡
-        self._btn_toggle_detail = QPushButton("展开原始报告摘要 ▾", body)
+        self._btn_toggle_detail = QPushButton("展开原始报告摘要", body)
         self._btn_toggle_detail.setProperty("variant", "groupHeader")
         self._btn_toggle_detail.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_toggle_detail.setIconSize(QSize(12, 12))
         self._btn_toggle_detail.clicked.connect(self._toggle_detail)
+        self._sync_detail_toggle_visual()
         body_layout.addWidget(self._btn_toggle_detail)
 
         self._detail_box = QFrame(body)
@@ -310,7 +308,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._detail_scroll = QScrollArea(self._detail_box)
         self._detail_scroll.setFrameShape(QFrame.NoFrame)
         self._detail_scroll.setWidgetResizable(True)
-        self._detail_scroll.setMaximumHeight(136)
+        self._detail_scroll.setMaximumHeight(240)
         self._detail_scroll.setMinimumHeight(72)
         self._detail_scroll.viewport().setStyleSheet("background: transparent;")
 
@@ -350,8 +348,8 @@ class _LineCheckLayout(_LineCheckStateMixin):
         box.setObjectName("lineCheckStatCard")
         box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         column = QVBoxLayout(box)
-        column.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        column.setSpacing(SPACING.sm)
+        column.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
+        column.setSpacing(SPACING.xs)
 
         # 1) 顶部行：指标标题 + 命中图层徽章
         header_row = QHBoxLayout()
@@ -413,15 +411,26 @@ class _LineCheckLayout(_LineCheckStateMixin):
         parent_layout.addWidget(box, 1)
         return box, title_lbl, layer_badge, value_lbl, unit_lbl, count_lbl, divider, place_lbl, locate_btn
 
+    def _sync_detail_toggle_visual(self) -> None:
+        if not hasattr(self, "_btn_toggle_detail"):
+            return
+        self._btn_toggle_detail.setText("收起原始报告摘要" if self._detail_expanded else "展开原始报告摘要")
+        self._btn_toggle_detail.setIcon(
+            make_vector_icon(
+                "chevron_up" if self._detail_expanded else "chevron_down",
+                size=12,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
+            )
+        )
+
     def _toggle_detail(self) -> None:
         self._detail_expanded = not self._detail_expanded
         self._detail_reveal.set_revealed(self._detail_expanded)
         if self._detail_expanded and self.sender() is self._btn_toggle_detail:
             QTimer.singleShot(0, self._scroll_to_report)
             QTimer.singleShot(MOTION.normal + 20, self._scroll_to_report)
-        self._btn_toggle_detail.setText(
-            "收起原始报告摘要 ▴" if self._detail_expanded else "展开原始报告摘要 ▾"
-        )
+        self._sync_detail_toggle_visual()
         if hasattr(self, "_save_progress"):
             self._save_progress()
 
@@ -451,38 +460,3 @@ class _LineCheckLayout(_LineCheckStateMixin):
                 empty=name.lower() in empty_set,
             ),
         )
-
-    # ---------- 门禁输入状态 ----------
-
-    def _parse_spacing_limit(self) -> Tuple[Optional[float], bool, str]:
-        return parse_spacing_limit_text(self.spacing_limit_input.text())
-
-    def _sync_limit_controls(self) -> None:
-        limit, valid, error = self._parse_spacing_limit()
-        if not valid:
-            self.limit_state_badge.setText("格式无效")
-            repolish(self.limit_state_badge, badge="danger")
-        elif limit is None:
-            self.limit_state_badge.setText("未启用")
-            repolish(self.limit_state_badge, badge="monoNeutral")
-        else:
-            self.limit_state_badge.setText(f"< {format_limit_mm(limit)} mm")
-            repolish(self.limit_state_badge, badge="brand")
-
-        if not valid:
-            self._limit_hint_label.setText(error)
-            self._limit_hint_label.setProperty("role", "danger")
-            self._limit_hint_label.show()
-        elif self._last_result is not None and not same_limit(limit, self._last_result.spacing_limit_mm):
-            self._limit_hint_label.setText("门禁已调整，请点「重新扫描」按新门禁统计超限。")
-            self._limit_hint_label.setProperty("role", "secondary")
-            self._limit_hint_label.show()
-        else:
-            self._limit_hint_label.setText("")
-            self._limit_hint_label.hide()
-        self._apply_limit_hint_style()
-
-    def _on_limit_text_changed(self, _text: str = "") -> None:
-        self._sync_limit_controls()
-        if not self._restoring_progress:
-            self._save_progress()

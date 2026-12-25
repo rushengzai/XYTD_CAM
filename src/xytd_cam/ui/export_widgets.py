@@ -81,7 +81,7 @@ class OutputDirCard(QFrame):
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(SPACING.sm)
         lbl = QLabel(title, self)
         lbl.setProperty("role", "sectionTitle")
         top.addWidget(lbl)
@@ -89,25 +89,39 @@ class OutputDirCard(QFrame):
 
         self.auto_sort_switch = None
         self._auto_sort_label: Optional[QLabel] = None
+        self._auto_sort_hit: Optional[QWidget] = None
         self.btn_reset: Optional[QPushButton] = None
         if self._enable_auto_sort:
             from .base_dialog import AnimatedSwitch
 
-            self._auto_sort_label = QLabel("自动分拣", self)
+            hit_area = QWidget(self)
+            hit_area.setMinimumHeight(28)
+            hit_area.setCursor(QCursor(Qt.PointingHandCursor))
+            hit_layout = QHBoxLayout(hit_area)
+            hit_layout.setContentsMargins(0, 0, 0, 0)
+            hit_layout.setSpacing(SPACING.sm)
+
+            self._auto_sort_label = QLabel("自动分拣", hit_area)
             self._auto_sort_label.setProperty("role", "secondary")
+            self._auto_sort_label.setMinimumHeight(28)
             self._auto_sort_label.setCursor(QCursor(Qt.PointingHandCursor))
             self._auto_sort_label.setToolTip(
                 "开启后选定料号文件夹即可按版本号自动归档到对应子目录（CAM / DRL / JG / GERBER / 飞针资料 / DWG / EQ / SMT）"
             )
             self._auto_sort_label.mousePressEvent = self._on_sort_label_click  # type: ignore[method-assign]
-            self.auto_sort_switch = AnimatedSwitch(checked=self._auto_sort, parent=self)
+            self.auto_sort_switch = AnimatedSwitch(checked=self._auto_sort, parent=hit_area)
             self.auto_sort_switch.setToolTip(self._auto_sort_label.toolTip())
             self.auto_sort_switch.clicked.connect(self._on_sort_switch_clicked)
-            top.addWidget(self._auto_sort_label, 0, Qt.AlignVCenter)
-            top.addWidget(self.auto_sort_switch, 0, Qt.AlignVCenter)
+            hit_area.setToolTip(self._auto_sort_label.toolTip())
+            hit_area.mousePressEvent = self._on_sort_label_click  # type: ignore[method-assign]
+            hit_layout.addWidget(self._auto_sort_label, 0, Qt.AlignVCenter)
+            hit_layout.addWidget(self.auto_sort_switch, 0, Qt.AlignVCenter)
+            self._auto_sort_hit = hit_area
+            top.addWidget(hit_area, 0, Qt.AlignVCenter)
         else:
             self.btn_reset = QPushButton("恢复默认", self)
             self.btn_reset.setProperty("variant", "ghost")
+            self.btn_reset.setMinimumHeight(28)
             self.btn_reset.setCursor(QCursor(Qt.PointingHandCursor))
             self.btn_reset.clicked.connect(self.reset_default)
             self.btn_reset.setVisible(bool(self._default_dir))
@@ -118,10 +132,12 @@ class OutputDirCard(QFrame):
         row = QHBoxLayout()
         row.setSpacing(SPACING.sm)
         self.path_input = QLineEdit(initial_dir, self)
+        self.path_input.setMinimumHeight(28)
         self.path_input.setCursorPosition(0)
         self.path_input.setToolTip(initial_dir)
         self.path_input.textChanged.connect(self._on_text_changed)
         self.btn_browse = QPushButton("浏览…", self)
+        self.btn_browse.setMinimumHeight(28)
         self.btn_browse.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_browse.clicked.connect(self._on_browse)
         row.addWidget(self.path_input, 1)
@@ -211,6 +227,9 @@ class OutputDirCard(QFrame):
         if self._auto_sort_label is not None:
             self._auto_sort_label.setEnabled(self._enabled)
             self._auto_sort_label.setCursor(QCursor(Qt.PointingHandCursor if self._enabled else Qt.ArrowCursor))
+        if self._auto_sort_hit is not None:
+            self._auto_sort_hit.setEnabled(self._enabled)
+            self._auto_sort_hit.setCursor(QCursor(Qt.PointingHandCursor if self._enabled else Qt.ArrowCursor))
 
     def _on_text_changed(self, text: str) -> None:
         self.path_input.setToolTip(text.strip())

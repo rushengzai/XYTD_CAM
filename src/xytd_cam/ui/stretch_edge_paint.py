@@ -23,7 +23,41 @@ def _fmt_mm(value: float) -> str:
     return f"{float(value):.3f}"
 
 
+def _canvas_font(family: str, px: int, *, bold: bool = False) -> QFont:
+    font = QFont(family)
+    font.setPixelSize(max(FONTS.small_size, int(px)))
+    font.setBold(bold)
+    return font
+
+
 class _StretchEdgePaint:
+    def _is_flush_offset(self) -> bool:
+        return abs(float(self._offset_mm)) <= 1e-6
+
+    def _draw_flush_icon(
+        self,
+        painter: QPainter,
+        center: QPointF,
+        *,
+        vertical: bool,
+        color: QColor,
+    ) -> None:
+        """绘双线齐平吸附图标（两条平行齐平线 + 居中对齐刻度）。"""
+        gap = 2.4
+        half_len = 6.5
+        tick = 2.5
+        cx, cy = center.x(), center.y()
+        painter.setPen(QPen(color, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if vertical:
+            painter.drawLine(QPointF(cx - gap, cy - half_len), QPointF(cx - gap, cy + half_len))
+            painter.drawLine(QPointF(cx + gap, cy - half_len), QPointF(cx + gap, cy + half_len))
+            painter.drawLine(QPointF(cx - gap - tick, cy), QPointF(cx - gap, cy))
+            painter.drawLine(QPointF(cx + gap, cy), QPointF(cx + gap + tick, cy))
+        else:
+            painter.drawLine(QPointF(cx - half_len, cy - gap), QPointF(cx + half_len, cy - gap))
+            painter.drawLine(QPointF(cx - half_len, cy + gap), QPointF(cx + half_len, cy + gap))
+            painter.drawLine(QPointF(cx, cy - gap - tick), QPointF(cx, cy - gap))
+            painter.drawLine(QPointF(cx, cy + gap), QPointF(cx, cy + gap + tick))
     def _draw_arrow(
         self,
         painter: QPainter,
@@ -57,9 +91,10 @@ class _StretchEdgePaint:
         painter.drawPolygon(head)
 
     def _draw_legend(self, painter: QPainter, w: float) -> None:
-        painter.setFont(QFont(FONTS.ui, 8))
+        painter.setFont(_canvas_font(FONTS.ui, FONTS.small_size))
         x = 12.0
-        y = 14.0
+        y = 16.0
+        profile_missing = self._ref_type == "profile" and not self._profile_available
         items: List[Tuple[str, str, bool]] = []
         if self._ref_type == "profile":
             ref_color = COLORS.brand_fg if self._profile_available else COLORS.status_danger_fg
@@ -67,20 +102,22 @@ class _StretchEdgePaint:
         elif self._ref_type == "layer":
             items.append((f"参考层 {self._ref_layer or '未选'}", COLORS.status_info_fg, True))
         items.append(("待拉闭合框", COLORS.accent_copper, False))
-        if self._mode == "auto_near":
+        if self._mode == "auto_near" and not profile_missing:
             items.append((f"贴边 ≤ {_fmt_mm(self._threshold_mm)} mm", COLORS.brand_fg, False))
 
+        right_reserve = float(self._right_action_reserve()) if hasattr(self, "_right_action_reserve") else 12.0
+        max_x = max(80.0, w - right_reserve)
         fm = QFontMetrics(painter.font())
         for label, color_hex, is_dashed in items:
-            if x > w - 60.0:
+            tw = fm.horizontalAdvance(label)
+            if x + 16.0 + tw > max_x:
                 break
             pen = QPen(QColor(color_hex), 1.8, Qt.DashLine if is_dashed else Qt.SolidLine)
             painter.setPen(pen)
             painter.drawLine(QPointF(x, y), QPointF(x + 12.0, y))
             x += 16.0
             painter.setPen(QColor(COLORS.text_muted))
-            tw = fm.horizontalAdvance(label)
-            painter.drawText(QRectF(x, 4.0, tw + 4.0, 20.0), Qt.AlignVCenter | Qt.AlignLeft, label)
+            painter.drawText(QRectF(x, 5.0, tw + 4.0, 22.0), Qt.AlignVCenter | Qt.AlignLeft, label)
             x += tw + 12.0
 
     def _draw_reference_frame(self, painter: QPainter, ref_rect: QRectF) -> None:
@@ -99,10 +136,10 @@ class _StretchEdgePaint:
         painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(ref_rect, 4.0, 4.0)
 
-        painter.setFont(QFont(FONTS.mono, 8, QFont.Bold))
+        painter.setFont(_canvas_font(FONTS.mono, FONTS.small_size, bold=True))
         fm = QFontMetrics(painter.font())
-        tw = fm.horizontalAdvance(tag_text) + 10.0
-        tag_rect = QRectF(ref_rect.left() + 6.0, ref_rect.top() - 18.0, tw, 16.0)
+        tw = fm.horizontalAdvance(tag_text) + 12.0
+        tag_rect = QRectF(ref_rect.left() + 6.0, ref_rect.top() - 20.0, tw, 18.0)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(COLORS.bg_canvas))
         painter.drawRoundedRect(tag_rect, 3.0, 3.0)
@@ -110,6 +147,29 @@ class _StretchEdgePaint:
         painter.drawText(tag_rect, Qt.AlignCenter, tag_text)
 
     def _draw_auto_mode(self, painter: QPainter, ref_rect: QRectF, box_rect: QRectF) -> None:
+        cx, cy = box_rect.center().x(), box_rect.center().y()
+        # 无 Profile 态：禁用内部松绿容差带与吸附动效，清晰给出边界阻塞提示
+        if self._ref_type == "profile" and not self._profile_available:
+            painter.setPen(QPen(QColor(COLORS.border_strong), 1.5))
+            painter.setBrush(QColor(COLORS.bg_surface))
+            painter.drawRoundedRect(box_rect, 3.0, 3.0)
+
+            painter.setPen(QColor(COLORS.status_danger_fg))
+            painter.setFont(_canvas_font(FONTS.ui, FONTS.body_size, bold=True))
+            painter.drawText(
+                QRectF(box_rect.left() + 8.0, cy - 19.0, max(20.0, box_rect.width() - 16.0), 19.0),
+                Qt.AlignCenter,
+                "无可用 Profile",
+            )
+            painter.setPen(QColor(COLORS.text_muted))
+            painter.setFont(_canvas_font(FONTS.ui, FONTS.small_size))
+            painter.drawText(
+                QRectF(box_rect.left() + 8.0, cy + 2.0, max(20.0, box_rect.width() - 16.0), 18.0),
+                Qt.AlignCenter,
+                "请改选参考层",
+            )
+            return
+
         # 1. 贴边容差感知带（外参考框与内闭合框之间的环形区域）
         band_path = QPainterPath()
         band_path.addRoundedRect(ref_rect.adjusted(1.0, 1.0, -1.0, -1.0), 3.0, 3.0)
@@ -133,19 +193,19 @@ class _StretchEdgePaint:
 
         # 3. 容差感知标注胶囊（位于右上带内）
         thresh_text = f"容差 ≤ {_fmt_mm(self._threshold_mm)} mm"
-        painter.setFont(QFont(FONTS.mono, 8, QFont.Bold))
+        painter.setFont(_canvas_font(FONTS.mono, FONTS.small_size, bold=True))
         fm = QFontMetrics(painter.font())
         pill_w = fm.horizontalAdvance(thresh_text) + 12.0
-        pill_rect = QRectF(ref_rect.right() - pill_w - 4.0, ref_rect.top() - 18.0, pill_w, 16.0)
+        pill_rect = QRectF(ref_rect.right() - pill_w - 4.0, ref_rect.top() - 20.0, pill_w, 18.0)
         painter.setPen(QPen(QColor(COLORS.border_brand), 1.0))
         painter.setBrush(QColor(COLORS.bg_selected))
         painter.drawRoundedRect(pill_rect, 4.0, 4.0)
         painter.setPen(QColor(COLORS.brand_fg))
         painter.drawText(pill_rect, Qt.AlignCenter, thresh_text)
 
-        # 4. 四边自动吸附虚线 + 偏移方向铜色箭头（按 _dir_t 在向外/向内间平滑过渡）
-        cx, cy = box_rect.center().x(), box_rect.center().y()
+        # 4. 四边自动吸附虚线 + 偏移方向箭标（offset_mm == 0 改绘双线齐平吸附图标）
         is_out = self._direction == "out"
+        is_flush = self._is_flush_offset()
         dir_t = max(0.0, min(1.0, float(getattr(self, "_dir_t", 0.0 if is_out else 1.0))))
         snap_pen = QPen(QColor(COLORS.brand_fg), 1.2, Qt.DotLine)
         painter.setPen(snap_pen)
@@ -154,36 +214,48 @@ class _StretchEdgePaint:
         painter.drawLine(QPointF(cx, box_rect.top()), QPointF(cx, ref_rect.top()))
         painter.drawLine(QPointF(cx, box_rect.bottom()), QPointF(cx, ref_rect.bottom()))
 
-        # 四边自动吸附锚点
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(COLORS.brand_fg))
-        for anchor in (
-            QPointF(ref_rect.left(), cy),
-            QPointF(ref_rect.right(), cy),
-            QPointF(cx, ref_rect.top()),
-            QPointF(cx, ref_rect.bottom()),
-        ):
-            painter.drawEllipse(anchor, 3.0, 3.0)
+        if is_flush:
+            flush_color = QColor(COLORS.brand_fg)
+            self._draw_flush_icon(painter, QPointF(ref_rect.left(), cy), vertical=True, color=flush_color)
+            self._draw_flush_icon(painter, QPointF(ref_rect.right(), cy), vertical=True, color=flush_color)
+            self._draw_flush_icon(painter, QPointF(cx, ref_rect.top()), vertical=False, color=flush_color)
+            self._draw_flush_icon(painter, QPointF(cx, ref_rect.bottom()), vertical=False, color=flush_color)
+        else:
+            # 四边自动吸附锚点
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(COLORS.brand_fg))
+            for anchor in (
+                QPointF(ref_rect.left(), cy),
+                QPointF(ref_rect.right(), cy),
+                QPointF(cx, ref_rect.top()),
+                QPointF(cx, ref_rect.bottom()),
+            ):
+                painter.drawEllipse(anchor, 3.0, 3.0)
 
-        # 偏移箭头（以参考边为基准：dir_t=0 向外 +22/18，dir_t=1 向内 -17/15，中途平滑收缩翻转）
-        h_vec = 22.0 + (-17.0 - 22.0) * dir_t
-        v_vec = 18.0 + (-15.0 - 18.0) * dir_t
-        self._draw_arrow(painter, QPointF(ref_rect.left(), cy), QPointF(ref_rect.left() - h_vec, cy), copper)
-        self._draw_arrow(painter, QPointF(ref_rect.right(), cy), QPointF(ref_rect.right() + h_vec, cy), copper)
-        self._draw_arrow(painter, QPointF(cx, ref_rect.top()), QPointF(cx, ref_rect.top() - v_vec), copper)
-        self._draw_arrow(painter, QPointF(cx, ref_rect.bottom()), QPointF(cx, ref_rect.bottom() + v_vec), copper)
+            # 偏移箭头（以参考边为基准：dir_t=0 向外 +22/18，dir_t=1 向内 -17/15，中途平滑收缩翻转）
+            h_vec = 22.0 + (-17.0 - 22.0) * dir_t
+            v_vec = 18.0 + (-15.0 - 18.0) * dir_t
+            self._draw_arrow(painter, QPointF(ref_rect.left(), cy), QPointF(ref_rect.left() - h_vec, cy), copper)
+            self._draw_arrow(painter, QPointF(ref_rect.right(), cy), QPointF(ref_rect.right() + h_vec, cy), copper)
+            self._draw_arrow(painter, QPointF(cx, ref_rect.top()), QPointF(cx, ref_rect.top() - v_vec), copper)
+            self._draw_arrow(painter, QPointF(cx, ref_rect.bottom()), QPointF(cx, ref_rect.bottom() + v_vec), copper)
 
         # 5. 中央说明与偏移数值
         painter.setPen(QColor(COLORS.text_primary))
-        painter.setFont(QFont(FONTS.ui, 9, QFont.Bold))
-        painter.drawText(QRectF(box_rect.left(), cy - 17.0, box_rect.width(), 17.0), Qt.AlignCenter, "自动贴边")
-        painter.setPen(copper)
-        painter.setFont(QFont(FONTS.mono, 8, QFont.Bold))
-        sign = "+" if is_out else "-"
+        painter.setFont(_canvas_font(FONTS.ui, FONTS.body_size, bold=True))
+        painter.drawText(QRectF(box_rect.left(), cy - 19.0, box_rect.width(), 19.0), Qt.AlignCenter, "自动贴边")
+        painter.setFont(_canvas_font(FONTS.mono, FONTS.small_size, bold=True))
+        if is_flush:
+            painter.setPen(QColor(COLORS.brand_fg))
+            val_text = "齐平 0.000 mm"
+        else:
+            painter.setPen(copper)
+            sign = "+" if is_out else "-"
+            val_text = f"{sign}{_fmt_mm(self._offset_mm)} mm"
         painter.drawText(
-            QRectF(box_rect.left(), cy + 1.0, box_rect.width(), 16.0),
+            QRectF(box_rect.left(), cy + 2.0, box_rect.width(), 18.0),
             Qt.AlignCenter,
-            f"{sign}{_fmt_mm(self._offset_mm)} mm",
+            val_text,
         )
 
     def _draw_manual_mode(
@@ -216,6 +288,7 @@ class _StretchEdgePaint:
 
         # 3. 四边交互胶囊与铜色偏移箭头（悬停色阶按 _edge_hover_t 平滑插值，箭头按 _dir_t 平滑翻转）
         is_out = self._direction == "out"
+        is_flush = self._is_flush_offset()
         dir_t = max(0.0, min(1.0, float(getattr(self, "_dir_t", 0.0 if is_out else 1.0))))
         hover_map = getattr(self, "_edge_hover_t", None)
         cx, cy = box_rect.center().x(), box_rect.center().y()
@@ -227,7 +300,7 @@ class _StretchEdgePaint:
             else:
                 ht = 1.0 if self._hovered_edge == key else 0.0
 
-            pill_w, pill_h = 30.0, 22.0
+            pill_w, pill_h = 32.0, 24.0
             pill = QRectF(
                 hit_rect.center().x() - pill_w / 2.0,
                 hit_rect.center().y() - pill_h / 2.0,
@@ -251,17 +324,29 @@ class _StretchEdgePaint:
             painter.drawRoundedRect(pill, 6.0, 6.0)
 
             painter.setPen(fg)
-            painter.setFont(QFont(FONTS.ui, 9, QFont.Bold if is_sel else QFont.Normal))
+            painter.setFont(_canvas_font(FONTS.ui, FONTS.body_size, bold=is_sel))
             painter.drawText(pill, Qt.AlignCenter, _EDGE_LABELS[key])
 
             if not is_sel:
+                continue
+
+            if is_flush:
+                if self._ref_type != "none":
+                    if key == "top":
+                        self._draw_flush_icon(painter, QPointF(cx, ref_rect.top()), vertical=False, color=brand)
+                    elif key == "bottom":
+                        self._draw_flush_icon(painter, QPointF(cx, ref_rect.bottom()), vertical=False, color=brand)
+                    elif key == "left":
+                        self._draw_flush_icon(painter, QPointF(ref_rect.left(), cy), vertical=True, color=brand)
+                    else:
+                        self._draw_flush_icon(painter, QPointF(ref_rect.right(), cy), vertical=True, color=brand)
                 continue
 
             # 已选中边绘出铜色偏移箭头（前半程从原侧回缩至胶囊边，后半程从对侧伸出）
             out_span, in_span, gap = 22.0, 18.0, 4.0
             if key == "top":
                 s_out = QPointF(cx, pill.top() - gap)
-                e_out = QPointF(cx, max(28.0, pill.top() - gap - out_span))
+                e_out = QPointF(cx, max(32.0, pill.top() - gap - out_span))
                 s_in = QPointF(cx, pill.bottom() + gap)
                 e_in = QPointF(cx, min(cy - 14.0, pill.bottom() + gap + in_span))
             elif key == "bottom":
@@ -292,26 +377,34 @@ class _StretchEdgePaint:
 
         # 4. 框内中心提示与偏移数值
         if selected:
-            painter.setPen(copper)
-            painter.setFont(QFont(FONTS.mono, 9, QFont.Bold))
-            sign = "+" if is_out else "-"
+            painter.setFont(_canvas_font(FONTS.mono, FONTS.body_size, bold=True))
+            if is_flush and self._ref_type != "none":
+                painter.setPen(brand)
+                center_text = "齐平 0.000 mm"
+            elif is_flush:
+                painter.setPen(QColor(COLORS.status_danger_fg))
+                center_text = "增量须 > 0"
+            else:
+                painter.setPen(copper)
+                sign = "+" if is_out else "-"
+                center_text = f"{sign}{_fmt_mm(self._offset_mm)} mm"
             painter.drawText(
-                QRectF(box_rect.left() + 18.0, cy - 16.0, max(20.0, box_rect.width() - 36.0), 16.0),
+                QRectF(box_rect.left() + 14.0, cy - 19.0, max(20.0, box_rect.width() - 28.0), 19.0),
                 Qt.AlignCenter,
-                f"{sign}{_fmt_mm(self._offset_mm)} mm",
+                center_text,
             )
             painter.setPen(QColor(COLORS.text_muted))
-            painter.setFont(QFont(FONTS.ui, 8))
+            painter.setFont(_canvas_font(FONTS.ui, FONTS.small_size))
             painter.drawText(
-                QRectF(box_rect.left() + 14.0, cy + 1.0, max(20.0, box_rect.width() - 28.0), 15.0),
+                QRectF(box_rect.left() + 14.0, cy + 2.0, max(20.0, box_rect.width() - 28.0), 18.0),
                 Qt.AlignCenter,
                 "点四边切换",
             )
         else:
             painter.setPen(QColor(COLORS.status_danger_fg))
-            painter.setFont(QFont(FONTS.ui, 9, QFont.Bold))
+            painter.setFont(_canvas_font(FONTS.ui, FONTS.body_size, bold=True))
             painter.drawText(
-                QRectF(box_rect.left() + 12.0, cy - 9.0, max(20.0, box_rect.width() - 24.0), 18.0),
+                QRectF(box_rect.left() + 12.0, cy - 10.0, max(20.0, box_rect.width() - 24.0), 20.0),
                 Qt.AlignCenter,
                 "请点选目标边",
             )
@@ -326,9 +419,25 @@ class _StretchEdgePaint:
             QPointF(formula_rect.right(), formula_rect.top()),
         )
 
-        font = QFont(FONTS.mono, 9)
+        hint = str(getattr(self, "_mutex_hint", "") or "").strip()
+        font = _canvas_font(FONTS.mono, FONTS.small_size)
         painter.setFont(font)
         fm = QFontMetrics(font)
+        if hint:
+            top_rect = QRectF(formula_rect.left() + 10.0, formula_rect.top() + 3.0, max(20.0, formula_rect.width() - 20.0), 22.0)
+            elided = fm.elidedText(self.formula_text(), Qt.ElideRight, int(max(20.0, top_rect.width())))
+            painter.setPen(QColor(COLORS.brand_fg))
+            painter.drawText(top_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+            hint_font = _canvas_font(FONTS.ui, FONTS.small_size, bold=True)
+            painter.setFont(hint_font)
+            hfm = QFontMetrics(hint_font)
+            bot_rect = QRectF(formula_rect.left() + 10.0, formula_rect.top() + 26.0, max(20.0, formula_rect.width() - 20.0), 22.0)
+            elided_hint = hfm.elidedText(hint, Qt.ElideRight, int(max(20.0, bot_rect.width())))
+            painter.setPen(QColor(COLORS.status_warn_fg))
+            painter.drawText(bot_rect, Qt.AlignVCenter | Qt.AlignLeft, elided_hint)
+            return
+
         text_rect = formula_rect.adjusted(10.0, 0.0, -10.0, 0.0)
         elided = fm.elidedText(self.formula_text(), Qt.ElideRight, int(max(20.0, text_rect.width())))
         painter.setPen(QColor(COLORS.brand_fg))

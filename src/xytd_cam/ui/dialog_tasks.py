@@ -94,11 +94,12 @@ class _DialogTasks:
         def _loaded(context: Any) -> None:
             self._context = context
             self.update_header_job(context.job)
-            target = context.step
+            steps = getattr(context, "steps", ())
+            target = getattr(context, "step", "")
             if not step and prev_job and prev_job.strip().lower() == context.job.strip().lower():
-                step_map = {name.strip().lower(): name.strip() for name in context.steps if name.strip()}
+                step_map = {name.strip().lower(): name.strip() for name in steps if name.strip()}
                 target = step_map.get(prev_step.lower(), target)
-            self.sync_step_combo(getattr(self, "step_combo", None), context.steps, target)
+            self.sync_step_combo(getattr(self, "step_combo", None), steps, target)
             self._set_busy(False, "")
             on_loaded(context)
 

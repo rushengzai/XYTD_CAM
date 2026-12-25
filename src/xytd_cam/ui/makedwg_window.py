@@ -2,47 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 import os
 import sys
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
-    QSizePolicy,
-    QFormLayout,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QVBoxLayout,
     QWidget,
 )
 
-from xytd_cam.core.export_sorter import load_remembered_job_dir
 from xytd_cam.core.makedwg_frame import (
     DEFAULT_FRAME_CONFIG,
-    load_makedwg_frame_config,
-    load_makedwg_layout_defaults,
-    save_makedwg_frame_config,
     save_makedwg_layout_defaults,
 )
 
-from xytd_cam.core.makedwg_rules import Override, Unit, default_rules, load_rules, resolve_units
-from xytd_cam.core.makedwg_layout import relabel
-from .makedwg_rules_dialog import LayerRulesDialog
+from xytd_cam.core.makedwg_rules import default_rules, load_rules
 from .base_dialog import (
     show_confirm_dialog,
     BaseToolDialog,
-    LayerSelectCard,
-    LayerSelectRow,
-    StatusBanner,
-    ToggleOptionRow,
-    make_layer_type_badge,
     progress_key,
     repolish,
     tool_progress,
@@ -55,13 +34,11 @@ from .contracts import (
     MakeDwgFrameConfig,
     MakeDwgRequest,
     MakeDwgResult,
-    MakeDwgLabel,
     SmtBom,
 )
-from .export_widgets import OutputDirCard
 from .makedwg_preview import MakeDwgLayoutPreviewDialog, _LayoutOptions
-from .tokens import APP_TITLE_MAKEDWG, COLORS, SPACING, module_version
-from .window_utils import ensure_qt_app, make_vector_icon, shake_widget
+from .tokens import APP_TITLE_MAKEDWG, module_version
+from .window_utils import ensure_qt_app, shake_widget
 
 from .makedwg_controls import _LayerRowWidget, MakeDwgFrameDialog
 from .makedwg_panels import _MakedwgPanels
@@ -124,7 +101,11 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
             self.validation_banner.set_banner("warn", self._rule_error)
         self.window_closed.connect(self._save_progress)
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
-        self.finalize_window(640, 710, min_w=540, min_h=620)
+        width, height, min_w, min_h = self._window_size_spec()
+        self.finalize_window(width, height, min_w=min_w, min_h=min_h)
+
+    def _window_size_spec(self) -> Tuple[int, int, int, int]:
+        return (640, 700, 540, 600)
 
     def _tool_id(self) -> str:
         return "makedwg"

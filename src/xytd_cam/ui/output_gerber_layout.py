@@ -21,7 +21,8 @@ from .base_dialog import (
 )
 from .contracts import GerberLayerOption, LayerMeta
 from .export_widgets import OutputDirCard
-from .tokens import COLORS, FONTS, SPACING
+from .tokens import COLORS, SPACING
+from .window_effects import CollapsibleReveal
 
 
 # 现场常用涨缩：一键填入，免去每次手工输入（默认值仍为 1.0，需手工点按钮才应用）
@@ -65,7 +66,7 @@ class _GerberLayerRow(LayerSelectRow):
         self._on_unpin_scale = on_unpin_scale
 
         row = self.layout()
-        row.setSpacing(6)
+        row.setSpacing(SPACING.sm)
 
         self._scale_badge = QPushButton("", self)
         self._scale_badge.setProperty("variant", "inlineChip")
@@ -231,7 +232,7 @@ class _GerberLayout:
         opt_layout.addLayout(title_row)
 
         name_row = QHBoxLayout()
-        name_row.setSpacing(6)
+        name_row.setSpacing(SPACING.sm)
         p_lbl = QLabel("前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
@@ -253,7 +254,7 @@ class _GerberLayout:
         opt_layout.addLayout(name_row)
 
         scale_row = QHBoxLayout()
-        scale_row.setSpacing(6)
+        scale_row.setSpacing(SPACING.sm)
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
         self.x_scale_spin = make_scale_spin(opt_card)
@@ -317,19 +318,24 @@ class _GerberLayout:
         )
         layout.addWidget(self.netlist_toggle)
 
+        self._netlist_detail = QWidget(card)
+        detail_layout = QVBoxLayout(self._netlist_detail)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.setSpacing(SPACING.sm)
+
         step_row = QHBoxLayout()
-        step_row.setSpacing(6)
-        ref_lbl = QLabel("参考", card)
+        step_row.setSpacing(SPACING.sm)
+        ref_lbl = QLabel("参考", self._netlist_detail)
         ref_lbl.setProperty("role", "secondary")
-        self.netlist_ref_combo = QComboBox(card)
+        self.netlist_ref_combo = QComboBox(self._netlist_detail)
         self.netlist_ref_combo.setMinimumWidth(84)
 
-        sep_lbl = QLabel("↔", card)
+        sep_lbl = QLabel("↔", self._netlist_detail)
         sep_lbl.setProperty("role", "muted")
 
-        cur_lbl = QLabel("目标", card)
+        cur_lbl = QLabel("目标", self._netlist_detail)
         cur_lbl.setProperty("role", "secondary")
-        self.netlist_cur_combo = QComboBox(card)
+        self.netlist_cur_combo = QComboBox(self._netlist_detail)
         self.netlist_cur_combo.setMinimumWidth(84)
 
         steps = tuple(self._context.steps) or ((self._context.step,) if self._context.step else ())
@@ -343,13 +349,17 @@ class _GerberLayout:
         step_row.addWidget(sep_lbl)
         step_row.addWidget(cur_lbl)
         step_row.addWidget(self.netlist_cur_combo, 1)
-        layout.addLayout(step_row)
+        detail_layout.addLayout(step_row)
 
-        self.netlist_hint_label = QLabel("", card)
+        self.netlist_hint_label = QLabel("", self._netlist_detail)
+        self.netlist_hint_label.setProperty("role", "secondary")
         self.netlist_hint_label.setWordWrap(True)
         self.netlist_hint_label.setVisible(False)
-        layout.addWidget(self.netlist_hint_label)
-        self._refresh_netlist_controls()
+        detail_layout.addWidget(self.netlist_hint_label)
+
+        self._netlist_reveal = CollapsibleReveal(self._netlist_detail, card)
+        layout.addWidget(self._netlist_reveal)
+        self._refresh_netlist_controls(animate=False)
         return card
 
     @staticmethod
@@ -363,19 +373,20 @@ class _GerberLayout:
 
     def _on_netlist_toggle_changed(self, _checked: bool) -> None:
         self.hide_result_banner()
-        self._refresh_netlist_controls()
+        self._refresh_netlist_controls(animate=True)
 
     def _on_netlist_param_changed(self, _text: str) -> None:
         self.hide_result_banner()
-        self._refresh_netlist_controls()
+        self._refresh_netlist_controls(animate=False)
 
-    def _refresh_netlist_controls(self) -> None:
+    def _refresh_netlist_controls(self, *, animate: bool = False) -> None:
         enabled = self.netlist_toggle.is_checked()
         interactive = enabled and not self._busy
         self.netlist_ref_combo.setEnabled(interactive)
         self.netlist_cur_combo.setEnabled(interactive)
         if not enabled:
             self.netlist_hint_label.setVisible(False)
+            self._netlist_reveal.set_revealed(False, animate=animate)
             return
         ref_step = self.netlist_ref_combo.currentText().strip()
         cur_step = self.netlist_cur_combo.currentText().strip()
@@ -395,5 +406,9 @@ class _GerberLayout:
         self.netlist_hint_label.setVisible(bool(hint))
         if hint:
             self.netlist_hint_label.setStyleSheet(
-                f"color: {COLORS.status_warn_fg}; font-size: {FONTS.small_size}px; background: transparent;"
+                f"color: {COLORS.status_warn_fg}; background: transparent;"
             )
+        else:
+            self.netlist_hint_label.setStyleSheet("")
+        self._netlist_reveal.set_revealed(True, animate=animate)
+        self._netlist_reveal.sync_height()

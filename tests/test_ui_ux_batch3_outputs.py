@@ -21,16 +21,20 @@ from xytd_cam.ui.contracts import (
     MakeDwgContext,
     MakeDwgResult,
     OutputDrlContext,
+    OutputDrlResult,
     OutputDxfContext,
     OutputGerberContext,
     OutputTgzContext,
 )
+from xytd_cam.ui.export_widgets import OutputDirCard
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.makedwg_window import MakeDwgWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.output_dxf_window import OutputDxfWindow
 from xytd_cam.ui.output_gerber_window import OutputGerberWindow
 from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+from xytd_cam.ui.tokens import SPACING
+from xytd_cam.ui.window_effects import CollapsibleReveal
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -353,6 +357,104 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
 
         win._on_toggle_layer("gtl")
         self.assertIn("待检查 1 个线路层", win.status_label.text())
+
+    def test_gerber_netlist_reveal_step_validation_and_same_job_default_dir(self) -> None:
+        svc = Mock()
+        ctx = OutputGerberContext(
+            "job1", "pnl", ("orig", "edit", "pnl"),
+            (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("gbl", "board", "signal", "bottom")),
+            "D:/JOB1/OLD/", "JOB1-",
+        )
+        win = self._track(OutputGerberWindow(svc, ctx))
+        self.assertIsInstance(win._netlist_reveal, CollapsibleReveal)
+        self.assertTrue(win._netlist_reveal.is_revealed())
+        self.assertFalse(win._netlist_detail.isHidden())
+
+        # 关闭网表检测开关平滑折叠子容器，开启恢复
+        win.netlist_toggle.set_checked(False)
+        win._on_netlist_toggle_changed(False)
+        self.assertFalse(win._netlist_reveal.is_revealed())
+        self.assertTrue(win._netlist_detail.isHidden())
+        win.netlist_toggle.set_checked(True)
+        win._on_netlist_toggle_changed(True)
+        self.assertTrue(win._netlist_reveal.is_revealed())
+        self.assertFalse(win._netlist_detail.isHidden())
+
+        # 主按钮动态计数并在 busy 结束后恢复
+        self.assertEqual(win.btn_ok.text(), "导出 GBR")
+        win._select_board_layers()
+        self.assertEqual(win.btn_ok.text(), "导出 2 层 GBR")
+        win._set_busy(True, "执行中…")
+        win._set_busy(False, "")
+        self.assertEqual(win.btn_ok.text(), "导出 2 层 GBR")
+
+        # 同料号刷新在关闭自动分拣且使用旧默认目录时同步切到新默认目录
+        win.dir_card.set_auto_sort(False)
+        self.assertEqual(win.dir_card.output_dir(), "D:/JOB1/OLD/")
+        svc.load_context.return_value = OutputGerberContext(
+            "JOB1", "pnl", ("orig", "edit", "pnl"), ctx.layers, "D:/JOB1/NEW/", "JOB1-",
+        )
+        win._on_refresh()
+        self.assertTrue(win.wait_for_idle())
+        self.assertEqual(win.dir_card.output_dir(), "D:/JOB1/NEW/")
+
+        # 参考与目标 Step 相同归口 validation_banner，不弹 show_error
+        win.netlist_cur_combo.setCurrentText("orig")
+        with patch.object(win, "show_error") as err_box, patch(
+            "xytd_cam.ui.output_gerber_window.shake_widget"
+        ) as shake:
+            win._on_export()
+            err_box.assert_not_called()
+            shake.assert_called_once_with(win.netlist_cur_combo)
+        self.assertFalse(win.validation_banner.isHidden())
+        self.assertEqual(win.validation_banner.level, "warn")
+        self.assertIn("不能相同", win.validation_banner.label.text())
+        svc.run.assert_not_called()
+
+    def test_dxf_badge_drl_empty_export_counts_and_dir_card_hit_targets(self) -> None:
+        # DXF：涨缩后缀走 badge="brand"（零内联样式）+ 主按钮动态层数
+        dxf_ctx = OutputDxfContext(
+            "job1", "edit", ("edit",),
+            (LayerMeta("gtl", "board", "signal", "top"), LayerMeta("ct", "board", "solder_mask", "top")),
+            "", "JOB1-",
+        )
+        dxf = self._track(OutputDxfWindow(Mock(), dxf_ctx))
+        self.assertEqual(dxf.scale_preview_label.property("badge"), "brand")
+        dxf.x_scale_spin.setValue(0.9995)
+        self.assertEqual(dxf.scale_preview_label.styleSheet(), "")
+        self.assertEqual(dxf.btn_ok.text(), "导出 DXF")
+        dxf._select_board_layers()
+        self.assertEqual(dxf.btn_ok.text(), "导出 2 层 DXF")
+
+        # DRL：文件名预览走 role="monoSmall" 无固定字号 + 空 exported_files 拦截 + 主按钮动态层数
+        drl_svc = Mock()
+        drl_svc.run.return_value = OutputDrlResult(ok=True, output_dir=self._tmp.name, exported_files=(), message="ok")
+        drl_ctx = OutputDrlContext(
+            "job1", "edit", ("edit",),
+            (LayerMeta("f01", "board", "drill"), LayerMeta("pth", "board", "drill")),
+            self._tmp.name, "lt_excellon",
+        )
+        drl = self._track(OutputDrlWindow(drl_svc, drl_ctx))
+        self.assertEqual(drl.preview_label.property("role"), "monoSmall")
+        self.assertNotIn("font-size", drl.preview_label.styleSheet())
+        self.assertEqual(drl.btn_ok.text(), "导出钻带")
+        drl._select_drill_layers()
+        self.assertEqual(drl.btn_ok.text(), "导出 2 层钻孔")
+        self.assertNotIn("font-size", drl.preview_label.styleSheet())
+        drl.dir_card.path_input.setText(self._tmp.name)
+        with patch.object(drl, "show_error") as err_box:
+            drl._on_export()
+            self.assertTrue(drl.wait_for_idle())
+            err_box.assert_called_once()
+        self.assertTrue(drl.result_card.isHidden())
+
+        # OutputDirCard：顶部间距对齐 8px 且开关/操作热区 >= 28px
+        auto_card = self._track(OutputDirCard("D:/job/", enable_auto_sort=True))
+        self.assertEqual(auto_card.layout().itemAt(0).layout().spacing(), SPACING.sm)
+        self.assertGreaterEqual(auto_card._auto_sort_hit.minimumHeight(), 28)
+        self.assertGreaterEqual(auto_card.btn_browse.minimumHeight(), 28)
+        plain_card = self._track(OutputDirCard("D:/job/", enable_auto_sort=False))
+        self.assertGreaterEqual(plain_card.btn_reset.minimumHeight(), 28)
 
 
 if __name__ == "__main__":

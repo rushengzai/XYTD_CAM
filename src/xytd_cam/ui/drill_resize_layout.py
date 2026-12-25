@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout,
 )
 
-from .base_dialog import LayerSelectCard, StatusBanner, make_help_badge, repolish
+from .base_dialog import InlineConfirmBar, LayerSelectCard, StatusBanner, make_help_badge, repolish
 from .contracts import DrillAnalysisRequest, SlotTool
 from .tokens import SPACING
 from .window_utils import install_smooth_scroll
@@ -105,11 +105,19 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         title = QLabel("刀具预览", card)
         title.setProperty("role", "sectionTitle")
         self.help_badge = make_help_badge(_RULE_TOOLTIP, card)
+        self.btn_reset_targets = QPushButton("恢复 0.05 取整", card)
+        self.btn_reset_targets.setProperty("variant", "pill")
+        self.btn_reset_targets.setAutoDefault(False)
+        self.btn_reset_targets.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_reset_targets.setToolTip("清除全部自定义目标孔径，恢复默认 0.05 mm 就近取整")
+        self.btn_reset_targets.setVisible(False)
+        self.btn_reset_targets.clicked.connect(self._on_reset_targets)
         self.preview_badge = QLabel("未选层", card)
         self.preview_badge.setProperty("badge", "count")
         top.addWidget(title)
         top.addWidget(self.help_badge, 0, Qt.AlignVCenter)
         top.addStretch(1)
+        top.addWidget(self.btn_reset_targets, 0, Qt.AlignVCenter)
         top.addWidget(self.preview_badge, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
@@ -118,9 +126,10 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         hdr = QHBoxLayout(self._preview_header)
         hdr.setContentsMargins(SPACING.sm + 11, SPACING.xs, SPACING.sm + 12, SPACING.xs)
         hdr.setSpacing(SPACING.sm)
+        num_w, shape_w = self._preview_column_widths()
         for text, width, align in (
-            ("刀号", 34, Qt.AlignLeft | Qt.AlignVCenter),
-            ("类型", 46, Qt.AlignCenter),
+            ("刀号", num_w, Qt.AlignLeft | Qt.AlignVCenter),
+            ("类型", shape_w, Qt.AlignCenter),
             ("当前 → 目标孔径 (mm)", 0, Qt.AlignLeft | Qt.AlignVCenter),
         ):
             lbl = QLabel(text, self._preview_header)
@@ -152,28 +161,18 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         layout.addWidget(self.preview_empty, 1)
         return card
 
-    def _build_confirm_bar(self) -> QFrame:
-        bar = self.confirm_bar = QFrame(self)
-        bar.setProperty("card", True)
-        bar.setVisible(False)
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        row.setSpacing(SPACING.sm)
+    def _preview_column_widths(self) -> Tuple[int, int]:
+        fm = self.fontMetrics()
+        num_w = max(34, fm.horizontalAdvance("#999") + 8)
+        shape_w = max(46, fm.horizontalAdvance("槽孔") + 16)
+        return num_w, shape_w
 
-        self.confirm_badge = QLabel("待确认 · 不可撤销", bar)
-        self.confirm_badge.setProperty("badge", "warn")
-        row.addWidget(self.confirm_badge, 0, Qt.AlignVCenter)
-
-        self.confirm_label = QLabel("", bar)
-        self.confirm_label.setWordWrap(True)
-        self.confirm_label.setProperty("role", "secondary")
-        row.addWidget(self.confirm_label, 1)
-
-        self.btn_cancel_confirm = QPushButton("取消确认", bar)
-        self.btn_cancel_confirm.setProperty("variant", "ghost")
-        self.btn_cancel_confirm.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_cancel_confirm.clicked.connect(self._cancel_confirm)
-        row.addWidget(self.btn_cancel_confirm, 0, Qt.AlignVCenter)
+    def _build_confirm_bar(self) -> InlineConfirmBar:
+        bar = self.confirm_bar = InlineConfirmBar(self)
+        bar.cancelled.connect(self._cancel_confirm)
+        self.confirm_badge = bar.badge
+        self.confirm_label = bar.label
+        self.btn_cancel_confirm = bar.btn_cancel
         return bar
 
     def _sync_context_banner(self) -> None:
@@ -244,7 +243,9 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
             self._render_preview("", ())
             return
         self._preview_layer = layer
+        self.diameter_layer.blockSignals(True)
         self.diameter_layer.setCurrentText(layer)
+        self.diameter_layer.blockSignals(False)
         self._sync_preview_highlight()
         step = self._current_step()
         if self._context.step == step and not self._is_unread(layer):
@@ -291,6 +292,7 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
             else:
                 self.preview_empty.setText(self.empty_label.text())
             return
+        num_w, shape_w = self._preview_column_widths()
         for tool in valid:
             key = (layer, tool.number)
             editable = self._context.ready and key in self._tool_index.editable_holes
@@ -298,7 +300,7 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
                 layer, tool, key in self._picked, self._on_toggle_tool, self.preview_list,
                 editable=editable, target_um=self._custom_targets.get(key),
                 raw_text=self._custom_inputs.get(key), on_target=self._on_target_changed,
-                read_only=not self._context.ready,
+                read_only=not self._context.ready, col_widths=(num_w, shape_w),
             )
             row_w.set_reason(self._reason(layer, tool.number))
             row_w.setEnabled(not self._busy and not self._needs_refresh)
