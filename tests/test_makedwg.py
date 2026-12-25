@@ -456,11 +456,15 @@ class MakeDwgTests(
                     self.assertFalse(self.cam.calls)
 
     def test_default_request_uses_dwg_variant_without_touching_smt_canvas(self):
-        self.cam.special_layers.add("edit-smt")
+        self.cam.special_layers.update({"edit-smt", "edit-smt-silk", "edit-smt-paste"})
         self.cam.contents["edit-smt"] = ["#L 5 5 15 5 r10 P 0"]
+        self.cam.contents["edit-smt-silk"] = ["#L 6 6 16 6 r10 P 0"]
+        self.cam.contents["edit-smt-paste"] = ["#L 7 7 17 7 r10 P 0"]
         req = MakeDwgRequest("JobX", "edit", ("a",), False)
         self.assertEqual(req.frame_variant, "dwg")
         result = self.service.run(req)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.output_layer, "edit-dwg")
         self.assertEqual(self.cam.contents["edit-smt"], ["#L 5 5 15 5 r10 P 0"])
+        self.assertEqual(self.cam.contents["edit-smt-silk"], ["#L 6 6 16 6 r10 P 0"])
+        self.assertEqual(self.cam.contents["edit-smt-paste"], ["#L 7 7 17 7 r10 P 0"])

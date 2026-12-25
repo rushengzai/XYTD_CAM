@@ -21,7 +21,8 @@ from .makedwg_groups import (
     _classify, classify_makedwg_layer, filter_smt_layers, GAP_MM, GROUP_GAP_MM, _Groups,
     is_smt_group_mirrored, _LAYER_ALIASES, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, _Plan,
     _SMT_BOTTOM_LAYERS, smt_cell_groups, SMT_FIXED_LAYERS, smt_group_label, smt_group_title,
-    SMT_MERGE_PAIRS,
+    SMT_MERGE_PAIRS, SMT_PROCESS_KEYS, SMT_PROCESS_LAYERS, protected_drawing_layers,
+    smt_output_layers, smt_process_key, smt_process_members,
 )
 
 AUTO_LABEL_HEIGHT_SCALE = 1.5

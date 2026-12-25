@@ -15,6 +15,7 @@ from typing import List, Mapping, Tuple
 
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
+from xytd_cam.core.frame_inspection import validate_smt_dxf_layers
 from xytd_cam.core.makedwg_frame import (
     FILL_RATIO_MAX, FILL_RATIO_MIN, CLEAR_BOX_ASPECT, build_reference_frame_segments,
     clear_box_aspect, compute_dim_scale, compute_frame_placement, inject_native_dxf_frame,
@@ -23,20 +24,22 @@ from xytd_cam.core.makedwg_frame import (
 # 原有排版函数仍可从此模块导入，生产路径只传递一次分组结果。
 from xytd_cam.core.makedwg_layout import (
     GAP_MM, GROUP_GAP_MM, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, SMT_FIXED_LAYERS,
-    _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
+    SMT_PROCESS_KEYS, _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
-    smt_cell_groups, sort_layers_for_makedwg, drawing_plan, clip_smt_outside, resolve_outline_source,
+    protected_drawing_layers, smt_cell_groups, smt_output_layers, sort_layers_for_makedwg,
+    drawing_plan, clip_smt_outside, resolve_outline_source,
 )
 from xytd_cam.core.makedwg_rules import resolve_units
-from xytd_cam.modules.makedwg_publish import DrawingPublisher, drawing_digest
+from xytd_cam.modules.makedwg_publish import DrawingPublisher, canvas_digest, drawing_digest
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
     MakeDwgResult, MakeDwgFrameConfig, MakeDwgLayoutPreview,
 )
 
 from .makedwg_drawing import (
-    _drawing_layers, _drawing_title, GKO_SYMBOL, _limits, _MakedwgDrawing, _output_layer_name,
-    _preview_outline, _profile_length, _resolve_smt_selection, _rotation,
+    _allocate_temp_layers, _drawing_layers, _drawing_title, GKO_SYMBOL, _limits, _MakedwgDrawing,
+    _output_layer_name, _pick_exported_dxf, _preview_outline, _profile_length,
+    _resolve_export_layers, _resolve_run_layers, _resolve_smt_selection, _rotation,
 )
 
 
@@ -120,9 +123,13 @@ class MakeDwgService(_MakedwgDrawing):
         # gko 用于生成，已有画布的导出不依赖原始外形层。生成前 run 仍逐项检查。
         names = {layer.name for layer in layers}
         resuming = (job.strip().casefold(), step.strip().casefold()) in resume_keys
-        expected_output = _output_layer_name(step, self._frame_variant)
-        if "gko" not in names and not (resuming and any(
-                name.casefold() == expected_output.casefold() for name in names)):
+        expected_outputs = (
+            smt_output_layers(step) if self._frame_variant == "smt"
+            else (_output_layer_name(step, self._frame_variant),)
+        )
+        names_by_key = {name.casefold() for name in names}
+        if "gko" not in names and not (resuming and all(
+                name.casefold() in names_by_key for name in expected_outputs)):
             raise RuntimeError(f"当前 STEP 缺少外形层 gko，无法生成{_drawing_title(self._frame_variant)}。")
         resolved, steps = GenesisClient.resolve_step_context(self._client, job, step)
         if resume_keys:
@@ -142,10 +149,7 @@ class MakeDwgService(_MakedwgDrawing):
             if not job or not step or not names:
                 raise ValueError("请选择工单、Step 和图层。")
             self._check_job(job)
-            protected = {
-                f"{step}-dwg".casefold(), f"{step}-dwg-frame".casefold(),
-                f"{step}-smt".casefold(), f"{step}-smt-frame".casefold(),
-            }
+            protected = {name.casefold() for name in protected_drawing_layers(step)}
             if any(n.casefold() in protected for n in names):
                 raise ValueError(f"不能选择{_drawing_title(variant)}画布或参考框。")
             if variant == "smt":
@@ -221,11 +225,13 @@ class MakeDwgService(_MakedwgDrawing):
                 raise RuntimeError("活动料号已切换，请刷新后再操作。")
 
     def _apply_reference_frame(
-        self, request: MakeDwgRequest, output: str, reference_layer: str, frame_layer: str,
+        self, request: MakeDwgRequest, outputs, reference_layer: str, frame_layer: str,
         frame_cleanup_layers: List[str], cleanup_errors: List[str], created: List[str],
         config: MakeDwgFrameConfig, *, variant: str = "dwg", labels=(),
     ) -> float:
-        xmin, xmax, ymin, ymax = self._bounds(f"{request.job}/{request.step}", output)
+        if isinstance(outputs, str):
+            outputs = (outputs,)
+        xmin, xmax, ymin, ymax = self._layers_bounds(f"{request.job}/{request.step}", tuple(outputs))
         extra = {"variant": variant, "bom": request.bom} if variant != "dwg" else {}
         placement = compute_frame_placement(label_bounds((xmin, ymin, xmax, ymax), labels), max_fill_ratio=config.max_fill_ratio, **extra)
         segments = build_reference_frame_segments(placement)
@@ -280,8 +286,11 @@ class MakeDwgService(_MakedwgDrawing):
         except ValueError as exc:
             return MakeDwgResult(ok=False, message=str(exc))
         title = _drawing_title(variant)
-        output = _output_layer_name(request.step, variant)
-        reference_layer = f"{output}-frame"
+        base_output = _output_layer_name(request.step, variant)
+        output_layers = smt_output_layers(request.step) if variant == "smt" else (base_output,)
+        result_output_layers = output_layers if variant == "smt" else ()
+        output = output_layers[0]
+        reference_layer = f"{base_output}-frame"
         client = self._client
         cleanup_errors = []
         frame_cleanup_layers = []
@@ -293,48 +302,21 @@ class MakeDwgService(_MakedwgDrawing):
             outline_source = resolve_outline_source(request)
             options = _layout_options(request)
             config = _frame_config(request)
-            if variant == "smt":
-                raw_layers = {layer.name: layer for layer in client.list_layers(request.job, strict_metadata=True)}
-                if "gko" not in raw_layers:
-                    return MakeDwgResult(False, output_layer=output, message=f"Step {request.step} 缺少图层：gko")
-                selected_names = _resolve_smt_selection(tuple(dict.fromkeys(request.selected_layers)), raw_layers, request.step)
-                for name in selected_names:
-                    if not raw_layers[name].layer_type:
-                        raise RuntimeError(f"矩阵图层 {name} 的 layer_type 为空，请刷新后重试。")
-                layers = raw_layers
-                unit_defs = smt_cell_groups(selected_names)
-                unit_names = tuple(rep for rep, _ in unit_defs)
-            else:
-                selected_names = tuple(dict.fromkeys(request.selected_layers))
-                layers = _drawing_layers(client, request.job, selected_names)
-                missing = [name for name in ("gko", *selected_names) if name not in layers]
-                if missing:
-                    return MakeDwgResult(False, output_layer=output, message=f"Step {request.step} 缺少图层：{', '.join(missing)}")
-                unit_defs = ()
-                if request.rules is not None:
-                    drawing = resolve_units([layers[n] for n in selected_names], request.rules, request.overrides)
-                unit_names = tuple(u.members[0] for u in drawing) if drawing else selected_names
+            resolved_run, missing_msg = _resolve_run_layers(client, request, variant)
+            if missing_msg:
+                return MakeDwgResult(False, output_layer=output, output_layers=result_output_layers, message=missing_msg)
+            selected_names, layers, unit_defs, drawing, unit_names = resolved_run
             occupied = {name.casefold() for name in layers}
-            if any(name.casefold() in occupied and name not in layers for name in (output, reference_layer)):
+            targets = (*output_layers, reference_layer)
+            if any(name.casefold() in occupied and name not in layers for name in targets):
                 raise RuntimeError("矩阵图层重名或旧图层大小写不一致，已停止生成。")
-            existing = {output, reference_layer}.intersection(layers)
+            existing = set(targets).intersection(layers)
             # PID 可复用，旧的同名层不能视为本次创建。冲突时换用独立的一组临时层。
-            prefix = str(self._pid)
-            for _ in range(8):
-                outline, frame_layer, neg_ref = prefix + "gko", prefix + "frm", prefix + "neg"
-                cell_layers = {name: prefix if i == 1 else f"{prefix}_{i}"
-                               for i, name in enumerate(unit_names, 1)}
-                reserved = {outline, frame_layer, neg_ref, *cell_layers.values(), prefix + "new", prefix + "ref"}
-                reserved.update(name for name in occupied if name.startswith(frame_layer + "."))
-                if reserved.union({output.casefold(), reference_layer.casefold()}).intersection(
-                        name.casefold() for name in selected_names):
-                    return MakeDwgResult(False, output_layer=output, message="所选图层与输出层或临时层重名。")
-                if not reserved.intersection(occupied):
-                    break
-                prefix = "xytd_" + os.urandom(4).hex()
-            else:
-                raise RuntimeError("无法分配独立临时层。")
-            draft, frame = prefix + "new", prefix + "ref"
+            allocated = _allocate_temp_layers(self._pid, variant, unit_names, selected_names, targets, occupied)
+            if allocated is None:
+                return MakeDwgResult(False, output_layer=output, output_layers=result_output_layers,
+                                     message="所选图层与输出层或临时层重名。")
+            outline, frame_layer, neg_ref, cell_layers, draft, frame = allocated
             self._check_job(request.job)
             client.open_step(request.job, request.step)
             if existing:
@@ -345,8 +327,11 @@ class MakeDwgService(_MakedwgDrawing):
                 self._publisher.clear()
                 has_profile = False if outline_source == "gko" else _profile_length(client, f"{request.job}/{request.step}") > 0
                 self._publisher.verify_editor(request)
-                self._publisher.create(draft)
-                scratch.append(draft)
+                for index, name in enumerate(draft.values()):
+                    if index:
+                        self._publisher.verify_editor(request)
+                    self._publisher.create(name)
+                    scratch.append(name)
                 try:
                     with client.time_commands("layout"):
                         rotated, processed_layers, labels = self._layout(
@@ -356,24 +341,33 @@ class MakeDwgService(_MakedwgDrawing):
                     if config is not None:
                         with client.time_commands("frame"):
                             frame_scale = self._apply_reference_frame(
-                                request, draft, frame, frame_layer, frame_cleanup_layers, cleanup_errors, created, config,
-                                variant=variant, labels=labels,
+                                request, tuple(draft.values()), frame, frame_layer, frame_cleanup_layers,
+                                cleanup_errors, created, config, variant=variant, labels=labels,
                             )
                         frame_applied = True
                         created.remove(frame)
                         scratch.append(frame)
                 finally:
                     owned = set(created)
-                    layout = (name for name in (outline, neg_ref, *cell_layers.values(), frame) if name in owned)
+                    layout = (
+                        name for name in (
+                            outline, neg_ref, *(tmp for temps in cell_layers.values() for tmp in temps), frame,
+                        ) if name in owned
+                    )
                     with client.time_commands("layout_cleanup"):
                         cleanup_errors.extend(self._publisher.cleanup(request, (*layout, *frame_cleanup_layers)))
             if cleanup_errors:
                 raise RuntimeError(f"{title}收尾未完成")
             self._publisher.verify_editor(request)
+            replacements = (
+                {name: draft[key] for key, name in zip(SMT_PROCESS_KEYS, output_layers)}
+                if variant == "smt" else {output: draft[""]}
+            )
+            replacements[reference_layer] = frame if frame_applied else ""
             with client.time_commands("publish"):
                 proposed = self._publisher.publish(
-                    request, output, reference_layer if frame_applied else "",
-                    {output: draft, reference_layer: frame if frame_applied else ""}, previous, scratch,
+                    request, output_layers, reference_layer if frame_applied else "",
+                    replacements, previous, scratch,
                 )
         except Exception as exc:
             logger.exception("生成 %s 失败", output)
@@ -381,28 +375,32 @@ class MakeDwgService(_MakedwgDrawing):
             message = f"{title}生成失败：{exc}"
             if cleanup_errors:
                 message += "\n请检查临时层：" + "；".join(cleanup_errors)
-            return MakeDwgResult(ok=False, output_layer=output, message=message)
+            return MakeDwgResult(ok=False, output_layer=output, output_layers=result_output_layers, message=message)
         cleanup_errors.extend(self._publisher.cleanup(request, scratch, clear=False))
         if cleanup_errors:
-            return MakeDwgResult(False, output_layer=output, message="新图已生成，请检查临时层：" + "；".join(cleanup_errors))
-        return MakeDwgResult(ok=True, output_layer=output, processed_layers=processed_layers,
+            return MakeDwgResult(False, output_layer=output, output_layers=result_output_layers,
+                                 message="新图已生成，请检查临时层：" + "；".join(cleanup_errors))
+        return MakeDwgResult(ok=True, output_layer=output, output_layers=result_output_layers,
+                             processed_layers=processed_layers,
                              message=f"{title}生成完成", rotated_90=rotated,
                              frame_applied=frame_applied, frame_scale=frame_scale, units=drawing, labels=labels,
                              created_layers=tuple(name for name in proposed if name not in existing),
-                             canvas_digest=drawing_digest(request.job, request.step, output, proposed[output]),
+                             canvas_digest=canvas_digest(
+                                 request.job, request.step,
+                                 tuple((name, proposed[name]) for name in output_layers)),
                              frame_digest=drawing_digest(request.job, request.step, reference_layer,
                                                   proposed.get(reference_layer, ())))
 
     @_timed
     def export_dwg(self, request: MakeDwgExportRequest) -> MakeDwgExportResult:
         job, step = request.job.strip(), request.step.strip()
-        layer, directory = request.output_layer.strip(), request.output_dir.strip()
+        primary, directory = request.output_layer.strip(), request.output_dir.strip()
         try:
             variant = validate_frame_variant(getattr(request, "frame_variant", "dwg"))
         except ValueError as exc:
             return MakeDwgExportResult(False, message=str(exc))
         title = _drawing_title(variant)
-        if not all((job, step, layer, directory)):
+        if not all((job, step, primary, directory)):
             return MakeDwgExportResult(False, message=f"请提供工单、Step、{title}层和输出目录。")
 
         client = self._client
@@ -411,20 +409,23 @@ class MakeDwgService(_MakedwgDrawing):
             config = _frame_config(request)
             if step not in client.list_steps(job):
                 return MakeDwgExportResult(False, message=f"工单 {job} 中不存在 Step {step}。")
-            if layer not in {meta.name for meta in client.list_layers(job)}:
-                return MakeDwgExportResult(False, message=f"Step {step} 缺少{title}层：{layer}")
-            # 矩阵只证明料号有同名层。微调后可继续导出，但禁止导出已清空的 Step 图层。
-            histogram = client.do_info(f"-t layer -e {job}/{step}/{layer} -d FEAT_HIST", units="mm")
+            available = tuple(meta.name for meta in client.list_layers(job))
             try:
-                count = int(histogram["gFEAT_HISTtotal"])
-            except (KeyError, TypeError, ValueError):
-                return MakeDwgExportResult(False, message=f"无法核实 {step} 的 {layer} 图元数量，请刷新后重试。")
-            if count <= 0:
-                return MakeDwgExportResult(False, message=f"Step {step} 的 {layer} 为空，请检查或重新生成{title}。")
+                layers = _resolve_export_layers(
+                    variant, step, primary, getattr(request, "output_layers", ()), available,
+                )
+            except KeyError as missing_exc:
+                return MakeDwgExportResult(False, message=f"Step {step} 缺少{title}层：{missing_exc.args[0]}")
+            except ValueError as exc:
+                return MakeDwgExportResult(False, message=str(exc))
+            try:
+                self._publisher.require_nonempty_layers(job, step, layers, title)
+            except RuntimeError as exc:
+                return MakeDwgExportResult(False, message=str(exc))
 
             export_filename = f"{job.upper()}-贴片图.dxf" if variant == "smt" else f"{job.upper()}-单体图.dxf"
             validate_export_names((export_filename,))
-            validate_export_names((f"{layer}.dxf",))
+            validate_export_names(tuple(f"{name}.dxf" for name in layers))
             self._check_job(job)
             client.open_step(job, step)
             with run_staged_export(target, ".dxf", auto_sort=request.auto_sort, isolate=True) as (
@@ -432,17 +433,18 @@ class MakeDwgService(_MakedwgDrawing):
             ):
                 com = client.checked_com
                 com("output_layer_reset")
-                com(
-                    "output_layer_set", layer=layer, angle=0, mirror="no", x_scale=1, y_scale=1, comp=0,
-                    polarity="positive", setupfile="", setupfiletmp="", line_units="inch",
-                    gscl_file="", step_scale="no",
-                )
+                for name in layers:
+                    com("output_layer_set", layer=name, angle=0, mirror="no", x_scale=1, y_scale=1, comp=0,
+                        polarity="positive", setupfile="", setupfiletmp="", line_units="inch",
+                        gscl_file="", step_scale="no")
                 # 带名称时须核实坐标仍与画布匹配。清理时另核实本次生成与导出记录。
                 exported_digest = ""
+                layer_digests = {}
                 labels = request.labels if variant == "dwg" else ()
                 if labels or (request.cleanup_after_export and request.created_layers and request.canvas_digest):
-                    rows = self._publisher.features(request, layer)
-                    exported_digest = drawing_digest(job, step, layer, rows)
+                    digest_layers = tuple((name, self._publisher.features(request, name)) for name in layers)
+                    layer_digests = {name: drawing_digest(job, step, name, rows) for name, rows in digest_layers}
+                    exported_digest = canvas_digest(job, step, digest_layers)
                     if labels and exported_digest != request.canvas_digest:
                         return MakeDwgExportResult(False, labels_stale=True,
                                                    message="画布已调整，名称位置无法核对。请重新生成或不带名称导出。")
@@ -452,27 +454,22 @@ class MakeDwgService(_MakedwgDrawing):
                     scale_mode="all", surface_mode="fill", min_brush=1, units="mm",
                     x_anchor=0, y_anchor=0, x_offset=0, y_offset=0, line_units="inch",
                     override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
-                    pad_outline="no", output_files="multiple", file_ver="autocad2002",
+                    pad_outline="no", output_files="single" if variant == "smt" else "multiple",
+                    file_ver="autocad2002",
                 )
-                changed = verified_files(single=False)
-                expected = f"{layer}.dxf".lower()
-                found = next((name for name in changed if name.lower() == expected), None)
-                if found is None:
-                    if len(changed) != 1:
-                        raise RuntimeError(f"无法唯一定位本次导出的{title} DXF 文件。")
-                    found = changed[0]
+                found = _pick_exported_dxf(variant, layers, title, verified_files)
                 output = export_dir / export_filename
                 if found != output.name:
                     (export_dir / found).replace(output)
                 if labels:
-                    current = self._publisher.features(request, layer)
-                    if drawing_digest(job, step, layer, current) != exported_digest:
+                    current = self._publisher.features(request, layers[0])
+                    if canvas_digest(job, step, ((layers[0], current),)) != exported_digest:
                         return MakeDwgExportResult(False, labels_stale=True,
                                                    message="导出期间画布已变化，请核对后重试。")
                 placement = None
                 extra = {"variant": variant} if variant != "dwg" else {}
                 if config is not None or variant == "dwg":
-                    xmin, xmax, ymin, ymax = self._bounds(f"{job}/{step}", layer)
+                    xmin, xmax, ymin, ymax = self._layers_bounds(f"{job}/{step}", layers)
                     bounds = label_bounds((xmin, ymin, xmax, ymax), labels)
                     if config is not None:
                         placement = compute_frame_placement(bounds, max_fill_ratio=config.max_fill_ratio,
@@ -483,7 +480,9 @@ class MakeDwgService(_MakedwgDrawing):
                     extra["labels"] = labels
                 if config is not None or labels or "dim_scale" in extra:
                     inject_native_dxf_frame(output, job=job, config=config, placement=placement, **extra)
-                inspect_makedwg_dxf(output.read_bytes())
+                index = inspect_makedwg_dxf(output.read_bytes())
+                if variant == "smt":
+                    validate_smt_dxf_layers(index, layers)
                 # 两种模式都先交付，退出暂存目录后再核对可删除的图层。
                 result = sort_exported_files((output,), job=job, selected_dir=target,
                                              kind=variant, auto_sort=request.auto_sort)
@@ -494,7 +493,7 @@ class MakeDwgService(_MakedwgDrawing):
                     response = MakeDwgExportResult(True, target.as_posix(), result.target_paths[0],
                                                    message=f"{title} DXF 导出完成")
             with client.time_commands("finish_export"):
-                return self._publisher.finish_export(request, response, exported_digest)
+                return self._publisher.finish_export(request, response, exported_digest, layer_digests=layer_digests)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("%s DXF 导出失败，工单 %s，Step %s", title, job, step)
             return MakeDwgExportResult(False, message=f"{title} DXF 导出失败：{exc}")

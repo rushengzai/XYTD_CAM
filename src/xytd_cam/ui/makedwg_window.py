@@ -77,6 +77,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         self._selected: Set[str] = set()
         self._row_widgets: Dict[str, _LayerRowWidget] = {}
         self._generated_layer = ""
+        self._generated_layers: Tuple[str, ...] = ()
         self._generated_from: FrozenSet[str] = frozenset()
         self._exported = False
         self._blocked = False
@@ -122,6 +123,15 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
 
     def _output_suffix(self) -> str:
         return "-dwg"
+
+    def _output_names(self, step: str) -> Tuple[str, ...]:
+        return (f"{step}{self._output_suffix()}",)
+
+    def _output_label(self, step: str) -> str:
+        return " / ".join(self._output_names(step))
+
+    def _export_busy_text(self) -> str:
+        return f"正在导出 {self._context.job.upper()}-{self._drawing_label()}.dxf…"
 
     def _export_dir_title(self) -> str:
         return "导出单体图 DXF（→ DWG）"
@@ -350,6 +360,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         # 旧图可能仍在，但不能把它当作本轮生成的结果导出。
         self._exported = False
         self._generated_layer = ""
+        self._generated_layers = ()
         self._generated_from = frozenset()
         self._units = self._labels = ()
         self._save_progress()
@@ -362,7 +373,11 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
                 self._set_busy(False, result.message or "执行失败")
                 self.show_error("执行失败", result.message or f"生成{self._drawing_label()}失败。")
                 return
-            self._generated_layer = result.output_layer or f"{target_step}{self._output_suffix()}"
+            layers = tuple(result.output_layers) or (
+                (result.output_layer,) if result.output_layer else self._output_names(target_step)
+            )
+            self._generated_layers = layers
+            self._generated_layer = layers[0]
             self._generated_from = frozenset(req.selected_layers)
             self._generated_options = self._options
             self._units, self._labels = result.units, result.labels
@@ -401,7 +416,8 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         req = MakeDwgExportRequest(
             job=self._context.job,
             step=self._context.step,
-            output_layer=self._generated_layer,
+            output_layer=self._generated_layers[0] if self._generated_layers else self._generated_layer,
+            output_layers=self._generated_layers,
             output_dir=output_dir,
             auto_sort=self.dir_card.auto_sort_enabled(),
             add_frame=add_frame,
@@ -413,12 +429,13 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         self._on_dir_changed()
         self._exported = False
         self._save_progress()
-        self._set_busy(True, f"正在导出 {self._generated_layer}.dxf…", action="export")
+        self._set_busy(True, self._export_busy_text(), action="export")
 
         def _on_ok(result: MakeDwgExportResult) -> None:
             if result.ok:
                 self._exported = True
                 self._generated_layer = ""
+                self._generated_layers = ()
                 self._generated_from = frozenset()
                 self._canvas_digest = self._frame_digest = ""
                 self._created_layers = ()

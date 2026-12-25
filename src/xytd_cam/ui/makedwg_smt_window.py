@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from xytd_cam.core.makedwg_layout import SMT_FIXED_LAYERS, filter_smt_layers
+from xytd_cam.core.makedwg_layout import SMT_FIXED_LAYERS, filter_smt_layers, smt_output_layers
 from xytd_cam.core.smt_excel import read_bom_file
 
 from .base_dialog import SegmentedControl, _ElidedStatusLabel
@@ -28,7 +28,7 @@ _SMT_BOTTOM_NAMES = frozenset(("gw-gbp", "gw-gbo"))
 
 
 class MakeDwgSmtWindow(MakeDwgWindow):
-    """生成贴片图对话框：仅展示 GW-GTP/GW-GTO/GW-GBP/GW-GBO，输出 {step}-smt 并导出 <JOB>-贴片图.dxf。"""
+    """生成贴片图对话框：仅展示 GW-GTP/GW-GTO/GW-GBP/GW-GBO，按丝印/锡膏输出 <STEP>-smt-silk、<STEP>-smt-paste 并导出 <JOB>-贴片图.dxf。"""
 
     def __init__(
         self,
@@ -58,6 +58,9 @@ class MakeDwgSmtWindow(MakeDwgWindow):
 
     def _output_suffix(self) -> str:
         return "-smt"
+
+    def _output_names(self, step: str) -> Tuple[str, ...]:
+        return smt_output_layers(step)
 
     def _export_dir_title(self) -> str:
         return "导出贴片图 DXF（→ DWG）"
@@ -223,6 +226,7 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         # 旧画布的分列与参考框可能已不适用。保留图层归属，重新生成后再允许导出。
         self._exported = False
         self._generated_layer = self._canvas_digest = self._frame_digest = ""
+        self._generated_layers = ()
         self._generated_from = frozenset()
         self.hide_result_banner()
         self._save_progress()

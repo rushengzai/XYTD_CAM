@@ -30,6 +30,7 @@ class _DwgProgress:
     overrides: Tuple[Override, ...] = ()
     units: Tuple[Unit, ...] = ()
     labels: Tuple[MakeDwgLabel, ...] = ()
+    output_layers: Tuple[str, ...] = ()
 
 
 class _MakedwgProgress:
@@ -87,7 +88,18 @@ class _MakedwgProgress:
         has_generated = bool(self._generated_layer)
         self._update_export_hint()
         if has_generated:
-            self.export_layer_badge.setText(self._generated_layer)
+            layers = self._generated_layers or (self._generated_layer,)
+            full_text = " / ".join(layers)
+            if len(layers) > 1 and "-" in layers[0]:
+                prefix = layers[0].rsplit("-", 1)[0] + "-"
+                if all(name.casefold().startswith(prefix.casefold()) for name in layers[1:]):
+                    badge_text = layers[0] + " / " + " / ".join(name[len(prefix):] for name in layers[1:])
+                else:
+                    badge_text = full_text
+            else:
+                badge_text = full_text
+            self.export_layer_badge.setText(badge_text)
+            self.export_layer_badge.setToolTip(full_text)
         reveal = getattr(self, "_export_reveal", None)
         if reveal is not None:
             if has_generated and reveal.is_revealed():
@@ -124,11 +136,13 @@ class _MakedwgProgress:
         if not self._selected and not self._generated_layer and not self._bom:
             self._progress.pop(key, None)
             return
+        layers = self._generated_layers or ((self._generated_layer,) if self._generated_layer else ())
         self._progress[key] = _DwgProgress(
-            frozenset(self._selected), self._generated_layer, self._generated_from,
+            frozenset(self._selected), layers[0] if layers else "", self._generated_from,
             self.dir_card.output_dir(), self.dir_card.auto_sort_enabled(), self._frame_config,
             self._options, self._generated_options, self._canvas_digest, self._frame_digest,
             self._created_layers, self._bom, self._overrides, self._units, self._labels,
+            layers,
         )
 
     def _restore_progress(self) -> str:
@@ -136,10 +150,11 @@ class _MakedwgProgress:
         saved = self._progress.get(progress_key(ctx.job, ctx.step))
         self._exported = False
         self._generated_layer = ""
+        self._generated_layers = ()
         self._generated_from = frozenset()
         self._selected.clear()
         self.hide_result_banner()
-        self._header_subtitle_label.setText(f"输出 {ctx.step.lower()}{self._output_suffix()}")
+        self._header_subtitle_label.setText(f"输出 {self._output_label(ctx.step.lower())}")
         # 其它料号可能改过全局图框偏好。恢复当前任务时只更新本窗体，不覆盖全局设置。
         variant = self._frame_variant()
         self._options = saved.options if saved else _LayoutOptions(
@@ -171,11 +186,16 @@ class _MakedwgProgress:
             message = "已恢复选层，待生成" if self._selected else "原选层已失效，请重新选择"
             if self._selected and len(self._selected) != len(saved.selected):
                 message = "部分原选层已失效，请核对"
-            if saved.output_layer:
+            saved_layers = saved.output_layers or ((saved.output_layer,) if saved.output_layer else ())
+            if saved_layers:
                 # 仅认可本次工作台已生成且本次读取仍存在的目标层，避免误导出历史图层。
-                target = f"{ctx.step}{self._output_suffix()}".casefold()
-                if saved.output_layer.casefold() == target and target in all_names:
-                    self._generated_layer = all_names[target]
+                expected_order = self._output_names(ctx.step)
+                expected = {name.casefold() for name in expected_order}
+                if (len(saved_layers) == len(expected)
+                        and {name.casefold() for name in saved_layers} == expected
+                        and all(name.casefold() in all_names for name in expected_order)):
+                    self._generated_layers = tuple(all_names[name.casefold()] for name in expected_order)
+                    self._generated_layer = self._generated_layers[0]
                     self._generated_from = saved.generated_from
                     message = "已恢复，待导出"
                 else:
@@ -199,7 +219,7 @@ class _MakedwgProgress:
         self._save_progress()
         step = step.strip()
         saved = self._progress.get(progress_key(self._context.job, step))
-        if saved and saved.output_layer:
+        if saved and (saved.output_layers or saved.output_layer):
             # 在本窗口生成后，初始矩阵未包含新图层。切回时重新向 Genesis 核实。
             self._refresh_context(step)
             return

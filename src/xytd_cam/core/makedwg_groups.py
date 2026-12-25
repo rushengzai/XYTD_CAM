@@ -20,6 +20,15 @@ SMT_MERGE_PAIRS: Tuple[Tuple[str, ...], ...] = (
     ("gw-gtp", "gw-gto"),
     ("gw-gbp", "gw-gbo"),
 )
+# 贴片图按工艺分两层：丝印（GTO/GBO）与锡膏（GTP/GBP）。
+SMT_PROCESS_LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("silk", "丝印", ("gw-gto", "gw-gbo")),
+    ("paste", "锡膏", ("gw-gtp", "gw-gbp")),
+)
+SMT_PROCESS_KEYS: Tuple[str, ...] = tuple(key for key, _, _ in SMT_PROCESS_LAYERS)
+_SMT_PROCESS_BY_NAME = {
+    name: key for key, _, members in SMT_PROCESS_LAYERS for name in members
+}
 _SMT_BOTTOM_LAYERS = frozenset(("gw-gbp", "gw-gbo"))
 
 
@@ -58,6 +67,36 @@ def is_smt_group_mirrored(members: Sequence[LayerMeta]) -> bool:
         member.side.strip().lower() == "bottom" or member.name.strip().lower() in _SMT_BOTTOM_LAYERS
         for member in members
     )
+
+
+def smt_output_layers(step: str) -> Tuple[str, ...]:
+    """贴片图按工艺生成的独立输出层：丝印层与锡膏层。"""
+    return tuple(f"{step}-smt-{key}" for key in SMT_PROCESS_KEYS)
+
+
+def protected_drawing_layers(step: str) -> Tuple[str, ...]:
+    """返回单体图与贴片图的全部受保护画布与参考框层名。"""
+    return (
+        f"{step}-dwg", f"{step}-dwg-frame",
+        f"{step}-smt", f"{step}-smt-frame",
+        *smt_output_layers(step),
+    )
+
+
+def smt_process_key(name: str) -> str:
+    """返回固定源层所属的贴片图工艺层键（silk/paste）。"""
+    key = _SMT_PROCESS_BY_NAME.get(name.strip().lower())
+    if key is None:
+        raise ValueError(f"非贴片图固定源层，无法归属丝印/锡膏工艺层：{name}")
+    return key
+
+
+def smt_process_members(members) -> Tuple[Tuple[str, Tuple[LayerMeta, ...]], ...]:
+    """按丝印/锡膏工艺拆分单元内成员，保持工艺顺序。"""
+    buckets = {key: [] for key in SMT_PROCESS_KEYS}
+    for member in members:
+        buckets[smt_process_key(member.name)].append(member)
+    return tuple((key, tuple(buckets[key])) for key in SMT_PROCESS_KEYS)
 
 
 def smt_group_title(members: Sequence[LayerMeta]) -> str:

@@ -107,20 +107,23 @@ class MakeDwgDimStyleTests(unittest.TestCase):
 
     def test_smt_export_does_not_inject_dwg_dimstyle(self):
         cam = FakeGenesis()
-        cam.special_layers.add("edit-smt")
-        cam.export_names = ("edit-smt.dxf",)
-        original = genesis_dxf()
-        cam.export_data = {"edit-smt.dxf": original}
+        layers = ("edit-smt-silk", "edit-smt-paste")
+        cam.special_layers.update(layers)
+        cam.export_names = ("edit-smt-silk.dxf",)
+        original = genesis_dxf(layers=layers)
+        cam.export_data = {"edit-smt-silk.dxf": original}
         service = MakeDwgService(cam, "JobX", "edit", 42, frame_variant="smt")
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             unframed = service.export_dwg(MakeDwgExportRequest(
-                "JobX", "edit", "edit-smt", scratch, auto_sort=False, add_frame=False, frame_variant="smt",
+                "JobX", "edit", layers[0], scratch, auto_sort=False, add_frame=False,
+                frame_variant="smt", output_layers=layers,
             ))
             self.assertTrue(unframed.ok, unframed.message)
             self.assertEqual(Path(unframed.exported_file).read_bytes(), original)
 
             framed = service.export_dwg(MakeDwgExportRequest(
-                "JobX", "edit", "edit-smt", scratch, auto_sort=False, add_frame=True, frame_variant="smt",
+                "JobX", "edit", layers[0], scratch, auto_sort=False, add_frame=True,
+                frame_variant="smt", output_layers=layers,
             ))
             self.assertTrue(framed.ok, framed.message)
             self.assertNotIn(b"XYTD_DIM", Path(framed.exported_file).read_bytes())

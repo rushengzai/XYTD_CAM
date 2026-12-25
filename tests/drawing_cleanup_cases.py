@@ -56,20 +56,25 @@ class _DrawingCleanupCases:
         self.assertFalse(self.cam.params("sel_delete"))
 
     def test_smt_cleanup_still_preserves_modified_reference(self):
-        layer, frame = "edit-smt", "edit-smt-frame"
-        self.cam.special_layers.update((layer, frame))
-        self.cam.contents[layer] = ["#L 0 0 10 0 r10 P 0"]
+        silk, paste, frame = "edit-smt-silk", "edit-smt-paste", "edit-smt-frame"
+        self.cam.special_layers.update((silk, paste, frame))
+        self.cam.contents[silk] = ["#L 0 0 10 0 r10 P 0"]
+        self.cam.contents[paste] = ["#L 1 1 11 1 r10 P 0"]
         self.cam.contents[frame] = ["#L 0 0 11 0 r10 P 0"]
-        self.cam.export_names = ("edit-smt.dxf",)
-        self.cam.export_data["edit-smt.dxf"] = genesis_dxf()
-        req = MakeDwgExportRequest("JobX", "edit", layer, str(self.scratch), False, frame_variant="smt",
-                                   canvas_digest="generated", frame_digest="previous", created_layers=(layer, frame))
+        self.cam.export_names = (f"{silk}.dxf",)
+        self.cam.export_data[f"{silk}.dxf"] = genesis_dxf(layers=(silk, paste))
+        req = MakeDwgExportRequest("JobX", "edit", silk, str(self.scratch), False, frame_variant="smt",
+                                   output_layers=(silk, paste),
+                                   canvas_digest="generated", frame_digest="previous",
+                                   created_layers=(silk, paste, frame))
         result = self.service.export_dwg(req)
         self.assertTrue(result.ok and result.cleaned, result.message)
         self.assertEqual(Path(result.exported_file).name, "JOBX-贴片图.dxf")
-        self.assertEqual(result.deleted_layers, (layer,))
+        self.assertEqual(result.deleted_layers, (silk, paste))
         self.assertIn("已保留微调", result.message)
         self.assertIn(frame, self.cam.special_layers)
+        self.assertNotIn(silk, self.cam.special_layers)
+        self.assertNotIn(paste, self.cam.special_layers)
 
     def test_cleanup_skips_unverified_or_shared_matrix_layers(self):
         req = self._cleanup_request(frame=False)

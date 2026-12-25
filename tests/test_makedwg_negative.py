@@ -109,7 +109,10 @@ class MakeDwgNegativeFeatureTests(unittest.TestCase):
         smt_service = MakeDwgService(self.cam, "JobX", "edit", 42, frame_variant="smt")
         smt_res = smt_service.run(MakeDwgRequest("JobX", "edit", ("gw-gtp", "gw-gto"), False, frame_variant="smt"))
         self.assertTrue(smt_res.ok, smt_res.message)
-        self.assertTrue(all(_feature_polarity(row) == "P" for row in self.cam.contents["edit-smt"]))
+        self.assertEqual(smt_res.output_layers, ("edit-smt-silk", "edit-smt-paste"))
+        for layer_name in smt_res.output_layers:
+            self.assertTrue(self.cam.contents[layer_name])
+            self.assertTrue(all(_feature_polarity(row) == "P" for row in self.cam.contents[layer_name]))
 
         dwg_res = self.service.run(MakeDwgRequest("JobX", "edit", ("b-pi", "b-a"), False, rules=default_rules()))
         self.assertTrue(dwg_res.ok, dwg_res.message)

@@ -7,9 +7,12 @@ from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from xytd_cam.core.makedwg_frame import save_makedwg_frame_config
+from xytd_cam.core.makedwg_layout import protected_drawing_layers
 from xytd_cam.core.makedwg_rules import resolve_units
 from .makedwg_rules_dialog import LayerRulesDialog
-from .base_dialog import LayerSelectCard, repolish, SegmentedControl, StatusBanner, ToggleOptionRow
+from .base_dialog import (
+    LayerSelectCard, repolish, SegmentedControl, StatusBanner, ToggleOptionRow, _ElidedStatusLabel,
+)
 from .export_widgets import OutputDirCard
 from .tokens import COLORS, MOTION, SPACING
 from .window_utils import CollapsibleReveal, make_vector_icon
@@ -23,7 +26,7 @@ class _MakedwgPanels:
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         root.setSpacing(SPACING.sm)
 
-        output_name = f"{self._context.step.lower()}{self._output_suffix()}"
+        output_name = self._output_label(self._context.step.lower())
         header, self.step_combo = self._build_header_card(
             self._title_text(),
             f"输出 {output_name}",
@@ -178,8 +181,7 @@ class _MakedwgPanels:
     def _open_rules(self):
         if self._busy or self._blocked:
             return
-        outputs = {f"{self._context.step}-{suffix}".casefold()
-                   for suffix in ("dwg", "dwg-frame", "smt", "smt-frame")}
+        outputs = {name.casefold() for name in protected_drawing_layers(self._context.step)}
         dialog = LayerRulesDialog(self, self._rules, [l for l in self._layers if l.name.casefold() not in outputs])
         if dialog.show_modal():
             self._rules = dialog.rules
@@ -220,7 +222,7 @@ class _MakedwgPanels:
         meta_lbl.setProperty("role", "secondary")
         self.export_layer_badge = QLabel("", self.export_panel)
         self.export_layer_badge.setProperty("badge", "brand")
-        self.export_hint = QLabel(self.export_panel)
+        self.export_hint = _ElidedStatusLabel(parent=self.export_panel)
         self.export_hint.setProperty("role", "muted")
         meta_row.addWidget(meta_lbl, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)

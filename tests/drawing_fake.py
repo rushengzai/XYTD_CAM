@@ -230,7 +230,7 @@ class FakeGenesis(GenesisClient):
         if field == "LIMITS":
             if layer.endswith("gko"):
                 return self.outline
-            if layer in ("edit-dwg", "edit-smt") or layer.endswith("new"):
+            if layer in ("edit-dwg", "edit-smt", "edit-smt-silk", "edit-smt-paste") or layer.endswith("new"):
                 if self.output is not None:
                     return self.output
                 xs, ys, rights, tops = zip(*self.moved_cells)

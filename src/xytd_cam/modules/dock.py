@@ -41,7 +41,7 @@ TOOLS = (
     DockToolItem(
         tool_id="makedwg_smt", name="生成贴片图", group="单片处理",
         keywords=("smt", "tp", "tiepian", "tiepiantu", "makedwg_smt", "贴片图", "跑贴片图", "bom", "excel"),
-        description="合并 GW-GTP/GW-GTO 与 GW-GBP/GW-GBO，可导入 Excel BOM，生成 <STEP>-smt 并导出 <JOB>-贴片图.dxf",
+        description="GW-GTP/GW-GTO 与 GW-GBP/GW-GBO 同位置叠放，按丝印/锡膏生成 <STEP>-smt-silk、<STEP>-smt-paste 两层，可导入 Excel BOM 并导出 <JOB>-贴片图.dxf",
         badge=module_version("makedwg_smt"),
     ),
     DockToolItem(

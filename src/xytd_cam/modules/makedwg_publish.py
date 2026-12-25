@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Mapping, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.makedwg_groups import smt_output_layers
 from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,20 @@ def drawing_digest(job: str, step: str, layer: str, rows: Sequence[str]) -> str:
         digest.update(field.encode("utf-8") + b"\0")
     for row in rows:
         digest.update(row.encode("utf-8") + b"\n")
+    return digest.hexdigest()
+
+
+def canvas_digest(job: str, step: str, layers: Sequence[Tuple[str, Sequence[str]]]) -> str:
+    """按输出层顺序汇总画布摘要；单层保持原摘要算法，多层逐层摘要后再汇总。"""
+    layers = tuple(layers)
+    if not layers:
+        return ""
+    if len(layers) == 1:
+        name, rows = layers[0]
+        return drawing_digest(job, step, name, rows)
+    digest = hashlib.sha256()
+    for name, rows in layers:
+        digest.update(drawing_digest(job, step, name, rows).encode("ascii") + b"\0")
     return digest.hexdigest()
 
 
@@ -155,16 +170,27 @@ class DrawingPublisher:
             raise RuntimeError(f"{layer} 图元数量无法核实。")
         return rows
 
-    def _show(self, output: str, reference: str) -> None:
+    def _show(self, outputs, reference: str) -> None:
         com = self._client.checked_com
-        com("display_layer", number=1, name=output, display="yes")
-        if reference:
-            com("display_layer", number=2, name=reference, display="yes")
-        com("work_layer", name=output)
+        if isinstance(outputs, str):
+            outputs = (outputs,)
+        slot = 1
+        first = ""
+        for name in outputs:
+            if not name:
+                continue
+            if not first:
+                first = name
+            com("display_layer", number=slot, name=name, display="yes")
+            slot += 1
+        if reference and slot <= 4:
+            com("display_layer", number=slot, name=reference, display="yes")
+        if first:
+            com("work_layer", name=first)
         com("zoom_home")
 
     def publish(
-        self, request: MakeDwgRequest, output: str, reference: str, replacements: Mapping[str, str],
+        self, request: MakeDwgRequest, output, reference: str, replacements: Mapping[str, str],
         previous: Mapping[str, Tuple[str, ...]], scratch: List[str],
     ) -> Mapping[str, Tuple[str, ...]]:
         """共同替换或清空目标图元，空来源表示清空。变动前验证备份，异常时逆序恢复。"""
@@ -279,6 +305,17 @@ class DrawingPublisher:
                 raise RuntimeError(f"{exc}\n{'；'.join(failed)}。请先核对现场，不要重复生成。") from exc
             raise
 
+    def require_nonempty_layers(self, job: str, step: str, layers: Sequence[str], title: str) -> None:
+        """核实导出目标层在当前 Step 中均存在且至少含 1 个图元。"""
+        for name in layers:
+            histogram = self._client.do_info(f"-t layer -e {job}/{step}/{name} -d FEAT_HIST", units="mm")
+            try:
+                count = int(histogram["gFEAT_HISTtotal"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise RuntimeError(f"无法核实 {step} 的 {name} 图元数量，请刷新后重试。") from exc
+            if count <= 0:
+                raise RuntimeError(f"Step {step} 的 {name} 为空，请检查或重新生成{title}。")
+
     def _verify_deletable(self, context: MakeDwgRequest, layer: str) -> None:
         # delete_layer 会删除整个矩阵行，其他 Step 必须逐一确认无图元。
         client = self._client
@@ -298,55 +335,102 @@ class DrawingPublisher:
                 raise RuntimeError(f"{step} 的 {layer} 有图元或无法核实为空，已保留该层")
 
     def finish_export(self, request: MakeDwgExportRequest, result: MakeDwgExportResult,
-                      exported_digest: str) -> MakeDwgExportResult:
-        """交付后删除本次新建的单体图画布和参考框，微调不影响清理。贴片图沿用摘要保护。"""
+                      exported_digest: str, *, layer_digests: Mapping[str, str] = None) -> MakeDwgExportResult:
+        """交付后删除本次新建的画布和参考框，微调不影响清理。贴片图沿用多工艺层摘要保护。"""
         if not result.ok or request.cleanup_after_export is not True:
             return result
         if not request.created_layers:
             return replace(result, message=result.message + "，保留原有图层")
         context = MakeDwgRequest(request.job, request.step, ())
         smt = request.frame_variant == "smt"
-        output = request.step + ("-smt" if smt else "-dwg")
-        frame = output + "-frame"
+        base = request.step + ("-smt" if smt else "-dwg")
+        expected_frame = base + "-frame"
+        expected_outputs = smt_output_layers(request.step) if smt else (base,)
+        expected_output_keys = {name.casefold() for name in expected_outputs}
+        requested = tuple(getattr(request, "output_layers", ()) or ())
+        if not requested:
+            requested = (request.output_layer,) if request.output_layer else ()
         owned = set(request.created_layers)
+        owned_by_key = {name.casefold(): name for name in owned}
+        requested_by_key = {name.casefold(): name for name in requested}
+        # 还原矩阵实际大小写层名并保持工艺顺序，兼容 Step 与矩阵层名大小写不一致的场景。
+        outputs = tuple(
+            requested_by_key.get(name.casefold()) or owned_by_key.get(name.casefold()) or name
+            for name in expected_outputs
+        )
+        frame = owned_by_key.get(expected_frame.casefold(), expected_frame)
+        allowed_owned_keys = expected_output_keys | {expected_frame.casefold()}
+        expected_layer_digests = {k.casefold(): v for k, v in (layer_digests or {}).items()}
         deleted = []
         notes = []
         cleaned = False
 
-        def smt_digest(name):
+        def layer_digest(name):
             return drawing_digest(request.job, request.step, name, self.features(context, name))
+
+        def verify_canvas_unchanged(*, before_cleanup: bool) -> None:
+            pairs = tuple((name, self.features(context, name)) for name in outputs)
+            if expected_layer_digests:
+                changed = [
+                    name for name, rows in pairs
+                    if drawing_digest(request.job, request.step, name, rows) != expected_layer_digests.get(name.casefold())
+                ]
+                if changed:
+                    if before_cleanup:
+                        raise RuntimeError(f"导出期间 {'、'.join(changed)} 已变化，已保留现场")
+                    raise RuntimeError(f"{'、'.join(changed)} 导出后已变化，已保留画布")
+            if canvas_digest(request.job, request.step, pairs) != exported_digest:
+                if before_cleanup:
+                    raise RuntimeError("导出期间画布已变化，已保留现场")
+                raise RuntimeError(f"{'、'.join(outputs)} 导出后已变化，已保留画布")
 
         try:
             delivered = Path(result.exported_file)
             if not delivered.is_file() or not delivered.stat().st_size:
                 raise RuntimeError("未确认交付文件")
-            if (request.output_layer != output or not owned <= {output, frame}
+            if (not request.output_layer or request.output_layer.casefold() not in expected_output_keys
+                    or {name.casefold() for name in requested} != expected_output_keys
+                    or len(requested) != len(expected_outputs)
+                    or not {name.casefold() for name in owned} <= allowed_owned_keys
                     or not request.canvas_digest or not exported_digest):
                 raise RuntimeError("未核实本次生成及导出记录")
             self.verify_editor(context)
             if smt:
-                if smt_digest(output) != exported_digest:
-                    raise RuntimeError("导出期间画布已变化，已保留现场")
-                self.verify_editor(context)
+                verify_canvas_unchanged(before_cleanup=True)
+            self.verify_editor(context)
             self.clear()
-            for name in (frame, output):
-                if name not in owned:
-                    continue
+
+            def delete_owned(name, *, verified=False):
                 self.verify_editor(context)
-                self._verify_deletable(context, name)
-                if smt:
-                    digest = smt_digest(name)
-                    if name == frame and digest != request.frame_digest:
-                        notes.append(f"已保留微调过的参考框 {name}")
-                        continue
-                    if name == output and digest != exported_digest:
-                        raise RuntimeError(f"{name} 导出后已变化，已保留画布")
+                if not verified:
+                    self._verify_deletable(context, name)
                 self.verify_editor(context)
                 self._client.checked_com("delete_layer", layer=name)
                 remaining = self._client.list_layers(request.job, strict_metadata=True)
                 if any(item.name.casefold() == name.casefold() for item in remaining):
                     raise RuntimeError(f"{name} 删除未确认")
                 deleted.append(name)
+
+            frame_deleted = False
+            if frame in owned:
+                self.verify_editor(context)
+                self._verify_deletable(context, frame)
+                if smt and layer_digest(frame) != request.frame_digest:
+                    notes.append(f"已保留微调过的参考框 {frame}")
+                else:
+                    delete_owned(frame, verified=True)
+                    frame_deleted = True
+            owned_outputs = [name for name in outputs if name in owned]
+            # 先对全部输出层完成可删预检，杜绝删完一层后另一层因跨 Step 占用失败导致半删画布。
+            for name in owned_outputs:
+                self.verify_editor(context)
+                self._verify_deletable(context, name)
+            # 仅在删除过参考框产生时间窗口时二次复核画布，避免无图框场景重复全层回读。
+            if smt and owned_outputs and frame_deleted:
+                self.verify_editor(context)
+                verify_canvas_unchanged(before_cleanup=False)
+            for name in owned_outputs:
+                delete_owned(name, verified=True)
             cleaned = True
         except Exception as exc:
             logger.warning("DXF 导出后清理未完成：%s", exc)

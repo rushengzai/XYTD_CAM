@@ -70,7 +70,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})
         cam.contents["edit-dwg"] = ["#L 1 2 3 4 r10 P 0"]
         cam.contents["edit-dwg-frame"] = ["#L 0 0 100 0 r10 P 0"]
-        cam.cells = [bounds(100, 40), bounds(100, 40)]
+        cam.cells = [bounds(100, 40)] * 4
 
         service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         req = MakeDwgRequest(
@@ -80,82 +80,73 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         )
         result = service.run(req)
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.output_layer, "edit-smt")
+        self.assertEqual(result.output_layer, "edit-smt-silk")
+        self.assertEqual(result.output_layers, ("edit-smt-silk", "edit-smt-paste"))
         self.assertEqual(result.processed_layers, ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"))
-        self.assertTrue(result.frame_applied)
-        self.assertTrue(result.canvas_digest)
-        self.assertTrue(result.frame_digest)
-
-        # 独立画布已生成，且单体图画布及参考框原封不动。
-        self.assertIn("edit-smt", cam.special_layers)
-        self.assertIn("edit-smt-frame", cam.special_layers)
+        self.assertTrue(result.frame_applied and result.canvas_digest and result.frame_digest)
+        self.assertTrue({"edit-smt-silk", "edit-smt-paste", "edit-smt-frame"} <= cam.special_layers)
         self.assertEqual(cam.contents["edit-dwg"], ["#L 1 2 3 4 r10 P 0"])
         self.assertEqual(cam.contents["edit-dwg-frame"], ["#L 0 0 100 0 r10 P 0"])
-
-        # 两组合并：仅产生 2 个单元临时层（42 和 42_2）及 2 次移入 draft（42new）。
-        draft_moves = [p for p in cam.params("sel_move_other") if p["target_layer"] == "42new"]
-        self.assertEqual(len(draft_moves), 2)
-        self.assertEqual(cam.params("lyr_profile_create"),
-                         [dict(apply_to="layers", layers="42gko", oper="replace")])
+        move_targets = [p["target_layer"] for p in cam.params("sel_move_other")
+                        if p["target_layer"] in ("42new", "42pnew")]
+        self.assertEqual(move_targets, ["42new", "42pnew", "42new", "42pnew"])
+        self.assertEqual(cam.params("lyr_profile_create"), [dict(apply_to="layers", layers="42gko", oper="replace")])
         self.assertEqual(cam.params("lyr_profile_copy"), [
-            dict(apply_to="layers", layers=name, from_layer="42gko") for name in ("42", "42_2")])
+            dict(apply_to="layers", layers=name, from_layer="42gko") for name in ("42", "42_2", "42_3", "42_4")])
         self.assertEqual(cam.params("clip_area_end"), [
             dict(layers_mode="layer_name", layer=name, area="lyr_profile", area_type="rectangle",
-                 inout="outside", contour_cut="no", margin=0) for name in ("42", "42_2")])
+                 inout="outside", contour_cut="no", margin=0) for name in ("42", "42_2", "42_3", "42_4")])
         operations = [cmd for cmd, _ in cam.calls]
         self.assertLess(operations.index("clip_area_end"), operations.index("sel_transform"))
-        # 底层组即使 side=none 也默认按 request.mirror_mode 镜像一次；顶层组不镜像。
         mirror_ops = [p for p in cam.params("sel_transform") if p["oper"] == "mirror"]
-        self.assertEqual(len(mirror_ops), 1)
-        # 画布内包含四层全部图元 + 两份外形线。
-        self.assertEqual(len(cam.contents["edit-smt"]), 6)
-        # 参考框使用贴片图左半净空区计算缩放。
-        expected_scale = round(compute_frame_placement((-10, 5, 590, 405), variant="smt").scale, 6)
-        self.assertEqual(result.frame_scale, expected_scale)
+        self.assertEqual(len(mirror_ops), 2)
+        self.assertEqual({(p["x_anchor"], p["y_anchor"]) for p in mirror_ops}, {(40, 25)})
+        silk, paste = cam.contents["edit-smt-silk"], cam.contents["edit-smt-paste"]
+        self.assertEqual((len(silk), len(paste)), (4, 4))
+        self.assertTrue(any("2 2" in r for r in silk) and any("4 4" in r for r in silk))
+        self.assertTrue(any("1 1" in r for r in paste) and any("3 3" in r for r in paste))
+        self.assertFalse(any("1 1" in r or "3 3" in r for r in silk))
+        self.assertFalse(any("2 2" in r or "4 4" in r for r in paste))
+        self.assertEqual(result.frame_scale, round(compute_frame_placement((-10, 5, 590, 405), variant="smt").scale, 6))
 
     def test_skips_missing_layers_and_errors_when_all_four_missing_or_invalid(self):
-        # 缺两层：仅存在 gw-gtp 与 gw-gbo，大小写不敏感匹配并跳过缺失层。
         cam = _smt_cam(("gw-gtp", "gw-gbo"))
-        cam.cells = [bounds(100, 40), bounds(100, 40)]
+        cam.cells = [bounds(100, 40)] * 4
         service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         res = service.run(MakeDwgRequest(
             "2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
             add_frame=False, frame_variant="smt",
         ))
         self.assertTrue(res.ok, res.message)
-        self.assertEqual(res.output_layer, "edit-smt")
+        self.assertEqual(res.output_layer, "edit-smt-silk")
+        self.assertEqual(res.output_layers, ("edit-smt-silk", "edit-smt-paste"))
         self.assertEqual(res.processed_layers, ("gw-gtp", "gw-gbo"))
-
-        # 四层全缺：明确报错，不创建任何临时层或画布。
         empty_cam = _smt_cam(("gtl", "gbl"))
         empty_svc = MakeDwgService(empty_cam, "2s43600a0", "edit", 42, frame_variant="smt")
-        failed = empty_svc.run(MakeDwgRequest(
-            "2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
-            add_frame=False, frame_variant="smt",
-        ))
+        failed = empty_svc.run(MakeDwgRequest("2s43600a0", "edit", ("GW-GTP", "GW-GTO", "GW-GBP", "GW-GBO"),
+                                              add_frame=False, frame_variant="smt"))
         self.assertFalse(failed.ok)
         self.assertIn("缺少贴片图固定源层", failed.message)
-        self.assertNotIn("edit-smt", empty_cam.special_layers)
-
-        # 传入非固定四层：明确拒绝。
-        bad = empty_svc.run(MakeDwgRequest(
-            "2s43600a0", "edit", ("gtl",), add_frame=False, frame_variant="smt",
-        ))
+        self.assertNotIn("edit-smt-silk", empty_cam.special_layers)
+        bad = empty_svc.run(MakeDwgRequest("2s43600a0", "edit", ("gtl",), add_frame=False, frame_variant="smt"))
         self.assertFalse(bad.ok)
         self.assertIn("固定源层", bad.message)
 
     def test_clip_failure_preserves_previous_smt_canvas(self):
         cam = _smt_cam()
-        cam.special_layers.add("edit-smt")
-        previous = ["#L 1 2 3 4 r10 P 0"]
-        cam.contents["edit-smt"] = previous.copy()
-        cam.errors["clip_area_end", "42"] = ("13", "clip failed")
+        cam.special_layers.update({"edit-smt-silk", "edit-smt-paste"})
+        previous_silk, previous_paste = ["#L 1 2 3 4 r10 P 0"], ["#L 5 6 7 8 r10 P 0"]
+        cam.contents["edit-smt-silk"] = previous_silk.copy()
+        cam.contents["edit-smt-paste"] = previous_paste.copy()
+        cam.cells = [bounds(100, 40)] * 4
+        cam.errors["clip_area_end", "42_2"] = ("13", "clip failed")
         service = MakeDwgService(cam, "JobX", "edit", 42, frame_variant="smt")
         result = service.run(MakeDwgRequest("JobX", "edit", ("gw-gtp",), False, frame_variant="smt"))
         self.assertFalse(result.ok)
         self.assertIn("clip failed", result.message)
         self.assertFalse(cam.params("sel_delete"))
-        self.assertEqual(cam.contents["edit-smt"], previous)
+        self.assertEqual(cam.contents["edit-smt-silk"], previous_silk)
+        self.assertEqual(cam.contents["edit-smt-paste"], previous_paste)
 
     def test_preview_layout_merges_groups_and_uses_smt_left_half_frame(self):
         cam = _smt_cam(("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"))
@@ -185,7 +176,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         cam.special_layers.update({"edit-dwg", "edit-dwg-frame"})
         cam.contents["edit-dwg"] = ["#L 1 1 9 9 r10 P 0"]
         cam.contents["edit-dwg-frame"] = ["#L 0 0 10 0 r10 P 0"]
-        cam.cells = [bounds(100, 40), bounds(100, 40)]
+        cam.cells = [bounds(100, 40)] * 4
 
         service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         gen = service.run(MakeDwgRequest(
@@ -193,58 +184,60 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
             add_frame=True, frame_variant="smt",
         ))
         self.assertTrue(gen.ok, gen.message)
-
-        cam.export_names = ("edit-smt.dxf",)
-        cam.export_data = {"edit-smt.dxf": genesis_dxf()}
+        self.assertEqual(gen.created_layers, ("edit-smt-silk", "edit-smt-paste", "edit-smt-frame"))
+        cam.export_names = ("edit-smt-silk.dxf",)
+        cam.export_data = {"edit-smt-silk.dxf": genesis_dxf(layers=("edit-smt-silk", "edit-smt-paste"))}
+        cam.calls.clear()
         target = self.scratch / "2S43600A0"
         exp = service.export_dwg(MakeDwgExportRequest(
-            job="2s43600a0", step="edit", output_layer="edit-smt", output_dir=str(target),
+            job="2s43600a0", step="edit", output_layer="edit-smt-silk",
+            output_layers=("edit-smt-silk", "edit-smt-paste"), output_dir=str(target),
             auto_sort=True, add_frame=True, frame_config=MakeDwgFrameConfig(drawer="王工", revision="A2"),
             cleanup_after_export=True, canvas_digest=gen.canvas_digest, frame_digest=gen.frame_digest,
             frame_variant="smt", created_layers=gen.created_layers,
         ))
-        self.assertTrue(exp.ok, exp.message)
-        self.assertTrue(exp.cleaned)
+        self.assertTrue(exp.ok and exp.cleaned, exp.message)
         expected_file = target / "A0" / "SMT" / "2S43600A0-贴片图.dxf"
         self.assertEqual(exp.exported_file, expected_file.as_posix())
         self.assertEqual(exp.output_dir, expected_file.parent.as_posix())
-        self.assertTrue(expected_file.is_file())
-        self.assertFalse((target / "A0" / "DWG").exists())
-
-        self.assertEqual(exp.deleted_layers, ("edit-smt-frame", "edit-smt"))
-        self.assertNotIn("edit-smt", cam.special_layers)
-        self.assertNotIn("edit-smt-frame", cam.special_layers)
+        self.assertTrue(expected_file.is_file() and not (target / "A0" / "DWG").exists())
+        self.assertEqual([p["layer"] for p in cam.params("output_layer_set")],
+                         ["edit-smt-silk", "edit-smt-paste"])
+        self.assertEqual(cam.params("output")[0]["output_files"], "single")
+        self.assertEqual(exp.deleted_layers, ("edit-smt-frame", "edit-smt-silk", "edit-smt-paste"))
+        for removed in exp.deleted_layers:
+            self.assertNotIn(removed, cam.special_layers)
         self.assertEqual(cam.contents["edit-dwg"], ["#L 1 1 9 9 r10 P 0"])
         self.assertEqual(cam.contents["edit-dwg-frame"], ["#L 0 0 10 0 r10 P 0"])
 
-        # 核验原生 AC1015 贴片图框内容与结构完整性。
         raw = expected_file.read_bytes()
-        self.assertTrue(raw.isascii())
-        self.assertTrue(inspect_makedwg_dxf(raw).eof)
+        self.assertTrue(raw.isascii() and inspect_makedwg_dxf(raw).eof)
         pairs = _pairs(raw)
         layers = {dict(rec)[2] for rec in _table(pairs, "LAYER")[1:]}
-        self.assertIn("XYTD_FRAME_NOTE", layers)
+        self.assertTrue({"XYTD_FRAME_NOTE", "edit-smt-silk", "edit-smt-paste"} <= layers)
         texts = {dict(rec)[1] for rec in _records(_section(pairs, "ENTITIES")) if rec[0] == (0, "TEXT")}
         for label in ("2S43600A0-贴片图", "贴片图", "焊盘上锡", "连接器、IC客供", "注意事项：测试点不上锡"):
             self.assertIn(encode_dxf_unicode(label), texts)
         self.assertNotIn(encode_dxf_unicode("单体图"), texts)
 
-        # 关闭自动分拣时落到所选目录，同样命名为 <JOB>-贴片图.dxf。
-        cam.special_layers.add("edit-smt")
-        cam.contents["edit-smt"] = ["#L 0 0 50 0 r10 P 0"]
+        cam.special_layers.update({"edit-smt-silk", "edit-smt-paste"})
+        cam.contents["edit-smt-silk"] = ["#L 0 0 50 0 r10 P 0"]
+        cam.contents["edit-smt-paste"] = ["#L 5 5 55 5 r10 P 0"]
+        cam.export_names = ("edit-smt-silk.dxf",)
+        cam.export_data = {"edit-smt-silk.dxf": genesis_dxf(layers=("edit-smt-silk", "edit-smt-paste"))}
         direct = self.scratch / "direct_out"
         exp_direct = service.export_dwg(MakeDwgExportRequest(
-            job="2s43600a0", step="edit", output_layer="edit-smt", output_dir=str(direct),
+            job="2s43600a0", step="edit", output_layer="edit-smt-silk",
+            output_layers=("edit-smt-silk", "edit-smt-paste"), output_dir=str(direct),
             auto_sort=False, add_frame=False, frame_variant="smt",
         ))
-        self.assertTrue(exp_direct.ok, exp_direct.message)
+        self.assertTrue(exp_direct.ok and (direct / "2S43600A0-贴片图.dxf").is_file(), exp_direct.message)
         self.assertEqual(exp_direct.exported_file, (direct / "2S43600A0-贴片图.dxf").as_posix())
-        self.assertTrue((direct / "2S43600A0-贴片图.dxf").is_file())
 
     def test_bom_preview_run_and_export_match_without_touching_dwg(self):
         cam = _smt_cam()
         cam.outline = bounds(180, 40)
-        cam.cells = [bounds(180, 40), bounds(180, 40)]
+        cam.cells = [bounds(180, 40)] * 4
         cam.output = None  # 由实际移入画布的两组图元确定边界。
         svc = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         bom = SmtBom((("位号", "规格"), ("C1", "10V"), ("", "替代料"), ("备注 全检", "")),
@@ -261,19 +254,21 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         result = svc.run(req)
         self.assertTrue(result.ok, result.message)
         self.assertEqual(preview.frame_scale, result.frame_scale)
-        self.assertEqual(len(cam.moved_cells), 2)
+        self.assertEqual(len(cam.moved_cells), 4)
+        for silk_rect, paste_rect in zip(cam.moved_cells[::2], cam.moved_cells[1::2]):
+            self.assertEqual(silk_rect, paste_rect)
         left = min(rect[0] for rect in cam.moved_cells)
         top = max(rect[3] for rect in cam.moved_cells)
-        for cell, (x0, y0, x1, y1) in zip(preview.cells, cam.moved_cells):
+        for cell, (x0, y0, x1, y1) in zip(preview.cells, cam.moved_cells[::2]):
             self.assertAlmostEqual(x0 - left, cell.x)
             self.assertAlmostEqual(top - y1, cell.y)
             self.assertAlmostEqual(x1 - x0, 180)
             self.assertAlmostEqual(y1 - y0, 40)
-        cam.export_names = ("edit-smt.dxf",)
-        cam.export_data = {"edit-smt.dxf": genesis_dxf()}
+        cam.export_names = ("edit-smt-silk.dxf",)
+        cam.export_data = {"edit-smt-silk.dxf": genesis_dxf(layers=("edit-smt-silk", "edit-smt-paste"))}
         exp = svc.export_dwg(MakeDwgExportRequest(
-            req.job, req.step, result.output_layer, str(self.scratch / "out"), auto_sort=False,
-            add_frame=True, frame_variant="smt", bom=bom,
+            req.job, req.step, result.output_layers[0], str(self.scratch / "out"), auto_sort=False,
+            add_frame=True, frame_variant="smt", bom=bom, output_layers=result.output_layers,
         ))
         self.assertTrue(exp.ok, exp.message)
         raw = Path(exp.exported_file).read_bytes()
@@ -302,17 +297,22 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertTrue(all(float(rec[41]) == 1.0 for rec in right_notes))
         self.assertEqual(sum(rec.get(8) == "XYTD_BOM_LINE" for rec in entities), 14)
         layers = _table(pairs, "LAYER")
-        self.assertEqual(int(dict(layers[0])[70]), len(layers)-1)
+        layer_names = {dict(rec)[2] for rec in layers[1:]}
+        self.assertTrue({"edit-smt-silk", "edit-smt-paste"} <= layer_names)
+        self.assertEqual(int(dict(layers[0])[70]), len(layers) - 1)
 
     def test_load_context_resumes_smt_canvas_without_gko(self):
         cam = _smt_cam(("gw-gtp",))
-        cam.special_layers = {"edit-smt"}
+        cam.special_layers = {"edit-smt-silk", "edit-smt-paste"}
         service = MakeDwgService(cam, "2s43600a0", "edit", 42, frame_variant="smt")
         ctx = service.load_context(resume_keys=(("2s43600a0", "edit"),))
         self.assertEqual((ctx.job, ctx.step), ("2s43600a0", "edit"))
 
         with self.assertRaisesRegex(RuntimeError, "贴片图"):
             service.load_context()
+        cam.special_layers = {"edit-smt-silk"}
+        with self.assertRaisesRegex(RuntimeError, "贴片图"):
+            service.load_context(resume_keys=(("2s43600a0", "edit"),))
 
     def test_tool_spec_binds_makedwg_service_with_smt_variant(self):
         spec = TOOL_SPECS["makedwg_smt"]
@@ -363,7 +363,7 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         dlg = self._track(MakeDwgSmtWindow(_CaptureSmt(frame_variant="smt")))
         self.assertIn(APP_TITLE_MAKEDWG_SMT, dlg.windowTitle())
         self.assertIn(module_version("makedwg_smt"), dlg.windowTitle())
-        self.assertEqual(dlg._header_subtitle_label.text(), "输出 edit-smt")
+        self.assertEqual(dlg._header_subtitle_label.text(), "输出 edit-smt-silk / edit-smt-paste")
         self.assertEqual([layer.name for layer in dlg._visible_layers()], ["gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"])
         self.assertEqual(dlg.layer_list.count(), 4)
         self.assertEqual(dlg.btn_ok.text(), "生成贴片图")
@@ -373,7 +373,10 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(len(captured_run), 1)
         self.assertEqual(captured_run[0].frame_variant, "smt")
-        self.assertEqual(dlg._generated_layer, "edit-smt")
+        self.assertEqual(dlg._generated_layer, "edit-smt-silk")
+        self.assertEqual(dlg._generated_layers, ("edit-smt-silk", "edit-smt-paste"))
+        self.assertEqual(dlg.export_layer_badge.text(), "edit-smt-silk / paste")
+        self.assertEqual(dlg.export_layer_badge.toolTip(), "edit-smt-silk / edit-smt-paste")
 
         # 窗高收敛至约 560px 且移除底部冗余 warning_banner
         self.assertFalse(hasattr(dlg, "warning_banner"))
@@ -397,9 +400,11 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(len(captured_export), 1)
         self.assertEqual(captured_export[0].frame_variant, "smt")
-        self.assertEqual(captured_export[0].output_layer, "edit-smt")
+        self.assertEqual(captured_export[0].output_layer, "edit-smt-silk")
+        self.assertEqual(captured_export[0].output_layers, ("edit-smt-silk", "edit-smt-paste"))
         self.assertTrue(captured_export[0].cleanup_after_export)
-        self.assertEqual(captured_export[0].created_layers, ("edit-smt", "edit-smt-frame"))
+        self.assertEqual(captured_export[0].created_layers,
+                         ("edit-smt-silk", "edit-smt-paste", "edit-smt-frame"))
         self.assertTrue(dlg.export_panel.isHidden())
 
         # 双主题切换不抛异常

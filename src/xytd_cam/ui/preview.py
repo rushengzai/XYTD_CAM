@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from xytd_cam.core.makedwg_layout import smt_output_layers
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
 from xytd_cam.modules.gold_area import format_area_pair
@@ -256,14 +257,16 @@ class _PreviewMockService:
 
     def run(self, request: MakeDwgRequest) -> MakeDwgResult:
         variant = getattr(request, "frame_variant", self._frame_variant)
-        output_layer = f"{request.step}-smt" if variant == "smt" else f"{request.step}-dwg"
+        layers = smt_output_layers(request.step) if variant == "smt" else (f"{request.step}-dwg",)
         self._step = request.step
-        targets = (output_layer, output_layer + "-frame") if request.add_frame else (output_layer,)
+        frame = f"{request.step}-smt-frame" if variant == "smt" else f"{request.step}-dwg-frame"
+        targets = (*layers, frame) if request.add_frame else layers
         created = tuple(name for name in targets if name not in self._outputs)
         self._outputs.update(targets)
         return MakeDwgResult(
             ok=True,
-            output_layer=output_layer,
+            output_layer=layers[0],
+            output_layers=layers,
             processed_layers=request.selected_layers,
             message="预览生成完成",
             frame_applied=bool(request.add_frame),

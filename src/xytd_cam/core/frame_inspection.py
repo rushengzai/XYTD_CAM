@@ -60,6 +60,7 @@ class _TableIndex:
 class _DxfIndex:
     header: dict[bytes, _Tag] = field(default_factory=dict)
     tables: dict[bytes, _TableIndex] = field(default_factory=dict)
+    entity_layers: set[bytes] = field(default_factory=set)
     max_handle: int = 0
     header_end: Optional[int] = None
     entities_end: Optional[int] = None
@@ -165,6 +166,10 @@ def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
         if index.eof or not kind:
             raise ValueError("DXF 存在多余或空白记录。")
         if section == b"ENTITIES":
+            if kind not in (b"ENDSEC", b"SEQEND"):
+                layer_name = _tag_value(fields, 8).upper()
+                if layer_name:
+                    index.entity_layers.add(layer_name)
             if sequence is not None:
                 if kind == b"SEQEND":
                     if sequence == b"VERTEX" and sequence_size < 2:
@@ -248,3 +253,24 @@ def inspect_makedwg_dxf(data: bytes) -> _DxfIndex:
     if index.first_entity_owner is None:
         raise ValueError("单体图 DXF 不含图元。")
     return index
+
+
+def validate_smt_dxf_layers(index: _DxfIndex, layers: Sequence[str]) -> None:
+    """校验贴片图单文件 DXF 同时在 LAYER 表声明各工艺层且 ENTITIES 含对应实体。"""
+    table = index.tables.get(b"LAYER")
+    declared = table.names if table is not None else set()
+    missing_layers = []
+    empty_layers = []
+    for name in layers:
+        try:
+            key = name.upper().encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise RuntimeError(f"贴片图图层名包含非 ASCII 字符，无法校验 DXF 图层属性：{name}") from exc
+        if key not in declared:
+            missing_layers.append(name)
+        elif key not in index.entity_layers:
+            empty_layers.append(name)
+    if missing_layers:
+        raise RuntimeError("贴片图 DXF 缺少独立图层属性：" + "、".join(missing_layers))
+    if empty_layers:
+        raise RuntimeError("贴片图 DXF 独立图层缺少实体图元：" + "、".join(empty_layers))

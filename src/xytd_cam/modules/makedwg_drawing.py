@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import replace
-from typing import List, Mapping, Tuple
+from typing import Dict, List, Mapping, Sequence, Tuple
 from xytd_cam.core.genesis_client import GenesisCommunicationError, Info
 from xytd_cam.core.makedwg_frame import layout_aspect
 from xytd_cam.core.makedwg_layout import (
-    _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored, SMT_FIXED_LAYERS,
+    _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored,
+    SMT_FIXED_LAYERS, SMT_PROCESS_KEYS, smt_cell_groups, smt_output_layers, smt_process_members,
 )
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest
+
+_SMT_DRAFT_SUFFIXES = {"silk": "new", "paste": "pnew"}
 
 
 GKO_SYMBOL = "r10"
@@ -126,9 +130,111 @@ def _resolve_smt_selection(selected: Tuple[str, ...], layers: Mapping[str, Layer
     return resolved
 
 
+def _allocate_temp_layers(
+    pid: int, variant: str, unit_names: Tuple[str, ...], selected_names: Tuple[str, ...],
+    targets: Tuple[str, ...], occupied: set,
+):
+    """为单轮排版分配与矩阵无冲突的独立临时层集合，显式按工艺键映射草稿层。"""
+    prefix = str(pid)
+    per_unit = len(SMT_PROCESS_KEYS) if variant == "smt" else 1
+    selected_keys = {name.casefold() for name in selected_names}
+    target_keys = {name.casefold() for name in targets}
+    for _ in range(8):
+        outline, frame_layer, neg_ref = prefix + "gko", prefix + "frm", prefix + "neg"
+        temp_names = [prefix] + [f"{prefix}_{i}" for i in range(2, len(unit_names) * per_unit + 1)]
+        cell_layers = {
+            name: tuple(temp_names[index * per_unit:(index + 1) * per_unit])
+            for index, name in enumerate(unit_names)
+        }
+        if variant == "smt":
+            drafts: Dict[str, str] = {
+                key: prefix + _SMT_DRAFT_SUFFIXES.get(key, f"_{key}_new")
+                for key in SMT_PROCESS_KEYS
+            }
+        else:
+            drafts = {"": prefix + "new"}
+        frame_prefix = frame_layer.casefold() + "."
+        reserved = {name.casefold() for name in (outline, frame_layer, neg_ref, *temp_names, *drafts.values(), prefix + "ref")}
+        reserved.update(name for name in occupied if name.startswith(frame_prefix))
+        if reserved.union(target_keys).intersection(selected_keys):
+            return None
+        if not reserved.intersection(occupied):
+            return outline, frame_layer, neg_ref, cell_layers, drafts, prefix + "ref"
+        prefix = "xytd_" + os.urandom(4).hex()
+    raise RuntimeError("无法分配独立临时层。")
+
+
+def _resolve_export_layers(
+    variant: str, step: str, primary: str, supplied_layers: Sequence[str], available: Sequence[str],
+) -> Tuple[str, ...]:
+    """校验导出请求层列表并按矩阵实际层名还原，贴片图按丝印/锡膏固定顺序返回。"""
+    if variant != "smt":
+        if primary not in set(available):
+            raise KeyError(primary)
+        return (primary,)
+    expected = smt_output_layers(step)
+    supplied = tuple(dict.fromkeys(
+        name.strip() for name in (supplied_layers or ()) if name and name.strip()
+    )) or (primary,)
+    allowed = {name.casefold() for name in expected}
+    if (len(supplied) != len(expected) or {name.casefold() for name in supplied} != allowed
+            or primary.casefold() not in allowed):
+        raise ValueError("贴片图导出需要同时包含丝印层与锡膏层，请重新生成。")
+    available_by_key = {name.casefold(): name for name in available}
+    resolved = []
+    for expected_name in expected:
+        actual = available_by_key.get(expected_name.casefold())
+        if actual is None:
+            raise KeyError(expected_name)
+        resolved.append(actual)
+    return tuple(resolved)
+
+
+def _resolve_run_layers(client, request: MakeDwgRequest, variant: str):
+    """解析 run() 阶段的矩阵源层与排版单元；缺层时返回错误消息。"""
+    if variant == "smt":
+        raw_layers = {layer.name: layer for layer in client.list_layers(request.job, strict_metadata=True)}
+        if "gko" not in raw_layers:
+            return None, f"Step {request.step} 缺少图层：gko"
+        selected_names = _resolve_smt_selection(tuple(dict.fromkeys(request.selected_layers)), raw_layers, request.step)
+        for name in selected_names:
+            if not raw_layers[name].layer_type:
+                raise RuntimeError(f"矩阵图层 {name} 的 layer_type 为空，请刷新后重试。")
+        unit_defs = smt_cell_groups(selected_names)
+        return (selected_names, raw_layers, unit_defs, (), tuple(rep for rep, _ in unit_defs)), ""
+    selected_names = tuple(dict.fromkeys(request.selected_layers))
+    layers = _drawing_layers(client, request.job, selected_names)
+    missing = [name for name in ("gko", *selected_names) if name not in layers]
+    if missing:
+        return None, f"Step {request.step} 缺少图层：{', '.join(missing)}"
+    from xytd_cam.core.makedwg_rules import resolve_units
+    drawing = resolve_units([layers[n] for n in selected_names], request.rules, request.overrides) if request.rules is not None else ()
+    unit_names = tuple(u.members[0] for u in drawing) if drawing else selected_names
+    return (selected_names, layers, (), drawing, unit_names), ""
+
+
+def _pick_exported_dxf(variant: str, layers: Tuple[str, ...], title: str, verified_files) -> str:
+    """定位本次 Genesis 导出的 DXF 文件名。"""
+    if variant == "smt":
+        return verified_files()[0]
+    changed = verified_files(single=False)
+    expected_name = f"{layers[0]}.dxf".lower()
+    found = next((name for name in changed if name.lower() == expected_name), None)
+    if found is not None:
+        return found
+    if len(changed) != 1:
+        raise RuntimeError(f"无法唯一定位本次导出的{title} DXF 文件。")
+    return changed[0]
+
+
 class _MakedwgDrawing:
     def _bounds(self, base: str, layer: str) -> tuple[float, float, float, float]:
         return _limits(self._client.do_info(f"-t layer -e {base}/{layer} -d LIMITS", units="mm"))
+
+    def _layers_bounds(self, base: str, layers: Tuple[str, ...]) -> tuple[float, float, float, float]:
+        boxes = [self._bounds(base, layer) for layer in layers]
+        return (min(box[0] for box in boxes), max(box[1] for box in boxes),
+                min(box[2] for box in boxes), max(box[3] for box in boxes))
 
     def _move(self, output: str, dx: float, dy: float) -> None:
         self._client.checked_com(
@@ -218,7 +324,8 @@ class _MakedwgDrawing:
         if cleanup_errors:
             raise RuntimeError("负片参考层清理失败")
 
-    def _layout(self, request: MakeDwgRequest, output: str, cell_layers: Mapping[str, str],
+    def _layout(self, request: MakeDwgRequest, drafts: Mapping[str, str],
+                cell_layers: Mapping[str, Tuple[str, ...]],
                 outline: str, layers: Mapping[str, LayerMeta],
                 cleanup_errors: List[str], created: List[str], has_profile: bool, options,
                 *, variant: str = "dwg", neg_ref: str = "",
@@ -272,68 +379,87 @@ class _MakedwgDrawing:
             units = [(layer, (layer,)) for _, _, members in groups for layer in members]
         cells = {}
         sizes = {}
+        unit_temps = {}
         for layer_meta, members in units:
             name = layer_meta.name
-            tmp = cell_layers[name]
-            self._publisher.verify_editor(request)
-            self._publisher.create(tmp)
-            created.append(tmp)
-            masks = [m for m in members if m.layer_type == "solder_mask"]
-            has_solder_mask = bool(masks)
-            if drawing and masks and len(masks) != len(members):
-                # 同一辅料组可能混有阻焊和普通面。仅轮廓化阻焊副本，避免改变其它辅料的填充。
-                for member in masks:
-                    self._publisher.copy(member.name, tmp, request)
-                com("clear_layers")
-                if neg_ref:
-                    self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
-                with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
-                    self._select_temporary(request, tmp)
-                    com("sel_surf2outline", width=0)
-                if cleanup_errors:
-                    raise RuntimeError("辅料阻焊轮廓化收尾失败")
-                members = tuple(m for m in members if m.layer_type != "solder_mask")
-                has_solder_mask = False
-            for member in members:
-                self._publisher.copy(member.name, tmp, request)
-            com("clear_layers")
-            if neg_ref:
-                self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
-            if clip or has_solder_mask:
-                with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
-                    if has_solder_mask:
-                        self._select_temporary(request, tmp)
-                        com("sel_surf2outline", width=0)
-                    if clip:
-                        self._select_temporary(request, tmp)
-                        com("lyr_profile_copy", apply_to="layers", layers=tmp, from_layer=outline)
-                        com("clip_area_end", layers_mode="layer_name", layer=tmp, area="lyr_profile",
-                            area_type="rectangle", inout="outside", contour_cut="no", margin=0)
-                if cleanup_errors:
-                    raise RuntimeError("临时层隔离收尾失败")
-            # 单元内容处理完后叠加完整外形，一起镜像、旋转。
-            self._publisher.copy(outline, tmp, request)
             if drawing:
                 mirrored = mirrored_by_rep[name]
             else:
                 mirrored = is_smt_group_mirrored(members) if variant == "smt" else (layer_meta.side == "bottom")
-            if mirrored or angle:
-                with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
-                    if mirrored:
+            if variant == "smt":
+                # 同一单元的丝印与锡膏共享镜像、旋转与平移位移，叠放在同一位置但分属两层。
+                process_groups = tuple(
+                    (key, proc_members, tmp)
+                    for (key, proc_members), tmp in zip(smt_process_members(members), cell_layers[name])
+                )
+            else:
+                process_groups = (("", members, cell_layers[name][0]),)
+            temp_bounds = []
+            temps = []
+            for proc_key, proc_members, tmp in process_groups:
+                self._publisher.verify_editor(request)
+                self._publisher.create(tmp)
+                created.append(tmp)
+                masks = [m for m in proc_members if m.layer_type == "solder_mask"]
+                has_solder_mask = bool(masks)
+                if drawing and masks and len(masks) != len(proc_members):
+                    # 同一辅料组可能混有阻焊和普通面。仅轮廓化阻焊副本，避免改变其它辅料的填充。
+                    for member in masks:
+                        self._publisher.copy(member.name, tmp, request)
+                    com("clear_layers")
+                    if neg_ref:
+                        self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
+                    with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
                         self._select_temporary(request, tmp)
-                        com("sel_transform", x_offset=0, mode="anchor", angle=0, x_scale=1,
-                            y_offset=0, y_scale=1, x_anchor=cx, oper=request.mirror_mode, duplicate="no", y_anchor=cy)
-                    if angle:
-                        self._select_temporary(request, tmp)
-                        com("sel_transform", x_offset=0, mode="anchor", angle=angle, x_scale=1,
-                            y_offset=0, y_scale=1, x_anchor=cx, oper="rotate", duplicate="no", y_anchor=cy)
-            left, right, bottom, top = self._bounds(base, tmp)
-            if right <= left or top <= bottom:
-                raise RuntimeError(f"{name} 排版单元边界无效。")
+                        com("sel_surf2outline", width=0)
+                    if cleanup_errors:
+                        raise RuntimeError("辅料阻焊轮廓化收尾失败")
+                    proc_members = tuple(m for m in proc_members if m.layer_type != "solder_mask")
+                    has_solder_mask = False
+                for member in proc_members:
+                    self._publisher.copy(member.name, tmp, request)
+                com("clear_layers")
+                if neg_ref and proc_members:
+                    self._flatten_negative_features(request, tmp, neg_ref, cleanup_errors, created)
+                if has_solder_mask or (clip and proc_members):
+                    with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
+                        if has_solder_mask:
+                            self._select_temporary(request, tmp)
+                            com("sel_surf2outline", width=0)
+                        if clip and proc_members:
+                            self._select_temporary(request, tmp)
+                            com("lyr_profile_copy", apply_to="layers", layers=tmp, from_layer=outline)
+                            com("clip_area_end", layers_mode="layer_name", layer=tmp, area="lyr_profile",
+                                area_type="rectangle", inout="outside", contour_cut="no", margin=0)
+                    if cleanup_errors:
+                        raise RuntimeError("临时层隔离收尾失败")
+                # 单元内容处理完后叠加完整外形，一起镜像、旋转。
+                self._publisher.copy(outline, tmp, request)
+                if mirrored or angle:
+                    with client.isolated_layer_scope(tmp, restore_state=False, errors=cleanup_errors):
+                        if mirrored:
+                            self._select_temporary(request, tmp)
+                            com("sel_transform", x_offset=0, mode="anchor", angle=0, x_scale=1,
+                                y_offset=0, y_scale=1, x_anchor=cx, oper=request.mirror_mode, duplicate="no",
+                                y_anchor=cy)
+                        if angle:
+                            self._select_temporary(request, tmp)
+                            com("sel_transform", x_offset=0, mode="anchor", angle=angle, x_scale=1,
+                                y_offset=0, y_scale=1, x_anchor=cx, oper="rotate", duplicate="no", y_anchor=cy)
+                    if cleanup_errors:
+                        raise RuntimeError("临时层隔离收尾失败")
+                left, right, bottom, top = self._bounds(base, tmp)
+                if right <= left or top <= bottom:
+                    raise RuntimeError(f"{name} 排版单元边界无效。")
+                temp_bounds.append((left, top, right, bottom))
+                temps.append((proc_key, tmp))
+            left = min(box[0] for box in temp_bounds)
+            top = max(box[1] for box in temp_bounds)
+            right = max(box[2] for box in temp_bounds)
+            bottom = min(box[3] for box in temp_bounds)
             cells[name] = (left, top)
             sizes[name] = (right - left, top - bottom)
-            if cleanup_errors:
-                raise RuntimeError("临时层隔离收尾失败")
+            unit_temps[name] = tuple(temps)
         gaps = dict(col_gap_mm=col_gap, row_gap_mm=row_gap, max_cols=cols)
         labels = ()
         if drawing:
@@ -348,13 +474,15 @@ class _MakedwgDrawing:
         labels = tuple(replace(label, x=anchor_x + label.x, y=anchor_y + label.y) for label in labels)
         for layer, x, y in plan:
             left, top = cells[layer.name]
-            with client.isolated_layer_scope(
-                cell_layers[layer.name], clear_selection=True, restore_state=False, errors=cleanup_errors,
-            ):
-                self._select_temporary(request, cell_layers[layer.name])
-                self._move(output, anchor_x + x - left, anchor_y + y - top)
-            if cleanup_errors:
-                raise RuntimeError("临时层隔离收尾失败")
+            move_dx, move_dy = anchor_x + x - left, anchor_y + y - top
+            for proc_key, tmp in unit_temps[layer.name]:
+                with client.isolated_layer_scope(
+                    tmp, clear_selection=True, restore_state=False, errors=cleanup_errors,
+                ):
+                    self._select_temporary(request, tmp)
+                    self._move(drafts[proc_key], move_dx, move_dy)
+                if cleanup_errors:
+                    raise RuntimeError("临时层隔离收尾失败")
         if variant == "smt" or drawing:
             member_map = {rep.name: tuple(m.name for m in members) for rep, members in units}
             processed = tuple(member for layer, _, _ in plan for member in member_map[layer.name])

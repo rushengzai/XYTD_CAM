@@ -76,7 +76,8 @@ class RpcCodecTests(unittest.TestCase):
             dto.MakeDwgContext(job, step, (layer,), (step,)),
             dto.MakeDwgFrameConfig(drawer="王工程师"),
             dto.MakeDwgRequest(job, step, ("ct",)),
-            dto.MakeDwgResult(True, "pnl-dwg", ("ct",), frame_applied=True, frame_scale=0.234567),
+            dto.MakeDwgResult(True, "pnl-dwg", ("ct",), frame_applied=True, frame_scale=0.234567,
+                              output_layers=("pnl-smt-silk", "pnl-smt-paste")),
             preview_cell,
             dto.MakeDwgLayoutPreview(True, (preview_cell,), 100.0, 55.0, 80.0, 40.0, 90, 1, 1, "预览完成",
                                      frame_applied=True, frame_scale=0.4567, frame_outer_width=542.7,
@@ -208,7 +209,8 @@ class RpcCodecTests(unittest.TestCase):
             ("makedwg_smt", "run", (smt_req,), {}),
         )
         smt_export = dto.MakeDwgExportRequest(
-            "2s43600a0", "edit", "edit-smt", "D:/out", add_frame=True, frame_variant="smt",
+            "2s43600a0", "edit", "edit-smt-silk", "D:/out", add_frame=True, frame_variant="smt",
+            output_layers=("edit-smt-silk", "edit-smt-paste"),
         )
         self.assertEqual(
             decode_request(encode_request("makedwg_smt", "export_dwg", (smt_export,))),
@@ -216,7 +218,9 @@ class RpcCodecTests(unittest.TestCase):
         )
         legacy_export = encode_value(smt_export)
         del legacy_export["fields"]["frame_variant"]
+        del legacy_export["fields"]["output_layers"]
         self.assertEqual(decode_value(legacy_export).frame_variant, "dwg")
+        self.assertEqual(decode_value(legacy_export).output_layers, ())
 
     def test_request_envelope_and_nested_containers_preserve_exact_types(self):
         values = (None, True, False, 1, 0, 2.5, ["文字", (False, 0)], {"k": (1, True)})
