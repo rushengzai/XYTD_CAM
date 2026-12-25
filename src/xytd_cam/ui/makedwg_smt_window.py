@@ -42,7 +42,7 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         super().__init__(service, context, parent, progress=progress)
 
     def _window_size_spec(self) -> Tuple[int, int, int, int]:
-        return (620, 560, 540, 500)
+        return (640, 640, 560, 560)
 
     def _tool_id(self) -> str:
         return "makedwg_smt"
@@ -202,6 +202,7 @@ class MakeDwgSmtWindow(MakeDwgWindow):
             self._bom_detail_reveal.sync_height()
         else:
             self._bom_detail_reveal.set_revealed(has_detail)
+        self._sync_content_height()
 
     def _reserve_bom(self, index):
         pct = self.reserve.itemData(index)

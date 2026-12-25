@@ -103,6 +103,7 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         self.bind_standard_shortcuts(on_confirm=self._on_primary_action, on_cancel=self._on_cancel)
         width, height, min_w, min_h = self._window_size_spec()
         self.finalize_window(width, height, min_w=min_w, min_h=min_h)
+        self._fit_dynamic_content(self.validation_banner)
 
     def _window_size_spec(self) -> Tuple[int, int, int, int]:
         return (640, 700, 540, 600)

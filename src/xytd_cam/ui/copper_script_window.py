@@ -74,13 +74,13 @@ class CopperScriptWindow(_SelectionBarMixin, _CopperScriptLayout, LayerSelection
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
         if self.partial_select_button is not None:
             self.partial_select_button.clicked.connect(self._on_partial_select)
+        self._update_partial_hint(); self._sync_preset_chips(); self._refresh_summary()
         if self._selection_only:
-            self.finalize_window(480, 440, min_w=420, min_h=380)
+            self.finalize_window(480, min_w=440, min_h=380, auto_height=True)
+            self._fit_dynamic_content()
         else:
             self.finalize_window(690, 480, min_w=620, min_h=410)
-        self._update_partial_hint()
-        self._sync_preset_chips()
-        self._refresh_summary()
+            self._fit_dynamic_content(self._param_card)
 
     # ---------- 图层列表 ----------
 

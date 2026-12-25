@@ -82,6 +82,7 @@ class _MakedwgPanels:
     def _build_config_card(self) -> QFrame:
         card = QFrame(self)
         card.setProperty("card", True)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         layout.setSpacing(SPACING.sm)

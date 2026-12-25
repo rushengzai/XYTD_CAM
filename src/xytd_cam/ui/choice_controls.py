@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -175,7 +175,7 @@ class SegmentedControl(QFrame):
         layout.setSpacing(3)
         for idx, (label, _data) in enumerate(self._items):
             btn = QPushButton(label, self)
-            btn.setProperty("variant", "segment")
+            btn.setProperty("variant", "segment"); btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.clicked.connect(lambda _checked=False, i=idx: self.setCurrentIndex(i))
             layout.addWidget(btn, 1)
@@ -344,16 +344,13 @@ class ToggleOptionRow(QFrame):
         self.setObjectName("toggleOpt")
         self.setFocusPolicy(Qt.TabFocus)
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.setMinimumHeight(40)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         if tooltip:
             self.setToolTip(tooltip)
         row = QHBoxLayout(self)
-        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        row.setSpacing(SPACING.sm)
+        row.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm); row.setSpacing(SPACING.sm)
         text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(2)
+        text_col.setContentsMargins(0, 0, 0, 0); text_col.setSpacing(2)
         self._title = QLabel(title, self)
         self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary}; background: transparent;")
         text_col.addWidget(self._title)
@@ -372,6 +369,12 @@ class ToggleOptionRow(QFrame):
         self._bg_anim.valueChanged.connect(self._on_bg_step)
         self._refresh(animate=False)
         get_theme_manager().subscribe(self, "_on_theme_changed")
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint(); return QSize(hint.width(), max(40, hint.height()))
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint(); return QSize(hint.width(), max(40, hint.height()))
 
     def _target_bg_color(self) -> str:
         if not self._enabled:

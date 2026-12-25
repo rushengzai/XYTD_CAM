@@ -99,6 +99,7 @@ class _MakedwgProgress:
         self.btn_export_dwg.setVisible(has_generated)
         self.btn_export_dwg.setDefault(has_generated)
         self._sync_action_buttons()
+        self._sync_content_height()
         repolish(self.btn_export_dwg, variant="primary")
         if self.btn_ok is not None:
             self.btn_ok.setDefault(not has_generated)

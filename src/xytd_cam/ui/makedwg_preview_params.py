@@ -6,13 +6,13 @@ from dataclasses import asdict, dataclass, replace
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 from xytd_cam.core.makedwg_frame import (
     DEFAULT_FILL_RATIO, FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM,
     load_makedwg_frame_config,
 )
-from .base_dialog import SegmentedControl, ToggleOptionRow
+from .base_dialog import SegmentedControl, ToggleOptionRow, _ElidedStatusLabel
 from .contracts import MakeDwgLayoutPreview, MakeDwgRequest
 from .tokens import SPACING
 
@@ -150,8 +150,9 @@ class _MakedwgPreviewParams:
         outer.addLayout(row)
         tools = QHBoxLayout()
         tools.setSpacing(SPACING.sm)
-        legend = QLabel("加深底色表示底层，虚线表示外形参考 · 滚轮缩放画布、双击复位", card)
+        legend = _ElidedStatusLabel("加深底色表示底层，虚线表示外形参考 · 滚轮缩放画布、双击复位", card)
         legend.setProperty("role", "muted")
+        legend.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         tools.addWidget(legend, 1)
         if self._variant == "dwg":
             tools.addWidget(QLabel("底层镜像", card))

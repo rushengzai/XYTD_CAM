@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QColorDialog,
@@ -128,7 +128,13 @@ class _ColorSwatchButton(QPushButton):
         self.setFixedSize(28, 28)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setToolTip(f"{name} {self.hex_color}")
-        self.setStyleSheet("background: transparent; border: none;")
+        self.setStyleSheet("background: transparent; border: none; padding: 0px;")
+
+    def sizeHint(self) -> QSize:
+        return QSize(28, 28)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(28, 28)
 
     def set_active(self, active: bool) -> None:
         active = bool(active)
@@ -169,7 +175,7 @@ class ThemeSettingsDialog(BaseToolDialog):
         self._build_layout()
         self._sync_controls_from_draft()
         self.bind_standard_shortcuts(on_confirm=self._on_save, on_cancel=self._on_cancel_restore)
-        self.finalize_window(520, min_w=460, auto_height=True)
+        self.finalize_window(520, min_w=490, auto_height=True)
 
     @property
     def saved_spec(self) -> Optional[ThemeSpec]:
@@ -271,7 +277,7 @@ class ThemeSettingsDialog(BaseToolDialog):
         cb_layout.setSpacing(6)
 
         pick_row = QHBoxLayout()
-        pick_row.setSpacing(SPACING.sm)
+        pick_row.setSpacing(6)
         self.btn_pick_color = QPushButton("选择主色…", custom_box)
         self.btn_pick_color.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_pick_color.clicked.connect(self._on_open_color_picker)

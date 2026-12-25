@@ -246,6 +246,7 @@ class LayerSelectCard(QFrame):
         self.layers.setSelectionMode(QListWidget.NoSelection)
         self.layers.setFocusPolicy(Qt.NoFocus)
         self.layers.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.layers.setMinimumHeight(104)
         if not has_search:
             self.layers.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         install_smooth_scroll(self.layers, step_px=38)

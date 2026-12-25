@@ -175,14 +175,16 @@ class _ContentHeight(QObject):
         if not self._minimum_only:
             height = layout.totalHeightForWidth(window.width())
             required = max(required, height if height >= 0 else layout.sizeHint().height())
-        reveal = getattr(window, "_result_reveal", None)
-        if isinstance(reveal, CollapsibleReveal) and reveal.parentWidget() is window and reveal.isVisible():
+        for reveal in window.findChildren(CollapsibleReveal):
+            if not reveal.isVisible():
+                continue
             cur_h = reveal.height()
             if reveal.is_revealed():
                 target_h = max(cur_h, reveal._full_h)
                 required += max(0, target_h - cur_h)
             else:
-                spacing = max(0, layout.spacing())
+                parent_layout = reveal.parentWidget().layout() if reveal.parentWidget() is not None else None
+                spacing = max(0, parent_layout.spacing()) if parent_layout is not None else 0
                 required = max(self._floor, required - cur_h - spacing)
         if required != window.minimumHeight():
             window.setMinimumHeight(required)
@@ -200,6 +202,14 @@ class _DialogLayout:
         # 有独立滚动区时仅为指定区块保留换行高度，其余空间交给滚动区。
         self._content_height = _ContentHeight(self, minimum_only=bool(sections))
         self._section_heights = [_ContentHeight(section) for section in sections]
+
+    def _sync_content_height(self) -> None:
+        for helper in getattr(self, "_section_heights", ()):
+            if isinstance(helper, _ContentHeight) and isinstance(helper.parent(), QWidget):
+                helper.sync(helper.parent())
+        content_height = getattr(self, "_content_height", None)
+        if isinstance(content_height, _ContentHeight):
+            content_height.sync(self)
 
     def _build_header_card(
         self,
@@ -378,9 +388,7 @@ class _DialogLayout:
                 reveal.set_revealed(True)
         elif hasattr(self, "result_card"):
             self.result_card.setVisible(True)
-        content_height = getattr(self, "_content_height", None)
-        if isinstance(content_height, _ContentHeight):
-            content_height.sync(self)
+        self._sync_content_height()
 
     def hide_result_banner(self) -> None:
         reveal = getattr(self, "_result_reveal", None)
@@ -398,9 +406,7 @@ class _DialogLayout:
                 reveal.set_revealed(False)
         elif hasattr(self, "result_card"):
             self.result_card.setVisible(False)
-        content_height = getattr(self, "_content_height", None)
-        if isinstance(content_height, _ContentHeight):
-            content_height.sync(self)
+        self._sync_content_height()
 
 
     def _build_footer(

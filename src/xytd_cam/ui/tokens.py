@@ -222,7 +222,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.31"
+APP_VERSION = "V3.32"
 RECORDER_VERSION = "V1.9"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -234,14 +234,14 @@ MODULE_VERSIONS = {
     "analyze_width_spacing": "V1.6",
     "delete_plus_layers": "V1.1",
     "copy_edit": "V1.1",
-    "makedwg": "V1.32",
-    "makedwg_smt": "V1.4",
+    "makedwg": "V1.33",
+    "makedwg_smt": "V1.5",
     "output_tgz": "V1.9",
     "output_dxf": "V1.18",
     "output_gerber": "V2.43",
     "output_drl": "V1.21",
-    "fengbian_pnl": "V1.2",
-    "fengbian_set": "V1.2",
+    "fengbian_pnl": "V1.3",
+    "fengbian_set": "V1.3",
     "align_frame": "V1.17",
     "add_mark_smt": "V1.11",
     "stretch_edge": "V1.8",
@@ -253,8 +253,8 @@ MODULE_VERSIONS = {
     "line_check": "V1.24",
     "linear_separate": "V1.1",
     "surface_separate": "V1.1",
-    "copper_to_mesh": "V1.42",
-    "mesh_to_copper": "V1.42",
+    "copper_to_mesh": "V1.43",
+    "mesh_to_copper": "V1.43",
     "fill_gap": "V1.1",
     "teardrop": "V1.1",
     "chamfer": "V1.1",

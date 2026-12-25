@@ -241,6 +241,7 @@ class _CopperScriptLayout:
             self._spec["title"], self._spec["subtitle"], self._context.job,
             step=self._context.step, steps=self._context.steps,
             on_step_changed=self._on_step_changed, on_refresh=self._on_refresh,
+            stacked_context=self._selection_only,
         )
         root.addWidget(header)
 

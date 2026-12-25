@@ -66,7 +66,7 @@ class FengbianWindow(BaseToolDialog):
         self._build_layout()
         self._refresh_context_ui(resize_window=False)
         self.bind_standard_shortcuts(on_confirm=self._on_confirm, on_cancel=self._on_cancel)
-        self.finalize_window(520, min_w=460, auto_height=True)
+        self.finalize_window(520, min_w=500, auto_height=True)
         self._initialized = True
 
     def _resolve_steps(self, ctx: FengbianContext) -> Tuple[str, ...]:

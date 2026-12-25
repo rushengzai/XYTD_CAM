@@ -349,6 +349,8 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
             max_h = max(480, preferred_h or 640)
 
         self.ensurePolished()
+        lay = self.layout()
+        min_hint_h = max(self.minimumSizeHint().height(), (lay.activate() or lay.minimumSize().height()) if lay else 0)
         w = min(max(preferred_w, self.minimumSizeHint().width()), max_w)
         self.setMinimumWidth(min(min_w, w))
 
@@ -356,14 +358,14 @@ class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):
             self.resize(w, 100)
             if self.layout() is not None:
                 self.layout().activate()
-            hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height()) + 8
+            hint_h = max(self.sizeHint().height(), self.minimumSizeHint().height(), min_hint_h) + 8
             h = min(max(hint_h, min_h), max_h)
             self.setMinimumHeight(min(h, max_h))
             self.resize(w, h)
         else:
-            target_h = max(preferred_h or 600, self.minimumSizeHint().height() + 8)
+            target_h = max(preferred_h or 600, min_hint_h + 8)
             h = min(target_h, max_h)
-            floor_h = min(min_h or 480, h)
+            floor_h = min(max(min_h or 480, min_hint_h), h)
             self.setMinimumHeight(floor_h)
             self.resize(w, h)
 
