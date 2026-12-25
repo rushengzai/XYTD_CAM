@@ -452,3 +452,17 @@ class DrillVerificationTests(unittest.TestCase):
         for invalid in (mm, mm.replace("-FK", "-XX"), mm.replace("canned_57", "other")):
             with self.assertRaisesRegex(ValueError, "字体|文字"):
                 verify_drl(drl, "f01_", invalid, nc, reg, inch_features=inch, job="board", font=b"changed")
+
+    def test_registration_allows_empty_or_offset_profile_only_when_unrotated_and_unmirrored(self):
+        empty = {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0", "gPROF_LIMITSxmax": "0", "gPROF_LIMITSymax": "0"}
+        offset = {"gPROF_LIMITSxmin": "-5", "gPROF_LIMITSymin": "10", "gPROF_LIMITSxmax": "120", "gPROF_LIMITSymax": "80"}
+        for limits in (empty, offset):
+            reg = DrillRegistration.from_profile(limits, "1.0001", "1.0002", 0, False)
+            self.assertEqual(reg.point("10", "20"), (10001, 20004))
+            for angle, mirror in ((90, False), (180, False), (270, False), (0, True)):
+                with self.assertRaisesRegex(ValueError, "旋转或镜像"):
+                    DrillRegistration.from_profile(limits, "1", "1", angle, mirror)
+        self.assertNotEqual(
+            DrillRegistration.from_profile(empty, "1", "1", 0, False),
+            DrillRegistration.from_profile(offset, "1", "1", 0, False),
+        )

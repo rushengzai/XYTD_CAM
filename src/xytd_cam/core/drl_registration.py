@@ -53,17 +53,20 @@ class DrillRegistration:
     height: Decimal
     angle: int
     mirror: bool
+    profile_bounds: Tuple[Decimal, Decimal, Decimal, Decimal] = (
+        Decimal(0), Decimal(0), Decimal(0), Decimal(0)
+    )
 
     @classmethod
     def from_profile(cls, limits: dict, sx: str, sy: str, angle: int, mirror: bool) -> DrillRegistration:
         x0, y0, x1, y1 = (_decimal(limits.get("gPROF_LIMITS" + key), "Profile 边界")
                           for key in ("xmin", "ymin", "xmax", "ymax"))
-        if x0 or y0 or x1 <= 0 or y1 <= 0:
-            raise ValueError("仅支持零原点、宽高为正的 Profile。")
         x_scale, y_scale = _decimal(sx, "X 涨缩"), _decimal(sy, "Y 涨缩")
         if x_scale <= 0 or y_scale <= 0 or angle not in (0, 90, 180, 270):
             raise ValueError("钻带注册参数无效。")
-        return cls(x_scale, y_scale, x1 * x_scale, y1 * y_scale, angle, mirror)
+        if (angle or mirror) and (x0 or y0 or x1 <= 0 or y1 <= 0):
+            raise ValueError("旋转或镜像导出仅支持零原点、宽高为正的 Profile。")
+        return cls(x_scale, y_scale, x1 * x_scale, y1 * y_scale, angle, mirror, (x0, y0, x1, y1))
 
     def _orient(self, x, y, width, height):
         if self.angle == 90:

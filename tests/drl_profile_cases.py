@@ -75,14 +75,48 @@ class _DrlProfileCases:
 
     def test_nonzero_or_uncertain_profile_stops_before_dedup(self):
         original = self.genesis.profile
-        for limits in ({}, dict(original, gPROF_LIMITSxmax="NaN"), dict(original, gPROF_LIMITSymax="0"),
-                       dict(original, gPROF_LIMITSxmin="-0.001"), dict(original, gPROF_LIMITSymin="1")):
+        for limits in ({}, dict(original, gPROF_LIMITSxmax="NaN")):
             with self.subTest(limits=limits):
                 self.genesis.profile = limits
                 result = self.service.run(self.request)
                 self.assertFalse(result.ok)
                 self.assertIn("未核验", result.message)
                 self.genesis.calls.com.assert_not_called()
+        for limits in (dict(original, gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0",
+                            gPROF_LIMITSxmax="0", gPROF_LIMITSymax="0"),
+                       dict(original, gPROF_LIMITSymax="0"),
+                       dict(original, gPROF_LIMITSxmin="-0.001"),
+                       dict(original, gPROF_LIMITSymin="1")):
+            for extra in ({"angle": 90}, {"mirror": True}):
+                with self.subTest(limits=limits, extra=extra):
+                    self.genesis.calls.com.reset_mock()
+                    self.genesis.profile = limits
+                    result = self.service.run(replace(self.request, **extra))
+                    self.assertFalse(result.ok)
+                    self.assertIn("未核验", result.message)
+                    self.assertIn("旋转或镜像", result.message)
+                    self.genesis.calls.com.assert_not_called()
+
+    def test_unrotated_unmirrored_allows_empty_or_offset_profile_with_verification(self):
+        self.genesis.steps.add("dwg")
+        self.genesis.rotated_steps["dwg"] = ""
+        self.genesis.sr_steps.clear()
+        for name, limits in (
+            ("empty", {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0",
+                       "gPROF_LIMITSxmax": "0", "gPROF_LIMITSymax": "0"}),
+            ("offset", {"gPROF_LIMITSxmin": "-12.5", "gPROF_LIMITSymin": "3.2",
+                        "gPROF_LIMITSxmax": "180", "gPROF_LIMITSymax": "95"}),
+        ):
+            with self.subTest(case=name):
+                self.genesis.calls.reset_mock()
+                self.genesis.profile = dict(limits)
+                result = self.service.run(replace(self.request, step="dwg",
+                                                  output_dir=str(self.target / name)))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.genesis.drill_events(), [
+                    ("chklist_run", "JobX", "dwg", ("f01",)),
+                    ("flatten_layer", "JobX", "dwg", "f01"),
+                ])
 
     def test_changed_profile_after_sync_cannot_use_preflight_dimensions(self):
         self.genesis.rotated_steps = {"pnl-90": "pnl"}
@@ -100,6 +134,19 @@ class _DrlProfileCases:
         self.assertIn("边界已变化", result.message)
         self.assertIn("未回滚", result.message)
         self.assertNotIn("create_layer", [c.args[0] for c in self.genesis.calls.com.call_args_list])
+        self.genesis.calls.reset_mock()
+        self.genesis.profile = {"gPROF_LIMITSxmin": "1", "gPROF_LIMITSymin": "2",
+                                "gPROF_LIMITSxmax": "100", "gPROF_LIMITSymax": "80"}
+
+        def shift_origin(command, **params):
+            if command == "update_dependent_step":
+                self.genesis.profile["gPROF_LIMITSxmin"] = "5"
+            return com(command, **params)
+
+        with patch.object(self.genesis, "com", side_effect=shift_origin):
+            result = self.service.run(replace(self.request, step="pnl-90"))
+        self.assertFalse(result.ok)
+        self.assertIn("边界已变化", result.message)
 
     def test_nc_reports_must_belong_to_current_export_and_be_fresh(self):
         com = self.genesis.com

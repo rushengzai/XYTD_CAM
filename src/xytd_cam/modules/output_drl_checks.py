@@ -121,7 +121,7 @@ def _step_column(info: Info, field: str, step: str) -> List[str]:
     return [value.strip() for value in values]
 
 
-def _source_step(client: GenesisClient, job: str, step: str, *, allow_blank_source: bool = False) -> str:
+def _source_step(client: GenesisClient, job: str, step: str) -> str:
     info = client.do_info(f"-t step -e {job}/{step} -d ATTR", units="mm")
     names = _step_column(info, "gATTRname", step)
     values = _step_column(info, "gATTRval", step)
@@ -137,8 +137,6 @@ def _source_step(client: GenesisClient, job: str, step: str, *, allow_blank_sour
     sources = {value.casefold(): value for value in references if value}
     if len(sources) > 1:
         raise RuntimeError(f"Step {step} 的旋转或翻转来源冲突，无法判断从属关系。")
-    if references and not sources and not allow_blank_source:
-        raise RuntimeError(f"Step {step} 的旋转或翻转来源为空，无法判断从属关系。")
     return next(iter(sources.values()), "")
 
 
@@ -190,12 +188,7 @@ def _resolve_drill_steps(
         if related:
             sr = client.do_info(f"-t step -e {job}/{step} -d SR", units="mm")
             children = _sr_children(sr, step)
-        # 仅认可导出树内的精确角色名，拼板只限直接导出。命名回退和后缀变体均不放宽。
-        blank_roles = (ROLE_EDIT, ROLE_SET, ROLE_PNL) if step == current else (ROLE_EDIT, ROLE_SET)
-        allow_blank = related and any(
-            step.lower() in config.candidates_for(role) and role_of(step) == role for role in blank_roles
-        )
-        source = _source_step(client, job, step, allow_blank_source=allow_blank)
+        source = _source_step(client, job, step)
         if source:
             # 从属上一次同步的 S&R 可能已过期，只能沿真实源展开。
             root = visit(source, related)
@@ -206,7 +199,11 @@ def _resolve_drill_steps(
                 sync.append(step)
         else:
             root = step
-            if dedup and role_of(step) == ROLE_EDIT and related:
+            role = role_of(step) if dedup else ""
+            if dedup and related and (
+                role == ROLE_EDIT
+                or (not role and not children and step.casefold() != current.casefold() and not role_of(current))
+            ):
                 pieces.append(step)
             for child in children:
                 child_root = visit(child)
@@ -223,8 +220,8 @@ def _resolve_drill_steps(
         return (), tuple(sync)
 
     targets = list(pieces)
-    if current == export_root:
-        # 普通导出保留命名回退，从属导出只允许修改真实源及其关联单片。
+    if current.casefold() == export_root.casefold() and role_of(current):
+        # 标准角色普通导出保留命名回退；非标准 Step 和从属导出仅清理自身及真实关联子板。
         for role in (ROLE_EDIT, ROLE_PNL):
             if role == ROLE_EDIT and pieces:
                 continue

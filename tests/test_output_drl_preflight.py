@@ -167,13 +167,12 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
             ("flatten_layer", "JobX", "ARRAY", "f01"),
         ])
 
-    def test_set_with_ambiguous_sources_or_variant_name_stops_before_writing(self):
-        self.genesis.steps.update(("set", "set-90"))
+    def test_set_with_ambiguous_sources_stops_before_writing(self):
+        self.genesis.steps.add("set")
         for step, names, values in (("set", ".rotated_of .flipped_of", "''"),
                                     ("set", ".rotated_of .rotated_of", "'' ''"),
                                     ("set", ".rotated_of .flipped_of", "'' edit"),
-                                    ("set", ".rotated_of .flipped_of", "edit rotated"),
-                                    ("set-90", ".rotated_of", "''")):
+                                    ("set", ".rotated_of .flipped_of", "edit rotated")):
             self.genesis.sr_steps["pnl"] = (step,)
             with self.subTest(step=step, names=names, values=values), self._step_attrs(step, names, values):
                 message = self._assert_read_only()
@@ -251,34 +250,101 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
                 self.assertIn(reason, self._assert_read_only())
 
     def test_unsafe_piece_sources_still_stop_before_writing(self):
-        self.genesis.steps.update(("pcs", "edit-90", "pcs_1"))
+        self.genesis.steps.add("pcs")
         for step, names, values in (("edit", ".rotated_of .flipped_of", "''"),
                                     ("edit", ".flipped_of .flipped_of", "'' ''"),
                                     ("pcs", ".rotated_of .rotated_of", "'' edit"),
                                     ("pcs", ".rotated_of .flipped_of", "edit"),
-                                    ("edit", ".rotated_of .flipped_of", "pcs rotated"),
-                                    ("edit-90", ".rotated_of", "''"),
-                                    ("pcs_1", ".flipped_of", "''")):
+                                    ("edit", ".rotated_of .flipped_of", "pcs rotated")):
             self.genesis.sr_steps["pnl"] = (step,)
             with self.subTest(step=step, names=names, values=values), self._step_attrs(step, names, values):
                 self.assertIn(step, self._assert_read_only())
 
-    def test_blank_source_named_fallback_is_not_a_related_piece(self):
+    def test_blank_source_allows_custom_step_without_unrelated_fallback(self):
+        self.genesis.steps.add("dwg")
         self.genesis.sr_steps.clear()
-        self.genesis.rotated_steps["edit"] = ""
-        self.assertIn("edit", self._assert_read_only())
+        for names, values in ((".rotated_of", "''"), (".flipped_of", "' '"),
+                              (".rotated_of .flipped_of", "'' ' '")):
+            with self.subTest(names=names), self._step_attrs("dwg", names, values):
+                self.genesis.calls.reset_mock()
+                result = self.service.run(replace(self.request, step="dwg"))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.genesis.drill_events(), [
+                    ("chklist_run", "JobX", "dwg", ("f01",)),
+                    ("flatten_layer", "JobX", "dwg", "f01"),
+                ])
 
-    def test_blank_source_on_rotated_panel_variant_still_stops_before_writing(self):
-        self.genesis.steps.add("pnl-90")
-        self.request = replace(self.request, step="pnl-90")
-        self.genesis.rotated_steps["pnl-90"] = ""
-        self.assertIn("pnl-90", self._assert_read_only())
+    def test_custom_step_cleans_related_children_and_syncs_dependents(self):
+        self.genesis.steps.update(("dwg", "sub_a", "rot_sub", "mid_sub"))
+        self.genesis.rotated_steps = {"dwg": "", "sub_a": "", "mid_sub": "", "rot_sub": "sub_a"}
+        cases = (
+            ("standard_piece", {"dwg": ("edit",)}, [
+                ("chklist_run", "JobX", "edit", ("f01",)),
+                ("chklist_run", "JobX", "dwg", ("f01",)),
+                ("flatten_layer", "JobX", "dwg", "f01"),
+            ]),
+            ("custom_leaf", {"dwg": ("sub_a",)}, [
+                ("chklist_run", "JobX", "sub_a", ("f01",)),
+                ("chklist_run", "JobX", "dwg", ("f01",)),
+                ("flatten_layer", "JobX", "dwg", "f01"),
+            ]),
+            ("nested_custom_leaf", {"dwg": ("mid_sub",), "mid_sub": ("sub_a",)}, [
+                ("chklist_run", "JobX", "sub_a", ("f01",)),
+                ("chklist_run", "JobX", "dwg", ("f01",)),
+                ("flatten_layer", "JobX", "dwg", "f01"),
+            ]),
+            ("dependent_child", {"dwg": ("rot_sub",)}, [
+                ("chklist_run", "JobX", "sub_a", ("f01",)),
+                ("chklist_run", "JobX", "dwg", ("f01",)),
+                ("update_dependent_step", "JobX", "rot_sub"),
+                ("flatten_layer", "JobX", "dwg", "f01"),
+            ]),
+        )
+        for label, sr_map, expected in cases:
+            with self.subTest(label=label):
+                self.genesis.calls.reset_mock()
+                self.genesis.sr_steps = dict(sr_map)
+                result = self.service.run(replace(self.request, step="dwg"))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(self.genesis.drill_events(), expected)
+
+    def test_blank_source_allows_role_variants_and_named_fallback_targets(self):
+        self.genesis.steps.update(("pnl-90", "set-90", "edit-90", "pcs_1"))
+        self.genesis.sr_steps.clear()
+        self.genesis.rotated_steps = {"pnl-90": "", "edit": "", "set-90": "", "edit-90": "", "pcs_1": ""}
+        result = self.service.run(replace(self.request, step="pnl-90"))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "edit", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("chklist_run", "JobX", "pnl-90", ("f01",)),
+            ("flatten_layer", "JobX", "pnl-90", "f01"),
+        ])
+        self.genesis.calls.reset_mock()
+        self.genesis.sr_steps = {"pnl": ("set-90",), "set-90": ("edit-90", "pcs_1")}
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.genesis.drill_events(), [
+            ("chklist_run", "JobX", "edit-90", ("f01",)),
+            ("chklist_run", "JobX", "pcs_1", ("f01",)),
+            ("chklist_run", "JobX", "pnl", ("f01",)),
+            ("flatten_layer", "JobX", "pnl", "f01"),
+        ])
+
+    def test_blank_source_still_blocks_original_step_direct_and_sr(self):
+        self.genesis.steps.update(("dwg", "orig"))
+        self.genesis.rotated_steps = {"dwg": "", "orig": ""}
+        self.genesis.sr_steps.clear()
+        self.request = replace(self.request, step="orig")
+        self.assertIn("orig", self._assert_read_only())
+        self.request = replace(self.request, step="dwg")
+        self.genesis.sr_steps["dwg"] = ("orig",)
+        self.assertIn("orig", self._assert_read_only())
 
     def test_dependent_attribute_without_value_is_not_an_empty_table(self):
         read = self.genesis.do_info
         for attrs in ({"gATTRname": [".rotated_of"], "gATTRval": []},
-                      {"gATTRname": ".flipped_of"}, {"gATTRname": ".rotated_of", "gATTRval": " "},
-                      {"gATTRname": [".rotated_of", ".flipped_of"], "gATTRval": [" ", " "]},
+                      {"gATTRname": ".flipped_of"},
                       {"gATTRname": [" "], "gATTRval": ["edit"]},
                       {"gATTRname": [".rotated_of", ".flipped_of"], "gATTRval": ["edit", "pnl"]}):
             def invalid_attrs(args, units="mm"):
