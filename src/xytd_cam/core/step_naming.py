@@ -164,6 +164,17 @@ def save_step_naming_config(config: StepNamingConfig) -> None:
     update_dock_prefs({"step_naming": config.to_dict()})
 
 
+def load_performance_mode() -> bool:
+    """安全读取全局低配精简动效模式偏好（默认 False）。"""
+    val = load_dock_prefs().get("performance_mode", False)
+    return val if isinstance(val, bool) else False
+
+
+def save_performance_mode(enabled: bool) -> None:
+    """原子持久化全局低配精简动效模式偏好，保留其他偏好键。"""
+    update_dock_prefs({"performance_mode": bool(enabled)})
+
+
 _PREFS_IO_LOCK = threading.Lock()
 
 

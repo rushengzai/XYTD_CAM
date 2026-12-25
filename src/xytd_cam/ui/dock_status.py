@@ -122,6 +122,7 @@ class _DockStatus:
             QApplication.processEvents()
             time.sleep(0.005)
         QApplication.processEvents()
+        QApplication.processEvents()
         return not self._loading_tools
 
     def _record_context_error(self, task, context):
@@ -147,18 +148,19 @@ class _DockStatus:
             self._apply_connection_status(GenesisConnectionStatus(connected=True, message="Genesis 已连接"))
         self._update_poll_interval(restart=True)
 
-    def _on_launch_finished(self, result: DockLaunchResult, task=None) -> None:
+    def _on_launch_finished(self, result: DockLaunchResult, task=None):
         self._sync_tool_button_state(result.tool_id)
         if result.ok:
             self._mark_rpc_connected()
             self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
-            return
+            return None
         message = result.message or "启动失败"
         task = task or new_task(self, self._tools_by_id.get(result.tool_id))
         report = record(task, "工具启动或执行失败", message, task.get("exc") or sys.exc_info()[1])
         if report:
             message += "\n" + (f"故障编号 {report['id']}" if report["saved"] else "故障记录未保存")
         self._show_feedback(message, is_error=True)
+        return report
 
     def _hide_feedback(self) -> None:
         if hasattr(self, "_feedback_reveal"):

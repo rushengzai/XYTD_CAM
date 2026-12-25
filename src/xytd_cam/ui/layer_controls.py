@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
-    QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPushButton, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .dialog_prompts import _HelpBadge, make_help_badge
+from .layer_virtual_list import (
+    _LayerItemDelegate, _LayerListModel, _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy,
+)
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, MOTION, RADII, SPACING
 from .window_effects import lerp_color, motion_duration
@@ -20,27 +22,17 @@ from .window_utils import install_smooth_scroll, render_vector_pixmap
 
 
 LAYER_NAME_BADGES = {
-    "ct": ("阻焊", "mask"),
-    "cb": ("阻焊", "mask"),
-    "gts": ("阻焊油墨", "mask"),
-    "gbs": ("阻焊油墨", "mask"),
-    "ly1": ("绿油", "board"),
-    "ly2": ("绿油", "board"),
-    "ym-1": ("电磁膜", "signal"),
-    "ym-2": ("电磁膜", "signal"),
+    "ct": ("阻焊", "mask"), "cb": ("阻焊", "mask"),
+    "gts": ("阻焊油墨", "mask"), "gbs": ("阻焊油墨", "mask"),
+    "ly1": ("绿油", "board"), "ly2": ("绿油", "board"),
+    "ym-1": ("电磁膜", "signal"), "ym-2": ("电磁膜", "signal"),
 }
-
 LAYER_TYPE_BADGES = {
-    "signal": ("线路", "signal"),
-    "power_ground": ("电源", "signal"),
-    "mixed": ("混合", "signal"),
-    "solder_mask": ("阻焊", "mask"),
-    "silk_screen": ("丝印", "neutral"),
-    "solder_paste": ("锡膏", "neutral"),
-    "drill": ("钻孔", "neutral"),
-    "rout": ("外形", "neutral"),
+    "signal": ("线路", "signal"), "power_ground": ("电源", "signal"),
+    "mixed": ("混合", "signal"), "solder_mask": ("阻焊", "mask"),
+    "silk_screen": ("丝印", "neutral"), "solder_paste": ("锡膏", "neutral"),
+    "drill": ("钻孔", "neutral"), "rout": ("外形", "neutral"),
 }
-
 _EMI_LAYER_NAMES = frozenset({"ym-1", "ym-2"})
 _SOLDER_MASK_LAYER_NAMES = frozenset({"ct", "cb", "gts", "gbs"})
 _BOTTOM_LAYER_NAMES = frozenset({
@@ -76,50 +68,32 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
 
 
 def paint_animated_checkbox(
-    painter: QPainter,
-    cx: float,
-    cy: float,
-    *,
-    progress: float,
-    pop_t: float,
-    press_t: float,
-    hovered: bool = False,
-    enabled: bool = True,
-    check_color: str = "#FFFFFF",
+    painter: QPainter, cx: float, cy: float, *,
+    progress: float, pop_t: float, press_t: float,
+    hovered: bool = False, enabled: bool = True, check_color: str = "#FFFFFF",
 ) -> None:
     """共享自绘复选框：统一实体底厚、按下平滑微缩、克制阻尼轻弹与一笔画渐绘对勾。"""
     t = max(0.0, min(1.0, float(progress)))
     p_pop = max(0.0, min(1.0, float(pop_t)))
     p_press = max(0.0, min(1.0, float(press_t)))
-
     press_factor = 1.0 - (1.0 - MOTION.press_scale) * p_press
     pop_factor = 1.0 + (MOTION.pop_scale - 1.0) * math.sin(math.pi * p_pop) * (1.0 - 0.45 * p_pop)
     side = 17.0 * press_factor * pop_factor
     box = QRectF(cx - side / 2.0, cy - side / 2.0, side, side)
 
-    ledge_off = COLORS.key_ledge if enabled else COLORS.border
-    ledge_on = COLORS.brand_ledge if enabled else COLORS.brand_disabled
     fill_off = COLORS.bg_surface if enabled else COLORS.bg_subtle
     fill_on = (COLORS.brand_hover if hovered else COLORS.brand_primary) if enabled else COLORS.brand_disabled
-    border_off = (
-        (COLORS.brand_primary if hovered else COLORS.border_strong)
-        if enabled
-        else (COLORS.border_strong if hovered else COLORS.border)
-    )
+    border_off = (COLORS.brand_primary if hovered else COLORS.border_strong) if enabled else (COLORS.border_strong if hovered else COLORS.border)
     border_on = (COLORS.brand_hover if hovered else COLORS.brand_primary) if enabled else COLORS.brand_disabled
-
-    ledge_color = lerp_color(ledge_off, ledge_on, t)
     fill_color = lerp_color(fill_off, fill_on, t)
     border_color = lerp_color(border_off, border_on, t)
 
     check_fg = COLORS.brand_on_primary if check_color == "#FFFFFF" else check_color
-    border_w = 1.2 if (hovered and t < 0.5) else 1.0
-    painter.setPen(QPen(border_color, border_w))
+    painter.setPen(QPen(border_color, 1.2 if (hovered and t < 0.5) else 1.0))
     painter.setBrush(fill_color)
     painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
 
     if t > 0.02:
-        # 一笔画渐绘对勾（两段折线按进度插值，零位图闪烁）
         p0 = QPointF(box.x() + box.width() * 0.24, box.y() + box.height() * 0.53)
         p1 = QPointF(box.x() + box.width() * 0.43, box.y() + box.height() * 0.72)
         p2 = QPointF(box.x() + box.width() * 0.77, box.y() + box.height() * 0.31)
@@ -132,8 +106,7 @@ def paint_animated_checkbox(
             u = (t - split) / (1.0 - split)
             path.lineTo(p1)
             path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u))
-        pen = QPen(QColor(check_fg), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        painter.setPen(pen)
+        painter.setPen(QPen(QColor(check_fg), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
 
@@ -143,16 +116,19 @@ def style_checkbox_badge(box: QLabel, checked: bool) -> None:
     if checked:
         box.setText("")
         box.setPixmap(render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2))
-        box.setStyleSheet(
-            f"background-color: {COLORS.brand_primary};"
-            f"border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;"
-        )
+        box.setStyleSheet(f"background-color: {COLORS.brand_primary};border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;")
     else:
         box.clear()
-        box.setStyleSheet(
-            f"background-color: {COLORS.bg_surface};"
-            f"border: 1px solid {COLORS.border_strong}; border-radius: {RADII.badge}px;"
-        )
+        box.setStyleSheet(f"background-color: {COLORS.bg_surface};border: 1px solid {COLORS.border_strong}; border-radius: {RADII.badge}px;")
+
+
+def resolve_layer_badge(layer: Any) -> Optional[Tuple[str, str]]:
+    """按层名/类型解析徽章 (文案, 语义色调)。"""
+    if isinstance(layer, str):
+        return LAYER_NAME_BADGES.get(layer.strip().lower())
+    name = (getattr(layer, "name", "") or "").strip().lower()
+    layer_type = (getattr(layer, "layer_type", "") or "").strip().lower()
+    return LAYER_NAME_BADGES.get(name) or LAYER_TYPE_BADGES.get(layer_type)
 
 
 def make_layer_type_badge(layer_type: str, parent: Optional[QWidget] = None, *, layer_name: str = "") -> Optional[QLabel]:
@@ -179,25 +155,16 @@ class LayerSelectCard(QFrame):
     """共享图层选择卡片（标题/口径提示/不可撤销警示/计数/搜索与快捷按钮/平滑列表）。"""
 
     def __init__(
-        self,
-        parent: QWidget,
-        title: str,
-        actions: Sequence[Tuple[str, Callable[[], None]]] = (),
-        *,
-        search: Optional[Callable[[str], None]] = None,
-        enable_search: bool = False,
-        empty: str = "",
-        help_text: str = "",
-        warning: str = "",
+        self, parent: QWidget, title: str, actions: Sequence[Tuple[str, Callable[[], None]]] = (), *,
+        search: Optional[Callable[[str], None]] = None, enable_search: bool = False,
+        empty: str = "", help_text: str = "", warning: str = "",
     ) -> None:
         super().__init__(parent)
         self.setProperty("card", True)
         self.search: Optional[QLineEdit] = None
-        self.help_badge: Optional[QLabel] = None
-        self.warning: Optional[QLabel] = None
-        self.empty: Optional[QLabel] = None
+        self.help_badge = self.warning = self.empty = None
         self.buttons: List[QPushButton] = []
-        self.items: List[Tuple[str, QListWidgetItem]] = []
+        self.items: List[Tuple[str, _VirtualItemHandle]] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -242,10 +209,11 @@ class LayerSelectCard(QFrame):
                 filters.addStretch(1)
             layout.addLayout(filters)
 
-        self.layers = QListWidget(self)
-        self.layers.setSelectionMode(QListWidget.NoSelection)
-        self.layers.setFocusPolicy(Qt.NoFocus)
-        self.layers.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.layers = _VirtualLayerListView(
+            self,
+            paint_checkbox=paint_animated_checkbox,
+            default_badge_resolver=resolve_layer_badge,
+        )
         self.layers.setMinimumHeight(104)
         if not has_search:
             self.layers.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -260,21 +228,48 @@ class LayerSelectCard(QFrame):
             self.empty.hide()
             layout.addWidget(self.empty, 1)
 
-    def populate(self, layers: Sequence[Any], factory: Callable[[Any], QWidget]) -> Dict[str, Any]:
-        self.layers.clear()
-        self.items = []
-        rows: Dict[str, Any] = {}
-        for layer in layers:
-            name = layer if isinstance(layer, str) else layer.name
-            row = factory(layer)
-            rows[name] = row
-            item = QListWidgetItem(self.layers)
-            hint = row.sizeHint()
-            item.setSizeHint(hint if self.search is not None else QSize(0, hint.height()))
-            self.layers.setItemWidget(item, row)
-            self.items.append((name.lower(), item))
+    def populate_virtual(
+        self, layers: Sequence[Any], *,
+        checked: Optional[Union[Iterable[str], Callable[[Any], bool]]] = None,
+        on_toggle: Optional[Callable[[str], None]] = None,
+        badge_resolver: Optional[Callable[[Any], Optional[Tuple[str, str]]]] = None,
+        enabled_resolver: Optional[Callable[[Any], bool]] = None,
+        tooltip_resolver: Optional[Callable[[Any], str]] = None,
+    ) -> Dict[str, _VirtualRowProxy]:
+        rows, self.items = self.layers.populate_virtual(
+            layers, checked=checked, on_toggle=on_toggle, badge_resolver=badge_resolver,
+            enabled_resolver=enabled_resolver, tooltip_resolver=tooltip_resolver,
+        )
         self.filter_rows(self.search.text() if self.search is not None else "")
         return rows
+
+    def populate(
+        self, layers: Sequence[Any], factory: Optional[Callable[[Any], QWidget]] = None, *,
+        checked: Optional[Union[Iterable[str], Callable[[Any], bool]]] = None,
+        on_toggle: Optional[Callable[[str], None]] = None,
+        badge_resolver: Optional[Callable[[Any], Optional[Tuple[str, str]]]] = None,
+        enabled_resolver: Optional[Callable[[Any], bool]] = None,
+        tooltip_resolver: Optional[Callable[[Any], str]] = None,
+    ) -> Dict[str, Any]:
+        if factory is None:
+            return self.populate_virtual(
+                layers, checked=checked, on_toggle=on_toggle, badge_resolver=badge_resolver,
+                enabled_resolver=enabled_resolver, tooltip_resolver=tooltip_resolver,
+            )
+        rows, self.items = self.layers.populate_widgets(
+            layers, factory, preserve_width_hint=(self.search is not None),
+        )
+        self.filter_rows(self.search.text() if self.search is not None else "")
+        return rows
+
+    def select_all(self) -> None:
+        self.layers.select_all()
+
+    def clear_selection(self) -> None:
+        self.layers.clear_selection()
+
+    def selected_names(self) -> Tuple[str, ...]:
+        return self.layers.selected_names()
 
     def filter_rows(self, text: str) -> None:
         keyword = (text or "").strip().lower()
@@ -303,54 +298,60 @@ class LayerSelectRow(QFrame):
     """共享自绘选层行：悬停稳不抖动，点击复选框带微缩轻弹与对勾一笔画渐绘。"""
 
     def __init__(
-        self,
-        parent: Optional[QWidget],
-        name: str,
-        checked: bool,
-        on_click: Callable[[str], None],
-        object_name: str,
+        self, parent: Optional[QWidget], name: str, checked: bool, on_click: Callable[[str], None], object_name: str,
     ) -> None:
         super().__init__(parent)
         self.name = name
         self._on_click = on_click
         self._checked = bool(checked)
-        self._hovered = False
-        self._pressed = False
+        self._hovered = self._pressed = False
         self._check_progress = 1.0 if self._checked else 0.0
-        self._pop_t = 0.0
-        self._hover_t = 0.0
-        self._press_t = 0.0
+        self._pop_t = self._hover_t = self._press_t = 0.0
         self.setObjectName(object_name)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setMinimumHeight(32)
-
-        self._check_anim = QVariantAnimation(self)
-        self._check_anim.setDuration(MOTION.normal)
-        self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._check_anim.valueChanged.connect(self._on_check_step)
-
-        self._pop_anim = QVariantAnimation(self)
-        self._pop_anim.setDuration(MOTION.panel)
-        self._pop_anim.setEasingCurve(QEasingCurve.OutQuad)
-        self._pop_anim.valueChanged.connect(self._on_pop_step)
-
-        self._hover_anim = QVariantAnimation(self)
-        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._hover_anim.valueChanged.connect(self._on_hover_step)
-
-        self._press_anim = QVariantAnimation(self)
-        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._press_anim.valueChanged.connect(self._on_press_step)
+        self._check_anim_obj: Optional[QVariantAnimation] = None
+        self._pop_anim_obj: Optional[QVariantAnimation] = None
+        self._hover_anim_obj: Optional[QVariantAnimation] = None
+        self._press_anim_obj: Optional[QVariantAnimation] = None
 
         row = QHBoxLayout(self)
         # 8px 左边距 + 3px 指示条 + 8px 间距 + 18px 复选框 + 8px 间距 = 45px，与原 QSS 行几何一致
         row.setContentsMargins(45, 6, 10, 6)
         row.setSpacing(SPACING.sm)
-
         self._name_label = QLabel(name, self)
         self._name_label.setProperty("role", "mono")
         row.addWidget(self._name_label, 1)
         get_theme_manager().subscribe(self, "_on_theme_changed")
+
+    def _ensure_anim(
+        self, attr: str, curve: QEasingCurve.Type, slot: Callable[[object], None], duration: Optional[int] = None,
+    ) -> QVariantAnimation:
+        anim = getattr(self, attr)
+        if anim is None:
+            anim = QVariantAnimation(self)
+            if duration is not None:
+                anim.setDuration(duration)
+            anim.setEasingCurve(curve)
+            anim.valueChanged.connect(slot)
+            setattr(self, attr, anim)
+        return anim
+
+    @property
+    def _check_anim(self) -> QVariantAnimation:
+        return self._ensure_anim("_check_anim_obj", QEasingCurve.OutCubic, self._on_check_step, MOTION.normal)
+
+    @property
+    def _pop_anim(self) -> QVariantAnimation:
+        return self._ensure_anim("_pop_anim_obj", QEasingCurve.OutQuad, self._on_pop_step, MOTION.panel)
+
+    @property
+    def _hover_anim(self) -> QVariantAnimation:
+        return self._ensure_anim("_hover_anim_obj", QEasingCurve.OutCubic, self._on_hover_step)
+
+    @property
+    def _press_anim(self) -> QVariantAnimation:
+        return self._ensure_anim("_press_anim_obj", QEasingCurve.OutCubic, self._on_press_step)
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()
@@ -371,51 +372,46 @@ class LayerSelectRow(QFrame):
         self._press_t = max(0.0, min(1.0, float(value)))
         self.update()
 
-    def _start_scalar_anim(self, anim: QVariantAnimation, attr: str, target: float, base_ms: int, ratio_scale: float = 1.0) -> None:
-        anim.stop()
+    def _start_scalar_anim(self, anim_attr: str, slot: Callable[[object], None], attr: str, target: float, base_ms: int, ratio_scale: float = 1.0) -> None:
+        anim_obj = getattr(self, anim_attr)
+        if anim_obj is not None:
+            anim_obj.stop()
         cur = float(getattr(self, attr))
         dist = abs(target - cur)
         dur = motion_duration(base_ms, ratio=ratio_scale * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
         if dur > 0:
-            anim.setDuration(dur)
-            anim.setStartValue(cur)
-            anim.setEndValue(target)
-            anim.start()
+            anim = self._ensure_anim(anim_attr, QEasingCurve.OutCubic, slot)
+            anim.setDuration(dur); anim.setStartValue(cur); anim.setEndValue(target); anim.start()
         else:
             setattr(self, attr, target)
             self.update()
 
     def _animate_hover(self, hovered: bool) -> None:
-        self._start_scalar_anim(self._hover_anim, "_hover_t", 1.0 if hovered else 0.0, MOTION.micro)
+        self._start_scalar_anim("_hover_anim_obj", self._on_hover_step, "_hover_t", 1.0 if hovered else 0.0, MOTION.micro)
 
     def _animate_press(self, pressed: bool) -> None:
-        self._start_scalar_anim(self._press_anim, "_press_t", 1.0 if (pressed and self.isEnabled()) else 0.0, MOTION.micro, 0.8)
+        self._start_scalar_anim("_press_anim_obj", self._on_press_step, "_press_t", 1.0 if (pressed and self.isEnabled()) else 0.0, MOTION.micro, 0.8)
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)
         if self._checked == checked:
             return
-        self._checked = checked
-        target = 1.0 if checked else 0.0
-        self._check_anim.stop()
-        self._pop_anim.stop()
+        self._checked, target = checked, 1.0 if checked else 0.0
+        for obj in (self._check_anim_obj, self._pop_anim_obj):
+            if obj is not None:
+                obj.stop()
         dur = motion_duration(MOTION.normal, ratio=abs(target - self._check_progress), min_ms=70) if self.isVisible() else 0
         if dur > 0:
-            self._check_anim.setDuration(dur)
-            self._check_anim.setStartValue(self._check_progress)
-            self._check_anim.setEndValue(target)
-            self._check_anim.start()
+            check_anim = self._check_anim
+            check_anim.setDuration(dur); check_anim.setStartValue(self._check_progress); check_anim.setEndValue(target); check_anim.start()
             pop_dur = motion_duration(MOTION.panel, ratio=1.0, min_ms=100) if checked else 0
             if pop_dur > 0:
-                self._pop_anim.setDuration(pop_dur)
-                self._pop_anim.setStartValue(0.0)
-                self._pop_anim.setEndValue(1.0)
-                self._pop_anim.start()
+                pop_anim = self._pop_anim
+                pop_anim.setDuration(pop_dur); pop_anim.setStartValue(0.0); pop_anim.setEndValue(1.0); pop_anim.start()
             elif checked:
                 self._pop_t = 0.0
         else:
-            self._check_progress = target
-            self._pop_t = 0.0
+            self._check_progress, self._pop_t = target, 0.0
         self._refresh()
 
     def is_checked(self) -> bool:
@@ -455,32 +451,22 @@ class LayerSelectRow(QFrame):
         painter.end()
 
     def enterEvent(self, event) -> None:
-        self._hovered = True
-        self._animate_hover(True)
+        self._hovered = True; self._animate_hover(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._pressed = False
-        self._animate_hover(False)
-        self._animate_press(False)
+        self._hovered = self._pressed = False
+        self._animate_hover(False); self._animate_press(False)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.isEnabled():
-            self._pressed = True
-            self._animate_press(True)
-            event.accept()
-            return
+            self._pressed = True; self._animate_press(True); event.accept(); return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if self._pressed:
-            was_pressed = True
-            self._pressed = False
-            self._animate_press(False)
-            if was_pressed and event.button() == Qt.LeftButton and self.isEnabled() and self.rect().contains(event.pos()):
-                self._on_click(self.name)
-                event.accept()
-                return
+            self._pressed = False; self._animate_press(False)
+            if event.button() == Qt.LeftButton and self.isEnabled() and self.rect().contains(event.pos()):
+                self._on_click(self.name); event.accept(); return
         super().mouseReleaseEvent(event)

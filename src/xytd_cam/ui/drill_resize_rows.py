@@ -5,8 +5,8 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QEvent, Qt, QVariantAnimation, pyqtSignal
-from PyQt5.QtGui import QCursor, QPainter
+from PyQt5.QtCore import QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
 from xytd_cam.modules.drill_resize import compensated_size, format_mm, needs_compensation
@@ -48,40 +48,29 @@ class _ResizeLayerRow(DrillLayerRow):
                  previewing: bool, unread: bool, on_toggle, on_preview, parent: Optional[QWidget] = None,
                  *, read_only: bool = False) -> None:
         super().__init__(info, checked, previewing, on_toggle, on_preview, parent)
-        self._read_only = read_only
-        self._need_count = int(need_count)
-        self._valid_count = int(valid_count)
-        self._unread = bool(unread)
+        self._read_only, self._need_count, self._valid_count, self._unread = read_only, int(need_count), int(valid_count), bool(unread)
         row = self.layout()
         self.need_badge = QLabel("", self)
-        row.addWidget(self.need_badge)
-
         self.total_badge = QLabel("", self)
         self.total_badge.setProperty("badge", "monoNeutral")
+        row.addWidget(self.need_badge)
         row.addWidget(self.total_badge)
-
         self._apply_badges()
 
     def _apply_badges(self) -> None:
         if self._unread:
-            self.need_badge.setText("读取失败")
-            repolish(self.need_badge, badge="danger")
+            self.need_badge.setText("读取失败"); repolish(self.need_badge, badge="danger")
             self.need_badge.setToolTip("该层刀具表读取失败，请刷新重试")
-            self.total_badge.setText("请刷新")
-            self.setToolTip("该层刀具表读取失败，无法勾选补偿")
+            self.total_badge.setText("请刷新"); self.setToolTip("该层刀具表读取失败，无法勾选补偿")
         elif self._read_only:
-            self.need_badge.setText("只读")
-            repolish(self.need_badge, badge="warn")
+            self.need_badge.setText("只读"); repolish(self.need_badge, badge="warn")
             self.total_badge.setText(f"{self._valid_count} 把刀")
         elif self._need_count:
-            self.need_badge.setText(f"需补偿 {self._need_count}")
-            repolish(self.need_badge, badge="brand")
+            self.need_badge.setText(f"需补偿 {self._need_count}"); repolish(self.need_badge, badge="brand")
             self.need_badge.setToolTip("该层有非 0.05 mm 整数倍的钻孔刀需要就近取整")
-            self.total_badge.setText(f"{self._valid_count} 把刀")
-            self.setToolTip("")
+            self.total_badge.setText(f"{self._valid_count} 把刀"); self.setToolTip("")
         else:
-            self.need_badge.setText("无需补偿")
-            repolish(self.need_badge, badge="monoNeutral")
+            self.need_badge.setText("无需补偿"); repolish(self.need_badge, badge="monoNeutral")
             self.need_badge.setToolTip("该层没有可安全取整的圆孔刀")
             self.total_badge.setText(f"{self._valid_count} 把刀" if self._valid_count else "无钻刀")
             self.setToolTip("该层没有可安全取整的圆孔刀，点击行查看各刀状态")
@@ -109,9 +98,19 @@ class _ToolCheckBox(QWidget):
         self._pop_t = 0.0
         self.setFixedSize(28, 28)
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self._check_anim = QVariantAnimation(self)
-        self._check_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._check_anim.valueChanged.connect(self._on_check_step)
+        self._check_anim_obj: Optional[QVariantAnimation] = None
+
+    def _ensure_check_anim(self) -> QVariantAnimation:
+        if self._check_anim_obj is None:
+            anim = QVariantAnimation(self)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.valueChanged.connect(self._on_check_step)
+            self._check_anim_obj = anim
+        return self._check_anim_obj
+
+    @property
+    def _check_anim(self) -> QVariantAnimation:
+        return self._ensure_check_anim()
 
     def _on_check_step(self, value: object) -> None:
         self._check_progress = max(0.0, min(1.0, float(value)))
@@ -122,26 +121,26 @@ class _ToolCheckBox(QWidget):
 
     def setChecked(self, checked: bool) -> None:
         target = bool(checked)
-        if self._checked != target:
-            self._checked = target
-            end_v = 1.0 if target else 0.0
-            self._check_anim.stop()
-            dur = motion_duration(MOTION.normal, ratio=abs(end_v - self._check_progress), min_ms=65) if self.isVisible() else 0
-            if dur > 0:
-                self._check_anim.setDuration(dur)
-                self._check_anim.setStartValue(self._check_progress)
-                self._check_anim.setEndValue(end_v)
-                self._check_anim.start()
-            else:
-                self._check_progress = end_v
-                self.update()
-            self.toggled.emit(self._checked)
+        if self._checked == target:
+            return
+        self._checked = target
+        end_v = 1.0 if target else 0.0
+        if self._check_anim_obj is not None:
+            self._check_anim_obj.stop()
+        dur = motion_duration(MOTION.normal, ratio=abs(end_v - self._check_progress), min_ms=65) if self.isVisible() else 0
+        if dur > 0:
+            anim = self._ensure_check_anim()
+            anim.setDuration(dur)
+            anim.setStartValue(self._check_progress)
+            anim.setEndValue(end_v)
+            anim.start()
+        else:
+            self._check_progress = end_v
+            self.update()
+        self.toggled.emit(self._checked)
 
-    def is_checked(self) -> bool:
-        return self._checked
-
-    def set_checked(self, checked: bool) -> None:
-        self.setChecked(checked)
+    is_checked = isChecked
+    set_checked = setChecked
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
@@ -242,42 +241,33 @@ class _ResizePreviewRow(QFrame):
         row.addWidget(self.before_label, 0, Qt.AlignVCenter)
 
         if self._editable:
-            arrow = QLabel("→", self)
-            arrow.setProperty("role", "secondary")
+            arrow = QLabel("→", self); arrow.setProperty("role", "secondary")
             row.addWidget(arrow, 0, Qt.AlignVCenter)
             shown = raw_text if raw_text is not None else format_mm(self._target_um)
             self.target_edit = QLineEdit(shown, self)
             self.target_edit.setObjectName("resizeTargetEdit")
             self.target_edit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.target_edit.setFixedWidth(90)
-            self.target_edit.setMaxLength(10)
+            self.target_edit.setFixedWidth(90); self.target_edit.setMaxLength(10)
             self.target_edit.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.target_edit.textChanged.connect(self._on_target_text_changed)
             self.target_edit.editingFinished.connect(self._on_target_finished)
             row.addWidget(self.target_edit, 0, Qt.AlignVCenter)
-            unit = QLabel("mm", self)
-            unit.setProperty("role", "muted")
+            unit = QLabel("mm", self); unit.setProperty("role", "muted")
             row.addWidget(unit, 0, Qt.AlignVCenter)
-            self.after_label = self.target_edit
-            self.skip_badge = None
+            self.after_label, self.skip_badge = self.target_edit, None
             self._on_target_text_changed(shown)
         else:
             self.target_edit = None
-            skip = "槽孔不改" if tool.shape == "slot" else (
-                "目标为零" if compensated_size(tool.drill_size_um) == 0 else "整档")
-            if read_only:
-                skip = "只读"
-            self.skip_badge = QLabel(skip, self)
-            self.skip_badge.setProperty("badge", "monoNeutral")
+            skip = "只读" if read_only else ("槽孔不改" if tool.shape == "slot" else (
+                "目标为零" if compensated_size(tool.drill_size_um) == 0 else "整档"))
+            self.skip_badge = QLabel(skip, self); self.skip_badge.setProperty("badge", "monoNeutral")
             self.skip_badge.setToolTip(skip + "，保持原值")
             row.addWidget(self.skip_badge, 0, Qt.AlignVCenter)
             self.after_label = self.skip_badge
 
         row.addStretch(1)
-        self.reason = QLabel(self)
-        self.reason.setProperty("badge", "warn")
-        self.reason.setMaximumWidth(156)
-        self.reason.hide()
+        self.reason = QLabel(self); self.reason.setProperty("badge", "warn")
+        self.reason.setMaximumWidth(156); self.reason.hide()
         row.addWidget(self.reason)
         self.check_box = _ToolCheckBox(bool(checked) and self._has_change, self)
         self.check_box.setEnabled(self._has_change)
@@ -285,21 +275,29 @@ class _ResizePreviewRow(QFrame):
         self.check_box.setVisible(self._has_change)
         self.check_box.toggled.connect(self._on_toggled)
         row.addWidget(self.check_box, 0, Qt.AlignVCenter)
-        self._sync_tooltip()
-        self.apply_theme_style()
+        self._sync_tooltip(); self.apply_theme_style()
 
     def apply_theme_style(self) -> None:
+        self.update()
+        self.check_box.update()
+
+    def paintEvent(self, _event) -> None:
         if self._reason_text:
             bg, accent = COLORS.status_warn_bg, COLORS.status_warn_border
         elif self.check_box.isChecked() and self._has_change:
             bg, accent = COLORS.bg_selected, COLORS.brand_primary
         else:
-            bg, accent = COLORS.bg_canvas, "transparent"
-        self.setStyleSheet(
-            f"QFrame#resizePreviewRow {{ background-color: {bg}; border: none; "
-            f"border-left: 3px solid {accent}; border-radius: {RADII.badge}px; }}"
-        )
-        self.check_box.update()
+            bg, accent = COLORS.bg_canvas, ""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
+        path = QPainterPath()
+        path.addRoundedRect(rect, float(RADII.badge), float(RADII.badge))
+        painter.fillPath(path, QColor(bg))
+        if accent:
+            painter.setClipPath(path)
+            painter.fillRect(QRectF(0.0, 0.0, 3.0, rect.height()), QColor(accent))
+        painter.end()
 
     def _sync_tooltip(self, reason: str = "") -> None:
         self.setToolTip(reason)
@@ -479,14 +477,12 @@ class _DrillResizeInteractionMixin:
 
         def _on_ok(result) -> None:
             self._ruler_layer = (getattr(result, "ruler_layer", "") or "").strip()
-            msg = (result.message or "已清除虚拟标尺").strip()
-            self._set_busy(False, msg, stale_diameters=False)
+            self._set_busy(False, (result.message or "已清除虚拟标尺").strip(), stale_diameters=False)
             if not result.ok:
-                self.feedback_banner.set_banner("warn", msg)
+                self.feedback_banner.set_banner("warn", (result.message or "已清除虚拟标尺").strip())
 
         def _on_err(exc: Exception) -> None:
-            detail = str(exc).strip() or exc.__class__.__name__
             self._set_busy(False, "清除标尺失败", stale_diameters=False)
-            self.feedback_banner.set_banner("danger", detail)
+            self.feedback_banner.set_banner("danger", str(exc).strip() or exc.__class__.__name__)
 
         self.run_async(lambda: self._service.clear_ruler(self._context.job, self._current_step(), ruler), on_success=_on_ok, on_error=_on_err)

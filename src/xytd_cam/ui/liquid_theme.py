@@ -39,7 +39,7 @@ from .liquid_geometry import (
     _clamp, _DETACHED_SPECS, LiquidDroplet, LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig,
     _smoothstep, _SPLASH_SPECS, ThemeMode,
 )
-from .window_effects import is_reduced_motion_enabled
+from .window_effects import get_performance_mode, is_reduced_motion_enabled
 
 
 class _LiquidRevealOverlay(QWidget):
@@ -197,20 +197,12 @@ class LiquidThemeController(QObject):
         return QPointF(self._host.width() * 0.5, 28.0)
 
     def _should_animate(self, animate: bool) -> bool:
-        if not animate or self._config.duration_ms <= 0:
+        if not animate or self._config.duration_ms <= 0 or get_performance_mode():
             return False
-        reduced = (
-            self._config.reduced_motion
-            if self._config.reduced_motion is not None
-            else is_reduced_motion_enabled()
-        )
-        if reduced:
+        reduced = is_reduced_motion_enabled() if self._config.reduced_motion is None else self._config.reduced_motion
+        if reduced or not self._host.isVisible() or self._host.isMinimized():
             return False
-        if not self._host.isVisible() or self._host.isMinimized():
-            return False
-        if self._host.width() < 60 or self._host.height() < 60:
-            return False
-        return True
+        return self._host.width() >= 60 and self._host.height() >= 60
 
     def _commit_theme_only(self, target: ThemeMode) -> None:
         self._theme = target

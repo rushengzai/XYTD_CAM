@@ -66,6 +66,18 @@ class _DrlLayerRow(LayerSelectRow):
 
 
 class _DrlLayout:
+    def _on_step_or_option_changed(self, *_args) -> None:
+        self.hide_result_banner()
+
+    def _on_machine_edited(self, _text: str) -> None:
+        self._machine_touched = True
+
+    def _on_preset_clicked(self) -> None:
+        sender = self.sender()
+        scale = sender.property("_preset_scale") if sender is not None else None
+        if scale is not None:
+            self._apply_preset(float(scale[0]), float(scale[1]))
+
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -77,7 +89,7 @@ class _DrlLayout:
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
-            on_step_changed=lambda _s: self.hide_result_banner(),
+            on_step_changed=self._on_step_or_option_changed,
             on_refresh=self._on_refresh,
         )
         root.addWidget(header)
@@ -162,8 +174,8 @@ class _DrlLayout:
         m_lbl = QLabel("钻孔机台", opt_card)
         m_lbl.setProperty("role", "secondary")
         self.machine_input = QLineEdit(self._context.default_machine or "lt_excellon", opt_card)
-        self.machine_input.textEdited.connect(lambda _t: setattr(self, "_machine_touched", True))
-        self.machine_input.textChanged.connect(lambda _t: self.hide_result_banner())
+        self.machine_input.textEdited.connect(self._on_machine_edited)
+        self.machine_input.textChanged.connect(self._on_step_or_option_changed)
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.machine_input, 1)
         opt_layout.addLayout(m_row)
@@ -198,7 +210,8 @@ class _DrlLayout:
             btn.setProperty("variant", "pill")
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.setToolTip(f"{hint} · X {format_drill_scale(sx)} / Y {format_drill_scale(sy)}")
-            btn.clicked.connect(lambda _checked, x=sx, y=sy: self._apply_preset(x, y))
+            btn.setProperty("_preset_scale", (sx, sy))
+            btn.clicked.connect(self._on_preset_clicked)
             self._preset_btns.append(btn)
             preset_grid.addWidget(btn, index // 2, index % 2)
         self._quick_btns.extend(self._preset_btns)
@@ -212,7 +225,7 @@ class _DrlLayout:
             (("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)),
             opt_card,
         )
-        self.angle_combo.changed.connect(lambda _v: self.hide_result_banner())
+        self.angle_combo.changed.connect(self._on_step_or_option_changed)
         ang_row.addWidget(ang_lbl)
         ang_row.addWidget(self.angle_combo, 1)
         opt_layout.addLayout(ang_row)
@@ -220,7 +233,7 @@ class _DrlLayout:
         self.opt_mirror = ToggleOptionRow(
             "镜像输出钻带",
             checked=False,
-            on_change=lambda _c: self.hide_result_banner(),
+            on_change=self._on_step_or_option_changed,
             parent=opt_card,
         )
         opt_layout.addWidget(self.opt_mirror)

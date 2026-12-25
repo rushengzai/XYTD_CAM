@@ -7,47 +7,36 @@ import logging
 import os
 import sys
 import threading
-import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import (
-    QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
-)
-from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import (
-    QApplication, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QShortcut, QSizePolicy, QVBoxLayout, QWidget,
-)
+from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QKeySequence
+from PyQt5.QtWidgets import QShortcut, QWidget
 
 from xytd_cam.core.diagnostic_trace import observe_task
-from xytd_cam.core.step_naming import (
-    PRESET_CUSTOM, PRESET_LABELS, PRESET_NET_PCS, PRESET_ORIG_EDIT, ROLE_LABELS,
-    STEP_NAMING_PRESETS, STEP_ROLES, StepNamingConfig, load_step_naming_config,
-    parse_alias_text, save_step_naming_config,
-)
-from .base_dialog import BaseToolDialog, SegmentedControl, repolish
+from xytd_cam.core.step_naming import STEP_ROLES
 from .contracts import (
     COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
     FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
 )
 from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
-from .dock_controls import (
-    _ChevronIcon, _CollapsibleSection, _GroupHeaderButton, _LoadingSpinnerLabel, _StatusDot, _ToolCardButton,
-)
+from .dock_controls import _ToolCardButton
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
-from .dock_status import _DockStatus, _EDGE_MARGIN, _EXPANDED_WIDTH, _restore_line_check_context
+from .dock_status import _DockStatus, _restore_line_check_context
 from .liquid_theme import (
     LiquidThemeController, get_theme_manager,
     load_dock_prefs as _load_dock_prefs, save_dock_prefs as _save_dock_prefs,
 )
 from .step_naming_dialog import StepNamingDialog
-from .tokens import APP_TITLE_DOCK, APP_VERSION, BRAND_SHORT, COLORS, FONTS, RADII, SPACING, THEME_DARK
-from .window_utils import (
-    bring_to_front, ensure_qt_app, install_smooth_scroll, load_logo_pixmap, make_vector_icon, set_window_topmost,
+from .tokens import APP_TITLE_DOCK, THEME_DARK
+from .tool_skeleton_dialog import (
+    _DIRECT_EXEC_TOOLS, _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
+    align_dialog_to_skeleton, attach_modeless_cleanup,
 )
+from .window_utils import bring_to_front, ensure_qt_app
 
 __all__ = ["DockLaunchResult", "DockToolItem", "DockWindow", "GenesisConnectionStatus", "StepNamingDialog"]
 
@@ -78,7 +67,20 @@ _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
 _WINDOW_FACTORY_CACHE: Dict[str, Any] = {}
 
 
-class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
+def _default_window_factory(tool_id: str):
+    cached = _WINDOW_FACTORY_CACHE.get(tool_id)
+    if cached is not None:
+        return cached
+    spec = _WINDOW_FACTORY_SPECS.get(tool_id)
+    if spec is None:
+        return None
+    module = importlib.import_module(spec[0], __package__)
+    factory = getattr(module, spec[1])
+    _WINDOW_FACTORY_CACHE[tool_id] = factory
+    return factory
+
+
+class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidget):
     """无边框始终置顶工作台主窗口，支持自由拖动停放、半透明悬浮球收展、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
@@ -106,6 +108,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         self._geometry_initialized, self._pinned = False, True
         self._loading_tools: Set[str] = set()
         self._launch_tasks, self._open_windows, self._tool_buttons = {}, {}, {}
+        self._skeleton_windows: Dict[str, _ToolLoadingSkeletonDialog] = {}
+        self._launch_generations: Dict[str, int] = {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
         self._tool_progress = {
@@ -172,18 +176,12 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
     def _write_dock_prefs(payload: Dict[str, object]) -> None:
         _save_dock_prefs(payload)
 
-    @staticmethod
-    def _window_factory(tool_id: str):
-        cached = _WINDOW_FACTORY_CACHE.get(tool_id)
-        if cached is not None:
-            return cached
-        spec = _WINDOW_FACTORY_SPECS.get(tool_id)
-        if spec is None:
-            return None
-        module = importlib.import_module(spec[0], __package__)
-        factory = getattr(module, spec[1])
-        _WINDOW_FACTORY_CACHE[tool_id] = factory
-        return factory
+    _window_factory = staticmethod(_default_window_factory)
+
+    def _has_window_factory(self, tool_id: str) -> bool:
+        if tool_id in _DIRECT_EXEC_TOOLS:
+            return False
+        return tool_id in _WINDOW_FACTORY_SPECS or self._window_factory is not _default_window_factory
 
     def _on_click_tool(self, tool: DockToolItem) -> None:
         existing = self._open_windows.get(tool.tool_id)
@@ -203,11 +201,20 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             self._open_windows.pop(tool.tool_id, None)
             self._sync_tool_button_state(tool.tool_id)
 
+        if self._activate_existing_skeleton(tool):
+            return
+
         if tool.tool_id in self._loading_tools:
             self._sync_tool_button_state(tool.tool_id)
             self._show_feedback(f"正在读取「{tool.name}」上下文，请稍候…", is_error=False)
             return
 
+        if self._has_window_factory(tool.tool_id):
+            self._open_skeleton_window(tool)
+        self._start_tool_launch(tool)
+
+    def _start_tool_launch(self, tool: DockToolItem) -> None:
+        generation = self._next_launch_generation(tool.tool_id)
         self._loading_tools.add(tool.tool_id)
         self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
@@ -216,6 +223,13 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         line_memory = (dict(self._tool_progress.get(tool.tool_id, {}))
                        if tool.tool_id in ("line_check", "analyze_width_spacing") else None)
         task = self._launch_tasks[tool.tool_id] = new_task(self, tool)
+
+        def emit_ready(payload: tuple) -> None:
+            if not self._closed:
+                try:
+                    self.tool_ready.emit(payload)
+                except RuntimeError:
+                    pass
 
         def worker() -> None:
             with observe_task(task):
@@ -250,24 +264,36 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                         res = OriginResult(True, "当前料号没有以三个加号结尾的图层。")
                 if res is not None:
                     msg = res.message or (f"{tool.name}已完成。" if res.ok else f"{tool.name}执行失败。")
-                    self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(bool(res.ok), tool.tool_id, msg)))
+                    emit_ready((tool.tool_id, None, None, DockLaunchResult(bool(res.ok), tool.tool_id, msg), generation))
                     return
-                self.tool_ready.emit((tool.tool_id, service, context, None))
+                emit_ready((tool.tool_id, service, context, None, generation))
             except Exception as exc:
                 task["exc"] = exc
-                self.tool_ready.emit((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}")))
+                emit_ready((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}"), generation))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_tool_ready(self, payload: object) -> None:
-        tool_id, service, context, direct_result = payload  # type: ignore[misc]
+        if len(payload) == 5:  # type: ignore[arg-type]
+            tool_id, service, context, direct_result, generation = payload  # type: ignore[misc]
+        else:
+            tool_id, service, context, direct_result = payload  # type: ignore[misc]
+            generation = None
+        if generation is not None and generation != self._launch_generations.get(tool_id):
+            return
         self._loading_tools.discard(tool_id)
         task = self._launch_tasks.pop(tool_id, None)
         if self._closed:
             return
         self._sync_tool_button_state(tool_id)
         if direct_result is not None:
-            self._on_launch_finished(direct_result, task)
+            if direct_result.ok:
+                skeleton = self._skeleton_windows.pop(tool_id, None)
+                if skeleton is not None:
+                    skeleton.finish_and_replace()
+                self._on_launch_finished(direct_result, task)
+            else:
+                self._handle_launch_failure(tool_id, direct_result.message or "启动失败", task)
             return
 
         tool = self._tools_by_id.get(tool_id)
@@ -277,10 +303,10 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
         except ImportError:
             logging.getLogger(__name__).exception("导入工具窗体失败：%s", tool_id)
             message = f"「{tool_name}」加载失败。请退出工作台后重新启动，若仍失败请查看日志。"
-            self._on_launch_finished(DockLaunchResult(False, tool_id, message), task)
+            self._handle_launch_failure(tool_id, message, task)
             return
         if factory is None:
-            self._on_launch_finished(DockLaunchResult(False, tool_id, f"未注册工具窗体：{tool_id}"))
+            self._handle_launch_failure(tool_id, f"未注册工具窗体：{tool_id}", task)
             return
 
         try:
@@ -296,33 +322,20 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
             win = factory(service, context, parent=None, **options)
             dlg = win.open_modeless()
         except Exception as exc:
-            self._on_launch_finished(DockLaunchResult(False, tool_id, f"打开「{tool_name}」窗体失败：{exc}"), task)
+            self._handle_launch_failure(tool_id, f"打开「{tool_name}」窗体失败：{exc}", task)
             return
+
+        skeleton = self._skeleton_windows.pop(tool_id, None)
+        if skeleton is not None:
+            align_dialog_to_skeleton(dlg, skeleton)
+            skeleton.finish_and_replace()
 
         self._record_context_error(task, context)
         self._update_active_context_strip(context)
         self._record_recent_tool(tool_id)
         self._open_windows[tool_id] = win
         self._sync_tool_button_state(tool_id)
-
-        def _unregister(tid: str = tool_id, w: object = win, d: object = dlg) -> None:
-            if hasattr(d, "window_closed"):
-                try:
-                    d.window_closed.disconnect(_unregister)
-                except (TypeError, RuntimeError):
-                    pass
-            if self._open_windows.get(tid) is w:
-                self._open_windows.pop(tid, None)
-                if not self._closed:
-                    self._sync_tool_button_state(tid)
-            if hasattr(d, "deleteLater"):
-                try:
-                    d.deleteLater()
-                except RuntimeError:
-                    pass
-
-        if hasattr(dlg, "window_closed"):
-            dlg.window_closed.connect(_unregister)
+        attach_modeless_cleanup(self, tool_id, win, dlg)
         prefix = "预览模式：" if self._preview_mode else ""
         self._on_launch_finished(DockLaunchResult(True, tool_id, f"{prefix}已打开「{tool_name}」"))
 
@@ -372,6 +385,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, QWidget):
                 self.floating_ball.close()
             except RuntimeError:
                 pass
+        self._close_all_skeletons()
         for win in list(self._open_windows.values()):
             dlg = getattr(win, "dialog", win)
             try:

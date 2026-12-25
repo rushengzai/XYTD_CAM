@@ -8,39 +8,19 @@ from typing import Dict, Optional
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import (
-    QColorDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+    QColorDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .base_dialog import BaseToolDialog, SegmentedControl, repolish
+from .choice_controls import ToggleOptionRow
 from .dialog_layout import _HeaderCard
 from .liquid_theme import get_theme_manager
 from .tokens import (
-    COLORS,
-    DEFAULT_ACCENT,
-    PRESET_CUSTOM,
-    PRESET_PINE,
-    RADII,
-    SPACING,
-    SURFACE_TINTED,
-    SURFACE_TONE_LABELS,
-    THEME_DARK,
-    THEME_LIGHT,
-    THEME_PRESETS,
-    ThemePresetInfo,
-    ThemeSpec,
-    build_colors_for_spec,
-    contrast_ratio,
-    normalize_hex,
-    normalize_theme_spec,
+    COLORS, DEFAULT_ACCENT, PRESET_CUSTOM, PRESET_PINE, RADII, SPACING, SURFACE_TINTED,
+    SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, THEME_PRESETS, ThemePresetInfo, ThemeSpec,
+    build_colors_for_spec, contrast_ratio, normalize_hex, normalize_theme_spec,
 )
+from .window_effects import get_performance_mode, set_performance_mode
 from .window_utils import ensure_qt_app
 
 _HEX_INPUT_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
@@ -167,6 +147,8 @@ class ThemeSettingsDialog(BaseToolDialog):
         self._manager = get_theme_manager()
         self._initial_spec: ThemeSpec = self._manager.current_spec
         self._draft: ThemeSpec = self._initial_spec
+        self._initial_perf_mode: bool = get_performance_mode()
+        self._draft_perf_mode: bool = self._initial_perf_mode
         self._saved = False
         self._syncing = False
         self._preset_buttons: Dict[str, _PresetCardButton] = {}
@@ -314,6 +296,22 @@ class ThemeSettingsDialog(BaseToolDialog):
         c_layout.addWidget(custom_box)
         root.addWidget(color_card)
 
+        # 3.5 低配精简动效模式卡
+        perf_card = QFrame(self)
+        perf_card.setProperty("card", True)
+        p_layout = QVBoxLayout(perf_card)
+        p_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
+        p_layout.setSpacing(0)
+        self.perf_mode_row = ToggleOptionRow(
+            "低配精简动效模式",
+            subtitle="关闭液体换肤、抽屉收展与平滑滚轮动画，降低低配电脑占用",
+            checked=self._draft_perf_mode,
+            on_change=self._on_performance_mode_changed,
+            parent=perf_card,
+        )
+        p_layout.addWidget(self.perf_mode_row)
+        root.addWidget(perf_card)
+
         # 4. 底栏
         footer = QHBoxLayout()
         footer.setSpacing(SPACING.sm)
@@ -346,6 +344,7 @@ class ThemeSettingsDialog(BaseToolDialog):
         try:
             self.mode_segment.setCurrentData(self._draft.mode, animate=False, emit_signal=False)
             self.surface_segment.setCurrentData(self._draft.surface, animate=False, emit_signal=False)
+            self.perf_mode_row.set_checked(self._draft_perf_mode)
             for key, btn in self._preset_buttons.items():
                 btn.set_active(self._draft.preset == key)
             for hx, sw in self._swatch_buttons.items():
@@ -433,7 +432,17 @@ class ThemeSettingsDialog(BaseToolDialog):
         if chosen.isValid():
             self._on_select_custom_hex(chosen.name().upper())
 
+    def _on_performance_mode_changed(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self._draft_perf_mode = bool(checked)
+        if self.perf_mode_row.is_checked() != self._draft_perf_mode:
+            self.perf_mode_row.set_checked(self._draft_perf_mode)
+        set_performance_mode(self._draft_perf_mode, persist=False)
+
     def _on_reset_default(self) -> None:
+        self._draft_perf_mode = False
+        set_performance_mode(False, persist=False)
         self._apply_draft(
             ThemeSpec(
                 mode=THEME_LIGHT,
@@ -446,17 +455,23 @@ class ThemeSettingsDialog(BaseToolDialog):
     def _on_save(self) -> None:
         self._saved = True
         self._manager.apply_theme_spec(self._draft, persist=True)
+        set_performance_mode(self._draft_perf_mode, persist=True)
         self.spec_saved.emit(self._draft)
         self.accept()
 
+    def _restore_initial_state(self) -> None:
+        if not self._saved:
+            if self._manager.current_spec != self._initial_spec:
+                self._manager.apply_theme_spec(self._initial_spec, persist=False)
+            if get_performance_mode() != self._initial_perf_mode:
+                set_performance_mode(self._initial_perf_mode, persist=False)
+
     def _on_cancel_restore(self) -> None:
-        if not self._saved and self._manager.current_spec != self._initial_spec:
-            self._manager.apply_theme_spec(self._initial_spec, persist=False)
+        self._restore_initial_state()
         self.reject()
 
     def _cleanup_on_close(self) -> None:
-        if not self._saved and self._manager.current_spec != self._initial_spec:
-            self._manager.apply_theme_spec(self._initial_spec, persist=False)
+        self._restore_initial_state()
         super()._cleanup_on_close()
 
     def on_theme_changed(self, _theme: str) -> None:

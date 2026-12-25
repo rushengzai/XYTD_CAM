@@ -19,9 +19,19 @@ from .base_dialog import (
 )
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
+from .layer_controls import LAYER_NAME_BADGES, LAYER_TYPE_BADGES, _VirtualRowProxy
 from .tokens import COLORS, module_version
 from .window_utils import ensure_qt_app, shake_widget
 from .output_drl_layout import _DrlLayout, _DrlLayerRow, _FilenamePreview
+
+
+def _drl_badge_resolver(layer: LayerMeta) -> Optional[Tuple[str, str]]:
+    """钻带列表行徽章解析：钻孔层固定显示“钻孔/board”，其余回退全局徽章映射。"""
+    if layer.layer_type.lower() == "drill":
+        return ("钻孔", "board")
+    name = (layer.name or "").strip().lower()
+    ltype = (layer.layer_type or "").strip().lower()
+    return LAYER_NAME_BADGES.get(name) or LAYER_TYPE_BADGES.get(ltype)
 
 
 __all__ = [
@@ -51,7 +61,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             item for item in resolved_context.layers if item.layer_type.lower() == "drill"
         ]
         self._selected: Set[str] = set()
-        self._rows: Dict[str, _DrlLayerRow] = {}
+        self._rows: Dict[str, _VirtualRowProxy] = {}
         self._quick_btns: List[QPushButton] = []
         self._preset_btns: List[QPushButton] = []
         self._machine_touched = False
@@ -144,9 +154,11 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self._update_count()
             return
         self.empty_label.setText("未匹配到符合条件的钻孔图层")
-        self._rows = self._layer_card.populate(
+        self._rows = self._layer_card.populate_virtual(
             self._layers,
-            lambda layer: _DrlLayerRow(layer, layer.name in self._selected, self._toggle_select, self.layer_list),
+            checked=self._selected,
+            on_toggle=self._toggle_select,
+            badge_resolver=_drl_badge_resolver,
         )
         self._update_count()
 
@@ -169,8 +181,13 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             return
         self.hide_result_banner()
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
-        for name, row in self._rows.items():
-            row.set_checked(name in self._selected)
+        if not self._selected:
+            self._layer_card.clear_selection()
+        elif len(self._selected) == len(self._layers):
+            self._layer_card.select_all()
+        else:
+            for name, row in self._rows.items():
+                row.set_checked(name in self._selected)
         self._update_count()
         self._update_filename_preview()
 
@@ -181,8 +198,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._apply_selection(lambda _l: False)
 
     def on_theme_changed(self, _theme: str) -> None:
-        for row in self._rows.values():
-            row._refresh()
+        self.layer_list.viewport().update()
         self._refresh_preview_style()
         self.angle_combo.update()
         if self.dir_card.auto_sort_switch is not None:

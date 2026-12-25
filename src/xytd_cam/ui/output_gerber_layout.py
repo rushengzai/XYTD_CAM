@@ -83,21 +83,30 @@ class _GerberLayerRow(LayerSelectRow):
         self._mirror_btn.setProperty("variant", "inlineChip")
         self._mirror_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._mirror_btn.setToolTip("点击切换正向 / 镜像输出")
-        self._mirror_btn.clicked.connect(lambda: self._on_toggle_mirror(self.layer.name))
+        self._mirror_btn.clicked.connect(self._handle_toggle_mirror)
         row.addWidget(self._mirror_btn)
 
         self._polarity_btn = QPushButton(self)
         self._polarity_btn.setProperty("variant", "inlineChip")
         self._polarity_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self._polarity_btn.setToolTip("点击切换正片 / 负片")
-        self._polarity_btn.clicked.connect(lambda: self._on_toggle_polarity(self.layer.name))
+        self._polarity_btn.clicked.connect(self._handle_toggle_polarity)
         row.addWidget(self._polarity_btn)
 
+        self._last_scale_state: Optional[Tuple[bool, float, float]] = None
+        self._last_mirror_state: Optional[bool] = None
+        self._last_polarity_state: Optional[bool] = None
         self._refresh()
 
     def _handle_unpin_scale(self) -> None:
         if self._on_unpin_scale is not None:
             self._on_unpin_scale(self.layer.name)
+
+    def _handle_toggle_mirror(self) -> None:
+        self._on_toggle_mirror(self.layer.name)
+
+    def _handle_toggle_polarity(self) -> None:
+        self._on_toggle_polarity(self.layer.name)
 
     def set_state(self, checked: bool, option: GerberLayerOption, has_custom_scale: bool) -> None:
         self._option = option
@@ -108,32 +117,47 @@ class _GerberLayerRow(LayerSelectRow):
             self._refresh()
 
     def _refresh(self) -> None:
-        if self._has_custom_scale:
-            x_ppm = round((self._option.x_scale - 1.0) * 10000.0, 1)
-            y_ppm = round((self._option.y_scale - 1.0) * 10000.0, 1)
-            x_txt = f"{x_ppm:+g}"
-            y_txt = f"{y_ppm:+g}"
-            self._scale_badge.setText(f"X{x_txt}/Y{y_txt} ×")
-            self._scale_badge.setToolTip(
-                f"已锁定单层涨缩：X={self._option.x_scale:.4f} / Y={self._option.y_scale:.4f}\n"
-                "点击解除锁定并恢复跟随右侧全局涨缩"
-            )
-            repolish(self._scale_badge, chipTone="brand")
-            self._scale_badge.setVisible(True)
-        else:
-            repolish(self._scale_badge, chipTone="neutral")
-            self._scale_badge.setVisible(False)
+        scale_state = (
+            (True, self._option.x_scale, self._option.y_scale)
+            if self._has_custom_scale
+            else (False, 1.0, 1.0)
+        )
+        if scale_state != self._last_scale_state:
+            self._last_scale_state = scale_state
+            if self._has_custom_scale:
+                x_ppm = round((self._option.x_scale - 1.0) * 10000.0, 1)
+                y_ppm = round((self._option.y_scale - 1.0) * 10000.0, 1)
+                self._scale_badge.setText(f"X{x_ppm:+g}/Y{y_ppm:+g} ×")
+                self._scale_badge.setToolTip(
+                    f"已锁定单层涨缩：X={self._option.x_scale:.4f} / Y={self._option.y_scale:.4f}\n"
+                    "点击解除锁定并恢复跟随右侧全局涨缩"
+                )
+                repolish(self._scale_badge, chipTone="brand")
+                self._scale_badge.setVisible(True)
+            else:
+                repolish(self._scale_badge, chipTone="neutral")
+                self._scale_badge.setVisible(False)
 
-        self._mirror_btn.setText("镜像" if self._option.mirror else "正向")
-        repolish(self._mirror_btn, chipTone="purple" if self._option.mirror else "neutral")
+        mirror_state = bool(self._option.mirror)
+        if mirror_state != self._last_mirror_state:
+            self._last_mirror_state = mirror_state
+            self._mirror_btn.setText("镜像" if mirror_state else "正向")
+            repolish(self._mirror_btn, chipTone="purple" if mirror_state else "neutral")
 
         is_neg = self._option.polarity == "negative"
-        self._polarity_btn.setText("负片" if is_neg else "正片")
-        repolish(self._polarity_btn, chipTone="warn" if is_neg else "neutral")
+        if is_neg != self._last_polarity_state:
+            self._last_polarity_state = is_neg
+            self._polarity_btn.setText("负片" if is_neg else "正片")
+            repolish(self._polarity_btn, chipTone="warn" if is_neg else "neutral")
         super()._refresh()
 
 
 class _GerberLayout:
+    def _on_prefix_edited(self, _text: str) -> None:
+        self._prefix_touched = True
+
+    def _on_prefix_changed(self, _text: str) -> None:
+        self.hide_result_banner()
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -238,8 +262,8 @@ class _GerberLayout:
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
         self.prefix_input.setPlaceholderText(f"拼板（{primary_step_name(ROLE_PNL)}）默认 料号-")
         self.prefix_input.setToolTip(f"文件前缀：拼板（如 {primary_step_name(ROLE_PNL)}）默认 料号-，其余默认空")
-        self.prefix_input.textEdited.connect(lambda _t: setattr(self, "_prefix_touched", True))
-        self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
+        self.prefix_input.textEdited.connect(self._on_prefix_edited)
+        self.prefix_input.textChanged.connect(self._on_prefix_changed)
 
         suf_lbl = QLabel("后缀", opt_card)
         suf_lbl.setProperty("role", "secondary")

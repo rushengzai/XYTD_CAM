@@ -10,27 +10,43 @@ import time
 import weakref
 from typing import Callable, List, Optional, Tuple
 
-from PyQt5.QtCore import (
-    QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint, QPointF, QPropertyAnimation,
-    Qt, QTimer, QVariantAnimation,
-)
+from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, Qt, QTimer, QVariantAnimation
 from PyQt5.QtGui import QColor, QPainter, QPixmap, QWheelEvent
-from PyQt5.QtWidgets import (
-    QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QPushButton, QWidget,
-)
+from PyQt5.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QPushButton, QWidget
 
+from xytd_cam.core.step_naming import load_performance_mode, save_performance_mode
 from .tokens import MOTION
 from .vector_icons import _RefreshSpinController, install_refresh_spin
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 _REDUCED_MOTION_TTL_SEC = 5.0
 _REDUCED_MOTION_CACHE: Optional[Tuple[float, bool]] = None
+_PERFORMANCE_MODE: Optional[bool] = None
 
 
 def _reset_reduced_motion_cache() -> None:
-    """重置操作系统减动效偏好缓存（供单测使用）。"""
-    global _REDUCED_MOTION_CACHE
+    """重置系统减动效与低配精简动效缓存（供单测使用）。"""
+    global _REDUCED_MOTION_CACHE, _PERFORMANCE_MODE
     _REDUCED_MOTION_CACHE = None
+    _PERFORMANCE_MODE = None
+
+
+def get_performance_mode() -> bool:
+    """读取全局低配精简动效模式（首次懒加载偏好，后续 O(1) 内存读取）。"""
+    global _PERFORMANCE_MODE
+    if _PERFORMANCE_MODE is None:
+        _PERFORMANCE_MODE = bool(load_performance_mode())
+    return _PERFORMANCE_MODE
+
+
+def set_performance_mode(enabled: bool, *, persist: bool = False) -> bool:
+    """立即更新全局低配精简动效模式，可选同步持久化到偏好文件。"""
+    global _PERFORMANCE_MODE
+    flag = bool(enabled)
+    _PERFORMANCE_MODE = flag
+    if persist:
+        save_performance_mode(flag)
+    return flag
 
 
 def _query_reduced_motion_win32() -> bool:
@@ -42,8 +58,10 @@ def _query_reduced_motion_win32() -> bool:
 
 
 def is_reduced_motion_enabled() -> bool:
-    """读取操作系统“关闭不必要的客户端动画”偏好（Windows 7/10/11 原生兼容，进程内 5 秒缓存）。"""
+    """判断减动效是否启用：低配精简动效开启时立即返回 True，否则按 5 秒 TTL 查询 Win32 偏好。"""
     global _REDUCED_MOTION_CACHE
+    if get_performance_mode():
+        return True
     if sys.platform != "win32":
         return False
     now, cached = time.monotonic(), _REDUCED_MOTION_CACHE
@@ -81,8 +99,7 @@ def repolish(widget: QWidget, **props: object) -> None:
             widget.setProperty(key, value)
     style = widget.style()
     if style is not None:
-        style.unpolish(widget)
-        style.polish(widget)
+        style.unpolish(widget); style.polish(widget)
     widget.update()
 
 
@@ -121,10 +138,8 @@ class _SmoothScrollFilter(QObject):
         self._step_px = max(16, int(step_px))
         self._bar = scroll_area.verticalScrollBar()
         self._bar.setSingleStep(max(12, self._step_px // 2))
-        self._current = float(self._bar.value())
-        self._target = float(self._bar.value())
-        self._tau_ms = 45.0
-        self._elapsed = QElapsedTimer()
+        self._current = self._target = float(self._bar.value())
+        self._tau_ms, self._elapsed = 45.0, QElapsedTimer()
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._on_tick)
@@ -165,6 +180,7 @@ class _SmoothScrollFilter(QObject):
                 nxt_target = self._target - (delta_y / 120.0) * self._step_px
                 self._target = max(float(self._bar.minimum()), min(float(self._bar.maximum()), nxt_target))
                 if is_reduced_motion_enabled():
+                    self._timer.stop()
                     final_val = int(round(self._target))
                     self._current = float(final_val)
                     self._bar.setValue(final_val)
@@ -234,8 +250,7 @@ class _UnfocusedWheelGuard(QObject):
             viewport = area.viewport()
             forwarded = QWheelEvent(
                 QPointF(viewport.mapFromGlobal(event.globalPos())), event.globalPosF(),
-                event.pixelDelta(), event.angleDelta(), event.buttons(),
-                event.modifiers(), event.phase(), event.inverted(),
+                event.pixelDelta(), event.angleDelta(), event.buttons(), event.modifiers(), event.phase(), event.inverted(),
             )
             self._forwarding = True
             try:
@@ -261,8 +276,7 @@ def shake_widget(widget: QWidget, amplitude: int = 6, duration_ms: int = 300) ->
     """对控件执行可打断的轻量水平弹性防呆微抖动（减动效模式下静默跳过），结束严格归位。"""
     if widget is None or not widget.isVisible() or is_reduced_motion_enabled():
         return
-    prev = widget.property("_xytd_shake_anim")
-    origin = widget.property("_xytd_shake_origin")
+    prev, origin = widget.property("_xytd_shake_anim"), widget.property("_xytd_shake_origin")
     if isinstance(prev, QPropertyAnimation):
         prev.stop()
         if isinstance(origin, QPoint):
@@ -290,10 +304,7 @@ class CollapsibleReveal(QWidget):
 
     _running_reveals: "weakref.WeakSet[CollapsibleReveal]" = weakref.WeakSet()
 
-    def __init__(
-        self, child: QWidget, parent: Optional[QWidget] = None, *,
-        enter_ms: int = MOTION.normal, exit_ms: int = MOTION.fast, on_progress: Optional[Callable[[float], None]] = None,
-    ) -> None:
+    def __init__(self, child: QWidget, parent: Optional[QWidget] = None, *, enter_ms: int = MOTION.normal, exit_ms: int = MOTION.fast, on_progress: Optional[Callable[[float], None]] = None) -> None:
         super().__init__(parent)
         self.setAutoFillBackground(False)
         self._child = child
@@ -305,10 +316,8 @@ class CollapsibleReveal(QWidget):
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.valueChanged.connect(self._on_step)
         self._anim.finished.connect(self._on_finished)
-        self._child.setVisible(False)
-        self._child.installEventFilter(self)
-        self.setMaximumHeight(0)
-        self.setVisible(False)
+        self._child.setVisible(False); self._child.installEventFilter(self)
+        self.setMaximumHeight(0); self.setVisible(False)
 
     @property
     def child_widget(self) -> QWidget:
@@ -375,10 +384,8 @@ class CollapsibleReveal(QWidget):
         self._full_h = full_h
         self._lock_child(full_h)
         if self._anim.state() != QVariantAnimation.Running:
-            self.setMinimumHeight(0)
-            self.setMaximumHeight(16777215)
-            self.setFixedHeight(full_h)
-            self.updateGeometry()
+            self.setMinimumHeight(0); self.setMaximumHeight(16777215)
+            self.setFixedHeight(full_h); self.updateGeometry()
 
     def _finish_static(self, revealed: bool, full_h: int) -> None:
         CollapsibleReveal._running_reveals.discard(self)
@@ -388,22 +395,15 @@ class CollapsibleReveal(QWidget):
             self._full_h = full_h
             if full_h > 0:
                 self._lock_child(full_h)
-            self.setMinimumHeight(0)
-            self.setMaximumHeight(16777215)
-            self.setFixedHeight(max(0, full_h))
-            self.setVisible(True)
-            self.updateGeometry()
+            self.setMinimumHeight(0); self.setMaximumHeight(16777215)
+            self.setFixedHeight(max(0, full_h)); self.setVisible(True); self.updateGeometry()
         else:
-            self._child.setVisible(False)
-            self.setFixedHeight(0)
-            self.setVisible(False)
+            self._child.setVisible(False); self.setFixedHeight(0); self.setVisible(False)
         if self._on_progress is not None:
             self._on_progress(self._progress)
 
     def _start_anim(self, start_p: float, end_p: float, dur: int) -> None:
-        self._anim.setDuration(dur)
-        self._anim.setStartValue(start_p)
-        self._anim.setEndValue(end_p)
+        self._anim.setDuration(dur); self._anim.setStartValue(start_p); self._anim.setEndValue(end_p)
         self._on_step(start_p)
         CollapsibleReveal._running_reveals.add(self)
         self._anim.start()
