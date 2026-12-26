@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-import threading
 from datetime import datetime
 from time import perf_counter
 from typing import Any, Dict, Optional, Set, Tuple
@@ -20,6 +19,7 @@ from .contracts import (
 )
 from .line_check_layout import _LAYER_TOOLTIP, _LineCheckLayout, _LineLayerRow, _RULE_TOOLTIP
 from .line_check_report import _CATEGORIES, _KINDS, _LineCheckReport
+from .line_cleanup import LineCleanupThread
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 
@@ -140,13 +140,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             return
         job, step = target
 
-        def _worker() -> None:
-            try:
-                clear_fn(job, step, ruler)
-            except Exception:
-                logger.warning("清理虚拟标尺层时未确认收尾状态", exc_info=True)
-
-        threading.Thread(target=_worker, daemon=True, name="xytd-line-ruler-cleanup").start()
+        LineCleanupThread(target=lambda: clear_fn(job, step, ruler), daemon=False,
+                          name="xytd-line-ruler-cleanup").start()
 
     def _invalidate_results(self) -> None:
         self._release_ruler_async()
@@ -438,9 +433,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             if ruler and ruler_target == current:
                 clear_fn = getattr(self._service, "clear_ruler", None)
                 if callable(clear_fn):
-                    threading.Thread(
+                    LineCleanupThread(
                         target=lambda: clear_fn(ruler_target[0], ruler_target[1], ruler),
-                        daemon=True,
+                        daemon=False,
                         name="xytd-line-ruler-cleanup",
                     ).start()
             return
@@ -450,17 +445,15 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         job, step = target
 
         def _worker() -> None:
-            try:
-                if ruler and ruler_target == target:
-                    close_fn(job, step, **({} if located else {"clear_markers": False}), ruler_layer=ruler)
-                elif located:
-                    close_fn(job, step)
-                else:
-                    close_fn(job, step, clear_markers=False)
-            except Exception:
-                logger.warning("关闭线检结果时未确认收尾状态", exc_info=True)
+            if ruler and ruler_target == target:
+                close_fn(job, step, **({} if located else {"clear_markers": False}), ruler_layer=ruler)
+            elif located:
+                close_fn(job, step)
+            else:
+                close_fn(job, step, clear_markers=False)
 
-        threading.Thread(target=_worker, daemon=True, name="xytd-line-check-cleanup").start()
+        # 工作台可能随即退出。保持异步，让解释器等到 RPC 读取回执并执行 finally 清理。
+        LineCleanupThread(target=_worker, daemon=False, name="xytd-line-check-cleanup").start()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

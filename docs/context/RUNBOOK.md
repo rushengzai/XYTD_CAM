@@ -8,13 +8,16 @@
 
 在 Windows 10/11 x64 下使用 64 位 Python 3.12。以下命令优先使用仓库的 `.venv312\Scripts\python.exe`。没有该虚拟环境时，可在确认依赖齐全的环境中改用 `py -3.12`。依赖版本见 [requirements.txt](../../requirements.txt)。仅在已授权且确认目标解释器的环境中使用 `.venv312\Scripts\python.exe -m pip install -r requirements.txt` 还原依赖，避免改动全局环境。线宽线距功能还需核对 [Shapely 加载位置](MAP.md#版本和产物)。
 
+在独立的 PowerShell 会话中运行以下命令，结束后关闭该会话。直接运行单个测试也使用独立的 `XYTD_THEME_PREFS_PATH`，防止读到工作台的主题、位置或 Step 配置。多屏拖拽产生的延迟保存可能到关闭窗口时才执行，测试夹具须在窗口关闭和事件处理完成后才恢复路径。
+
 ```powershell
 $env:PYTHONPATH = "src"
+$env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/dock_prefs.json"
 .venv312\Scripts\python.exe -m unittest discover -s tests -v
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py) 默认还会分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位 [对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
 ### 性能回归
 
@@ -92,14 +95,30 @@ $env:PYTHONPATH = "src"
 
 ## 安装与排障
 
+- 开发版[安装器](../../src/xytd_cam/modules/installer.py)默认选择可访问的 D 固定盘，否则改用系统盘。冻结 V3.36 仍会把挂载安装镜像的 D 光驱选为默认盘，提交安装前手动选择可写的本地固定盘。升级时核对原安装目录。
 - 图形安装、升级和卸载见 [安装与使用](../../README.md#安装与使用)。静默安装需管理员权限，确认安装目录与仓库、Genesis 目录分开。先把下例中的占位符和路径替换为实际值。
   ```powershell
   & ".\dist\XYTD_CAM_Setup_<APP_VERSION>.exe" --silent --install-dir D:/XYTD_CAM_App --genesis-dir C:/genesis
   ```
 - F10 无响应时，核对 [安装位置、绑定和启动脚本](MAP.md#版本和产物)，重启 Genesis 后验证能唤起同一实例。先查相关日志，不手工覆盖绑定。
+- F10 正常但读取上下文报 10004 时，先核对活动工单、弹窗、请求编号和 Genesis 控制台。若显示 `Executing C Shell Program` 后接 `XYTD_Runner.exe`，只读核查实际版本的 `all/scr_start.csh` 是否支持直接执行 EXE，以及系统 Hook 和依赖是否匹配。该日志可能出现在分派之前，不能单凭日志判定 EXE 被错误解释。保留回执并停止失败流程，向现场维护人员确认支持的启动环境。不要修改 e105、把 EXE 当脚本执行或重发状态不明的操作。见[Runner 通道说明](../../src/xytd_cam/core/gateway_client.py)。
+- 自检、进程启动或控制台出现状态 0 均不能证明 Runner 收到了双向通信的完整回执。经授权的隔离验证需分别核实参数、退出码、只读 COM 状态行和答案行，再核对安装版工作台的新请求及对应响应。记录临时配置和还原结果，按[启动环境风险](RISKS.md#待实机验证)区分兼容试验与原装验收。
+- 已验证脚本组合的维护方式见[旧版启动入口适配](#旧版启动入口适配)。无相应授权时只做离线分析。
+- 2026-12-26，Windows 安装器在私有目录解包。新发布的程序、共享库、安装配置、脚本及改写的绑定继承各自目标父目录的权限。安装事务提交前检查读取权限及程序和运行库的执行权限。UAC 提权时使用关联的受限令牌，未拆分时只能核验当前身份。安装后按[实机清单](../../specs/release_checklist.md)用现场普通用户核验实际路径，不能仅凭安装退出码或文件摘要判定可用。
+- 权限检查失败时回退原件及其权限。若提示回退未完成，保留提示中所有目录及 `.old-` 原件，停止重试，按备份清单核对内容、权限和现场占用。遇到错误 5 留存失败回执和父目录权限，不批量放宽权限。见[权限回归测试](../../tests/test_installer_permissions.py)。
 - 工作台内报错先用[故障诊断中心](../../README.md#故障诊断中心)。维护人员按故障编号查摘要，核对软件版本、操作阶段和执行状态。再按请求编号对照操作记录、应用日志和 Genesis 通信。缺少 Runner 摘要时，按报错时间在[相应日志目录](MAP.md#配置与日志)核对原始堆栈。
 - 2026-12-21 起，[安装服务](../../src/xytd_cam/modules/installer.py)根据套件启动脚本识别当前目录，同一 Genesis 不能直接改装到第二目录。旧版已有多份安装时，先卸载非当前目录仅移除对应套件，保留当前 F10 和备份。卸载当前套件时，若原脚本与同名绑定可还原，保留并按提示核对 F10。缺少可还原脚本时清除指向失效启动器的绑定。用户后改的其他绑定不变。见[模拟安装测试](../../tests/test_installer.py)。
 - 工单或 Step 识别异常时，核对 [Step 命名和当前日志位置](MAP.md#配置与日志)，按清单的活动上下文场景复测。钻带机台和副钻孔层问题见 [现场限制](RISKS.md#现场限制)。
+
+### 旧版启动入口适配
+
+2026-12-26，[维护工具](../../scripts/genesis_runner_compat.py)仅用于已获授权的 Windows 断网试验，独立于 V3.36 安装器。只支持已登记摘要的旧版 e105 启动脚本、原始系统 Hook、Dock 和 Runner。原生支持 EXE 的环境无需适配。工具不操作工单，不启动 Genesis，不修改 e105。它保持 Gateway 直传 Runner，在系统 Hook 的最后一个 exit 之前仅为指定 Runner 的完整路径设置当前 Shell 的别名，使外层同步启动程序并保留双向管道。
+
+1. 参数格式为 `XYTD_GenesisCompat.exe <check|apply|restore> <Genesis根目录> <套件目录>`。使用正式安装配置中的路径和大小写，限本地独立目录。先核对实际 Gateway 版本和授权范围，确认本机没有其他使用者。若设置了 `GENESIS_EDIR`，只接受 `e105` 或指向同一根目录下 e105 的完整路径。未获得写入许可时不得执行 apply 或 restore。
+2. `check` 只读，返回 `original` 表示符合已登记的原始组合，`installed` 表示与预期适配内容逐字节一致。摘要或配置不符、路径含空格或特殊字符、共用根目录有其他版本等情况停止，不能直接替换摘要放行。状态不证明实时通信成功。
+3. 关闭所有相关程序并确认无未决请求后才可变更。经授权执行 `apply`，工具复用安装锁，保留 `sys/hooks/script_start.csh.xytd-original`，通过独占句柄更新原文件末段。写入失败时尝试恢复原内容。完整保留备份，不要手动编辑。重复应用不会重复插入。
+4. 复查 Hook 摘要和权限，正常启动 Genesis，从安装版工作台读取独立副本上下文，核对请求编号、响应、工单和 Step。另启原有非 Runner 脚本做对照。正常退出再启动复核。出现超时或现场不明时停止，先查明进程和回执，不能重发。按[实机清单](../../specs/release_checklist.md)单独记录首算授权和恢复结果。
+5. **卸载、迁移或升级前**，在空闲状态下按原路径执行 `restore`，核对原件字节、修改时间和权限。即使套件已卸载，只要安装父目录仍在，也可按原路径恢复。原装安装器不会管理此适配。备份缺失、外部修改或断电造成内容不匹配时拒绝覆盖，保留现场并由授权维护人员核实。备份在还原后保留。
 
 ## 开发调试
 

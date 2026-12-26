@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import ctypes
 import json
 import os
 import re
@@ -12,7 +13,8 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
+from ctypes import wintypes
 from pathlib import Path, PureWindowsPath
 from typing import Optional, Sequence, Tuple
 
@@ -31,6 +33,7 @@ from .installer_bindings import (
     _BINDING, _BOM, CSH_FILENAME, _decode_bindings, _FIELD, find_bound_script, _matching_bindings,
     patch_bindings_text, remove_binding_text, _restore_bindings,
 )
+from .installer_permissions import inherit_destination_acl, verify_install_access
 
 
 BACKUP_FILENAME = "bindings.xytd.bak"
@@ -88,7 +91,19 @@ def find_scr_start(genesis_root: Path) -> Optional[Path]:
 
 
 def default_install_dir() -> str:
-    return "D:/XYTD_CAM" if Path("D:/").exists() else "C:/XYTD_CAM"
+    # 安装光盘也可能占用 D:，先判盘型，避免访问光驱或映射网络盘。
+    try:
+        drive_type = ctypes.WinDLL("kernel32").GetDriveTypeW
+        drive_type.argtypes = (wintypes.LPCWSTR,)
+        drive_type.restype = wintypes.UINT
+        if drive_type("D:\\") == 3 and Path("D:/").is_dir():  # DRIVE_FIXED
+            return "D:/XYTD_CAM"
+    except OSError:
+        pass
+    system_drive = os.getenv("SystemDrive", "C:")
+    if not re.fullmatch(r"[A-Za-z]:", system_drive):
+        system_drive = "C:"
+    return f"{system_drive}/XYTD_CAM"
 
 
 def validate_install_dir(install_dir: str, genesis_dir: Path) -> Path:
@@ -179,16 +194,35 @@ def _lock(path: Path):
         path.rmdir()
 
 
+@contextmanager
+def _workspace(parent: Path):
+    """只有提交成功或原件已全部移回时，才清理私有暂存区。"""
+    scratch = tempfile.TemporaryDirectory(dir=parent, delete=False)
+    folder = Path(scratch.name)
+    try:
+        yield folder
+    except BaseException as exc:
+        if any(path.name.startswith(".old-") for path in folder.iterdir()):
+            raise RuntimeError(f"回退未完成，原件以 .old- 前缀保留在 {folder}，请勿删除。{exc}") from exc
+        scratch.cleanup()
+        raise
+    else:
+        scratch.cleanup()
+
+
 def _replace(target: Path, source: Optional[Path], workspace: Path, rollback: ExitStack) -> None:
     if target.exists():
-        with tempfile.NamedTemporaryFile(dir=workspace, delete=False) as slot:
-            previous = Path(slot.name)
-        previous.unlink()
+        previous = workspace / (".old-" + target.name)
+        if previous.exists():
+            raise RuntimeError(f"重复替换安装目标：{target}")
         target.replace(previous)
         rollback.callback(previous.replace, target)
     if source is not None:
-        source.replace(target)
-        rollback.callback(target.replace, source)
+        # 只发布新件的权限。历史备份保持私有，失败回退时原件连同原 ACL 原样移回。
+        backup = target.name in (BACKUP_FILENAME, _CSH_BACKUP)
+        with nullcontext() if backup else inherit_destination_acl(source, target):
+            source.replace(target)
+            rollback.callback(target.replace, source)
 
 
 def _stop_dock(install_dir: Path) -> None:
@@ -371,8 +405,8 @@ class InstallerService:
             if self._kill_running:
                 _stop_dock(install_dir)
             progress(20, "已检查目标侧栏进程")
-            suite_work = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=install_dir.parent)))
-            genesis_work = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=sys_dir)))
+            suite_work = scope.enter_context(_workspace(install_dir.parent))
+            genesis_work = scope.enter_context(_workspace(sys_dir))
             if not uninstall:
                 progress(25, "正在解压并校验共享套件")
                 staged = suite_work / "suite"
@@ -425,6 +459,8 @@ class InstallerService:
                 if updated != old_bindings:
                     update(bindings, updated if updated or original is not None else None)
                 progress(95, "已处理 F10 绑定")
+                if not uninstall:
+                    verify_install_access(install_dir, (*_SUITE_ITEMS, INSTALL_CONFIG_NAME), csh, bindings)
                 if uninstall and install_dir.is_dir() and not any(install_dir.iterdir()):
                     install_dir.rmdir()
                     rollback.callback(install_dir.mkdir)

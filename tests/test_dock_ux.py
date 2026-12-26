@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
+from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
@@ -92,11 +97,12 @@ class _ControlledDockService:
 
 
 class DockUxTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._app = ensure_qt_app()
-
     def setUp(self) -> None:
+        # 首次 Qt 初始化会读取主题，tearDown 中 close() 还会刷出未到期的拖拽偏好。
+        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
+        self._prefs_path = Path(scratch).resolve() / "dock_prefs.json"
+        self.enterContext(mock.patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self._prefs_path)}))
+        type(self)._app = ensure_qt_app()
         self._tracked = []
         self._theme_mgr = get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
@@ -109,6 +115,12 @@ class DockUxTests(unittest.TestCase):
             except RuntimeError:
                 pass
         self._app.processEvents()
+        # close 只隐藏顶层窗口。恢复全局主题前，释放本例的工作台和独立悬浮球。
+        for widget in reversed(self._tracked):
+            windows = (widget.floating_ball, widget) if isinstance(widget, DockWindow) else (widget,)
+            for window in windows:
+                window.deleteLater()
+                self._app.sendPostedEvents(window, QEvent.DeferredDelete)
         self._theme_mgr.apply_theme(self._orig_theme, persist=False)
 
     def _track(self, widget):
@@ -367,12 +379,8 @@ class DockUxTests(unittest.TestCase):
             dock.move(2520, 160)
             with mock.patch.object(QApplication, "screenAt", return_value=secondary):
                 release = QMouseEvent(
-                    QEvent.MouseButtonRelease,
-                    QPointF(10, 10),
-                    QPointF(2530, 170),
-                    Qt.LeftButton,
-                    Qt.NoButton,
-                    Qt.NoModifier,
+                    QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(2530, 170),
+                    Qt.LeftButton, Qt.NoButton, Qt.NoModifier,
                 )
                 dock.mouseReleaseEvent(release)
             dock.flush_prefs()
@@ -391,6 +399,16 @@ class DockUxTests(unittest.TestCase):
                 dock.mouseReleaseEvent(release)
             self.assertLessEqual(dock.x() + dock.width(), 3840)
             self.assertLessEqual(dock.y() + dock.height(), 1080)
+            clamped_pos = [dock.x(), dock.y()]
+
+        # 拖拽模拟结束后恢复真实保存逻辑，确认关闭窗口时只写入本例的临时文件。
+        def check_close_save():
+            self.assertTrue(all(sip.isdeleted(w) and sip.isdeleted(w.floating_ball) for w in self._tracked))
+            saved = json.loads(self._prefs_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["dock_pos"], clamped_pos)
+            self.assertEqual(saved["dock_screen"], "DISPLAY2")
+
+        self.addCleanup(check_close_save)
 
         # 4. 找不到持久化屏幕时安全回退主屏，并兼容老配置 dock_side="left"
         with mock.patch("xytd_cam.ui.dock_window._load_dock_prefs", return_value={
@@ -411,16 +429,10 @@ class DockUxTests(unittest.TestCase):
             dock_preview = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
             dock_preview._drag_offset = QPoint(10, 10)
             dock_preview.move(2250, 120)
-            dock_preview.mouseReleaseEvent(
-                QMouseEvent(
-                    QEvent.MouseButtonRelease,
-                    QPointF(10, 10),
-                    QPointF(2260, 130),
-                    Qt.LeftButton,
-                    Qt.NoButton,
-                    Qt.NoModifier,
-                )
-            )
+            dock_preview.mouseReleaseEvent(QMouseEvent(
+                QEvent.MouseButtonRelease, QPointF(10, 10), QPointF(2260, 130),
+                Qt.LeftButton, Qt.NoButton, Qt.NoModifier,
+            ))
             dock_preview._set_collapsed(True)
             dock_preview._set_collapsed(False)
             dock_preview.flush_prefs()

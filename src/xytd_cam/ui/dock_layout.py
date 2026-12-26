@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
 )
 from .choice_controls import SegmentedControl
 from .contracts import DockToolItem
-from .dialog_layout import _HeaderCard
+from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
 from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
 from .window_utils import (
@@ -159,13 +159,13 @@ class _DockLayout:
         self.status_card = QFrame(panel)
         self.status_card.setProperty("card", True)
         st_layout = QHBoxLayout(self.status_card)
-        st_layout.setContentsMargins(10, 7, 10, 7)
-        st_layout.setSpacing(6)
+        st_layout.setContentsMargins(SPACING.sm, 7, SPACING.sm, 7)
+        st_layout.setSpacing(SPACING.xs)
 
         self.status_dot = _StatusDot(self.status_card)
         st_layout.addWidget(self.status_dot, 0, Qt.AlignVCenter)
 
-        self.status_text = QLabel("检测连接中…", self.status_card)
+        self.status_text = _ElidedStatusLabel(self._raw_status_text, self.status_card)
         self.status_text.setProperty("role", "secondary")
         self.status_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         st_layout.addWidget(self.status_text, 1)

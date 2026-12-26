@@ -26,6 +26,7 @@ from .dock_controls import _ToolCardButton
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
 from .dock_status import _DockStatus, _restore_line_check_context
+from .line_cleanup import wait_for_line_cleanup
 from .liquid_theme import (
     LiquidThemeController, get_theme_manager,
     load_dock_prefs as _load_dock_prefs, save_dock_prefs as _save_dock_prefs,
@@ -36,7 +37,7 @@ from .tool_skeleton_dialog import (
     _DIRECT_EXEC_TOOLS, _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
     align_dialog_to_skeleton, attach_modeless_cleanup,
 )
-from .window_utils import bring_to_front, ensure_qt_app
+from .window_utils import bring_to_front, ensure_qt_app, queue_dock_wake
 
 __all__ = ["DockLaunchResult", "DockToolItem", "DockWindow", "GenesisConnectionStatus", "StepNamingDialog"]
 
@@ -249,6 +250,9 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
                 elif resume_keys:
                     context = service.load_context(resume_keys=resume_keys)
                 elif line_memory is not None:
+                    wait_for_line_cleanup()
+                    if self._closed:
+                        return
                     context = _restore_line_check_context(service, memory=line_memory)
                 else:
                     context = service.load_context()
@@ -419,14 +423,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
     def mouseReleaseEvent(self, event) -> None:
         if self._drag_offset is not None:
             self._drag_offset = None
-            screen = self._target_screen()
+            # 移到较矮的屏幕时，旧窗中心可能已在屏外。以鼠标松开处重新计算尺寸和位置。
+            screen = self._screen_for_point(event.globalPos()) or self._target_screen()
             if screen is not None:
-                clamped = self._clamp_pos_to_screen(self.x(), self.y(), self.width(), self.height(), screen)
-                if clamped != self.pos():
-                    self.move(clamped)
-                self._dock_pos = QPoint(self.pos())
-                screen_name = screen.name().strip() if hasattr(screen, "name") and screen.name() else ""
-                self._dock_screen = screen_name or None
+                self._dock_pos = self.pos()
+                self._apply_geometry(screen)
                 self._persist_prefs()
             event.accept()
             return
@@ -448,10 +449,23 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             self._update_poll_interval()
         return super().event(event)
 
+    def nativeEvent(self, event_type, message):
+        if queue_dock_wake(event_type, message, self._wake_from_single_instance):
+            return True, 1
+        return super().nativeEvent(event_type, message)
+
+    def _wake_from_single_instance(self) -> None:
+        if self._closed:
+            return
+        if self._collapsed:
+            self._set_collapsed(False)
+        else:
+            bring_to_front(self, keep_on_top=True)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._collapsed and not self._closed:
-            # 被外部单实例热键唤醒时，自动隐藏悬浮球并同步回展开态，防止双窗并存
+            # 兼容直接调用 show() 的入口，防止双窗并存。
             self._collapsed = False
             self._window_active = True
             if hasattr(self, "floating_ball") and self.floating_ball is not None:
@@ -468,7 +482,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         return self
 
     def run(self) -> int:
-        """显示工作台主窗口并进入 Qt 事件循环。"""
+        """运行工作台，等线检卸载旧结果后再返回并释放单实例锁。"""
         self._in_run_loop = True
         self.show()
         bring_to_front(self, keep_on_top=True)
@@ -476,6 +490,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             return self._app.exec_()
         finally:
             self._in_run_loop = False
+            wait_for_line_cleanup()
 
 
 if __name__ == "__main__":

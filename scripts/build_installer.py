@@ -12,7 +12,6 @@ import re
 import struct
 import subprocess
 import sys
-import tempfile
 import zipfile
 from contextlib import ExitStack
 from pathlib import Path
@@ -81,7 +80,7 @@ ui = (
     'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
     'drill_widgets', 'drill_resize_window',
-    'line_check_window', 'origin_window', 'origin_diagram',
+    'line_check_window', 'line_cleanup', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls', 'layer_virtual_list',
     'tool_skeleton_dialog',
@@ -326,8 +325,7 @@ def _build_dev_runner() -> None:
     target = DIST / "XYTD_Runner"
     installer._check_path(target, directory=True)
     target.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=DIST) as folder:
-        stage = Path(folder)
+    with installer._workspace(DIST) as stage:
         _standalone("runner", stage)
         with ExitStack() as rollback:
             for name in ("XYTD_Runner.exe", "_internal"):

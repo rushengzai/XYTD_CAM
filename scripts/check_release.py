@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from importlib.util import resolve_name
 from pathlib import Path
@@ -104,7 +105,10 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
     # 父进程的 -X utf8 不会自动传给 Python 子进程，统一管道编码以保留中文诊断。
     env = {**os.environ, "PYTHONPATH": str(root / "src"), "QT_QPA_PLATFORM": "offscreen",
            "PYTHONIOENCODING": "utf-8"}
-    return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
+    # 在子进程导入测试或初始化 Qt 之前隔离偏好，避免并行组共享父进程的路径。
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        env["XYTD_THEME_PREFS_PATH"] = str(Path(scratch).resolve() / "dock_prefs.json")
+        return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
 
 
 def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
@@ -206,7 +210,8 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     package = root / "src" / "xytd_cam"
     exclusions = {
         "ui": {"__init__", "contracts", "preview", "installer_window", "recorder_window"},
-        "modules": {"__init__", "installer", "recorder"},
+        # 安装权限模块由 installer 静态导入，仅随 Setup 打包。
+        "modules": {"__init__", "installer", "installer_permissions", "recorder"},
         "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []

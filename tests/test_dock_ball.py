@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from PyQt5.QtCore import QEvent, QPointF, QRect, Qt
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QDialog
 
@@ -54,6 +54,57 @@ class DockFloatingBallTests(unittest.TestCase):
     def _track(self, widget):
         self._tracked.append(widget)
         return widget
+
+    def test_drag_to_shorter_screen_keeps_ball_and_wake_on_that_screen(self) -> None:
+        primary = _FakeScreen("DISPLAY1", QRect(0, 0, 1920, 1040))
+        target = QRect(-1280, 0, 1280, 680)
+        secondary = _FakeScreen("DISPLAY2", target)
+        screens = [primary, secondary]
+
+        def screen_at(point):
+            return next((s for s in screens if s.availableGeometry().contains(point)), None)
+
+        with (
+            mock.patch.object(QApplication, "screens", return_value=screens),
+            mock.patch.object(QApplication, "primaryScreen", return_value=primary),
+            mock.patch.object(QApplication, "screenAt", side_effect=screen_at),
+            mock.patch("xytd_cam.ui.dock_window.bring_to_front"),
+            mock.patch("xytd_cam.ui.dock_status.bring_to_front"),
+            mock.patch("xytd_cam.ui.dock_status.set_window_topmost"),
+        ):
+            # 第二次在副屏下部松手，此时旧窗口中心已落到屏外。
+            for y in (40, 400):
+                with self.subTest(y=y):
+                    dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+                    ball = dock.floating_ball
+                    for widget in (dock, ball):
+                        widget.setAttribute(Qt.WA_DontShowOnScreen)
+                    dock.show()
+                    self._app.processEvents()
+                    ball.move(100, 100)
+                    offset = dock.drag_bar.geometry().center()
+                    destination = QPoint(-400, y)
+                    for kind, pos, button, buttons in (
+                        (QEvent.MouseButtonPress, dock.pos(), Qt.LeftButton, Qt.LeftButton),
+                        (QEvent.MouseMove, destination, Qt.NoButton, Qt.LeftButton),
+                        (QEvent.MouseButtonRelease, destination, Qt.LeftButton, Qt.NoButton),
+                    ):
+                        QApplication.sendEvent(dock, QMouseEvent(
+                            kind, QPointF(offset), QPointF(pos + offset), button, buttons, Qt.NoModifier,
+                        ))
+                    self.assertEqual(dock._dock_screen, secondary.name())
+                    self.assertEqual((dock.width(), dock.height()), dock._expanded_size(secondary))
+                    frame = dock.frameGeometry()
+                    self.assertTrue(target.contains(frame))
+                    self.assertFalse(ball.isVisible())
+                    self.assertIs(screen_at(ball.frameGeometry().center()), primary)
+                    dock.btn_ball.click()
+                    self.assertTrue(ball.isVisible())
+                    self.assertEqual(ball.frameGeometry().topRight(), frame.topRight())
+                    dock._wake_from_single_instance()
+                    self.assertTrue(dock.isVisible())
+                    self.assertFalse(ball.isVisible())
+                    self.assertEqual(dock.frameGeometry(), frame)
 
     def test_header_space_and_floating_ball_lifecycle(self) -> None:
         screen = _FakeScreen("DISPLAY1", QRect(0, 0, 1920, 1080))

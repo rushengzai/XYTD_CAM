@@ -6,7 +6,6 @@ import argparse
 import re
 import subprocess
 import sys
-import tempfile
 from contextlib import ExitStack
 from pathlib import Path, PureWindowsPath
 from typing import Optional
@@ -158,7 +157,7 @@ def _update_hotkey(sys_dir: Path, hotkey: str, script_content: Optional[bytes], 
         update_script = script_content is not None and current is None
         if updated == original and not update_script and not delete_script:
             return
-        workspace = Path(scope.enter_context(tempfile.TemporaryDirectory(dir=sys_dir)))
+        workspace = scope.enter_context(installer._workspace(sys_dir))
         with ExitStack() as rollback:
             if update_script:
                 if not script.parent.exists():

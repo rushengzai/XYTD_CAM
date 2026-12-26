@@ -1,5 +1,6 @@
 """验证发布检查中的普通组、串行性能组以及子进程失败传递。"""
 
+import os
 import subprocess
 import tempfile
 import threading
@@ -20,19 +21,29 @@ class ReleaseGroupTests(unittest.TestCase):
             tests.mkdir()
             for name in modules:
                 (tests / f"{name}.py").write_text(
-                    "import sys, unittest\n"
+                    "import os, sys, unittest\n"
                     "from pathlib import Path\n"
+                    "prefs = Path(os.environ['XYTD_THEME_PREFS_PATH'])\n"
                     "class Probe(unittest.TestCase):\n"
                     "    def test_once(self):\n"
-                    "        Path(__name__).touch(exist_ok=False)\n"
+                    "        self.assertTrue(prefs.is_absolute() and prefs.parent.is_dir())\n"
+                    "        with Path(__name__).open('x', encoding='utf-8') as output:\n"
+                    "            output.write(str(prefs))\n"
                     "        self.assertEqual(sys.argv[-1], "
                     f"{('backend' if name == 'test_other' else name)!r})\n",
                     encoding="utf-8",
                 )
-            result = check_release.check_unit_tests(root)
+            caller = str(root / "caller.json")
+            with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": caller}):
+                result = check_release.check_unit_tests(root)
+                self.assertEqual(os.environ["XYTD_THEME_PREFS_PATH"], caller)
             self.assertTrue(result.ok, result.detail)
             self.assertEqual(result.detail, "6 项单元测试通过")
             self.assertEqual({p.name for p in root.iterdir() if p.is_file()}, set(modules))
+            paths = {Path((root / name).read_text(encoding="utf-8")) for name in modules}
+            self.assertEqual(len(paths), len(modules))
+            self.assertNotIn(Path(caller), paths)
+            self.assertTrue(all(not path.parent.exists() for path in paths))
             missing = tests / "test_line_perf_phase2.py"
             missing.unlink()
             for name in modules:

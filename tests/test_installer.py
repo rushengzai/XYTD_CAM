@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
-import tempfile
 import unittest
+import uuid
 import zipfile
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
@@ -70,11 +71,35 @@ class BindingTests(unittest.TestCase):
         self.assertIn("'D:/CAM(1)/XYTD_Dock.exe'", build_dock_csh_content(PureWindowsPath("D:/CAM(1)")))
 
 
-class InstallerTests(unittest.TestCase):
+class DefaultInstallDirTests(unittest.TestCase):
+    def test_prefers_only_an_available_fixed_d_drive(self):
+        for kind, ready, expected in (
+            (5, True, "E:"),  # 已挂载安装光盘，根目录存在。
+            (4, True, "E:"), (2, True, "E:"), (1, False, "E:"), (0, False, "E:"),
+            (3, False, "E:"), (3, True, "D:"),
+        ):
+            with self.subTest(kind=kind, ready=ready), patch.dict(os.environ, {"SystemDrive": "E:"}), \
+                    patch("ctypes.WinDLL") as dll, patch.object(installer, "Path") as path:
+                drive_type = dll.return_value.GetDriveTypeW
+                drive_type.return_value = kind
+                path.return_value.exists.return_value = path.return_value.is_dir.return_value = ready
+                self.assertEqual(installer.default_install_dir(), expected + "/XYTD_CAM")
+                drive_type.assert_called_once_with("D:\\")
+                if kind != 3:
+                    path.assert_not_called()
+
+    def test_drive_query_failure_with_invalid_system_drive_uses_c(self):
+        with patch.dict(os.environ, {"SystemDrive": "bad/path"}), \
+                patch("ctypes.WinDLL", side_effect=OSError("unavailable")), patch.object(installer, "Path"):
+            self.assertEqual(installer.default_install_dir(), "C:/XYTD_CAM")
+
+
+class InstallerCase(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name).resolve()
+        # 模拟正常安装父目录。TemporaryDirectory 的私有 ACL 会阻止提权进程的关联普通令牌。
+        self.root = Path.cwd() / ("tmp_install_" + uuid.uuid4().hex)
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
         self.genesis = self.root / "genesis"
         self.sys_dir = self.genesis / "sys"
         self.sys_dir.mkdir(parents=True)
@@ -87,6 +112,15 @@ class InstallerTests(unittest.TestCase):
         self.service = InstallerService(self.payload, search_roots=(self.genesis,), kill_running=False)
         self.create_payload()
 
+    def create_payload(self, version=b"v1", extra=None):
+        with zipfile.ZipFile(self.payload, "w") as bundle:
+            for name in ("XYTD_Dock.exe", "XYTD_Runner.exe", "_internal/PyQt5/test.dll"):
+                bundle.writestr(name, version)
+            if extra is not None:
+                bundle.writestr(extra, b"extra")
+
+
+class InstallerTests(InstallerCase):
     def test_gui_reuses_suite_bindings_and_assets_without_extracting_runner(self):
         (self.root / "payload").mkdir()
         bundle = self.root / "payload/XYTD_CAM_Suite.zip"
@@ -115,13 +149,6 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app_installer._prepare_gui_runtime()
         self.assertFalse((self.root / "extra.dll").exists())
-
-    def create_payload(self, version=b"v1", extra=None):
-        with zipfile.ZipFile(self.payload, "w") as bundle:
-            for name in ("XYTD_Dock.exe", "XYTD_Runner.exe", "_internal/PyQt5/test.dll"):
-                bundle.writestr(name, version)
-            if extra is not None:
-                bundle.writestr(extra, b"extra")
 
     def test_normalization_discovery_context_and_inspection(self):
         (self.genesis / "e105").mkdir()

@@ -9,8 +9,7 @@ import threading
 import time
 from contextlib import suppress
 from typing import Dict, Optional, Tuple
-from PyQt5.QtCore import QPoint, Qt, QTimer
-from PyQt5.QtGui import QFontMetrics
+from PyQt5.QtCore import QPoint, QTimer
 from PyQt5.QtWidgets import QApplication
 from xytd_cam.core.diagnostics import record
 from xytd_cam.core.step_naming import SerialPrefsWriter
@@ -227,8 +226,8 @@ class _DockStatus:
         elif not is_connected and hasattr(self.status_dot, "stop_pulse"):
             self.status_dot.stop_pulse()
         self._raw_status_text = raw_text
-        self._update_elided_status_text()
-        self.status_text.setToolTip(session_id or self._raw_status_text)
+        self.status_text.setText(raw_text)
+        self.status_text.setToolTip(f"{raw_text}\n{session_id}" if session_id else raw_text)
         if hasattr(self, "floating_ball") and self.floating_ball is not None:
             self.floating_ball.set_status(is_connected, self._raw_status_text)
 
@@ -237,16 +236,11 @@ class _DockStatus:
         self._set_dot_color(color)
         if self._last_connected:
             self.status_card.setStyleSheet(
-                f"QFrame {{ background-color: {COLORS.bg_header_tint};"
+                f'QFrame[card="true"] {{ background-color: {COLORS.bg_header_tint};'
                 f"border: 1px solid {COLORS.card_border}; border-radius: {RADII.card}px; }}"
             )
         else:
             self.status_card.setStyleSheet("")
-
-    def _update_elided_status_text(self) -> None:
-        avail = max(90, self.status_text.width() or 140)
-        fm = QFontMetrics(self.status_text.font())
-        self.status_text.setText(fm.elidedText(self._raw_status_text, Qt.ElideRight, avail))
 
     def _set_dot_color(self, color: str) -> None:
         css = f"background-color: {color}; border-radius: 4px;"
@@ -291,7 +285,8 @@ class _DockStatus:
     @staticmethod
     def _expanded_size(screen) -> Tuple[int, int]:
         geo = screen.availableGeometry()
-        width = min(_EXPANDED_WIDTH, int(geo.width() * 0.28))
+        # 高缩放会减少逻辑像素，屏幕放得下时保留底栏所需的默认宽度。
+        width = min(_EXPANDED_WIDTH, max(1, geo.width() - _EDGE_MARGIN * 2))
         height = min(geo.height() - _EDGE_MARGIN * 2, max(520, int(geo.height() * 0.84)))
         return width, height
 
@@ -336,8 +331,9 @@ class _DockStatus:
         clamped = self._clamp_pos_to_screen(raw_x, raw_y, width, height, screen)
         return clamped, width, height, screen
 
-    def _apply_geometry(self) -> None:
-        screen = self._target_screen(prefer_saved=not self._geometry_initialized)
+    def _apply_geometry(self, screen=None) -> None:
+        if screen is None:
+            screen = self._target_screen(prefer_saved=not self._geometry_initialized)
         if screen is None:
             return
         width, height = self._expanded_size(screen)
@@ -350,9 +346,8 @@ class _DockStatus:
         self.setGeometry(pos.x(), pos.y(), width, height)
         self._dock_pos = QPoint(pos)
         self._geometry_initialized = True
-        if not self._dock_screen and hasattr(screen, "name") and screen.name():
+        if hasattr(screen, "name") and screen.name():
             self._dock_screen = screen.name().strip() or None
-        self._update_elided_status_text()
 
     @staticmethod
     def _parse_point(raw: object) -> Optional[QPoint]:
@@ -380,10 +375,11 @@ class _DockStatus:
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
             return
-        self._collapsed = collapsed
         if collapsed:
             self._dock_pos = QPoint(self.x(), self.y())
+            # 先按展开窗口选屏，隐藏的球可能仍停留在上一次收起的屏幕。
             ball_pos, screen = self._ball_pos_from_expanded()
+            self._collapsed = True
             self._ball_pos = QPoint(ball_pos)
             if screen is not None and hasattr(screen, "name") and screen.name():
                 self._dock_screen = screen.name().strip() or self._dock_screen
@@ -399,6 +395,7 @@ class _DockStatus:
             self._persist_prefs()
         else:
             anchor = self.floating_ball.pos() if self.floating_ball.isVisible() else (self._ball_pos or self.pos())
+            self._collapsed = False
             self.floating_ball.hide()
             pos, width, height, screen = self._expanded_pos_from_ball(anchor)
             self.setMinimumWidth(width)
@@ -411,7 +408,6 @@ class _DockStatus:
             self.show()
             bring_to_front(self, keep_on_top=True)
             self._restore_quit_policy()
-            self._update_elided_status_text()
             self._update_poll_interval()
             self._persist_prefs()
 

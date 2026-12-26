@@ -24,10 +24,10 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.ctx = LineCheckContext("job", "edit", ("edit", "orig"), ("gtl",))
         self.service.locate.return_value = LineCheckLocateResult(True, "已选中")
         # 在测试线程中同步执行关窗任务，使断言不依赖后台线程调度。
-        thread_patch = patch("xytd_cam.ui.line_check_window.threading")
+        thread_patch = patch("xytd_cam.ui.line_check_window.LineCleanupThread")
         worker = thread_patch.start()
         self.addCleanup(thread_patch.stop)
-        worker.Thread.side_effect = lambda **opts: Mock(start=opts["target"])
+        worker.side_effect = lambda **opts: Mock(start=opts["target"])
 
     def run_check(self, *, origin=False, native=False):
         ctx = replace(self.ctx, step="orig") if origin else self.ctx

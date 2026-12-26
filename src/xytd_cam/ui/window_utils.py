@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QIcon, QPixmap
@@ -38,6 +38,8 @@ _SWP_NOSIZE = 0x0001
 _SWP_SHOWWINDOW = 0x0040
 _SWP_NOACTIVATE = 0x0010
 _SW_RESTORE = 9
+_SMTO_ABORTIFHUNG = 0x0002
+_DOCK_WAKE_MESSAGE = 0
 _DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 _DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY = 19
 _DWMWA_WINDOW_CORNER_PREFERENCE = 33
@@ -75,6 +77,18 @@ if sys.platform == "win32":
     _user32.SetForegroundWindow.restype = wintypes.BOOL
     _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     _user32.ShowWindow.restype = wintypes.BOOL
+    _user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    _user32.FindWindowW.restype = wintypes.HWND
+    _user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.ShowWindowAsync.restype = wintypes.BOOL
+    _user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+    _user32.RegisterWindowMessageW.restype = wintypes.UINT
+    _DOCK_WAKE_MESSAGE = _user32.RegisterWindowMessageW("XYTD_CAM.Dock.Wake.v1")
+    _user32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t),
+    ]
+    _user32.SendMessageTimeoutW.restype = wintypes.LPARAM
     _kernel32.GetCurrentThreadId.argtypes = []
     _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
@@ -296,26 +310,36 @@ def show_error_dialog(title: str, message: str, parent: Optional[QWidget] = None
     box.exec_()
 
 
+def queue_dock_wake(event_type, message, wake: Callable[[], None]) -> bool:
+    """仅在收到跨进程唤醒消息时排队，先答复发送端再在 Qt 主线程展开。"""
+    if not _DOCK_WAKE_MESSAGE or event_type != b"windows_generic_MSG":
+        return False
+    if wintypes.MSG.from_address(int(message)).message != _DOCK_WAKE_MESSAGE:
+        return False
+    QTimer.singleShot(0, wake)
+    return True
+
+
 def _wake_existing_window(window_title: str, timeout_s: float = 1.0) -> None:
     if sys.platform != "win32" or not window_title:
         return
-    user32 = ctypes.WinDLL("user32")
-    find_window = user32.FindWindowW
-    find_window.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
-    find_window.restype = wintypes.HWND
-    show_window = user32.ShowWindowAsync
-    show_window.argtypes = (wintypes.HWND, ctypes.c_int)
-    show_window.restype = wintypes.BOOL
-    set_foreground = user32.SetForegroundWindow
-    set_foreground.argtypes = (wintypes.HWND,)
-    set_foreground.restype = wintypes.BOOL
-
     deadline = time.monotonic() + max(0.0, float(timeout_s))
     while True:
-        hwnd = find_window(None, window_title)
+        hwnd = _user32.FindWindowW(None, window_title)
         if hwnd:
-            show_window(hwnd, _SW_RESTORE)
-            set_foreground(hwnd)
+            # 让原实例在 Qt 线程展开。直接显示隐藏的 HWND 不会同步 QWidget 和悬浮球。
+            if _DOCK_WAKE_MESSAGE:
+                result = ctypes.c_size_t()
+                delivered = _user32.SendMessageTimeoutW(
+                    wintypes.HWND(hwnd), _DOCK_WAKE_MESSAGE, 0, 0, _SMTO_ABORTIFHUNG,
+                    max(1, int((deadline - time.monotonic()) * 1000)), ctypes.byref(result),
+                )
+                # 超时或投递失败时无法判断原实例状态，禁止绕过 Qt 强行显示。
+                if not delivered or result.value:
+                    return
+            # 采集器等未处理工作台消息的窗口仍走原生恢复路径。
+            _user32.ShowWindowAsync(wintypes.HWND(hwnd), _SW_RESTORE)
+            _user32.SetForegroundWindow(wintypes.HWND(hwnd))
             return
         if time.monotonic() >= deadline:
             return
