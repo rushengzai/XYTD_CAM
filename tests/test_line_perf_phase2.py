@@ -6,8 +6,9 @@ import math
 import time
 import tracemalloc
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
+from xytd_cam.modules import line_analysis, line_geometry
 from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
 from xytd_cam.modules.line_geometry import TOL, _resolution, build_layer
@@ -63,6 +64,73 @@ def _make_inner_layer(seed: int) -> str:
 
 
 class LinePerfPhase2Tests(unittest.TestCase):
+    def test_dense_limit_rechecks_do_not_rescan_the_layer_per_gap(self):
+        # 0.2 mm 节距，前三排略低于 0.1 mm 门禁，后两排略高。
+        text = "\n".join(
+            f"#P {col * .2 / 25.4:.9f} {row / 25.4:.9f} rect{width}x12 P 0 0 N ;.net_name=N{row}_{col}"
+            for row, width in enumerate([3.9378] * 3 + [3.9362] * 2) for col in range(40)
+        )
+        client = Mock()
+        client.do_info.side_effect = [{"gPROF_LENGTH": "0"}, {"gROWname": ["gtl"], "gROWpolarity": ["positive"]}]
+        client.do_info_text.return_value = text
+        run = Inspection("j", "edit", ("gtl",), spacing_limit_mm=.1)
+        vias = run.read(client, (LayerMeta("gtl", "board", "signal", "top"),))
+        run.calculate(vias)
+        self.assertGreater(len(line_analysis.decompress_feature_source(run._recheck_src["gtl"])), 8192)
+        # 计数代替机器相关的耗时断言，包含窗口筛选和局部高精建铜的符号解析。
+        dimensions = line_geometry._aperture_dimensions
+        with patch.object(line_analysis, "decompress_feature_source", wraps=line_analysis.decompress_feature_source) as unpack, \
+             patch.object(line_geometry, "_feature_blocks", wraps=line_geometry._feature_blocks) as scans, \
+             patch.object(line_geometry, "_aperture_dimensions", wraps=dimensions) as parsed:
+            report = run.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+        close = [f for f in report.findings if float(f.place.size_mm) < .11]
+        self.assertEqual(len(close), 5 * 39)
+        self.assertEqual(sum(f.kind == "limit" for f in close), 3 * 39)
+        self.assertEqual(sum(f.kind == "spacing" for f in close), 2 * 39)
+        for f in close:
+            below = float(f.place.y) < 2.5
+            self.assertEqual(f.kind, "limit" if below else "spacing")
+            self.assertAlmostEqual(float(f.place.size_mm), .2 - (3.9378 if below else 3.9362) * .0254, places=7)
+        self.assertEqual(run.errors, [])
+        self.assertEqual(run._recheck_src, {})
+        self.assertEqual(unpack.call_count, 1)
+        self.assertLessEqual(scans.call_count, 2)
+        self.assertLess(parsed.call_count, 20 * len(close))
+
+    def test_sparse_limit_recheck_only_builds_local_geometry(self):
+        local = "#P 0 0 s10 P 0\n#P .014 0 s10 P 0"
+        remote = "\n".join(f"#P {i} 1 r10 P 0" for i in range(1, 601))
+        run = Inspection("j", "edit", ("gtl",), spacing_limit_mm=.1016)
+        run._recheck_src["gtl"] = line_geometry.compress_feature_source(local + "\n" + remote)
+        run.findings.append(line_geometry.Finding("spacing", "p2p", "gtl", .1016, .1778, 0, span=.254))
+        with patch.object(run, "_build", wraps=run._build) as build, \
+             patch.object(line_geometry, "_aperture_dimensions", wraps=line_geometry._aperture_dimensions) as parsed, \
+             patch.object(line_geometry, "STRtree", wraps=line_geometry.STRtree) as tree:
+            run.reconcile()
+        build.assert_called_once_with("gtl", tol=TOL / 16, raw_text=local)
+        tree.assert_not_called()
+        self.assertEqual(parsed.call_args_list.count(call("r10")), 1)
+        self.assertEqual(run.findings[0].kind, "spacing")
+        self.assertAlmostEqual(run.findings[0].value, .1016)
+
+    def test_indexed_windows_keep_polarity_order_complete_surfaces_and_unknown_symbols(self):
+        # 第一段负片面省略 SE，最后一段面显式结束。未知符号不能按中心点排除。
+        local = [
+            "#17 #P 0 0 s10 P 0",
+            "#S N 0\n#OB 0 0 I\n#OS .01 0\n#OS .01 .01\n#OE",
+            "#P 0 0 r3 P 0",
+            "#A .01 0 0 .01 0 0 r2 P 0 N",
+            "#P 4 4 custom_pad P 0",
+            "#S P 0\n#OB .01 0 I\n#OC .01 0 0 0 Y\n#OE\n#SE",
+        ]
+        remote = ["#L 2 2 3 2 r5 P 0"] * 600
+        text = "\n".join([*local[:2], *remote, *local[2:]])
+        windows = line_geometry.FeatureWindows(text)
+        for _ in range(2):
+            self.assertEqual(windows.select(0, 0, .5), "\n".join(local))
+        self.assertEqual(windows.select(60, 50.8, .5), "\n".join([*remote, local[4]]))
+        self.assertEqual(windows.select(0, 0, .5), "\n".join(local))
+
     def test_read_releases_raw_text_immediately_and_rechecks_critical_limit(self):
         gtl_text = _make_dense_gtl()
         layers = (LayerMeta("gtl", "board", "signal", "top"),)

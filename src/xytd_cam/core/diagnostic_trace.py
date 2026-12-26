@@ -128,7 +128,7 @@ def runner_trace(request):
     cursor = None
     with suppress(Exception):
         cursor = capture_genesis_log_cursor()
-    hint_token = set_active_genesis_log_hint(cursor.path if cursor is not None else None)
+    hint_token = set_active_genesis_log_hint(cursor)
     token = _RUNNER.set(trace)
     logger.addHandler(trace)
     try:

@@ -452,7 +452,8 @@ class FengbianWindow(BaseToolDialog):
         self.run_async(lambda: self._load_context_for_step(step), on_success=_on_ok, on_error=_on_err)
 
     def _on_refresh(self) -> None:
-        self._reload_context(self.current_step() or None, is_refresh=True)
+        # 刷新由后端读取活动页面并解析 SET。仅手动切换 Step 时传入指定名称。
+        self._reload_context(None, is_refresh=True)
 
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()

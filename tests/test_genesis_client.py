@@ -56,6 +56,73 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
             with patch("time.monotonic", return_value=time.monotonic() + 2):
                 self.assertEqual(_read_recent_genesis_log(root), "switched")
 
+    def test_runner_started_between_archive_and_new_active_log_reads_new_page(self):
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            folder = Path(tmp)
+            archive = folder / "log-genflex9.9.20261128.1616"
+            archive.write_text(self._log_text("open_entity,job=job,type=step,name=pnl (-1)"), encoding="ascii")
+            with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((folder,), ())):
+                cursor = capture_genesis_log_cursor()
+            self.assertEqual(cursor.path, archive)
+            active = folder / "log-genflex9.9"
+            active.write_text(self._log_text("open_entity,job=job,type=step,name=work (-1)"), encoding="ascii")
+            self.assertEqual(parse_active_step_from_log(_read_recent_genesis_log(folder, cursor=cursor)), ("job", "work"))
+
+    def test_archive_precedes_active_log_when_timestamps_match_in_either_scan_order(self):
+        from contextlib import nullcontext
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+
+        for archive_first in (False, True):
+            with self.subTest(archive_first=archive_first), tempfile.TemporaryDirectory(dir=".") as tmp:
+                folder = Path(tmp)
+                archive = folder / "log-genflex9.9.20261128.1616"
+                active = folder / "log-genflex9.9"
+                archive.write_text(self._log_text(
+                    "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=4 (-1)",
+                ), encoding="ascii")
+                active.write_text(self._log_text("editor_page_close (4)"), encoding="ascii")
+                stamp = time.time_ns()
+                for path in (active, archive):
+                    os.utime(path, ns=(stamp, stamp))
+                with os.scandir(folder) as entries:
+                    ordered = sorted(entries, key=lambda e: e.name, reverse=archive_first)
+                with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((folder,), ())), \
+                     patch("os.scandir", return_value=nullcontext(ordered)):
+                    cursor = capture_genesis_log_cursor()
+                    self.assertEqual(cursor.path, active)
+                    for text in (_read_recent_genesis_log(folder), _read_recent_genesis_log(folder, cursor=cursor)):
+                        self.assertLess(text.index("name=edit"), text.index("editor_page_close"))
+                        self.assertIsNone(parse_active_step_from_log(text))
+
+    def test_runner_uses_only_current_directory_and_respects_empty_or_closed_log(self):
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            folder = Path(tmp)
+            other = folder / "other"
+            other.mkdir()
+            archive = folder / "log-genflex9.9.20261128.1616"
+            foreign = other / archive.name
+            active = folder / "log-genflex9.9"
+            archive.write_text(self._log_text(
+                "open_entity,job=job,type=step,name=edit (-1)", "set_group,group=4 (-1)",
+            ), encoding="ascii")
+            foreign.write_text(self._log_text("open_entity,job=other,type=step,name=pnl (-1)") + "\n", encoding="ascii")
+            now = time.time()
+            os.utime(archive, (now - 60, now - 60))
+            os.utime(foreign, (now - 30, now - 30))
+            with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((other, folder), ())):
+                active.touch()
+                self.assertEqual(_read_recent_genesis_log(folder, cursor=capture_genesis_log_cursor()), "")
+                active.write_text(self._log_text("editor_page_close (4)"), encoding="ascii")
+                text = _read_recent_genesis_log(folder, cursor=capture_genesis_log_cursor())
+                self.assertIn("name=edit", text)
+                self.assertNotIn("job=other", text)
+                self.assertIsNone(parse_active_step_from_log(text))
+                self.assertEqual(_read_recent_genesis_log(folder), text)
+
     def test_log_cache_change_and_expiry(self):
         with tempfile.TemporaryDirectory(dir=".") as folder:
             root = Path(folder)

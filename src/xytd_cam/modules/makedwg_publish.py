@@ -252,12 +252,14 @@ class DrawingPublisher:
                     for name, layer in replacements.items() if layer}
         if any(not fp for fp in proposed.values()):
             raise RuntimeError("临时画布或参考框为空，已保留原图。")
-        backups, last_backed_up, touched = {}, "", []
+        backups, touched = {}, []
         for index, name in enumerate(replacements):
             if name not in previous:
                 continue
             self.verify_editor(request)
-            if self.features(request, name) != previous[name]:
+            # 备份前先用数量发现增删，复制后用备份的完整摘要核对排版前原图。
+            # 将目标层的第二次整层回读留到清空前，以覆盖备份期间的等量微调。
+            if self._layer_count(request, name) != previous[name].count:
                 raise RuntimeError(f"{name} 排版期间出现微调，已停止替换。")
             if not previous[name]:
                 continue
@@ -272,7 +274,7 @@ class DrawingPublisher:
             self.copy(name, backup, request)
             if self.features(request, backup) != previous[name]:
                 raise RuntimeError(f"{name} 备份复核失败，已保留原图。")
-            backups[name], last_backed_up = backup, name
+            backups[name] = backup
 
         def check_content(name, restoring, current=None):
             actual = self.features(request, name) if current is None else current
@@ -301,14 +303,8 @@ class DrawingPublisher:
                 with client.isolated_layer_scope(name, restore_state=False, errors=errors):
                     if client.checked_com("get_affect_layer").split() != [name]:
                         raise RuntimeError(f"影响层与 {name} 不符，已停止清空。")
-                    if restoring:
-                        if current is None:
-                            check_content(name, True)
-                    elif name == last_backed_up:
-                        if self._layer_count(request, name) != prior.count:
-                            raise RuntimeError(f"{name} 备份后出现微调，已停止替换。")
-                    else:
-                        check_content(name, False)
+                    # 发布和回滚都在隔离后回读现场，不能沿用隔离前的摘要。
+                    check_content(name, restoring)
                     self.verify_editor(request)
                     if not restoring:
                         touched.append(name)

@@ -22,7 +22,7 @@
 ## 2. 上下文加载与前置检查（`load_context`）
 
 1. 读取活动工单与 Step。`set` 模式下若当前活动 Step 不是唯一 `ROLE_SET`，自动从 `list_steps(job)` 解析唯一 `ROLE_SET`（缺失或角色冲突时报错，不漂移到非 SET Step）。
-2. 对工单矩阵中存在的候选层逐层查询 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`。存在不成对层或无可执行层对时返回诊断上下文，不进入清层流程。
+2. 对工单矩阵中存在的候选层逐层查询 `DO_INFO -t layer -e <JOB>/<STEP>/<layer> -d EXISTS`。存在不成对层或无可执行层对时返回诊断上下文，不进入清层流程。补层后点「刷新」，窗口通过一次无参 `load_context()` 重新读取活动页面并按模式解析目标 Step。刷新不会自动执行封边。2026-12-26 [窗口回归](../tests/smoke_dock.py)使用正式 RPC 代理和模拟 Genesis 核对了 PNL、SET 两个入口。
 3. 写入前再次校验 `request.step` 唯一属于目标角色（`pnl` → `ROLE_PNL`，`set` → `ROLE_SET`），不允许同时命中其他角色。打开 Step 前核对活动上下文（`pnl` 核对工单与 Step，`set` 核对工单），打开后核对活动工单与目标 Step。
 4. 在同一命令作用域内检查命令状态，确认单位为毫米并严格读取编辑器状态。单位切换未生效或读不到现场时停止。
 

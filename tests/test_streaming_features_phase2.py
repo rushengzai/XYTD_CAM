@@ -242,6 +242,39 @@ class DrawingPublisherStreamingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "数量无法核实"):
                 self.publisher.features(self.req, "other-dwg")
 
+    def test_smt_publish_bounds_reads_and_protects_last_process_layer(self):
+        sources = ("gw-gtp", "gw-gto")
+        silk, paste = "edit-smt-silk", "edit-smt-paste"
+        self.cam.set_layers(sources)
+        self.cam.contents.update({"gw-gtp": ["#P 3 2 r50 P 0 0 N"], "gw-gto": ["#P 1 2 r50 P 0 0 N"]})
+        self.cam.special_layers.update((silk, paste))
+        for name in (silk, paste):
+            self.cam.contents[name] = ["#P 1 1 r200 P 0 0 N"]
+        service = MakeDwgService(self.cam, "JobX", "edit", 42, frame_variant="smt")
+        request = MakeDwgRequest("JobX", "edit", sources, False, frame_variant="smt")
+        result = service.run(request)
+        self.assertTrue(result.ok, result.message)
+        for name in (silk, paste):
+            self.assertEqual(sum(f"/edit/{name} " in args for args in self.cam.stream_reads), 3)
+
+        old_silk = self.cam.contents[silk].copy()
+        self.cam.contents["gw-gto"] = ["#P 5 2 r50 P 0 0 N"]
+        moved = "#P 9 2 r50 P 0 0 N"
+        send = self.cam.com
+
+        def adjust(command, **params):
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"] == silk:
+                self.cam.contents[paste][0] = moved
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=adjust):
+            result = service.run(request)
+        self.assertFalse(result.ok)
+        self.assertIn("edit-smt-paste 备份后出现微调", result.message)
+        self.assertEqual(self.cam.contents[silk], old_silk)
+        self.assertEqual(self.cam.contents[paste][0], moved)
+
     def test_publish_readback_converged_to_at_most_3_per_layer_and_rolls_back_on_error(self):
         # 1) 首次生成：对目标层 edit-dwg 仅回读 1 次（<= 3）
         res_first = self.service.run(MakeDwgRequest("JobX", "edit", ("a",), False))
@@ -249,7 +282,7 @@ class DrawingPublisherStreamingTests(unittest.TestCase):
         first_target_reads = [a for a in self.cam.stream_reads if "/edit/edit-dwg " in a]
         self.assertEqual(len(first_target_reads), 1)
 
-        # 2) 重建已有层：对同层 edit-dwg 整层回读 <= 3 次（生成前 1 + 备份前 1 + 写入终检 1）
+        # 2) 重建已有层：对同层 edit-dwg 整层回读 <= 3 次（生成前 1 + 清空前 1 + 写入终检 1）
         self.cam.stream_reads.clear()
         res_rebuild = self.service.run(MakeDwgRequest("JobX", "edit", ("a",), False))
         self.assertTrue(res_rebuild.ok, res_rebuild.message)

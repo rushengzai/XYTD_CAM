@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
+from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.modules.dock import TOOLS
+from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.ui.base_dialog import BaseToolDialog
-from xytd_cam.ui.contracts import FengbianContext, FengbianLayerStatus, FengbianResult
+from xytd_cam.ui.contracts import FengbianContext, FengbianLayerStatus, FengbianResult, LayerMeta
 from xytd_cam.ui.dock_window import DockWindow, _load_dock_prefs, _save_dock_prefs
+from xytd_cam.ui.fengbian_window import FengbianWindow
 from PyQt5.QtWidgets import QLabel, QMessageBox
 from xytd_cam.ui.preview import _PreviewDockService, _PreviewFengbianService
 
@@ -308,3 +311,36 @@ class _SmokeDock:
         self.assertTrue(dock.widget.wait_for_launches())
         self.assertEqual(calls, ["run_if_ready"])
         self.assertIn("单次 RPC 封边完成", dock.widget.feedback_label.text())
+
+    def test_fengbian_rpc_refresh_after_missing_layer_is_added(self):
+        for mode in ("pnl", "set"):
+            with self.subTest(mode=mode):
+                tool_id = f"fengbian_{mode}"
+                client = Mock()
+                client.get_active_context.return_value = ("JobX", "pnl")
+                client.list_steps.return_value = ("edit", "set", "pnl")
+                client.list_layers.return_value = (LayerMeta("t", "board", "signal", "top"),)
+                client.exists.return_value = True
+                bridge = Mock()
+                bridge.call.side_effect = lambda _id, action, args, kwargs: getattr(
+                    FengbianService(client, mode), action
+                )(*args, **kwargs)
+                service = create_rpc_service(tool_id, bridge)
+                context, result = service.run_if_ready()
+                self.assertIsNone(result)
+                self.assertEqual(context.missing_layers, ("gtl",))
+                win = self._track(FengbianWindow(service, context))
+                self.assertFalse(win.btn_ok.isEnabled())
+
+                client.list_layers.return_value += (LayerMeta("gtl", "board", "signal", "top"),)
+                with patch.object(win, "show_error") as error:
+                    win.btn_refresh.click()
+                    self.assertTrue(win.wait_for_idle())
+                    error.assert_not_called()
+                self.assertEqual(bridge.call.call_args_list, [
+                    call(tool_id, "run_if_ready", (), {}), call(tool_id, "load_context", (), {}),
+                ])
+                self.assertEqual(win.current_step(), mode)
+                self.assertFalse(win._context.missing_layers)
+                self.assertTrue(win.btn_ok.isEnabled())
+                self.assertFalse(win.btn_ok.isHidden())

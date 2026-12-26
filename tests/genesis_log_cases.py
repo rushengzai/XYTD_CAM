@@ -371,6 +371,81 @@ class _GenesisLogCases:
                 self.assertIn(os.path.normcase(os.path.normpath(str(primary))), scanned)
                 self.assertIn(os.path.normcase(os.path.normpath(str(fallback_temp))), scanned)
 
+    def test_runner_context_survives_log_rotation_without_rescanning_or_exporting_history(self):
+        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor, read_genesis_log_delta
+        from xytd_cam.core.diagnostic_trace import runner_trace
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+            os.environ, {"GENESIS_DIR": tmp, "XYTD_GENESIS_LOG_DIR": tmp}, clear=True
+        ):
+            folder = Path(tmp)
+            active = folder / "log-genflex9.9"
+            client = self._conf_client(tmp, log_dir=folder)
+            now = time.time()
+            for name, age, body in (
+                ("log-genflex9.9.20261128.1615", 90, "older archive"),
+                ("log-genflex9.9.20261128.1616", 60, self._log_text(
+                    "open_entity,job=job,type=step,name=edit,iconic=no (-1)", "set_group,group=4 (-1)",
+                )),
+                ("log-genflex9.99", 30, self._log_text("open_entity,job=other,type=step,name=set (-1)")),
+                (active.name, 0, self._log_text("zoom_home (4)", "display_get_conf (4)")),
+            ):
+                path = folder / name
+                path.write_text(body + "\n", encoding="ascii")
+                os.utime(path, (now - age, now - age))
+            with patch("os.scandir", wraps=os.scandir) as scan, patch.object(client, "exists", return_value=True):
+                with runner_trace(folder / "req_301_abcdef12.json"):
+                    with active.open("a", encoding="ascii") as handle:
+                        handle.write("ordinary append\n")
+                    self.assertEqual(client.get_active_context(), ("job", "edit"))
+                    self.assertEqual(client.get_active_context(live=True), ("job", "pnl"))
+                scan.assert_called_once_with(folder)
+
+            cursor = capture_genesis_log_cursor()
+            text = _read_recent_genesis_log(folder, cursor=cursor)
+            self.assertNotIn("older archive", text)
+            self.assertNotIn("job=other", text)
+            self.assertLess(text.index("name=edit"), text.index("zoom_home"))
+            with active.open("a", encoding="ascii") as handle:
+                handle.write("ERROR current request\n")
+            self.assertEqual(read_genesis_log_delta(cursor)["lines"], ["ERROR current request"])
+
+    def test_runner_reselects_same_process_after_rotation_during_request(self):
+        from xytd_cam.core.diagnostic_trace import runner_trace
+
+        for replace, padding in ((True, 0), (True, 512), (False, 0), (False, 512)):
+            with self.subTest(replace=replace, padding=padding), tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+                os.environ, {"GENESIS_DIR": tmp, "XYTD_GENESIS_LOG_DIR": tmp}, clear=True
+            ):
+                folder = Path(tmp)
+                old = folder / "log-genflex9.9.20261128.1615"
+                rotated = folder / "log-genflex9.9.20261128.1616"
+                active = folder / "log-genflex9.9"
+                foreign = folder / "log-genflex9.99"
+                now = time.time()
+                old.write_text(self._log_text("open_entity,job=job,type=step,name=edit (-1)") + "\n", encoding="ascii")
+                os.utime(old, (now - 60, now - 60))
+                active.write_text(self._log_text("open_entity,job=job,type=step,name=pnl (-1)") + "\n", encoding="ascii")
+                os.utime(active, (now - 30, now - 30))
+                os.utime(folder, (now - 30, now - 30))
+                client = self._conf_client(tmp, log_dir=folder)
+                with runner_trace(folder / "req_301_abcdef12.json"):
+                    if replace:
+                        active.rename(rotated)
+                    else:
+                        rotated.write_bytes(active.read_bytes())
+                    active.write_text(self._log_text("display_get_conf (4)") + "\n" + "x" * padding, encoding="ascii")
+                    if not replace:
+                        os.utime(rotated, (now, now))
+                        os.utime(active, (now, now))
+                    foreign.write_text(self._log_text("open_entity,job=other,type=step,name=set (-1)"), encoding="ascii")
+                    os.utime(foreign, (now + 60, now + 60))
+                    text = _read_recent_genesis_log(folder)
+                    self.assertNotIn("name=edit", text)
+                    self.assertNotIn("job=other", text)
+                    self.assertLess(text.index("name=pnl"), text.index("display_get_conf"))
+                    self.assertEqual(client._detect_active_step_from_logs(), ("job", "pnl"))
+
     def test_read_recent_genesis_log_reuses_hint_and_runner_cursor_without_rescan(self):
         from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
         from xytd_cam.core.diagnostic_trace import runner_trace

@@ -5,8 +5,9 @@ import math
 import re
 import zlib
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
-from shapely import union_all
+from shapely import STRtree, box as boxes, union_all
 from shapely.affinity import rotate, scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize_full
@@ -17,6 +18,7 @@ MIL = 0.0254
 TOL = 0.00002
 _COARSE_MAX_RES = 256
 _FINE_MAX_RES = 4096
+WINDOW_SOURCE_LIMIT = 8192
 
 
 @dataclass(frozen=True)
@@ -323,20 +325,11 @@ def decompress_feature_source(data):
     return zlib.decompress(data).decode("ascii")
 
 
-def filter_features_in_window(text, cx, cy, radius):
-    """按包围盒粗筛测量点局部窗口内的图元行，避免复算重建整层。"""
-    if len(text) <= 8192:
-        return text
-    x1, y1, x2, y2 = cx - radius, cy - radius, cx + radius, cy + radius
-    kept, surf = [], None
-    surf_box = None
-
-    def flush_surface():
-        nonlocal surf, surf_box
-        if surf is not None:
-            if surf_box is None or not (surf_box[2] < x1 or surf_box[0] > x2 or surf_box[3] < y1 or surf_box[1] > y2):
-                kept.extend(surf)
-            surf = surf_box = None
+def _feature_blocks(text):
+    """按绘制顺序生成完整图元和保守包围盒。未知符号等不能安全排除的记录始终保留。"""
+    surf = surf_box = None
+    # 同层焊盘和走线常复用少量标准符号。仅在这次扫描内缓存其尺寸。
+    dimensions = lru_cache(maxsize=128)(_aperture_dimensions)
 
     def expand_box(bx, px, py, pad=0.0):
         lx, ly, hx, hy = px - pad, py - pad, px + pad, py + pad
@@ -362,18 +355,20 @@ def filter_features_in_window(text, cx, cy, radius):
                 except (ValueError, IndexError):
                     surf_box = None
                 if kind == "SE":
-                    flush_surface()
+                    yield "\n".join(surf), surf_box
+                    surf = surf_box = None
                 continue
-            flush_surface()
+            yield "\n".join(surf), surf_box
+            surf = surf_box = None
         if kind == "S":
             surf, surf_box = [head], None
             continue
         if kind not in ("P", "L", "A"):
-            kept.append(head)
+            yield head, None
             continue
         try:
             col = {"P": 3, "L": 5, "A": 7}[kind]
-            _, w, h, _ = _aperture_dimensions(parts[col])
+            _, w, h, _ = dimensions(parts[col])
             pad = max(w, h) * 0.75 + 0.05
             ax, ay = _xy(parts)
             if kind == "P":
@@ -385,12 +380,51 @@ def filter_features_in_window(text, cx, cy, radius):
                 ox, oy = _xy(parts, 5)
                 r = math.hypot(ax - ox, ay - oy) + pad
                 bx = (ox - r, oy - r, ox + r, oy + r)
-            if not (bx[2] < x1 or bx[0] > x2 or bx[3] < y1 or bx[1] > y2):
-                kept.append(head)
         except (ValueError, IndexError):
-            kept.append(head)
-    flush_surface()
-    return "\n".join(kept)
+            bx = None
+        yield head, bx
+    if surf is not None:
+        yield "\n".join(surf), surf_box
+
+
+def filter_features_in_window(text, cx, cy, radius):
+    """少量临界点直接筛选，避免为整层构建索引。"""
+    if len(text) <= WINDOW_SOURCE_LIMIT:
+        return text
+    x1, y1, x2, y2 = cx - radius, cy - radius, cx + radius, cy + radius
+    return "\n".join(block for block, b in _feature_blocks(text)
+                     if b is None or not (b[2] < x1 or b[0] > x2 or b[3] < y1 or b[1] > y2))
+
+
+class FeatureWindows:
+    """一次核对内复用同一层的窗口筛选，连续查询时再建立空间索引。"""
+
+    def __init__(self, text):
+        self._text = text
+        self._first = True
+
+    def _build_index(self):
+        self._blocks, self._always = [], []
+        bounds = []
+        for block, rect in _feature_blocks(self._text):
+            if rect is None:
+                self._always.append(len(self._blocks))
+                # 批量 box 对 NaN 返回 None，STRtree 跳过该项但保留原始序号。
+                rect = (math.nan,) * 4
+            self._blocks.append(block)
+            bounds.append(rect)
+        self._tree = STRtree(boxes(*zip(*bounds)) if bounds else [])
+        self._text = None
+
+    def select(self, cx, cy, radius):
+        if self._first:
+            self._first = False
+            return filter_features_in_window(self._text, cx, cy, radius)
+        if self._text is not None:
+            self._build_index()
+        hits = self._tree.query(box(cx - radius, cy - radius, cx + radius, cy + radius))
+        # 正负片顺序决定实铜，空间查询结果必须按原始行序还原。
+        return "\n".join(self._blocks[i] for i in sorted([*hits, *self._always]))
 
 
 def build_layer(name, text, profile=None, negative=False, tol=TOL, *, outline=None):

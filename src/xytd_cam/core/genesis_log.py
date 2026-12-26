@@ -10,9 +10,12 @@ import shlex
 import stat
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
 
 from .genesis_transport import Info
+
+if TYPE_CHECKING:
+    from .diagnostic_snapshot import GenesisLogCursor
 
 
 _GENESIS_LOG_PREFIX_RE = re.compile(r"^(log-genflex[^.]+\.\d+)(?:\.\d{8}\.\d{4})?$")
@@ -66,11 +69,11 @@ def _genesis_log_prefix(name: str) -> Optional[str]:
 
 
 _LOG_CACHE = {}
-_ACTIVE_LOG_HINT: ContextVar[Optional[Path]] = ContextVar("genesis_log_hint", default=None)
+_ACTIVE_LOG_HINT: ContextVar[Optional[Union[Path, GenesisLogCursor]]] = ContextVar("genesis_log_hint", default=None)
 
 
-def set_active_genesis_log_hint(path: Optional[Path]) -> Token:
-    return _ACTIVE_LOG_HINT.set(Path(path) if path is not None else None)
+def set_active_genesis_log_hint(path: Optional[Union[Path, GenesisLogCursor]]) -> Token:
+    return _ACTIVE_LOG_HINT.set(path)
 
 
 def reset_active_genesis_log_hint(token: Token) -> None:
@@ -97,41 +100,86 @@ def _read_log_tail(path: Union[str, Path], size: int) -> Optional[str]:
         return data.decode("latin1")
 
 
+def _join_log_tails(chunks: Sequence[str]) -> str:
+    # 归档末行可能没有换行符。新文件以独立命令开头时，不能拼入上一条命令的参数。
+    if (len(chunks) == 2 and chunks[0] and not chunks[0].endswith(("\r", "\n"))
+            and chunks[1].startswith("***********COMMAND")):
+        return "\n".join(chunks)
+    return "".join(chunks)
+
+
+def _read_previous_tail(previous: Optional[Path], current: Path, mtime_ns: int) -> str:
+    if (previous is None or previous.parent != current.parent or previous == current
+            or _genesis_log_prefix(previous.name) != _genesis_log_prefix(current.name)):
+        return ""
+    try:
+        prior = os.stat(previous)
+    except OSError:
+        return ""
+    if not stat.S_ISREG(prior.st_mode) or prior.st_mtime_ns > mtime_ns:
+        return ""
+    return _read_log_tail(previous, prior.st_size) or ""
+
+
+def _read_hinted_log(path: Path, cursor: Optional[GenesisLogCursor], max_age_sec: float) -> Optional[str]:
+    try:
+        # 在重命名和重建之间捕获的游标可能只记录了归档。
+        if cursor and cursor.prefix and path.name != cursor.prefix and path.with_name(cursor.prefix).is_file():
+            return None
+        st = os.stat(path)
+        if cursor and cursor.directory_mtime_ns and st.st_mtime_ns != cursor.mtime_ns:
+            # 原地截短后如果又写回更多内容，文件标识和大小都无法单独发现新归档。
+            if path.parent.stat().st_mtime_ns != cursor.directory_mtime_ns:
+                return None
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    if not st.st_size or time.time() - st.st_mtime > max_age_sec:
+        return ""
+    if cursor is not None:
+        # 同一路径可能已经指向新日志，甚至比旧文件更长。只在轮转或截短时重选同进程两段。
+        if cursor.file_id:
+            replaced = cursor.file_id != st.st_ino
+        else:
+            replaced = st.st_mtime_ns != cursor.mtime_ns
+        if replaced or st.st_size < cursor.size:
+            return None
+    tail = _read_log_tail(path, st.st_size)
+    previous = cursor.previous_path if cursor else None
+    if tail and previous is not None:
+        return _join_log_tails((_read_previous_tail(previous, path, st.st_mtime_ns), tail))
+    return tail
+
+
 def _read_recent_genesis_log(
     log_dir: Path,
     max_age_sec: float = 86400.0,
     *,
     hint_path: Optional[Union[str, Path]] = None,
-    cursor: Optional[Any] = None,
+    cursor: Optional[GenesisLogCursor] = None,
 ) -> str:
     """发现最新活跃 Genesis 日志，取其同进程前缀至多 2 个文件截尾拼接。"""
     if log_dir is None:
         return ""
-    resolved_hint: Optional[Path] = None
-    if hint_path is not None:
-        resolved_hint = Path(hint_path)
-    elif cursor is not None and getattr(cursor, "path", None) is not None:
-        resolved_hint = Path(cursor.path)
+    hint = hint_path if hint_path is not None else cursor
+    if hint is None:
+        hint = _ACTIVE_LOG_HINT.get()
+    if isinstance(hint, (str, os.PathLike)):
+        resolved_hint, cursor = Path(hint), None
     else:
-        resolved_hint = _ACTIVE_LOG_HINT.get()
-    if resolved_hint is not None:
-        if (os.path.normcase(os.path.abspath(str(resolved_hint.parent)))
-                == os.path.normcase(os.path.abspath(str(log_dir)))
-                and resolved_hint.name.startswith("log-genflex")
-                and _genesis_log_prefix(resolved_hint.name) is not None):
-            try:
-                st = os.stat(resolved_hint)
-                if stat.S_ISREG(st.st_mode):
-                    if time.time() - st.st_mtime > max_age_sec:
-                        return ""
-                    tail = _read_log_tail(resolved_hint, st.st_size)
-                    if tail is not None:
-                        return tail
-            except OSError:
-                pass
+        resolved_hint, cursor = getattr(hint, "path", None), hint
+    required_prefix = None
+    if (resolved_hint is not None and os.path.normcase(os.path.abspath(resolved_hint.parent))
+            == os.path.normcase(os.path.abspath(log_dir))):
+        required_prefix = _genesis_log_prefix(resolved_hint.name)
+        if required_prefix is not None:
+            text = _read_hinted_log(resolved_hint, cursor, max_age_sec)
+            if text is not None:
+                return text
     entries = []
     try:
-        key = os.path.normcase(os.path.abspath(str(log_dir))), max_age_sec
+        key = os.path.normcase(os.path.abspath(str(log_dir))), max_age_sec, required_prefix
         stamp = log_dir.stat().st_mtime_ns
         cached = _LOG_CACHE.get(key)
         # 其他会话向已有文件追加时目录时间可能不变，定期重选最新进程。
@@ -147,24 +195,31 @@ def _read_recent_genesis_log(
             for entry in directory:
                 if not entry.name.startswith("log-genflex"):
                     continue
+                if required_prefix is not None and _genesis_log_prefix(entry.name) != required_prefix:
+                    continue
                 try:
                     if entry.is_file():
                         st = entry.stat()
-                        entries.append((entry, st.st_mtime, st.st_size))
+                        entries.append((entry, st.st_mtime_ns, st.st_size))
                 except OSError:
                     continue
     except OSError:
         return ""
     if not entries:
         return ""
+
     latest = max(entries, key=lambda item: item[1])
-    if time.time() - latest[1] > max_age_sec:
+    if time.time() - latest[1] / 1e9 > max_age_sec:
         return ""
     prefix = _genesis_log_prefix(latest[0].name)
     if prefix is None:
         return ""
-    selected = sorted((item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
-                      key=lambda item: item[1])[-2:]
+    # 时间相同时按归档日期排列，无日期后缀的活动文件始终排在最后。
+    selected = sorted(
+        (item for item in entries if _genesis_log_prefix(item[0].name) == prefix),
+        key=lambda item: (item[1], item[0].name == prefix, item[0].name),
+    )[-2:]
+    latest = selected[-1]
     # 最新文件为空时只缓存其签名，不回读上一段日志。
     if not latest[2]:
         selected = [latest]
@@ -173,7 +228,7 @@ def _read_recent_genesis_log(
         chunk = _read_log_tail(path.path, size)
         if chunk is not None:
             chunks.append(chunk)
-    text = "".join(chunks)
+    text = _join_log_tails(chunks)
     if len(chunks) == len(selected):
         signatures = [(entry.path, (entry.stat().st_mtime_ns, size)) for entry, _, size in selected]
         if len(_LOG_CACHE) >= 32:

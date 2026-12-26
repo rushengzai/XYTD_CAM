@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import logging
 import math
 import re
@@ -10,8 +11,8 @@ from time import perf_counter
 from typing import Optional
 
 from .line_geometry import (
-    TOL, build_layer, compress_feature_source, decompress_feature_source,
-    filter_features_in_window, profile_polygon, symbol_outline,
+    TOL, WINDOW_SOURCE_LIMIT, FeatureWindows, build_layer, compress_feature_source,
+    decompress_feature_source, profile_polygon, symbol_outline,
 )
 from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Point
@@ -210,21 +211,27 @@ class Inspection:
             logger.exception("间距计算失败")
             self.errors.append(f"间距计算失败（{exc}）")
 
-    def _recheck(self, item, fine, location=None):
-        """从原始图元缩小弦高预算重建铜面，在测量点附近寻找两侧最近边界。"""
-        raw_text = self.raw.get(item.layer)
-        if raw_text is None:
-            packed = self._recheck_src.get(item.layer)
+    def _recheck_source(self, layer):
+        text = self.raw.get(layer)
+        if text is None:
+            packed = self._recheck_src.get(layer)
             if packed is None:
                 return None
-            raw_text = decompress_feature_source(packed)
-        if len(raw_text) > 8192:
-            window_text = filter_features_in_window(raw_text, item.x, item.y, max(item.value * 2.0, 0.5))
-            copper = self._build(item.layer, tol=TOL / 16, raw_text=window_text).copper
+            text = decompress_feature_source(packed)
+        if len(text) > WINDOW_SOURCE_LIMIT:
+            return FeatureWindows(text)
+        return self._build(layer, tol=TOL / 16, raw_text=text).copper
+
+    def _recheck(self, item, fine, location=None):
+        """从原始图元缩小弦高预算重建铜面，在测量点附近寻找两侧最近边界。"""
+        source = fine(item.layer)
+        if source is None:
+            return None
+        if isinstance(source, FeatureWindows):
+            window = source.select(item.x, item.y, max(item.value * 2.0, 0.5))
+            copper = self._build(item.layer, tol=TOL / 16, raw_text=window).copper
         else:
-            if item.layer not in fine:
-                fine[item.layer] = self._build(item.layer, tol=TOL / 16, raw_text=raw_text)
-            copper = fine[item.layer].copper
+            copper = source
         mid = Point(item.x, item.y)
         if copper.is_empty or copper.covers(mid):
             return None
@@ -334,7 +341,9 @@ class Inspection:
         return matches
 
     def reconcile(self):
-        limit, fine, paired = self.spacing_limit_mm, {}, set()
+        # 原生核对与门禁复算共用最近两层，避免多层板同时持有所有解压文本或索引。
+        fine = lru_cache(maxsize=2)(self._recheck_source)
+        limit, paired = self.spacing_limit_mm, set()
         for native in self.dfm:
             # 快照只有中点，无图元 ID。要求同层、唯一且同位置，不能把邻近另一处合并。
             matches = [(i, f) for i, f in enumerate(self.findings)

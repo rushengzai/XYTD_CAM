@@ -50,6 +50,9 @@ class GenesisLogCursor:
     mtime_ns: int
     prefix: Optional[str]
     fallback_dirs: Tuple[Path, ...] = ()
+    previous_path: Optional[Path] = None
+    file_id: int = 0
+    directory_mtime_ns: int = 0
 
 
 def format_command_brief(command: str, payload: str) -> str:
@@ -86,8 +89,11 @@ def _candidate_log_dirs() -> Tuple[Path, ...]:
     return _default_genesis_log_dirs()
 
 
-def _scan_latest_log(dirs: Sequence[Path], *, prefix: Optional[str] = None) -> Optional[Tuple[Path, int, int, float]]:
-    best: Optional[Tuple[Path, int, int, float]] = None
+def _scan_latest_log(
+    dirs: Sequence[Path], *, prefix: Optional[str] = None,
+    candidates: Optional[List[Tuple[Path, str, int]]] = None,
+) -> Optional[Tuple[Path, int, int, float]]:
+    best = None
     for directory in dirs:
         try:
             with os.scandir(directory) as entries:
@@ -101,11 +107,20 @@ def _scan_latest_log(dirs: Sequence[Path], *, prefix: Optional[str] = None) -> O
                         if not entry.is_file():
                             continue
                         st = entry.stat()
-                        if best is None or st.st_mtime_ns > best[2]:
-                            best = (Path(entry.path), st.st_size, st.st_mtime_ns, st.st_mtime)
+                        if candidates is not None and name.startswith("log-genflex"):
+                            candidates.append((directory, name, st.st_mtime_ns))
+                        # 同目录、同进程的归档与活动日志时间相同时，游标必须指向活动文件。
+                        if best is None or st.st_mtime_ns > best[2].st_mtime_ns or (
+                            st.st_mtime_ns == best[2].st_mtime_ns and best[1].startswith(name + ".")
+                            and directory == best[0] and name == _genesis_log_prefix(best[1])
+                        ):
+                            best = directory, name, st
         except OSError:
             continue
-    return best
+    if best is None:
+        return None
+    directory, name, st = best
+    return directory / name, st.st_size, st.st_mtime_ns, st.st_mtime
 
 
 def _scan_latest_log_tiered(
@@ -113,24 +128,44 @@ def _scan_latest_log_tiered(
     fallback: Sequence[Path] = (),
     *,
     prefix: Optional[str] = None,
+    candidates: Optional[List[Tuple[Path, str, int]]] = None,
 ) -> Optional[Tuple[Path, int, int, float]]:
     """仅当首选层未命中任何有效日志时，才回退扫描系统临时目录。"""
-    latest = _scan_latest_log(primary, prefix=prefix)
+    latest = _scan_latest_log(primary, prefix=prefix, candidates=candidates)
     if latest is not None or not fallback:
         return latest
-    return _scan_latest_log(fallback, prefix=prefix)
+    return _scan_latest_log(fallback, prefix=prefix, candidates=candidates)
 
 
 def capture_genesis_log_cursor() -> GenesisLogCursor:
-    """请求开始前仅 stat 最新日志文件，零正文读取开销。"""
+    """一次扫描记录增量起点和同进程上一段路径，不读取日志正文。"""
     started_at = time.time()
     primary, fallback = _candidate_log_dir_tiers()
-    latest = _scan_latest_log_tiered(primary, fallback)
+    candidates = []
+    latest = _scan_latest_log_tiered(primary, fallback, candidates=candidates)
     if latest is None:
         return GenesisLogCursor(started_at, primary, None, 0, 0, None, fallback)
     path, size, mtime_ns, _ = latest
+    prefix = _genesis_log_prefix(path.name)
+    previous = None
+    file_id = 0
+    directory_mtime_ns = 0
+    if prefix:
+        folder = path.parent
+        # Windows 下 DirEntry.stat().st_ino 常为 0，只对选中的活跃文件查询真实文件标识。
+        with suppress(OSError):
+            file_id = os.stat(path).st_ino
+            directory_mtime_ns = folder.stat().st_mtime_ns
+        previous = max(
+            ((stamp, name) for directory, name, stamp in candidates
+             if name.startswith(prefix) and name != path.name and directory == folder
+             and _genesis_log_prefix(name) == prefix),
+            default=None,
+        )
     return GenesisLogCursor(
-        started_at, primary, path, size, mtime_ns, _genesis_log_prefix(path.name), fallback,
+        started_at, primary, path, size, mtime_ns, prefix, fallback,
+        previous_path=path.with_name(previous[1]) if previous else None,
+        file_id=file_id, directory_mtime_ns=directory_mtime_ns,
     )
 
 

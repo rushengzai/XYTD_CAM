@@ -245,6 +245,68 @@ class _DrawingRebuildCases:
         self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
         self.assertEqual(self.cam.contents["edit-dwg-frame"], previous["edit-dwg-frame"])
 
+    def test_rebuild_preserves_pad_moved_after_only_canvas_backup(self):
+        self.cam.special_layers.add("edit-dwg")
+        self.cam.contents["edit-dwg"] = ["#P 0 1 r50 P 0 0 N"]
+        moved = "#P 1 1 r50 P 0 0 N"
+        send = self.cam.com
+
+        def adjust(command, **params):
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"].startswith("xytd_old0_"):
+                self.cam.contents["edit-dwg"][0] = moved
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=adjust):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("edit-dwg 备份后出现微调", result.message)
+        self.assertFalse(self.cam.params("sel_delete"))
+        self.assertEqual(self.cam.contents["edit-dwg"], [moved])
+        self.assertEqual(self.cam.special_layers, {"gko", "edit-dwg"})
+
+    def test_rebuild_preserves_changed_frame_width_and_restores_canvas(self):
+        previous = self._manually_adjusted()
+        adjusted = previous["edit-dwg-frame"][0].replace("r20", "r30")
+        send = self.cam.com
+
+        def adjust(command, **params):
+            reply = send(command, **params)
+            if command == "sel_copy_other" and params["target_layer"] == "edit-dwg":
+                self.cam.contents["edit-dwg-frame"][0] = adjusted
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=adjust):
+            result = self.generate("a", add_frame=False)
+        self.assertFalse(result.ok)
+        self.assertIn("edit-dwg-frame 备份后出现微调", result.message)
+        self.assertNotIn("恢复未确认", result.message)
+        self.assertEqual(self.cam.contents["edit-dwg-frame"], [adjusted])
+        self.assertEqual(self.cam.contents["edit-dwg"], previous["edit-dwg"])
+        self.assertEqual(self.cam.special_layers, {"gko", *previous})
+
+    def test_rebuild_rollback_rechecks_content_after_isolating_target(self):
+        previous = self._manually_adjusted()
+        self.cam.errors["zoom_home", None] = ("17", "zoom error")
+        moved = "#P 9 4 r100 P 0 0 N"
+        send = self.cam.com
+
+        def adjust(command, **params):
+            reply = send(command, **params)
+            if (command == "get_affect_layer" and self.cam.affected == {"edit-dwg"}
+                    and self.cam.params("zoom_home")):
+                self.cam.contents["edit-dwg"][0] = moved
+            return reply
+
+        with patch.object(self.cam, "com", side_effect=adjust):
+            result = self.generate("a")
+        self.assertFalse(result.ok)
+        self.assertIn("保留现场", result.message)
+        self.assertEqual(self.cam.contents["edit-dwg"][0], moved)
+        backup, = self.cam.special_layers.difference({"gko", *previous})
+        self.assertIn(backup, result.message)
+        self.assertEqual(self.cam.contents[backup], previous["edit-dwg"])
+
     def test_rebuild_cannot_overwrite_adjustment_after_backup(self):
         previous = self._manually_adjusted()
         send = self.cam.com
