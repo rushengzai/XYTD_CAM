@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import tempfile
@@ -10,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from xytd_cam.core import genesis_client, genesis_transport
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.char_edit import CharEditService
 from xytd_cam.modules.copper_writeback import CopperLayer, remaining_snapshot, surface_snapshot
@@ -17,6 +19,7 @@ from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg_publish import (
     DrawingPublisher,
     LayerFingerprint,
+    _scan_features,
     canvas_digest,
     drawing_digest,
 )
@@ -134,12 +137,77 @@ class IterInfoLinesTests(unittest.TestCase):
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory(dir=".") as tmp, \
                     patch.dict(os.environ, {"GENESIS_DIR": tmp}), \
-                    patch("xytd_cam.core.genesis_client.ENCODING", "gbk"):
+                    patch.object(genesis_client, "ENCODING", "gbk"), \
+                    patch.object(genesis_transport, "ENCODING", "gbk"):
                 payload = ("\r\n".join(raw_lines) + "\r\n").encode("gbk")
                 client, info_path = self._make_writer_client(tmp, payload)
                 with client.iter_info_lines("-t layer -e j/s/gtl -d FEATURES") as lines:
                     self.assertEqual(list(lines), raw_lines)
                 self.assertFalse(info_path.exists())
+
+    @patch.object(genesis_client, "ENCODING", "gbk")
+    @patch.object(genesis_transport, "ENCODING", "gbk")
+    def test_stream_matches_whole_file_before_first_ambiguous_attribute(self):
+        text = ("### Layer - a features data ###\r\n"
+                "#L 0 0 1 0 r10 P 0 ;.txt=图\r\n"
+                "#L 0 0 1 1 r10 P 0 ;.txt=中文\r\n")
+        for encoding in ("gbk", "utf-8", "utf-8-sig", "ascii"):
+            source = text.replace("图", "a").replace("中文", "b") if encoding == "ascii" else text
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory(dir=".") as tmp, \
+                    patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+                client, path = self._make_writer_client(tmp, source.encode(encoding))
+                with client.iter_info_lines("-t layer -e j/s/a -d FEATURES") as lines:
+                    expected = genesis_transport._read_genesis_text(path).splitlines()
+                    actual = list(lines)
+                client._transport.send_line.assert_called_once()
+                self.assertFalse(path.exists())
+                self.assertEqual(expected, source.splitlines())
+                self.assertEqual(_scan_features(actual, "a"), _scan_features(expected, "a"))
+                self.assertEqual(layer_digest_from_lines(actual, "a"), layer_digest_from_lines(expected, "a"))
+                self.assertEqual(actual, expected)
+
+    @patch.object(genesis_client, "ENCODING", "gbk")
+    @patch.object(genesis_transport, "ENCODING", "gbk")
+    def test_early_exit_still_uses_encoding_decided_by_later_blocks(self):
+        data = "图\n".encode("gbk") + b"x\n" * 65536 + "中文".encode("gbk")
+        with io.BytesIO(data) as stream, patch.object(stream, "read", wraps=stream.read) as read:
+            lines = genesis_client._iter_binary_lines(stream)
+            self.assertEqual(next(lines), "图")
+            lines.close()
+            self.assertFalse(stream.closed)
+            self.assertGreater(read.call_count, 1)
+            for call in read.call_args_list:
+                self.assertGreater(call.args[0], 0)
+                self.assertLess(call.args[0], len(data))
+
+    @patch.object(genesis_client, "ENCODING", "gbk")
+    @patch.object(genesis_transport, "ENCODING", "gbk")
+    def test_multibyte_across_block_and_truncated_utf8_without_final_newline(self):
+        for name, payload in (
+            ("split_utf8", b"x" * (65536 - 1) + "中文".encode()),
+            ("truncated_utf8_valid_gbk", "图\r\n".encode("gbk") + b"\xe4\xb8"),
+            ("partial_bom_valid_gbk", b"\xef\xbb"),
+            ("bom_only", b"\xef\xbb\xbf"),
+            ("embedded_bom", "a\n\ufeffb".encode("utf-8-sig")),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory(dir=".") as tmp, \
+                    patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+                client, path = self._make_writer_client(tmp, payload)
+                with client.iter_info_lines("-d FEATURES") as lines:
+                    self.assertEqual(list(lines), genesis_transport._read_genesis_text(path).splitlines())
+                self.assertFalse(path.exists())
+
+    @patch.object(genesis_client, "ENCODING", "gbk")
+    @patch.object(genesis_transport, "ENCODING", "gbk")
+    def test_truncated_in_both_encodings_raises_and_cleans_file(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+            client, path = self._make_writer_client(tmp, b"header\n\xe4")
+            with client.iter_info_lines("-d FEATURES") as lines:
+                with self.assertRaises(UnicodeDecodeError):
+                    genesis_transport._read_genesis_text(path)
+                with self.assertRaises(UnicodeDecodeError):
+                    list(lines)
+            self.assertFalse(path.exists())
 
     def test_exception_and_early_break_close_handle_and_delete_temp_file(self):
         payload = b"line1\nline2\nline3\n"

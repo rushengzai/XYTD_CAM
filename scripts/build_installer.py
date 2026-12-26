@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import locale
 import os
 import re
 import struct
@@ -220,17 +221,28 @@ def _check_pe(path: Path, subsystem: int) -> bytes:
     return data
 
 
-def _smoke_runner(runner: Path) -> None:
+def _runner_output(data: bytes) -> str:
+    try:
+        return data.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return data.decode(locale.getencoding(), errors="replace").strip()
+
+
+def _smoke_runner(runner: Path, option: str = "--self-check") -> None:
     process = subprocess.run(
-        [str(runner), "--self-check"], cwd=runner.parent, capture_output=True, timeout=15,
+        [str(runner), option], cwd=runner.parent, capture_output=True, timeout=15,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    if (process.returncode != 0 or b"OK" not in process.stdout.splitlines()
-            or b"Traceback" in process.stderr or b"ModuleNotFoundError" in process.stderr):
-        output = process.stdout.decode(errors="replace").strip()
-        errors = process.stderr.decode(errors="replace").strip()
+    lines = process.stdout.splitlines()
+    if option == "--check-geometry":
+        passed = lines == [b"OK"] and not process.stderr
+    else:
+        passed = b"OK" in lines and b"Traceback" not in process.stderr and b"ModuleNotFoundError" not in process.stderr
+    if process.returncode != 0 or not passed:
+        output = _runner_output(process.stdout)
+        errors = _runner_output(process.stderr)
         raise RuntimeError(
-            f"共享套件 Runner 冒烟失败（退出码 {process.returncode}，输出 {output!r}）：{errors}"
+            f"共享套件 Runner 冒烟失败（{option}，退出码 {process.returncode}，输出 {output!r}）：{errors}"
         )
 
 
@@ -378,6 +390,7 @@ def main() -> None:
     _check_pe(SUITE / "XYTD_Dock.exe", 2)
     _check_pe(runner, 3)
     _smoke_runner(runner)
+    _smoke_runner(runner, "--check-geometry")
     if target == "suite":
         return
     _zip_suite()

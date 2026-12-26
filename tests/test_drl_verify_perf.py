@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import random
 import re
 import time
@@ -9,6 +10,12 @@ import unittest
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from itertools import product, zip_longest
+from statistics import median
+
+if __package__:
+    from .perf_worker import isolated_benchmark
+else:
+    from perf_worker import isolated_benchmark
 
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_registration import (
@@ -116,6 +123,50 @@ def _capture(fn, *args):
         return ("ok", fn(*args))
     except Exception as exc:  # noqa: BLE001
         return ("err", type(exc), str(exc))
+
+
+def _measure_pairs(reference, current, *, clock=time.perf_counter, collect=gc.collect):
+    """固定六对样本，双方各先测三次。计时前同等回收，计时期间保留正常 GC。"""
+    checks = (reference, current)
+    samples = ([], [])
+    for index in (0, 1, 1, 0) * 3:
+        collect()
+        start = clock()
+        checks[index]()
+        samples[index].append(clock() - start)
+    return samples
+
+
+class PairedTimingTests(unittest.TestCase):
+    def test_balanced_order_keeps_all_samples(self):
+        events = []
+        ticks = iter(t for i in range(12) for t in (100 * i, 100 * i + i + 1))
+
+        def clock():
+            events.append("T")
+            return next(ticks)
+
+        old, new = _measure_pairs(
+            lambda: events.append("R"), lambda: events.append("N"),
+            clock=clock, collect=lambda: events.append("G"),
+        )
+        self.assertEqual("".join(events), "".join(f"GT{op}T" for op in "RNNR" * 3))
+        self.assertEqual(old, [1, 4, 5, 8, 9, 12])
+        self.assertEqual(new, [2, 3, 6, 7, 10, 11])
+
+    def test_verification_error_stops_sampling(self):
+        def fail():
+            calls.append("fail")
+            raise ValueError("孔位不符")
+
+        def ok():
+            calls.append("ok")
+
+        for checks, expected in (((fail, ok), ["fail"]), ((ok, fail), ["ok", "fail"])):
+            calls = []
+            with self.assertRaisesRegex(ValueError, "孔位不符"):
+                _measure_pairs(*checks, clock=lambda: 0, collect=lambda: None)
+            self.assertEqual(calls, expected)
 
 
 class DrillVerifyPerfAndPrecisionTests(unittest.TestCase):
@@ -317,6 +368,7 @@ class DrillVerifyPerfAndPrecisionTests(unittest.TestCase):
                 _capture(_ref_paired_point, reg, (mx, my), (ix, iy)),
             )
 
+    @isolated_benchmark
     def test_50000_holes_dual_unit_speedup_and_accuracy(self):
         count = 50000
         reg = DrillRegistration.from_profile(_LIMITS, "1.0001", "1.0003", 0, False)
@@ -343,18 +395,19 @@ class DrillVerifyPerfAndPrecisionTests(unittest.TestCase):
         drl = parse_drl(("\n".join(drl_lines) + "\n").encode("ascii"))
         table = _TABLE_TMPL.format(size="201", hits=count, shape="hole")
 
-        t0 = time.perf_counter()
-        _ref_verify_paired_holes_decimal(drl, "f01_", mm_text, inch_text, reg)
-        old_sec = time.perf_counter() - t0
-
-        t1 = time.perf_counter()
-        verify_drl(drl, "f01_", mm_text, table, reg, inch_features=inch_text)
-        new_sec = time.perf_counter() - t1
-
+        old, new = _measure_pairs(
+            lambda: _ref_verify_paired_holes_decimal(drl, "f01_", mm_text, inch_text, reg),
+            lambda: verify_drl(drl, "f01_", mm_text, table, reg, inch_features=inch_text),
+        )
+        old_sec, new_sec = median(old), median(new)
         speedup = old_sec / new_sec
+        detail = (
+            f"中位 old={old_sec:.4f}s new={new_sec:.4f}s speedup={speedup:.2f}x，"
+            f"各轮秒数 old={[round(t, 4) for t in old]} new={[round(t, 4) for t in new]}"
+        )
         self.assertGreaterEqual(
             speedup, 4.0,
-            f"50,000 孔双单位核验提速不足：old={old_sec:.4f}s new={new_sec:.4f}s speedup={speedup:.2f}x",
+            f"50,000 孔双单位核验提速不足：{detail}",
         )
 
 

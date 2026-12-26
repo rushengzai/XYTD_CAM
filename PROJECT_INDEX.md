@@ -23,4 +23,4 @@ XYTD_CAM 为 Genesis 2000 提供 CAM 工作台、独立执行器、安装器和�
 | 原稿处理 | [几何与外形](src/xytd_cam/modules/origin_geometry.py) · [焊盘与图层操作](src/xytd_cam/modules/origin_operations.py) · [线宽线距](specs/line_check.md) |
 | 窗体与侧栏 | [设计规范](design.md) · [工具注册](src/xytd_cam/modules/dock.py) · [侧栏窗口](src/xytd_cam/ui/dock_window.py) |
 | 宿主通信 | [调用链](docs/context/MAP.md#调用链) · [Genesis 指令索引](genesis_kb/INDEX.md)（按命令名或模块搜索） |
-| 发布检查异常 | 按检查名查 [门禁实现](scripts/check_release.py) 和 [回归测试](tests/test_check_release.py) |
+| 发布检查异常 | 按检查名查[门禁实现](scripts/check_release.py)和[回归测试](tests/test_check_release.py)。另见[构建记录与命令](docs/context/RUNBOOK.md#构建与发布检查)、[产物一致性测试](tests/test_check_release_dist.py)、[几何自检测试](tests/test_runner_geometry.py) |

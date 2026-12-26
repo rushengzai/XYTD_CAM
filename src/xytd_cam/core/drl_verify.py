@@ -21,6 +21,7 @@ from .drl_types import NC_REPORT_SHAPES, NC_REPORT_TYPES, TOOL_TYPE2_VALUES, TOO
 logger = logging.getLogger(__name__)
 
 _COLUMNS = ("TOOL", "SIZE", "HITS", "SHAPE", "STEP", "TYPE")
+_LT_HOLE_ROUNDING_UM = Decimal("0.01")
 _ALLOWED_NC_SHAPES = NC_REPORT_SHAPES
 _ALLOWED_NC_TYPES = NC_REPORT_TYPES
 _ALLOWED_TOOL_TYPES = TOOL_TYPES
@@ -359,6 +360,7 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                read_repeat: Optional[Callable[[], DrillRepeat]] = None) -> None:
     paired = inch_features is not None
     tools, text_hits = _tool_map(table, drl, paired)
+    hole_tools_per_um = Counter(_um(size) for size, shape in tools if shape == "hole")
     mm_lines = list(_lines(features, layer))
     in_lines = list(_lines(inch_features, layer)) if paired else None
     ascii_ok = paired and features.isascii() and inch_features.isascii()
@@ -366,7 +368,7 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
             else zip_longest(mm_lines, in_lines or ()))
     expected_map, ovals, tails, source_lines, tail_lines = {}, Counter(), Counter(), {}, {}
     resolved, slot_hits, converted, text_count = None, None, 0, 0
-    hole_cache = {}
+    hole_cache, source_hole_sizes = {}, {}
     paired_xy, hc_get, exp_get = registration._paired_xy, hole_cache.get, expected_map.get
     for number, (line, inch) in enumerate(rows, 2):
         try:
@@ -426,6 +428,14 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                 raw, start, end, tail, oval = _feature(line, registration, inch, resolved[number])
             shape = "slot" if end is not None else "hole"
             tool = tools.get((raw, shape))
+            if paired and shape == "hole":
+                # LT 仅允许原径到唯一整微米圆刀的微小取整，禁止不同图元原径合刀。
+                if not tool:
+                    nominal = _um(raw)
+                    if abs(raw - nominal) <= _LT_HOLE_ROUNDING_UM and hole_tools_per_um[nominal] == 1:
+                        tool = tools.get((nominal, shape))
+                if tool and source_hole_sizes.setdefault(tool, raw) != raw:
+                    raise ValueError(f"{tool} 对应多个圆孔图元刀径（{source_hole_sizes[tool]}、{raw} µm），无法确认取整归属。")
             if not tool and paired and not oval and end is not None and raw == Decimal("1299.97"):
                 if ".drill=non_plated" in line.casefold():
                     raise ValueError("直槽镀别与已核实的换算条件冲突。")

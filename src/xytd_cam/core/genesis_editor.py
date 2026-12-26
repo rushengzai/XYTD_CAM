@@ -381,17 +381,23 @@ class _GenesisEditor:
         return steps
 
     def list_layers(self, job: str, *, strict_types: bool = False,
-                    strict_metadata: bool = False, fresh: bool = False) -> Tuple[LayerMeta, ...]:
-        key = ("list_layers", str(job), bool(strict_types), bool(strict_metadata))
+                    strict_metadata: bool = False, fresh: bool = False,
+                    check_optional_metadata: bool = False) -> Tuple[LayerMeta, ...]:
+        key = ("list_layers", str(job), bool(strict_types), bool(strict_metadata), bool(check_optional_metadata))
 
         def _load() -> Tuple[LayerMeta, ...]:
             matrix = self.do_info(f"-t matrix -e {job}/matrix -d ROW -p name+context+layer_type+side", units="mm")
             names = matrix.get("gROWname")
             if not isinstance(names, list):
                 raise RuntimeError("Genesis 未返回矩阵图层列表 gROWname。")
-            if strict_types or strict_metadata:
+            metadata = ("gROWlayer_type", "gROWcontext", "gROWside")
+            # 兼容仅返回层名的矩阵。一旦提供属性就核实整组列，避免默认值掩盖截断。
+            check_metadata = strict_metadata or (check_optional_metadata and any(col in matrix for col in metadata))
+            if strict_types or strict_metadata or check_optional_metadata:
                 # 检查归属时保留空值，避免将默认的 misc/document/none 误当成实读属性。
-                columns = ("gROWlayer_type", "gROWcontext", "gROWside") if strict_metadata else ("gROWlayer_type",)
+                columns = ("gROWlayer_type",) if strict_types else ()
+                if check_metadata:
+                    columns = metadata
                 for col in columns:
                     values = matrix.get(col)
                     if (not isinstance(values, list) or len(values) != len(names)
@@ -408,8 +414,10 @@ class _GenesisEditor:
 
             def field(col: str, index: int, default: str) -> str:
                 values = matrix.get(col)
-                if strict_metadata:
+                if check_metadata:
                     return values[index].strip().lower()
+                if check_optional_metadata:
+                    return ""
                 if isinstance(values, list) and index < len(values):
                     return values[index].strip().lower() or default
                 return default

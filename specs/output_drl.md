@@ -76,7 +76,8 @@ ncset_cur(ncset="") → ncset_cur(ncset=L_)
 1. **同次数据**　普通入口在展平后、配刀前读取本层 `L_` 的毫米 `FEATURES`。默认 `lt_excellon` 另读英寸图元，按行核对类型、符号、编号、方向、属性和坐标。选定 NC Set 后、导出后、读取刀表后均用 `ncd_get_current` 核对工单、Step、层和 Set。删除临时层前，按 `ncd_tools_table,stage=1,split=1` 在本批中转目录逐层生成报告。已有同名报告、报告缺失或字段无法解释时中止。报告不参与交付。
 2. **LT 坐标**　双单位回显共同约束 0.0025 µm 网格。实测毫米回显有时将相距整微米最多 12 格的值简写成整微米，英寸末位半个单位对应 0.508 格。仅用这些界限还原源坐标，不能用于放宽成品比较。按实际注册文本分轴涨缩坐标和板宽高，向零截断回网格，再顺时针旋转、按旋转后的板宽镜像 X。按[隔离试验](#子阵列变换与五位涨缩)的换算顺序乘每英寸网格数的双精度倒数，再乘 25.4，按 17 位有效数字转十进制并取整至微米。该算法由实导验证，未确认 NC 内部实现。其他普通机台沿用原十进制算法。
 3. **歧义处理**　网格候选必须对应唯一加工位置。跨越取整边界时，额外查询该 Step 双单位 S&R、直接子板源层 `FEATURES -o break_sr` 和本层未展平图元。仅支持单条平移引用、单行或单列阵列、有序圆孔。核对阵列参数、整个图层的数量、顺序、属性和本层孔。子板各孔加上偏移后必须与展平读数唯一相交。无法确定时停止，不用成品反推。
-4. **刀径和刀号**　逐刀核对 `.overlay` 刀号、原始微米钻径、加工数、孔型、镀别。镀别为 `Plate`、`Nplate` 或 `Via`（文字刀组仍仅限 `Nplate`）。成品径不参与数值核验：NC 刀表与展平 TOOL 的成品径取任意值或缺少该列，均不影响通过。同组重复、刀径冲突、半微米刀径舍入未确认或同原径同孔型无法唯一分刀均停止。仅对下列已确认的 LT 组合增加核验，配刀前另取展平层毫米 `TOOL -o break_sr`。
+4. **刀径和刀号**　逐刀核对 `.overlay` 刀号、原始微米钻径、加工数、孔型、镀别。镀别为 `Plate`、`Nplate` 或 `Via`（文字刀组仍仅限 `Nplate`）。成品径不参与数值核验：NC 刀表与展平 TOOL 的成品径取任意值或缺少该列，均不影响通过。同组重复、刀径冲突、半微米刀径舍入未确认或同原径同孔型无法唯一分刀均停止。下列 LT 直槽换算与文字核验还需在配刀前另取展平层毫米 `TOOL -o break_sr`。
+   - **LT 圆孔取整**　2026-12-26 按现场 `r849.99`、`r33.464` 与 NC T01 850 µm 补充[离线回归](../tests/test_drl_verify.py)。双单位图元核对通过后优先精确匹配原径。仅当精确匹配失败、图元与整微米 NC 圆刀相差不超过 0.01 µm，且取整到该值的 NC 圆刀只有一把时，才允许匹配。同层不同圆孔原径不得借此合刀。槽孔、文字及其他机台不适用。仍按原规则核对刀号、孔型、次数、每个孔位和尾孔，不改写钻带。完整现场批次待[隔离副本验证](release_checklist.md#b-钻带清孔与交付)。
    - **刀表错误**　按刀号 `ncrepTOOL`、加工数 `ncrepHITS`、孔型 `ncrepSHAPE`、Step `ncrepSTEP`、镀别 `ncrepTYPE` 的顺序报告首个异常字段。故障摘要保留短协议值，路径等内容隐藏。孔型仅接受 `hole`、`slot`、`text`。此处失败已进入导出阶段，若已尝试清孔则提示工单可能已修改、未回滚。
    - **待核实类型**　`PTH - Pressfit`、`Via - Laser`、`Via - Photo` 须在隔离副本核对 `gTOOLtype`、`gTOOLtype2`、`ncrepTYPE` 和 LT 分刀、坐标后再决定映射。当前不按名称猜测放行。
    - **直槽**　只接受已实测的英制符号 `r51.18`、公制 `r1299.97`、展平标准镀槽钻径 1299.97 µm、零公差、NC 镀槽钻径 1300 µm 的唯一对应。图元、TOOL、NC 和成品加工数必须相符，不再核对两侧成品径。不得推及其他差值或补偿。
@@ -94,13 +95,13 @@ ncset_cur(ncset="") → ncset_cur(ncset=L_)
 
 ## 3. 离线回读与源工单核对
 
-2026-12-19 核验范围为源码版离线诊断。仓库根目录下用 64 位 Python 3.8 运行 [check_drl.py](../scripts/check_drl.py)。脚本只读指定输入，不启动 Genesis，不调用机台或 Hook。普通导出入口另有[同次内容核验](#22-普通入口钻带内容核验)，未自动调用离线比较或读取源工单归档。下面使用示例路径，实际核对前需确认版本、导出 Step、钻层及注册参数。
+2026-12-19 的源码版离线诊断使用 Python 3.8。2026-12-26 核对当前 [check_drl.py](../scripts/check_drl.py) 入口，按[开发环境](../docs/context/RUNBOOK.md#环境与测试)在仓库根目录使用 64 位 Python 3.12。脚本只读指定输入，不启动 Genesis，不调用机台或 Hook。普通导出入口另有[同次内容核验](#22-普通入口钻带内容核验)，未自动调用离线比较或读取源工单归档。下面使用示例路径，实际核对前需确认版本、导出 Step、钻层及注册参数。
 
 ```powershell
-py -3.8 scripts/check_drl.py "sample/F01.DRL"
-py -3.8 scripts/check_drl.py "sample/F01.DRL" "sample/new F01.DRL" --limit 10
-py -3.8 scripts/check_drl.py "sample/F01.DRL" --source sample/board.tgz --step pnl --layer f01
-py -3.8 scripts/check_drl.py "sample/scaled.DRL" --source sample/board --step pnl --layer f01 --font sample/canned_57 --x-scale 1.00001 --y-scale 1.0003
+.venv312\Scripts\python.exe scripts/check_drl.py "sample/F01.DRL"
+.venv312\Scripts\python.exe scripts/check_drl.py "sample/F01.DRL" "sample/new F01.DRL" --limit 10
+.venv312\Scripts\python.exe scripts/check_drl.py "sample/F01.DRL" --source sample/board.tgz --step pnl --layer f01
+.venv312\Scripts\python.exe scripts/check_drl.py "sample/scaled.DRL" --source sample/board --step pnl --layer f01 --font sample/canned_57 --x-scale 1.00001 --y-scale 1.0003
 ```
 
 - **单文件**　[回读器](../src/xytd_cam/core/drl_parser.py) 识别已核对的 ASCII 公制 Excellon 2 格式。固定头尾、正刀径、显式三位小数、每条全写 XY，支持负坐标、圆孔、G85、圆槽同刀、同径异号和重复选刀。按段统计，保留声明、原始行号和换行。缺头尾、空段、未知指令、未声明的刀号等会中止解析。
@@ -112,6 +113,8 @@ py -3.8 scripts/check_drl.py "sample/scaled.DRL" --source sample/board --step pn
 退出码 `0` 表示未检出差异或告警，`1` 表示有差异或告警，`2` 表示参数、读取或解析失败。默认各显示 20 条差异和告警，`--limit 0` 只显示统计。任何退出码都不能单独证明工单同版、工艺等效或允许生产放行。
 
 ## 4. 独立机台与专用 Hook 离线原型
+
+本节保留独立试验时使用的命令和 Python 3.8 环境。试验副本的解释器、工具及可信摘要按[副本内运行与跨站基准](#副本内运行与跨站基准)核对，不随产品运行时迁移。
 
 在仓库根目录执行 `py -3.8 scripts/drl_prototype.py`。脚本只在内存中演练内置合成样本，不启动 Genesis、不执行 C Shell 或 LT 程序、不写 DRL。两个脚本均不进入正式安装包。退出码 `0` 表示两组样本均与独立基准逐字节一致且无比较告警，`1` 表示差异或告警，`2` 表示参数、机台、配刀、路径或解析失败。传入 `--machine lt_excellon` 可验证分支隔离，预期返回 `2`。
 

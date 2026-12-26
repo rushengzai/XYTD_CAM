@@ -79,6 +79,33 @@ class OutputDrlCase(unittest.TestCase):
 
 
 class OutputDrlTests(_DrlProfileCases, _DrlSourceCases, _DrlMachineCases, OutputDrlCase):
+    def test_lt_rounded_hole_preserves_nc_bytes_and_keeps_strict_delivery_checks(self):
+        # 现场第 5 行的双单位图元，对照 T01 850 µm。另加同刀圆孔和直槽验证缓存与孔型。
+        features = ("#P 15.0535575 18.22148 r849.99 P 1 0 N\n"
+                    "#P 0 1 r849.99 P 1 0 N\n#L 1 2 3 2 r850 P 1\n")
+        table = _TABLE.replace("201 201", "850 850").replace("HITS=(1 1)", "HITS=(2 1)")
+        output = _DRL.replace(b"0.201", b"0.850").replace(b"X0.000", b"X15.054Y18.221\nX0.000")
+        self.genesis.source_features = self.genesis.features = features
+        self.genesis.source_tools = (self.genesis.source_tools.replace("201 201", "849.99 850")
+                                     .replace("count=(1 1)", "count=(2 1)"))
+        self.genesis.table, self.genesis.output = table, output
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual((self.target / "JOBX F01_.DRL").read_bytes(), output)
+
+        request, previous = next(self._delivery_cases())
+        for reason, pads, report, data in (
+                ("孔位", features, table, output.replace(b"X0.000", b"X0.001")),
+                ("加工数", features, table.replace("HITS=(2 1)", "HITS=(1 1)"), output),
+                ("刀号或刀径", features, table, output.replace(b"0.850", b"0.849")),
+                ("无对应", features.replace("r850", "r849.99"), table, output),
+                ("尾孔", features.replace("0 N\n", "0 N;.drill_first_last=last\n", 1), table, output)):
+            with self.subTest(reason=reason):
+                self.genesis.features, self.genesis.table, self.genesis.output = pads, report, data
+                result = self.service.run(request)
+                self.assertIn(reason, result.message)
+                self._assert_no_delivery(result, request, previous)
+
     def test_bad_slot_logs_both_original_feature_lines_and_preserves_existing_output(self):
         request, previous = next(self._delivery_cases())
         self.genesis.features = _FEATURES.replace("#L 1 2 3 2 r201 P 0", "  #L 1 2 3 2 r201 P 0 extra ;.x=abc")

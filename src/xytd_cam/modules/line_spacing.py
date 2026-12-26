@@ -15,7 +15,7 @@ from shapely.prepared import prep
 
 from .spacing_edges import (
     _CATEGORIES, _chains, _dot, _Edge, _edges, _EPS, _Index, _length, _LIMIT, _MAX_CANDIDATES, _networks,
-    _outer_leads, _owner, _owners, _parts, _ring_ccw, _single_owner, SlotVia, _sub, _touches_wall,
+    _island_labels, _outer_leads, _owner, _owners, _parts, _ring_ccw, _single_owner, SlotVia, _sub, _touches_wall,
 )
 
 
@@ -431,25 +431,7 @@ def _baseline(layers, islands, selected, findings):
     """用可靠网络名核对实际铜岛。先比较物理连通性，再按网络名归组。"""
     if not any(f.net for layer in layers.values() for f in layer.features):
         return islands
-    labels = defaultdict(dict)
-    anchors = {}
-    for name, group in islands.items():
-        tagged = [f for f in layers[name].features
-                  if f.net.strip().lower() not in ("", "none", "n/a", "unknown", "$none$", "no_net", "n/c")]
-        index = _Index((f.geom, f) for f in tagged)
-        for poly, key in group:
-            prepared = prep(poly)
-            for f in index.query(poly):
-                label = f.net.strip()
-                if label in labels.get(key, {}):
-                    continue
-                if prepared.contains(f.geom.representative_point()) or poly.relate_pattern(f.geom, "T********"):
-                    labels[key].setdefault(label, (name, f.geom))
-            if name in selected and key not in anchors:
-                profile = layers[name].profile
-                visible = poly.intersection(profile) if profile is not None else poly
-                if not visible.is_empty:
-                    anchors[key] = name, visible.representative_point()
+    labels, anchors = _island_labels(layers, islands, selected)
     named = {}
     alias = {}
     for key, nets in labels.items():

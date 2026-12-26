@@ -101,6 +101,35 @@ class OriginOperationTests(_OriginCopyCases, unittest.TestCase):
         self.assertTrue(service.run(replace(request, token=preview.token, confirmed=True)).stale)
         self.assertIn("t+++", self.client.features)
 
+    def test_delete_rechecks_same_count_graphics_on_another_step_during_run(self):
+        self.client.steps += ("pnl",)
+        service, req = self.tool("delete_plus_layers", ("t+++",))
+        preview = service.preview(req)
+        self.assertTrue(preview.ok, preview.message)
+        original = self.client.do_info
+        read = self.client.do_info_text
+        changed = False
+
+        def info(args, units):
+            nonlocal changed
+            result = original(args, units=units)
+            if "/pnl/t+++ -d FEAT_HIST" in args:
+                changed = True
+            return result
+
+        def features(args, units):
+            if changed and "/pnl/t+++ -d FEATURES" in args:
+                return "#L 0 0 1 2 r100 P 0"
+            return read(args, units=units)
+
+        self.client.do_info = info
+        self.client.do_info_text = features
+        result = service.run(replace(req, token=preview.token, confirmed=True))
+        self.assertTrue(changed)
+        self.assertFalse(result.ok)
+        self.assertIn("图形已变化", result.message)
+        self.assertNotIn("delete_layer", [cmd for cmd, _ in self.client.commands])
+
     def test_delete_requires_complete_boundary_in_each_step_and_detects_shape_change(self):
         self.client.steps += ("pnl",)
         service, req = self.tool("delete_plus_layers", ("gko+++",))

@@ -50,6 +50,28 @@ def _self_check() -> int:
     return 0
 
 
+def _check_geometry() -> int:
+    """只在发布核验时加载线检计算模块，实际调用 GEOS 并校验数值。"""
+    try:
+        import numpy as np
+        from shapely import Point, STRtree
+        from xytd_cam.modules.line_analysis import build_layer
+
+        # 两个边长 1 inch 的方焊盘重叠一半，右侧内点仅落在第二个焊盘。
+        layer = build_layer("gtl", "#P 0 0 s1000 P 0\n#P .5 0 s1000 P 0")
+        if not np.isclose(layer.copper.area, 1.5 * 25.4**2, rtol=1e-12, atol=0):
+            raise RuntimeError(f"焊盘并集面积异常：{layer.copper.area} mm²")
+        index = STRtree([feature.geom for feature in layer.features])
+        hits = index.query(Point(19.05, 0), predicate="intersects")
+        if not np.array_equal(hits, [1]):
+            raise RuntimeError(f"空间索引命中异常：{hits}")
+    except Exception as exc:
+        print(f"执行器几何自检失败（NumPy / Shapely / GEOS）：{exc}", file=sys.stderr)
+        return 1
+    sys.stdout.write("OK\n")
+    return 0
+
+
 def _run_rpc(request: Path, response: Path) -> int:
     from xytd_cam.core.diagnostic_trace import runner_trace
 
@@ -137,10 +159,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args == ("--self-check",):
         return _self_check()
+    if args == ("--check-geometry",):
+        return _check_geometry()
     if len(args) == 3 and args[0] == "--rpc" and all(arg and not arg.startswith("-") for arg in args[1:]):
         from pathlib import Path
         return _run_rpc(Path(args[1]), Path(args[2]))
-    print("用法：XYTD_Runner --self-check 或 --rpc <请求文件> <响应文件>", file=sys.stderr)
+    print("用法：XYTD_Runner --self-check、--check-geometry 或 --rpc <请求文件> <响应文件>", file=sys.stderr)
     return 2
 
 

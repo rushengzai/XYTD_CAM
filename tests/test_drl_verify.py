@@ -171,6 +171,38 @@ class DrillVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "同径分刀"):
             self.check(_PADS, _SPLIT.replace("201.1 201.2", "201 201"), raw)
 
+    def test_lt_hole_rounding_needs_one_integer_nc_diameter_and_one_source_diameter(self):
+        reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
+        raw = _DRL.replace("0.201", "0.850")
+        nc = _TABLE.replace("(201)", "(850)")
+        mm = _HEADER + "#P 1 1 r849.99 P 1 0 N\n#P 2 2 r849.99 P 1 0 N"
+        inch = _HEADER + "#P 0.0393701 0.0393701 r33.464 P 1 0 N\n#P 0.0787402 0.0787402 r33.464 P 1 0 N"
+
+        def check(metric=mm, imperial=inch, table=nc, payload=raw):
+            verify_drl(parse_drl(payload.encode()), "f01_", metric, table, reg, inch_features=imperial)
+
+        check()
+        check(mm.replace("849.99", "850.01"), inch.replace("33.464", "33.465"))
+        for size in ("849.989999999999", "849.98"):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "无对应"):
+                check(mm.replace("849.99", size))
+        with self.assertRaisesRegex(ValueError, "无对应"):
+            check(imperial=None)
+        with self.assertRaisesRegex(ValueError, "无对应"):
+            check(table=nc.replace("(850)", "(849.995)"))
+        with self.assertRaisesRegex(ValueError, "双单位图元刀径不一致"):
+            check(imperial=inch.replace("33.464", "33.465"))
+        for point, coord in (("1 1", "0.0393701"), ("2 2", "0.0787402")):
+            with self.subTest(point=point), self.assertRaisesRegex(ValueError, "多个圆孔图元刀径"):
+                check(mm.replace(point + " r849.99", point + " r850"),
+                      inch.replace(coord + " r33.464", coord + " r33.465"))
+        split = _SPLIT.replace("201.1 201.2", "850 849.98")
+        two = raw.replace("DETECT", "T02C0.850\nDETECT").replace("X2.", "T02\nX2.")
+        second = mm.replace("2 2 r849.99", "2 2 r849.98")
+        check(second.replace("849.99", "850"), inch.replace("33.464", "33.465", 1), split, two)
+        with self.assertRaisesRegex(ValueError, "FEATURES 第 2 行.*无对应"):
+            check(second, inch, split, two)
+
     def test_table_groups_must_be_unambiguous(self):
         rows = _SPLIT.replace("201.1 201.2", "201 201").replace("(1 2)", "(1 1)")
         self.check(table=rows.replace("Plate Plate", "Plate Nplate"))

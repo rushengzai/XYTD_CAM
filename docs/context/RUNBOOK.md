@@ -6,35 +6,43 @@
 
 ## 环境与测试
 
-在 Windows x64 下使用 64 位 Python 3.8.10。依赖版本见 [requirements.txt](../../requirements.txt)。仅在已授权且确认目标解释器的环境中使用 `py -3.8 -m pip install -r requirements.txt` 还原依赖，避免改动全局环境。线宽线距功能还需核对 [Shapely 加载位置](MAP.md#版本和产物)。
+在 Windows 10/11 x64 下使用 64 位 Python 3.12。以下命令优先使用仓库的 `.venv312\Scripts\python.exe`。没有该虚拟环境时，可在确认依赖齐全的环境中改用 `py -3.12`。依赖版本见 [requirements.txt](../../requirements.txt)。仅在已授权且确认目标解释器的环境中使用 `.venv312\Scripts\python.exe -m pip install -r requirements.txt` 还原依赖，避免改动全局环境。线宽线距功能还需核对 [Shapely 加载位置](MAP.md#版本和产物)。
 
 ```powershell
 $env:PYTHONPATH = "src"
-py -3.8 -m unittest discover -s tests -v
-py -3.8 scripts/check_release.py
+.venv312\Scripts\python.exe -m unittest discover -s tests -v
+.venv312\Scripts\python.exe scripts/check_release.py
 ```
 
 查看用例汇总及退出码。[发布检查](../../scripts/check_release.py) 默认还会分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位 [对应测试](../../tests/test_check_release.py)。
 
+### 性能回归
+
+2026-12-26 核对。全量测试、默认发布检查、全仓 lint 和构建依次执行，避免相互影响。发布检查在静态检查和普通测试组结束后，依次运行以下两个模块。直接运行 unittest 和发布检查均为两个基准方法分别启动[独立解释器](../../tests/perf_worker.py)。子进程失败、超时或未完成测量均报错。分组规则见[发布分组测试](../../tests/test_release_groups.py)。
+
+- [5 万孔双单位核验](../../tests/test_drl_verify_perf.py)在同一批已解析数据上交替执行两种算法，固定各测六次，双方各有三次先测。每次在计时前执行同样的垃圾回收，计时期间保留正常回收。每次均须完成核验，参考耗时中位数除以当前耗时中位数须至少为 4。
+- [高密六层板单层检查](../../tests/test_line_perf_phase2.py)对同一输入独立运行两轮，均从新建检查对象到生成报告。第一轮不追踪内存，耗时须低于 8,000 ms。第二轮用 `tracemalloc` 核对峰值低于 20 MiB。两轮读取状态和报告须一致，保留最小线宽、线距、定位及全精度对照。
+
 ## 提交检查
 
-2026-12-21 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，最多 500 个物理行，含注释、空行和末行。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。行尾空白、缺少末尾换行、疑似合并冲突标记以及 Python 3.8 编译错误均报错。检查不改写文件。
+2026-12-21 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，最多 500 个物理行，含注释、空行和末行。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。行尾空白、缺少末尾换行、疑似合并冲突标记以及当前解释器报告的 Python 编译错误均报错。检查不改写文件。
 
 - 仅在 Git 提交时自动运行 lint，错误显示在提交输出中。保存文件时不检查，也不弹窗。
-- [提交钩子](../../.githooks/pre-commit)仅检查本次暂存的新增、修改或改名后代码，读取暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
-- 手动预检用 `py -3.8 scripts/lint.py --staged`，全仓盘点用 `py -3.8 scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
+- [提交钩子](../../.githooks/pre-commit)由 Git 的 `sh` 执行。先检查项目解释器，仅在文件不存在时回退 `py -3.12`。无法启动、版本或位数不符时阻止提交，见[解释器选择测试](../../tests/test_pre_commit.py)。
+- 钩子只读本次暂存的新增、修改或改名后代码，检查暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
+- 手动预检用 `.venv312\Scripts\python.exe scripts/lint.py --staged`，全仓盘点用 `.venv312\Scripts\python.exe scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
 
 ## 文档核验
 
-2026-12-21 起，开发助手在交付前按以下流程核对。无需安装 Git 钩子。[同步脚本](../../scripts/sync_docs.py)使用 Python 3.8 标准库，不加载 Qt 或运行 CAM 服务。
+2026-12-21 起，开发助手在交付前按以下流程核对。无需安装 Git 钩子。[同步脚本](../../scripts/sync_docs.py)使用 Python 标准库，不加载 Qt 或运行 CAM 服务。
 
-1. 先运行 `py -3.8 scripts/sync_docs.py` 只读预览。[影响分析](../../scripts/doc_impact.py)分别列出暂存、未暂存及未跟踪改动，按工具行、规格链接和共享服务提示复核范围。文档内容按 HEAD 与当前磁盘比较。Git 识别的改名列出两端，否则分别看删除和新增。仅日期时间或空白变化不能证明同步。
-2. 比较一段已提交工作用 `py -3.8 scripts/sync_docs.py --base 32e71cc`，按需换成本地提交。仅影响分析改为从该提交比到 HEAD，静态检查始终读取当前目录。无 Git 时仍做静态检查，按提示人工核对范围。基线无效先检查提交是否在本地。
-3. 对照[版本定义](../../src/xytd_cam/ui/tokens.py)和[工具注册](../../src/xytd_cam/modules/dock.py)核实差异后，运行 `py -3.8 scripts/sync_docs.py --write`，再做一次只读预览。只改 README 组件表的版本、产物路径和工具表按 ID 定位的名称、分组、版本。工具增删、重复 ID、表结构不明、链接失效或读写间文件变化时先人工核实，保留原有改动，重新预览。写入用同目录临时文件替换，无差异时不写。
+1. 先运行 `.venv312\Scripts\python.exe scripts/sync_docs.py` 只读预览。[影响分析](../../scripts/doc_impact.py)分别列出暂存、未暂存及未跟踪改动，按工具行、规格链接和共享服务提示复核范围。文档内容按 HEAD 与当前磁盘比较。Git 识别的改名列出两端，否则分别看删除和新增。仅日期时间或空白变化不能证明同步。
+2. 比较一段已提交工作用 `.venv312\Scripts\python.exe scripts/sync_docs.py --base 32e71cc`，按需换成本地提交。仅影响分析改为从该提交比到 HEAD，静态检查始终读取当前目录。无 Git 时仍做静态检查，按提示人工核对范围。基线无效先检查提交是否在本地。
+3. 对照[版本定义](../../src/xytd_cam/ui/tokens.py)和[工具注册](../../src/xytd_cam/modules/dock.py)核实差异后，运行 `.venv312\Scripts\python.exe scripts/sync_docs.py --write`，再做一次只读预览。只改 README 组件表的版本、产物路径和工具表按 ID 定位的名称、分组、版本。工具增删、重复 ID、表结构不明、链接失效或读写间文件变化时先人工核实，保留原有改动，重新预览。写入用同目录临时文件替换，无差异时不写。
 4. 按源码、测试及确认的工艺定点修订说明。检查失败处理、受影响的实机清单和风险。迁移时对照原文核实表格、示例、链接目标和验收范围。仅重构、测试或注释变化可用 `--reason "仅调整测试夹具，入口和工艺不变"` 输出人工说明，交付时保留判断依据。该参数不写记录、不豁免错误。文档改过仍须人工核实语义。脚本不改历史测试数、验收勾选或发布结论。
 5. 运行 `git diff --check`、`git status --short`，另查新增文件与已暂存内容。最后执行上节全量测试和默认发布检查。
 
-**默认门禁**　`py -3.8 scripts/check_release.py` 和 `--skip-tests` 均只读执行 `version_sync` 和 `readme_links`，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
+**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py` 和 `--skip-tests` 均只读执行 `version_sync` 和 `readme_links`，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
 
 **退出码**　0 表示静态检查通过或指定写入完成，人工待核实项不影响退出码。1 表示检查失败、预览发现待同步字段或写入失败，按文件、行号或 ID 处理。2 表示命令行参数错误。回归用例见[发布检查测试](../../tests/test_check_release.py)与[影响分析测试](../../tests/test_doc_impact.py)。
 
@@ -44,28 +52,42 @@ py -3.8 scripts/check_release.py
 
 ```powershell
 $env:PYTHONPATH = "src"
-py -3.8 -m xytd_cam.ui.preview dock
-py -3.8 -m xytd_cam.ui.preview installer
-py -3.8 -m xytd_cam.ui.preview recorder
+.venv312\Scripts\python.exe -m xytd_cam.ui.preview dock
+.venv312\Scripts\python.exe -m xytd_cam.ui.preview installer
+.venv312\Scripts\python.exe -m xytd_cam.ui.preview recorder
 ```
 
 ## 构建与发布检查
 
-先确认 `build/` 和 `dist/` 中的目标产物可重建。默认构建共享套件、安装包和独立采集器。构建套件前校验[单体图预置规则](../../specs/makedwg.md#图层规则设置)，生成安装包后从内嵌套件 ZIP 回读规则文件，缺失或与仓库文件字节不一致时构建失败。
+2026-12-26 更新。发布检查使用 64 位 Python 3.12。默认检查覆盖源码和测试。用以下命令单独验证源码环境的几何依赖，无需启动 Genesis。
 
 ```powershell
-py -3.8 scripts/build_installer.py
-py -3.8 scripts/check_release.py --check-dist
+$env:PYTHONPATH = "src"
+.venv312\Scripts\python.exe -m xytd_cam.app_runner --check-geometry
 ```
 
-`--check-dist` 检查安装包、套件 Dock 和 Runner 的存在性及 PE 子系统。采集器需单独核对。2026-12-21 起，完整构建结束时在控制台输出一行「构建记录」。保存该行，逐项核对启用工具、版本和安装包、Dock、Runner、采集器的 SHA256。构建前后提交不同、任一检查时工作树有改动或无可用 Git 时，`source_commit` 为 `null`，不能据此认定源码版本。记录反映构建时的源码登记情况，安装后还须核实入口和执行器。分发前遵循[实机冒烟清单](../../specs/release_checklist.md)，在固定样本副本上验证受影响项与核心流程，记录安装、实机结果及发布授权。
+**构建前**　先确认候选提交、版本、构建位置、旧包保护方式与构建授权。使用干净工作树，避免覆盖 `build/` 和 `dist/` 的留存文件。获授权后运行 `.venv312\Scripts\python.exe scripts/build_installer.py --target all`。构建套件前校验[单体图预置规则](../../specs/makedwg.md#图层规则设置)，生成安装包后从内嵌套件 ZIP 回读规则文件，缺失或与仓库文件字节不一致时构建失败。
+
+**保存来源**　全量构建成功后，将控制台的单行「构建记录 {…}」原样保存到新的 UTF-8 文件，也可只保存该行的 JSON 对象。下例使用 `build/candidate.txt`。不要用事后重算的摘要补写记录。构建前后提交不同、任一检查时工作树有改动或无可用 Git 时，`source_commit` 为 `null`，该记录不能用于放行。
+
+**候选核验**　逐条执行，每条退出码必须为 0。只用 `dist/XYTD_CAM_Suite/` 的正式 Runner。若有失败，保留记录和原包，停止安装。
+
+```powershell
+.venv312\Scripts\python.exe scripts/check_release.py --check-dist --build-record build/candidate.txt --strict-git
+.\dist\XYTD_CAM_Suite\XYTD_Runner.exe --self-check
+.\dist\XYTD_CAM_Suite\XYTD_Runner.exe --check-geometry
+```
+
+- `--check-dist` 需要 `--build-record`。[构建记录检查](../../scripts/release_evidence.py)核对候选 HEAD、工作树、套件和采集器版本、启用工具，以及 Setup、Dock、Runner、Recorder 的 SHA256。另查 x64 PE、Python 3.12、四个程序入口、非空 PYZ、关键运行库和安装包内套件 ZIP 与输出目录的逐文件一致性。检查失败退出 1，单独传入 `--build-record` 属于参数错误，退出 2。见[产物回归](../../tests/test_check_release_dist.py)。
+- 构建正式套件时依次执行两项自检。常规 `--self-check` 检查服务入口和 RPC 编解码。`--check-geometry` 使用线检模块构造两个焊盘，验证 NumPy、Shapely 和 GEOS 的并集面积与空间索引结果。成功各输出一行 `OK`，失败检查标准错误。普通 RPC 保留延迟加载。见[几何自检](../../tests/test_runner_geometry.py)。
+- 安装后仍须核实实际入口和执行器。分发前遵循[实机冒烟清单](../../specs/release_checklist.md)，在固定样本副本上验证受影响项与核心流程，分别记录安装、实机结果和发布授权。
 
 只需单个目标时，按需选择 [打包脚本](../../scripts/build_installer.py) 的参数。
 
 ```powershell
-py -3.8 scripts/build_installer.py --target recorder
-py -3.8 scripts/build_installer.py --target runner
-py -3.8 scripts/build_installer.py --target dock
+.venv312\Scripts\python.exe scripts/build_installer.py --target recorder
+.venv312\Scripts\python.exe scripts/build_installer.py --target runner
+.venv312\Scripts\python.exe scripts/build_installer.py --target dock
 ```
 
 ## 安装与排障
@@ -81,18 +103,20 @@ py -3.8 scripts/build_installer.py --target dock
 
 ## 开发调试
 
-2026-12-21 核验开发启动流程。在授权的 Genesis 环境中，已绑定的 F11 和 [dev_dock.cmd](../../scripts/dev_dock.cmd) 共用[侧栏入口](../../src/xytd_cam/app_dock.py)。新开开发版时，独立 Runner 通过 `--dev-src <当前仓库的 src> --self-check` 加载源码并检查工具。已有绑定指向本仓库时无需重绑。
+2026-12-26 离线核验开发快捷键。F11 和 [dev_dock.cmd](../../scripts/dev_dock.cmd) 共用[侧栏入口](../../src/xytd_cam/app_dock.py)。新开开发版时，独立 Runner 通过 `--dev-src <当前仓库的 src> --self-check` 加载源码并检查工具。升级 Python 后，先预览并核对 `sys/scripts/xytd_dev_dock.csh` 中的解释器路径。启动脚本与预览一致时无需重绑。
 
 再次按 F11 只会唤醒已打开的侧栏。运行期间更新源码或依赖后，首次打开工具可能混用新旧模块，出现 `ImportError: cannot import name`。请先处理好未完成的操作，点击「退出工作台」后再按 F11。退出会清空本次会话的临时进度。若重新启动后仍提示加载失败，请在[应用日志](MAP.md#配置与日志)中查找「导入工具窗体失败」，核对模块路径和缺失名称。
 
-Runner 缺失、自检失败或超时会触发一次[独立构建](../../scripts/build_installer.py)。临时产物通过自检后才替换开发目录中的 EXE 和 `_internal`，保留日志。源码复检通过后打开侧栏。构建或复检失败会停止启动并提示原因，可在仓库根目录运行 `py -3.8 scripts/build_installer.py --target runner` 排查。不会自动安装 Python 依赖，也不会重建 F10 正式套件或自定义路径的 Runner。见[启动与重建测试](../../tests/test_dev_runner.py)。
+启动工作台时，Runner 缺失、自检失败或超时会触发一次[独立构建](../../scripts/build_installer.py)。临时产物通过自检后才替换开发目录中的 EXE 和 `_internal`，保留日志。源码复检通过后打开侧栏。构建或复检失败会停止启动并提示原因，可在仓库根目录运行 `.venv312\Scripts\python.exe scripts/build_installer.py --target runner` 排查。不会自动安装 Python 依赖，也不会重建 F10 正式套件或自定义路径的 Runner。见[启动与重建测试](../../tests/test_dev_runner.py)。
 
-如需开发快捷键，先用[绑定脚本](../../scripts/bind_dev_hotkey.py)的预览模式核对 Genesis 根目录和 F11。后两条分别用于绑定、解绑，按目的选用。正式版使用 F10。开发脚本须与当前源码目录、Runner 和 Python 路径生成的内容一致。遇到其他来源的同名脚本先核对路径。只有本次实际解绑且无其他开发键引用时才删除匹配的脚本。见[模拟绑定测试](../../tests/test_bind_dev_hotkey.py)。
+在仓库根目录用 64 位 Python 3.12 运行[绑定脚本](../../scripts/bind_dev_hotkey.py)。即使用其他 3.12 解释器运行脚本，F11 也优先选用仓库内的 `.venv312`。没有项目解释器时，用 `py -3.12` 调用脚本，F11 沿用该环境。预览和绑定都会核实构建、解绑用的控制台解释器和实际启动程序（优先同目录的 `pythonw.exe`）的版本和位数。检查失败或已有同名脚本与预期不符时，脚本会停止并保留原配置。
+
+先预览并核对 Genesis 根目录和 F11，再按需选择绑定或解绑。正式版使用 F10。只有本次实际解绑且无其他开发键引用时才删除匹配的脚本。见[模拟绑定测试](../../tests/test_bind_dev_hotkey.py)。
 
 ```powershell
-py -3.8 scripts/bind_dev_hotkey.py --dry-run
-py -3.8 scripts/bind_dev_hotkey.py
-py -3.8 scripts/bind_dev_hotkey.py --unbind
+.venv312\Scripts\python.exe scripts/bind_dev_hotkey.py --dry-run
+.venv312\Scripts\python.exe scripts/bind_dev_hotkey.py
+.venv312\Scripts\python.exe scripts/bind_dev_hotkey.py --unbind
 ```
 
 ## 液体主题接入示例

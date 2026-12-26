@@ -12,7 +12,7 @@ from typing import Optional
 
 from .line_geometry import (
     TOL, WINDOW_SOURCE_LIMIT, FeatureWindows, build_layer, compress_feature_source,
-    decompress_feature_source, profile_polygon, symbol_outline,
+    decompress_feature_source, feature_nets, profile_polygon, _symbol_layer as symbol_outline, valid_net,
 )
 from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Point
@@ -20,7 +20,7 @@ from shapely.ops import linemerge, nearest_points
 
 from .line_width import analyze_width
 from .line_spacing import SlotVia, analyze_spacing
-from .spacing_edges import _column, _drill_span, _reachable_copper, _vias
+from .spacing_edges import _column, _drill_span, _linked_layers, _reachable_copper, _reachable_spans, _selected_labels, _vias
 from .origin_operations import OriginOperationsService
 from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
@@ -86,10 +86,13 @@ class Inspection:
                     raise ValueError(f"自定义焊盘 {symbol} 的实时轮廓读取失败（{exc}）") from exc
             if symbol not in outlines:
                 outlines[symbol] = symbol_outline(symbol, self._symbols[symbol], tol)
-            return outlines[symbol]
+            return outlines[symbol].copper
 
         text = self.raw[name] if raw_text is None else raw_text
-        return build_layer(name, text, self.profile, name in self.negative, tol, outline=outline)
+        board = build_layer(name, text, self.profile, name in self.negative, tol, outline=outline)
+        # 旋转、镜像、平移和负片扣除均保留子轮廓的弦高误差。
+        budget = max((layer.arc_tol for layer in outlines.values()), default=0.)
+        return replace(board, arc_tol=budget) if budget > board.arc_tol else board
 
     def read(self, client, matrix_layers):
         job, step = self.job, self.step
@@ -115,46 +118,54 @@ class Inspection:
         stack = tuple(m.name for m in matrix_layers if m.context == "board" and
                       m.layer_type in ("signal", "mixed", "power_ground") and not m.name.endswith("+++"))
         drills = [m for m in matrix_layers if len(stack) >= 2 and m.context == "board" and m.layer_type == "drill"]
-        candidate_unselected = set()
-        for m in drills:
-            span = _drill_span(matrix, m.name, stack)
-            candidate_unselected.update(span if span else stack)
         selected_set = set(self.selected)
-        pending_unselected = {}
-        for name in stack:
-            if name not in selected_set and name not in candidate_unselected:
-                continue
+        # 预读仅沿矩阵中可能与选层相连的孔跨传播。起止层未知时保守纳入全栈。
+        spans = (_drill_span(matrix, m.name, stack) or stack for m in drills)
+        candidates, _ = _reachable_spans(selected_set, spans)
+        pending = {}
+
+        def load(name, *, defer=False, match_net=None, keep=False):
             layer_stats = self.layer_stats(name)
             try:
-                sign = _column(matrix, name, "polarity")
-                if sign not in ("positive", "negative"):
-                    self.errors.append(f"{name} 极性未确认，暂按正片分析")
-                if sign == "negative":
-                    self.negative.add(name)
-                if name in self.raw:
+                if name in pending:
+                    text = pending.pop(name)
+                elif name in self.raw:
                     text = self.raw.pop(name)
                 else:
                     query = f"-t layer -e {job}/{step}/{name} -d FEATURES"
                     with timed(layer_stats, "features"):
                         text = client.do_info_text(query, units="inch")
-                if text is None:
-                    self.network_uncertain = True
-                    continue
+                if not isinstance(text, str):
+                    raise ValueError("未取得图元原文")
+                if defer:
+                    pending[name] = text
+                    return
+                if match_net is not None and not any(map(match_net, feature_nets(text))):
+                    if keep:
+                        pending[name] = text
+                    layer_stats.update(copper_features=0, build_ms=0.0)
+                    return
+                sign = _column(matrix, name, "polarity")
+                if sign not in ("positive", "negative"):
+                    self.errors.append(f"{name} 极性未确认，暂按正片分析")
+                if sign == "negative":
+                    self.negative.add(name)
+                with timed(layer_stats, "build"):
+                    board = self._build(name, client, raw_text=text)
+                layer_stats["copper_features"] = len(board.features)
+                self.boards[name] = board
                 if name in selected_set:
-                    with timed(layer_stats, "build"):
-                        board = self._build(name, client, raw_text=text)
-                    layer_stats["copper_features"] = len(board.features)
-                    self.boards[name] = board
                     if board.copper.is_empty:
                         self.empty.append(name)
                     else:
                         self._recheck_src[name] = compress_feature_source(text)
-                else:
-                    pending_unselected[name] = text
             except _ERRORS as exc:
                 self.errors.append(f"{name} 铜面读取失败（{exc}）")
                 self.network_uncertain = True
-                self.raw.pop(name, None)
+
+        for name in stack:
+            if name in candidates:
+                load(name, defer=name not in selected_set)
         vias, drill_failed = [], False
         with timed(self.stats, "vias"):
             for m in drills:
@@ -167,23 +178,33 @@ class Inspection:
                     drill_failed = True
                     self.network_uncertain = True
                     self.errors.append(f"{m.name} 跨层网络未确认（{'、'.join(sorted(issues))}）")
-        if pending_unselected:
-            reachable, via_hits = _reachable_copper(selected_set, vias)
-            for name, text in pending_unselected.items():
-                layer_stats = self.layer_stats(name)
-                if not (drill_failed or (name in reachable and (via_hits[name] >= 2 or ".net_name=" in text))):
-                    layer_stats["copper_features"] = 0
-                    layer_stats["build_ms"] = 0.0
-                    continue
-                try:
-                    with timed(layer_stats, "build"):
-                        board = self._build(name, client, tol=TOL * 10, raw_text=text)
-                    layer_stats["copper_features"] = len(board.features)
-                    self.boards[name] = board
-                except _ERRORS as exc:
-                    self.errors.append(f"{name} 铜面读取失败（{exc}）")
-                    self.network_uncertain = True
-            pending_unselected.clear()
+        # 过孔可达层与选层使用同一精度。单孔末端仅在可能带网络名时参与核对。
+        reachable, via_hits = _reachable_copper(selected_set, vias)
+        for name in tuple(pending):
+            if drill_failed or name in reachable:
+                load(name, match_net=valid_net if not drill_failed and via_hits[name] < 2 else None)
+            else:
+                self.layer_stats(name).update(copper_features=0, build_ms=0.0)
+        # 同名只触发建铜。命中层也可能通过未标名的内层相连，需再沿实际孔跨核对。
+        omitted = [name for name in stack if name in pending or name not in candidates]
+        if omitted:
+            try:
+                labels = _selected_labels(self.boards, selected_set, vias)
+            except _ERRORS as exc:
+                self.errors.append(f"跨层网络名未确认（{exc}）")
+                self.network_uncertain = True
+                labels = set()
+            for name in omitted:
+                if labels:
+                    load(name, match_net=labels.__contains__, keep=bool(via_hits[name]))
+                else:
+                    self.raw.pop(name, None)
+            if labels and pending:
+                linked = _linked_layers(self.boards, omitted, labels, vias)
+                for name in [n for n in pending if n in linked]:
+                    load(name, match_net=valid_net if via_hits[name] < 2 else None)
+        # 按矩阵顺序选择网络参照岛，避免建层先后改变同名网络的复核数量或定位。
+        self.boards = {name: self.boards[name] for name in stack if name in self.boards}
         self.stats["via_count"] = len(vias)
         if not any(f.net for board in self.boards.values() for f in board.features):
             self.notes.append("无独立网络名基准，按实际铜岛、可确认的金属化孔和原生分类核对连接")

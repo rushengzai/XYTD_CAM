@@ -6,7 +6,12 @@ import math
 import time
 import tracemalloc
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
+
+if __package__:
+    from .perf_worker import isolated_benchmark
+else:
+    from perf_worker import isolated_benchmark
 
 from xytd_cam.modules import line_analysis, line_geometry
 from xytd_cam.modules.line_analysis import Inspection
@@ -112,6 +117,35 @@ class LinePerfPhase2Tests(unittest.TestCase):
         self.assertEqual(parsed.call_args_list.count(call("r10")), 1)
         self.assertEqual(run.findings[0].kind, "spacing")
         self.assertAlmostEqual(run.findings[0].value, .1016)
+
+    def test_sparse_custom_circle_reuses_one_symbol_read_for_local_recheck(self):
+        # 远处负片使图层进入分窗路径，不改变局部净距。每档精度仅构建一次同名轮廓。
+        local = "#P 0 0 bigpad P 0\n#P .8015706 .0024592 bigpad P 0"
+        text = local + "\n#P 2 2 s10 N 0" * 600
+        symbol = "### Symbol - bigpad features data ###\n#P 0 0 r800 P 0"
+        client = MagicMock()
+        client.do_info.side_effect = [
+            {"gPROF_LENGTH": "0"}, {"gROWname": ["gtl"], "gROWpolarity": ["positive"]},
+        ]
+        client.do_info_text.side_effect = [text, symbol]
+        run = Inspection("j", "edit", ("gtl",), spacing_limit_mm=.040)
+        with patch.object(line_analysis, "symbol_outline", wraps=line_analysis.symbol_outline) as outline:
+            vias = run.read(client, (LayerMeta("gtl", "board", "signal", "top"),))
+            self.assertGreater(len(line_geometry.decompress_feature_source(run._recheck_src["gtl"])),
+                               line_geometry.WINDOW_SOURCE_LIMIT)
+            run.calculate(vias)
+            with patch.object(run, "_build", wraps=run._build) as build:
+                run.reconcile()
+            build.assert_called_once_with("gtl", tol=TOL / 16, raw_text=local)
+        self.assertEqual(outline.call_args_list, [call("bigpad", symbol, TOL), call("bigpad", symbol, TOL / 16)])
+        self.assertEqual(client.do_info_text.call_args_list, [
+            call("-t layer -e j/edit/gtl -d FEATURES", units="inch"),
+            call("-t symbol -e j/bigpad -d FEATURES", units="inch"),
+        ])
+        self.assertEqual(run.errors, [])
+        self.assertEqual(run._recheck_src, {})
+        self.assertEqual(len(run.findings), 1)
+        self.assertIn(run.findings[0].kind, ("limit", "review"))
 
     def test_indexed_windows_keep_polarity_order_complete_surfaces_and_unknown_symbols(self):
         # 第一段负片面省略 SE，最后一段面显式结束。未知符号不能按中心点排除。
@@ -260,31 +294,50 @@ class LinePerfPhase2Tests(unittest.TestCase):
                 self.assertEqual(closest.kind, expected_kind)
                 self.assertAlmostEqual(float(closest.place.size_mm), gap, delta=2 * TOL)
 
+    @isolated_benchmark
     def test_dense_board_performance_and_peak_memory_regression(self):
         gtl_text = _make_dense_gtl()
         inner_texts = {f"l{k}": _make_inner_layer(k) for k in range(2, 6)}
         inner_texts["gbl"] = _make_inner_layer(6)
         all_texts = {"gtl": gtl_text, **inner_texts}
-        layers = [LayerMeta("gtl", "board", "signal", "top")] + [
-            LayerMeta(n, "board", "signal", "inner" if n != "gbl" else "bottom") for n in inner_texts
-        ]
-        matrix = {"gROWname": [m.name for m in layers], "gROWpolarity": ["positive"] * len(layers)}
-        client = Mock()
-        client.do_info.side_effect = [{"gPROF_LENGTH": "0"}, matrix]
-        client.do_info_text.side_effect = lambda args, units="inch": all_texts[args.split()[3].rsplit("/", 1)[-1]]
 
-        tracemalloc.start()
+        def fresh_input():
+            layers = [LayerMeta("gtl", "board", "signal", "top")] + [
+                LayerMeta(n, "board", "signal", "inner" if n != "gbl" else "bottom") for n in inner_texts
+            ]
+            matrix = {"gROWname": [m.name for m in layers], "gROWpolarity": ["positive"] * len(layers)}
+            client = Mock()
+            client.do_info.side_effect = [{"gPROF_LENGTH": "0"}, matrix]
+            client.do_info_text.side_effect = lambda args, units="inch": all_texts[args.split()[3].rsplit("/", 1)[-1]]
+            return client, layers
+
+        def inspect(client, layers):
+            run = Inspection("perf", "edit", ("gtl",), spacing_limit_mm=0.040)
+            vias = run.read(client, layers)
+            raw_after_read = sum(len(v) for v in run.raw.values() if isinstance(v, str))
+            boards_after_read = len(run.boards)
+            run.calculate(vias)
+            report = run.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+            return raw_after_read, boards_after_read, report
+
+        # 追踪分配会放大线距扫描的耗时。两轮只复用输入文本，均从创建 Inspection 测到生成报告。
+        self.assertFalse(tracemalloc.is_tracing(), "计时前已有内存追踪")
+        client, layers = fresh_input()
         t0 = time.perf_counter()
-        run = Inspection("perf", "edit", ("gtl",), spacing_limit_mm=0.040)
-        vias = run.read(client, layers)
-        raw_after_read = sum(len(v) for v in run.raw.values() if isinstance(v, str))
-        boards_after_read = len(run.boards)
-        run.calculate(vias)
-        report = run.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+        timed_result = inspect(client, layers)
         elapsed_ms = (time.perf_counter() - t0) * 1000
-        _, peak_bytes = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
 
+        client, layers = fresh_input()
+        tracemalloc.start()
+        try:
+            traced_result = inspect(client, layers)
+            _, peak_bytes = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self.assertGreater(peak_bytes, 0)
+        self.assertEqual(timed_result, traced_result)
+        raw_after_read, boards_after_read, report = timed_result
         self.assertEqual(raw_after_read, 0)
         self.assertEqual(boards_after_read, 1)
         self.assertEqual(report.min_width, "0.102")

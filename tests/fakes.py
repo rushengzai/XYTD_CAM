@@ -35,7 +35,7 @@ class _LayerReader(GenesisClient):
     def list_steps(self, job):
         return self.steps
 
-    def list_layers(self, job):
+    def list_layers(self, job, *, check_optional_metadata=False):
         return tuple(self.layers)
 
 

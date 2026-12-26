@@ -15,9 +15,33 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / "src").as_posix()
 RUNNER = (ROOT / "dist/XYTD_Runner/XYTD_Runner.exe").as_posix()
 CSH_FILENAME = "xytd_dev_dock.csh"
-BUILD_COMMAND = "py -3.8 scripts/build_installer.py --target runner"
+
+
+def _dev_python() -> Path:
+    venv = ROOT / ".venv312/Scripts/python.exe"
+    return venv if venv.is_file() else Path(sys.executable).absolute()
+
+
+def _python_command() -> str:
+    # 项目路径允许括号，PowerShell 运行带引号的程序路径需要调用运算符。
+    path = str(_dev_python())
+    return f"& '{path}'" if "(" in path or ")" in path else path
+
+
+def _check_runtime() -> None:
+    if sys.version_info[:2] != (3, 12) or sys.maxsize <= 2**32:
+        raise RuntimeError(
+            "开发快捷键需要 64 位 Python 3.12。请用 .venv312\\Scripts\\python.exe "
+            "或 py -3.12 运行 scripts/bind_dev_hotkey.py。"
+        )
+
 
 if __name__ == "__main__":
+    # 安装服务会导入仅支持新版 Python 的数据契约，须先给出可操作的提示。
+    try:
+        _check_runtime()
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     sys.dont_write_bytecode = True
     sys.path.insert(0, SRC)
 
@@ -30,13 +54,30 @@ def _csh_path(path: str) -> str:
     return f"'{path}'" if "(" in path or ")" in path else path
 
 
-def _build_csh() -> bytes:
-    python = Path(sys.executable).resolve()
+def _check_launcher(launcher: Path) -> None:
+    # 实际启动的 pythonw 可能来自另一个环境，不能只看目录名。
+    try:
+        subprocess.run(
+            [str(launcher), "-I", "-S", "-c",
+             "import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and sys.maxsize > 2**32 else 1)"],
+            cwd=ROOT, check=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"无法确认 {launcher} 为 64 位 Python 3.12，请检查开发环境。") from exc
+
+
+def _build_csh(*, verify: bool = False) -> bytes:
+    python = _dev_python()
     pythonw = python.with_name("pythonw.exe")
     launcher = pythonw if pythonw.is_file() else python
     src = _csh_path(SRC)
     runner = _csh_path(RUNNER)
     python_path = _csh_path(launcher.as_posix())
+    if verify:
+        # 构建和解绑用控制台解释器，不能仅凭同目录的 pythonw 判断。
+        if launcher != python and python != Path(sys.executable).absolute():
+            _check_launcher(python)
+        _check_launcher(launcher)
     return (
         "#!/bin/csh -f\n"
         f"setenv PYTHONPATH {src}\n"
@@ -48,18 +89,19 @@ def _build_csh() -> bytes:
 
 
 def _runner_self_check(dry_run: bool) -> None:
+    build_command = f"{_python_command()} scripts/build_installer.py --target runner"
     command = [RUNNER, "--dev-src", SRC, "--self-check"]
     if dry_run:
-        print(f"绑定前将执行 Runner 自检：{' '.join(command)}")
+        print(f"绑定前将执行 Runner 自检：& '{RUNNER}' --dev-src '{SRC}' --self-check")
         if not Path(RUNNER).is_file():
-            print(f"未找到开发 Runner。请在仓库根目录执行 {BUILD_COMMAND}。")
+            print(f"未找到开发 Runner。请在仓库根目录执行 {build_command}。")
         return
     if not Path(RUNNER).is_file():
-        raise ValueError(f"未找到开发 Runner：{RUNNER}。请在仓库根目录执行 {BUILD_COMMAND}。")
+        raise ValueError(f"未找到开发 Runner：{RUNNER}。请在仓库根目录执行 {build_command}。")
     try:
         subprocess.run(command, cwd=ROOT, check=True, timeout=15)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError(f"开发 Runner 自检失败：{exc}。请在仓库根目录执行 {BUILD_COMMAND}。") from exc
+        raise ValueError(f"开发 Runner 自检失败：{exc}。请在仓库根目录执行 {build_command}。") from exc
 
 
 def _has_dev_binding(text: str) -> bool:
@@ -156,7 +198,7 @@ def main(argv=None) -> int:
             raise ValueError("未找到有效的 Genesis 目录，请使用 --genesis-dir 指定。")
         script_content = None
         if not args.unbind:
-            script_content = _build_csh()
+            script_content = _build_csh(verify=True)
             _runner_self_check(args.dry_run)
         _update_hotkey(root / "sys", hotkey, script_content, args.dry_run)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -170,7 +212,7 @@ def main(argv=None) -> int:
     else:
         print(f"已绑定 {hotkey} 开发快捷键。请重启 Genesis 使变更生效。")
     if not args.unbind:
-        print(f'解绑命令：py -3.8 "{Path(__file__).resolve()}" '
+        print(f'解绑命令：{_python_command()} "{Path(__file__).resolve()}" '
               f'--genesis-dir "{root}" --hotkey {hotkey} --unbind')
     return 0
 

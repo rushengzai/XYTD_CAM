@@ -1,11 +1,91 @@
 import math
 import unittest
+from unittest.mock import MagicMock, patch
 
+from xytd_cam.modules import line_analysis
 from xytd_cam.modules.line_analysis import Inspection
 from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
 from xytd_cam.modules.line_geometry import TOL, aperture, build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
+from xytd_cam.ui.contracts import LayerMeta
 from shapely.geometry import Point, box
+
+
+class CustomPadSpacingTests(unittest.TestCase):
+    outline = "### Symbol - bigpad features data ###\n#P 0 0 r800 P 0"
+    pair = "#P 0 0 bigpad P 0 ;.net_name=A\n#P .8015706 .0024592 bigpad P 0 ;.net_name=B"
+
+    def _inspect(self, text, limit=.040):
+        client = MagicMock()
+        client.do_info.side_effect = [
+            {"gPROF_LENGTH": "0"}, {"gROWname": ["gtl"], "gROWpolarity": ["positive"]},
+        ]
+        data = {"gtl": text, "bigpad": self.outline}
+        client.do_info_text.side_effect = lambda args, units: data[args.split()[3].rsplit("/", 1)[-1]]
+        run = Inspection("j", "edit", ("gtl",), spacing_limit_mm=limit)
+        vias = run.read(client, [LayerMeta("gtl", "board", "signal", "top")])
+        run.calculate(vias)
+        run.result(dict(SPACING_CATEGORY_KEYS), "0.254")
+        self.assertEqual(run.errors, [])
+        self.assertEqual(len(run.findings), 1)
+        self.assertEqual((run.findings[0].layer, run.findings[0].category), ("gtl", "p2p"))
+        return run, client
+
+    def test_custom_circle_does_not_pass_when_coarse_chord_overstates_clearance(self):
+        b = (.8015706 * 25.4, .0024592 * 25.4)
+        analytic = math.hypot(*b) - .8 * 25.4
+        self.assertLess(analytic, .040)
+        # 独立对照用同尺寸标准圆，直接计算高精铜边距离，不依赖分级逻辑。
+        standard = self.pair.replace("bigpad", "r800")
+        left, right = build_layer("gtl", standard, tol=TOL / 16).features
+        fine_gap = left.geom.distance(right.geom)
+        self.assertAlmostEqual(fine_gap, analytic, delta=2*TOL/16)
+        self.assertLess(fine_gap, .040)
+        run, client = self._inspect(self.pair)
+        item = run.findings[0]
+        self.assertIn(item.kind, ("limit", "review"), item)
+        if item.kind == "limit":
+            self.assertAlmostEqual(item.value, fine_gap, delta=2*TOL/16)
+        # 只核对原始点对。等距弦的中点可移动，两端仍应分别落在两个圆周上。
+        p, q = sorted((item.p1, item.p2))
+        self.assertAlmostEqual(math.hypot(*p), .4 * 25.4, delta=run.boards["gtl"].arc_tol)
+        self.assertAlmostEqual(math.dist(q, b), .4 * 25.4, delta=run.boards["gtl"].arc_tol)
+        self.assertEqual(client.do_info_text.call_count, 2)
+
+    def test_custom_circle_threshold_and_no_gate(self):
+        for gap, kind in ((.03998, "limit"), (.039999, "review"), (.040, "spacing"),
+                          (.040001, "review"), (.04002, "spacing")):
+            with self.subTest(gap=gap):
+                text = self.pair.replace(".8015706 .0024592", f"{.8 + gap/25.4:.15f} 0")
+                run, _ = self._inspect(text)
+                self.assertEqual(run.findings[0].kind, kind)
+                self.assertAlmostEqual(run.findings[0].value, gap, places=9)
+        for limit in (None, .035):
+            with self.subTest(limit=limit), patch.object(
+                    line_analysis, "symbol_outline", wraps=line_analysis.symbol_outline) as outline:
+                run, _ = self._inspect(self.pair, limit=limit)
+                self.assertEqual(run.findings[0].kind, "spacing")
+                outline.assert_called_once_with("bigpad", self.outline, TOL)
+
+    def test_rotated_mirrored_custom_circle_with_off_center_cut_keeps_chord_error(self):
+        # 非对称孔用于区分镜像及旋转方向，位置避开外周的临界间距。
+        reference = build_layer("gtl", "#P 0 0 r800 P 0").arc_tol
+        self.assertGreater(reference, TOL)
+        for mirror in ("Y", "N"):
+            for negative in (True, False):
+                with self.subTest(mirror=mirror, negative=negative):
+                    run = Inspection("j", "edit", ("gtl",), profile=box(-15, -15, 15, 15))
+                    run._symbols["bigpad"] = self.outline + "\n#P .2 0 r80 N 0"
+                    if negative:
+                        run.negative.add("gtl")
+                    run.raw["gtl"] = f"#P 0 0 bigpad P 0 37 {mirror}"
+                    board = run._build("gtl")
+                    self.assertAlmostEqual(board.arc_tol, reference)
+                    angle = math.radians(37)
+                    x = 5.08 * math.cos(angle) * (-1 if mirror == "Y" else 1)
+                    y = -5.08 * math.sin(angle)
+                    self.assertEqual(board.copper.contains(Point(x, y)), negative)
+                    self.assertEqual(board.copper.contains(Point(-x, y)), not negative)
 
 
 class RoundedRectangleTests(unittest.TestCase):

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import bind_dev_hotkey
 from xytd_cam.modules import installer
@@ -32,7 +32,14 @@ class BindDevHotkeyTests(unittest.TestCase):
         self.pythonw.touch()
         self.stdout = scope.enter_context(redirect_stdout(io.StringIO()))
         self.stderr = scope.enter_context(redirect_stderr(io.StringIO()))
-        self.run_runner = scope.enter_context(patch.object(bind_dev_hotkey.subprocess, "run"))
+        self.run_runner = Mock()
+        self.probe = Mock()
+
+        def run(command, **kwargs):
+            target = self.run_runner if command[0] == self.runner.as_posix() else self.probe
+            return target(command, **kwargs)
+
+        scope.enter_context(patch.object(bind_dev_hotkey.subprocess, "run", side_effect=run))
         self.detect = scope.enter_context(patch.object(installer, "detect_genesis_dirs", return_value=(str(self.genesis),)))
         scope.enter_context(patch.multiple(bind_dev_hotkey, ROOT=root, SRC=self.src, RUNNER=self.runner.as_posix()))
         scope.enter_context(patch.object(bind_dev_hotkey.sys, "executable", str(root / "python.exe")))
@@ -42,6 +49,89 @@ class BindDevHotkeyTests(unittest.TestCase):
 
     def assert_production_backup_unchanged(self):
         self.assertEqual(self.backup.read_bytes(), b"production installer backup")
+
+    def test_rejects_unsupported_binding_interpreter_before_imports(self):
+        for version, bits in (((3, 8), 64), ((3, 13), 64), ((3, 12), 32)):
+            with self.subTest(version=version, bits=bits), patch.multiple(
+                bind_dev_hotkey.sys, version_info=version, maxsize=2**(bits - 1) - 1,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "64 位 Python 3.12"):
+                    bind_dev_hotkey._check_runtime()
+
+    def test_rebind_prefers_project_venv_for_launcher_and_commands(self):
+        python = bind_dev_hotkey.ROOT / ".venv312/Scripts/python.exe"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        pythonw = python.with_name("pythonw.exe")
+        pythonw.touch()
+        self.assertEqual(self.invoke(), 0)
+        first = self.csh.read_bytes()
+        self.assertIn(f"{pythonw.as_posix()} -m xytd_cam.app_dock".encode("ascii"), first)
+        self.assertEqual(self.probe.call_args.args[0][0], str(pythonw))
+        self.assertIn(f"解绑命令：{python} ", self.stdout.getvalue())
+        self.assertEqual(self.invoke("--unbind"), 0)
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(self.csh.read_bytes(), first)
+        self.runner.unlink()
+        self.assertEqual(self.invoke(), 1)
+        self.assertIn(f"{python} scripts/build_installer.py --target runner", self.stderr.getvalue())
+        self.assertNotIn("py -3.8", self.stdout.getvalue() + self.stderr.getvalue())
+
+    def test_failed_launcher_probe_stops_before_runner_and_writes(self):
+        self.probe.side_effect = subprocess.CalledProcessError(1, str(self.pythonw))
+        for args in (("--dry-run",), ()):
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args), 1)
+                self.assertIn("64 位 Python 3.12", self.stderr.getvalue())
+                self.run_runner.assert_not_called()
+                self.assertEqual(self.bindings.read_bytes(), self.original)
+                self.assertFalse(self.csh.parent.exists())
+
+    def test_without_venv_commands_use_the_running_312_interpreter(self):
+        self.runner.unlink()
+        self.assertEqual(self.invoke("--dry-run"), 0)
+        preview = self.stdout.getvalue()
+        python = bind_dev_hotkey.sys.executable
+        self.assertIn(f"{python} scripts/build_installer.py --target runner", preview)
+        self.assertIn(f"解绑命令：{python} ", preview)
+        self.assertIn(f"{self.pythonw.as_posix()} -m xytd_cam.app_dock", preview)
+        self.assertEqual(self.bindings.read_bytes(), self.original)
+
+    def test_powershell_hints_handle_parentheses_in_project_path(self):
+        root = bind_dev_hotkey.ROOT / "CAM(Dev)"
+        python = root / ".venv312/Scripts/python.exe"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        runner = (root / "dist/XYTD_Runner/XYTD_Runner.exe").as_posix()
+        src = (root / "src").as_posix()
+        with patch.multiple(bind_dev_hotkey, ROOT=root, SRC=src, RUNNER=runner):
+            self.assertEqual(self.invoke("--dry-run"), 0)
+        preview = self.stdout.getvalue()
+        self.assertIn(f"& '{python}' scripts/build_installer.py --target runner", preview)
+        self.assertIn(f"解绑命令：& '{python}' ", preview)
+        self.assertIn(f"& '{runner}' --dev-src '{src}' --self-check", preview)
+        self.assertIn(f"'{python.as_posix()}' -m xytd_cam.app_dock", preview)
+        self.assertEqual(self.bindings.read_bytes(), self.original)
+
+    def test_bad_venv_console_python_blocks_invalid_build_and_unbind_commands(self):
+        python = bind_dev_hotkey.ROOT / ".venv312/Scripts/python.exe"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        python.with_name("pythonw.exe").touch()
+
+        def check(command, **kwargs):
+            if command[0] == str(python):
+                raise subprocess.CalledProcessError(1, command)
+
+        self.probe.side_effect = check
+        for args in (("--dry-run",), ()):
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args), 1)
+                self.assertIn(f"{python} 为 64 位 Python 3.12", self.stderr.getvalue())
+                self.assertNotIn("解绑命令", self.stdout.getvalue())
+                self.run_runner.assert_not_called()
+                self.assertEqual(self.bindings.read_bytes(), self.original)
+                self.assertFalse(self.csh.parent.exists())
 
     def test_bind_f11_preserves_f10_and_creates_lf_launcher(self):
         self.assertEqual(bind_dev_hotkey.main([]), 0, self.stderr.getvalue())

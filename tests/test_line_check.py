@@ -342,6 +342,27 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
         for key, screen in (*lc.SPACING_CATEGORY_KEYS, lc.WIDTH_CATEGORY_KEY):
             self.genesis.categories[key] = (screen, 0, "")
 
+    def test_custom_pad_does_not_pass_with_conflicting_native_snapshot(self):
+        data = {"GTL": "#P 0 0 bigpad P 0 ;.net_name=A\n#P .8015706 .0024592 bigpad P 0 ;.net_name=B",
+                "bigpad": "### Symbol - bigpad features data ###\n#P 0 0 r800 P 0"}
+        reply = self.genesis.reply
+
+        def snapshot(command, params):
+            if command == "chklist_res_snapshot":
+                stem = Path(params["dir_path"])
+                stem.mkdir()
+                (stem / f"{stem.name}.txt").write_text(
+                    f"valor_analysis_signal 1 valor_analysis_signal p2p gtl 10.1800422 .0000616 {native} R 200")
+                return "0", ""
+            return reply(command, params)
+
+        self.genesis.reply = snapshot
+        for native in ("39.989", "40.085"):
+            for result in self._scan_both_steps(data, native_um=native):
+                gap, = result.findings
+                self.assertEqual((gap.kind, gap.category, gap.place.layer), ("review", "p2p", "GTL"))
+                self.assertIn("原生 0.0399890" if native == "39.989" else "临界值", gap.note)
+
     def test_invalid_spacing_limits(self):
         for limit in (0, -.04, float("nan"), float("inf"), 10.1, True, "bad"):
             with self.subTest(limit=limit):

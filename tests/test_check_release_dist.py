@@ -1,7 +1,13 @@
+import io
+import json
 import struct
+import subprocess
 import tempfile
 import unittest
+import zipfile
+import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import build_installer, release_carchive
 from scripts.check_release import (
@@ -16,55 +22,268 @@ else:
     from release_policy_cases import make_pe, ROOT
 
 
-def _make_pyinstaller_pe(subsystem: int, entries) -> bytes:
+def _make_pyinstaller_pe(subsystem: int, entries, version=312, machine=0x8664) -> bytes:
     """构造带合法 PyInstaller CArchive（TOC + MEI Cookie）的极简假 PE。"""
+    pe = bytearray(make_pe(subsystem))
+    struct.pack_into("<H", pe, 0x84, machine)
+    struct.pack_into("<H", pe, 0x98, 0x20B)
+    body = bytearray()
     toc = bytearray()
-    for name, typecode, size in entries:
+    for name, typecode, data in entries:
+        compressed = isinstance(data, bytes)
+        size = len(data) if compressed else data
+        packed = zlib.compress(data) if compressed else bytes(size)
         raw_name = name.encode("utf-8") + b"\x00"
         header_len = struct.calcsize("!IIIIBc")
         pad = (-((header_len + len(raw_name)) % 16)) % 16
         entry_len = header_len + len(raw_name) + pad
-        toc.extend(struct.pack("!IIIIBc", entry_len, 0, size, size, 0, typecode.encode("ascii")))
+        toc.extend(struct.pack("!IIIIBc", entry_len, len(body), len(packed), size, compressed, typecode.encode("ascii")))
+        body.extend(packed)
         toc.extend(raw_name + b"\x00" * pad)
     cookie_len = struct.calcsize("!8sIIII64s")
-    pkg_len = len(toc) + cookie_len
+    pkg_len = len(body) + len(toc) + cookie_len
     cookie = struct.pack(
         "!8sIIII64s",
         b"MEI\x0c\x0b\x0a\x0b\x0e",
         pkg_len,
-        0,
+        len(body),
         len(toc),
-        308,
-        b"python38.dll".ljust(64, b"\x00"),
+        version,
+        f"python{version // 100}{version % 100}.dll".encode(),
     )
-    return make_pe(subsystem) + bytes(toc) + cookie
+    return bytes(pe + body + toc + cookie)
+
+
+class Candidate:
+    head = "a" * 40
+    runtimes = (
+        "python312.dll", "python3.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll",
+        "PyQt5/Qt5/bin/Qt5Core.dll", "PyQt5/Qt5/bin/Qt5Widgets.dll", "PyQt5/Qt5/bin/Qt5Gui.dll",
+        "PyQt5/Qt5/plugins/platforms/qwindows.dll",
+        "numpy.libs/libscipy_openblas64_-abcdef.dll", "numpy/_core/_multiarray_umath.cp312-win_amd64.pyd",
+        "Shapely.libs/geos-123.dll", "Shapely.libs/geos_c-456.dll",
+        "shapely/lib.cp312-win_amd64.pyd", "shapely/_geos.cp312-win_amd64.pyd",
+    )
+
+    def __init__(self, root):
+        self.root = root
+        self.record = root / "record.txt"
+        self.suite = root / "dist" / "XYTD_CAM_Suite"
+        self.setup = self.suite.parent / "XYTD_CAM_Setup_V9.9.exe"
+        self.dock = self.suite / "XYTD_Dock.exe"
+        self.runner = self.suite / "XYTD_Runner.exe"
+        self.recorder = self.suite.parent / "XYTD_Recorder_V1.9.exe"
+        for item in self.runtimes:
+            path = self.suite / "_internal" / item
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"runtime")
+        self.dock.write_bytes(_make_pyinstaller_pe(2, (("app_dock", "s", 1024), ("pyi_rth_pyqt5", "s", 512),
+                                                    ("PYZ-00.pyz", "z", 3_000_000))))
+        self.runner.write_bytes(_make_pyinstaller_pe(3, (("app_runner", "s", 1024), ("PYZ-00.pyz", "z", 1_200_000))))
+        self.recorder.write_bytes(_make_pyinstaller_pe(2, (("app_recorder", "s", 15), ("PYZ.pyz", "z", 10))))
+        self.pack()
+        self.capture()
+        src = self.root / "src/xytd_cam"
+        (src / "ui").mkdir(parents=True)
+        (src / "modules").mkdir()
+        (src / "ui/tokens.py").write_text(
+            "APP_VERSION='V9.9'\nRECORDER_VERSION='V1.9'\nMODULE_VERSIONS={'active':'V1.0'}\n", "utf-8")
+        (src / "modules/dock.py").write_text(
+            "from types import SimpleNamespace as Item\n"
+            f"TOOLS = [Item(tool_id=k, enabled=True) for k in {self.data['enabled_tools']!r}]\n"
+            "TOOLS.append(Item(tool_id='disabled', enabled=False))\n", "utf-8")
+
+    def pack(self, extra=(), entry="app_installer"):
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in self.suite.rglob("*"):
+                if path.is_file():
+                    archive.write(path, path.relative_to(self.suite).as_posix())
+            for name in extra:
+                archive.writestr(name, b"old")
+        self.setup.write_bytes(_make_pyinstaller_pe(2, (
+            (entry, "s", 512), ("PYZ.pyz", "z", 100), (r"payload\XYTD_CAM_Suite.zip", "b", payload.getvalue()),
+        )))
+
+    def capture(self):
+        with patch.object(build_installer, "_source_revision", return_value=self.head), \
+             patch.multiple(build_installer, APP_VERSION="V9.9", RECORDER_VERSION="V1.9"):
+            self.data = build_installer._build_evidence(
+                self.head, (self.setup, self.dock, self.runner, self.recorder))
+        self.save()
+
+    def save(self):
+        self.record.write_text("构建记录 " + json.dumps(self.data, sort_keys=True) + "\n", "utf-8-sig")
+
+    def check(self, *, head=None, status=b""):
+        def git(cmd, **kwargs):
+            if cmd[0] != "git" or kwargs["cwd"] != self.root:
+                raise AssertionError(cmd)
+            if cmd[1] == "status":
+                return status
+            if cmd[1:] == ["rev-parse", "HEAD"]:
+                return (head or self.head).encode()
+            raise AssertionError(cmd)
+
+        with patch.object(subprocess, "check_output", side_effect=git):
+            return check_dist_artifacts(self.root, "V9.9", build_record=self.record)
 
 
 class CheckReleaseDistTests(unittest.TestCase):
-    def test_dist_artifacts_fails_on_wrong_runner_or_missing_setup(self):
-        dock_entries = (("app_dock", "s", 1024), ("pyi_rth_pyqt5", "s", 512), ("PYZ-00.pyz", "z", 3_000_000))
-        runner_entries = (("app_runner", "s", 1024), ("PYZ-00.pyz", "z", 1_200_000))
+    def sample(self):
+        folder = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(folder.cleanup)
+        return Candidate(Path(folder.name))
+
+    def assert_rejected(self, result, *words):
+        self.assertFalse(result.ok, result.detail)
+        for word in words:
+            self.assertIn(word, result.detail)
+
+    def test_candidate_requires_original_record_and_same_clean_head(self):
+        sample = self.sample()
+        sample.record.write_text(json.dumps(sample.data), "utf-8")
+        result = sample.check()
+        self.assertTrue(result.ok, result.detail)
+        self.assert_rejected(sample.check(head="b" * 40), "source_commit")
+        self.assert_rejected(sample.check(status=b" M src/app.py"), "工作区")
+        for key, value in (
+            ("source_commit", None), ("source_commit", ""), ("app_version", "V9.8"),
+            ("recorder_version", "V1.0"), ("enabled_tools", []), ("sha256", {}),
+        ):
+            with self.subTest(key=key, value=value), patch.dict(sample.data, {key: value}):
+                sample.save()
+                self.assert_rejected(sample.check(), key)
+        del sample.data["source_commit"]
+        sample.save()
+        self.assert_rejected(sample.check(), "source_commit")
+        for raw in ('[{}]', '构建记录 {', '{}\n{}', '{"source_commit":"a","source_commit":"b"}'):
+            with self.subTest(raw=raw):
+                sample.record.write_text(raw, "utf-8")
+                self.assert_rejected(sample.check(), "构建记录")
+        sample.record.unlink()
+        self.assert_rejected(sample.check(), "构建记录")
+
+    def test_each_digest_and_recorder_are_required(self):
+        sample = self.sample()
+        for name in sample.data["sha256"].copy():
+            with self.subTest(file=name), patch.dict(sample.data["sha256"], {name: "0" * 64}):
+                sample.save()
+                self.assert_rejected(sample.check(), name, "SHA256")
+        sample.save()
+        sample.recorder.write_bytes(_make_pyinstaller_pe(3, (("PYZ.pyz", "z", 21),)))
+        self.assert_rejected(sample.check(), sample.recorder.name, "SHA256", "Subsystem")
+        sample.recorder.unlink()
+        self.assert_rejected(sample.check(), sample.recorder.name, "缺失")
+
+    def test_wrong_application_cannot_pass_with_matching_hashes(self):
+        sample = self.sample()
+        for entries, message in (
+            ((), "app_recorder"),
+            ((("app_dock", "s", 15), ("PYZ.pyz", "z", 10)), "app_recorder"),
+            ((("app_recorder", "s", 15), ("PYZ.pyz", "z", 0)), "PYZ"),
+        ):
+            with self.subTest(entries=entries):
+                sample.recorder.write_bytes(_make_pyinstaller_pe(2, entries))
+                sample.capture()
+                self.assert_rejected(sample.check(), sample.recorder.name, message)
+        sample = self.sample()
+        sample.dock.write_bytes(_make_pyinstaller_pe(2, (("app_recorder", "s", 12), ("PYZ.pyz", "z", 200))))
+        sample.runner.write_bytes(_make_pyinstaller_pe(3, (("app_dock", "s", 10), ("PYZ.pyz", "z", 100))))
+        sample.pack(entry="app_runner")
+        sample.capture()
+        self.assert_rejected(sample.check(), "app_dock", "app_runner", "app_installer")
+
+    def test_pe_header_must_match_the_builders_x64_requirements(self):
+        sample = self.sample()
+        original = sample.recorder.read_bytes()
+        for offset, bad in ((0, b"XX"), (0x98, b"\x0b\x01")):
+            with self.subTest(offset=offset):
+                sample.recorder.write_bytes(original[:offset] + bad + original[offset + len(bad):])
+                sample.capture()
+                self.assert_rejected(sample.check(), sample.recorder.name, "PE")
+
+    def test_payload_cannot_mix_runner_or_add_or_omit_files_even_with_new_hashes(self):
+        sample = self.sample()
+        same_size = bytearray(sample.runner.read_bytes())
+        same_size[0x220] ^= 1
+        sample.runner.write_bytes(same_size)
+        sample.capture()
+        self.assert_rejected(sample.check(), "载荷内容不一致", "XYTD_Runner.exe")
+        sample.runner.write_bytes(_make_pyinstaller_pe(3, (("app_runner", "s", 10), ("PYZ.pyz", "z", 21))))
+        sample.capture()
+        self.assert_rejected(sample.check(), "载荷", "XYTD_Runner.exe")
+        sample.pack(extra=("_internal/old.dll",))
+        sample.capture()
+        (sample.suite / "_internal/new.dll").write_bytes(b"extra")
+        self.assert_rejected(sample.check(), "载荷", "old.dll", "new.dll")
+        sample.pack(extra=("xytd_runner.exe",))
+        sample.capture()
+        self.assert_rejected(sample.check(), "载荷", "重复")
+        sample.setup.write_bytes(_make_pyinstaller_pe(2, (
+            ("app_installer", "s", 10), ("PYZ.pyz", "z", 100), ("payload/XYTD_CAM_Suite.zip", "b", b"not zip"),
+        )))
+        sample.capture()
+        self.assert_rejected(sample.check(), "载荷")
+
+    def test_runtime_must_match_even_if_missing_from_both_suite_and_zip(self):
+        sample = self.sample()
+        for name in ("python312.dll", "Shapely.libs/geos_c-456.dll", "numpy.libs/libscipy_openblas64_-abcdef.dll"):
+            (sample.suite / "_internal" / name).unlink()
+        sample.pack()
+        sample.capture()
+        self.assert_rejected(sample.check(), "python312.dll", "geos_c", "openblas")
+
+    def test_nested_backup_is_not_an_installed_runtime(self):
+        sample = self.sample()
+        folder = sample.suite / "_internal/Shapely.libs"
+        (folder / "geos_c-456.dll").unlink()
+        (folder / "geos_c-backup").mkdir()
+        (folder / "geos_c-backup/geos_c-456.dll").write_bytes(b"old")
+        sample.pack()
+        sample.capture()
+        self.assert_rejected(sample.check(), "geos_c")
+
+    def test_wrong_python_runtime_and_32bit_executable(self):
+        sample = self.sample()
+        sample.runner.write_bytes(_make_pyinstaller_pe(3, (("PYZ.pyz", "z", 20),), version=308))
+        sample.recorder.write_bytes(_make_pyinstaller_pe(2, (("PYZ.pyz", "z", 20),), machine=0x14c))
+        sample.pack()
+        sample.capture()
+        self.assert_rejected(sample.check(), "python38.dll", sample.recorder.name, "x64")
+
+    def test_old_structurally_valid_setup_without_record_is_not_a_candidate(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             root = Path(tmp)
             suite = root / "dist" / "XYTD_CAM_Suite"
             (suite / "_internal").mkdir(parents=True)
-            setup = root / "dist" / "XYTD_CAM_Setup_V9.9.exe"
-            setup.write_bytes(make_pe(2))
-            (suite / "XYTD_Dock.exe").write_bytes(_make_pyinstaller_pe(2, dock_entries))
-            (suite / "XYTD_Runner.exe").write_bytes(_make_pyinstaller_pe(3, runner_entries))
-            passed = check_dist_artifacts(root, "V9.9")
+            (root / "dist" / "XYTD_CAM_Setup_V9.9.exe").write_bytes(make_pe(2))
+            (suite / "XYTD_Dock.exe").write_bytes(_make_pyinstaller_pe(2, (("PYZ.pyz", "z", 100),)))
+            (suite / "XYTD_Runner.exe").write_bytes(_make_pyinstaller_pe(3, (("PYZ.pyz", "z", 20),)))
+            result = check_dist_artifacts(root, "V9.9")
+            self.assertFalse(result.ok, result.detail)
+            for diagnostic in ("构建记录", "XYTD_Recorder", "python312.dll", "载荷"):
+                self.assertIn(diagnostic, result.detail)
+
+    def test_dist_artifacts_fails_on_wrong_runner_or_missing_setup(self):
+        runner_entries = (("app_runner", "s", 1024), ("PYZ-00.pyz", "z", 1_200_000))
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            root = Path(tmp)
+            sample = Candidate(root)
+            passed = sample.check()
             self.assertTrue(passed.ok, passed.detail)
             self.assertIn("1200000 B", passed.detail)
             self.assertIn("3000000 B", passed.detail)
 
             # 误用 GUI 子系统
-            (suite / "XYTD_Runner.exe").write_bytes(_make_pyinstaller_pe(2, runner_entries))
-            result = check_dist_artifacts(root, "V9.9")
+            sample.runner.write_bytes(_make_pyinstaller_pe(2, runner_entries))
+            result = sample.check()
             self.assertFalse(result.ok)
             self.assertIn("XYTD_Runner.exe", result.detail)
+            self.assertIn("Subsystem", result.detail)
             # 缺失安装包
-            setup.unlink()
-            result = check_dist_artifacts(root, "V9.9")
+            sample.setup.unlink()
+            result = sample.check()
             self.assertFalse(result.ok)
             self.assertIn("缺失", result.detail)
 

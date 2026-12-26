@@ -6,9 +6,10 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from .drill_table import parse_tool_rows
-from .line_geometry import Finding, aperture, _pad_angle, _rows, _xy
+from .line_geometry import Finding, aperture, _pad_angle, _rows, _xy, valid_net
 from shapely.affinity import rotate
 from shapely.geometry import box, LineString, Point
+from shapely.prepared import prep
 from shapely.strtree import STRtree
 
 
@@ -138,10 +139,14 @@ def _vias(client, job, step, drill, matrix, stack, *, issues=None):
 
 def _reachable_copper(selected, vias):
     """从选中层沿过孔跨度做层间 BFS，返回可达铜层集合与各层过孔计数。"""
+    spans = (via.layers if isinstance(via, SlotVia) else via[3] for via in vias)
+    return _reachable_spans(selected, spans)
+
+
+def _reachable_spans(selected, spans):
     hits = defaultdict(int)
     adj = defaultdict(set)
-    for via in vias:
-        span = via.layers if isinstance(via, SlotVia) else via[3]
+    for span in spans:
         for name in span:
             hits[name] += 1
         if len(span) >= 2:
@@ -205,6 +210,45 @@ def _networks(layers, vias, contacts=None):
         for key in connected[1:]:
             parent[root(key)] = root(connected[0])
     return {name: [(p, root(id(p))) for p in polys] for name, polys in islands.items()}
+
+
+def _island_labels(layers, islands, selected):
+    labels = defaultdict(dict)
+    anchors = {}
+    for name, group in islands.items():
+        tagged = [f for f in layers[name].features if valid_net(f.net)]
+        index = _Index((f.geom, f) for f in tagged)
+        for poly, key in group:
+            prepared = prep(poly)
+            for f in index.query(poly):
+                label = f.net.strip()
+                if label in labels.get(key, {}):
+                    continue
+                if prepared.contains(f.geom.representative_point()) or poly.relate_pattern(f.geom, "T********"):
+                    labels[key].setdefault(label, (name, f.geom))
+            if name in selected and key not in anchors:
+                profile = layers[name].profile
+                visible = poly.intersection(profile) if profile is not None else poly
+                if not visible.is_empty:
+                    anchors[key] = name, visible.representative_point()
+    return labels, anchors
+
+
+def _selected_labels(layers, selected, vias):
+    """只追踪在选层有落点的网络，包含经孔壁连接到选层的标签。"""
+    names = {f.net for name in selected & layers.keys() for f in layers[name].features if valid_net(f.net)}
+    extra = vias and any(valid_net(f.net) and f.net not in names
+                         for name in layers.keys() - selected for f in layers[name].features)
+    if not extra and (not names or not any(layer.profile is not None for layer in layers.values())):
+        return names
+    labels, anchors = _island_labels(layers, _networks(layers, vias), selected)
+    return {net for key in anchors for net in labels.get(key, ())}
+
+
+def _linked_layers(layers, omitted, labels, vias):
+    """同名标签经过正负片处理后仍有实铜，才追踪该层相连的其他铜层。"""
+    roots = {name for name in omitted if name in layers and any(f.net in labels for f in layers[name].features)}
+    return _reachable_copper(roots, vias)[0] if roots else set()
 
 
 def _sub(a, b):

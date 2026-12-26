@@ -6,11 +6,14 @@ import os
 import tempfile
 import unittest
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.core.step_naming import StepNamingConfig
+from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.ui.contracts import LayerMeta, OriginRequest
 
 
 class _TxCacheTransport:
@@ -80,6 +83,8 @@ class _TxCacheTransport:
             elif "-d STEPS_LIST" in args:
                 step_text = " ".join(f"'{s}'" for s in self.steps)
                 out_file.write_text(f"set gSTEPS_LIST = ({step_text})\n", encoding="utf-8")
+            elif "-d FEAT_HIST" in args:
+                out_file.write_text("set gFEAT_HISTtotal = 0\n", encoding="utf-8")
             else:
                 out_file.write_text("", encoding="utf-8")
         elif kind == "COM" and cmd_name == "get_units":
@@ -115,6 +120,48 @@ class _TxCacheTransport:
         pass
 
 
+class _DeletionTransport(_TxCacheTransport):
+    """在指定 FEAT_HIST 回执之后改变宿主状态，不覆盖客户端的缓存方法。"""
+
+    def __init__(self, names, after_hist=0, change=None):
+        super().__init__(steps=["edit"], active_job="job", layers=[
+            ("gtl", "board", "signal", "top"),
+            *((name, "misc", "document", "none") for name in names),
+        ])
+        self.after_hist = after_hist
+        self.change = change
+        self.fail_query = ""
+        self.lose_delete_ack = False
+        self.incomplete_row = ""
+
+    def recv_line(self):
+        if self.lose_delete_ack and self.commands[-1].startswith("COM delete_layer,"):
+            raise OSError("broken pipe")
+        reply = super().recv_line()
+        if not self.replies and "-d FEAT_HIST" in self.commands[-1]:
+            if self.info_count("-d FEAT_HIST") == self.after_hist:
+                self.change(self)
+        return reply
+
+    def send_line(self, line):
+        if self.fail_query and self.fail_query in line:
+            self.fail_next["info"] = ("1", "read failed")
+        super().send_line(line)
+        if self.incomplete_row and "-d ROW" in line:
+            path = Path(line.split("out_file=", 1)[1].split(",", 1)[0])
+            rows = path.read_text(encoding="utf-8").splitlines()
+            if self.incomplete_row == "short":
+                rows[-1] = "set gROWside = ('top')"
+            elif self.incomplete_row == "missing":
+                rows.pop()
+            else:
+                rows = rows[:1]
+            path.write_text("\n".join(rows), encoding="utf-8")
+
+    def deletes(self):
+        return [cmd for cmd in self.commands if cmd.startswith("COM delete_layer,")]
+
+
 class GenesisTxCacheTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(dir=".")
@@ -124,6 +171,87 @@ class GenesisTxCacheTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.transport = _TxCacheTransport()
         self.client = GenesisClient(self.transport)
+
+    def _delete_plus(self, after_hist=0, change=None, names=("tmp+++",)):
+        req = OriginRequest("job", "edit", "delete_plus_layers", layers=names)
+        preview_host = _DeletionTransport(names)
+        host = _DeletionTransport(names, after_hist, change)
+        config = StepNamingConfig.from_preset("default")
+        with patch("xytd_cam.modules.origin_common.load_step_naming_config", return_value=config):
+            preview = OriginOperationsService(GenesisClient(preview_host), action=req.action).preview(req)
+            self.assertTrue(preview.ok and preview.requires_confirmation and preview.token, preview.message)
+            self.assertEqual(preview_host.deletes(), [])
+            service = OriginOperationsService(GenesisClient(host), action=req.action)
+            result = service.run(replace(req, confirmed=True, token=preview.token))
+        self.assertGreaterEqual(host.info_count("-d FEAT_HIST"), after_hist)
+        return host, result
+
+    def test_delete_plus_rechecks_steps_metadata_and_editor_after_each_snapshot(self):
+        def change_side(host):
+            host.layers[0] = ("gtl", "board", "signal", "bottom")
+
+        for change in (lambda host: host.steps.append("pnl"), change_side,
+                       lambda host: setattr(host, "active_job", "other")):
+            for after_hist in (1, 2):
+                with self.subTest(change=change, after_hist=after_hist):
+                    host, result = self._delete_plus(after_hist, change)
+                    self.assertEqual(host.deletes(), [], result.message)
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.count, 0)
+                    self.assertEqual(host.info_count("-d FEAT_HIST"), after_hist)
+
+    def test_names_only_matrix_does_not_reuse_default_or_strict_metadata(self):
+        host = _DeletionTransport(("tmp+++",))
+        host.incomplete_row = "names_only"
+        client = GenesisClient(host)
+        self.assertEqual(client.list_layers("job")[-1], LayerMeta("tmp+++"))
+        self.assertEqual(client.list_layers("job", check_optional_metadata=True)[-1], LayerMeta("tmp+++", "", "", ""))
+        with self.assertRaisesRegex(RuntimeError, "gROWlayer_type"):
+            client.list_layers("job", strict_metadata=True)
+
+    def test_delete_plus_rejects_incomplete_matrix_even_when_defaults_match(self):
+        for after_hist in (1, 2):
+            for kind in ("short", "missing", "names_only"):
+                with self.subTest(after_hist=after_hist, kind=kind):
+                    host, result = self._delete_plus(after_hist, lambda h: setattr(h, "incomplete_row", kind))
+                    self.assertEqual(host.deletes(), [], result.message)
+                    self.assertFalse(result.ok)
+                    self.assertEqual(host.info_count("-d FEAT_HIST"), after_hist)
+
+    def test_delete_plus_stops_on_final_read_failure(self):
+        for query in ("-d ROW", "-d STEPS_LIST"):
+            with self.subTest(query=query):
+                host, result = self._delete_plus(2, lambda h: setattr(h, "fail_query", query))
+                self.assertEqual(host.deletes(), [])
+                self.assertFalse(result.ok)
+                self.assertIn("read failed", result.message)
+        host, result = self._delete_plus(2, lambda h: h.fail_next.update(display_get_conf=("1", "")))
+        self.assertFalse(result.ok)
+        self.assertEqual(host.deletes(), [])
+
+    def test_delete_plus_never_retries_or_counts_unverified_write(self):
+        def lose_ack(host):
+            host.lose_delete_ack = True
+
+        with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
+            host, result = self._delete_plus(3, lose_ack, ("tmp+++", "tmp2+++"))
+        self.assertEqual([row[0] for row in host.layers], ["gtl", "tmp2+++"])
+        self.assertEqual(host.deletes(), ["COM delete_layer,layer=tmp+++"])
+        self.assertFalse(result.ok)
+        self.assertEqual(result.count, 0)
+        self.assertIn("tmp+++ 删除未确认", result.message)
+
+    def test_delete_plus_accounts_for_verified_deletions_only(self):
+        names = ("tmp+++", "tmp2+++")
+        host, result = self._delete_plus(4, lambda h: h.steps.append("pnl"), names)
+        self.assertEqual(host.deletes(), ["COM delete_layer,layer=tmp+++"])
+        self.assertFalse(result.ok)
+        self.assertEqual(result.count, 1)
+        self.assertIn("已核实删除：tmp+++。", result.message)
+        host, result = self._delete_plus(names=names)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.count, 2)
+        self.assertEqual(host.deletes(), [f"COM delete_layer,layer={name}" for name in names])
 
     def test_repeated_readonly_queries_hit_cache_within_single_transaction(self):
         first_layers = self.client.list_layers("JobX")

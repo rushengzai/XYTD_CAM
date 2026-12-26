@@ -30,6 +30,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 ```
 
 核心模式与代码映射：
+- **图元回读**　2026-12-26 离线核验。[逐行读取](../../src/xytd_cam/core/genesis_client.py)与[整文件读取](../../src/xytd_cam/core/genesis_transport.py)统一优先使用 UTF-8（可带 BOM），校验失败时整份按本地编码解码。逐行读取分块预检同一份临时文件，回到起点后才输出首行，每次请求只发送一次 `COM info`。见[图纸、铜皮和字符回归](../../tests/test_streaming_features_phase2.py)。
 - **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。2026-12-21 核对了请求独占创建和回执处理。[钻孔取整](../../specs/drill_resize.md)的 `load_context` 会启动检查表，按动作超时处理且不重试。Gateway 返回 10004 时仅其余 `load_context` 和 `load_tools` 查询可重试，最多三次，等待前后均须确认本次正式和临时回执均不存在。其他动作只下发一次，缺少可信回执时提示核对现场。超时或异常只核对本次正式回执。[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。见[通信测试](../../tests/test_rpc_bridge.py)。
 - **编辑器状态**　[GenesisClient](../../src/xytd_cam/core/genesis_client.py) 与[窗口基类](../../src/xytd_cam/ui/base_dialog.py)结合 `log-genflex*` 操作日志识别当前工单和 Step，校正旧组号。2026-12-21 起，确认原无显示层时恢复前清空显示。读取失败时严格模式提前停止，宽松模式跳过显示层恢复。见[状态测试](../../tests/test_genesis_client.py)。
 - **Scoped Isolation、Compensating Transaction & DAG Topological Invalidation**：写操作通过重置前导隔离全局选中集与 `affected_layer`（模拟 DSA 防 State Bleed），`try...finally` 配合矩阵差集执行临时层与单位补偿清理；导出与预处理前按 `.rotated_of`/`.flipped_of` 依赖图拓扑同步从属 Step。

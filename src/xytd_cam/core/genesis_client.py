@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import codecs
 from functools import lru_cache
+from io import TextIOWrapper
 import locale
 import logging
 import os
@@ -33,24 +35,24 @@ from .genesis_editor import _GenesisEditor, _is_readonly_command, _UNITS_CACHE_K
 
 
 def _iter_binary_lines(stream: BinaryIO) -> Iterator[str]:
-    """逐行流式解码 Genesis 输出：剥离 UTF-8-SIG BOM，遇非法 UTF-8 回退本地编码。"""
-    use_utf8 = True
-    first = True
-    for raw in stream:
-        if raw.endswith(b"\n"):
-            raw = raw[:-1]
-        if raw.endswith(b"\r"):
-            raw = raw[:-1]
-        if use_utf8:
-            try:
-                text = raw[3:].decode("utf-8") if first and raw.startswith(b"\xef\xbb\xbf") else raw.decode("utf-8")
-            except UnicodeDecodeError:
-                use_utf8 = False
-                text = raw.decode(ENCODING)
-        else:
-            text = raw.decode(ENCODING)
-        first = False
-        yield text
+    """在同一 INFO 临时文件上先判定整文件编码，再按 _read_genesis_text 的规则逐行输出。"""
+    # GBK 前几行也可能是合法 UTF-8。用 UTF-8 严格验证，避免增量 utf-8-sig 吞掉截断的 BOM。
+    encoding = "utf-8-sig"
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        while chunk := stream.read(64 * 1024):
+            decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        encoding = ENCODING
+    stream.seek(0)
+    reader = TextIOWrapper(stream, encoding=encoding)
+    try:
+        for line in reader:
+            yield from line.splitlines()
+    finally:
+        if not reader.closed:
+            reader.detach()  # 文件句柄仍由调用方管理。
 
 
 @contextmanager

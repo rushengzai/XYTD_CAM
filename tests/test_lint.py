@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import venv
 
 from scripts import lint
 
@@ -41,6 +42,8 @@ class LintIntegrationTests(unittest.TestCase):
         for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
             self.env.pop(key, None)
         self.git("init", "-q")
+        # 临时仓库也使用运行测试的 3.12，不依赖系统 py 启动器的注册状态。
+        venv.EnvBuilder(with_pip=False).create(self.root / ".venv312")
         (self.root / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts" / "lint.py", self.root / "scripts" / "lint.py")
         shutil.copytree(ROOT / ".githooks", self.root / ".githooks")

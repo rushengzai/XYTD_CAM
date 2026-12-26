@@ -1,4 +1,4 @@
-"""Repository lint for saved files and exact Git index blobs. Python 3.8."""
+"""使用项目解释器检查工作区文件或 Git 暂存区的完整内容。"""
 
 import argparse
 import os

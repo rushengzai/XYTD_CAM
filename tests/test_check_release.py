@@ -1,6 +1,6 @@
 import hashlib
 import io
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import subprocess
 import tempfile
 import unittest
@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import build_installer, sync_docs
+from scripts import build_installer, check_release, sync_docs
 from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
     check_code_guardrails, check_forbidden_terms, check_hiddenimports_sync,
@@ -169,6 +169,47 @@ class DocumentSyncTests(unittest.TestCase):
 
 
 class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
+    def test_release_cli_requires_python312_x64_before_any_checks(self):
+        for version, bits in (((3, 8), 64), ((3, 13), 64), ((3, 12), 32)):
+            with self.subTest(version=version, bits=bits), patch.object(
+                check_release, "run_checks", return_value=(),
+            ) as checks, patch.multiple(
+                check_release.sys, version_info=version, maxsize=2 ** (bits - 1) - 1,
+            ), redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(check_release.main(["--skip-tests"]), 1)
+                self.assertIn("64 位 Python 3.12", errors.getvalue())
+                checks.assert_not_called()
+
+    def test_release_cli_passes_build_record_and_returns_dist_failure(self):
+        record = Path("build") / "candidate.txt"
+        args = ["--check-dist", "--build-record", str(record), "--strict-git", "--skip-tests"]
+        for ok in (True, False):
+            result = check_release.CheckResult("dist_artifacts", ok, "候选校验")
+            with self.subTest(ok=ok), patch.object(
+                check_release, "run_checks", return_value=(result,),
+            ) as checks, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(check_release.main(args), 0 if ok else 1)
+                checks.assert_called_once_with(ROOT, check_dist=True, strict_git=True,
+                                               skip_tests=True, build_record=record)
+                self.assertIn("[PASS]" if ok else "[FAIL]", output.getvalue())
+                self.assertIn("dist_artifacts", output.getvalue())
+
+    def test_build_record_without_dist_cannot_be_silently_ignored(self):
+        with patch.object(check_release, "run_checks") as checks, redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as exit_code:
+                check_release.main(["--build-record", "record.txt"])
+            self.assertEqual(exit_code.exception.code, 2)
+            self.assertIn("--check-dist", errors.getvalue().splitlines()[-1])
+            checks.assert_not_called()
+
+    def test_strict_git_reports_unavailable_git_without_losing_check_results(self):
+        for exc in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 30)):
+            with self.subTest(error=exc), patch.object(subprocess, "run", side_effect=exc):
+                result = check_release.check_git_clean(ROOT)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.name, "git_clean")
+                self.assertIn("git status", result.detail)
+
     def test_forbidden_terms_and_version_sync_pass_on_real_repo(self):
         self.assertTrue(check_forbidden_terms(ROOT).ok, check_forbidden_terms(ROOT).detail)
         self.assertTrue(check_version_sync(ROOT).ok, check_version_sync(ROOT).detail)

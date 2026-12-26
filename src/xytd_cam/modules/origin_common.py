@@ -77,7 +77,10 @@ def load_origin_context(client, job=None, step=None, preferred=None, action="", 
                 source = names.get(key[1], "")
             elif (key[0], source.casefold()) in resume_keys:
                 source = ""
-        layers = tuple(client.list_layers(job))
+        if action == "delete_plus_layers":
+            layers = tuple(client.list_layers(job, check_optional_metadata=True))
+        else:
+            layers = tuple(client.list_layers(job))
         outline = next((l.name for l in layers if l.name.casefold() == "gko"), "")
         existing = resolve_step_by_role(steps, ROLE_EDIT, config)
         target = existing or primary_step_name(ROLE_EDIT, config)

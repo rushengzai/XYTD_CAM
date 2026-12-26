@@ -1,2 +1,11 @@
 #!/bin/sh
-exec py -3.8 -B scripts/lint.py --staged
+if [ -f .venv312/Scripts/python.exe ]; then
+    set -- .venv312/Scripts/python.exe
+else
+    set -- py -3.12
+fi
+if ! "$@" -I -S -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and sys.maxsize > 2**32 else 1)'; then
+    echo "提交检查需要 64 位 Python 3.12，请检查 $*。" >&2
+    exit 1
+fi
+exec "$@" -B scripts/lint.py --staged

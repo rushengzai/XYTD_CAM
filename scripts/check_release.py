@@ -17,19 +17,20 @@ from pathlib import Path
 from typing import Dict, Set, Tuple
 
 if __package__:
-    from . import sync_docs
+    from . import release_evidence, sync_docs
 else:
+    import release_evidence
     import sync_docs
 
 if __package__:
     from .release_carchive import (
         CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
-        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc,
+        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
 else:
     from release_carchive import (
         CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
-        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc,
+        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
 
 if __package__:
@@ -56,16 +57,20 @@ class CheckResult:
     detail: str
 
 
-def read_pe_subsystem(path: Path) -> int:
+def read_pe_subsystem(path: Path, *, require_x64: bool = False) -> int:
     """读取 Windows PE 的 Subsystem 字段（2=GUI，3=Console）。"""
     data = path.read_bytes()
-    if len(data) < 0x40:
-        raise ValueError(f"{path.name}：文件过小，非有效 PE。")
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError(f"{path.name}：文件过小或缺少 MZ 签名，非有效 PE。")
     e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
     if e_lfanew + 4 + 20 + 68 + 2 > len(data):
         raise ValueError(f"{path.name}：PE 头越界。")
     if data[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
         raise ValueError(f"{path.name}：缺少 PE 签名。")
+    if require_x64:
+        machine, magic = struct.unpack_from("<H18xH", data, e_lfanew + 4)
+        if (machine, magic) != (0x8664, 0x20B):
+            raise ValueError(f"{path.name}：需要 Windows x64 PE32+ 产物。")
     return struct.unpack_from("<H", data, e_lfanew + 4 + 20 + 68)[0]
 
 
@@ -285,7 +290,7 @@ def check_code_guardrails(root: Path) -> CheckResult:
             if ((isinstance(node, ast.Attribute) and node.attr == "WA_TranslucentBackground")
                     or (isinstance(node, ast.Name) and node.id == "WA_TranslucentBackground")):
                 violations.append((
-                    node.lineno, "Win7 禁用 WA_TranslucentBackground，请改用不透明窗体或 QPainterPath 裁剪",
+                    node.lineno, "界面禁用 WA_TranslucentBackground，请改用不透明窗体或 QPainterPath 裁剪",
                 ))
             if isinstance(node, ast.Call):
                 violations.extend((node.lineno, reason) for reason in _call_guardrail_failures(node, isolated))
@@ -294,7 +299,7 @@ def check_code_guardrails(root: Path) -> CheckResult:
         failures.extend(f"{relative}:{line} {reason}" for line, reason in sorted(violations))
     if failures:
         return CheckResult("code_guardrails", False, "\n".join(failures))
-    return CheckResult("code_guardrails", True, "源码符合 Win7 与 Genesis 协议红线")
+    return CheckResult("code_guardrails", True, "源码符合窗体约束与 Genesis 协议要求")
 
 
 def check_runner_no_qt(root: Path) -> CheckResult:
@@ -329,11 +334,14 @@ def check_runner_no_qt(root: Path) -> CheckResult:
 
 
 def check_unit_tests(root: Path) -> CheckResult:
-    # 分开 Qt 事件循环与协议测试，各进程独立发现并执行对应模块。
+    parallel = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
+    serial = ("test_drl_verify_perf", "test_line_perf_phase2")
+    groups = parallel + serial
+    # 同一份模块列表决定分组和发现范围，性能模块不进入并发的 backend。
     code = """
 import sys, unittest
-group = sys.argv[1]
-special = {"test_liquid_theme", "test_ui_smoke", "test_check_release"}
+group = sys.argv[-1]
+special = set(sys.argv[1:-1])
 class Loader(unittest.TestLoader):
     def _match_path(self, path, full_path, pattern):
         name = path[:-3]
@@ -343,43 +351,49 @@ suite = Loader().discover("tests")
 result = unittest.TextTestRunner().run(suite)
 sys.exit(not result.wasSuccessful() or not result.testsRun)
 """
-    groups = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
 
     def run(group):
-        return _run([sys.executable, "-c", code, group], root, timeout=600)
+        return _run([sys.executable, "-c", code, *groups[1:], group], root, timeout=600)
 
-    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
-        try:
-            processes = tuple(pool.map(run, groups))
-        except subprocess.TimeoutExpired:
-            return CheckResult("unit_tests", False, "单元测试超时")
+    try:
+        with ThreadPoolExecutor(max_workers=len(parallel)) as pool:
+            processes = list(pool.map(run, parallel))
+        # 等所有普通组退出后再逐个运行，各模块必须独立发现到用例。
+        processes.extend(run(group) for group in serial)
+    except subprocess.TimeoutExpired:
+        return CheckResult("unit_tests", False, "单元测试超时")
     failures, total = [], 0
     for group, proc in zip(groups, processes):
-        match = re.search(r"Ran (\d+) tests?", proc.stderr)
-        if proc.returncode or not match:
+        counts = re.findall(r"^Ran (\d+) tests?\b", proc.stderr, re.MULTILINE)
+        if proc.returncode or not counts or not int(counts[-1]):
             failures.append(f"{group} 退出码 {proc.returncode}\n{proc.stderr[-1200:]}")
         else:
-            total += int(match[1])
+            total += int(counts[-1])
     return CheckResult("unit_tests", not failures, "\n".join(failures) or f"{total} 项单元测试通过")
 
 
-def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
+def check_dist_artifacts(root: Path, app_version: str, build_record: Path | None = None) -> CheckResult:
     dist = root / "dist"
     suite_dir = dist / "XYTD_CAM_Suite"
     dock_exe = suite_dir / "XYTD_Dock.exe"
     runner_exe = suite_dir / "XYTD_Runner.exe"
-    targets = (
-        (dist / f"XYTD_CAM_Setup_{app_version}.exe", 2),
-        (dock_exe, 2),
-        (runner_exe, 3),
-    )
+    setup = dist / f"XYTD_CAM_Setup_{app_version}.exe"
     failures = []
+    try:
+        current, recorder_version, _ = _read_tokens(root)
+        if current != app_version:
+            failures.append(f"app_version 与当前源码 {current} 不一致")
+    except (OSError, ValueError, SyntaxError) as exc:
+        recorder_version = "unknown"
+        failures.append(f"无法确定 XYTD_Recorder 版本：{exc}")
+    recorder = dist / f"XYTD_Recorder_{recorder_version}.exe"
+    targets = ((setup, 2), (dock_exe, 2), (runner_exe, 3), (recorder, 2))
     for path, expected in targets:
-        if not path.exists():
+        if not path.is_file():
             failures.append(f"{path.name} 缺失")
             continue
         try:
-            actual = read_pe_subsystem(path)
+            actual = read_pe_subsystem(path, require_x64=True)
         except (OSError, ValueError) as exc:
             failures.append(f"{path.name} PE 解析失败：{exc}")
             continue
@@ -387,21 +401,37 @@ def check_dist_artifacts(root: Path, app_version: str) -> CheckResult:
             failures.append(f"{path.name} Subsystem={actual}（期望 {expected}）")
 
     bundle_failures, dock_pyz, runner_pyz = inspect_suite_carchive_and_dlls(
-        suite_dir, dock_exe, runner_exe, read_toc=read_carchive_toc,
+        suite_dir, dock_exe, runner_exe, read_toc=lambda path: read_carchive_toc(path, require_py312=True),
     )
     failures.extend(bundle_failures)
+    if recorder.is_file():
+        try:
+            read_carchive_toc(recorder, require_py312=True, expected_entry="app_recorder")
+        except (OSError, ValueError) as exc:
+            failures.append(f"{recorder.name} CArchive 解析失败：{exc}")
+    if setup.is_file():
+        failures.extend(verify_payload(setup, suite_dir))
+    failures.extend(release_evidence.verify_record(
+        root, build_record, app_version, recorder_version, tuple(path for path, _ in targets), run=_run,
+    ))
 
     if failures:
         return CheckResult("dist_artifacts", False, "；".join(failures))
     return CheckResult(
         "dist_artifacts", True,
-        f"安装包与执行器 PE 子系统正确，Runner {runner_pyz.name}（{runner_pyz.length} B）"
+        f"构建记录与源码、四件产物 SHA256、套件载荷和运行库一致，PE 子系统正确，Runner {runner_pyz.name}（{runner_pyz.length} B）"
         f"< Dock {dock_pyz.name}（{dock_pyz.length} B），无禁用脚本与已排除 DLL",
     )
 
 
 def check_git_clean(root: Path) -> CheckResult:
-    proc = subprocess.run(["git", "status", "--short"], cwd=str(root), capture_output=True, text=True, timeout=30)
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--short", "--untracked-files=normal"], cwd=root, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return CheckResult("git_clean", False, f"git status 失败：{exc}")
     if proc.returncode != 0:
         return CheckResult("git_clean", False, f"git status 失败：{(proc.stderr or '').strip()}")
     dirty = [line for line in (proc.stdout or "").splitlines() if line.strip()]
@@ -411,21 +441,19 @@ def check_git_clean(root: Path) -> CheckResult:
 
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
-               skip_tests: bool = False) -> Tuple[CheckResult, ...]:
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        tests = None if skip_tests else pool.submit(check_unit_tests, root)
-        results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+               skip_tests: bool = False, build_record: Path | None = None) -> Tuple[CheckResult, ...]:
+    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                check_rpc_contracts_sync(root), check_code_guardrails(root)]
-        if tests is not None:
-            results.append(tests.result())
+    if not skip_tests:
+        results.append(check_unit_tests(root))
     if check_dist:
         try:
             app_version, _, _ = _read_tokens(root)
         except (OSError, ValueError, SyntaxError) as exc:
             results.append(CheckResult("dist_artifacts", False, f"读取版本失败：{exc}"))
         else:
-            results.append(check_dist_artifacts(root, app_version))
+            results.append(check_dist_artifacts(root, app_version, build_record=build_record))
     if strict_git:
         results.append(check_git_clean(root))
     return tuple(results)
@@ -433,11 +461,18 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="XYTD_CAM 一键发版体检")
-    parser.add_argument("--check-dist", action="store_true", help="校验 dist 产物存在与 PE 子系统")
+    parser.add_argument("--check-dist", action="store_true", help="核对构建记录、候选提交、四件产物、运行库及安装包载荷")
+    parser.add_argument("--build-record", type=Path, help="完整构建输出的单行构建记录或 JSON 文件（UTF-8）")
     parser.add_argument("--strict-git", action="store_true", help="校验工作区无未提交改动")
     parser.add_argument("--skip-tests", action="store_true", help="跳过单元测试")
     args = parser.parse_args(argv)
-    results = run_checks(ROOT, check_dist=args.check_dist, strict_git=args.strict_git, skip_tests=args.skip_tests)
+    if args.build_record is not None and not args.check_dist:
+        parser.error("--build-record 仅与 --check-dist 一起使用")
+    if sys.version_info[:2] != (3, 12) or sys.maxsize <= 2**32:
+        print("发布检查需要 64 位 Python 3.12，请用 .venv312\\Scripts\\python.exe 或 py -3.12。", file=sys.stderr)
+        return 1
+    results = run_checks(ROOT, check_dist=args.check_dist, strict_git=args.strict_git,
+                         skip_tests=args.skip_tests, build_record=args.build_record)
     ok = True
     for result in results:
         print(f"{'[PASS]' if result.ok else '[FAIL]'} {result.name}: {result.detail}")

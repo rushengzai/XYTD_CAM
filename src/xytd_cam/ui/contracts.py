@@ -1,4 +1,4 @@
-"""前后端共享数据契约与工具注册表（零 GUI 依赖，兼容 Python 3.8+）。"""
+"""前后端共享数据契约与工具注册表（Python 3.12，零 GUI 依赖）。"""
 
 from __future__ import annotations
 

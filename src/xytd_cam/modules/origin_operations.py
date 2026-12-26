@@ -303,19 +303,26 @@ class OriginOperationsService(StepService):
             return OriginResult(True, "将从整个料号删除 " + "、".join(layers), token=token,
                                 requires_confirmation=True, count=len(layers))
         _check_token(request, token)
+        # 首轮图元回读期间可能发生外部修改，不能复用执行入口的只读缓存。
+        client.invalidate_cache()
         latest = validate_origin(client, request)
         if latest.layers != context.layers or latest.steps != context.steps:
             raise ValueError("图层矩阵已变化，请重新确认。")
         deleted = []
         for layer in layers:
             try:
-                expected = tuple(l for l in context.layers if l.name not in deleted)
-                if (client.list_layers(context.job) != expected or client.list_steps(context.job) != context.steps
-                        or version(layer) != versions[layer]):
+                if version(layer) != versions[layer]:
                     raise ValueError("矩阵、Step 或图形已变化，请刷新。")
+                # 逐 Step 校验可能耗时，完成后再紧邻删除核对矩阵、Step 和活动页。
+                expected = tuple(l for l in context.layers if l.name not in deleted)
+                client.invalidate_cache()
+                current = client.list_layers(context.job, check_optional_metadata=True)
+                if current != expected or client.list_steps(context.job) != context.steps:
+                    raise ValueError("图层矩阵或 Step 已变化，请刷新。")
                 require_active(client, context.job, context.step)
                 client.checked_com("delete_layer", layer=layer)
-                if layer in {item.name for item in client.list_layers(context.job)}:
+                remaining = client.list_layers(context.job, check_optional_metadata=True)
+                if layer in {item.name for item in remaining}:
                     raise RuntimeError("删除后仍存在。")
             except _ERRORS as exc:
                 done = "、".join(deleted) or "无"

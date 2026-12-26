@@ -10,12 +10,73 @@ from xytd_cam.modules.line_check import CHECKLIST, ERF
 from xytd_cam.ui.contracts import LayerMeta, LineCheckLocateRequest, LineCheckRequest
 
 if __package__:
+    from .fakes import isolate_step_naming
     from .line_check_fake import SEAM_PADS, _SIGNAL
 else:
+    from fakes import isolate_step_naming
     from line_check_fake import SEAM_PADS, _SIGNAL
 
 
 class _LineSourceCases:
+    def _scan_both_steps(self, features, *, native_um=None):
+        isolate_step_naming(self, self.report_dir)
+        host = self.genesis
+        host.layers = [layer for layer in host.layers if layer.name in features]
+        host.layer_features = features
+        names = [layer.name for layer in host.layers]
+        self._clear_spacing_and_width_counts()
+        if native_um is not None:
+            host.categories["p2p"] = ("Pad to pad", 1, native_um)
+
+        def info(args, units):
+            if args.endswith("PROF_LENGTH"):
+                return {"gPROF_LENGTH": "0"}
+            if args.endswith("ROW"):
+                return {"gROWname": names, "gROWpolarity": ["positive"] * len(names)}
+            if args.endswith("TOOL -o break_sr"):
+                return {"gTOOLshape": ["hole"], "gTOOLtype": ["plated"], "gTOOLdrill_size": ["254"]}
+            return {}
+
+        host.do_info = info
+        results = []
+        for origin, step in ((True, "orig"), (False, "edit")):
+            with self.subTest(step=step):
+                service = lc.LineCheckService(host, origin=origin)
+                self.assertEqual(service.load_context().step, step)
+                host.commands.clear()
+                result = service.run(LineCheckRequest("JobX", step, ("GTL",), spacing_limit_mm=.04))
+                self.assertTrue(result.ok, result.message)
+                self.assertNotIn("检查不完整", result.states, result.message)
+                self.assertEqual(result.layers, ("GTL",))
+                reads = [p["args"] for cmd, p in host.commands if cmd == "do_info_text"]
+                self.assertCountEqual(reads, [
+                    f"-t layer -e JobX/{step}/{name} -d FEATURES" if name in names
+                    else f"-t symbol -e JobX/{name} -d FEATURES" for name in features])
+                self.assertEqual(host.units, "inch")
+                if native_um is not None:
+                    self.assertIn("chklist_res_snapshot", self._names())
+                results.append(result)
+        return results
+
+    def test_prefetched_layer_keeps_short_across_plated_holes(self):
+        data = {layer: f"#P 0 0 r{d} P 0\n#P .0239729 .0008562 r{d} P 0"
+                for layer, d in (("GTL", 20), ("GBL", 24), ("f01", 10))}
+        data["GTL"] = data["GTL"].replace("\n", " ;.net_name=A\n") + " ;.net_name=B"
+        for result in self._scan_both_steps(data):
+            self.assertIn("网络短路", result.states, result.message)
+            short, = (f for f in result.findings if f.kind == "short")
+            self.assertEqual((short.place.layer, short.place.step), ("GTL", result.step))
+            self.assertEqual(result.warning_level, "danger")
+
+    def test_prefetched_name_on_unconnected_island_requires_review(self):
+        data = {"GTL": "#P 0 0 r20 P 0 ;.net_name=A", "GBL": "#P 1 0 r20 P 0 ;.net_name=A"}
+        for result in self._scan_both_steps(data):
+            self.assertEqual(result.states, ("待复核",), result.message)
+            review, = result.findings
+            self.assertEqual((review.kind, review.place.layer), ("review", "GTL"))
+            self.assertIn("网络 A", review.note)
+            self.assertEqual(result.warning_level, "warn")
+
     def test_load_context_lists_only_copper_layers(self):
         context = self.service.load_context()
         self.assertTrue(context.ready, context.error_message)

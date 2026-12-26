@@ -219,6 +219,10 @@ def _surface(rows, tol, track=None):
 
 
 def symbol_outline(symbol, text, tol):
+    return _symbol_layer(symbol, text, tol).copper
+
+
+def _symbol_layer(symbol, text, tol):
     """只接受指定符号的实时 FEATURES，避免把残留的图层或其他符号当作轮廓。"""
     lines = text.strip().splitlines() if isinstance(text, str) else []
     if not lines or lines[0].strip() != f"### Symbol - {symbol} features data ###":
@@ -227,10 +231,10 @@ def symbol_outline(symbol, text, tol):
     for line in lines[1:]:
         if line.strip() and not re.match(r"^#(?:P|L|A|S|OB|OS|OC|OE|SE)(?:\s|$)", line.strip()):
             raise ValueError(f"自定义焊盘 {symbol} 含未识别的轮廓记录")
-    copper = build_layer(symbol, text, tol=tol).copper
-    if copper.is_empty or not copper.area:
+    layer = build_layer(symbol, text, tol=tol)
+    if layer.copper.is_empty or not layer.copper.area:
         raise ValueError(f"自定义焊盘 {symbol} 缺少有效轮廓")
-    return copper
+    return layer
 
 
 def _arc_points(cx, cy, r, start, sweep, sign, tol, track=None):
@@ -427,6 +431,25 @@ class FeatureWindows:
         return "\n".join(self._blocks[i] for i in sorted([*hits, *self._always]))
 
 
+def valid_net(name):
+    return name.strip().lower() not in ("", "none", "n/a", "unknown", "$none$", "no_net", "n/c")
+
+
+def feature_nets(text):
+    found = False
+    for raw in text.splitlines():
+        if re.match(r"^(?:#\d+\s+)?#?[PLAS]\s", raw.strip(), re.I):
+            found = True
+            net = re.search(r"(?:[;,\s])\.net_name=([^;,\s]+)", raw)
+            yield net.group(1) if net else ""
+    if not found and not _empty_features(text):
+        raise ValueError("无法解析图元")
+
+
+def _empty_features(text):
+    return all(r.startswith(("# ", "##")) or r == "#" or not r.strip() for r in text.strip().splitlines())
+
+
 def build_layer(name, text, profile=None, negative=False, tol=TOL, *, outline=None):
     """反向累计后续擦除区，避免早期负片误删后绘制的正片。"""
     features = []
@@ -435,14 +458,10 @@ def build_layer(name, text, profile=None, negative=False, tol=TOL, *, outline=No
     erased_bounds = None
     track = [tol]
     records = list(_read_features(text, tol, outline, track))
-    names = []
-    for raw in text.splitlines():
-        if re.match(r"^(?:#\d+\s+)?#?[PLAS]\s", raw.strip(), re.I):
-            net = re.search(r"(?:[;,\s])\.net_name=([^;,\s]+)", raw)
-            names.append(net.group(1) if net else "")
+    names = list(feature_nets(text))
     if len(names) == len(records):
         records = [(polarity, replace(f, net=net)) for (polarity, f), net in zip(records, names)]
-    if not records and text.strip() and not all(r.startswith(("# ", "##")) or r == "#" or not r.strip() for r in text.strip().splitlines()):
+    if not records and not _empty_features(text):
         raise ValueError("无法解析图元")
     for polarity, f in reversed(records):
         if polarity not in ("P", "N"):
