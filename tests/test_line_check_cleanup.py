@@ -60,6 +60,95 @@ def _exit_after_response(folder, case):
 
 
 class LineCleanupTests(unittest.TestCase):
+    def test_dock_keeps_busy_line_window_until_result_can_be_released(self):
+        from xytd_cam.ui.contracts import LineCheckContext
+        from xytd_cam.ui.preview import _PreviewDockService
+        from xytd_cam.ui.window_utils import ensure_qt_app
+
+        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
+        self.enterContext(patch.dict(os.environ, {
+            "QT_QPA_PLATFORM": "offscreen",
+            "XYTD_THEME_PREFS_PATH": str(Path(scratch).resolve() / "prefs.json"),
+        }))
+        app = ensure_qt_app()
+        for tool_id, step in (("line_check", "edit"), ("analyze_width_spacing", "orig")):
+            with self.subTest(tool_id=tool_id):
+                service = Mock()
+                dock = DockWindow(_PreviewDockService(), preview_mode=True)
+                ctx = LineCheckContext("job", step, (step,), ("gtl",))
+                dlg = LineCheckWindow(service, ctx, origin=step == "orig")
+                dock._open_windows[tool_id] = dlg
+                try:
+                    dlg._busy = True
+                    self.assertFalse(dock.close())
+                    dlg._busy, dlg._pending_tasks = False, 1
+                    self.assertFalse(dock.close())
+                    self.assertFalse(dock._closed)
+                    self.assertIs(dock._open_windows[tool_id], dlg)
+                    service.close_results.assert_not_called()
+                    dlg._pending_tasks = 0
+                    with patch("xytd_cam.ui.line_check_window.QApplication.processEvents") as pump:
+                        dlg._set_busy(False)
+                        pump.assert_not_called()
+                    dlg._cached_results_target = ("job", step)
+                    self.assertTrue(dock.close())
+                    wait_for_line_cleanup()
+                    service.close_results.assert_called_once_with("job", step, clear_markers=False)
+                finally:
+                    dlg._busy, dlg._pending_tasks = False, 0
+                    if not dock._closed:
+                        dock.close()
+                    dlg.deleteLater()
+                    dock.deleteLater()
+                    app.processEvents()
+
+    def test_dock_close_handles_deleted_window_other_busy_window_and_loading_line(self):
+        from PyQt5 import sip
+        from xytd_cam.ui.contracts import LineCheckContext
+        from xytd_cam.ui.preview import _PreviewDockService
+        from xytd_cam.ui.window_utils import ensure_qt_app
+
+        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
+        self.enterContext(patch.dict(os.environ, {
+            "QT_QPA_PLATFORM": "offscreen",
+            "XYTD_THEME_PREFS_PATH": str(Path(scratch).resolve() / "prefs.json"),
+        }))
+        app = ensure_qt_app()
+        dock = DockWindow(_PreviewDockService(), preview_mode=True)
+        try:
+            # 1) 忙碌中的非线检窗口（如 output_drl）也必须阻止工作台退出并提示。
+            other = Mock()
+            other.dialog = other
+            other._block_if_busy.return_value = True
+            other.isVisible.return_value = False
+            dock._open_windows["output_drl"] = other
+            self.assertFalse(dock.close())
+            self.assertFalse(dock._closed)
+            self.assertIn("正在执行中", dock.feedback_label.text())
+            dock._open_windows.pop("output_drl", None)
+
+            # 2) 线检正在后台加载上下文时同样阻止退出。
+            dock._loading_tools.add("line_check")
+            self.assertFalse(dock.close())
+            self.assertFalse(dock._closed)
+            self.assertIn("正在加载上下文", dock.feedback_label.text())
+            dock._loading_tools.discard("line_check")
+
+            # 3) _open_windows 中残留已销毁的 Qt 窗体不得抛出 RuntimeError 锁死关窗。
+            stale = LineCheckWindow(Mock(), LineCheckContext("job", "edit", ("edit",), ("gtl",)))
+            stale._busy = True
+            dock._open_windows["line_check"] = stale
+            sip.delete(stale)
+            self.assertTrue(dock.close())
+            self.assertTrue(dock._closed)
+        finally:
+            dock._loading_tools.clear()
+            dock._open_windows.clear()
+            if not dock._closed:
+                dock.close()
+            dock.deleteLater()
+            app.processEvents()
+
     def check_cleanup(self, case):
         with tempfile.TemporaryDirectory(dir=".") as folder:
             rpc = Path(folder)

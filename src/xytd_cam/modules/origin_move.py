@@ -5,14 +5,15 @@ from __future__ import annotations
 from contextlib import ExitStack
 import logging
 from .origin_translation import (
-    LayerSnapshot, profile_edges, _profile_matches, _records, revision, _TOL, verify_translation,
+    LayerSnapshot, _profile_matches, _records, revision, _TOL, verify_translation,
 )
 from .origin_contours import bottom_left, distinct, outer_profile, read_edges
+from .origin_profile_temp import profile_route
 
 
 logger = logging.getLogger("xytd_cam.modules.origin_geometry")
 _STAGES = ("tidy_outline", "zero_point", "build_profile")
-_ERRORS = (ValueError, RuntimeError, OSError, TypeError, KeyError, IndexError, OverflowError)
+_ERRORS = (ValueError, RuntimeError, OSError, EOFError, TypeError, KeyError, IndexError, OverflowError)
 
 
 def _number(value):
@@ -124,9 +125,9 @@ class _OriginMove:
                 raise ValueError("外形层已清空")
             profile_backup = ""
             if plan.profile:
-                profile_backup = stack.enter_context(self._temporary(r.job, "bk", False))
-                self.client.checked_com("profile_to_rout", layer=profile_backup, width=1)
-                if not _profile_matches(profile_edges(self._features(profile_backup)), plan.profile):
+                profile_backup, edges = stack.enter_context(
+                    profile_route(self.client, r.job, r.step, kind="bk", keep=self.keep))
+                if not _profile_matches(edges, plan.profile):
                     raise RuntimeError("Profile 备份不一致，未执行归零")
             return self._move_verified(r, plan, backups, dx, dy, profile_backup, total)
 
@@ -168,8 +169,10 @@ class _OriginMove:
             target, issues = outer_profile(outline, expected_frame, matches=_profile_matches)
             if issues or not target or not _at_origin(target):
                 raise RuntimeError("平移后未找到完整闭合外框，或其最低处左端点未归零")
+            current = self._profile(r.job)
+            if not plan.profile and current:
+                raise RuntimeError("平移期间新增了未确认的 Profile")
             if plan.profile or building:
-                current = self._profile(r.job)
                 expected = tuple(e.shift(dx, dy) for e in plan.profile)
                 unchanged = _same(current, plan.profile)
                 if not unchanged and not _profile_matches(current, expected, "归零 Profile 复核", final_frame=True):
@@ -205,19 +208,29 @@ class _OriginMove:
                 except _ERRORS:
                     self.keep.add(backup)
                     failed.append(f"{layer} 保留备份 {backup}")
-            if plan.profile:
-                try:
-                    if not _same(self._profile(r.job), plan.profile):
-                        self._apply_profile_layer(r.job, profile_backup, plan.profile)
-                except _ERRORS:
+            current = None
+            try:
+                self._active()
+                current = self._profile(r.job)
+                if not _same(current, plan.profile):
+                    if not plan.profile:
+                        raise RuntimeError("原先无 Profile，当前存在轮廓，可能与已回退图层错位")
+                    if self.profile_write == "pending":
+                        raise RuntimeError("建框回执未确认，Profile 已变化，不自动再次写入")
+                    shifted = tuple(e.shift(dx, dy) for e in plan.profile)
+                    if not self.profile_write and not _profile_matches(current, shifted, final_frame=True):
+                        raise RuntimeError("原 Profile 出现非预期变化，不覆盖")
+                    self._apply_profile_layer(r.job, profile_backup, plan.profile)
+            except _ERRORS as err:
+                failed.append(f"Profile 未确认恢复：{str(err) or type(err).__name__}")
+                if profile_backup:
                     self.keep.add(profile_backup)
                     failed.append(f"Profile 保留备份 {profile_backup}")
-            elif building:
-                try:
-                    self._active()
-                    if self._profile(r.job):
-                        failed.append("新建前无 Profile，请人工检查新建结果")
-                except _ERRORS:
-                    failed.append("未确认新建 Profile 的状态")
+                # 初次建框回执丢失时没有可还原的旧框。即使图层回退成功，也要留下移前参照。
+                if self.profile_write != "accepted" or current is None:
+                    for layer, (backup, _) in backups.items():
+                        if backup not in self.keep:
+                            self.keep.add(backup)
+                            failed.append(f"{layer} 保留备份 {backup}")
             state = "已复核恢复" if not failed else "请人工核查：" + "、".join(failed)
             raise RuntimeError(f"归零失败（{exc}），偏移 {dx:g}, {dy:g} mm，{state}") from exc

@@ -30,6 +30,72 @@ def _req(layers=("gtl",), *, smooth_mode: str = "small") -> CopperRequest:
 
 
 class TestCopperSmooth(unittest.TestCase):
+    def test_failed_move_requires_readable_matching_backup_before_recovery_advice(self):
+        name = "xytd_smt_bak_gtl"
+        for fault, expected in (("denied", "未找到备份层"), ("corrupt", "图元复核不一致"),
+                                ("unreadable", "EOFError"), ("lost", "通信中断")):
+            with self.subTest(fault=fault):
+                client = CopperGenesisFake()
+                before = copy.deepcopy(client.features)
+
+                def move(_):
+                    if fault == "denied":
+                        return "91", ""
+                    if fault == "lost":
+                        client._trigger_comm_failure("断开")
+                    client._ensure_layer(name)
+                    client.features[name] = [client.features["gtl"].pop(0)]
+                    if fault == "corrupt":
+                        client.features[name][0]["tag"] = "foreign"
+                    else:
+                        def unreadable(*args, **kwargs):
+                            raise EOFError()
+                        client.do_info_text = unreadable
+                    return "0", ""
+
+                client.fail_on["sel_move_other"] = move
+                notes = []
+                _, attempted, failure = run_smooth_action(
+                    client, "JobX", "edit", ("gtl", "gbl"), _req(("gtl", "gbl")), notes, [],
+                )
+                self.assertTrue(attempted)
+                for text in (failure, " ".join(notes)):
+                    self.assertIn(name, text)
+                    self.assertIn(expected, text)
+                    self.assertIn("未确认", text)
+                    self.assertNotIn("已保留原层", text)
+                self.assertEqual(client.features["gbl"], before["gbl"])
+                self.assertEqual([cmd for cmd, _ in client.commands].count("sel_move_other"), 1)
+                self.assertFalse(any(cmd == "sel_copy_other" and p["target_layer"] == "gtl"
+                                     for cmd, p in client.commands))
+                self.assertFalse(any(cmd == "delete_layer" and p["layer"] == name for cmd, p in client.commands))
+                if fault == "denied":
+                    self.assertNotIn(name, client.features)
+                    self.assertEqual(client.features["gtl"], before["gtl"])
+
+    def test_foreign_temp_or_backup_appearing_during_scope_check_is_never_used(self):
+        for name in ("xytd_smt_tmp_gtl", "xytd_smt_bak_gtl"):
+            with self.subTest(name=name):
+                client = CopperGenesisFake()
+                before = copy.deepcopy(client.features["gtl"])
+
+                def occupy(_):
+                    if client.work_layer != "gtl" or name in client.features:
+                        return
+                    if "bak" in name and not any(c == "sel_fill" for c, _ in client.commands):
+                        return
+                    client._ensure_layer(name)
+                    client.features[name].append({"tag": "foreign"})
+
+                client.fail_on["get_affect_layer"] = occupy
+                _, attempted, failure = run_smooth_action(client, "JobX", "edit", ("gtl",), _req(), [], [])
+                self.assertFalse(attempted)
+                self.assertIn(name, failure)
+                self.assertEqual(client.features["gtl"], before)
+                self.assertEqual([f["tag"] for f in client.features[name]], ["foreign"])
+                self.assertFalse(any(cmd == "sel_move_other" or p.get("target_layer") == name
+                                     for cmd, p in client.commands))
+
     def test_mode_mapping_and_invalid_modes_rejected_without_commands(self) -> None:
         self.assertEqual(SMOOTH_MODE_SIZES, {"small": "100", "medium": "200", "large": "300"})
         self.assertEqual(smooth_parameters(_req(smooth_mode="")), ("small", "100"))

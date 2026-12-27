@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
+from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
@@ -105,6 +106,13 @@ class MakeDwgWindow(_MakedwgPanels, _MakedwgProgress, BaseToolDialog):
         width, height, min_w, min_h = self._window_size_spec()
         self.finalize_window(width, height, min_w=min_w, min_h=min_h)
         self._fit_dynamic_content(self.validation_banner)
+        self.validation_banner.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        # BOM 和导出区展开期间，常规高度同步会等动画结束。告警出现时先为横幅留出空间。
+        if watched is self.validation_banner and event.type() == QEvent.Show:
+            self._sync_content_height()
+        return super().eventFilter(watched, event)
 
     def _window_size_spec(self) -> Tuple[int, int, int, int]:
         return (640, 700, 540, 600)

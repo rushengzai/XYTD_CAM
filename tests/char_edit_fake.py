@@ -159,11 +159,15 @@ class _SimGenesisClient(GenesisClient):
         return tuple(LayerMeta(name, "board", "silk_screen", "top") for name in self.layers)
 
     @contextmanager
-    def metric_units(self, errors=None):
+    def metric_units(self, errors=None, *, guard=None):
+        if guard:
+            guard()
         self.calls.append(("metric_units_enter", {}))
         try:
             yield
         finally:
+            if guard:
+                guard()
             self.units_restored = True
             self.calls.append(("metric_units_exit", {}))
             if self.fail_metric_restore and errors is not None:

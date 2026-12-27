@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 from xytd_cam.core import rpc_bridge
+from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 
@@ -18,6 +19,9 @@ def rpc_paths(params):
     if flag != "--rpc":
         raise ValueError(params)
     return Path(request), Path(response)
+
+
+_SIDE_EFFECT_CONTEXTS = ("makedwg", "makedwg_smt", "stretch_edge")
 
 
 class _RpcTransportCases:
@@ -80,6 +84,10 @@ class _RpcTransportCases:
         self.assertEqual(bridge.call("endhole", "apply"), 19)
         self.assertEqual(bridge.call("drill_resize", "load_context"), 19)
         self.assertEqual(bridge.call("drill_resize", "load_tools"), 7)
+        for tool in _SIDE_EFFECT_CONTEXTS:
+            with self.subTest(tool=tool):
+                self.assertEqual(bridge.call(tool, "load_context"), 7)
+                self.assertEqual(bridge.call(tool, "load_context", timeout=2.5), 2.5)
         self.assertEqual(bridge.call("makedwg", "export_dwg", timeout=2.5), 2.5)
 
     def test_concurrent_calls_serialize_across_bridges(self):
@@ -208,8 +216,70 @@ class _RpcTransportCases:
 
     def test_gateway_status_without_response(self):
         self.gateway.run_script.return_value = (13, "invalid")
-        self.assert_rpc_error("gateway_busy", "状态码 13.*invalid")
+        self.assert_rpc_error("gateway_busy", "状态码 13.*invalid", tool="char_edit")
         self.gateway.run_script.assert_called_once()
+
+    def _gateway_failure_case(self, failure, reply=None):
+        # 保留真实 GatewayClient 的缓存与切会话逻辑，只替换进程调用。
+        gateway = GatewayClient(self.runner.parent / "gateway.exe")
+        gateway._session = "1@HOST"
+        sent = []
+
+        def dispatch(session, command="", *, timeout):
+            if session == "WHO":
+                return subprocess.CompletedProcess([], 0, "2@HOST", "")
+            sent.append((session, timeout))
+            if reply is not None or session == "2@HOST":
+                _, response = rpc_paths(command.split(",params=")[1])
+                pending = response.with_suffix(".json.tmp")
+                payload = reply if session == "1@HOST" else encode_response(True, "新会话")
+                pending.write_text(payload, encoding="utf-8")
+                pending.replace(response)
+            if session == "2@HOST":
+                return subprocess.CompletedProcess([], 0, "0", "")
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired("gateway.exe", timeout)
+            if failure == "stale":
+                return subprocess.CompletedProcess([], 1, "", "")
+            return subprocess.CompletedProcess([], 0, "10004", "")
+
+        gateway._run = dispatch
+        return GenesisRpcBridge(gateway, lambda: self.runner, self.rpc_dir), sent
+
+    def test_context_with_side_effects_dispatches_once_on_busy_stale_or_timeout(self):
+        for tool in _SIDE_EFFECT_CONTEXTS:
+            for failure in ("busy", "stale", "timeout"):
+                bridge, sent = self._gateway_failure_case(failure)
+                with self.subTest(tool=tool, failure=failure), patch.object(rpc_bridge.time, "sleep") as sleep:
+                    with self.assertRaises(RpcError) as exc:
+                        bridge.call(tool, "load_context")
+                    self.assertEqual(sent, [("1@HOST", 60)])
+                    sleep.assert_not_called()
+                    self.assertEqual(exc.exception.code, "timeout" if failure == "timeout" else "gateway_busy")
+                    self.assertIn("不要重复执行", str(exc.exception))
+                    self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_context_with_side_effects_keeps_final_reply_on_gateway_failure(self):
+        for tool in _SIDE_EFFECT_CONTEXTS:
+            for ok in (True, False):
+                for failure in ("busy", "stale", "timeout"):
+                    reply = encode_response(ok, "完成", "ValueError", "目标层不存在")
+                    bridge, sent = self._gateway_failure_case(failure, reply)
+                    with self.subTest(tool=tool, ok=ok, failure=failure):
+                        if ok:
+                            self.assertEqual(bridge.call(tool, "load_context"), "完成")
+                        else:
+                            with self.assertRaisesRegex(RpcError, "^目标层不存在$") as exc:
+                                bridge.call(tool, "load_context")
+                            self.assertEqual(exc.exception.code, "remote_error")
+                        self.assertEqual(sent, [("1@HOST", 60)])
+                        self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_read_only_context_can_still_recover_from_stale_session(self):
+        bridge, sent = self._gateway_failure_case("stale")
+        self.assertEqual(bridge.call("char_edit", "load_context"), "新会话")
+        self.assertEqual(sent, [("1@HOST", 60), ("2@HOST", 60)])
+        self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
     def test_transient_10004_retries_and_recovers_when_no_files_exist(self):
         calls = 0
@@ -226,7 +296,7 @@ class _RpcTransportCases:
         self.gateway.run_script.side_effect = exchange
         with patch.object(rpc_bridge.time, "sleep") as sleep, \
                 self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
-            self.assertEqual(self.bridge.call("makedwg", "load_context"), "recovered")
+            self.assertEqual(self.bridge.call("char_edit", "load_context"), "recovered")
         self.assertEqual(calls, 3)
         self.assertEqual(sleep.call_count, 2)
         sleep.assert_called_with(0.2)
@@ -237,10 +307,49 @@ class _RpcTransportCases:
         self.gateway.run_script.return_value = (10004, "busy")
         with patch.object(rpc_bridge.time, "sleep") as sleep, \
                 self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
-            self.assert_rpc_error("gateway_busy", "状态码 10004.*busy")
+            self.assert_rpc_error("gateway_busy", "状态码 10004.*busy", tool="char_edit")
         self.assertEqual(self.gateway.run_script.call_count, 4)
         self.assertEqual(sleep.call_count, 3)
         self.assertEqual(len(logs.output), 3)
+
+    def test_line_context_missing_reply_hints_and_retry_limits(self):
+        for tool in ("line_check", "analyze_width_spacing"):
+            for status, calls, hint in ((8008, 1, "目标 Step 编辑页"), (10004, 4, "直接运行 Runner EXE")):
+                with self.subTest(tool=tool, status=status), patch.object(rpc_bridge.time, "sleep") as sleep:
+                    self.gateway.run_script.reset_mock()
+                    self.gateway.run_script.return_value = (status, f"{status}\r\nGateway details")
+                    with self.assertRaises(RpcError) as caught:
+                        self.bridge.call(tool, "load_context")
+                    self.assertEqual(caught.exception.code, "gateway_busy")
+                    message = str(caught.exception)
+                    self.assertEqual(message.count(str(status)), 1)
+                    self.assertIn(hint, message)
+                    self.assertTrue(message.endswith("\nGateway details"))
+                    if status == 8008:
+                        self.assertIn("重试 / 刷新", message)
+                        self.assertNotIn("忙", message)
+                    self.assertEqual(self.gateway.run_script.call_count, calls)
+                    self.assertEqual(sleep.call_count, calls - 1)
+                    self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
+    def test_line_context_final_response_takes_priority_over_gateway_hint(self):
+        def exchange(script, params, timeout):
+            _, response = rpc_paths(params)
+            response.write_text(encode_response(True, "active"), encoding="utf-8")
+            return 8008, "8008"
+
+        self.gateway.run_script.side_effect = exchange
+        self.assertEqual(self.bridge.call("line_check", "load_context"), "active")
+        self.gateway.run_script.assert_called_once()
+
+    def test_missing_editor_hint_excludes_writes_and_other_tools(self):
+        self.gateway.run_script.return_value = (8008, "8008")
+        for tool, action in (("line_check", "run"), ("drill_resize", "load_context"), ("makedwg", "load_context")):
+            with self.subTest(tool=tool, action=action):
+                with self.assertRaises(RpcError) as caught:
+                    self.bridge.call(tool, action)
+                self.assertNotIn("重试 / 刷新", str(caught.exception))
+                self.assertIn("不要重复执行", str(caught.exception))
 
     def test_10004_never_replays_unconfirmed_actions(self):
         self.gateway.run_script.return_value = (10004, "busy")
@@ -267,9 +376,9 @@ class _RpcTransportCases:
             with self.subTest(pending=pending), patch.object(rpc_bridge.time, "sleep", side_effect=publish):
                 self.gateway.run_script.reset_mock()
                 if pending:
-                    self.assert_rpc_error("gateway_busy", "10004")
+                    self.assert_rpc_error("gateway_busy", "10004", tool="char_edit")
                 else:
-                    self.assertEqual(self.bridge.call("makedwg", "load_context"), "first")
+                    self.assertEqual(self.bridge.call("char_edit", "load_context"), "first")
                 self.gateway.run_script.assert_called_once()
 
     def test_10004_never_retries_when_response_or_tmp_exists(self):

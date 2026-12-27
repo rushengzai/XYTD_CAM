@@ -18,7 +18,6 @@ from xytd_cam.modules.copper_common import (
     CROSS_FILL,
     DEFAULT_SMOOTH_MODE,
     MOVE_OTHER,
-    cleanup_layers,
     ensure_layers_absent,
     normalize_layers,
     require_copper_targets,
@@ -97,11 +96,10 @@ class _SmoothLayer(CopperLayer):
             selected = self._snapshot(work, selection_count=count)
             if not same_snapshot(selected, surface_snapshot(original)):
                 raise RuntimeError(f"图层 {work} 选区与 surface 图元不符，已停止圆滑。")
-            self._active()
-            ensure_layers_absent(client, self.job, (self.temp,), "圆滑临时层")
-            self.temps.append(self.temp)
             self._guard(work)
+            self._check_absent("圆滑临时层", self.temp)
             require_selection_count(client, count)
+            self.temps.append(self.temp)
             client.checked_com("sel_copy_other", target_layer=self.temp, **COPY_OTHER)
             if not same_snapshot(self._snapshot(self.temp), selected):
                 raise RuntimeError(f"图层 {work} 复制到临时层 {self.temp} 后图元不一致，已停止圆滑。")
@@ -137,7 +135,6 @@ class _SmoothLayer(CopperLayer):
         matrix = require_copper_targets(client, self.job, "smooth_copper", (work,))
         ensure_layers_absent(client, self.job, (self.backup,), "圆滑备份层", matrix=matrix)
 
-        verified = False
         try:
             with stop_on_cleanup(self.errors), client.isolated_layer_scope(
                 work, work_layer=work, clear_selection=True, restore_state=True,
@@ -145,30 +142,23 @@ class _SmoothLayer(CopperLayer):
             ):
                 self._check_source(original)
                 self._check_selection(selected)
+                self._check_absent("圆滑备份层", self.backup)
+                require_selection_count(client, selected.count)
                 self.attempted = True
                 client.checked_com("sel_move_other", target_layer=self.backup, **MOVE_OTHER)
 
-            if not same_snapshot(self._snapshot(self.backup), selected):
-                raise RuntimeError(f"原层 {work} 铜皮备份复核不一致。")
+            self._check_backup(self.backup, selected)
 
             self._append_product(self.temp, _RESULT_TYPES, retained, product,
                                  failure=f"临时层 {self.temp} 产物已变化，已停止写回。")
             self._verify_result(retained, product, failure=f"{work} 写回圆滑铜皮复核不一致。")
-            verified = True
         except _ERRORS as exc:
-            if self.attempted and not verified and self.backup not in str(exc):
-                raise RuntimeError(
-                    f"{exc}（已保留原层铜皮备份 {self.backup}，请核对后人工恢复）"
-                ) from exc
-            raise
-        finally:
-            # 写回未确认时绝不删除备份层，彻底避免异常导致整板铜皮永久丢失。
-            if self.attempted and not verified:
-                self.notes.append(
-                    f"{self.job}/{self.step}/{work} 写回未确认，已保留原层铜皮备份 {self.backup}，请核对后人工恢复。"
-                )
-            elif verified:
-                self.temps.append(self.backup)
+            if not self.attempted:
+                raise
+            status = self._recovery_note(self.backup, selected)
+            detail = str(exc).strip() or type(exc).__name__
+            raise RuntimeError(f"{detail}（{status}）") from exc
+        self.releasable = selected
 
     def run(self, size: str) -> None:
         with stop_on_cleanup(self.errors):
@@ -180,7 +170,7 @@ class _SmoothLayer(CopperLayer):
                 product = self._smooth(size)
                 self._writeback(*captured, product)
             finally:
-                cleanup_layers(self.client, self.job, self.temps, self.notes, self.errors, step=self.step)
+                self._cleanup(self.backup)
 
 
 def run_smooth_action(
@@ -217,5 +207,5 @@ def run_smooth_action(
                 total += item.count
                 attempted |= item.attempted
     except _ERRORS as exc:
-        return total, attempted, str(exc)
+        return total, attempted, str(exc).strip() or type(exc).__name__
     return total, attempted, ""

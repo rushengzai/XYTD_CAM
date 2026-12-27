@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog
+from .compact_tool_body import StandaloneWindowFit
 from .contracts import (
     RecorderContext,
     RecorderExportRequest,
@@ -48,6 +50,16 @@ __all__ = [
     "RecorderSnapshot",
     "RecorderWindow",
 ]
+
+
+def _wrappable_text(text: str) -> str:
+    """仅给显示文本添加可选断点，目录、指令和备注保留原文。"""
+    fields = re.sub(r"(?<=[,=/\\])(?=[!-~])", "\u200b", text)
+    return re.sub(r"([!-~]{24})(?=[!-~])", r"\1" + "\u200b", fields)
+
+
+def _monitor_html(text: str) -> str:
+    return html.escape(_wrappable_text(text))
 
 
 class RecorderWindow(_RecorderLayout, BaseToolDialog):
@@ -89,6 +101,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self.bind_standard_shortcuts(on_cancel=self._on_close_clicked)
         self.finalize_window(560, min_w=480, auto_height=True)
         self._fit_dynamic_content()
+        self._window_fit = StandaloneWindowFit(self, self._result_reveal)
 
     def _on_toggle_log_editor(self) -> None:
         self._set_log_editor_expanded(not self._log_editor_expanded)
@@ -105,6 +118,8 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self.log_editor_row.setVisible(expanded)
         self.btn_toggle_log_dir.setText("收起" if expanded else "修改目录")
         self._fit_height_keep_width()
+        if expanded and self.isVisible():
+            self._window_fit.reveal(self.log_editor_row)
 
     def _on_reset_log_dir(self) -> None:
         if not self._default_log_dir:
@@ -125,7 +140,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._log_dir_valid = ok
         self._log_dir = path_text
         self._log_dir_warning = ok and any(token in message for token in ("未发现", "等待 Genesis", "疑似 Genesis"))
-        self.log_hint.setText(message)
+        self.log_hint.setText(_wrappable_text(message))
         self._refresh_log_hint_style()
         self.btn_reset_log_dir.setVisible(
             bool(self._default_log_dir) and path_text.rstrip("/") != self._default_log_dir.rstrip("/")
@@ -178,7 +193,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             elapsed = _format_duration(note.elapsed_seconds)
             stamp = f"{elapsed} · {note.timestamp}" if note.timestamp else elapsed
             safe_stamp = html.escape(stamp)
-            safe_text = html.escape(note.text)
+            safe_text = _monitor_html(note.text)
             lines.append(
                 f'<span style="color: {COLORS.status_warn_fg}; font-weight: 700;">[备注]</span> '
                 f'<span style="color: {COLORS.brand_fg};">[{safe_stamp}]</span> '
@@ -192,7 +207,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
             if self._last_snapshot.recent_commands:
                 for cmd in self._last_snapshot.recent_commands[-3:]:
                     lines.append(
-                        f'<span style="color: {COLORS.text_secondary};">&gt; {html.escape(cmd)}</span>'
+                        f'<span style="color: {COLORS.text_secondary};">&gt; {_monitor_html(cmd)}</span>'
                     )
             else:
                 lines.append(
@@ -205,7 +220,14 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
                 f"{html.escape(self._idle_monitor_message)}</span>"
             )
         lines.extend(self._format_note_lines())
-        self.recent_box.setText("<br>".join(lines))
+        markup = "<br>".join(lines)
+        if markup != self.recent_box.text():
+            # 用户在看较早的记录时保留当前位置。只跟随原本完整可见的备注输入行。
+            row = self.note_row_widget
+            follow = row.isVisible() and row.visibleRegion().boundingRect().contains(row.rect())
+            self.recent_box.setText(markup)
+            if follow:
+                self._window_fit.reveal(row)
 
     def _refresh_theme_styles(self) -> None:
         self._refresh_log_hint_style()
@@ -293,6 +315,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._poll_timer.start()
         self.status_label.setText("录制中，请在 Genesis 演示操作")
         self._refresh_recording_ui(RecorderSnapshot(recording=True))
+        self._window_fit.reveal(self.note_row_widget)
 
     def _on_poll_tick(self) -> None:
         if not self._recording or self._busy:
@@ -321,6 +344,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
         self._on_poll_tick()
         if self.isVisible():
             self._fit_height_keep_width()
+            self._window_fit.reveal(self.note_row_widget)
 
     def _stop_and_export(self, output_dir: str = "") -> None:
         self._poll_timer.stop()

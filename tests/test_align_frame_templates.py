@@ -284,6 +284,45 @@ class TemplateAlignmentTests(AlignFrameFixture):
         self.assertIn("未切换到 mm", result.message)
         self.assertEqual(self.write_layers, [])
 
+    def test_same_layers_and_count_on_another_page_block_first_move_and_restore(self):
+        for style, width in (("mb", 250), ("mb", 260), ("no_mk", 250), ("mb4", 250), ("mb4", 260)):
+            with self.subTest(style=style, width=width):
+                frames = [("mk", "r50.8")] if style == "mb" else []
+                if style == "mb4":
+                    frames = [(n, "r9.906" if n in ("0", "gko") else "r1500")
+                              for n in ("0", "gko", "2", "3", "t", "b")]
+                self._template(250 if style == "mb4" else 350, 3.5 if style == "mb4" else 2.5, frames)
+                self.profile = limits("gPROF_LIMITS", 0, 0, width, 300)
+                self.work_layer, self.affected_layers = self.original_editor_state
+                self.units = "inch"
+                page = "pnl"
+                after_switch = []
+
+                def active(*, live):
+                    self.assertTrue(live)
+                    return "board", page
+
+                def switch(command, **params):
+                    nonlocal page
+                    if page == "other":
+                        after_switch.append(command)
+                    response = self._com(command, **params)
+                    if (command == "get_select_count" and self.selected and not self.text_only
+                            and len(self.affected_layers) > 1):
+                        page = "other"
+                    return response
+
+                self.client.get_active_context.side_effect = active
+                self.calls.com.side_effect = switch
+                with self.assertLogs(level="ERROR"):
+                    result = self.service.run(self.request)
+                self.assertEqual(page, "other")
+                self.assertEqual((result.ok, result.delta_x, result.delta_y), (False, 0, 0))
+                self.assertIn("board/other", result.message)
+                self.assertIn("board/pnl", result.message)
+                self.assertEqual(self.write_layers, [])
+                self.assertLessEqual(set(after_switch), {"get_work_layer", "get_affect_layer", "get_units"})
+
     def test_mb_five_points_without_mk_or_any_frame_moves_auxiliary_features(self):
         self._template(350, 2.5)
         ctx = self.service.load_context()

@@ -90,6 +90,13 @@ class _StretchEdgePaint:
         painter.setBrush(color)
         painter.drawPolygon(head)
 
+    def _profile_style(self) -> Tuple[str, str]:
+        if self._profile_available is None:
+            return "Profile 未检测", COLORS.text_muted
+        if not self._profile_available:
+            return "Profile 不可用", COLORS.status_danger_fg
+        return "Profile", COLORS.brand_fg
+
     def _draw_legend(self, painter: QPainter, w: float) -> None:
         painter.setFont(_canvas_font(FONTS.ui, FONTS.small_size))
         x = 12.0
@@ -97,7 +104,7 @@ class _StretchEdgePaint:
         profile_missing = self._ref_type == "profile" and not self._profile_available
         items: List[Tuple[str, str, bool]] = []
         if self._ref_type == "profile":
-            ref_color = COLORS.brand_fg if self._profile_available else COLORS.status_danger_fg
+            _, ref_color = self._profile_style()
             items.append(("Profile 参考边", ref_color, True))
         elif self._ref_type == "layer":
             items.append((f"参考层 {self._ref_layer or '未选'}", COLORS.status_info_fg, True))
@@ -124,8 +131,8 @@ class _StretchEdgePaint:
         if self._ref_type == "none":
             return
         if self._ref_type == "profile":
-            stroke = QColor(COLORS.brand_fg if self._profile_available else COLORS.status_danger_fg)
-            tag_text = "Profile" if self._profile_available else "无 Profile"
+            tag_text, color = self._profile_style()
+            stroke = QColor(color)
         else:
             stroke = QColor(COLORS.status_info_fg)
             tag_text = f"参考: {self._ref_layer}" if self._ref_layer else "未选参考层"
@@ -148,25 +155,27 @@ class _StretchEdgePaint:
 
     def _draw_auto_mode(self, painter: QPainter, ref_rect: QRectF, box_rect: QRectF) -> None:
         cx, cy = box_rect.center().x(), box_rect.center().y()
-        # 无 Profile 态：禁用内部松绿容差带与吸附动效，清晰给出边界阻塞提示
+        # 未检测时保留选框提示，不提前引导用户更换参考层。
         if self._ref_type == "profile" and not self._profile_available:
+            unchecked = self._profile_available is None
+            label, color = self._profile_style()
             painter.setPen(QPen(QColor(COLORS.border_strong), 1.5))
             painter.setBrush(QColor(COLORS.bg_surface))
             painter.drawRoundedRect(box_rect, 3.0, 3.0)
 
-            painter.setPen(QColor(COLORS.status_danger_fg))
+            painter.setPen(QColor(color))
             painter.setFont(_canvas_font(FONTS.ui, FONTS.body_size, bold=True))
             painter.drawText(
                 QRectF(box_rect.left() + 8.0, cy - 19.0, max(20.0, box_rect.width() - 16.0), 19.0),
                 Qt.AlignCenter,
-                "无可用 Profile",
+                label if unchecked else "无可用 Profile",
             )
             painter.setPen(QColor(COLORS.text_muted))
             painter.setFont(_canvas_font(FONTS.ui, FONTS.small_size))
             painter.drawText(
                 QRectF(box_rect.left() + 8.0, cy + 2.0, max(20.0, box_rect.width() - 16.0), 18.0),
                 Qt.AlignCenter,
-                "请改选参考层",
+                "请确认选框后刷新" if unchecked else "请改选参考层",
             )
             return
 

@@ -18,7 +18,6 @@ from xytd_cam.modules.copper_common import (
     REF_FEAT_COVER_ALL,
     REF_FEAT_TOUCH,
     cleanup_command,
-    cleanup_layers,
     clip_text,
     ensure_layers_absent,
     get_select_count,
@@ -164,8 +163,7 @@ class _Conversion(CopperLayer):
         return tuple(f"xytd_{prefix}_{self.work}" for prefix in prefixes)
 
     def _prepare(self, *names: str) -> None:
-        self._active()
-        ensure_layers_absent(self.client, self.job, names, "互转临时层")
+        self._check_absent("互转临时层", *names)
         self.temps.extend(names)
 
     def _copy_layer(self, source: str, dest: str) -> None:
@@ -195,14 +193,14 @@ class _Conversion(CopperLayer):
                 expected = surface_snapshot(original) if to_mesh else original
                 if not same_snapshot(selected, expected):
                     raise RuntimeError(f"图层 {work} 选区与目标图元不符，已停止转换。")
-            if self.partial:
-                self._prepare(temp, self.selection_mirror)
-            else:
-                self._prepare(temp)
+            self._guard(work)
+            require_selection_count(client, count)
+            self._prepare(temp)
             client.checked_com("sel_copy_other", target_layer=temp, **COPY_OTHER)
             if not same_snapshot(self._snapshot(temp), selected):
                 raise RuntimeError(f"图层 {work} 选区与临时副本不一致，已停止转换。")
             if self.partial:
+                self._prepare(self.selection_mirror)
                 self._copy_layer(temp, self.selection_mirror)
                 if not same_snapshot(self._snapshot(self.selection_mirror), selected):
                     raise RuntimeError(f"图层 {work} 选区镜像不一致，已停止转换。")
@@ -309,14 +307,14 @@ class _Conversion(CopperLayer):
         replace = not self.partial and self.action == "mesh_to_copper"
         retained = remaining_snapshot(original, selected)
         self._active()
-        matrix = require_copper_targets(client, self.job, self.action, (work,))
-        ensure_layers_absent(client, self.job, (self.backup,), "恢复备份层", matrix=matrix)
+        require_copper_targets(client, self.job, self.action, (work,))
+        self._check_absent("恢复备份层", self.backup)
         try:
             self._copy_layer(work, self.backup)
-            if not same_snapshot(self._snapshot(self.backup), original):
-                raise RuntimeError("副本与原图不符")
+            self._check_backup(self.backup, original)
         except _ERRORS as exc:
-            raise RuntimeError(f"备份层 {self.backup} 未确认，请核对，已停止写回：{exc}") from exc
+            detail = str(exc).strip() or type(exc).__name__
+            raise RuntimeError(f"备份层 {self.backup} 未确认，请核对，已停止写回：{detail}") from exc
         verified = False
         try:
             if replace:
@@ -345,9 +343,9 @@ class _Conversion(CopperLayer):
         finally:
             # 未确认写回时，任何异常都不能把唯一的恢复副本当作加工层删除。
             if self.attempted and not verified:
-                self.notes.append(f"{self.job}/{self.step}/{work} 写回未确认，已保留原层备份 {self.backup}，请核对后恢复。")
+                self._recovery_note(self.backup, original)
             else:
-                self.temps.append(self.backup)
+                self.releasable = original
 
     def run(self, threshold: str, grid: Dict[str, str]) -> None:
         with stop_on_cleanup(self.errors):
@@ -359,7 +357,7 @@ class _Conversion(CopperLayer):
                 product = self._to_copper(threshold) if self.action == "mesh_to_copper" else self._to_mesh(grid)
                 self._writeback(*source, *product)
             finally:
-                cleanup_layers(self.client, self.job, self.temps, self.notes, self.errors, step=self.step)
+                self._cleanup(self.backup)
 
 
 def mesh_parameters(action: str, request: CopperRequest) -> Tuple[str, Dict[str, str]]:
@@ -402,7 +400,7 @@ def run_mesh_action(
         try:
             guard = _validate_partial_mode(client, layers)
         except (RuntimeError, OSError, EOFError, ValueError) as exc:
-            return 0, False, str(exc)
+            return 0, False, str(exc).strip() or type(exc).__name__
         if guard:
             return 0, False, guard
 
@@ -428,5 +426,5 @@ def run_mesh_action(
                 total += item.count
                 attempted |= item.attempted
     except _ERRORS as exc:
-        return total, attempted, str(exc)
+        return total, attempted, str(exc).strip() or type(exc).__name__
     return total, attempted, ""

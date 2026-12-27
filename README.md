@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.33** | `dist/XYTD_CAM_Setup_V3.33.exe` |
+| CAM 套件 | **V3.34** | `dist/XYTD_CAM_Setup_V3.34.exe` |
 | 需求采集器 | **V1.9** | `dist/XYTD_Recorder_V1.9.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -52,7 +52,7 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 原稿处理 | **整理外形** | `tidy_outline` | **`V1.1`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **图形归零** | `zero_point` | **`V1.1`** | 以外形层（默认 GKO）闭合外框中心线的实际最低点归零，同高取最左点，含圆弧极值。所有图层与已有 Profile 同步移动，允许负 X。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin_geometry.py) |
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.1`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin_geometry.py) · [复核](src/xytd_cam/modules/origin_translation.py) |
-| 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.1`** | 在临时层转换焊盘，对比铜面后写回 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.1`** | 在临时层转换焊盘，对比铜面后写回 | [规格](specs/construct_pads.md) · [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **全选 PAD** | `select_pad` | **`V1.0`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.6`** | 优先匹配原稿 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字统计超限处数（附 `PTH to Copper` 展示定位）；支持虚拟标尺层与同料号会话记忆，与单片共用测量和定位口径 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.1`** | 勾选整个料号中以恰好三个加号结尾的图层。确认后逐层复核各 Step 图元、矩阵、Step 列表和活动页，发现变化或核验失败即停止 | [实现](src/xytd_cam/modules/origin_operations.py) |
@@ -82,4 +82,4 @@ XYTD_CAM 为 Genesis 2000 提供 35 个 CAM 工具，覆盖原稿、单片、钻
 | 资料导出 | **导出 TGZ** | `output_tgz` | **`V1.9`** | 全工单 ODB++ 归档，可选导出前保存。禁用覆盖且已有同名件时，保存前停止。独立中转并核对本批唯一非空归档，自动分拣至版本目录下的 `CAM` | [output_tgz.md](specs/output_tgz.md) |
 | 资料导出 | **导出 DXF** | `output_dxf` | **`V1.18`** | 默认不选层，底层默认镜像。可在临时层执行严格去重，并仅对开窗/阻焊/电磁膜/线路等面层在单片中转轮廓熔合，外形/补强/Mark 等纯线层保持原线条拓扑；遇同名临时层停止。旋转或翻转从属 Step 在源 Step 预处理，仅支持 1:1 导出。涨缩需切到源 Step 或非从属拼板。自动分拣至版本目录下的 `JG` | [output_dxf.md](specs/output_dxf.md) |
 | 资料导出 | **导出 GBR** | `output_gerber` | **`V2.43`** | 默认不选层，默认开启导出前网络检测。开短路或报告无法确认时停止。支持逐层镜像、正负片和固定涨缩，换料号刷新后重置选择和参数。核对本批文件后分拣 | [output_gerber.md](specs/output_gerber.md) |
-| 资料导出 | **导出钻带** | `output_drl` | **`V1.21`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step（支持 `dwg` 等非标准命名 Step 独立导出，仅清理自身及 S&R 关联子板），普通入口无待同步从属 Step 时先只读预检全部勾选层。清重孔**不可撤销**。同步后逐层核验圆孔、有向直槽和横竖长圆焊盘槽，支持 `Plate`/`Nplate`/`Via` 镀别，刀表异常指出字段，整批通过才交付 | [output_drl.md](specs/output_drl.md) |
+| 资料导出 | **导出钻带** | `output_drl` | **`V1.22`** | 默认不选层，窗口仅列钻孔层。普通入口 `lt_excellon` 依赖 AutoCAM.LT，专用机台仅限隔离部署。追溯实际源 Step（支持 `dwg` 等非标准命名 Step 独立导出，仅清理自身及 S&R 关联子板），普通入口无待同步从属 Step 时先只读预检全部勾选层。清重孔**不可撤销**。展平临时层 `L_` 上自动将 399~401 µm 非镀 `.canned_text` 圆孔规范为标准 `r400`（不改动正式层），核验失败时诊断包保留完整 NC 刀表。同步后逐层核验圆孔、有向直槽和横竖长圆焊盘槽，支持 `Plate`/`Nplate`/`Via` 镀别，刀表异常指出字段，整批通过才交付 | [output_drl.md](specs/output_drl.md) |

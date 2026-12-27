@@ -31,6 +31,7 @@ from xytd_cam.core.step_naming import (
 )
 
 from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner
+from .compact_tool_body import StandaloneWindowFit
 from .contracts import (
     InstallRequest,
     InstallResult,
@@ -107,13 +108,19 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._install_valid = False
         self._is_upgrade = False
         self._password_valid = False
+        self._uninstall_target: tuple[str, str] | None = None
+        self._preset_target: tuple[Path, bool] | None = None
+        self._saved_preset = PRESET_ORIG_EDIT
 
         self._build_layout()
+        self._first_install_notice = (self.hotkey_banner.level, self.hotkey_banner.label.text())
+        self.finished.connect(self._hide_uninstall_confirm)
         self._validate_inputs()
         self._refresh_theme_styles()
         self.bind_standard_shortcuts(on_confirm=self._on_install, on_cancel=self._on_cancel)
         self.finalize_window(580, min_w=500, auto_height=True)
         self._fit_dynamic_content()
+        self._window_fit = StandaloneWindowFit(self, self.confirm_bar)
 
     def _on_browse_install(self) -> None:
         current = self.install_dir_input.text().strip() or "D:/"
@@ -132,9 +139,19 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             self.genesis_dir_input.setText(Path(selected).as_posix().rstrip("/"))
             self.genesis_dir_input.setCursorPosition(0)
 
+    def _target_dirs(self) -> tuple[str, str]:
+        return self.install_dir_input.text().strip(), self.genesis_dir_input.text().strip()
+
+    def _sync_actions(self) -> None:
+        ready = not self._busy and self._uninstall_target is None and self._genesis_valid
+        self.btn_uninstall.setEnabled(ready)
+        if self.btn_ok is not None:
+            self.btn_ok.setEnabled(ready and self._install_valid)
+
     def _validate_inputs(self) -> None:
-        install_dir = self.install_dir_input.text().strip()
-        genesis_dir = self.genesis_dir_input.text().strip()
+        install_dir, genesis_dir = self._target_dirs()
+        if self._uninstall_target is not None and self._uninstall_target != (install_dir, genesis_dir):
+            self._hide_uninstall_confirm()
 
         if not install_dir:
             self._install_valid = False
@@ -157,6 +174,17 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             except (OSError, ValueError):
                 upgrade = False
         self._is_upgrade = upgrade
+        target = (Path(install_dir), upgrade)
+        if target != self._preset_target:
+            was_upgrade = self._preset_target and self._preset_target[1]
+            self._preset_target = target
+            self._saved_preset = self._target_preset(*target)
+            if upgrade or was_upgrade:
+                self.preset_segment.setCurrentData(self._saved_preset, animate=False, emit_signal=False)
+            if upgrade:
+                self.hotkey_banner.set_banner("info", "升级前会核对 F10 和启动脚本，发现与原备份冲突时停止升级。")
+            elif was_upgrade:
+                self.hotkey_banner.set_banner(*self._first_install_notice)
         password_filled = bool(self.password_input.text().strip())
         self._password_valid = upgrade or password_filled
         self.password_input.setVisible(not upgrade)
@@ -172,9 +200,8 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         if not self._busy:
             ready = self._install_valid and self._genesis_valid
             if self.btn_ok is not None:
-                self.btn_ok.setEnabled(ready)
                 self.btn_ok.setText("覆盖升级" if upgrade else "一键安装")
-            self.btn_uninstall.setEnabled(self._genesis_valid)
+            self._sync_actions()
             if not ready:
                 self.status_label.setText("请先修正标红路径")
             elif not self._password_valid:
@@ -221,15 +248,19 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
             self.btn_browse_install,
             self.btn_browse_genesis,
             self.preset_segment,
-            self.btn_uninstall,
             self.btn_cancel,
             self.btn_confirm_uninstall,
             self.btn_cancel_uninstall,
         ):
             w.setEnabled(not busy)
-        if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and self._install_valid and self._genesis_valid)
+        self._sync_actions()
         self.status_label.setText(text or ("执行中…" if busy else "就绪"))
+
+    def _target_preset(self, directory: Path, upgrade: bool) -> str:
+        if not upgrade:
+            return PRESET_ORIG_EDIT
+        reader = getattr(self._service, "saved_step_preset", None)
+        return reader(directory) if reader else normalize_preset_name(self._context.step_naming_preset)
 
     def _selected_step_naming_preset(self) -> str:
         return PRESET_NET_PCS if self.preset_segment.currentData() == PRESET_NET_PCS else PRESET_ORIG_EDIT
@@ -240,6 +271,8 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._fit_height_keep_width()
 
     def _hide_uninstall_confirm(self) -> None:
+        self._uninstall_target = None
+        self._sync_actions()
         if not self.confirm_bar.isHidden():
             self.confirm_bar.clear_prompt()
             self._fit_height_keep_width()
@@ -248,6 +281,11 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._hide_uninstall_confirm()
 
     def _confirm_uninstall(self) -> None:
+        if (self._busy or not self._genesis_valid or not self.confirm_bar.isVisible()
+                or self._uninstall_target != self._target_dirs()):
+            self._hide_uninstall_confirm()
+            return
+        self._uninstall_target = None
         self.confirm_bar.clear_prompt()
         self._start_worker(uninstall=True)
 
@@ -315,7 +353,19 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._fit_height_keep_width()
 
     def _on_install(self) -> None:
-        if not (self._install_valid and self._genesis_valid) or self._busy:
+        # Ctrl+Enter 由窗口快捷键触发，单纯禁用安装按钮无法拦截。
+        if self._uninstall_target is not None or self._busy or not (self._install_valid and self._genesis_valid):
+            return
+        # 只在目标或磁盘预设变化时刷新，避免输入口令、切换 Genesis 时抹掉用户显式选择。
+        previous = self._preset_target
+        self._validate_inputs()
+        if not (self._install_valid and self._genesis_valid):
+            return
+        saved = self._target_preset(*self._preset_target)
+        if previous != self._preset_target or saved != self._saved_preset:
+            self._saved_preset = saved
+            self.preset_segment.setCurrentData(saved, animate=False, emit_signal=False)
+            self._show_inline_notice("warn", "安装目标或 Step 命名预设已更改，已重新读取，请核对后再提交。")
             return
         if not self._is_upgrade and not self.password_input.text().strip():
             self.password_hint.setStyleSheet(f"color: {COLORS.status_danger_fg}; background: transparent;")
@@ -325,8 +375,10 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self._start_worker(uninstall=False)
 
     def _on_uninstall(self) -> None:
-        if not self._genesis_valid or self._busy:
+        if self._uninstall_target is not None or not self._genesis_valid or self._busy:
             return
+        self._uninstall_target = self._target_dirs()
+        self._sync_actions()
         self.warning_banner.setVisible(False)
         self.confirm_bar.show_prompt(
             f"将移除 {self._context.hotkey} 快捷键脚本、还原原 bindings 配置并清理安装目录，请确认是否继续。"

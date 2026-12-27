@@ -16,6 +16,7 @@ from xytd_cam.ui.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, LayerMeta,
 )
 
+from .align_frame_guard import _AlignmentEditor
 from .align_frame_plan import (
     _after_width_move, _alignment_result, _selection_box, _selection_box_x, _verify_width_layer, _verify_height_layer,
     _alignment_plan, _AlignmentPlan, _as_list, _Bounds, _BREAK_LAYERS, _coord, _fmt_dim, _is_break_layer,
@@ -25,6 +26,8 @@ from .align_frame_plan import (
 
 
 logger = logging.getLogger(__name__)
+
+
 class AlignFrameService:
     def __init__(self, client: GenesisClient) -> None:
         self._client = client
@@ -198,16 +201,6 @@ class AlignFrameService:
                 ymax = max(ymax, bounds.ymax)
         return _Bounds(min(xs), profile.ymin, max(xs), ymax)
 
-    def _cleanup(self, errors: List[str]) -> None:
-        for command, params in (
-            ("sel_clear_feat", {}), ("filter_reset", {"filter_name": "popup"}),
-        ):
-            try:
-                self._client.checked_com(command, **params)
-            except (OSError, RuntimeError) as exc:
-                logger.exception("模板框对齐收尾失败")
-                errors.append(str(exc))
-
     def _select_rectangle(self, box: Tuple[str, str, str, str], *, intersect: str = "no") -> None:
         x1, y1, x2, y2 = box
         com = self._client.checked_com
@@ -254,29 +247,11 @@ class AlignFrameService:
             geometry = self._read_geometry(f"{context.job}/{context.step}/{name}", plan.profile.ymin)
             _verify_width_layer(plan, name, geometry)
 
-    def _add_horizontal(self, layer: str, item: HorizontalLine, target_x: float) -> None:
-        xs, xe = (target_x, item.x_left) if item.start_at_right else (item.x_left, target_x)
-        try:
-            self._client.checked_com("add_line", attributes="no", xs=_coord(xs), ys=_coord(item.y),
-                                     xe=_coord(xe), ye=_coord(item.y), symbol=item.symbol, polarity=item.polarity)
-        except (OSError, RuntimeError) as exc:
-            raise RuntimeError(f"{layer} 层 Y={item.y:g} 处的旧横线已删除，重绘未确认：{exc}") from exc
-
     def _verify_moved(self, plan: _AlignmentPlan, context: AlignFrameContext) -> None:
         # 先核对所有层，再开始第一笔删除。移动可能改变图元索引，不能拿旧索引定位。
         for layer in dict.fromkeys((*plan.reference_layers, *plan.lines, *plan.moving_groups)):
             geometry = self._read_geometry(f"{context.job}/{context.step}/{layer}", plan.profile.ymin)
             _verify_height_layer(plan, layer, geometry, context.delta_y)
-
-    def _add_vertical(self, layer: str, item: VerticalLine, target_y: float) -> None:
-        com = self._client.checked_com
-        line = item.line
-        ys, ye = (target_y, line.y_bottom) if line.start_at_top else (line.y_bottom, target_y)
-        try:
-            com("add_line", attributes="no", xs=_coord(item.xs), ys=_coord(ys), xe=_coord(item.xe),
-                ye=_coord(ye), symbol=item.symbol, polarity=item.polarity)
-        except (OSError, RuntimeError) as exc:
-            raise RuntimeError(f"{layer} 层 X={line.x:g} 处的旧竖线已删除，重绘未确认：{exc}") from exc
 
     def _display_text_layer(self, layer: str) -> None:
         com = self._client.checked_com
@@ -306,12 +281,12 @@ class AlignFrameService:
 
     def _update_spec_layer(
         self, layer: str, features: Sequence[_TextFeature], context: AlignFrameContext, pcs: int,
-        progress: _TextProgress, cleanup_errors: List[str],
+        progress: _TextProgress, editor: _AlignmentEditor,
     ) -> None:
         com = self._client.checked_com
         self._display_text_layer(layer)
         with self._client.isolated_layer_scope(
-            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=cleanup_errors,
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=editor.errors,
         ):
             self._filter_features("text")
             for feature in features:
@@ -319,21 +294,22 @@ class AlignFrameService:
                 if any(separator in new_text for separator in (",", "\r", "\n")):
                     raise ValueError(f"{layer} 层的规格文字包含逗号或换行，无法安全传给 Genesis。")
                 self._select_text(layer, feature)
-                com("sel_change_txt", text=new_text, x_size=_coord(feature.x_size), x_space=0,
-                    y_size=_coord(feature.y_size), w_factor=_coord(feature.w_factor), polarity=feature.polarity,
-                    angle=_coord(feature.angle), mirror=feature.mirror, fontname=feature.fontname)
+                editor.write(layer, "sel_change_txt", text=new_text, x_size=_coord(feature.x_size), x_space=0,
+                             y_size=_coord(feature.y_size), w_factor=_coord(feature.w_factor), polarity=feature.polarity,
+                             angle=_coord(feature.angle), mirror=feature.mirror, fontname=feature.fontname)
                 progress.spec_text = new_text
                 progress.completed_in_layer += 1
+                editor.guard()
                 com("sel_clear_feat")
 
     def _break_text_layer(
         self, layer: str, features: Sequence[_TextFeature], profile: _Bounds, progress: _TextProgress,
-        cleanup_errors: List[str],
+        editor: _AlignmentEditor,
     ) -> None:
         com = self._client.checked_com
         self._display_text_layer(layer)
         with self._client.isolated_layer_scope(
-            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=cleanup_errors,
+            layer, work_layer=layer, clear_selection=True, restore_state=False, errors=editor.errors,
         ):
             for feature in features:
                 x, y = feature.x, feature.y
@@ -350,21 +326,23 @@ class AlignFrameService:
 
                 self._filter_features("text")
                 self._select_text(layer, feature)
-                com("sel_break")
+                editor.write(layer, "sel_break")
                 try:
+                    editor.guard()
                     self._filter_features("line")
                     self._select_rectangle(strip)
                     if self._selection_count(layer) <= 0:
                         raise RuntimeError("未选中打散后的笔画线段")
-                    com("sel_line2pad")
+                    editor.write(layer, "sel_line2pad")
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字已打散，转焊盘未确认：{exc}") from exc
                 progress.completed_in_layer += 1
+                editor.guard()
                 com("sel_clear_feat")
 
     def _process_text_layers(
         self, context: AlignFrameContext, profile: _Bounds, request: AlignFrameRequest,
-        text_by_layer: Dict[str, Tuple[_TextFeature, ...]], progress: _TextProgress, cleanup_errors: List[str],
+        text_by_layer: Dict[str, Tuple[_TextFeature, ...]], progress: _TextProgress, editor: _AlignmentEditor,
     ) -> None:
         need_y = abs(context.delta_y) >= 0.01
         moved = abs(context.delta_x) >= 0.01 or need_y
@@ -390,15 +368,18 @@ class AlignFrameService:
                 if not matches:
                     progress.skipped_layers.append(f"{layer}（{action}）")
                     continue
+                editor.guard()
                 progress.active_layer = layer
                 progress.active_action = action
                 if update_spec:
-                    self._update_spec_layer(layer, matches, context, pcs, progress, cleanup_errors)
+                    self._update_spec_layer(layer, matches, context, pcs, progress, editor)
                 else:
-                    self._break_text_layer(layer, matches, profile, progress, cleanup_errors)
+                    self._break_text_layer(layer, matches, profile, progress, editor)
                 completed.append(layer)
                 progress.active_layer = ""
                 progress.completed_in_layer = 0
+                if editor.errors:
+                    raise RuntimeError("文字处理后未能清理图层状态，已停止后续调整。")
 
     def run(self, request: AlignFrameRequest) -> AlignFrameResult:
         job, step, layer = request.job.strip(), request.step.strip(), request.frame_layer.strip()
@@ -427,7 +408,11 @@ class AlignFrameService:
             box_x = _selection_box_x(plan, limits) if limits and abs(context.delta_x) >= 0.01 else None
             box_y = _selection_box(plan, limits) if limits and abs(context.delta_y) >= 0.01 else None
             client.open_step(job, step)
-            with client.metric_units(cleanup_errors), client.preserve_editor_state(cleanup_errors):
+            editor = _AlignmentEditor(client, job, step, cleanup_errors)
+            editor.guard()
+            with client.metric_units(cleanup_errors, guard=editor.guard), client.preserve_editor_state(
+                cleanup_errors, guard=editor.guard, strict_snapshot=True,
+            ):
                 try:
                     for along_x, box in ((True, box_x), (False, box_y)):
                         if box is None:
@@ -435,6 +420,7 @@ class AlignFrameService:
                         edges = plan.horizontal_lines if along_x else plan.lines
                         check = self._check_horizontal if along_x else self._check_vertical
                         for name, lines in edges.items():
+                            editor.guard()
                             with client.isolated_layer_scope(name, work_layer=name, restore_state=False,
                                                              errors=cleanup_errors):
                                 for item in lines:
@@ -443,6 +429,7 @@ class AlignFrameService:
                         if cleanup_errors:
                             raise RuntimeError("预检后未能清理图层状态，已停止移动。")
                         work = plan.reference_layers[0] if plan.reference_layers else layer
+                        editor.guard()
                         with client.isolated_layer_scope(plan.layers, work_layer=work, restore_state=False,
                                                          errors=cleanup_errors):
                             if along_x:
@@ -452,6 +439,7 @@ class AlignFrameService:
                                                        intersect="no")
                                 if self._selection_count(work) != 0:
                                     raise RuntimeError("右侧移动区域内存在文字，已停止移动。")
+                                editor.guard()
                                 com("sel_clear_feat")
                             com("filter_reset", filter_name="popup")
                             self._select_rectangle(box)
@@ -459,10 +447,10 @@ class AlignFrameService:
                                 region = "右侧" if along_x else "上半区"
                                 raise RuntimeError(f"未选中模板{region}图元，已停止移动。")
                             if along_x:
-                                com("sel_move", dx=_coord(context.delta_x), dy=0)
+                                editor.write(work, "sel_move", layers=plan.layers, dx=_coord(context.delta_x), dy=0)
                                 moved_delta_x = context.delta_x
                             else:
-                                com("sel_move", dx=0, dy=_coord(context.delta_y))
+                                editor.write(work, "sel_move", layers=plan.layers, dx=0, dy=_coord(context.delta_y))
                                 moved_delta = context.delta_y
                         if cleanup_errors:
                             raise RuntimeError("移动后未能清理图层状态，已停止重绘。")
@@ -472,24 +460,26 @@ class AlignFrameService:
                         else:
                             self._verify_moved(plan, context)
                         for name, lines in edges.items():
+                            editor.guard()
                             with client.isolated_layer_scope(name, work_layer=name, restore_state=False,
                                                              errors=cleanup_errors):
                                 for item in lines:
+                                    editor.guard()
                                     self._filter_features("line")
                                     check(f"{job}/{step}/{name}", item)
-                                    com("sel_delete")
+                                    editor.write(name, "sel_delete")
                                     if along_x:
-                                        self._add_horizontal(name, item, plan.profile.xmax)
+                                        editor.add_horizontal(name, item, plan.profile.xmax)
                                         stretched_h += 1
                                     else:
-                                        self._add_vertical(name, item, plan.profile.ymax)
+                                        editor.add_vertical(name, item, plan.profile.ymax)
                                         stretched += 1
                             if cleanup_errors:
                                 raise RuntimeError("重绘后未能清理图层状态，已停止后续调整。")
                     if need_spec or need_break:
-                        self._process_text_layers(context, plan.profile, request, text_by_layer, progress, cleanup_errors)
+                        self._process_text_layers(context, plan.profile, request, text_by_layer, progress, editor)
                 finally:
-                    self._cleanup(cleanup_errors)
+                    editor.cleanup()
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("模板框对齐失败")
             failure = f"模板框对齐失败：{exc}"

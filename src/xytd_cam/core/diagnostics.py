@@ -132,6 +132,8 @@ def _save(report):
     signature.append([(c["tool"], c["action"], c.get("parameters"), c.get("outcome")) for c in report["calls"]])
     if report.get("drl_feature"):
         signature.append(report["drl_feature"])
+    if report.get("drl_nc_table"):
+        signature.append(report["drl_nc_table"])
     fingerprint = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     evicted = 0
     with _database(autocommit=True) as db:
@@ -216,6 +218,7 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
         events = []
         commands = []
         feature = []
+        nc_table = []
         genesis_log = None
         snapshot = {}
         for call in task.get("calls", [])[-8:]:
@@ -228,6 +231,9 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
             if data.get("drl_feature"):
                 feature = data["drl_feature"]
                 events.append(f"Runner {key} 钻带异常图元见日志末尾")
+            if data.get("drl_nc_table"):
+                nc_table = data["drl_nc_table"]
+                events.append(f"Runner {key} 钻带 NC 刀表见日志末尾")
             commands.extend(f"{key} {s}" for s in data.get("commands", []))
             if data.get("stack"):
                 stack.extend([f"Runner {key}", *data["stack"]])
@@ -247,6 +253,8 @@ def record(task, title, message, exc=None, *, critical=False, tb=None):
                       else "执行失败，写入和清理状态见错误详情，未说明的部分未知")
         if feature:
             report["drl_feature"] = feature
+        if nc_table:
+            report["drl_nc_table"] = nc_table
         if genesis_log is not None:
             report["genesis_log"] = genesis_log
         if snapshot:
@@ -335,6 +343,47 @@ def detail_summary(report):
     return base + "\n\n【诊断关键摘录】\n" + "\n".join(extras)
 
 
+_PRIVATE_FIELD = re.compile(
+    r"job|料号|工单|用户名|username|password|passwd|密码|口令|密钥|(?:access[_-]|refresh[_-])?token|api[ _-]?key",
+    re.I,
+)
+_PRIVATE_ARG = re.compile(
+    rf"""(?<![a-z0-9_])(?:\\?["'“‘])?(?:{_PRIVATE_FIELD.pattern})(?:\\?["'”’])?"""
+    r"(?:[ \t]*[:=：][ \t]*|[ \t]+)",
+    re.I,
+)
+_QUOTE_PAIRS = {'"': '"', "'": "'", "“": "”", "‘": "’"}
+
+
+def _mask_arguments(text):
+    """按参数边界遮盖整个值。引号内允许空格、标点和转义，未闭合时保留遮盖到行末。"""
+    pieces = []
+    start = 0
+    while match := _PRIVATE_ARG.search(text, start):
+        pieces.extend((text[start:match.start()], "[隐藏]"))
+        pos = match.end()
+        quote = ""
+        while pos < len(text) and text[pos] not in "\r\n":
+            char = text[pos]
+            if quote and text.startswith(quote, pos):
+                pos += len(quote)
+                quote = ""
+                continue
+            if not quote:
+                if char.isspace() or char in ",;，；。":
+                    break
+                if text.startswith(r'\"', pos):
+                    quote = r'\"'
+                    pos += 2
+                    continue
+                quote = _QUOTE_PAIRS.get(char, "")
+            if char == "\\" and pos + 1 < len(text) and text[pos + 1] not in "\r\n":
+                pos += 1
+            pos += 1
+        start = pos
+    return "".join((*pieces, text[start:])) if pieces else text
+
+
 def _redacted(report):
     secrets = [os.environ.get("USERNAME"), report.get("context", {}).get("job")]
     secrets.extend(c.get("parameters", {}).get("job") for c in report.get("calls", []))
@@ -342,11 +391,13 @@ def _redacted(report):
 
     def clean(value):
         if isinstance(value, dict):
-            return {k: clean(v) for k, v in value.items() if k not in ("job", "gateway_path")}
+            return {k: "[隐藏]" if isinstance(k, str) and _PRIVATE_FIELD.fullmatch(k) else clean(v)
+                    for k, v in value.items() if k not in ("job", "gateway_path")}
         if isinstance(value, list):
             return [clean(v) for v in value]
         if not isinstance(value, str):
             return value
+        value = _mask_arguments(value)
         value = re.sub(
             r"(?i)(?:[a-z]:[\\/]|\\\\|//|/Users/|/home/|/tmp/|/var/|/opt/)[^\r\n，；。\"']*",
             "[路径]", value,
@@ -354,8 +405,6 @@ def _redacted(report):
         for name in names:
             pattern = re.escape(name) if len(name) >= 3 else rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])"
             value = re.sub(pattern, "[隐藏]", value, flags=re.I)
-        value = re.sub(r"(?i)(?:job|料号|工单|用户名|password|token|密码|api[_-]?key)['\"]?\s*[:=：]?\s*"
-                       r"['\"]?[a-z0-9._@+-]+", "[隐藏]", value)
         return value
 
     return clean(report)
@@ -372,7 +421,11 @@ def export_report(report, path):
         "操作记录.json": json.dumps(operations, ensure_ascii=False, indent=2),
         "异常堆栈.txt": "\n".join(safe["stack"]) or "未捕获异常堆栈",
         "Genesis通信.log": "\n".join(safe["commands"]) or "未获取到本次请求的命令记录",
-        "应用日志.log": "\n".join([*safe["events"], *safe.get("drl_feature", [])]),
+        "应用日志.log": "\n".join([
+            *safe["events"],
+            *safe.get("drl_feature", []),
+            *safe.get("drl_nc_table", []),
+        ]),
         "Genesis原生日志.log": _format_genesis_log(safe.get("genesis_log")),
         "现场快照.json": json.dumps(snapshot, ensure_ascii=False, indent=2),
     }

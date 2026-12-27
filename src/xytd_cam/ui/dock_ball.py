@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from ctypes import wintypes
 from typing import Optional
 
-from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, pyqtSignal
+from PyQt5 import sip
+from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QRegion
 from PyQt5.QtWidgets import QAction, QApplication, QMenu, QWidget
 
@@ -16,6 +18,23 @@ BALL_DIAMETER = 52
 IDLE_OPACITY = 0.75
 HOVER_OPACITY = 1.0
 DRAG_THRESHOLD_PX = 5
+_WM_DPICHANGED = 0x02E0
+
+
+def clamp_dock_position(x: int, y: int, width: int, height: int, screen, *, margin: int = 0) -> QPoint:
+    """按 Qt 分别换算位置与尺寸的方式，避免缩放后右沿或底沿多一个物理像素。"""
+    area = screen.availableGeometry()
+    scale = float(screen.devicePixelRatio())
+
+    def bound(value, origin, span, size):
+        last = span - size - margin
+        # 1600 / 1.5 → 1067，且即便总长度是整数，位置、尺寸也可能各向上取整半像素。
+        if not margin and (not (span * scale).is_integer()
+                           or int(last * scale + 0.5) + int(size * scale + 0.5) > int(span * scale)):
+            last -= 1
+        return max(origin + margin, min(int(value), origin + last))
+
+    return QPoint(bound(x, area.x(), area.width(), width), bound(y, area.y(), area.height(), height))
 
 
 class _FloatingBallWidget(QWidget):
@@ -27,6 +46,13 @@ class _FloatingBallWidget(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._display_window = self._display_screen = None
+        self._last_dpr = None
+        self._dpi_pending = False
+        self._display_timer = QTimer(self)
+        self._display_timer.setSingleShot(True)
+        self._display_timer.setInterval(80)
+        self._display_timer.timeout.connect(self._sync_display)
         self.setObjectName("dockFloatingBall")
         self.setWindowTitle(f"{BRAND_SHORT} 悬浮球")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
@@ -45,6 +71,73 @@ class _FloatingBallWidget(QWidget):
         self._opacity_anim: Optional[QPropertyAnimation] = None
         self._logo_pixmap = load_logo_pixmap(28)
         self._update_tooltip()
+
+    @pyqtSlot()
+    def _schedule_display(self) -> None:
+        if self.isVisible():
+            self._display_timer.start()
+
+    def nativeEvent(self, event_type, message):
+        if event_type == b"windows_generic_MSG" and wintypes.MSG.from_address(int(message)).message == _WM_DPICHANGED:
+            self._dpi_pending = True
+            self._schedule_display()
+        return super().nativeEvent(event_type, message)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._schedule_display()
+
+    def _bind_screen(self):
+        window = self.windowHandle()
+        if window is None:
+            return None
+        if window is not self._display_window:
+            if self._display_window is not None and not sip.isdeleted(self._display_window):
+                self._display_window.screenChanged.disconnect(self._schedule_display)
+            self._display_window = window
+            window.screenChanged.connect(self._schedule_display)
+        screen = window.screen()
+        if screen is not self._display_screen:
+            old = self._display_screen
+            if old is not None and not sip.isdeleted(old):
+                old.logicalDotsPerInchChanged.disconnect(self._schedule_display)
+                old.availableGeometryChanged.disconnect(self._schedule_display)
+            self._display_screen = screen
+            if screen is not None:
+                screen.logicalDotsPerInchChanged.connect(self._schedule_display)
+                screen.availableGeometryChanged.connect(self._schedule_display)
+        return screen
+
+    def _clamp_to_screen(self, screen) -> None:
+        geo = screen.availableGeometry()
+        if not geo.isValid():
+            return
+        target = clamp_dock_position(self.x(), self.y(), self.width(), self.height(), screen)
+        if self.pos() != target:
+            self.move(target)
+
+    def _sync_display(self) -> None:
+        if not self.isVisible() or self._pressing or self._dragging:
+            return
+        screen = self._bind_screen()
+        if screen is None:
+            return
+        self._clamp_to_screen(screen)
+        dpr = screen.devicePixelRatio()
+        if not self._dpi_pending and dpr == self._last_dpr:
+            return
+        rebuild = self._dpi_pending or self._last_dpr is not None
+        self._dpi_pending = False
+        # Qt 5 保留同一逻辑尺寸的后备缓冲和相同的遮罩。换倍率时先让缓冲
+        # 重建，再重新下发原生圆形区域，避免等到悬停才刷新或留下方角。
+        if rebuild:
+            self.setFixedSize(BALL_DIAMETER, BALL_DIAMETER - 1)
+            self.repaint()
+            self.setFixedSize(BALL_DIAMETER, BALL_DIAMETER)
+        self._last_dpr = dpr
+        self.clearMask()
+        self.setMask(QRegion(self.rect(), QRegion.Ellipse))
+        self.repaint()
 
     def set_status(self, connected: bool, status_text: str) -> None:
         self._connected = bool(connected)
@@ -94,6 +187,7 @@ class _FloatingBallWidget(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event) -> None:
+        self._display_timer.stop()
         self._hovered = False
         self._pressing = False
         self._dragging = False
@@ -136,15 +230,12 @@ class _FloatingBallWidget(QWidget):
             self._press_global = None
             self._drag_offset = None
             self.setCursor(QCursor(Qt.PointingHandCursor))
+            self._schedule_display()
             if was_dragging:
-                screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+                screen = QApplication.screenAt(self.frameGeometry().center()) or self.screen() or QApplication.primaryScreen()
                 screen_name = ""
                 if screen is not None:
-                    geo = screen.availableGeometry()
-                    cx = max(geo.x(), min(self.x(), geo.x() + max(0, geo.width() - self.width())))
-                    cy = max(geo.y(), min(self.y(), geo.y() + max(0, geo.height() - self.height())))
-                    if cx != self.x() or cy != self.y():
-                        self.move(cx, cy)
+                    self._clamp_to_screen(screen)
                     if hasattr(screen, "name") and screen.name():
                         screen_name = screen.name().strip()
                 self.position_changed.emit(self.pos(), screen_name)

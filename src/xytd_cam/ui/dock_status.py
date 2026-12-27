@@ -15,7 +15,7 @@ from xytd_cam.core.diagnostics import record
 from xytd_cam.core.step_naming import SerialPrefsWriter
 from .contracts import DockLaunchResult, GenesisConnectionStatus
 from .diagnostic_actions import new_task
-from .dock_ball import BALL_DIAMETER
+from .dock_ball import BALL_DIAMETER, clamp_dock_position
 from .dock_controls import _StatusDot
 from .tokens import COLORS, RADII
 from .window_utils import bring_to_front, set_window_topmost
@@ -149,15 +149,25 @@ class _DockStatus:
 
     def _on_launch_finished(self, result: DockLaunchResult, task=None):
         self._sync_tool_button_state(result.tool_id)
+        overlap = False
+        if self.isVisible():
+            window = self._open_windows.get(result.tool_id) if result.ok else self._get_live_skeleton(result.tool_id)
+            if window is not None:
+                overlap = self.frameGeometry().intersects(getattr(window, "dialog", window).frameGeometry())
         if result.ok:
             self._mark_rpc_connected()
-            self._show_feedback(result.message or "执行完成", is_error=False, auto_hide_ms=3000)
+            message = result.message or "执行完成"
+            if overlap:
+                message += "，可将工作台收起为悬浮球以查看完整窗口"
+            self._show_feedback(message, is_error=False, auto_hide_ms=3000)
             return None
         message = result.message or "启动失败"
         task = task or new_task(self, self._tools_by_id.get(result.tool_id))
         report = record(task, "工具启动或执行失败", message, task.get("exc") or sys.exc_info()[1])
         if report:
             message += "\n" + (f"故障编号 {report['id']}" if report["saved"] else "故障记录未保存")
+        if overlap:
+            message = "可将工作台收起为悬浮球以查看完整窗口。\n" + message
         self._show_feedback(message, is_error=True)
         return report
 
@@ -292,12 +302,7 @@ class _DockStatus:
 
     @staticmethod
     def _clamp_pos_to_screen(x: int, y: int, width: int, height: int, screen, *, margin: int = 0) -> QPoint:
-        geo = screen.availableGeometry()
-        min_x = geo.x() + margin
-        min_y = geo.y() + margin
-        max_x = max(min_x, geo.x() + geo.width() - width - margin)
-        max_y = max(min_y, geo.y() + geo.height() - height - margin)
-        return QPoint(max(min_x, min(int(x), max_x)), max(min_y, min(int(y), max_y)))
+        return clamp_dock_position(x, y, width, height, screen, margin=margin)
 
     def _default_expanded_pos(self, screen, width: int, height: int) -> QPoint:
         geo = screen.availableGeometry()

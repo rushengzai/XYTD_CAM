@@ -77,6 +77,7 @@ class AlignFrameTests(AlignFrameFixture):
         left = check_line("-0.1", "0.1")
         right = check_line("249.9", "250.1")
         finish = [call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all")]
+        verify_write = [call.com("get_work_layer"), call.com("get_affect_layer"), call.com("get_units")]
         self.assertEqual(self.calls.mock_calls[:-10], [
             call.info("-t matrix -e board/matrix -d ROW -p name+context+layer_type+side", units="mm"),
             call.list_steps("board"),
@@ -98,10 +99,10 @@ class AlignFrameTests(AlignFrameFixture):
             call.com("sel_clear_feat"), call.com("filter_reset", filter_name="popup"),
             call.com("filter_area_strt"), call.com("filter_area_xy", x="-630", y="175"),
             call.com("filter_area_xy", x="1015", y="914"), select_area, call.com("get_select_count"),
-            call.com("sel_move", dx=0, dy="360"), *finish,
-            features, *only_mk, *left, call.com("sel_delete"),
+            *verify_write, call.com("sel_move", dx=0, dy="360"), *finish,
+            features, *only_mk, *left, *verify_write, call.com("sel_delete"), *verify_write,
             call.com("add_line", attributes="no", xs="0", ys="0", xe="0", ye="710", symbol="r50.8", polarity="positive"),
-            *right, call.com("sel_delete"),
+            *right, *verify_write, call.com("sel_delete"), *verify_write,
             call.com("add_line", attributes="no", xs="250", ys="710", xe="250", ye="0", symbol="r2", polarity="negative"),
             call.com("sel_clear_feat"), call.com("affected_layer", affected="no", mode="all"),
         ])
@@ -246,6 +247,79 @@ class AlignFrameTests(AlignFrameFixture):
         self.assertIn("已调整 1 条竖框线", result.message)
         self.assert_cleanup()
 
+    def test_unconfirmed_page_after_open_stops_before_changing_units_or_layers(self):
+        self.client.get_active_context.side_effect = RuntimeError("读不到活动页")
+        with self.assertLogs("xytd_cam.modules.align_frame", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("读不到活动页", result.message)
+        self.client.get_active_context.assert_called_once_with(live=True)
+        self.assertEqual([item.args[0] for item in self.calls.com.call_args_list], ["open_entity"])
+
+    def test_unreadable_snapshot_never_clears_existing_layers(self):
+        self.calls.com.side_effect = lambda command, **params: (
+            ("1", "cannot read display") if command == "get_disp_layers" else self._com(command, **params)
+        )
+        with self.assertLogs("xytd_cam.modules.align_frame", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("cannot read display", result.message)
+        self.assertEqual(self.units, "inch")
+        self.assertEqual(self.write_layers, [])
+        self.assertEqual((self.work_layer, self.affected_layers), self.original_editor_state)
+        self.assertNotIn("clear_layers", [item.args[0] for item in self.calls.com.call_args_list])
+
+    def test_drift_in_editor_state_after_selection_prevents_move(self):
+        for attribute, value, message in (
+            ("work_layer", "gtl", "工作层"), ("affected_layers", ("gtl", "mk", "document", "extra"), "影响层"),
+            ("units", "inch", "mm"),
+        ):
+            with self.subTest(attribute=attribute):
+                def drift(command, **params):
+                    response = self._com(command, **params)
+                    if command == "get_select_count" and len(self.affected_layers) > 1:
+                        setattr(self, attribute, value)
+                    return response
+                self.calls.com.side_effect = drift
+                with self.assertLogs("xytd_cam.modules.align_frame", "ERROR"):
+                    result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn(message, result.message)
+                self.assertEqual(self.write_layers, [])
+                self.assert_cleanup()
+
+    def test_switch_job_after_delete_keeps_partial_write_and_does_not_redraw_elsewhere(self):
+        def switch(command, **params):
+            response = self._com(command, **params)
+            if command == "sel_delete":
+                self.client.get_active_context.return_value = ("other", "pnl")
+            return response
+        self.calls.com.side_effect = switch
+        with self.assertLogs("xytd_cam.modules.align_frame", "ERROR"):
+            result = self.service.run(self.request)
+        self.assertEqual((result.ok, result.delta_y, result.stretched_lines), (False, 360, 0))
+        self.assertEqual([command for command, *_ in self.write_layers], ["sel_move", "sel_delete"])
+        self.assertIn("旧竖线已删除，重绘未确认", result.message)
+        self.assertIn("other/pnl", result.message)
+        self.assertIn("收尾失败", result.message)
+        self.assertNotIn(call("units", type="inch"), self.calls.com.call_args_list)
+
+    def test_failed_move_reply_and_unit_restore_are_both_reported(self):
+        def fail(command, **params):
+            if command == "sel_move":
+                return "9", "move reply failed"
+            if command == "units" and params["type"] == "inch":
+                return "9", "unit restore failed"
+            return self._com(command, **params)
+        self.calls.com.side_effect = fail
+        with self.assertLogs(level="ERROR"):
+            result = self.service.run(self.request)
+        self.assertEqual((result.ok, result.delta_y, result.stretched_lines), (False, 0, 0))
+        self.assertIn("sel_move 写入结果未确认", result.message)
+        self.assertIn("move reply failed", result.message)
+        self.assertIn("unit restore failed", result.message)
+        self.assertNotIn(call("sel_delete"), self.calls.com.call_args_list)
+
 
 class AlignFrameTextFormatTests(unittest.TestCase):
     def test_reads_indexed_and_unindexed_text_and_both_orientation_formats(self):
@@ -355,3 +429,37 @@ class AlignFrameTextTests(_AlignFrameTextCases, AlignFrameFixture):
 
     def command_names(self):
         return [item.args[0] for item in self.calls.com.call_args_list]
+
+    def test_switch_during_spec_selection_stops_text_only_update(self):
+        self.profile = limits("gPROF_LIMITS", 0, 0, 250, 350)
+
+        def switch(command, **params):
+            response = self._com(command, **params)
+            if command == "get_select_count" and self.work_layer == "t":
+                self.client.get_active_context.return_value = ("board", "other")
+            return response
+
+        self.calls.com.side_effect = switch
+        with self.assertLogs(level="ERROR"):
+            result = self.service.run(self.request)
+        self.assertFalse(result.ok)
+        self.assertIn("board/other", result.message)
+        self.assertIn("t 层更新规格文字已完成 0 条", result.message)
+        self.assertEqual(self.write_layers, [])
+
+    def test_switch_after_break_prevents_conversion_and_reports_partial_write(self):
+        self.profile = limits("gPROF_LIMITS", 0, 0, 250, 350)
+
+        def switch(command, **params):
+            response = self._com(command, **params)
+            if command == "sel_break":
+                self.client.get_active_context.return_value = ("board", "other")
+            return response
+
+        self.calls.com.side_effect = switch
+        with self.assertLogs(level="ERROR"):
+            result = self.service.run(replace(self.request, update_spec_text=False))
+        self.assertFalse(result.ok)
+        self.assertIn("文字已打散，转焊盘未确认", result.message)
+        self.assertIn("board/other", result.message)
+        self.assertEqual([command for command, *_ in self.write_layers], ["sel_break"])

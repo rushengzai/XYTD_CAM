@@ -23,7 +23,7 @@ from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
 from xytd_cam.core.genesis_client import (
-    ENCODING, ExportService, GenesisClient, GenesisCommunicationError, Info,
+    ENCODING, ExportService, GenesisClient, Info,
 )
 from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config,
@@ -38,6 +38,7 @@ from xytd_cam.modules.output_drl_checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column,
     _resolve_drill_steps, _source_step, _sr_children,
 )
+from xytd_cam.modules.output_drl_temp import _DISCONNECT, _ExportCleanup, _normalize_canned_text_pads
 
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,6 @@ _DEFAULT_MACHINE = "lt_excellon"
 DRILL_SCALE_DECIMALS = 5
 # 兼容旧调用方的默认角色名，实际清孔对象由工单关系决定。
 DEDUP_STEPS = ("edit", "pnl")
-_DISCONNECT = (GenesisCommunicationError, OSError, EOFError)
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
@@ -68,26 +68,6 @@ def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], cur
                       dedup: bool, notes: List[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
     """只读遍历一次有效引用关系，分别返回可写目标和由内到外的同步顺序。"""
     return _resolve_drill_steps(client, job, steps, current, dedup, notes, load_step_naming_config)
-
-
-class _ExportCleanup:
-    """一次导出共用断连状态。未发出的恢复命令也要逐项告知操作者。"""
-
-    def __init__(self, client: GenesisClient, errors: List[str]):
-        self.client = client
-        self.errors = errors
-        self.disconnected = False
-
-    def attempt(self, label, action, *args, **kwargs) -> None:
-        if self.disconnected or self.client.communication_failed:
-            self.errors.append(f"{label}（通信中断，未执行）")
-            return
-        try:
-            action(*args, **kwargs)
-        except Exception as exc:
-            self.disconnected = isinstance(exc, _DISCONNECT) or self.client.communication_failed
-            self.errors.append(f"{label}：{exc}")
-            logger.error("钻带收尾失败，%s：%s", label, exc)
 
 
 class OutputDrlService(ExportService):
@@ -170,7 +150,8 @@ class OutputDrlService(ExportService):
         if current != [part.casefold() for part in (job, step, temp, temp)]:
             raise RuntimeError(f"当前 NC 工单、Step、层或 Set 与 {job}/{step}/{temp} 不符。")
 
-    def _read_repeat(self, job: str, step: str, layer: str) -> DrillRepeat:
+    def _read_repeat(self, job: str, step: str, layer: str,
+                     normalized_canned_text: Tuple[str, ...] = ()) -> DrillRepeat:
         query = f"-t step -e {job}/{step} -d SR"
         mm, inch = (self._client.do_info(query, units=u) for u in ("mm", "inch"))
         children = _sr_children(mm, step)
@@ -180,7 +161,8 @@ class OutputDrlService(ExportService):
         child = f"-t layer -e {job}/{children[0]}/{layer} -d FEATURES -o break_sr"
         local = f"-t layer -e {job}/{step}/{layer} -d FEATURES"
         return DrillRepeat(mm, inch, *(self._client.do_info_text(q, units=u)
-                                      for q in (child, local) for u in ("mm", "inch")))
+                                      for q in (child, local) for u in ("mm", "inch")),
+                           normalized_canned_text=normalized_canned_text)
 
     def _nc_table(self, path: Path) -> str:
         # 仅在本批独占目录中新建报告，禁止读回上次或其他层的遗留数据。
@@ -197,8 +179,17 @@ class OutputDrlService(ExportService):
         except OSError as exc:
             raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
 
+    def _normalize_canned_text_pads(
+        self, job: str, step: str, layer: str, temp: str, features: str,
+        cleanup: _ExportCleanup, notes: List[str],
+    ) -> Tuple[str, Tuple[str, ...]]:
+        return _normalize_canned_text_pads(
+            self._client, self._set_units, job, step, layer, temp, features, cleanup, notes,
+        )
+
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
-                      original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str]) -> Optional[_DrillEvidence]:
+                      original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str],
+                      notes: List[str]) -> Optional[_DrillEvidence]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
         _check_layers(step, request.layers, self._client.list_layers(job, strict_types=True), layer_types)
@@ -213,10 +204,14 @@ class OutputDrlService(ExportService):
             self._client.checked_com("flatten_layer", target_layer=temp, source_layer=layer)
             self._work_layer(temp)
             note_stage("read_features", current_layer=layer)
+            normalized_symbols: Tuple[str, ...] = ()
             if self._deployment is None:
                 try:
                     query = f"-t layer -e {job}/{step}/{temp}"
                     features = self._client.do_info_text(query + " -d FEATURES", units="mm")
+                    features, normalized_symbols = self._normalize_canned_text_pads(
+                        job, step, layer, temp, features, cleanup, notes,
+                    )
                     inch_features, source_tools, font = None, "", b""
                     if request.machine.strip() == _DEFAULT_MACHINE:
                         inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
@@ -262,7 +257,10 @@ class OutputDrlService(ExportService):
                 self._confirm_nc(job, step, temp)
                 table = self._nc_table(path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
                 self._confirm_nc(job, step, temp)
-                return _DrillEvidence(job, features, table, inch_features, source_tools, font)
+                return _DrillEvidence(
+                    job, features, table, inch_features, source_tools, font,
+                    normalized_canned_text=normalized_symbols,
+                )
             # 隔离站有固定实录命令序列，沿用同版 LT 整件摘要核对。
             return None
         except _DISCONNECT:
@@ -280,7 +278,7 @@ class OutputDrlService(ExportService):
 
     def _export_layers(self, job: str, step: str, directory: Path, filenames: Tuple[str, ...],
                        request: OutputDrlRequest, errors: List[str], layer_types: Dict[str, str],
-                       registration: Optional[DrillRegistration]) -> Dict[Path, bytes]:
+                       registration: Optional[DrillRegistration], notes: List[str]) -> Dict[Path, bytes]:
         client = self._client
         digests = {}
         original_units = client.checked_com("get_units").strip().lower()
@@ -297,12 +295,17 @@ class OutputDrlService(ExportService):
                     # 从属同步可能改变导出 Step 的 Profile。每层展平前确认仍是本批注册边界。
                     if registration is not None and self._registration(job, step, request) != registration:
                         raise RuntimeError("清重孔或同步后 Profile 边界已变化，请刷新工单。")
-                    evidence = self._export_layer(job, step, layer, path, request, original_work, cleanup, layer_types)
+                    evidence = self._export_layer(
+                        job, step, layer, path, request, original_work, cleanup, layer_types, notes,
+                    )
                     if errors:
                         break
                     _check_manifest(directory, filenames[:index + 1])
-                    digests[path] = _validate_drl(path, registration, layer + "_", evidence,
-                                                  lambda: self._read_repeat(job, step, layer))
+                    normalized = evidence.normalized_canned_text if evidence is not None else ()
+                    digests[path] = _validate_drl(
+                        path, registration, layer + "_", evidence,
+                        lambda norm=normalized: self._read_repeat(job, step, layer, norm),
+                    )
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{exc}") from exc
         except _DISCONNECT:
@@ -414,7 +417,7 @@ class OutputDrlService(ExportService):
                 client.open_step(job, step)
                 note_stage("export_layers")
                 digests = self._export_layers(job, step, export_dir, filenames, request, errors, layer_types,
-                                              registration)
+                                              registration, dedup_notes)
             # command_scope 退出时才报告 VON 恢复结果。收尾不完整时绝不发布。
             if not errors:
                 note_stage("deliver")

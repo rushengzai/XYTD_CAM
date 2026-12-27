@@ -13,6 +13,7 @@ from .origin_common import (
 from .origin_translation import (LayerSnapshot, _profile_matches, _records, _TOL, profile_edges,
                                  revision, verify_translation)
 from .origin_contours import bottom_left, distinct, outer_profile, read_edges, segments
+from .origin_profile_temp import profile_route
 
 from .origin_move import (
     _at_origin, _closed_frame, _ERRORS, logger, _matches_frame, _number, _offset, _OriginMove, _same,
@@ -62,6 +63,7 @@ class OriginGeometryService(_OriginMove):
 
     def _dispatch(self, r, mode):
         self.notes.clear()
+        self.profile_write = ""
         if r.action != "prepare_origin" and r.completed:
             # 单步完成状态只供展示，再次检查必须以当前图形和 Profile 为准。
             r = replace(r, completed=())
@@ -83,7 +85,7 @@ class OriginGeometryService(_OriginMove):
                 if active_step.casefold() != r.step.casefold():
                     self.client.open_step(r.job, r.step)
                 self._active()
-                with self.client.working_units("mm", self.notes):
+                with self.client.working_units("mm", self.notes, guard=self._active):
                     plan = self._plan(r, ctx)
                     result = plan.result
                     if mode == "locate":
@@ -255,12 +257,11 @@ class OriginGeometryService(_OriginMove):
         return self.client.do_info_text(f"-t layer -e {self.base}/{layer} -d FEATURES{option}", units="mm")
 
     @contextmanager
-    def _temporary(self, job, kind, create=True):
+    def _temporary(self, job, kind):
         self._active()
         layer = temporary_name(self.client, job, kind)
-        if create:
-            self.client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
-                                    polarity="positive", type="signal")
+        self.client.checked_com("create_layer", ins_layer="", layer=layer, context="misc",
+                                polarity="positive", type="signal")
         try:
             yield layer
         finally:
@@ -278,9 +279,8 @@ class OriginGeometryService(_OriginMove):
             return ()
         if not math.isfinite(length) or length < 0:
             raise ValueError("无法确认已有 Profile")
-        with self._temporary(job, "pr", False) as layer:
-            self.client.checked_com("profile_to_rout", layer=layer, width=1)
-            return profile_edges(self._features(layer))
+        with profile_route(self.client, job, self.base.split("/", 1)[1]) as (_, edges):
+            return edges
 
     def _draw(self, layer, edges):
         self._active()
@@ -311,7 +311,9 @@ class OriginGeometryService(_OriginMove):
             if int(self.client.checked_com("get_select_count")) != len(layer_edges):
                 raise RuntimeError("Profile 选中数量不一致")
             self._active()
+            self.profile_write = "pending"
             self.client.checked_com("sel_create_profile")
+            self.profile_write = "accepted"
         actual = self._profile(job)
         stage = f"{self.base} Profile 写后复核"
         if not (_profile_matches(actual, edges, stage, logger, final_frame=building or moving)
@@ -331,9 +333,9 @@ class OriginGeometryService(_OriginMove):
 
     def _replace_profile(self, job, old, new, source):
         if old:
-            with self._temporary(job, "bk", False) as backup:
-                self.client.checked_com("profile_to_rout", layer=backup, width=1)
-                if not _profile_matches(profile_edges(self._features(backup)), old):
+            step = self.base.split("/", 1)[1]
+            with profile_route(self.client, job, step, kind="bk", keep=self.keep) as (backup, edges):
+                if not _profile_matches(edges, old):
                     raise RuntimeError("Profile 备份核对失败，未改写")
                 self._replace_with_backup(job, old, new, backup, source)
         else:
@@ -347,6 +349,8 @@ class OriginGeometryService(_OriginMove):
                 if not _profile_matches(self._profile(job), old):
                     if not old:
                         raise RuntimeError("新建前无 Profile，请人工检查新建结果")
+                    if self.profile_write == "pending":
+                        raise RuntimeError("建框回执未确认，Profile 已变化，不自动再次写入")
                     self._apply_profile_layer(job, backup, old)
             except _ERRORS as failure:
                 recovery = ""

@@ -323,11 +323,21 @@ def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:
         elif name == "editor_page_close":
             if group_id >= 0:
                 closed_pair = open_groups.pop(group_id, None)
-                if pending_opened is None and closed_pair is not None and last_active == closed_pair:
-                    if open_groups:
-                        last_active = next(reversed(open_groups.values()))
-                    else:
-                        last_active = None
+                if pending_opened is not None:
+                    # 重开已有页后可能尚未 set_group 就关页。发起 open_entity 的组号不能用作目标。
+                    pending_key = tuple(part.casefold() for part in pending_opened)
+                    if closed_pair and tuple(part.casefold() for part in closed_pair) == pending_key:
+                        if last_active == pending_opened:
+                            last_active = closed_pair
+                        pending_opened = None
+                    elif closed_pair is None:
+                        # 未知组可能属于待绑定页，也可能无关。保留已知组，不猜测回到了哪一页。
+                        if last_active == pending_opened:
+                            last_active = next((pair for pair in open_groups.values()
+                                                if tuple(p.casefold() for p in pair) == pending_key), None)
+                        pending_opened = None
+                if closed_pair is not None and last_active == closed_pair:
+                    last_active = pending_opened or next(reversed(open_groups.values()), None)
         elif name == "close_job":
             job = params.get("job", "")
             if job:

@@ -16,6 +16,7 @@ from .contracts import DockLaunchResult, DockToolItem
 from .dialog_layout import _ElidedStatusLabel
 from .dialog_prompts import StatusBanner
 from .liquid_theme import get_theme_manager
+from .line_check_placement import place_line_dialog, place_tool_dialog
 from .tokens import COLORS, RADII, SPACING, module_version
 from .window_utils import apply_win10_window_chrome, bring_to_front
 
@@ -25,6 +26,7 @@ _DIRECT_EXEC_TOOLS = frozenset({
     "select_pad",
     "delete_plus_layers",
 })
+_LINE_TOOLS = ("line_check", "analyze_width_spacing")
 
 
 class _SkeletonBar(QWidget):
@@ -337,21 +339,34 @@ def attach_modeless_cleanup(dock: Any, tool_id: str, win: Any, dlg: Any) -> None
         dlg.window_closed.connect(bridge.on_window_closed)
 
 
-def align_dialog_to_skeleton(dlg: Any, skeleton: Optional[_ToolLoadingSkeletonDialog]) -> None:
+def align_dialog_to_skeleton(dlg: Any, skeleton: Optional[_ToolLoadingSkeletonDialog], dock=None) -> None:
     """若骨架窗体仍可见，将真实工具窗体左上角对齐到骨架位置并按可用屏幕钳位。"""
     if skeleton is None:
+        # 封边等直接加载的工具也可能返回业务窗体。
+        if dock is not None and isinstance(dlg, BaseToolDialog):
+            screen = dock._target_screen()
+            if screen is not None:
+                place_tool_dialog(dlg, dock, screen, dlg.pos())
         return
     try:
         if not skeleton.isVisible():
             return
         target = QPoint(skeleton.pos())
+        if dock is not None and isinstance(dlg, QWidget):
+            screen = QApplication.screenAt(skeleton.frameGeometry().center()) or dock._target_screen()
+            if screen is not None:
+                place = place_line_dialog if skeleton.tool_id in _LINE_TOOLS else place_tool_dialog
+                place(dlg, dock, screen, target)
+                return
     except RuntimeError:
         return
     screen = QApplication.screenAt(target) or QApplication.primaryScreen()
     if screen is not None:
         geo = screen.availableGeometry()
-        w = max(1, dlg.width())
-        h = max(1, dlg.height())
+        # 原生标题栏和边框也须位于工作区内，避免按钮落入任务栏。
+        frame = dlg.frameGeometry() if isinstance(dlg, QWidget) else dlg
+        w = max(1, frame.width())
+        h = max(1, frame.height())
         max_x = max(geo.x(), geo.x() + geo.width() - w)
         max_y = max(geo.y(), geo.y() + geo.height() - h)
         target = QPoint(max(geo.x(), min(target.x(), max_x)), max(geo.y(), min(target.y(), max_y)))
@@ -395,6 +410,10 @@ class _DockSkeletonMixin:
         skeleton.skeleton_cancelled.connect(self._on_skeleton_cancelled)
         self._skeleton_windows[tool.tool_id] = skeleton
         skeleton.open_modeless()
+        if self.isVisible():
+            screen = self._target_screen()
+            if screen is not None:
+                place_line_dialog(skeleton, self, screen)
         return skeleton
 
     def _activate_existing_skeleton(self, tool: DockToolItem) -> bool:

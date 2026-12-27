@@ -106,6 +106,20 @@ class _LineCheckLayout(_LineCheckStateMixin):
             )
         )
 
+    def _set_narrow_spacing(self, narrow: bool) -> None:
+        # 仅在放不下悬浮球时收紧横向留白，保留三项定位的完整按钮文字和最小宽度。
+        self._wide_layout_width = self.minimumSizeHint().width() if narrow else 0
+        self._stats_layout.setSpacing(SPACING.xs if narrow else SPACING.sm)
+        cards = (self.width_card, self.spacing_card, self.annular_card)
+        for widget in (*cards, self.width_card.parentWidget(), self):
+            layout = widget.layout()
+            margins = layout.contentsMargins()
+            side = SPACING.xs if narrow else (SPACING.sm if widget in cards else SPACING.md)
+            layout.setContentsMargins(side, margins.top(), side, margins.bottom())
+            # 从内到外立即更新，避免本帧用旧的 minimumSizeHint 定位。
+            layout.invalidate()
+            layout.activate()
+
     def _build_layer_card(self) -> QFrame:
         card = self._layer_card = LayerSelectCard(
             self,

@@ -31,7 +31,8 @@ from xytd_cam.ui.tokens import APP_VERSION
 
 from .installer_bindings import (
     _BINDING, _BOM, CSH_FILENAME, _decode_bindings, _FIELD, find_bound_script, _matching_bindings,
-    patch_bindings_text, remove_binding_text, _restore_bindings,
+    patch_bindings_text, remove_binding_text, _restore_bindings, _check_upgrade_binding, _check_snapshot,
+    _read_optional, _rollback_file, _restore_previous,
 )
 from .installer_permissions import inherit_destination_acl, verify_install_access
 
@@ -210,19 +211,27 @@ def _workspace(parent: Path):
         scratch.cleanup()
 
 
-def _replace(target: Path, source: Optional[Path], workspace: Path, rollback: ExitStack) -> None:
+def _replace(target: Path, source: Optional[Path], workspace: Path, rollback: ExitStack, snapshot=None) -> None:
+    previous = workspace / (".old-" + target.name)
     if target.exists():
-        previous = workspace / (".old-" + target.name)
         if previous.exists():
             raise RuntimeError(f"重复替换安装目标：{target}")
         target.replace(previous)
-        rollback.callback(previous.replace, target)
+        rollback.callback(_restore_previous, previous, target)
+    watched = snapshot is not None and target in snapshot
+    if watched:
+        # 核对实际移走的原件，涵盖预检后到改名之间最后一次外部写入。
+        _check_snapshot(target, snapshot[target], moved=previous)
     if source is not None:
         # 只发布新件的权限。历史备份保持私有，失败回退时原件连同原 ACL 原样移回。
         backup = target.name in (BACKUP_FILENAME, _CSH_BACKUP)
+        published = source.read_bytes() if watched else None
         with nullcontext() if backup else inherit_destination_acl(source, target):
             source.replace(target)
-            rollback.callback(target.replace, source)
+            if watched:
+                rollback.callback(_rollback_file, target, previous, published)
+            else:
+                rollback.callback(target.replace, source)
 
 
 def _stop_dock(install_dir: Path) -> None:
@@ -281,6 +290,10 @@ class InstallerService:
                 return path
         raise FileNotFoundError("未找到安装载荷 XYTD_CAM_Suite.zip。")
 
+    @staticmethod
+    def saved_step_preset(directory: Path) -> str:
+        return normalize_preset_name(read_install_config(directory).get("step_naming_preset"))
+
     def load_context(self) -> InstallerContext:
         roots = detect_genesis_dirs(self._search_roots)
         install_dir = default_install_dir()
@@ -291,7 +304,7 @@ class InstallerService:
             if bindings.is_file():
                 existing = find_bound_script(_decode_bindings(bindings.read_bytes())[1])
         directory = Path(install_dir)
-        preset = normalize_preset_name(read_install_config(directory).get("step_naming_preset"))
+        preset = self.saved_step_preset(directory)
         return InstallerContext(
             "鑫盈通达 CAM 套件", APP_VERSION, install_dir, genesis_dir, roots,
             existing_f10_script=existing, already_installed=is_verified_upgrade(directory),
@@ -351,18 +364,21 @@ class InstallerService:
             for lock in sorted({sys_dir / ".xytd-install.lock",
                                 install_dir.parent / f".{install_dir.name}.xytd-install.lock"}):
                 scope.enter_context(_lock(lock))
-            for path in (bindings, backup, csh, csh_backup, install_dir / INSTALL_CONFIG_NAME):
+            config_path = install_dir / INSTALL_CONFIG_NAME
+            watched = (bindings, backup, csh, csh_backup, config_path)
+            for path in watched:
                 _check_path(path)
             for name in _SUITE_ITEMS:
                 _check_path(install_dir / name, directory=name == "_internal")
             _check_path(install_dir, directory=True)
+            snapshot = {path: _read_optional(path) for path in watched}
             config = read_install_config(install_dir)
             configured = config.get("genesis_dir")
             if isinstance(configured, str) and configured and Path(configured).resolve() != root:
                 raise ValueError("该安装目录已关联其他 Genesis 目录，请先卸载对应安装。")
             owned = (install_dir / _DOCK_EXE).is_file() or bool(configured and config.get("version"))
             script = build_dock_csh_content(install_dir).encode("ascii")
-            old_script = csh.read_bytes() if csh.is_file() else None
+            old_script = snapshot[csh]
             active_dir = _launcher_directory(old_script)
             if not uninstall and active_dir is not None and active_dir != install_dir:
                 raise ValueError(f"该 Genesis 已关联 {active_dir}，请先卸载该目录中的套件。")
@@ -374,12 +390,15 @@ class InstallerService:
                 (install_dir / name).exists() for name in (*_SUITE_ITEMS, INSTALL_CONFIG_NAME)
             ):
                 raise ValueError("安装目录中存在同名文件，请选择其他目录。")
-            old_bindings = bindings.read_bytes() if bindings.is_file() else None
-            original = backup.read_bytes() if backup.is_file() else None
+            old_bindings, original = snapshot[bindings], snapshot[backup]
             message = "卸载完成" if uninstall else "安装完成"
-            prior = None
+            prior = snapshot[csh_backup]
+            if not uninstall and config:
+                if active_dir is None and old_script != prior:
+                    raise ValueError(f"{CSH_FILENAME} 已被修改或移除，升级已停止。请另存现有脚本，"
+                                     "核对并恢复套件或原备份中的启动脚本后重试。")
+                _check_upgrade_binding(old_bindings or b"", original, hotkey)
             if uninstall and not suite_only:
-                prior = csh_backup.read_bytes() if csh_backup.is_file() else None
                 # 旧版跨目录安装可能把上一套生成的脚本和 F10 再备份一次。
                 if _launcher_directory(prior) is not None:
                     prior = None
@@ -414,19 +433,21 @@ class InstallerService:
                 progress(70, "共享套件校验完成")
                 new_config = {
                     "genesis_dir": root.as_posix(), "version": APP_VERSION, "hotkey": hotkey,
-                    "step_naming_preset": normalize_preset_name(step_naming_preset),
+                    "step_naming_preset": normalize_preset_name(step_naming_preset or config.get("step_naming_preset")),
                     INSTALL_INTEGRITY_KEY: compute_install_integrity(staged, APP_VERSION, root.as_posix()),
                 }
                 (staged / INSTALL_CONFIG_NAME).write_text(
                     json.dumps(new_config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                 )
 
+            for path, content in snapshot.items():
+                _check_snapshot(path, content)
             with ExitStack() as rollback:
                 if not uninstall and not install_dir.exists():
                     install_dir.mkdir()
                     rollback.callback(install_dir.rmdir)
                 for name in (*_SUITE_ITEMS, INSTALL_CONFIG_NAME):
-                    _replace(install_dir / name, None if uninstall else staged / name, suite_work, rollback)
+                    _replace(install_dir / name, None if uninstall else staged / name, suite_work, rollback, snapshot)
                 progress(78, "已处理套件配置")
                 if not uninstall and not scripts.exists():
                     scripts.mkdir()
@@ -437,7 +458,7 @@ class InstallerService:
                     if content is not None:
                         source = genesis_work / (path.name + ".new")
                         source.write_bytes(content)
-                    _replace(path, source, genesis_work, rollback)
+                    _replace(path, source, genesis_work, rollback, snapshot)
 
                 if uninstall and not suite_only:
                     if active_dir == install_dir or (old_script is None and csh_backup.is_file()):
@@ -445,15 +466,15 @@ class InstallerService:
                     update(csh_backup, None)
                     update(backup, None)
                 elif not uninstall:
-                    if not csh_backup.exists() and not config and old_script is not None:
+                    if prior is None and not config and old_script is not None:
                         update(csh_backup, old_script)
                     with (genesis_work / (CSH_FILENAME + ".new")).open("w", encoding="ascii", newline="\n") as stream:
                         stream.write(script.decode("ascii"))
                     csh_source = genesis_work / (CSH_FILENAME + ".new")
                     if b"\r" in csh_source.read_bytes():
                         raise ValueError("Genesis 启动脚本必须使用 LF 换行。")
-                    _replace(csh, csh_source, genesis_work, rollback)
-                    if old_bindings is not None and not backup.exists() and not config:
+                    _replace(csh, csh_source, genesis_work, rollback, snapshot)
+                    if old_bindings is not None and original is None and not config:
                         update(backup, old_bindings)
                 progress(85, "已处理 Genesis 启动脚本")
                 if updated != old_bindings:

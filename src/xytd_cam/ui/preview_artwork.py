@@ -322,8 +322,6 @@ class _PreviewStretchEdgeService:
                 selected_box_count=0,
                 layers=layers,
                 steps=("orig", "edit", "set", "pnl"),
-                profile_available=True,
-                profile_source="disk_profile",
                 ready=False,
                 error_message="当前工作层 ct 未选中任何图元，请先框选闭合线段框。",
             )

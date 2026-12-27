@@ -57,4 +57,4 @@
      - 移动后重新读取该层 `FEATURES`（`units="mm"`），若原本已对齐则使用执行前读到的文字。只处理起点在当前 Profile 中线以上、原文相同且起点与原上半区文字按移动量推算的位置各轴相差不超过 0.01 mm 的图元。底边同文保留。2026-12-21 [模拟测试](../tests/test_align_frame.py)已覆盖上下同文及只有底边文字的情况，真实模板仍需验收。
      - 切单层工作、`filter_set(feat_types="text")`，以 `(tx, ty) ± 0.3 mm` 选中并校验 `get_select_count == 1` → 执行 `sel_break`。
      - 切 `filter_set(feat_types="line")`，在紧贴该顶边文字的条带框内（非镜像 `[tx - 2.0, max(tx + 120.0, prof_xmax + 5.0)]`，镜像 `[min(tx - 120.0, prof_xmin - 5.0), tx + 2.0]`，`Y = [ty - 2.0, ty + max(y_size, 4.5) + 3.0]`，`inside_area="yes", intersect_area="no"`）框选打散后的笔画线段，校验 `get_select_count > 0` 后执行 `sel_line2pad`。
-   - **步骤 D（`finally` 现场清理）**。清除临时选区和筛选器，还原之前的工作层、影响层、显示层及长度单位。
+   - **步骤 D（`finally` 现场清理）**。原页确认后清除临时选区和筛选器，还原之前的工作层、影响层、显示层及长度单位。[现场核验](../src/xytd_cam/modules/align_frame_guard.py)在写入前比对活动工单、Step、工作层、影响层和毫米单位。页面变化时停止写入和跨页恢复，若已删旧线或移动模板则核对实际进度后再处理。

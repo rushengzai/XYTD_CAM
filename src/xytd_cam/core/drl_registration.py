@@ -7,15 +7,24 @@ from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Tuple
 
+from .drl_numbers import (
+    _DECIMAL_RE as _DECIMAL_RE,
+    _MIL_DIV as _MIL_DIV,
+    _MIL_HALF as _MIL_HALF,
+    _MIL_UNIT as _MIL_UNIT,
+    _POW10 as _POW10,
+    _SCALE12,
+    _check_mm_mil as _check_mm_mil,
+    _decimal,
+    _decimal_ratio,
+    _mm_matches_mil_scaled as _mm_matches_mil_scaled,
+    _parse_scaled12,
+    _um,
+)
+
 _PER_MM = 400000  # 一个网格单位为 0.0025 µm
 _PER_INCH = 10160000
 _INV_PER_INCH = 1.0 / _PER_INCH
-_SCALE12 = 1_000_000_000_000
-_POW10 = (
-    1, 10, 100, 1000, 10000, 100000, 1000000,
-    10000000, 100000000, 1000000000, 10000000000,
-    100000000000, 1000000000000,
-)
 _MM_TICK_DIV = 2_500_000        # 10**12 / 400_000
 _MM_MUL = (400000, 40000, 4000, 400, 40, 4)
 _IMP_MUL = 1016                 # 10_160_000 / 10_000
@@ -23,75 +32,18 @@ _IMP_DEN = 100_000_000          # 10**8
 _IMP_HALF = 50_000_000
 _IMP_TOL = 50_800_000           # 0.508 * 10**8
 _IMP_UNIQUE = _IMP_DEN - _IMP_TOL  # 49_200_000
-_MIL_DIV = 25_400_000_000       # 25.4 * 10**9
-_MIL_HALF = 12_700_000_000
-_MIL_UNIT = 1_000_000_000       # 0.001 * 10**12
 _LT_UM_FAST_LIMIT = 1_000_000_000_000
-_DECIMAL_RE = re.compile(r"-?(?:[0-9]{1,10}(?:\.[0-9]{1,12})?|\.[0-9]{1,12})")
 _SR_COUNT_RE = re.compile(r"[1-9][0-9]{0,5}")
+_QUOTED_ATTR_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+_ATTR_TOKEN_SEP_RE = re.compile(r"[,;\s]+")
 
 
-def _decimal(value: str, label: str) -> Decimal:
-    if not isinstance(value, str) or not _DECIMAL_RE.fullmatch(value):
-        raise ValueError(f"{label} 数值缺失或格式不明。")
-    return Decimal(value)
-
-
-def _parse_scaled12(value: str, _pow10=_POW10, _scale12=_SCALE12) -> Optional[int]:
-    """将标准十进制字符串解析为精确的 10^-12 定点整数；非标准或科学计数法返回 None。"""
-    if type(value) is not str or not value:
-        return None
-    neg = value[0] == "-"
-    body = value[1:] if neg else value
-    whole, dot, frac = body.partition(".")
-    if dot:
-        fl = len(frac)
-        if not fl or fl > 12 or len(whole) > 10:
-            return None
-        digits = whole + frac
-        if not digits.isascii() or not digits.isdigit():
-            return None
-        scaled = int(digits) * _pow10[12 - fl]
-    else:
-        if not whole or len(whole) > 10 or not whole.isascii() or not whole.isdigit():
-            return None
-        scaled = int(whole) * _scale12
-    return -scaled if neg else scaled
-
-
-def _mm_matches_mil_scaled(mm_scaled: int, mil_scaled: int) -> bool:
-    """精确整数核验 (raw / 25.4).quantize(.001, ROUND_HALF_UP) == mil（raw >= 0）。"""
-    return ((mm_scaled + _MIL_HALF) // _MIL_DIV) * _MIL_UNIT == mil_scaled
-
-
-def _check_mm_mil(mm_txt: str, mil_txt: str, mm_dec: Decimal, label: str, err: str) -> None:
-    mm_s = _parse_scaled12(mm_txt)
-    mil_s = _parse_scaled12(mil_txt)
-    if mm_s is not None and mil_s is not None:
-        if not _mm_matches_mil_scaled(mm_s, mil_s):
-            raise ValueError(err)
-        return
-    mil = _decimal(mil_txt, label)
-    if (mm_dec / Decimal("25.4")).quantize(Decimal(".001"), rounding=ROUND_HALF_UP) != mil:
-        raise ValueError(err)
-
-
-def _decimal_ratio(value: Decimal) -> Optional[Tuple[int, int]]:
-    sign, digits, exp = value.as_tuple()
-    if not isinstance(exp, int) or exp < -12 or exp > 12:
-        return None
-    num = 0
-    for digit in digits:
-        num = num * 10 + digit
-    if sign:
-        num = -num
-    if exp >= 0:
-        return num * _POW10[exp], 1
-    return num, _POW10[-exp]
-
-
-def _um(value: Decimal) -> int:
-    return int(value.to_integral_value(rounding=ROUND_HALF_UP))
+def _feature_attr_tokens(attrs: str) -> set[str]:
+    """仅解析非引号包裹的属性名/键值，避免注释文本误触属性匹配。"""
+    stripped = _QUOTED_ATTR_RE.sub("", attrs)
+    if "'" in stripped or '"' in stripped:
+        return set()
+    return {token.casefold() for token in _ATTR_TOKEN_SEP_RE.split(stripped) if token}
 
 
 def _axis_ticks_decimal(mm: str, inch: str) -> Tuple[int, ...]:
@@ -406,6 +358,7 @@ class DrillRepeat:
     child_inch: str
     local_mm: str
     local_inch: str
+    normalized_canned_text: Tuple[str, ...] = ()
 
     def resolve(self, layer: str, mm: str, inch: str):
         """用直接子板坐标和阵列偏移交叉核对每一行。只接受单条无旋转、无镜像的直线阵列。"""
@@ -448,6 +401,29 @@ class DrillRepeat:
                 result.append((parts[1:3], parts[3:5] + parts[6:]))
             return result
 
+        norm_mm = set(self.normalized_canned_text)
+        norm_in = {
+            "r" + format((_decimal(sym[1:], "图元刀径") / Decimal("25.4")).quantize(
+                Decimal(".001"), rounding=ROUND_HALF_UP
+            ), "f")
+            for sym in norm_mm
+        }
+
+        def meta_matches(flat_meta, src_meta, is_inch: bool) -> bool:
+            if flat_meta == src_meta:
+                return True
+            if not norm_mm or flat_meta[1:] != src_meta[1:] or flat_meta[1] != "P":
+                return False
+            target_sym = "r15.748" if is_inch else "r400"
+            allowed_src = norm_in if is_inch else norm_mm
+            if flat_meta[0] != target_sym or src_meta[0] not in allowed_src:
+                return False
+            _, sep, attrs = " ".join(flat_meta[2:]).partition(";")
+            if not sep:
+                return False
+            tokens = _feature_attr_tokens(attrs)
+            return ".canned_text" in tokens and ".drill=non_plated" in tokens
+
         if not layer.endswith("_"):
             raise ValueError("无法确定 S&R 源图层。")
         source = layer[:-1]
@@ -457,14 +433,20 @@ class DrillRepeat:
         if (not child[0] or any(len(a) != len(b) for a, b in (flat, child, local))
                 or len(flat[0]) != nx * ny * len(child[0]) + len(local[0])):
             raise ValueError("S&R 展开数量与展平层不一致。")
-        for full, own in zip(flat, local):
-            if own and full[-len(own):] != own:
+        for is_inch, (full, own) in enumerate(zip(flat, local)):
+            if own and any(
+                f_xy != o_xy or not meta_matches(f_meta, o_meta, bool(is_inch))
+                for (f_xy, f_meta), (o_xy, o_meta) in zip(full[-len(own):], own)
+            ):
                 raise ValueError("S&R 本层圆孔与展平层不一致。")
         resolved = {}
         for i in range(nx * ny * len(child[0])):
             index, pos = divmod(i, len(child[0]))
             offsets = x0 + (index % nx) * dx, y0 + (index // nx) * dy
-            if any(full[i][1] != part[pos][1] for full, part in zip(flat, child)):
+            if any(
+                not meta_matches(full[i][1], part[pos][1], bool(is_inch))
+                for is_inch, (full, part) in enumerate(zip(flat, child))
+            ):
                 raise ValueError("S&R 圆孔属性或顺序不一致。")
             point = []
             for axis, offset in enumerate(offsets):

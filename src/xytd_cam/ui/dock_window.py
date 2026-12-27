@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from collections import OrderedDict
+from contextlib import suppress
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
@@ -23,6 +24,7 @@ from .contracts import (
 from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
 from .dock_controls import _ToolCardButton
+from .dock_display import DockDisplay
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
 from .dock_status import _DockStatus, _restore_line_check_context
@@ -139,6 +141,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             if previous in self._group_collapsed:
                 self._group_collapsed.setdefault(group, self._group_collapsed.pop(previous))
 
+        self._display_sync = DockDisplay(self)
         self.setWindowTitle(APP_TITLE_DOCK)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
         self.setProperty("canvas", True)
@@ -330,8 +333,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             return
 
         skeleton = self._skeleton_windows.pop(tool_id, None)
+        align_dialog_to_skeleton(dlg, skeleton, self)
         if skeleton is not None:
-            align_dialog_to_skeleton(dlg, skeleton)
             skeleton.finish_and_replace()
 
         self._record_context_error(task, context)
@@ -373,29 +376,56 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         if hasattr(self, "_liquid_controller") and self._liquid_controller.is_animating:
             self._liquid_controller.cancel_and_commit()
 
+    def _blocking_busy_window(self) -> Optional[Tuple[str, Any]]:
+        for tool_id, win in list(self._open_windows.items()):
+            try:
+                dlg = getattr(win, "dialog", win)
+                block_if_busy = getattr(dlg, "_block_if_busy", None)
+                if callable(block_if_busy) and block_if_busy() is True:
+                    return tool_id, dlg
+            except RuntimeError:
+                self._open_windows.pop(tool_id, None)
+        return None
+
     def closeEvent(self, event) -> None:
+        # 任一工具窗忙碌或线检正在恢复上下文时保留工作台，避免截断正在进行的 Genesis 通信或漏卸载结果。
+        busy = self._blocking_busy_window()
+        if busy is not None:
+            tool_id, dlg = busy
+            tool = self._tools_by_id.get(tool_id)
+            tool_name = tool.name if tool is not None else tool_id
+            self._show_feedback(f"「{tool_name}」正在执行中，请稍候完成后再关闭工作台", is_error=False, auto_hide_ms=3500)
+            with suppress(RuntimeError):
+                if dlg.isVisible():
+                    dlg.showNormal()
+                    dlg.raise_()
+                    dlg.activateWindow()
+                    bring_to_front(dlg, keep_on_top=getattr(dlg, "_pinned", False))
+            event.ignore()
+            return
+        loading_line = next((tid for tid in ("line_check", "analyze_width_spacing") if tid in self._loading_tools), None)
+        if loading_line is not None:
+            tool = self._tools_by_id.get(loading_line)
+            tool_name = tool.name if tool is not None else loading_line
+            self._show_feedback(f"「{tool_name}」正在加载上下文，请稍候完成后再关闭工作台", is_error=False, auto_hide_ms=3500)
+            event.ignore()
+            return
         self._closed = True
         if hasattr(self, "_poll_timer"):
             self._poll_timer.stop()
         if hasattr(self, "_feedback_timer"):
             self._feedback_timer.stop()
         self.flush_prefs()
-        try:
+        with suppress(TypeError, RuntimeError):
             get_theme_manager().theme_changed.disconnect(self._on_theme_changed)
-        except (TypeError, RuntimeError):
-            pass
-        if hasattr(self, "floating_ball") and self.floating_ball is not None:
-            try:
+        if getattr(self, "floating_ball", None) is not None:
+            with suppress(RuntimeError):
                 self.floating_ball.close()
-            except RuntimeError:
-                pass
         self._close_all_skeletons()
         for win in list(self._open_windows.values()):
             dlg = getattr(win, "dialog", win)
-            try:
+            with suppress(RuntimeError):
                 dlg.close()
-            except RuntimeError:
-                pass
         self._open_windows.clear()
         for progress in self._tool_progress.values():
             progress.clear()
@@ -406,33 +436,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         if self._in_run_loop:
             self._app.quit()
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.drag_bar.geometry().contains(event.pos()):
-            self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:
-        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
-            self.move(event.globalPos() - self._drag_offset)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:
-        if self._drag_offset is not None:
-            self._drag_offset = None
-            # 移到较矮的屏幕时，旧窗中心可能已在屏外。以鼠标松开处重新计算尺寸和位置。
-            screen = self._screen_for_point(event.globalPos()) or self._target_screen()
-            if screen is not None:
-                self._dock_pos = self.pos()
-                self._apply_geometry(screen)
-                self._persist_prefs()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.ActivationChange:
             self._window_active = self.isActiveWindow()
@@ -440,18 +443,15 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         super().changeEvent(event)
 
     def event(self, event) -> bool:
-        kind = event.type()
-        if kind == QEvent.WindowActivate:
-            self._window_active = True
-            self._update_poll_interval()
-        elif kind == QEvent.WindowDeactivate:
-            self._window_active = False
+        if event.type() in (QEvent.WindowActivate, QEvent.WindowDeactivate):
+            self._window_active = event.type() == QEvent.WindowActivate
             self._update_poll_interval()
         return super().event(event)
 
     def nativeEvent(self, event_type, message):
         if queue_dock_wake(event_type, message, self._wake_from_single_instance):
             return True, 1
+        self._display_sync.native_event(event_type, message)
         return super().nativeEvent(event_type, message)
 
     def _wake_from_single_instance(self) -> None:
@@ -461,9 +461,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             self._set_collapsed(False)
         else:
             bring_to_front(self, keep_on_top=True)
+            self._display_sync.schedule()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._display_sync.shown()
         if self._collapsed and not self._closed:
             # 兼容直接调用 show() 的入口，防止双窗并存。
             self._collapsed = False
@@ -493,8 +495,6 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             wait_for_line_cleanup()
 
 
-if __name__ == "__main__":
-    if "--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1":
-        from .preview import _PreviewDockService
-
-        DockWindow(_PreviewDockService(), preview_mode=True).run()
+if __name__ == "__main__" and ("--preview" in sys.argv or os.environ.get("XYTD_UI_PREVIEW") == "1"):
+    from .preview import _PreviewDockService
+    DockWindow(_PreviewDockService(), preview_mode=True).run()

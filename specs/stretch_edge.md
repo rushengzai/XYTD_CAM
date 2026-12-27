@@ -35,7 +35,7 @@
 
 ### 2.2 参考对象（`ref_type`）
 - **`profile`（板外形，默认）**：
-  - **第 1 优先级（免保存实时轮廓）**：通过 `COM profile_to_rout,layer=__xytd_prof_<pid>,width=1` 导出内存中的异形 Profile（含直线、斜边、圆弧），读取毫米 `FEATURES` 并归零线宽半宽，`profile_source = "live_profile"`。探测前后都尝试删除该进程号对应的临时层，未核实旧同名层归属。启动及刷新前须留意同名层。
+  - **第 1 优先级（免保存实时轮廓）**。通过 `COM profile_to_rout,layer=<本次独立层名>,width=1` 导出内存中的异形 Profile，读取毫米 `FEATURES` 并归零线宽半宽，`profile_source = "live_profile"`。按[轮廓归属规则](../src/xytd_cam/modules/origin_profile_temp.py)确认新层及其清理。旧同名层不删除。回执不明、页面变化或清理失败时停止，核对现场后手动刷新。
   - **第 2 优先级（非空磁盘兜底）**：若 `profile_to_rout` 不可用，读取非空 ODB++ 磁盘文件 `<genesis_dir>/fw/jobs/<job>/steps/<step>/profile`（`UNITS=MM` 或默认英制 `INCH × 25.4`），`profile_source = "disk_profile"`；
   - **第 3 优先级（外接矩形回退）**：前两者均无有效轮廓时回退 `DO_INFO -t step -e <job>/<step> -d PROF_LIMITS`，并在 `warning_message` 提示。
 - **`layer`（指定参考层图形边缘）**：
@@ -64,17 +64,19 @@
    - `client.open_step(job, step)`；
    - `COM get_work_layer` 获取当前工作层；
    - 若工作层非空，查询 `DO_INFO -t layer -e <job>/<step>/<work_layer> -d FEATURES -o select`（`units=mm`），解析闭合线框数量与合法性；
-   - 有合法选框即按第 2.2 节探测 Profile（`live_profile` / `disk_profile` / `prof_limits`）。
+   - 2026-12-27 更新。未取得合法闭合选框时，跳过 Profile 探测，界面显示“Profile 未检测”。先核对工作层、框选闭合线框再刷新。其他层已有闭框或 Step 已有 Profile 均不能代替当前选区。
+   - 有合法选框才按第 2.2 节探测 Profile（`live_profile` / `disk_profile` / `prof_limits`）。探测后仍无有效参考时显示“Profile 不可用”。选择 Profile 作为参考时，未检测或不可用均不得执行拉边。
+   - 加载会打开 Step，实时探测可能创建和删除临时层。按[通信规则](../docs/context/MAP.md#调用链)保留查询超时，禁止自动重发。回执不明时先按[安装与排障](../docs/context/RUNBOOK.md#安装与排障)复核现场。
 2. `run(request)`：
    - 参数校验与实时重读当前工作层选中图元 + 参考几何；
    - 纯 Python 计算每个闭合框的新线段坐标并校验非反转；
    - 若 `modified_boxes == 0`，直接返回成功，不改选中图元。实时 Profile 探测仍可能创建和删除临时层。
    - 重绘前通过 [metric_units](../src/xytd_cam/core/genesis_client.py) 核实原单位和毫米切换结果。2026-12-21 [模拟回归](../tests/test_stretch_edge.py)覆盖切换后仍是英寸时保留选区、不删除或重绘线段。
-     - 复核当前工作层与请求一致、`get_select_count` 与刚读取的线段数一致。未逐条比对同数量的替换选区，操作期间避免切换选区。
-     - 通过 `isolated_layer_scope(clear_selection=False, restore_state=True)` 保留预选，仅影响请求的工作层。
-     - `sel_delete`；
+     - 核对工单、Step、工作层、影响层、单位、选中数量和选中图元内容。内容变化时保留现场。复核到写入之间仍需避免切页或换选区。
+     - 由外层 `preserve_editor_state` 严格读取和恢复现场，内层 `isolated_layer_scope(clear_selection=False, restore_state=False)` 保留预选，仅影响请求的工作层。
+     - 发出 `sel_delete` 后复核选中数为零，否则不追加线段。
      - `cur_atr_reset`；
      - 逐段执行 `add_line,attributes=no,xs=...,ys=...,xe=...,ye=...,symbol=...,polarity=...`，坐标保留六位小数，不传 `dcode`，不复制原图元属性。
-     - 重绘结束或中途失败时尝试重置属性并恢复编辑器现场及单位。恢复后回读原单位，若失败须核对已写入的图元。
+     - 逐段写入及收尾时复核目标页。仅在原页确认后尝试恢复现场与单位。失败时区分已回复、未确认和已完整重绘的范围，窗口需先刷新才能继续。见[切页与部分重绘测试](../tests/test_stretch_edge_protection.py)。
 
 **异常边界**　删除后若重绘中断，工作层可能只剩部分新线段。恢复编辑器状态不会补回已删图元。先核对实际线框和选区，再决定恢复方式。真实 Genesis 能否一次撤销整批操作仍待实机验证。

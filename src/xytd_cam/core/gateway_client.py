@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union
 
 DEFAULT_ROOT = Path("C:/genesis")
 DEFAULT_GATEWAY = DEFAULT_ROOT / "e105/misc/gateway.exe"
@@ -74,14 +76,97 @@ class GatewayClient:
         if result.returncode != 0:
             output = self._combined_output(result)
             raise RuntimeError(f"Gateway WHO 失败（退出码 {result.returncode}）{f'：{output}' if output else ''}")
-        return tuple(
-            token for token in result.stdout.split()
-            if not re.match(r"^gateway\d+@", token, re.IGNORECASE)
-        )
+        return self._sessions(result.stdout)
+
+    @staticmethod
+    def _sessions(output: str) -> Tuple[str, ...]:
+        return tuple(token for token in output.split() if not re.match(r"^gateway\d+@", token, re.IGNORECASE))
+
+    @property
+    def current_session(self) -> Optional[str]:
+        return self._session
+
+    def confirm_editor(
+        self, job: str, step: str, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool],
+    ) -> str:
+        """单独向 Gateway 查当前页，不能用同一 Runner 重读、日志或其他会话替代。"""
+        from xytd_cam.core.genesis_transport import _read_genesis_text
+
+        def require_clear() -> None:
+            if not can_dispatch():
+                raise RuntimeError("核对编辑页期间回执状态变化。")
+
+        require_clear()
+        limit = min(5.0, timeout)
+        who = self._run("WHO", timeout=limit)
+        require_clear()
+        if who.returncode or who.stderr.strip():
+            raise RuntimeError("无法确认 Genesis 会话。")
+        sessions = self._sessions(who.stdout)
+        if not sessions:
+            raise RuntimeError("未检测到运行中的 Genesis 会话。")
+        if len(sessions) != 1 or (self._session and self._session != sessions[0]):
+            raise RuntimeError("Genesis 会话已变化或不唯一。")
+        session = sessions[0]
+        if not re.fullmatch(r"[0-9]+@[A-Za-z0-9][A-Za-z0-9._-]*", session):
+            raise RuntimeError("无法识别 Genesis 会话。")
+        # 独占新目录，不能读取上次的同名文件。只移除本次查询的文件和空目录。
+        folder = Path(tempfile.mkdtemp(dir=directory, prefix="page_"))
+        path = folder / "live.conf"
+        issued = False
+        try:
+            if any(folder.iterdir()) or any(char in path.as_posix() for char in ";,="):
+                raise RuntimeError("当前页临时目录不可用。")
+            require_clear()
+            issued = True
+            reply = self._run(session, f"COM display_get_conf,file={path.as_posix()}", timeout=limit)
+            require_clear()
+            if reply.returncode or reply.stdout.strip() != "0" or reply.stderr.strip():
+                raise RuntimeError("无法读取当前编辑页。")
+            if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
+                raise RuntimeError("未取得有效的当前页文件。")
+            self._check_editor(_read_genesis_text(path), job, step)
+        finally:
+            if issued:
+                path.unlink(missing_ok=True)
+            folder.rmdir()
+        require_clear()
+        if self._session and self._session != session:
+            raise RuntimeError("核对编辑页期间会话已变化。")
+        self._session = session
+        return session
+
+    @staticmethod
+    def _check_editor(text: str, job: str, step: str) -> None:
+        # E105 的 display_get_conf 以换行结束。仅有 job/step 的截断文件不能放行。
+        fields = {}
+        for line in text.splitlines():
+            key, sep, value = line.partition("=")
+            key = key.strip().casefold()
+            if not sep or not key or key in fields:
+                raise RuntimeError("当前编辑页字段缺失或重复。")
+            fields[key] = value.strip()
+        required = {"job", "step", "layers", "x1", "y1", "x2", "y2", "width", "sr", "profile", "negative"}
+        if (not text.endswith("\n") or "\0" in text or not required.issubset(fields)
+                or any(not fields[k] for k in required - {"layers"})):
+            raise RuntimeError("当前编辑页信息不完整。")
+        if (fields["width"] not in {"on", "off"}
+                or any(fields[k] not in {"yes", "no"} for k in ("sr", "profile", "negative"))):
+            raise RuntimeError("当前编辑页显示设置无效。")
+        try:
+            bounds = [float(fields[k]) for k in ("x1", "y1", "x2", "y2")]
+        except ValueError as exc:
+            raise RuntimeError("当前编辑页视野范围无效。") from exc
+        if (not all(math.isfinite(value) for value in bounds)
+                or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]):
+            raise RuntimeError("当前编辑页视野范围无效。")
+        if (fields["job"].casefold(), fields["step"].casefold()) != (job.casefold(), step.casefold()):
+            raise RuntimeError("活动料号或 Step 与本次操作不一致。")
 
     def run_script(
         self, script_path: str, params: str = "", session_id: Optional[str] = None,
         timeout: Optional[float] = None, *, retry_query: bool = False,
+        can_dispatch: Optional[Callable[[], bool]] = None,
     ) -> Tuple[int, str]:
         automatic = session_id is None
         cached = automatic and self._session
@@ -89,9 +174,14 @@ class GatewayClient:
             session_id = cached
         if session_id is None:
             sessions = self.list_sessions()
+            # 上一次失败可能已清空缓存，桥接层重试时 WHO 期间仍可能收到回执。
+            if can_dispatch is not None and not can_dispatch():
+                raise RuntimeError("会话查询期间回执状态变化，停止派发。")
             if not sessions:
                 raise RuntimeError("未检测到运行中的 Genesis 会话，请先启动 Genesis 并打开工单。")
             session_id = sessions[0]
+        if not automatic and can_dispatch is not None and not can_dispatch():
+            raise RuntimeError("派发前回执状态变化。")
         posix_path = str(script_path).replace("\\", "/")
         result = self._run(session_id, self._script_command(posix_path, params), timeout=timeout)
         if automatic:
@@ -99,7 +189,8 @@ class GatewayClient:
         if cached and result.returncode and not self._combined_output(result):
             sessions = self.list_sessions()
             # 仅在旧会话消失且请求为只读时重试，避免重复执行写操作。
-            if cached not in sessions and len(sessions) == 1 and retry_query:
+            if (cached not in sessions and len(sessions) == 1 and retry_query
+                    and (can_dispatch is None or can_dispatch())):
                 result = self._run(sessions[0], self._script_command(posix_path, params), timeout=timeout)
                 if not result.returncode:
                     self._session = sessions[0]

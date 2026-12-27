@@ -113,9 +113,9 @@ class OutputTgzWindow(BaseToolDialog):
             parent=card,
         )
         self.opt_save_first = ToggleOptionRow(
-            "导出前保存当前工单",
+            "导出前保存当前工单（关闭时可能遗漏修改）",
             checked=False,
-            tooltip="防止未保存修改遗漏",
+            tooltip="开启后先保存工单再导出。关闭时可能只导出磁盘版本，请核对归档中的 Step 和图元。",
             on_change=lambda _c: self.hide_result_banner(),
             parent=card,
         )
@@ -211,10 +211,8 @@ class OutputTgzWindow(BaseToolDialog):
                 self.show_error("导出失败", "未收到本次非空 TGZ 归档信息，请先核对输出目录。")
                 return
             size_text = f"（{format_file_size(result.file_size_bytes)}）"
-            self.show_result_banner(
-                f"导出成功：{result.output_file or result.output_dir}{size_text}",
-                result.output_file or result.output_dir,
-            )
+            summary = "导出成功" if req.save_before_export else "导出成功，未保存的修改可能遗漏"
+            self.show_result_banner(f"{summary}：{result.output_file}{size_text}", result.output_file)
 
         def _on_err(exc: Exception) -> None:
             self._set_busy(False, "导出失败")

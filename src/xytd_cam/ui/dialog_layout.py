@@ -206,6 +206,9 @@ class _ContentHeight(QObject):
         layout = window.layout()
         if layout is None:
             return
+        if getattr(window, "_compact_body", None) is not None:
+            # 矮屏正文已有独立滚动区，展开结果和提示时只需减少正文可用高度。
+            return
         self._watch_running(window)
         required = max(self._floor, layout.minimumSize().height())
         if not self._minimum_only:

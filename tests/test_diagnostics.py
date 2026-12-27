@@ -135,6 +135,78 @@ class DiagnosticTests(unittest.TestCase):
         self.assertNotIn("unrelated", text)
         self.assertNotIn("private_", text)
 
+    def test_drl_failure_exports_full_nc_table_with_fixed_8_entries(self):
+        import logging
+        from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
+
+        table = (
+            "set ncrepTOOL        = ('1' '2' '3')\n"
+            "set ncrepSIZE        = ('201' '399.85' '400.63')\n"
+            "set ncrepSHAPE       = ('hole' 'hole' 'hole')\n"
+            "set ncrepTYPE        = ('Plate' 'Nplate' 'Nplate')\n"
+            "set ncrepHITS        = ('16' '137' '40')\n"
+        )
+        call = dict(tool="output_drl", action="run", request="126_abc0def0")
+        with runner_trace(Path("req_126_abc0def0.json")):
+            logging.getLogger("xytd_cam.modules.output_drl").error(
+                "钻带核验失败 private_job F01_.DRL NC刀表=%s",
+                table,
+                extra={"drl_nc_table": ("private_job F01_.DRL", table)},
+            )
+        self.assertNotIn("drl_nc_table", runner_details(dict(call, tool="makedwg")))
+        details = runner_details(call)
+        self.assertIn("drl_nc_table", details)
+        task = dict(tool="导出钻带", calls=[call], context=dict(job="private_job"))
+        report = diag.record(task, "导出失败", "400.64 µm 无对应的 NC 刀径与孔型")
+        saved = diag.load_report(report["id"])
+        self.assertIn("drl_nc_table", saved)
+        path = self.root / "drl_nc.zip"
+        diag.export_report(saved, path)
+        with ZipFile(path) as archive:
+            self.assertEqual(len(archive.namelist()), 8)
+            text = archive.read("应用日志.log").decode("utf-8")
+        self.assertIn("钻带 NC 刀表见日志末尾", text)
+        self.assertIn("[隐藏] F01_.DRL NC 刀表", text)
+        self.assertIn("set ncrepSIZE        = ('201' '399.85' '400.63')", text)
+        self.assertIn("set ncrepHITS        = ('16' '137' '40')", text)
+        self.assertNotIn("private_job", text)
+
+    def test_drl_nc_table_sanitizes_newlines_in_name_and_logs_on_runtime_error(self):
+        import logging
+        from unittest.mock import patch
+        from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
+        from xytd_cam.core.drl_registration import DrillRegistration
+        from xytd_cam.modules.output_drl_checks import _DrillEvidence, _validate_drl
+
+        table = "set ncrepTOOL=('1')\nset ncrepSIZE=('201')\n"
+        call = dict(tool="output_drl", action="run", request="127_abc0def0")
+        with runner_trace(Path("req_127_abc0def0.json")):
+            logging.getLogger("xytd_cam.modules.output_drl").error(
+                "钻带核验失败", extra={"drl_nc_table": ("job\r\nF01_.DRL", table)},
+            )
+        details = runner_details(call)
+        self.assertIn("drl_nc_table", details)
+        self.assertEqual(details["drl_nc_table"][0], "job F01_.DRL NC 刀表")
+
+        drl_path = self.root / "JOBX F01_.DRL"
+        drl_path.write_bytes(
+            b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\nT01C0.200\r\n"
+            b"DETECT,ON\r\nATC,ON\r\n%\r\nG93X0Y0\r\nT01\nX10.000Y20.000\nM30\r\n"
+        )
+        reg = DrillRegistration.from_profile(
+            {"gPROF_LIMITSxmin": "0", "gPROF_LIMITSymin": "0",
+             "gPROF_LIMITSxmax": "250", "gPROF_LIMITSymax": "300"},
+            "1.0000", "1.0000", 0, False,
+        )
+        ev = _DrillEvidence("JobX", "### Layer - f01_ features data ###\n#P 10 20 r200 P 1 0 N\n",
+                            table, None, "", b"")
+        call_rt = dict(tool="output_drl", action="run", request="128_abc0def0")
+        with runner_trace(Path("req_128_abc0def0.json")):
+            with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=RuntimeError("S&R 子 Step 为空")):
+                with self.assertRaisesRegex(RuntimeError, "S&R 子 Step 为空"):
+                    _validate_drl(drl_path, reg, "f01_", ev)
+        self.assertIn("drl_nc_table", runner_details(call_rt))
+
     def test_drl_raw_pair_marks_missing_and_truncated_lines(self):
         from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
         from xytd_cam.core.drl_verify import _log_feature

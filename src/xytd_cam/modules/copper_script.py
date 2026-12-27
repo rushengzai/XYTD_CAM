@@ -85,7 +85,7 @@ class CopperScriptService(StepService):
             return CopperContext(job, target, steps, layers, work, candidates, error)
         except (OSError, RuntimeError, EOFError, ValueError) as exc:
             logger.exception("读取铜皮工具上下文失败")
-            return CopperContext(job, step_hint, error_message=str(exc))
+            return CopperContext(job, step_hint, error_message=str(exc).strip() or type(exc).__name__)
 
     def run(self, request: CopperRequest) -> CopperResult:
         definition = TOOL_DEFS.get(self.action)
@@ -125,7 +125,7 @@ class CopperScriptService(StepService):
             else:
                 mesh_parameters(self.action, request)
         except ValueError as exc:
-            return CopperResult(False, str(exc), action=self.action, mode=mode)
+            return CopperResult(False, str(exc).strip() or type(exc).__name__, action=self.action, mode=mode)
 
         client = self._client
         notes: List[str] = []
@@ -173,7 +173,11 @@ class CopperScriptService(StepService):
                         raise ValueError(f"请先在 Genesis 当前工作层 {matched_work} 点选或框选要转换的图元。")
                     targets = (matched_work,)
                 require_copper_targets(client, job, self.action, targets)
-                with client.metric_units(errors):
+
+                def guard_units() -> None:
+                    verify_active_context(client, job, step, check_step=True)
+
+                with client.metric_units(errors, guard=guard_units):
                     if kind == "dfm":
                         raw_echo, attempted, failure = run_dfm_action(
                             client, job, step, self.action, targets, request, notes, errors,
@@ -193,9 +197,9 @@ class CopperScriptService(StepService):
         except (OSError, RuntimeError, EOFError, ValueError) as exc:
             logger.exception("铜皮工具执行失败")
             if failure:
-                errors.append(str(exc))
+                errors.append(str(exc).strip() or type(exc).__name__)
             else:
-                failure = str(exc)
+                failure = str(exc).strip() or type(exc).__name__
 
         if client.communication_failed:
             errors.append(f"通信中断，请核对 {step} 的单位、工作层、显示层、影响层与临时层")

@@ -6,11 +6,13 @@ import hashlib
 import logging
 import stat
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
+from xytd_cam.core.drl_registration import _decimal, _feature_attr_tokens, _lines
+from xytd_cam.core.drl_verify import DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, verify_drl
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, StepNamingConfig, is_step_role,
@@ -21,6 +23,40 @@ from xytd_cam.ui.contracts import LayerMeta
 
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")
+_CANNED_TEXT_MIN_UM = Decimal("399")
+_CANNED_TEXT_MAX_UM = Decimal("401")
+_CANNED_TEXT_TARGET_UM = Decimal("400")
+_CANNED_TEXT_TARGET_SYM = "r400"
+
+
+def _count_feature_records(features: str, layer: str) -> int:
+    return sum(1 for line in _lines(features, layer) if line.strip())
+
+
+def _canned_text_pads_to_normalize(features: str, layer: str) -> Tuple[int, Tuple[str, ...]]:
+    """识别临时层中需规范为 r400 的非镀钻字圆孔（399~401 µm 且不等于 400）。"""
+    count = 0
+    symbols = set()
+    for line in _lines(features, layer):
+        if not line.strip():
+            continue
+        body, _, attrs = line.partition(";")
+        if not attrs:
+            continue
+        parts, _ = _split_feature_body(body)
+        if len(parts) not in (6, 8) or parts[0] not in ("#P", "P") or parts[4] != "P":
+            continue
+        symbol = parts[3]
+        if not _ROUND_SYMBOL_RE.fullmatch(symbol):
+            continue
+        size = _decimal(symbol[1:], "图元刀径")
+        if size == _CANNED_TEXT_TARGET_UM or not (_CANNED_TEXT_MIN_UM <= size <= _CANNED_TEXT_MAX_UM):
+            continue
+        tokens = _feature_attr_tokens(attrs)
+        if ".canned_text" in tokens and ".drill=non_plated" in tokens:
+            count += 1
+            symbols.add(symbol)
+    return count, tuple(sorted(symbols))
 
 
 def _check_export_slot(path: Path) -> None:
@@ -63,6 +99,7 @@ class _DrillEvidence:
     inch_features: Optional[str]
     source_tools: str
     font: bytes
+    normalized_canned_text: Tuple[str, ...] = ()
 
 
 def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
@@ -78,10 +115,11 @@ def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: s
             verify_drl(drl, temp, evidence.features, evidence.table, registration,
                        inch_features=evidence.inch_features, source_tools=evidence.source_tools,
                        job=evidence.job, font=evidence.font, read_repeat=read_repeat)
-    except ValueError:
+    except (ValueError, RuntimeError):
         if evidence is not None:
             logger.error("钻带核验失败 %s 注册=%s DRL SHA256=%s NC刀表=%s",
-                         path.name, registration, digest.hexdigest(), evidence.table)
+                         path.name, registration, digest.hexdigest(), evidence.table,
+                         extra={"drl_nc_table": (path.name, evidence.table)})
         raise
     return digest.digest()
 

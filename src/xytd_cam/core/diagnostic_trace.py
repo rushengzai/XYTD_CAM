@@ -27,6 +27,9 @@ _REQUEST = re.compile(r"req_(\d+_[0-9a-f]{8})\.json")
 _MARK = "xytd_cam.rpc_trace request="
 _RUNNER = ContextVar("runner_trace", default=None)
 _FEATURE_LIMIT = 4096
+_NC_TABLE_MAX_LINES = 32
+_NC_TABLE_LINE_LIMIT = 2048
+_NC_TABLE_TOTAL_LIMIT = 8192
 _MAX_COMMANDS = 120
 _MAX_EVENTS = 40
 _EVENT_MSG_LIMIT = 160
@@ -37,6 +40,28 @@ def _feature_line(unit, line):
         return f"{unit}=<无对应行>"
     suffix = f"…已截断（原长 {len(line)}）" if len(line) > _FEATURE_LIMIT else ""
     return f"{unit}={line[:_FEATURE_LIMIT]}{suffix}"
+
+
+def _nc_table_lines(name, table):
+    safe_name = re.sub(r"[\r\n]+", " ", str(name)).strip()[:128]
+    header = f"{safe_name} NC 刀表"
+    if not isinstance(table, str) or not table.strip():
+        return [header, "<空刀表>"]
+    raw_lines = [line.rstrip() for line in table.splitlines() if line.strip()]
+    result = [header]
+    total = len(header)
+    for line in raw_lines[:_NC_TABLE_MAX_LINES]:
+        if len(line) > _NC_TABLE_LINE_LIMIT:
+            line = f"{line[:_NC_TABLE_LINE_LIMIT]}…已截断（原长 {len(line)}）"
+        if total + len(line) > _NC_TABLE_TOTAL_LIMIT:
+            result.append("…NC 刀表超出长度上限，已截断")
+            break
+        result.append(line)
+        total += len(line)
+    else:
+        if len(raw_lines) > _NC_TABLE_MAX_LINES:
+            result.append(f"…NC 刀表共 {len(raw_lines)} 行，已截断")
+    return result
 
 
 def stack_lines(exc, tb=None):
@@ -58,6 +83,7 @@ class RunnerTrace(logging.Handler):
         self.stack = []
         self.failed = False
         self.drl_feature = []
+        self.drl_nc_table = []
         self.stage_snapshot = {}
         self.machine = ""
 
@@ -81,6 +107,10 @@ class RunnerTrace(logging.Handler):
                     layer, number, mm, inch = record.drl_feature
                     self.drl_feature = [f"{layer[:128]} FEATURES 第 {number} 行",
                                         _feature_line("mm", mm), _feature_line("inch", inch)]
+                if (not self.drl_nc_table and record.name == "xytd_cam.modules.output_drl"
+                        and hasattr(record, "drl_nc_table")):
+                    name, table = record.drl_nc_table
+                    self.drl_nc_table = _nc_table_lines(name, table)
 
 
 def note_stage(stage: str, **data) -> None:
@@ -143,6 +173,8 @@ def runner_trace(request):
                 payload = dict(stack=trace.stack, events=list(trace.events), commands=list(trace.commands))
                 if trace.drl_feature:
                     payload["drl_feature"] = trace.drl_feature
+                if trace.drl_nc_table:
+                    payload["drl_nc_table"] = trace.drl_nc_table
                 with suppress(Exception):
                     payload["genesis_log"] = read_genesis_log_delta(cursor)
                 with suppress(Exception):
@@ -215,6 +247,13 @@ def runner_details(call):
                                         and all(isinstance(s, str) and len(s) <= _FEATURE_LIMIT + 64
                                                 and "\r" not in s and "\n" not in s for s in feature)):
                                     details["drl_feature"] = feature
+                                nc_table = data.get("drl_nc_table")
+                                if (call.get("tool") == "output_drl" and call.get("action") == "run"
+                                        and isinstance(nc_table, list)
+                                        and 1 <= len(nc_table) <= _NC_TABLE_MAX_LINES + 2
+                                        and all(isinstance(s, str) and len(s) <= _NC_TABLE_LINE_LIMIT + 64
+                                                and "\r" not in s and "\n" not in s for s in nc_table)):
+                                    details["drl_nc_table"] = nc_table
                                 glog = _clean_genesis_log(data.get("genesis_log"))
                                 if glog is not None:
                                     details["genesis_log"] = glog

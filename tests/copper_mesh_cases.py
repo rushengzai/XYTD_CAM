@@ -338,6 +338,7 @@ class _CopperMeshCases:
                     before = copy.deepcopy(client.features)
 
                     def occupy(_params):
+                        del client.fail_on[trigger]  # 一次外来占用，后续只读复查不再插入图元。
                         client._ensure_layer(name)
                         client.features[name].append({"tag": "other"})
 
@@ -349,16 +350,15 @@ class _CopperMeshCases:
                     self.assertFalse(attempted)
                     self.assertIn(name, failure)
                     self.assertIn("已存在", failure)
-                    expected = {
-                        layer: [dict(item, selected=False) for item in items]
-                        for layer, items in before.items()
-                    }
+                    expected = {layer: [dict(item, selected=False) for item in items]
+                                for layer, items in before.items()}
                     expected[name] = [{"tag": "other", "selected": False}]
-                    actual = {
-                        layer: [dict(item, selected=False) for item in items]
-                        for layer, items in client.features.items()
-                    }
+                    actual = {layer: [dict(item, selected=False) for item in items]
+                              for layer, items in client.features.items()}
                     self.assertEqual(actual, expected)
+                    if trigger == "get_select_count":
+                        self.assertGreaterEqual([cmd for cmd, _ in client.commands].count(trigger), 2)
+                        self.assertFalse(any(cmd in ("copy_layer", "sel_copy_other") for cmd, _ in client.commands))
                     self.assertFalse(any(cmd == "delete_layer" and p["layer"] == name
                                          for cmd, p in client.commands))
 

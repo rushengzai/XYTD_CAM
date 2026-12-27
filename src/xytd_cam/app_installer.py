@@ -62,7 +62,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.install_dir or not args.genesis_dir:
             parser.error("--silent 需要 --install-dir 和 --genesis-dir")
         service = InstallerService()
-        request = InstallRequest(args.install_dir, args.genesis_dir, password=args.password)
+        # 静默入口没有预设选择器。由安装服务在持锁后沿用目标配置，新装取默认值。
+        request = InstallRequest(args.install_dir, args.genesis_dir, step_naming_preset="", password=args.password)
         result = service.uninstall(request) if args.uninstall else service.install(request)
         output = sys.stdout if result.ok else sys.stderr
         if output is not None:

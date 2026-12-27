@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from typing import Any, List, Optional
 
 from PyQt5.QtWidgets import QApplication, QLayout, QWidget
@@ -68,7 +69,11 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
 
         self.work_layer_badge.setText(context.work_layer or "未检测")
         self.box_count_badge.setText(f"已选 {context.selected_box_count} 个闭合框")
-        if context.profile_source == "live_profile" and context.profile_available:
+        # 只有选框校验通过后，服务才探测 Profile。
+        if not context.ready:
+            self.profile_badge.setText("Profile 未检测")
+            repolish(self.profile_badge, badge="neutral")
+        elif context.profile_source == "live_profile" and context.profile_available:
             self.profile_badge.setText("Profile 实时轮廓")
             repolish(self.profile_badge, badge="board")
         elif context.profile_source == "disk_profile" and context.profile_available:
@@ -78,7 +83,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             self.profile_badge.setText("Profile 矩形回退")
             repolish(self.profile_badge, badge="mask")
         else:
-            self.profile_badge.setText("无 Profile")
+            self.profile_badge.setText("Profile 不可用")
             repolish(self.profile_badge, badge="neutral")
 
         current_ref = self.ref_layer_combo.currentText().strip()
@@ -203,7 +208,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             offset_mm=self.offset_spin.value(),
             threshold_mm=self.threshold_spin.value(),
             selected_edges=ordered,
-            profile_available=self._context.profile_available,
+            profile_available=self._context.profile_available if self._context.ready else None,
             mutex_hint=self._mutex_hint,
         )
 
@@ -227,10 +232,13 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             return
         self._mutex_hint = ""
         label = step or self._current_step() or "当前 Step"
+        # 刷新本身会探测 Profile。RPC 无回执时不能用旧选区重新启用执行。
+        self._context = replace(self._context, ready=False, error_message="请核对现场并刷新选区。")
 
         def _on_loaded(new_ctx: StretchEdgeContext) -> None:
             current_step = self._current_step()
-            if not step and current_step and current_step.lower() != (new_ctx.step or "").lower():
+            if (not step and new_ctx.ready and current_step
+                    and current_step.lower() != (new_ctx.step or "").lower()):
                 self._reload_context(current_step)
                 return
             self._apply_context(new_ctx)
@@ -270,6 +278,9 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         reason = ""
         if not can_run:
             reason = self._context.error_message or "请先在当前工作层框选闭合线框"
+        elif self._current_step().casefold() != self._context.step.casefold():
+            can_run = False
+            reason = "当前 Step 已变化，请刷新选区。"
         elif self._mode == "manual_edges" and not self._selected_edges:
             can_run = False
             reason = "请至少点选一条目标边"
@@ -326,11 +337,19 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
         req = self._build_request()
         self._set_busy(True, f"正在拉伸 {req.work_layer}（{self._context.selected_box_count} 个闭合框）…")
 
+        def _failed(message: str) -> None:
+            # _set_busy 会处理队列中的按键；须先使本次选区失效。
+            self._apply_context(replace(
+                self._context, ready=False, selected_feature_count=0, selected_box_count=0,
+                profile_available=False, profile_source="", error_message="请核实现场，重新框选并刷新。",
+            ))
+            self._set_busy(False, "执行失败")
+            self._update_action_state()
+            self.show_error("执行失败", message)
+
         def _on_ok(result: StretchEdgeResult) -> None:
             if not result.ok:
-                self._set_busy(False, "执行失败")
-                self.show_error("执行失败", result.message or "批量拉边失败。")
-                self._update_action_state()
+                _failed(result.message or "批量拉边失败。")
                 return
             msg = (result.message or "批量拉边完成。").strip()
             self._set_busy(False)
@@ -338,9 +357,7 @@ class StretchEdgeWindow(_StretchEdgeLayout, BaseToolDialog):
             self._update_action_state()
 
         def _on_err(exc: Exception) -> None:
-            self._set_busy(False, "执行失败")
-            self.show_error("执行失败", str(exc))
-            self._update_action_state()
+            _failed(str(exc))
 
         self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
 

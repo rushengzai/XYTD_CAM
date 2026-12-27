@@ -36,6 +36,8 @@ class FakeGenesis(PanelFake):
         self.flipped_steps = {}
         self.units = "inch"
         self.work_layer = ""
+        self.affected = set()
+        self.displayed = []
         self.calls = Mock()
         self.failure = ""
         self.profile = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="250", gPROF_LIMITSymax="300")
@@ -49,6 +51,12 @@ class FakeGenesis(PanelFake):
         self.table = _TABLE
         self.output = _DRL
         self.nc = ""
+        self._filter_types = ()
+        self._filter_polarity = ""
+        self._filter_syms = ()
+        self._filter_attrs = []
+        self._selected_lines = []
+        self.select_count_override = None
 
     def do_info_text(self, args, units="mm"):
         self.calls.do_info_text(args, units=units)
@@ -127,12 +135,34 @@ class FakeGenesis(PanelFake):
             return "0", self.units
         if command == "get_work_layer":
             return "0", self.work_layer
+        if command == "get_affect_layer":
+            return "0", " ".join(sorted(self.affected))
+        if command == "get_disp_layers":
+            return "0", " ".join(self.displayed)
         if command == "open_entity":
             return "0", " 0 "
         if command == "units":
             self.units = params["type"]
         elif command == "work_layer":
             self.work_layer = params["name"]
+        elif command == "clear_layers":
+            self.displayed.clear()
+        elif command == "display_layer":
+            name = params.get("name", "")
+            if params.get("display") == "yes":
+                if name and name not in self.displayed:
+                    self.displayed.append(name)
+            elif name in self.displayed:
+                self.displayed.remove(name)
+        elif command == "affected_layer":
+            if params.get("mode") == "all":
+                self.affected = set(self.layers) if params.get("affected") == "yes" else set()
+            else:
+                name = params.get("name", "")
+                if params.get("affected") == "yes" and name:
+                    self.affected.add(name)
+                else:
+                    self.affected.discard(name)
         elif command == "create_layer":
             self.layers.add(params["layer"])
         elif command == "delete_layer":
@@ -147,4 +177,59 @@ class FakeGenesis(PanelFake):
             path = Path(params["dir"])
             (path / params["name"]).write_bytes(self.output)
             (path / "output.log").touch()
+        elif command == "sel_clear_feat":
+            self._selected_lines = []
+        elif command == "filter_reset":
+            self._filter_types = ()
+            self._filter_polarity = ""
+            self._filter_syms = ()
+            self._filter_attrs = []
+        elif command == "filter_set":
+            self._filter_types = tuple(t for t in params.get("feat_types", "").split(";") if t)
+            self._filter_polarity = params.get("polarity", "")
+            self._filter_syms = tuple(s for s in params.get("include_syms", "").split(";") if s)
+        elif command == "filter_atr_set":
+            attr = params.get("attribute", "")
+            opt = params.get("option")
+            self._filter_attrs.append(f"{attr}={opt}" if opt else attr)
+        elif command == "filter_area_end":
+            selected = []
+            for idx, line in enumerate(self.features.splitlines()):
+                body, _, attrs = line.partition(";")
+                fields = body.split()
+                if not fields:
+                    continue
+                kind = "pad" if fields[0] in ("#P", "P") else ("line" if fields[0] in ("#L", "L") else "")
+                if self._filter_types and kind not in self._filter_types:
+                    continue
+                pol = "positive" if (len(fields) > 4 and fields[4] == "P") else ""
+                if self._filter_polarity and pol != self._filter_polarity:
+                    continue
+                sym = fields[3] if kind == "pad" and len(fields) > 3 else ""
+                if self._filter_syms and sym not in self._filter_syms:
+                    continue
+                tokens = {t.casefold() for t in attrs.replace(",", " ").replace(";", " ").split() if t}
+                if any(req.casefold() not in tokens for req in self._filter_attrs):
+                    continue
+                selected.append(idx)
+            self._selected_lines = selected
+        elif command == "get_select_count":
+            count = len(self._selected_lines) if self.select_count_override is None else self.select_count_override
+            return "0", str(count)
+        elif command == "sel_change_sym":
+            if self.units != "mm":
+                raise AssertionError(f"sel_change_sym must run in mm units, got {self.units!r}")
+            if self.affected != {self.work_layer}:
+                raise AssertionError(
+                    f"sel_change_sym must isolate affected layers to work layer {self.work_layer!r}, "
+                    f"got {sorted(self.affected)!r}"
+                )
+            new_sym = params["symbol"]
+            lines = self.features.splitlines()
+            for idx in self._selected_lines:
+                body, sep, attrs = lines[idx].partition(";")
+                fields = body.split()
+                fields[3] = new_sym
+                lines[idx] = " ".join(fields) + sep + attrs
+            self.features = "\n".join(lines) + ("\n" if self.features.endswith("\n") else "")
         return "0", ""

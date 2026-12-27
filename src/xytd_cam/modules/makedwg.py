@@ -113,28 +113,27 @@ class MakeDwgService(_MakedwgDrawing):
             # 恢复时只读当前编辑器，避免环境变量或历史日志将进度指向旧页面。
             job, step = client.get_active_context(live=True)
         else:
-            job, step = client.resolve_context(
-                self._job, self._step,
-                error_message="未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。",
-            )
+            error = "未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。"
+            job, step = client.resolve_context(self._job, self._step, error_message=error)
+        target = (job.strip().casefold(), step.strip().casefold())
         if not resume_keys:
+            # 仅固定指定料号和 Step 的调用无需推断目标。动态加载清理符号前独立复核当前编辑页。
+            if self._job is None or self._step is None:
+                current = client.get_active_context(live=True)
+                if tuple(value.strip().casefold() for value in current) != target:
+                    raise RuntimeError("活动料号或 Step 与加载目标不一致，未清理符号。请核对编辑页后刷新。")
             client.checked_com("delete_unused_sym", job=job)
         layers = client.list_layers(job)
         # gko 用于生成，已有画布的导出不依赖原始外形层。生成前 run 仍逐项检查。
         names = {layer.name for layer in layers}
-        resuming = (job.strip().casefold(), step.strip().casefold()) in resume_keys
-        expected_outputs = (
-            smt_output_layers(step) if self._frame_variant == "smt"
-            else (_output_layer_name(step, self._frame_variant),)
-        )
+        variant = self._frame_variant
+        expected_outputs = smt_output_layers(step) if variant == "smt" else (_output_layer_name(step, variant),)
         names_by_key = {name.casefold() for name in names}
-        if "gko" not in names and not (resuming and all(
+        if "gko" not in names and not (target in resume_keys and all(
                 name.casefold() in names_by_key for name in expected_outputs)):
-            raise RuntimeError(f"当前 STEP 缺少外形层 gko，无法生成{_drawing_title(self._frame_variant)}。")
+            raise RuntimeError(f"当前 STEP 缺少外形层 gko，无法生成{_drawing_title(variant)}。")
         resolved, steps = GenesisClient.resolve_step_context(self._client, job, step)
-        if resume_keys:
-            step = resolved
-        return MakeDwgContext(job, step, layers, steps)
+        return MakeDwgContext(job, resolved if resume_keys else step, layers, steps)
 
     @_timed
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:

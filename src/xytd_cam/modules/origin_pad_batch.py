@@ -3,35 +3,90 @@
 from __future__ import annotations
 
 import logging
-import math
 import re
 from dataclasses import replace
+from decimal import Decimal
 from xytd_cam.modules.origin_common import fingerprint, require_active, temporary_name, validate_origin
 from xytd_cam.ui.contracts import OriginResult
 from .origin_pad_analysis import analyze_pads
+from .origin_pad_cleanup import PadTemporaryLayers
 from .origin_translation import layer_snapshot as _layer_snapshot
 
 
 logger = logging.getLogger("xytd_cam.modules.origin_operations")
 _CHECKLIST = "valor_cleanup_auto_subst"
-_ERRORS = (RuntimeError, ValueError, OSError)
+_ERRORS = (RuntimeError, ValueError, OSError, EOFError)
 _FEATURE = re.compile(r"^(?:#\d+\s+)?#?(?:L|A|P|S|T|B|OB|OS|OC|OE|SE)\b")
+_CELL = Decimal("5.08")  # compare_layers 的 200 mil 差异格，FEATURES 以 mm 回读。
+_INVALID_MAP = "铜面差异定位图层格式不完整或不匹配，禁止写回。"
 
 
-def _records(text):
-    return tuple(s for s in map(str.strip, text.splitlines()) if _FEATURE.match(s))
+def _records(text, layer=""):
+    # 仅去掉已知表头。不能过滤掉未知行，否则损坏的定位图可能被读成零差异。
+    rows = tuple(s for s in map(str.strip, text.splitlines()) if s)
+    if rows and re.fullmatch(r"### Layer - \S+ features data ###", rows[0]):
+        if layer and rows[0] != f"### Layer - {layer} features data ###":
+            raise ValueError(_INVALID_MAP)
+        return rows[1:]
+    if layer and any(row.startswith("#L") for row in rows):
+        raise ValueError(_INVALID_MAP)
+    return rows
+
+
+def _xy(fields):
+    if len(fields) != 2 or any(not re.fullmatch(r"-?[0-9]{1,9}(?:\.[0-9]{1,9})?", v) for v in fields):
+        raise ValueError(_INVALID_MAP)
+    return Decimal(fields[0]), Decimal(fields[1])
+
+
+def _check_frame(rows, x, y):
+    # E105 的 r0 中心后紧跟左、上、右、下四边，共用边也必须各自闭合。
+    half = _CELL / 2
+    corners = ((x - half, y - half), (x - half, y + half), (x + half, y + half), (x + half, y - half))
+    if len(rows) != 4:
+        raise ValueError(_INVALID_MAP)
+    for row, start, end in zip(rows, corners, corners[1:] + corners[:1]):
+        if (row[0] != "#L" or row[5:] != ["r0", "P", "0"]
+                or _xy(row[1:3]) != start or _xy(row[3:5]) != end):
+            raise ValueError(_INVALID_MAP)
 
 
 def _positions(records):
+    rows = [record.split() for record in records]
+    if not rows or not all(rows):
+        raise ValueError(_INVALID_MAP)
     points = []
-    for record in records:
-        fields = re.sub(r"^#\d+\s+", "", record).lstrip("#").split()
-        if len(fields) < 3 or fields[0] not in ("P", "L", "A", "OB"):
-            continue
-        x, y = map(float, fields[1:3])
-        if not math.isfinite(x) or not math.isfinite(y):
-            raise ValueError("差异图层坐标无效。")
-        points.append((x, y))
+    centers = set()
+    grid = any(row[0] == "#L" for row in rows)
+    index = 0
+    while index < len(rows):
+        row = rows[index]
+        index += 1
+        x, y = _xy(row[1:3])
+        if (x, y) in centers:
+            raise ValueError(_INVALID_MAP)
+        centers.add((x, y))
+        if row[0] == "#L" and row[5:] == ["s5080", "P", "0"] and _xy(row[3:5]) == (x, y):
+            continue  # 零长方形线仅标记无差异的网格。
+        if row[0] != "#P":
+            raise ValueError(_INVALID_MAP)
+        if grid:
+            if row[3:] != ["r0", "P", "0", "0", "N"]:
+                raise ValueError(_INVALID_MAP)
+            _check_frame(rows[index:index + 4], x, y)
+            index += 4
+        elif (row[4:] not in (["P", "0"], ["P", "0", "0", "N"])
+              or not re.fullmatch(r"r[1-9][0-9]*(?:\.[0-9]+)?", row[3])):
+            raise ValueError(_INVALID_MAP)
+        points.append((float(x), float(y)))
+    if grid:
+        xs = sorted({x for x, _ in centers})
+        ys = sorted({y for _, y in centers})
+        for axis in (xs, ys):
+            if any(b - a != _CELL for a, b in zip(axis, axis[1:])):
+                raise ValueError(_INVALID_MAP)
+        if len(xs) * len(ys) != len(centers):
+            raise ValueError(_INVALID_MAP)
     return tuple(points)
 
 
@@ -47,8 +102,10 @@ class _PadBatch:
         self.client = client
         self.context = context
         self.notes = notes
-        self.temporary = []
+        self.temp = PadTemporaryLayers(client, context, notes)
+        self.temporary = self.temp.names
         self.markers = []
+        self.grid_maps = {}
         self.staged = {}
         self.backup = {}
         self.original = {}
@@ -68,17 +125,7 @@ class _PadBatch:
         require_active(self.client, self.context.job, self.context.step)
 
     def cleanup(self):
-        if self.temporary:
-            try:
-                current = {l.name for l in self.client.list_layers(self.context.job)}
-                for layer in self.temporary:
-                    self.check_active()
-                    self.notes.extend(self.client.delete_layers_quietly((layer,), known_existing=current))
-                remaining = set(self.temporary).intersection(l.name for l in self.client.list_layers(self.context.job))
-                if remaining:
-                    self.notes.append("未清理的临时层：" + "、".join(sorted(remaining)))
-            except _ERRORS as exc:
-                self.notes.append(f"临时层清理未确认：{'、'.join(self.temporary)}。{exc}")
+        self.temp.cleanup()
 
     def _read(self, layer):
         path = f"{self.context.job}/{self.context.step}/{layer}"
@@ -89,7 +136,16 @@ class _PadBatch:
         self.check_active()
         with self.client.isolated_layer_scope(source, work_layer=source, restore_state=False, errors=self.notes):
             self._confirm_layer(source)
+            creating = target in self.backup.values()
+            if creating:
+                before = self.temp.before(target)
+            elif target in self.temp.owned:
+                self.temp.check(target)
             self.client.checked_com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
+            if creating:
+                self.temp.created(target, before)
+            elif target in self.temp.owned:
+                self.temp.check(target, updated=True)
         if not self._read(source).matches(self._read(target), f"{source} → {target}"):
             raise RuntimeError(f"{source} → {target} 图元复核不一致。")
 
@@ -148,8 +204,12 @@ class _PadBatch:
             com("chklist_single", action=_CHECKLIST, show="no")
             try:
                 com("chklist_cupd", chklist=_CHECKLIST, nact="1", params=params, mode="regular")
-                self.check_active()
+                self._confirm_layer(layer)
+                self.temp.check(layer)
+                before = self.temp.before(layer + "+++")
                 com("chklist_run", chklist=_CHECKLIST, nact="1", area="global")
+                self.temp.created(layer + "+++", before, optional=True)
+                self.temp.check(layer, updated=True)
             finally:
                 com("chklist_close", chklist=_CHECKLIST, mode="hide")
 
@@ -157,22 +217,30 @@ class _PadBatch:
         diff = self._new("df")
         self.check_active()
         # E105 的比较容差和差异图分辨率均以 mil 指定。
-        with self.client.working_units("inch", self.notes):
+        with self.client.working_units("inch", self.notes, guard=self.check_active):
+            before = self.temp.before(diff)
             answer = self.client.checked_com(
                 "compare_layers", layer1=name, job2=self.context.job, step2=self.context.step, layer2=stage,
                 layer2_ext="", tol=0.03, area="global", consider_sr="yes", ignore_attr="",
                 map_layer=diff, map_layer_res=200,
             ).strip()
-        if not answer.isdecimal():
+            text = self.temp.created(diff, before, optional=True)
+        if not answer.isascii() or not answer.isdecimal():
             raise RuntimeError(f"{name} 未取得有效铜面差异数量，禁止写回。")
         count = int(answer)
-        exists = any(layer.name == diff for layer in self.client.list_layers(self.context.job))
         points = ()
-        if exists:
-            path = f"{self.context.job}/{self.context.step}/{diff}"
-            points = _positions(_records(self.client.do_info_text(f"-t layer -e {path} -d FEATURES", units="mm")))
+        grid_digest = None
+        if text is not None:
+            records = _records(text, diff)
+            points = _positions(records)
+            if any(row.startswith("#L") for row in records):
+                grid_digest = fingerprint(records)
         if count != len(points):
             raise RuntimeError(f"{name} 铜面差异结果与定位图层不符，禁止写回。")
+        if not count and stage == self.backup.get(name) and self.grid_maps.get(name) != grid_digest:
+            raise RuntimeError(f"{name} 写回后铜面复核网格与试转不符")
+        if grid_digest:
+            self.grid_maps[name] = grid_digest
         self.markers.extend((name, point) for point in points)
         return count
 
@@ -198,12 +266,14 @@ class _PadBatch:
             raise ValueError("原图形或图层已变化，请重新检查。")
         for layer, records in self.original.items():
             stage = self._new("pd")
+            before = self.temp.before(stage)
             self.client.checked_com("create_layer", ins_layer="", layer=stage, context="misc",
                                     polarity="positive", type="signal")
+            self.temp.created(stage, before, empty=True)
             self._copy(layer, stage)
             mask = self._mask(layer)
             self._construct(stage, mask)
-            output = self._read(stage)
+            output = _layer_snapshot(self.temp.check(stage), stage)
             if not output.count:
                 raise RuntimeError(f"{layer} 试转后未读到图元，禁止写回。")
             if not records.matches(output):
@@ -217,7 +287,7 @@ class _PadBatch:
                 self.staged[layer] = stage
                 changes.append((layer, output))
                 total += self._compare(layer, stage)
-        token = version + "." + fingerprint([(k, v.digest()) for k, v in changes], self.markers, total)
+        token = version + "." + fingerprint([(k, v.digest()) for k, v in changes], self.markers, total, self.grid_maps)
         if mode != "preview":
             _check_token(request, token)
         issues = tuple(f"{layer} ({x:.4f}, {y:.4f}) mm" for layer, (x, y) in self.markers)
@@ -245,7 +315,7 @@ class _PadBatch:
             self.backup[layer] = self._new("bk")
             self._copy(layer, self.backup[layer])
         current = validate_origin(self.client, request)
-        if self.notes or tuple(l for l in current.layers if l.name not in self.temporary) != self.context.layers:
+        if self.notes or tuple(l for l in current.layers if l.name not in self.temp.owned) != self.context.layers:
             raise ValueError("试转时环境变化，请刷新后重试。")
         if any(self._read(name).digest() != original.digest() for name, original in self.original.items()) or any(
             self._read(self.staged[name]).digest() != staged.digest() or
@@ -258,9 +328,7 @@ class _PadBatch:
         try:
             for layer, stage in self.staged.items():
                 self.check_active()
-                if tuple(item for item in self.client.list_layers(request.job)
-                         if item.name not in self.temporary) != self.context.layers:
-                    raise RuntimeError("写回期间矩阵发生变化，已停止。")
+                self.temp.verify(self.context.layers)
                 self._replace(stage, layer, touched=touched, expected=expected[layer])
                 actual = self._read(layer)
                 if self.notes or not expected[layer].matches(actual, f"{layer} 写回"):

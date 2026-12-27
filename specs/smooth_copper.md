@@ -35,7 +35,7 @@
    - 在 `work` 独立 `isolated_layer_scope` 内核对原层图元未变、选区一致与写作用域后，置 `attempted=True` 并将原层 `surface` 经 `sel_move_other` 移入 `xytd_smt_bak_<layer>`，复核备份层与原 `surface` 一致。
    - 在 `tmp` 独立 `isolated_layer_scope` 内确认 `work` 剩余非铜皮图元无误，全选 `tmp` 产物经 `sel_copy_other` 写回 `work`，随后回读复核 `work` 等于“原保留图元 + 圆滑产物”。
 5. **收尾与零静默失败**：
-   - **写回未确认（`attempted and not verified`）时绝对不删除 `xytd_smt_bak_<layer>`**，并在报错消息与备注中明确提示备份层名以便人工核对恢复。
+   - 写回未确认（`attempted and not verified`）时不删除 `xytd_smt_bak_<layer>`。按[备份核验](../tests/test_copper_smooth.py)区分已确认存在、未生成与无法复核。提示中的待核层名不能证明备份存在或内容完整。
    - 仅在写回复核确认成功后，才将 `xytd_smt_bak_<layer>` 加入清理列表与 `xytd_smt_tmp_<layer>` 一并删除并回读矩阵；任何清理或单位恢复失败写入 `errors`，配合 `stop_on_cleanup` 绝不返回 `ok=True`。
 
 ## 4. 验证状态与待实机验证点

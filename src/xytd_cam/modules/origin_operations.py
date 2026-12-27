@@ -10,11 +10,12 @@ from dataclasses import replace
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.core.step_naming import ROLE_EDIT, resolve_step_by_role
 from xytd_cam.modules.origin_common import (
-    copper_layers, fingerprint, load_origin_context, plus_layers, require_active, temporary_name, validate_origin,
+    copper_layers, fingerprint, load_origin_context, plus_layers, require_active, validate_origin,
 )
 from xytd_cam.ui.contracts import OriginRequest, OriginResult
 from .origin_pad_analysis import analyze_pads
-from .origin_translation import _profile_matches, _TOL, layer_snapshot as _layer_snapshot, profile_edges
+from .origin_translation import _profile_matches, _TOL, layer_snapshot as _layer_snapshot
+from .origin_profile_temp import profile_route
 
 from .origin_pad_batch import (
     _check_token, _CHECKLIST, _ERRORS, _FEATURE, logger, _PadBatch, _positions, _records,
@@ -154,22 +155,8 @@ class OriginOperationsService(StepService):
         return content, length, bounds
 
     def _profile_geometry(self, job, step):
-        client = self._client
-        name = temporary_name(client, job, "pr")
-        require_active(client, job, step)
-        try:
-            client.checked_com("profile_to_rout", layer=name, width=1)
-            path = f"{job}/{step}/{name}"
-            return profile_edges(client.do_info_text(f"-t layer -e {path} -d FEATURES", units="mm"))
-        finally:
-            if name in {l.name for l in client.list_layers(job)}:
-                try:
-                    require_active(client, job, step)
-                    errors = client.delete_layers_quietly((name,))
-                    if errors:
-                        raise RuntimeError("、".join(errors))
-                except _ERRORS as exc:
-                    raise RuntimeError(f"临时层 {name} 清理未确认：{exc}") from exc
+        with profile_route(self._client, job, step) as (_, edges):
+            return edges
 
     def _check_profile(self, job, step, expected, message):
         actual = self._profile_geometry(job, step)
@@ -180,7 +167,7 @@ class OriginOperationsService(StepService):
                          next(iter(before - after), None), next(iter(after - before), None))
             raise _CopyMismatch(message)
 
-    def _place_copy_after_source(self, job, source, target):
+    def _place_copy_after_source(self, job, source, target, original):
         client = self._client
 
         def columns():
@@ -192,7 +179,8 @@ class OriginOperationsService(StepService):
 
         order = columns()
         source, target = source.casefold(), target.casefold()
-        if order.count(source) != 1 or order.count(target) != 1:
+        if (order.count(source) != 1 or order.count(target) != 1
+                or sorted(n for n in order if n and n != target) != sorted(n.casefold() for n in original)):
             raise RuntimeError("无法唯一定位源和目标 Step 的矩阵列。")
         old = order.index(target)
         order.pop(old)
@@ -200,6 +188,7 @@ class OriginOperationsService(StepService):
         if old == new:
             return
         order.insert(new, target)
+        require_active(client, job, source)
         client.checked_com("matrix_move_col", job=job, matrix="matrix", col=old + 1, ins_col=new + 1)
         if columns() != order:
             raise RuntimeError("矩阵列顺序与预期不符，请核查单片位置。")
@@ -254,8 +243,12 @@ class OriginOperationsService(StepService):
         stage = "矩阵检查未完成"
         opened = False
         try:
-            self._place_copy_after_source(job, step, target)
-            if tuple(client.list_layers(job)) != context.layers:
+            require_active(client, job, step)
+            if tuple(client.list_layers(job, fresh=True)) != context.layers:
+                raise RuntimeError("矩阵图层已变化，未打开目标。")
+            self._place_copy_after_source(job, step, target, context.steps)
+            require_active(client, job, step)
+            if tuple(client.list_layers(job, fresh=True)) != context.layers:
                 raise RuntimeError("矩阵图层已变化，未打开目标。")
             stage = "数据校验未完成"
             self._verify_copy_data(context, content)
@@ -313,15 +306,21 @@ class OriginOperationsService(StepService):
             try:
                 if version(layer) != versions[layer]:
                     raise ValueError("矩阵、Step 或图形已变化，请刷新。")
-                # 逐 Step 校验可能耗时，完成后再紧邻删除核对矩阵、Step 和活动页。
+                # 逐 Step 的统计回执期间仍可能发生等量改图。末轮只读 FEATURES，
+                # 不再插入新的统计查询。回读和删除非原子操作，操作期间仍须独占编辑器。
                 expected = tuple(l for l in context.layers if l.name not in deleted)
                 client.invalidate_cache()
-                current = client.list_layers(context.job, check_optional_metadata=True)
-                if current != expected or client.list_steps(context.job) != context.steps:
+                for step, digest in zip(context.steps, versions[layer]):
+                    path = f"{context.job}/{step}/{layer}"
+                    text = client.do_info_text(f"-t layer -e {path} -d FEATURES", units="mm")
+                    if _layer_snapshot(text, path).digest() != digest:
+                        raise ValueError(f"{step}/{layer} 图形已变化，请刷新。")
+                current = client.list_layers(context.job, check_optional_metadata=True, fresh=True)
+                if current != expected or client.list_steps(context.job, fresh=True) != context.steps:
                     raise ValueError("图层矩阵或 Step 已变化，请刷新。")
                 require_active(client, context.job, context.step)
                 client.checked_com("delete_layer", layer=layer)
-                remaining = client.list_layers(context.job, check_optional_metadata=True)
+                remaining = client.list_layers(context.job, check_optional_metadata=True, fresh=True)
                 if layer in {item.name for item in remaining}:
                     raise RuntimeError("删除后仍存在。")
             except _ERRORS as exc:
@@ -335,7 +334,7 @@ class OriginOperationsService(StepService):
             raise ValueError("请选择有效线路层。")
         client = self._client
         client.open_step(context.job, context.step)
-        with client.working_units("mm", notes):
+        with client.working_units("mm", notes, guard=lambda: require_active(client, context.job, context.step)):
             batch = _PadBatch(client, context, notes)
             try:
                 with client.preserve_editor_state(notes, guard=batch.check_active):
@@ -348,5 +347,7 @@ class OriginOperationsService(StepService):
                 layer = batch.markers[request.index][0]
                 client.checked_com("display_layer", name=layer, display="yes", number=1)
                 client.checked_com("work_layer", name=layer)
-                client.checked_com("zoom_area", x1=x - .5, y1=y - .5, x2=x + .5, y2=y + .5)
+                # E105 标记的是 200 mil 网格中心，定位时完整显示该格并留边。
+                radius = 2.8 if layer in batch.grid_maps else .5
+                client.checked_com("zoom_area", x1=x - radius, y1=y - radius, x2=x + radius, y2=y + radius)
         return result

@@ -34,9 +34,9 @@ class GenesisRpcBridgeTests(_RpcTransportCases, unittest.TestCase):
         self.gateway = Mock(spec=GatewayClient)
         self.bridge = GenesisRpcBridge(self.gateway, lambda: self.runner, self.rpc_dir)
 
-    def assert_rpc_error(self, code, message, **kwargs):
+    def assert_rpc_error(self, code, message, *, tool="makedwg", **kwargs):
         with self.assertRaisesRegex(RpcError, message) as exc:
-            self.bridge.call("makedwg", "load_context", **kwargs)
+            self.bridge.call(tool, "load_context", **kwargs)
         self.assertEqual(exc.exception.code, code)
         self.assertIsInstance(exc.exception.detail, str)
         self.assertEqual(list(self.rpc_dir.glob("*")), [])
@@ -92,7 +92,7 @@ class GenesisRpcBridgeTests(_RpcTransportCases, unittest.TestCase):
     def test_missing_response_is_protocol_error_after_one_read(self):
         self.gateway.run_script.return_value = (0, "")
         with patch.object(Path, "read_text", side_effect=FileNotFoundError) as read_response:
-            self.assert_rpc_error("protocol_error", "^统一执行器未写入 RPC 响应。$", timeout=0.1)
+            self.assert_rpc_error("protocol_error", "^统一执行器未写入 RPC 响应。$", tool="char_edit", timeout=0.1)
         read_response.assert_called_once_with(encoding="utf-8")
 
     def test_remote_error_has_priority_over_gateway_status(self):

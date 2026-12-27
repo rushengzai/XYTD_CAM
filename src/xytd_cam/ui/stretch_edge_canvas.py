@@ -177,7 +177,7 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         offset_mm: float,
         threshold_mm: float,
         selected_edges: Sequence[str],
-        profile_available: bool,
+        profile_available: Optional[bool],
         mutex_hint: str = "",
     ) -> None:
         self._mode = mode
@@ -187,7 +187,7 @@ class _StretchEdgeCanvas(_StretchEdgePaint, QWidget):
         self._offset_mm = float(offset_mm)
         self._threshold_mm = float(threshold_mm)
         self._selected_edges = tuple(selected_edges)
-        self._profile_available = bool(profile_available)
+        self._profile_available = profile_available
         self._mutex_hint = (mutex_hint or "").strip()
         if self._mode != "manual_edges":
             self._set_hovered_edge(None)

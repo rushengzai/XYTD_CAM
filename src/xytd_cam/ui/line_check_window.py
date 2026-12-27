@@ -57,7 +57,9 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         self.bind_standard_shortcuts(on_confirm=self._on_run, on_cancel=self._on_cancel)
         QShortcut(QKeySequence(Qt.Key_F3), self, activated=lambda: self._step_finding(1))
         QShortcut(QKeySequence("Shift+F3"), self, activated=lambda: self._step_finding(-1))
-        self.finalize_window(1040, 768, min_w=880, min_h=520)
+        # 加载窗可在较矮的副屏。预留与 finalize_window 相同的标题栏空间。
+        screen_floor = min((int(s.availableGeometry().height() * 0.88) for s in self._app.screens()), default=520)
+        self.finalize_window(1040, 768, min_w=880, min_h=min(520, screen_floor))
         self._fit_dynamic_content(self._limit_card, self.width_card, self.spacing_card, self.annular_card)
         self._apply_theme_styles()
         if not self._restore_progress():
@@ -215,7 +217,8 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
             place = getattr(result, f"{kind}_place") if result is not None else None
             getattr(self, f"btn_view_{kind}").setEnabled((not busy) and place is not None and place.ready)
         self.status_label.setText(text or ("检查中…" if busy else ""))
-        QApplication.processEvents()
+        if busy:  # 完成回调尚未登记结果或标尺，不能在此重入关窗事件。
+            QApplication.processEvents()
 
     # ---------- 交互 ----------
 
@@ -455,8 +458,18 @@ class LineCheckWindow(_LineCheckLayout, _LineCheckReport, BaseToolDialog):
         # 工作台可能随即退出。保持异步，让解释器等到 RPC 读取回执并执行 finally 清理。
         LineCleanupThread(target=_worker, daemon=False, name="xytd-line-check-cleanup").start()
 
+    def hasHeightForWidth(self) -> bool:
+        # 顶层高度不随宽度扩张。各卡片单独保证换行高度，明细走滚动区。
+        return False
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        wide = getattr(self, "_wide_layout_width", 0)
+        if wide and event.size().width() >= wide:
+            self._set_narrow_spacing(False)
+        display = getattr(self, "_line_display", None)
+        if display is not None and event.size().boundedTo(event.oldSize()) != event.size():
+            display.schedule()
         if hasattr(self, "layer_list"):
             QTimer.singleShot(0, self.layer_list.doItemsLayout)
 

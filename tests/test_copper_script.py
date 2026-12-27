@@ -18,6 +18,95 @@ class CopperScriptServiceTests(unittest.TestCase):
     def _service(self, action: str) -> CopperScriptService:
         return CopperScriptService(self.client, action=action)
 
+    def test_unit_writes_are_bound_to_the_requested_step(self):
+        for action in COPPER_TOOLS:
+            for trigger in ("get_units", "sel_multi_feat" if action in (
+                "surface_separate", "mesh_to_copper", "copper_to_mesh", "smooth_copper"
+            ) else "chklist_close"):
+                with self.subTest(action=action, trigger=trigger):
+                    client = CopperGenesisFake(units="inch")
+                    client.fail_on[trigger] = lambda _: setattr(client, "active_step", "orig")
+                    result = CopperScriptService(client, action=action).run(
+                        CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl",))
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertIn("orig", result.message)
+                    self.assertEqual(client.active_step, "orig")
+                    self.assertEqual([p["type"] for cmd, p in client.commands if cmd == "units"],
+                                     [] if trigger == "get_units" else ["mm"])
+                    self.assertEqual([p["step"] for cmd, p in client.commands if cmd == "open_step"], ["edit"])
+
+    def test_lost_selection_on_second_read_stops_before_first_mesh_copy(self):
+        for action in ("mesh_to_copper", "copper_to_mesh"):
+            for mode in ("whole", "partial"):
+                with self.subTest(action=action, mode=mode):
+                    client = CopperGenesisFake()
+                    client.features["gtl"][0]["selected"] = mode == "partial"
+
+                    def first_read(_):
+                        client.fail_on["get_select_count"] = lambda _: ("0", "0")
+
+                    client.fail_on["get_select_count"] = first_read
+                    result = CopperScriptService(client, action=action).run(
+                        CopperRequest("JobX", "edit", action, mode=mode, layers=("gtl",))
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertIn("选区数量已变化", result.message)
+                    commands = [cmd for cmd, _ in client.commands]
+                    self.assertEqual(commands.count("get_select_count"), 2)
+                    self.assertFalse({"copy_layer", "sel_copy_other", "sel_delete", "delete_layer"} & set(commands))
+
+    def test_empty_exceptions_never_become_success(self):
+        def fail(_):
+            raise EOFError()
+
+        for action in ("smooth_copper", "mesh_to_copper", "copper_to_mesh"):
+            for cmd in ("open_step", "sel_contourize"):
+                with self.subTest(action=action, cmd=cmd):
+                    client = CopperGenesisFake()
+                    client.fail_on[cmd] = fail
+                    result = CopperScriptService(client, action=action).run(
+                        CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl", "gbl"))
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertIn("EOFError", result.message)
+                    self.assertFalse(any(c == "work_layer" and p["name"] == "gbl" for c, p in client.commands))
+
+    def test_unknown_or_nonempty_other_step_blocks_job_wide_cleanup(self):
+        for action, layer in (("teardrop", "gtl+++"), ("linear_separate", "gtl+++"),
+                              ("smooth_copper", "xytd_smt_bak_gtl"), ("mesh_to_copper", "xytd_m2c_tmp_gtl"),
+                              ("copper_to_mesh", "xytd_cu_bak_gtl")):
+            for total in ("1", ""):
+                with self.subTest(action=action, total=total):
+                    client = CopperGenesisFake(dfm_creates_plus_layers=True)
+                    client.other_step_counts["pnl", layer] = total
+                    result = CopperScriptService(client, action=action).run(
+                        CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl",))
+                    )
+                    self.assertFalse(result.ok)
+                    self.assertIn(layer, result.message)
+                    self.assertIn("pnl", result.message)
+                    self.assertIn(layer, [row.name for row in client.layers])
+                    self.assertFalse(any(c == "delete_layer" and p["layer"] == layer for c, p in client.commands))
+
+    def test_changed_backup_during_temp_cleanup_survives_and_stops_batch(self):
+        for action, backup in (("smooth_copper", "xytd_smt_bak_gtl"), ("copper_to_mesh", "xytd_cu_bak_gtl")):
+            with self.subTest(action=action):
+                client = CopperGenesisFake()
+
+                def change(_):
+                    client.features[backup][0]["tag"] = "external"
+
+                client.fail_on["delete_layer"] = change
+                result = CopperScriptService(client, action=action).run(
+                    CopperRequest("JobX", "edit", action, mode="whole", layers=("gtl", "gbl"))
+                )
+                self.assertFalse(result.ok)
+                self.assertIn("图元复核不一致", result.message)
+                self.assertEqual(client.features[backup][0]["tag"], "external")
+                self.assertFalse(any(c == "delete_layer" and p["layer"] == backup for c, p in client.commands))
+                self.assertFalse(any(c == "work_layer" and p["name"] == "gbl" for c, p in client.commands))
+
     def test_selection_driven_uses_live_layer_and_ignores_other_layer_selection(self):
         for action in ("mesh_to_copper", "copper_to_mesh"):
             with self.subTest(action=action):

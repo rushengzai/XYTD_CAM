@@ -232,6 +232,47 @@ class UiUxBatch3ToolsTests(unittest.TestCase):
         finally:
             win.close()
 
+    def test_stretch_edge_profile_status_tracks_selection_and_refresh(self) -> None:
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        empty = _PreviewStretchEdgeService("empty").load_context()
+        self.assertFalse(empty.profile_available)
+        self.assertEqual(empty.profile_source, "")
+        ready = _PreviewStretchEdgeService("ready").load_context()
+        missing = replace(ready, profile_available=False, profile_source="")
+        service = Mock()
+        service.load_context.side_effect = (empty, ready, missing, empty)
+        win = StretchEdgeWindow(service)
+        try:
+            for index, (badge, enabled) in enumerate((
+                ("Profile 未检测", False), ("Profile 异形轮廓", True),
+                ("Profile 不可用", False), ("Profile 未检测", False),
+            )):
+                if index:
+                    win._on_refresh()
+                    self.assertTrue(win.wait_for_idle())
+                self.assertEqual(win.profile_badge.text(), badge)
+                self.assertEqual(win.btn_ok.isEnabled(), enabled)
+                if enabled:
+                    self.assertTrue(win.edge_canvas._profile_available)
+                    continue
+                self.assertEqual(win.edge_canvas._profile_style()[0], badge)
+                painter = Mock()
+                _, _, ref, box, _ = win.edge_canvas._layout_geometry()
+                win.edge_canvas._draw_auto_mode(painter, ref, box)
+                labels = [call.args[-1] for call in painter.drawText.call_args_list]
+                if index == 2:
+                    self.assertIn("无可用 Profile", labels)
+                    self.assertIn("请改选参考层", labels)
+                else:
+                    self.assertIn("Profile 未检测", labels)
+                    self.assertNotIn("请改选参考层", labels)
+                    self.assertEqual(win.status_label.toolTip(), empty.error_message)
+            service.run.assert_not_called()
+        finally:
+            win.close()
+
     def test_stretch_edge_stage23_refresh_presets_mutex_and_canvas_states(self) -> None:
         from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext
         from xytd_cam.ui.stretch_edge_paint import _canvas_font

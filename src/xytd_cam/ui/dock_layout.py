@@ -25,6 +25,34 @@ from .dock_controls import _ChevronIcon, _StatusDot, _ToolCardButton
 
 
 class _DockLayout:
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.drag_bar.geometry().contains(event.pos()):
+            self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPos() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_offset is not None:
+            self._drag_offset = None
+            # 移到较矮的屏幕时，旧窗中心可能已在屏外。以鼠标松开处重新计算尺寸和位置。
+            screen = self._screen_for_point(event.globalPos()) or self._target_screen()
+            if screen is not None:
+                self._dock_pos = self.pos()
+                self._apply_geometry(screen)
+                self._display_sync.schedule()
+                self._persist_prefs()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)

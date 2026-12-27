@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import zlib
+from collections import Counter
 from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -15,9 +16,7 @@ from xytd_cam.ui.contracts import LayerMeta
 class CopperGenesisFake(GenesisClient):
     """继承真实 GenesisClient，完整执行 command_scope / metric_units / isolated_layer_scope。
 
-    与旧空壳 Mock 不同：
-    - 真实维护每层图元列表与 selected 状态；
-    - `sel_clear_feat` 真实清空受影响层选区；
+    - 维护每层图元和 selected 状态，`sel_clear_feat` 清空受影响层选区；
     - 所有 `sel_*` 命令均作用于当前全部 `affected_layers`（为空时取 `work_layer`）；
     - 在选区为 0 时调用 `sel_delete` / `sel_move_other` 会按 Genesis 真实语义作用于整层并记录违规；
     - 跟踪检查表开关状态，验证 `chklist_close` 必调用无泄漏。
@@ -42,9 +41,9 @@ class CopperGenesisFake(GenesisClient):
         self._transport = None  # type: ignore[assignment]
         self._log_dirs = ()
         self._log_dir = None
-        self.active_job = job
-        self.active_step = step
+        self.active_job, self.active_step = job, step
         self.steps = tuple(steps)
+        self.other_step_counts: Dict[Tuple[str, str], str] = {}
         self.layers: List[LayerMeta] = list(layers) if layers is not None else [
             LayerMeta("gtl", "board", "signal", "top"),
             LayerMeta("gbl", "board", "signal", "bottom"),
@@ -91,8 +90,7 @@ class CopperGenesisFake(GenesisClient):
         self.zero_selection_destructive_ops: List[Tuple[str, Tuple[str, ...]]] = []
         self.multi_layer_sel_ops: List[Tuple[str, Tuple[str, ...]]] = []
         self.fail_on: Dict[str, Callable[[Dict[str, object]], Tuple[str, str]]] = {}
-        self.vof_calls = 0
-        self.von_calls = 0
+        self.vof_calls = self.von_calls = 0
 
     def close(self) -> None:
         return None
@@ -110,7 +108,7 @@ class CopperGenesisFake(GenesisClient):
             raise GenesisCommunicationError(self._communication_error)
         return self.active_job, self.active_step
 
-    def list_steps(self, job: str) -> Tuple[str, ...]:
+    def list_steps(self, job: str, *, fresh: bool = False) -> Tuple[str, ...]:
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
         return self.steps
@@ -119,10 +117,15 @@ class CopperGenesisFake(GenesisClient):
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
         if args.startswith("-t layer ") and args.endswith(" -d FEAT_HIST"):
-            layer = args.split(" -e ", 1)[1].split(" -d ", 1)[0].rsplit("/", 1)[1]
+            _, step, layer = args.split(" -e ", 1)[1].split(" -d ", 1)[0].rsplit("/", 2)
             if not any(meta.name == layer for meta in self.layers):
                 raise RuntimeError(f"图层不存在：{layer}")
-            return {"gFEAT_HISTtotal": str(len(self.features.get(layer, ())))}
+            if step != self.active_step:
+                return {"gFEAT_HISTtotal": self.other_step_counts.get((step, layer), "0")}
+            counts = Counter(f.get("type") for f in self.features.get(layer, ()))
+            keys = {"line": "line", "arc": "arc", "surf": "surface", "pad": "pad", "text": "text"}
+            return {"gFEAT_HISTtotal": str(counts.total()),
+                    **{"gFEAT_HIST" + key: str(counts[kind]) for key, kind in keys.items()}}
         if not args.startswith("-t matrix ") or " -d ROW " not in args:
             raise AssertionError(f"未模拟的矩阵查询：{args}")
         # 保留 GenesisClient.list_layers 的真实列校验和缺省值行为。
@@ -190,11 +193,8 @@ class CopperGenesisFake(GenesisClient):
         self.features.setdefault(name, [])
 
     def _selected_in_targets(self) -> int:
-        return sum(
-            1 for layer in self._active_targets()
-            for feat in self.features.get(layer, [])
-            if feat.get("selected")
-        )
+        return sum(1 for layer in self._active_targets()
+                   for feat in self.features.get(layer, []) if feat.get("selected"))
 
     def _trigger_comm_failure(self, message: str) -> None:
         self._communication_error = message

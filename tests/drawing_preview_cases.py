@@ -2,7 +2,7 @@
 
 import os
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import call, patch
 from xytd_cam.core.makedwg_frame import build_reference_frame_segments, compute_frame_placement
 from xytd_cam.modules.makedwg import build_adaptive_layout_plan, build_layout_preview, MakeDwgService
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS
@@ -26,10 +26,13 @@ class _DrawingPreviewCases:
             ("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", "mm"),
         ])
         del self.cam.matrix["gROWcontext"]
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("Test", "Edit")
         with patch.dict(os.environ, {"job": "Test", "step": "Edit"}, clear=True):
             context = MakeDwgService(self.cam).load_context()
             self.assertEqual((context.job, context.step), ("Test", "Edit"))
             self.assertEqual(context.layers[1].context, "misc")
+        self.cam.get_active_context.assert_called_once_with(live=True)
 
     def test_no_environment(self):
         for env in ({}, {"JOB": "job"}, {"STEP": "edit"}, {"JOB": " ", "STEP": "edit"}):
@@ -45,10 +48,12 @@ class _DrawingPreviewCases:
         with patch.dict(os.environ, {}, clear=True):
             context = MakeDwgService(self.cam).load_context()
         self.assertEqual((context.job, context.step), ("1s42843a0", "edit"))
-        self.cam.get_active_context.assert_called_once_with()
+        self.assertEqual(self.cam.get_active_context.call_args_list, [call(), call(live=True)])
         self.assertEqual(self.cam.calls[0], ("delete_unused_sym", {"job": "1s42843a0"}))
 
     def test_explicit_context_takes_precedence_and_empty_values_fail(self):
+        self.cam.get_active_context.side_effect = None
+        self.cam.get_active_context.return_value = ("ExplicitJob", "EnvStep")
         with patch.dict(os.environ, {"STEP": " EnvStep "}, clear=True):
             context = MakeDwgService(self.cam, job="ExplicitJob").load_context()
         self.assertEqual((context.job, context.step), ("ExplicitJob", "EnvStep"))
@@ -57,13 +62,41 @@ class _DrawingPreviewCases:
                 with self.subTest(kwargs=kwargs):
                     with self.assertRaisesRegex(RuntimeError, "未检测到 Genesis 环境变量 JOB/STEP"):
                         MakeDwgService(self.cam, **kwargs).load_context()
-        self.cam.get_active_context.assert_not_called()
+        self.cam.get_active_context.assert_called_once_with(live=True)
 
     def test_no_gko(self):
         self.cam.special_layers.clear()
         with self.assertRaisesRegex(RuntimeError, "当前 STEP 缺少外形层 gko"):
             self.service.load_context()
         self.assertEqual(len(self.cam.calls), 2)
+
+    def test_dynamic_drawing_load_checks_live_before_symbol_cleanup(self):
+        for variant in ("dwg", "smt"):
+            for live in (("Other", "edit"), ("JobX", "orig"), ("JobX", ""), RuntimeError("编辑页不可用")):
+                with self.subTest(variant=variant, live=live), patch.dict(os.environ, {}, clear=True):
+                    active = self.cam.get_active_context
+                    active.reset_mock()
+                    active.side_effect = [("JobX", "edit"), live]
+                    message = "编辑页不可用" if isinstance(live, RuntimeError) else "未清理符号"
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        MakeDwgService(self.cam, frame_variant=variant).load_context()
+                    self.assertEqual(active.call_args_list, [call(), call(live=True)])
+                    self.assertFalse(self.cam.calls)
+
+    def test_partial_or_environment_context_cannot_bypass_live_guard(self):
+        with patch.dict(os.environ, {"JOB": "JobX", "STEP": "edit"}, clear=True):
+            active = self.cam.get_active_context
+            active.side_effect = None
+            active.return_value = ("JobX", "orig")
+            for kwargs in ({}, {"job": "JobX"}, {"step": "edit"}):
+                with self.subTest(kwargs=kwargs), self.assertRaisesRegex(RuntimeError, "未清理符号"):
+                    MakeDwgService(self.cam, **kwargs).load_context()
+            self.assertFalse(self.cam.calls)
+            self.assertEqual(active.call_args_list, [call(live=True)] * 3)
+            active.return_value = ("jobx", "EDIT")
+            context = MakeDwgService(self.cam, frame_variant="smt").load_context()
+            self.assertEqual((context.job, context.step), ("JobX", "edit"))
+            self.assertEqual(self.cam.params("delete_unused_sym"), [{"job": "JobX"}])
 
     def test_load_context_fills_steps_and_falls_back_on_list_error(self):
         context = self.service.load_context()

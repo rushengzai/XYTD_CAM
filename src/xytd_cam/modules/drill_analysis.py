@@ -157,9 +157,9 @@ class DrillAnalysisService(StepService):
                         incomplete = True
                         notes.append(f"钻孔间距测量读取中断：{exc}")
                         logger.exception("读取钻孔间距测量失败")
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
             logger.exception("钻孔分析检查失败")
-            failure = str(exc)
+            failure = str(exc) or "Genesis 通信中断，请核对检查表和临时层。"
             if incomplete:
                 notes.append(f"钻孔分析异常：{exc}")
         finally:
@@ -168,7 +168,7 @@ class DrillAnalysisService(StepService):
                     self._cleanup(job, step, execution, notes)
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     notes.append(f"无法确认检查表或临时层清理状态，请人工核对：{exc}")
-                    failure = failure or str(exc)
+                    failure = failure or str(exc) or "Genesis 通信中断，无法确认临时层清理状态。"
                 finally:
                     self._cleanup_probe_files(stamp)
         notes.extend(unit_errors)
@@ -269,6 +269,17 @@ class DrillAnalysisService(StepService):
             message=message,
         )
 
+    def _ownership_matrix(self, job: str, step: str) -> Tuple[LayerMeta, ...]:
+        # 归属不能利用缓存或默认填入的 misc/none。矩阵查询本身也可能跨越编辑页切换。
+        require_active(self._client, job, step)
+        matrix = self._client.list_layers(job, strict_metadata=True, fresh=True)
+        require_active(self._client, job, step)
+        if not drill_layers(matrix) or any(
+            not (row.context and row.layer_type and row.side) for row in matrix
+        ):
+            raise RuntimeError("钻孔层或矩阵属性不完整，无法确认临时层归属，请人工核对。")
+        return matrix
+
     def _execute(self, job: str, step: str, stamp: str, notes: List[str],
                  execution: _ChecklistRun) -> Tuple[str, str]:
         com = self._client.checked_com
@@ -277,15 +288,19 @@ class DrillAnalysisService(StepService):
         execution.opened = True
         params = HOLE_PARAMS if self._holes_only else BRD_DRILL_PARAMS
         com("chklist_cupd", params=params, mode="regular", nact="1", chklist=CHECKLIST)
-        matrix = self._client.list_layers(job)
+        matrix = self._ownership_matrix(job, step)
         before = {layer.name.casefold() for layer in matrix}
         expected = {name.casefold() + "+++" for name in drill_layers(matrix)}
         expected.add("xytd+++")
         require_active(self._client, job, step)
         execution.started = True
         status, answer = self._client.com("chklist_run", area="global", nact="1", chklist=CHECKLIST)
+        if status != "0":
+            notes.append("检查未成功，未删除新增层，请人工核对。")
+            detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
+            raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
         # 仅清理检查命令期间新增、符合已知命名和类型的辅助层。
-        after = self._client.list_layers(job)
+        after = self._ownership_matrix(job, step)
         candidates = expected - before
         execution.created = tuple(
             layer for layer in after
@@ -295,9 +310,6 @@ class DrillAnalysisService(StepService):
                    if layer.name.casefold() not in before and layer not in execution.created]
         if unknown:
             notes.append("新增层归属未确认，已保留：" + "、".join(unknown))
-        if status != "0":
-            detail = f"：{_clip(answer)}" if (answer or "").strip() else ""
-            raise RuntimeError(f"Genesis chklist_run 返回非零状态码 {status}{detail}")
         com("chklist_res_show", w=0, y=0, h=0, x=0, nact="1", chklist=CHECKLIST)
         catalog = self._category_catalog(stamp)
         if not catalog:
@@ -448,26 +460,25 @@ class DrillAnalysisService(StepService):
 
     def _cleanup(self, job: str, step: str, execution: _ChecklistRun, notes: List[str]) -> None:
         client = self._client
-        require_active(client, job, step)
         if execution.started:
-            try:
-                client.com("chklist_res_close", chklist=CHECKLIST, nact="1", mode="close")
-            except (OSError, RuntimeError, ValueError):
-                logger.warning("关闭钻孔分析结果窗口失败", exc_info=True)
-        try:
-            client.com("chklist_close", mode="hide", chklist=CHECKLIST)
-        except (OSError, RuntimeError, ValueError):
-            logger.warning("关闭钻孔分析检查表失败", exc_info=True)
+            require_active(client, job, step)
+            client.checked_com("chklist_res_close", chklist=CHECKLIST, nact="1", mode="close")
+        require_active(client, job, step)
+        client.checked_com("chklist_close", mode="hide", chklist=CHECKLIST)
         if not execution.created:
             return
-        current = client.list_layers(job)
-        names = []
-        for layer in execution.created:
-            matches = [item for item in current if item.name.casefold() == layer.name.casefold()]
-            if matches == [layer]:
-                names.append(layer.name)
-            elif matches:
-                notes.append(f"临时层 {layer.name} 已变化，已保留，请人工核对。")
-        if names:
-            require_active(client, job, step)
-            notes.extend(client.delete_layers_quietly(names, known_existing=[item.name for item in current]))
+        # 一旦观察到候选层消失或变化，就算随后出现同名同属性层，也不再属于本轮。
+        pending = list(execution.created)
+        with client.command_scope(notes):
+            while pending:
+                current = {item.name: item for item in self._ownership_matrix(job, step)}
+                for layer in tuple(pending):
+                    if current.get(layer.name) != layer:
+                        pending.remove(layer)
+                        notes.append(f"临时层 {layer.name} 已变化或消失，未执行删除，请人工核对。")
+                if not pending:
+                    break
+                layer = pending.pop(0)
+                errors = client.delete_layers_quietly([layer.name], known_existing=current)
+                if errors:
+                    raise RuntimeError("临时层清理已停止，请人工核对：" + "；".join(errors))

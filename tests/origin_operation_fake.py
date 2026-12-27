@@ -27,9 +27,16 @@ class OperationsFake(EditorFake):
         self.commands = []
         self.active = ("JobX", "orig")
         self.profiles = {"orig": "#L 1 1 2 2 r1 P 0", "edit": "#L 1 1 2 2 r1 P 0"}
+        self.routes = {}
 
     def get_active_context(self, *, live=False):
         return self.active
+
+    def list_steps(self, job, *, fresh=False):
+        return self.steps
+
+    def list_layers(self, job, *, strict_metadata=False, fresh=False, check_optional_metadata=False):
+        return tuple(self.layers)
 
     def open_step(self, job, step):
         super().open_step(job, step)
@@ -38,7 +45,7 @@ class OperationsFake(EditorFake):
     def do_info(self, args, units="mm"):
         if args.endswith("-d FEAT_HIST"):
             content = self.do_info_text(args.replace("FEAT_HIST", "FEATURES"), units)
-            return {"gFEAT_HISTtotal": str(len(re.findall(r"(?m)^#(?:P|L|A|T|B|S)\b", content)))}
+            return {"gFEAT_HISTtotal": str(len(re.findall(r"(?m)^(?:#\d+\s+)?#(?:P|L|A|T|B|S)\b", content)))}
         if args == "-t matrix -e JobX/matrix -d COL -p step_name":
             return {"gCOLstep_name": list(self.steps)}
         if args.endswith("-d ROW -p name+polarity"):
@@ -51,6 +58,10 @@ class OperationsFake(EditorFake):
 
     def do_info_text(self, args, units="mm"):
         layer = args.split()[3].split("/")[-1]
+        if layer in self.routes and args.split()[3].split("/")[-2] != self.routes[layer]:
+            return f"### Layer - {layer} features data ###"
+        if layer.startswith("xytd_pd_") and self.features[layer] == "":
+            return f"### Layer - {layer} features data ###"
         return self.features[layer]
 
     def exists(self, entity_type, entity):
@@ -63,8 +74,16 @@ class OperationsFake(EditorFake):
 
     def com(self, command, **params):
         self.commands.append((command, params))
+        if command == "create_layer" and params["layer"].startswith("xytd_pd_"):
+            self.layers.append(LayerMeta(params["layer"], params["context"], params["type"], "none"))
+            self.features[params["layer"]] = ""
         if command == "profile_to_rout":
-            self.add(params["layer"], self.profiles[self.active[1]])
+            name = params["layer"]
+            if name in self.features:
+                return "133001", "exists"
+            self.routes[name] = self.active[1]
+            self.layers.append(LayerMeta(name, "board", "rout", "none"))
+            self.features[name] = self.profiles[self.active[1]]
         if command == "get_work_layer":
             return "0", self.work
         if command == "get_units":
@@ -85,6 +104,7 @@ class OperationsFake(EditorFake):
             else:
                 self.affected.append(params["name"])
         if command == "delete_layer":
+            self.routes.pop(params["layer"], None)
             self.layers = [l for l in self.layers if l.name != params["layer"]]
             del self.features[params["layer"]]
         if command == "copy_entity":

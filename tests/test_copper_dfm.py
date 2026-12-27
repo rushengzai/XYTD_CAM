@@ -29,6 +29,48 @@ else:
 
 
 class TestCopperDfm(_CopperDfmParamsCases, unittest.TestCase):
+    def test_unexpected_layer_at_run_or_close_prevents_backup_cleanup(self):
+        for action in ("teardrop", "fill_gap", "chamfer"):
+            for trigger in ("chklist_run", "chklist_close"):
+                with self.subTest(action=action, trigger=trigger):
+                    client = CopperGenesisFake()
+
+                    def inject(_):
+                        client._ensure_layer("gtl+++")
+                        client.features["gtl+++"].append({"tag": "foreign"})
+                        if trigger == "chklist_run":
+                            client._ensure_layer("unexpected")
+                            return "0", ""
+
+                    client.fail_on[trigger] = inject
+                    req = CopperRequest("JobX", "edit", action, layers=("gtl",))
+                    _, ran, failure = run_dfm_action(client, req.job, req.step, action, req.layers, req, [], [])
+                    self.assertTrue(ran)
+                    self.assertIn("gtl+++", failure)
+                    self.assertEqual(client.features["gtl+++"], [{"tag": "foreign"}])
+                    self.assertNotIn("delete_layer", [cmd for cmd, _ in client.commands])
+
+    def test_case_mismatched_backup_preserves_entire_batch(self):
+        for action in ("chamfer", "teardrop", "fill_gap"):
+            with self.subTest(action=action):
+                client = CopperGenesisFake()
+
+                def generated(_params):
+                    for name in ("GTL+++", "gbl+++"):
+                        client._ensure_layer(name)
+                        client.features[name].append({"tag": "keep"})
+                    return "0", ""
+
+                client.fail_on["chklist_run"] = generated
+                req = CopperRequest("JobX", "edit", action, layers=("gtl", "gbl"))
+                _, ran, failure = run_dfm_action(client, req.job, req.step, action, req.layers, req, [], [])
+                self.assertTrue(ran)
+                self.assertIn("GTL+++", failure)
+                self.assertEqual(client.open_checklists, set())
+                self.assertNotIn("delete_layer", [cmd for cmd, _ in client.commands])
+                for name in ("GTL+++", "gbl+++"):
+                    self.assertEqual(client.features[name], [{"tag": "keep"}])
+
     def test_chamfer_preexisting_plus_layer_blocks_without_deleting_user_layer(self) -> None:
         layers = [
             LayerMeta("gtl", "board", "signal", "top"),

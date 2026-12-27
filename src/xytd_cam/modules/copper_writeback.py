@@ -9,7 +9,10 @@ from typing import List, Optional
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.copper_common import (
     COPY_OTHER,
+    cleanup_layers,
+    ensure_layers_absent,
     get_select_count,
+    present_layers,
     require_copper_targets,
     require_selection_count,
     stop_on_cleanup,
@@ -65,6 +68,7 @@ class CopperLayer:
     temps: List[str] = field(default_factory=list, init=False)
     count: int = field(default=0, init=False)
     attempted: bool = field(default=False, init=False)
+    releasable: Optional[LayerSnapshot] = field(default=None, init=False)
 
     def _active(self) -> None:
         verify_active_context(self.client, self.job, self.step, check_step=True)
@@ -99,6 +103,44 @@ class CopperLayer:
         if str(digest.count) != str(count):
             raise RuntimeError(f"{layer} 图元数量与回读不一致，已停止处理。")
         return digest
+
+    def _check_absent(self, label: str, *names: str) -> None:
+        self._active()
+        matrix = self.client.list_layers(self.job, strict_metadata=True, fresh=True)
+        ensure_layers_absent(self.client, self.job, names, label, matrix=matrix)
+
+    def _check_backup(self, name: str, expected: LayerSnapshot) -> None:
+        if self.client.communication_failed:
+            raise RuntimeError("通信中断，未复核备份")
+        self._active()
+        matrix = self.client.list_layers(self.job, strict_metadata=True, fresh=True)
+        found = present_layers(self.client, self.job, (name,), matrix=matrix)
+        if not found:
+            raise RuntimeError(f"未找到备份层 {name}")
+        if found != [name]:
+            raise RuntimeError(f"备份层 {name} 名称不符：{'、'.join(found)}")
+        if not same_snapshot(self._snapshot(name), expected):
+            raise RuntimeError(f"备份层 {name} 图元复核不一致")
+
+    def _cleanup(self, backup: str) -> None:
+        # 只有允许释放的备份才进入清理范围，且须在前面各临时层删除后重新确认。
+        def check(name: str) -> None:
+            if name == backup and self.releasable is not None:
+                self._check_backup(name, self.releasable)
+
+        names = [*self.temps, backup] if self.releasable is not None else self.temps
+        cleanup_layers(self.client, self.job, names, self.notes, self.errors, step=self.step, before_delete=check)
+
+    def _recovery_note(self, name: str, expected: LayerSnapshot) -> str:
+        try:
+            self._check_backup(name, expected)
+        except (OSError, RuntimeError, EOFError, ValueError) as exc:
+            detail = str(exc).strip() or type(exc).__name__
+            status = f"备份 {name} 未确认（{detail}），请勿直接据此恢复"
+        else:
+            status = f"备份 {name} 图元复核一致，请核对现场后人工恢复"
+        self.notes.append(f"{self.job}/{self.step}/{self.work} 写回未确认，{status}。")
+        return status
 
     def _check_source(self, original: LayerSnapshot) -> None:
         self._active()

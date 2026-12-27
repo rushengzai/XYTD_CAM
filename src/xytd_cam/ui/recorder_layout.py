@@ -282,6 +282,10 @@ class _RecorderLayout:
         self.recent_box.setProperty("role", "monoSmall")
         self.recent_box.setTextFormat(Qt.RichText)
         self.recent_box.setWordWrap(True)
+        # 无空格的 Genesis 命令按当前宽度折行，不把备注输入行横向推到视口外。
+        policy = self.recent_box.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Ignored)
+        self.recent_box.setSizePolicy(policy)
         self.recent_box.setMinimumHeight(56)
         self.recent_box.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         layout.addWidget(self.recent_box)

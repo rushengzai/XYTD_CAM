@@ -20,6 +20,154 @@ else:
 
 
 class TestCopperSeparate(_CopperLinearCases, unittest.TestCase):
+    def test_invalid_initial_output_or_backup_blocks_all_deletes(self):
+        for context, kind, backup in (
+            ("board", "drill", "gtl+++"), ("board", "document", "gtl+++"),
+            ("misc", "signal", "gtl+++"), ("board", "signal", "GTL+++"),
+        ):
+            for empty in (True, False):
+                with self.subTest(context=context, kind=kind, backup=backup, empty=empty):
+                    client = CopperGenesisFake()
+                    data = [] if empty else [{"type": "surface", "selected": False}]
+
+                    def generated(_params):
+                        client._ensure_layer(backup)
+                        client._ensure_layer("gtl_cu", context=context, layer_type=kind)
+                        client.features["gtl_cu"] = [item.copy() for item in data]
+                        return "0", ""
+
+                    client.fail_on["chklist_run"] = generated
+                    failure = self._assert_first_layer_stopped(client)
+                    self.assertIn(backup if backup == "GTL+++" else "gtl_cu", failure)
+                    self.assertIn(backup, client.features)
+                    self.assertEqual(client.features["gtl_cu"], data)
+                    self.assertNotIn("sel_ref_feat", [cmd for cmd, _ in client.commands])
+
+    def test_linear_preflights_both_suffix_forms_across_batch(self) -> None:
+        for layers in (("gtl", "gbl"), ("gtl", "gtl_"), ("gtl_", "gtl")):
+            with self.subTest(layers=layers):
+                client = CopperGenesisFake()
+                if "gbl" in layers:
+                    client._ensure_layer("GBL__CU")
+                    conflict = "gbl__cu"
+                else:
+                    client._ensure_layer("gtl_", context="board", layer_type="signal")
+                    conflict = "gtl__cu"
+                req = _make_request("linear_separate", layers=layers)
+                count, attempted, failure = run_separate_action(
+                    client, req.job, req.step, req.action, layers, req, [], [],
+                )
+                self.assertEqual((count, attempted), (0, False))
+                self.assertIn(conflict, failure.casefold())
+                self.assertEqual(client.commands, [])
+
+    def test_linear_rechecks_output_names_after_checklist_setup(self) -> None:
+        for suffix, name in (("_cu", "GTL_CU"), ("_cu", "GTL__CU"), ("lin", "GTL_LIN")):
+            with self.subTest(suffix=suffix, name=name):
+                client = CopperGenesisFake()
+
+                def occupy(_params):
+                    client._ensure_layer(name)
+                    client.features[name].append({"tag": "external"})
+
+                client.fail_on["chklist_cupd"] = occupy
+                req = _make_request("linear_separate", suffix=suffix)
+                count, attempted, failure = run_separate_action(
+                    client, req.job, req.step, req.action, req.layers, req, [], [],
+                )
+                self.assertEqual((count, attempted), (0, False))
+                self.assertIn(name.casefold(), failure.casefold())
+                self.assertEqual(client.features[name], [{"tag": "external"}])
+                self.assertNotIn("chklist_run", [cmd for cmd, _ in client.commands])
+                self.assertEqual(client.open_checklists, set())
+
+    def test_linear_preserves_unexpected_dfm_layers_and_stops_before_reference_delete(self) -> None:
+        # E105 的 _cu 参数曾产生 gtl__cu，线段位置不变，线宽由 r200 变为 r200.66。
+        lines = [
+            dict(type="line", symbol="r200", polarity="P", selected=False, covered=True, start=(2, y), end=(6, y))
+            for y in (2, 2.3)
+        ]
+        for extra in ("gtl__cu", "other_result"):
+            for exact in (False, True):
+                with self.subTest(extra=extra, exact=exact):
+                    client = CopperGenesisFake(features={"gtl": lines})
+                    products = {extra: [dict(line, symbol="r200.66") for line in lines]}
+                    if exact:
+                        products["gtl_cu"] = [{"type": "surface", "selected": False}]
+
+                    def generate(_params):
+                        for name, features in products.items():
+                            client._ensure_layer(name, context="misc", layer_type="signal")
+                            client.features[name] = [item.copy() for item in features]
+                        return "0", ""
+
+                    client.fail_on["chklist_run"] = generate
+                    req = _make_request("linear_separate")
+                    count, attempted, failure = run_separate_action(
+                        client, req.job, req.step, req.action, req.layers, req, [], [],
+                    )
+                    self.assertIn(extra, failure)
+                    self.assertEqual((count, attempted), (0, True))
+                    self.assertEqual(client.features["gtl"], lines)
+                    for name, features in products.items():
+                        self.assertIn(LayerMeta(name, "misc", "signal", "none"), client.layers)
+                        self.assertEqual(client.features[name], features)
+                    commands = [cmd for cmd, _ in client.commands]
+                    self.assertEqual(commands.count("chklist_single"), 1)
+                    self.assertEqual(commands.count("chklist_run"), 1)
+                    self.assertFalse({"sel_ref_feat", "sel_delete", "delete_layer"}.intersection(commands))
+                    self.assertEqual(client.open_checklists, set())
+
+    def _assert_late_alias_stops_delete(self, client, output_tags):
+        req = _make_request("linear_separate")
+        original = [item.copy() for item in client.features["gtl"]]
+        count, attempted, failure = run_separate_action(
+            client, req.job, req.step, req.action, req.layers, req, [], [],
+        )
+        self.assertEqual((count, attempted), (0, True))
+        self.assertIn("GTL__CU", failure)
+        self.assertEqual(client.features["gtl"], original)
+        self.assertEqual([item["tag"] for item in client.features["gtl_cu"]], output_tags)
+        self.assertEqual(client.features["GTL__CU"], [{"tag": "external"}])
+        commands = [cmd for cmd, _ in client.commands]
+        self.assertFalse({"delete_layer", "sel_delete"}.intersection(commands))
+        self.assertEqual(commands.count("chklist_single"), 1)
+        self.assertEqual(commands.count("chklist_run"), 1)
+        self.assertEqual(client.open_checklists, set())
+
+    def test_late_alias_after_reference_selection_blocks_original_delete(self) -> None:
+        class LateAlias(CopperGenesisFake):
+            def com(self, command, **params):
+                result = super().com(command, **params)
+                if command == "sel_ref_feat" and self._selected_in_targets():
+                    self._ensure_layer("GTL__CU")
+                    self.features["GTL__CU"].append({"tag": "external"})
+                return result
+
+        self._assert_late_alias_stops_delete(LateAlias(), ["gtl_drawn_cu"])
+
+    def test_late_alias_after_empty_histogram_blocks_output_cleanup(self) -> None:
+        class LateAlias(CopperGenesisFake):
+            def do_info(self, args, units="mm"):
+                result = super().do_info(args, units)
+                if (args.endswith("/gtl_cu -d FEAT_HIST") and result.get("gFEAT_HISTtotal") == "0"
+                        and "GTL__CU" not in self.features):
+                    self._ensure_layer("GTL__CU")
+                    self.features["GTL__CU"].append({"tag": "external"})
+                return result
+
+        self._assert_late_alias_stops_delete(LateAlias(fill_to_outline_creates_features=False), [])
+
+    def test_surface_ignores_dfm_only_alias(self) -> None:
+        client = CopperGenesisFake()
+        client._ensure_layer("gtl__cu")
+        client.features["gtl__cu"].append({"tag": "external"})
+        req = _make_request("surface_separate", layers=("gtl",))
+        result = run_separate_action(client, req.job, req.step, req.action, req.layers, req, [], [])
+        self.assertEqual(result, (1, True, ""))
+        self.assertEqual(client.features["gtl__cu"], [{"tag": "external"}])
+        self.assertEqual([item["tag"] for item in client.features["gtl_cu"]], ["gtl_surf"])
+
     def test_build_fill_to_outline_params(self) -> None:
         self.assertEqual(
             build_fill_to_outline_params("_cu"),

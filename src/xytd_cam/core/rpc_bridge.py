@@ -17,16 +17,36 @@ from typing import Callable, Mapping, Optional, Sequence
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.diagnostic_trace import note_gateway, note_request, note_result, observe_call
 from xytd_cam.core.rpc_codec import decode_response, encode_request
-from xytd_cam.ui.contracts import TOOL_SPECS, OutputDrlContext, OutputDrlRequest
+from xytd_cam.ui.contracts import TOOL_SPECS, OriginRequest, OutputDrlContext, OutputDrlRequest
 
 logger = logging.getLogger(__name__)
 
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
 _QUERY_ACTIONS = {"load_context", "load_tools"}
+# 图纸加载可能先清理未用符号，拉边会打开 Step 并可能创建、删除 Profile 临时层。
+_NON_REPLAYABLE_CONTEXTS = {"makedwg", "makedwg_smt", "stretch_edge", "drill_resize"}
+# 这两个入口只能操作当前页。允许主动切换 Step 的工具仍按各自工艺复核。
+_CURRENT_PAGE_ACTIONS = {("delete_plus_layers", "preview"), ("delete_plus_layers", "run"), ("select_pad", "run")}
 _SCRIPT_BUSY_RETRY_STATUS = 10004
 _SCRIPT_BUSY_RETRIES = 3
 _SCRIPT_BUSY_DELAY = 0.2
+_LINE_CONTEXT_HINTS = {
+    8008: "请在 Genesis 中打开目标 Step 编辑页，再点「重试 / 刷新」。若已打开，请核对 display_get_conf 命令支持。",
+    10004: "请检查 Genesis 是否忙或有未关闭的弹窗。若持续失败，请核对启动脚本是否支持直接运行 Runner EXE。",
+}
+
+
+def _gateway_failure(status: int, output: str, *, line_context: bool) -> str:
+    hint = _LINE_CONTEXT_HINTS.get(status) if line_context else None
+    if not hint:
+        return f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。" + output
+    # Gateway 可能同时在返回值和标准输出首行报告状态码。
+    first, _, rest = output.partition("\n")
+    if first.strip() == str(status):
+        output = rest
+    detail = f"未收到线检上下文回执（状态码 {status}）。{hint}"
+    return f"{detail}\n{output}" if output else detail
 
 
 def _path_absent(path: Path) -> bool:
@@ -150,7 +170,18 @@ class GenesisRpcBridge:
         self, tool_id: str, action: str, args: Sequence[object] = (),
         kwargs: Optional[Mapping[str, object]] = None, *, timeout: Optional[float] = None,
     ) -> object:
+        return self._call(tool_id, action, args, kwargs, timeout=timeout)
+
+    def _call(
+        self, tool_id: str, action: str, args: Sequence[object], kwargs: Optional[Mapping[str, object]],
+        *, timeout: Optional[float] = None, owner: Optional[RpcServiceProxy] = None,
+    ) -> object:
         with self._lock, observe_call(tool_id, action, args, kwargs):
+            # 刷新或重新预览一开始就作废旧凭证，不能在定位 Runner 或建请求失败后沿用。
+            if owner is not None and action in ("load_context", "preview"):
+                owner._editor_token = ""
+                if action == "load_context":
+                    owner._editor_session = None
             runner = self._runner_finder()
             if runner is None:
                 raise RpcError("runner_missing", RpcError._MESSAGES["runner_missing"])
@@ -177,12 +208,37 @@ class GenesisRpcBridge:
                         stream.write(text)
                 except (OSError, ValueError, RecursionError) as exc:
                     raise RpcError("protocol_error", f"无法写入 RPC 请求：{exc}") from exc
-                # 合并入口加载时即运行 Genesis 检查表，含临时层清理，不能按普通查询重发。
-                query = action in _QUERY_ACTIONS and (tool_id, action) != ("drill_resize", "load_context")
+                # 钻孔取整加载时即运行检查表，沿用执行超时。其他读取沿用查询超时，独立判断重发。
+                context = action == "load_context"
+                read_only = action in _QUERY_ACTIONS and not (context and tool_id in _NON_REPLAYABLE_CONTEXTS)
                 if timeout is None:
-                    timeout = self._query_timeout if query else self._action_timeout
+                    use_query_timeout = action in _QUERY_ACTIONS and not (context and tool_id == "drill_resize")
+                    timeout = self._query_timeout if use_query_timeout else self._action_timeout
                 note_request(request, runner, self._gateway)
-                result = self._exchange(runner, request, response, timeout, query)
+                line_context = context and tool_id in ("line_check", "analyze_width_spacing")
+                target = None
+                native = issubclass(type(self._gateway), GatewayClient)
+                if (tool_id, action) in _CURRENT_PAGE_ACTIONS and native:
+                    item = args[0] if args else (kwargs or {}).get("request")
+                    if (not isinstance(item, OriginRequest) or item.action != tool_id
+                            or not all(isinstance(name, str) and name.strip() for name in (item.job, item.step))):
+                        raise RpcError("protocol_error", "无法确认操作的料号和 Step，未发送请求。")
+                    if owner is not None:
+                        # 其他工具的只读重试能更新共享缓存。旧窗口必须先刷新，再重新预览。
+                        if not owner._editor_session or owner._editor_session != self._gateway.current_session:
+                            raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请先刷新。")
+                        if tool_id == "delete_plus_layers" and action == "run" and item.confirmed:
+                            if not owner._editor_token or item.token != owner._editor_token:
+                                raise RpcError("protocol_error", "删层预览已失效，请重新预览并确认。")
+                            owner._editor_token = ""
+                    target = item.job, item.step
+                result = self._exchange(runner, request, response, timeout, read_only,
+                                        line_context=line_context, target=target)
+                if owner is not None and native:
+                    if context:
+                        owner._editor_session = self._gateway.current_session if getattr(result, "ready", False) else None
+                    elif action == "preview" and getattr(result, "ok", False):
+                        owner._editor_token = getattr(result, "token", "")
                 note_result(result)
                 return result
             finally:
@@ -191,33 +247,56 @@ class GenesisRpcBridge:
                         with suppress(OSError):
                             path.unlink(missing_ok=True)
 
-    def _exchange(self, runner: Path, request: Path, response: Path, timeout: float, query: bool) -> object:
+    def _exchange(
+        self, runner: Path, request: Path, response: Path, timeout: float, read_only: bool, *, line_context: bool,
+        target: Optional[tuple[str, str]] = None,
+    ) -> object:
         params = f"--rpc {request.as_posix()} {response.as_posix()}"
         dev_src = _dev_src_dir()
         if dev_src is not None:
             params = f"--dev-src {dev_src.as_posix()} {params}"
         pending = response.with_suffix(".json.tmp")
-        options = {"retry_query": True} if query and type(self._gateway) is GatewayClient else {}
+
+        def no_reply() -> bool:
+            # 先查临时文件，避免 Runner 在两次查询之间将其改名为正式回执而两边都漏看。
+            return _path_absent(pending) and _path_absent(response)
+
+        options = {}
+        if read_only and type(self._gateway) is GatewayClient:
+            options = {"retry_query": True, "can_dispatch": no_reply}
+        gateway_error = None
+        if target is not None:
+            # 关页后脚本内可能继续读到旧 Step。独立查询且只向已核实的会话派发一次。
+            try:
+                session = self._gateway.confirm_editor(*target, request.parent, timeout=timeout, can_dispatch=no_reply)
+                options = {"session_id": session, "can_dispatch": no_reply}
+            except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as exc:
+                note_gateway(type(exc).__name__)
+                detail = "当前页核对超时。" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+                gateway_error = RpcError("gateway_busy", f"{detail} 操作未派发，请核对 Genesis 当前页并刷新。")
+                if no_reply():
+                    raise gateway_error from exc
         for attempt in range(_SCRIPT_BUSY_RETRIES + 1):
+            if target is not None and (gateway_error is not None or not no_reply()):
+                break  # 核页时已经收到响应，仅读取本次正式回执。
             gateway_error = None
             try:
                 status, output = self._gateway.run_script(runner.as_posix(), params=params, timeout=timeout, **options)
                 note_gateway(status)
                 # Runner 在执行完工艺后才创建响应文件，缺少文件不能证明写操作未执行。
-                if (query and status == _SCRIPT_BUSY_RETRY_STATUS
+                if (read_only and status == _SCRIPT_BUSY_RETRY_STATUS
                         and attempt < _SCRIPT_BUSY_RETRIES
-                        and _path_absent(response)
-                        and _path_absent(pending)):
+                        and no_reply()):
                     logger.warning(
                         "Genesis script_run 瞬时返回 %s 且无响应/临时文件，第 %d/%d 次重试。",
                         status, attempt + 1, _SCRIPT_BUSY_RETRIES,
                     )
                     time.sleep(_SCRIPT_BUSY_DELAY)
-                    if _path_absent(response) and _path_absent(pending):
+                    if no_reply():
                         continue
                 if status != 0:
-                    detail = f"Genesis 当前忙或存在未关闭弹窗（状态码 {status}）。"
-                    gateway_error = RpcError("gateway_busy", detail + (output if query else ""))
+                    detail = _gateway_failure(status, output if read_only else "", line_context=line_context)
+                    gateway_error = RpcError("gateway_busy", detail)
             except subprocess.TimeoutExpired:
                 note_gateway("timeout")
                 gateway_error = RpcError("timeout")
@@ -239,7 +318,7 @@ class GenesisRpcBridge:
                 detail = ("统一执行器未写入 RPC 响应。" if isinstance(exc, FileNotFoundError)
                           else f"无法读取统一执行器的 RPC 响应：{exc}")
                 error = RpcError("protocol_error", detail)
-            if not query:
+            if not read_only:
                 error = RpcError(error.code, f"{error}\n执行结果未确认，操作可能已生效。请先核对 Genesis 现场和输出文件，不要重复执行。")
             raise error from exc
         if not ok:
@@ -252,6 +331,8 @@ class RpcServiceProxy:
         self._tool_id = tool_id
         self._bridge = bridge
         self._actions = allowed_actions
+        self._editor_session = None
+        self._editor_token = ""
 
     def __dir__(self):
         return sorted(set(super().__dir__()).union(self._actions))
@@ -261,6 +342,8 @@ class RpcServiceProxy:
             raise AttributeError(action)
 
         def invoke(*args, **kwargs):
+            if self._tool_id in ("select_pad", "delete_plus_layers") and issubclass(type(self._bridge), GenesisRpcBridge):
+                return self._bridge._call(self._tool_id, action, args, kwargs, owner=self)
             return self._bridge.call(self._tool_id, action, args, kwargs)
 
         return invoke

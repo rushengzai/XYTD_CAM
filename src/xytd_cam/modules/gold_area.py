@@ -12,6 +12,7 @@ from xytd_cam.core.step_naming import ROLE_PNL, resolve_step_by_role
 from xytd_cam.ui.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
+from .gold_area_backup import CutBackupGuard
 
 logger = logging.getLogger(__name__)
 
@@ -188,10 +189,11 @@ class GoldAreaService(StepService):
         status = "0"
         actual_step = None
         try:
-            actual_step = _step_name_map(client.list_steps(job)).get(step.lower())
+            actual_step = _step_name_map(client.list_steps(job, fresh=True)).get(step.lower())
             if actual_step is None:
                 return GoldAreaResult(False, step, message=f"工单 {job} 中不存在 Step {step}。")
-            before = _layer_name_map(client.list_layers(job))
+            initial = client.list_layers(job, strict_metadata=True, fresh=True)
+            before = _layer_name_map(initial)
             active_sides, missing = _resolve_side_pairs(job, before)
             if missing:
                 requirement = (
@@ -209,19 +211,31 @@ class GoldAreaService(StepService):
             _require_unused(before, targets + backups + [DISTANCE_MAP])
             owned: List[LayerMeta] = []
             client.open_step(job, actual_step)
-            with client.preserve_editor_state(unit_errors):
+            source_names = {name for pair in active_sides for name in pair}
+            guard = CutBackupGuard(client, job, actual_step, tuple(row for row in initial if row.name in source_names))
+            guard.guard()
+            with client.preserve_editor_state(unit_errors, guard=guard.guard):
                 try:
                     with client.metric_units(unit_errors):
-                        self._prepare_masks(job, active_sides, owned, notes, unit_errors)
-                        status, answer = self._expose(job, active_sides, owned, notes)
+                        self._prepare_masks(job, active_sides, owned, notes, unit_errors, guard)
+                        guard.guard()
+                        status, answer = self._expose(job, active_sides, owned, notes, guard)
                         raw = (answer or "").strip()
+                except EOFError:
+                    guard.stopped = True
+                    raise
                 finally:
-                    self._cleanup_owned(job, owned, notes)
-        except (OSError, RuntimeError, ValueError) as exc:
+                    if guard.stopped or client.communication_failed:
+                        names = "、".join(row.name for row in owned)
+                        notes.append(f"填铜页面或通信未确认，跳过辅助层清理：{names}")
+                    else:
+                        guard.guard()
+                        self._cleanup_owned(job, owned, notes, guard)
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
             logger.exception("计算沉镀金面积失败")
             return GoldAreaResult(
                 False, actual_step or step, raw_text=_clip(raw), cleanup_notes=tuple(notes + unit_errors),
-                message=f"计算沉镀金面积失败：{exc}",
+                message=f"计算沉镀金面积失败：{str(exc).strip() or type(exc).__name__}",
             )
 
         notes.extend(unit_errors)
@@ -257,16 +271,18 @@ class GoldAreaService(StepService):
 
     def _expose(
         self, job: str, side_pairs: Sequence[Tuple[str, str]], owned: List[LayerMeta], notes: List[str],
+        guard: CutBackupGuard,
     ) -> Tuple[str, str]:
-        before = self._client.list_layers(job, strict_metadata=True)
+        before = guard.read_matrix()
         _require_unused(_layer_name_map(before), [DISTANCE_MAP])
         # 填铜备份不参与面积计算，属性变化时仅跳过该备份的清理。
         masks = [layer for layer in owned if layer.name.endswith(MASK_SUFFIX)]
         if any(mask not in before for mask in masks):
             raise RuntimeError("拍平层缺失或已变化，已停止计算，请核对矩阵。")
+        guard.guard()
         status, answer = self._client.com("exposed_area", **dict(build_exposed_area_params(side_pairs)))
         if status == "0":
-            after = self._client.list_layers(job, strict_metadata=True)
+            after = guard.read_matrix()
             if any(mask not in after for mask in masks):
                 raise RuntimeError("计算期间拍平层缺失或已变化，无法确认面积，请核对矩阵。")
             # dist_map=yes 允许生成距离图，不以整张矩阵的差集认领图层。
@@ -277,50 +293,60 @@ class GoldAreaService(StepService):
                 notes.append(f"无法确认距离图层 {distance.name} 的归属，已保留，请核对。")
         return status, answer
 
-    def _cleanup_owned(self, job: str, owned: Sequence[LayerMeta], notes: List[str]) -> None:
+    def _cleanup_owned(self, job: str, owned: Sequence[LayerMeta], notes: List[str], guard: CutBackupGuard) -> None:
         if not owned:
             return
         try:
-            current = self._client.list_layers(job, strict_metadata=True)
-            names = [layer.name for layer in owned if layer in current]
-            changed = [layer.name for layer in owned if layer not in current]
-            if changed:
-                notes.append("辅助层缺失或已变化，跳过清理，请核对：" + "、".join(changed))
-            if names:
-                errors = self._client.delete_layers_quietly(names)
+            names = []
+            for layer in owned:
+                guard.guard()
+                current = guard.read_matrix()
+                if layer not in current:
+                    notes.append(f"辅助层缺失或已变化，跳过清理，请核对：{layer.name}")
+                    continue
+                guard.guard()
+                errors = self._client.delete_layers_quietly((layer.name,))
                 if errors:
                     notes.extend(errors)
+                    if self._client.communication_failed:
+                        raise RuntimeError(errors[0])
                     return
-                remaining = _layer_name_map(self._client.list_layers(job, strict_metadata=True))
-                residual = [name for name in names if name.lower() in remaining]
-                if residual:
-                    notes.append("删除后仍有同名辅助层，请核对：" + "、".join(residual))
-                else:
-                    notes.append("已清理本次新增图层：" + "、".join(names))
-        except (OSError, RuntimeError, ValueError) as exc:
+                guard.guard()
+                if layer.name.lower() in _layer_name_map(guard.read_matrix()):
+                    notes.append(f"删除后仍有同名辅助层，请核对：{layer.name}")
+                    return
+                names.append(layer.name)
+            if names:
+                notes.append("已清理本次新增图层：" + "、".join(names))
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
             logger.warning("无法清理金面积辅助层", exc_info=True)
             notes.append("辅助层清理未确认，请核对 " + "、".join(layer.name for layer in owned) + f"：{exc}")
+            if guard.stopped or self._client.communication_failed or isinstance(exc, (OSError, EOFError)):
+                guard.stopped = True
+                raise
 
     def _prepare_masks(
         self, job: str, side_pairs: Sequence[Tuple[str, str]], owned: List[LayerMeta],
-        notes: List[str], unit_errors: List[str],
+        notes: List[str], unit_errors: List[str], guard: CutBackupGuard,
     ) -> None:
         """仅在隔离的 ct-、cb- 拍平层上分别填铜，防止 sel_cut_data 改动线路层。"""
         com = self._client.com
         for _, source in side_pairs:
+            guard.guard()
             target = source + MASK_SUFFIX
             backup = target + CUT_BACKUP_SUFFIX
             # 先把源层设为工作层；flatten 只读源层、新建目标层，不改源层图元
             com("display_layer", name=source, display="yes", number="1")
             com("work_layer", name=source)
             # flatten 生成拍平层；失败必须中止，否则面积口径错
-            before = _layer_name_map(self._client.list_layers(job, strict_metadata=True))
+            before = _layer_name_map(guard.read_matrix())
             _require_unused(before, [target, backup])
             if before.get(source.lower()) != source:
                 raise RuntimeError(f"拍平前未确认源层 {source}，请核对矩阵。")
+            guard.guard()
             self._client.checked_com(
                 "flatten_layer", source_layer=source, target_layer=target, selective="no")
-            layers = self._client.list_layers(job, strict_metadata=True)
+            layers = guard.read_matrix()
             created = next((layer for layer in layers if layer.name == target), None)
             if (created is None or not created.context or not created.side
                     or created.layer_type not in ("solder_mask", "document")):
@@ -333,17 +359,34 @@ class GoldAreaService(StepService):
             with self._client.isolated_layer_scope(
                 target, work_layer=target, clear_selection=True, restore_state=False, errors=unit_errors,
             ):
+                guard.require_target(target)
                 self._client.checked_com("sel_all_feat")
+                # 选择后再读现场，最后读取矩阵以排除核验期间才出现的外部同名层。
+                guard.require_target(target)
+                prior = guard.read_matrix()
+                _require_unused(_layer_name_map(prior), [backup])
+                if prior != layers:
+                    raise RuntimeError(f"{target} 填铜前矩阵发生变化，已停止。")
                 status, _ = com("sel_cut_data", **dict(SEL_CUT_DATA_PARAMS))
-            if status != "0":
-                raise RuntimeError(f"{target} 填铜（sel_cut_data）失败，状态码 {status}，已中止以免面积口径错误")
+                if status != "0":
+                    raise RuntimeError(f"{target} 填铜（sel_cut_data）失败，状态码 {status}，已中止以免面积口径错误。"
+                                       f"如有 {backup} 请核对，未清理。")
+                cut = guard.read_matrix()
+                signal = LayerMeta(backup, "misc", "signal", "none")
+                if signal in cut:
+                    guard.tracked = backup
             # 只登记本面 sel_cut_data 新增的备份，不能在计算结束后按 +++ 后缀批量删除。
-            after = self._client.list_layers(job, strict_metadata=True)
+            guard.guard()
+            after = guard.read_matrix()
+            if signal in cut and signal not in after:
+                notes.append(f"填铜备份 {backup} 已消失或属性变化，未清理，请核对。")
             if created not in after:
                 raise RuntimeError(f"填铜后拍平层 {target} 缺失或已变化，已停止计算，请核对矩阵。")
             candidate = next((layer for layer in after if layer.name.lower() == backup.lower()), None)
             if candidate is not None:
-                if (candidate.name == backup and candidate.context in ("misc", "board")
+                if candidate == signal and after == cut and not unit_errors:
+                    guard.cleanup(candidate, prior, cut, notes)
+                elif (candidate.name == backup and candidate in cut and candidate.context in ("misc", "board")
                         and candidate.layer_type in ("document", "solder_mask") and candidate.side):
                     owned.append(candidate)
                 else:

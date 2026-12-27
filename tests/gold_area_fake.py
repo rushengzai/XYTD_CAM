@@ -32,13 +32,20 @@ class FakeGenesis(GenesisClient):
         self.cut_backups = False
         self.boom = ""
         self.opened = ""
+        self.active_job = "JobX"
         self.calls = Mock()
 
-    def get_active_context(self):
+    def get_active_context(self, *, live=False):
         self.calls.get_active_context()
-        return "JobX", "edit"
+        return self.active_job, self.opened or "edit"
 
-    def list_steps(self, job):
+    def get_editor_layer_state(self, *, strict=False):
+        if not strict:
+            return super().get_editor_layer_state()
+        self.calls.get_editor_layer_state(strict=True)
+        return self.work_layer, tuple(self.affected_layers)
+
+    def list_steps(self, job, *, fresh=False):
         self.calls.list_steps(job)
         return self.steps
 
@@ -49,6 +56,7 @@ class FakeGenesis(GenesisClient):
 
     def open_step(self, job, step):
         self.calls.open_step(job, step)
+        self.active_job = job
         self.opened = step
 
     def com(self, command, **params):

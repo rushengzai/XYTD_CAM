@@ -44,6 +44,7 @@ class Fake(GenesisClient):
         self.log = []
         self.moves = []
         self.arcs = []
+        self.routes = set()
         self.units = "mm"
         self.zoom = []
         self.targets = ()
@@ -54,11 +55,11 @@ class Fake(GenesisClient):
     def get_active_context(self, live=False):
         return "job", "orig"
 
-    def list_steps(self, job):
+    def list_steps(self, job, *, fresh=False):
         return ("orig",)
 
-    def list_layers(self, job):
-        return [LayerMeta(k, "board", "document", "none") for k in self.data]
+    def list_layers(self, job, *, strict_metadata=False, fresh=False):
+        return [LayerMeta(k, "board", "rout" if k in self.routes else "document", "none") for k in self.data]
 
     def open_step(self, job, step):
         pass
@@ -83,6 +84,8 @@ class Fake(GenesisClient):
         return self.selected if args.endswith("select") else self.data[args.split()[3].split("/")[-1]]
 
     def do_info(self, args, units):
+        if args.endswith("-d ROW -p name+polarity"):
+            return {"gROWname": list(self.data), "gROWpolarity": ["positive"] * len(self.data)}
         if args.endswith("PROF_LENGTH"):
             return {"gPROF_LENGTH": int(bool(self.profile))}
         if args.endswith("FEAT_HIST"):
@@ -92,6 +95,7 @@ class Fake(GenesisClient):
 
     def delete_layers_quietly(self, names):
         for layer in names:
+            self.routes.discard(layer)
             del self.data[layer]
         return []
 
@@ -104,6 +108,7 @@ class Fake(GenesisClient):
         elif cmd == "create_layer":
             self.data[p["layer"]] = ""
         elif cmd == "profile_to_rout":
+            self.routes.add(p["layer"])
             self.data[p["layer"]] = self.profile
         elif cmd == "sel_create_profile":
             self.profile = self.data[self.layer]

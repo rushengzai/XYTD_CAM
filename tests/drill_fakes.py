@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules import drill_analysis as da
 from xytd_cam.modules.drill_analysis import CHECKLIST as DRILL_CHECKLIST
 from xytd_cam.modules.drill_resize import DrillResizeService
@@ -66,6 +67,8 @@ def _normalize_rows(rows):
 class FakeDrillGenesis(ChecklistFake):
     """同时模拟本层 TOOL 读写（含真实 gTOOLnum/gTOOLcount）与钻孔分析检查表。"""
 
+    list_layers = GenesisClient.list_layers
+
     def __init__(self) -> None:
         self.units = "inch"
         self.steps = ("orig", "edit", "set", "pnl")
@@ -108,6 +111,9 @@ class FakeDrillGenesis(ChecklistFake):
         self.commands.append(("open_step", {"job": job, "step": step}))
 
     def do_info(self, args: str, units="mm"):
+        if args.endswith("-d ROW -p name+context+layer_type+side"):
+            return {"gROW" + key: [getattr(layer, key) for layer in self.layers]
+                    for key in ("name", "context", "layer_type", "side")}
         self.info_args.append(args)
         layer = args.split("-e ")[1].split(" ")[0].split("/")[-1]
         if layer in self.fail_layers:
@@ -256,9 +262,6 @@ class CheckedGenesis(FakeDrillGenesis):
         super().__init__()
         self.categories = {"via2via": ("Via to Via", 0)}
         self.features = {}
-
-    def list_layers(self, job, **kwargs):
-        return super().list_layers(job)
 
     def do_info(self, args, units="mm"):
         if args.endswith("-d SR"):

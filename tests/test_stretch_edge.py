@@ -7,7 +7,7 @@ from xytd_cam.modules.stretch_edge import (
     _clip_range, extract_closed_boxes, parse_odb_profile, parse_reference_features, parse_selected_lines,
     plan_stretch_boxes,
 )
-from xytd_cam.ui.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
+from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 
 
 def rect_lines(x0=0.0, y0=0.0, x1=10.0, y1=10.0):
@@ -163,15 +163,40 @@ class PlanTests(unittest.TestCase):
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.client = GenesisClient(Mock())
+        self.client.get_active_context = Mock(return_value=("job", "edit"))
         self.service = StretchEdgeService(self.client)
+
+    def test_profile_probe_requires_valid_selection(self):
+        with (
+            patch.object(self.client, "resolve_context", return_value=("job", "edit")),
+            patch.object(self.client, "list_steps", return_value=("edit",)),
+            patch.object(self.client, "list_layers", return_value=()),
+            patch.object(self.client, "open_step"),
+            patch.object(self.client, "com", return_value=("0", "gtl")),
+            patch.object(self.service, "_selection_text") as selection,
+            patch.object(self.service, "_load_profile", return_value=((), "", "")) as probe,
+        ):
+            for text in ("", "#L 0 0 10 0 r100 P"):
+                selection.return_value = text
+                context = self.service.load_context()
+                self.assertFalse(context.ready)
+                self.assertTrue(context.error_message)
+                probe.assert_not_called()
+            selection.return_value = rect_lines()
+            context = self.service.load_context()
+            self.assertTrue(context.ready)
+            self.assertFalse(context.profile_available)
+            probe.assert_called_once_with("job", "edit")
 
     def test_load_context_no_work_layer(self):
         with patch.object(self.client, "resolve_context", return_value=("job", "edit")), \
              patch.object(self.client, "list_steps", return_value=("edit",)), \
              patch.object(self.client, "list_layers", return_value=()), \
              patch.object(self.client, "open_step"), \
-             patch.object(self.client, "com", return_value=("0", "  ")):
+             patch.object(self.client, "com", return_value=("0", "  ")), \
+             patch.object(self.service, "_load_profile") as probe:
             context = self.service.load_context()
+            probe.assert_not_called()
             self.assertFalse(context.ready)
             self.assertIn("工作层", context.error_message)
 
@@ -339,8 +364,25 @@ class ServiceTests(unittest.TestCase):
 
     def test_load_profile_live_profile_to_rout(self):
         feats = "\n".join(("#L 0 0 10 0 r200 P", "#A 10 0 20 0 15 0 r100 P 0 0 N"))
-        self.client.delete_layers_quietly = Mock()
-        self.client.com = Mock(return_value=("0", ""))
+        rows = []
+
+        def create(command, **params):
+            self.assertEqual(command, "profile_to_rout")
+            rows.append(LayerMeta(params["layer"], "board", "rout", "none"))
+            return "0", ""
+
+        def remove(layers):
+            self.assertEqual(layers, (rows[0].name,))
+            rows.clear()
+            return []
+
+        self.client.list_steps = Mock(return_value=("edit",))
+        self.client.list_layers = Mock(side_effect=lambda *a, **kw: tuple(rows))
+        self.client.do_info = Mock(side_effect=lambda *a, **kw: {
+            "gROWname": [row.name for row in rows], "gROWpolarity": ["positive"], "gFEAT_HISTtotal": "2",
+        })
+        self.client.delete_layers_quietly = Mock(side_effect=remove)
+        self.client.com = Mock(side_effect=create)
         self.client.do_info_text = Mock(return_value=feats)
         segments, source, warning = self.service._load_profile("job", "edit")
         self.assertEqual(source, "live_profile")
@@ -358,6 +400,8 @@ class ServiceTests(unittest.TestCase):
             p.parent.mkdir(parents=True)
             p.write_text("\n".join(("UNITS=MM", "OB 0 0", "OS 10 0", "OS 10 10", "OS 0 10", "OE")), encoding="utf-8")
             service = StretchEdgeService(self.client, profile_root=profile_root)
+            self.client.list_steps = Mock(return_value=("edit",))
+            self.client.list_layers = Mock(return_value=())
             self.client.com = Mock(return_value=("1", ""))
             self.client.delete_layers_quietly = Mock()
             segments, source, warning = service._load_profile("job", "edit")

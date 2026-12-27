@@ -6,7 +6,7 @@ import logging
 import math
 import re
 from contextlib import contextmanager
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import (
@@ -131,6 +131,7 @@ __all__ = [
     "present_layers",
     "read_copper_layers",
     "require_copper_targets",
+    "require_empty_steps",
     "require_selection_count",
     "stop_on_cleanup",
     "validate_command_tokens",
@@ -294,7 +295,7 @@ def cleanup_command(
         client.checked_com(command, **params)
         return True
     except (OSError, RuntimeError, EOFError, ValueError) as exc:
-        message = f"{label}失败：{exc}"
+        message = f"{label}失败：{str(exc).strip() or type(exc).__name__}"
         errors.append(message)
         logger.warning("%s", message)
         return False
@@ -310,39 +311,70 @@ def stop_on_cleanup(errors: List[str]) -> Iterator[None]:
         raise RuntimeError("收尾失败，已停止后续处理。")
 
 
+def require_empty_steps(
+    client: GenesisClient, job: str, step: str, layer: str, *, include_current: bool = False,
+) -> None:
+    label = "输出层" if include_current else "临时层"
+    # delete_layer 作用于整个工单。逐 Step 复查两遍，拒绝查询期间发生的变化。
+    steps = client.list_steps(job, fresh=True)
+    if step not in steps or len({s.casefold() for s in steps}) != len(steps):
+        raise RuntimeError(f"无法确认完整 Step 列表，已保留{label} {layer}。")
+    for _ in range(2):
+        for name in steps:
+            validate_command_tokens(name)
+            if not name or any(ch.isspace() for ch in name):
+                raise RuntimeError(f"Step 名称无效，已保留{label} {layer}。")
+            if name == step and not include_current:
+                continue
+            hist = client.do_info(f"-t layer -e {job}/{name}/{layer} -d FEAT_HIST", units="mm")
+            if hist.get("gFEAT_HISTtotal") != "0":
+                raise RuntimeError(f"无法确认{label} {layer} 在 Step {name} 为空，已保留该层并停止处理。")
+        if client.list_steps(job, fresh=True) != steps:
+            raise RuntimeError(f"Step 列表已变化，已保留{label} {layer}。")
+
+
 def cleanup_layers(
     client: GenesisClient, job: str, expected: Sequence[str],
     notes: List[str], errors: List[str], *, label: str = "临时层", step: str = "",
+    snapshot: Optional[Sequence[LayerMeta]] = None,
+    before_delete: Optional[Callable[[str], None]] = None,
 ) -> None:
     if not expected:
         return
     if client.communication_failed:
         errors.append(f"通信中断，未能核实或清理{label}：{'、'.join(expected)}")
         return
-    try:
-        if step:
-            verify_active_context(client, job, step, check_step=True)
-        found = present_layers(client, job, expected)
-    except (OSError, RuntimeError, EOFError, ValueError) as exc:
-        errors.append(f"未能核实或清理{label}（{'、'.join(expected)}）：{exc}")
-        return
-    if not found:
-        return
     removed: List[str] = []
-    for name in found:
-        if cleanup_command(client, errors, f"清理{label} {name}", "delete_layer", layer=name):
-            removed.append(name)
-    if not removed:
-        return
     try:
-        remaining = present_layers(client, job, removed)
+        verify_active_context(client, job, step, check_step=True)
+        matrix = client.list_layers(job, strict_metadata=True, fresh=True)
+        if snapshot is not None and matrix != tuple(snapshot):
+            raise RuntimeError("矩阵已变化，无法确认图层归属。")
+        found = present_layers(client, job, expected, matrix=matrix)
+        if any(name not in expected for name in found):
+            raise RuntimeError(f"图层名称大小写不符：{'、'.join(found)}")
+        for name in expected:
+            if name in found:
+                require_empty_steps(client, job, step, name)
+            if before_delete is not None:
+                before_delete(name)
+            if name not in found:
+                continue
+            verify_active_context(client, job, step, check_step=True)
+            if client.list_layers(job, strict_metadata=True, fresh=True) != matrix:
+                raise RuntimeError("矩阵已变化，无法确认图层归属。")
+            if not cleanup_command(client, errors, f"清理{label} {name}", "delete_layer", layer=name):
+                break
+            matrix = tuple(row for row in matrix if row.name != name)
+            actual = client.list_layers(job, strict_metadata=True, fresh=True)
+            if actual != matrix:
+                if present_layers(client, job, (name,), matrix=actual):
+                    raise RuntimeError(f"{label}删除后仍存在：{name}")
+                raise RuntimeError(f"清理 {name} 后矩阵出现非预期变化。")
+            removed.append(name)
     except (OSError, RuntimeError, EOFError, ValueError) as exc:
-        errors.append(f"未能确认{label}清理结果（{'、'.join(removed)}）：{exc}")
-        return
-    if remaining:
-        errors.append(f"{label}删除后仍存在：{'、'.join(remaining)}")
-        pending = {name.casefold() for name in remaining}
-        removed = [name for name in removed if name.casefold() not in pending]
+        detail = str(exc).strip() or type(exc).__name__
+        errors.append(f"未能核实或清理{label}（{'、'.join(expected)}）：{detail}")
     if removed:
         notes.append(f"已清理{label}：{'、'.join(removed)}")
 

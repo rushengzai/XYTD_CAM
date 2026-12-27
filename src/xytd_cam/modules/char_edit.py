@@ -160,6 +160,15 @@ class CharEditService(_CharArrangeMixin):
             raise RuntimeError(f"{entity} 图元数量与回读不一致，已停止操作。")
         return digest
 
+    def _check_temp(self, base: str, layer: str, expected: LayerDigest, role: str, temps: List[str]) -> None:
+        """临时层发生变化或读不到时，不能再凭创建时的同名记录清理。"""
+        try:
+            if self._digest(base, layer) != expected:
+                raise RuntimeError("图元与快照不一致")
+        except (RuntimeError, ValueError, OSError, EOFError) as exc:
+            temps.remove(layer)
+            raise RuntimeError(f"{role} {layer} 未通过复核，已停止操作并跳过该层清理：{exc}") from exc
+
     def _apply_symbol_to_strokes(
         self,
         job: str,
@@ -254,9 +263,12 @@ class CharEditService(_CharArrangeMixin):
             src, stage, orig = self._allocate_temp_layers(job)
             base = f"{job}/{step}"
 
-            with client.metric_units(cleanup_errors):
+            def check_page():
+                require_active(client, job, step)
+
+            with client.metric_units(cleanup_errors, guard=check_page):
                 with client.preserve_editor_state(
-                    cleanup_errors, guard=lambda: require_active(client, job, step), strict_snapshot=True,
+                    cleanup_errors, guard=check_page, strict_snapshot=True,
                 ):
                     try:
                         original = self._snapshot(base, work)
@@ -268,6 +280,7 @@ class CharEditService(_CharArrangeMixin):
                         selected_copy = layer_snapshot(selected_raw, f"{base}/{work}")
                         if selected_copy.count != selected:
                             raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
+                        selected_digest = snapshot_digest(selected_copy)
                         retained = _retained_features(original, selected_copy)
                         # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
                         for temp_layer in (src, stage, orig):
@@ -281,7 +294,7 @@ class CharEditService(_CharArrangeMixin):
                                 or _parse_count(com("get_select_count")) != selected):
                             raise RuntimeError("工作层或选区已变化，已停止复制。")
                         com("sel_copy_other", dest="layer_name", target_layer=src, invert="no", size=0)
-                        if self._digest(base, src) != snapshot_digest(selected_copy):
+                        if self._digest(base, src) != selected_digest:
                             raise RuntimeError("选区复制不一致，已停止加工。")
                         self._copy_layer(src, orig)
 
@@ -370,9 +383,10 @@ class CharEditService(_CharArrangeMixin):
                             if cleanup_errors or product.count != pre_sym.count:
                                 raise RuntimeError("换回目标圆点符号后图元复核失败，原字未删除。")
 
+                        original_digest = snapshot_digest(original)
+                        product_digest = snapshot_digest(product)
                         require_active(client, job, step)
-                        if self._digest(base, orig) != snapshot_digest(selected_copy):
-                            raise RuntimeError("原字备份已变化，已停止替换。")
+                        self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
 
                         # 9) 在 work 隔离作用域内以 orig 精准匹配（mode="cover"）选中并核验原文字，再删旧写新。
                         with client.isolated_layer_scope(
@@ -395,19 +409,25 @@ class CharEditService(_CharArrangeMixin):
                                 raise RuntimeError(
                                     f"在工作层 {work} 未精准匹配到原文字（0 图元），已中止删除与写回，原图形未改动。"
                                 )
-                            if (matched != selected
-                                    or self._digest(base, work, matched) != snapshot_digest(selected_copy)
-                                    or self._digest(base, work) != snapshot_digest(original)):
+                            if matched != selected or self._digest(base, work, matched) != selected_digest:
                                 raise RuntimeError("工作层或匹配原字与初始选区不一致，已中止删除。")
                             self._require_isolated(job, step, work)
-                            if _parse_count(com("get_select_count")) != matched:
+                            self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
+                            self._check_temp(base, stage, product_digest, "加工层", created_temps)
+                            if cleanup_errors or self._digest(base, work) != original_digest:
+                                raise RuntimeError("工作层与初始快照不一致或收尾异常，已中止删除。")
+                            # 整层复核可能耗时。再次核对活动页与隔离层，选区摘要紧邻删除，
+                            # 避免查询影响层期间换选同数量的背景图元后仅凭数量删旧。
+                            self._require_isolated(job, step, work)
+                            if (_parse_count(com("get_select_count")) != matched
+                                    or self._digest(base, work, matched) != selected_digest):
                                 raise RuntimeError("工作层或选区已变化，已中止删除。")
                             replacement_pending = True
                             com("sel_delete")
                         require_active(client, job, step)
-                        if (cleanup_errors or self._digest(base, work) != snapshot_digest(retained)
-                                or self._digest(base, stage) != snapshot_digest(product)):
-                            raise RuntimeError("删旧后工作层或加工层复核失败，已停止写回。")
+                        if cleanup_errors or self._digest(base, work) != snapshot_digest(retained):
+                            raise RuntimeError("删旧后工作层复核失败，已停止写回。")
+                        self._check_temp(base, stage, product_digest, "加工层", created_temps)
                         self._copy_layer(stage, work)
                         require_active(client, job, step)
                         if self._digest(base, work) != snapshot_digest_chain(retained, product):

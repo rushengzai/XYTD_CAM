@@ -199,6 +199,28 @@ class CopperMeshWritebackTests(unittest.TestCase):
         )
         return attempted, failure, notes, errors
 
+    def test_uncreated_mirror_is_not_owned_when_first_copy_fails_or_succeeds(self):
+        mirror = "xytd_sel_ref_gtl"
+        for action in self.actions:
+            for denied in (True, False):
+                with self.subTest(action=action, denied=denied):
+                    client = CopperGenesisFake()
+                    client.features["gtl"][0]["selected"] = True
+
+                    def occupy(_):
+                        client._ensure_layer(mirror)
+                        client.features[mirror].append({"tag": "foreign"})
+                        if denied:
+                            return "91", "copy denied"
+
+                    client.fail_on["sel_copy_other"] = occupy
+                    attempted, failure, _, _ = self._run(client, action, MODE_PARTIAL)
+                    self.assertFalse(attempted)
+                    self.assertIn("copy denied" if denied else mirror, failure)
+                    self.assertEqual([f["tag"] for f in client.features[mirror]], ["foreign"])
+                    self.assertFalse(any(p.get("dest_layer") == mirror or p.get("layer") == mirror
+                                         for _, p in client.commands))
+
     def test_whole_surface_filter_cannot_substitute_pad_at_capture_and_delete(self) -> None:
         client = CopperGenesisFake()
         before = copy.deepcopy(client.features["gtl"])

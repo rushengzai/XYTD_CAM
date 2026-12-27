@@ -188,6 +188,26 @@ class _GenesisLogCases:
         self.assertEqual(parse_active_step_from_log(self._log_text(*commands)), ("job", "edit"))
         self.assertIsNone(parse_active_step_from_log(self._log_text(*commands, "editor_page_close (2)")))
 
+    def test_close_before_rebinding_does_not_revive_closed_page(self):
+        base = ("open_entity,job=j,type=step,name=orig (-1)", "set_group,group=1 (-1)",
+                "open_entity,job=j,type=step,name=edit (-1)", "set_group,group=0 (-1)",
+                "open_entity,job=J,type=step,name=EDIT (1)", "display_get_conf (0)")
+        for group, expected in ((0, ("j", "orig")), (1, ("J", "EDIT")), (718001, ("j", "edit"))):
+            with self.subTest(group=group):
+                text = self._log_text(*base, f"editor_page_close ({group})")
+                self.assertEqual(parse_active_step_from_log(text), expected)
+        self.assertIsNone(parse_active_step_from_log(self._log_text(
+            *base, "editor_page_close (718001)", "editor_page_close (0)", "editor_page_close (1)")))
+
+    def test_unbound_close_has_no_authority_to_select_another_page(self):
+        base = ("open_entity,job=j,type=step,name=orig (-1)", "set_group,group=5 (-1)",
+                "open_entity,job=j,type=step,name=edit (5)", "editor_page_close (4)")
+        self.assertIsNone(parse_active_step_from_log(self._log_text(*base)))
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base, "set_group,group=5 (-1)")),
+                         ("j", "orig"))
+        self.assertEqual(parse_active_step_from_log(self._log_text(*base, "open_entity,job=j,type=step,name=edit (5)",
+                                                                  "set_group,group=4 (-1)")), ("j", "edit"))
+
     def test_parse_active_step_log_close_job_clears(self):
         text = self._log_text(
             "open_entity,job=J1,type=step,name=pnl (-1)", "set_group,group=4 (-1)", "close_job,job=J1 (4)",

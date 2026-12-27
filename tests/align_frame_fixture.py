@@ -57,6 +57,7 @@ class AlignFrameFixture(unittest.TestCase):
         self.calls.features.side_effect = self._features
         self.calls.list_steps.return_value = ("edit", "set", "pnl")
         patches = patch.multiple(self.client, resolve_context=Mock(return_value=("board", "pnl")),
+                                 get_active_context=Mock(return_value=("board", "pnl")),
                                  com=self.calls.com, aux=self.calls.aux, do_info=self.calls.info,
                                  do_info_text=self.calls.features, list_steps=self.calls.list_steps)
         patches.start()

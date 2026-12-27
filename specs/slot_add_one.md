@@ -36,7 +36,7 @@
 1. `load_context(step=None)`：`resolve_context()` 取当前 `(job, step)`，`list_steps()` + `list_layers()`（走矩阵 `ROW`）。
 2. **只列钻孔层**（`layer_type == "drill"`），逐层读当前 Step 的 `info -t layer -e <job>/<step>/<layer> -d TOOL`，统计 `tool_count` 与 `slot_count`。保留同径多刀和不连续的 `gTOOLnum`。子 Step 的槽孔要在所属 Step 处理。只读汇总解析仍可供线检查使用，槽孔服务禁止用汇总行号回写。
    - **识别口径只看矩阵 `gROWlayer_type`，不看层名**：现场钻孔层的层名可以是任意名字（实机 `2p43217a0/edit` 的钻孔层是 `1.txt` 与 `f01`），矩阵里它们的 `layer_type` 都是 `drill`（`gROWlayer_base_type` 亦为 `drill`）；反之 `gko`/`gko-h` 这类层名带 `gko` 但是 `document`，**不可按名字前缀判断**。
-3. **默认勾选含槽孔刀的层**（`default_layers`）；无槽孔刀的层默认不勾，但仍可手动勾选（执行时按「跳过」处理，不写表）。
+3. **默认勾选读取成功且含槽孔刀的层**（`default_layers`）。[窗口选层](../tests/smoke_drill.py)仅允许勾选这些层。无槽孔刀的层可点击行主体预览刀表，复选框禁用。读取失败的层也不可勾选。直接调用服务时，预检通过的无槽孔刀层仍按「跳过」处理，不写表。
 4. [窗口](../src/xytd_cam/ui/slot_add_one_window.py)切换 Step、刷新或成功完成后，按重读结果重新勾选含槽孔刀的层。换工单后先刷新，复核料号、Step 和全部勾选层。预览某层不会限制执行范围。
 
 ---

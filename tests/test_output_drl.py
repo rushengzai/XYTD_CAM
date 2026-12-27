@@ -35,6 +35,10 @@ if __package__:
     from .drl_machine_cases import _DrlMachineCases
 else:
     from drl_machine_cases import _DrlMachineCases
+if __package__:
+    from .drl_canned_text_cases import _DrlCannedTextCases
+else:
+    from drl_canned_text_cases import _DrlCannedTextCases
 
 
 class OutputDrlCase(unittest.TestCase):
@@ -78,7 +82,7 @@ class OutputDrlCase(unittest.TestCase):
                 self.assertFalse(Path(item.kwargs["dir"]).exists())
 
 
-class OutputDrlTests(_DrlProfileCases, _DrlSourceCases, _DrlMachineCases, OutputDrlCase):
+class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _DrlMachineCases, OutputDrlCase):
     def test_lt_rounded_hole_preserves_nc_bytes_and_keeps_strict_delivery_checks(self):
         # 现场第 5 行的双单位图元，对照 T01 850 µm。另加同刀圆孔和直槽验证缓存与孔型。
         features = ("#P 15.0535575 18.22148 r849.99 P 1 0 N\n"

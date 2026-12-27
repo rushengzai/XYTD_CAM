@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import codecs
 from functools import lru_cache
 from io import TextIOWrapper
 import locale
@@ -23,7 +22,7 @@ from xytd_cam.ui.contracts import LayerMeta
 from .diagnostic_trace import command_start, command_end
 from .genesis_transport import (
     _CommandTiming, ENCODING, GenesisCommunicationError, GenesisTransport, Info, logger,
-    _NO_ACTIVE_EDITOR, PipeTransport, _read_genesis_text, _read_line, SocketTransport, _temp_path,
+    _NO_ACTIVE_EDITOR, PipeTransport, _info_encoding, _read_genesis_text, _read_line, SocketTransport, _temp_path,
     _windows_pipe,
 )
 from .genesis_log import (
@@ -34,17 +33,9 @@ from .genesis_log import (
 from .genesis_editor import _GenesisEditor, _is_readonly_command, _UNITS_CACHE_KEY
 
 
-def _iter_binary_lines(stream: BinaryIO) -> Iterator[str]:
+def _iter_binary_lines(stream: BinaryIO, *, pipe_features: bool = False) -> Iterator[str]:
     """在同一 INFO 临时文件上先判定整文件编码，再按 _read_genesis_text 的规则逐行输出。"""
-    # GBK 前几行也可能是合法 UTF-8。用 UTF-8 严格验证，避免增量 utf-8-sig 吞掉截断的 BOM。
-    encoding = "utf-8-sig"
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    try:
-        while chunk := stream.read(64 * 1024):
-            decoder.decode(chunk)
-        decoder.decode(b"", final=True)
-    except UnicodeDecodeError:
-        encoding = ENCODING
+    encoding = _info_encoding(iter(lambda: stream.read(64 * 1024), b""), ENCODING, pipe_features=pipe_features)
     stream.seek(0)
     reader = TextIOWrapper(stream, encoding=encoding)
     try:
@@ -225,19 +216,24 @@ class GenesisClient(_GenesisEditor):
         return self._cached_tx_call(_UNITS_CACHE_KEY, _load, should_cache=bool, fresh=fresh)
 
     @contextmanager
-    def metric_units(self, errors: Optional[List[str]] = None) -> Iterator[None]:
-        with self.working_units("mm", errors):
+    def metric_units(self, errors: Optional[List[str]] = None, *,
+                     guard: Optional[Callable[[], None]] = None) -> Iterator[None]:
+        with self.working_units("mm", errors, guard=guard):
             yield
 
     @contextmanager
     def working_units(self, target: str, errors: Optional[List[str]] = None, *,
-                      verify: bool = True) -> Iterator[None]:
+                      verify: bool = True, guard: Optional[Callable[[], None]] = None) -> Iterator[None]:
         """按当前编辑器单位嵌套切换，退出时恢复本次进入前的单位。"""
         if target not in ("mm", "inch"):
             raise ValueError("工作单位仅支持 mm 或 inch。")
+        if guard is not None:
+            guard()
         original = self._read_units(fresh=verify)
         if verify and not original:
             raise RuntimeError("无法读取 Genesis 当前单位，已停止操作。")
+        if guard is not None and original != target:
+            guard()
         failed = True
         try:
             if original != target:
@@ -249,11 +245,13 @@ class GenesisClient(_GenesisEditor):
         finally:
             try:
                 if original and (original != target or (verify and self._read_units(fresh=True) != original)):
+                    if guard is not None:
+                        guard()
                     self.checked_com("units", type=original)
                     if verify and self._read_units(fresh=True) != original:
                         raise RuntimeError("回读单位不一致")
-            except (RuntimeError, OSError) as exc:
-                message = f"恢复 Genesis 单位 {original} 失败：{exc}"
+            except (RuntimeError, OSError, ValueError, EOFError) as exc:
+                message = f"恢复 Genesis 单位 {original} 失败：{str(exc) or type(exc).__name__}"
                 logger.exception(message)
                 if not failed and verify:
                     raise RuntimeError(message) from exc
@@ -397,6 +395,10 @@ class GenesisClient(_GenesisEditor):
     def do_info(self, args: str, units: str | None = "mm") -> Info:
         return parse_csh_info(self.do_info_text(args, units=units))
 
+    def _pipe_features(self, args: str) -> bool:
+        return (isinstance(self._transport, PipeTransport)
+                and re.search(r"(?:^|\s)-d\s+FEATURES(?:\s|$)", args, re.I) is not None)
+
     def do_info_text(self, args: str, units: str | None = "mm") -> str:
         path = _temp_path(f"info_csh.{os.getpid()}")
         params = {"out_file": path.as_posix(), "write_mode": "replace"}
@@ -407,7 +409,7 @@ class GenesisClient(_GenesisEditor):
             status, answer = self.com("info", **params, args=" " + args)
             if status != "0":
                 raise RuntimeError(f"Genesis 命令 info {args} 失败，状态码 {status}：{answer}")
-            text = _read_genesis_text(path)
+            text = _read_genesis_text(path, pipe_features=self._pipe_features(args))
             completed = True
             return text
         finally:
@@ -435,7 +437,7 @@ class GenesisClient(_GenesisEditor):
             if status != "0":
                 raise RuntimeError(f"Genesis 命令 info {args} 失败，状态码 {status}：{answer}")
             with path.open("rb") as fh:
-                yield _iter_binary_lines(fh)
+                yield _iter_binary_lines(fh, pipe_features=self._pipe_features(args))
             completed = True
         finally:
             try:
