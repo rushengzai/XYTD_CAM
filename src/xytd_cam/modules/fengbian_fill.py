@@ -2,7 +2,6 @@
 
 from collections import Counter
 from contextlib import contextmanager
-import re
 
 from .copper_common import CONTOURIZE, get_select_count
 from .fengbian_params import (
@@ -17,19 +16,6 @@ _PAD_CONTOURIZE = dict(CONTOURIZE, clean_hole_size="8000", clean_hole_mode="x_an
 
 def _has_negative_polarity(text: str) -> bool:
     return any(_raw_polarity(group) == "N" for group in _groups(_records(text)))
-
-
-def _inverted_trim(text: str):
-    """只改变图元头的极性字段，保留符号、属性和面边界，供删字后逐条核对。"""
-    for header, *boundary in _groups(_records(text)):
-        index = {"S": 1, "P": 4, "L": 6, "A": 8}.get(header.split(None, 1)[0])
-        if index is None:
-            raise RuntimeError("PROFILE 修剪带含未知图元。")
-        inverted, count = re.subn(rf"^((?:\S+\s+){{{index}}})P(?=\s|;|$)", r"\1N", header)
-        if not count:
-            raise RuntimeError("PROFILE 修剪带并非纯正片，停止封边。")
-        yield inverted
-        yield from boundary
 
 
 class FillMixin:
@@ -140,25 +126,23 @@ class FillMixin:
                 raise RuntimeError("PROFILE 实心填充为空，无法生成修剪层。")
             self._select("pad;surface", self._count(fill))
             self.client.checked_com("sel_break_isl_hole", islands_layer=islands, holes_layer=trim)
-        self._trim_rows = tuple(_inverted_trim(self._resize(trim, _MESH_TRIM_RESIZE)))
+        if _has_negative_polarity(self._resize(trim, _MESH_TRIM_RESIZE)):
+            raise RuntimeError("PROFILE 修剪带并非纯正片，停止封边。")
         return trim
-
-    def _remove_text(self, layer: str, expected: int) -> None:
-        """核对仅删除展平原图的文字，保留合入的修剪带。"""
-        original = _records(self._flat_texts[layer])
-        remaining = tuple(row for row in original if not row.startswith("T ")) + self._trim_rows
-        self._select("text", expected)
-        self.client.checked_com("sel_delete")
-        if _records(self._features_text(layer)) != remaining:
-            raise RuntimeError(f"{layer} 未能独立移除全部文字，停止封边。")
 
     def _clip_to_profile(self, layer: str, label: str, allow_empty: bool = False,
                          *, text_count: int = 0) -> bool:
         """原地反相裁剪；归一化必须消除修剪带的负极性图元。"""
-        with self._scope(layer):
+        with self.client.isolated_layer_scope(layer, work_layer=layer, restore_state=False, errors=self.errors):
+            self._confirm_affected((layer,))
+            if text_count > 0:
+                original = _records(self._flat_texts[layer])
+                remaining = tuple(row for row in original if not row.startswith("T "))
+                self._select("text", text_count)
+                self.client.checked_com("sel_delete")
+                if _records(self._features_text(layer)) != remaining:
+                    raise RuntimeError(f"{layer} 未能独立移除全部文字，停止封边。")
             self._merge_active(self.trim, layer, "yes", self._count(layer))
-            if text_count:
-                self._remove_text(layer, text_count)
             self.client.checked_com("contourize_layer", **CONTOURIZE)
             text = self._features_text(layer)
             after = self._snapshot(layer, text)

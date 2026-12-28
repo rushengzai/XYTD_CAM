@@ -17,7 +17,7 @@
 | SET封边（`set`） | `fengbian_set` | 唯一 `ROLE_SET` | `0.2 mm` | 就绪直跑 | `t→gtl`, `2→l2` .. `9→l9`, `b→gbl` |
 
 - 按当前 Step 实际存在的层自动计算 `active_pairs`：源层与目标层整对缺失自动跳过；仅单端存在的不成对异常拦截报错；`active_pairs` 为空拦截报错。
-- 保留上下文映射中的 `t++`、`2++`..`9++`、`b++` 兼容字段；实际执行全部通过 `temporary_name` 独立分配临时层（`fb/fs/fedge/fc/fp/fl/fe/fg/ff/fi/ft/fn/fk/ftxt/fx/fcu/fbase/fclean/fz/fbak`），既有同名层保持原样。
+- 保留上下文映射中的 `t++`、`2++`..`9++`、`b++` 兼容字段；实际执行在事务内复用单次 Matrix 列表分配独立临时层（`fb/fs/fedge/fc/fl/fe/ff/fi/ft/ftxt/fx/fpool/ftest/fcu/fbase/fbox/fhole/fz/fbak`），既有同名层保持原样。
 
 ## 2. 上下文加载、前置检查与界面交互
 
@@ -29,25 +29,24 @@
 
 ## 3. 各模式填铜、外扩与 PROFILE 修剪口径
 
-1. **SET封边（`set`）**：沿用 `sr_fill(sr_margin=0.2)` + 逆序 `merge_layers(fb→fs, invert=yes)`，不受 PNL 扩展影响。
-2. **PNL封边（`pnl`）**：`sr_fill(sr_margin=0.3)` 后切实心 `fill_params`，走统一 PROFILE 0.6 mm 修剪归一化与文字处理。
-3. **网格PNL封边（`mesh_pnl`）**：
+1. **SET封边（`set`）与 PNL封边（`pnl`）直通**：先统一下发实心 `fill_params`（防编辑器残留网格/斜线参数），再一次性对全部 `fs` 执行 `sr_fill`（`set` 为 `0.2 mm`、`pnl` 为 `0.3 mm`）并逆序直接 `merge_layers(fb→fs, invert=yes)`；不创建 PROFILE 裁剪层，不做 `contourize_layer` 与文字局部铜底。
+2. **网格PNL封边（`mesh_pnl`）**：
    - 先 45° 交叉网格 `fill_params`（`std_type=cross`、`std_line_width=200`、`std_step_dist=500`、`outline_draw=yes`、`outline_width=200`）+ `sr_fill`（`step_margin=1.5`、`sr_margin=0.3`、`nest_sr=yes`）。
-   - **独立空层 `fedge` 四周实心铜**：切实心 `fill_params`，在独立空临时层 `fedge` 上执行锁死参数 `_MESH_SOLID_SR_FILL`（`step_margin=1.5/1.5`、`sr_margin=0/0`、`nest_sr=no`、`fill_overlap_areas=no`），校验非空后 `merge_layers(fedge→fs, invert=no)` 并复核变化。
-   - **负层外扩（不含文字）**：PAD 复制到 `fc` 后 `sel_contourize(clean_hole_size=8000, clean_hole_mode=x_and_y)` 清内孔实心化，复制到 `fp` 后 `sel_resize(500)`（单边 +0.25 mm）；`line;arc;surface` 复制到 `fl` 轮廓化后同样 `sel_resize(500)`；合并至 `fe` 经 `ft` 修剪归一化至纯正片 `fg` 后并入 `fs`。
-4. **排气槽PNL封边（`vent_pnl`）**：
+   - **全局单层 `fedge` 四周实心铜复用**：切实心 `fill_params`，在单个独立空层 `fedge` 上执行锁死参数 `_MESH_SOLID_SR_FILL`（`step_margin=1.5/1.5`、`sr_margin=0/0`、`nest_sr=no`、`fill_overlap_areas=no`），校验非空后依次 `merge_layers(fedge→fs, invert=no)` 复用于全部网格层。
+   - **负层外扩（不含文字）**：PAD 复制到 `fc` 后 `sel_contourize(clean_hole_size=8000, clean_hole_mode=x_and_y)` 清内孔实心化并原地 `sel_resize(500)`（单边 +0.25 mm）；`line;arc;surface` 复制到 `fl` 轮廓化后原地 `sel_resize(500)`；单组外扩直接修剪，两组并存时合并至 `fe` 后经 `ft` 修剪归一化并入 `fs`。
+3. **排气槽PNL封边（`vent_pnl`）**：
    - 按 `45°` / `135°` 分组下发表格式斜线 `fill_params`（`std_type=line`、线宽 `8000 µm` / 8 mm、线距 `10000 µm` / 10 mm、`outline_draw=no`）+ `_MESH_SR_FILL`，**不铺四周实心铜**；结束后切实心 `fill_params` 供 PROFILE 修剪层复用。
    - 外扩仅包含 PAD 与 `surface`，**`line`、`arc`、`text` 均不外扩**。
-5. **复杂产品封边（`complex`）**：按层样式将参与层分组，分别复用上述 `mesh`、`vent:45`、`vent:135`、`solid` 口径，共用同一把 PROFILE 修剪层。
-6. **PROFILE 0.6 mm 修剪与负层原图纯正片归一化**：临时层 `ff` 零边距实心 `sr_fill` → `sel_break_isl_hole(fi, ft)` 提取真实 PROFILE 实心面 → `ft` `sel_resize(600)`；对外扩层 `fe` 与负层原图副本 `fn`（先清除全部 `#T` 文字）各执行一次 `merge_layers(ft→layer, invert=yes)` → `contourize_layer` → 复制至纯正片层 `fg`/`fk` 并校验无负极性图元，非空时并入/反相掏空 `fs`。
+4. **复杂产品封边（`complex`）**：按层样式将参与层分组，`solid` 组直接走实心直通（全选 `solid` 时跳过 PROFILE 修剪层生成）；`mesh`、`vent:45`、`vent:135` 复用对应口径并共用同一把 PROFILE 修剪层。
+5. **PROFILE 0.6 mm 原地修剪与纯正片归一化（仅非实心层）**：临时层 `ff` 零边距实心 `sr_fill` → `sel_break_isl_hole(fi, ft)` 提取真实 PROFILE 实心面 → `ft` `sel_resize(600)`；先完成外扩提取与文字剥离，随后对外扩层与展平原图 `fb`（若有文字则先删文字并核对剩余原图无损，再合并 `ft`）原地执行 `merge_layers(ft→layer, invert=yes)` → `contourize_layer` 并校验无负极性图元，非空时按既有叠绘顺序并入/反相掏空 `fs`（删字后无非文字图元直接跳过）。
 
 ## 4. 全格式 `#T` 解析、字符局部实铜底与 `$$` 动态文字
 
 1. **兼容全格式 `#T`**：支持 `#T`、`#15 T`、`#15 #T`、8 列 `orient(0..7)`、9 列 `angle + mirror(N/Y)` 及 `'text' 1;.attr` / `'text';.attr` 变体。
 2. **文字精准分流**：全层静态与全层动态直接按 `sel_multi_feat(feat_types="text")` 整体剥离；静/动混排时在独立纯文字池 `fpool` 中逐组筛选并校验同类纯子集，确保 `fx` 严格只含 `$$` 动态文字、`ftxt` 严格只含静态文字。
-3. **字符局部实铜底（非排气槽全部文字 + 排气槽静态文字）**：逐条测量文字轮廓真实 `LIMITS`（动态文字先按目标层名 `get_dynamic_text_value` 求值再测），四边各外扩 `0.25 mm` 建闭合实心铜底（无字符区域绝不铺铜），经 `ft` 修剪归一化（允许 PROFILE 内裁空跳过）后并入 `fs`；静态文字由 `ftxt` 在 `prepare()` 阶段 `invert=yes` 反相掏空。
+3. **字符局部实铜底（仅非实心层：网格全部文字 + 排气槽静态文字）**：按字形参数与求值后文本跨层缓存相对 `LIMITS` 偏移（动态文字先按目标层名 `get_dynamic_text_value` 求值），四边各外扩 `0.25 mm` 后按互不相交分组（间隙 `> 0.01 mm`）批量建闭合实心铜底（无字符区域绝不铺铜），经 `ft` 原地修剪归一化（允许 PROFILE 内裁空跳过）后并入 `fs`；静态文字由 `ftxt` 在 `prepare()` 阶段 `invert=yes` 反相掏空。
 4. **排气槽 `$$` 动态文字 3 mm 开窗与写回前移**：在 **`prepare()` 阶段**按目标层名 `get_dynamic_text_value` 求值，于独立层 `fz` 重建文字、`sel_contourize` 打散、`sel_resize(3000)` 加粗 3 mm（单边 1.5 mm），直接 `merge_layers(fz→fs, invert=yes)` 负性掏空开窗。
-5. **原子写回与恢复（`commit` / `recover` / `cleanup`）**：备份所有参与目标层（SHA-256 + `FEAT_HIST` 核对）→ 逐层清空并复制 `fs→target` → 仅当该层含 `$$` 动态文字时，将 `fx` 以 `invert=no`（排气槽正极性 `P`）或 `invert=yes`（非排气槽负极性 `N`）合入 `target` 并核对非动态图元零漂移；任何失败逆序恢复并清理本次确认创建的全部临时层。
+5. **轻量中间校验与原子写回恢复（`commit` / `recover` / `cleanup`）**：空层判空与私有临时层中间合并改用 `FEAT_HIST` 校验，展平源层 `fb` 与试算层 `fs` 均复用单次 `FEATURES` 读取；写回边界仍完整保留原目标层备份（非空层 SHA-256 + `FEAT_HIST` 核对）→ 逐层清空并复制 `fs→target` → 仅当非实心层含 `$$` 动态文字时合入 `fx`（排气槽正极性 `P` / 网格负极性 `N`）并校验动态文字与非动态图元零漂移 → 多层整批回读防并发改动；任何失败逆序恢复并清理本次确认创建的全部临时层。
 
 ## 5. 验证范围
 

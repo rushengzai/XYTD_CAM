@@ -182,8 +182,8 @@ class PanelTransport(FakeTransport):
                 for row in self.selection:
                     rows.remove(row)
                 self.data[layer] = "\n".join(rows) if self.selection else ""
-                if self.issue == "damage trim" and layer.startswith("xytd_fb_"):
-                    self.data[layer] = self.data[layer].replace(";hole", ";changed")
+                if self.issue == "damage original" and layer.startswith("xytd_fb_"):
+                    self.data[layer] = self.data[layer].replace(";.name=t", ";.name=changed")
             self.selection = []
         elif name == "COM get_dynamic_text_value":
             self.replies[-1] = (params["text"].replace("$$layer", params["layer"].upper())
@@ -394,13 +394,14 @@ class FengbianModesTests(PanelCase):
         for kind in ("fp", "fe", "fg", "fk", "fn", "fclean"):
             self.assertFalse(self.created(kind))
 
-    def test_text_removal_detects_trim_damage_before_commit(self):
+    def test_text_removal_detects_original_damage_before_trim(self):
         self.transport.data["t"] += "\n#T 1 2 standard P 0 1 1 1 'ID' 1;.nomenclature"
-        self.transport.issue = "damage trim"
+        self.transport.issue = "damage original"
         with self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
             result = self.run_mode("mesh_pnl")
         self.assertFalse(result.ok)
         self.assertIn("未能独立移除", result.message)
+        self.assertFalse(any(p["dest_layer"] == self.created("fb")[0] for p, _ in self.calls("merge_layers")))
         self.assertFalse(self.created("fbak"))
 
     def assert_vent(self, angles):

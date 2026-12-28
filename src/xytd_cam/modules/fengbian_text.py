@@ -330,8 +330,8 @@ class TextMixin:
         after = self._features_text(target)
         expected = Counter(_with_polarity(row, "P" if vent else "N") for row in rows.elements())
         records = _records(after)
-        added = rows.total()
-        actual = Counter("#" + row for row in records[-added:])
-        if actual != expected or records[:-added] != _records(before_text):
+        actual = Counter(_dynamic_text_rows(after))
+        unchanged = tuple(row for row in records if "#" + row not in actual)
+        if actual != expected or unchanged != _records(before_text):
             raise RuntimeError(f"{target} 写回后动态变量文字或其他图元不符。")
         return self._snapshot(target, after)

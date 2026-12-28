@@ -251,6 +251,21 @@ class TextProcessTests(PanelCase):
         self.assertIn("已恢复并复核", result.message)
         self.assertEqual(self.transport.data, before)
 
+    def test_dynamic_text_can_be_interleaved_with_unchanged_features(self):
+        self.transport.data["t"] += "\n" + label(3, "$$job") + "\n" + label(10, "STATIC")
+        merge = _PanelWork._merge_checked
+
+        def interleave(work, source, dest, invert="no"):
+            merge(work, source, dest, invert)
+            if dest == "gtl":
+                rows = self.transport.data[dest].splitlines()
+                rows.insert(1, rows.pop())
+                self.transport.data[dest] = "\n".join(rows)
+
+        with patch.object(_PanelWork, "_merge_checked", interleave):
+            rows = self._run()
+        self.assertEqual([row["text"] for row in rows], ["$$job", "STATIC"])
+
     def test_manual_pad_during_dynamic_merge_preserves_target_and_backup(self):
         self.transport.data["t"] = label(3, "$$job")
         original = self.transport.data["gtl"]
