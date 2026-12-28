@@ -158,6 +158,8 @@ class PanelTransport(FakeTransport):
         elif name == "COM contourize_layer":
             layer, = self.affected
             assert all(_fields(row)[0] != "T" for row in _rows(self.data[layer]))
+            if self.issue == "skip contour":
+                return
             if self.issue == "empty text base" and layer.startswith("xytd_fbase_"):
                 self.data[layer] = ""
                 return
@@ -180,6 +182,8 @@ class PanelTransport(FakeTransport):
                 for row in self.selection:
                     rows.remove(row)
                 self.data[layer] = "\n".join(rows) if self.selection else ""
+                if self.issue == "damage trim" and layer.startswith("xytd_fb_"):
+                    self.data[layer] = self.data[layer].replace(";hole", ";changed")
             self.selection = []
         elif name == "COM get_dynamic_text_value":
             self.replies[-1] = (params["text"].replace("$$layer", params["layer"].upper())
@@ -368,6 +372,37 @@ class FengbianModesTests(PanelCase):
         self.assert_profile(["fl"], mesh_count=1)
         self.assertFalse(self.created("fc"))
 
+    def test_complex_mixed_text_and_pad_stack_order_and_polarity(self):
+        self.transport.set_layers(("t", "gtl", "2", "l2", "b", "gbl"))
+        for source in ("t", "2", "b"):
+            self.transport.data[source] += ("\n#T 1 2 standard P 0 1 1 1 'ID' 1;.nomenclature"
+                                            "\n#T 10 2 standard P 0 1 1 1 '$$layer' 1;.nomenclature")
+        styles = (("gtl", "mesh"), ("l2", "solid"), ("gbl", "vent:45"))
+        result = self.run_mode("complex", layer_styles=styles)
+        self.assertTrue(result.ok, result.message)
+        grid, solid, vent = self.created("fs")
+        merges = [p for p, _ in self.calls("merge_layers")]
+
+        def stack(dest):
+            return [(p["source_layer"].split("_")[1], p["invert"]) for p in merges if p["dest_layer"] == dest]
+
+        self.assertEqual(stack(solid), [("fb", "yes")])
+        base = [("fc", "no"), ("fb", "yes"), ("fbase", "no")]
+        self.assertEqual(stack(grid), [("fedge", "no"), *base, ("ftxt", "yes")])
+        self.assertEqual(stack(vent), [*base, ("fz", "yes"), ("ftxt", "yes")])
+        self.assertEqual((stack("gtl"), stack("l2"), stack("gbl")), ([("fx", "yes")], [], [("fx", "no")]))
+        for kind in ("fp", "fe", "fg", "fk", "fn", "fclean"):
+            self.assertFalse(self.created(kind))
+
+    def test_text_removal_detects_trim_damage_before_commit(self):
+        self.transport.data["t"] += "\n#T 1 2 standard P 0 1 1 1 'ID' 1;.nomenclature"
+        self.transport.issue = "damage trim"
+        with self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
+            result = self.run_mode("mesh_pnl")
+        self.assertFalse(result.ok)
+        self.assertIn("未能独立移除", result.message)
+        self.assertFalse(self.created("fbak"))
+
     def assert_vent(self, angles):
         params = [p for p, _ in self.calls("fill_params") if p["type"] == "standard" and p["std_type"] == "line"]
         self.assertEqual([p["std_angle"] for p in params], angles)
@@ -439,11 +474,11 @@ class FengbianModesTests(PanelCase):
 
     def test_empty_edge_silent_edge_merge_and_negative_trim_abort_before_commit(self):
         before = self.transport.data.copy()
-        for issue in ("empty edge", "skip edge", "negative trim"):
+        for issue in ("empty edge", "skip edge", "negative trim", "skip contour"):
             with self.subTest(issue=issue), self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
                 self.transport.issue = issue
                 result = self.run_mode("mesh_pnl")
                 self.assertFalse(result.ok)
-                self.assertIn("负极性" if issue == "negative trim" else "fedge", result.message)
+                self.assertIn("负极性" if issue in ("negative trim", "skip contour") else "fedge", result.message)
                 self.assertFalse(self.created("fbak"))
                 self.assertEqual(self.transport.data, before)
