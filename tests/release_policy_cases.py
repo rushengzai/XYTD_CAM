@@ -114,6 +114,8 @@ class _ReleasePolicyCases:
                 "import typing as t\nfrom typing import TYPE_CHECKING as hints\n"
                 "if hints:\n    from PyQt5 import QtGui\n"
                 "if t.TYPE_CHECKING:\n    from . import dock_window\n"
+                "if t.TYPE_CHECKING and enabled:\n    import PyQt5\n"
+                "if __name__ == '__main__' and ('--preview' in argv or preview):\n    from . import preview\n"
                 "if __name__ == '__main__':\n    from . import preview\n"
                 "else:\n    from . import contract_records\n"
                 "def load():\n    from ..core import helper\n"
@@ -126,6 +128,8 @@ class _ReleasePolicyCases:
         self.assertTrue(result.ok, result.detail)
         for name, body in (
             ("ui/__init__", "import PyQt5\n"),
+            ("core/helper", "from typing import TYPE_CHECKING\nif TYPE_CHECKING or enabled:\n    import PyQt5\n"),
+            ("core/helper", "if __name__ == '__main__' or enabled:\n    import PyQt5\n"),
             ("ui/contract_records", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\nelse:\n    import PyQt5\n"),
             ("app_runner", "if __name__ == '__main__':\n    import PyQt5\n"),
         ):

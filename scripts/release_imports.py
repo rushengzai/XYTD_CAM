@@ -41,6 +41,13 @@ def _production_imports(tree, entry):
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
             value = guard(test.operand)
             return None if value is None else not value
+        if isinstance(test, ast.BoolOp):
+            # and 遇到假、or 遇到真即可确定分支，其他未知条件仍检查两侧。
+            decisive = isinstance(test.op, ast.Or)
+            values = {guard(item) for item in test.values}
+            if decisive in values:
+                return decisive
+            return None if None in values else not decisive
         if not entry and isinstance(test, ast.Compare) and len(test.ops) == 1:
             left, right = test.left, test.comparators[0]
             if isinstance(left, ast.Constant):
