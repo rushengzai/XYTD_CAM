@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import logging
 import re
@@ -17,6 +18,9 @@ from xytd_cam.core.step_naming import (
     load_step_naming_config,
     resolve_step_by_role,
 )
+from xytd_cam.modules.fengbian_fill import FillMixin
+from xytd_cam.modules.fengbian_params import PNL_LAYER_PAIRS, _mode_config, _sr_fill_params, resolve_styles
+from xytd_cam.modules.fengbian_text import TextMixin
 from xytd_cam.modules.origin_common import live_editor, require_active, temporary_name
 from xytd_cam.modules.origin_translation import LayerSnapshot, _records as feature_rows
 from xytd_cam.ui.contracts import (
@@ -24,45 +28,6 @@ from xytd_cam.ui.contracts import (
 )
 
 logger = logging.getLogger(__name__)
-
-_LayerPairs = Tuple[Tuple[str, str, str], ...]
-_TOP = ("t", "t++", "gtl")
-_BOTTOM = ("b", "b++", "gbl")
-PNL_LAYER_PAIRS: _LayerPairs = (
-    _TOP,
-    ("2", "2++", "l2"),
-    ("3", "3++", "l3"),
-    ("4", "4++", "l4"),
-    ("5", "5++", "l5"),
-    ("6", "6++", "l6"),
-    ("7", "7++", "l7"),
-    ("8", "8++", "l8"),
-    ("9", "9++", "l9"),
-    _BOTTOM,
-)
-_MODES = {
-    "pnl": ("PNL封边", PNL_LAYER_PAIRS, 0.3, ROLE_PNL),
-    "set": ("SET封边", PNL_LAYER_PAIRS, 0.2, ROLE_SET),
-}
-_SR_FILL = dict(
-    polarity="positive", step_margin_x=1, step_margin_y=1.5,
-    step_max_dist_x=2540, step_max_dist_y=2540, sr_margin_x=0.3, sr_margin_y=0.3,
-    sr_max_dist_x=0, sr_max_dist_y=0, nest_sr="yes", stop_at_steps="", consider_feat="no",
-    consider_drill="no", consider_rout="no", dest="affected_layers", attributes="no",
-    use_profile="use_profile",
-)
-
-
-def _mode_config(mode: str) -> Tuple[str, _LayerPairs, float, str]:
-    try:
-        return _MODES[mode]
-    except KeyError:
-        raise ValueError(f"不支持的封边模式：{mode}") from None
-
-
-def _sr_fill_params(mode: str) -> dict:
-    margin = _mode_config(mode)[2]
-    return dict(_SR_FILL, sr_margin_x=margin, sr_margin_y=margin)
 
 
 def _has_unique_role(step: str, expected_role: str, config: StepNamingConfig) -> bool:
@@ -72,12 +37,14 @@ def _has_unique_role(step: str, expected_role: str, config: StepNamingConfig) ->
 _ERRORS = (OSError, RuntimeError, ValueError, EOFError)
 
 
-class _PanelWork:
+class _PanelWork(TextMixin, FillMixin):
     """先在独立层完成填充与合并，待原件和备份一致后才逐层写回。"""
 
-    def __init__(self, client: GenesisClient, context: FengbianContext, errors: List[str]):
+    def __init__(self, client: GenesisClient, context: FengbianContext, errors: List[str], styles: dict[str, str]):
         self.client = client
         self.context = context
+        self.styles = styles
+        self.dynamic = {}
         self.errors = errors
         self.created: List[str] = []
         self.originals: Dict[str, bytes] = {}
@@ -101,17 +68,16 @@ class _PanelWork:
         if sorted(actual) != sorted(targets):
             raise RuntimeError("影响层与本次封边目标不符，已停止操作。")
 
-    def _snapshot(self, layer: str) -> bytes:
+    def _snapshot(self, layer: str, text: str | None = None) -> bytes:
         # 有序核对正负片、面边界和图元属性，只忽略可重新编号的图元索引。
-        entity = f"{self.context.job}/{self.context.step}/{layer}"
-        text = self.client.do_info_text(f"-t layer -e {entity} -d FEATURES", units="mm")
+        if text is None:
+            text = self._features_text(layer)
         lines = iter(text.splitlines())
         if next(lines, "").strip().casefold() != f"### Layer - {layer} features data ###".casefold():
             raise RuntimeError(f"{layer} 图元回读层名不符或内容缺失。")
         digest = hashlib.sha256()
-        count = self.client.do_info(f"-t layer -e {entity} -d FEAT_HIST", units="mm").get("gFEAT_HISTtotal")
         records = feature_rows(text)
-        if not str(count).isdecimal() or int(count) != LayerSnapshot.complete(records).count:
+        if self._count(layer) != LayerSnapshot.complete(records).count:
             raise RuntimeError(f"{layer} 的 FEATURES 与 FEAT_HIST 数量不一致。")
         rows = 0
         for line in lines:
@@ -179,6 +145,14 @@ class _PanelWork:
         flattened = {p.target_layer: self._new("fb", p.source_layer) for p in active}
         com("display_layer", name=anchor, display="no", number=1)
         self.staged = {target: self._new("fs") for target in flattened}
+        if self.context.mode != "set":
+            self.prepare_fill(flattened)
+            for target in reversed(self.staged):
+                self.prepare_text(target, flattened[target])
+                self.incoming[target] = self._snapshot(self.staged[target])
+                if not self.incoming[target]:
+                    raise RuntimeError(f"{target} 的封边试算结果为空。")
+            return
         with self.client.isolated_layer_scope(tuple(self.staged.values()), restore_state=False, errors=self.errors):
             self._confirm_affected(tuple(self.staged.values()))
             com("sr_fill", **_sr_fill_params(self.context.mode))
@@ -208,6 +182,8 @@ class _PanelWork:
             self._clear(target, remember=True)
             self._copy(stage, target, self.incoming[target])
             self.confirmed.add(target)
+            if target in self.dynamic:
+                self.incoming[target] = self.restore_text(target)
         for target in self.staged:
             if self._snapshot(target) != self.incoming[target]:
                 raise RuntimeError(f"{target} 整批回读时已变化。")
@@ -261,7 +237,7 @@ class FengbianService:
         self._step = step
 
     def _context(self, job: str, step: str, mode: str) -> FengbianContext:
-        title, pairs, _, _ = _mode_config(mode)
+        title, pairs, _ = _mode_config(mode)
         if any(c in part for part in (job, step) for c in ",=/\r\n\0"):
             raise ValueError("封边工单或 Step 名称无效。")
         names = {layer.name for layer in self._client.list_layers(job)}
@@ -299,13 +275,13 @@ class FengbianService:
 
     def run_if_ready(self) -> Tuple[FengbianContext, Optional[FengbianResult]]:
         context = self.load_context()
-        if context.missing_layers or not context.active_pairs:
+        if context.mode in ("vent_pnl", "complex") or context.missing_layers or not context.active_pairs:
             return context, None
         return context, self.run(FengbianRequest(context.job, context.step, context.mode))
 
     def run(self, request: FengbianRequest) -> FengbianResult:
         job, step, mode = request.job.strip(), request.step.strip(), request.mode
-        title, _, _, expected_role = _mode_config(mode)
+        title, _, expected_role = _mode_config(mode)
         if not job or not step:
             return FengbianResult(False, mode, message="未提供有效的封边工单和 Step。")
         config = load_step_naming_config()
@@ -325,7 +301,9 @@ class FengbianService:
             if not context.active_pairs:
                 return FengbianResult(False, mode, message="当前 STEP 没有可执行的封边图层。")
 
-            work = _PanelWork(client, context, cleanup_errors)
+            styles = resolve_styles(request, tuple(p.target_layer for p in context.active_pairs))
+            context = replace(context, pairs=tuple(p for p in context.active_pairs if p.target_layer in styles))
+            work = _PanelWork(client, context, cleanup_errors, styles)
             if mode == "set":
                 work.check_active_job()
             else:

@@ -9,7 +9,7 @@ from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber
 from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
 from .contracts import (
     EndholeContext, EndholeRequest, EndholeResult, FengbianContext, FengbianLayerStatus, FengbianRequest,
-    FengbianResult, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDrlContext,
+    FENGBIAN_TITLES, FengbianResult, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDrlContext,
     OutputDrlRequest, OutputDrlResult, OutputDxfContext, OutputDxfRequest, OutputDxfResult,
     OutputGerberContext, OutputGerberRequest, OutputGerberResult, OutputTgzContext, OutputTgzRequest,
     OutputTgzResult,
@@ -20,7 +20,7 @@ class _PreviewFengbianService:
     """无 Genesis 环境下的封边窗体预览服务。"""
 
     def __init__(self, mode: str = "pnl", simulate_missing: bool = False) -> None:
-        self._mode = mode
+        self._mode = mode if mode in FENGBIAN_TITLES else "pnl"
         self._simulate_missing = simulate_missing
 
     def load_context(self) -> FengbianContext:
@@ -40,8 +40,8 @@ class _PreviewFengbianService:
         return FengbianContext(
             "4S43456A0",
             "SET" if is_set else "PNL",
-            "set" if is_set else "pnl",
-            "SET封边" if is_set else "PNL封边",
+            self._mode,
+            FENGBIAN_TITLES[self._mode],
             pairs,
         )
 
@@ -54,7 +54,7 @@ class _PreviewFengbianService:
 
     def run_if_ready(self) -> Tuple[FengbianContext, Optional[FengbianResult]]:
         ctx = self.load_context()
-        if ctx.missing_layers or not ctx.active_pairs:
+        if ctx.mode in ("vent_pnl", "complex") or ctx.missing_layers or not ctx.active_pairs:
             return ctx, None
         return ctx, self.run(FengbianRequest(ctx.job, ctx.step, ctx.mode))
 

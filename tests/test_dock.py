@@ -24,7 +24,8 @@ class DockTests(unittest.TestCase):
         self.assertEqual([tool.tool_id for tool in tools if tool.enabled],
                          ['prepare_origin', 'tidy_outline', 'zero_point', 'build_profile', 'construct_pads', 'select_pad', 'analyze_width_spacing', 'delete_plus_layers', 'copy_edit'] +
                          ["makedwg", "makedwg_smt", "output_tgz", "output_dxf", "output_gerber", "output_drl", "stretch_edge",
-                          "align_frame", "add_mark_smt", "fengbian_set", "endhole", "fengbian_pnl", "gold_area",
+                          "align_frame", "add_mark_smt", "fengbian_set", "endhole", "fengbian_pnl",
+                          "fengbian_mesh_pnl", "fengbian_vent_pnl", "fengbian_complex", "gold_area",
                           "slot_add_one", "delete_dup_hole", "drill_resize",
                           "line_check",
                           "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
@@ -109,7 +110,8 @@ class DockTests(unittest.TestCase):
                              "加泪滴", "倒角", "铜皮平滑", "字符编辑"],
                 "钻孔处理": ["槽刀 +2μm", "删除重孔", "钻孔取整"],
                 "SET 处理": ["加 MARK 点与定位孔", "SET封边"],
-                "PNL 处理": ["对齐模板框", "加尾孔", "PNL封边", "计算金面积"],
+                "PNL 处理": ["对齐模板框", "加尾孔", "PNL封边", "网格PNL封边", "排气槽PNL封边",
+                             "复杂产品封边", "计算金面积"],
                 "资料导出": ["导出 TGZ", "导出 DXF", "导出 GBR", "导出钻带"],
             },
         )
@@ -194,7 +196,7 @@ class DockTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         service = DockService(self.gateway, bridge=bridge)
         tools = service.list_tools()
-        self.assertEqual(len(tools), 35)
+        self.assertEqual(len(tools), 38)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):

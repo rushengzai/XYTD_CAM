@@ -23,9 +23,7 @@ from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tool
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
-from xytd_cam.core.genesis_client import (
-    ENCODING, ExportService, GenesisClient, Info,
-)
+from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient, Info
 from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config,
     primary_step_name, resolve_step_by_role,
@@ -229,7 +227,14 @@ class OutputDrlService(ExportService):
                 mirror="yes" if request.mirror else "no", angle=request.angle, xscale_o=0,
             )
             note_stage("ncd_cre_drill", current_layer=layer)
-            write("ncd_cre_drill")
+            try:
+                write("ncd_cre_drill")
+            except RuntimeError as exc:
+                if type(exc) is not RuntimeError or "失败，状态码 10004" not in str(exc):
+                    raise
+                raise RuntimeError(f"{exc}。Genesis 生成钻带失败，常见原因为优化许可 drlopti 不可用、"
+                                   "Hook 运行环境缺少 sed 等命令、或 Genesis 存在未关闭弹窗/其他占用；"
+                                   "请查看 Genesis 控制台与 logs/gnd.log 中的对应报错。") from exc
             _check_export_slot(path)
             if self._deployment is None:
                 records.append(ReviewLayer(layer, "export", features, inch_features, source_tools,

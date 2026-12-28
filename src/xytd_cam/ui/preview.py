@@ -48,6 +48,7 @@ from .contracts import (
     EndholeContext,
     EndholeRequest,
     EndholeResult,
+    FENGBIAN_TITLES,
     FengbianContext,
     FengbianLayerStatus,
     FengbianRequest,
@@ -325,8 +326,8 @@ class _PreviewDockService:
             return _PreviewOriginService(tool_id)
         services = {
             "analyze_width_spacing": lambda: _PreviewLineCheckService("orig"),
-            "fengbian_pnl": lambda: _PreviewFengbianService("pnl", simulate_missing=True),
-            "fengbian_set": lambda: _PreviewFengbianService("set", simulate_missing=True),
+            **{f"fengbian_{mode}": (lambda m=mode: _PreviewFengbianService(m, simulate_missing=True))
+               for mode in FENGBIAN_TITLES},
             "output_tgz": _PreviewOutputTgzService,
             "output_dxf": _PreviewOutputDxfService,
             "output_gerber": _PreviewOutputGerberService,

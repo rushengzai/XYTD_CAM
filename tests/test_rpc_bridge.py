@@ -272,6 +272,7 @@ class RpcProxyTests(unittest.TestCase):
         bridge = Mock(spec=GenesisRpcBridge)
         request = MakeDwgRequest("job", "pnl", ("ct",))
         no_step = ("makedwg", "fengbian_pnl", "fengbian_set", "output_tgz", "output_dxf", "output_gerber",
+                   "fengbian_mesh_pnl", "fengbian_vent_pnl", "fengbian_complex",
                    "output_drl", "endhole")
         step_aware = ("align_frame", "add_mark_smt", "stretch_edge",
                       "delete_dup_hole", "line_check")

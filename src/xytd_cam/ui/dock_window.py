@@ -19,7 +19,7 @@ from xytd_cam.core.diagnostic_trace import observe_task
 from xytd_cam.core.step_naming import STEP_ROLES
 from .contracts import (
     COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
-    FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
+    FENGBIAN_TITLES, FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
 )
 from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
@@ -47,8 +47,7 @@ __all__ = ["DockLaunchResult", "DockToolItem", "DockWindow", "GenesisConnectionS
 _WINDOW_FACTORY_SPECS: Dict[str, Tuple[str, str]] = {
     "makedwg": (".makedwg_window", "MakeDwgWindow"),
     "makedwg_smt": (".makedwg_smt_window", "MakeDwgSmtWindow"),
-    "fengbian_pnl": (".fengbian_window", "FengbianWindow"),
-    "fengbian_set": (".fengbian_window", "FengbianWindow"),
+    **{f"fengbian_{mode}": (".fengbian_window", "FengbianWindow") for mode in FENGBIAN_TITLES},
     "output_tgz": (".output_tgz_window", "OutputTgzWindow"),
     "output_dxf": (".output_dxf_window", "OutputDxfWindow"),
     "output_gerber": (".output_gerber_window", "OutputGerberWindow"),

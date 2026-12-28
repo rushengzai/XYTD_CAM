@@ -15,14 +15,14 @@ from .base_dialog import BaseToolDialog, CopyButton
 from .contracts import DockLaunchResult, DockToolItem
 from .dialog_layout import _ElidedStatusLabel
 from .dialog_prompts import StatusBanner
+from .dock_launch import FENGBIAN_TOOLS
 from .liquid_theme import get_theme_manager
 from .line_check_placement import _centered, _fit, place_line_dialog, place_tool_dialog
 from .tokens import COLORS, RADII, SPACING, module_version
 from .window_utils import apply_win10_window_chrome, bring_to_front
 
 _DIRECT_EXEC_TOOLS = frozenset({
-    "fengbian_pnl",
-    "fengbian_set",
+    *FENGBIAN_TOOLS,
     "select_pad",
     "delete_plus_layers",
 })

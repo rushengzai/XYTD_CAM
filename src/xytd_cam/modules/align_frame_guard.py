@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 from xytd_cam.core.genesis_client import GenesisClient
 
@@ -41,6 +41,23 @@ class _AlignmentEditor:
             self.client.checked_com(command, **params)
         except (OSError, RuntimeError, ValueError) as exc:
             raise RuntimeError(f"{work} 层 {command} 写入结果未确认，请核对现场：{exc}") from exc
+
+    def normalize_text_pads(
+        self, layer: str, existing: int, existing_canned: int, select_pads: Callable[[bool], int],
+    ) -> None:
+        added = select_pads(False) - existing
+        if existing == 0:
+            if added <= 0:
+                raise RuntimeError("未选中转出的文字焊盘")
+        else:
+            # 旧钻字也可能带同一属性，恰好抵消新增焊盘的属性缺失。
+            selected = select_pads(True) if added > 0 else 0
+            if existing < 0 or existing_canned or added <= 0 or selected != added:
+                logger.warning("%s 层条带原有焊盘 %d（钻字 %d），新增 %d，属性命中 %d，"
+                               "跳过 r400，保留钻带输出临时层规范化。", layer, existing,
+                               existing_canned, added, selected)
+                return
+        self.write(layer, "sel_change_sym", symbol="r400", reset_angle="no")
 
     def add_horizontal(self, layer: str, item: HorizontalLine, target_x: float) -> None:
         xs, xe = (target_x, item.x_left) if item.start_at_right else (item.x_left, target_x)

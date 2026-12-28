@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import os
-import tempfile
-import unittest
-from fakes import FakeTransport, isolate_step_naming
-from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core.genesis_client import GenesisClient
+if __package__:
+    from .test_fengbian_modes import PanelCase, PanelTransport
+else:
+    from test_fengbian_modes import PanelCase, PanelTransport
+
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.ui.contracts import FengbianRequest, FengbianResult
@@ -22,111 +21,7 @@ def _sr_fill_command(margin: float) -> str:
     )
 
 
-class PanelTransport(FakeTransport):
-    def __init__(self, layers=None):
-        super().__init__(layers=layers)
-        self.data = {name: f"#P 1 1 r100 P 0 0 N ;.name={name}\n#P 1 1 r50 N 0 0 N" for name in self.layers}
-        self.created = []
-        self.issue = ""
-
-    def set_layers(self, layers):
-        self.layers = set(layers)
-        self.data = {name: f"#P 1 1 r100 P 0 0 N ;.name={name}\n#P 1 1 r50 N 0 0 N" for name in self.layers}
-
-    def send_line(self, line):
-        command = line[len("@%#%@"):]
-        name, _, payload = command.partition(",")
-        params = dict(pair.split("=", 1) for pair in payload.split(",") if "=" in pair)
-        if name == "COM info" and "-t layer" in payload:
-            self.commands.append(command)
-            _, _, _, path, _, field = params["args"].split()
-            layer = path.split("/")[-1]
-            if field == "EXISTS":
-                value = "set gEXISTS=" + ("yes" if layer in self.layers else "no")
-            elif field == "FEAT_HIST":
-                value = f"set gFEAT_HISTtotal={len(self.data[layer].splitlines())}"
-            else:
-                assert field == "FEATURES" and params["units"] == "mm"
-                value = f"### Layer - {layer} features data ###\n" + self.data[layer]
-                if layer == "gtl" and self.issue == "header only":
-                    value = value.splitlines()[0]
-            Path(params["out_file"]).write_text(value, encoding="ascii")
-            self.replies.extend(("0", ""))
-            return
-
-        if name == "COM delete_layer" and self.issue == "locked" and params["layer"] == self.created[0]:
-            self.failures[name] = ("9", "locked")
-            super().send_line(line)
-            del self.failures[name]
-            return
-        super().send_line(line)
-        if not self.replies or self.replies[0] != "0":
-            return
-        if name == "COM create_layer":
-            layer = params["layer"]
-            assert layer not in self.layers
-            self.layers.add(layer)
-            self.created.append(layer)
-            self.data[layer] = ""
-        elif name == "COM flatten_layer":
-            layer = params["target_layer"]
-            self.created.append(layer)
-            self.data[layer] = self.data[params["source_layer"]]
-        elif name == "COM delete_layer":
-            del self.data[params["layer"]]
-        elif name == "COM sr_fill":
-            for layer in self.affected:
-                self.data[layer] = "#P 0 0 r300 P 0 0 N\n"
-        elif name == "COM merge_layers":
-            if self.issue != "skip merge":
-                self.data[params["dest_layer"]] += self.data[params["source_layer"]]
-        elif name == "COM sel_delete":
-            for layer in self.affected:
-                self.data[layer] = ""
-        elif name == "COM get_affect_layer" and self.issue == "other layer" and self.affected == ["gtl"]:
-            self.replies[-1] = "gtl unowned"
-        elif name == "COM sel_copy_other":
-            source, = self.affected
-            layer = params["target_layer"]
-            self.write_layers.append((name, (source, layer)))
-            if layer == "gbl" and source.startswith("xytd_fs_"):
-                if self.issue == "lost":
-                    self.replies.clear()
-                    raise EOFError("disconnected")
-                if self.issue in ("manual pad", "late pad"):
-                    self.data["gtl"] += "\n#P 8 9 r100 P 0 0 N ;.name=manual"
-                if self.issue in ("reject", "restore fails", "manual pad"):
-                    self.replies.clear()
-                    self.replies.extend(("19", "write error"))
-                    return
-            if layer == "gbl" and self.issue == "restore fails":
-                return
-            data = self.data[source]
-            if layer.startswith("xytd_fbak_") and self.issue == "backup order":
-                data = "\n".join(reversed(data.splitlines()))
-            if layer == "gbl" and self.issue == "strip attr" and source.startswith("xytd_fs_"):
-                data = data.replace(";.name=b", "")
-            self.data[layer] += data
-
-
-class FengbianTests(unittest.TestCase):
-    def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
-        self.addCleanup(scratch.cleanup)
-        environment = patch.dict(os.environ, {"GENESIS_DIR": scratch.name}, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
-        isolate_step_naming(self, scratch.name)
-        self.transport = PanelTransport({"t", "b", "gtl", "gbl"})
-        self.client = GenesisClient(self.transport)
-        active = patch.object(self.client, "get_active_context", return_value=("JobX", "pnl"))
-        active.start()
-        self.addCleanup(active.stop)
-
-    def run_mode(self, mode="pnl", step="pnl"):
-        service = FengbianService(self.client, mode)
-        return service.run(FengbianRequest("JobX", step, mode))
-
+class FengbianTests(PanelCase):
     def assert_success_flow(self, mode, step, sources, targets, initial_temps, original_units):
         self.transport.set_layers((*sources, *targets, *initial_temps))
         self.transport.units = original_units
@@ -141,7 +36,7 @@ class FengbianTests(unittest.TestCase):
         self.assertEqual(result, FengbianResult(True, mode, tuple(targets), f"{expected_title}完成"))
         temps = self.transport.created[:len(targets)]
         stages = self.transport.created[len(targets):2 * len(targets)]
-        backups = self.transport.created[2 * len(targets):]
+        backups = [name for name in self.transport.created if name.startswith("xytd_fbak_")]
         self.assertEqual(len(backups), len(targets))
         anchor = sources[0]
         margin = 0.3 if mode == "pnl" else 0.2
@@ -160,10 +55,10 @@ class FengbianTests(unittest.TestCase):
         def create(layer):
             return f"COM create_layer,ins_layer=,layer={layer},context=misc,polarity=positive,type=signal"
 
-        def scope(layer, operation):
+        def scope(layer, *operations):
             return ["COM affected_layer,affected=no,mode=all", f"COM display_layer,number=1,name={layer},display=yes",
                     f"COM work_layer,name={layer}", f"COM affected_layer,affected=yes,mode=single,name={layer}",
-                    "COM sel_clear_feat", "COM get_affect_layer", operation, "COM sel_clear_feat",
+                    "COM sel_clear_feat", "COM get_affect_layer", *operations, "COM sel_clear_feat",
                     "COM affected_layer,affected=no,mode=all"]
 
         def copy(layer):
@@ -175,9 +70,14 @@ class FengbianTests(unittest.TestCase):
             *(f"COM affected_layer,affected=yes,mode=single,name={stage}" for stage in stages),
             "COM sel_clear_feat", "COM get_affect_layer", _sr_fill_command(margin),
             *(f"COM merge_layers,source_layer={tmp},dest_layer={stage},invert=yes"
-              for tmp, stage in reversed(list(zip(temps, stages)))),
+              for tmp, stage in reversed(list(zip(temps, stages))) if mode == "set"),
             "COM sel_clear_feat", "COM affected_layer,affected=no,mode=all",
         ])
+        writes = [("COM sr_fill", tuple(stages))]
+        if mode == "set":
+            writes += [("COM merge_layers", tuple(stages))] * len(targets)
+        else:
+            self.expect_pnl_preparation(expected, writes, temps, stages, create, scope, copy)
         for target, backup in zip(targets, backups):
             expected += [create(backup), *scope(target, copy(backup))]
         for target, stage in zip(targets, stages):
@@ -192,7 +92,7 @@ class FengbianTests(unittest.TestCase):
         ])
         self.assertEqual(self.transport.operations(), expected)
         self.assertEqual(self.transport.write_layers, [
-            ("COM sr_fill", tuple(stages)), *([("COM merge_layers", tuple(stages))] * len(targets)),
+            *writes,
             *(("COM sel_copy_other", (target, backup)) for target, backup in zip(targets, backups)),
             *(entry for target, stage in zip(targets, stages)
               for entry in (("COM sel_delete", (target,)), ("COM sel_copy_other", (stage, target)))),
@@ -201,9 +101,48 @@ class FengbianTests(unittest.TestCase):
         self.assertEqual(sum(" -d EXISTS" in cmd for cmd in self.transport.commands), len(targets) * 2)
         self.assertFalse(set(self.transport.created) & self.transport.layers)
         self.assertEqual(self.transport.units, original_units)
-        self.assertEqual(self.transport.data, {
-            **before, **{target: "#P 0 0 r300 P 0 0 N\n" + before[src] for src, target in zip(sources, targets)}
-        })
+        for src, target in zip(sources, targets):
+            if mode == "set":
+                carved = f"#P 1 1 r100 N 0 0 N ;.name={src}\n#P 1 1 r50 P 0 0 N"
+            else:
+                carved = f"#P 0 0 r250 N 0 0 N ;.name={src}"
+            before[target] = "#P 0 0 r300 P 0 0 N\n" + carved
+        self.assertEqual(self.transport.data, before)
+
+    def expect_pnl_preparation(self, expected, writes, temps, stages, create, scope, copy):
+        def layers(kind):
+            return [name for name in self.transport.created if name.startswith(f"xytd_{kind}_")]
+
+        fill, = layers("ff")
+        islands, = layers("fi")
+        trim, = layers("ft")
+        def select(types):
+            return ("COM sel_clear_feat", f"COM sel_multi_feat,operation=select,feat_types={types},include_syms=",
+                    "COM get_select_count")
+
+        profile = _sr_fill_command(0).replace("step_margin_x=1,step_margin_y=1.5", "step_margin_x=0,step_margin_y=0")
+        expected.extend([
+            "COM fill_params,type=solid,origin_type=datum,solid_type=surface,std_type=line,min_brush=25.4,"
+            "use_arcs=yes,symbol=,dx=2.54,dy=2.54,std_angle=45,std_line_width=254,std_step_dist=1270,"
+            "std_indent=odd,break_partial=yes,cut_prims=no,outline_draw=no,outline_width=0,outline_invert=no",
+            create(fill), create(islands), create(trim),
+            *scope(fill, profile, *select("pad;surface"),
+                   f"COM sel_break_isl_hole,islands_layer={islands},holes_layer={trim}"),
+            *scope(trim, *select("line;pad;surface;arc"), "COM sel_resize,size=600,corner_ctl=no"),
+        ])
+        writes.append(("COM sr_fill", (fill,)))
+        for fb, fs, fn, fk in zip(reversed(temps), reversed(stages), layers("fn"), layers("fk"), strict=True):
+            expected.extend([
+                create(fn), create(fk),
+                *scope(fn, f"COM merge_layers,source_layer={fb},dest_layer={fn},invert=no"),
+                *scope(fn, f"COM merge_layers,source_layer={trim},dest_layer={fn},invert=yes"),
+                *scope(fn, "COM contourize_layer,accuracy=6.35,break_to_islands=yes,"
+                           "clean_hole_size=76.2,clean_hole_mode=x_and_y"),
+                *scope(fn, copy(fk)),
+                *scope(fs, f"COM merge_layers,source_layer={fk},dest_layer={fs},invert=yes"),
+            ])
+            writes.extend([("COM merge_layers", (fn,)), ("COM merge_layers", (fn,)),
+                           ("COM sel_copy_other", (fn, fk)), ("COM merge_layers", (fs,))])
 
     def test_pnl_two_layers_inch_with_stale_temp(self):
         self.transport.work_layer = "l3"

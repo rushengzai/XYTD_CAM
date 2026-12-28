@@ -416,6 +416,23 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         self.genesis.calls.com.assert_not_called()
         self.assertFalse(self.target.exists())
 
+    def test_only_create_drill_status_10004_includes_troubleshooting(self):
+        original = self.genesis.com
+        for failed in ("ncd_cre_drill", "ncd_register"):
+            def fail_command(command, **params):
+                if command == failed:
+                    return "10004", "NC error"
+                return original(command, **params)
+
+            with self.subTest(failed=failed), patch.object(self.genesis, "com", fail_command):
+                with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
+                    result = self.service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn(f"{failed} 失败，状态码 10004：NC error", result.message)
+                for hint in ("drlopti", "Hook", "sed", "未关闭弹窗", "logs/gnd.log"):
+                    self.assertEqual(hint in result.message, failed == "ncd_cre_drill", result.message)
+                self.assertNotIn("f01_", self.genesis.layers)
+
     def test_create_drill_failure_still_cleans_temp_and_restores_units(self):
         self.genesis.units = "mm"
         self.genesis.failure = "ncd_cre_drill"
@@ -423,6 +440,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "ncd_cre_drill.*19")
+        self.assertNotIn("drlopti", result.message)
         self.assertNotIn("f01_", self.genesis.layers)
         self.assertEqual(self.genesis.units, "mm")
         self.assertEqual(self.genesis.calls.com.call_args_list[-6:], [

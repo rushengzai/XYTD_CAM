@@ -99,6 +99,8 @@ class _AlignFrameTextCases:
         self.assertLess(max(i for i, name in enumerate(commands) if name == "sel_change_txt"), commands.index("sel_break"))
         self.assertEqual(commands.count("sel_break"), 4)
         self.assertEqual(commands.count("sel_line2pad"), 4)
+        self.assertEqual(self.changed_pads, [(layer, [f"new{i}" for i in range(7)]) for layer in self.break_layers])
+        self.assertNotIn("filter_atr_set", commands)
         self.assertEqual(self.write_layers[0], ("sel_move", "mk", (*self.spec_layers, *self.marking_layers, "mk", "notes")))
         self.assertEqual([(command, layer, affected) for command, layer, affected in self.write_layers
                           if command in ("sel_change_txt", "sel_break", "sel_line2pad")], [
@@ -122,6 +124,24 @@ class _AlignFrameTextCases:
         self.assertIn(call("filter_area_xy", x="255", y="651"), self.calls.com.call_args_list)
         self.assertIn(call("filter_area_xy", x="-5", y="641"), self.calls.com.call_args_list)
         self.assertNotIn(call("filter_area_xy", x="2.7", y="4.7"), self.calls.com.call_args_list)
+        self.assert_cleanup()
+
+    def test_existing_registration_pad_is_excluded_from_symbol_change(self):
+        self.pads = {layer: [("registration", False)] for layer in self.break_layers}
+        result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.changed_pads, [(layer, [f"new{i}" for i in range(7)]) for layer in self.break_layers])
+        self.assert_cleanup()
+
+    def test_missing_canned_attribute_skips_change_even_if_old_pad_offsets_count(self):
+        self.new_canned = 6
+        self.pads = {layer: [("registration", False)] for layer in self.break_layers}
+        self.pads["ct"].append(("old_mark", True))
+        with self.assertLogs(level="WARNING") as logs:
+            result = self.service.run(self.request)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(sum("跳过 r400" in line for line in logs.output), len(self.break_layers))
+        self.assertNotIn("sel_change_sym", self.command_names())
         self.assert_cleanup()
 
     def test_same_fk_at_bottom_never_breaks_even_after_reread(self):

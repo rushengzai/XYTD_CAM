@@ -3,7 +3,7 @@
 from .contracts import FengbianRequest, OriginRequest, OriginResult
 
 
-FENGBIAN_TOOLS = ("fengbian_pnl", "fengbian_set")
+FENGBIAN_TOOLS = ("fengbian_pnl", "fengbian_mesh_pnl", "fengbian_set")
 RESUME_TOOLS = ("prepare_origin", "makedwg", "makedwg_smt")
 LINE_TOOLS = ("line_check", "analyze_width_spacing")
 

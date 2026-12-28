@@ -97,6 +97,7 @@ modules = (
     'align_frame_plan', 'align_frame_guard', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',
     'makedwg_drawing', 'profile_path',
     'dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
+    'fengbian_params', 'fengbian_fill', 'fengbian_text',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge', 'char_edit',
            'gold_area', 'gold_area_backup', 'gold_area_format', 'slot_add_one', 'delete_dup_hole',

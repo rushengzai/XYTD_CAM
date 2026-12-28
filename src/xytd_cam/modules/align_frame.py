@@ -324,6 +324,15 @@ class AlignFrameService:
                 if self._selection_count(layer) != 0:
                     raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字条带已有线段，已停止打散，避免误转焊盘。")
 
+                def select_pads(canned: bool) -> int:
+                    self._filter_features("pad")
+                    if canned:
+                        com("filter_atr_set", filter_name="popup", condition="yes", attribute=".canned_text")
+                    self._select_rectangle(strip)
+                    return self._selection_count(layer)
+
+                existing_pads = select_pads(False)
+                existing_canned = select_pads(True) if existing_pads else 0
                 self._filter_features("text")
                 self._select_text(layer, feature)
                 editor.write(layer, "sel_break")
@@ -334,6 +343,8 @@ class AlignFrameService:
                     if self._selection_count(layer) <= 0:
                         raise RuntimeError("未选中打散后的笔画线段")
                     editor.write(layer, "sel_line2pad")
+                    editor.guard()
+                    editor.normalize_text_pads(layer, existing_pads, existing_canned, select_pads)
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise RuntimeError(f"{layer} 层 ({x:g}, {y:g}) 的文字已打散，转焊盘未确认：{exc}") from exc
                 progress.completed_in_layer += 1

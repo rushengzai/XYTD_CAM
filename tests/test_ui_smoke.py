@@ -266,6 +266,28 @@ class UiSmokeTests(
             content = path.read_text(encoding="utf-8")
             self.assertNotIn("防焊", content, f"发现已废弃术语“防焊”：{path}")
 
+    def test_fengbian_mode_launch_and_preview(self):
+        from xytd_cam.ui.dock_launch import direct_launch_action
+        from xytd_cam.ui.tool_skeleton_dialog import _DIRECT_EXEC_TOOLS
+
+        service = _PreviewDockService()
+        for mode in ("pnl", "set", "mesh_pnl", "vent_pnl", "complex"):
+            tool_id = f"fengbian_{mode}"
+            direct = mode in ("pnl", "set", "mesh_pnl")
+            with self.subTest(tool_id=tool_id):
+                preview = service.create_tool_service(tool_id)
+                ctx = preview.load_context()
+                self.assertEqual(ctx.mode, mode)
+                self.assertEqual(ctx.title, next(t.name for t in TOOLS if t.tool_id == tool_id))
+                self.assertEqual(ctx.missing_layers, ("l2",))
+                self.assertIsNone(direct_launch_action(tool_id, ctx))
+                self.assertEqual(tool_id in _DIRECT_EXEC_TOOLS, direct)
+                ready, result = _PreviewFengbianService(mode).run_if_ready()
+                self.assertEqual(result is not None, direct)
+                self.assertEqual(direct_launch_action(tool_id, ready) is not None, direct)
+                window = self._track(FengbianWindow(preview))
+                self.assertIn(module_version(tool_id), window.dialog.windowTitle())
+
     def test_all_windows_construct_and_version_badges_match(self):
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         self.assertEqual(len(dock.widget._tools), len(TOOLS))

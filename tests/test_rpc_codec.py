@@ -86,6 +86,8 @@ class RpcCodecTests(unittest.TestCase):
             dto.MakeDwgExportRequest(job, step, "pnl-dwg", directory), dto.MakeDwgExportResult(True, directory),
             pair, dto.FengbianContext(job, step, "2l", "封边", (pair,)),
             dto.FengbianRequest(job, step, "4l"), dto.FengbianResult(True, "4l", ("ct-pnl",)),
+            dto.FengbianRequest(job, step, "vent_pnl", (("gtl", "45"), ("gbl", "135")), True),
+            dto.FengbianRequest(job, step, "complex", layer_styles=(("gtl", "mesh"), ("l2", "vent:135"))),
             dto.OutputTgzContext(job, step, directory, "job.tgz"), dto.OutputTgzRequest(job, directory),
             dto.OutputTgzResult(True, file_size_bytes=4321),
             dxf, dto.OutputDxfContext(job, step, (step,), (layer,)),

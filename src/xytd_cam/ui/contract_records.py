@@ -192,6 +192,11 @@ COPPER_TOOLS = (
     "fill_gap", "teardrop", "chamfer", "smooth_copper",
 )
 
+FENGBIAN_TITLES = {
+    "pnl": "PNL封边", "mesh_pnl": "网格PNL封边", "vent_pnl": "排气槽PNL封边",
+    "complex": "复杂产品封边", "set": "SET封边",
+}
+
 FengbianLayerStatus = _record("FengbianLayerStatus",
     ("source_layer", str), ("temp_layer", str), ("target_layer", str), ("source_exists", bool, True),
     ("target_exists", bool, True),
@@ -202,7 +207,7 @@ class FengbianContext:
     __module__ = _CONTRACT_MODULE
     job: str
     step: str
-    mode: str  # "pnl" | "set"
+    mode: str  # FENGBIAN_TITLES 中的模式
     title: str
     pairs: Tuple[FengbianLayerStatus, ...] = ()
 
@@ -223,7 +228,7 @@ class FengbianContext:
 
     @property
     def missing_layers(self) -> Tuple[str, ...]:
-        if self.mode in ("pnl", "set"):
+        if self.mode in FENGBIAN_TITLES:
             names = [
                 pair.target_layer if pair.source_exists else pair.source_layer
                 for pair in self.partial_pairs
@@ -235,7 +240,10 @@ class FengbianContext:
         return tuple(dict.fromkeys(names))
 
 
-FengbianRequest = _record("FengbianRequest", *_JOB_STEP, ("mode", str))
+FengbianRequest = _record("FengbianRequest", *_JOB_STEP, ("mode", str),
+    ("fill_angles", Tuple[Tuple[str, str], ...], ()), ("only_selected", bool, False),
+    ("layer_styles", Tuple[Tuple[str, str], ...], ()),
+)
 FengbianResult = _record("FengbianResult",
     ("ok", bool), ("mode", str), ("processed_targets", "Tuple[str, ...]", ()), _MESSAGE,
 )

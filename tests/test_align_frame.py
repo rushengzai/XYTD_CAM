@@ -380,6 +380,10 @@ class AlignFrameTextTests(_AlignFrameTextCases, AlignFrameFixture):
         self.feature_filter = ""
         self.text_selections = {}
         self.existing_lines = {}
+        self.pads = {}
+        self.canned_filter = False
+        self.new_canned = 7
+        self.changed_pads = []
         self.stroke_counts = {}
         self.awaiting_conversion = False
         self.scans_to_fail = set()
@@ -414,11 +418,25 @@ class AlignFrameTextTests(_AlignFrameTextCases, AlignFrameFixture):
             self.feature_filter = params["feat_types"]
         if command == "filter_reset":
             self.feature_filter = ""
+            self.canned_filter = False
+        if command == "filter_atr_set":
+            self.assertEqual(params, dict(filter_name="popup", condition="yes", attribute=".canned_text"))
+            self.canned_filter = True
         if command == "sel_break":
             self.awaiting_conversion = True
         if command == "sel_line2pad":
             self.awaiting_conversion = False
+            self.pads.setdefault(self.work_layer, []).extend(
+                (f"new{i}", i < self.new_canned) for i in range(7)
+            )
+        if command == "sel_change_sym":
+            self.assertEqual(params, dict(symbol="r400", reset_angle="no"))
+            self.changed_pads.append((self.work_layer, self.selected_pads))
         if command == "get_select_count" and self.work_layer != "mk":
+            if self.feature_filter == "pad":
+                self.selected_pads = [name for name, canned in self.pads.get(self.work_layer, ())
+                                      if not self.canned_filter or canned]
+                return "0", str(len(self.selected_pads))
             if self.feature_filter == "text":
                 return "0", self.text_selections.get(self.work_layer, "1")
             if self.feature_filter == "line":
