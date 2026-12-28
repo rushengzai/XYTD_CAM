@@ -48,9 +48,9 @@ class _DrawingExportCases:
             self.assertFalse(staging.exists())
             self.assertEqual(output_args, dict(
                 job="2S43556A0", step="edit", format="DXF", prefix="", suffix=".dxf",
-                break_sr="yes", break_symbols="yes", break_arc="no", scale_mode="all",
-                surface_mode="fill", min_brush=1, units="mm", x_anchor=0, y_anchor=0, x_offset=0, y_offset=0,
-                line_units="inch", override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
+                break_sr="yes", break_symbols="yes", break_arc="yes", scale_mode="all",
+                surface_mode="contour", min_brush=1, units="mm", x_anchor=0, y_anchor=0, x_offset=0, y_offset=0,
+                line_units="inch", override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="yes",
                 pad_outline="no", output_files="multiple", file_ver="autocad2002",
             ))
 

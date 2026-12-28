@@ -74,8 +74,9 @@
      ```text
      COM output_layer_reset
      COM output_layer_set,layer=<OUTPUT_LAYER>,angle=0,mirror=no,x_scale=1,y_scale=1,comp=0,polarity=positive,setupfile=,setupfiletmp=,line_units=inch,gscl_file=,step_scale=no
-     COM output,job=<JOB>,step=<STEP>,format=DXF,dir_path=<STAGING_DIR>,prefix=,suffix=.dxf,break_sr=yes,break_symbols=yes,break_arc=no,scale_mode=all,surface_mode=fill,min_brush=1,units=mm,x_anchor=0,y_anchor=0,x_offset=0,y_offset=0,line_units=inch,override_online=yes,pads_2circles=no,draft=no,contour_to_hatch=no,pad_outline=no,output_files=multiple,file_ver=autocad2002
+     COM output,job=<JOB>,step=<STEP>,format=DXF,dir_path=<STAGING_DIR>,prefix=,suffix=.dxf,break_sr=yes,break_symbols=yes,break_arc=yes,scale_mode=all,surface_mode=contour,min_brush=1,units=mm,x_anchor=0,y_anchor=0,x_offset=0,y_offset=0,line_units=inch,override_online=yes,pads_2circles=no,draft=no,contour_to_hatch=yes,pad_outline=no,output_files=multiple,file_ver=autocad2002
      ```
+     按现场 Genesis「Output Parameters」对齐 `break_arc=yes`、`surface_mode=contour`、`contour_to_hatch=yes`。贴片图（`makedwg_smt`）沿用相同参数，仅将 `output_files` 改为 `single`。
   4. 在本次新增或变化的 DXF 中优先按目标层名匹配，未命中时仅接受唯一候选。文件为空时中止。统一命名为 `<JOB>-单体图.dxf`（料号大写，对齐贴片图）。启用图框时，按导出时画布及名称的边界及当前配置[合成原生图框与文字](../src/xytd_cam/core/makedwg_frame.py)。参考框层只供对照，对该层的手工修改不会随画布导出。
   5. 开启自动分拣时归档至版本目录下的 `DWG`，关闭时交付至所选目录。
   6. 导出成功后强制删除本任务新建的单体图画布层与参考框层，无清理开关，也不因微调或摘要变化保留（贴片图仍沿用摘要保护）。重新生成和恢复任务沿用新建层记录。原有矩阵层、未确认归属的层不删。

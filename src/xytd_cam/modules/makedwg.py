@@ -450,10 +450,10 @@ class MakeDwgService(_MakedwgDrawing):
                                                    message="画布已调整，名称位置无法核对。请重新生成或不带名称导出。")
                 com(
                     "output", job=job, step=step, format="DXF", dir_path=export_dir.as_posix().rstrip("/"),
-                    prefix="", suffix=".dxf", break_sr="yes", break_symbols="yes", break_arc="no",
-                    scale_mode="all", surface_mode="fill", min_brush=1, units="mm",
+                    prefix="", suffix=".dxf", break_sr="yes", break_symbols="yes", break_arc="yes",
+                    scale_mode="all", surface_mode="contour", min_brush=1, units="mm",
                     x_anchor=0, y_anchor=0, x_offset=0, y_offset=0, line_units="inch",
-                    override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="no",
+                    override_online="yes", pads_2circles="no", draft="no", contour_to_hatch="yes",
                     pad_outline="no", output_files="single" if variant == "smt" else "multiple",
                     file_ver="autocad2002",
                 )

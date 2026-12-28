@@ -53,6 +53,14 @@ def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_DRILL", export_root)
 
 
+def _reject_layer(records: list[ReviewLayer], layer: str, path: Path, reason: str) -> str:
+    if not records or records[-1].name != layer:
+        return reason
+    records[-1].reject(f"{reason} 请核对同批钻带、NC 刀表和图元。")
+    _retain_unverified(path, records[-1])
+    return records[-1].explain(reason)
+
+
 class OutputDrlService(ExportService):
     _format = "钻带"
 
@@ -271,12 +279,16 @@ class OutputDrlService(ExportService):
                     evidence = self._export_layer(
                         job, step, layer, path, request, original_work, cleanup, layer_types, notes, records,
                     )
-                    record = records[-1] if records else None
-                    if errors:
-                        if record is not None:
-                            record.reject("临时层或工作层收尾未确认。请先核对现场。")
-                            _retain_unverified(path, record)
-                        break
+                except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                    reason = _reject_layer(records, layer, path, str(exc))
+                    raise RuntimeError(f"图层 {layer}，钻带生成或导出失败，内容未核验，已停止交付：{reason}") from exc
+                record = records[-1] if records else None
+                if errors:
+                    if record is not None:
+                        record.reject("临时层或工作层收尾未确认。请先核对现场。")
+                        _retain_unverified(path, record)
+                    break
+                try:
                     _check_manifest(directory, filenames[:index + 1])
                     normalized = evidence.normalized_canned_text if evidence is not None else ()
                     digests[path] = _validate_drl(
@@ -284,11 +296,7 @@ class OutputDrlService(ExportService):
                         lambda norm=normalized: self._read_repeat(job, step, layer, norm), record=record,
                     )
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
-                    reason = str(exc)
-                    if records and records[-1].name == layer:
-                        records[-1].reject(f"{exc} 请核对同批钻带、NC 刀表和图元。")
-                        _retain_unverified(path, records[-1])
-                        reason = records[-1].explain(reason)
+                    reason = _reject_layer(records, layer, path, str(exc))
                     raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{reason}") from exc
         except _DISCONNECT:
             cleanup.disconnected = True

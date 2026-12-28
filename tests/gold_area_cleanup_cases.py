@@ -136,6 +136,55 @@ class _GoldAreaCleanupCases:
                 self.assertEqual([c.kwargs["layer"] for c in genesis.calls.com.call_args_list
                                   if c.args[0] == "delete_layer" and c.kwargs["layer"].endswith("+++")], backups)
 
+    def test_coverlay_masks_and_inherited_backups_are_cleaned(self):
+        for attrs in (("board", "coverlay", "top"), ("misc", "misc", "top")):
+            with self.subTest(attrs=attrs):
+                genesis = FakeGenesis()
+                genesis.layers[2] = LayerMeta("ct", *attrs)
+                baseline = genesis.layers.copy()
+                original_com = genesis.com
+
+                def inherit(command, **params):
+                    response = original_com(command, **params)
+                    if command == "flatten_layer":
+                        genesis.layers[-1] = LayerMeta("ct-", *attrs)
+                    if command == "sel_cut_data":
+                        genesis.layers.insert(1, LayerMeta("ct-+++", *attrs))
+                    return response
+
+                with patch.object(genesis, "com", side_effect=inherit):
+                    result = GoldAreaService(genesis).compute(GoldAreaRequest("1S123", "pnl"))
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(result.area_mm2, 1234.56)
+                self.assertEqual(genesis.layers, baseline)
+                self.assertEqual([c.kwargs["layer"] for c in genesis.calls.com.call_args_list
+                                  if c.args[0] == "delete_layer"], ["ct-", "ct-+++"])
+
+    def test_unproven_ordinary_backups_are_preserved(self):
+        for additions in (
+            (LayerMeta("ct-+++", "", "document", "none"),),
+            (LayerMeta("ct-+++", "misc", "", "none"),),
+            (LayerMeta("ct-+++", "misc", "document", ""),),
+            (LayerMeta("ct-+++", "board", "coverlay", "top"),),
+            (LayerMeta("CT-+++"),),
+            (LayerMeta("ct-+++"), LayerMeta("external")),
+        ):
+            with self.subTest(additions=additions):
+                genesis = FakeGenesis()
+                original_com = genesis.com
+
+                def inject(command, **params):
+                    response = original_com(command, **params)
+                    if command == "sel_cut_data":
+                        genesis.layers.extend(additions)
+                    return response
+
+                with patch.object(genesis, "com", side_effect=inject):
+                    result = GoldAreaService(genesis).compute(GoldAreaRequest("1S123", "pnl"))
+                self.assertTrue(result.ok, result.message)
+                self.assertIn(additions[0].name, result.message)
+                self.assertEqual(tuple(genesis.layers), _ALL_LAYERS + additions)
+
     def test_backup_collision_after_flatten_stops_before_cut(self):
         original_com = self.genesis.com
         collision = LayerMeta("CT-+++")
@@ -149,8 +198,9 @@ class _GoldAreaCleanupCases:
         with patch.object(self.genesis, "com", side_effect=inject):
             result = self.service.compute(self.request)
         self.assertFalse(result.ok)
-        self.assertIn(collision.name, result.message)
-        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (collision,))
+        self.assertIn("拍平后未确认目标层 ct-", result.message)
+        mask = LayerMeta("ct-", "board", "solder_mask", "none")
+        self.assertEqual(tuple(self.genesis.layers), _ALL_LAYERS + (mask, collision))
         self.assertNotIn("sel_cut_data", [c.args[0] for c in self.genesis.calls.com.call_args_list])
 
     def test_unconfirmed_changed_and_late_backups_are_preserved(self):

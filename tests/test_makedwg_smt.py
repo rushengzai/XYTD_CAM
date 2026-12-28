@@ -203,7 +203,8 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.assertTrue(expected_file.is_file() and not (target / "A0" / "DWG").exists())
         self.assertEqual([p["layer"] for p in cam.params("output_layer_set")],
                          ["edit-smt-silk", "edit-smt-paste"])
-        self.assertEqual(cam.params("output")[0]["output_files"], "single")
+        expected = dict(break_arc="yes", surface_mode="contour", contour_to_hatch="yes", output_files="single")
+        self.assertEqual({key: cam.params("output")[0][key] for key in expected}, expected)
         self.assertEqual(exp.deleted_layers, ("edit-smt-frame", "edit-smt-silk", "edit-smt-paste"))
         for removed in exp.deleted_layers:
             self.assertNotIn(removed, cam.special_layers)

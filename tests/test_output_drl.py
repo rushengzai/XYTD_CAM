@@ -108,6 +108,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
                 self.genesis.features, self.genesis.table, self.genesis.output = pads, report, data
                 result = self.service.run(request)
                 self.assertIn(reason, result.message)
+                self.assertIn("钻带内容未核验通过", result.message.splitlines()[0])
                 self._assert_no_delivery(result, request, previous)
 
     def test_bad_slot_logs_both_original_feature_lines_and_preserves_existing_output(self):
@@ -133,6 +134,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
 
         with patch.object(self.genesis, "com", side_effect=report_success_without_writing):
             result = self.service.run(self.request)
+        self.assertIn("钻带内容未核验通过", result.message.splitlines()[0])
         self.assertIn(previous.name, result.message)
         self._assert_no_delivery(result, self.request, previous)
 
@@ -423,9 +425,15 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         self.genesis.calls.com.assert_not_called()
         self.assertFalse(self.target.exists())
 
+    def _assert_generation_failure(self, result):
+        self.assertFalse(result.ok)
+        first = result.message.splitlines()[0]
+        self.assertIn("钻带生成或导出失败，内容未核验", first)
+        self.assertNotIn("钻带内容未核验通过", first)
+
     def test_only_create_drill_status_10004_includes_troubleshooting(self):
         original = self.genesis.com
-        for failed in ("ncd_cre_drill", "ncd_register"):
+        for failed in ("ncd_cre_drill", "ncd_register", "ncd_ncf_export"):
             def fail_command(command, **params):
                 if command == failed:
                     return "10004", "NC error"
@@ -434,7 +442,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
             with self.subTest(failed=failed), patch.object(self.genesis, "com", fail_command):
                 with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
                     result = self.service.run(self.request)
-                self.assertFalse(result.ok)
+                self._assert_generation_failure(result)
                 self.assertIn(f"{failed} 失败，状态码 10004：NC error", result.message)
                 for hint in ("drlopti", "Hook", "sed", "未关闭弹窗", "logs/gnd.log"):
                     self.assertEqual(hint in result.message, failed == "ncd_cre_drill", result.message)
@@ -445,7 +453,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         self.genesis.failure = "ncd_cre_drill"
         with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
             result = self.service.run(self.request)
-        self.assertFalse(result.ok)
+        self._assert_generation_failure(result)
         self.assertRegex(result.message, "ncd_cre_drill.*19")
         self.assertNotIn("drlopti", result.message)
         self.assertNotIn("f01_", self.genesis.layers)

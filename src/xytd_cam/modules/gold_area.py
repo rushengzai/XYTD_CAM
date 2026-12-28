@@ -109,6 +109,15 @@ def _layer_name_map(layers: Sequence[LayerMeta]) -> Dict[str, str]:
     return {name.lower(): name for name in (layer.name.strip() for layer in layers) if name}
 
 
+def _is_safe_addition(layer: LayerMeta, before: Tuple[LayerMeta, ...], after: Tuple[LayerMeta, ...]) -> bool:
+    """仅认领元数据完整、原有矩阵逐行不变的唯一新增辅助层。"""
+    if not layer.context or not layer.layer_type or not layer.side:
+        return False
+    if layer.context == "board" and layer.layer_type in ("signal", "power_ground", "mixed", "drill", "rout"):
+        return False
+    return len(after) == len(before) + 1 and tuple(row for row in after if row != layer) == before
+
+
 def _require_unused(existing: Dict[str, str], names: Sequence[str]) -> None:
     conflicts = [existing[name.lower()] for name in names if name.lower() in existing]
     if conflicts:
@@ -334,7 +343,8 @@ class GoldAreaService(StepService):
             com("display_layer", name=source, display="yes", number="1")
             com("work_layer", name=source)
             # flatten 生成拍平层；失败必须中止，否则面积口径错
-            before = _layer_name_map(guard.read_matrix())
+            before_rows = guard.read_matrix()
+            before = _layer_name_map(before_rows)
             _require_unused(before, [target, backup])
             if before.get(source.lower()) != source:
                 raise RuntimeError(f"拍平前未确认源层 {source}，请核对矩阵。")
@@ -343,8 +353,7 @@ class GoldAreaService(StepService):
                 "flatten_layer", source_layer=source, target_layer=target, selective="no")
             layers = guard.read_matrix()
             created = next((layer for layer in layers if layer.name == target), None)
-            if (created is None or not created.context or not created.side
-                    or created.layer_type not in ("solder_mask", "document")):
+            if created is None or not _is_safe_addition(created, before_rows, layers):
                 raise RuntimeError(f"拍平后未确认目标层 {target}，停止填铜，请核对矩阵。")
             owned.append(created)
             _require_unused(_layer_name_map(layers), [backup])
@@ -381,8 +390,10 @@ class GoldAreaService(StepService):
             if candidate is not None:
                 if candidate == signal and after == cut and not unit_errors:
                     guard.cleanup(candidate, prior, cut, notes)
-                elif (candidate.name == backup and candidate in cut and candidate.context in ("misc", "board")
-                        and candidate.layer_type in ("document", "solder_mask") and candidate.side):
+                elif (candidate != signal and candidate.name == backup and candidate in cut
+                        and candidate.context in ("misc", "board") and _is_safe_addition(candidate, prior, cut)
+                        and (candidate.layer_type in ("document", "solder_mask")
+                             or candidate == LayerMeta(backup, created.context, created.layer_type, created.side))):
                     owned.append(candidate)
                 else:
                     notes.append(f"无法确认填铜备份层 {candidate.name} 的归属，已保留，请核对。")
