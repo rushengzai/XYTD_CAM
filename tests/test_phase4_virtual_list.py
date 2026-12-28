@@ -195,6 +195,7 @@ class Phase4VirtualListTests(unittest.TestCase):
         ctx_150 = OutputDrlContext("JOB150", "edit", ("edit",), layers_150, "", "lt")
         t0 = time.perf_counter()
         win_150 = self._track(OutputDrlWindow(Mock(), ctx_150))
+        win_150._service.empty_drill_layers.return_value = ()
         build_ms = (time.perf_counter() - t0) * 1000.0
         win_150.show()
         self.app.processEvents()
@@ -215,6 +216,7 @@ class Phase4VirtualListTests(unittest.TestCase):
         win_150.search_input.setText("")
 
         win_150._select_drill_layers()
+        self.assertTrue(win_150.wait_for_idle())
         self.assertEqual(len(win_150.get_selected_layers()), 150)
         self.assertEqual(win_150.count_label.text(), "已选 150 / 150")
 

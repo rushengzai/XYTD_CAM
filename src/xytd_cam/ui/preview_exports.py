@@ -209,6 +209,9 @@ class _PreviewOutputDrlService:
             default_machine="lt_excellon",
         )
 
+    def empty_drill_layers(self, request: OutputDrlRequest) -> tuple[str, ...]:
+        return ()
+
     def run(self, request: OutputDrlRequest) -> OutputDrlResult:
         files = tuple(
             format_drill_filename(request.job, layer, request.x_scale, request.y_scale)

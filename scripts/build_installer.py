@@ -87,7 +87,7 @@ ui = (
     'tool_skeleton_dialog', 'window_presentation',
     'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
-    'copper_script_window', 'char_edit_window',
+    'output_drl_selection', 'copper_script_window', 'char_edit_window',
 )
 modules = (
     'add_mark_smt_plan', 'copper_rules', 'drill_tool_rules', 'endhole_plan',
@@ -102,7 +102,7 @@ modules = (
            'add_mark_smt', 'stretch_edge', 'char_edit',
            'gold_area', 'gold_area_backup', 'gold_area_format', 'slot_add_one', 'delete_dup_hole',
            'drill_table', 'drill_big_small', 'drill_resize', 'drill_analysis', 'drill_clearance',
-           'drill_spacing', 'output_drl_checks', 'output_drl_temp', 'line_check',
+           'drill_spacing', 'output_drl_checks', 'output_drl_temp', 'output_drl_result', 'output_drl_selection', 'line_check',
            'copper_common', 'copper_writeback', 'copper_dfm', 'copper_separate', 'copper_mesh', 'copper_smooth', 'copper_script',
            'origin_common', 'origin_contours', 'origin_geometry', 'origin_operations', 'origin_translation',
            'origin_profile_temp',
@@ -116,7 +116,7 @@ core = (
     'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_numbers', 'drl_panel', 'drl_parser',
-        'drl_preflight', 'drl_registration', 'drl_source', 'drl_text', 'drl_types', 'drl_verify',
+        'drl_preflight', 'drl_registration', 'drl_selection', 'drl_source', 'drl_text', 'drl_types', 'drl_verify',
         'drl_findings', 'drl_numbered', 'drl_verify_tools', 'drl_review', 'drl_review_store')
 runner_ui = (
     'contracts', 'contract_records', 'tokens', 'theme_palette',

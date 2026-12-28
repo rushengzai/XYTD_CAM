@@ -128,7 +128,8 @@ class _DrlLayout:
             self,
             "钻孔图层",
             (
-                ("全选", self._select_drill_layers),
+                ("选主钻", self._select_main_drill),
+                ("选本步板层", self._select_drill_layers),
                 ("清空", self._clear_selection),
             ),
             enable_search=True,
@@ -141,6 +142,8 @@ class _DrlLayout:
         self.count_label = card.count
         self.search_input = card.search
         self._quick_btns = list(card.buttons)
+        card.buttons[0].setToolTip("仅选择唯一名为 f01 的板层钻孔，不区分大小写")
+        card.buttons[1].setToolTip("替换当前勾选，选择本 Step 的板层钻孔，排除已确认无加工的副钻层")
         self.layer_list = card.layers
         self.empty_label = card.empty
         return card

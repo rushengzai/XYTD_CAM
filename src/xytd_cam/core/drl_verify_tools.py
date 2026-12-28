@@ -34,10 +34,16 @@ _LT_ROUND_HOLES = {
     Decimal("600.64"): ("23.647", Decimal("600.63")),
 }
 _LT_SLOT_MILS = {diameter: Decimal(mil) for raw, (mil, nc) in _LT_ROUND_HOLES.items() for diameter in (raw, nc)}
+# 此组仅适用于单一原编号的标准镀圆孔，不参与同径共刀、直槽或通用取整。
+_LT_PLATED_300 = Decimal("299.98")
+_LT_HOLE_PAIRS = {**_LT_ROUND_HOLES, _LT_PLATED_300: ("11.81", Decimal("300"))}
+_PLATED_PAD = re.compile(r"(?m)^[ \t]*#P[ \t]+\S+[ \t]+\S+[ \t]+r299\.980*(?=\s)")
 _FLAT_SYMBOL = re.compile(r"\br0*(?:1299\.97|[46]00\.6[34])0*(?=\s)")
 
 
 def needs_flat_tools(features: str) -> bool:
+    if "299.98" in features and _PLATED_PAD.search(features):
+        return True
     if not any(s in features for s in ("1299.97", "00.63", "00.64")):
         return False
     return bool(_FLAT_SYMBOL.search(features))
@@ -269,7 +275,8 @@ def needs_numbered_tools(source: str, features: str = "") -> bool:
     """镀孔、Via、同原径多源或直槽需要追溯原编号。仅单源非镀圆孔沿用原取证路径。"""
     try:
         targets = [r for r in _source_rows(source)
-                   if r[0] in _LT_ROUND_HOLES or (r[1] == "slot" and r[0] in _LT_SLOT_MILS)]
+                   if r[0] in _LT_ROUND_HOLES or (r[1] == "slot" and r[0] in _LT_SLOT_MILS)
+                   or (r[0] == _LT_PLATED_300 and r[1:3] == ("hole", "plated"))]
     except ValueError:
         return False  # 不从残缺刀表猜测。实际核验时仍会检查该表。
     if any(row[1:3] == ("hole", "plated") for row in targets):
@@ -312,7 +319,7 @@ def _lt_hole_hits(source, table, raw, size, tool, numbered, features, first_numb
     nc = [row for row in _table_rows(table) if _um(Decimal(row[1])) == nominal]
     if any(row[1] == "slot" for row in rows) or any(row[3] == "slot" for row in nc):
         raise ValueError(f"{tool} {raw} µm 圆孔同档含槽刀，圆孔取整不能用于直槽，请核对分刀和有向槽端点。")
-    if len(rows) == len(nc) == 1 and not numbered:
+    if raw != _LT_PLATED_300 and len(rows) == len(nc) == 1 and not numbered:
         number, diameter, count, shape, step, plating = nc[0]
         if (rows[0] == (raw, "hole", "non_plated", "standard", int(count), 0, 0)
                 and (f"T{int(number):02d}", Decimal(diameter), shape, step, plating)
@@ -326,8 +333,8 @@ def _lt_hole_hits(source, table, raw, size, tool, numbered, features, first_numb
                 raise ValueError("未取得同批双单位原编号 TOOL 或 NC 镀别分行不唯一。")
             metric, imperial = map(_numbered_rows, numbered)
             columns = [_columns(text, "gTOOL", ("drill_size",)) for text in (source, *numbered)]
-            return numbered_holes(raw, Decimal(_LT_ROUND_HOLES[raw][0]), hits, summary,
-                                  metric, imperial, features, columns)
+            return numbered_holes(raw, Decimal(_LT_HOLE_PAIRS[raw][0]), hits, summary,
+                                  metric, imperial, features, columns, single_plated=raw == _LT_PLATED_300)
         except ValueError as exc:
             counts = "、".join(f"{k} {v} 次" for k, v in hits.items())
             raise ValueError(f"{tool} {size} µm 圆刀含 {counts}，缺少唯一依据确认 {raw} µm 原孔归属。"
@@ -370,7 +377,7 @@ class HoleTools:
         return message
 
     def _require_group(self, tool, raw, size, attrs, number):
-        # 同一层至多两种已核实的换算。整组不成立时复用拒绝原因，仍逐孔核对属性、位置并记行号。
+        # 整组不成立时复用拒绝原因，仍逐孔核对属性、位置并记行号。
         if tool in self._failed:
             raise ValueError(self._failed[tool])
         if tool not in self.required:
@@ -391,8 +398,8 @@ class HoleTools:
             nominal = _um(raw)
             if abs(raw - nominal) <= _LT_HOLE_ROUNDING_UM and self.by_um[nominal] == 1:
                 tool = self.tools.get((nominal, "hole"))
-            elif raw in _LT_ROUND_HOLES:
-                mil, size = _LT_ROUND_HOLES[raw]
+            elif raw in _LT_HOLE_PAIRS:
+                mil, size = _LT_HOLE_PAIRS[raw]
                 tool = self.tools.get((size, "hole"))
                 if tool:
                     body, _, attrs = line.partition(";")
@@ -462,7 +469,7 @@ class HoleTools:
         for tool, raw in self.origins.items():
             size = diameters[tool]
             if tool in self.required:
-                mil, _ = _LT_ROUND_HOLES[raw]
+                mil, _ = _LT_HOLE_PAIRS[raw]
                 for kind, n in self.required[tool]:
                     report.add("equivalent", f"{tool} {_HOLE_LABELS[kind]} {raw} µm / {mil} mil，源刀号 {n}，"
                                f"NC {size} µm，DRL {_um(size)} µm，同批 TOOL、次数及孔位均相符，"

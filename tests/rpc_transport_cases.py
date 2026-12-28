@@ -367,10 +367,22 @@ class _RpcTransportCases:
                 self.assertNotIn("重试 / 刷新", str(caught.exception))
                 self.assertIn("不要重复执行", str(caught.exception))
 
+    def test_10004_drill_board_query_is_read_only_and_bounded(self):
+        self.gateway.run_script.return_value = (10004, "busy")
+        with patch.object(rpc_bridge.time, "sleep") as sleep, self.assertRaises(RpcError) as exc:
+            self.bridge.call("output_drl", "empty_drill_layers")
+        self.assertEqual(exc.exception.code, "gateway_busy")
+        self.assertIn("10004", str(exc.exception))
+        self.assertNotIn("不要重复执行", str(exc.exception))
+        self.assertEqual(self.gateway.run_script.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(list(self.rpc_dir.iterdir()), [])
+
     def test_10004_never_replays_unconfirmed_actions(self):
         self.gateway.run_script.return_value = (10004, "busy")
         actions = [(tool, action) for tool, spec in rpc_bridge.TOOL_SPECS.items()
-                   for action in spec.actions if action not in ("load_context", "load_tools")]
+                   for action in spec.actions if action not in ("load_context", "load_tools")
+                   and (tool, action) != ("output_drl", "empty_drill_layers")]
         for tool, action in actions:
             with self.subTest(tool=tool, action=action), patch.object(rpc_bridge.time, "sleep") as sleep:
                 self.gateway.run_script.reset_mock()

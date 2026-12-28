@@ -19,19 +19,11 @@ from .base_dialog import (
 )
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
-from .layer_controls import LAYER_NAME_BADGES, LAYER_TYPE_BADGES, _VirtualRowProxy
+from .layer_controls import _VirtualRowProxy
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 from .output_drl_layout import _DrlLayout, _DrlLayerRow, _FilenamePreview
-
-
-def _drl_badge_resolver(layer: LayerMeta) -> Optional[Tuple[str, str]]:
-    """钻带列表行徽章解析：钻孔层固定显示“钻孔/board”，其余回退全局徽章映射。"""
-    if layer.layer_type.lower() == "drill":
-        return ("钻孔", "board")
-    name = (layer.name or "").strip().lower()
-    ltype = (layer.layer_type or "").strip().lower()
-    return LAYER_NAME_BADGES.get(name) or LAYER_TYPE_BADGES.get(ltype)
+from .output_drl_selection import _DrlSelection, _display_group
 
 
 __all__ = [
@@ -45,8 +37,8 @@ __all__ = [
 _CHECK_FIRST = "先复核，确认现场后刷新再导出。"
 
 
-class OutputDrlWindow(_DrlLayout, BaseToolDialog):
-    """导出钻带对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
+class OutputDrlWindow(_DrlLayout, _DrlSelection, BaseToolDialog):
+    """导出钻带对话框，默认不勾选，支持主钻与本步板层选择。"""
 
     def __init__(
         self,
@@ -60,9 +52,14 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._service = service
         self._context = resolved_context
         self._layers: List[LayerMeta] = [
-            item for item in resolved_context.layers if item.layer_type.lower() == "drill"
+            item for item in resolved_context.layers if item.layer_type.strip().casefold() == "drill"
         ]
         self._selected: Set[str] = set()
+        self._automatic: Set[str] = set()
+        self._board_layers: Tuple[str, ...] = ()
+        self._auto_excluded: Set[str] = set()
+        self._empty_drill_layers: Set[str] = set()
+        self._probing = False
         self._rows: Dict[str, _VirtualRowProxy] = {}
         self._quick_btns: List[QPushButton] = []
         self._preset_btns: List[QPushButton] = []
@@ -77,6 +74,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         if self._step_conflict():
             self._sync_export_step()
             self._clear_validation()
+        self._selection_step = self.current_step()
         self._rebuild_layer_list()
         self._update_filename_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
@@ -97,12 +95,15 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
     def _on_step_selected(self, *_args) -> None:
         if not self._busy:
             self._manual_step = self.current_step()
+            if self._selection_step != self._manual_step:
+                self._invalidate_selection()
             self.hide_result_banner()
 
     def _on_refresh(self) -> None:
         if self._busy or self._refreshing or self._confirming or self._closed:
             return
         self._refreshing = True
+        self._invalidate_selection()
         self.hide_result_banner()
         prev_job = self._context.job
 
@@ -112,6 +113,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             names = {name.strip().casefold(): name for name in new_ctx.steps}
             self._manual_step = "" if job_changed else names.get(self._manual_step.casefold(), "")
             self._sync_export_step()
+            self._selection_step = self.current_step()
             prev_default_dir = self.dir_card._default_dir
             if new_ctx.default_output_dir:
                 self.dir_card._default_dir = new_ctx.default_output_dir
@@ -127,7 +129,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
                 self.machine_input.setText(new_ctx.default_machine)
 
             self._layers = [
-                item for item in new_ctx.layers if item.layer_type.lower() == "drill"
+                item for item in new_ctx.layers if item.layer_type.strip().casefold() == "drill"
             ]
             valid_names = {layer.name for layer in self._layers}
             self._selected = set() if job_changed else (self._selected & valid_names)
@@ -187,17 +189,22 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             return
         self.empty_label.setText("未匹配到符合条件的钻孔图层")
         self._rows = self._layer_card.populate_virtual(
-            self._layers,
+            sorted(self._layers, key=_display_group),
             checked=self._selected,
             on_toggle=self._toggle_select,
-            badge_resolver=_drl_badge_resolver,
+            badge_resolver=self._drill_badge,
+            tooltip_resolver=self._drill_tooltip,
         )
         self._update_count()
 
     def _toggle_select(self, name: str) -> None:
-        if self._busy:
+        if self._selection_locked() or name not in self._rows:
             return
         self.hide_result_banner()
+        self._auto_excluded.discard(name)
+        self._automatic.discard(name)
+        if not self._automatic and not self._auto_excluded:
+            self._board_layers = ()
         if name in self._selected:
             self._selected.remove(name)
         else:
@@ -207,11 +214,15 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             row.set_checked(name in self._selected)
         self._update_count()
         self._update_filename_preview()
+        self._show_manual_hint()
 
     def _apply_selection(self, predicate) -> None:
-        if self._busy:
+        if self._selection_locked():
             return
         self.hide_result_banner()
+        self._board_layers = ()
+        self._auto_excluded.clear()
+        self._automatic.clear()
         self._selected = {layer.name for layer in self._layers if predicate(layer)}
         if not self._selected:
             self._layer_card.clear_selection()
@@ -222,9 +233,6 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
                 row.set_checked(name in self._selected)
         self._update_count()
         self._update_filename_preview()
-
-    def _select_drill_layers(self) -> None:
-        self._apply_selection(lambda l: l.layer_type.lower() == "drill")
 
     def _clear_selection(self) -> None:
         self._apply_selection(lambda _l: False)
@@ -281,6 +289,8 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         if self.btn_ok is not None:
             self.btn_ok.setEnabled(not busy and not self._hold and bool(self._selected))
             active = "刷新中…" if self._refreshing else "导出中…"
+            if self._probing:
+                active = "查询中…"
             self.btn_ok.setText(active if busy else self._primary_button_text())
         status_text = text or ("正在导出…" if busy else "")
         summary = status_text
@@ -302,6 +312,9 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
 
     def hide_result_banner(self) -> None:
         super().hide_result_banner()
+        if hasattr(self, "status_label") and self.status_label.text().startswith("清孔结果"):
+            self.status_label.clear()
+            self.status_label.setToolTip("")
         if not self._hold:
             self._clear_validation()
 
@@ -320,6 +333,9 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         from xytd_cam.core.drl_review import review_id
 
         message = result.message or "钻带导出失败。"
+        if self._board_layers and "重新选层" in message:
+            self._invalidate_selection()
+            self._hold = "板钻层已变化或未核实，请刷新后重新选层。"
         if result.requires_refresh:
             self._hold = _CHECK_FIRST
         elif "+++" in message and "占用" in message:
@@ -360,6 +376,9 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             mirror=self.opt_mirror.is_checked(),
             angle=int(self.angle_combo.currentData() or 0),
             auto_sort=self.dir_card.auto_sort_enabled(),
+            board_layers=self._board_layers,
+            manual_omissions=tuple(n for n in self._board_layers
+                                   if n not in self._selected and n not in self._auto_excluded),
         )
 
     def _on_export(self) -> None:
@@ -416,7 +435,10 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
                 self._set_busy(False, "未确认导出文件")
                 self.show_error("导出失败", "未收到本次导出的钻带文件清单，请先核对输出目录。")
                 return
-            self._set_busy(False)
+            cleanup = next((line for line in (result.message or "").splitlines() if line.startswith("清孔结果")), "")
+            self._set_busy(False, cleanup)
+            if cleanup:
+                self.status_label.setToolTip(result.message)
             self.result_text.setToolTip(result.message)
             grade = "【核验通过】" if (result.message or "").startswith("【核验通过】") else ""
             self.show_result_banner(

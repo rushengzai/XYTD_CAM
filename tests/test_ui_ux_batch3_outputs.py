@@ -428,6 +428,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
 
         # DRL：文件名预览走 role="monoSmall" 无固定字号 + 空 exported_files 拦截 + 主按钮动态层数
         drl_svc = Mock()
+        drl_svc.empty_drill_layers.return_value = ()
         drl_svc.run.return_value = OutputDrlResult(ok=True, output_dir=self._tmp.name, exported_files=(), message="ok")
         drl_ctx = OutputDrlContext(
             "job1", "edit", ("edit",),
@@ -439,6 +440,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
         self.assertNotIn("font-size", drl.preview_label.styleSheet())
         self.assertEqual(drl.btn_ok.text(), "导出钻带")
         drl._select_drill_layers()
+        self.assertTrue(drl.wait_for_idle())
         self.assertEqual(drl.btn_ok.text(), "导出 2 层钻孔")
         self.assertNotIn("font-size", drl.preview_label.styleSheet())
         drl.dir_card.path_input.setText(self._tmp.name)

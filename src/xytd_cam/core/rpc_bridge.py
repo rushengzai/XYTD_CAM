@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 _RUNNER_NAME = "XYTD_Runner"
 _RPC_LOCK = threading.Lock()
-_QUERY_ACTIONS = {"load_context", "load_tools"}
+_QUERY_ACTIONS = {"load_context", "load_tools", "empty_drill_layers"}
 # 图纸加载可能先清理未用符号，拉边会打开 Step 并可能创建、删除 Profile 临时层。
 _NON_REPLAYABLE_CONTEXTS = {"makedwg", "makedwg_smt", "stretch_edge", "drill_resize"}
 # 这两个入口只能操作当前页。允许主动切换 Step 的工具仍按各自工艺复核。
@@ -233,6 +233,7 @@ class GenesisRpcBridge:
             # 刷新或重新预览一开始就作废旧凭证，不能在定位 Runner 或建请求失败后沿用。
             context = action == "load_context"
             drill = isinstance(owner, _OutputDrlRpcProxy)
+            selecting = drill and action == "empty_drill_layers"
             if tool_id == "output_drl" and "confirmed_source_step" in (kwargs or {}):
                 raise RpcError("protocol_error", "钻带确认仅限本次窗口操作。")
             if drill and context:
@@ -271,9 +272,10 @@ class GenesisRpcBridge:
                     if not context and owner is not None and (
                             not owner._editor_instance or owner._editor_instance != self._gateway.editor_binding):
                         raise RpcError("gateway_busy", "编辑页会话已变化，操作未派发，请刷新。")
-                    if drill and (context or confirmation is not None):
+                    if drill and (context or selecting or confirmation is not None):
                         scope.enter_context(self._gateway.defer_editor_binding())
-                    if drill and not context and confirmation is not owner._conflict:
+                    # 查空层只读取已加载的目标 Step，不消费或替代清孔确认。
+                    if drill and not context and not selecting and confirmation is not owner._conflict:
                         raise RpcError("gateway_busy", "钻带 Step 尚未确认或确认已过期，请刷新后重试。")
                     page = self._probe_page(response, timeout, context)
                     if context:

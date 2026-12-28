@@ -56,7 +56,7 @@ class OutputDrlRetryTests(unittest.TestCase):
         self.addCleanup(box.wait_for_idle)
         self.error = self.enterContext(patch.object(box, "show_error"))
         box.show()
-        box._select_drill_layers()
+        box._toggle_select("f01")  # 手选允许同工单刷新后保留，快捷选择则应失效。
         box.dir_card.path_input.setText(str(self.root))
 
     def refresh(self, context):
@@ -241,7 +241,7 @@ class OutputDrlRetryTests(unittest.TestCase):
         self.review.assert_called_once_with(box, _STOP)
         self.assert_blocked()
         box._clear_selection()
-        box._select_drill_layers()
+        box._toggle_select("f01")
         box.x_scale_spin.setValue(1.0003)
         box.step_combo.setCurrentText("pnl")
         self.assert_blocked()

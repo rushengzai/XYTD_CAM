@@ -133,7 +133,7 @@ class _DrlWriteChecks:
         with patch.object(self.genesis, "do_info", side_effect=occupied):
             result = self.service.run(self.request)
         self._assert_stopped(result)
-        self.assertIn("edit：f01 已删除重孔", result.message)
+        self.assertIn("edit：f01 已执行删除重孔", result.message)
         self.assertIn("F01+++", result.message)
         self.assertIn("F01+++", self.genesis.layers)
         self.assertEqual(self.genesis.drill_events(), [("chklist_run", "JobX", "edit", ("f01",))])
@@ -202,8 +202,8 @@ class _DrlWriteChecks:
         self.assertIn("update_dependent_step", commands)
         self.assertNotIn("create_layer", commands)
         self.assertNotIn("ncd_ncf_export", commands)
-        self.assertIn("edit：f01 已删除重孔", result.message)
-        self.assertIn("pnl：f01 已删除重孔", result.message)
+        self.assertIn("edit：f01 已执行删除重孔", result.message)
+        self.assertIn("pnl：f01 已执行删除重孔", result.message)
 
     def _fail_second_step(self, command, *, disconnect=False):
         transport = FakeTransport(self.genesis.layers)
@@ -238,7 +238,7 @@ class _DrlWriteChecks:
         self.assertIn("name=pnl,", opened[1])
         for line in transport.commands:
             self.assertFalse(line.startswith(("COM update_dependent_step,", "COM create_layer,", "COM ncd_")), line)
-        self.assertIn("edit：f01 已删除重孔", result.message)
+        self.assertIn("edit：f01 已执行删除重孔", result.message)
         self.assertIn("pnl", result.message)
         self.assertIn("未回滚", result.message)
         if disconnect:

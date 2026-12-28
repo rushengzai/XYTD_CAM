@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from .drl_findings import (
     DrillFinding, DrillReport, RequiredCenters, _operation_differences, feature_context, operation_findings,
-    record_equivalences, tail_findings,
+    feature_group, record_equivalences, tail_findings,
 )
 from .drl_parser import DrlFile
 from .drl_registration import (
@@ -229,9 +229,11 @@ def _check_feature_rows(layer, features, allow_lt_features, report):
 
 def _review_feature(report, number, line, exc):
     reason = f"FEATURES 第 {number} 行，{exc}"
-    context = feature_context(_split_feature_body((line or "").partition(";")[0])[0])
+    parts = _split_feature_body((line or "").partition(";")[0])[0]
+    context = feature_context(parts)
     tip = "" if "请" in reason else "请核对原图元、单位和对应刀表。"
-    report.reject(reason, f"{reason}{context}{tip}")
+    report.reject(reason, f"{reason}{context}{tip}", group=feature_group(str(exc), parts),
+                  example=f"FEATURES 第 {number} 行 {context}", line=number)
 
 
 def _check_minimum_hits(report, drl, layer, features, inch_features, registration, *, check_units=False):

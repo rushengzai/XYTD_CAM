@@ -97,8 +97,9 @@ class FakeGenesis(PanelFake):
         if field == "PROF_LIMITS":
             return self.profile
         if field == "ROW":
-            return {"gROWname": sorted(self.layers), "gROWcontext": ["board", "misc"],
-                    "gROWlayer_type": ["drill"] * len(self.layers), "gROWside": ["none"]}
+            return {"gROWname": sorted(self.layers),
+                    "gROWcontext": ["board" if n == "f01" else "misc" for n in sorted(self.layers)],
+                    "gROWlayer_type": ["drill"] * len(self.layers), "gROWside": ["none"] * len(self.layers)}
         step = entity.rsplit("/", 1)[-1]
         if field == "SR":
             return {"gSRstep": list(self.sr_steps.get(step, ()))}

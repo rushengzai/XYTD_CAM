@@ -304,7 +304,9 @@ class _DrlProfileCases:
         ]
         # 前面是删除重孔前置（edit/pnl 各一遍，只动勾选的 f01），导出段必须完整落在尾部
         self.assertEqual(self.genesis.calls.mock_calls[-len(expected):], expected)
-        self.assertEqual(result.message.splitlines()[1:], ["edit：f01 已删除重孔", "pnl：f01 已删除重孔"])
+        self.assertEqual(result.message.splitlines()[1:], [
+            "edit：f01 已执行删除重孔", "pnl：f01 已执行删除重孔", "清孔结果　pnl 毫米展开孔位和记录数未变",
+        ])
 
     def test_syncs_rotated_step_before_opening_panel_and_flattening_drill_layer(self):
         self.genesis.steps.add("edit_rot10")

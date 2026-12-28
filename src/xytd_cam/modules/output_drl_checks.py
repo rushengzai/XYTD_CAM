@@ -13,11 +13,11 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_findings import DrillFinding
 from xytd_cam.core.drl_preflight import read_drill_font
-from xytd_cam.core.drl_review import check_fractional_origin, registration_risk, report_failure
+from xytd_cam.core.drl_review import check_fractional_origin, check_source_layer, registration_risk, report_failure
 from xytd_cam.core.drl_review_store import ReviewLayer
 from xytd_cam.core.drl_registration import _decimal, _feature_attr_tokens, _lines
 from xytd_cam.core.drl_verify import (
-    DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, preflight_drill_features, verify_drl,
+    DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, verify_drl,
 )
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.step_naming import (
@@ -158,7 +158,7 @@ def _read_registration(client: GenesisClient, job: str, step: str, request: Outp
 
 
 def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registration: DrillRegistration,
-                      records: list[ReviewLayer], *, stale: bool, panel: bool) -> None:
+                      records: list[ReviewLayer], *, stale: bool, panel: bool, stats=None) -> None:
     """同次只读预检收集各层独立问题。宿主读取失败立即停止，禁止继续访问失联的管道。"""
     machine = request.machine.strip()
     risk = registration_risk(registration, machine, fractional=stale, panel=panel)
@@ -170,7 +170,7 @@ def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registra
         row = ReviewLayer(name, "preflight")
         query = f"-t layer -e {request.job.strip()}/{request.step.strip()}/{name}"
         if risk:
-            row.findings.append(DrillFinding("review", risk))
+            row.findings.append(DrillFinding("review", risk, shared=True))
         if not stale:
             try:
                 row.source_tools = client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
@@ -181,11 +181,13 @@ def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registra
                 messages.append(f"图层 {name}，{exc}")
                 break
             try:
-                preflight_drill_features(name, row.features, row.source_tools,
-                                         allow_lt_features=machine == "lt_excellon", findings=row.findings)
+                check_source_layer(row, lt=machine == "lt_excellon")
             except ValueError as exc:
                 row.reject(str(exc))
                 messages.append(f"图层 {name}，{row.explain(str(exc))}")
+            else:
+                if stats is not None:
+                    stats.capture(name, row.features)
             if fractional and not row.findings:
                 try:
                     row.inch_features = client.do_info_text(query + " -d FEATURES -o break_sr", units="inch")
@@ -203,7 +205,7 @@ def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registra
             records.append(row)
     if records:
         if risk:
-            messages.append(f"图层 {'、'.join(request.layers[:4])}，{risk}")
+            messages = messages[:2] + [f"图层 {'、'.join(request.layers[:4])}，{risk}"]
         raise RuntimeError("导出前预检未通过（未执行删除重孔，工单未修改）：" + "；".join(messages[:3]))
 
 

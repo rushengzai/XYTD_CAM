@@ -61,6 +61,9 @@ class DrillConfirmationTests(drl.OutputDrlCase):
                 self.assertEqual((args, kwargs), ((), {}))
                 self.source = self.second
                 result = self.result
+            elif action == "empty_drill_layers":
+                self.assertEqual((args, kwargs), ((self.request,), {}))
+                result = ()
             else:
                 self.assertEqual(kwargs, {"expected_layer_types": {"f01": "drill"},
                                           "confirmed_source_step": "edit"})
@@ -72,6 +75,22 @@ class DrillConfirmationTests(drl.OutputDrlCase):
         self.assertEqual(self.window.load_context().step, "pnl")
         self.assertEqual(self.window.drill_step_conflict, ("edit", "pnl"))
         return self.window.drill_step_conflict
+
+    def test_read_only_board_query_preserves_but_does_not_grant_write_confirmation(self):
+        conflict = self.load_conflict()
+        self.assertEqual(self.window.empty_drill_layers(self.request), ())
+        self.assertIs(self.window.drill_step_conflict, conflict)
+        self.assertFalse(self.client.events)
+        self.assertTrue(self.window.run_confirmed_drill(self.request, conflict).ok)
+        self.assertEqual(self.calls, ["load_context", "empty_drill_layers", "run"])
+
+    def test_read_only_board_query_needs_loaded_step_and_job(self):
+        for changed in ({"job": "other"}, {"step": "not-loaded"}):
+            self.load_conflict()
+            with self.assertRaises(RpcError):
+                self.window.empty_drill_layers(replace(self.request, **changed))
+        self.assertEqual(self.calls, ["load_context", "load_context"])
+        self.assertFalse(self.client.events)
 
     def test_confirmed_panel_verified_before_first_edit_write_and_dispatched_once(self):
         conflict = self.load_conflict()

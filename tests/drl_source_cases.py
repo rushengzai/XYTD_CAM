@@ -301,7 +301,7 @@ class _DrlSourceCases:
         self.assertCountEqual(queries, [f"-t step -e JobX/{step} -d {field}"
                                         for step in ("pnl", "pcs-2") for field in ("SR", "ATTR")]
                               + ["-t step -e JobX/pnl -d PROF_LIMITS"] * 2)
-        self.assertIn("pcs-2：f01 已删除重孔", result.message)
+        self.assertIn("pcs-2：f01 已执行删除重孔", result.message)
         self.assertNotIn("edit：", result.message)
 
     def test_sr_and_mixed_dependency_cycles_stop_before_writing(self):

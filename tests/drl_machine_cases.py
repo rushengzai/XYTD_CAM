@@ -114,7 +114,7 @@ class _DrlMachineCases:
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "ncd_set_machine.*402003.*File does not exist")
         self.assertIn("lt_excellon", result.message)
-        self.assertIn("pnl：f01 已删除重孔", result.message)
+        self.assertIn("pnl：f01 已执行删除重孔", result.message)
         self.assertIn("未回滚", result.message)
         self.assertEqual(self.genesis.layers, {"f01", "f02"})
         self.assertEqual((self.genesis.work_layer, self.genesis.units), ("f02", "mm"))

@@ -300,7 +300,9 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
                 commands = self.genesis.calls.com.call_args_list
                 opened = [entry.kwargs["name"] for entry in commands if entry.args[0] == "open_entity"]
                 self.assertEqual(opened, dedup + [step])
-                self.assertEqual(result.message.splitlines()[1:], [f"{name}：f01 已删除重孔" for name in dedup])
+                self.assertEqual(result.message.splitlines()[1:], [
+                    *(f"{name}：f01 已执行删除重孔" for name in dedup), f"清孔结果　{step} 毫米展开孔位和记录数未变",
+                ])
 
     def test_dedup_prefers_related_single_piece_and_falls_back_on_empty_tree(self):
         self.genesis.steps = {"edit", "pcs-2", "pnl"}
@@ -310,7 +312,9 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
                 self.genesis.sr_steps["pnl"] = children
                 result = self.service.run(replace(self.request, output_dir=str(self.target / expected)))
                 self.assertTrue(result.ok, result.message)
-                self.assertEqual(result.message.splitlines()[1:], [f"{expected}：f01 已删除重孔", "pnl：f01 已删除重孔"])
+                self.assertEqual(result.message.splitlines()[1:], [
+                    f"{expected}：f01 已执行删除重孔", "pnl：f01 已执行删除重孔", "清孔结果　pnl 毫米展开孔位和记录数未变",
+                ])
                 self.assertEqual(self.genesis.drill_events(), [
                     ("chklist_run", "JobX", expected, ("f01",)),
                     ("chklist_run", "JobX", "pnl", ("f01",)),
@@ -368,7 +372,8 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         self.assertEqual(result.message.splitlines()[1:], [
             "unit：工单无此 Step，跳过删除重孔",
             "board：工单无此 Step，跳过删除重孔",
-            "set：f01 已删除重孔",
+            "set：f01 已执行删除重孔",
+            "清孔结果　set 毫米展开孔位和记录数未变",
         ])
 
     def test_dedup_only_touches_selected_layers(self):
@@ -376,7 +381,9 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         self.genesis.layers = {"f01", "f02", "f03"}
         result = self.service.run(replace(self.request, layers=("f01",)))
         self.assertTrue(result.ok, result.message)
-        self.assertEqual(result.message.splitlines()[1:], ["edit：f01 已删除重孔", "pnl：f01 已删除重孔"])
+        self.assertEqual(result.message.splitlines()[1:], [
+            "edit：f01 已执行删除重孔", "pnl：f01 已执行删除重孔", "清孔结果　pnl 毫米展开孔位和记录数未变",
+        ])
         marked = [item.kwargs["name"] for item in self.genesis.calls.com.call_args_list
                   if item.args[0] == "affected_layer" and item.kwargs.get("affected") == "yes"]
         self.assertEqual(marked, ["f01", "f01"], "edit 与 pnl 各自只圈 f01 这一层")

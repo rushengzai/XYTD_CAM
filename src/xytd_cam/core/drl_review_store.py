@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
-from .drl_findings import DrillFinding
+from .drl_findings import DrillFinding, ReviewFindings
 from .drl_preflight import PROTOTYPE_MACHINE, _invalid_component
 from .drl_registration import DrillRepeat
 
@@ -37,7 +37,7 @@ class ReviewLayer:
     normalized: tuple[str, ...] = ()
     repeat: DrillRepeat | None = None
     data: bytes | None = None
-    findings: list[DrillFinding] = field(default_factory=list)
+    findings: list[DrillFinding] = field(default_factory=ReviewFindings)
     numbered_tools: tuple[str, str] | None = None
 
     def reject(self, reason: str) -> None:

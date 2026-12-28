@@ -1,4 +1,4 @@
-"""同次展平层的原刀号、图元和汇总行相互核对。仅用于两种已实导的 LT 普通圆孔换算。"""
+"""同次展平层的原刀号、图元和汇总行相互核对。仅用于已实导的 LT 普通圆孔换算。"""
 
 from __future__ import annotations
 
@@ -95,12 +95,12 @@ def check_split_numbers(initial, prior, fresh, rows, metric, imperial):
     return split
 
 
-def _check_shared_columns(columns, group, raw):
-    """多源共刀或 Via 仅认可实测的标准刀，额外描述、钻针或槽长不能被汇总隐去。"""
+def _check_tool_columns(columns, group, raw):
+    """仅认可实测的标准刀，额外描述、钻针或槽长不能被汇总隐去。"""
     for i, table in enumerate(columns):
         # 成品径不是配刀依据，缺列也不影响原径核验。
         if table.keys() - {"finish_size"} != _COLUMNS:
-            raise ValueError("多源圆孔或 Via 的 TOOL 字段不完整或含未核实列。")
+            raise ValueError("圆孔的 TOOL 字段不完整或含未核实列。")
         for k, n in enumerate(table["num"]):
             if i == 0:
                 if _decimal(table["drill_size"][k], "汇总 TOOL 原径") != raw:
@@ -113,12 +113,14 @@ def _check_shared_columns(columns, group, raw):
                 raise ValueError("原刀的钻针、备注或槽长未经确认，请核对分刀依据。")
 
 
-def numbered_holes(raw, mil: Decimal, hits, rows, metric, imperial, features, columns):
+def numbered_holes(raw, mil: Decimal, hits, rows, metric, imperial, features, columns, *, single_plated=False):
     """先逐编号计算，再以孔型和镀别汇总。返回每个原编号自己的次数，禁止从成品猜刀。"""
     _check_numbered_rows(metric, imperial, rows)
     group = {n: r for n, r in metric.items() if _um(r[0]) == _um(raw)}
     if not group or group.keys() != {n for n, r in imperial.items() if r[0] == mil}:
         raise ValueError("双单位原号表中相同声明值的刀号不唯一对应。")
+    if single_plated and (len(group) != 1 or hits.keys() != {"Plate"}):
+        raise ValueError(f"{raw} µm 仅核实单一源刀号、单一 NC 镀圆刀的换算。")
     declared = [r for r in rows if _um(r[0]) == _um(raw)]
     if len(declared) != len(hits) or len({r[2] for r in declared}) != len(declared):
         raise ValueError("汇总 TOOL 与 NC 无法按镀别逐行唯一对应。")
@@ -133,7 +135,7 @@ def numbered_holes(raw, mil: Decimal, hits, rows, metric, imperial, features, co
         result[kind, n] = row[4]
     if totals != hits:
         raise ValueError("原编号 TOOL 按镀别汇总的次数与 NC 分行不符。")
-    if len(group) != len(hits) or "Via" in hits:
-        _check_shared_columns(columns, group, raw)
+    if single_plated or len(group) != len(hits) or "Via" in hits:
+        _check_tool_columns(columns, group, raw)
     _numbered_features(metric, imperial, features)
     return result

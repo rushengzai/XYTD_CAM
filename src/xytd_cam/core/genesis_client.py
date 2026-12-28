@@ -479,7 +479,9 @@ class ExportService(StepService):
             errors.append(f"{label}：{exc}")
             return False
 
-    def _export_context(self, directory):
+    def _export_context(self, directory, *, strict_metadata=False):
         client = self._client
         job, step = client.resolve_context(self._job, self._step, error_message=f"未提供有效的 {self._format} 工单和 Step。")
-        return job, step, client.list_steps(job), client.list_layers(job), directory(job, self._export_root)
+        steps = client.list_steps(job)
+        layers = client.list_layers(job, strict_metadata=True) if strict_metadata else client.list_layers(job)
+        return job, step, steps, layers, directory(job, self._export_root)

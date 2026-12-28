@@ -317,6 +317,9 @@ OutputDrlRequest = _record("OutputDrlRequest",
     *_JOB_STEP, ("output_dir", str), ("layers", "Tuple[str, ...]"), ("machine", str, "lt_excellon"),
     ("x_scale", float, 1.0), ("y_scale", float, 1.0), ("mirror", bool, False), ("angle", int, 0),
     ("auto_sort", bool, False),
+    # 快捷选择保存完整板钻层清单。明确只选主钻、手动取消的层不作为自动排除的空层。
+    ("board_layers", "Tuple[str, ...]", ()),
+    ("manual_omissions", "Tuple[str, ...]", ()),
 )
 OutputDrlResult = _record("OutputDrlResult",
     ("ok", bool), ("output_dir", str, ""), ("exported_files", "Tuple[str, ...]", ()), _MESSAGE, _SORTED,

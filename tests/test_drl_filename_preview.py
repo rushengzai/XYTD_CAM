@@ -47,6 +47,7 @@ class DrillFilenamePreviewTests(unittest.TestCase):
         self.addCleanup(window.deleteLater)
         self.addCleanup(window.close)
         window._select_drill_layers()
+        self.assertTrue(window.wait_for_idle())
         for spin in (window.x_scale_spin, window.y_scale_spin):
             self.assertEqual((spin.decimals(), spin.singleStep()), (5, 0.00001))
         for x, y, sx, sy, suffix in _CASES:

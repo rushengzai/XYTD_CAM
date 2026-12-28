@@ -7,12 +7,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from .drl_findings import DrillFinding, DrillReport, feature_context
+from .drl_findings import DrillFinding, DrillReport, feature_context, feature_group
 from .drl_parser import parse_drl
 from .drl_registration import DrillRegistration, _PER_MM, _axis_ticks, _lines, _lt_um
 from .drl_review_store import (
     ReviewLayer, list_reviews, read_review, review_directory, review_id, store_review,
 )
+from .drl_selection import is_empty_drill_layer
 from .drl_verify import _feature, _split_feature_body, _text_points, has_drill_text, preflight_drill_features, verify_drl
 
 __all__ = ["ReviewReport", "list_reviews", "load_review", "review_directory", "review_id"]
@@ -63,6 +64,10 @@ def registration_risk(registration: DrillRegistration, machine: str, *, fraction
             "不要平移补偿。")
 
 
+class _OriginDifference(ValueError):
+    """每个坐标的试算值不同，但属于同一个基准问题。"""
+
+
 class _OriginCheck:
     """仅预警。将同一源点分别按既有规格和现场观察到的原框算法正算，不接触成品。"""
 
@@ -79,10 +84,10 @@ class _OriginCheck:
         trial = tuple(_lt_um(int(tick)) for tick in raw)
         if trial != expected:
             if x0 or y0:
-                raise ValueError(f"按源坐标试算 X={expected[0]} Y={expected[1]} µm，"
-                                 f"按外框左下角试算 X={trial[0]} Y={trial[1]} µm。")
-            raise ValueError(f"涨缩后框试算 X={expected[0]} Y={expected[1]} µm，"
-                             f"原框试算 X={trial[0]} Y={trial[1]} µm。")
+                raise _OriginDifference(f"按源坐标试算 X={expected[0]} Y={expected[1]} µm，"
+                                        f"按外框左下角试算 X={trial[0]} Y={trial[1]} µm。")
+            raise _OriginDifference(f"涨缩后框试算 X={expected[0]} Y={expected[1]} µm，"
+                                    f"原框试算 X={trial[0]} Y={trial[1]} µm。")
         return expected
 
     def _paired_xy(self, mx, my, ix, iy):
@@ -90,6 +95,22 @@ class _OriginCheck:
         if len(points) != 1:
             raise ValueError("双单位坐标存在多个加工位置。")
         return points.pop()
+
+
+def check_source_layer(row: ReviewLayer, *, lt: bool) -> None:
+    """空回显仍然停批。只在同批两份证据均能确认空层时合并原因。"""
+    start = len(row.findings)
+    try:
+        preflight_drill_features(row.name, row.features, row.source_tools,
+                                 allow_lt_features=lt, findings=row.findings)
+    except ValueError as exc:
+        if not is_empty_drill_layer(row.name, row.features, row.source_tools):
+            raise
+        primary = row.name.casefold() == "f01"
+        reason = ("主钻 F01 为空，请核对拼板、源层和展开范围。" if primary else
+                  "所选钻孔层为空，请核对选层和展开范围。")
+        row.findings[start:] = [DrillFinding("review", reason)]
+        raise ValueError(reason) from exc
 
 
 def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, risk: str) -> None:
@@ -111,13 +132,30 @@ def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, 
                 else:
                     _feature(mm, check, inch)
             except ValueError as exc:
-                context = feature_context(_split_feature_body(mm.partition(";")[0])[0])
-                report.add("review", f"FEATURES 第 {index} 行，{context}{exc}请核对注册基准和双单位坐标。")
-        report.finish()
+                parts = _split_feature_body(mm.partition(";")[0])[0]
+                context = feature_context(parts)
+                cause = "注册基准试算差异" if isinstance(exc, _OriginDifference) else str(exc)
+                report.add("review", f"FEATURES 第 {index} 行，{context}{exc}请核对注册基准和双单位坐标。",
+                           group=feature_group(cause, parts), line=index,
+                           example=f"FEATURES 第 {index} 行 {context}{exc}")
     except ValueError:
-        row.reject("双单位源图元表头或行数不一致，请核对回显。")
+        row.findings.append(DrillFinding("review", "双单位源图元表头或行数不一致，请核对回显。"))
+    report.finish()
     if row.findings:
-        row.findings.append(DrillFinding("review", risk))
+        row.findings.append(DrillFinding("review", risk, shared=True))
+
+
+def _issues(rows: list[ReviewLayer]):
+    """只合并明确属于同一批的注册风险，不跨层合并孔位或配刀问题。"""
+    shared = {}
+    for row in rows:
+        for issue in row.findings:
+            if issue.shared:
+                shared.setdefault(issue, []).append(row.name)
+            else:
+                yield row.name, issue
+    for issue, names in shared.items():
+        yield "、".join(names), issue
 
 
 def _describe(batch: dict, rows: list[ReviewLayer], *, recheck: bool) -> str:
@@ -131,8 +169,17 @@ def _describe(batch: dict, rows: list[ReviewLayer], *, recheck: bool) -> str:
         if batch["dedup"] else "本批未执行删除重孔。",
         "仅核对留存的同次数据。复核不改工单，不重新导出，不交付文件。",
     ]
+    shared = [(names, issue) for names, issue in _issues(rows) if issue.shared]
     if not recheck:
-        lines.extend(("", "原始结果", batch["failure"]))
+        # 原始回执完整保留在清单，报告正文不重复展开同一组提示。
+        failure = batch["failure"]
+        for row in rows:
+            for issue in row.findings:
+                if issue.message and issue.message in failure:
+                    failure = failure.replace(issue.message, "（见下方明细）")
+        lines.extend(("", "原始结果", failure))
+    for names, issue in shared:
+        lines.extend(("", f"【{_LABELS[issue.level]}】图层 {names} 共用注册基准。{issue.message}"))
     for i, row in enumerate(rows, 1):
         what = {"preflight": "导出前预检", "export": "导出取证", "verify": "逐孔核验"}[row.stage]
         lines.extend(("", f"图层 {row.name}　{what}"))
@@ -144,8 +191,14 @@ def _describe(batch: dict, rows: list[ReviewLayer], *, recheck: bool) -> str:
             lines.append(f"临时层钻字圆孔 {', '.join(row.normalized)} 按已核规则规范为 r400。")
         if row.stage == "verify" and not row.findings:
             lines.append("【核验通过】刀表、孔位、槽端点、加工数和尾孔检查一致。")
-        for issue in row.findings:
+        for issue in sorted(row.findings, key=lambda f: f.level != "error"):
+            if issue.shared:
+                continue
             lines.append(f"【{_LABELS[issue.level]}】{issue.message}")
+            if issue.example:
+                lines.append("    另一处示例 " + issue.example)
+            if issue.locations:
+                lines.append("    对应行号 " + issue.locations)
     unverified = [name for name in batch["layers"] if name not in {row.name for row in rows}]
     if unverified:
         lines.append("以下层无同批成品核验记录，不能推定通过。" + "、".join(unverified))
@@ -164,10 +217,9 @@ def _recheck(row: ReviewLayer, batch: dict, registration: DrillRegistration) -> 
         if row.stage == "preflight":
             panel = batch.get("panel", False)
             if risk := registration_risk(registration, batch["machine"], panel=panel):
-                row.findings.append(DrillFinding("review", risk))
+                row.findings.append(DrillFinding("review", risk, shared=True))
             if row.features or row.source_tools:
-                preflight_drill_features(row.name, row.features, row.source_tools,
-                                         allow_lt_features=lt, findings=row.findings)
+                check_source_layer(row, lt=lt)
             elif not row.findings:
                 raise ValueError("未留存可核对的源层数据。")
             if not row.findings and (risk := registration_risk(registration, batch["machine"], fractional=True, panel=panel)):
@@ -212,7 +264,8 @@ def report_failure(batch: dict, rows: list[ReviewLayer], target: Path) -> str:
     batch["level"] = level
     message = batch["failure"]
     # 复杂批次优先展示最高等级的两处定位，逐层完整清单留在本机报告。
-    details = ((row.name, issue.message) for row in rows for issue in row.findings if issue.level == level)
+    issues = [(name, issue) for name, issue in _issues(rows) if issue.level != "equivalent"]
+    details = ((name, issue.message) for name, issue in issues if issue.level == level)
     for _, (name, detail) in zip(range(2), details):
         if detail not in message:
             message += f"\n图层 {name}，" + (detail if len(detail) <= 240 else detail[:239] + "…")
@@ -221,6 +274,9 @@ def report_failure(batch: dict, rows: list[ReviewLayer], target: Path) -> str:
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         logger.exception("钻带隔离记录保存失败")
         return f"【{_LABELS[level]}】{message}\n隔离记录保存失败，请保留现场并核对磁盘与目录权限。{exc}"
-    count = sum(issue.occurrences for row in rows for issue in row.findings if issue.level != "equivalent")
-    tip = f"共发现 {count} 项。请在「钻带复核」查看明细。" if count > 1 else "请在「钻带复核」查看同批依据。"
+    count = sum(issue.occurrences for _, issue in issues)
+    groups = sum(not issue.omitted for _, issue in issues)
+    bound = "至少 " if groups != len(issues) else ""
+    tip = (f"{bound}{groups} 组问题，共发现 {count} 项定位记录。请在「钻带复核」查看明细。"
+           if count > 1 else "请在「钻带复核」查看同批依据。")
     return f"【{_LABELS[level]}】{message}\n{tip}\n复核编号 {identifier}"

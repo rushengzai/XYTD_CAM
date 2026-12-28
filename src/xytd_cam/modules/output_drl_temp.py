@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import stat
+from pathlib import Path
 from typing import Callable, List, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_stage
 from xytd_cam.core.drl_review_store import ReviewLayer
 from xytd_cam.core.drl_verify_tools import checked_number_refresh
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import require_drill_page
 from xytd_cam.modules.output_drl_checks import (
-    _CANNED_TEXT_TARGET_SYM, _canned_text_pads_to_normalize, _count_feature_records,
+    _CANNED_TEXT_TARGET_SYM, _canned_text_pads_to_normalize, _check_export_slot, _count_feature_records,
 )
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")
 _DISCONNECT = (GenesisCommunicationError, OSError, EOFError)
+
+
+def _nc_table(client: GenesisClient, path: Path) -> str:
+    # 仅在本批独占目录中新建报告，禁止读回上次或其他层的遗留数据。
+    _check_export_slot(path)
+    client.checked_com("ncd_tools_table", stage=1, split=1, path=path.as_posix())
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise RuntimeError("NC 刀表不是独立普通文件。")
+        raw = path.read_bytes()
+        # 取原始文件摘要以便与同版 LT 独立对照。保留既有文本读取的通用换行行为。
+        logger.info("本批 NC 刀表 %s，%d 字节，SHA256=%s", path.name, len(raw), hashlib.sha256(raw).hexdigest())
+        text = raw.decode(ENCODING).replace("\r\n", "\n").replace("\r", "\n")
+        path.unlink()
+        return text
+    except OSError as exc:
+        raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
 
 
 class _ExportCleanup:

@@ -445,7 +445,7 @@ TOOL_SPECS = {
     "output_tgz": ToolSpec("xytd_cam.modules.output_tgz", "OutputTgzService", _RUN_ACTIONS),
     "output_dxf": ToolSpec("xytd_cam.modules.output_dxf", "OutputDxfService", _RUN_ACTIONS),
     "output_gerber": ToolSpec("xytd_cam.modules.output_gerber", "OutputGerberService", _RUN_ACTIONS),
-    "output_drl": ToolSpec("xytd_cam.modules.output_drl", "OutputDrlService", _RUN_ACTIONS),
+    "output_drl": ToolSpec("xytd_cam.modules.output_drl", "OutputDrlService", (*_RUN_ACTIONS, "empty_drill_layers")),
     "endhole": ToolSpec("xytd_cam.modules.endhole", "EndholeService", _TOOL_ACTIONS),
     "align_frame": ToolSpec("xytd_cam.modules.align_frame", "AlignFrameService", _RUN_ACTIONS),
     "add_mark_smt": ToolSpec("xytd_cam.modules.add_mark_smt", "AddMarkSmtService", _RUN_ACTIONS),

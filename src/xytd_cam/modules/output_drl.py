@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import re
-import stat
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -38,8 +36,10 @@ from xytd_cam.modules.output_drl_checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column, _read_registration,
     _preflight_layers, _record_failure, _resolve_drill_steps, _retain_unverified, _source_step, _sr_children,
 )
+from xytd_cam.modules.output_drl_result import DrillCleanupStats, same_name_warning, success_message
+from xytd_cam.modules.output_drl_selection import empty_drill_layers, verify_board_selection
 from xytd_cam.modules.output_drl_temp import (
-    _DISCONNECT, _ExportCleanup, _normalize_canned_text_pads, _refresh_drill_numbers,
+    _DISCONNECT, _ExportCleanup, _nc_table, _normalize_canned_text_pads, _refresh_drill_numbers,
 )
 
 
@@ -64,9 +64,14 @@ class OutputDrlService(ExportService):
         self._deployment = deployment
 
     def load_context(self) -> OutputDrlContext:
-        data = self._export_context(default_job_drill_dir)
+        data = self._export_context(default_job_drill_dir, strict_metadata=self._deployment is None)
         self._context = OutputDrlContext(*data, _DEFAULT_MACHINE if self._deployment is None else PROTOTYPE_MACHINE)
         return self._context
+
+    def empty_drill_layers(self, request: OutputDrlRequest) -> tuple[str, ...]:
+        if self._deployment is not None:
+            raise RuntimeError("专用机台不支持自动排除板钻层。")
+        return empty_drill_layers(self._client, request)
 
     def _check_machine(self, request: OutputDrlRequest) -> Optional[bytes]:
         machine = request.machine.strip()
@@ -128,24 +133,6 @@ class OutputDrlService(ExportService):
         return DrillRepeat(mm, inch, *(self._client.do_info_text(q, units=u)
                                       for q in (child, local) for u in ("mm", "inch")),
                            normalized_canned_text=normalized_canned_text)
-
-    def _nc_table(self, path: Path) -> str:
-        # 仅在本批独占目录中新建报告，禁止读回上次或其他层的遗留数据。
-        _check_export_slot(path)
-        self._client.checked_com("ncd_tools_table", stage=1, split=1, path=path.as_posix())
-        try:
-            info = path.lstat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                raise RuntimeError("NC 刀表不是独立普通文件。")
-            raw = path.read_bytes()
-            # 取原始文件摘要以便与同版 LT 独立对照。保留既有文本读取的通用换行行为。
-            logger.info("本批 NC 刀表 %s，%d 字节，SHA256=%s", path.name, len(raw), hashlib.sha256(raw).hexdigest())
-            text = raw.decode(ENCODING).replace("\r\n", "\n").replace("\r", "\n")
-            path.unlink()
-            return text
-        except OSError as exc:
-            raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
 
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
                       original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str],
@@ -237,7 +224,7 @@ class OutputDrlService(ExportService):
             if self._deployment is None:
                 self._confirm_nc(job, step, temp)
                 cleanup.confirm()
-                table = self._nc_table(path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
+                table = _nc_table(self._client, path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
                 records[-1].table = table
                 self._confirm_nc(job, step, temp)
                 return _DrillEvidence(
@@ -335,7 +322,7 @@ class OutputDrlService(ExportService):
             started = started or service.checklist_attempted
             if not result.ok:
                 return started, f"删除重孔前置失败，已中止钻带输出（{step}/{'、'.join(layers)}）\n{result.message}"
-            notes.append(f"{step}：{'、'.join(layers)} 已删除重孔")
+            notes.append(f"{step}：{'、'.join(layers)} 已执行删除重孔")
             logger.info("钻带输出前删除重孔完成：%s %s", step, layers)
         return started, ""
 
@@ -374,15 +361,17 @@ class OutputDrlService(ExportService):
         dedup_started = False
         registration = None
         records: list[ReviewLayer] = []
+        targets: tuple[Path, ...] = ()
+        stats = DrillCleanupStats()
         stack = ExitStack()
         export_dir = None
         try:
             filenames = tuple(build_drill_filename(job, layer, request.x_scale, request.y_scale)
                               for layer in request.layers)
             " ".join(values + filenames).encode(ENCODING)
-            expected_digest = self._check_machine(request)
             exported = tuple(sorted(filenames))
             targets = drl_output_paths(target, job, exported, auto_sort=request.auto_sort, scaled=scaled)
+            expected_digest = self._check_machine(request)
             check_review_destination(target, targets)
             check_drl_output(target, job, filenames, auto_sort=request.auto_sort, scaled=scaled)
             originals = snapshot_drl_targets(targets)
@@ -394,7 +383,10 @@ class OutputDrlService(ExportService):
                 steps = client.list_steps(job)
                 if step not in steps:
                     raise RuntimeError(f"工单 {job} 中不存在 Step {step}。")
-                matrix = client.list_layers(job, strict_types=True)
+                if request.board_layers and self._deployment is not None:
+                    raise RuntimeError("专用机台不支持自动排除板钻层。")
+                matrix = (client.list_layers(job, strict_metadata=True, fresh=True) if request.board_layers
+                          else client.list_layers(job, strict_types=True))
                 if self._context and self._context.job.casefold() == job.casefold():
                     expected_layer_types = {row.name: row.layer_type for row in self._context.layers}
                 layer_types = _check_layers(step, request.layers, matrix, expected_layer_types)
@@ -410,13 +402,15 @@ class OutputDrlService(ExportService):
                     entry = require_drill_page(client, job)
                     if confirmed_source_step and entry.casefold() not in (confirmed_source_step.casefold(), step.casefold()):
                         raise RuntimeError(f"未确认当前编辑页，已切换至 {job}/{entry}，请刷新后重新确认。")
+                    verify_board_selection(client, request, matrix, stale=bool(sync_steps))
                     try:
                         registration = _read_registration(client, job, step, request)
                         note_stage("registration", profile_bounds=[str(v) for v in registration.profile_bounds])
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
                     note_stage("preflight")
-                    _preflight_layers(client, request, registration, records, stale=bool(sync_steps), panel=panel)
+                    _preflight_layers(client, request, registration, records, stale=bool(sync_steps), panel=panel,
+                                      stats=stats)
                     require_drill_page(client, job, entry)
                     if confirmed_source_step:
                         # 首个清孔对象可能是关联单片，必须先验证用户确认的导出页可达。
@@ -483,17 +477,14 @@ class OutputDrlService(ExportService):
                 failure += "\n" + "\n".join(dedup_notes)
             if files:
                 failure += f"\n整批钻带已交付至 {output_dir}，请核对后再操作：" + "、".join(files)
-            elif registration is not None and records and (
+            else:
+                failure += same_name_warning(targets)
+            if not files and registration is not None and records and (
                 len(records) < len(request.layers) or records[-1].stage != "verify"
                 or any(issue.level != "equivalent" for issue in records[-1].findings)
             ):
                 failure = _record_failure(request, registration, records, failure, dedup_started, errors, panel)
             logger.error("%s/%s %s", job, step, failure)
             return OutputDrlResult(False, output_dir, files, failure, sorted_paths)
-        equivalent = [r.name for r in records if r.normalized or any(f.level == "equivalent" for f in r.findings)]
-        message = "钻带导出完成"
-        if equivalent:
-            message = "【核验通过】" + message + "，已记录等效处理的图层 " + "、".join(equivalent)
-        if dedup_notes:
-            message += "\n" + "\n".join(dedup_notes)
+        message = success_message(records, dedup_notes, stats.summary(step, layers, records) if dedup_started else "")
         return OutputDrlResult(True, output_dir, files, message, sorted_paths)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 
 from .drl_numbers import _decimal, _um
@@ -14,10 +14,55 @@ class DrillFinding:
     level: str
     message: str
     occurrences: int = 1
+    locations: str = ""
+    shared: bool = False
+    omitted: bool = False
+    example: str = ""
 
 
 # 记录的上限不影响核验范围。分别计数，避免先出现的大量待复核项遮住确定差异。
 _DETAIL_LIMIT = 500
+
+
+class ReviewFindings(list[DrillFinding]):
+    """在线回执和离线复核按组展示。普通列表调用方仍可逐项取定位。"""
+
+
+@dataclass
+class _Group:
+    index: int
+    count: int = 0
+    example: str = ""
+    rows: list[int] = field(default_factory=list)
+
+    def record(self, example: str, line: int) -> None:
+        self.count += 1
+        if self.count == 2:
+            self.example = example
+        if line:
+            self.rows.append(line)
+
+    def render(self, finding: DrillFinding) -> DrillFinding:
+        text = f"{finding.message}同组共 {self.count} 处。"
+        ranges = []
+        for line in self.rows:
+            if ranges and line == ranges[-1][1] + 1:
+                ranges[-1][1] = line
+            else:
+                ranges.append([line, line])
+        positions = "、".join(str(a) if a == b else f"{a}–{b}" for a, b in ranges)
+        if positions and len(self.rows) < self.count:
+            positions += f"。同级另有 {self.count - len(self.rows)} 项未展开。"
+        return DrillFinding(finding.level, text, self.count, positions, example=self.example)
+
+
+def feature_group(reason: str, parts: list[str]) -> tuple:
+    """位置和行号仅用于举例；没有可辨刀号的图元也不跨符号、孔型合并。"""
+    kind = parts[0].lstrip("#") if parts else ""
+    index = {"P": 3, "L": 5, "A": 7}.get(kind)
+    if index is None:
+        return "feature", reason, kind
+    return "feature", reason, kind, tuple(parts[index:index + 3])
 
 
 class DrillReport:
@@ -27,41 +72,62 @@ class DrillReport:
         self.findings = findings
         self.first = ""
         self.counts = Counter()
+        self.grouped = isinstance(findings, ReviewFindings)
+        self._groups: dict[tuple, _Group] = {}
+        self._stored = Counter()
+        self._omitted = Counter()
 
-    def reject(self, reason: str, detail: str = "", *, confirmed: bool = False) -> None:
+    def reject(self, reason: str, detail: str = "", *, confirmed: bool = False,
+               group: tuple | None = None, example: str = "", line: int = 0) -> None:
         if self.findings is None:
             raise ValueError(reason)
         if not self.first:
             self.first = reason
-        self.add("error" if confirmed else "review", detail or reason)
+        self.add("error" if confirmed else "review", detail or reason, group=group, example=example, line=line)
 
-    def add(self, level: str, message: str) -> None:
+    def add(self, level: str, message: str, *, group: tuple | None = None, example: str = "", line: int = 0) -> None:
+        # 核验分支仍读原始次数。有明确分组时，先把同因明细归组，再限制不同组数。
         self.counts[level] += 1
-        if self.findings is not None and self.counts[level] <= _DETAIL_LIMIT:
-            self.findings.append(DrillFinding(level, message))
+        if self.findings is None:
+            return
+        key = (level, group) if self.grouped and group is not None else None
+        if key is not None and key in self._groups:
+            self._groups[key].record(example, line if self.counts[level] <= _DETAIL_LIMIT else 0)
+            return
+        if self._stored[level] >= _DETAIL_LIMIT:
+            self._omitted[level] += 1
+            return
+        if key is not None:
+            self._groups[key] = _Group(len(self.findings))
+            self._groups[key].record(example, line)
+        self._stored[level] += 1
+        self.findings.append(DrillFinding(level, message))
 
     def finish(self) -> None:
         if self.findings is not None:
+            for group in self._groups.values():
+                if group.count > 1:
+                    self.findings[group.index] = group.render(self.findings[group.index])
             for level, count in self.counts.items():
-                if count > _DETAIL_LIMIT:
-                    rest = count - _DETAIL_LIMIT
-                    self.findings.append(DrillFinding(level, f"同级另有 {rest} 项未展开。", rest))
+                rest = self._omitted[level] if self.grouped else count - _DETAIL_LIMIT
+                if rest > 0:
+                    self.findings.append(DrillFinding(level, f"同级另有 {rest} 项未展开。", rest, omitted=True))
         if self.first:
             raise ValueError(self.first)
 
 
 def feature_context(parts: list[str]) -> str:
     """只回显已解析的数字，不取原始属性或注释。源刀号不能用来推断 NC 刀号。"""
-    if not parts or parts[0] not in ("#P", "P", "#L", "L", "#T", "T"):
+    if not parts or parts[0] not in ("#P", "P", "#L", "L", "#T", "T", "#A", "A"):
         return ""
-    index = 5 if parts[0] in ("#L", "L") else 3
+    index = {"L": 5, "A": 7}.get(parts[0].lstrip("#"), 3)
     values = []
     for label, value in zip(("X", "Y", "终点 X", "终点 Y"), parts[1:index]):
         try:
             values.append(f"{label}={_decimal(value, label)} mm")
         except ValueError:
             continue
-    if len(parts) > index + 2 and parts[0] in ("#L", "L", "#P", "P"):
+    if len(parts) > index + 2 and parts[0] not in ("T", "#T"):
         try:
             symbol = parts[index]
             if symbol.startswith("r"):
@@ -113,19 +179,22 @@ class RequiredCenters:
             if count <= 0:
                 continue
             missing += count
-            if report.counts["error"] >= _DETAIL_LIMIT:
+            if not report.grouped and report.counts["error"] >= _DETAIL_LIMIT:
                 report.counts["error"] += 1
                 continue
             number, line = self.examples[start]
             if start in self.mixed:
                 source = f"同中心有多个来源（如 FEATURES 第 {number} 行），不能确定缺少哪把源刀的加工。"
+                group = ("mixed",)
             else:
                 parts = line.partition(";")[0].split()
                 if len(parts) in (7, 9):
                     parts = parts[1:]  # 已校验的带编号圆孔。
                 source = f"FEATURES 第 {number} 行，" + feature_context(parts)
+                group = feature_group("缺圆孔中心", parts)
             report.reject(f"成品中心 {_position(start, None)}，合计所有刀仍至少缺圆孔 {count} 次。"
-                          f"{source}请核对展开孔位、加工数和配刀。", confirmed=True)
+                          f"{source}请核对展开孔位、加工数和配刀。", confirmed=True,
+                          group=group, example=f"{_position(start, None)}，至少缺 {count} 次。", line=number)
         return missing
 
 
@@ -149,17 +218,31 @@ def _operation_differences(expected, ovals, actual):
     return missing, extra
 
 
+def _extra_examples(extra, limit):
+    """只为行号清单和每把刀、每种孔型的前两例保留成品行号。"""
+    examples = {}
+    counts = Counter()
+    for index, key in enumerate(islice(extra, limit)):
+        kind = key[0], key[2] is not None
+        if index >= _DETAIL_LIMIT and (counts[kind] >= 2 or (kind not in counts and len(counts) >= _DETAIL_LIMIT)):
+            continue
+        counts[kind] += 1
+        examples[key] = None
+    return examples
+
+
 def operation_findings(report, reason, drl, missing, extra, source_lines, diameters):
     """差集按各自坐标和重数列示。不得把缺项与位置最接近的多项认作同一加工。"""
     if report.findings is None:
         raise ValueError(reason)
     # 成品行号仅为定位示例，坐标相同的重复操作不能证明具体哪一行多余。
     # 两组都很大时各展示一部分，不能把多项完全挤掉。
-    remaining = max(0, _DETAIL_LIMIT - report.counts["error"])
+    remaining = (len(missing) + len(extra) if report.grouped
+                 else max(0, _DETAIL_LIMIT - report.counts["error"]))
     missing_limit = min(len(missing), max(remaining // 2, remaining - len(extra)))
     extra_limit = remaining - missing_limit
     declared = {t.number: t.diameter_um for t in drl.tools}
-    extra_lines = dict.fromkeys(islice(extra, extra_limit))
+    extra_lines = _extra_examples(extra, extra_limit)
     for section in drl.sections:
         for op in section.operations:
             key = section.tool.number, op.start, op.end
@@ -172,10 +255,16 @@ def operation_findings(report, reason, drl, missing, extra, source_lines, diamet
         for key, count in islice(diff.items(), limit):
             tool, start, end = key
             shape = "槽孔" if end is not None else "圆孔"
+            group = "geometry", label, shape, tool, sizes[tool]
+            if lines is extra_lines and key not in lines:
+                # 超出定位预算的同组明细仍须准确累计。
+                report.add("error", reason, group=group)
+                continue
             tip = "核对槽端点、线段走刀方向与次数" if end is not None else "核对孔位、配刀和次数"
             detail = (f"{tool} 钻径 {sizes[tool]} µm，{label}{shape} {count} 次，{_position(start, end)}，"
                       f"{origin} 第 {lines[key]} 行。请{tip}。")
-            report.reject(reason, detail, confirmed=True)
+            report.reject(reason, detail, confirmed=True, group=group,
+                          example=f"{_position(start, end)}，{origin} 第 {lines[key]} 行。", line=lines[key])
     report.counts["error"] += max(0, len(missing) + len(extra) - remaining)
 
 
@@ -187,7 +276,8 @@ def tail_findings(report, reason, drl, missing, tail_lines, diameters):
         actual = f"末刀段结束于 {_position(op.start, op.end)}（DRL 第 {op.line} 行）" if op else "未找到该刀段"
         detail = (f"{tool} 钻径 {diameters[tool]} µm，尾孔 {_position(start, None)} 缺 {count} 次"
                   f"（FEATURES 第 {tail_lines[key]} 行），{actual}。请核对尾孔属性及加工顺序。")
-        report.reject(reason, detail, confirmed=True)
+        report.reject(reason, detail, confirmed=True, group=("tail", tool, diameters[tool]),
+                      example=f"{_position(start, None)}，FEATURES 第 {tail_lines[key]} 行。", line=tail_lines[key])
 
 
 def record_equivalences(report, diameters, holes, ovals, converted, slot_tool, resolved):

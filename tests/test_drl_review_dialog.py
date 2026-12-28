@@ -258,7 +258,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         service = Mock()
         service.load_context.return_value = ctx
         window = self.track(OutputDrlWindow(service, ctx))
-        window._select_drill_layers()
+        window._toggle_select("f01")  # 本例需要明确手选，便于刷新后复测回执。
         window.dir_card.path_input.setText(str(self.root))
         report = {"saved": True, "id": "DRL-001"}
         diagnostic = self.enterContext(patch("xytd_cam.ui.base_dialog.dialog_report", return_value=report))
