@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Optional
-from xytd_cam.modules.gold_area import format_area_pair
+from xytd_cam.modules.gold_area_format import format_area_pair
 from .add_mark_smt_window import compute_mark_smt_corners
 from .contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,

@@ -13,6 +13,7 @@ from xytd_cam.ui.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
 from .gold_area_backup import CutBackupGuard
+from .gold_area_format import format_area_pair
 
 logger = logging.getLogger(__name__)
 
@@ -97,12 +98,6 @@ def parse_area_answer(text: str) -> Tuple[Optional[float], str]:
     if not isfinite(value) or value < 0 or (match.group("label") and not value):
         return None, ""
     return round(value, 6), unit
-
-
-def format_area_pair(area_mm2: float) -> Tuple[str, str]:
-    """返回 (mm² 文本, dm² 文本)，千分位、mm² 两位小数、dm² 四位小数。"""
-    value = max(0.0, float(area_mm2))
-    return f"{value:,.2f}", f"{value / 10000.0:,.4f}"
 
 
 def _clip(text: str) -> str:

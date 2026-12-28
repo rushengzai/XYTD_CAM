@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
 
 from PyQt5.QtCore import QPoint, Qt
@@ -69,6 +71,37 @@ class GoldAreaUiRefinementTests(unittest.TestCase):
     def _track(self, win: GoldAreaWindow) -> GoldAreaWindow:
         self._windows.append(win)
         return win
+
+    def test_gold_window_factory_does_not_load_service_or_genesis(self) -> None:
+        code = """
+import sys
+sys.path.insert(0, 'src')
+from xytd_cam.ui.dock_window import _default_window_factory
+window = _default_window_factory('gold_area')
+if not callable(window):
+    raise RuntimeError('missing gold area window')
+forbidden = {'xytd_cam.modules.gold_area', 'xytd_cam.modules.gold_area_backup', 'xytd_cam.core.genesis_client'}
+if loaded := forbidden.intersection(sys.modules):
+    raise RuntimeError(sorted(loaded))
+"""
+        proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", code], cwd=_ROOT,
+                              capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_preview_message_display_and_copy_agree(self) -> None:
+        from xytd_cam.ui.preview import _PreviewGoldAreaService
+
+        service = _PreviewGoldAreaService()
+        context = service.load_context()
+        result = service.compute(GoldAreaRequest(context.job, context.step))
+        self.assertEqual(result.message, "pnl 裸露铜面积 1.2846 dm²（12,845.62 mm²）")
+        dlg = self._track(GoldAreaWindow(service, context=context))
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertEqual(dlg.status_label.text(), result.message)
+        self.assertEqual(dlg.area_value_label.text(), "1.2846")
+        self.assertEqual(dlg.area_sub_label.text(), "= 12,845.62 mm²")
+        dlg.btn_copy.click()
+        self.assertEqual(QApplication.clipboard().text(), f"{context.job.upper()} pnl 沉镀金面积 1.2846 dm²（12,845.62 mm²）")
 
     def test_step_switch_reloads_context_and_resets_stale_result_when_missing_layers(self) -> None:
         svc = _StepAwareGoldAreaService(

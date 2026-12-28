@@ -11,7 +11,7 @@ from typing import List, Optional, Tuple
 from xytd_cam.core.makedwg_layout import smt_output_layers
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
-from xytd_cam.modules.gold_area import format_area_pair
+from xytd_cam.modules.gold_area_format import format_area_pair
 from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
 from xytd_cam.modules.output_gerber import build_gerber_output_suffix
 from xytd_cam.modules.drill_resize import compensated_size as compensate_drill_um

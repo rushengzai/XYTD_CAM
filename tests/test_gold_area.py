@@ -39,6 +39,7 @@ class GoldAreaCommandTests(_GoldAreaCleanupCases, unittest.TestCase):
     def test_exposed_area_uses_flattened_masks_and_recording_params(self):
         result = self.service.compute(self.request)
         self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.message.splitlines()[0], "pnl 裸露铜面积 0.1235 dm²（1,234.56 mm²）")
         calls = [call for call in self.genesis.calls.com.call_args_list if call.args[0] == "exposed_area"]
         self.assertEqual(len(calls), 1)
         self.assertEqual(list(calls[0].kwargs.items()), list(EXPOSED_AREA_PARAMS))
@@ -394,6 +395,10 @@ class AreaParsingTests(unittest.TestCase):
     def test_format_area_pair(self):
         self.assertEqual(format_area_pair(12845.621), ("12,845.62", "1.2846"))
         self.assertEqual(format_area_pair(0), ("0.00", "0.0000"))
+        self.assertEqual(format_area_pair(-1), ("0.00", "0.0000"))
+        self.assertEqual(format_area_pair(0.001), ("0.00", "0.0000"))
+        self.assertEqual(format_area_pair(999.995), ("1,000.00", "0.1000"))
+        self.assertEqual(format_area_pair(1000002.007), ("1,000,002.01", "100.0002"))
 
 
 if __name__ == "__main__":

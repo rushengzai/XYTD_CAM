@@ -151,7 +151,7 @@ COM exposed_area,layer1=gtl,mask1=ct-,layer2=gbl,mask2=cb-,mask_mode=or,
 ## 6. 界面
 
 - 头部：标题「计算金面积」+ `JOB` 徽章 + `STEP` 下拉 + 刷新。
-- 主体显示参与面、Step 提示和口径说明，主值为 `dm²`（4 位小数），副值为 `mm²`（2 位小数），支持「复制结果」。
+- 主体显示参与面、Step 提示和口径说明。服务回执、窗口和离线预览共用[面积格式](../src/xytd_cam/modules/gold_area_format.py)。主值为 `dm²`（4 位小数），副值为 `mm²`（2 位小数）。点击主值复制数值，「复制结果」复制含料号、Step 和两种单位的摘要。
 - 底部：`计算面积` / `关闭`（`Ctrl+Enter` 计算、`Esc` 关闭）；忙时全控件置灰。
 - 打开窗体、切换 Step 或刷新后，上下文就绪即自动计算。缺层时先提示补齐。
 
