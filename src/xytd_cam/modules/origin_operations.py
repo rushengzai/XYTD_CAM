@@ -15,7 +15,7 @@ from xytd_cam.modules.origin_common import (
 from xytd_cam.ui.contracts import OriginRequest, OriginResult
 from .origin_pad_analysis import analyze_pads
 from .origin_translation import _profile_matches, _TOL, layer_snapshot as _layer_snapshot
-from .origin_profile_temp import profile_route
+from .origin_profile_temp import profile_route, read_profile_edges
 
 from .origin_pad_batch import (
     _check_token, _CHECKLIST, _ERRORS, _FEATURE, logger, _PadBatch, _positions, _records,
@@ -155,8 +155,7 @@ class OriginOperationsService(StepService):
         return content, length, bounds
 
     def _profile_geometry(self, job, step):
-        with profile_route(self._client, job, step) as (_, edges):
-            return edges
+        return read_profile_edges(self._client, job, step)
 
     def _check_profile(self, job, step, expected, message):
         actual = self._profile_geometry(job, step)

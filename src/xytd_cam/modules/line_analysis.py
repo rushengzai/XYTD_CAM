@@ -21,7 +21,7 @@ from .drill_table import parse_tool_rows
 from .line_width import analyze_width
 from .line_spacing import SlotVia, analyze_spacing
 from .spacing_edges import _column, _drill_plan, _linked_layers, _reachable_copper, _selected_labels, _via_geometry
-from .origin_operations import OriginOperationsService
+from .origin_profile_temp import read_profile_edges
 from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
 logger = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ class Inspection:
                 raise ValueError("Profile 长度无效")
             if length:
                 with client.metric_units(self.errors):
-                    edges = OriginOperationsService(client)._profile_geometry(job, step)
+                    edges = read_profile_edges(client, job, step)
                 self.profile = profile_polygon(edges)
             else:
                 self.no_profile = True

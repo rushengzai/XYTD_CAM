@@ -10,6 +10,12 @@ from .origin_snapshots import layer_snapshot, profile_edges
 _ERRORS = (ValueError, RuntimeError, OSError, EOFError, TypeError, KeyError, IndexError, OverflowError)
 
 
+def read_profile_edges(client, job, step):
+    """在调用方的毫米单位作用域内取边，临时层清理成功后才返回。"""
+    with profile_route(client, job, step) as (_, edges):
+        return edges
+
+
 def _identity(client, job, name, before):
     rows = tuple(client.list_layers(job, strict_metadata=True, fresh=True))
     matching = [row for row in rows if row.name.casefold() == name]

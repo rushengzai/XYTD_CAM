@@ -37,6 +37,7 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 
 - `params` 保留外层括号，形如 `((pp_layer=…)…(pp_sm_spacing=No))`。少一层有 `58010` 风险。`pp_layer` 仅列勾选层，以分号分隔。`pp_tests` 沿用包括 `Spacing` 在内的十项检查。
 - 已建 Profile 时按其范围检查，明确未建立时使用 `area=global` 并提示整层检查。Profile 读取失败时提示检查不完整，整层几何结果仅供参考。
+- 2026-12-28 [线检离线回归](../tests/test_line_profile.py)核对临时层处理。非零长度时，线检与原稿服务复用[取边及清理逻辑](../src/xytd_cam/modules/origin_profile_temp.py)。在毫米单位下取边，完成临时层清理并退出单位上下文后再构造多边形。创建回执、活动页、矩阵、Step 或图元快照无法确认时保留现场。删除失败不重试。
 - 首轮 `pp_spacing=254`（0.254 mm）；当用户自定义线距门禁高于 0.254 mm 时，首轮自动取 `min(508, max(254, ceil(limit * 1000)))` µm（不超过 ERF 508 µm 上限以避开 `58006`）。首轮非 508 µm 且五类计数齐全且均为零、勾选层存在非空铜面时，尝试更新至 `508`（0.508 mm，20 mil）复测。更新参数以 `VOF` / `VON` 保护，Genesis 拒绝时保留首轮结果并提示。此阈值只控制 DFM 搜索。
 - [版本档案](../docs/context/history/releases.md#版本变更记录)的 V1.38 记载，`chklist_res_exp` 两次返回 `58001`，即使先打开结果窗口也失败，随后可能断管。当前走分类清单和快照。V1.56 另记录了 `pp_spacing` 超出 ERF 上限导致的 `58006`。
 
