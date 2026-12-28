@@ -1,5 +1,6 @@
 """发布几何自检只在显式请求或正式套件构建时运行。"""
 
+import ast
 import io
 import os
 import subprocess
@@ -11,16 +12,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import build_installer
+from scripts.release_imports import RUNNER_UI, registered_services
 from xytd_cam import app_runner
 
 
 class RunnerGeometryTests(unittest.TestCase):
-    def run_fresh(self, option, prelude="", forbidden=("PyQt5",)):
+    def run_fresh(self, option, prelude="", forbidden=("PyQt5",), verify=""):
         script = (
             "import sys\n"
             f"{prelude}\n"
             "from xytd_cam import app_runner\n"
             "code = app_runner.main()\n"
+            f"{verify}\n"
             f"loaded = set({forbidden!r}).intersection(sys.modules)\n"
             "if loaded: raise RuntimeError(f'unexpected imports: {loaded}')\n"
             "sys.exit(code)"
@@ -32,8 +35,20 @@ class RunnerGeometryTests(unittest.TestCase):
         )
 
     def test_self_check_stays_lazy_and_geometry_check_runs_headless(self):
+        contracts = Path(app_runner.__file__).parent / "ui/contracts.py"
+        services = set(registered_services(ast.parse(contracts.read_bytes())))
         lazy = self.run_fresh(
             "--self-check", forbidden=("PyQt5", "numpy", "shapely", "xytd_cam.modules.line_analysis"),
+            verify=(
+                "registered = {spec.module for spec in app_runner.TOOL_SPECS.values()}\n"
+                f"diff = registered ^ {services!r}\n"
+                "if diff: raise RuntimeError(f'static roots differ from registry: {diff}')\n"
+                "missing = registered.difference(sys.modules)\n"
+                "if missing: raise RuntimeError(f'unloaded services: {missing}')\n"
+                "ui = {name.removeprefix('xytd_cam.ui.') for name in sys.modules if name.startswith('xytd_cam.ui.')}\n"
+                f"extra = ui.difference({RUNNER_UI!r})\n"
+                "if extra: raise RuntimeError(f'unexpected UI modules: {extra}')"
+            ),
         )
         self.assertEqual((lazy.returncode, lazy.stdout, lazy.stderr), (0, "OK\n", ""))
         geometry = self.run_fresh("--check-geometry")

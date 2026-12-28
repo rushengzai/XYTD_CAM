@@ -17,9 +17,9 @@ from scripts.check_release import (
 )
 
 if __package__:
-    from .release_policy_cases import make_pe, _ReleasePolicyCases, ROOT
+    from .release_policy_cases import make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI
 else:
-    from release_policy_cases import make_pe, _ReleasePolicyCases, ROOT
+    from release_policy_cases import make_pe, _ReleasePolicyCases, ROOT, RUNNER_UI
 
 
 class DocumentSyncTests(unittest.TestCase):
@@ -336,7 +336,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             root = Path(tmp)
             package = root / "src" / "xytd_cam"
             for group, stems in (
-                ("ui", ("new_window", "__init__", "contracts", "installer_window", "recorder_window")),
+                ("ui", ("new_window", "__init__", *RUNNER_UI, "installer_window", "recorder_window")),
                 ("modules", ("new_module", "__init__", "installer", "recorder")),
                 ("core", ("rpc_codec", "extra_helper", "__init__", "genesis_client", "gateway_client", "logging_utils")),
             ):
@@ -356,7 +356,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                   "core 多余项（无对应源码）：deleted_core")),
             ):
                 with self.subTest(ui=ui, modules=modules, core=core):
-                    source = f"ui = {ui!r}\nmodules = {modules!r}\ncore = {core!r}\n"
+                    source = f"ui = {ui + RUNNER_UI!r}\nmodules = {modules!r}\ncore = {core!r}\nrunner_ui = {RUNNER_UI!r}\n"
                     installer.write_text(
                         f"_SHARED = 'import sys\\n'\n_SUITE_SPEC = _SHARED + ({source[:5]!r} + {source[5:]!r})\n",
                         encoding="utf-8",

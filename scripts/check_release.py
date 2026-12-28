@@ -13,15 +13,16 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from importlib.util import resolve_name
 from pathlib import Path
 from typing import Dict, Set, Tuple
 
 if __package__:
     from . import release_evidence, sync_docs
+    from .release_imports import RUNNER_UI, import_names, runner_import_failures
 else:
     import release_evidence
     import sync_docs
+    from release_imports import RUNNER_UI, import_names, runner_import_failures
 
 if __package__:
     from .release_carchive import (
@@ -130,12 +131,7 @@ def check_import_cycles(root: Path) -> CheckResult:
         name = ".".join(path.relative_to(src).with_suffix("").parts)
         edges = graph[name] = set()
         for node in ast.parse(path.read_text("utf-8")).body:
-            if isinstance(node, ast.ImportFrom):
-                parent = resolve_name("." * node.level + (node.module or ""), name.rpartition(".")[0])
-                edges.add(parent)
-                edges.update(parent + "." + item.name for item in node.names)
-            elif isinstance(node, ast.Import):
-                edges.update(item.name for item in node.names)
+            edges.update(import_names(node, name.rpartition(".")[0]))
     visited, active = set(), []
 
     def visit(name):
@@ -187,14 +183,23 @@ def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
     if spec is None:
         raise ValueError("缺少 _SUITE_SPEC 赋值")
     assignments = _assignments(ast.parse(_suite_spec_text(spec)))
+    runner = assignments.get("a_runner")
+    if isinstance(runner, ast.Call):
+        hidden = next((k.value for k in runner.keywords if k.arg == "hiddenimports"), None)
+        used = {n.id for n in ast.walk(hidden) if isinstance(n, ast.Name)} if hidden else set()
+        if "runner_ui" not in used or "ui" in used:
+            raise ValueError("a_runner 的 hiddenimports 必须使用 runner_ui，禁止使用 Dock 的 ui 清单")
     hiddenimports = {}
-    for group in ("ui", "modules", "core"):
+    for group in ("ui", "modules", "core", "runner_ui"):
         value = assignments.get(group)
         if not isinstance(value, ast.Tuple):
             raise ValueError(f"{group} 须赋值为字符串元组字面量")
         names = ast.literal_eval(value)
         if not all(isinstance(name, str) for name in names):
             raise ValueError(f"{group} 须赋值为字符串元组字面量")
+        if group == "runner_ui" and len(names) != len(set(names)):
+            duplicates = sorted({name for name in names if names.count(name) > 1})
+            raise ValueError(f"runner_ui 重复项：{', '.join(duplicates)}")
         hiddenimports[group] = set(names)
     return hiddenimports
 
@@ -215,8 +220,14 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
         "core": {"__init__", "genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
+    runner = hiddenimports.pop("runner_ui")
     for group, listed in hiddenimports.items():
         existing = {path.stem for path in (package / group).glob("*.py") if path.is_file()}
+        if group == "ui":
+            for label, names in (("缺失项", RUNNER_UI - runner), ("未允许项", runner - RUNNER_UI),
+                                 ("无对应源码", runner - existing)):
+                if names:
+                    failures.append(f"runner_ui {label}：{', '.join(sorted(names))}")
         for label, names in (("缺失项", existing - exclusions[group] - listed),
                              ("多余项（无对应源码）", listed - existing)):
             if names:
@@ -308,34 +319,13 @@ def check_code_guardrails(root: Path) -> CheckResult:
 
 
 def check_runner_no_qt(root: Path) -> CheckResult:
-    sources = ("app_runner.py", "core/rpc_codec.py", "core/rpc_bridge.py")
-    failures = []
-    for source in sources:
-        relative = Path("src/xytd_cam") / source
-        package = ".".join(("xytd_cam", *Path(source).parent.parts))
-        try:
-            tree = ast.parse((root / relative).read_text(encoding="utf-8"), filename=str(relative))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    module = resolve_name("." * node.level + (node.module or ""), package)
-                    names = (
-                        [f"{module}.{alias.name}" for alias in node.names]
-                        if module in ("xytd_cam", "xytd_cam.ui") else [module]
-                    )
-                else:
-                    continue
-                for name in names:
-                    qt_import = name == "PyQt5" or name.startswith("PyQt5.")
-                    ui_import = name == "xytd_cam.ui" or name.startswith("xytd_cam.ui.")
-                    if qt_import or (ui_import and name != "xytd_cam.ui.contracts"):
-                        failures.append(f"{relative}:{node.lineno} 导入 {name}")
-        except (OSError, ValueError, SyntaxError, ImportError) as exc:
-            failures.append(f"{relative} 无法检查：{exc}")
+    try:
+        failures = runner_import_failures(root)
+    except (OSError, ValueError, SyntaxError, ImportError) as exc:
+        return CheckResult("runner_no_qt", False, f"无法检查 Runner 依赖：{exc}")
     if failures:
-        return CheckResult("runner_no_qt", False, "；".join(failures))
-    return CheckResult("runner_no_qt", True, "Runner 与 RPC 模块仅依赖零 GUI 契约")
+        return CheckResult("runner_no_qt", False, "\n".join(failures))
+    return CheckResult("runner_no_qt", True, "Runner、RPC 与注册服务的可达导入无 Qt 或窗体依赖")
 
 
 def check_unit_tests(root: Path) -> CheckResult:

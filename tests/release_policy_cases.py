@@ -4,10 +4,14 @@ import struct
 import tempfile
 from pathlib import Path
 from textwrap import dedent
-from scripts.check_release import check_code_guardrails, check_rpc_contracts_sync
+from unittest.mock import patch
+from scripts.check_release import (
+    check_code_guardrails, check_hiddenimports_sync, check_rpc_contracts_sync, check_runner_no_qt,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNNER_UI = ("contracts", "contract_records", "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions")
 
 
 def make_pe(subsystem: int) -> bytes:
@@ -20,6 +24,116 @@ def make_pe(subsystem: int) -> bytes:
 
 
 class _ReleasePolicyCases:
+    def test_runner_hiddenimports_are_checked_independently_of_dock(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            root = Path(tmp)
+            ui = root / "src/xytd_cam/ui"
+            ui.mkdir(parents=True)
+            for name in (*RUNNER_UI, "dock_window"):
+                (ui / f"{name}.py").touch()
+            installer = root / "scripts/build_installer.py"
+            installer.parent.mkdir()
+            common = f"ui = {RUNNER_UI + ('dock_window',)!r}\nmodules = ()\ncore = ()\n"
+            for names, reason in (
+                (None, "runner_ui"),
+                (RUNNER_UI[:-1], "stylesheet_actions"),
+                ((*RUNNER_UI, "dock_window"), "dock_window"),
+                ((*RUNNER_UI, "deleted"), "deleted"),
+                ((*RUNNER_UI, "tokens"), "重复"),
+            ):
+                with self.subTest(names=names):
+                    spec = common + ("" if names is None else f"runner_ui = {names!r}")
+                    installer.write_text(f"_SUITE_SPEC = {spec!r}", encoding="utf-8")
+                    result = check_hiddenimports_sync(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn("runner_ui", result.detail)
+                    self.assertIn(reason, result.detail)
+            # contracts 不在 Dock 必填项里，仍须核对 Runner 对应源码。
+            spec = f"ui = {RUNNER_UI[1:] + ('dock_window',)!r}\nmodules = ()\ncore = ()\nrunner_ui = {RUNNER_UI!r}"
+            installer.write_text(f"_SUITE_SPEC = {spec!r}", encoding="utf-8")
+            (ui / "contracts.py").unlink()
+            result = check_hiddenimports_sync(root)
+            self.assertFalse(result.ok)
+            self.assertIn("runner_ui", result.detail)
+            self.assertIn("contracts", result.detail)
+
+    def test_runner_analysis_rejects_dock_list_even_when_both_tuples_are_valid(self):
+        spec = (ROOT / "scripts/build_installer.py").read_bytes()
+        with patch.object(Path, "read_bytes", return_value=spec.replace(b"for name in runner_ui", b"for name in ui")):
+            result = check_hiddenimports_sync(ROOT)
+        self.assertFalse(result.ok)
+        self.assertIn("a_runner", result.detail)
+        self.assertIn("runner_ui", result.detail)
+
+    def _runner_sources(self, **sources):
+        work = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        files = {
+            "app_runner": "from xytd_cam.ui.contracts import TOOL_SPECS\n",
+            "core/rpc_codec": "from ..ui import contracts as dto\n",
+            "core/rpc_bridge": "",
+            "ui/contracts": "TOOL_SPECS = {}\n",
+        }
+        for name, body in (files | sources).items():
+            path = root / "src/xytd_cam" / f"{name}.py"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        return check_runner_no_qt(root)
+
+    def test_runner_traces_shortest_path_to_indirect_qt_and_window(self):
+        result = self._runner_sources(**{
+            "ui/contracts": "from ..core import longer\nfrom . import contract_records as records\n",
+            "core/longer": "from ..ui import contract_records\n",
+            "ui/contract_records": "def load():\n    import PyQt5.QtGui as gui\n    from . import dock_window\n",
+        })
+        self.assertFalse(result.ok)
+        for part in ("contracts.py:2", "contract_records.py:2", "PyQt5.QtGui", "contract_records.py:3", "dock_window"):
+            self.assertIn(part, result.detail)
+        self.assertNotIn("longer.py", result.detail)
+
+    def test_runner_follows_registered_services_package_exports_and_unknown_conditions(self):
+        result = self._runner_sources(**{
+            "ui/contracts": (
+                "alias = ToolSpec(module='xytd_cam.modules.second', class_name='Second', actions=())\n"
+                "TOOL_SPECS = {**{name: ToolSpec('xytd_cam.modules.service', 'Service', ()) for name in ids},\n"
+                "              'two': alias}\n"
+            ),
+            "modules/service": "from ..core.helpers import value as alias\n",
+            "modules/second": "if enabled:\n    from PyQt5 import QtCore\n",
+            "core/helpers/__init__": "from .factory import value\n",
+            "core/helpers/factory": "def value():\n    from ...ui import gold_area_window as gold\n",
+        })
+        self.assertFalse(result.ok)
+        for part in ("service.py:1", "__init__.py:1", "factory.py:2", "gold_area_window", "second.py:2", "PyQt5"):
+            self.assertIn(part, result.detail)
+
+    def test_runner_scans_package_initializers_and_production_branches_only(self):
+        sources = {
+            "ui/contracts": (
+                "import typing as t\nfrom typing import TYPE_CHECKING as hints\n"
+                "if hints:\n    from PyQt5 import QtGui\n"
+                "if t.TYPE_CHECKING:\n    from . import dock_window\n"
+                "if __name__ == '__main__':\n    from . import preview\n"
+                "else:\n    from . import contract_records\n"
+                "def load():\n    from ..core import helper\n"
+            ),
+            "ui/contract_records": "",
+            "core/helper": "from ..ui.contracts import LayerMeta\n",
+            "ui/preview": "import PyQt5\n",
+        }
+        result = self._runner_sources(**sources)
+        self.assertTrue(result.ok, result.detail)
+        for name, body in (
+            ("ui/__init__", "import PyQt5\n"),
+            ("ui/contract_records", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    pass\nelse:\n    import PyQt5\n"),
+            ("app_runner", "if __name__ == '__main__':\n    import PyQt5\n"),
+        ):
+            with self.subTest(name=name):
+                result = self._runner_sources(**(sources | {name: body}))
+                self.assertFalse(result.ok)
+                self.assertIn("PyQt5", result.detail)
+
     def test_rpc_contracts_sync_passes_on_real_repo(self):
         result = check_rpc_contracts_sync(ROOT)
         self.assertEqual(result.name, "rpc_contracts_sync")

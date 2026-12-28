@@ -1,0 +1,155 @@
+"""发布检查共用的导入解析及 Runner 可达依赖检查，不执行待检查源码。"""
+
+import ast
+from collections import deque
+from importlib.util import resolve_name
+from pathlib import Path
+
+
+RUNNER_UI = frozenset({
+    "contracts", "contract_records", "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
+})
+_ENTRIES = ("xytd_cam.app_runner", "xytd_cam.core.rpc_codec", "xytd_cam.core.rpc_bridge")
+
+
+def import_names(node, package):
+    """返回导入源及候选子模块。from 包 import 名称 还可能只是转出符号。"""
+    if isinstance(node, ast.Import):
+        yield from (item.name for item in node.names)
+    elif isinstance(node, ast.ImportFrom):
+        parent = resolve_name("." * node.level + (node.module or ""), package)
+        yield parent
+        yield from (f"{parent}.{item.name}" for item in node.names)
+
+
+def _production_imports(tree, entry):
+    """仅排除确定的类型提示和被导入模块的独立预览分支，未知条件两边都查。"""
+    typing = set()
+    hints = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            typing.update(item.asname or item.name for item in node.names if item.name == "typing")
+        if isinstance(node, ast.ImportFrom) and node.module == "typing":
+            hints.update(item.asname or item.name for item in node.names if item.name == "TYPE_CHECKING")
+
+    def guard(test):
+        if isinstance(test, ast.Name) and test.id in hints:
+            return False
+        if (isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+                and isinstance(test.value, ast.Name) and test.value.id in typing):
+            return False
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            value = guard(test.operand)
+            return None if value is None else not value
+        if not entry and isinstance(test, ast.Compare) and len(test.ops) == 1:
+            left, right = test.left, test.comparators[0]
+            if isinstance(left, ast.Constant):
+                left, right = right, left
+            if (isinstance(left, ast.Name) and left.id == "__name__" and isinstance(right, ast.Constant)
+                    and right.value == "__main__" and isinstance(test.ops[0], (ast.Eq, ast.NotEq))):
+                return isinstance(test.ops[0], ast.NotEq)
+        return None
+
+    def walk(node):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            yield node
+            return
+        if isinstance(node, ast.If) and (value := guard(node.test)) is not None:
+            children = node.body if value else node.orelse
+        else:
+            children = ast.iter_child_nodes(node)
+        for child in children:
+            yield from walk(child)
+
+    yield from walk(tree)
+
+
+def registered_services(tree):
+    """解析 TOOL_SPECS 中的 ToolSpec，包括按工具别名展开的字典推导式。"""
+    definitions = {}
+    for stmt in tree.body:
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or stmt.value is None:
+            continue
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        definitions.update((target.id, stmt.value) for target in targets if isinstance(target, ast.Name))
+    pending = ["TOOL_SPECS"]
+    while pending:
+        value = definitions.pop(pending.pop(), None)
+        if value is None:
+            continue
+        for node in ast.walk(value):
+            if isinstance(node, ast.Name) and node.id in definitions:
+                pending.append(node.id)
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "ToolSpec"):
+                continue
+            module = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "module"), None)
+            if not isinstance(module, ast.Constant) or not isinstance(module.value, str):
+                raise ValueError(f"TOOL_SPECS:{node.lineno} 服务模块必须是字符串字面量")
+            yield module.value
+
+
+def _targets(node, package, files):
+    names = import_names(node, package)
+    if isinstance(node, ast.Import):
+        yield from names
+        return
+    parent = next(names)
+    if parent in ("xytd_cam", "xytd_cam.ui"):
+        # 保留对 from xytd_cam import ui 及未落盘窗体的直接检查。
+        yield from names
+    else:
+        yield parent
+        yield from (name for name in names if name in files)
+
+
+def runner_import_failures(root: Path):
+    src = root / "src"
+    files = {}
+    for path in (src / "xytd_cam").rglob("*.py"):
+        module = path.parent if path.name == "__init__.py" else path.with_suffix("")
+        files[".".join(module.relative_to(src).parts)] = path
+
+    def parse(path):
+        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path.relative_to(root)))
+
+    roots = list(_ENTRIES)
+    contracts = files.get("xytd_cam.ui.contracts")
+    if contracts:
+        roots.extend(sorted(set(registered_services(parse(contracts)))))
+
+    # 多源广度优先，首次访问即为到该模块的最短导入路径。
+    queue = deque()
+    seen = set()
+    failures = []
+
+    def enqueue(name, path):
+        while name:
+            if name in files and name not in seen:
+                seen.add(name)
+                queue.append((name, path))
+            name = name.rpartition(".")[0]
+
+    for name in roots:
+        if name not in files:
+            failures.append(f"找不到 Runner 入口或已注册服务源码：{name}")
+        if name.startswith("xytd_cam.ui."):
+            failures.append(f"TOOL_SPECS 不能将界面模块注册为服务：{name}")
+        enqueue(name, ())
+    while queue:
+        name, path = queue.popleft()
+        source = files[name]
+        package = name if source.name == "__init__.py" else name.rpartition(".")[0]
+        allowed = {"contracts"} if name in _ENTRIES else RUNNER_UI
+        for node in _production_imports(parse(source), name == "xytd_cam.app_runner"):
+            for target in _targets(node, package, files):
+                if target.partition(".")[0] not in ("xytd_cam", "PyQt5"):
+                    continue
+                edge = f"{source.relative_to(root).as_posix()}:{node.lineno} 导入 {target}"
+                chain = (*path, edge)
+                ui = target == "xytd_cam.ui" or target.startswith("xytd_cam.ui.")
+                if (target.partition(".")[0] == "PyQt5"
+                        or (ui and target.removeprefix("xytd_cam.ui.") not in allowed)):
+                    failures.append(" -> ".join(chain))
+                else:
+                    enqueue(target, chain)
+    return failures
