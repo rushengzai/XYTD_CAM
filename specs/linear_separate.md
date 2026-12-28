@@ -2,7 +2,7 @@
 
 - **工具版本**见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `linear_separate` 登记。
 - **2026-12-28 核验结论**　Win10 x64 单屏合成工单的原生 DFM 产物仍不符合分离要求。开发树已补充回删保护，密集线分离工艺未通过验收。**生产工单继续停用该入口。**
-- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper_dfm.py)和[通用写入保护](mesh_to_copper.md#通用写入保护)
+- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)、[层池与后缀规则](../src/xytd_cam/modules/copper_rules.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper_dfm.py)、前端[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) 和[通用写入保护](mesh_to_copper.md#通用写入保护)
 - **对应单测**见[分离流程](../tests/test_copper_separate.py)、[矩阵与跨页保护](../tests/copper_linear_cases.py)和[产物、选区及回删复核](../tests/test_copper_linear_output.py)。
 
 ## 1. 目标与工艺口径
@@ -19,7 +19,7 @@
 | 参数/约束 | 口径 |
 |---|---|
 | 目标层池 | 板内 `signal` / `mixed` 层（排除 `+++` 与 `xytd_` 临时层），支持多选但严格逐层隔离执行 |
-| `suffix` | 去除首尾空白后为空时使用 `_cu`，最多 10 个字符。禁止空白字符、NUL、`/`、`\`、`,`、`=`、`;`、英文括号和单双引号。后缀及拼接后的输出层名均不得以 `+++` 结尾 |
+| `suffix` | 前端禁止空后缀直接提交（提示后缀不能为空）；后端直调时去除首尾空白后为空则回退 `_cu`，最多 10 个字符。禁止空白字符、NUL、`/`、`\`、`,`、`=`、`;`、英文括号和单双引号。后缀及拼接后的输出层名均不得以 `+++` 结尾 |
 | 冲突预检 | 整批预留 `<layer><suffix>`、`<layer>_<suffix>` 和 `<layer>+++`。忽略大小写检查矩阵占用与批内重名，任一冲突均在运行前停止。第二种名称只用于防止覆盖，实际输出必须与第一种名称精确匹配。 |
 | 检查表参数串 | `((pp_layers=.affected)(pp_suffix=<suffix>)(pp_clean_pinholes=No)(pp_size=76.2)(pp_brk_surface=No))`（`76.2 µm` 对应 `3 mil`） |
 

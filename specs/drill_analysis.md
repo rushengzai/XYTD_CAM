@@ -1,7 +1,7 @@
 # 行为规格卡：钻孔分析检查
 
 - **目标**：作为[钻孔取整](drill_resize.md)的只读检查与定位支撑模块，驱动 Genesis 钻孔分析检查表 `valor_analysis_brd_drill`，显示孔到孔最小距离及来源分类（mm，三位小数），并提供打开目标钻孔层、绘制临时虚拟双端标尺（复用 `line_ruler.py`）与一键清理能力。
-- **依赖边界**：仅依赖零 `shapely`、零 Qt 的公共辅助模块 `core/chklist_utils.py` 与 `modules/line_ruler.py`，严禁跨模块导入 `line_check.py`。
+- **依赖边界**：仅依赖零 `shapely`、零 Qt 的公共辅助模块 `core/chklist_utils.py` 与 `modules/line_ruler.py`，严禁跨模块导入 `line_check.py`。快照解析、分类常量、严重度选择与定位/清标尺已拆至 [drill_spacing.py](../src/xytd_cam/modules/drill_spacing.py)（由 [drill_analysis.py](../src/xytd_cam/modules/drill_analysis.py) 导入复用）。
 
 ## 1. 检查表与分类口径
 
@@ -22,13 +22,13 @@
 
 没有可识别的孔距长度分类、无法识别分类内部名、目标行缺少屏幕名或计数、计数损坏、同一目标分类重复时，均标记「结果不完整」。跳过有疑问的分类，保留其他分类已核实的测量。读取途中发生异常时停止取数，已有读数只作局部参考，未取得有效读数时显示「—」。
 
-1. 快照解析（`parse_spacing_snapshot`）严格校验坐标与距离字段为纯十进制数，拒绝未知单位后缀（如 `mil`/`mm`/`%`）、负数及 `NaN`/`Inf`。
+1. 快照解析（[drill_spacing.py](../src/xytd_cam/modules/drill_spacing.py) 的 `parse_spacing_snapshot`）严格校验坐标与距离字段为纯十进制数，拒绝未知单位后缀（如 `mil`/`mm`/`%`）、负数及 `NaN`/`Inf`。
 2. **不完整结果显式拦截**：单分类测量数超过上限（`MAX_MEASUREMENTS_PER_CATEGORY = 64`）被截断，或任意分类选择、跳转测量、快照导出、快照解析失败时，显式返回 `ok=False, incomplete=True` 并在 `notes` 与 `message` 中标明原因，绝不静默亮绿灯宣称已确认全局最小距离。
 3. **限定清理范围**。仅关闭本轮打开的检查表和已启动的检查结果，按 `stamp` 清理本轮探针。只将 `chklist_run` 前后新增、名称为钻孔层名加 `+++` 或 `xytd+++`、类型为 `misc` 的层列为候选。清理前复核活动工单、Step 和矩阵元数据。保留既有层、其他新增层、同名属性变化或无法确认归属的层。现场名称和类型仍需按[实机清单](release_checklist.md)确认。
 
 ## 3. 界面
 
-2026-12-21 起工作台只显示合并入口，独立分析窗体已下线；2026-12-23 V3.14 入口定名为[钻孔取整](drill_resize.md)（`drill_resize_window.py`），顶部放大展示最小孔距并支持打开目标钻孔层绘制虚拟双端标尺定位及一键/关窗清除，保持双主题联动与零 `QMessageBox`。
+2026-12-21 起工作台只显示合并入口，独立分析窗体已下线（2026-12-23 V3.14 历史定名为[钻孔取整](drill_resize.md)，当前版本见[工具清单](../README.md#工具清单)）。[钻孔取整窗口](../src/xytd_cam/ui/drill_resize_window.py)顶部放大展示最小孔距并支持打开目标钻孔层绘制虚拟双端标尺定位及一键/关窗清除，保持双主题联动与零 `QMessageBox`。
 
 ## 4. 测试要点
 

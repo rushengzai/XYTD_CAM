@@ -22,5 +22,5 @@
 
 ## 验证与交付
 
-- 在仓库根目录运行 `$env:PYTHONPATH="src"; .venv312\Scripts\python.exe -m unittest discover -s tests` 和 `.venv312\Scripts\python.exe scripts/check_release.py`（无 `.venv312` 时可用 `py -3.12`）。发版时加 `--check-dist`，按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
+- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，并运行发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（无 `.venv312` 时可用 `py -3.12`；该检查默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 500 行上限与格式校验）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
 - 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

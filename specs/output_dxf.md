@@ -13,13 +13,13 @@
   - 前缀：`<JOB.upper()>-`。
   - 后缀：
     - 当 `x_scale == 1.0` 且 `y_scale == 1.0`（容差 `1e-9`）：固定 `.dxf`；
-    - 当存在涨缩时，通过 `build_dxf_scale_suffix(x_scale, y_scale)` 生成万分比标识，拼在 `.dxf` 前。例如 `x_scale=1.0, y_scale=1.0002` 得到 ` X+0.0Y+2.0.dxf`。数值取一位小数并消除负零，两轴均舍入为零时省略标识。
+    - 当存在涨缩时，通过 [export_format.py](../src/xytd_cam/modules/export_format.py) 中的 `build_dxf_scale_suffix(x_scale, y_scale)`（含 `is_scale_active`）生成万分比标识，拼在 `.dxf` 前。例如 `x_scale=1.0, y_scale=1.0002` 得到 ` X+0.0Y+2.0.dxf`。数值取一位小数并消除负零，两轴均舍入为零时省略标识。
 
 ---
 
 ## 1. 上下文加载（`load_context`）
 1. 通过[公共导出上下文](../src/xytd_cam/core/genesis_client.py)解析工单与 Step，读取 Step 列表和矩阵层属性，不切换编辑器单位。
-2. 新任务默认不勾选图层，默认开启「轮廓与去重预处理」。矩阵面别为底面或命中[标准底层名称](../src/xytd_cam/ui/base_dialog.py)时预设镜像，允许逐层切换。
+2. 新任务默认不勾选图层，默认开启「轮廓与去重预处理」。矩阵面别为底面或命中[标准底层名称](../src/xytd_cam/ui/layer_controls.py)（`is_bottom_layer`，[base_dialog.py](../src/xytd_cam/ui/base_dialog.py) 保留重导出）时预设镜像，允许逐层切换。
 3. 同料号刷新保留仍有效的勾选与镜像设置。切换料号时清空勾选，按新工单重算镜像。手工修改过的前缀会保留，导出前需复核。
 
 ---
@@ -38,8 +38,8 @@
 6. **轮廓与去重预处理阶段（仅当 `request.outline_preprocess` 为 `True`，全临时层无损执行，绝不修改原层）**：
    - 沿用现有递归 `SR` 相关 Step 遍历（只算一次子板轮廓，避免在 `pnl` 压平后对上百子板重复跑 DFM 与转轮廓），并基于 `core/step_naming.py` 按 `ROLE_EDIT` / `ROLE_PNL` 识别语义角色（兼容 `edit`/`pcs`、`pnl`/`panel` 等别名与变体）：
      - 预处理目标临时层名 `pre_name`：未涨缩时为 `<L>-`，需涨缩时为 `<L>--`；
-     - `ROLE_EDIT`（单片步骤）：`flatten_layer(<L> -> pre_name)` → 作用域外 `clear_layers` → 在 `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr`（`pp_layer=.affected`、`pp_delete=Duplicated`、`area=global`，仅删 `0..508 µm` 严格重复线/弧）→ `valor_dfm_nfpr`（`pp_layer=.affected`、`pp_delete=Duplicate`、`area=global`，仅删重复 PAD）；随后仅对 `should_convert_outline(name, layer_type)` 命中的开窗/阻焊/电磁膜/绿油/锡膏/线路等面层（如 `ct`/`cb`/`ym-1`/`ym-2`/`gts`/`gbs`/`gtp`/`gbp`/`ly1`/`ly2` 及矩阵 `solder_mask`/`solder_paste`/`signal`/`mixed`/`power_ground`，且排除 `gko*`/`outline*`/`rout*`/`mk*`/`drl*`/`f01*`/`gto*`/`gbo*` 与矩阵 `rout`/`drill`/`silk_screen`）追加 `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(..., con_tol=25.4, det_tol=25.4, rad_tol=2.54)`；其余纯线/外形/补强/Mark 层跳过转轮廓与熔合；
-     - `ROLE_PNL`（拼板步骤）：`sel_copy_other(<L> -> pre_name)` → 仅对实际生成的 `pre_name` 在作用域外 `clear_layers` + `isolated_layer_scope(pre_name, work_layer=pre_name)` 内仅执行 `valor_dfm_nflr`（`Duplicated`、`area=global`）→ `valor_dfm_nfpr`（`Duplicate`、`area=global`），不再执行 `sel_design2rout` 与 `sel_cut_data`；
+     - `ROLE_EDIT`（单片步骤）：`flatten_layer(<L> -> pre_name)` → 作用域外 `clear_layers` → 在 `isolated_layer_scope(pre_name, work_layer=pre_name)` 内依次执行 `valor_dfm_nflr`（`chklist_single` 传 `show="yes"`，`pp_layer=.affected`、`pp_delete=Duplicated`、`area=global`，仅删 `0..508 µm` 严格重复线/弧）→ `valor_dfm_nfpr`（`HOLE_DEDUP_PARAMS`：`pp_layer=.affected`、`pp_delete=Duplicate`、`pp_drill=NPTH`、`pp_non_drilled=No`、`area=global`）；随后仅对 `should_convert_outline(name, layer_type)` 命中的开窗/阻焊/电磁膜/绿油/锡膏/线路等面层（如 `ct`/`cb`/`ym-1`/`ym-2`/`gts`/`gbs`/`gtp`/`gbp`/`ly1`/`ly2` 及矩阵 `solder_mask`/`solder_paste`/`signal`/`mixed`/`power_ground`，且排除 `gko*`/`outline*`/`rout*`/`mk*`/`drl*`/`f01*`/`gto*`/`gbo*` 与矩阵 `rout`/`drill`/`silk_screen`）追加 `sel_design2rout(det_tol=25.4, rad_tol=2.54, con_tol=25.4)` → `sel_cut_data(..., con_tol=25.4, det_tol=25.4, rad_tol=2.54)`；其余纯线/外形/补强/Mark 层跳过转轮廓与熔合；
+     - `ROLE_PNL`（拼板步骤）：`sel_copy_other(<L> -> pre_name)` → 仅对实际生成的 `pre_name` 在作用域外 `clear_layers` + `isolated_layer_scope(pre_name, work_layer=pre_name)` 内仅执行 `valor_dfm_nflr`（`Duplicated`、`area=global`）→ `valor_dfm_nfpr`（`HOLE_DEDUP_PARAMS`：`Duplicate`、`pp_drill=NPTH`、`pp_non_drilled=No`、`area=global`），不再执行 `sel_design2rout` 与 `sel_cut_data`；
      - 其余中间 Step（如 `set`）：仅执行 `sel_copy_other(<L> -> pre_name)`；
      - 每张检查表以双外层括号 `((...))` 下发，保持连接时在 `finally` 中尝试 `chklist_close(mode=hide)`。检查表失败即中止，不进入 DXF 输出。
    - 对相关 Step 追溯到可写的根源 Step，按名称去重后预处理各辅助源，再同步从属 Step 并打开目标。仅非从属目标直接执行预处理。导出前核实本次临时输出层在目标 Step 存在。单片工单可不含拼板。

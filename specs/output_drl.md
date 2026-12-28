@@ -9,7 +9,8 @@
   - 其余跨料号日志含 `fr4-f01`、`2s43446a0`、`2s43424a0`、`2s43412a0`、`2s43393a0`、`2s43334a0`
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>_DRILL/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
 - **默认机台名**：`lt_excellon`。
-- **文件名与涨缩**　[输入和预览](../src/xytd_cam/ui/output_drl_window.py)两轴均为五位，步长 0.00001。请求仍用原有浮点字段。[服务](../src/xytd_cam/modules/output_drl.py)统一用 `format_drill_scale` 生成注册文本，第五位是 0 时沿用四位，如 `1.0000`、`1.0003`。下式使用与注册文本相同的数值。超过五位的程序调用按同一格式取值，分拣仍按原请求判断涨缩。
+- **模块分层**：导出主服务位于 [output_drl.py](../src/xytd_cam/modules/output_drl.py)，命名与比例格式拆至 [output_drl_format.py](../src/xytd_cam/modules/output_drl_format.py)，预检与 Step 规划拆至 [output_drl_checks.py](../src/xytd_cam/modules/output_drl_checks.py)，临时层钻字规范与源号重读拆至 [output_drl_temp.py](../src/xytd_cam/modules/output_drl_temp.py)；前端窗体与布局分别位于 [output_drl_window.py](../src/xytd_cam/ui/output_drl_window.py) 和 [output_drl_layout.py](../src/xytd_cam/ui/output_drl_layout.py)（含四档涨缩预设与底栏「钻带复核」入口 `btn_review`）。
+- **文件名与涨缩**　[输入和预览](../src/xytd_cam/ui/output_drl_window.py)两轴均为五位小数（微调范围 `0.9~1.1`，步长 `0.00001`，右卡提供 `1.0000` / `X+1 Y+3` / `X+1 Y+4` / `X+2 Y+5` 四档预设）。请求仍用原有浮点字段。[格式化模块](../src/xytd_cam/modules/output_drl_format.py)统一用 `format_drill_scale` 生成注册文本，第五位是 0 时沿用四位，如 `1.0000`、`1.0003`。下式使用与注册文本相同的数值。超过五位的程序调用按同一格式取值，分拣仍按原请求判断涨缩。
   - `x_ppm = round((x_scale - 1.0) * 10000.0, 1)`、`y_ppm = round((y_scale - 1.0) * 10000.0, 1)`
   - 无涨缩（`abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6`）：`f"{job.upper()} {layer.upper()}_.DRL"`（如 `2S43456A0 F01_.DRL`）
   - 带涨缩：`f"{job.upper()} {layer.upper()} X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"`（如 `2S43456A0 F01 X+1.0Y+3.0.DRL`）
@@ -22,7 +23,7 @@
 1. 通过 `client.resolve_context()` 解析显式参数、环境或当前活动 `(job, step)`。
 2. 查询 `STEPS_LIST` 与 `matrix`（构造全部 `LayerMeta`），不切换编辑器单位。
 3. 普通入口返回 `OutputDrlContext(job, step, steps, layers, default_output_dir, default_machine="lt_excellon")`。隔离站服务由启动端单独指定部署清单，默认机台随之改为专名，执行前仍须核验清单。
-4. [工作台窗口](../src/xytd_cam/ui/output_drl_window.py)只显示钻孔层，初始不选层。刷新识别到新料号时清空勾选，同一料号保留仍有效的勾选。跟随当前编辑页时，刷新会从 `edit` 跟到 `pnl`。同料号明确手选的有效 Step 保留，实际导出前仍需核对。导出按请求中的工单、Step 和所选层执行，清孔不可撤销，不再打开独立删除重孔窗口二次确认。切换工单后先刷新并核对目标、机台、涨缩、镜像、角度和输出目录。
+4. [工作台窗口](../src/xytd_cam/ui/output_drl_window.py)通过虚拟化选层列表（`populate_virtual`）只显示钻孔层，初始不选层，底栏提供「钻带复核」按钮。刷新识别到新料号时清空勾选，同一料号保留仍有效的勾选。跟随当前编辑页时，刷新会从 `edit` 跟到 `pnl`。同料号明确手选的有效 Step 保留，实际导出前仍需核对。导出按请求中的工单、Step 和所选层执行，清孔不可撤销，不再打开独立删除重孔窗口二次确认。切换工单后先刷新并核对目标、机台、涨缩、镜像、角度和输出目录。
 5. 工作台原生代理按[当前页绑定规则](../docs/context/MAP.md#调用链)核对独立回显、加载结果及本次请求。导出前须保持同一会话和料号，导出 Step 必须在该窗口读回的清单内。允许同料号手选，当前页须为加载页或已选页。刷新失败时旧矩阵不能授权再次清孔。 失败回执含清孔已尝试、状态未知、失页或收尾异常时，按钮及快捷键均锁定。先核对现场或复核本批，再刷新。只读预检失败可改选后重试。
 
 ---

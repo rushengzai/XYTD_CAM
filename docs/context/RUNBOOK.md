@@ -17,7 +17,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **10 项**检查：8 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **12 项**。纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 8 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
 2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
 
@@ -47,9 +47,28 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 4. 按源码、测试及确认的工艺定点修订说明。检查失败处理、受影响的实机清单和风险。迁移时对照原文核实表格、示例、链接目标和验收范围。仅重构、测试或注释变化可用 `--reason "仅调整测试夹具，入口和工艺不变"` 输出人工说明，交付时保留判断依据。该参数不写记录、不豁免错误。文档改过仍须人工核实语义。脚本不改历史测试数、验收勾选或发布结论。
 5. 运行 `git diff --check`、`git status --short`，另查新增文件与已暂存内容。最后执行上节全量测试和默认发布检查。
 
-**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py` 和 `--skip-tests` 均只读执行 `version_sync` 和 `readme_links`，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
+**默认门禁**　`.venv312\Scripts\python.exe scripts/check_release.py`（以及 `--skip-tests` / `--skip-ui`）均只读执行 `version_sync` 和 `readme_links` 等 8 项静态检查，无需 Git 差异。前者按 ID 逐项核验登记及两种组件产物名。后者扫描 README、AGENTS、PROJECT_INDEX、design 及 `docs/context/`（含历史）、`specs/` 下的 Markdown，按引用文件所在位置查本地路径和 Markdown 标题锚点。使用常规行内链接和井号标题，重复标题依次加 `-1`、`-2`。不访问外部网址。影响分析和人工复核由开发助手另行执行。
 
 **退出码**　0 表示静态检查通过或指定写入完成，人工待核实项不影响退出码。1 表示检查失败、预览发现待同步字段或写入失败，按文件、行号或 ID 处理。2 表示命令行参数错误。回归用例见[发布检查测试](../../tests/test_check_release.py)与[影响分析测试](../../tests/test_doc_impact.py)。
+
+## 工程巡检、离线分诊与 VM 验收 CLI
+
+2026-12-28 起新增 4 个独立只读/规划命令行入口（默认不修改业务源码与工单原件）：
+
+```powershell
+# 1. 全窗 UI 布局、对比度矩阵与硬编码 Token 离屏巡检（已接入 check_release.py）
+.venv312\Scripts\python.exe scripts/check_ui_layout.py --themes light,dark --viewports 1600x900,960x520 --tools all --strict-tokens
+
+# 2. 故障诊断包只读离线分诊与回归测试骨架生成
+.venv312\Scripts\python.exe scripts/triage_diag.py --input <诊断包.zip或解压目录> --out-md build/triage.md --emit-repro tests/test_repro_tmp.py
+
+# 3. 同事分支开发包离线静态体检（安全红线、行限、契约、与主干差异）
+.venv312\Scripts\python.exe scripts/audit_branch_pack.py --source <开发包.zip或目录> --out-md build/branch_audit.md --report-only
+
+# 4. Hyper-V 隔离验收环境预检、只读 ISO 9660 打包（底层 iso_builder.py）、批跑计划与回执核验
+.venv312\Scripts\python.exe scripts/vm_verify_runner.py --doctor
+.venv312\Scripts\python.exe scripts/vm_verify_runner.py --pack-media --out-dir build/vm_media --build-iso
+```
 
 ## 离线预览
 
@@ -89,9 +108,10 @@ $env:PYTHONPATH = "src"
 - 构建正式套件时依次执行两项自检。常规 `--self-check` 检查服务入口和 RPC 编解码。`--check-geometry` 使用线检模块构造两个焊盘，验证 NumPy、Shapely 和 GEOS 的并集面积与空间索引结果。成功各输出一行 `OK`，失败检查标准错误。普通 RPC 保留延迟加载。见[几何自检](../../tests/test_runner_geometry.py)。
 - 安装后仍须核实实际入口和执行器。分发前遵循[实机冒烟清单](../../specs/release_checklist.md)，在固定样本副本上验证受影响项与核心流程，分别记录安装、实机结果和发布授权。
 
-只需单个目标时，按需选择 [打包脚本](../../scripts/build_installer.py) 的参数。
+只需单个目标时，按需选择 [打包脚本](../../scripts/build_installer.py) 的参数（可选 `all`、`suite`、`dock`、`runner`、`recorder`）。
 
 ```powershell
+.venv312\Scripts\python.exe scripts/build_installer.py --target suite
 .venv312\Scripts\python.exe scripts/build_installer.py --target recorder
 .venv312\Scripts\python.exe scripts/build_installer.py --target runner
 .venv312\Scripts\python.exe scripts/build_installer.py --target dock
@@ -163,9 +183,11 @@ from xytd_cam.ui.liquid_theme import LiquidRevealConfig, LiquidThemeController
 controller = LiquidThemeController(
     host=my_window,
     initial_theme="light",
-    config=LiquidRevealConfig(duration_ms=1150),
+    config=LiquidRevealConfig(duration_ms=820),
     apply_theme_fn=lambda mode: apply_my_stylesheet(mode),
     on_theme_change=lambda mode: save_my_theme(mode),
 )
 theme_btn.clicked.connect(lambda: controller.toggle(origin_widget=theme_btn))
 ```
+
+注：默认时长与 `tokens.MOTION.expressive`（`820ms`）对齐；完整工作台场景支持传入 `ThemeSpec` 档位 2 换肤规格，并在系统减动效或应用内 `performance_mode` 开启时自动跳过液体动画直达目标态。

@@ -27,7 +27,7 @@
 | 保留字段 | `shape`、`type`、`type2`、`min_tol`、`max_tol`、`bit`、`user_des`、`finish_size`、`slot_len` |
 | 层写入 | `tools_tab_reset` → 逐刀 `tools_tab_add(num=原始刀号)` → `tools_set(layer, thickness=0, slots=yes, user_params="")` |
 
-`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），刀具表 info 回显为 `plated` 一类。映射表见 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `_TYPE_PARAM`，未知取值时停止写入。
+`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），刀具表 info 回显为 `plated` 一类。镀别映射真源已集中至 [drl_types.py](../src/xytd_cam/core/drl_types.py) 的 `TOOLS_TAB_TYPE_PARAM`（[drill_table.py](../src/xytd_cam/modules/drill_table.py) 保留 `_TYPE_PARAM` 别名），未知取值时停止写入；规划与复核纯规则见 [slot_add_one_plan.py](../src/xytd_cam/modules/slot_add_one_plan.py) 与 [drill_tool_rules.py](../src/xytd_cam/modules/drill_tool_rules.py)。
 
 ---
 
@@ -67,8 +67,8 @@
 
 - 头部：标题「槽刀 +2μm」+ `JOB` 徽章 + `STEP` 下拉 + 刷新。
 - 左卡「钻孔层」：逐层复选框行（层名 + `槽孔 N` / `无槽孔刀` 徽标 + `N 把刀`），支持「只选槽孔层」「清空」。
-- 右卡「刀具预览」逐行显示 `#刀号 shape finish/drill µm`。按最长实际刀号对齐，窄栏自动换行。槽孔刀显示 `→ 502 µm` 改动值，圆孔刀不显示箭头。
-- 底部：`执行槽刀 +2μm` / `关闭`（`Ctrl+Enter` 执行、`Esc` 关闭）；忙时全置灰。
+- 右卡「刀具预览」顶部提供「仅看槽刀」切换按钮，下方带四列表头（`刀号 / 类型 / 尺寸 (finish / drill) / 改后`），按最长实际刀号对齐并支持窄栏换行：槽孔刀显示 `finish / drill` 与 `→ <改后> µm`（无改动槽刀显示「无改动」徽标），圆孔刀仅显示 `drill <size> µm`（不显示 `finish` 与箭头）。
+- 底部：`执行槽刀 +2μm` / `关闭`（`Ctrl+Enter` 执行、`Esc` 关闭）；忙时全置灰。首次点击「执行槽刀 +2μm」先展开内联二次确认条（`InlineConfirmBar`，提示不可撤销）并将主按钮切换为「确认写入」，再次点击才正式写入；取消、改选或刷新时自动收起确认条。
 - 读取失败的层标记为「读取失败」。两次复核通过后刷新预览、显示完成结果。首层 `tools_set` 回执丢失时，已确认层清单也可能为空。为避免重复加量，执行请求失败后锁定按钮和快捷键，包括预检失败的情况。先核对 Genesis 刀具表，再刷新。读取失败仍保持锁定，成功重读后核对新预览及勾选层。
 - 在[应用日志](../src/xytd_cam/core/logging_utils.py) `xytd_cam_YYYYMMDD.log` 中搜索「槽孔+2」，按工单、Step、层、刀序查看写后及刷新复核记录。保留故障时间、提示框和同层 Drill Size 截图，分别核实写入后、刷新后及随后操作后的值。
 

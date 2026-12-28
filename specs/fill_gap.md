@@ -1,6 +1,6 @@
-# 填充网络间隙（铜皮工具 · `fill_gap` · V1.0）
+# 填充网络间隙（铜皮工具 · `fill_gap`）
 
-> 实现位置：[copper_dfm.py](../src/xytd_cam/modules/copper_dfm.py) · 公共校验：[copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 单测：[test_copper_dfm.py](../tests/test_copper_dfm.py)
+> 版本见 [tokens.py](../src/xytd_cam/ui/tokens.py) 与[工具清单](../README.md#工具清单) · 实现：[copper_dfm.py](../src/xytd_cam/modules/copper_dfm.py) · 规则与公共校验：[copper_rules.py](../src/xytd_cam/modules/copper_rules.py) / [copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) / [contract_records.py](../src/xytd_cam/ui/contract_records.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) · 单测：[test_copper_dfm.py](../tests/test_copper_dfm.py)
 
 ## 1. 目标与适用范围
 
@@ -11,9 +11,9 @@
 
 所有数值参数单位为 **µm**（调用方在进入 DFM 前通过公制单位上下文确保当前单位为 `mm`），统一由 `parse_positive_number` 校验（仅接受正十进制数，拒绝 `0`、负数、`NaN`/`Inf`、科学计数法及非法分隔符）：
 
-| 参数 | 请求字段 | 默认值 | 上限 | 映射 DFM 键 |
-| --- | --- | --- | --- | --- |
-| 间隙阈值 | `gap_size` | `100` µm | `5080.0` µm（200 mil） | `pp_size` |
+| 界面标签 | 请求字段 | 默认值 | 上限 | 映射 DFM 键 | 前端约束与预设 |
+| --- | --- | --- | --- | --- | --- |
+| 网络间隙 (µm) | `gap_size` | `100` µm | `5080.0` µm（200 mil） | `pp_size` | 下限 `1.0 µm` 且禁空，快捷预设 `50 / 100 / 150 / 200` |
 
 固定工艺参数（结构化拼装外层双括号参数串）：
 
@@ -32,8 +32,8 @@
 | 3 | `clear_layers` | 清空显示层与工作层，保持 DFM 执行视图干净 |
 | 4 | `chklist_single,show=no,action=valor_dfm_clean_holes` | 静默打开检查表并置 `opened=True` |
 | 5 | `chklist_cupd,params=((...)),mode=regular,nact=1,chklist=valor_dfm_clean_holes` | 更新参数组；**必须带外层双括号**（参见 [删除重孔 58010 实机记录](delete_dup_hole.md#4-安全与收尾)） |
-| 6 | `require_copper_targets`、`ensure_layers_absent`、`verify_write_scope` | 配置后再核对目标层资格和备份层占用，确认工单、Step 与实际影响层符合预期 |
-| 7 | `chklist_run,area=profile,nact=1,chklist=valor_dfm_clean_holes` | 置 `attempted=True` 后按板外形 `profile` 执行填充 |
+| 6 | `require_copper_targets`、`ensure_layers_absent`、`verify_write_scope`、`require_fresh_matrix` | 配置后再核对目标层资格、备份层占用，确认工单、Step 与实际影响层并校验实时矩阵一致 |
+| 7 | `chklist_run,area=profile,nact=1,chklist=valor_dfm_clean_holes` → `list_layers(fresh=True)` | 置 `attempted=True` 后按板外形 `profile` 执行填充；返回后立即读取运行后矩阵快照 `after_run` 锁定本次新增 `+++` 备份层 |
 | 8 | `chklist_close,mode=hide,chklist=valor_dfm_clean_holes` | 退出图层隔离并尝试恢复编辑器后，关闭已打开的检查表 |
 | 9 | `delete_layer,layer=<层名>+++` | 仅在本批已尝试运行时核实并清理备份层，删除后回读矩阵 |
 

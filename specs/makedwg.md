@@ -1,8 +1,8 @@
 # 行为规格卡：生成单体图（MakeDwg）
 
-2026-12-22 核对[单体图服务](../src/xytd_cam/modules/makedwg.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-维护入口见[分类和排版](../src/xytd_cam/core/makedwg_layout.py)、[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)及[图框与 DXF 校验](../src/xytd_cam/core/makedwg_frame.py)。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
+维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg_drawing.py)、[分组与受保护层](../src/xytd_cam/core/makedwg_groups.py)、[分类和排版](../src/xytd_cam/core/makedwg_layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)、[图框与 DXF 校验](../src/xytd_cam/core/makedwg_frame.py)（实体解析与校验拆至 [frame_entities.py](../src/xytd_cam/core/frame_entities.py)、[frame_inspection.py](../src/xytd_cam/core/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[makedwg_unit_editor.py](../src/xytd_cam/ui/makedwg_unit_editor.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
@@ -12,7 +12,7 @@
 1. 工作台首次打开和刷新时按[当前页绑定规则](../docs/context/MAP.md#调用链)核对会话、料号和 Step。顶栏可手选同一料号的其他 Step，[窗口](../src/xytd_cam/ui/makedwg_progress.py)在本地记录选择。预览、生成和导出均核对本窗所选 Step。刷新失败后须重新加载成功才能继续。
 2. 常规加载时，Runner 解析的 `(JOB, STEP)`、脚本内实时读取的编辑页和 Gateway 独立读取的编辑页一致后，才执行 `COM delete_unused_sym,job=<JOB>`。恢复进度时忽略环境变量和历史日志，核对当前编辑页，跳过清理。2026-12-28 [离线回归](../tests/drawing_preview_cases.py)覆盖脚本两次读取均指向同一旧页、独立核对结果不符时不清理。
 3. 通过 `DO_INFO -t matrix -e <JOB>/matrix -d ROW` 获取有效层。预览与生成复核名称、上下文、类型和面的矩阵列长度及重名，选中层类型为空时停止。无方向层允许空的面属性。生成必须有 `gko`。同一料号、Step 的既有画布可在原始外形层缺失时继续导出。
-4. **前端选层列表**按 Genesis Matrix 原始行序展示。新任务默认 0 选中。主窗口提供「外形来源」切换（`PROFILE` / `GKO`，默认 `PROFILE`，不跨任务持久化记忆，贴片图保持现状不变）。[恢复进度](../README.md#误关页面后继续)时仅勾选仍存在的图层，同时恢复外形来源、排版、底层镜像、图框配置、导出目录及自动分拣开关。只有本次工作台生成成功且目标层仍在时才进入导出阶段。选层、外形来源、几何排版、有效面别、成员或顺序改变后须重新生成，重新生成失败后须再次生成成功才能导出。
+4. **前端选层列表**按 Genesis Matrix 原始行序展示，提供搜索框与「线路 / 板层 / 清空」快捷选层。新任务默认 0 选中。主窗口提供「外形来源」切换（`PROFILE` / `GKO`，默认 `PROFILE`，不跨任务持久化记忆，贴片图保持现状不变）。[恢复进度](../README.md#误关页面后继续)时仅勾选仍存在的图层，同时恢复外形来源、排版、底层镜像、图框配置、导出目录及自动分拣开关。只有本次工作台生成成功且目标层仍在时才进入导出阶段。选层、外形来源、几何排版、有效面别、成员或顺序改变后须重新生成，重新生成失败后须再次生成成功才能导出。
 5. **旧接口分组和标准别名**。未传规则的旧调用保留以下十组逻辑。工作台单体图采用下方[图层规则设置](#图层规则设置)，贴片图继续使用[固定分组](makedwg_smt.md)。
    1. **线路层**（`signal`）：顶层（`gtl`/`t`/`top`/`l1`/`g1`/`comp`/`component`）→ 内层（`l2..`、`g2..`、纯数字 `2..99`、`in*`/`inner*`/`mid*`/`sig*` 按数字递增，`vcc`/`gnd`/`pwr`/`plane` 排后）→ 底层（`gbl`/`b`/`bot`/`bottom`/`sold`/`solder`）。
    2. **阻焊（覆盖膜）**（`solder_mask_cover`）：`ct`（顶）→ `cb`（底）。

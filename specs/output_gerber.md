@@ -10,13 +10,13 @@
   - 含涨缩系数实测：`x_scale=0.9998, y_scale=0.9995`（4 位小数，常见于 `gto` 丝印等层）
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
 - **默认文件前缀规范**：按命名配置识别为拼板角色时默认 `<JOB.upper()>-`，包含别名和拼板变体。其余 Step 默认空前缀。手动修改前缀后，同料号切换 Step 会保留该前缀。默认基础后缀 `.gbr`。
-- **常用涨缩一键按钮（V2.0 新增）**：现场高频涨缩系数 `x=0.9998, y=0.9995`（见上方日志实测）。右侧「命名与涨缩设置」区在「固定到已选层」与「重置 1.0」之间新增「常用 0.9998/0.9995」按钮，点击后：
+- **常用涨缩一键按钮（V2.0 新增）**：现场高频涨缩系数 `x=0.9998, y=0.9995`（见上方日志实测）。右侧「命名与涨缩设置」区采用两行呼吸排布——第一行并排「常用 0.9998/0.9995」与「重置 1.0」，第二行放「锁定当前涨缩到已选层」。点击「常用 0.9998/0.9995」后：
   - 填入全局 `x_scale_spin`/`y_scale_spin`（连续设值屏蔽中间态信号，只刷新一次后缀预览）；
   - 与「重置 1.0」对称，同步应用到已勾选层（无勾选则应用到已有自定义涨缩层），这些层标记为自定义涨缩并各自带 ` X-2.0Y-5.0` 后缀；
-  - **不改默认值**：spin 默认仍为 `1.0`，需手工点击按钮才应用，可与「重置 1.0」来回切换。常量 `COMMON_SCALE_X/COMMON_SCALE_Y/COMMON_SCALE_LABEL` 定义在 `ui/output_gerber_window.py`。
+  - **不改默认值**：spin 默认仍为 `1.0`，需手工点击按钮才应用，可与「重置 1.0」来回切换。常量 `COMMON_SCALE_X/COMMON_SCALE_Y/COMMON_SCALE_LABEL` 定义在 [output_gerber_layout.py](../src/xytd_cam/ui/output_gerber_layout.py)。
   - 2026-12-21 [窗口回归测试](../tests/test_ui_ux_batch3_outputs.py)覆盖「常用」「重置 1.0」及手动修改 X/Y。标题行预留后缀预览高度，预览显隐时下方输入框、按钮和网络检测区保持原位。
-- **涨缩后缀命名规范（V1.1 新增，与 `OutputDxf V1.2` 单源一致）**：
-  - 复用 `xytd_cam.modules.output_dxf` 的 `is_scale_active` 与 `build_dxf_scale_suffix`，提供公共纯函数 `build_gerber_output_suffix(x_scale, y_scale, base_suffix=".gbr") -> str`（并重导出 `is_scale_active` 供前端统一调用）：
+- **涨缩后缀命名规范（V1.1 新增，与 `OutputDxf` 单源一致）**：
+  - 公共纯函数 `is_scale_active`、`build_dxf_scale_suffix` 与 `build_gerber_output_suffix(x_scale, y_scale, base_suffix=".gbr") -> str` 均已收口至 [export_format.py](../src/xytd_cam/modules/export_format.py)（供前后端统一调用）：
     - 基础后缀归一化：`base = base_suffix.strip() or ".gbr"`；
     - 1:1（`abs(x_scale - 1.0) <= 1e-9 and abs(y_scale - 1.0) <= 1e-9` 或万分比四舍五入均为 0）：返回 `base`（如 `.gbr`、`.art`）；
     - 非 1:1：按万分比 1 位小数（带正负号、消除 `-0.0`）拼接至基础后缀之前：`f" X{x_ppm:+.1f}Y{y_ppm:+.1f}{base}"`（例如 `x=1.0, y=1.0002` → ` X+0.0Y+2.0.gbr`；`x=0.9998, y=0.9995, base=".art"` → ` X-2.0Y-5.0.art`）。

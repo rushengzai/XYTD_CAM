@@ -7,9 +7,9 @@
 
 ## 1. 设计原则
 - **温润护眼 × 精密清晰**：以极浅植物暖雾白画布衬托纯白浮层卡片，主色取契合 PCB 阻焊工艺的**沉稳松林绿**，辅以**温润铜棕**与**静谧天青**，紧贴纯黑 Genesis 2000 画布长时间作业不刺眼。
-- **精密分层、去厚重噪点**：外层卡片（`card` / `dockGroup`）、内嵌区块（`ruleBox`）采用 `1px` 极微结构边（`card_border` / `rule_border`）与清晰色阶差划分层级；按钮与键帽去除厚重底厚，改用利落 `1px` 边框与干脆按压反馈，把更多空间留给工程数据与画布。
+- **精密分层、去厚重噪点**：外层卡片（`card` / `dockGroup`）采用 `1px` 极微结构边（`card_border`）定界，内嵌区块（`ruleBox`）采用无硬边框的 `bg_subtle` 柔底色阶差划分层级；按钮与键帽去除厚重底厚，改用利落 `1px` 边框与干脆按压反馈，把更多空间留给工程数据与画布。
 - **可控自定义换肤（档位 2）**：通过 [theme_palette.py](src/xytd_cam/ui/theme_palette.py) 与 [theme_dialog.py](src/xytd_cam/ui/theme_dialog.py) 支持 **5 套内置工程预设**（松林绿 / 精密钛蓝 / 铜箔琥珀 / 石墨紫晶 / 工业极灰）+ **任意主色 Hex/取色器** + **4 种画布氛围**（主色微染 / 中性纯灰 / 暖纸护眼 / 极暗深黑）。派生引擎强制校验 `brand_fg`、按钮文字及三级中性文字（`text_primary` / `text_secondary` / `text_muted` 在 `bg_surface`、`bg_canvas` 与 `bg_subtle` 上）全部满足 WCAG AA 对比度（≥ 4.5:1），并锁定短路危险红、告警琥珀、成功绿与层属性徽章语义色不偏移。
-- **悬停稳、点击有反馈**　侧栏工具项、列表行与常规按钮悬停时保持原位，仅改变色阶和左侧指示条长度。分段选择的滑块平滑减速，侧栏分组平滑折叠。按键下沉回弹、`AnimatedSwitch` 球体微拉伸、`LayerSelectRow` 复选框轻弹与对勾渐绘、`StatusBanner` 轻弹展开保留原有动效。
+- **悬停稳、点击有反馈**　侧栏工具项、列表行与常规按钮悬停时保持原位，仅改变色阶和左侧指示条长度。分段选择的滑块平滑减速，侧栏分组平滑折叠。按键下沉回弹、`AnimatedSwitch` 球体微拉伸、`LayerSelectRow` 复选框轻弹与对勾渐绘、`StatusBanner` 由顶至底平滑展开（`OutCubic`）保留原有动效。
 - **高有效信息密度**：去除营销标语与冗余说明；核心页面仅保留标题、关键上下文键值对（`JOB`/`STEP`）、交互主控件与明确主次操作按钮。
 
 ---
@@ -25,10 +25,11 @@
 | `bg_subtle` | `#E9EFE6` | 苔雾浅底：次级区、胶囊槽、非激活按钮与无框规则区底 |
 | `bg_hover` | `#ECF4EA` | 松雾悬停背景 |
 | `bg_selected` | `#E1EFE5` | 松林浅绿选中态背景 |
-| `border` | `#D6DFD3` | 卡片、输入框默认 1px 暖石细边框 |
+| `border` / `card_border` | `#D6DFD3` | 卡片（`card` / `dockGroup`）、输入框默认 1px 暖石细边框 |
 | `border_strong` | `#BAC8B6` | 悬停边框、卡片底部轻浮层边、分割线 |
 | `border_brand` | `#8EC0A3` | 松绿激活态、选中卡片边框 |
-| `brand_primary` | `#1F6E43` | 鑫盈通达松林绿主按钮、焦点框、高亮文字 |
+| `brand_primary` / `brand_on_primary` | `#1F6E43` / `#FFFFFF` | 鑫盈通达松林绿实心主按钮及按钮文字（自定义极亮主色自动切 `#0F1713`） |
+| `brand_fg` | `#1A633B` | 高对比主色高亮文字、分段激活文案与关键指标数字 |
 | `brand_hover` | `#175835` | 主按钮悬停 |
 | `brand_pressed` | `#114227` | 主按钮按下 |
 | `brand_disabled` | `#9BBFA9` | 主按钮禁用态 |
@@ -42,6 +43,7 @@
 | `status_warn_bg` / `fg` / `border` | `#FBF0DE` / `#9A5518` / `#E7C493` | `solder_mask` 阻焊 / 阻焊油墨温润铜琥珀徽章 |
 | `status_purple_bg` / `fg` / `border` | `#F1EAF8` / `#6B3FA0` / `#D2BBE8` | `bottom` 背面镜像柔和紫徽章 |
 | `status_danger_bg` / `fg` / `border` | `#FDECEC` / `#B42318` / `#F2B8B5` | 异常报错、离线警告 |
+| `tooltip_bg` / `tooltip_fg` / `tooltip_border` | `#1C2922` / `#FFFFFF` / `#1C2922` | 浅色模式浮层提示框（按 `theme_palette.py` 实际派生值） |
 
 #### 暗夜松林深色主题（`DARK_COLORS`，通过 `COLORS` 动态代理无缝切换）
 | Token | 色值 | 语义与用途 |
@@ -51,7 +53,7 @@
 | `border` / `border_strong` / `border_brand` | `#27372E` / `#3B5245` / `#3A8259` | 深色层次细边与激活边框 |
 | `brand_primary` / `brand_fg` / `brand_accent` | `#258550` / `#58DA93` / `#45C982` | 实心主按钮、高对比翠绿文字徽章与在线指示点 |
 | `text_primary` / `text_secondary` / `text_muted` | `#E8F0EB` / `#B0C6BA` / `#849C8F` | 柔和暖白主文（`14.53:1`）、次级与必读工程坐标（`9.34:1`）、低优弱字（卡片 `5.73:1`、`bg_subtle` `5.00:1`） |
-| `tooltip_bg` / `tooltip_fg` / `tooltip_border` | `#1E2B24` / `#E8F0EB` / `#3B5245` | 深色浮层提示框 |
+| `tooltip_bg` / `tooltip_fg` / `tooltip_border` | `#212E27` / `#E9EEEC` / `#3E5448` | 深色浮层提示框（按 `theme_palette.py` 实际派生值） |
 
 ### 2.2 圆角（方案 B 精密等距内缩体系）
 | 层级 | Token | 值 | 说明 |
@@ -59,7 +61,7 @@
 | 外层卡片容器 | `RADII.card` | `10px` | 顶栏、分组面板、左右主卡片 |
 | 内嵌控件 | `RADII.control` | `6px` | 按钮、输入框、规则框、列表容器（`10 - 4 = 6`） |
 | 徽章、列表行与状态标签 | `RADII.badge` | `4px` | 层属性标签、列表内部勾选行、版本角标、`JOB` 标签、快捷键标牌（`kbd`） |
-| 胶囊与圆点 | `RADII.pill` | `999px` | 滑块开关、筛选胶囊、状态点 |
+| 胶囊与圆点 | `RADII.pill` | `999px` | 滑块开关、筛选胶囊、状态点；Qt 5 对超出半高的 `border-radius` 会退化为直角，实际样式与自绘统一按 `min(RADII.pill, height // 2)` 钳制 |
 
 ### 2.3 间距（4px 基准，嵌套相邻间距一致）
 | Token | 值 | 用途 |
@@ -76,7 +78,7 @@
   - 卡片标题 / 分组名：`13px` Bold
   - 正文 / 按钮 / 输入框：`13px` Regular（主按钮 Bold）
   - 徽章 / 状态栏 / 辅助计数：`12px` Regular
-- **工程标识（层名、料号、数值、后缀）**：`Consolas` `13px`（等宽对齐，列表不抖动）
+- **工程标识（层名、料号、数值、后缀）**：`Consolas` `13px`（等宽对齐，列表不抖动）；大号 KPI 指标（`role="metricHero"`）使用 `Consolas` `26px` Bold
 - **多屏/高分屏自适应**：全局启用 `Qt.HighDpiScaleFactorRoundingPolicy.PassThrough` 精确承接 Windows 100% / 125% / 150% / 175% / 200% 缩放，并按屏幕可用宽高自动钳位窗体尺寸。
 
 ### 2.5 动效体系（`MOTION`，全局单一真源：`src/xytd_cam/ui/tokens.py`）
@@ -85,35 +87,36 @@
 | `MOTION.micro` | `100ms` | 自绘悬停色阶、按压拉伸与轻触反馈 |
 | `MOTION.fast` | `135ms` | 退出/收起、侧栏竖条伸展、滚轮阻尼基准 |
 | `MOTION.normal` | `180ms` | 滑块开关、分段键帽、复选框渐绘、横幅展开与画布方向切换 |
-| `MOTION.panel` | `220ms` | 侧栏分组抽屉展开、拖拽松手边缘磁吸 |
+| `MOTION.panel` | `220ms` | 侧栏分组抽屉展开（底栏状态点单次上线脉冲固定 `520ms`，见 [dock_controls.py](src/xytd_cam/ui/dock_controls.py)） |
 | `MOTION.expressive` | `820ms` | 招牌液体主题揭示动效 |
 | `MOTION.press_scale` / `pop_scale` | `0.96` / `1.06` | 复选框按下微缩与克制阻尼微弹峰值 |
 
-- **全局减动效守则**：所有交互动画统一通过 `motion_duration()` / `is_reduced_motion_enabled()` 响应 Windows「关闭不必要的客户端动画」设置，减动效开启时直达目标态且跳过 `shake_widget` 水平晃动，保留完整静态视觉反馈。
+- **全局减动效与低配精简动效守则**：所有交互动画统一通过 [window_effects.py](src/xytd_cam/ui/window_effects.py) 中的 `motion_duration()` / `is_reduced_motion_enabled()` 响应 Windows「关闭不必要的客户端动画」设置，以及主题对话框（[theme_dialog.py](src/xytd_cam/ui/theme_dialog.py)）中持久化保存的「低配精简动效模式」（`performance_mode`）。开启任一项后跳过液体换肤、分组抽屉动画、平滑滚轮与 `shake_widget` 水平晃动，直达目标态并保留完整静态视觉反馈。
 
 ---
 
 ## 3. 核心交互组件与窗口规范
 1. **强制前台唤醒与置顶约定**：
-   - 所有子功能弹窗与独立工具统一调用 `bring_to_front(widget)` 前台唤醒并自动同步 Windows 10/11 沉浸深/浅标题栏（`apply_win10_window_chrome`）；
+   - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
    - **工作台主窗口（`XYTD_Dock`）与悬浮球均默认始终置顶**；工作台顶栏与所有业务模块弹窗（`BaseToolDialog`）、需求采集器（`RecorderWindow`）均不放置冗余的「置顶」图钉按钮。
-2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/icon_paint.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
+2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/icon_paint.py)、[虚拟化选层](src/xytd_cam/ui/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
    - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
-   - `LayerSelectRow` 与 `DrillLayerCheckBox`：共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
+   - `LayerSelectCard` / `LayerSelectRow` 与 `DrillLayerCheckBox`：`LayerSelectCard` 默认通过 [layer_virtual_list.py](src/xytd_cam/ui/layer_virtual_list.py)（`QListView` + `QAbstractListModel` + `QStyledItemDelegate`）承接大层表零卡顿虚拟化渲染与搜索过滤；传统行组件共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
    - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
    - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块按跨越距离自适应时长（单格约 `150ms`、跨多格封顶 `195ms`、折返按剩余距离缩时）减速滑行，文字高亮随滑块同步过渡，到位不回弹，首次渲染无入场动画。
-   - **平滑收展与状态横幅**：`CollapsibleReveal`（双层原生裁剪展开 `180ms OutCubic` + 瞬隐内层快照收起 `135ms OutCubic`）统一承接结果条（`result_card`）、侧栏反馈条与线宽线距原始报告折叠区；`InlineConfirmBar` 平滑撑开；`StatusBanner` 以 `OutCubic` 由顶至底自绘展开并兼容定高布局；滚动容器统一使用单定时器指数阻尼平滑滚轮（`_SmoothScrollFilter`）；
+   - **平滑收展与状态横幅**：`CollapsibleReveal`（双层原生裁剪展开 `180ms OutCubic` + 瞬隐内层快照收起 `135ms OutCubic`）统一承接结果条（`result_card`）、侧栏反馈条与线宽线距原始报告折叠区；`InlineConfirmBar`（带 `1px solid status_warn_border` 警示边框）平滑撑开；无框 `StatusBanner` 以 `OutCubic` 由顶至底自绘展开并兼容定高布局；滚动容器统一使用单定时器指数阻尼平滑滚轮（`_SmoothScrollFilter`）；
 - **只读属性徽章与行内可点键帽分层**：只读层标签、计数徽章无硬边框弱化；行内切换键帽（`inlineChip`）默认未变更态采用柔底无硬边框弱化，仅在悬停、按压或激活态（`brand` / `purple` / `warn`）显露实体边框与色阶，避免密集列表框线噪点；
    - 统一错误弹窗 `BaseToolDialog.show_error()` 保留「复制报错」和「打开日志目录」。有诊断报告时显示故障编号或未保存提示，并提供「导出诊断包」。以上操作均不关窗。工作台底栏齿轮左侧的脉搏图标打开[故障诊断中心](README.md#故障诊断中心)。
 3. **悬浮工作台交互（`XYTD_Dock`）与液体主题切换（`src/xytd_cam/ui/liquid_theme.py`、`dock_ball.py`）**：
    - 顶栏带 `2px` 品牌识别顶边、统一单色矢量图标（仅保留换肤调色盘、月亮/太阳深浅切换、收起为悬浮球与「退出」前防误触竖分割线，确保 Logo 与 `鑫盈通达 CAM` 完整不截断）；主窗口支持任意位置自由拖动停放与多屏防出屏钳位；
+   - 顶栏下方包含活跃料号/Step 紧凑上下文条（`context_strip`）、`Ctrl+K` 搜索框（支持新旧工具名/分组/`tool_id` 过滤与方向键/回车直启）以及 `全部 / 常用 / 已开` 三分段视图切换；点击未打开工具时优先弹出轻量化加载骨架屏（[tool_skeleton_dialog.py](src/xytd_cam/ui/tool_skeleton_dialog.py)）消除冷启动空白感；
    - **52px 半透明圆形悬浮球（`_FloatingBallWidget`）**：点击顶栏「收起为悬浮球」后缩为 `52×52` 抗锯齿圆形浮窗（居中品牌 Logo + 主题色外环 + 右下角 Genesis 在线状态圆点），常态 `75%` 透明不遮图、悬停/拖拽平滑变为 `100%` 实心；支持任意拖动停放、左键单击就近展开（自动防出屏）与右键「展开/退出」菜单；
-   - 分组卡片（`dockGroup`）与功能项均无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；
+   - 分组卡片（`dockGroup`）采用 `1px solid card_border` 极微外框、内部功能项无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；
    - **Liquid Theme Reveal（液体主题揭示）**：默认节奏收紧至 `820ms`，采用全顺时针 `Qt.WindingFill` 合并路径稳跑高帧率，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
    - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），工具启动加载态展示 `12px` 抗锯齿松绿旋转 Spinner，底部 Genesis 状态点仅在离线→在线瞬间触发单次扩散微脉冲（随后静止）。
 4. **快捷键约定**：
    - 按钮仅在按 `Tab` 或 `Shift+Tab` 切入时显示焦点描边。鼠标点击后移开、弹窗关闭或控件禁用导致焦点自动转移时，不保留焦点描边。保留原有悬停、按下、选中和无边框样式，按钮仍可用空格键触发。见[焦点事件处理](src/xytd_cam/ui/input_guards.py)和[按钮样式](src/xytd_cam/ui/stylesheet_actions.py)。
-   - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作、`Esc` 关闭窗口。
+   - 子功能弹窗支持主键盘 `Ctrl+Return` 与小键盘 `Ctrl+Enter` 触发主操作；`Esc` 采用分层退避（优先取消展开的内联确认条 → 其次清空当前聚焦的搜索框 → 最后关闭窗口），并屏蔽输入框内普通回车误触发提交（见 [base_dialog.py](src/xytd_cam/ui/base_dialog.py)）。
 
 ---
 
@@ -157,4 +160,4 @@
 | **告警与状态横幅** | 统一复用自绘双主题组件 `StatusBanner`，并置于顶栏正下方或关联区块顶部 | 手写内联 `setStyleSheet` 静态色块；把横幅放在窗体最底部却写“下方控件” |
 | **实时换肤联动** | 优先使用全局 QSS 动态属性；确需内联样式的窗体必须覆写 `on_theme_changed()` 同步刷新 | 打开态切换浅/深主题后残留旧主题白底块或低对比度文字 |
 | **热区与列表密度** | 顶栏图标按钮 ≥ `28×28px`，列表行高 ≥ `32px`，空分组收拢为紧凑弱提示 | 密排 `≤ 24px` 微小图标导致高分屏误点；空分组占据整张空白大卡 |
-| **新页面交付自检** | 新建或改版任意窗体前须通读本文件 §2–§5，交付前验证浅/深双主题、窄窗极限宽度（`min_w`）与无截断 | 跳过规范自检或仅在浅色主题单一分辨率下目测收尾 |
+| **新页面交付自检** | 新建或改版任意窗体前须通读本文件 §2–§5，交付前运行 [check_ui_layout.py](scripts/check_ui_layout.py)（已接入 `check_release.py` 门禁）验证双主题、多视口、对比度矩阵与硬编码色值（合法特例须加 `# token-exempt:` 注释），并核查窄窗无截断 | 跳过规范自检、硬编码未经令牌化的字面色值或仅在浅色单一分辨率下目测收尾 |

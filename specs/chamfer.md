@@ -1,6 +1,6 @@
-# 倒角（铜皮工具 · `chamfer` · V1.0）
+# 倒角（铜皮工具 · `chamfer`）
 
-> 实现位置：[copper_dfm.py](../src/xytd_cam/modules/copper_dfm.py) · 公共校验：[copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) · 单测：[test_copper_dfm.py](../tests/test_copper_dfm.py)
+> 版本见 [tokens.py](../src/xytd_cam/ui/tokens.py) 与[工具清单](../README.md#工具清单) · 实现：[copper_dfm.py](../src/xytd_cam/modules/copper_dfm.py) · 规则与公共校验：[copper_rules.py](../src/xytd_cam/modules/copper_rules.py) / [copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) / [contract_records.py](../src/xytd_cam/ui/contract_records.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) · 单测：[test_copper_dfm.py](../tests/test_copper_dfm.py)
 
 ## 1. 目标与适用范围
 
@@ -13,7 +13,7 @@
 
 | 界面标签 | 请求字段 | 默认值 | 上限 | 映射 DFM 键 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| 倒角半径 (µm) | `chamfer_radius` | `300` µm | `5080.0` µm（200 mil） | `pp_optimal_radius` | 界面 tooltip 注明对应原工具「倒角角度」与 `pp_optimal_radius` |
+| 倒角半径 (µm) | `chamfer_radius` | `300` µm | `5080.0` µm（200 mil） | `pp_optimal_radius` | 前端下限 `1.0 µm` 且禁空，快捷预设 `150 / 200 / 300 / 500`；tooltip 注明对应原工具「倒角角度」与 `pp_optimal_radius` |
 
 固定工艺参数（经 `format_dfm_params` 拼装为外层双括号参数串）：
 
@@ -32,8 +32,8 @@
 | 3 | `clear_layers` | 清空显示层与工作层，保持 DFM 执行视图干净 |
 | 4 | `chklist_single,show=no,action=smooth_joints` | 静默打开检查表并置 `opened=True` |
 | 5 | `chklist_cupd,params=((...)),mode=regular,nact=1,chklist=smooth_joints` | 更新参数组；**必须带外层双括号**（参见 [删除重孔 58010 实机记录](delete_dup_hole.md#4-安全与收尾)） |
-| 6 | `require_copper_targets`、`ensure_layers_absent`、`verify_write_scope` | 配置后再核对目标层资格与 `+++` 占用，确认工单、Step 与实际影响层符合预期 |
-| 7 | `chklist_run,area=profile,nact=1,chklist=smooth_joints` | 置 `attempted=True` 后按板外形 `profile` 执行倒角 |
+| 6 | `require_copper_targets`、`ensure_layers_absent`、`verify_write_scope`、`require_fresh_matrix` | 配置后再核对目标层资格与 `+++` 占用，确认工单、Step 与实际影响层并校验实时矩阵一致 |
+| 7 | `chklist_run,area=profile,nact=1,chklist=smooth_joints` → `list_layers(fresh=True)` | 置 `attempted=True` 后按板外形 `profile` 执行倒角；返回后立即读取运行后矩阵快照 `after_run` 锁定本次新增 `+++` 备份层 |
 | 8 | `chklist_close,mode=hide,chklist=smooth_joints` | 退出图层隔离并恢复编辑器后，关闭已打开的检查表 |
 | 9 | `delete_layer,layer=<层名>+++` | 仅在本批已尝试运行时核实并清理 `+++` 备份层，删除后回读矩阵 |
 

@@ -1,8 +1,8 @@
-# 网格转铜皮（`mesh_to_copper` · V1.4）
+# 网格转铜皮（`mesh_to_copper`）
 
-- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
+- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper_rules.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper_common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper_writeback.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：`V1.4`
+- **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `mesh_to_copper` 登记与[工具清单](../README.md#工具清单)
 
 ---
 
@@ -23,7 +23,7 @@
 
 | 参数 | 字段 | 默认值 | 上限 | 规则 |
 | --- | --- | --- | --- | --- |
-| 最大填孔阈值 | `hole_threshold` | `500` µm | `50000` µm（`HOLE_THRESHOLD_MAX`） | 正十进制数，拒绝 `<= 0`、非数字、科学计数法或越界 |
+| 最大填孔阈值 | `hole_threshold` | `500` µm | `50000` µm（`HOLE_THRESHOLD_MAX`） | 正十进制数，拒绝 `<= 0`、非数字、科学计数法或越界；前端下限 `1.0 µm` 且禁空，快捷预设 `300 / 500 / 800 / 1000` |
 
 ---
 
@@ -40,7 +40,7 @@
 
 ## 通用写入保护
 
-2026-12-21 核对六个铜皮及 DFM 入口。2026-12-27 补核开发树的共用 DFM 检查表保护，离线回归通过。在本机 E105 的合成工单上，隔离开发补丁验证了[分离线性铜皮](linear_separate.md#4-验证范围与待实机验证项)的异常停批，并与冻结 V3.46 对照填缝、加泪滴和倒角。受测三组的输出图元一致。异常层型、大小写变体及中断清理仍需在独立副本上验证。
+2026-12-28 核对八个铜皮及 DFM 入口（含[倒角](chamfer.md)与[铜皮平滑](smooth_copper.md)）。2026-12-27 补核开发树的共用 DFM 检查表保护，离线回归通过。在本机 E105 的合成工单上，隔离开发补丁验证了[分离线性铜皮](linear_separate.md#4-验证范围与待实机验证项)的异常停批，并与冻结 V3.46 对照填缝、加泪滴和倒角。受测三组的输出图元一致。异常层型、大小写变体及中断清理仍需在独立副本上验证。
 
 - 服务在请求 Genesis 前检查工艺参数。加载和执行时按矩阵原序核实板层，拒绝重名、列缺失、错位或板层类型为空。打开 Step 后复查目标。影响层、编辑页或需要的工作层不符时停止写入。
 - 选区数只接受非负十进制整数。删除或移出选中图元前再核对正数及数量。收尾失败后停止后续处理，已完成层不会自动撤销。
@@ -72,7 +72,7 @@
 4. **产物校验与写回原层**：
    - 在 `islands` 全选核对 `out_count > 0`；若为 `0` 立即抛出 `RuntimeError` 中止写回，原层零损失。
    - 整板模式：`copy_layer(..., source_layer=islands, dest="layer_name", dest_layer=work, mode="replace", invert="no")`。
-   - 局部模式在 `work` 独立隔离（`clear_selection=False`）复核原选区，确认图元和数量一致后在该词法块内 `sel_delete` 删除旧网格，再从 `islands` 全选 `sel_copy_other` 追加写回 `work`。
+   - 局部模式在 `work` 独立隔离（`clear_selection=False`）检查 `get_select_count`：若因采图 `sel_copy_other` 导致选区归零（`== 0`），先调用 `_restore_partial_selection` 经 `filter_reset` + `filter_set(filter_name="popup")` + `sel_ref_feat(layers=xytd_sel_ref_<layer>, use="filter", mode="cover", ...)` 还原选区并复位过滤器；复核原选区图元和数量与原始快照一致后在该词法块内 `sel_delete` 删除旧网格，再从 `islands` 全选 `sel_copy_other` 追加写回 `work`。
 
 ---
 

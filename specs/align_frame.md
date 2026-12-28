@@ -4,6 +4,7 @@
 - **tool_id**：`align_frame`
 - **名称**：`对齐模板框`
 - **侧栏分组**：`PNL 处理`
+- **实现模块**：[align_frame.py](../src/xytd_cam/modules/align_frame.py)（规划、几何与现场守卫见 [align_frame_plan.py](../src/xytd_cam/modules/align_frame_plan.py)、[_align_frame_geometry.py](../src/xytd_cam/modules/_align_frame_geometry.py)、[align_frame_guard.py](../src/xytd_cam/modules/align_frame_guard.py)，窗体见 [align_frame_window.py](../src/xytd_cam/ui/align_frame_window.py)）
 - **定位**：针对拼板 `pnl` 中预设模板框，一键将其宽度 `X` 与高度 `Y` 自动对齐至当前拼板外形（Profile）尺寸（支持拉宽、缩窄、拉高、缩矮与二次微调），并在对齐后联动自动填入当前板宽/板高/PCS 规格文字、对顶边 `-FK` 打标文字执行打散与转焊盘（`sel_break` + `sel_line2pad`）。
 
 ## 2. 业务边界（已拍板）
@@ -26,7 +27,7 @@
    - **必须在模板框高度移动完毕后执行**，避免打散后平移漏选；逐层执行 `sel_break` + 紧贴文字条带选线段 + `sel_line2pad`。
 7. **PCS 数量计算与已对齐兼容（`3A`）**：
    - 自动通过递归读取当前 Step 的 `DO_INFO -d SR`（`gSRstep` / `gSRnx` / `gSRny`）统计最底层叶节点实例总数，预填至弹窗 `PCS / PNL` 输入框并支持手动修改。
-   - 弹窗提供两个默认勾选开关（`自动填入板宽 / 板高 / PCS`、`自动打散顶边文字并转焊盘`）；即使模板框高度已对齐（`delta_y == 0`），只要仍有待更新的规格文字或待打散的顶边文字，依然允许一键执行。
+   - 弹窗提供两个默认勾选开关（`自动填入板宽 / 板高 / PCS`、`自动打散顶边文字并转焊盘`）；即使模板框宽高已对齐（`already_aligned`，即 `abs(delta_x) < 0.01 and abs(delta_y) < 0.01`），只要仍有待更新的规格文字或待打散的顶边文字，依然允许一键执行。
 
 ## 3. 核心算法流程（mm 坐标系）
 
@@ -55,6 +56,6 @@
      - 调用 `sel_change_txt,text=<新文本>,x_size=...,x_space=0,y_size=...,w_factor=...,polarity=...,angle=...,mirror=...,fontname=...` 保留原有样式与镜像。
    - **步骤 C（仅当 `need_break`）**：遍历每个 `break_text_layers`（**在步骤 A 移动之后**重新读取坐标）：
      - 移动后重新读取该层 `FEATURES`（`units="mm"`），若原本已对齐则使用执行前读到的文字。只处理起点在当前 Profile 中线以上、原文相同且起点与原上半区文字按移动量推算的位置各轴相差不超过 0.01 mm 的图元。底边同文保留。2026-12-21 [模拟测试](../tests/test_align_frame.py)已覆盖上下同文及只有底边文字的情况，真实模板仍需验收。
-     - 切单层工作、`filter_set(feat_types="text")`，以 `(tx, ty) ± 0.3 mm` 选中并校验 `get_select_count == 1` → 执行 `sel_break`。
+     - 切单层工作后，先以 `filter_set(feat_types="line")` 框选下述文字条带做线段占用预检：若 `get_select_count != 0` 则中止打散以防后续 `sel_line2pad` 误转已有线段；确认无占用后切 `filter_set(feat_types="text")`，以 `(tx, ty) ± 0.3 mm` 选中并校验 `get_select_count == 1` → 执行 `sel_break`。
      - 切 `filter_set(feat_types="line")`，在紧贴该顶边文字的条带框内（非镜像 `[tx - 2.0, max(tx + 120.0, prof_xmax + 5.0)]`，镜像 `[min(tx - 120.0, prof_xmin - 5.0), tx + 2.0]`，`Y = [ty - 2.0, ty + max(y_size, 4.5) + 3.0]`，`inside_area="yes", intersect_area="no"`）框选打散后的笔画线段，校验 `get_select_count > 0` 后执行 `sel_line2pad`。
    - **步骤 D（`finally` 现场清理）**。原页确认后清除临时选区和筛选器，还原之前的工作层、影响层、显示层及长度单位。[现场核验](../src/xytd_cam/modules/align_frame_guard.py)在写入前比对活动工单、Step、工作层、影响层和毫米单位。页面变化时停止写入和跨页恢复，若已删旧线或移动模板则核对实际进度后再处理。

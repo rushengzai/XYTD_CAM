@@ -1,6 +1,6 @@
-# 铜皮平滑（铜皮工具 · `smooth_copper` · V1.0）
+# 铜皮平滑（铜皮工具 · `smooth_copper`）
 
-> 实现位置：[copper_smooth.py](../src/xytd_cam/modules/copper_smooth.py) · 公共校验：[copper_common.py](../src/xytd_cam/modules/copper_common.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) · 单测：[test_copper_smooth.py](../tests/test_copper_smooth.py)
+> 版本见 [tokens.py](../src/xytd_cam/ui/tokens.py) 与[工具清单](../README.md#工具清单) · 实现：[copper_smooth.py](../src/xytd_cam/modules/copper_smooth.py) · 规则与写回核验：[copper_rules.py](../src/xytd_cam/modules/copper_rules.py) / [copper_common.py](../src/xytd_cam/modules/copper_common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper_writeback.py) · 契约：[contracts.py](../src/xytd_cam/ui/contracts.py) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) · 单测：[test_copper_smooth.py](../tests/test_copper_smooth.py)
 
 ## 1. 目标与适用范围
 
@@ -9,13 +9,13 @@
 
 ## 2. 模式参数与校验规则
 
-右栏「模式选择」使用 `SegmentedControl` 三档互斥切换，由 `smooth_parameters` 严格校验枚举（非法值直接拦截，空值回退默认 `small`）：
+右栏「平滑档位 (µm)」使用 `SegmentedControl` 三档互斥切换（按钮文案为 `100 µm` / `200 µm` / `300 µm`，档位说明「较小 / 适中 / 较大」展示于 tooltip 与下方说明框），由 `smooth_parameters` 严格校验枚举（非法值直接拦截，空值回退默认 `small`）：
 
-| 界面档位 | `smooth_mode` | 参数值 `S` (µm) | 作用位置 |
+| 界面按钮（档位说明） | `smooth_mode` | 参数值 `S` (µm) | 作用位置 |
 | --- | --- | :---: | --- |
-| 较小 100（默认） | `small` | `100` | `std_line_width` / `std_step_dist` / `outline_width` 及 `sel_resize(+S / -S)` |
-| 适中 200 | `medium` | `200` | 同上 |
-| 较大 300 | `large` | `300` | 同上 |
+| `100 µm`（较小，默认） | `small` | `100` | `std_line_width` / `std_step_dist` / `outline_width` 及 `sel_resize(+S / -S)` |
+| `200 µm`（适中） | `medium` | `200` | 同上 |
+| `300 µm`（较大） | `large` | `300` | 同上 |
 
 交叉填充参数模板与录制保持一致：
 - `type="standard"`, `origin_type="datum"`, `solid_type="surface"`, `std_type="cross"`, `min_brush="25.4"`, `use_arcs="yes"`, `symbol=""`, `dx="2.54"`, `dy="2.54"`, `std_angle="45"`, `std_indent="odd"`, `break_partial="yes"`, `cut_prims="no"`, `outline_draw="yes"`, `outline_invert="no"`，并将 `std_line_width`、`std_step_dist`、`outline_width` 设为 `S`。

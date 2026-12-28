@@ -1,6 +1,6 @@
 # 行为规格卡：批量拉边（`stretch_edge`）
 
-2026-12-21 核对[拉边服务](../src/xytd_cam/modules/stretch_edge.py)和[窗口](../src/xytd_cam/ui/stretch_edge_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[拉边服务](../src/xytd_cam/modules/stretch_edge.py)（纯几何解析与拉伸规划见 [stretch_plan.py](../src/xytd_cam/modules/stretch_plan.py)）和[窗口](../src/xytd_cam/ui/stretch_edge_window.py)（布局与画布拆至 [stretch_edge_layout.py](../src/xytd_cam/ui/stretch_edge_layout.py)、[stretch_edge_canvas.py](../src/xytd_cam/ui/stretch_edge_canvas.py)、[stretch_edge_paint.py](../src/xytd_cam/ui/stretch_edge_paint.py)）。当前版本见[工具清单](../README.md#工具清单)。
 
 > 所属侧栏分组：**单片处理**（位于「生成贴片图」之后）。
 > 需求来源：`需求采集_未命名需求_20261210_155723`（开窗逐边 `move_triplet` 拉伸）、`需求采集_未命名需求_20261210_162243`（`snap_mode=edge` + `snap_layer=gko` 与 `snap_mode=profile`）及实机 `1s43529a0/edit` 只读探查验证。
@@ -12,7 +12,7 @@
 1. **适用场景**：面向 `edit` 等单板编辑环节，对当前工作层中**预先框选的多个闭合线段框**（如阻焊/覆盖膜开窗）批量精准拉伸指定边，消除人工用 `S+E`（`move_triplet`）逐边拖拽的重复劳动与精度误差。
 2. **仅处理当前工作层预选闭合线框**：
    - 启动时通过 `COM get_work_layer` 自动获取当前工作层，并通过 `DO_INFO -t layer -e <job>/<step>/<work_layer> -d FEATURES -o select`（`units=mm`）读取已选图元。
-   - 未选中任何图元时拦截并提示“请先在当前工作层框选闭合线框”。
+   - 未选中任何图元时后端拦截并提示“当前工作层未选中闭合线框，请先框选闭合线段框。”（前端未就绪时兜底提示“请先在当前工作层框选闭合线框”）。
    - 识别到焊盘、圆弧、铜皮、文字等非线段图元，或线段端点构成开链、分叉、退化边时中止。闭合判断依据端点连接关系，未全面检查线段内部交叉。
 3. **按几何重绘，不使用 `feat_index`**
    - 严禁透传 `DO_INFO -o feat_index` 给 `move_triplet` / `stretch_feat`；
@@ -25,13 +25,14 @@
 
 ### 2.1 拉伸模式（`mode`）
 - **`auto_near`（自动贴边，默认）**：
-  - 参数：`near_threshold_mm`（默认 `1.0 mm`，须 `> 0`）；
+  - 参数：`near_threshold_mm`（默认 `1.0 mm`，须 `> 0`，前端范围 `0.05~50.0 mm`）；
   - 对每个选中闭合框的 `top` / `bottom` / `left` / `right` 边，沿外法向检查：
     1. **防相邻框遮挡**：若同批选中的其他闭合框挡在该边与参考边之间（对应坐标投影重叠且更近），跳过该边不拉；
     2. **贴边命中**：沿外法向投影条带内最近候选距离 `<= near_threshold_mm`（含已伸出参考边外侧但在阈值内的边）时，按第 2.3 节取目标位置。
 - **`manual_edges`（手动指定边）**：
-  - 参数：`edges` 为 `("top", "bottom", "left", "right")` 的非空子集；
-  - 仅对勾选的边执行拉伸；当参考对象为 `profile` 或 `layer` 时**不受贴边距离阈值限制**（即使相距 `3 mm`、`10 mm` 也自动量距一步到位）。
+  - 参数：`edges` 为 `("top", "bottom", "left", "right")` 的非空子集（前端默认勾选 `left` 边）；
+  - 仅对勾选的边执行拉伸；当参考对象为 `profile` 或 `layer` 时**不受贴边距离阈值限制**（即使相距 `3 mm`、`10 mm` 也自动量距一步到位）；
+  - 前端在「自动贴边 ↔ 固定增量（无基准）」之间互斥自动切换并给出状态提示。
 
 ### 2.2 参考对象（`ref_type`）
 - **`profile`（板外形，默认）**：
@@ -45,7 +46,7 @@
   - 直接按 `offset_mm`（须 `> 0`）沿勾选边的外法向向外扩（`direction="out"`）或向内缩（`direction="in"`）。无基准时每次按当前坐标增量拉伸，重复执行会累加。
 
 ### 2.3 目标方向与最边缘对齐规则
-- **`direction = "out"`（向外）**：沿该开窗边的外法向越过参考边缘最外极值再超出 `offset_mm`（`offset_mm >= 0`，`0` 表示齐平）：
+- **`direction = "out"`（向外，默认）**：沿该开窗边的外法向越过参考边缘最外极值再超出 `offset_mm`（默认 `0.3 mm`，`>= 0`，`0` 表示齐平；前端范围 `0.0~100.0 mm`，提供快捷芯片 `0 / 0.1 / 0.2 / 0.3`）：
   - `left`：`target_x = ref_edge_x - offset_mm`
   - `right`：`target_x = ref_edge_x + offset_mm`
   - `top`：`target_y = ref_edge_y + offset_mm`

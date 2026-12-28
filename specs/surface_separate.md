@@ -1,8 +1,8 @@
 # 行为规格卡：分离面铜（`surface_separate`）
 
-- **版本**：`V1.0`
-- **核验日期**：2026-12-21
-- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
+- **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `surface_separate` 登记与[工具清单](../README.md#工具清单)
+- **核验日期**：2026-12-28
+- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)（层池与后缀规则见 [copper_rules.py](../src/xytd_cam/modules/copper_rules.py)，公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
 - **对应单测**：[test_copper_separate.py](../tests/test_copper_separate.py)
 
 ## 1. 目标与工艺口径
@@ -14,7 +14,7 @@
 | 参数/约束 | 口径 |
 |---|---|
 | 目标层池 | 板内 `signal` / `mixed` 层（排除 `+++` 与 `xytd_` 临时层），支持多选但严格逐层隔离执行 |
-| `suffix` | 默认 `_cu`，最长 10 字符，沿用[线性分离的后缀限制](linear_separate.md#2-参数与前置约束)，包括拼接后不得以 `+++` 结尾 |
+| `suffix` | 默认 `_cu`，最长 10 字符，沿用[线性分离的后缀限制](linear_separate.md#2-参数与前置约束)（前端禁止空后缀直接提交，后端空值回退 `_cu`，拼接后不得以 `+++` 结尾） |
 | `outline` | 布尔开关（默认 `False`）：开启时以刚生成的 `<layer><suffix>` 为参考层，同步移出原层被完全包络的 `line;arc` 外框线 |
 | 冲突预检 | 执行前批量检查全部 `<layer><suffix>` 输出层均未在矩阵中存在（大小写无关），任一占用立即拦截 |
 
@@ -25,7 +25,7 @@
 1. 进入单层 `isolated_layer_scope(layer, work_layer=layer, clear_selection=True, restore_state=True, strict_snapshot=True)`。
 2. 执行 `sel_multi_feat(operation="select", feat_types="surface", include_syms="")` 并读取 `get_select_count`：
    - 数量为 `0`：记录跳过并进入下一层，不调用 `sel_move_other`，不创建空输出层。
-   - 数量大于 `0` 时，按[通用写入保护](mesh_to_copper.md#通用写入保护)复查原层资格、输出层未被占用、编辑页、工作层及影响层。通过后执行 `sel_move_other(target_layer=<out_layer>, invert="no", dx="0", dy="0", size="0", x_anchor="0", y_anchor="0", rotation="0", mirror="none")`，将选中铜皮面移至 `<layer><suffix>`，累加 `selected_count`。
+   - 数量大于 `0` 时，按[通用写入保护](mesh_to_copper.md#通用写入保护)复查原层资格、输出层未被占用、编辑页、工作层、影响层并经 `require_fresh_matrix` 核对矩阵一致。通过后执行 `sel_move_other(target_layer=<out_layer>, invert="no", dx="0", dy="0", size="0", x_anchor="0", y_anchor="0", rotation="0", mirror="none")`，将选中铜皮面移至 `<layer><suffix>`，累加 `selected_count`。
 3. 若 `outline=True`，在同一单层隔离作用域内：
    - 先执行 `sel_clear_feat` 清空既有选区；
    - 以 `<layer><suffix>` 为参考层执行 `sel_ref_feat(layers=<out_layer>, use="filter", mode="cover", pads_as="shape", f_types="line;arc", polarity="positive;negative", include_syms="", exclude_syms="")`；

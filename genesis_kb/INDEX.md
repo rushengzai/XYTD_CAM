@@ -1,10 +1,10 @@
 # Genesis 本地参数与指令速查库
 
-- **来源目录**：`c:\Users\Administrator\Desktop\脚本\脚本`
+- **来源目录**：本地外部 Genesis 脚本与帮助样本源目录（运行生成脚本时通过 `<源目录>` 参数传入；当前快照生成于 `2026-12-07`）
 - **动作模块总数**：82（解析 `.erf` 145 份、`.hlp` 133 份、HTML 参数说明 2259/2324 条）
 - **明文脚本抽取**：扫描 247 个文本脚本，提取 `COM` 指令 78 种、`DO_INFO` 查询模式 7 种
 - **完整数据**：[actions.json](./actions.json)（全部参数/变量/范围/默认值与说明）、[com_commands.json](./com_commands.json)（`COM` 与 `DO_INFO` 实测用法）
-- **刷新命令**：`node scripts/build_genesis_kb.mjs`（有新录制 `.csh` 或新模板时随时重跑）
+- **刷新命令**：`node scripts/build_genesis_kb.mjs <源目录>`（有新录制 `.csh` 或新模板时传入源目录重跑）
 
 ## 一、DFM / Analysis / Cleanup / Flex 模块索引
 
@@ -213,4 +213,4 @@
 ## 四、开发新功能补充参数的常规闭环
 
 1. **DFM / 检查 / 清理动作**：先在 [actions.json](./actions.json) 按 `uid` 或模块名查精确 `params` / `vars` / `ranges` 与默认值。
-2. **界面编辑类 `COM` 操作**：在 Genesis 内点 `Script -> Record` 手动操作一遍拿到 100% 匹配本机版本的 `COM` 参数，将录制脚本存入 `sys/scripts` 或本工作区后重跑 `node scripts/build_genesis_kb.mjs` 即可沉淀进库。
+2. **界面编辑类 `COM` 操作**：在 Genesis 内点 `Script -> Record` 手动操作一遍拿到 100% 匹配本机版本的 `COM` 参数，将录制脚本存入 `<源目录>` 下的 `sys/scripts`、`sys/hooks`、`e105` 或 `尾孔脚本` 目录（脚本仅扫描上述 4 个目录，不扫描本工作区），再重跑 `node scripts/build_genesis_kb.mjs <源目录>` 沉淀进库。

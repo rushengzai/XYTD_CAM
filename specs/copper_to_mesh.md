@@ -1,8 +1,8 @@
-# 铜皮转网格（`copper_to_mesh` · V1.4）
+# 铜皮转网格（`copper_to_mesh`）
 
-- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)）
+- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper_rules.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper_common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper_writeback.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
 - **所属分组**：单片处理 · 网格互转组
-- **版本**：`V1.4`
+- **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `copper_to_mesh` 登记与[工具清单](../README.md#工具清单)
 
 ---
 
@@ -23,8 +23,8 @@
 
 | 参数 | 字段 | 默认值 | 上限 | 规则 |
 | --- | --- | --- | --- | --- |
-| 网格线宽 | `grid_width` | `200` µm | `10000` µm（`GRID_WIDTH_MAX`） | 正十进制数，用于 `std_line_width` 与 `outline_width` |
-| 网格步距 | `grid_spacing` | `400` µm | `50000` µm（`GRID_SPACING_MAX`） | 正十进制数，**必须严格大于网格线宽**（`grid_spacing > grid_width`），用于 `std_step_dist` |
+| 网格线宽 | `grid_width` | `200` µm | `10000` µm（`GRID_WIDTH_MAX`） | 正十进制数，用于 `std_line_width` 与 `outline_width`；前端下限 `1.0 µm` 且禁空，快捷预设 `100 / 150 / 200 / 250` |
+| 网格步距 | `grid_spacing` | `400` µm | `50000` µm（`GRID_SPACING_MAX`） | 正十进制数，**必须严格大于网格线宽**（`grid_spacing > grid_width`），用于 `std_step_dist`；前端下限 `1.0 µm` 且禁空，快捷预设 `300 / 400 / 500 / 600` |
 
 默认 `fill_params` 模板（`FILL_GRID`，45° 交叉网格 + 描外框）：
 
@@ -58,7 +58,7 @@
    - `sel_clear_feat` → `sel_multi_feat(operation="select", feat_types="line;arc;surface", include_syms="")` 校验 `mesh_count > 0`；为 `0` 时抛出 `RuntimeError("临时层未生成有效网格，已中止写回以保护原层。")`。
 3. **写回原层 `work`**：
    - 整板模式：在 `work` 独立隔离（`clear_selection=True`）重选 `surface` 并确认 `count > 0` 后在该词法块内 `sel_delete` 删除旧铜皮；
-   - 局部模式在 `work` 独立隔离（`clear_selection=False`）复核预选内容及数量一致后，在该词法块内 `sel_delete` 删除所选旧铜皮；
+   - 局部模式在 `work` 独立隔离（`clear_selection=False`）检查 `get_select_count`：若因采图 `sel_copy_other` 导致选区归零（`== 0`），先调用 `_restore_partial_selection` 经 `filter_reset` + `filter_set(filter_name="popup")` + `sel_ref_feat(layers=xytd_sel_ref_<layer>, use="filter", mode="cover", ...)` 还原选区并复位过滤器；复核预选内容及数量与原始快照一致后，在该词法块内 `sel_delete` 删除所选旧铜皮；
    - 在 `temp` 独立隔离全选 `line;arc;surface`，`sel_copy_other(target_layer=work, **COPY_OTHER)` 追加写回 `work`。
 
 ---
