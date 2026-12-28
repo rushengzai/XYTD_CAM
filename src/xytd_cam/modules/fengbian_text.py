@@ -13,6 +13,22 @@ from .origin_snapshots import _records
 _TEXT = re.compile(r"^#T\s+([^']+?)\s+'((?:\\.|[^'\\])*)'\s*((?:\d+)?\s*(?:;.*)?)$")
 _POLARITY = re.compile(r"^(#T\s+\S+\s+\S+\s+\S+\s+)[PN](?=\s)")
 _MARGINS = (0.1, 0.05, 0.02, 0.005, 0.3, 0.5)
+_Bounds = tuple[float, float, float, float]
+
+
+def _box_groups(bounds: list[_Bounds]) -> list[list[_Bounds]]:
+    """成面时保持字框间距，避免相交或近接的矩形互相改变轮廓。"""
+    groups: list[list[_Bounds]] = []
+    for box in bounds:
+        x1, y1, x2, y2 = box
+        for group in groups:
+            if all(x2 + 0.01 < a or c + 0.01 < x1 or y2 + 0.01 < b or d + 0.01 < y1
+                   for a, b, c, d in group):
+                group.append(box)
+                break
+        else:
+            groups.append([box])
+    return groups
 
 
 def _text_rows(text: str) -> tuple[str, ...]:
@@ -81,7 +97,7 @@ class TextMixin:
                 if not count or self._select_box(spec, margin) != count:
                     raise RuntimeError(f"{layer} 文字选区已变化。")
             self.client.checked_com("sel_delete")
-            if not box and self._snapshot(layer):
+            if not box and self._count(layer):
                 raise RuntimeError(f"{layer} 临时层清空未确认。")
 
     @contextmanager
@@ -189,7 +205,8 @@ class TextMixin:
                     fontname=spec["fontname"], ver="1")
             self._select("text", len(specs) or 1)
             com("sel_contourize", **CONTOURIZE)
-            if not self._snapshot(layer) or _text_rows(self._features_text(layer)):
+            text = self._features_text(layer)
+            if not self._snapshot(layer, text) or _text_rows(text):
                 raise RuntimeError(f"{layer} 文字打散未生效。")
             self._select("surface", self._count(layer))
             com("sel_clear_feat")
@@ -206,52 +223,74 @@ class TextMixin:
             raise RuntimeError(f"{layer} 文字范围无效。")
         return x1 - 0.25, y1 - 0.25, x2 + 0.25, y2 + 0.25
 
-    def _solid_box(self, layer: str, bounds: tuple[float, float, float, float]) -> str:
-        x1, y1, x2, y2 = bounds
-        points = ((x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1))
+    def _solid_boxes(self, layer: str, group: list[_Bounds]) -> str:
         com = self.client.checked_com
         with self._scope(layer):
-            for (xs, ys), (xe, ye) in zip(points, points[1:]):
-                com("add_line", attributes="no", xs=f"{xs:.7f}", ys=f"{ys:.7f}",
-                    xe=f"{xe:.7f}", ye=f"{ye:.7f}", symbol="r1", polarity="positive")
-            self._select("line", 4)
+            for x1, y1, x2, y2 in group:
+                points = ((x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1))
+                for (xs, ys), (xe, ye) in zip(points, points[1:]):
+                    com("add_line", attributes="no", xs=f"{xs:.7f}", ys=f"{ys:.7f}",
+                        xe=f"{xe:.7f}", ye=f"{ye:.7f}", symbol="r1", polarity="positive")
+            self._select("line", 4 * len(group))
             com("sel_contourize", **_PAD_CONTOURIZE)
-            if not self._snapshot(layer):
+            text = self._features_text(layer)
+            if not self._snapshot(layer, text):
                 raise RuntimeError(f"{layer} 文字铜底轮廓为空。")
             self._select("surface", self._count(layer))
             com("sel_clear_feat")
-        if not _has_holes(self._features_text(layer)):
+        if not _has_holes(text):
             return layer
-        # 长字的矩形内孔可能超过清孔阈值。单矩形只有一圈，拆分后仅取外岛。
+        # 长字框内孔可能超过清孔阈值。各框互不相交，拆分后仅取外岛。
         islands, holes = self._new("fbox"), self._new("fhole")
         with self._scope(layer):
-            self._select("surface", 1)
+            self._select("surface", self._count(layer))
             com("sel_break_isl_hole", islands_layer=islands, holes_layer=holes)
-        if not self._snapshot(islands) or _has_holes(self._features_text(islands)):
+        text = self._features_text(islands)
+        if not self._snapshot(islands, text) or _has_holes(text):
             raise RuntimeError(f"{layer} 文字铜底未形成实心面。")
         return islands
 
     def _text_base(self, target: str, plain: str, items: list[tuple[str, dict[str, str]]]) -> None:
-        scratch, copper, clean = self._new("fcu"), self._new("fbase"), self._new("fclean")
+        scratch = ""
+        bounds = []
         for row, spec in items:
+            rendered = spec if row else self._render_spec(target, spec)
+            key = (spec["fontname"], spec["angle"], spec["mirror"], spec["x_size"], spec["y_size"],
+                   spec["line_width"], spec["attributes"].partition(";")[0].strip(), rendered["text"])
+            x, y = float(spec["x"]), float(spec["y"])
+            if key in self._text_bounds_cache:
+                dx1, dy1, dx2, dy2 = self._text_bounds_cache[key]
+                bounds.append((x + dx1, y + dy1, x + dx2, y + dy2))
+                continue
+            scratch = scratch or self._new("fcu")
             copied = row and self._copy_static(plain, scratch, row, spec)
-            self._render_surfaces(scratch, [] if copied else [self._render_spec(target, spec)])
-            bounds = self._text_limits(scratch)
+            if row and not copied:
+                rendered = self._render_spec(target, spec)
+            self._render_surfaces(scratch, [] if copied else [rendered])
+            x1, y1, x2, y2 = self._text_limits(scratch)
+            self._text_bounds_cache[key] = x1 - x, y1 - y, x2 - x, y2 - y
+            bounds.append((x1, y1, x2, y2))
             self._erase_scratch(scratch)
-            box = self._solid_box(scratch, bounds)
-            self._merge_checked(box, copper)
-            if self._snapshot(scratch):
-                self._erase_scratch(scratch)
-        if self._clip_to_profile(copper, clean, "文字铜底", allow_empty=True):
-            self._merge_checked(clean, self.staged[target])
+        groups = _box_groups(bounds)
+        copper = self._new("fbase")
+        if len(groups) == 1:
+            copper = self._solid_boxes(copper, groups[0])
+        else:
+            scratch = scratch or self._new("fcu")
+            for index, group in enumerate(groups):
+                if index and self._count(scratch):
+                    self._erase_scratch(scratch)
+                self._merge_checked(self._solid_boxes(scratch, group), copper)
+        if self._clip_to_profile(copper, "文字铜底", allow_empty=True):
+            self._merge_checked(copper, self.staged[target])
 
-    def prepare_text(self, target: str, source: str) -> None:
-        rows = _text_rows(self._features_text(source))
-        if not rows:
-            return
-        specs = {row: _text_spec(row) for row in set(rows)}
-        dynamic = Counter(row for row in rows if "$$" in specs[row]["text"])
+    def split_flat_text(self, source: str, rows: tuple[str, ...]) -> tuple[str, str, Counter]:
+        dynamic = Counter(row for row in rows if "$$" in _text_spec(row)["text"])
         plain, direct = self._split_text(source, Counter(rows), dynamic)
+        return plain, direct, dynamic
+
+    def prepare_text(self, target: str, rows: tuple[str, ...], plain: str, direct: str, dynamic: Counter) -> None:
+        specs = {row: _text_spec(row) for row in set(rows)}
         stage = self.staged[target]
         vent = self.styles[target].startswith("vent:")
         base, windows = [], []
@@ -272,27 +311,27 @@ class TextMixin:
             self._merge_checked(enlarged, stage, invert="yes")
         if plain:
             self._merge_checked(plain, stage, invert="yes")
-        expected = Counter(_with_polarity(row, "N" if specs[row]["polarity"] == "P" else "P")
-                           for row in rows if row not in dynamic)
-        if Counter(_text_rows(self._features_text(stage))) != expected:
-            raise RuntimeError(f"{stage} 静态文字反相复核失败。")
+        self._static_rows[target] = Counter(_with_polarity(row, "N" if specs[row]["polarity"] == "P" else "P")
+                                            for row in rows if row not in dynamic)
         if direct:
             self.dynamic[target] = (direct, dynamic, vent)
 
-    def restore_text(self, target: str) -> bytes:
+    def verify_static(self, target: str, text: str) -> None:
+        if Counter(_text_rows(text)) != self._static_rows.get(target, Counter()):
+            raise RuntimeError(f"{self.staged[target]} 静态文字反相复核失败。")
+
+    def restore_text(self, target: str, before_text: str) -> bytes:
         """核对变更只包含预期的变量文字，不能把并发新增的图元确认为本次写入。"""
         if target not in self.dynamic:
             return self.incoming[target]
         direct, rows, vent = self.dynamic[target]
         self._check_text_layer(direct, rows)
-        before = self._features_text(target)
-        if self._snapshot(target, before) != self.incoming[target]:
-            raise RuntimeError(f"{target} 变量文字写回前目标层已变化。")
-        written = self._merge_checked(direct, target, invert="no" if vent else "yes")
+        self._merge_checked(direct, target, invert="no" if vent else "yes")
         after = self._features_text(target)
         expected = Counter(_with_polarity(row, "P" if vent else "N") for row in rows.elements())
-        actual = Counter(_dynamic_text_rows(after))
-        unchanged = tuple(r for r in _records(after) if "#" + r not in actual)
-        if actual != expected or unchanged != _records(before) or self._snapshot(target, after) != written:
+        records = _records(after)
+        added = rows.total()
+        actual = Counter("#" + row for row in records[-added:])
+        if actual != expected or records[:-added] != _records(before_text):
             raise RuntimeError(f"{target} 写回后动态变量文字或其他图元不符。")
-        return written
+        return self._snapshot(target, after)

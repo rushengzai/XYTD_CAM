@@ -26,6 +26,7 @@ from xytd_cam.core.drl_review import (
 )
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
@@ -382,6 +383,8 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.request = OutputDrlRequest("test", "pnl", "out", ("f01",))
         self.outcome = OutputDrlResult(True)
         self.actions = []
+        self.after_load = None
+        self.probes = []
         self.window = create_rpc_service(
             "output_drl", GenesisRpcBridge(gateway, lambda: self.dir / "Runner.exe", self.dir))
 
@@ -390,6 +393,7 @@ class DrillWindowIdentityTests(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, self.session, "")
         self.assertEqual(session, self.session)
         if command.startswith("COM display_get_conf,file="):
+            self.probes.append(self.active)
             live = Path(command.partition("file=")[2])
             self.assertTrue(live.is_relative_to(self.dir))
             if self.active:
@@ -405,11 +409,38 @@ class DrillWindowIdentityTests(unittest.TestCase):
                 self.assertEqual(args, (self.request,))
                 self.assertEqual(kwargs, {"expected_layer_types": {"f01": "drill"}})
             result = self.context if action == "load_context" else self.outcome
+            if action == "load_context" and self.after_load:
+                self.active = self.after_load
             req.with_name(req.name.replace("req_", "res_")).write_text(encode_response(True, result), "utf-8")
         return subprocess.CompletedProcess([], 0, "0", "")
 
     def test_genuine_manual_selection_preserves_original_layer_types(self):
         self.window.load_context()
+        self.assertTrue(self.window.run(self.request).ok)
+        self.assertEqual(self.actions, ["load_context", "run"])
+
+    @patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
+        (100, 101, 102), frozenset({1}), frozenset()))
+    def test_unconfirmed_edit_does_not_pin_the_only_window_against_pnl(self, _windows):
+        self.context = replace(self.context, step="pnl")
+        with self.assertRaisesRegex(RpcError, "edit.*pnl"):
+            self.window.load_context()
+        with self.assertRaises(RpcError):
+            self.window.run(self.request)
+        self.assertEqual(self.probes, [("test", "edit")] * 2)
+        self.active = ("test", "pnl")
+        self.assertEqual(self.window.load_context().step, "pnl")
+        self.assertEqual(self.actions, ["load_context", "load_context"])
+        self.assertTrue(self.window.run(self.request).ok)
+
+    @patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
+        (100, 101, 102), frozenset({1}), frozenset()))
+    def test_late_pnl_requires_independent_confirmation_without_replaying_runner(self, _windows):
+        self.context = replace(self.context, step="pnl")
+        self.after_load = ("test", "pnl")
+        self.assertEqual(self.window.load_context().step, "pnl")
+        self.assertEqual(self.probes, [("test", "edit"), ("test", "pnl")])
+        self.assertEqual(self.actions, ["load_context"])
         self.assertTrue(self.window.run(self.request).ok)
         self.assertEqual(self.actions, ["load_context", "run"])
 

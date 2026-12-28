@@ -15,7 +15,7 @@ from xytd_cam.modules.output_drl_format import (
 
 from .base_dialog import (
     BaseToolDialog, LayerSelectCard, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,
-    make_layer_type_badge, make_scale_spin, repolish, show_error_dialog,
+    make_layer_type_badge, make_scale_spin, repolish, show_confirm_dialog, show_error_dialog,
 )
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
@@ -69,15 +69,30 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._machine_touched = False
         self._manual_step = ""
         self._refreshing = False
+        self._confirming = False
         self._hold = ""
         self._review_message = ""
 
         self._build_layout()
+        if self._step_conflict():
+            self._sync_export_step()
+            self._clear_validation()
         self._rebuild_layer_list()
         self._update_filename_preview()
         self.bind_standard_shortcuts(on_confirm=self._on_export, on_cancel=self._on_cancel)
         self.finalize_window(840, 600, min_w=720, min_h=500)
         self._fit_dynamic_content()
+
+    def _step_conflict(self) -> Optional[Tuple[str, str]]:
+        conflict = getattr(self._service, "drill_step_conflict", None)
+        if isinstance(conflict, tuple) and len(conflict) == 2 and all(isinstance(s, str) and s for s in conflict):
+            return conflict
+        return None
+
+    def _sync_export_step(self) -> None:
+        conflict = self._step_conflict()
+        target = self._manual_step or (conflict[1] if conflict else self._context.step)
+        self.sync_step_combo(self.step_combo, self._context.steps, target)
 
     def _on_step_selected(self, *_args) -> None:
         if not self._busy:
@@ -85,7 +100,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self.hide_result_banner()
 
     def _on_refresh(self) -> None:
-        if self._busy or self._refreshing or self._closed:
+        if self._busy or self._refreshing or self._confirming or self._closed:
             return
         self._refreshing = True
         self.hide_result_banner()
@@ -96,7 +111,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             # 通用刷新保留同料号旧选项。钻带只保留明确手选且仍在本次清单内的 Step。
             names = {name.strip().casefold(): name for name in new_ctx.steps}
             self._manual_step = "" if job_changed else names.get(self._manual_step.casefold(), "")
-            self.sync_step_combo(self.step_combo, new_ctx.steps, self._manual_step or new_ctx.step)
+            self._sync_export_step()
             prev_default_dir = self.dir_card._default_dir
             if new_ctx.default_output_dir:
                 self.dir_card._default_dir = new_ctx.default_output_dir
@@ -277,7 +292,13 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
 
     def _clear_validation(self) -> None:
         if hasattr(self, "validation_banner"):
-            self.validation_banner.set_banner("info", "")
+            conflict = self._step_conflict()
+            if conflict:
+                self.validation_banner.set_banner(
+                    "warn", f"Genesis 回显「{conflict[0]}」，钻带加载为「{conflict[1]}」。导出前请确认所选 Step。"
+                )
+            else:
+                self.validation_banner.set_banner("info", "")
 
     def hide_result_banner(self) -> None:
         super().hide_result_banner()
@@ -327,44 +348,65 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         level = "warn" if message.startswith("【待人工复核】") else "danger"
         return show_error_dialog(self, title, message, level=level, action=action)
 
-    def _on_export(self) -> None:
-        if self._busy or self._refreshing or self._hold or self._closed:
-            return
-        selected = self.get_selected_layers()
-        if not selected:
-            return
-        output_dir = self.dir_card.output_dir()
-        if not output_dir:
-            self.validation_banner.set_banner("warn", "请先选择料号文件夹或钻带输出目录。")
-            self.dir_card.path_input.setFocus()
-            shake_widget(self.dir_card.path_input)
-            return
-        self.dir_card.remember_current_dir()
-        machine = self.machine_input.text().strip()
-        if not machine:
-            self.validation_banner.set_banner("warn", "请填写钻孔机台名称（如 lt_excellon）。")
-            self.machine_input.setFocus()
-            shake_widget(self.machine_input)
-            return
-        self._clear_validation()
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-        req = OutputDrlRequest(
+    def _export_request(self) -> OutputDrlRequest:
+        return OutputDrlRequest(
             job=self._context.job,
-            step=step,
-            output_dir=output_dir,
-            layers=selected,
-            machine=machine,
+            step=self.current_step(),
+            output_dir=self.dir_card.output_dir(),
+            layers=self.get_selected_layers(),
+            machine=self.machine_input.text().strip(),
             x_scale=self.x_scale_spin.value(),
             y_scale=self.y_scale_spin.value(),
             mirror=self.opt_mirror.is_checked(),
             angle=int(self.angle_combo.currentData() or 0),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
+
+    def _on_export(self) -> None:
+        if self._busy or self._refreshing or self._confirming or self._hold or self._closed:
+            return
+        req = self._export_request()
+        if not req.layers:
+            return
+        if not req.output_dir:
+            self.validation_banner.set_banner("warn", "请先选择料号文件夹或钻带输出目录。")
+            self.dir_card.path_input.setFocus()
+            shake_widget(self.dir_card.path_input)
+            return
+        if not req.machine:
+            self.validation_banner.set_banner("warn", "请填写钻孔机台名称（如 lt_excellon）。")
+            self.machine_input.setFocus()
+            shake_widget(self.machine_input)
+            return
+        self._clear_validation()
+        conflict = self._step_conflict()
+        if conflict:
+            self._confirming = True
+            try:
+                confirmed = show_confirm_dialog(
+                    self, "确认钻带导出 Step",
+                    f"料号 {req.job}\nGenesis 回显「{conflict[0]}」，钻带加载为「{conflict[1]}」。\n"
+                    f"本次选择导出 Step「{req.step}」，共 {len(req.layers)} 个钻孔层。\n\n"
+                    f"确认后将打开并核实「{req.step}」，核实通过后才会清孔并导出。清孔不可撤销。",
+                    confirm_text="确认清孔并导出", tone="danger",
+                )
+            finally:
+                self._confirming = False
+            if (not confirmed or self._closed or self._busy or self._refreshing or self._hold
+                    or conflict is not self._step_conflict() or req != self._export_request()):
+                return
+        self.dir_card.remember_current_dir()
         self.hide_result_banner()
         self._clear_receipt()
-        self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
+        self._set_busy(True, f"正在导出 {len(req.layers)} 个钻孔层…")
+
+        def _run():
+            if conflict:
+                return self._service.run_confirmed_drill(req, conflict)
+            return self._service.run(req)
 
         def _on_ok(result: OutputDrlResult) -> None:
+            self._clear_validation()
             if not result.ok:
                 self._report_failure(result)
                 return
@@ -378,8 +420,8 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self.result_text.setToolTip(result.message)
             grade = "【核验通过】" if (result.message or "").startswith("【核验通过】") else ""
             self.show_result_banner(
-                f"{grade}成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
-                result.output_dir or output_dir,
+                f"{grade}成功导出 {count} 个钻带文件 → {result.output_dir or req.output_dir}",
+                result.output_dir or req.output_dir,
             )
 
         def _on_err(exc: Exception) -> None:
@@ -387,7 +429,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
 
-        self.run_async(lambda: self._service.run(req), on_success=_on_ok, on_error=_on_err)
+        self.run_async(_run, on_success=_on_ok, on_error=_on_err)
 
 
 if __name__ == "__main__":

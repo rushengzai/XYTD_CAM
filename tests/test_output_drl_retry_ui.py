@@ -23,6 +23,7 @@ from xytd_cam.ui.window_utils import ensure_qt_app
 
 _ID = "复核编号 20261228-095300-abcdef012345"
 _STOP = "【确认异常】图层 f01，T02 孔位错误\n删除重孔可能已修改工单，未回滚。\n" + _ID
+_CONFIRM = "xytd_cam.ui.output_drl_window.show_confirm_dialog"
 
 
 class OutputDrlRetryTests(unittest.TestCase):
@@ -44,7 +45,7 @@ class OutputDrlRetryTests(unittest.TestCase):
         self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
         self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
         self.review = self.enterContext(patch("xytd_cam.ui.drl_review_dialog.show_drl_review"))
-        self.service = Mock(spec=["load_context", "run"])
+        self.service = Mock(spec=["load_context", "run", "run_confirmed_drill"])
         self.service.load_context.return_value = self.context()
         self.success = OutputDrlResult(True, str(self.root), ("f01.drl",), "【核验通过】")
         self.service.run.return_value = self.success
@@ -102,6 +103,100 @@ class OutputDrlRetryTests(unittest.TestCase):
         self.refresh(self.context("edit", job="other"))
         self.assertEqual(box.current_step(), "edit")
         self.assertEqual(box.get_selected_layers(), ())
+
+    def test_conflict_defaults_to_suggested_step_and_cancel_never_dispatches(self):
+        service = Mock(drill_step_conflict=("edit", "pnl"))
+        box = OutputDrlWindow(service, self.context())
+        self.addCleanup(box.deleteLater)
+        self.addCleanup(box.close)
+        self.addCleanup(box.wait_for_idle)
+        box.show()
+        box._select_drill_layers()
+        box.dir_card.path_input.setText(str(self.root))
+        box.x_scale_spin.setValue(1.0001)
+        self.assertEqual(box.current_step(), "pnl")
+        self.assertIn("edit", box.validation_banner.label.text())
+        self.assertIn("pnl", box.validation_banner.label.text())
+        with patch(_CONFIRM, return_value=False) as prompt:
+            box.btn_ok.click()
+        prompt.assert_called_once()
+        text = prompt.call_args.args[2]
+        for detail in ("job", "edit", "导出 Step「pnl」", "打开并核实", "清孔不可撤销"):
+            self.assertIn(detail, text)
+        self.assertTrue(box.wait_for_idle())
+        service.run.assert_not_called()
+        service.run_confirmed_drill.assert_not_called()
+        self.assertTrue(box.btn_ok.isEnabled())
+
+    def test_conflict_shortcut_confirms_actual_manual_step_once_and_refresh_clears_warning(self):
+        box = self.box
+        self.service.drill_step_conflict = conflict = ("edit", "pnl")
+        self.service.run_confirmed_drill.return_value = self.success
+        context = self.context(steps=("edit", "pnl", "set"))
+        self.refresh(context)
+        self.assertEqual(box.current_step(), "pnl")
+        box.step_combo.setCurrentText("set")
+        self.refresh(context)
+
+        def confirm(*args, **kwargs):
+            self.assertIn("导出 Step「set」", args[2])
+            box._on_export()
+            box._on_refresh()
+            return True
+
+        self.app.processEvents()
+        with patch(_CONFIRM, side_effect=confirm) as prompt:
+            QTest.keyClick(box, Qt.Key_Return, Qt.ControlModifier)
+            self.assertTrue(box.wait_for_idle())
+        prompt.assert_called_once()
+        self.service.run.assert_not_called()
+        self.assertEqual(self.service.load_context.call_count, 2)
+        self.service.run_confirmed_drill.assert_called_once()
+        request, ticket = self.service.run_confirmed_drill.call_args.args
+        self.assertIs(ticket, conflict)
+        self.assertEqual((request.job, request.step, request.layers), ("job", "set", ("f01",)))
+        self.service.drill_step_conflict = None
+        self.refresh(self.context())
+        self.assertTrue(box.validation_banner.isHidden())
+        self.assertEqual(self.run_once().step, "edit")
+
+    def test_confirmation_cannot_survive_changed_choice_or_replaced_conflict(self):
+        box = self.box
+        self.service.drill_step_conflict = ("edit", "pnl")
+        self.refresh(self.context())
+
+        def change_choice(*args, **kwargs):
+            box.step_combo.setCurrentText("edit")
+            return True
+
+        def replace_conflict(*args, **kwargs):
+            self.service.drill_step_conflict = tuple(["edit", "pnl"])
+            return True
+
+        for change in (change_choice, replace_conflict):
+            with patch(_CONFIRM, side_effect=change) as prompt:
+                box.btn_ok.click()
+                prompt.assert_called_once()
+                self.assertTrue(box.wait_for_idle())
+        self.service.run.assert_not_called()
+        self.service.run_confirmed_drill.assert_not_called()
+
+    def test_conflict_only_clears_after_the_proxy_verifies_the_target(self):
+        self.service.drill_step_conflict = ("edit", "pnl")
+        self.refresh(self.context())
+
+        def verified(request, conflict):
+            self.service.drill_step_conflict = None
+            return self.success
+
+        self.service.run_confirmed_drill.side_effect = verified
+        with patch(_CONFIRM, return_value=True) as prompt:
+            self.box.btn_ok.click()
+            self.assertTrue(self.box.wait_for_idle())
+            self.assertTrue(self.box.validation_banner.isHidden())
+            self.assertEqual(self.run_once().step, "pnl")
+        prompt.assert_called_once()
+        self.service.run_confirmed_drill.assert_called_once()
 
     def test_refresh_blocks_reentry_through_context_and_selection_replacement(self):
         box = self.box

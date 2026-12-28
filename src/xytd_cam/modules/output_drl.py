@@ -35,7 +35,7 @@ from xytd_cam.ui.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 from xytd_cam.modules.output_drl_checks import (
-    _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column,
+    _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column, _read_registration,
     _preflight_layers, _record_failure, _resolve_drill_steps, _retain_unverified, _source_step, _sr_children,
 )
 from xytd_cam.modules.output_drl_temp import (
@@ -109,13 +109,6 @@ class OutputDrlService(ExportService):
             raise RuntimeError(f"无法回读矩阵：{exc}") from exc
         if any(row.name.casefold() == temp.casefold() for row in matrix):
             raise RuntimeError(f"删除后矩阵中仍存在 {temp}")
-
-    def _registration(self, job: str, step: str, request: OutputDrlRequest) -> DrillRegistration:
-        limits = self._client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
-        return DrillRegistration.from_profile(
-            limits, format_drill_scale(request.x_scale), format_drill_scale(request.y_scale),
-            request.angle, request.mirror,
-        )
 
     def _confirm_nc(self, job: str, step: str, temp: str) -> None:
         current = self._client.checked_com("ncd_get_current").casefold().split()
@@ -286,7 +279,7 @@ class OutputDrlService(ExportService):
                 path = directory / filenames[index]
                 try:
                     # 从属同步可能改变导出 Step 的 Profile。每层展平前确认仍是本批注册边界。
-                    if registration is not None and self._registration(job, step, request) != registration:
+                    if registration is not None and _read_registration(client, job, step, request) != registration:
                         raise RuntimeError("清重孔或同步后 Profile 边界已变化，请刷新工单。")
                     evidence = self._export_layer(
                         job, step, layer, path, request, original_work, cleanup, layer_types, notes, records,
@@ -347,7 +340,7 @@ class OutputDrlService(ExportService):
         return started, ""
 
     def run(self, request: OutputDrlRequest, *,
-            expected_layer_types: Optional[Dict[str, str]] = None) -> OutputDrlResult:
+            expected_layer_types: Optional[Dict[str, str]] = None, confirmed_source_step: str = "") -> OutputDrlResult:
         job, step, directory = request.job.strip(), request.step.strip(), request.output_dir.strip()
         if (not job or not step or not directory or not request.machine.strip() or not request.layers
                 or any(not layer.strip() for layer in request.layers)):
@@ -415,14 +408,20 @@ class OutputDrlService(ExportService):
                 entry = ""
                 if self._deployment is None:
                     entry = require_drill_page(client, job)
+                    if confirmed_source_step and entry.casefold() not in (confirmed_source_step.casefold(), step.casefold()):
+                        raise RuntimeError(f"未确认当前编辑页，已切换至 {job}/{entry}，请刷新后重新确认。")
                     try:
-                        registration = self._registration(job, step, request)
+                        registration = _read_registration(client, job, step, request)
                         note_stage("registration", profile_bounds=[str(v) for v in registration.profile_bounds])
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
                     note_stage("preflight")
                     _preflight_layers(client, request, registration, records, stale=bool(sync_steps), panel=panel)
                     require_drill_page(client, job, entry)
+                    if confirmed_source_step:
+                        # 首个清孔对象可能是关联单片，必须先验证用户确认的导出页可达。
+                        client.open_step(job, step, require_group=True)
+                        entry = require_drill_page(client, job, step)
                 note_stage("dedup")
                 dedup_started, dedup_error = self._dedup_before_output(
                     job, steps, layer_types, clean_steps, layers, dedup_notes, entry,

@@ -25,6 +25,7 @@ from xytd_cam.core.step_naming import (
     primary_step_name, resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import drill_layers
+from xytd_cam.modules.output_drl_format import format_drill_scale
 from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
 
 
@@ -146,6 +147,14 @@ def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: s
                          extra={"drl_nc_table": (path.name, evidence.table)})
         raise
     return digest.digest()
+
+
+def _read_registration(client: GenesisClient, job: str, step: str, request: OutputDrlRequest) -> DrillRegistration:
+    limits = client.do_info(f"-t step -e {job}/{step} -d PROF_LIMITS", units="mm")
+    return DrillRegistration.from_profile(
+        limits, format_drill_scale(request.x_scale), format_drill_scale(request.y_scale),
+        request.angle, request.mirror,
+    )
 
 
 def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registration: DrillRegistration,

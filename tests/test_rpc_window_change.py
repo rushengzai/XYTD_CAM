@@ -223,6 +223,47 @@ class RpcWindowChangeTests(unittest.TestCase):
         with patch.object(cases, "_DISPLAY", cases._DISPLAY.replace("step=orig", "step=set")):
             self.sim.assert_blocked(old.run, replace(request, step="set"))
 
+    def test_drill_conflict_does_not_replace_an_already_confirmed_page(self):
+        old, request = self.sim.load("output_drl")
+        with patch.object(cases, "_DISPLAY", cases._DISPLAY.replace("step=orig", "step=set")):
+            self.sim.assert_blocked(old.load_context)
+        self.sim.assert_blocked(old.run, request)
+        self.assertEqual(old.load_context().step, "orig")
+
+    def test_failed_drill_load_still_records_a_subsequently_closed_window(self):
+        window = create_rpc_service("output_drl", self.sim.bridge)
+        with patch.object(cases, "_DISPLAY", cases._DISPLAY.replace("step=orig", "step=set")):
+            with self.assertRaisesRegex(RpcError, "set.*orig"):
+                window.load_context()
+            self.live = windows(2)
+            self.assertIn("可能已关闭", str(self.sim.assert_blocked(window.load_context)))
+        self._reload()
+
+    def test_drill_recheck_rejects_new_editor_or_loss_during_both_probes(self):
+        for offset, view in ((4, windows(1, 2)), (4, windows(2)), (5, windows(2))):
+            with self.subTest(offset=offset, view=view.editors):
+                self.live = windows(1)
+                self.sim.gateway = cases.GatewayClient(self.sim.folder / "gateway.exe")
+                self.sim.bridge._gateway = self.sim.gateway
+                window = create_rpc_service("output_drl", self.sim.bridge)
+                self.change[self.on_read + offset] = view
+                before = len(self.sim.rpc)
+                # Runner 返回 orig。首次独立回显仍为 set，第二次回显即使为 orig 也不能越过窗口变化。
+                def dispatch(session, command="", *, timeout):
+                    if command.startswith("COM display_get_conf") and len(self.sim.rpc) == before:
+                        with patch.object(cases, "_DISPLAY", cases._DISPLAY.replace("step=orig", "step=set")):
+                            return self._dispatch(session, command, timeout=timeout)
+                    return self._dispatch(session, command, timeout=timeout)
+
+                self.sim.gateway._run = dispatch
+                with self.assertRaises(RpcError):
+                    window.load_context()
+                self.assertEqual(len(self.sim.rpc), before + 1)
+                self.assertEqual(self.live, view)
+                if 1 not in view.editors:
+                    with patch.object(cases, "_DISPLAY", cases._DISPLAY.replace("step=orig", "step=set")):
+                        self.sim.assert_blocked(window.load_context)
+
     def test_addition_between_query_and_final_dispatch_stops_script(self):
         window, request = self.sim.load("select_pad")
         self.change[self.on_read + 3] = windows(1, 2)

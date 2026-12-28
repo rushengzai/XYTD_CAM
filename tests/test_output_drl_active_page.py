@@ -90,18 +90,18 @@ class _PageFault(drl.FakeGenesis):
 
 
 class OutputDrlActivePageTests(drl.OutputDrlCase):
-    def _run(self, client):
+    def _run(self, client, **kwargs):
         # 每轮有独立的正式目标和原文件，避免待复核记录拦住下一轮注入。
         target = self.target / str(len(list(self.target.glob("*"))))
         target.mkdir(parents=True)
         previous = target / "JOBX F01_.DRL"
         previous.write_bytes(drl._OLD_DRL)
         request = replace(self.request, output_dir=str(target))
-        result = drl.OutputDrlService(client).run(request)
+        result = drl.OutputDrlService(client).run(request, **kwargs)
         return result, previous
 
-    def _assert_stopped(self, client, cleaned, reason="未确认当前编辑页"):
-        result, previous = self._run(client)
+    def _assert_stopped(self, client, cleaned, reason="未确认当前编辑页", **kwargs):
+        result, previous = self._run(client, **kwargs)
         self.assertIsNotNone(client.cut, result.message)
         writes = [(command, page) for command, page in client.events[client.cut:]
                   if not command.startswith("get_") and command != "ncd_get_current"]
@@ -138,6 +138,53 @@ class OutputDrlActivePageTests(drl.OutputDrlCase):
                 client = _PageFault("preflight", opening=0, wrong=wrong)
                 self._assert_stopped(client, 0)
                 self.assertEqual(client.opens, [])
+
+    def test_confirmed_conflict_opens_panel_before_cleaning_any_child(self):
+        for page in (_EDIT, _PANEL):
+            with self.subTest(page=page):
+                client = _PageFault()
+                client.live = page
+                result, previous = self._run(client, confirmed_source_step="EDIT")
+                self.assertTrue(result.ok, result.message)
+                self.assertEqual(client.opens, ["pnl", "edit", "pnl", "pnl"])
+                self.assertEqual(client.pages("set_group"), [_PANEL, _EDIT, _PANEL, _PANEL])
+                self.assertEqual(client.pages("chklist_run"), [_EDIT, _PANEL])
+                self.assertEqual(client.pages("ncd_ncf_export"), [_PANEL])
+                self.assertEqual(previous.read_bytes(), drl._DRL)
+
+    def test_confirmed_conflict_rejects_third_page_or_new_job_before_open(self):
+        for page in (("JobX", "set"), _OTHER):
+            with self.subTest(page=page):
+                client = _PageFault()
+                client.live = page
+                result, previous = self._run(client, confirmed_source_step="edit")
+                self.assertFalse(result.ok)
+                self.assertTrue(result.requires_refresh)
+                self.assertFalse(client.preflight_read)
+                self.assertEqual(client.opens, [])
+                self.assertEqual(client.pages("chklist_run"), [])
+                self.assertEqual(previous.read_bytes(), drl._OLD_DRL)
+
+    def test_confirmation_cannot_mask_a_switch_during_preflight(self):
+        client = _PageFault("preflight", opening=0, wrong=_PANEL)
+        self._assert_stopped(client, 0, confirmed_source_step="edit")
+        self.assertEqual(client.opens, [])
+
+    def test_confirmed_panel_must_still_be_live_before_the_first_child_open(self):
+        client = _PageFault("matrix_before_open", opening=1, wrong=_EDIT)
+        self._assert_stopped(client, 0, confirmed_source_step="edit")
+        self.assertEqual(client.opens, ["pnl"])
+
+    def test_confirmed_panel_requires_group_and_live_match_before_child_writes(self):
+        for failure in ("missing_group", "reject_group", "set_group"):
+            with self.subTest(failure=failure):
+                client = _PageFault(failure, opening=1, wrong=_EDIT)
+                reason = "未确认当前编辑页" if failure == "set_group" else "切页未确认"
+                result = self._assert_stopped(client, 0, reason, confirmed_source_step="edit")
+                self.assertTrue(result.requires_refresh)
+                self.assertTrue(client.preflight_read)
+                self.assertEqual(client.opens, ["pnl"])
+                self.assertEqual(client.pages("ncd_ncf_export"), [])
 
     def test_missing_or_rejected_group_stops_each_open(self):
         for opening in (1, 2, 3):

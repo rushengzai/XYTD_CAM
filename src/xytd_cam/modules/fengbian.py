@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 import logging
+import os
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -19,9 +20,9 @@ from xytd_cam.core.step_naming import (
     resolve_step_by_role,
 )
 from xytd_cam.modules.fengbian_fill import FillMixin
-from xytd_cam.modules.fengbian_params import PNL_LAYER_PAIRS, _mode_config, _sr_fill_params, resolve_styles
+from xytd_cam.modules.fengbian_params import PNL_LAYER_PAIRS, _mode_config, resolve_styles
 from xytd_cam.modules.fengbian_text import TextMixin
-from xytd_cam.modules.origin_common import live_editor, require_active, temporary_name
+from xytd_cam.modules.origin_common import live_editor, require_active
 from xytd_cam.modules.origin_translation import LayerSnapshot, _records as feature_rows
 from xytd_cam.ui.contracts import (
     FengbianContext, FengbianLayerStatus, FengbianRequest, FengbianResult,
@@ -40,11 +41,17 @@ _ERRORS = (OSError, RuntimeError, ValueError, EOFError)
 class _PanelWork(TextMixin, FillMixin):
     """先在独立层完成填充与合并，待原件和备份一致后才逐层写回。"""
 
-    def __init__(self, client: GenesisClient, context: FengbianContext, errors: List[str], styles: dict[str, str]):
+    def __init__(self, client: GenesisClient, context: FengbianContext, errors: List[str],
+                 styles: dict[str, str], known_layers: set[str]):
         self.client = client
         self.context = context
         self.styles = styles
         self.dynamic = {}
+        self._known_layers = {name.casefold() for name in known_layers}
+        self._flat_texts: dict[str, str] = {}
+        self._stage_counts: dict[str, int] = {}
+        self._static_rows = {}
+        self._text_bounds_cache: dict[tuple[str, ...], tuple[float, float, float, float]] = {}
         self.errors = errors
         self.created: List[str] = []
         self.originals: Dict[str, bytes] = {}
@@ -68,7 +75,7 @@ class _PanelWork(TextMixin, FillMixin):
         if sorted(actual) != sorted(targets):
             raise RuntimeError("影响层与本次封边目标不符，已停止操作。")
 
-    def _snapshot(self, layer: str, text: str | None = None) -> bytes:
+    def _snapshot(self, layer: str, text: str | None = None, *, count: int | None = None) -> bytes:
         # 有序核对正负片、面边界和图元属性，只忽略可重新编号的图元索引。
         if text is None:
             text = self._features_text(layer)
@@ -77,7 +84,9 @@ class _PanelWork(TextMixin, FillMixin):
             raise RuntimeError(f"{layer} 图元回读层名不符或内容缺失。")
         digest = hashlib.sha256()
         records = feature_rows(text)
-        if self._count(layer) != LayerSnapshot.complete(records).count:
+        if count is None:
+            count = self._count(layer)
+        if count != LayerSnapshot.complete(records).count:
             raise RuntimeError(f"{layer} 的 FEATURES 与 FEAT_HIST 数量不一致。")
         rows = 0
         for line in lines:
@@ -94,7 +103,15 @@ class _PanelWork(TextMixin, FillMixin):
 
     def _new(self, kind: str, source: str = "") -> str:
         self.check_active()
-        name = temporary_name(self.client, self.context.job, kind)
+        if not re.fullmatch("[a-z0-9]{1,6}", kind):
+            raise ValueError("临时层用途无效。")
+        for _ in range(16):
+            name = f"xytd_{kind}_{os.urandom(4).hex()}"
+            if name not in self._known_layers:
+                self._known_layers.add(name)
+                break
+        else:
+            raise RuntimeError("无法分配唯一临时层名。")
         try:
             if source:
                 self.client.checked_com("flatten_layer", source_layer=source, target_layer=name, selective="no")
@@ -105,21 +122,34 @@ class _PanelWork(TextMixin, FillMixin):
             self.errors.append(f"{name} 创建未确认，未按名称删除，请核对。")
             raise
         self.created.append(name)
-        if bool(self._snapshot(name)) != bool(source):
-            raise RuntimeError(f"{source} 展平结果为空。" if source else f"{name} 新建层不为空。")
+        if source:
+            text = self._features_text(name)
+            if not self._snapshot(name, text):
+                raise RuntimeError(f"{source} 展平结果为空。")
+            self._flat_texts[name] = text
+        elif self._count(name):
+            raise RuntimeError(f"{name} 新建层不为空。")
         return name
 
-    def _copy(self, source: str, target: str, expected: bytes) -> None:
+    def _copy(self, source: str, target: str, expected: bytes) -> str:
         if expected:
             with self.client.isolated_layer_scope(source, work_layer=source, restore_state=False, errors=self.errors):
                 self._confirm_affected((source,))
                 self.client.checked_com("sel_copy_other", dest="layer_name", target_layer=target, invert="no", size=0)
-        if self._snapshot(target) != expected:
+        if not expected and not self._count(target):
+            return ""
+        text = self._features_text(target)
+        if self._snapshot(target, text) != expected:
             raise RuntimeError(f"{source} → {target} 图元或属性复核不一致。")
+        return text
+
+    def _current(self, layer: str) -> bytes:
+        count = self._count(layer)
+        return self._snapshot(layer, count=count) if count else b""
 
     def _clear(self, target: str, *, remember: bool) -> None:
         with self.client.isolated_layer_scope(target, work_layer=target, restore_state=False, errors=self.errors):
-            current = self._snapshot(target)
+            current = self._current(target)
             self._confirm_affected((target,))
             if remember:
                 if current != self.originals[target]:
@@ -130,7 +160,7 @@ class _PanelWork(TextMixin, FillMixin):
                 raise RuntimeError("目标与本次可确认的中间状态不一致，保留现场")
             if current:
                 self.client.checked_com("sel_delete")
-                if self._snapshot(target):
+                if self._count(target):
                     raise RuntimeError(f"{target} 清空未确认。")
 
     def prepare(self) -> None:
@@ -145,46 +175,37 @@ class _PanelWork(TextMixin, FillMixin):
         flattened = {p.target_layer: self._new("fb", p.source_layer) for p in active}
         com("display_layer", name=anchor, display="no", number=1)
         self.staged = {target: self._new("fs") for target in flattened}
-        if self.context.mode != "set":
-            self.prepare_fill(flattened)
-            for target in reversed(self.staged):
-                self.prepare_text(target, flattened[target])
-                self.incoming[target] = self._snapshot(self.staged[target])
-                if not self.incoming[target]:
-                    raise RuntimeError(f"{target} 的封边试算结果为空。")
-            return
-        with self.client.isolated_layer_scope(tuple(self.staged.values()), restore_state=False, errors=self.errors):
-            self._confirm_affected(tuple(self.staged.values()))
-            com("sr_fill", **_sr_fill_params(self.context.mode))
-            for target in reversed(self.staged):
-                stage = self.staged[target]
-                filled = self._snapshot(stage)
-                if not filled:
-                    raise RuntimeError(f"{target} 未确认填充结果，停止写回。")
-                self.check_active()
-                com("merge_layers", source_layer=flattened[target], dest_layer=stage, invert="yes")
-                self.incoming[target] = self._snapshot(stage)
-                if not self.incoming[target] or self.incoming[target] == filled:
-                    raise RuntimeError(f"{target} 未确认合并结果，停止写回。")
+        self.prepare_fill(flattened)
+        self._flat_texts.clear()
+        for target, stage in self.staged.items():
+            text = self._features_text(stage)
+            if self.styles[target] != "solid":
+                self.verify_static(target, text)
+            count = self._count(stage)
+            self.incoming[target] = self._snapshot(stage, text, count=count)
+            self._stage_counts[target] = count
+            if not self.incoming[target]:
+                raise RuntimeError(f"{target} 的封边试算结果为空。")
 
     def commit(self) -> None:
         for target in self.staged:
-            self.originals[target] = self._snapshot(target)
+            self.originals[target] = self._current(target)
             backup = self._new("fbak")
             self.backups[target] = backup
             self._copy(target, backup, self.originals[target])
 
         for target, stage in self.staged.items():
-            if self.errors or self._snapshot(stage) != self.incoming[target]:
+            if self.errors or self._count(stage) != self._stage_counts[target]:
                 raise RuntimeError(f"{target} 试算结果或编辑器现场无法确认，停止写回。")
-            if self._snapshot(self.backups[target]) != self.originals[target]:
+            if self._current(self.backups[target]) != self.originals[target]:
                 raise RuntimeError(f"{target} 写前备份不符，停止写回。")
             self._clear(target, remember=True)
-            self._copy(stage, target, self.incoming[target])
+            before_text = self._copy(stage, target, self.incoming[target])
             self.confirmed.add(target)
             if target in self.dynamic:
-                self.incoming[target] = self.restore_text(target)
-        for target in self.staged:
+                self.incoming[target] = self.restore_text(target, before_text)
+        # 最后一层刚完成完整回读，其余层需排除后续写入期间的并发改动。
+        for target in tuple(self.staged)[:-1]:
             if self._snapshot(target) != self.incoming[target]:
                 raise RuntimeError(f"{target} 整批回读时已变化。")
         if self.errors:
@@ -216,8 +237,7 @@ class _PanelWork(TextMixin, FillMixin):
             return
         try:
             self.check_active()
-            existing = {layer.name for layer in self.client.list_layers(self.context.job)}
-            self.errors.extend(self.client.delete_layers_quietly(self.created, known_existing=existing))
+            self.errors.extend(self.client.delete_layers_quietly(self.created))
             remaining = set(self.created).intersection(layer.name for layer in self.client.list_layers(self.context.job))
             if remaining:
                 self.errors.append("临时层仍存在：" + "、".join(sorted(remaining)))
@@ -236,11 +256,13 @@ class FengbianService:
         self._job = job
         self._step = step
 
-    def _context(self, job: str, step: str, mode: str) -> FengbianContext:
+    def _context(self, job: str, step: str, mode: str, *, known_layers: set[str] | None = None) -> FengbianContext:
         title, pairs, _ = _mode_config(mode)
         if any(c in part for part in (job, step) for c in ",=/\r\n\0"):
             raise ValueError("封边工单或 Step 名称无效。")
         names = {layer.name for layer in self._client.list_layers(job)}
+        if known_layers is not None:
+            known_layers.update(names)
 
         def present(layer: str) -> bool:
             return layer in names and self._client.exists("layer", f"{job}/{step}/{layer}")
@@ -294,7 +316,8 @@ class FengbianService:
         completed = False
         context: Optional[FengbianContext] = None
         try:
-            context = self._context(job, step, mode)
+            names: set[str] = set()
+            context = self._context(job, step, mode, known_layers=names)
             if context.missing_layers:
                 missing = ", ".join(context.missing_layers)
                 return FengbianResult(False, mode, message=f"当前 STEP 存在源/目标层不成对的图层：{missing}")
@@ -303,7 +326,7 @@ class FengbianService:
 
             styles = resolve_styles(request, tuple(p.target_layer for p in context.active_pairs))
             context = replace(context, pairs=tuple(p for p in context.active_pairs if p.target_layer in styles))
-            work = _PanelWork(client, context, cleanup_errors, styles)
+            work = _PanelWork(client, context, cleanup_errors, styles, names)
             if mode == "set":
                 work.check_active_job()
             else:

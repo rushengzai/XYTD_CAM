@@ -269,16 +269,16 @@ class FengbianModesTests(PanelCase):
                                             "nest_sr", "use_profile")],
                          ["1.5", "1.5", "0.3", "0.3", "yes", "use_profile"])
         edges = self.created("fedge")
-        self.assertEqual(len(set(edges)), count)
+        self.assertEqual(len(edges), 1)
         self.assertEqual([(p, a) for p, a in others if p["nest_sr"] == "no"],
                          [({k: str(v) for k, v in locked.items()}, (edge,)) for edge in edges])
         merges = [(p["source_layer"], p["dest_layer"], p["invert"]) for p, _ in self.calls("merge_layers")
                   if p["source_layer"] in edges]
-        self.assertEqual(merges, [(e, s, "no") for e, s in zip(edges, stages, strict=True)])
+        self.assertEqual(merges, [(edges[0], s, "no") for s in stages])
         for stage in stages:
             self.assertIn(";edge", self.transport.removed[stage])
 
-    def assert_profile(self, expanded, targets):
+    def assert_profile(self, expansions, mesh_count=0):
         fill, = self.created("ff")
         trim, = self.created("ft")
         islands, = self.created("fi")
@@ -287,16 +287,25 @@ class FengbianModesTests(PanelCase):
             self.assertEqual(profile[key], "0")
         self.assertEqual(self.calls("sel_break_isl_hole"), [({"islands_layer": islands, "holes_layer": trim}, (fill,))])
         self.assertEqual([a for p, a in self.calls("sel_resize") if p["size"] == "600"], [(trim,)])
-        self.assertEqual((len(self.created("fe")), len(self.created("fn"))), (expanded, targets))
-        self.assertCountEqual([p["dest_layer"] for p, _ in self.calls("merge_layers")
-                               if p["source_layer"] == trim and p["invert"] == "yes"],
-                              self.created("fe") + self.created("fn"))
-        for kind, count, inverse in (("fg", expanded, "no"), ("fk", targets, "yes")):
-            clean = self.created(kind)
-            self.assertEqual(len(clean), count)
-            self.assertCountEqual([p["source_layer"] for p, _ in self.calls("merge_layers")
-                                   if p["dest_layer"] in self.created("fs") and p["source_layer"] in clean
-                                   and p["invert"] == inverse], clean)
+        for kind in ("fp", "fg", "fk", "fn", "fclean"):
+            self.assertFalse(self.created(kind))
+        self.assertEqual(len(self.created("fe")), expansions.count("fe"))
+        merges = [p for p, _ in self.calls("merge_layers")]
+        trimmed = []
+        for stage, flat, kind in zip(self.created("fs"), self.created("fb"), expansions, strict=True):
+            actual = [(p["source_layer"], p["invert"]) for p in merges if p["dest_layer"] == stage]
+            expected = []
+            if kind:
+                if stage in self.created("fs")[:mesh_count]:
+                    expected.append((self.created("fedge")[0], "no"))
+                expanded = actual[-2][0]
+                self.assertIn(expanded, self.created(kind))
+                expected.append((expanded, "no"))
+                trimmed.extend([expanded, flat])
+            self.assertEqual(actual, expected + [(flat, "yes")])
+        self.assertCountEqual([(p["dest_layer"], p["invert"]) for p in merges if p["source_layer"] == trim],
+                              [(dest, "yes") for dest in trimmed])
+        self.assertCountEqual([a for _, a in self.calls("contourize_layer")], [(dest,) for dest in trimmed])
 
     def add_non_pads(self):
         self.transport.data["t"] += (
@@ -313,12 +322,12 @@ class FengbianModesTests(PanelCase):
         self.assertIn("#L 1 1 2 2 r60", self.transport.removed[layer])
         self.assertIn("#A 1 1 2 2 1 2 r60", self.transport.removed[layer])
 
-    def test_mesh_direct_uses_independent_edges_and_expands_non_text(self):
+    def test_mesh_direct_shares_edge_and_expands_non_text(self):
         self.add_non_pads()
         _, result = FengbianService(self.client, "mesh_pnl").run_if_ready()
         self.assertTrue(result.ok, result.message)
         self.assert_mesh(2)
-        self.assert_profile(2, 2)
+        self.assert_profile(["fe", "fc"], mesh_count=2)
         self.assertIn("line;arc;surface", [p["feat_types"] for p, _ in self.calls("sel_multi_feat")])
         self.assertEqual(len(self.created("fl")), 1)
         self.assertEqual([p["size"] for p, _ in self.calls("sel_resize")].count("500"), 3)
@@ -333,9 +342,31 @@ class FengbianModesTests(PanelCase):
         self.assertEqual(self.transport.data["gbl"], original)
         self.assertNotIn("b", [p["source_layer"] for p, _ in self.calls("flatten_layer")])
         self.assert_mesh(1)
-        self.assert_profile(3, 4)
+        self.assert_profile(["fc", None, "fc", "fc"], mesh_count=1)
         self.assert_vent(["45", "135"])
         self.assertEqual([p["step_margin_x"] for p, _ in self.calls("sr_fill")].count("1"), 1)
+
+    def test_complex_solid_only_inverts_flattened_text_and_pads_in_reverse_order(self):
+        self.transport.data["b"] += "\n#T 1 2 standard P 0 1 1 1 '$$layer' 1;.nomenclature"
+        result = self.run_mode("complex", layer_styles=(("gtl", "solid"), ("gbl", "solid")))
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual([p["type"] for p, _ in self.calls("fill_params")], ["solid"])
+        (params, stages), = self.calls("sr_fill")
+        self.assertEqual((params["sr_margin_x"], params["sr_margin_y"]), ("0.3", "0.3"))
+        self.assertEqual(stages, tuple(self.created("fs")))
+        self.assertEqual([(p["source_layer"], p["dest_layer"], p["invert"]) for p, _ in self.calls("merge_layers")],
+                         [(a, b, "yes") for a, b in zip(reversed(self.created("fb")), reversed(stages), strict=True)])
+        self.assertEqual(set(self.transport.created), set(self.created("fb") + self.created("fs") + self.created("fbak")))
+        self.assertFalse(self.calls("contourize_layer"))
+        self.assertIn("#T 1 2 standard N 0 1 1 1 '$$layer' 1;.nomenclature", self.transport.data["gbl"])
+
+    def test_mesh_lines_only_clip_in_place(self):
+        self.transport.set_layers(("t", "gtl"))
+        self.transport.data["t"] = "#L 1 1 2 2 r100 P 0"
+        result = self.run_mode("mesh_pnl")
+        self.assertTrue(result.ok, result.message)
+        self.assert_profile(["fl"], mesh_count=1)
+        self.assertFalse(self.created("fc"))
 
     def assert_vent(self, angles):
         params = [p for p, _ in self.calls("fill_params") if p["type"] == "standard" and p["std_type"] == "line"]
@@ -352,7 +383,7 @@ class FengbianModesTests(PanelCase):
         result = self.run_mode("vent_pnl")
         self.assertTrue(result.ok, result.message)
         self.assert_vent(["45", "135"])
-        self.assert_profile(3, 3)
+        self.assert_profile(["fe", "fc", "fc"])
         self.assertFalse(self.created("fedge"))
         stages = self.created("fs")
         self.assertEqual([a for p, a in self.calls("sr_fill") if p["step_margin_x"] == "1.5"],

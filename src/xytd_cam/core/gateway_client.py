@@ -21,6 +21,10 @@ GENESIS_ROOTS = (DEFAULT_ROOT, Path("D:/genesis"), Path("E:/genesis"))
 INSTALL_CONFIG_NAME = "install_config.json"
 
 
+class DrillStepConflict(EditorChanged):
+    """仅限原会话、同料号、两次稳定来页和唯一的清单目标。"""
+
+
 def read_install_config(directory: Optional[Path] = None) -> dict:
     if directory is None:
         directory = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
@@ -111,7 +115,7 @@ class GatewayClient:
                 and local_instance(self.exe, instance.session) == instance):
             self._windows.confirm_idle(instance)
 
-    def observe_completion(self, job: str, step: str) -> bool:
+    def observe_completion(self, job: str, step: str, *, confirmed_conflict: bool = False) -> bool:
         """手选目标可能在 Runner 内新开。保留已完成的回执，只决定下一次可否沿用。"""
         if not self._windows.tracked:
             return True
@@ -120,6 +124,9 @@ class GatewayClient:
             if instance and local_instance(self.exe, instance.session) == instance:
                 self._windows.check(instance, begin=True)
                 self._windows.bind(job, step)
+                if confirmed_conflict:
+                    # Runner 已核实目标，但独立回显可能还在来页。只跟踪失窗，不锁定下一次刷新。
+                    self._windows.discard_pending()
                 return True
         except (RuntimeError, OSError):
             pass
@@ -133,6 +140,37 @@ class GatewayClient:
         session, _, _ = self.probe_editor(directory, timeout=timeout, can_dispatch=can_dispatch,
                                           expected=(job.casefold(), step.casefold()))
         return session
+
+    def defer_editor_binding(self):
+        return self._windows.defer_binding()
+
+    def check_drill_target(self, job: str, step: str) -> None:
+        self._windows.require_not_lost(job, step)
+        self._windows.discard_pending()
+
+    def recheck_loaded_step(self, directory: Path, page: tuple[str, str, str], job: str, step: str,
+                            steps: Tuple[str, ...], *, timeout: float) -> tuple[str, str, str]:
+        """只读回包已收到。仅同料号的 Step 分歧可再独立查一次，不能用日志替代。"""
+        session, source_job, source_step = page
+        target = step.strip().casefold()
+        if (job.strip().casefold() != source_job.casefold() or target == source_step.casefold()
+                or not target or sum(name.casefold() == target for name in steps) != 1):
+            return page  # 由调用方统一校验原回显和回包。
+        binding = self.editor_binding
+        if binding is None:
+            raise EditorChanged("无法核实原编辑页会话，请刷新。")
+        current = self.probe_editor(directory, timeout=timeout, can_dispatch=lambda: self.editor_binding == binding)
+        if (current[0] != session or current[1].casefold() != source_job.casefold()
+                or self.editor_binding != binding):
+            raise EditorChanged("复核期间会话或料号已变化，请刷新。")
+        if current[2].casefold() != target:
+            message = f"Genesis 当前页回报「{current[2]}」，钻带加载为「{step}」。请切回目标编辑页再刷新，未清孔。"
+            source = source_step.casefold()
+            if current[2].casefold() != source or sum(name.casefold() == source for name in steps) != 1:
+                raise EditorChanged(message)
+            self.check_drill_target(job, step)
+            raise DrillStepConflict(message)
+        return current
 
     def probe_editor(
         self, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool], fresh: bool = False,

@@ -66,18 +66,19 @@ class FengbianTests(PanelCase):
 
         expected.extend([
             *(create(stage) for stage in stages),
+            "COM fill_params,type=solid,origin_type=datum,solid_type=surface,std_type=line,min_brush=25.4,"
+            "use_arcs=yes,symbol=,dx=2.54,dy=2.54,std_angle=45,std_line_width=254,std_step_dist=1270,"
+            "std_indent=odd,break_partial=yes,cut_prims=no,outline_draw=no,outline_width=0,outline_invert=no",
             "COM affected_layer,affected=no,mode=all",
             *(f"COM affected_layer,affected=yes,mode=single,name={stage}" for stage in stages),
             "COM sel_clear_feat", "COM get_affect_layer", _sr_fill_command(margin),
             *(f"COM merge_layers,source_layer={tmp},dest_layer={stage},invert=yes"
-              for tmp, stage in reversed(list(zip(temps, stages))) if mode == "set"),
+              for tmp, stage in reversed(list(zip(temps, stages)))),
             "COM sel_clear_feat", "COM affected_layer,affected=no,mode=all",
         ])
         writes = [("COM sr_fill", tuple(stages))]
-        if mode == "set":
-            writes += [("COM merge_layers", tuple(stages))] * len(targets)
-        else:
-            self.expect_pnl_preparation(expected, writes, temps, stages, create, scope, copy)
+        writes += [("COM merge_layers", tuple(stages))] * len(targets)
+        self.assertEqual(self.transport.created, [*temps, *stages, *backups])
         for target, backup in zip(targets, backups):
             expected += [create(backup), *scope(target, copy(backup))]
         for target, stage in zip(targets, stages):
@@ -102,47 +103,9 @@ class FengbianTests(PanelCase):
         self.assertFalse(set(self.transport.created) & self.transport.layers)
         self.assertEqual(self.transport.units, original_units)
         for src, target in zip(sources, targets):
-            if mode == "set":
-                carved = f"#P 1 1 r100 N 0 0 N ;.name={src}\n#P 1 1 r50 P 0 0 N"
-            else:
-                carved = f"#P 0 0 r250 N 0 0 N ;.name={src}"
+            carved = f"#P 1 1 r100 N 0 0 N ;.name={src}\n#P 1 1 r50 P 0 0 N"
             before[target] = "#P 0 0 r300 P 0 0 N\n" + carved
         self.assertEqual(self.transport.data, before)
-
-    def expect_pnl_preparation(self, expected, writes, temps, stages, create, scope, copy):
-        def layers(kind):
-            return [name for name in self.transport.created if name.startswith(f"xytd_{kind}_")]
-
-        fill, = layers("ff")
-        islands, = layers("fi")
-        trim, = layers("ft")
-        def select(types):
-            return ("COM sel_clear_feat", f"COM sel_multi_feat,operation=select,feat_types={types},include_syms=",
-                    "COM get_select_count")
-
-        profile = _sr_fill_command(0).replace("step_margin_x=1,step_margin_y=1.5", "step_margin_x=0,step_margin_y=0")
-        expected.extend([
-            "COM fill_params,type=solid,origin_type=datum,solid_type=surface,std_type=line,min_brush=25.4,"
-            "use_arcs=yes,symbol=,dx=2.54,dy=2.54,std_angle=45,std_line_width=254,std_step_dist=1270,"
-            "std_indent=odd,break_partial=yes,cut_prims=no,outline_draw=no,outline_width=0,outline_invert=no",
-            create(fill), create(islands), create(trim),
-            *scope(fill, profile, *select("pad;surface"),
-                   f"COM sel_break_isl_hole,islands_layer={islands},holes_layer={trim}"),
-            *scope(trim, *select("line;pad;surface;arc"), "COM sel_resize,size=600,corner_ctl=no"),
-        ])
-        writes.append(("COM sr_fill", (fill,)))
-        for fb, fs, fn, fk in zip(reversed(temps), reversed(stages), layers("fn"), layers("fk"), strict=True):
-            expected.extend([
-                create(fn), create(fk),
-                *scope(fn, f"COM merge_layers,source_layer={fb},dest_layer={fn},invert=no"),
-                *scope(fn, f"COM merge_layers,source_layer={trim},dest_layer={fn},invert=yes"),
-                *scope(fn, "COM contourize_layer,accuracy=6.35,break_to_islands=yes,"
-                           "clean_hole_size=76.2,clean_hole_mode=x_and_y"),
-                *scope(fn, copy(fk)),
-                *scope(fs, f"COM merge_layers,source_layer={fk},dest_layer={fs},invert=yes"),
-            ])
-            writes.extend([("COM merge_layers", (fn,)), ("COM merge_layers", (fn,)),
-                           ("COM sel_copy_other", (fn, fk)), ("COM merge_layers", (fs,))])
 
     def test_pnl_two_layers_inch_with_stale_temp(self):
         self.transport.work_layer = "l3"
@@ -159,6 +122,35 @@ class FengbianTests(PanelCase):
 
     def test_set_mode_uses_02_margin_and_auto_resolves_role_set(self):
         self.assert_success_flow("set", "set", ("t", "2", "3", "b"), ("gtl", "l2", "l3", "gbl"), (), "mm")
+
+    def test_matrix_reused_and_solid_stage_exported_once(self):
+        with patch.object(self.client, "list_layers", wraps=self.client.list_layers) as matrix:
+            result = self.run_mode()
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(matrix.call_count, 2)  # 入口及清理后复核
+        exports = [p["args"].split()[3].split("/")[-1] for cmd, p, _ in self.transport.events
+                   if cmd == "info" and p["args"].endswith(" -d FEATURES")]
+        for layer in self.transport.created[:4]:
+            self.assertEqual(exports.count(layer), 1, layer)
+        # 两次核实原件，一次写回复核，首层另有整批终验。
+        self.assertEqual((exports.count("gtl"), exports.count("gbl")), (4, 3))
+
+    def test_stage_change_during_backup_blocks_before_clear(self):
+        original = self.transport.data.copy()
+        send = self.transport.send_line
+
+        def change_stage(line):
+            send(line)
+            if "sel_copy_other" in line and "target_layer=xytd_fbak_" in line:
+                self.transport.data[self.transport.created[2]] += "\n#P 8 9 r100 P 0 0 N"
+
+        with patch.object(self.transport, "send_line", side_effect=change_stage), \
+                self.assertLogs("xytd_cam.modules.fengbian", "ERROR"):
+            result = self.run_mode()
+        self.assertFalse(result.ok)
+        self.assertIn("试算结果", result.message)
+        self.assertNotIn("COM sel_delete", self.transport.operations())
+        self.assertEqual(self.transport.data, original)
 
     def test_set_load_context_resolves_set_step_from_pnl_and_rejects_missing_set(self):
         self.transport.set_layers(("t", "gtl", "b", "gbl"))

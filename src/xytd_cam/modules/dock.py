@@ -232,7 +232,7 @@ class DockService:
             raise ValueError(f"未找到工具：{tool_id}")
         if not tool.enabled:
             raise ValueError(f"{tool.name}尚未启用。")
-        return create_rpc_service(tool_id, self._bridge)
+        return create_rpc_service(tool_id, self._bridge, interactive=True)
 
     @staticmethod
     def _find_runner() -> Optional[Path]:

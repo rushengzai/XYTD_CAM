@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from .genesis_instance import GenesisInstance
 from .genesis_windows import EditorWindows, editor_windows
 
@@ -21,6 +23,8 @@ class EditorBinding:
         self._host: tuple[int, int, int] | None = None
         self._handles: frozenset[int] = frozenset()
         self._pages: dict[Page, frozenset[int]] = {}
+        self._confirmed: set[Page] = set()
+        self._pending: list[Page] | None = None
         self._lost: set[Page] = set()
         self._unsupported = self._idle = False
 
@@ -30,7 +34,21 @@ class EditorBinding:
         for key, candidates in list(self._pages.items()):
             if candidates & gone:
                 self._lost.add(key)
+                self._confirmed.discard(key)
                 del self._pages[key]
+
+    @contextmanager
+    def defer_binding(self):
+        """只读加载期间继续跟踪失窗，仅在两路核对成功后记住最终回显。"""
+        if self._pending is not None:
+            raise RuntimeError("已有编辑页正在核对。")
+        self._pending = []
+        try:
+            yield
+            if self._pending:
+                self._confirmed.add(self._pending[-1])
+        finally:
+            self._pending = None
 
     def _observe(self, instance: GenesisInstance) -> EditorWindows | None:
         try:
@@ -53,6 +71,7 @@ class EditorBinding:
             self._handles = frozenset()
             self._unsupported = False
             self._pages.clear()
+            self._confirmed.clear()
             self._lost.clear()
         view = self._observe(instance)
         if view is None:  # 未使用本地 Xmanager 的宿主仍核对进程、会话和两路当前页。
@@ -62,6 +81,7 @@ class EditorBinding:
         if self._unsupported:
             self._lost.update(self._pages)
             self._pages.clear()
+            self._confirmed.clear()
             self._unsupported = False
         previous = self._handles
         # 最小化后标题可能消失，不能把一个不认识的图标当成新编辑页。
@@ -70,7 +90,7 @@ class EditorBinding:
         self._host, self._handles = view.host, live
         # 正常的钻带清孔可打开子页。两次调用之间只增加窗口时仍须重新核对当前页，
         # 核页途中和最终派发前出现的增窗一律拒绝。
-        if gone or replaced or (not begin and previous and live - previous):
+        if gone or replaced or ((not begin or self._pending) and previous and live - previous):
             self._invalidate(gone)
             if not fresh:
                 raise EditorChanged("Genesis 编辑窗口已变化，请核对当前页，刷新后重新确认。")
@@ -82,17 +102,32 @@ class EditorBinding:
             self.epoch += 1
             raise EditorChanged("Genesis 编辑窗口已最小化，请还原窗口并核对当前页后刷新。")
 
-    def bind(self, job: str, step: str) -> None:
+    def require_not_lost(self, job: str, step: str) -> None:
         key = job.casefold(), step.casefold()
         if key in self._lost:
             raise EditorChanged(
                 f"Genesis 仍回报可能已关闭的 Step「{step}」。请核对图形页，切到其他有效 Step 刷新，"
                 "如需重开同名页，请妥善处理未保存工作，关闭工单后先刷新一次，再打开目标页。"
             )
-        if len(self._handles) == 1 and any(k != key and v == self._handles for k, v in self._pages.items()):
+
+    def discard_pending(self) -> None:
+        """回显有分歧时仍保留失窗证据，不把来页记作已确认页。"""
+        if self._pending is None:
+            raise EditorChanged("未在本次操作中核对编辑页，请刷新。")
+        self._pending.clear()
+
+    def bind(self, job: str, step: str) -> None:
+        self.require_not_lost(job, step)
+        key = job.casefold(), step.casefold()
+        if len(self._handles) == 1 and any(k != key and self._pages[k] == self._handles for k in self._confirmed):
             self.epoch += 1
             raise EditorChanged(f"Step「{step}」与唯一编辑窗口的上次回显不一致，请核对实际编辑页后刷新。")
+        # 失败后仍保留失窗反证。只有通过核对的回显才能约束同一窗口下一次加载。
         self._pages.setdefault(key, self._handles)
+        if self._pending is None:
+            self._confirmed.add(key)
+        else:
+            self._pending.append(key)
 
     @property
     def tracked(self) -> bool:
@@ -101,7 +136,7 @@ class EditorBinding:
     def revoke(self, job: str, step: str) -> None:
         self.epoch += 1
         key = job.casefold(), step.casefold()
-        if key not in self._pages:
+        if key not in self._confirmed:
             self._lost.add(key)
 
     @property

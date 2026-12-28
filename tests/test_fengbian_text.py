@@ -48,7 +48,7 @@ class TextProcessTests(PanelCase):
         super().setUp()
         self.transport.set_layers(("t", "gtl"))
 
-    def _run(self, mode="pnl", **kwargs):
+    def _run(self, mode="mesh_pnl", **kwargs):
         result = self.run_mode(mode, **kwargs)
         self.assertTrue(result.ok, result.message)
         return [_text_spec(row) for row in _text_rows(self.transport.data["gtl"])]
@@ -83,7 +83,9 @@ class TextProcessTests(PanelCase):
         self.assertFalse(self._merges("fx"))
         self.assertFalse(any(n == "sel_resize" and p["size"] == "500" for n, p, _ in self.transport.events))
         trims = self._merges("ft")
-        self.assertEqual(len(trims), 2)
+        self.assertEqual(len(trims), 1)
+        self.assertTrue(trims[0]["dest_layer"].startswith("xytd_fbase_"))
+        self.assertEqual(self._box_passes(), 1)
         self.assertTrue(all(p["invert"] == "yes" for p in trims))
         self.assertIn(";.nomenclature", self.transport.data["gtl"])
 
@@ -94,7 +96,50 @@ class TextProcessTests(PanelCase):
         self.assertEqual((row["text"], row["polarity"]), ("INSIDE", "N"))
         base, = [k for k in self.transport.removed if k.startswith("xytd_fbase_")]
         self.assertEqual(self.transport.removed[base], "")
-        self.assertFalse(self._merges("fclean"))
+        self.assertFalse(self._merges("fbase"))
+        self.assertFalse(any(k.startswith("xytd_fclean_") for k in self.transport.created))
+
+    def _box_passes(self):
+        return sum(n == "sel_contourize" and p.get("clean_hole_size") == "8000"
+                   and a[0].startswith(("xytd_fcu_", "xytd_fbase_")) for n, p, a in self.transport.events)
+
+    def _info_layers(self, field):
+        return [p["args"].split()[3].split("/")[-1] for n, p, _ in self.transport.events
+                if n == "info" and p["args"].endswith("-d " + field)]
+
+    def test_same_label_on_two_layers_reuses_relative_bounds(self):
+        self.transport.set_layers(("t", "gtl", "b", "gbl"))
+        self.transport.data.update(t=label(-2, "ID", 5), b=label(100.125, "ID", -1))
+        self._run()
+        self.assertEqual(self._boxes(), [(-2.25, 4.75, 0.25, 6.25), (99.875, -1.25, 102.375, 0.25)])
+        self.assertEqual(len(self._info_layers("LIMITS")), 1)
+        self.assertEqual(sum(n == "sel_contourize" and a[0].startswith("xytd_fcu_")
+                             for n, _, a in self.transport.events), 1)
+
+    def test_close_boxes_split_and_far_box_reuses_first_group(self):
+        self.transport.data["t"] = "\n".join(label(x, "ID") for x in (1, 2, 10))
+        self._run()
+        self.assertEqual(self._box_passes(), 2)
+        self.assertEqual(len(self._info_layers("LIMITS")), 1)
+        self.assertEqual(self._boxes(), [(0.75, 1.75, 3.25, 3.25), (1.75, 1.75, 4.25, 3.25),
+                                         (9.75, 1.75, 12.25, 3.25)])
+
+    def test_version_and_orientation_change_measurement_but_attributes_do_not(self):
+        self.transport.data["t"] = "\n".join((label(1, "ID"), label(10, "ID") + ",.comment=second",
+                                              label(20, "ID").replace(" 1;", " 2;"),
+                                              label(30, "ID").replace("0 N", "90 Y")))
+        self._run()
+        self.assertEqual(len(self._info_layers("LIMITS")), 3)
+        self.assertEqual(self._box_passes(), 1)
+
+    def test_dynamic_mesh_exports_stage_once_and_target_twice(self):
+        self.transport.data["gtl"] = ""
+        self.transport.data["t"] += "\n" + label(5, "$$layer")
+        self._run()
+        layers = self._info_layers("FEATURES")
+        stage, = (k for k in self.transport.created if k.startswith("xytd_fs_"))
+        self.assertEqual(layers.count(stage), 1)
+        self.assertEqual(layers.count("gtl"), 2)
 
     def test_no_text_no_copper_base(self):
         self.assertEqual(self._run(), [])
@@ -123,6 +168,10 @@ class TextProcessTests(PanelCase):
         fz, = self._merges("fz")
         self.assertTrue(fz["dest_layer"].startswith("xytd_fs_"))
         self.assertEqual(fz["invert"], "yes")
+        self.assertEqual([(p["source_layer"].split("_")[1], p["invert"])
+                          for n, p, _ in self.transport.events
+                          if n == "merge_layers" and p["dest_layer"] == fz["dest_layer"]],
+                         [("fc", "no"), ("fb", "yes"), ("fbase", "no"), ("fz", "yes"), ("ftxt", "yes")])
         before, after = self.transport.events[:boundary[0]], self.transport.events[boundary[0]:]
         self.assertIn(fz, [p for n, p, _ in before if n == "merge_layers"])
         self.assertEqual([p for n, p, _ in after if n == "merge_layers"], [fx])
@@ -159,19 +208,21 @@ class TextProcessTests(PanelCase):
         self.assertEqual(self.transport.data["gtl"], original)
         self.assertFalse(any(k.startswith("xytd_fbak_") for k in self.transport.created))
 
-    def test_complex_non_vent_text_uses_separate_bases_and_negative_variables(self):
+    def test_complex_solid_text_is_inverted_directly_and_mesh_uses_bases(self):
         self.transport.set_layers(("t", "gtl", "b", "gbl"))
         for layer in ("t", "b"):
             self.transport.data[layer] = "\n".join((label(5, "ID"), label(5.1, "$$layer"), label(60, "$$job")))
         self._run("complex", layer_styles=(("gtl", "mesh"), ("gbl", "solid")))
         self.assertFalse(self._merges("fz"))
-        self.assertEqual(len(self._boxes()), 6)
+        self.assertEqual(len(self._boxes()), 3)
+        self.assertEqual(len(self._merges("fx")), 1)
+        self.assertEqual(self._merges("fx")[0]["dest_layer"], "gtl")
         for layer in ("gtl", "gbl"):
             rows = [_text_spec(row) for row in _text_rows(self.transport.data[layer])]
             self.assertCountEqual([s["text"] for s in rows], ["ID", "$$layer", "$$job"])
             self.assertEqual({s["polarity"] for s in rows}, {"N"})
         self.assertCountEqual([p["text"] for n, p, _ in self.transport.events if n == "add_text"],
-                              ["GTL", "GBL", "JobX", "JobX"])
+                              ["GTL", "JobX"])
 
     def test_indistinguishable_mixed_selection_never_writes_target(self):
         self.transport.data["t"] = label(1, "$$layer") + "\n" + label(1, "STATIC")
@@ -199,3 +250,23 @@ class TextProcessTests(PanelCase):
         self.assertFalse(result.ok)
         self.assertIn("已恢复并复核", result.message)
         self.assertEqual(self.transport.data, before)
+
+    def test_manual_pad_during_dynamic_merge_preserves_target_and_backup(self):
+        self.transport.data["t"] = label(3, "$$job")
+        original = self.transport.data["gtl"]
+        merge = _PanelWork._merge_checked
+
+        def add_pad(work, source, dest, invert="no"):
+            if dest == "gtl":
+                self.transport.data[dest] += "\n#P 8 9 r100 P 0 0 N ;.name=manual"
+            merge(work, source, dest, invert)
+
+        with patch.object(_PanelWork, "_merge_checked", add_pad), self.assertLogs(
+            "xytd_cam.modules.fengbian", "ERROR"
+        ):
+            result = self.run_mode("mesh_pnl")
+        self.assertFalse(result.ok)
+        self.assertIn("保留备份", result.message)
+        self.assertIn(";.name=manual", self.transport.data["gtl"])
+        backup, = [k for k in self.transport.data if k.startswith("xytd_fbak_")]
+        self.assertEqual(self.transport.data[backup], original)
