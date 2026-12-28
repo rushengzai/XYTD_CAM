@@ -25,6 +25,7 @@ from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
 from .dock_controls import _ToolCardButton
 from .dock_display import DockDisplay
+from .dock_launch import FENGBIAN_TOOLS, LINE_TOOLS, RESUME_TOOLS, direct_launch_action, launch_progress
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
 from .dock_status import _DockStatus, _restore_line_check_context
@@ -115,9 +116,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         self._launch_generations: Dict[str, int] = {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
         # RPC 每次启动工具都会新建服务。进度随工作台存活，关子窗时不保留窗口或服务。
-        self._tool_progress = {
-            k: {} for k in ("prepare_origin", "makedwg", "makedwg_smt", "line_check", "analyze_width_spacing")
-        }
+        self._tool_progress = {k: {} for k in (*RESUME_TOOLS, *LINE_TOOLS)}
         self._closed = self._brought_once = self._last_connected = self._feedback_is_error = self._conn_check_in_flight = False
         self._last_conn_status: Optional[Tuple[bool, str, str]] = None
         self._window_active = True
@@ -222,10 +221,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         self._loading_tools.add(tool.tool_id)
         self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
-        resume_keys = (tuple(self._tool_progress.get(tool.tool_id, ()))
-                       if tool.tool_id in ("prepare_origin", "makedwg", "makedwg_smt") else ())
-        line_memory = (dict(self._tool_progress.get(tool.tool_id, {}))
-                       if tool.tool_id in ("line_check", "analyze_width_spacing") else None)
+        resume_keys, line_memory = launch_progress(tool.tool_id, self._tool_progress.get(tool.tool_id, {}))
         task = self._launch_tasks[tool.tool_id] = new_task(self, tool)
 
         def emit_ready(payload: tuple) -> None:
@@ -243,13 +239,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             try:
                 service = self._service.create_tool_service(tool.tool_id)
                 res = None
-                if tool.tool_id in ("fengbian_pnl", "fengbian_set"):
-                    if hasattr(service, "run_if_ready"):
-                        context, res = service.run_if_ready()
-                    else:
-                        context = service.load_context()
-                        if not getattr(context, "missing_layers", ()) and getattr(context, "active_pairs", ()):
-                            res = service.run(FengbianRequest(context.job, context.step, context.mode))
+                if tool.tool_id in FENGBIAN_TOOLS and hasattr(service, "run_if_ready"):
+                    context, res = service.run_if_ready()
                 elif resume_keys:
                     context = service.load_context(resume_keys=resume_keys)
                 elif line_memory is not None:
@@ -259,16 +250,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
                     context = _restore_line_check_context(service, memory=line_memory)
                 else:
                     context = service.load_context()
-                if tool.tool_id == "select_pad":
-                    if context.ready and context.work_layer:
-                        res = service.run(OriginRequest(context.job, context.step, tool.tool_id,
-                                                        layers=(context.work_layer,)))
-                    else:
-                        res = OriginResult(False, context.error_message or "请先指定工作层。")
-                if tool.tool_id == "delete_plus_layers" and context.ready:
-                    from xytd_cam.modules.origin_common import plus_layers
-                    if not plus_layers(context.layers):
-                        res = OriginResult(True, "当前料号没有以三个加号结尾的图层。")
+                    action = direct_launch_action(tool.tool_id, context)
+                    res = service.run(action) if isinstance(action, (FengbianRequest, OriginRequest)) else action
                 if res is not None:
                     msg = res.message or (f"{tool.name}已完成。" if res.ok else f"{tool.name}执行失败。")
                     emit_ready((tool.tool_id, None, None, DockLaunchResult(bool(res.ok), tool.tool_id, msg), generation))

@@ -69,7 +69,7 @@ ui = (
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
     'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
     'align_frame_diagram', 'align_frame_layout', 'dock_ball', 'dock_controls', 'dock_display', 'dock_layout',
-    'dock_menu', 'dock_status',
+    'dock_launch', 'dock_menu', 'dock_status',
     'endhole_diagram', 'endhole_layout', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
     'makedwg_panels', 'makedwg_progress', 'mark_smt_diagram', 'mark_smt_layout', 'output_dxf_layout',
     'preview_artwork', 'preview_checks', 'preview_drills', 'preview_edits', 'preview_exports',

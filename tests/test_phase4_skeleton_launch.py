@@ -16,7 +16,9 @@ from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.ui.contracts import (
     FengbianContext,
+    FengbianLayerStatus,
     FengbianResult,
+    LayerMeta,
     LineCheckContext,
     OriginContext,
     OriginResult,
@@ -71,13 +73,16 @@ class _GatedDirectService:
         self.entered.set()
         self._gate.wait(timeout=3.0)
         if self._tool_id in ("fengbian_pnl", "fengbian_set"):
-            return FengbianContext("JOB1", "pnl", "pnl", active_pairs=(("gtl", "gbl"),))
-        return OriginContext("JOB1", "edit", ("edit",), ("gtl",), work_layer="gtl", ready=True)
+            mode = self._tool_id.split("_")[1]
+            pair = FengbianLayerStatus("t", "t++", "gtl", True, True)
+            return FengbianContext("JOB1", mode, mode, f"{mode.upper()}封边", (pair,))
+        layer = LayerMeta("gtl", "board", "signal", "top")
+        return OriginContext("JOB1", "edit", ("edit",), (layer,), work_layer="gtl")
 
-    def run(self, _req):
+    def run(self, request):
         self.run_called = True
         if self._tool_id in ("fengbian_pnl", "fengbian_set"):
-            return FengbianResult(True, "封边完成")
+            return FengbianResult(True, request.mode, ("gtl",), "封边完成")
         return OriginResult(True, "直执行完成")
 
 
@@ -217,6 +222,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
 
     def test_direct_exec_tools_never_open_skeleton_dialog(self) -> None:
         direct_ids = ("select_pad", "fengbian_pnl", "fengbian_set", "delete_plus_layers")
+        expected = {"select_pad": "直执行完成", "delete_plus_layers": "当前料号没有以三个加号结尾的图层。"}
         gates = {tid: threading.Event() for tid in direct_ids}
         services = {tid: _GatedDirectService(tid, gates[tid]) for tid in direct_ids}
         dock = self._track(DockWindow(_CustomDockService(services), preview_mode=True))
@@ -229,10 +235,29 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
                 self.assertNotIn(tid, dock._skeleton_windows)
                 self.assertEqual(self._live_skeletons(), [])
                 self.assertTrue(services[tid].entered.wait(timeout=2.0))
+                dock._on_click_tool(tool)
+                self.assertEqual(dock._service.create_counts[tid], 1)
                 gates[tid].set()
                 self.assertTrue(dock.wait_for_launches())
                 self.assertNotIn(tid, dock._skeleton_windows)
                 self.assertNotIn(tid, dock._open_windows)
+                self.assertIn(expected.get(tid, "封边完成"), dock.feedback_label.text())
+                self.assertEqual(services[tid].run_called, tid != "delete_plus_layers")
+
+    def test_run_if_ready_without_result_opens_window_without_a_second_run(self) -> None:
+        service = mock.Mock(spec=["run_if_ready", "load_context", "run"])
+        pair = FengbianLayerStatus("t", "t++", "gtl", True, True)
+        context = FengbianContext("JOB1", "set", "set", "SET封边", (pair,))
+        service.run_if_ready.return_value = context, None
+        tool_id = "fengbian_set"
+        dock = self._track(DockWindow(_CustomDockService({tool_id: lambda: service}), preview_mode=True))
+        dock._poll_timer.stop()
+        dock._on_click_tool(dock._tools_by_id[tool_id])
+        self.assertTrue(dock.wait_for_launches())
+        self.assertIn(tool_id, dock._open_windows)
+        service.run_if_ready.assert_called_once_with()
+        service.load_context.assert_not_called()
+        service.run.assert_not_called()
 
     def test_load_failure_shows_error_banner_and_retry_recovers_real_window(self) -> None:
         preview = _PreviewDockService()
@@ -361,6 +386,22 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self.assertNotIn("line_check", dock._skeleton_windows)
         self.assertIn("line_check", dock._open_windows)
         self.assertEqual(dock._open_windows["line_check"].dialog._context.step, "pnl")
+
+    def test_changed_job_drops_previous_line_step_and_keeps_other_tool_memory(self) -> None:
+        gate = threading.Event()
+        gate.set()
+        service = _GatedLineCheckService(gate)
+        dock = self._track(DockWindow(_CustomDockService({"line_check": service}), preview_mode=True))
+        dock._poll_timer.stop()
+        dock._tool_progress["line_check"] = {"job": "OLD", "last_step": "pnl"}
+        other = {"job": "OTHER", "last_step": "orig"}
+        dock._tool_progress["analyze_width_spacing"] = dict(other)
+        dock._on_click_tool(dock._tools_by_id["line_check"])
+        self.assertTrue(dock.wait_for_launches())
+        self.assertEqual(service.calls, [(None, "pnl"), (None, None)])
+        context = dock._open_windows["line_check"].dialog._context
+        self.assertEqual((context.job, context.step), ("2P43217A0", "edit"))
+        self.assertEqual(dock._tool_progress["analyze_width_spacing"], other)
 
     def test_dock_close_cleans_up_all_open_skeletons(self) -> None:
         preview = _PreviewDockService()
