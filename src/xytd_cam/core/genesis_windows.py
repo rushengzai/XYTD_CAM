@@ -25,8 +25,10 @@ class EditorWindows:
     editors: frozenset[int]
     # 最小化时标题可能变成 Step 和料号。仅用于保留以前已核实的编辑页。
     iconic: frozenset[int]
-    # 首次见到的最小化编辑页只能作为反证，不保存标题，不用于推断活动页。
+    # 图标不能证明活动页。仅在显式选择工单后用于识别其他料号的最小化窗口。
     editor_icons: frozenset[int] = frozenset()
+    icon_jobs: tuple[tuple[int, str], ...] = ()
+    icon_pages: tuple[tuple[str, str], ...] = ()
 
 
 @cache
@@ -122,7 +124,7 @@ def _collect(instance: GenesisInstance, hosts: dict[int, int], user, windows) ->
     main = []
     editors = {}
     iconic = {}
-    hints = set()
+    hints = {}
     for pid, hwnd in windows:
         minimized = user.IsIconic(hwnd)
         if not minimized and not user.IsWindowVisible(hwnd):
@@ -143,7 +145,8 @@ def _collect(instance: GenesisInstance, hosts: dict[int, int], user, windows) ->
         match = title.fullmatch(caption.value)
         _confirm_owner(user, hwnd, pid)
         if minimized and re.fullmatch(r"\S+ of \S+", caption.value):
-            hints.add(hwnd)
+            step, _, job = caption.value.partition(" of ")
+            hints[hwnd] = job, step
         if not match:
             continue
         if match[1].casefold() == "genflex":
@@ -158,7 +161,9 @@ def _collect(instance: GenesisInstance, hosts: dict[int, int], user, windows) ->
     if any(owner != (host, version) for owner in editors.values()):
         raise RuntimeError(_ERROR)
     icons = frozenset(h for h, pid in iconic.items() if pid == host and h != parent)
-    return EditorWindows((host, hosts[host], parent), frozenset(editors), icons, icons & hints)
+    return EditorWindows((host, hosts[host], parent), frozenset(editors), icons, icons.intersection(hints),
+                         tuple((h, page[0]) for h, page in hints.items() if h in icons),
+                         tuple(page for h, page in hints.items() if h in icons))
 
 
 def editor_windows(instance: GenesisInstance) -> EditorWindows | None:

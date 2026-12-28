@@ -46,6 +46,7 @@ class GatewayClient:
         self._session = None
         self._instance: Optional[GenesisInstance] = None
         self._windows = EditorBinding()
+        self._verified_editor = None
         self.exe = Path(gateway_exe) if gateway_exe is not None else self._discover()
 
     @staticmethod
@@ -105,6 +106,30 @@ class GatewayClient:
         instance = self.current_instance
         return (instance, self._windows.epoch) if instance else None
 
+    def unique_instance(self) -> GenesisInstance:
+        who = self._run("WHO", timeout=5)
+        sessions = self._sessions(who.stdout)
+        if (who.returncode or who.stderr.strip() or len(sessions) != 1
+                or not re.fullmatch(r"[0-9]+@[A-Za-z0-9][A-Za-z0-9._-]*", sessions[0])):
+            raise EditorChanged("无法确认唯一的 Genesis 会话，请核对后重试。")
+        return local_instance(self.exe, sessions[0])
+
+    def bind_job_instance(self, instance: GenesisInstance, *, fresh: bool) -> None:
+        # 显式选择时默认组可能是另一工单。这里只绑定实例，组号由本次 Runner 取得并核实。
+        if (not fresh and self.current_instance != instance) or local_instance(self.exe, instance.session) != instance:
+            raise EditorChanged("Genesis 实例已变化，请重新打开工具。")
+        self._windows.check(instance, fresh=fresh, begin=True)
+        self._session, self._instance = instance.session, instance
+
+    def observe_empty_jobs(self, instance: GenesisInstance, directory: Path) -> None:
+        # 工单选择先于默认页查询。无工单时仍须保留关页后同名重开的双重核实。
+        try:
+            self._windows.check(instance, fresh=True, begin=True)
+        except EditorChanged:
+            if self._windows.needs_idle_check:
+                with tempfile.TemporaryDirectory(dir=directory, prefix="idle_") as folder:
+                    self._check_idle(instance, Path(folder) / "jobs", 5, lambda: None)
+
     def _check_idle(self, instance, path, limit, require_clear) -> None:
         # 关掉所有工单后刷新才允许清除同名旧页记录，空目录、缺回执和残留图标均不算。
         require_clear()
@@ -143,6 +168,9 @@ class GatewayClient:
 
     def defer_editor_binding(self):
         return self._windows.defer_binding()
+
+    def explicit_job(self, job, jobs):
+        return self._windows.explicit_job(job, jobs)
 
     def check_drill_target(self, job: str, step: str) -> None:
         self._windows.require_not_lost(job, step)

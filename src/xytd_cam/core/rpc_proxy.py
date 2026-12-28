@@ -17,6 +17,17 @@ class RpcServiceProxy:
         self._window_instance = None
         self._editor_job = self._source_step = self._editor_step = ""
         self._editor_token = ""
+        self._job_scope = None
+
+    def _job_options(self):
+        from .job_scope import JobScope
+
+        with self._bridge._lock:
+            self._job_scope = JobScope.discover(self._bridge._gateway, self._bridge._directory())
+        return () if self._job_scope.automatic else self._job_scope.choices
+
+    def _choose_job(self, job, step):
+        self._job_scope.choose(job, step)
 
     def __dir__(self):
         return sorted(set(super().__dir__()).union(self._actions))
@@ -26,8 +37,14 @@ class RpcServiceProxy:
             raise AttributeError(action)
 
         def invoke(*args, **kwargs):
-            if self._bound:
-                return self._bridge._call(self._tool_id, action, args, kwargs, owner=self)
+            if self._bound or self._job_scope is not None:
+                try:
+                    return self._bridge._call(self._tool_id, action, args, kwargs, owner=self)
+                except RuntimeError as exc:
+                    if (getattr(exc, "code", None) == "auto_page_uncertain" and self._job_scope
+                            and self._job_scope.pending and action in ("load_context", "run_if_ready")):
+                        self._job_scope.ask()
+                    raise
             return self._bridge.call(self._tool_id, action, args, kwargs)
 
         return invoke

@@ -27,6 +27,16 @@ class EditorBinding:
         self._pending: list[Page] | None = None
         self._lost: set[Page] = set()
         self._unsupported = self._idle = False
+        self._other_jobs = frozenset()
+
+    @contextmanager
+    def explicit_job(self, job, jobs):
+        previous = self._other_jobs
+        self._other_jobs = frozenset(name.casefold() for name in jobs if name.casefold() != job.casefold())
+        try:
+            yield
+        finally:
+            self._other_jobs = previous
 
     def _invalidate(self, gone: frozenset[int]) -> None:
         self.epoch += 1
@@ -97,7 +107,11 @@ class EditorBinding:
         if not live:
             self._idle = fresh and begin and not view.iconic and not replaced
             raise EditorChanged("没有可核实的 Genesis 编辑窗口，请打开目标页后刷新。")
-        if live & view.iconic or view.editor_icons:
+        blocked = (live & view.iconic) | view.editor_icons
+        if self._other_jobs and view.editors - view.iconic:
+            # 须另有展开的编辑窗。只排除明确属于其他已开工单的图标，不能据此确定目标。
+            blocked = blocked.difference(h for h, name in view.icon_jobs if name.casefold() in self._other_jobs)
+        if blocked:
             # 现场关页成功后还可能残留最小化外壳。保留旧窗口记录，恢复前禁止派发。
             self.epoch += 1
             raise EditorChanged("Genesis 编辑窗口已最小化，请还原窗口并核对当前页后刷新。")

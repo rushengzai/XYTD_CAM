@@ -22,7 +22,7 @@
 ---
 
 ## 1. 上下文加载（`load_context`）
-1. 通过 `client.resolve_context()` 解析显式参数、环境或当前活动 `(job, step)`。
+1. 工作台先按[多工单核对](../docs/context/MAP.md#多工单核对)确定料号。多工单时启动、刷新、快捷选层查询及导出请求都先定位并核实自动识别或手选的入口页，再按窗内所选 Step 处理。下文的默认页冲突复查仅用于未显式指定编辑组的路径。独立服务通过 `client.resolve_context()` 解析上下文。
 2. 查询 `STEPS_LIST` 与 `matrix`（构造全部 `LayerMeta`），不切换编辑器单位。普通入口核对层名与类型、归属、面别的列长，空归属保持未知，缺列或截断须刷新核实。
 3. 普通入口返回 `OutputDrlContext(job, step, steps, layers, default_output_dir, default_machine="lt_excellon")`。隔离站服务由启动端单独指定部署清单，默认机台随之改为专名，执行前仍须核验清单。
 4. [工作台窗口](../src/xytd_cam/ui/output_drl_window.py)只列钻孔层，初始不选。按板层、资料层和归属未知分组显示，勾选及文件预览沿用矩阵顺序。底栏保留「钻带复核」。换料号清空勾选。切换 Step 或刷新清除快捷选择和空层标记，同料号仅保留有效的手选。跟随当前编辑页刷新可从 `edit` 跟到 `pnl`，同料号明确手选的有效 Step 保留。导出前核对工单、Step、图层、机台、涨缩、镜像、角度和输出目录。清孔不可撤销，不另开删除重孔确认窗。

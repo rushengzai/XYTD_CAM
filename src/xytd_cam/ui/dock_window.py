@@ -16,6 +16,8 @@ from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QShortcut, QWidget
 
 from xytd_cam.core.diagnostic_trace import observe_task
+from xytd_cam.core.job_scope import JobChoiceRequired
+from xytd_cam.core.rpc_proxy import RpcServiceProxy
 from xytd_cam.core.step_naming import STEP_ROLES
 from .contracts import (
     COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
@@ -25,6 +27,7 @@ from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
 from .dock_controls import _ToolCardButton
 from .dock_display import DockDisplay
+from .dock_job_picker import JobChoice, JobPickerDialog
 from .dock_launch import FENGBIAN_TOOLS, LINE_TOOLS, RESUME_TOOLS, direct_launch_action, launch_progress
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
@@ -230,13 +233,20 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
                 except RuntimeError:
                     pass
 
-        def worker() -> None:
+        def worker(service=None) -> None:
             with observe_task(task):
-                launch()
+                launch(service)
 
-        def launch() -> None:
+        def launch(service) -> None:
             try:
-                service = self._service.create_tool_service(tool.tool_id)
+                if service is None:
+                    service = self._service.create_tool_service(tool.tool_id)
+                    options = service._job_options() if isinstance(service, RpcServiceProxy) else ()
+                    if options:
+                        emit_ready((tool.tool_id, service, JobChoice(options, worker), None, generation))
+                        return
+                if self._closed or self._launch_tasks.get(tool.tool_id) is not task:
+                    return
                 res = None
                 if tool.tool_id in FENGBIAN_TOOLS and hasattr(service, "run_if_ready"):
                     context, res = service.run_if_ready()
@@ -256,6 +266,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
                     emit_ready((tool.tool_id, None, None, DockLaunchResult(bool(res.ok), tool.tool_id, msg), generation))
                     return
                 emit_ready((tool.tool_id, service, context, None, generation))
+            except JobChoiceRequired as choice:
+                emit_ready((tool.tool_id, service, JobChoice(choice.args[0], worker), None, generation))
             except Exception as exc:
                 task["exc"] = exc
                 emit_ready((tool.tool_id, None, None, DockLaunchResult(False, tool.tool_id, f"启动{tool.name}失败：{exc}"), generation))
@@ -269,6 +281,9 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             tool_id, service, context, direct_result = payload  # type: ignore[misc]
             generation = None
         if generation is not None and generation != self._launch_generations.get(tool_id):
+            return
+        if isinstance(context, JobChoice):
+            context.present(self, tool_id, service, generation)
             return
         self._loading_tools.discard(tool_id)
         task = self._launch_tasks.pop(tool_id, None)
@@ -393,6 +408,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             event.ignore()
             return
         self._closed = True
+        for picker in self.findChildren(JobPickerDialog):
+            picker.reject()
         if hasattr(self, "_poll_timer"):
             self._poll_timer.stop()
         if hasattr(self, "_feedback_timer"):

@@ -179,6 +179,9 @@ class GenesisRpcBridge:
         self._action_timeout = action_timeout
         self._lock = _RPC_LOCK
 
+    def _directory(self):
+        return resolve_rpc_dir() if self._rpc_dir is None else _prepare_rpc_dir(self._rpc_dir)
+
     def call(
         self, tool_id: str, action: str, args: Sequence[object] = (),
         kwargs: Optional[Mapping[str, object]] = None, *, timeout: Optional[float] = None,
@@ -232,6 +235,11 @@ class GenesisRpcBridge:
         with self._lock, observe_call(tool_id, action, args, kwargs), ExitStack() as scope:
             # 刷新或重新预览一开始就作废旧凭证，不能在定位 Runner 或建请求失败后沿用。
             context = action == "load_context"
+            jobs = owner._job_scope if owner else None
+            if jobs and (context or action == "run_if_ready"):
+                jobs.loaded = False
+            if "_job_scope" in (kwargs or {}):
+                raise RpcError("protocol_error", "工单只能从工作台清单选择。")
             drill = isinstance(owner, _OutputDrlRpcProxy)
             selecting = drill and action == "empty_drill_layers"
             if tool_id == "output_drl" and "confirmed_source_step" in (kwargs or {}):
@@ -245,7 +253,7 @@ class GenesisRpcBridge:
             runner = self._runner_finder()
             if runner is None:
                 raise RpcError("runner_missing", RpcError._MESSAGES["runner_missing"])
-            directory = resolve_rpc_dir() if self._rpc_dir is None else _prepare_rpc_dir(self._rpc_dir)
+            directory = self._directory()
             suffix = f"{os.getpid()}_{uuid.uuid4().hex[:8]}.json"
             request = directory / f"req_{suffix}"
             response = directory / f"res_{suffix}"
@@ -266,6 +274,10 @@ class GenesisRpcBridge:
                     use_query_timeout = action in _QUERY_ACTIONS and not (context and tool_id == "drill_resize")
                     timeout = self._query_timeout if use_query_timeout else self._action_timeout
                 page = None
+                if jobs and jobs.step:
+                    scope.enter_context(self._gateway.explicit_job(jobs.job, jobs.jobs))
+                route = jobs.prepare(self._gateway, directory, action, args, kwargs) if jobs else None
+                explicit = (route[0], jobs.job, jobs.step) if jobs and jobs.step else None
                 origin = context and owner is not None and tool_id in ("select_pad", "delete_plus_layers")
                 kind = OriginContext if origin else _PAGE_CONTEXTS.get(tool_id)
                 if native and kind and (owner is not None or tool_id != "output_drl"):
@@ -277,7 +289,9 @@ class GenesisRpcBridge:
                     # 查空层只读取已加载的目标 Step，不消费或替代清孔确认。
                     if drill and not context and not selecting and confirmation is not owner._conflict:
                         raise RpcError("gateway_busy", "钻带 Step 尚未确认或确认已过期，请刷新后重试。")
-                    page = self._probe_page(response, timeout, context)
+                    page = explicit or self._probe_page(response, timeout, context)
+                    if jobs and page[1] != jobs.job:
+                        raise RpcError("gateway_busy", "当前编辑页与工单清单不符，请重新核对。")
                     if context:
                         selected = args[0] if args else (kwargs or {}).get("step")
                         if selected and owner is not None and owner._window_instance and (
@@ -303,6 +317,8 @@ class GenesisRpcBridge:
                                 raise RpcError("gateway_busy", f"{exc} 未派发清孔。") from exc
                             kwargs = dict(expected_layer_types=owner._layer_types(item), confirmed_source_step=confirmation[0])
                 try:
+                    if route:
+                        kwargs = dict(kwargs or {}, _job_scope=route)
                     text = encode_request(tool_id, action, args, kwargs)
                     with request.open("x", encoding="utf-8") as stream:
                         created = True
@@ -330,11 +346,13 @@ class GenesisRpcBridge:
                             if not owner._editor_token or item.token != owner._editor_token:
                                 raise RpcError("protocol_error", "删层预览已失效，请重新预览并确认。")
                             owner._editor_token = ""
-                    target = item.job, item.step
-                result = self._exchange(runner, request, response, timeout, read_only,
-                                        line_context=line_context, target=target, page=page)
+                    if not explicit:
+                        target = item.job, item.step
+                # 显式目标会在 Runner 内打开并核实编辑组，不对切组操作重发或复用默认组。
+                result = self._exchange(runner, request, response, timeout, read_only and not explicit,
+                                        line_context=line_context, target=target, page=explicit or page)
                 if context and page is not None:
-                    if kind is OutputDrlContext and isinstance(result, kind) and not selected:
+                    if kind is OutputDrlContext and isinstance(result, kind) and not selected and not explicit:
                         page = self._probe_page(response, timeout, False, page=page, loaded=result, owner=owner)
                         if drill and owner._conflict:
                             selected = owner._conflict[1]
@@ -357,7 +375,7 @@ class GenesisRpcBridge:
                     elif tool_id == "output_drl" and action == "run" and (
                             not isinstance(result, OutputDrlResult) or result.requires_refresh):
                         owner._editor_instance = None
-                    elif page and action in ("run", "export_dwg") and getattr(result, "ok", False):
+                    elif page and not explicit and action in ("run", "export_dwg") and getattr(result, "ok", False):
                         if not self._gateway.observe_completion(
                                 item.job, item.step, confirmed_conflict=confirmation is not None):
                             owner._editor_instance = None
@@ -366,13 +384,19 @@ class GenesisRpcBridge:
                             if drill:
                                 owner._conflict = None
                         # 仅 Runner 切到了目标，独立回显仍在来页时，下一批继续要求新的确认。
+                if jobs:
+                    jobs.accept(action, result, self._gateway, request.name)
                 note_result(result)
                 return result
-            except RpcError as exc:
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                if jobs:
+                    jobs.loaded = False
                 if owner is not None:
-                    if tool_id in _PAGE_CONTEXTS or exc.code != "protocol_error":
+                    if tool_id in _PAGE_CONTEXTS or getattr(exc, "code", "") != "protocol_error":
                         owner._editor_instance = None
                     owner._editor_token = ""
+                if not isinstance(exc, RpcError):
+                    raise RpcError("gateway_busy", str(exc)) from exc
                 raise
             finally:
                 if created:
@@ -448,7 +472,7 @@ class GenesisRpcBridge:
         # 只读对应的最终响应一次，不等待、不重发，也不使用其他请求或 .tmp 文件。
         try:
             text = response.read_text(encoding="utf-8")
-            ok, result, _, message = decode_response(text)
+            ok, result, kind, message = decode_response(text)
         except (OSError, ValueError, RecursionError) as exc:
             error = gateway_error
             if error is None or (not isinstance(exc, FileNotFoundError) and error.code != "timeout"):
@@ -459,7 +483,7 @@ class GenesisRpcBridge:
                 error = RpcError(error.code, f"{error}\n执行结果未确认，操作可能已生效。请先核对 Genesis 现场和输出文件，不要重复执行。")
             raise error from exc
         if not ok:
-            raise RpcError("remote_error", message)
+            raise RpcError("auto_page_uncertain" if kind == "AutoPageUncertain" and not gateway_error else "remote_error", message)
         return result
 
 

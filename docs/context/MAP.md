@@ -32,7 +32,19 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
                           └─▶ Anti-Corruption Layer: GenesisClient（PipeTransport 原子执行 → 原子写回 JSON → 立即退出）
 ```
 
-核心模式与代码映射：
+### 多工单核对
+
+2026-12-28 核对开发版工作台。启动时[查询工单清单](../../src/xytd_cam/core/open_jobs.py)，仅接受唯一会话和同一实例的完整清单。多工单先查各料号的 `STEPS_LIST`。每个[窗口独立保存目标](../../src/xytd_cam/core/job_scope.py)。工作台派发前复查会话、进程、工单清单及请求中的料号。清单变化须重开工具。工具原有角色、手选和关联 Step 规则继续有效。
+
+[自动识别](../../src/xytd_cam/core/active_editor.py)要求唯一展开页。按同一进程与会话的开关页记录、组号和窗口清单排除其他页。开页记录已轮转且没有最小化图标时，仅在近期编辑动作与本次实时查询组号一致，或原窗口仍可追溯到本工作台上次核实成功的请求时，才产生候选。脚本退出后默认组可能复位。初次派发前重新识别。证据不足时[手选](../../src/xytd_cam/ui/dock_job_picker.py)料号和入口 Step，无默认选项。见[识别回归](../../tests/test_active_editor.py)。
+
+工作台将本次核对信息置于 RPC 的内部参数 `_job_scope`。[Runner](../../src/xytd_cam/core/runner_job.py)在构造服务前取出并重新核实。单工单防止日志跨料号纠正。多工单自动定位只绑定已有组，手选时先打开指定页取得组号。两条路径都要求切组成功、实时页完整且匹配，随后才调用服务。组号 0 有效。仅首次自动绑定在业务前明确未通过核对时可退回手选。切组请求不重发，业务切页重新核组，非只读 COM 前复核绑定。异步清理只核对实际请求页，不主动切页。缺少绑定信息的旧入口不适用此流程。见[工作台回归](../../tests/test_rpc_multi_job.py)、[Runner 回归](../../tests/test_runner_job.py)和[交互回归](../../tests/test_dock_job_picker.py)。
+
+仅当另有展开的编辑窗，且最小化窗口标题明确属于清单中的其他料号，才允许该图标保留。无法确认归属或目标页最小化时先还原图形窗口。标题不用于选择写入目标。
+
+### 默认页与通信检查
+
+以下默认页查询和只读重试适用于未显式切组的路径。多工单下改用上面的显式目标，仍须核对窗口存续、业务请求和本次正式回执。
 - **图元回读**　2026-12-27 核对本机 E105 导出的文字图元。[逐行读取](../../src/xytd_cam/core/genesis_client.py)和[整文件读取](../../src/xytd_cam/core/genesis_transport.py)共用[判码规则](../../src/xytd_cam/core/genesis_text.py)。2026-12-28 核对，Gateway 读取当前页也使用同一判码逻辑，无需加载管道传输模块。仅本机代码页为 CP936、经 `PipeTransport` 查询 `-d FEATURES` 且首行为完整原生图层头时，无 BOM 的双解文件采用 GBK。其他来源和带 BOM 的文本优先用 UTF-8，严格校验失败时整份按本地编码解码。逐行读取先分块预检同一份文件，每次查询只发一次 `COM info`。见[来源和单位保护](../../tests/test_genesis_field_guards.py)及[图纸、铜皮和字符回归](../../tests/test_streaming_features_phase2.py)。
 - **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。请求独占创建，[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。2026-12-27 更新[通信测试](../../tests/test_rpc_bridge.py)对应的重发规则。
   - 四个工具的 `load_context` 只下发一次。`makedwg`、`makedwg_smt` 可能执行 `delete_unused_sym` 清理未用符号，`stretch_edge` 会打开 Step，有合法闭框时探测 Profile 可能创建和删除临时层。这三项沿用查询超时，默认 60 秒。[钻孔取整](../../specs/drill_resize.md)（`drill_resize`）会启动检查表，沿用动作超时，默认 300 秒。

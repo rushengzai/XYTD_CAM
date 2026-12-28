@@ -157,6 +157,8 @@ class GenesisWindowTests(unittest.TestCase):
         self.assertEqual(result.editors, {31})
         self.assertEqual(result.iconic, {_EDITOR, 31, 32})
         self.assertEqual(result.editor_icons, {_EDITOR})
+        self.assertEqual(result.icon_jobs, ((_EDITOR, "synthetic"),))
+        self.assertEqual(result.icon_pages, (("synthetic", "edit"),))
         self.iconic.clear()
         self.titles[_EDITOR] = _TITLE
         self.assertEqual(windows.editor_windows(_INSTANCE).editors, {_EDITOR, 31})

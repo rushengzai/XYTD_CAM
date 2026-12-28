@@ -51,6 +51,7 @@ def _is_readonly_command(kind: str, payload: str = "", command: str = "") -> boo
 
 class _GenesisEditor:
     _base_tx_methods: Tuple[Any, ...] = ()
+    _runner_job = None
 
     def _tx_cache_store(self) -> Dict[Any, Any]:
         cache = getattr(self, "_tx_cache", None)
@@ -289,8 +290,13 @@ class _GenesisEditor:
                         error_message: str = "") -> Tuple[str, str]:
         if any(value is not None and not value.strip() for value in (job, step)):
             raise RuntimeError(error_message or _NO_ACTIVE_EDITOR)
-        job = (job or os.getenv("JOB") or os.getenv("job") or "").strip()
-        step = (step or os.getenv("STEP") or os.getenv("step") or "").strip()
+        if self._runner_job is None:
+            job = (job or os.getenv("JOB") or os.getenv("job") or "").strip()
+            step = (step or os.getenv("STEP") or os.getenv("step") or "").strip()
+        else:
+            job, step = (job or "").strip(), (step or "").strip()
+            if job:
+                self._runner_job.require_job(job)
         if not job or not step:
             active_job, active_step = self.get_active_context()
             job, step = job or active_job.strip(), step or active_step.strip()
@@ -299,6 +305,17 @@ class _GenesisEditor:
         return job, step
 
     def open_step(self, job: str, step: str, *, require_group: bool = False) -> None:
+        binding = getattr(self, "_runner_job", None)
+        if binding is not None:
+            from .open_jobs import validate_name
+
+            binding.require_job(job)
+            validate_name(step)
+            if binding.cleanup:
+                # 异步收尾只允许继续核实同一页，不能通过重新打开目标掩盖切页。
+                binding.verify(self, step)
+                return
+            require_group = require_group or binding.grouped
         try:
             answer = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job)
             group = "" if require_group and not isinstance(answer, str) else answer.strip()
@@ -308,7 +325,12 @@ class _GenesisEditor:
                 status, answer = self.aux("set_group", group=group)
                 if status != "0":
                     raise RuntimeError(f"Genesis AUX set_group 失败，状态码 {status}：{answer}")
+            if binding is not None and binding.grouped:
+                binding.step = step
+                binding.verify(self, step)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
+            if binding is not None and binding.grouped:
+                binding.lost = True
             if not require_group:
                 raise
             error = GenesisCommunicationError if isinstance(exc, GenesisCommunicationError) else RuntimeError

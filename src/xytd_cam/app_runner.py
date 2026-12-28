@@ -88,6 +88,7 @@ def _dispatch_rpc(request: Path, response: Path, trace) -> int:
     runtime = sys.modules[__name__]
     # 脚本和打包入口的 __name__ 是 __main__，需显式使用应用日志层级。
     logger = logging.getLogger("xytd_cam.app_runner")
+    unconfirmed = None
     try:
         runtime.setup_logging()
         tool_id, action, args, kwargs = decode_request(request.read_text(encoding="utf-8"))
@@ -97,14 +98,30 @@ def _dispatch_rpc(request: Path, response: Path, trace) -> int:
         if action not in tool.actions:
             raise ValueError(f"工具 {tool_id} 不支持 RPC 动作：{action}")
         with closing(runtime.GenesisClient()) as client:
+            if "_job_scope" in kwargs:
+                from xytd_cam.core.runner_job import AutoPageUncertain, bind_runner_job
+
+                scope = kwargs.pop("_job_scope")
+                try:
+                    bind_runner_job(client, scope, action, args, kwargs)
+                except AutoPageUncertain as exc:
+                    if action in ("load_context", "run_if_ready") and len(scope) == 5:
+                        unconfirmed = exc
+                    raise
             service = tool.service(client, **(tool.options or {}))
             result = getattr(service, action)(*args, **kwargs)
         text = encode_response(True, result)
         with suppress(Exception):
             trace.failed = trace.failed or bool(failed_result(result))
     except Exception as exc:
-        logger.exception("执行 RPC 请求失败")
-        text = encode_response(False, error_type=type(exc).__name__, message=str(exc))
+        # 仅绑定阶段的原异常允许工作台改为手选。收尾异常及业务同名异常都不得触发。
+        if exc is unconfirmed:
+            text = encode_response(False, error_type="AutoPageUncertain", message=str(exc))
+        else:
+            logger.exception("执行 RPC 请求失败")
+            kind = type(exc).__name__
+            text = encode_response(False, error_type="RuntimeError" if kind == "AutoPageUncertain" else kind,
+                                   message=str(exc))
 
     if not response.name:
         logger.error("RPC 响应路径缺少文件名：%s", response)

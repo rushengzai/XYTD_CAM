@@ -132,6 +132,8 @@ class GenesisClient(_GenesisEditor):
                   reply_lines: int = 0) -> Tuple[str, ...]:
         if self.communication_failed:
             raise GenesisCommunicationError(self._communication_error)
+        if self._runner_job is not None and self._runner_job.lost and kind not in ("VON", "SU_OFF"):
+            raise RuntimeError("已失去目标编辑页，禁止继续操作或在其他工单上清理。")
         if not _is_readonly_command(kind, payload, command):
             self.invalidate_cache()
         replies = []
@@ -316,6 +318,8 @@ class GenesisClient(_GenesisEditor):
         return errors
 
     def _command(self, kind: str, command: str, /, **params: object) -> Tuple[str, str]:
+        if self._runner_job is not None:
+            self._runner_job.before_command(self, kind, command, params)
         payload = command + "".join(f",{k}={v}" for k, v in params.items())
         status, answer = self._exchange(kind, payload, command=command, reply_lines=2)
         if status == "0":
@@ -338,7 +342,10 @@ class GenesisClient(_GenesisEditor):
         """读当前工单和 Step。写入前的 live 校验只信任当前编辑页面，忽略环境和历史日志。"""
         job = (os.getenv("JOB") or os.getenv("job") or "").strip()
         step = (os.getenv("STEP") or os.getenv("step") or "").strip()
-        if live:
+        binding = self._runner_job
+        if binding is not None:
+            live = live or binding.grouped or binding.cleanup
+        if live or binding is not None:
             job = step = ""
         if job and step:
             return job, step
@@ -351,21 +358,27 @@ class GenesisClient(_GenesisEditor):
         except GenesisCommunicationError:
             raise
         except (FileNotFoundError, RuntimeError) as exc:
+            if binding is not None:
+                binding.lost = True
             raise RuntimeError(_NO_ACTIVE_EDITOR) from exc
         finally:
             path.unlink(missing_ok=True)
 
-        settings = {}
-        for line in text.splitlines():
-            key, separator, value = line.partition("=")
-            if separator:
-                settings[key.strip().lower()] = value.strip()
-        conf_job = settings.get("job", "")
-        conf_step = settings.get("step", "")
+        if binding is not None:
+            conf_job, conf_step = binding.read_page(text)
+        else:
+            settings = {}
+            for line in text.splitlines():
+                key, separator, value = line.partition("=")
+                if separator:
+                    settings[key.strip().lower()] = value.strip()
+            conf_job = settings.get("job", "")
+            conf_step = settings.get("step", "")
 
         if self._log_dirs and not live:
             log_pair = self._detect_active_step_from_logs()
-            if log_pair is not None and log_pair != (conf_job, conf_step):
+            if (log_pair is not None and log_pair != (conf_job, conf_step)
+                    and (binding is None or log_pair[0].casefold() == binding.job.casefold())):
                 log_job, log_step = log_pair
                 try:
                     if self.exists("step", f"{log_job}/{log_step}"):
