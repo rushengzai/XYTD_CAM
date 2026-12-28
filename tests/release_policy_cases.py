@@ -65,6 +65,33 @@ class _ReleasePolicyCases:
         self.assertIn("a_runner", result.detail)
         self.assertIn("runner_ui", result.detail)
 
+    def test_runner_analysis_checks_actual_ui_imports_and_binding(self):
+        source = (ROOT / "scripts/build_installer.py").read_bytes()
+        ui = b"['xytd_cam.ui.' + name for name in runner_ui]"
+        for old, new, diagnostic in (
+            (ui, ui + b" + ['xytd_cam.ui.dock_window']", "dock_window"),
+            (ui, ui + b" + ['xytd_cam.ui.tokens']", "tokens"),
+            (ui, ui + b" + ['PyQt5.QtWidgets']", "PyQt5"),
+            (ui, ui + b" + ['PySide6.QtCore']", "PySide6"),
+            (ui, ui + b" + [extra_ui]", "extra_ui"),
+            (ui, ui.replace(b".ui.", b".core."), "runner_ui"),
+            (ui, ui[:-1] + b" if name != 'tokens']", "runner_ui"),
+            (ui, ui[:-1] + b" + ('dock_window',)]", "runner_ui"),
+            (b"runner_excludes = [", b"runner_ui += ('dock_window',)\nrunner_excludes = [", "runner_ui"),
+            (b"a_runner = Analysis(", b"a_runner = a_dock\nother = Analysis(", "a_runner"),
+            (b"a_runner = Analysis(", b"other = Analysis(", "a_runner"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(source.count(old), 1)
+                with patch.object(Path, "read_bytes", return_value=source.replace(old, new)):
+                    result = check_hiddenimports_sync(ROOT)
+                self.assertFalse(result.ok, result.detail)
+                self.assertIn(diagnostic, result.detail)
+        renamed = ui.replace(b"name", b"component") + b" + ['decimal']"
+        with patch.object(Path, "read_bytes", return_value=source.replace(ui, renamed)):
+            result = check_hiddenimports_sync(ROOT)
+        self.assertTrue(result.ok, result.detail)
+
     def _runner_sources(self, **sources):
         work = tempfile.TemporaryDirectory(dir=ROOT)
         self.addCleanup(work.cleanup)
@@ -91,6 +118,16 @@ class _ReleasePolicyCases:
         for part in ("contracts.py:2", "contract_records.py:2", "PyQt5.QtGui", "contract_records.py:3", "dock_window"):
             self.assertIn(part, result.detail)
         self.assertNotIn("longer.py", result.detail)
+
+    def test_alternate_qt_bindings_are_also_forbidden_in_runner_services(self):
+        for binding in ("PySide2", "PySide6", "PyQt6"):
+            with self.subTest(binding=binding):
+                result = self._runner_sources(**{
+                    "ui/contracts": "TOOL_SPECS = {'one': ToolSpec('xytd_cam.modules.service', 'Service', ())}\n",
+                    "modules/service": f"def render():\n    from {binding} import QtCore\n",
+                })
+                self.assertFalse(result.ok)
+                self.assertIn(f"service.py:2 导入 {binding}", result.detail)
 
     def test_runner_follows_registered_services_package_exports_and_unknown_conditions(self):
         result = self._runner_sources(**{
@@ -201,6 +238,24 @@ class _ReleasePolicyCases:
             self.assertFalse(report.ok)
             for expected in ("clockwise", "direction=cw/ccw", "0.03 mil", "**", "size", "unknown_command"):
                 self.assertIn(expected, report.detail)
+
+    def test_shared_profile_and_line_reader_keep_e105_protocol_checks(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            root = Path(tmp)
+            package = root / "src/xytd_cam/modules"
+            package.mkdir(parents=True)
+            for name in ("origin_profile_temp.py", "line_analysis.py"):
+                with self.subTest(name=name):
+                    path = package / name
+                    path.write_text(
+                        'client.checked_com("profile_to_rout", layer=name, width=1, bogus=True)\n'
+                        'client.com("compare_layers", tol=0)\n', encoding="utf-8")
+                    result = check_code_guardrails(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn(f"{name}:1 E105 COM profile_to_rout 未知或未展开字段 bogus", result.detail)
+                    self.assertIn(f"{name}:2 原稿铜面比较必须使用 E105 最小容差 0.03 mil", result.detail)
+                    path.write_text('client.checked_com("profile_to_rout", layer=name, width=1)\n', encoding="utf-8")
+                    self.assertTrue(check_code_guardrails(root).ok)
 
     def test_code_guardrails_report_each_violation_with_location_and_fix(self):
         cases = (

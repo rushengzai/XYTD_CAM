@@ -18,11 +18,11 @@ from typing import Dict, Set, Tuple
 
 if __package__:
     from . import release_evidence, sync_docs
-    from .release_imports import RUNNER_UI, import_names, runner_import_failures
+    from .release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
 else:
     import release_evidence
     import sync_docs
-    from release_imports import RUNNER_UI, import_names, runner_import_failures
+    from release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
 
 if __package__:
     from .release_carchive import (
@@ -182,13 +182,9 @@ def _read_hiddenimports(path: Path) -> Dict[str, Set[str]]:
     spec = _assignments(tree).get("_SUITE_SPEC")
     if spec is None:
         raise ValueError("缺少 _SUITE_SPEC 赋值")
-    assignments = _assignments(ast.parse(_suite_spec_text(spec)))
-    runner = assignments.get("a_runner")
-    if isinstance(runner, ast.Call):
-        hidden = next((k.value for k in runner.keywords if k.arg == "hiddenimports"), None)
-        used = {n.id for n in ast.walk(hidden) if isinstance(n, ast.Name)} if hidden else set()
-        if "runner_ui" not in used or "ui" in used:
-            raise ValueError("a_runner 的 hiddenimports 必须使用 runner_ui，禁止使用 Dock 的 ui 清单")
+    suite = ast.parse(_suite_spec_text(spec))
+    assignments = _assignments(suite)
+    check_runner_analysis(suite, assignments)
     hiddenimports = {}
     for group in ("ui", "modules", "core", "runner_ui"):
         value = assignments.get(group)

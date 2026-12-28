@@ -19,7 +19,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认分组运行测试，并检查禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
-2026-12-27 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
+2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
 
 ### 性能回归
 

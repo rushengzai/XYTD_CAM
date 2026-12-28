@@ -10,6 +10,54 @@ RUNNER_UI = frozenset({
     "contracts", "contract_records", "tokens", "theme_palette", "stylesheet_inputs", "stylesheet_actions",
 })
 _ENTRIES = ("xytd_cam.app_runner", "xytd_cam.core.rpc_codec", "xytd_cam.core.rpc_bridge")
+_QT_BINDINGS = frozenset({"PyQt5", "PyQt6", "PySide2", "PySide6"})
+
+
+def check_runner_analysis(tree, assignments):
+    """核对套件 Analysis 实际拼入的模块，避免正确的元组被替换、过滤或额外追加窗体。"""
+    runner = assignments.get("a_runner")
+    if runner is None and "a_dock" not in assignments:
+        return  # 单独核对清单片段时没有 Analysis。
+    if not (isinstance(runner, ast.Call) and isinstance(runner.func, ast.Name) and runner.func.id == "Analysis"):
+        raise ValueError("a_runner 须单独调用 Analysis")
+    for key in ("runner_ui", "a_runner"):
+        writes = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == key
+                  and isinstance(n.ctx, (ast.Store, ast.Del))]
+        if len(writes) != 1:
+            raise ValueError(f"{key} 须唯一赋值，不能在打包时改写")
+
+    def parts(node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            yield from parts(node.left)
+            yield from parts(node.right)
+        else:
+            yield node
+
+    prefixes = {"runner_ui": "xytd_cam.ui.", "modules": "xytd_cam.modules.", "core": "xytd_cam.core."}
+    hidden = next((kw.value for kw in runner.keywords if kw.arg == "hiddenimports"), None)
+    for part in parts(hidden):
+        if isinstance(part, (ast.List, ast.Tuple)):
+            for item in part.elts:
+                if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+                    raise ValueError(f"a_runner 无法核对动态追加项 {ast.unparse(item)}")
+                name = item.value
+                if (name.partition(".")[0] in _QT_BINDINGS or name == "xytd_cam.ui"
+                        or name.startswith("xytd_cam.ui.")):
+                    raise ValueError(f"a_runner 不能在 runner_ui 外追加 {name!r}")
+            continue
+        if isinstance(part, ast.ListComp) and len(part.generators) == 1:
+            loop, value = part.generators[0], part.elt
+            if (not loop.ifs and not loop.is_async and isinstance(loop.iter, ast.Name)
+                    and isinstance(loop.target, ast.Name) and isinstance(value, ast.BinOp)
+                    and isinstance(value.op, ast.Add) and isinstance(value.left, ast.Constant)
+                    and isinstance(value.right, ast.Name) and value.right.id == loop.target.id
+                    and loop.iter.id in prefixes and value.left.value == prefixes[loop.iter.id]):
+                prefixes.pop(loop.iter.id)
+                continue
+        expr = ast.unparse(part) if part else "缺少 hiddenimports"
+        raise ValueError(f"a_runner 应按对应包名直接展开 runner_ui、modules 和 core，无法核对 {expr}")
+    if prefixes:
+        raise ValueError(f"a_runner 的 hiddenimports 未引用 {', '.join(prefixes)}")
 
 
 def import_names(node, package):
@@ -29,7 +77,7 @@ def _production_imports(tree, entry):
     for node in tree.body:
         if isinstance(node, ast.Import):
             typing.update(item.asname or item.name for item in node.names if item.name == "typing")
-        if isinstance(node, ast.ImportFrom) and node.module == "typing":
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == "typing":
             hints.update(item.asname or item.name for item in node.names if item.name == "TYPE_CHECKING")
 
     def guard(test):
@@ -149,12 +197,13 @@ def runner_import_failures(root: Path):
         allowed = {"contracts"} if name in _ENTRIES else RUNNER_UI
         for node in _production_imports(parse(source), name == "xytd_cam.app_runner"):
             for target in _targets(node, package, files):
-                if target.partition(".")[0] not in ("xytd_cam", "PyQt5"):
+                package_root = target.partition(".")[0]
+                if package_root != "xytd_cam" and package_root not in _QT_BINDINGS:
                     continue
                 edge = f"{source.relative_to(root).as_posix()}:{node.lineno} 导入 {target}"
                 chain = (*path, edge)
                 ui = target == "xytd_cam.ui" or target.startswith("xytd_cam.ui.")
-                if (target.partition(".")[0] == "PyQt5"
+                if (package_root in _QT_BINDINGS
                         or (ui and target.removeprefix("xytd_cam.ui.") not in allowed)):
                     failures.append(" -> ".join(chain))
                 else:
