@@ -253,7 +253,8 @@ class _ResizePreviewRow(QFrame):
             self.target_edit.textChanged.connect(self._on_target_text_changed)
             self.target_edit.editingFinished.connect(self._on_target_finished)
             row.addWidget(self.target_edit, 0, Qt.AlignVCenter)
-            unit = QLabel("mm", self); unit.setProperty("role", "muted")
+            unit = QLabel("mm", self)
+            unit.setProperty("role", "secondary")
             row.addWidget(unit, 0, Qt.AlignVCenter)
             self.after_label, self.skip_badge = self.target_edit, None
             self._on_target_text_changed(shown)

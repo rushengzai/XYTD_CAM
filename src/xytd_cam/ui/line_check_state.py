@@ -211,45 +211,37 @@ class _LineCheckStateMixin:
         value_lbl: QLabel,
         unit_lbl: QLabel,
         count_lbl: QLabel,
-        divider: QFrame,
         place_lbl: QLabel,
         locate_btn: QPushButton,
         tone: str,
     ) -> None:
-        if tone == "danger":
-            bg, border_c = COLORS.status_danger_bg, COLORS.status_danger_border
-            val_fg = title_fg = unit_fg = cnt_fg = place_fg = COLORS.status_danger_fg
-            div_color = COLORS.status_danger_border
-            font_px = 20 if len(value_lbl.text()) > 4 else 24
-        elif tone == "warn":
-            bg, border_c = COLORS.status_warn_bg, COLORS.status_warn_border
-            val_fg = title_fg = unit_fg = cnt_fg = place_fg = COLORS.status_warn_fg
-            div_color = COLORS.status_warn_border
+        if tone in ("danger", "warn"):
+            if tone == "danger":
+                bg, border_c, fg = COLORS.status_danger_bg, COLORS.status_danger_border, COLORS.status_danger_fg
+            else:
+                bg, border_c, fg = COLORS.status_warn_bg, COLORS.status_warn_border, COLORS.status_warn_fg
+            card.setStyleSheet(
+                f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border_c};"
+                f" border-radius: {RADII.control}px; }}"
+            )
+            val_fg = fg
             font_px = 20 if len(value_lbl.text()) > 4 else 24
         else:
-            bg, border_c = COLORS.bg_canvas, COLORS.rule_border
+            card.setStyleSheet("")  # 恢复全局 ruleBox 柔底
             val_fg = COLORS.brand_fg
-            title_fg = COLORS.text_secondary
-            unit_fg = cnt_fg = COLORS.text_muted
-            place_fg = COLORS.text_secondary
-            div_color = COLORS.border
+            fg = COLORS.text_secondary
             font_px = 24
-        card.setStyleSheet(
-            f"QFrame#lineCheckStatCard {{ background-color: {bg}; border: 1px solid {border_c};"
-            f" border-radius: {RADII.control}px; }}"
-        )
-        title_lbl.setStyleSheet(f"color: {title_fg}; font-weight: 600; background: transparent; border: none;")
+        title_lbl.setStyleSheet(f"color: {fg}; font-weight: 600; background: transparent; border: none;")
         value_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-size: {font_px}px; font-weight: 700;"
             f" color: {val_fg}; background: transparent; border: none;"
         )
         unit_lbl.setStyleSheet(
             f"font-family: '{FONTS.mono}', monospace; font-weight: 600;"
-            f" color: {unit_fg}; padding-bottom: 3px; background: transparent; border: none;"
+            f" color: {fg}; padding-bottom: 3px; background: transparent; border: none;"
         )
-        count_lbl.setStyleSheet(f"color: {cnt_fg}; background: transparent; border: none;")
-        divider.setStyleSheet(f"background-color: {div_color}; border: none;")
-        place_lbl.setStyleSheet(f"color: {place_fg}; background: transparent; border: none;")
+        count_lbl.setStyleSheet(f"color: {fg}; background: transparent; border: none;")
+        place_lbl.setStyleSheet(f"color: {fg}; background: transparent; border: none;")
         locate_btn.setStyleSheet(
             f"QPushButton {{"
             f" background-color: {COLORS.bg_selected}; border: 1px solid {COLORS.border_brand};"
@@ -285,7 +277,6 @@ class _LineCheckStateMixin:
                 getattr(self, f"_{kind}_value") if hasattr(self, f"_{kind}_value") else getattr(self, f"{kind}_value"),
                 getattr(self, f"_{kind}_unit"),
                 getattr(self, f"{kind}_count"),
-                getattr(self, f"_{kind}_divider"),
                 getattr(self, f"{kind}_place"),
                 getattr(self, f"btn_view_{kind}"),
                 getattr(self, f"_{kind}_tone"),
@@ -293,10 +284,6 @@ class _LineCheckStateMixin:
             badge = getattr(self, f"_{kind}_layer_badge")
             badge.style().unpolish(badge)
             badge.style().polish(badge)
-        for div_attr in ("_table_divider", "_pth_divider"):
-            div = getattr(self, div_attr, None)
-            if div is not None:
-                div.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
         if hasattr(self, "_badge_short"):
             self._badge_short.setStyleSheet(
                 f"QPushButton {{ background-color: {COLORS.status_danger_bg}; border: 1px solid {COLORS.status_danger_border};"

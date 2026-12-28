@@ -69,12 +69,12 @@ class MakeDwgFrameDialog(BaseToolDialog):
         card.setProperty("card", True)
         c_layout = QVBoxLayout(card)
         c_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        c_layout.setSpacing(SPACING.sm)
+        c_layout.setSpacing(SPACING.md)
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(SPACING.md)
-        form.setVerticalSpacing(SPACING.sm)
+        form.setHorizontalSpacing(6)
+        form.setVerticalSpacing(6)
         for key, label_text, placeholder in self._FIELDS:
             lbl = QLabel(label_text, card)
             lbl.setProperty("role", "secondary")
@@ -86,7 +86,7 @@ class MakeDwgFrameDialog(BaseToolDialog):
 
         product_preview = f"{job.strip().upper()}-{title_suffix}" if job.strip() else f"<当前料号>-{title_suffix}"
         hint = QLabel(f"产品号自动填入「{product_preview}」，日期自动填入生成当天。", card)
-        hint.setProperty("role", "muted")
+        hint.setProperty("role", "secondary")
         hint.setWordWrap(True)
         c_layout.addWidget(hint)
         root.addWidget(card)

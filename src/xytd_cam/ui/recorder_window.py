@@ -211,7 +211,7 @@ class RecorderWindow(_RecorderLayout, BaseToolDialog):
                     )
             else:
                 lines.append(
-                    f'<span style="color: {COLORS.text_muted};">'
+                    f'<span style="color: {COLORS.text_secondary};">'
                     "正在监听 Genesis 后台指令… 请切换到 Genesis 演示您的操作。</span>"
                 )
         else:

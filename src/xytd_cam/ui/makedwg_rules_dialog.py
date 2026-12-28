@@ -18,7 +18,7 @@ from xytd_cam.core.makedwg_rules import (
 from .base_dialog import (
     BaseToolDialog, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,
 )
-from .tokens import COLORS, SPACING, module_version
+from .tokens import COLORS, RADII, SPACING, module_version
 
 
 def _button(layout, title, action):
@@ -34,12 +34,13 @@ def table_theme(view):
     view.setStyleSheet(f"""
         QTableWidget, QTreeView {{ background: {COLORS.bg_surface}; color: {COLORS.text_primary};
             gridline-color: {COLORS.border}; border: none; }}
-        QTableWidget {{ outline: none; selection-background-color: {COLORS.bg_surface};
+        QTableWidget {{ outline: none; border-radius: {RADII.control}px;
+            selection-background-color: {COLORS.bg_surface};
             selection-color: {COLORS.text_primary}; }}
         QTableWidget::item {{ border: 1px solid transparent; padding: 0; }}
         QTableWidget::item:focus {{ border-color: {COLORS.brand_primary}; }}
         QTableWidget QLineEdit {{ border: 1px solid {COLORS.brand_primary};
-            border-radius: 0; padding: 0; }}
+            border-radius: {RADII.control}px; padding: 0; }}
         QHeaderView::section, QTableCornerButton::section {{
             background: {COLORS.bg_subtle}; color: {COLORS.text_secondary};
             padding: {SPACING.xs}px; border: none; }}
@@ -68,7 +69,7 @@ class _ChooseRows(BaseToolDialog):
     def __init__(self, parent, title, items, *, importing=False):
         super().__init__(title, parent, version=module_version("makedwg"))
         root = QVBoxLayout(self)
-        root.setSpacing(SPACING.sm)
+        root.setSpacing(SPACING.md)
         self.rows = {}
         self.sides = {}
         if importing:
@@ -243,10 +244,10 @@ class LayerRulesDialog(BaseToolDialog):
         self.layers = layers
         self.rules = rules
         root = QVBoxLayout(self)
-        root.setSpacing(SPACING.sm)
+        root.setSpacing(SPACING.md)
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
-        top_bar.setSpacing(SPACING.sm)
+        top_bar.setSpacing(6)
         self.tabs = SegmentedControl((("标准图层", 0), ("辅料设置", 1)), self)
         self.tabs.setMinimumWidth(200)
         top_bar.addWidget(self.tabs)
@@ -279,15 +280,21 @@ class LayerRulesDialog(BaseToolDialog):
         self.title_box = QWidget(self)
         titles = QHBoxLayout(self.title_box)
         titles.setContentsMargins(0, 0, 0, 0)
+        titles.setSpacing(6)
         self.top_title = QLineEdit(self)
         self.bottom_title = QLineEdit(self)
         for label, field in (("正面合并名称", self.top_title), ("反面合并名称", self.bottom_title)):
-            titles.addWidget(QLabel(label))
+            if field is self.bottom_title:
+                titles.addSpacing(SPACING.md - titles.spacing())
+            caption = QLabel(label)
+            caption.setProperty("role", "secondary")
+            titles.addWidget(caption)
             titles.addWidget(field)
         root.addWidget(self.title_box)
         self.tabs.changed.connect(self._tab)
         self._tab()
         actions = QHBoxLayout()
+        actions.setSpacing(6)
         _button(actions, "添加", self._add)
         _button(actions, "从当前料号添加", self._from_job)
         actions.addStretch()

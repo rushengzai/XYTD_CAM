@@ -153,10 +153,10 @@ class _EndholeLayout:
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
-        top.setSpacing(SPACING.sm)
+        top.setSpacing(6)
         title = QLabel("排布参数", card)
         title.setProperty("role", "sectionTitle")
         self.param_lock_badge = QLabel("", card)
@@ -179,20 +179,25 @@ class _EndholeLayout:
         for spin in (self.x_spin, self.y_spin, self.gap_spin):
             spin.valueChanged.connect(lambda _v: self._refresh_preview_list())
 
-        for label, spin in (
-            ("起始 X (mm)", self.x_spin),
-            ("起始 Y (mm)", self.y_spin),
-            ("孔边净距 (mm)", self.gap_spin),
+        origin = QVBoxLayout()
+        placement = QVBoxLayout()
+        origin.setSpacing(6)
+        placement.setSpacing(6)
+        for group, label, spin in (
+            (origin, "起始 X (mm)", self.x_spin),
+            (origin, "起始 Y (mm)", self.y_spin),
+            (placement, "孔边净距 (mm)", self.gap_spin),
         ):
             row = QHBoxLayout()
+            row.setSpacing(6)
             l = QLabel(label, card)
             l.setProperty("role", "secondary")
             row.addWidget(l)
             row.addWidget(spin, 1)
-            layout.addLayout(row)
+            group.addLayout(row)
 
         dir_row = QHBoxLayout()
-        dir_row.setSpacing(SPACING.sm)
+        dir_row.setSpacing(6)
         dl = QLabel("排布方向", card)
         dl.setProperty("role", "secondary")
         self.dir_combo = SegmentedControl(
@@ -202,7 +207,9 @@ class _EndholeLayout:
         self.dir_combo.changed.connect(lambda _v: self._refresh_preview_list())
         dir_row.addWidget(dl)
         dir_row.addWidget(self.dir_combo, 1)
-        layout.addLayout(dir_row)
+        placement.addLayout(dir_row)
+        layout.addLayout(origin)
+        layout.addLayout(placement)
 
         summary_box = QFrame(card)
         summary_box.setProperty("ruleBox", True)
@@ -212,8 +219,10 @@ class _EndholeLayout:
         self.span_label.setWordWrap(True)
         self.span_label.setProperty("role", "secondary")
         s_layout.addWidget(self.span_label)
-        layout.addWidget(summary_box)
-
+        preview = QVBoxLayout()
+        preview.setSpacing(6)
+        preview.addWidget(summary_box)
         self.diagram_canvas = _EndholeDiagramCanvas(card)
-        layout.addWidget(self.diagram_canvas, 1)
+        preview.addWidget(self.diagram_canvas, 1)
+        layout.addLayout(preview, 1)
         return card

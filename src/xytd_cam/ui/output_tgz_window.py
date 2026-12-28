@@ -68,6 +68,7 @@ class OutputTgzWindow(BaseToolDialog):
             self._context.job,
             on_refresh=self._on_refresh,
         )
+        self._header_subtitle_label.setProperty("role", "secondary")
         root.addWidget(header)
 
         self.validation_banner = StatusBanner(self)
@@ -99,7 +100,7 @@ class OutputTgzWindow(BaseToolDialog):
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(6)
 
         title = QLabel("导出选项", card)
         title.setProperty("role", "sectionTitle")

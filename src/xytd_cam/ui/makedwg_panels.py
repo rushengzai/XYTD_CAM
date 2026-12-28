@@ -87,14 +87,14 @@ class _MakedwgPanels:
         card.setProperty("card", True)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        layout.setSpacing(SPACING.sm)
+        layout.setContentsMargins(SPACING.md, 6, SPACING.md, 6)
+        layout.setSpacing(10)
 
         self.outline_control = None
         if self._frame_variant() == "dwg":
             outline_row = QHBoxLayout()
             outline_row.setContentsMargins(0, 0, 0, 0)
-            outline_row.setSpacing(SPACING.sm)
+            outline_row.setSpacing(6)
             outline_lbl = QLabel("外形来源", card)
             outline_lbl.setProperty("role", "secondary")
             outline_tip = "PROFILE：优先实时板框，无 PROFILE 时自动回退 GKO；GKO：使用 gko 层副本并统一改为 r10。"
@@ -111,7 +111,7 @@ class _MakedwgPanels:
 
         layout_row = QHBoxLayout()
         layout_row.setContentsMargins(0, 0, 0, 0)
-        layout_row.setSpacing(SPACING.sm)
+        layout_row.setSpacing(6)
         self.layout_summary = QLabel(card)
         self.layout_summary.setProperty("role", "secondary")
         self.layout_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -131,7 +131,7 @@ class _MakedwgPanels:
 
         frame_row = QHBoxLayout()
         frame_row.setContentsMargins(0, 0, 0, 0)
-        frame_row.setSpacing(SPACING.sm)
+        frame_row.setSpacing(6)
         self.frame_toggle = ToggleOptionRow(
             "添加标准图框",
             subtitle=self._frame_summary_text(),
@@ -217,13 +217,13 @@ class _MakedwgPanels:
 
         meta_row = QHBoxLayout()
         meta_row.setContentsMargins(2, 0, 2, 0)
-        meta_row.setSpacing(SPACING.sm)
+        meta_row.setSpacing(6)
         meta_lbl = QLabel("已生成目标层", self.export_panel)
         meta_lbl.setProperty("role", "secondary")
         self.export_layer_badge = QLabel("", self.export_panel)
         self.export_layer_badge.setProperty("badge", "brand")
         self.export_hint = _ElidedStatusLabel(parent=self.export_panel)
-        self.export_hint.setProperty("role", "muted")
+        self.export_hint.setProperty("role", "secondary")
         meta_row.addWidget(meta_lbl, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_layer_badge, 0, Qt.AlignVCenter)
         meta_row.addWidget(self.export_hint, 1, Qt.AlignVCenter)

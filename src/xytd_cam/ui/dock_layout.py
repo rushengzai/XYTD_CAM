@@ -12,7 +12,7 @@ from .choice_controls import SegmentedControl
 from .contracts import DockToolItem
 from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
-from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
+from .tokens import APP_VERSION, BRAND_SHORT, COLORS, MOTION, RADII, SPACING, THEME_DARK
 from .window_utils import (
     CollapsibleReveal,
     install_refresh_spin,
@@ -73,7 +73,7 @@ class _DockLayout:
         panel = QWidget(self.shell)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         # 1. 顶部精密仪控抬头（带 2px 品牌识别顶边，可拖拽 + 动态活跃料号上下文）
         top_card = _HeaderCard(panel)
@@ -140,20 +140,25 @@ class _DockLayout:
         layout.addWidget(top_card)
 
         # 2. 即时命令搜索框（支持 Ctrl+K 聚焦、拼音/旧名筛选与键盘上下回车）
-        self.search_input = QLineEdit(panel)
+        search_group = QWidget(panel)
+        search_layout = QVBoxLayout(search_group)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        search_layout.setSpacing(6)
+        self.search_input = QLineEdit(search_group)
         self.search_input.setPlaceholderText("搜索功能…  (Ctrl+K)")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._filter_groups)
         self.search_input.installEventFilter(self)
-        layout.addWidget(self.search_input)
+        search_layout.addWidget(self.search_input)
 
         # 2.5 方案 B 三分段视图切换：全部 / 常用 / 已开
         self.view_tabs = SegmentedControl(
             (("全部", "all"), ("常用", "recent"), ("已开", "open")),
-            panel,
+            search_group,
         )
         self.view_tabs.changed.connect(self._on_view_tab_changed)
-        layout.addWidget(self.view_tabs)
+        search_layout.addWidget(self.view_tabs)
+        layout.addWidget(search_group)
 
         # 3. 可滚动分组菜单区
         scroll = QScrollArea(panel)
@@ -168,7 +173,7 @@ class _DockLayout:
         self.menu_container.setStyleSheet("background: transparent;")
         self.menu_layout = QVBoxLayout(self.menu_container)
         self.menu_layout.setContentsMargins(0, 0, 2, 0)
-        self.menu_layout.setSpacing(SPACING.sm)
+        self.menu_layout.setSpacing(SPACING.md)
         scroll.setWidget(self.menu_container)
         layout.addWidget(scroll, 1)
 
@@ -212,9 +217,9 @@ class _DockLayout:
         self.btn_refresh.clicked.connect(self._refresh_connection_async)
         st_layout.addWidget(self.btn_refresh)
 
-        ver = QLabel(APP_VERSION, self.status_card)
-        ver.setProperty("badge", "monoNeutral")
-        st_layout.addWidget(ver)
+        self.version_label = QLabel(APP_VERSION, self.status_card)
+        self.version_label.setProperty("badge", "monoNeutral")
+        st_layout.addWidget(self.version_label)
 
         layout.addWidget(self.status_card)
         return panel
@@ -307,6 +312,7 @@ class _DockLayout:
             make_vector_icon("refresh", size=14, color=COLORS.text_secondary, active_color=COLORS.brand_fg)
         )
         self._top_sep.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
+        self.version_label.setStyleSheet(f"color: {COLORS.text_muted};")
         if hasattr(self, "floating_ball") and self.floating_ball is not None:
             self.floating_ball.refresh_theme()
         if hasattr(self, "drag_bar"):
@@ -314,15 +320,10 @@ class _DockLayout:
         for group_name, sec in self._group_sections.items():
             chevron: _ChevronIcon = sec["chevron"]  # type: ignore[assignment]
             name_lbl: QLabel = sec["name_lbl"]  # type: ignore[assignment]
-            count_lbl: QLabel = sec["count_lbl"]  # type: ignore[assignment]
             buttons: List[Tuple[DockToolItem, _ToolCardButton]] = sec["buttons"]  # type: ignore[assignment]
             name_lbl.setStyleSheet(
                 f"color: {COLORS.text_secondary}; font-weight: 700;"
                 "background: transparent; border: none;"
-            )
-            count_lbl.setStyleSheet(
-                f"font-family: '{FONTS.mono}', monospace;"
-                f"color: {COLORS.text_muted}; background: transparent; border: none;"
             )
             chevron.update()
             if not buttons:

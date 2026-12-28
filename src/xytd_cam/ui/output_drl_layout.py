@@ -165,14 +165,18 @@ class _DrlLayout:
         opt_card.setProperty("card", True)
         opt_layout = QVBoxLayout(opt_card)
         opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        opt_layout.setSpacing(SPACING.sm)
+        opt_layout.setSpacing(SPACING.md)
+
+        machine_group = QVBoxLayout()
+        machine_group.setSpacing(6)
+        opt_layout.addLayout(machine_group)
 
         title = QLabel("机台与涨缩参数", opt_card)
         title.setProperty("role", "sectionTitle")
-        opt_layout.addWidget(title)
+        machine_group.addWidget(title)
 
         m_row = QHBoxLayout()
-        m_row.setSpacing(SPACING.sm)
+        m_row.setSpacing(6)
         m_lbl = QLabel("钻孔机台", opt_card)
         m_lbl.setProperty("role", "secondary")
         self.machine_input = QLineEdit(self._context.default_machine or "lt_excellon", opt_card)
@@ -180,10 +184,10 @@ class _DrlLayout:
         self.machine_input.textChanged.connect(self._on_step_or_option_changed)
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.machine_input, 1)
-        opt_layout.addLayout(m_row)
+        machine_group.addLayout(m_row)
 
         s_row = QHBoxLayout()
-        s_row.setSpacing(SPACING.sm)
+        s_row.setSpacing(6)
         scale_step = 10 ** -DRILL_SCALE_DECIMALS
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
@@ -197,10 +201,10 @@ class _DrlLayout:
         s_row.addWidget(self.x_scale_spin, 1)
         s_row.addWidget(sy_lbl)
         s_row.addWidget(self.y_scale_spin, 1)
-        opt_layout.addLayout(s_row)
+        machine_group.addLayout(s_row)
 
         preset_grid = QGridLayout()
-        preset_grid.setSpacing(SPACING.sm)
+        preset_grid.setSpacing(6)
         presets = (
             ("原大 1.0000", 1.0, 1.0, "原大"),
             ("常用 X+1 / Y+3", 1.0001, 1.0003, "400 mm 以内"),
@@ -217,10 +221,14 @@ class _DrlLayout:
             self._preset_btns.append(btn)
             preset_grid.addWidget(btn, index // 2, index % 2)
         self._quick_btns.extend(self._preset_btns)
-        opt_layout.addLayout(preset_grid)
+        machine_group.addLayout(preset_grid)
+
+        orientation_group = QVBoxLayout()
+        orientation_group.setSpacing(6)
+        opt_layout.addLayout(orientation_group)
 
         ang_row = QHBoxLayout()
-        ang_row.setSpacing(SPACING.sm)
+        ang_row.setSpacing(6)
         ang_lbl = QLabel("旋转角度", opt_card)
         ang_lbl.setProperty("role", "secondary")
         self.angle_combo = SegmentedControl(
@@ -230,7 +238,7 @@ class _DrlLayout:
         self.angle_combo.changed.connect(self._on_step_or_option_changed)
         ang_row.addWidget(ang_lbl)
         ang_row.addWidget(self.angle_combo, 1)
-        opt_layout.addLayout(ang_row)
+        orientation_group.addLayout(ang_row)
 
         self.opt_mirror = ToggleOptionRow(
             "镜像输出钻带",
@@ -238,7 +246,7 @@ class _DrlLayout:
             on_change=self._on_step_or_option_changed,
             parent=opt_card,
         )
-        opt_layout.addWidget(self.opt_mirror)
+        orientation_group.addWidget(self.opt_mirror)
 
         prev_box = QFrame(opt_card)
         prev_box.setProperty("ruleBox", True)

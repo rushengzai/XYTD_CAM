@@ -173,11 +173,11 @@ class DiagnosticCenter(BaseToolDialog):
         head_row.setSpacing(_COL_GAP)
         for text, width in (("时间", _COL_TIME), ("模块", _COL_TOOL), ("状态", _COL_STATUS)):
             lbl = QLabel(text, col_head)
-            lbl.setProperty("role", "muted")
+            lbl.setProperty("role", "secondary")
             lbl.setFixedWidth(width)
             head_row.addWidget(lbl)
         summary_head = QLabel("摘要", col_head)
-        summary_head.setProperty("role", "muted")
+        summary_head.setProperty("role", "secondary")
         head_row.addWidget(summary_head, 1)
         column.addWidget(col_head)
 

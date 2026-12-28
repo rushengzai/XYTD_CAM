@@ -98,7 +98,7 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
         top.setSpacing(6)
@@ -133,17 +133,19 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
             ("当前 → 目标孔径 (mm)", 0, Qt.AlignLeft | Qt.AlignVCenter),
         ):
             lbl = QLabel(text, self._preview_header)
-            lbl.setProperty("role", "muted")
+            lbl.setProperty("role", "secondary")
             lbl.setAlignment(align)
             if width:
                 lbl.setFixedWidth(width)
             hdr.addWidget(lbl)
         hdr.addStretch(1)
         state_lbl = QLabel("参与", self._preview_header)
-        state_lbl.setProperty("role", "muted")
+        state_lbl.setProperty("role", "secondary")
         hdr.addWidget(state_lbl)
         self._preview_header.setVisible(False)
-        layout.addWidget(self._preview_header)
+        table = QVBoxLayout()
+        table.setSpacing(SPACING.xs)
+        table.addWidget(self._preview_header)
 
         self.preview_list = QListWidget(card)
         self.preview_list.setSelectionMode(QListWidget.NoSelection)
@@ -152,18 +154,19 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         self.preview_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.preview_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         install_smooth_scroll(self.preview_list, step_px=38)
-        layout.addWidget(self.preview_list, 1)
+        table.addWidget(self.preview_list, 1)
 
         self.preview_empty = QLabel("点左侧层名预览刀具，勾选左侧层或右侧刀具后执行", card)
         self.preview_empty.setAlignment(Qt.AlignCenter)
         self.preview_empty.setProperty("role", "muted")
         self.preview_empty.setWordWrap(True)
-        layout.addWidget(self.preview_empty, 1)
+        table.addWidget(self.preview_empty, 1)
+        layout.addLayout(table, 1)
         return card
 
     def _preview_column_widths(self) -> Tuple[int, int]:
         fm = self.fontMetrics()
-        num_w = max(34, fm.horizontalAdvance("#999") + 8)
+        num_w = max(34, fm.horizontalAdvance("#999") + 8)  # token-exempt: 刀号测宽样本
         shape_w = max(46, fm.horizontalAdvance("槽孔") + 16)
         return num_w, shape_w
 

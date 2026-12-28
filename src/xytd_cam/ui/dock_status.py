@@ -253,11 +253,11 @@ class _DockStatus:
             self.status_card.setStyleSheet("")
 
     def _set_dot_color(self, color: str) -> None:
-        css = f"background-color: {color}; border-radius: 4px;"
         if isinstance(self.status_dot, _StatusDot):
             self.status_dot.set_color(color)
         else:
-            self.status_dot.setStyleSheet(css)
+            radius = min(RADII.pill, self.status_dot.width() // 2, self.status_dot.height() // 2)
+            self.status_dot.setStyleSheet(f"background-color: {color}; border-radius: {radius}px;")
 
     def _find_screen_by_name(self, name: Optional[str]):
         if not name:

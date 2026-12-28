@@ -69,16 +69,10 @@ class _LineCheckReport:
                 self._limit_col_header = label
             grid.addWidget(label, 0, col, Qt.AlignLeft if col == 2 else Qt.Alignment())
 
-        self._table_divider = QFrame(self._table_box)
-        self._table_divider.setFixedHeight(1)
-        grid.addWidget(self._table_divider, 1, 0, 1, 4)
-
-        row = 2
+        row = 1
         for key, title in _CATEGORIES.items():
             if key == "pth2c":
-                self._pth_divider = QFrame(self._table_box)
-                self._pth_divider.setFixedHeight(1)
-                grid.addWidget(self._pth_divider, row, 0, 1, 4)
+                grid.setRowMinimumHeight(row, SPACING.md - grid.verticalSpacing())
                 row += 1
                 name_box = QFrame(self._table_box)
                 name_box.setStyleSheet("background: transparent; border: none;")

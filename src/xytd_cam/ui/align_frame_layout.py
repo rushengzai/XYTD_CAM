@@ -23,6 +23,7 @@ class _AlignFrameLayout:
         layout.setSpacing(SPACING.sm)
 
         top = QHBoxLayout()
+        top.setSpacing(6)
         title = QLabel("尺寸契合预览", card)
         title.setProperty("role", "sectionTitle")
         self.state_badge = QLabel(card)
@@ -36,6 +37,7 @@ class _AlignFrameLayout:
             self.state_badge.setText("待对齐")
             self.state_badge.setProperty("badge", "signal")
         top.addWidget(title)
+        top.addStretch(1)
         if self._base_ready:
             if ctx.reference_layers:
                 source = QLabel(f"五点定位 · {len(ctx.reference_layers)} 层", card)
@@ -43,12 +45,14 @@ class _AlignFrameLayout:
             else:
                 source = QLabel("框线定位", card)
                 source.setToolTip("框线定位图层：" + "、".join(ctx.frame_layers or (ctx.frame_layer,)))
-            source.setProperty("badge", "neutral")
+            source.setProperty("role", "metaInline")
             top.addWidget(source, 0, Qt.AlignVCenter)
-        top.addStretch(1)
+            separator = QLabel("·", card)
+            separator.setProperty("role", "metaInline")
+            top.addWidget(separator)
         layers_pill_text = f"全部 {ctx.all_layer_count} 层" if ctx.all_layer_count else "全部图层"
         layers_pill = QLabel(layers_pill_text, card)
-        layers_pill.setProperty("badge", "neutral")
+        layers_pill.setProperty("role", "metaInline")
         layers_pill.setToolTip("当前 Step 全部图层参与移动，包括钻孔层和辅助层。识别到的中部孔组随顶边整体移动。")
         top.addWidget(layers_pill, 0, Qt.AlignVCenter)
         top.addWidget(self.state_badge, 0, Qt.AlignVCenter)
@@ -72,7 +76,7 @@ class _AlignFrameLayout:
         )
         body.addWidget(self._diagram, 0)
 
-        # 右侧：X/Y 双轴常驻位移仪表卡 + 底部紧凑状态胶囊行
+        # 右侧：X/Y 双轴位移与拼板信息
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(SPACING.sm)
@@ -82,7 +86,7 @@ class _AlignFrameLayout:
         kpi_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         kpi_col = QVBoxLayout(kpi_box)
         kpi_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        kpi_col.setSpacing(6)
+        kpi_col.setSpacing(0)
         kpi_col.addStretch(1)
 
         has_dims = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
@@ -92,7 +96,7 @@ class _AlignFrameLayout:
         # 水平 X（宽）分区
         x_top = QHBoxLayout()
         x_top.setContentsMargins(0, 0, 0, 0)
-        x_top.setSpacing(SPACING.sm)
+        x_top.setSpacing(SPACING.xs)
         x_title = QLabel("水平 X（宽）", kpi_box)
         x_title.setProperty("role", "secondary")
         delta_x_text = _fmt_delta_x(ctx.delta_x) if has_dims else "—"
@@ -116,16 +120,14 @@ class _AlignFrameLayout:
         right_x_lbl.setProperty("role", "monoSmall")
         right_x_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         right_x_lbl.setToolTip(right_x_text)
+        kpi_col.addSpacing(SPACING.xs)
         kpi_col.addWidget(right_x_lbl)
-
-        self._kpi_divider = QFrame(kpi_box)
-        self._kpi_divider.setFixedHeight(1)
-        kpi_col.addWidget(self._kpi_divider)
+        kpi_col.addSpacing(14)
 
         # 垂直 Y（高）分区
         y_top = QHBoxLayout()
         y_top.setContentsMargins(0, 0, 0, 0)
-        y_top.setSpacing(SPACING.sm)
+        y_top.setSpacing(SPACING.xs)
         y_title = QLabel("垂直 Y（高）", kpi_box)
         y_title.setProperty("role", "secondary")
         delta_y_text = _fmt_delta(ctx.delta_y) if has_dims else "—"
@@ -149,11 +151,12 @@ class _AlignFrameLayout:
         top_y_lbl.setProperty("role", "monoSmall")
         top_y_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         top_y_lbl.setToolTip(top_y_text)
+        kpi_col.addSpacing(SPACING.xs)
         kpi_col.addWidget(top_y_lbl)
         kpi_col.addStretch(1)
         right.addWidget(kpi_box, 1)
 
-        # 下方紧凑状态胶囊行（拼板外形、待重绘框线数，完整坐标收进 Tooltip）
+        # 拼板外形与待重绘框线数分别保留完整坐标提示。
         pills_row = QHBoxLayout()
         pills_row.setContentsMargins(0, 0, 0, 0)
         pills_row.setSpacing(6)
@@ -170,7 +173,10 @@ class _AlignFrameLayout:
             else "未检测到有效 Profile 外形"
         )
         pnl_pill = QLabel(pnl_pill_text, card)
-        pnl_pill.setProperty("badge", "monoNeutral" if ctx.profile_height > 0 else "danger")
+        if ctx.profile_height > 0:
+            pnl_pill.setProperty("role", "metaInline")
+        else:
+            pnl_pill.setProperty("badge", "danger")
         pnl_pill.setToolTip(pnl_tip)
 
         lines_count = len(ctx.vertical_lines)
@@ -203,10 +209,16 @@ class _AlignFrameLayout:
             lines_pill_text = "框线待确认"
             lines_tip = ctx.error_message
         lines_pill = QLabel(lines_pill_text, card)
+        # 保留框线状态的 neutral 属性，外观与同行元信息一致。
         lines_pill.setProperty("badge", "neutral")
+        lines_pill.setProperty("role", "metaInline")
+        lines_pill.setStyleSheet("background: transparent; padding: 0;")
         lines_pill.setToolTip(lines_tip)
 
         pills_row.addWidget(pnl_pill)
+        separator = QLabel("·", card)
+        separator.setProperty("role", "metaInline")
+        pills_row.addWidget(separator)
         pills_row.addWidget(lines_pill)
         pills_row.addStretch(1)
         right.addLayout(pills_row)
@@ -228,9 +240,10 @@ class _AlignFrameLayout:
         title.setProperty("role", "sectionTitle")
         layout.addWidget(title)
 
-        # 父子层级折叠联动容器（内圆角 10px：包含 spec_toggle 与其从属 pcs_box）
+        # 规格开关与从属 PCS 参数共用柔底。
         self._spec_group_box = QFrame(card)
         self._spec_group_box.setObjectName("specGroupBox")
+        self._spec_group_box.setProperty("ruleBox", True)
         self._spec_group_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         group_col = QVBoxLayout(self._spec_group_box)
         group_col.setContentsMargins(SPACING.xs, SPACING.xs, SPACING.xs, SPACING.xs)
@@ -259,15 +272,11 @@ class _AlignFrameLayout:
         self._spec_detail_box.setAutoFillBackground(False)
         pcs_col = QVBoxLayout(self._spec_detail_box)
         pcs_col.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        pcs_col.setSpacing(SPACING.sm)
-
-        self._spec_divider = QFrame(self._spec_detail_box)
-        self._spec_divider.setFixedHeight(1)
-        pcs_col.addWidget(self._spec_divider)
+        pcs_col.setSpacing(6)
 
         pcs_row = QHBoxLayout()
         pcs_row.setContentsMargins(0, 0, 0, 0)
-        pcs_row.setSpacing(SPACING.sm)
+        pcs_row.setSpacing(6)
         pcs_lbl = QLabel("PCS / PNL 数量", self._spec_detail_box)
         pcs_lbl.setProperty("role", "secondary")
 
@@ -291,6 +300,7 @@ class _AlignFrameLayout:
 
         self.spec_preview_lbl = QLabel("", self._spec_detail_box)
         self.spec_preview_lbl.setProperty("role", "monoSmall")
+        self.spec_preview_lbl.setStyleSheet("font-weight: 600;")
         self.spec_preview_lbl.setWordWrap(True)
         pcs_col.addWidget(self.spec_preview_lbl)
 

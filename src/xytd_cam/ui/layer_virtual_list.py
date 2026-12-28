@@ -220,7 +220,7 @@ class _LayerItemDelegate(QStyledItemDelegate):
         self._paint_checkbox(
             painter, row_rect.x() + 28.0, row_rect.center().y(),
             progress=1.0 if checked else 0.0, pop_t=0.0, press_t=1.0 if pressed else 0.0,
-            hovered=hovered, enabled=enabled, check_color="#FFFFFF",
+            hovered=hovered, enabled=enabled, check_color=COLORS.brand_on_primary,
         )
 
         text_right = row_rect.right() - 10.0

@@ -138,7 +138,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         return card
 
     def _build_limit_box(self, parent: QWidget) -> QFrame:
-        """左栏主卡底部的「线距门禁」同心内圆角分区（10px ruleBox，与右侧下框左右呼应）。"""
+        """左栏主卡底部的「线距门禁」分区，与右侧下框左右呼应。"""
         box = self._limit_card = QFrame(parent)
         box.setProperty("ruleBox", True)
         layout = QVBoxLayout(box)
@@ -171,7 +171,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self.spacing_limit_input.textChanged.connect(self._on_limit_text_changed)
 
         unit_lbl = QLabel("mm", box)
-        unit_lbl.setProperty("role", "muted")
+        unit_lbl.setProperty("role", "secondary")
         input_row.addWidget(self.spacing_limit_input, 1)
         input_row.addWidget(unit_lbl, 0, Qt.AlignVCenter)
         layout.addLayout(input_row)
@@ -252,7 +252,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
             self.width_value,
             self._width_unit,
             self.width_count,
-            self._width_divider,
             self.width_place,
             self.btn_view_width,
         ) = self._build_stat_card(
@@ -265,7 +264,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
             self.spacing_value,
             self._spacing_unit,
             self.spacing_count,
-            self._spacing_divider,
             self.spacing_place,
             self.btn_view_spacing,
         ) = self._build_stat_card(
@@ -278,7 +276,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
             self.annular_value,
             self._annular_unit,
             self.annular_count,
-            self._annular_divider,
             self.annular_place,
             self.btn_view_annular,
         ) = self._build_stat_card(
@@ -330,7 +327,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self.detail_label.setTextFormat(Qt.PlainText)
         self.detail_label.setWordWrap(True)
         self.detail_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.detail_label.setProperty("role", "muted")
+        self.detail_label.setProperty("role", "secondary")
         self.detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._detail_scroll.setWidget(self.detail_label)
         detail_layout.addWidget(self._detail_scroll)
@@ -356,10 +353,11 @@ class _LineCheckLayout(_LineCheckStateMixin):
         place_prefix: str,
         kind: str,
         locate_text: str,
-    ) -> Tuple[QFrame, QLabel, QLabel, QLabel, QLabel, QLabel, QFrame, QLabel, QPushButton]:
-        """构建「指标 + 来源 + 定位」三位一体同心内圆角仪表卡（10px 内圆角，零卡片套卡片）。"""
+    ) -> Tuple[QFrame, QLabel, QLabel, QLabel, QLabel, QLabel, QLabel, QPushButton]:
+        """将指标、来源和定位动作归入同一个仪表区。"""
         box = QFrame(card)
         box.setObjectName("lineCheckStatCard")
+        box.setProperty("ruleBox", True)
         box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         column = QVBoxLayout(box)
         column.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
@@ -383,29 +381,27 @@ class _LineCheckLayout(_LineCheckStateMixin):
         # 2) 主数字行：大号 Consolas 数值 + 柔和 mm 单位 + 次数说明
         kpi_box = QVBoxLayout()
         kpi_box.setContentsMargins(0, 0, 0, 0)
-        kpi_box.setSpacing(2)
+        kpi_box.setSpacing(SPACING.xs)
         value_row = QHBoxLayout()
         value_row.setContentsMargins(0, 0, 0, 0)
         value_row.setSpacing(SPACING.xs)
         value_lbl = QLabel("—", box)
         unit_lbl = QLabel("mm", box)
-        unit_lbl.setProperty("role", "muted")
+        unit_lbl.setProperty("role", "secondary")
         unit_lbl.hide()
         value_row.addWidget(value_lbl, 0, Qt.AlignBottom)
         value_row.addWidget(unit_lbl, 0, Qt.AlignBottom)
         value_row.addStretch(1)
 
         count_lbl = QLabel("等待检查…", box)
-        count_lbl.setProperty("role", "muted")
+        count_lbl.setProperty("role", "secondary")
         count_lbl.setWordWrap(True)
         kpi_box.addLayout(value_row)
         kpi_box.addWidget(count_lbl)
         column.addLayout(kpi_box)
 
         # 3) 来源行：内嵌分类 / D 码与命中图层（不列坐标）
-        divider = QFrame(box)
-        divider.setFixedHeight(1)
-        column.addWidget(divider)
+        column.addSpacing(SPACING.md - column.spacing())
 
         place_lbl = QLabel(f"{place_prefix}：等待检查…", box)
         place_lbl.setProperty("role", "secondary")
@@ -425,7 +421,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         column.addWidget(locate_btn)
 
         parent_layout.addWidget(box, 1)
-        return box, title_lbl, layer_badge, value_lbl, unit_lbl, count_lbl, divider, place_lbl, locate_btn
+        return box, title_lbl, layer_badge, value_lbl, unit_lbl, count_lbl, place_lbl, locate_btn
 
     def _sync_detail_toggle_visual(self) -> None:
         if not hasattr(self, "_btn_toggle_detail"):

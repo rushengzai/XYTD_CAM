@@ -22,7 +22,7 @@ from .contracts import (
     AlignFrameResult,
 )
 from .liquid_theme import get_theme_manager
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
+from .tokens import COLORS, FONTS, SPACING, module_version
 from .window_utils import CollapsibleReveal, ensure_qt_app
 
 from .align_frame_diagram import _AlignHeightDiagram, format_spec_preview
@@ -60,12 +60,10 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         self._diagram: Optional[_AlignHeightDiagram] = None
         self._delta_x_lbl: Optional[QLabel] = None
         self._delta_y_lbl: Optional[QLabel] = None
-        self._kpi_divider: Optional[QFrame] = None
         self._text_card: Optional[QFrame] = None
         self._spec_group_box: Optional[QFrame] = None
         self._spec_detail_box: Optional[QWidget] = None
         self._spec_detail_reveal: Optional[CollapsibleReveal] = None
-        self._spec_divider: Optional[QFrame] = None
         self._has_spec_layers = bool(resolved_context.spec_text_layers)
         self._has_break_layers = bool(resolved_context.break_text_layers)
         self._base_ready = resolved_context.ready and (not resolved_context.error_message)
@@ -144,12 +142,10 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         self._diagram = None
         self._delta_x_lbl = None
         self._delta_y_lbl = None
-        self._kpi_divider = None
         self._text_card = None
         self._spec_group_box = None
         self._spec_detail_box = None
         self._spec_detail_reveal = None
-        self._spec_divider = None
 
         self._has_spec_layers = bool(self._context.spec_text_layers)
         self._has_break_layers = bool(self._context.break_text_layers)
@@ -275,28 +271,6 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
 
         _style_axis(self._delta_x_lbl, self._context.delta_x)
         _style_axis(self._delta_y_lbl, self._context.delta_y)
-
-        if self._kpi_divider is not None:
-            self._kpi_divider.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-
-        active = self._want_spec()
-        if self._spec_group_box is not None:
-            bg_c = COLORS.bg_selected if active else COLORS.bg_canvas
-            self._spec_group_box.setStyleSheet(
-                f"QFrame#specGroupBox {{ background-color: {bg_c};"
-                f"border: none; border-radius: {RADII.control}px; }}"
-            )
-
-        if self._spec_divider is not None:
-            self._spec_divider.setStyleSheet(f"background-color: {COLORS.border}; border: none;")
-
-        if hasattr(self, "spec_preview_lbl"):
-            fg_c = COLORS.brand_fg if active else COLORS.text_muted
-            bd_c = COLORS.border_brand if active else COLORS.border
-            self.spec_preview_lbl.setStyleSheet(
-                f"font-weight: 600; color: {fg_c}; background-color: {COLORS.bg_surface};"
-                f"border: 1px dashed {bd_c}; border-radius: {RADII.badge}px; padding: 6px 10px;"
-            )
 
         if self._diagram is not None:
             self._diagram.update()

@@ -134,14 +134,18 @@ class _OutputDxfLayout:
         opt_card.setProperty("card", True)
         opt_layout = QVBoxLayout(opt_card)
         opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        opt_layout.setSpacing(SPACING.sm)
+        opt_layout.setSpacing(SPACING.md)
+
+        naming_group = QVBoxLayout()
+        naming_group.setSpacing(6)
+        opt_layout.addLayout(naming_group)
 
         title = QLabel("输出参数", opt_card)
         title.setProperty("role", "sectionTitle")
-        opt_layout.addWidget(title)
+        naming_group.addWidget(title)
 
         p_row = QHBoxLayout()
-        p_row.setSpacing(SPACING.sm)
+        p_row.setSpacing(6)
         p_lbl = QLabel("文件前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
@@ -150,10 +154,10 @@ class _OutputDxfLayout:
         self.prefix_input.textChanged.connect(lambda _t: self.hide_result_banner())
         p_row.addWidget(p_lbl)
         p_row.addWidget(self.prefix_input, 1)
-        opt_layout.addLayout(p_row)
+        naming_group.addLayout(p_row)
 
         m_row = QHBoxLayout()
-        m_row.setSpacing(SPACING.sm)
+        m_row.setSpacing(6)
         m_lbl = QLabel("文件模式", opt_card)
         m_lbl.setProperty("role", "secondary")
         self.mode_combo = SegmentedControl(
@@ -163,10 +167,14 @@ class _OutputDxfLayout:
         self.mode_combo.changed.connect(lambda _v: self.hide_result_banner())
         m_row.addWidget(m_lbl)
         m_row.addWidget(self.mode_combo, 1)
-        opt_layout.addLayout(m_row)
+        naming_group.addLayout(m_row)
+
+        scale_group = QVBoxLayout()
+        scale_group.setSpacing(6)
+        opt_layout.addLayout(scale_group)
 
         s_row = QHBoxLayout()
-        s_row.setSpacing(SPACING.sm)
+        s_row.setSpacing(6)
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
         self.x_scale_spin = make_scale_spin(opt_card, low=0.5, high=2.0, step=0.0001, decimals=4)
@@ -179,10 +187,10 @@ class _OutputDxfLayout:
         s_row.addWidget(self.x_scale_spin, 1)
         s_row.addWidget(sy_lbl)
         s_row.addWidget(self.y_scale_spin, 1)
-        opt_layout.addLayout(s_row)
+        scale_group.addLayout(s_row)
 
         scale_meta_row = QHBoxLayout()
-        scale_meta_row.setSpacing(SPACING.sm)
+        scale_meta_row.setSpacing(6)
         self.scale_preview_label = QLabel(" ", opt_card)
         self.scale_preview_label.setProperty("badge", "brand")
         self.scale_preview_label.setTextFormat(Qt.PlainText)
@@ -198,7 +206,7 @@ class _OutputDxfLayout:
         scale_meta_row.addWidget(self.scale_preview_label)
         scale_meta_row.addStretch(1)
         scale_meta_row.addWidget(self.btn_reset_scale)
-        opt_layout.addLayout(scale_meta_row)
+        scale_group.addLayout(scale_meta_row)
         self._refresh_scale_preview()
 
         self.opt_preprocess = ToggleOptionRow(

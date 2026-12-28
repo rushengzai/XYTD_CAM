@@ -64,7 +64,7 @@ class StepNamingDialog(BaseToolDialog):
         preset_card.setProperty("card", True)
         p_layout = QVBoxLayout(preset_card)
         p_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        p_layout.setSpacing(SPACING.sm)
+        p_layout.setSpacing(6)
         p_title = QLabel("快捷预设", preset_card)
         p_title.setProperty("role", "sectionTitle")
         p_layout.addWidget(p_title)
@@ -93,15 +93,14 @@ class StepNamingDialog(BaseToolDialog):
         roles_card.setProperty("card", True)
         r_layout = QVBoxLayout(roles_card)
         r_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        r_layout.setSpacing(SPACING.sm)
+        r_layout.setSpacing(6)
         r_title = QLabel("角色映射（首位为主名，多个别名用逗号分隔）", roles_card)
         r_title.setProperty("role", "sectionTitle")
         r_layout.addWidget(r_title)
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(SPACING.md)
-        form.setVerticalSpacing(SPACING.sm)
+        form.setSpacing(6)
         placeholders = {
             "orig": "例如：orig, net",
             "edit": "例如：edit, pcs",

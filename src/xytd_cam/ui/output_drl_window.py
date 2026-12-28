@@ -20,7 +20,7 @@ from .base_dialog import (
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
 from .layer_controls import LAYER_NAME_BADGES, LAYER_TYPE_BADGES, _VirtualRowProxy
-from .tokens import COLORS, module_version
+from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 from .output_drl_layout import _DrlLayout, _DrlLayerRow, _FilenamePreview
 
@@ -130,9 +130,7 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
     def _refresh_preview_style(self, *, has_selection: Optional[bool] = None) -> None:
         active = bool(self._selected) if has_selection is None else bool(has_selection)
         if active:
-            self.preview_label.setStyleSheet(
-                f"color: {COLORS.brand_fg}; font-weight: 600; background: transparent;"
-            )
+            self.preview_label.setStyleSheet("font-weight: 600; background: transparent;")
         else:
             self.preview_label.setStyleSheet("background: transparent;")
 

@@ -75,27 +75,30 @@ class _MakedwgPreviewParams:
         card.setProperty("card", True)
         outer = QVBoxLayout(card)
         outer.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        outer.setSpacing(SPACING.xs)
+        outer.setSpacing(SPACING.md)
 
         self.mirror = SegmentedControl((("原方向", "mirror"), ("左右翻转", "y_mirror")), card)
         self.mirror.setToolTip("底层先镜像再旋转。原方向使用 mirror，左右翻转使用 y_mirror。")
         self.mirror.setCurrentIndex(int(request.mirror_mode == "y_mirror"), animate=False)
         self.mirror.changed.connect(self._on_param_changed)
+        mirror_label = QLabel("底层镜像", card)
+        mirror_label.setProperty("role", "secondary")
         self.clip_toggle = None
         if self._variant == "smt":
             head = QHBoxLayout()
+            head.setSpacing(6)
             self.clip_toggle = ToggleOptionRow(
                 "裁剪外形以外图元", checked=request.clip_outside, parent=card,
                 tooltip="仅裁剪临时副本。如需保留板外补强或定位标记，请关闭。",
                 on_change=self._on_param_changed,
             )
             head.addWidget(self.clip_toggle, 1)
-            head.addWidget(QLabel("底层镜像", card))
+            head.addWidget(mirror_label)
             head.addWidget(self.mirror)
             outer.addLayout(head)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(SPACING.sm)
+        row.setSpacing(SPACING.md)
 
         self.col_gap_spin = QDoubleSpinBox(card)
         self.col_gap_spin.setDecimals(1)
@@ -149,14 +152,15 @@ class _MakedwgPreviewParams:
         row.addWidget(_layout_field_box(card, "图框填充率", self.fill_ratio_spin, ratio_tip), 1)
         outer.addLayout(row)
         tools = QHBoxLayout()
-        tools.setSpacing(SPACING.sm)
+        tools.setSpacing(6)
         legend = _ElidedStatusLabel("加深底色表示底层，虚线表示外形参考 · 滚轮缩放画布、双击复位", card)
         legend.setProperty("role", "muted")
         legend.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         tools.addWidget(legend, 1)
         if self._variant == "dwg":
-            tools.addWidget(QLabel("底层镜像", card))
+            tools.addWidget(mirror_label)
             tools.addWidget(self.mirror)
+            tools.addSpacing(SPACING.md - tools.spacing())
         self.reset_btn = QPushButton("恢复自动排版", card)
         self.reset_btn.setToolTip("仅重置行列间距、列数和旋转角度")
         self.reset_btn.clicked.connect(self._reset_layout)

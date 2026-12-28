@@ -131,7 +131,7 @@ class GoldAreaWindow(BaseToolDialog):
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
         top.setSpacing(6)
@@ -148,9 +148,10 @@ class GoldAreaWindow(BaseToolDialog):
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
+        result = QVBoxLayout()
+        result.setSpacing(SPACING.xs)
         value_row = QHBoxLayout()
-        value_row.setContentsMargins(0, SPACING.xs, 0, 0)
-        value_row.setSpacing(SPACING.sm)
+        value_row.setSpacing(6)
         self.area_value_label = _ClickableAreaLabel("—", card)
         self.area_value_label.clicked.connect(self._on_copy_value)
         self.area_unit_label = QLabel("dm²", card)
@@ -162,18 +163,21 @@ class GoldAreaWindow(BaseToolDialog):
         value_row.addWidget(self.area_unit_label, 0, Qt.AlignBottom)
         value_row.addWidget(self.copy_toast_badge, 0, Qt.AlignVCenter)
         value_row.addStretch(1)
-        layout.addLayout(value_row)
+        result.addLayout(value_row)
 
         self.area_sub_label = QLabel("等待计算…", card)
-        self.area_sub_label.setProperty("role", "muted")
+        self.area_sub_label.setProperty("role", "secondary")
         self.area_sub_label.setWordWrap(True)
-        layout.addWidget(self.area_sub_label)
+        result.addWidget(self.area_sub_label)
+        layout.addLayout(result)
 
+        scope = QVBoxLayout()
+        scope.setSpacing(SPACING.xs)
         self.sides_bar = QFrame(card)
         self.sides_bar.setProperty("ruleBox", True)
         sides_layout = QHBoxLayout(self.sides_bar)
         sides_layout.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
-        sides_layout.setSpacing(SPACING.sm)
+        sides_layout.setSpacing(6)
         self.side_mode_label = QLabel("", self.sides_bar)
         self.side_mode_label.setProperty("role", "secondary")
         self.top_side_chip = QLabel("", self.sides_bar)
@@ -182,12 +186,13 @@ class GoldAreaWindow(BaseToolDialog):
         sides_layout.addWidget(self.top_side_chip, 0, Qt.AlignVCenter)
         sides_layout.addWidget(self.bottom_side_chip, 0, Qt.AlignVCenter)
         sides_layout.addStretch(1)
-        layout.addWidget(self.sides_bar)
+        scope.addWidget(self.sides_bar)
 
         self.step_hint_label = QLabel("", card)
-        self.step_hint_label.setProperty("role", "muted")
+        self.step_hint_label.setProperty("role", "secondary")
         self.step_hint_label.setWordWrap(True)
-        layout.addWidget(self.step_hint_label)
+        scope.addWidget(self.step_hint_label)
+        layout.addLayout(scope)
 
         self._refresh_side_chips()
         self._refresh_hint()
@@ -285,11 +290,10 @@ class GoldAreaWindow(BaseToolDialog):
             return
         self.status_banner.set_banner("info", "")
         if not is_step_role(step, ROLE_PNL, naming):
-            text, role = f"当前按 {step} 计算 · {sides_summary}（可切换至拼板 {pnl_label}）", "secondary"
+            text = f"当前按 {step} 计算 · {sides_summary}（可切换至拼板 {pnl_label}）"
         else:
-            text, role = f"{step.upper()} · {sides_summary}（自动清理辅助层）", "muted"
+            text = f"{step.upper()} · {sides_summary}（自动清理辅助层）"
         self.step_hint_label.setText(text)
-        repolish(self.step_hint_label, role=role)
         self.step_hint_label.show()
 
     # ---------- 状态与交互 ----------

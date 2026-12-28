@@ -16,7 +16,8 @@ from .choice_controls import ToggleOptionRow
 from .dialog_layout import _HeaderCard
 from .liquid_theme import get_theme_manager
 from .tokens import (
-    COLORS, DEFAULT_ACCENT, PRESET_CUSTOM, PRESET_PINE, RADII, SPACING, SURFACE_TINTED,
+    COLORS, DEFAULT_ACCENT, LIGHT_COLORS, PRESET_AMETHYST, PRESET_COPPER, PRESET_CUSTOM,
+    PRESET_PINE, PRESET_TITANIUM, RADII, SPACING, SURFACE_TINTED,
     SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, THEME_PRESETS, ThemePresetInfo, ThemeSpec,
     build_colors_for_spec, contrast_ratio, normalize_hex, normalize_theme_spec,
 )
@@ -24,13 +25,14 @@ from .window_effects import get_performance_mode, set_performance_mode
 from .window_utils import ensure_qt_app
 
 _HEX_INPUT_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
+_PRESET_ACCENTS = {info.key: info.accent for info in THEME_PRESETS}
 _QUICK_SWATCHES = (
-    ("#1F6E43", "松林绿"),
-    ("#0F766E", "深海青"),
-    ("#2563EB", "精密蓝"),
-    ("#6D4AFF", "石墨紫"),
-    ("#B45309", "铜箔棕"),
-    ("#BE185D", "玫瑰红"),
+    (DEFAULT_ACCENT, "松林绿"),
+    ("#0F766E", "深海青"),  # token-exempt: 独立于当前主题的快捷选色种子
+    (_PRESET_ACCENTS[PRESET_TITANIUM], "精密蓝"),
+    (_PRESET_ACCENTS[PRESET_AMETHYST], "石墨紫"),
+    (_PRESET_ACCENTS[PRESET_COPPER], "铜箔棕"),
+    ("#BE185D", "玫瑰红"),  # token-exempt: 独立于当前主题的快捷选色种子
 )
 
 
@@ -86,7 +88,7 @@ class _PresetCardButton(QPushButton):
         # 选中白点中心
         if self._active:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#FFFFFF"))
+            painter.setBrush(QColor(LIGHT_COLORS.brand_on_primary))
             painter.drawEllipse(QPointF(cx, cy), 3.2, 3.2)
 
         # 预设名称
@@ -266,7 +268,7 @@ class ThemeSettingsDialog(BaseToolDialog):
         pick_row.addWidget(self.btn_pick_color)
 
         self.hex_input = QLineEdit(custom_box)
-        self.hex_input.setPlaceholderText("#1F6E43")
+        self.hex_input.setPlaceholderText(DEFAULT_ACCENT)
         self.hex_input.setMaxLength(7)
         self.hex_input.setFixedWidth(96)
         self.hex_input.textEdited.connect(self._on_hex_edited)

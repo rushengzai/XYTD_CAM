@@ -72,10 +72,10 @@ class _DockMenu:
             )
             name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             count_lbl = QLabel(str(len(items)), header_btn)
-            count_lbl.setProperty("role", "monoSmall")
+            count_lbl.setProperty("role", "muted")
             count_lbl.setStyleSheet(
                 f"font-family: '{FONTS.mono}', monospace;"
-                f"color: {COLORS.text_muted}; background: transparent; border: none;"
+                "background: transparent; border: none;"
             )
             count_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             hdr_inner.addWidget(name_lbl, 1)

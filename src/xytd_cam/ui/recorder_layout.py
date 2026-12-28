@@ -10,10 +10,11 @@ from PyQt5.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 from .base_dialog import _ElidedStatusLabel, _HeaderCard
+from .dialog_prompts import _style_prompt_header
 from .dock_controls import _StatusDot
 from .liquid_theme import get_theme_manager
-from .tokens import COLORS, RECORDER_VERSION, SPACING
-from .window_utils import apply_win10_window_chrome, load_logo_pixmap, render_vector_pixmap
+from .tokens import RECORDER_VERSION, SPACING
+from .window_utils import apply_win10_window_chrome, load_logo_pixmap
 
 
 def _format_duration(seconds: int) -> str:
@@ -105,11 +106,7 @@ class _LogDirWarningDialog(QDialog):
         self.adjustSize()
 
     def _refresh_theme_styles(self) -> None:
-        self._icon_lbl.setStyleSheet(
-            f"background-color: {COLORS.status_warn_bg}; border: none; border-radius: 16px;"
-        )
-        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_warn_fg, stroke_width=1.8))
-        self._head_lbl.setStyleSheet(f"color: {COLORS.status_warn_fg}; font-weight: 700; background: transparent;")
+        _style_prompt_header(self._icon_lbl, self._head_lbl, danger=False)
 
     def _on_theme_changed(self, _theme: str) -> None:
         apply_win10_window_chrome(self)
@@ -196,11 +193,14 @@ class _RecorderLayout:
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
+        description = QVBoxLayout()
+        description.setSpacing(6)
+        layout.addLayout(description)
         title = QLabel("需求说明", card)
         title.setProperty("role", "sectionTitle")
-        layout.addWidget(title)
+        description.addWidget(title)
 
         name_row = QHBoxLayout()
         name_lbl = QLabel("功能名称", card)
@@ -209,16 +209,19 @@ class _RecorderLayout:
         self.name_input.setPlaceholderText("例如：加泪滴、铜皮转网格、阻焊开窗检查…")
         name_row.addWidget(name_lbl)
         name_row.addWidget(self.name_input, 1)
-        layout.addLayout(name_row)
+        description.addLayout(name_row)
 
         self.desc_input = QPlainTextEdit(card)
         self.desc_input.setPlaceholderText(
             "可补充几句说明：适用什么板/什么 Step、哪些参数需要可调、期望最终效果…"
         )
         self.desc_input.setFixedHeight(64)
-        layout.addWidget(self.desc_input)
+        description.addWidget(self.desc_input)
 
         # 默认只展示自动检测状态与低调切换按钮，防止误把日志目录改成 Genesis 安装目录
+        log_group = QVBoxLayout()
+        log_group.setSpacing(6)
+        layout.addLayout(log_group)
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(6)
@@ -232,7 +235,7 @@ class _RecorderLayout:
         self.btn_toggle_log_dir.clicked.connect(self._on_toggle_log_editor)
         status_row.addWidget(self.log_hint, 1)
         status_row.addWidget(self.btn_toggle_log_dir, 0, Qt.AlignTop)
-        layout.addLayout(status_row)
+        log_group.addLayout(status_row)
 
         self.log_editor_row = QWidget(card)
         path_row = QHBoxLayout(self.log_editor_row)
@@ -257,7 +260,7 @@ class _RecorderLayout:
         path_row.addWidget(self.btn_browse_log)
         path_row.addWidget(self.btn_reset_log_dir)
         self.log_editor_row.setVisible(self._log_editor_expanded)
-        layout.addWidget(self.log_editor_row)
+        log_group.addWidget(self.log_editor_row)
         return card
 
     def _build_monitor_card(self) -> QFrame:

@@ -279,9 +279,10 @@ class _CopperScriptLayout:
         card.setMinimumWidth(268)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         heading_row = QHBoxLayout()
+        heading_row.setSpacing(SPACING.xs)
         heading = QLabel("参数设置", card)
         heading.setProperty("role", "sectionTitle")
         heading_row.addWidget(heading)
@@ -296,7 +297,7 @@ class _CopperScriptLayout:
             hint_box.setProperty("ruleBox", True)
             hint_layout = QVBoxLayout(hint_box)
             hint_layout.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-            hint_layout.setSpacing(SPACING.sm)
+            hint_layout.setSpacing(SPACING.xs)
             self.partial_hint_label = QLabel("", hint_box)
             self.partial_hint_label.setProperty("role", "secondary")
             self.partial_hint_label.setWordWrap(True)
@@ -338,13 +339,15 @@ class _CopperScriptLayout:
             )
 
         elif self.tool_id == "smooth_copper":
+            smooth_group = QVBoxLayout()
+            smooth_group.setSpacing(SPACING.xs)
             smooth_label = QLabel("平滑档位 (µm)", card)
             smooth_label.setProperty("role", "secondary")
-            layout.addWidget(smooth_label)
+            smooth_group.addWidget(smooth_label)
             self.smooth_mode_control = SegmentedControl(_SMOOTH_OPTIONS, parent=card)
             self.smooth_mode_control.setToolTip("选择铜皮平滑档位：较小=100 µm、适中=200 µm、较大=300 µm")
             self.smooth_mode_control.changed.connect(lambda _v: self._on_smooth_mode_changed())
-            layout.addWidget(self.smooth_mode_control)
+            smooth_group.addWidget(self.smooth_mode_control)
             self._param_controls.append(self.smooth_mode_control)
             desc_box = QFrame(card)
             desc_box.setProperty("ruleBox", True)
@@ -354,7 +357,8 @@ class _CopperScriptLayout:
             self.smooth_desc_label.setProperty("role", "secondary")
             self.smooth_desc_label.setWordWrap(True)
             desc_layout.addWidget(self.smooth_desc_label)
-            layout.addWidget(desc_box)
+            smooth_group.addWidget(desc_box)
+            layout.addLayout(smooth_group)
 
         layout.addStretch(1)
         return card

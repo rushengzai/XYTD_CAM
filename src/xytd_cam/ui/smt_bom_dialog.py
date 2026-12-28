@@ -15,7 +15,7 @@ from xytd_cam.core.smt_excel import address, column
 
 from .base_dialog import BaseToolDialog, StatusBanner, ToggleOptionRow, _ElidedStatusLabel, repolish
 from .dialog_layout import _HeaderCard
-from .tokens import COLORS, SPACING, module_version
+from .tokens import COLORS, RADII, SPACING, module_version
 from .window_utils import load_logo_pixmap
 
 
@@ -27,7 +27,7 @@ class SmtBomDialog(BaseToolDialog):
         self.bom = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*([SPACING.md] * 4))
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         header = _HeaderCard(self)
         self._header_card = header
@@ -47,7 +47,7 @@ class SmtBomDialog(BaseToolDialog):
         title_lbl.setProperty("role", "pageTitle")
         sub_lbl = _ElidedStatusLabel(f"拖动框选要导入的区域（含表头） · {filename}", header, elide_mode=Qt.ElideMiddle)
         sub_lbl.setTextFormat(Qt.PlainText)
-        sub_lbl.setProperty("role", "muted")
+        sub_lbl.setProperty("role", "secondary")
         sub_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         sub_lbl.setToolTip(filename)
         title_col.addWidget(title_lbl)
@@ -59,7 +59,7 @@ class SmtBomDialog(BaseToolDialog):
         layout.addWidget(header)
 
         bar = QHBoxLayout()
-        bar.setSpacing(SPACING.sm)
+        bar.setSpacing(6)
         sheet_lbl = QLabel("工作表", self)
         sheet_lbl.setProperty("role", "secondary")
         bar.addWidget(sheet_lbl)
@@ -114,10 +114,11 @@ class SmtBomDialog(BaseToolDialog):
         self.grid.setStyleSheet(f"""
             QTableView {{ background: {COLORS.bg_surface}; color: {COLORS.text_primary};
                 selection-background-color: {COLORS.bg_selected}; selection-color: {COLORS.brand_fg};
-                gridline-color: {COLORS.border_strong}; border: none; }}
+                gridline-color: {COLORS.border_strong}; border: none; border-radius: {RADII.control}px; }}
             QHeaderView::section, QTableCornerButton::section {{
                 background: {COLORS.bg_subtle}; color: {COLORS.text_secondary};
                 padding: {SPACING.xs}px; border: none; }}
+            QHeaderView::section:horizontal {{ font-weight: 600; }}
         """)
 
     def _load(self):

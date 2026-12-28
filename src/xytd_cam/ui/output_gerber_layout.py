@@ -233,10 +233,14 @@ class _GerberLayout:
         opt_card.setProperty("card", True)
         opt_layout = QVBoxLayout(opt_card)
         opt_layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        opt_layout.setSpacing(SPACING.sm)
+        opt_layout.setSpacing(14)
+
+        naming_group = QVBoxLayout()
+        naming_group.setSpacing(6)
+        opt_layout.addLayout(naming_group)
 
         title_row = QHBoxLayout()
-        title_row.setSpacing(SPACING.sm)
+        title_row.setSpacing(6)
         title = QLabel("命名与涨缩设置", opt_card)
         title.setProperty("role", "sectionTitle")
         # 先用空格初始化单行文本度量，避免 Qt 首次按空控件计算不同的高度。
@@ -253,10 +257,10 @@ class _GerberLayout:
         title_row.addWidget(title)
         title_row.addStretch(1)
         title_row.addWidget(self.scale_preview_label, 0, Qt.AlignVCenter)
-        opt_layout.addLayout(title_row)
+        naming_group.addLayout(title_row)
 
         name_row = QHBoxLayout()
-        name_row.setSpacing(SPACING.sm)
+        name_row.setSpacing(6)
         p_lbl = QLabel("前缀", opt_card)
         p_lbl.setProperty("role", "secondary")
         self.prefix_input = QLineEdit(self._context.default_prefix, opt_card)
@@ -275,10 +279,14 @@ class _GerberLayout:
         name_row.addWidget(self.prefix_input, 7)
         name_row.addWidget(suf_lbl)
         name_row.addWidget(self.suffix_input, 4)
-        opt_layout.addLayout(name_row)
+        naming_group.addLayout(name_row)
+
+        scale_group = QVBoxLayout()
+        scale_group.setSpacing(6)
+        opt_layout.addLayout(scale_group)
 
         scale_row = QHBoxLayout()
-        scale_row.setSpacing(SPACING.sm)
+        scale_row.setSpacing(6)
         sx_lbl = QLabel("X 涨缩", opt_card)
         sx_lbl.setProperty("role", "secondary")
         self.x_scale_spin = make_scale_spin(opt_card)
@@ -291,11 +299,11 @@ class _GerberLayout:
         scale_row.addWidget(self.x_scale_spin, 1)
         scale_row.addWidget(sy_lbl)
         scale_row.addWidget(self.y_scale_spin, 1)
-        opt_layout.addLayout(scale_row)
+        scale_group.addLayout(scale_row)
         self._refresh_scale_preview()
 
         preset_row = QHBoxLayout()
-        preset_row.setSpacing(SPACING.sm)
+        preset_row.setSpacing(6)
         self.btn_common_scale = QPushButton(COMMON_SCALE_LABEL, opt_card)
         self.btn_common_scale.setProperty("variant", "pill")
         self.btn_common_scale.setToolTip(
@@ -311,7 +319,7 @@ class _GerberLayout:
         preset_row.addWidget(self.btn_common_scale)
         preset_row.addWidget(self.btn_reset_scale)
         preset_row.addStretch(1)
-        opt_layout.addLayout(preset_row)
+        scale_group.addLayout(preset_row)
 
         self.btn_pin_scale = QPushButton("锁定当前涨缩到已选层", opt_card)
         self.btn_pin_scale.setToolTip(
@@ -319,7 +327,7 @@ class _GerberLayout:
         )
         self.btn_pin_scale.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_pin_scale.clicked.connect(self._pin_scale_to_selected)
-        opt_layout.addWidget(self.btn_pin_scale)
+        scale_group.addWidget(self.btn_pin_scale)
 
         layout.addWidget(opt_card)
         layout.addWidget(self._build_netlist_card(panel))
@@ -331,7 +339,7 @@ class _GerberLayout:
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(6)
 
         self.netlist_toggle = ToggleOptionRow(
             "导出前网络检测",
@@ -345,17 +353,17 @@ class _GerberLayout:
         self._netlist_detail = QWidget(card)
         detail_layout = QVBoxLayout(self._netlist_detail)
         detail_layout.setContentsMargins(0, 0, 0, 0)
-        detail_layout.setSpacing(SPACING.sm)
+        detail_layout.setSpacing(6)
 
         step_row = QHBoxLayout()
-        step_row.setSpacing(SPACING.sm)
+        step_row.setSpacing(6)
         ref_lbl = QLabel("参考", self._netlist_detail)
         ref_lbl.setProperty("role", "secondary")
         self.netlist_ref_combo = QComboBox(self._netlist_detail)
         self.netlist_ref_combo.setMinimumWidth(84)
 
         sep_lbl = QLabel("↔", self._netlist_detail)
-        sep_lbl.setProperty("role", "muted")
+        sep_lbl.setProperty("role", "secondary")
 
         cur_lbl = QLabel("目标", self._netlist_detail)
         cur_lbl.setProperty("role", "secondary")

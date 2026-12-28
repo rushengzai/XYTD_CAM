@@ -83,12 +83,19 @@ class _InstallerLayout:
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
+
+        def new_group() -> QVBoxLayout:
+            group = QVBoxLayout()
+            group.setSpacing(SPACING.xs)
+            layout.addLayout(group)
+            return group
 
         # 1. 程序安装目录
+        install_group = new_group()
         title1 = QLabel("程序安装目录", card)
         title1.setProperty("role", "sectionTitle")
-        layout.addWidget(title1)
+        install_group.addWidget(title1)
 
         row1 = QHBoxLayout()
         row1.setSpacing(SPACING.sm)
@@ -101,17 +108,18 @@ class _InstallerLayout:
         self.btn_browse_install.clicked.connect(self._on_browse_install)
         row1.addWidget(self.install_dir_input, 1)
         row1.addWidget(self.btn_browse_install)
-        layout.addLayout(row1)
+        install_group.addLayout(row1)
 
         self.install_hint = QLabel("", card)
         self.install_hint.setWordWrap(True)
         self.install_hint.setProperty("role", "secondary")
-        layout.addWidget(self.install_hint)
+        install_group.addWidget(self.install_hint)
 
         # 2. Genesis 根目录
+        genesis_group = new_group()
         title2 = QLabel("Genesis 安装根目录", card)
         title2.setProperty("role", "sectionTitle")
-        layout.addWidget(title2)
+        genesis_group.addWidget(title2)
 
         row2 = QHBoxLayout()
         row2.setSpacing(SPACING.sm)
@@ -124,33 +132,35 @@ class _InstallerLayout:
         self.btn_browse_genesis.clicked.connect(self._on_browse_genesis)
         row2.addWidget(self.genesis_dir_input, 1)
         row2.addWidget(self.btn_browse_genesis)
-        layout.addLayout(row2)
+        genesis_group.addLayout(row2)
 
         self.genesis_hint = QLabel("", card)
         self.genesis_hint.setWordWrap(True)
         self.genesis_hint.setProperty("role", "secondary")
-        layout.addWidget(self.genesis_hint)
+        genesis_group.addWidget(self.genesis_hint)
 
         # 3. 安装口令（首次安装显示/必填，检测到有效升级自动提示免口令）
+        password_group = new_group()
         self.password_title = QLabel("安装口令", card)
         self.password_title.setProperty("role", "sectionTitle")
-        layout.addWidget(self.password_title)
+        password_group.addWidget(self.password_title)
 
         self.password_input = QLineEdit(card)
         self.password_input.setEchoMode(QLineEdit.Password)
         self.password_input.setPlaceholderText("首次安装请填写团队安装口令")
         self.password_input.textChanged.connect(self._validate_inputs)
-        layout.addWidget(self.password_input)
+        password_group.addWidget(self.password_input)
 
         self.password_hint = QLabel("", card)
         self.password_hint.setWordWrap(True)
         self.password_hint.setProperty("role", "secondary")
-        layout.addWidget(self.password_hint)
+        password_group.addWidget(self.password_hint)
 
         # 4. Step 命名习惯预设
+        preset_group = new_group()
         title3 = QLabel("Step 命名习惯", card)
         title3.setProperty("role", "sectionTitle")
-        layout.addWidget(title3)
+        preset_group.addWidget(title3)
 
         self.preset_segment = SegmentedControl(
             [
@@ -165,7 +175,7 @@ class _InstallerLayout:
             self.preset_segment.setCurrentData(PRESET_ORIG_EDIT, animate=False, emit_signal=False)
         self.radio_preset_orig = _SegmentPresetProxy(self.preset_segment, PRESET_ORIG_EDIT)
         self.radio_preset_net = _SegmentPresetProxy(self.preset_segment, PRESET_NET_PCS)
-        layout.addWidget(self.preset_segment)
+        preset_group.addWidget(self.preset_segment)
 
         preset_hint = QLabel(
             "内置自动兼容两套命名，所选方案作为冲突优先项；安装后可在工作台设置中随时自定义。",
@@ -173,7 +183,7 @@ class _InstallerLayout:
         )
         preset_hint.setWordWrap(True)
         preset_hint.setProperty("role", "muted")
-        layout.addWidget(preset_hint)
+        preset_group.addWidget(preset_hint)
 
         # 5. 快捷键绑定提示条（复用双主题 StatusBanner）
         self.hotkey_banner = StatusBanner(card)

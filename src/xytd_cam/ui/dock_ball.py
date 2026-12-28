@@ -10,7 +10,7 @@ from PyQt5.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, Q
 from PyQt5.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QRegion
 from PyQt5.QtWidgets import QAction, QApplication, QMenu, QWidget
 
-from .tokens import BRAND_SHORT, COLORS, FONTS, MOTION
+from .tokens import BRAND_SHORT, COLORS, FONTS, LIGHT_COLORS, MOTION
 from .window_effects import motion_duration
 from .window_utils import load_logo_pixmap
 
@@ -294,7 +294,7 @@ class _FloatingBallWidget(QWidget):
             clip = QPainterPath()
             clip.addEllipse(badge_rect)
             painter.setClipPath(clip)
-            painter.fillRect(badge_rect, QColor("#FFFFFF"))
+            painter.fillRect(badge_rect, QColor(LIGHT_COLORS.bg_surface))
             dpr = max(1.0, float(self._logo_pixmap.devicePixelRatio()))
             lw = self._logo_pixmap.width() / dpr
             lh = self._logo_pixmap.height() / dpr

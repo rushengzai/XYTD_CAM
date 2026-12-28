@@ -226,7 +226,7 @@ class _CollapsibleSection(QWidget):
         self.content_layout = QVBoxLayout(self._content)
         # 顶部的 4px 间距收进抽屉内部，折叠到 0px 隐藏时消除外层布局最后一帧 4px 跳变
         self.content_layout.setContentsMargins(0, 4, 0, 0)
-        self.content_layout.setSpacing(3)
+        self.content_layout.setSpacing(2)
 
         self._anim = QVariantAnimation(self)
         self._anim.valueChanged.connect(self._on_anim_step)
@@ -456,7 +456,8 @@ class _ToolCardButton(QPushButton):
     def _refresh_visuals(self) -> None:
         self._sync_state_props()
         self._sync_keyboard_stylesheet()
-        dot_css = f"background-color: {COLORS.brand_accent}; border-radius: 3px; border: none;"
+        radius = min(RADII.pill, self._open_dot.width() // 2, self._open_dot.height() // 2)
+        dot_css = f"background-color: {COLORS.brand_accent}; border-radius: {radius}px; border: none;"
         if self._open_dot.styleSheet() != dot_css:
             self._open_dot.setStyleSheet(dot_css)
         self._loading_lbl.update()

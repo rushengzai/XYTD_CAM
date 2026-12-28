@@ -204,7 +204,7 @@ class _SelectionBar(QWidget):
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(SPACING.sm)
+        head.setSpacing(6)
         title_lbl = QLabel(title, self._card)
         title_lbl.setProperty("role", "sectionTitle")
         head.addWidget(title_lbl)
@@ -229,10 +229,10 @@ class _SelectionBar(QWidget):
         if quick_presets and on_preset_selected is not None:
             preset_row = QHBoxLayout()
             preset_row.setContentsMargins(0, 0, 0, 0)
-            preset_row.setSpacing(4)
+            preset_row.setSpacing(SPACING.xs)
             if preset_label:
                 p_lbl = QLabel(preset_label, self._card)
-                p_lbl.setProperty("role", "muted")
+                p_lbl.setProperty("role", "secondary")
                 preset_row.addWidget(p_lbl)
             for label, val in quick_presets:
                 p_btn = QPushButton(label, self._card)
@@ -253,7 +253,7 @@ class _SelectionBar(QWidget):
         root.addWidget(self.status_label)
 
         row = QHBoxLayout()
-        row.setContentsMargins(0, SPACING.xs, 0, 0)
+        row.setContentsMargins(0, 6, 0, 0)
         row.setSpacing(6)
         kbd_tip = QLabel("Space 执行 · Esc 退出", self._card)
         kbd_tip.setProperty("badge", "kbd")

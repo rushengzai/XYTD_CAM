@@ -356,7 +356,7 @@ class ToggleOptionRow(QFrame):
         text_col.addWidget(self._title)
         self._sub: Optional[QLabel] = QLabel(subtitle, self) if subtitle else None
         if self._sub is not None:
-            self._sub.setProperty("role", "muted")
+            self._sub.setProperty("role", "secondary")
             text_col.addWidget(self._sub)
         row.addLayout(text_col, 1)
         self._switch = AnimatedSwitch(checked=checked, parent=self, interactive=False)
@@ -435,7 +435,7 @@ class ToggleOptionRow(QFrame):
     def _refresh_text_styles(self) -> None:
         self._title.setStyleSheet(f"font-weight: 600; color: {COLORS.text_primary if self._enabled else COLORS.text_muted}; background: transparent;")
         if self._sub is not None:
-            self._sub.setStyleSheet(f"color: {COLORS.text_muted}; background: transparent;")
+            self._sub.setStyleSheet(f"color: {COLORS.text_secondary if self._enabled else COLORS.text_muted}; background: transparent;")
 
     def _refresh(self, *, animate: bool = True) -> None:
         self._switch.set_checked(self._checked, animate=animate)

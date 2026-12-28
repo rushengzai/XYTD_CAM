@@ -51,13 +51,13 @@ def _card(parent):
     frame.setProperty("card", True)
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(*([SPACING.md] * 4))
-    layout.setSpacing(SPACING.sm)
+    layout.setSpacing(6)
     return frame, layout
 
 
 def _heading(text, help_text, warn=False):
     top = QHBoxLayout()
-    top.setSpacing(SPACING.sm)
+    top.setSpacing(6)
     top.addWidget(_label(text, "sectionTitle"))
     top.addWidget(make_help_badge(help_text))
     top.addStretch()
@@ -225,7 +225,7 @@ class _OriginLayout:
         heading = _heading("轮廓预览", hint)
         layout.addLayout(heading)
         legend = QHBoxLayout()
-        legend.setSpacing(SPACING.sm)
+        legend.setSpacing(6)
         self._outline_legend = _LegendChip("外形", tone="brand", dashed=False, parent=card)
         self.old_legend = _LegendChip("原 Profile", tone="warn", dashed=True, parent=card)
         legend.addWidget(self._outline_legend)
@@ -249,8 +249,9 @@ class _OriginLayout:
         self.outline_combo.currentTextChanged.connect(self._outline_changed)
         layout.addWidget(self.outline_combo)
         if self.action == "prepare_origin":
+            layout.addSpacing(SPACING.md - layout.spacing())
             step_bar = QHBoxLayout()
-            step_bar.setSpacing(SPACING.sm)
+            step_bar.setSpacing(6)
             step_bar.addWidget(_label("执行步骤", "secondary"))
             step_bar.addStretch()
             self.stage_progress = _label("待执行 0/3", badge="count")
@@ -302,7 +303,7 @@ class _OriginLayout:
         row.addWidget(card)
         layout.addLayout(_heading("复制方向", "按当前单片命名习惯创建并打开，已有单片禁止覆盖。"))
         flow = QHBoxLayout()
-        flow.setSpacing(SPACING.sm)
+        flow.setSpacing(SPACING.md)
         self.source = _ElidedBadgeLabel("", card, badge="count", elide_mode=Qt.ElideMiddle)
         self.destination = _ElidedBadgeLabel("", card, badge="brand", elide_mode=Qt.ElideMiddle)
         self._flow_arrow = _FlowArrow(card)
@@ -310,7 +311,7 @@ class _OriginLayout:
             if label is self.destination:
                 flow.addWidget(self._flow_arrow, 0, Qt.AlignBottom)
             column = QVBoxLayout()
-            column.setSpacing(SPACING.sm)
+            column.setSpacing(SPACING.xs)
             column.addWidget(_label(title), 0, Qt.AlignHCenter)
             label.setAlignment(Qt.AlignCenter)
             label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -326,7 +327,7 @@ class _OriginLayout:
         self.issue.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         layout.addWidget(self.issue)
         bar = QHBoxLayout()
-        bar.setSpacing(SPACING.sm)
+        bar.setSpacing(6)
         self.previous = _button("上一处", lambda: self._locate(-1))
         self.position = _button("定位", lambda: self._locate(0))
         self.next = _button("下一处", lambda: self._locate(1))

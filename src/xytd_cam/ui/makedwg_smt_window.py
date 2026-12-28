@@ -18,7 +18,7 @@ from .base_dialog import SegmentedControl, _ElidedStatusLabel
 from .contracts import LayerMeta, MakeDwgContext, SmtBom
 from .smt_bom_dialog import SmtBomDialog
 from .makedwg_window import MakeDwgWindow, _DwgProgress, _LayerRowWidget
-from .tokens import APP_TITLE_MAKEDWG_SMT, MOTION, SPACING
+from .tokens import APP_TITLE_MAKEDWG_SMT, MOTION
 from .window_utils import CollapsibleReveal
 
 __all__ = ["MakeDwgSmtWindow", "SMT_VISIBLE_LAYERS"]
@@ -93,9 +93,11 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         )
 
     def _build_config_card_extra(self, card: QFrame, layout: QVBoxLayout) -> None:
+        bom_group = QVBoxLayout()
+        bom_group.setSpacing(4)
         mode_row = QHBoxLayout()
         mode_row.setContentsMargins(0, 0, 0, 0)
-        mode_row.setSpacing(SPACING.sm)
+        mode_row.setSpacing(6)
         mode_lbl = QLabel("BOM 方式", card)
         mode_lbl.setProperty("role", "secondary")
         self.bom_mode = SegmentedControl(
@@ -106,12 +108,12 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         self.bom_mode.changed.connect(self._on_bom_mode_changed)
         mode_row.addWidget(mode_lbl, 0, Qt.AlignVCenter)
         mode_row.addWidget(self.bom_mode, 1, Qt.AlignVCenter)
-        layout.addLayout(mode_row)
+        bom_group.addLayout(mode_row)
 
         self._bom_detail_box = QWidget(card)
         detail = QHBoxLayout(self._bom_detail_box)
         detail.setContentsMargins(0, 0, 0, 0)
-        detail.setSpacing(SPACING.sm)
+        detail.setSpacing(6)
         self.bom_label = _ElidedStatusLabel(parent=self._bom_detail_box)
         self.bom_label.setTextFormat(Qt.PlainText)
         self.bom_label.setProperty("role", "secondary")
@@ -147,7 +149,8 @@ class MakeDwgSmtWindow(MakeDwgWindow):
         )
         self._bom_detail_reveal.setStyleSheet("")
         self._bom_detail_reveal.setAutoFillBackground(False)
-        layout.addWidget(self._bom_detail_reveal)
+        bom_group.addWidget(self._bom_detail_reveal)
+        layout.addLayout(bom_group)
 
     def _bom_mode_value(self) -> str:
         if self._bom is None:

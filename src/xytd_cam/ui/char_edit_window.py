@@ -132,8 +132,10 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         card.setProperty("card", True)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
-        card_layout.setSpacing(SPACING.sm)
+        card_layout.setSpacing(SPACING.md)
 
+        dimensions = QVBoxLayout()
+        dimensions.setSpacing(6)
         heading = QHBoxLayout()
         heading.setSpacing(SPACING.xs)
         title = QLabel("参数设置", card)
@@ -141,14 +143,13 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         heading.addWidget(title)
         heading.addWidget(make_help_badge("\n".join(_TIPS), card))
         heading.addStretch(1)
-        card_layout.addLayout(heading)
+        dimensions.addLayout(heading)
 
         self.height_spin = _mm_spin(card, init_h, maximum=_HEIGHT_RANGE[1], minimum=_HEIGHT_RANGE[0])
         self.dot_spin = _mm_spin(card, init_d, maximum=_DOT_RANGE[1], minimum=_DOT_RANGE[0])
         self.spacing_spin = _mm_spin(card, init_s, maximum=_SPACING_RANGE[1], minimum=_SPACING_RANGE[0])
         fields = QGridLayout()
-        fields.setHorizontalSpacing(SPACING.sm)
-        fields.setVerticalSpacing(SPACING.xs)
+        fields.setSpacing(6)
         for column, (label, spin) in enumerate((
             ("字符高度 (mm)", self.height_spin),
             ("字符 D 码 (mm)", self.dot_spin),
@@ -160,7 +161,8 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
             fields.addWidget(key, 0, column)
             fields.addWidget(spin, 1, column)
             fields.setColumnStretch(column, 1)
-        card_layout.addLayout(fields)
+        dimensions.addLayout(fields)
+        card_layout.addLayout(dimensions)
 
         self.direction_control = SegmentedControl(
             (("自动", "AUTO"), ("X 横向", "X"), ("Y 纵向", "Y")),
@@ -169,7 +171,7 @@ class CharEditWindow(_SelectionBarMixin, BaseToolDialog):
         if init_dir != "AUTO":
             self.direction_control.setCurrentData(init_dir, animate=False)
         direction_row = QHBoxLayout()
-        direction_row.setSpacing(SPACING.sm)
+        direction_row.setSpacing(6)
         direction_label = QLabel("字符方向", card)
         direction_label.setProperty("role", "secondary")
         direction_row.addWidget(direction_label)

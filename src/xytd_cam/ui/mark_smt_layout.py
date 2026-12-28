@@ -71,7 +71,7 @@ class _MarkSmtLayout:
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
         top.setSpacing(6)
@@ -88,8 +88,10 @@ class _MarkSmtLayout:
         top.addWidget(self.btn_reset)
         layout.addLayout(top)
 
+        edge_params = QVBoxLayout()
+        edge_params.setSpacing(6)
         side_row = QHBoxLayout()
-        side_row.setSpacing(SPACING.sm)
+        side_row.setSpacing(6)
         side_lbl = QLabel("工艺边", card)
         side_lbl.setProperty("role", "secondary")
         self.edge_side_combo = SegmentedControl(
@@ -101,7 +103,7 @@ class _MarkSmtLayout:
         self.edge_side_combo.changed.connect(lambda _v: self._refresh_preview())
         side_row.addWidget(side_lbl)
         side_row.addWidget(self.edge_side_combo, 1)
-        layout.addLayout(side_row)
+        edge_params.addLayout(side_row)
 
         self.edge_x_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_X)
         self.edge_y_spin = make_scale_spin(card, low=0.1, high=200.0, step=0.5, decimals=3, default=_DEFAULT_EDGE_Y)
@@ -111,7 +113,7 @@ class _MarkSmtLayout:
             spin.valueChanged.connect(lambda _v: self._refresh_preview())
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(SPACING.sm)
+        grid.setHorizontalSpacing(SPACING.md)
         grid.setVerticalSpacing(SPACING.xs)
         for col_idx, (text, spin) in enumerate((("距边 X (mm)", self.edge_x_spin), ("距边 Y (mm)", self.edge_y_spin))):
             lbl = QLabel(text, card)
@@ -119,7 +121,8 @@ class _MarkSmtLayout:
             grid.addWidget(lbl, 0, col_idx)
             grid.addWidget(spin, 1, col_idx)
             grid.setColumnStretch(col_idx, 1)
-        layout.addLayout(grid)
+        edge_params.addLayout(grid)
+        layout.addLayout(edge_params)
 
         self.labels_toggle = ToggleOptionRow(
             "添加 SMT / M 字符标注",
@@ -139,7 +142,9 @@ class _MarkSmtLayout:
         layer_head.addWidget(ltitle)
         layer_head.addStretch(1)
         layer_head.addWidget(self.layer_count_badge)
-        layout.addLayout(layer_head)
+        targets = QVBoxLayout()
+        targets.setSpacing(6)
+        targets.addLayout(layer_head)
 
         self._chips_host = QWidget(card)
         self._chips_host.setStyleSheet("background: transparent;")
@@ -147,7 +152,8 @@ class _MarkSmtLayout:
         self._chips_grid.setContentsMargins(0, 0, 0, 0)
         self._chips_grid.setHorizontalSpacing(6)
         self._chips_grid.setVerticalSpacing(6)
-        layout.addWidget(self._chips_host)
+        targets.addWidget(self._chips_host)
+        layout.addLayout(targets)
         layout.addStretch(1)
 
         self._rebuild_target_chips()
@@ -217,10 +223,10 @@ class _MarkSmtLayout:
         card.setProperty("card", True)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
-        top.setSpacing(SPACING.sm)
+        top.setSpacing(6)
         title = QLabel("板框四角空间蓝图", card)
         title.setProperty("role", "sectionTitle")
         self.profile_label = QLabel("", card)
@@ -245,19 +251,19 @@ class _MarkSmtLayout:
         # 紧凑 2×2 坐标矩阵（零滚动条，精确数值辅助）
         matrix = QGridLayout()
         matrix.setContentsMargins(0, 0, 0, 0)
-        matrix.setHorizontalSpacing(6)
-        matrix.setVerticalSpacing(6)
+        matrix.setHorizontalSpacing(SPACING.md)
+        matrix.setVerticalSpacing(SPACING.md)
         self._corner_views = []
         for idx in range(4):
             cframe = QFrame(card)
             cframe.setProperty("ruleBox", True)
             cframe.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             clayout = QVBoxLayout(cframe)
-            clayout.setContentsMargins(SPACING.sm, 6, SPACING.sm, 6)
-            clayout.setSpacing(2)
+            clayout.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
+            clayout.setSpacing(SPACING.xs)
 
             head = QHBoxLayout()
-            head.setSpacing(4)
+            head.setSpacing(SPACING.xs)
             name_lbl = QLabel("", cframe)
             name_lbl.setProperty("role", "sectionTitle")
             tag_lbl = QLabel("", cframe)

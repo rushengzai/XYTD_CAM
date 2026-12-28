@@ -315,7 +315,7 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
             row_w = QFrame(self.preview_list)
             rl = QGridLayout(row_w)
             rl.setContentsMargins(SPACING.sm, SPACING.xs, SPACING.sm, SPACING.xs)
-            rl.setHorizontalSpacing(SPACING.sm)
+            rl.setHorizontalSpacing(6)
             rl.setVerticalSpacing(SPACING.xs)
             rl.setColumnStretch(1, 1)
 

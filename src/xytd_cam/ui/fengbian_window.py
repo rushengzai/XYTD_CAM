@@ -148,7 +148,7 @@ class FengbianWindow(BaseToolDialog):
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
-        layout.setSpacing(SPACING.sm)
+        layout.setSpacing(SPACING.md)
 
         top = QHBoxLayout()
         title = QLabel("源层 → 目标层状态检查", card)
@@ -172,7 +172,9 @@ class FengbianWindow(BaseToolDialog):
         self._btn_toggle_skipped.setIconSize(QSize(12, 12))
         self._btn_toggle_skipped.clicked.connect(self._toggle_skipped)
         self._btn_toggle_skipped.setVisible(False)
-        layout.addWidget(self._btn_toggle_skipped)
+        skipped_group = QVBoxLayout()
+        skipped_group.setSpacing(SPACING.xs)
+        skipped_group.addWidget(self._btn_toggle_skipped)
 
         self._skipped_box = QWidget(card)
         self._skipped_box.setAutoFillBackground(False)
@@ -189,7 +191,8 @@ class FengbianWindow(BaseToolDialog):
         )
         self._skipped_reveal.setStyleSheet("")
         self._skipped_reveal.setAutoFillBackground(False)
-        layout.addWidget(self._skipped_reveal)
+        skipped_group.addWidget(self._skipped_reveal)
+        layout.addLayout(skipped_group)
         return card
 
     def _set_status(self, text: str) -> None:
@@ -227,7 +230,7 @@ class FengbianWindow(BaseToolDialog):
         row_frame.setMinimumHeight(34)
         row = QHBoxLayout(row_frame)
         row.setContentsMargins(SPACING.md, SPACING.xs, SPACING.md, SPACING.xs)
-        row.setSpacing(SPACING.sm)
+        row.setSpacing(6)
 
         src_lbl = QLabel(pair.source_layer, row_frame)
         src_lbl.setProperty("role", "mono")

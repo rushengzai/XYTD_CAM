@@ -101,20 +101,25 @@ class _StretchEdgeLayout:
     def _build_context_strip(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setContentsMargins(SPACING.xs, 0, SPACING.xs, 0)
-        row.setSpacing(SPACING.sm)
+        row.setSpacing(6)
 
         work_lbl = QLabel("工作层", self)
         work_lbl.setProperty("role", "secondary")
         self.work_layer_badge = QLabel("", self)
         self.work_layer_badge.setProperty("badge", "brand")
         self.box_count_badge = QLabel("", self)
-        self.box_count_badge.setProperty("badge", "neutral")
+        self.box_count_badge.setProperty("role", "metaInline")
+        separator = QLabel("·", self)
+        separator.setProperty("role", "metaInline")
         self.profile_badge = QLabel("", self)
-        self.profile_badge.setProperty("badge", "neutral")
+        self.profile_badge.setProperty("role", "metaInline")
+        # 上下文刷新仍按 Profile 来源设置 badge，保留状态文字色，去掉胶囊底和内边距。
+        self.profile_badge.setStyleSheet("background: transparent; border: none; padding: 0;")
 
         row.addWidget(work_lbl)
         row.addWidget(self.work_layer_badge)
         row.addWidget(self.box_count_badge)
+        row.addWidget(separator)
         row.addWidget(self.profile_badge)
         row.addStretch(1)
         return row
@@ -158,7 +163,7 @@ class _StretchEdgeLayout:
 
         # 1. 拉伸模式（从属参数「贴边范围」紧跟模式区块内折叠显隐）
         mode_box = QVBoxLayout()
-        mode_box.setSpacing(SPACING.sm)
+        mode_box.setSpacing(6)
         mode_lbl = QLabel("1. 拉伸模式", card)
         mode_lbl.setProperty("role", "sectionTitle")
         mode_box.addWidget(mode_lbl)
@@ -176,7 +181,7 @@ class _StretchEdgeLayout:
         self.threshold_row_widget.setProperty("ruleBox", True)
         t_row = QHBoxLayout(self.threshold_row_widget)
         t_row.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        t_row.setSpacing(SPACING.sm)
+        t_row.setSpacing(6)
         t_lbl = QLabel("贴边范围", self.threshold_row_widget)
         t_lbl.setProperty("role", "secondary")
         self.threshold_spin = _make_mm_spin(
@@ -191,7 +196,7 @@ class _StretchEdgeLayout:
 
         # 2. 参考对象（SegmentedControl 保持属性名 ref_type_combo 兼容单测）
         ref_box = QVBoxLayout()
-        ref_box.setSpacing(SPACING.sm)
+        ref_box.setSpacing(6)
         ref_lbl = QLabel("2. 参考对象", card)
         ref_lbl.setProperty("role", "sectionTitle")
         ref_box.addWidget(ref_lbl)
@@ -204,7 +209,7 @@ class _StretchEdgeLayout:
         self.ref_layer_row.setProperty("ruleBox", True)
         rl_row = QHBoxLayout(self.ref_layer_row)
         rl_row.setContentsMargins(SPACING.sm, SPACING.sm, SPACING.sm, SPACING.sm)
-        rl_row.setSpacing(SPACING.sm)
+        rl_row.setSpacing(6)
         rl_lbl = QLabel("参考图层", self.ref_layer_row)
         rl_lbl.setProperty("role", "secondary")
         self.ref_layer_combo = QComboBox(self.ref_layer_row)
@@ -217,13 +222,13 @@ class _StretchEdgeLayout:
 
         # 3. 方向与距离
         dir_box = QVBoxLayout()
-        dir_box.setSpacing(SPACING.sm)
+        dir_box.setSpacing(6)
         self.offset_title_lbl = QLabel("3. 目标位置", card)
         self.offset_title_lbl.setProperty("role", "sectionTitle")
         dir_box.addWidget(self.offset_title_lbl)
 
         dir_row = QHBoxLayout()
-        dir_row.setSpacing(SPACING.sm)
+        dir_row.setSpacing(6)
         self.dir_control = SegmentedControl(
             (("向外", "out"), ("向内", "in")),
             card,

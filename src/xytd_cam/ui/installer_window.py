@@ -37,7 +37,7 @@ from .contracts import (
     InstallResult,
     InstallerContext,
 )
-from .tokens import COLORS, SPACING
+from .tokens import COLORS, RADII, SPACING
 from .window_utils import ensure_qt_app, load_logo_pixmap
 
 from .installer_layout import _InstallerLayout, _SegmentPresetProxy
@@ -220,10 +220,11 @@ class InstallerWindow(_InstallerLayout, BaseToolDialog):
         self.password_hint.setStyleSheet(f"color: {password_color}; background: transparent;")
 
     def _refresh_theme_styles(self) -> None:
+        radius = min(RADII.pill, self.progress_bar.height() // 2)
         self.progress_bar.setStyleSheet(
             f"QProgressBar {{ background-color: {COLORS.bg_subtle}; border: none;"
-            "border-radius: 5px; padding: 1px; }"
-            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: 4px; }}"
+            f"border-radius: {radius}px; padding: 1px; }}"
+            f"QProgressBar::chunk {{ background-color: {COLORS.brand_primary}; border-radius: {radius - 1}px; }}"
         )
         self._refresh_hint_styles()
         if hasattr(self, "hotkey_banner"):
