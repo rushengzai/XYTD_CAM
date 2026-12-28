@@ -1,6 +1,7 @@
 """通过真实 RPC 编解码和 GatewayClient 验证当前编辑页保护，仅替代进程边界。"""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,7 +62,7 @@ class RpcActiveEditorTests(unittest.TestCase):
                     path = Path(command.partition("file=")[2]).resolve()
                     self.assertTrue(path.is_relative_to(folder))
                     if conf is not None:
-                        path.write_bytes(conf.encode("ascii"))
+                        path.write_bytes(conf if isinstance(conf, bytes) else conf.encode("ascii"))
                 else:
                     self.assertEqual(session, _SESSION)
                     self.assertTrue(command.startswith(f"COM script_run,name={runner.as_posix()},params=--rpc "))
@@ -112,6 +113,19 @@ class RpcActiveEditorTests(unittest.TestCase):
                     events = self.exchange(tool, action, keyword=keyword, cached=cached,
                                            conf=_DISPLAY.replace("\n", "\r\n") if keyword else _DISPLAY)
                     self.assertEqual(events, ["who", "display", "script"])
+
+    def test_gateway_reads_page_without_transport_or_install_lookup(self):
+        with (
+            patch.dict(sys.modules, {"xytd_cam.core.genesis_transport": None}),
+            patch("xytd_cam.core.genesis_text.ENCODING", "cp936"),
+            patch("xytd_cam.core.gateway_client.read_install_config", side_effect=AssertionError("配置重复读取")),
+        ):
+            for encoding in ("cp936", "utf-8-sig"):
+                with self.subTest(encoding=encoding):
+                    current = _DISPLAY.replace("layers=gko;", "layers=图层;").encode(encoding)
+                    self.assertEqual(self.exchange(conf=current), ["who", "display", "script"])
+                    stale = current.replace(b"step=orig", b"step=edit")
+                    self.assertEqual(self.exchange(conf=stale, expected="blocked"), ["who", "display"])
 
     def test_old_page_is_rejected_for_each_protected_action(self):
         for tool, action in _GUARDED:

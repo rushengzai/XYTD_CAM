@@ -30,7 +30,7 @@ F10 (sys/bindings -> sys/scripts/xytd_dock.csh)
 ```
 
 核心模式与代码映射：
-- **图元回读**　2026-12-27 核对本机 E105 导出的文字图元。[逐行读取](../../src/xytd_cam/core/genesis_client.py)和[整文件读取](../../src/xytd_cam/core/genesis_transport.py)共用判码规则。仅本机代码页为 CP936、经 `PipeTransport` 查询 `-d FEATURES` 且首行为完整原生图层头时，无 BOM 的双解文件采用 GBK。其他来源和带 BOM 的文本优先用 UTF-8，严格校验失败时整份按本地编码解码。逐行读取先分块预检同一份文件，每次查询只发一次 `COM info`。见[来源和单位保护](../../tests/test_genesis_field_guards.py)及[图纸、铜皮和字符回归](../../tests/test_streaming_features_phase2.py)。
+- **图元回读**　2026-12-27 核对本机 E105 导出的文字图元。[逐行读取](../../src/xytd_cam/core/genesis_client.py)和[整文件读取](../../src/xytd_cam/core/genesis_transport.py)共用[判码规则](../../src/xytd_cam/core/genesis_text.py)。2026-12-28 核对，Gateway 读取当前页也使用同一判码逻辑，无需加载管道传输模块。仅本机代码页为 CP936、经 `PipeTransport` 查询 `-d FEATURES` 且首行为完整原生图层头时，无 BOM 的双解文件采用 GBK。其他来源和带 BOM 的文本优先用 UTF-8，严格校验失败时整份按本地编码解码。逐行读取先分块预检同一份文件，每次查询只发一次 `COM info`。见[来源和单位保护](../../tests/test_genesis_field_guards.py)及[图纸、铜皮和字符回归](../../tests/test_streaming_features_phase2.py)。
 - **工作台与 Runner 通信**　[工作台接口](../../src/xytd_cam/ui/contracts.py)通过 [RPC 桥](../../src/xytd_cam/core/rpc_bridge.py)向独立的 [Runner](../../src/xytd_cam/app_runner.py)发送请求。请求独占创建，[编解码器](../../src/xytd_cam/core/rpc_codec.py)拒绝重复字段。2026-12-27 更新[通信测试](../../tests/test_rpc_bridge.py)对应的重发规则。
   - 四个工具的 `load_context` 只下发一次。`makedwg`、`makedwg_smt` 可能执行 `delete_unused_sym` 清理未用符号，`stretch_edge` 会打开 Step，有合法闭框时探测 Profile 可能创建和删除临时层。这三项沿用查询超时，默认 60 秒。[钻孔取整](../../specs/drill_resize.md)（`drill_resize`）会启动检查表，沿用动作超时，默认 300 秒。
   - Gateway 返回 10004 时，仅其余 `load_context` 和 `load_tools` 查询可自动重试，最多三次。等待前后及 [WHO 切换会话后正式派发前](../../tests/test_rpc_session_retry.py)均需排除本次正式和临时回执。其他动作只下发一次。优先处理本次有效正式回执，包括超时或异常时已收到的回执。临时文件不能证明完成，缺少可信回执时按[安装与排障](RUNBOOK.md#安装与排障)核对现场。

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import codecs
-import locale
 import logging
 import os
 import re
@@ -12,12 +10,12 @@ import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
-from typing import BinaryIO, Dict, Iterable, List, Protocol, Union
+from typing import BinaryIO, Dict, List, Protocol, Union
 from xytd_cam.core.gateway_client import configured_genesis_dir, DEFAULT_ROOT
+from xytd_cam.core.genesis_text import ENCODING, _info_encoding, read_genesis_text
 
 
 logger = logging.getLogger("xytd_cam.core.genesis_client")
-ENCODING = getattr(locale, "getencoding", lambda: locale.getpreferredencoding(False))() or "mbcs"
 Info = Dict[str, Union[str, List[str]]]
 _NO_ACTIVE_EDITOR = "未检测到当前打开的编辑器窗口，请先在 Genesis 中打开工单的 Step（如 edit）后再运行。"
 
@@ -42,44 +40,8 @@ def _temp_path(filename: str) -> Path:
     return directory / filename
 
 
-def _info_encoding(chunks: Iterable[bytes], native: str, *, pipe_features: bool = False) -> str:
-    """E105 管道的 FEATURES 采用本机代码页。其他来源及带 BOM 的文本优先 UTF-8。"""
-    # 严格验证至末尾，不让增量 utf-8-sig 解码器吞掉截断的 BOM。
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    local = None
-    first = True
-    try:
-        for chunk in chunks:
-            if first:
-                first = False
-                # CD BC 在 GBK 和 UTF-8 都能解码。不能用文字内容推断来源。
-                if (pipe_features and re.fullmatch(rb"### Layer - \S+ features data ###\r?",
-                                                   chunk.partition(b"\n")[0])
-                        and codecs.lookup(native).name == "gbk"):
-                    local = codecs.getincrementaldecoder(native)()
-            decoder.decode(chunk)
-            if local is not None:
-                try:
-                    local.decode(chunk)
-                except UnicodeDecodeError:
-                    local = None
-        decoder.decode(b"", final=True)
-    except UnicodeDecodeError:
-        return native
-    if local is not None:
-        try:
-            local.decode(b"", final=True)
-        except UnicodeDecodeError:
-            return "utf-8-sig"
-        return native
-    return "utf-8-sig"
-
-
 def _read_genesis_text(path: Path, *, pipe_features: bool = False) -> str:
-    data = path.read_bytes()
-    if data.isascii():
-        return data.decode("ascii")
-    return data.decode(_info_encoding((data,), ENCODING, pipe_features=pipe_features))
+    return read_genesis_text(path, ENCODING, pipe_features=pipe_features)
 
 
 def _windows_pipe(read: bool) -> BinaryIO:

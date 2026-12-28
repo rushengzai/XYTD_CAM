@@ -108,7 +108,7 @@ core = (
     'diagnostics', 'diagnostic_snapshot', 'diagnostic_trace',
     'makedwg_groups',
     'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_log',
-    'genesis_transport',
+    'genesis_text', 'genesis_transport',
     'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_numbers', 'drl_panel', 'drl_parser',

@@ -90,7 +90,7 @@ class GatewayClient:
         self, job: str, step: str, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool],
     ) -> str:
         """单独向 Gateway 查当前页，不能用同一 Runner 重读、日志或其他会话替代。"""
-        from xytd_cam.core.genesis_transport import _read_genesis_text
+        from xytd_cam.core.genesis_text import ENCODING, read_genesis_text
 
         def require_clear() -> None:
             if not can_dispatch():
@@ -125,7 +125,7 @@ class GatewayClient:
                 raise RuntimeError("无法读取当前编辑页。")
             if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
                 raise RuntimeError("未取得有效的当前页文件。")
-            self._check_editor(_read_genesis_text(path), job, step)
+            self._check_editor(read_genesis_text(path, ENCODING), job, step)
         finally:
             if issued:
                 path.unlink(missing_ok=True)
