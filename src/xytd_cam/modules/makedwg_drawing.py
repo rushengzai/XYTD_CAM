@@ -64,14 +64,15 @@ def _profile_length(client, base):
 
 def _preview_outline(client, job, step, length, bounds):
     # 实时 profile_to_rout 会写层。只读预览用已保存且尺寸和周长相符的轮廓作为示意。
-    from .stretch_edge import _find_profile_path, parse_odb_profile, parse_reference_features
+    from .profile_path import find_profile_path
+    from .stretch_plan import parse_odb_profile, parse_reference_features
 
     x0, x1, y0, y1 = bounds
     try:
         if length:
             if any(not re.fullmatch(r"[\w+.-]+", s) or s in (".", "..") for s in (job, step)):
                 return ()
-            path = _find_profile_path(None, job, step)
+            path = find_profile_path(None, job, step)
             if not path or path.stat().st_size > 4_000_000:
                 return ()
             edges = parse_odb_profile(path.read_text(encoding="ascii", errors="replace"))

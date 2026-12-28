@@ -36,7 +36,7 @@
 ### 2.2 参考对象（`ref_type`）
 - **`profile`（板外形，默认）**：
   - **第 1 优先级（免保存实时轮廓）**。通过 `COM profile_to_rout,layer=<本次独立层名>,width=1` 导出内存中的异形 Profile，读取毫米 `FEATURES` 并归零线宽半宽，`profile_source = "live_profile"`。按[轮廓归属规则](../src/xytd_cam/modules/origin_profile_temp.py)确认新层及其清理。旧同名层不删除。回执不明、页面变化或清理失败时停止，核对现场后手动刷新。
-  - **第 2 优先级（非空磁盘兜底）**：若 `profile_to_rout` 不可用，读取非空 ODB++ 磁盘文件 `<genesis_dir>/fw/jobs/<job>/steps/<step>/profile`（`UNITS=MM` 或默认英制 `INCH × 25.4`），`profile_source = "disk_profile"`；
+  - **第 2 优先级（非空磁盘兜底）**。若 `profile_to_rout` 不可用，按[只读查找顺序](../src/xytd_cam/modules/profile_path.py)读取非空 ODB++ 磁盘文件 `<genesis_dir>/fw/jobs/<job>/steps/<step>/profile`（`UNITS=MM` 或默认英制 `INCH × 25.4`），`profile_source = "disk_profile"`。
   - **第 3 优先级（外接矩形回退）**：前两者均无有效轮廓时回退 `DO_INFO -t step -e <job>/<step> -d PROF_LIMITS`，并在 `warning_message` 提示。
 - **`layer`（指定参考层图形边缘）**：
   - 参数：`ref_layer`（须存在，如 `gko`、`gtl`、`gbl`、`ct`、`mk` 等）；

@@ -1,10 +1,12 @@
 """Drawing preview cases."""
 
 import os
+import sys
 from dataclasses import replace
-from unittest.mock import call, patch
+from unittest.mock import call, Mock, patch
 from xytd_cam.core.makedwg_frame import build_reference_frame_segments, compute_frame_placement
 from xytd_cam.modules.makedwg import build_adaptive_layout_plan, build_layout_preview, MakeDwgService
+from xytd_cam.modules.makedwg_drawing import _preview_outline
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS
 
 if __package__:
@@ -343,7 +345,7 @@ class _DrawingPreviewCases:
         path = self.scratch / "profile"
         path.write_text("UNITS=MM\nOB -10 5 I\nOS 90 5\nOS 90 45\nOS -10 45\nOE\n", encoding="ascii")
         req = MakeDwgRequest("JobX", "edit", ("a",), False)
-        with patch("xytd_cam.modules.stretch_edge._find_profile_path", return_value=path):
+        with patch("xytd_cam.modules.profile_path.find_profile_path", return_value=path):
             result = self.service.preview_layout(req)
             self.assertTrue(result.ok, result.message)
             self.assertEqual(len(result.outline_segments), 4)
@@ -353,3 +355,36 @@ class _DrawingPreviewCases:
             self.assertFalse(result.outline_segments)
             self.assertIn("外接矩形", result.message)
         self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info"})
+
+    def test_preview_gko_segment_limit_without_stretch_service_or_profile_writes(self):
+        blocked = {"xytd_cam.modules.stretch_edge": None, "xytd_cam.modules.origin_profile_temp": None}
+        self.cam.contents["gko"] = ["#L -10 5 90 45 r100 P 0"] * 5000
+        with patch.dict(sys.modules, blocked):
+            self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 0, (-10, 90, 5, 45)),
+                             ((0.0, 1.0, 1.0, 0.0),) * 5000)
+            self.cam.contents["gko"].append("#L 90 45 -10 5 r100 P 0")
+            self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 0, (-10, 90, 5, 45)), ())
+        self.assertEqual(self.cam.calls, [("features", ("-t layer -e JobX/edit/gko -d FEATURES", "mm"))] * 2)
+
+    def test_preview_saved_profile_size_limit_and_shifted_bounds(self):
+        path = Mock()
+        path.read_text.return_value = "UNITS=MM\nOB -10 5 I\nOS 90 5\nOS 90 45\nOS -10 45\nOE\n"
+        with patch("xytd_cam.modules.profile_path.find_profile_path", return_value=path) as find:
+            path.stat.return_value.st_size = 4_000_001
+            self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 280, (-10, 90, 5, 45)), ())
+            find.assert_called_once_with(None, "JobX", "edit")
+            path.read_text.assert_not_called()
+            path.stat.return_value.st_size = 4_000_000
+            self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 280, (-10, 90, 5, 45)),
+                             ((0, 1, 1, 1), (1, 1, 1, 0), (1, 0, 0, 0), (0, 0, 0, 1)))
+            path.read_text.assert_called_once_with(encoding="ascii", errors="replace")
+            self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 280, (-11, 89, 5, 45)), ())
+        self.assertFalse(self.cam.calls)
+
+    def test_preview_outline_falls_back_unless_communication_failed(self):
+        client = Mock(communication_failed=False)
+        client.do_info_text.side_effect = OSError("read failed")
+        self.assertEqual(_preview_outline(client, "JobX", "edit", 0, (-10, 90, 5, 45)), ())
+        client.communication_failed = True
+        with self.assertRaisesRegex(OSError, "read failed"):
+            _preview_outline(client, "JobX", "edit", 0, (-10, 90, 5, 45))

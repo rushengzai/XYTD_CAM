@@ -287,7 +287,7 @@ class _DrawingCleanupCases:
             self.cam.calls.clear()
             self.cam.outline = bounds(width, 50)
             self.cam.profile_length = length
-            with patch("xytd_cam.modules.stretch_edge._find_profile_path", return_value=None):
+            with patch("xytd_cam.modules.profile_path.find_profile_path", return_value=None):
                 result = self.service.preview_layout(req)
             self.assertTrue(result.ok, result.message)
             self.assertEqual(result.outline_width, width)

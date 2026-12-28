@@ -95,7 +95,7 @@ modules = (
     'char_arrange', 'char_boxes', 'char_features', 'char_groups', 'installer_bindings', 'origin_move', 'origin_pad_batch', 'origin_pad_cleanup',
     'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
     'align_frame_plan', 'align_frame_guard', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',
-    'makedwg_drawing',
+    'makedwg_drawing', 'profile_path',
     'dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge', 'char_edit',

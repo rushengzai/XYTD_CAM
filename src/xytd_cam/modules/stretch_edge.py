@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.gateway_client import configured_genesis_dir
 from xytd_cam.ui.contracts import (
     LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult,
 )
 
 from .origin_common import require_active
 from .origin_profile_temp import profile_route
+from .profile_path import find_profile_path as _find_profile_path
 from .stretch_plan import (
     _arc_segments, _blocks, BoxEdge, _clip_range, ClosedBox, _discretize_arc, _edge, _edge_pos,
     extract_closed_boxes, _INDEX, _near, _NON_LINE_RE, _pad_size_mm, parse_odb_profile,
@@ -55,20 +54,6 @@ class _WriteProgress:
             parts.append("未自动回滚，请核对现场，勿重复执行。")
         return StretchEdgeResult(False, layer, self.modified + self.unchanged, self.modified,
                                  self.unchanged, self.moved_edges, message="；".join(parts))
-
-
-def _find_profile_path(profile_root: Optional[Path], job: str, step: str) -> Optional[Path]:
-    relative = Path(job) / "steps" / step / "profile"
-    roots = [profile_root]
-    if jobs := os.environ.get("XYTD_GENESIS_JOBS_DIR"):
-        roots.extend((Path(jobs), Path(jobs) / "fw" / "jobs"))
-    for root in roots:
-        if root and (root / relative).is_file():
-            return root / relative
-    for root in (os.environ.get("GENESIS_DIR"), configured_genesis_dir(), "C:/genesis", "D:/genesis", "E:/genesis"):
-        if root and (candidate := Path(root) / "fw" / "jobs" / relative).is_file():
-            return candidate
-    return None
 
 
 class StretchEdgeService:

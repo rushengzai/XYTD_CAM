@@ -3,10 +3,12 @@
 import os
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.modules.stretch_edge import StretchEdgeService
+from xytd_cam.modules.profile_path import find_profile_path
+from xytd_cam.modules.stretch_edge import _find_profile_path, StretchEdgeService
 from xytd_cam.ui.contracts import LayerMeta, StretchEdgeRequest, StretchEdgeResult
 
 
@@ -124,6 +126,26 @@ class _Editor(GenesisClient):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_saved_profile_search_order_and_legacy_alias(self):
+        self.assertIs(_find_profile_path, find_profile_path)
+        roots = ("explicit", "jobs", "jobs/fw/jobs", "env/fw/jobs", "configured/fw/jobs",
+                 "C:/genesis/fw/jobs", "D:/genesis/fw/jobs", "E:/genesis/fw/jobs")
+        paths = [Path(root) / "board/steps/edit/profile" for root in roots]
+        with (
+            patch("xytd_cam.modules.profile_path.os") as system,
+            patch("xytd_cam.modules.profile_path.configured_genesis_dir", return_value="configured") as config,
+            patch.object(Path, "is_file", autospec=True) as exists,
+        ):
+            system.environ = {"XYTD_GENESIS_JOBS_DIR": "jobs", "GENESIS_DIR": "env"}
+            for index, target in enumerate([*paths, None]):
+                with self.subTest(target=target):
+                    exists.reset_mock()
+                    config.reset_mock()
+                    exists.side_effect = lambda path, expected=target: path == expected
+                    self.assertEqual(find_profile_path(Path("explicit"), "board", "edit"), target)
+                    self.assertEqual([item.args[0] for item in exists.call_args_list], paths[:index + 1])
+                    self.assertEqual(config.call_count, int(index >= 3))
+
     def test_only_new_profile_layer_is_deleted(self):
         editor = _Editor()
         before = tuple(editor.rows)
