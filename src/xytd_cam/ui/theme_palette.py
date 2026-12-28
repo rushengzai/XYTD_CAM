@@ -186,13 +186,15 @@ def contrast_ratio(hex_a: str, hex_b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _ensure_fg_contrast(seed_hex: str, bg_hex: str, *, dark_bg: bool, min_ratio: float = 4.6) -> str:
+def _ensure_fg_contrast(
+    seed_hex: str, bg_hex: str, *, dark_bg: bool, min_ratio: float = 4.6, preserve_saturation: bool = False,
+) -> str:
     """沿原色相调整明度，确保文字/高亮前景色满足 WCAG AA 对比度护栏。"""
     if contrast_ratio(seed_hex, bg_hex) >= min_ratio:
         return normalize_hex(seed_hex)
     h, s, l = _hex_to_hsl(seed_hex)
     # 低饱和极灰保持中性，不强拉饱和度
-    target_s = min(0.86, s) if s < 0.14 else max(0.38, min(0.85, s))
+    target_s = s if preserve_saturation or s < 0.14 else max(0.38, min(0.85, s))
     lo, hi = (l, 0.94) if dark_bg else (0.06, l)
     best = _hsl_to_hex(h, target_s, hi if dark_bg else lo)
     for _ in range(18):
@@ -210,6 +212,20 @@ def _ensure_fg_contrast(seed_hex: str, bg_hex: str, *, dark_bg: bool, min_ratio:
             else:
                 hi = mid
     return best
+
+
+def _ensure_text_hierarchy_contrast(bases: Dict[str, str], *, is_dark: bool) -> None:
+    """按最终底色校正中性文字，只调整明度，不放大主色微染。"""
+    backgrounds = (bases["bg_surface"], bases["bg_canvas"], bases["bg_subtle"])
+    # 三档文字都在背景亮度的同一侧。最不利底色上达标后，其余底色的对比度和档间差只会更大。
+    worst_bg = (max if is_dark else min)(backgrounds, key=_relative_luminance)
+    previous = 0.0
+    for key, floor in (("text_muted", 4.65), ("text_secondary", 7.5), ("text_primary", 7.5)):
+        bases[key] = _ensure_fg_contrast(
+            bases[key], worst_bg, dark_bg=is_dark, min_ratio=max(floor, previous + 1.5),
+            preserve_saturation=True,
+        )
+        previous = contrast_ratio(bases[key], worst_bg)
 
 
 def _resolve_button_pair(seed_hex: str, *, is_dark: bool) -> Tuple[str, str]:
@@ -240,14 +256,14 @@ def _resolve_button_pair(seed_hex: str, *, is_dark: bool) -> Tuple[str, str]:
 
 
 _LIGHT_SURFACES: Dict[str, Tuple[str, ...]] = {
-    SURFACE_NEUTRAL: ("#F2F4F6", "#FFFFFF", "#E7EBEF", "#D5DCE3", "#BAC4CE", "#D5DCE3", "#171D23", "#4B5662", "#798694"),
-    SURFACE_WARM: ("#F6F3EC", "#FCFBF7", "#ECE6DA", "#DFD7C8", "#C5BAAB", "#DDD5C6", "#26211A", "#5B5347", "#8B8173"),
-    SURFACE_OLED: ("#EEF1F3", "#FFFFFF", "#E3E8EC", "#C9D2DA", "#A7B4C0", "#C5CFD8", "#10151A", "#3C4854", "#687684"),
+    SURFACE_NEUTRAL: ("#F2F4F6", "#FFFFFF", "#E7EBEF", "#D5DCE3", "#BAC4CE", "#D5DCE3", "#171D23", "#3D4854", "#586675"),
+    SURFACE_WARM: ("#F6F3EC", "#FCFBF7", "#ECE6DA", "#DFD7C8", "#C5BAAB", "#DDD5C6", "#26211A", "#4C453A", "#6A6154"),
+    SURFACE_OLED: ("#EEF1F3", "#FFFFFF", "#E3E8EC", "#C9D2DA", "#A7B4C0", "#C5CFD8", "#10151A", "#384350", "#54616E"),
 }
 _DARK_SURFACES: Dict[str, Tuple[str, ...]] = {
-    SURFACE_NEUTRAL: ("#111316", "#181B20", "#20252C", "#2A303A", "#3D4654", "#282E38", "#EAEEF2", "#A3AEBC", "#738091"),
-    SURFACE_WARM: ("#151310", "#1D1A16", "#26221D", "#332D26", "#494137", "#312B24", "#EFEBE4", "#B8AEA0", "#857B6E"),
-    SURFACE_OLED: ("#090B0A", "#111513", "#191F1C", "#242D28", "#36443D", "#232C27", "#ECF3EE", "#9FB2A7", "#6E8176"),
+    SURFACE_NEUTRAL: ("#111316", "#181B20", "#20252C", "#2A303A", "#3D4654", "#282E38", "#EAEEF2", "#B7C1CE", "#8A99AC"),
+    SURFACE_WARM: ("#151310", "#1D1A16", "#26221D", "#332D26", "#494137", "#312B24", "#EFEBE4", "#C7BEB1", "#A49888"),
+    SURFACE_OLED: ("#090B0A", "#111513", "#191F1C", "#242D28", "#36443D", "#232C27", "#ECF3EE", "#B5C9BE", "#82988B"),
 }
 
 
@@ -267,8 +283,8 @@ def _surface_bases(mode: str, surface: str, accent_hex: str) -> Dict[str, str]:
         border_strong = _hsl_to_hex(h, tint_s * 0.9, 0.765)
         card_border = _hsl_to_hex(h, tint_s * 0.95, 0.845)
         text_primary = _hsl_to_hex(h, min(0.24, tint_s * 1.2), 0.135)
-        text_secondary = _hsl_to_hex(h, min(0.16, tint_s * 0.9), 0.34)
-        text_muted = _hsl_to_hex(h, min(0.12, tint_s * 0.7), 0.51)
+        text_secondary = _hsl_to_hex(h, min(0.12, tint_s * 0.75), 0.275)
+        text_muted = _hsl_to_hex(h, min(0.10, tint_s * 0.6), 0.39)
     else:
         bg_canvas = _hsl_to_hex(h, min(0.20, tint_s * 1.15), 0.075)
         bg_surface = _hsl_to_hex(h, min(0.20, tint_s * 1.10), 0.112)
@@ -277,8 +293,8 @@ def _surface_bases(mode: str, surface: str, accent_hex: str) -> Dict[str, str]:
         border_strong = _hsl_to_hex(h, min(0.16, tint_s * 0.95), 0.285)
         card_border = _hsl_to_hex(h, min(0.18, tint_s * 1.00), 0.195)
         text_primary = _hsl_to_hex(h, min(0.18, tint_s * 0.8), 0.925)
-        text_secondary = _hsl_to_hex(h, min(0.16, tint_s * 0.75), 0.70)
-        text_muted = _hsl_to_hex(h, min(0.14, tint_s * 0.65), 0.52)
+        text_secondary = _hsl_to_hex(h, min(0.16, tint_s * 0.75), 0.74)
+        text_muted = _hsl_to_hex(h, min(0.14, tint_s * 0.65), 0.57)
 
     return {
         "bg_canvas": bg_canvas,
@@ -330,8 +346,8 @@ def derive_palette_fields(spec: ThemeSpec) -> Dict[str, str]:
                 "card_border": "#D6DFD3",
                 "rule_border": "#DCE4D9",
                 "text_primary": "#18241D",
-                "text_secondary": "#4B5B51",
-                "text_muted": "#7A8B81",
+                "text_secondary": "#3E4E45",
+                "text_muted": "#586B60",
             })
             brand_primary, brand_on_primary = "#1F6E43", "#FFFFFF"
             brand_fg = "#1A633B"
@@ -354,8 +370,8 @@ def derive_palette_fields(spec: ThemeSpec) -> Dict[str, str]:
                 "card_border": "#26362D",
                 "rule_border": "#27372E",
                 "text_primary": "#E8F0EB",
-                "text_secondary": "#A4B9AE",
-                "text_muted": "#72897D",
+                "text_secondary": "#B0C6BA",
+                "text_muted": "#849C8F",
             })
             brand_primary, brand_on_primary = "#258550", "#FFFFFF"
             brand_fg = "#58DA93"
@@ -378,6 +394,7 @@ def derive_palette_fields(spec: ThemeSpec) -> Dict[str, str]:
         brand_accent = brand_fg if is_dark else _mix_hex(brand_primary, "#FFFFFF", 0.15)
         brand_ledge = _mix_hex(brand_primary, "#000000", 0.32)
 
+    _ensure_text_hierarchy_contrast(bases, is_dark=is_dark)
     fg_r, fg_g, fg_b = _hex_to_rgb(brand_fg)
     segment_hover_bg = f"rgba({fg_r}, {fg_g}, {fg_b}, {0.13 if is_dark else 0.08})"
 

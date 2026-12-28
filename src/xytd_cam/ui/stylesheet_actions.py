@@ -2,6 +2,8 @@
 
 
 def action_styles(c, r, f, icon_px, small_px):
+    # Qt 5 不会自动钳制过大的圆角，按小号字加上下各 5px 的紧凑高度取半。
+    pill_radius = min(r.pill, (small_px + 10) // 2)
     return f"""    QPushButton {{
         background-color: {c.bg_surface};
         border: 1px solid {c.border_strong};
@@ -77,7 +79,7 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="pill"] {{
         background-color: {c.bg_subtle};
         border: 1px solid transparent;
-        border-radius: 12px;
+        border-radius: {pill_radius}px;
         padding: 4px 10px;
         color: {c.text_secondary};
         font-size: {small_px}px;
@@ -94,8 +96,8 @@ def action_styles(c, r, f, icon_px, small_px):
         padding-bottom: 3px;
     }}
     QPushButton[variant="inlineChip"] {{
-        background-color: {c.bg_surface};
-        border: 1px solid {c.border_strong};
+        background-color: {c.bg_subtle};
+        border: 1px solid transparent;
         border-radius: {r.control}px;
         padding: 3px 9px;
         min-height: 18px;
@@ -220,7 +222,7 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="icon"], QPushButton[variant="iconDanger"] {{
         background-color: transparent;
         border: 1px solid transparent;
-        border-radius: 8px;
+        border-radius: {r.control}px;
         color: {c.text_secondary};
         padding: 0px;
         font-size: {icon_px}px;
@@ -252,7 +254,7 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="pin"] {{
         background-color: {c.bg_subtle};
         border: none;
-        border-radius: 13px;
+        border-radius: {pill_radius}px;
         color: {c.text_secondary};
         padding: 5px 12px;
         font-size: {small_px}px;
@@ -269,7 +271,7 @@ def action_styles(c, r, f, icon_px, small_px):
     QPushButton[variant="groupHeader"] {{
         background-color: transparent;
         border: none;
-        border-radius: 8px;
+        border-radius: {r.control}px;
         color: {c.text_secondary};
         font-size: {small_px}px;
         font-weight: 700;

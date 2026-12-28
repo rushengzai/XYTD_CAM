@@ -11,7 +11,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QLabel
 
 from xytd_cam.ui.base_dialog import _ErrorDialog
 from xytd_cam.ui.char_controls import _SAVED_BAR_POS, _SelectionBar
@@ -45,7 +45,7 @@ from xytd_cam.ui.theme_palette import (
     contrast_ratio,
     normalize_theme_spec,
 )
-from xytd_cam.ui.tokens import RADII, build_app_stylesheet, build_colors_for_spec
+from xytd_cam.ui.tokens import RADII, Colors, build_app_stylesheet, build_colors_for_spec
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
@@ -83,6 +83,19 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
                 for accent in test_accents:
                     spec = normalize_theme_spec(mode, preset=PRESET_CUSTOM, accent=accent, surface=surface)
                     pal = build_colors_for_spec(spec)
+                    with self.subTest(spec=spec):
+                        for background in ("bg_surface", "bg_canvas", "bg_subtle"):
+                            bg = getattr(pal, background)
+                            for role in ("text_primary", "text_secondary", "text_muted"):
+                                ratio = contrast_ratio(getattr(pal, role), bg)
+                                self.assertGreaterEqual(
+                                    ratio, 7.5 if role == "text_secondary" else 4.5, f"{role} / {background}",
+                                )
+                        primary = contrast_ratio(pal.text_primary, pal.bg_surface)
+                        secondary = contrast_ratio(pal.text_secondary, pal.bg_surface)
+                        muted = contrast_ratio(pal.text_muted, pal.bg_surface)
+                        self.assertGreater(primary, secondary)
+                        self.assertGreaterEqual(secondary - muted, 1.5)
                     self.assertGreaterEqual(
                         contrast_ratio(pal.brand_fg, pal.bg_surface),
                         4.5,
@@ -105,6 +118,22 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
         qss_pine = build_app_stylesheet(1.0, spec=ThemeSpec(mode=THEME_DARK, preset=PRESET_PINE))
         qss_blue = build_app_stylesheet(1.0, spec=ThemeSpec(mode=THEME_DARK, preset=PRESET_TITANIUM, accent="#2563EB"))
         self.assertNotEqual(qss_pine, qss_blue)
+
+    def test_engineering_labels_use_secondary_text_in_both_modes(self) -> None:
+        defaults = Colors()
+        pine = build_colors_for_spec(ThemeSpec())
+        for name in ("text_primary", "text_secondary", "text_muted"):
+            self.assertEqual(getattr(defaults, name), getattr(pine, name))
+        for mode in (THEME_LIGHT, THEME_DARK):
+            spec = ThemeSpec(mode=mode)
+            self._mgr.apply_theme_spec(spec, persist=False)
+            for role in ("monoSmall", "secondary", "metaInline"):
+                with self.subTest(mode=mode, role=role):
+                    label = self._track(QLabel("X 0.125"))
+                    label.setProperty("role", role)
+                    label.ensurePolished()
+                    color = label.palette().color(label.foregroundRole())
+                    self.assertEqual(color.name().upper(), build_colors_for_spec(spec).text_secondary)
 
     def test_theme_spec_persistence_and_legacy_compat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

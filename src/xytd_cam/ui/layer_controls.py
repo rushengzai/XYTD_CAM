@@ -16,7 +16,7 @@ from .layer_virtual_list import (
     _LayerItemDelegate, _LayerListModel, _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy,
 )
 from .liquid_theme import get_theme_manager
-from .tokens import COLORS, MOTION, RADII, SPACING
+from .tokens import COLORS, LIGHT_COLORS, MOTION, RADII, SPACING
 from .icon_paint import render_vector_pixmap
 from .window_effects import install_smooth_scroll, lerp_color, motion_duration
 
@@ -70,7 +70,7 @@ def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
 def paint_animated_checkbox(
     painter: QPainter, cx: float, cy: float, *,
     progress: float, pop_t: float, press_t: float,
-    hovered: bool = False, enabled: bool = True, check_color: str = "#FFFFFF",
+    hovered: bool = False, enabled: bool = True, check_color: str = LIGHT_COLORS.brand_on_primary,
 ) -> None:
     """共享自绘复选框：统一实体底厚、按下平滑微缩、克制阻尼轻弹与一笔画渐绘对勾。"""
     t = max(0.0, min(1.0, float(progress)))
@@ -88,7 +88,7 @@ def paint_animated_checkbox(
     fill_color = lerp_color(fill_off, fill_on, t)
     border_color = lerp_color(border_off, border_on, t)
 
-    check_fg = COLORS.brand_on_primary if check_color == "#FFFFFF" else check_color
+    check_fg = COLORS.brand_on_primary if check_color == LIGHT_COLORS.brand_on_primary else check_color
     painter.setPen(QPen(border_color, 1.2 if (hovered and t < 0.5) else 1.0))
     painter.setBrush(fill_color)
     painter.drawRoundedRect(box, float(RADII.badge), float(RADII.badge))
@@ -115,7 +115,7 @@ def style_checkbox_badge(box: QLabel, checked: bool) -> None:
     """按勾选状态刷新复选框标签样式（使用抗锯齿矢量对勾保证光学居中）。"""
     if checked:
         box.setText("")
-        box.setPixmap(render_vector_pixmap("check", 12, "#FFFFFF", stroke_width=2.2))
+        box.setPixmap(render_vector_pixmap("check", 12, COLORS.brand_on_primary, stroke_width=2.2))
         box.setStyleSheet(f"background-color: {COLORS.brand_primary};border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;")
     else:
         box.clear()
@@ -442,11 +442,13 @@ class LayerSelectRow(QFrame):
                 bar_color = lerp_color(COLORS.border_brand, COLORS.brand_primary, t)
                 bar_color.setAlpha(int(round(bar_color.alpha() * min(1.0, bar_weight * 1.35))))
                 painter.setBrush(bar_color)
-                painter.drawRoundedRect(QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+                bar = QRectF(8.0, (h - bar_h) / 2.0, 3.0, bar_h)
+                radius = min(bar.width(), bar.height()) / 2.0
+                painter.drawRoundedRect(bar, radius, radius)
 
         paint_animated_checkbox(
             painter, 28.0, h / 2.0, progress=self._check_progress, pop_t=self._pop_t,
-            press_t=self._press_t, hovered=self._hovered, enabled=self.isEnabled(), check_color="#FFFFFF",
+            press_t=self._press_t, hovered=self._hovered, enabled=self.isEnabled(),
         )
         painter.end()
 

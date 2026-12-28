@@ -8,7 +8,7 @@
 ## 1. 设计原则
 - **温润护眼 × 精密清晰**：以极浅植物暖雾白画布衬托纯白浮层卡片，主色取契合 PCB 阻焊工艺的**沉稳松林绿**，辅以**温润铜棕**与**静谧天青**，紧贴纯黑 Genesis 2000 画布长时间作业不刺眼。
 - **精密分层、去厚重噪点**：外层卡片（`card` / `dockGroup`）、内嵌区块（`ruleBox`）采用 `1px` 极微结构边（`card_border` / `rule_border`）与清晰色阶差划分层级；按钮与键帽去除厚重底厚，改用利落 `1px` 边框与干脆按压反馈，把更多空间留给工程数据与画布。
-- **可控自定义换肤（档位 2）**：通过 [theme_palette.py](src/xytd_cam/ui/theme_palette.py) 与 [theme_dialog.py](src/xytd_cam/ui/theme_dialog.py) 支持 **5 套内置工程预设**（松林绿 / 精密钛蓝 / 铜箔琥珀 / 石墨紫晶 / 工业极灰）+ **任意主色 Hex/取色器** + **4 种画布氛围**（主色微染 / 中性纯灰 / 暖纸护眼 / 极暗深黑）。派生引擎强制校验 `brand_fg` 与按钮文字 WCAG AA 对比度（≥ 4.5:1），并锁定短路危险红、告警琥珀、成功绿与层属性徽章语义色不偏移。
+- **可控自定义换肤（档位 2）**：通过 [theme_palette.py](src/xytd_cam/ui/theme_palette.py) 与 [theme_dialog.py](src/xytd_cam/ui/theme_dialog.py) 支持 **5 套内置工程预设**（松林绿 / 精密钛蓝 / 铜箔琥珀 / 石墨紫晶 / 工业极灰）+ **任意主色 Hex/取色器** + **4 种画布氛围**（主色微染 / 中性纯灰 / 暖纸护眼 / 极暗深黑）。派生引擎强制校验 `brand_fg`、按钮文字及三级中性文字（`text_primary` / `text_secondary` / `text_muted` 在 `bg_surface`、`bg_canvas` 与 `bg_subtle` 上）全部满足 WCAG AA 对比度（≥ 4.5:1），并锁定短路危险红、告警琥珀、成功绿与层属性徽章语义色不偏移。
 - **悬停稳、点击有反馈**　侧栏工具项、列表行与常规按钮悬停时保持原位，仅改变色阶和左侧指示条长度。分段选择的滑块平滑减速，侧栏分组平滑折叠。按键下沉回弹、`AnimatedSwitch` 球体微拉伸、`LayerSelectRow` 复选框轻弹与对勾渐绘、`StatusBanner` 轻弹展开保留原有动效。
 - **高有效信息密度**：去除营销标语与冗余说明；核心页面仅保留标题、关键上下文键值对（`JOB`/`STEP`）、交互主控件与明确主次操作按钮。
 
@@ -19,24 +19,24 @@
 ### 2.1 色彩体系
 | Token | 色值 | 语义与用途 |
 | :--- | :--- | :--- |
-| `bg_canvas` | `#F4F6F1` | 窗体底层植物暖雾白画布 |
+| `bg_canvas` | `#F2F5F0` | 窗体底层植物暖雾白画布 |
 | `bg_surface` | `#FFFFFF` | 卡片、输入框、列表容器纯白表面 |
-| `bg_header_tint` | `#F7FAF5` | 顶栏卡片微绿渐变起点 |
-| `bg_subtle` | `#EAEFE6` | 苔雾浅底：次级区、胶囊槽、非激活按钮底 |
-| `bg_hover` | `#EDF4EA` | 松雾悬停背景 |
-| `bg_selected` | `#E2F0E6` | 松林浅绿选中态背景 |
-| `border` | `#DCE3D8` | 卡片、输入框默认 1px 暖石细边框 |
-| `border_strong` | `#C1CDBE` | 悬停边框、卡片底部轻浮层边、分割线 |
-| `border_brand` | `#9AC8AD` | 松绿激活态、选中卡片边框 |
+| `bg_header_tint` | `#F6FAF4` | 顶栏卡片微绿渐变起点 |
+| `bg_subtle` | `#E9EFE6` | 苔雾浅底：次级区、胶囊槽、非激活按钮与无框规则区底 |
+| `bg_hover` | `#ECF4EA` | 松雾悬停背景 |
+| `bg_selected` | `#E1EFE5` | 松林浅绿选中态背景 |
+| `border` | `#D6DFD3` | 卡片、输入框默认 1px 暖石细边框 |
+| `border_strong` | `#BAC8B6` | 悬停边框、卡片底部轻浮层边、分割线 |
+| `border_brand` | `#8EC0A3` | 松绿激活态、选中卡片边框 |
 | `brand_primary` | `#1F6E43` | 鑫盈通达松林绿主按钮、焦点框、高亮文字 |
 | `brand_hover` | `#175835` | 主按钮悬停 |
 | `brand_pressed` | `#114227` | 主按钮按下 |
 | `brand_disabled` | `#9BBFA9` | 主按钮禁用态 |
 | `brand_accent` | `#2E8B57` | Genesis 在线连接翠绿指示点 |
 | `accent_copper` | `#B4692E` | 温润铜棕（呼应 PCB 铜箔与自然暖色） |
-| `text_primary` | `#1C2A22` | 深松墨主标题、列表主文案、核心键值 |
-| `text_secondary` | `#4E5E54` | 苔灰次级标签、键名、分组标题 |
-| `text_muted` | `#7F8F85` | 占位符、版本号、未上线灰态 |
+| `text_primary` | `#18241D` | 深松墨主标题、列表主文案、核心键值（白底 `16.04:1`） |
+| `text_secondary` | `#3E4E45` | 苔灰次级标签、键名、分组标题、必读工程坐标 `monoSmall`（白底 `8.82:1`、`bg_subtle` `7.54:1`） |
+| `text_muted` | `#586B60` | 占位符、版本号、低优辅助说明（白底 `5.70:1`、画布 `5.18:1`、`bg_subtle` `4.87:1`，全底色 ≥ `4.5:1`） |
 | `status_success_bg` / `fg` / `border` | `#E3F4E8` / `#166534` / `#A7D7B7` | `board` 板层徽章、在线状态、成功横幅 |
 | `status_info_bg` / `fg` / `border` | `#E4F2F6` / `#1E607A` / `#AAD3E1` | `signal` 线路层 / 电磁膜清透天青徽章 |
 | `status_warn_bg` / `fg` / `border` | `#FBF0DE` / `#9A5518` / `#E7C493` | `solder_mask` 阻焊 / 阻焊油墨温润铜琥珀徽章 |
@@ -46,12 +46,12 @@
 #### 暗夜松林深色主题（`DARK_COLORS`，通过 `COLORS` 动态代理无缝切换）
 | Token | 色值 | 语义与用途 |
 | :--- | :--- | :--- |
-| `bg_canvas` / `bg_surface` / `bg_header_tint` | `#111814` / `#19231D` / `#1E2C24` | 深松墨低眩光画布、浮起卡片与顶栏渐变 |
-| `bg_subtle` / `bg_hover` / `bg_selected` | `#222F28` / `#27392F` / `#1D3C2C` | 次级容器、悬停态与选中松绿底色 |
-| `border` / `border_strong` / `border_brand` | `#2B3B32` / `#3D5346` / `#397E57` | 深色层次细边与激活边框 |
+| `bg_canvas` / `bg_surface` / `bg_header_tint` | `#0E1411` / `#161F1A` / `#1B2821` | 深松墨低眩光画布、浮起卡片与顶栏渐变 |
+| `bg_subtle` / `bg_hover` / `bg_selected` | `#1E2B24` / `#24352C` / `#1A3829` | 次级容器、悬停态与选中松绿底色 |
+| `border` / `border_strong` / `border_brand` | `#27372E` / `#3B5245` / `#3A8259` | 深色层次细边与激活边框 |
 | `brand_primary` / `brand_fg` / `brand_accent` | `#258550` / `#58DA93` / `#45C982` | 实心主按钮、高对比翠绿文字徽章与在线指示点 |
-| `text_primary` / `text_secondary` / `text_muted` | `#E6EFE9` / `#A6BBB0` / `#738A7E` | 柔和暖白主文与高可读次级层级 |
-| `tooltip_bg` / `tooltip_fg` / `tooltip_border` | `#25342C` / `#EEF5F0` / `#3E5548` | 深色浮层提示框 |
+| `text_primary` / `text_secondary` / `text_muted` | `#E8F0EB` / `#B0C6BA` / `#849C8F` | 柔和暖白主文（`14.53:1`）、次级与必读工程坐标（`9.34:1`）、低优弱字（卡片 `5.73:1`、`bg_subtle` `5.00:1`） |
+| `tooltip_bg` / `tooltip_fg` / `tooltip_border` | `#1E2B24` / `#E8F0EB` / `#3B5245` | 深色浮层提示框 |
 
 ### 2.2 圆角（方案 B 精密等距内缩体系）
 | 层级 | Token | 值 | 说明 |
@@ -103,7 +103,7 @@
    - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
    - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块按跨越距离自适应时长（单格约 `150ms`、跨多格封顶 `195ms`、折返按剩余距离缩时）减速滑行，文字高亮随滑块同步过渡，到位不回弹，首次渲染无入场动画。
    - **平滑收展与状态横幅**：`CollapsibleReveal`（双层原生裁剪展开 `180ms OutCubic` + 瞬隐内层快照收起 `135ms OutCubic`）统一承接结果条（`result_card`）、侧栏反馈条与线宽线距原始报告折叠区；`InlineConfirmBar` 平滑撑开；`StatusBanner` 以 `OutCubic` 由顶至底自绘展开并兼容定高布局；滚动容器统一使用单定时器指数阻尼平滑滚轮（`_SmoothScrollFilter`）；
-   - 只读属性徽章与行内可点键帽分层：只读层标签、计数徽章无硬边框弱化，行内切换键帽（`inlineChip`）带实体底厚与按下真实下沉反馈；
+- **只读属性徽章与行内可点键帽分层**：只读层标签、计数徽章无硬边框弱化；行内切换键帽（`inlineChip`）默认未变更态采用柔底无硬边框弱化，仅在悬停、按压或激活态（`brand` / `purple` / `warn`）显露实体边框与色阶，避免密集列表框线噪点；
    - 统一错误弹窗 `BaseToolDialog.show_error()` 保留「复制报错」和「打开日志目录」。有诊断报告时显示故障编号或未保存提示，并提供「导出诊断包」。以上操作均不关窗。工作台底栏齿轮左侧的脉搏图标打开[故障诊断中心](README.md#故障诊断中心)。
 3. **悬浮工作台交互（`XYTD_Dock`）与液体主题切换（`src/xytd_cam/ui/liquid_theme.py`、`dock_ball.py`）**：
    - 顶栏带 `2px` 品牌识别顶边、统一单色矢量图标（仅保留换肤调色盘、月亮/太阳深浅切换、收起为悬浮球与「退出」前防误触竖分割线，确保 Logo 与 `鑫盈通达 CAM` 完整不截断）；主窗口支持任意位置自由拖动停放与多屏防出屏钳位；
@@ -125,10 +125,13 @@
 - **图形映射优于纯文本脑补**　凡涉及板框四角坐标、方位边推拉、板高/框高位移、尾孔排布方向等空间几何操作，严禁仅靠纯文本键值对长条或水平一字横排的「上/下/左/右」按钮表达。须使用 `QPainter` 自绘等比蓝图、视差标尺或按真实四边排布的可点击方位画布，无需额外依赖。
 - **精确数值辅助呈现**：图形画布负责一眼建立空间感与防呆方向感，精确等宽坐标（`Consolas`）收敛为画布下方紧凑矩阵或行内徽标，避免整栏滚动。
 
-### 4.2 接近性原则与零嵌套卡片（Proximity & Concentric Surfaces）
+### 4.2 接近性原则、零嵌套卡片与温和降噪（Proximity, Concentric Surfaces & Restraint）
 - **数据与行动就近聚合**：核心 KPI 指标与它的直接动作（如最小线距/线宽数值与其「在 Genesis 定位」按钮）必须融合在同一张仪表卡内，禁止将指标展示与定位按钮拆散在上下两块独立区域。
-- **严禁卡片套卡片**：外层容器使用 `card="true"`（`14px` 圆角）时，内部子区块一律使用 `ruleBox="true"`（`10px` 同心内圆角）或留白分栏，禁止在 `14px` 卡片内再套 `14px` 卡片导致边框噪点与同心圆角破坏。
+- **严禁卡片套卡片、去冗余内框与切线**：外层容器使用 `card="true"`（`10px` 圆角）时，内部子区块一律使用无硬边框的柔底 `ruleBox="true"`（`6px` 同心内圆角、`bg_subtle` 浅底）或留白分栏，禁止在 `10px` 卡片内再套 `10px` 卡片，也避免在 `ruleBox` 内再加多余的 `1px` 水平分割线（优先用 `12–14px` 组间留白分区）。
+- **亲密性间距（组间 ≥ 2× 组内）**：在不刻意拉高窗体的前提下，同一参数组内的标签、输入框与附属实时预览收紧为 `4–6px`（`SPACING.xs` / `6px`），不同参数组或轴向区块之间拉开至 `12–14px`（`SPACING.md` / `14px`），消除等距平铺造成的归属歧义。
+- **徽章与行内芯片温和降噪**：卡片标题栏禁止并排 3 个及以上只读胶囊争抢焦点——收敛为「1 个核心状态徽章 + 轻文字元信息（`role="metaInline"`，用 `·` 分隔）」；列表行内未修改的默认态芯片（`variant="inlineChip"` 无 `chipTone`）采用浅底无硬边框弱化样式，仅在已变更/锁定/告警态（`brand` / `purple` / `warn`）及悬停时显露清晰边框，突出异常与主焦点。
 - **父子层级清晰归组**：受总开关控制的从属参数（如规格文字开关下的 `PCS` 微调框与实时预览）须内嵌于同一子容器内，关闭父开关时自动折叠收起或清晰弱化，不与父开关平齐堆叠。
+- **必读工程数据对比度**：工程坐标、刀号/孔号、文件名/规格预览及列表表头等必读信息（`role="monoSmall"` / `role="secondary"`）统一使用 `text_secondary`（≥ 7.5:1），严禁落入低对比弱字；`text_muted` 仅用于占位符、版本号与低优辅助说明，且全底色对比度保持 ≥ 4.5:1。
 
 ### 4.3 控件语义与交互解耦（Control Semantics）
 - **互斥切换统一组件**　2–4 项互斥选项一律使用 `SegmentedControl`（或 `variant="choice"` + `active="true"`）。为保持浅色和暗夜主题一致，禁止引入原生 `QRadioButton`，也禁止将无选中态样式的 `variant="pill"` 用作互斥开关。

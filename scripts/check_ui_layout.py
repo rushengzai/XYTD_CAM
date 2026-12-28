@@ -153,7 +153,9 @@ def _save_screenshot(window, path):
 def _inspect(report, window, tool, area, theme, output):
     name = type(window).__name__
     viewport = f"{area.width()}x{area.height()}"
-    key = f"{name}-{theme}-{viewport}"
+    # 多个工具复用同一窗体类，扩展巡检时区分截图和错误，保留默认文件名。
+    identifier = name if tool == "dock" or tool in TOOLS else f"{name}-{tool}"
+    key = f"{identifier}-{theme}-{viewport}"
     before = window.width(), window.height()
     minimum = window.minimumWidth(), window.minimumHeight()
     for stage in ("初始", "更新后"):
@@ -172,9 +174,26 @@ def _inspect(report, window, tool, area, theme, output):
         report["screenshots"].append(str(path))
 
 
-def _check_viewport(report, app, area, theme, output):
+def _preview_window(services, tool):
+    from xytd_cam.ui.contracts import COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS
+    from xytd_cam.ui.dock_window import _default_window_factory
+
+    service = services.create_tool_service(tool)
+    factory = _default_window_factory(tool)
+    options = {}
+    if tool in GEOMETRY_TOOLS or tool in OPERATION_TOOLS:
+        options["action"] = tool
+    elif tool == "analyze_width_spacing":
+        options["origin"] = True
+    elif tool in COPPER_TOOLS:
+        options["tool_id"] = tool
+    return factory(service, service.load_context(), **options)
+
+
+def _check_viewport(report, app, area, theme, output, tools=TOOLS):
     from PyQt5.QtCore import QEvent, Qt
-    from xytd_cam.ui.dock_window import DockWindow, _default_window_factory
+    from xytd_cam.ui.dock_launch import LINE_TOOLS
+    from xytd_cam.ui.dock_window import DockWindow
     from xytd_cam.ui.line_check_placement import place_line_dialog, place_tool_dialog
     from xytd_cam.ui.preview import _PreviewDockService
 
@@ -185,15 +204,13 @@ def _check_viewport(report, app, area, theme, output):
         dock.show()
         _settle(dock)
         _inspect(report, dock, "dock", area, theme, output)
-        for tool in TOOLS:
+        for tool in tools:
             window = None
             try:
-                service = services.create_tool_service(tool)
-                factory = _default_window_factory(tool)
-                window = factory(service, service.load_context())
+                window = _preview_window(services, tool)
                 window.setAttribute(Qt.WA_DontShowOnScreen)
                 window.show()
-                place = place_line_dialog if tool == "line_check" else place_tool_dialog
+                place = place_line_dialog if tool in LINE_TOOLS else place_tool_dialog
                 place(window, dock, app.primaryScreen(), window.pos())
                 _settle(window)
                 _inspect(report, window, tool, area, theme, output)
@@ -210,7 +227,7 @@ def _check_viewport(report, app, area, theme, output):
         app.sendPostedEvents(dock, QEvent.DeferredDelete)
 
 
-def check_layout(report, themes, viewports, output):
+def check_layout(report, themes, viewports, output, tools=TOOLS):
     from PyQt5.QtCore import QRect
     from PyQt5.QtGui import QScreen
     from xytd_cam.ui.dock_window import DockWindow
@@ -232,12 +249,15 @@ def check_layout(report, themes, viewports, output):
                 manager.apply_theme(theme, persist=False)
                 if manager.current_theme != theme:
                     raise RuntimeError(f"未能应用主题 {theme}")
-                ratio = contrast_ratio(COLORS.text_primary, COLORS.bg_canvas)
-                report["proven"].append(f"{theme} 正文与画布对比度 {ratio:.2f}:1")
+                for text in ("text_primary", "text_secondary", "text_muted"):
+                    for background in ("bg_surface", "bg_canvas", "bg_subtle"):
+                        ratio = contrast_ratio(getattr(COLORS, text), getattr(COLORS, background))
+                        bucket = "violations" if ratio < 4.5 else "proven"
+                        report[bucket].append(f"{theme} {text} 与 {background} 对比度 {ratio:.2f}:1")
                 for width, height in viewports:
                     area = QRect(0, 0, width, height)
                     with patch.object(QScreen, "availableGeometry", lambda screen: QRect(area)):
-                        _check_viewport(report, app, area, theme, output)
+                        _check_viewport(report, app, area, theme, output, tools)
     finally:
         manager.apply_theme_spec(original, persist=False)
 
@@ -255,10 +275,26 @@ def _options(args):
     return list(dict.fromkeys(themes)), list(dict.fromkeys(viewports))
 
 
+def _selected_tools(value):
+    if value is None:
+        return TOOLS
+    from xytd_cam.ui.dock_window import _WINDOW_FACTORY_SPECS
+    from xytd_cam.ui.preview import _PreviewDockService
+
+    # 仅直接执行、没有业务窗体的工具（如 select_pad）无需预览。
+    available = tuple(item.tool_id for item in _PreviewDockService().list_tools()
+                      if item.tool_id in _WINDOW_FACTORY_SPECS)
+    requested = available if value.strip() == "all" else tuple(part.strip() for part in value.split(","))
+    if not requested or any(tool not in available for tool in requested):
+        raise ValueError(f"请使用 all 或以逗号分隔的可预览工具 ID，可选 {', '.join(available)}")
+    return tuple(dict.fromkeys(requested))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--themes", default="light,dark")
     parser.add_argument("--viewports", default="1600x900,960x520")
+    parser.add_argument("--tools", help="all 或以逗号分隔的工具 ID，默认 " + ",".join(TOOLS))
     parser.add_argument("--strict-tokens", action="store_true")
     parser.add_argument("--dump-screenshots", type=Path)
     parser.add_argument("--json", action="store_true")
@@ -270,7 +306,7 @@ def main(argv=None) -> int:
         themes, viewports = _options(args)
         report["token_warnings"] = token_warnings(UI)
         with isolated_prefs():
-            check_layout(report, themes, viewports, args.dump_screenshots)
+            check_layout(report, themes, viewports, args.dump_screenshots, _selected_tools(args.tools))
         count = len(report["checked_windows"])
         report["proven"].append(f"完成 {count} 个窗口组合的初始和更新后几何检查")
     except Exception as exc:

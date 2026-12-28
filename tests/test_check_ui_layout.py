@@ -72,7 +72,9 @@ class StaticChecks(unittest.TestCase):
     def test_invalid_selections_and_failed_construction_are_not_vacuous_success(self):
         with patch.object(layout, "check_layout", side_effect=RuntimeError("构造异常")) as check:
             for args in (("--themes", "light,"), ("--themes", "purple"), ("--viewports", "0x800"),
-                         ("--viewports", "1024,768"), ("--viewports", "")):
+                         ("--viewports", "1024,768"), ("--viewports", ""), ("--tools", ""),
+                         ("--tools", "line_check,"), ("--tools", "unknown"), ("--tools", "all,makedwg"),
+                         ("--tools", "select_pad")):
                 code, report = invoke(*args)
                 self.assertEqual(code, 1)
                 self.assertTrue(report["violations"])
@@ -188,3 +190,39 @@ class GeometryChecks(unittest.TestCase):
             self.assertEqual(Path(filename).parent, output)
             self.assertTrue(Path(filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertFalse(QImage(filename).isNull())
+
+    def test_contrast_is_classified_before_rounding_on_each_background(self):
+        from xytd_cam.ui.tokens import COLORS
+
+        def ratio(foreground, background):
+            if foreground == COLORS.text_muted and background == COLORS.bg_subtle:
+                return 4.499
+            return 4.5
+
+        report = {"proven": [], "violations": []}
+        with patch.object(layout, "contrast_ratio", side_effect=ratio):
+            layout.check_layout(report, ["light"], [], None)
+        self.assertEqual(len(report["violations"]), 1)
+        self.assertIn("text_muted 与 bg_subtle", report["violations"][0])
+        for text in ("text_secondary", "text_muted"):
+            for bg in ("bg_canvas", "bg_surface", "bg_subtle"):
+                if (text, bg) != ("text_muted", "bg_subtle"):
+                    self.assertIn(f"{text} 与 {bg}", str(report["proven"]))
+
+    def test_explicit_tools_preserve_order_and_distinguish_shared_window_screenshots(self):
+        code, report = invoke("--themes", "light", "--viewports", "1600x900",
+                              "--tools", "fengbian_set, line_check, fengbian_pnl,fengbian_set",
+                              "--dump-screenshots", str(self.root / "shared"))
+        self.assertEqual(code, 0, report["violations"])
+        self.assertEqual([row["window"] for row in report["checked_windows"]],
+                         ["DockWindow", "FengbianWindow", "LineCheckWindow", "FengbianWindow"])
+        self.assertEqual(len(set(report["screenshots"])), 4)
+
+    def test_all_tools_cover_every_preview_window(self):
+        from xytd_cam.ui.dock_window import _WINDOW_FACTORY_SPECS
+
+        with patch.object(layout, "_preview_window", wraps=layout._preview_window) as preview:
+            code, report = invoke("--tools", "all", "--themes", "light", "--viewports", "1600x900")
+        self.assertEqual(code, 0, report["violations"])
+        self.assertCountEqual([call.args[1] for call in preview.call_args_list], _WINDOW_FACTORY_SPECS.keys())
+        self.assertEqual(len(report["checked_windows"]), len(_WINDOW_FACTORY_SPECS) + 1)

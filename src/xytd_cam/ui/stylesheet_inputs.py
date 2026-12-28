@@ -41,7 +41,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
     }}
     QFrame[ruleBox="true"] {{
         background-color: {c.bg_subtle};
-        border: 1px solid {c.rule_border};
+        border: none;
         border-radius: {r.control}px;
     }}
     QFrame[resultBanner="true"] {{
@@ -82,6 +82,12 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
         font-size: {small_px}px;
         color: {c.text_secondary};
     }}
+    QLabel[role="metaInline"] {{
+        font-size: {small_px}px;
+        color: {c.text_secondary};
+        background: transparent;
+        border: none;
+    }}
     QLabel[role="mono"] {{
         font-family: "{f.mono}", monospace;
         font-size: {body_px}px;
@@ -90,7 +96,7 @@ def input_styles(c, r, f, brand_px, title_px, section_px, body_px, small_px, com
     QLabel[role="monoSmall"] {{
         font-family: "{f.mono}", monospace;
         font-size: {small_px}px;
-        color: {c.text_muted};
+        color: {c.text_secondary};
     }}
     QLabel[role="metricHero"] {{
         font-family: "{f.mono}", monospace;

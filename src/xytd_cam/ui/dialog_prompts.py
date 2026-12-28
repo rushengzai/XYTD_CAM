@@ -15,6 +15,15 @@ from .window_effects import is_reduced_motion_enabled, lerp_color, motion_durati
 from .window_presentation import apply_win10_window_chrome
 
 
+def _style_prompt_header(icon: QLabel, heading: QLabel, *, danger: bool) -> None:
+    bg = COLORS.status_danger_bg if danger else COLORS.status_warn_bg
+    fg = COLORS.status_danger_fg if danger else COLORS.status_warn_fg
+    radius = min(RADII.pill, icon.width() // 2, icon.height() // 2)
+    icon.setStyleSheet(f"background-color: {bg}; border: none; border-radius: {radius}px;")
+    icon.setPixmap(render_vector_pixmap("error", 18, fg, stroke_width=1.8))
+    heading.setStyleSheet(f"color: {fg}; font-weight: 700; background: transparent;")
+
+
 class ConfirmDialog(QDialog):
     """统一护眼双主题确认弹窗：用于不可逆高危操作前确认，默认聚焦取消按钮防误触。"""
 
@@ -88,12 +97,7 @@ class ConfirmDialog(QDialog):
         self.adjustSize()
 
     def _refresh_theme_styles(self) -> None:
-        is_danger = self._tone == "danger"
-        badge_bg = COLORS.status_danger_bg if is_danger else COLORS.status_warn_bg
-        badge_fg = COLORS.status_danger_fg if is_danger else COLORS.status_warn_fg
-        self._icon_lbl.setStyleSheet(f"background-color: {badge_bg}; border: none; border-radius: 16px;")
-        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, badge_fg, stroke_width=1.8))
-        self._head_lbl.setStyleSheet(f"color: {badge_fg}; font-weight: 700; background: transparent;")
+        _style_prompt_header(self._icon_lbl, self._head_lbl, danger=self._tone == "danger")
 
     def _on_theme_changed(self, _theme: str) -> None:
         apply_win10_window_chrome(self)
@@ -311,7 +315,7 @@ class StatusBanner(QFrame):
 
 
 class _HelpBadge(QLabel):
-    """视觉 18x18、可触发热区 26x26 的口径提示徽标：悬停平滑变色，左键点击即时弹出说明。"""
+    """视觉 18x18、可触发热区 28x28 的口径提示徽标，悬停平滑变色，左键点击即时弹出说明。"""
 
     def __init__(self, tooltip: str, parent: Optional[QWidget] = None) -> None:
         super().__init__("?", parent)
@@ -386,5 +390,5 @@ class _HelpBadge(QLabel):
 
 
 def make_help_badge(tooltip: str, parent: Optional[QWidget] = None) -> QLabel:
-    """创建统一的 26x26 热区（18x18 视觉圆）口径提示徽标，支持悬停与点击即显。"""
+    """创建统一的 28x28 热区（18x18 视觉圆）口径提示徽标，支持悬停与点击即显。"""
     return _HelpBadge(tooltip, parent)

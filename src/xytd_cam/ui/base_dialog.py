@@ -22,7 +22,7 @@ from .window_effects import install_smooth_scroll, repolish
 from .window_presentation import apply_win10_window_chrome, bring_to_front, load_logo_pixmap
 from .choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from .dialog_layout import _DialogLayout, _HeaderCard, _ElidedStatusLabel
-from .dialog_prompts import ConfirmDialog, InlineConfirmBar, StatusBanner, show_confirm_dialog
+from .dialog_prompts import ConfirmDialog, InlineConfirmBar, StatusBanner, _style_prompt_header, show_confirm_dialog
 from .dialog_tasks import _AsyncTaskBridge, _DialogTasks, tool_progress, progress_key
 from .layer_controls import (
     LAYER_NAME_BADGES, LAYER_TYPE_BADGES, _EMI_LAYER_NAMES, _SOLDER_MASK_LAYER_NAMES,
@@ -178,11 +178,7 @@ class _ErrorDialog(QDialog):
             self.note.show()
 
     def _refresh_theme_styles(self) -> None:
-        bg = COLORS.status_warn_bg if self._warning else COLORS.status_danger_bg
-        fg = COLORS.status_warn_fg if self._warning else COLORS.status_danger_fg
-        self._icon_lbl.setStyleSheet(f"background-color: {bg}; border: none; border-radius: 16px;")
-        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, fg, stroke_width=1.8))
-        self._head_lbl.setStyleSheet(f"color: {fg}; font-weight: 700; background: transparent;")
+        _style_prompt_header(self._icon_lbl, self._head_lbl, danger=not self._warning)
 
     def _on_theme_changed(self, _theme: str) -> None:
         apply_win10_window_chrome(self)
