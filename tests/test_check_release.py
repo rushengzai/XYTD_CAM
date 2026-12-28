@@ -1,19 +1,16 @@
 import hashlib
 import io
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import subprocess
-import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts import build_installer, check_release, sync_docs
-from scripts.build_installer import _smoke_runner
 from scripts.check_release import (
-    check_code_guardrails, check_forbidden_terms, check_hiddenimports_sync,
-    check_readme_links, check_rpc_contracts_sync, check_runner_no_qt, check_version_sync,
-    discover_import_pairs, read_pe_subsystem,
+    check_forbidden_terms, check_hiddenimports_sync, check_readme_links, check_runner_no_qt,
+    check_version_sync, discover_import_pairs, read_pe_subsystem,
 )
 
 if __package__:
@@ -24,9 +21,7 @@ else:
 
 class DocumentSyncTests(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory(dir=ROOT)
-        self.addCleanup(work.cleanup)
-        self.root = Path(work.name)
+        self.root = self.enterContext(check_release.scratch_dir(ROOT))
         self.readme = self.root / "README.md"
         self.tokens = self.root / sync_docs.TOKENS
         self.dock = self.root / sync_docs.DOCK
@@ -168,7 +163,40 @@ class DocumentSyncTests(unittest.TestCase):
         self.assertIn("PROJECT_INDEX.md:4", detail)
 
 
+class PolicyScratch(ExitStack):
+    def __init__(self, dir):
+        super().__init__()
+        self.name = self.enter_context(check_release.scratch_dir(Path(dir)))
+
+    def __enter__(self):
+        return self.name
+
+    cleanup = ExitStack.close
+
+
 class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch(f"{_ReleasePolicyCases.__module__}.tempfile", TemporaryDirectory=PolicyScratch))
+
+    @patch("scripts.check_release._run")
+    def test_ui_layout_requires_valid_report_and_successful_process(self, run):
+        self.assertFalse(check_release.check_ui_layout(ROOT / "tests").ok)
+        run.assert_not_called()
+        good = '{"ok":true,"checked_windows":["dock"],"violations":[]}'
+        for code, data, ok in ((0, good, True), (1, good, False), (0, "{}", False), (0, good.replace('"dock"', ''), False),
+                               (0, '{"ok":false,"violations":["按钮越界"]}', False)):
+            run.return_value = subprocess.CompletedProcess([], code, data, "")
+            self.assertEqual(check_release.check_ui_layout(ROOT).ok, ok, data)
+        command = [check_release.sys.executable, str(ROOT / "scripts/check_ui_layout.py"), "--json"]
+        self.assertEqual(run.call_args.args[0], command)
+
+    def test_ui_layout_gate_and_fast_mode(self):
+        names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
+                 "rpc_contracts_sync code_guardrails unit_tests ui_layout").split()
+        with patch.multiple(check_release, **{"check_" + k: lambda root, n=k: n for k in names}):
+            for options, end in (({}, 10), ({"skip_ui": True}, 9), ({"skip_tests": True}, 8)):
+                self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
+
     def test_release_cli_requires_python312_x64_before_any_checks(self):
         for version, bits in (((3, 8), 64), ((3, 13), 64), ((3, 12), 32)):
             with self.subTest(version=version, bits=bits), patch.object(
@@ -183,14 +211,14 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_release_cli_passes_build_record_and_returns_dist_failure(self):
         record = Path("build") / "candidate.txt"
         args = ["--check-dist", "--build-record", str(record), "--strict-git", "--skip-tests"]
-        for ok in (True, False):
+        for ok, skip_ui in ((True, False), (False, False), (True, True)):
             result = check_release.CheckResult("dist_artifacts", ok, "候选校验")
             with self.subTest(ok=ok), patch.object(
                 check_release, "run_checks", return_value=(result,),
             ) as checks, redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(check_release.main(args), 0 if ok else 1)
+                self.assertEqual(check_release.main(args + (["--skip-ui"] if skip_ui else [])), 0 if ok else 1)
                 checks.assert_called_once_with(ROOT, check_dist=True, strict_git=True,
-                                               skip_tests=True, build_record=record)
+                                               skip_tests=True, skip_ui=skip_ui, build_record=record)
                 self.assertIn("[PASS]" if ok else "[FAIL]", output.getvalue())
                 self.assertIn("dist_artifacts", output.getvalue())
 
@@ -210,13 +238,16 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 self.assertEqual(result.name, "git_clean")
                 self.assertIn("git status", result.detail)
 
-    def test_forbidden_terms_and_version_sync_pass_on_real_repo(self):
-        self.assertTrue(check_forbidden_terms(ROOT).ok, check_forbidden_terms(ROOT).detail)
-        self.assertTrue(check_version_sync(ROOT).ok, check_version_sync(ROOT).detail)
+    def test_static_checks_pass_on_real_repo(self):
+        for check in (check_forbidden_terms, check_version_sync, check_runner_no_qt,
+                      check_hiddenimports_sync, check_readme_links):
+            with self.subTest(check=check.__name__):
+                result = check(ROOT)
+                self.assertEqual(result.name, check.__name__.removeprefix("check_"))
+                self.assertTrue(result.ok, result.detail)
 
     def test_forbidden_terms_detects_offenders_in_src_and_design(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             (root / "src").mkdir()
             (root / "src" / "x.py").write_text("# \u9632\u710a\n", encoding="utf-8")
             result = check_forbidden_terms(root)
@@ -229,8 +260,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertIn("design.md", result.detail)
 
     def test_version_sync_detects_stale_readme(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             tokens_dir = root / "src" / "xytd_cam" / "ui"
             tokens_dir.mkdir(parents=True)
             (tokens_dir / "tokens.py").write_text(
@@ -243,8 +273,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertIn("V9.9", result.detail)
 
     def test_version_sync_checks_each_tool_even_when_versions_appear_elsewhere(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             ui = root / "src" / "xytd_cam" / "ui"
             ui.mkdir(parents=True)
             (ui / "tokens.py").write_text(
@@ -277,7 +306,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                         build_installer._check_setup_rules(setup)
 
     def test_build_evidence_hashes_current_artifacts_and_marks_unconfirmed_source(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with check_release.scratch_dir(ROOT) as tmp:
             runner = Path(tmp) / "XYTD_Runner.exe"
             runner.write_bytes(b"first")
             with patch.object(build_installer, "_source_revision", return_value="a" * 40):
@@ -294,11 +323,6 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             with patch.object(build_installer.subprocess, "check_output", return_value=b" M src/tool.py"):
                 self.assertIsNone(build_installer._source_revision())
 
-    def test_runner_no_qt_passes_on_real_sources(self):
-        result = check_runner_no_qt(ROOT)
-        self.assertEqual(result.name, "runner_no_qt")
-        self.assertTrue(result.ok, result.detail)
-
     def test_discover_import_pairs_covers_real_windows_and_modules(self):
         package = ROOT / "src" / "xytd_cam"
         window_stems = {path.stem.rsplit("_window", 1)[0] for path in (package / "ui").glob("*_window.py")}
@@ -311,8 +335,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
         self.assertEqual(discover_import_pairs(ROOT), expected)
 
     def test_discover_import_pairs_excludes_unpaired_files_and_sorts_new_pairs(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             package = root / "src" / "xytd_cam"
             for group, stems in (
                 ("ui", ("zeta_window", "alpha_window", "ui_only_window", "helper")),
@@ -326,14 +349,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                 ("xytd_cam.ui.zeta_window", "xytd_cam.modules.zeta"),
             ))
 
-    def test_hiddenimports_sync_passes_on_real_repo(self):
-        result = check_hiddenimports_sync(ROOT)
-        self.assertEqual(result.name, "hiddenimports_sync")
-        self.assertTrue(result.ok, result.detail)
-
     def test_hiddenimports_sync_detects_missing_and_stale_entries(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             package = root / "src" / "xytd_cam"
             for group, stems in (
                 ("ui", ("new_window", "__init__", *RUNNER_UI, "installer_window", "recorder_window")),
@@ -368,14 +385,8 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
                         for diagnostic in diagnostics:
                             self.assertIn(diagnostic, result.detail)
 
-    def test_readme_links_pass_on_real_repo(self):
-        result = check_readme_links(ROOT)
-        self.assertEqual(result.name, "readme_links")
-        self.assertTrue(result.ok, result.detail)
-
     def test_readme_links_report_only_missing_local_paths(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             specs = root / "specs"
             specs.mkdir()
             (specs / "valid guide.md").touch()
@@ -395,8 +406,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertEqual(result.detail.splitlines()[1:], ["./missing.md", "specs/missing.md"])
 
     def test_runner_no_qt_detects_qualified_aliased_and_relative_imports(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             src = root / "src" / "xytd_cam"
             core = src / "core"
             core.mkdir(parents=True)
@@ -429,19 +439,15 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
         runner = ROOT / "dist" / "XYTD_CAM_Suite" / "XYTD_Runner.exe"
         command = [str(runner), "--self-check"]
         run.return_value = subprocess.CompletedProcess(command, 0, b"OK\r\n", b"")
-        _smoke_runner(runner)
+        build_installer._smoke_runner(runner)
         run.assert_called_once_with(command, cwd=runner.parent, capture_output=True, timeout=15,
                                     creationflags=subprocess.CREATE_NO_WINDOW)
-        for code, output, errors in (
-            (1, b"OK\n", b""),
-            (0, b"", b""),
-            (0, b"OK\n", b"Traceback"),
-            (0, b"OK\n", b"ModuleNotFoundError"),
-        ):
+        for code, output, errors in ((1, b"OK\n", b""), (0, b"", b""),
+                                     (0, b"OK\n", b"Traceback"), (0, b"OK\n", b"ModuleNotFoundError")):
             with self.subTest(code=code, output=output, errors=errors):
                 run.return_value = subprocess.CompletedProcess(command, code, output, errors)
                 with self.assertRaisesRegex(RuntimeError, "Runner 冒烟失败"):
-                    _smoke_runner(runner)
+                    build_installer._smoke_runner(runner)
 
     def test_build_installer_py312_and_numpy_excludes_contract(self):
         namespace = {"SPECPATH": str(ROOT / "build")}
@@ -463,8 +469,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_standalone_runner_keeps_numpy_without_line_deps_while_recorder_excludes_numpy(
         self, run, _check_pe, _smoke,
     ):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            dist = Path(tmp)
+        with check_release.scratch_dir(ROOT) as dist:
             build_installer._standalone("runner", dist=dist)
             runner_cmd = run.call_args.args[0]
             self.assertNotIn(str(ROOT / ".line_deps"), runner_cmd)
@@ -478,8 +483,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             self.assertIn("numpy", rec_excluded)
 
     def test_read_pe_subsystem_distinguishes_gui_console_and_bad(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
-            root = Path(tmp)
+        with check_release.scratch_dir(ROOT) as root:
             gui = root / "gui.exe"
             gui.write_bytes(make_pe(2))
             console = root / "console.exe"

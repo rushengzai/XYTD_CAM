@@ -5,42 +5,37 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import ast
+import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
-import tempfile
+from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Set, Tuple
-
 if __package__:
     from . import release_evidence, sync_docs
     from .release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
-else:
-    import release_evidence
-    import sync_docs
-    from release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
-
-if __package__:
     from .release_carchive import (
         CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
         _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
     )
-else:
-    from release_carchive import (
-        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
-        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
-    )
-
-if __package__:
     from .release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
     )
 else:
+    import release_evidence, sync_docs
+    from release_imports import RUNNER_UI, check_runner_analysis, import_names, runner_import_failures
+    from release_carchive import (
+        CArchiveEntry, _EXCLUDED_SUITE_DLLS, _find_pyz_entry,
+        _FORBIDDEN_RUNNER_SCRIPTS, inspect_suite_carchive_and_dlls, read_carchive_toc, verify_payload,
+    )
     from release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
@@ -102,13 +97,24 @@ def check_version_sync(root: Path) -> CheckResult:
     return CheckResult("version_sync", not plan.changes, detail)
 
 
+@contextmanager
+def scratch_dir(root: Path):
+    # 继承工作目录权限，兼容无法访问私有 ACL 目录的 Windows 沙箱。
+    folder = root.resolve() / f"xytd-check-{uuid4().hex}"
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder)
+
+
 def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
     # 父进程的 -X utf8 不会自动传给 Python 子进程，统一管道编码以保留中文诊断。
     env = {**os.environ, "PYTHONPATH": str(root / "src"), "QT_QPA_PLATFORM": "offscreen",
            "PYTHONIOENCODING": "utf-8"}
     # 在子进程导入测试或初始化 Qt 之前隔离偏好，避免并行组共享父进程的路径。
-    with tempfile.TemporaryDirectory(dir=root) as scratch:
-        env["XYTD_THEME_PREFS_PATH"] = str(Path(scratch).resolve() / "dock_prefs.json")
+    with scratch_dir(root) as scratch:
+        env["XYTD_THEME_PREFS_PATH"] = str(scratch / "dock_prefs.json")
         return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
 
 
@@ -324,6 +330,24 @@ def check_runner_no_qt(root: Path) -> CheckResult:
     return CheckResult("runner_no_qt", True, "Runner、RPC 与注册服务的可达导入无 Qt 或窗体依赖")
 
 
+def check_ui_layout(root: Path) -> CheckResult:
+    script = root.resolve() / "scripts/check_ui_layout.py"
+    try:
+        if not script.is_file():
+            raise FileNotFoundError(f"缺少 UI 巡检脚本：{script}")
+        proc = _run([sys.executable, str(script), "--json"], root, timeout=120)
+        report = json.loads(proc.stdout) if proc.stdout else {"ok": False, "violations": []}
+        errors = report["violations"]
+        if proc.returncode or report["ok"] is not True or errors != []:
+            detail = "\n".join(map(str, errors)) or (proc.stderr or "").strip()[-500:]
+            return CheckResult("ui_layout", False, f"UI 巡检失败（退出码 {proc.returncode}）{detail}")
+        if not isinstance(report["checked_windows"], list) or not report["checked_windows"]:
+            raise ValueError("没有有效的窗口巡检记录")
+        return CheckResult("ui_layout", True, f"{len(report['checked_windows'])} 个窗口组合通过布局巡检")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        return CheckResult("ui_layout", False, f"UI 巡检异常：{exc}")
+
+
 def check_unit_tests(root: Path) -> CheckResult:
     parallel = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
     serial = ("test_drl_verify_perf", "test_line_perf_phase2")
@@ -432,12 +456,14 @@ def check_git_clean(root: Path) -> CheckResult:
 
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
-               skip_tests: bool = False, build_record: Path | None = None) -> Tuple[CheckResult, ...]:
+               skip_tests: bool = False, skip_ui: bool = False, build_record: Path | None = None) -> Tuple[CheckResult, ...]:
     results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                check_rpc_contracts_sync(root), check_code_guardrails(root)]
     if not skip_tests:
         results.append(check_unit_tests(root))
+        if not skip_ui:
+            results.append(check_ui_layout(root))
     if check_dist:
         try:
             app_version, _, _ = _read_tokens(root)
@@ -455,7 +481,8 @@ def main(argv=None) -> int:
     parser.add_argument("--check-dist", action="store_true", help="核对构建记录、候选提交、四件产物、运行库及安装包载荷")
     parser.add_argument("--build-record", type=Path, help="完整构建输出的单行构建记录或 JSON 文件（UTF-8）")
     parser.add_argument("--strict-git", action="store_true", help="校验工作区无未提交改动")
-    parser.add_argument("--skip-tests", action="store_true", help="跳过单元测试")
+    parser.add_argument("--skip-tests", action="store_true", help="跳过单元测试和 UI 布局巡检")
+    parser.add_argument("--skip-ui", action="store_true", help="仅跳过独立的 UI 布局巡检")
     args = parser.parse_args(argv)
     if args.build_record is not None and not args.check_dist:
         parser.error("--build-record 仅与 --check-dist 一起使用")
@@ -463,12 +490,10 @@ def main(argv=None) -> int:
         print("发布检查需要 64 位 Python 3.12，请用 .venv312\\Scripts\\python.exe 或 py -3.12。", file=sys.stderr)
         return 1
     results = run_checks(ROOT, check_dist=args.check_dist, strict_git=args.strict_git,
-                         skip_tests=args.skip_tests, build_record=args.build_record)
-    ok = True
+                         skip_tests=args.skip_tests, skip_ui=args.skip_ui, build_record=args.build_record)
     for result in results:
         print(f"{'[PASS]' if result.ok else '[FAIL]'} {result.name}: {result.detail}")
-        ok = ok and result.ok
-    return 0 if ok else 1
+    return 0 if all(result.ok for result in results) else 1
 
 
 if __name__ == "__main__":

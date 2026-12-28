@@ -1,46 +1,42 @@
 ---
 name: xytd-triage-diag
-description: XYTD_CAM 故障诊断包（XYTD_故障诊断_*.zip 或故障目录）自动分诊与最小复现技能。收到同事或现场导出的故障诊断包时自动调用，执行“解包取证 → 根因定位 → 先红后绿复现单测 → 全门禁回归”闭环。
+description: XYTD_CAM 故障诊断包（XYTD_故障诊断_*.zip 或故障目录）自动分诊与最小复现技能。收到同事或现场导出的故障诊断包时自动调用，先运行 L2 确定性脚本 `scripts/triage_diag.py` 完成解包脱敏与源码定位，再执行“先红后绿复现单测 → 全门禁回归”闭环。
 ---
 
 # XYTD_CAM 故障诊断包自动分诊（Benny 模式）
 
-> 目标：拿到故障诊断包后，Agent 自主完成解析、源码定位、最小离线复现与修复验证，避免人工反复口述现场或去同事电脑重演。
+> 目标：先用 L2 确定性脚本一键出指纹、脱敏摘要与候选源码，再以“先红后绿”单测闭环修复根因，避免人工反复口述现场。
 
-## 1. 隔离解包与指纹提取（只读）
+## 1. 一键解包、脱敏与定位（L2 机械入口）
 
-1. 若输入为 `.zip`，解压至系统临时目录（绝不写入仓库或污染原包）；若是目录则只读读取。
-2. 优先提取 4 项核心文件：
-   - `现场快照.json`（工单名、Step、活动页、机台/工具配置、版本、请求编号）
-   - `应用日志.log`（报错标题、堆栈、请求归属、层名与双单位原文）
-   - `Genesis原生日志.log`（确认 Genesis 侧真实返回与忽略指令）
-   - 机台 Hook / 环境元数据
-3. 检查是否包含脱敏外泄字段，**严禁将真实客户料号、敏感报文或个人路径写入仓库、测试用例或提交记录**。
+在 `D:\XYTD_CAM` 运行：
 
-## 2. 源码映射与根因定位
+```powershell
+.\.venv312\Scripts\python.exe scripts/triage_diag.py --input <诊断包.zip或目录> --json --out-md <临时分诊单.md>
+```
 
-1. 根据日志中的 `tool_id`、报错关键词与函数堆栈，使用 `batch_search` 精准定位 `src/xytd_cam/` 对应模块与行号。
-2. 对照 `specs/<module>.md` 与 `docs/context/RISKS.md`，区分三类根因：
-   - **代码缺陷**（边界处理遗漏、空回显/编码/坐标换算错误）；
-   - **环境/配置漂移**（版本混装、权限不足、机台 Hook 缺失）；
-   - **非标工艺输入**（需确认是否纳入长期支持的工艺口径）。
+脚本自动完成：
+- 防 Zip Slip 安全解包（绝不污染仓库与原包）；
+- 提取 `现场快照.json`、`应用日志.log`、`Genesis原生日志.log` 与机台指纹；
+- 自动脱敏本机用户名路径等敏感信息；
+- 映射 `src/xytd_cam/` 候选源码与 `specs/` 候选规格。
 
-## 3. 先红后绿最小复现闭环（关键红线）
+## 2. 生成先红后绿最小复现单测
 
-1. **必须先构造脱敏后的最小离线复现单测**（放入 `tests/` 对应测试文件），基于 `现场快照.json` 还原最小输入数据结构。
-2. 运行该新增用例，**实证它先稳定失败且报错与现场一致（Red）**。
-3. 派 Codex 修复根因（单文件 ≤500 行、遵守架构与协议护栏），重跑复现用例确认转绿（Green）。
-4. 跑全量门禁回归：
-   ```powershell
-   $env:PYTHONPATH="src"
-   .\.venv312\Scripts\python.exe -m unittest discover -s tests
-   .\.venv312\Scripts\python.exe scripts/check_release.py --skip-tests
-   ```
+```powershell
+.\.venv312\Scripts\python.exe scripts/triage_diag.py --input <诊断包.zip或目录> --emit-repro tests/test_repro_<简短标识>.py
+```
 
-## 4. 一页交付结论
+1. 补齐脱敏输入与断言，先运行确认**稳定失败且报错与现场一致（Red）**；
+2. 派 Codex 修复根因（遵守 ≤500 行及协议护栏），重跑复现用例转绿（Green）；
+3. 严禁把真实客户料号、敏感报文或个人路径带入测试用例。
 
-输出精简结构化结论：
-- **故障指纹**（版本号、工具名、错误签名、影响范围）
-- **根因结论**（精确到文件与行号）
-- **复现与验证证据**（Red → Green 测试名、全量门禁结果、未触达的实机项）
-- **是否需要人类决策**（仅当涉及业务工艺口径变更或非标兼容取舍时列出选项）
+## 3. 全门禁回归与一页交付
+
+```powershell
+$env:PYTHONPATH="src"
+.\.venv312\Scripts\python.exe -m unittest discover -s tests
+.\.venv312\Scripts\python.exe scripts/check_release.py --skip-tests
+```
+
+交付时给出一页结论：**故障指纹**、**根因（精确到文件行号）**、**Red → Green 实测证据**、**Proven / Skipped** 及（仅在涉及工艺口径变更时的）人类决策项。
