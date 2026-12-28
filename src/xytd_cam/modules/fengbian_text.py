@@ -6,7 +6,7 @@ from math import isfinite
 import re
 
 from .copper_common import CONTOURIZE, get_select_count
-from .fengbian_params import _PAD_CONTOURIZE
+from .fengbian_fill import _PAD_CONTOURIZE
 from .origin_snapshots import _records
 
 

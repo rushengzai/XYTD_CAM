@@ -1,8 +1,6 @@
 """封边参数与逐层工艺选择。所有模式先检查完整层对，再缩小操作范围。"""
 
 from xytd_cam.core.step_naming import ROLE_PNL, ROLE_SET
-from xytd_cam.modules.copper_common import CONTOURIZE
-from xytd_cam.modules.origin_snapshots import _groups, _raw_polarity, _records
 from xytd_cam.ui.contracts import FENGBIAN_TITLES, FengbianRequest
 
 PNL_LAYER_PAIRS = (
@@ -40,7 +38,6 @@ _MESH_SOLID_SR_FILL = dict(
 )
 _MESH_PROFILE_FILL = dict(_SR_FILL, step_margin_x=0, step_margin_y=0, sr_margin_x=0, sr_margin_y=0)
 _MESH_OTHER_TYPES = "line;arc;surface"
-_PAD_CONTOURIZE = dict(CONTOURIZE, clean_hole_size="8000", clean_hole_mode="x_and_y")
 # sel_resize 的 size 是图元总尺寸增量（µm）：外径/线宽/空隙总增量 +500 µm = 单边外扩 0.25 mm。
 _MESH_PAD_RESIZE = "500"  # PAD 先转实心外轮廓（内孔=0），再对外径做 +500 µm
 # PROFILE 轮廓面总尺寸 +600 µm = 单边 0.3 mm，形成沿 PROFILE 两侧各 0.3 mm 的修剪带。
@@ -111,7 +108,3 @@ def resolve_styles(request: FengbianRequest, targets: tuple[str, ...]) -> dict[s
     if not active:
         raise ValueError("请至少勾选一层填铜。" if vent else "请至少为一层选择填铜样式。")
     return active
-
-
-def _has_negative_polarity(text: str) -> bool:
-    return any(_raw_polarity(group) == "N" for group in _groups(_records(text)))

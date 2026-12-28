@@ -7,9 +7,15 @@ from .copper_common import CONTOURIZE, get_select_count
 from .fengbian_params import (
     VENT_ANGLES, _MESH_MESH_FILL, _MESH_OTHER_TYPES, _MESH_PAD_RESIZE, _MESH_PROFILE_FILL,
     _MESH_SOLID_FILL, _MESH_SOLID_SR_FILL, _MESH_SR_FILL, _MESH_TRIM_RESIZE,
-    _PAD_CONTOURIZE, _has_negative_polarity, _sr_fill_params, _vent_fill_params,
+    _sr_fill_params, _vent_fill_params,
 )
-from .origin_snapshots import _records
+from .origin_snapshots import _groups, _raw_polarity, _records
+
+_PAD_CONTOURIZE = dict(CONTOURIZE, clean_hole_size="8000", clean_hole_mode="x_and_y")
+
+
+def _has_negative_polarity(text: str) -> bool:
+    return any(_raw_polarity(group) == "N" for group in _groups(_records(text)))
 
 
 class FillMixin:

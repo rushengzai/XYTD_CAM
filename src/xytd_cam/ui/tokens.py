@@ -222,7 +222,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.59"
+APP_VERSION = "V3.60"
 RECORDER_VERSION = "V1.10"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -239,13 +239,13 @@ MODULE_VERSIONS = {
     "output_tgz": "V1.9",
     "output_dxf": "V1.18",
     "output_gerber": "V2.43",
-    "output_drl": "V1.29",
-    "fengbian_pnl": "V1.3",
+    "output_drl": "V1.30",
+    "fengbian_pnl": "V1.4",
     "fengbian_mesh_pnl": "V1.0",
     "fengbian_vent_pnl": "V1.0",
     "fengbian_complex": "V1.0",
     "fengbian_set": "V1.3",
-    "align_frame": "V1.19",
+    "align_frame": "V1.20",
     "add_mark_smt": "V1.13",
     "stretch_edge": "V1.8",
     "endhole": "V1.11",
