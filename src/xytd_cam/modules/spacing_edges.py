@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from .drill_table import parse_tool_rows
 from .line_geometry import Finding, aperture, _pad_angle, _rows, _xy, valid_net
 from shapely.affinity import rotate
 from shapely.geometry import box, LineString, Point
@@ -98,12 +97,18 @@ def _drill_span(matrix, drill, stack):
     return span if span is not None else (stack if len(stack) == 2 else ())
 
 
-def _vias(client, job, step, drill, matrix, stack, *, issues=None):
-    path = f"-t layer -e {job}/{step}/{drill}"
-    raw = client.do_info_text(path + " -d FEATURES", units="inch")
-    if not raw.strip():
-        return []
-    tools = parse_tool_rows(client.do_info(path + " -d TOOL -o break_sr", units="mm"))
+def _drill_plan(matrix_layers, matrix, selected):
+    """仅预读可能与选层相连的铜层，孔跨未知时保守纳入全栈。"""
+    stack = tuple(m.name for m in matrix_layers if m.context == "board" and
+                  m.layer_type in ("signal", "mixed", "power_ground") and not m.name.endswith("+++"))
+    drills = [m for m in matrix_layers if len(stack) >= 2 and m.context == "board" and m.layer_type == "drill"]
+    spans = (_drill_span(matrix, m.name, stack) or stack for m in drills)
+    candidates, _ = _reachable_spans(selected, spans)
+    return stack, drills, candidates
+
+
+def _via_geometry(raw, tools, drill, matrix, stack, *, issues=None):
+    """从已读取的钻孔图元和刀具判断金属化属性、孔跨及槽孔轴线。"""
     span = _drill_span(matrix, drill, stack)
     vias = []
     for kind, row in _rows(raw):

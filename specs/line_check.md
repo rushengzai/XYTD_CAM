@@ -83,6 +83,8 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 
 选中铜岛或与其导通的铜岛有有效网络名时，还要核对钻孔跨度以外及没有钻孔层时的同名图元。按网络名精确筛选，再按图元极性、剩余实铜及孔壁接触确认归属。核对命中层之间经无标签内层形成的通路，按矩阵顺序选取参照铜岛。空名、无效名和已擦除图元不作为网络依据。必要数据读取失败时提示「检查不完整」。
 
+2026-12-28 [离线测试](../tests/test_line_analysis.py)核对了钻孔查询顺序。[采集侧](../src/xytd_cam/modules/line_analysis.py)先按 inch 读取钻孔层 `FEATURES`，仅在文本非空时按 mm 查询 `TOOL -o break_sr` 并解析刀表。读取失败时保留跨层网络未确认提示。[孔几何计算](../src/xytd_cam/modules/spacing_edges.py)只接收已取得的图元、刀具和层信息。
+
 圆孔与长圆槽孔分别依照 TOOL 的 `hole` 与 `slot` 核对刀径和镀性，长圆短边为刀径，两端圆心间距为长短边之差。仅按实际孔壁接触连接铜岛。非金属化孔不连接，同形同径刀具镀性冲突或属性缺失时保留已确认的孔，提示跨层归属不完整。按矩阵 `gROWdrl_start/end`（兼容 `gROWdrill_start/end`）区间取板内铜层，起止层可为阻焊、丝印等非铜层。仅在没有起止字段且恰有两层铜时沿用双层范围。未勾选铜层仍参与网络判断。
 
 圆孔和槽孔都将 `non_plated`、`non-plated`、`nonplated`、`nplate`、`nplated` 视为非金属化，大小写不敏感。若同形同径同时命中金属化与非金属化两类，仍按镀性冲突处理。

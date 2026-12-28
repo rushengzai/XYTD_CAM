@@ -2,7 +2,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from xytd_cam.modules.line_analysis import Inspection, _vias
 from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, symbol_outline, TOL
@@ -273,6 +273,75 @@ class LineAnalysisTests(unittest.TestCase):
         self.assertEqual(report.min_spacing, "0.100")
         self.assertEqual(report.states, ("待复核", "检查不完整"))
         self.assertIn("GBL", report.message)
+
+    def test_spacing_geometry_runs_without_host_or_drill_table(self):
+        code = """
+import sys
+sys.path.insert(0, 'src')
+blocked = ('xytd_cam.modules.drill_table', 'xytd_cam.core.genesis_client',
+           'xytd_cam.core.genesis_transport', 'xytd_cam.core.gateway_client')
+sys.modules.update(dict.fromkeys(blocked))
+from xytd_cam.modules.line_spacing import analyze_spacing
+from xytd_cam.modules.line_geometry import build_layer
+from xytd_cam.modules.spacing_edges import _via_geometry
+from types import SimpleNamespace
+tool = SimpleNamespace(shape='hole', finish_size_um=254, drill_size_um=254)
+rows = [SimpleNamespace(tool=tool, type='plated')]
+holes = _via_geometry('#P 0 0 r10 P 0', rows, 'd', {}, ('t', 'b'))
+if holes != [(0., 0., .254, ('t', 'b'))]:
+    raise RuntimeError(holes)
+layer = build_layer('t', '#P 0 0 s10 P 0\\n#P .012 0 s10 P 0')
+findings, errors = analyze_spacing({'t': layer}, ('t',), {'t': []}, [])
+if errors or not any(f.kind == 'spacing' and abs(f.value - .0508) < 1e-9 for f in findings):
+    raise RuntimeError((findings, errors))
+"""
+        proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", code],
+                              cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_drill_queries_preserve_order_units_and_failures(self):
+        client = Mock()
+        args = client, "j", "edit", "d", {}, ("t", "b")
+        features = call.do_info_text("-t layer -e j/edit/d -d FEATURES", units="inch")
+        tools = call.do_info("-t layer -e j/edit/d -d TOOL -o break_sr", units="mm")
+        client.do_info_text.return_value = " \n\t"
+        self.assertEqual(_vias(*args), [])
+        self.assertEqual(client.mock_calls, [features])
+
+        client.reset_mock()
+        client.do_info_text.return_value = "#P 0 0 r10 P 0"
+        client.do_info.return_value = {"gTOOLshape": ["hole"], "gTOOLtype": ["via"], "gTOOLdrill_size": ["254"]}
+        self.assertEqual(_vias(*args), [(0., 0., .254, ("t", "b"))])
+        self.assertEqual(client.mock_calls, [features, tools])
+
+        client.reset_mock()
+        client.do_info.side_effect = RuntimeError("TOOL failed")
+        with self.assertRaisesRegex(RuntimeError, "TOOL failed"):
+            _vias(*args, issues=set())
+        self.assertEqual(client.mock_calls, [features, tools])
+        client.reset_mock()
+        client.do_info_text.side_effect = OSError("FEATURES failed")
+        with self.assertRaisesRegex(OSError, "FEATURES failed"):
+            _vias(*args, issues=set())
+        self.assertEqual(client.mock_calls, [features])
+
+    def test_drill_read_failure_marks_network_and_report_incomplete(self):
+        layers = (LayerMeta("t", "board", "signal", "top"), LayerMeta("b", "board", "signal", "bottom"),
+                  LayerMeta("d", "board", "drill", "none"))
+        matrix = {"gROWname": ["t", "b", "d"], "gROWpolarity": ["positive"] * 3}
+        for failure in ("FEATURES", "TOOL"):
+            with self.subTest(failure=failure):
+                client = Mock()
+                client.do_info.side_effect = [{"gPROF_LENGTH": "0"}, matrix, RuntimeError("TOOL failed")]
+                drill = OSError("FEATURES failed") if failure == "FEATURES" else "#P 0 0 r10 P 0"
+                client.do_info_text.side_effect = [pairs(.05), "#P 0 0 s10 P 0", drill]
+                run = Inspection("j", "edit", ("t",))
+                run.calculate(run.read(client, layers))
+                report = result(run)
+                self.assertTrue(run.network_uncertain)
+                self.assertIn("检查不完整", report.states)
+                self.assertIn(f"d 跨层网络未确认（{failure} failed）", report.notes)
+                self.assertEqual(client.do_info.call_count, 2 if failure == "FEATURES" else 3)
 
     def test_blind_drill_span_and_tool_ambiguity(self):
         matrix = {"gROWname": ["d"], "gROWdrill_start": ["t"], "gROWdrill_end": ["l2"]}

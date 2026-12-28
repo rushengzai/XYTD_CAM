@@ -8,7 +8,6 @@ import logging
 import math
 import re
 from time import perf_counter
-from typing import Optional
 
 from .line_geometry import (
     TOL, WINDOW_SOURCE_LIMIT, FeatureWindows, build_layer, compress_feature_source,
@@ -18,9 +17,10 @@ from shapely.errors import ShapelyError
 from shapely.geometry import LineString, Point
 from shapely.ops import linemerge, nearest_points
 
+from .drill_table import parse_tool_rows
 from .line_width import analyze_width
 from .line_spacing import SlotVia, analyze_spacing
-from .spacing_edges import _column, _drill_span, _linked_layers, _reachable_copper, _reachable_spans, _selected_labels, _vias
+from .spacing_edges import _column, _drill_plan, _linked_layers, _reachable_copper, _selected_labels, _via_geometry
 from .origin_operations import OriginOperationsService
 from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
@@ -37,6 +37,15 @@ def timed(stats, phase):
         yield
     finally:
         stats[phase + "_ms"] = round((perf_counter() - start) * 1000, 3)
+
+
+def _vias(client, job, step, drill, matrix, stack, *, issues=None):
+    path = f"-t layer -e {job}/{step}/{drill}"
+    raw = client.do_info_text(path + " -d FEATURES", units="inch")
+    if not raw.strip():
+        return []
+    tools = parse_tool_rows(client.do_info(path + " -d TOOL -o break_sr", units="mm"))
+    return _via_geometry(raw, tools, drill, matrix, stack, issues=issues)
 
 
 @dataclass
@@ -58,7 +67,7 @@ class Inspection:
     annular: list = field(default_factory=list)
     annular_count_capped: bool = False
     pth2c: list = field(default_factory=list)
-    spacing_limit_mm: Optional[float] = None
+    spacing_limit_mm: float | None = None
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _recheck_src: dict = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -67,8 +76,7 @@ class Inspection:
         return self.stats.setdefault("layers", {}).setdefault(name, {"selected": name in self.selected})
 
     def _budget(self, layer):
-        board = self.boards.get(layer)
-        return max(TOL, getattr(board, "arc_tol", TOL))
+        return max(TOL, getattr(self.boards.get(layer), "arc_tol", TOL))
 
     def _build(self, name, client=None, tol=TOL, raw_text=None):
         # 同次检查只读一次实时符号。临界复算从同一份原始轮廓重建，不复用粗算弦线。
@@ -115,22 +123,16 @@ class Inspection:
         except _ERRORS as exc:
             matrix = {}
             self.errors.append(f"矩阵极性未取得（{exc}）")
-        stack = tuple(m.name for m in matrix_layers if m.context == "board" and
-                      m.layer_type in ("signal", "mixed", "power_ground") and not m.name.endswith("+++"))
-        drills = [m for m in matrix_layers if len(stack) >= 2 and m.context == "board" and m.layer_type == "drill"]
         selected_set = set(self.selected)
-        # 预读仅沿矩阵中可能与选层相连的孔跨传播。起止层未知时保守纳入全栈。
-        spans = (_drill_span(matrix, m.name, stack) or stack for m in drills)
-        candidates, _ = _reachable_spans(selected_set, spans)
+        stack, drills, candidates = _drill_plan(matrix_layers, matrix, selected_set)
         pending = {}
 
         def load(name, *, defer=False, match_net=None, keep=False):
             layer_stats = self.layer_stats(name)
             try:
-                if name in pending:
-                    text = pending.pop(name)
-                elif name in self.raw:
-                    text = self.raw.pop(name)
+                cache = pending if name in pending else self.raw
+                if name in cache:
+                    text = cache.pop(name)
                 else:
                     query = f"-t layer -e {job}/{step}/{name} -d FEATURES"
                     with timed(layer_stats, "features"):
@@ -163,9 +165,8 @@ class Inspection:
                 self.errors.append(f"{name} 铜面读取失败（{exc}）")
                 self.network_uncertain = True
 
-        for name in stack:
-            if name in candidates:
-                load(name, defer=name not in selected_set)
+        for name in (n for n in stack if n in candidates):
+            load(name, defer=name not in selected_set)
         vias, drill_failed = [], False
         with timed(self.stats, "vias"):
             for m in drills:
@@ -175,8 +176,7 @@ class Inspection:
                 except _ERRORS as exc:
                     issues.add(str(exc))
                 if issues:
-                    drill_failed = True
-                    self.network_uncertain = True
+                    drill_failed = self.network_uncertain = True
                     self.errors.append(f"{m.name} 跨层网络未确认（{'、'.join(sorted(issues))}）")
         # 过孔可达层与选层使用同一精度。单孔末端仅在可能带网络名时参与核对。
         reachable, via_hits = _reachable_copper(selected_set, vias)
