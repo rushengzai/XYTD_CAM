@@ -92,7 +92,7 @@ class OutputDirCard(QFrame):
         self._auto_sort_hit: Optional[QWidget] = None
         self.btn_reset: Optional[QPushButton] = None
         if self._enable_auto_sort:
-            from .base_dialog import AnimatedSwitch
+            from .choice_controls import AnimatedSwitch
 
             hit_area = QWidget(self)
             hit_area.setMinimumHeight(28)

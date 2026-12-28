@@ -14,7 +14,9 @@ from PyQt5.QtWidgets import (
 from .export_widgets import open_in_explorer
 from .liquid_theme import is_reduced_motion_enabled
 from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_utils import CollapsibleReveal, install_refresh_spin, load_logo_pixmap, make_vector_icon
+from .icon_paint import make_vector_icon
+from .window_effects import CollapsibleReveal, install_refresh_spin
+from .window_presentation import load_logo_pixmap
 
 
 class _HeaderCard(QFrame):

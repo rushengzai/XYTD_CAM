@@ -430,7 +430,7 @@ class ThemeManager(QObject):
             saved_spec = load_persisted_theme_spec()
             set_active_theme_spec(saved_spec)
             self._initialized = True
-        from .window_utils import apply_app_theme_stylesheet
+        from .window_presentation import apply_app_theme_stylesheet
 
         theme = apply_app_theme_stylesheet(app, spec=get_active_theme_spec())
         return theme
@@ -448,7 +448,7 @@ class ThemeManager(QObject):
             save_persisted_theme_spec(resolved)
         qt_app = app if app is not None else QApplication.instance()
         if isinstance(qt_app, QApplication):
-            from .window_utils import apply_app_theme_stylesheet
+            from .window_presentation import apply_app_theme_stylesheet
 
             apply_app_theme_stylesheet(qt_app, spec=resolved)
             for widget in qt_app.topLevelWidgets():

@@ -17,8 +17,8 @@ from .layer_virtual_list import (
 )
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, MOTION, RADII, SPACING
-from .window_effects import lerp_color, motion_duration
-from .window_utils import install_smooth_scroll, render_vector_pixmap
+from .icon_paint import render_vector_pixmap
+from .window_effects import install_smooth_scroll, lerp_color, motion_duration
 
 
 LAYER_NAME_BADGES = {

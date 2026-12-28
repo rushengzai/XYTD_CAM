@@ -10,13 +10,14 @@ import time
 import weakref
 from typing import Callable, List, Optional, Tuple
 
-from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, Qt, QTimer, QVariantAnimation
-from PyQt5.QtGui import QColor, QPainter, QPixmap, QWheelEvent
-from PyQt5.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QPushButton, QWidget
+from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint, QSize, QPropertyAnimation, Qt, QTimer, QVariantAnimation
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
+from PyQt5.QtWidgets import QAbstractScrollArea, QPushButton, QWidget
 
 from xytd_cam.core.step_naming import load_performance_mode, save_performance_mode
-from .tokens import MOTION
-from .vector_icons import _RefreshSpinController, install_refresh_spin
+from .icon_paint import _screen_dpr, make_vector_icon, render_vector_pixmap
+from .input_guards import _ButtonFocusFilter, _UnfocusedWheelGuard, install_unfocused_wheel_guard, repolish
+from .tokens import COLORS, MOTION
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042
 _REDUCED_MOTION_TTL_SEC = 5.0
@@ -92,43 +93,6 @@ def lerp_color(start_color: str, end_color: str, t: float) -> QColor:
     return QColor(*(int(round(a + (b - a) * u)) for a, b in zip(c1.getRgb(), c2.getRgb())))
 
 
-def repolish(widget: QWidget, **props: object) -> None:
-    """更新动态属性并刷新 Qt QSS 样式。"""
-    for key, value in props.items():
-        if widget.property(key) != value:
-            widget.setProperty(key, value)
-    style = widget.style()
-    if style is not None:
-        style.unpolish(widget); style.polish(widget)
-    widget.update()
-
-
-class _ButtonFocusFilter(QObject):
-    """只为 Tab / Shift+Tab 导航显示焦点框，保留按钮的实际焦点和快捷键。"""
-
-    _tab_pressed = False
-
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        kind = event.type()
-        if kind == QEvent.KeyPress:
-            self._tab_pressed = event.key() in (Qt.Key_Tab, Qt.Key_Backtab)
-            return False
-        if kind in (QEvent.KeyRelease, QEvent.MouseButtonPress):
-            self._tab_pressed = False
-        if kind == QEvent.FocusIn and isinstance(obj, QWidget):
-            # 隐藏或禁用当前控件也可能触发 TabFocusReason，需要同时核对按键。
-            visible = self._tab_pressed and event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
-            self._tab_pressed = False
-        elif kind in (QEvent.FocusOut, QEvent.MouseButtonPress):
-            # 点击已经聚焦的按钮不会再次触发 FocusIn。
-            visible = False
-        else:
-            return False
-        if isinstance(obj, QPushButton) and bool(obj.property("tabFocus")) != visible:
-            repolish(obj, tabFocus=visible)
-        return False
-
-
 class _SmoothScrollFilter(QObject):
     """指数阻尼平滑滚轮：单定时器 60fps 追踪，连滚连续提速无锯齿，静止自动停表零 CPU。"""
 
@@ -200,76 +164,88 @@ def install_smooth_scroll(scroll_area: QAbstractScrollArea, step_px: int = 44) -
     scroll_area.setProperty("_xytd_smooth_scroll", filt)
 
 
-class _UnfocusedWheelGuard(QObject):
-    """防止鼠标滚轮划过未聚焦的微调框或下拉框时误改参数，并把滚轮透传给外层滚动容器。"""
+class _RefreshSpinController(QObject):
+    """刷新图标按钮点击 360° 顺滑旋转控制器（遵循减动效与双主题实时配色）。"""
 
-    def __init__(self, parent: Optional[QObject] = None) -> None:
-        super().__init__(parent)
-        self._forwarding = False
+    def __init__(
+        self,
+        button: QPushButton,
+        *,
+        icon_name: str = "refresh",
+        size: int = 13,
+        duration_ms: int = 420,
+    ) -> None:
+        super().__init__(button)
+        self._button = button
+        self._icon_name = icon_name
+        self._size = int(size)
+        self._duration_ms = int(duration_ms)
+        self._angle = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_step)
+        self._anim.finished.connect(self._on_finished)
+        button.clicked.connect(self.trigger_spin)
 
-    @staticmethod
-    def _find_guarded_control(obj: QObject) -> Optional[QWidget]:
-        cur: Optional[QObject] = obj
-        for _ in range(3):
-            if cur is None:
-                return None
-            if isinstance(cur, (QAbstractSpinBox, QComboBox)):
-                return cur
-            cur = cur.parent()
-        return None
+    def trigger_spin(self) -> None:
+        if not self._button.isVisible() or is_reduced_motion_enabled():
+            return
+        self._anim.stop()
+        self._anim.setDuration(self._duration_ms)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(360.0)
+        self._anim.start()
 
-    @staticmethod
-    def _is_control_active(ctrl: QWidget) -> bool:
-        if ctrl.hasFocus():
-            return True
-        le = ctrl.lineEdit() if isinstance(ctrl, (QAbstractSpinBox, QComboBox)) else None
-        if le is not None and le.hasFocus():
-            return True
-        if isinstance(ctrl, QComboBox):
-            view = ctrl.view()
-            return view is not None and view.isVisible()
-        return False
+    def _on_step(self, value: object) -> None:
+        self._angle = float(value)
+        self._apply_rotated_icon(self._angle)
 
-    @staticmethod
-    def _find_ancestor_scroll_area(widget: QWidget) -> Optional[QAbstractScrollArea]:
-        cur = widget.parentWidget()
-        while cur is not None:
-            if isinstance(cur, QAbstractScrollArea):
-                return cur
-            cur = cur.parentWidget()
-        return None
-
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if self._forwarding or event.type() != QEvent.Wheel or not isinstance(obj, QWidget):
-            return super().eventFilter(obj, event)
-        ctrl = self._find_guarded_control(obj)
-        if ctrl is None or self._is_control_active(ctrl):
-            return super().eventFilter(obj, event)
-        area = self._find_ancestor_scroll_area(ctrl)
-        if area is not None and isinstance(event, QWheelEvent):
-            viewport = area.viewport()
-            forwarded = QWheelEvent(
-                QPointF(viewport.mapFromGlobal(event.globalPos())), event.globalPosF(),
-                event.pixelDelta(), event.angleDelta(), event.buttons(), event.modifiers(), event.phase(), event.inverted(),
+    def _on_finished(self) -> None:
+        self._angle = 0.0
+        self._button.setIcon(
+            make_vector_icon(
+                self._icon_name,
+                size=self._size,
+                color=COLORS.text_secondary,
+                active_color=COLORS.brand_fg,
             )
-            self._forwarding = True
-            try:
-                QApplication.sendEvent(viewport, forwarded)
-            finally:
-                self._forwarding = False
-        event.accept()
-        return True
+        )
+        self._button.setIconSize(QSize(self._size, self._size))
+
+    def _apply_rotated_icon(self, angle: float) -> None:
+        dpr = _screen_dpr()
+        src = render_vector_pixmap(self._icon_name, size=self._size, color=COLORS.brand_fg, dpr=dpr)
+        px = src.width()
+        out = QPixmap(px, px)
+        out.fill(Qt.transparent)
+        out.setDevicePixelRatio(dpr)
+        painter = QPainter(out)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        half = float(self._size) / 2.0
+        painter.translate(half, half)
+        painter.rotate(angle)
+        painter.translate(-half, -half)
+        painter.drawPixmap(0, 0, src)
+        painter.end()
+        self._button.setIcon(QIcon(out))
+        self._button.setIconSize(QSize(self._size, self._size))
 
 
-def install_unfocused_wheel_guard(app: QApplication) -> _UnfocusedWheelGuard:
-    """在应用级安装非聚焦滚轮防误改过滤器（幂等）。"""
-    existing = app.property("_xytd_wheel_guard")
-    if isinstance(existing, _UnfocusedWheelGuard):
+def install_refresh_spin(
+    button: QPushButton,
+    *,
+    icon_name: str = "refresh",
+    size: int = 13,
+    duration_ms: int = 420,
+) -> _RefreshSpinController:
+    """为任意刷新按钮挂载点击 360° 顺滑旋转动效（幂等）。"""
+    existing = button.property("_xytd_refresh_spin")
+    if isinstance(existing, _RefreshSpinController):
         return existing
-    guard = _UnfocusedWheelGuard(app)
-    app.installEventFilter(guard)
-    app.setProperty("_xytd_wheel_guard", guard)
-    return guard
+    ctrl = _RefreshSpinController(button, icon_name=icon_name, size=size, duration_ms=duration_ms)
+    button.setProperty("_xytd_refresh_spin", ctrl)
+    return ctrl
 
 
 def shake_widget(widget: QWidget, amplitude: int = 6, duration_ms: int = 300) -> None:

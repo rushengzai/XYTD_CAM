@@ -17,10 +17,9 @@ from .diagnostic_actions import dialog_report, export_feedback, setup_notice
 from .export_widgets import open_in_explorer
 from .liquid_theme import get_theme_manager, is_reduced_motion_enabled
 from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
-from .window_utils import (
-    apply_win10_window_chrome, bring_to_front, install_smooth_scroll, load_logo_pixmap,
-    make_vector_icon, render_vector_pixmap, repolish,
-)
+from .icon_paint import make_vector_icon, render_vector_pixmap
+from .window_effects import install_smooth_scroll, repolish
+from .window_presentation import apply_win10_window_chrome, bring_to_front, load_logo_pixmap
 from .choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from .dialog_layout import _DialogLayout, _HeaderCard, _ElidedStatusLabel
 from .dialog_prompts import ConfirmDialog, InlineConfirmBar, StatusBanner, show_confirm_dialog

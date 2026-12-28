@@ -67,7 +67,7 @@ assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
 ui = (
     'diagnostic_actions', 'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
-    'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
+    'icon_paint', 'input_guards', 'installer_layout', 'liquid_geometry', 'origin_layout', 'recorder_layout',
     'align_frame_diagram', 'align_frame_layout', 'dock_ball', 'dock_controls', 'dock_display', 'dock_layout',
     'dock_launch', 'dock_menu', 'dock_status',
     'endhole_diagram', 'endhole_layout', 'line_check_layout', 'line_check_report', 'line_check_state', 'makedwg_controls',
@@ -84,7 +84,7 @@ ui = (
     'line_check_window', 'line_check_placement', 'compact_tool_body', 'line_cleanup', 'origin_window', 'origin_diagram',
     'base_dialog', 'export_widgets', 'window_utils', 'tokens', 'theme_palette', 'theme_dialog', 'liquid_theme',
     'choice_controls', 'dialog_layout', 'dialog_prompts', 'dialog_tasks', 'layer_controls', 'layer_virtual_list',
-    'tool_skeleton_dialog',
+    'tool_skeleton_dialog', 'window_presentation',
     'contract_records', 'stylesheet_inputs', 'stylesheet_actions', 'vector_icons', 'window_effects',
     'drill_resize_cards', 'drill_resize_layout', 'drill_resize_rows', 'output_drl_layout', 'output_gerber_layout',
     'copper_script_window', 'char_edit_window',
