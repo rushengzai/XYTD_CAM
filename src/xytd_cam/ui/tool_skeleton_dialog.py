@@ -5,7 +5,7 @@ from __future__ import annotations
 import weakref
 from typing import Any, List, Optional
 
-from PyQt5.QtCore import QObject, QPoint, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QObject, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QKeySequence, QPainter
 from PyQt5.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QShortcut, QSizePolicy, QVBoxLayout, QWidget,
@@ -16,7 +16,7 @@ from .contracts import DockLaunchResult, DockToolItem
 from .dialog_layout import _ElidedStatusLabel
 from .dialog_prompts import StatusBanner
 from .liquid_theme import get_theme_manager
-from .line_check_placement import place_line_dialog, place_tool_dialog
+from .line_check_placement import _centered, _fit, place_line_dialog, place_tool_dialog
 from .tokens import COLORS, RADII, SPACING, module_version
 from .window_utils import apply_win10_window_chrome, bring_to_front
 
@@ -340,37 +340,36 @@ def attach_modeless_cleanup(dock: Any, tool_id: str, win: Any, dlg: Any) -> None
 
 
 def align_dialog_to_skeleton(dlg: Any, skeleton: Optional[_ToolLoadingSkeletonDialog], dock=None) -> None:
-    """若骨架窗体仍可见，将真实工具窗体左上角对齐到骨架位置并按可用屏幕钳位。"""
+    """沿用骨架的外框中心。直接打开时使用工作台所在主工作区。"""
     if skeleton is None:
-        # 封边等直接加载的工具也可能返回业务窗体。
-        if dock is not None and isinstance(dlg, BaseToolDialog):
+        if dock is not None and isinstance(dlg, QWidget):
             screen = dock._target_screen()
             if screen is not None:
-                place_tool_dialog(dlg, dock, screen, dlg.pos())
+                place_tool_dialog(dlg, dock, screen)
         return
     try:
         if not skeleton.isVisible():
             return
-        target = QPoint(skeleton.pos())
+        center = skeleton.frameGeometry().center()
+        screen = QApplication.screenAt(center)
         if dock is not None and isinstance(dlg, QWidget):
-            screen = QApplication.screenAt(skeleton.frameGeometry().center()) or dock._target_screen()
+            screen = screen or dock._target_screen()
             if screen is not None:
                 place = place_line_dialog if skeleton.tool_id in _LINE_TOOLS else place_tool_dialog
-                place(dlg, dock, screen, target)
+                place(dlg, dock, screen, anchor_center=center)
                 return
-    except RuntimeError:
-        return
-    screen = QApplication.screenAt(target) or QApplication.primaryScreen()
-    if screen is not None:
-        geo = screen.availableGeometry()
-        # 原生标题栏和边框也须位于工作区内，避免按钮落入任务栏。
-        frame = dlg.frameGeometry() if isinstance(dlg, QWidget) else dlg
-        w = max(1, frame.width())
-        h = max(1, frame.height())
-        max_x = max(geo.x(), geo.x() + geo.width() - w)
-        max_y = max(geo.y(), geo.y() + geo.height() - h)
-        target = QPoint(max(geo.x(), min(target.x(), max_x)), max(geo.y(), min(target.y(), max_y)))
-    try:
+        screen = screen or QApplication.primaryScreen()
+        if screen is not None and isinstance(dlg, QWidget):
+            area = screen.availableGeometry()
+            margins = dlg.frameGeometry().size() - dlg.size()
+            available = area.size() - margins
+            if not available.isEmpty() and dlg.size().boundedTo(available) != dlg.size():
+                dlg.setMinimumSize(dlg.minimumSize().boundedTo(available))
+                dlg.resize(dlg.size().boundedTo(available))
+        size = dlg.frameGeometry().size() if isinstance(dlg, QWidget) else QSize(dlg.width(), dlg.height())
+        target = _centered(center, size)
+        if screen is not None:
+            target = _fit(screen.availableGeometry(), target, size).topLeft()
         dlg.move(target)
     except RuntimeError:
         pass

@@ -10,12 +10,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QPoint, QRect
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QScrollArea
+from PyQt5.QtWidgets import QApplication, QScrollArea, QWidget
 
+from xytd_cam.ui.compact_tool_body import _ToolFrameGuard
 from xytd_cam.ui.dock_ball import BALL_DIAMETER
 from xytd_cam.ui.dock_window import _default_window_factory
 from xytd_cam.ui.preview import _PreviewDockService
-from xytd_cam.ui.tokens import MOTION
+from xytd_cam.ui.tokens import MOTION, SPACING
 from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
 from xytd_cam.ui.window_utils import ensure_qt_app
 
@@ -38,7 +39,7 @@ class CompactToolWindowTests(unittest.TestCase):
         cls.app = ensure_qt_app()
 
     @contextmanager
-    def _opened(self, tool, area, *, primary=None):
+    def _opened(self, tool, area, *, primary=None, minimum=None):
         screen = SimpleNamespace(availableGeometry=lambda: QRect(area), devicePixelRatio=lambda: 1.0)
         main = screen if primary is None else SimpleNamespace(
             availableGeometry=lambda: QRect(primary), devicePixelRatio=lambda: 1.0,
@@ -60,6 +61,8 @@ class CompactToolWindowTests(unittest.TestCase):
             window = _default_window_factory(tool)(service, service.load_context())
             try:
                 window.open_modeless()
+                if minimum is not None:
+                    window.setMinimumSize(minimum)
                 original = window.size()
                 # 与真实启动一致，首次 show 后立即对齐，随后布局通知可能抬高最小高度。
                 align_dialog_to_skeleton(window, skeleton, dock)
@@ -90,6 +93,35 @@ class CompactToolWindowTests(unittest.TestCase):
                 self.app.processEvents()
             parent = parent.parentWidget()
         self._visible(widget, area)
+
+    def test_dxf_oversized_minimum_is_limited_to_scaled_work_area(self):
+        for area in (QRect(0, 0, 1280, 680), QRect(0, 0, 1097, 594), self.compact):
+            with self.subTest(area=area), self._opened(
+                "output_dxf", area, minimum=self.normal.size(),
+            ) as (window, _):
+                borders = window.frameGeometry().size() - window.size()
+                self.assertLessEqual(window.minimumWidth() + borders.width(), area.width())
+                self.assertLessEqual(window.minimumHeight() + borders.height(), area.height())
+                self._footer(window, area)
+
+    def test_growth_clamps_all_edges_but_move_and_shrink_preserve_position(self):
+        area = QRect(0, 0, 960, 520)
+        screen = SimpleNamespace(availableGeometry=lambda: QRect(area))
+        safe = area.adjusted(SPACING.xs, SPACING.xs, -SPACING.xs, -SPACING.xs)
+        window = QWidget()
+        self.addCleanup(window.close)
+        window.resize(200, 150)
+        window.show()
+        guard = _ToolFrameGuard(window)
+        with patch.object(QApplication, "screenAt", return_value=screen):
+            for parked, growth in ((QPoint(-10, -12), (220, 140)), (QPoint(800, 400), (180, 170))):
+                with self.subTest(parked=parked):
+                    window.move(parked)
+                    window.resize(180, 140)
+                    self.assertEqual(window.frameGeometry().topLeft(), parked)
+                    window.resize(*growth)
+                    self.assertTrue(safe.contains(window.frameGeometry()), window.frameGeometry())
+                    self.assertFalse(guard.adjusting)
 
     def test_compact_body_controls_and_footer_after_layout(self):
         for tool, names in self.controls.items():

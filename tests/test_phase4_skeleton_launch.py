@@ -11,7 +11,6 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPoint
 from PyQt5.QtWidgets import QApplication
 
 from xytd_cam.ui.contracts import (
@@ -203,8 +202,11 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
         self._app.processEvents()
         self.assertFalse(gated_svc.finished.is_set(), "等待骨架窗口定位超时，模拟服务在显式放行前已结束")
-        skeleton.move(QPoint(40, 30))
-        expected_pos = QPoint(skeleton.pos())
+        area = skeleton.screen().availableGeometry()
+        frame = skeleton.frameGeometry()
+        frame.moveCenter(area.center())
+        skeleton.move(frame.topLeft())
+        expected_center = skeleton.frameGeometry().center()
 
         gate.set()
         self.assertTrue(dock.wait_for_launches())
@@ -216,7 +218,10 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
 
         real_dlg = dock._open_windows["makedwg"].dialog
         self.assertTrue(real_dlg.isVisible())
-        self.assertEqual(real_dlg.pos(), expected_pos)
+        actual = real_dlg.frameGeometry()
+        self.assertTrue(area.contains(actual), (area, actual))
+        delta = actual.center() - expected_center
+        self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
 
         # 骨架已通过 deleteLater() 回收，无多余骨架顶层残留
         del skeleton

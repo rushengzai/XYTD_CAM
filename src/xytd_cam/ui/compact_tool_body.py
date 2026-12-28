@@ -23,10 +23,11 @@ class _SpinReparentGuard(QObject):
 
 
 class _ToolFrameGuard(QObject):
-    """异步回执撑高窗体时才校正底边，不预先挪动用户停放的窗口。"""
+    """仅在窗体变大且外框越界时校正位置，允许用户自由停放。"""
 
     def __init__(self, dialog: QWidget) -> None:
         super().__init__(dialog)
+        self.adjusting = False
         dialog.installEventFilter(self)
 
     @pyqtSlot()
@@ -43,15 +44,28 @@ class _ToolFrameGuard(QObject):
                              focused.height() // 2 + SPACING.sm)
 
     def eventFilter(self, dialog, event) -> bool:
-        if (event.type() == QEvent.Resize and event.size().height() > event.oldSize().height()
-                and dialog.isVisible() and not dialog.isMaximized() and not dialog.isMinimized()):
-            frame = dialog.frameGeometry()
-            screen = QApplication.screenAt(frame.center()) or dialog.screen()
-            if screen is None:
-                return False
-            area = screen.availableGeometry()
-            if frame.intersects(area) and frame.bottom() > area.bottom():
-                dialog.move(frame.left(), max(area.top(), area.bottom() - frame.height() + 1 - SPACING.xs))
+        if (event.type() != QEvent.Resize or not dialog.isVisible() or self.adjusting
+                or dialog.isMaximized() or dialog.isMinimized() or dialog.isFullScreen()):
+            return False
+        size, old = event.size(), event.oldSize()
+        if size.width() <= old.width() and size.height() <= old.height():
+            return False
+        frame = dialog.frameGeometry()
+        screen = QApplication.screenAt(frame.center()) or dialog.screen()
+        if screen is None:
+            return False
+        area = screen.availableGeometry()
+        if frame.intersects(area) and not area.contains(frame):
+            # 外框恰好填满工作区时先让出边距，仍放不下则保住左上角。
+            dx = min(SPACING.xs, max(0, (area.width() - frame.width()) // 2))
+            dy = min(SPACING.xs, max(0, (area.height() - frame.height()) // 2))
+            x = max(area.left() + dx, min(frame.left(), area.right() - frame.width() + 1 - dx))
+            y = max(area.top() + dy, min(frame.top(), area.bottom() - frame.height() + 1 - dy))
+            self.adjusting = True
+            try:
+                dialog.move(x, y)
+            finally:
+                self.adjusting = False
         return False
 
 

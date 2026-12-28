@@ -7,14 +7,15 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPoint, QRect, Qt
+from PyQt5.QtCore import QPoint, QRect, Qt, QTimer
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QDialog
 
 from xytd_cam.ui.dock_window import DockWindow, _default_window_factory
 from xytd_cam.ui.line_check_placement import place_tool_dialog
 from xytd_cam.ui.preview import _PreviewDockService
 from xytd_cam.ui.tokens import MOTION
+from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 if __package__:
@@ -84,6 +85,54 @@ class ToolDisplayTests(unittest.TestCase):
             rect = QRect(button.mapToGlobal(QPoint()), button.size())
             self.assertTrue(area.contains(rect), rect)
             self.assertIs(dialog.childAt(dialog.mapFromGlobal(rect.center())), button)
+
+    def test_direct_open_ignores_old_position_and_limits_late_minimum(self):
+        dialog = QDialog()
+        self.addCleanup(dialog.close)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.resize(520, 340)
+        dialog.show()
+        dialog.move(-900, 10)
+        with (patch.object(dialog, "screen", return_value=self.screen),
+              patch.object(dialog, "windowHandle", return_value=self.handle)):
+            align_dialog_to_skeleton(dialog, None, self.dock)
+            frame = dialog.frameGeometry()
+            self.assertTrue(self.large.contains(frame))
+            self.assertFalse(self.dock.frameGeometry().intersects(frame))
+            self.assertLessEqual(abs(frame.center().y() - self.large.center().y()), 1)
+            QTimer.singleShot(0, lambda: dialog.setMinimumSize(2200, 1200))
+            QTest.qWait(60)
+            self.assertTrue(self.large.contains(dialog.frameGeometry()), dialog.frameGeometry())
+
+    def test_opening_rechecks_delayed_growth_until_user_parks_window(self):
+        center = QPoint(740, 580)
+        for parked in (False, True):
+            with self.subTest(parked=parked):
+                dialog = QDialog()
+                self.addCleanup(dialog.close)
+                dialog.setAttribute(Qt.WA_DontShowOnScreen)
+                dialog.resize(520, 340)
+                dialog.show()
+                with (patch.object(dialog, "screen", return_value=self.screen),
+                      patch.object(dialog, "windowHandle", return_value=self.handle)):
+                    place_tool_dialog(dialog, self.dock, self.screen, anchor_center=center)
+                    if parked:
+                        dialog.move(180, 120)
+                    QTimer.singleShot(0, lambda: dialog.setMinimumSize(840, 700))
+                    QTest.qWait(60)
+                    frame = dialog.frameGeometry()
+                    self.assertTrue(self.screen.area.contains(frame), frame)
+                    self.assertFalse(self.dock.frameGeometry().intersects(frame))
+                    if parked:
+                        self.assertEqual(frame.topLeft(), QPoint(180, 120))
+                    else:
+                        delta = frame.center() - center
+                        self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
+                    dialog.move(230, 150)
+                    dialog.resize(880, 710)
+                    QTest.qWait(35)
+                    self.assertEqual(dialog.pos(), QPoint(230, 150))
+                dialog.close()
 
     def test_open_tools_fit_after_work_area_shrinks_without_dpi_change(self):
         for key in ("output_gerber", "output_drl", "makedwg", "drill_resize", "endhole",

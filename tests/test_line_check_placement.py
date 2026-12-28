@@ -14,11 +14,72 @@ from PyQt5.QtWidgets import QDialog
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.line_check_placement import _beside, place_line_dialog
 from xytd_cam.ui.preview import _PreviewDockService
+from xytd_cam.ui.tokens import SPACING
 from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, align_dialog_to_skeleton
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
 class LinePlacementTests(unittest.TestCase):
+    def test_right_dock_centers_skeleton_and_replacement_in_main_area(self):
+        app = ensure_qt_app()
+        area = QRect(0, 0, 1600, 920)
+        panel = QRect(1280, 30, 308, 850)
+        screen = SimpleNamespace(availableGeometry=lambda: area)
+        dock = SimpleNamespace(isVisible=lambda: True, frameGeometry=lambda: panel)
+        main = area.adjusted(SPACING.xs, SPACING.xs, -SPACING.xs, -SPACING.xs)
+        main.setRight(panel.left() - 1)
+        for tool, size in (("output_dxf", QSize(840, 620)), ("line_check", QSize(1042, 788))):
+            with self.subTest(tool=tool):
+                skeleton = _ToolLoadingSkeletonDialog(tool, "定位测试")
+                dialog = QDialog()
+                try:
+                    skeleton.open_modeless()
+                    dialog.resize(size)
+                    dialog.show()
+                    app.processEvents()
+                    place_line_dialog(skeleton, dock, screen)
+                    center = skeleton.frameGeometry().center()
+                    delta = center - main.center()
+                    self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
+                    with patch("xytd_cam.ui.tool_skeleton_dialog.QApplication.screenAt", return_value=screen):
+                        align_dialog_to_skeleton(dialog, skeleton, dock)
+                    frame = dialog.frameGeometry()
+                    self.assertEqual(dialog.size(), size)
+                    self.assertTrue(main.contains(frame), (main, frame))
+                    delta = frame.center() - center
+                    self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
+                finally:
+                    dialog.close()
+                    skeleton.finish_and_replace()
+                    app.processEvents()
+
+    def test_dragged_skeleton_center_is_used_and_clamped_at_each_corner(self):
+        app = ensure_qt_app()
+        area = app.primaryScreen().availableGeometry()
+        skeleton, dialog = QDialog(), QDialog()
+        try:
+            skeleton.resize(80, 80)
+            dialog.resize(300, 250)
+            skeleton.show()
+            dialog.show()
+            app.processEvents()
+            for point in (QRect.center, QRect.topLeft, QRect.topRight, QRect.bottomLeft, QRect.bottomRight):
+                with self.subTest(point=point):
+                    center = point(area)
+                    if center == area.center():
+                        center += QPoint(50, -35)
+                    small = skeleton.frameGeometry()
+                    small.moveCenter(center)
+                    skeleton.move(small.topLeft())
+                    align_dialog_to_skeleton(dialog, skeleton)
+                    actual = dialog.frameGeometry()
+                    self.assertTrue(area.contains(actual), (area, actual))
+                    delta = point(actual) - center
+                    self.assertLessEqual(max(abs(delta.x()), abs(delta.y())), 1)
+        finally:
+            dialog.close()
+            skeleton.close()
+
     def test_centered_dock_leaves_both_error_actions_clear(self):
         app = ensure_qt_app()
         for w, h in ((960, 520), (1097, 594)):

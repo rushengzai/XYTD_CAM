@@ -20,21 +20,42 @@ def _fit(area: QRect, anchor: QPoint, size: QSize) -> QRect:
     return frame
 
 
-def _beside(area: QRect, anchor: QPoint, size: QSize, minimum: QSize, obstacle: QRect) -> QRect | None:
+def _spaces(area: QRect, obstacle: QRect):
     if not area.intersects(obstacle):
-        return _fit(area, anchor, size)
-    choices = []
+        return (area,)
     left, right, top, bottom = (QRect(area) for _ in range(4))
     left.setRight(obstacle.left() - 1)
     right.setLeft(obstacle.right() + 1)
     top.setBottom(obstacle.top() - 1)
     bottom.setTop(obstacle.bottom() + 1)
-    for space in (left, right, top, bottom):
-        if space.width() >= minimum.width() and space.height() >= minimum.height():
-            choices.append(_fit(space, anchor, size))
-    # 优先保留原尺寸，再选择离用户拖放位置最近的可用区域。
-    return min(choices, key=lambda r: (-r.width() * r.height(), (r.topLeft() - anchor).manhattanLength()),
-               default=None)
+    return left, right, top, bottom
+
+
+def _centered(center: QPoint, size: QSize) -> QPoint:
+    return QPoint(center.x() - size.width() // 2, center.y() - size.height() // 2)
+
+
+def _beside(area: QRect, anchor: QPoint | None, size: QSize, minimum: QSize, obstacle: QRect,
+            *, anchor_center: QPoint | None = None) -> QRect | None:
+    desired = _centered(anchor_center, size) if anchor_center is not None else anchor
+    if desired is not None:
+        frame = QRect(desired, size)
+        if area.contains(frame) and not frame.intersects(obstacle):
+            return frame
+    choices = []
+    for space in _spaces(area, obstacle):
+        if space.width() < minimum.width() or space.height() < minimum.height():
+            continue
+        fitted = size.boundedTo(space.size())
+        # 并排时可能缩小外框，按实际可用尺寸重新计算中心。
+        pos = anchor
+        if anchor_center is not None or pos is None:
+            pos = _centered(anchor_center if anchor_center is not None else space.center(), fitted)
+        frame = _fit(space, pos, fitted)
+        rank = (-frame.width() * frame.height(), -space.width() * space.height(),
+                (frame.topLeft() - pos).manhattanLength())
+        choices.append((rank, frame))
+    return min(choices, key=lambda item: item[0])[1] if choices else None
 
 
 class _DialogDisplay(QObject):
@@ -46,6 +67,11 @@ class _DialogDisplay(QObject):
         self._loading = loading
         self._compact = compact
         self._window = self._screen = None
+        self._user_moved = False
+        self._placing = False
+        self._opening = QTimer(self)
+        self._opening.setSingleShot(True)
+        self._opening.timeout.connect(self._settle)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         # 先让工作台或悬浮球完成 80 ms 的位置同步，再按新的障碍物边界避让。
@@ -53,13 +79,49 @@ class _DialogDisplay(QObject):
         self._timer.timeout.connect(self._sync)
         self._bind()
 
+    def watch_opening(self, screen, center):
+        self._opening_screen = screen
+        self._center = QPoint(center) if center is not None else None
+        self._initial_frame = self.parent().frameGeometry()
+        self.parent().installEventFilter(self)
+        self._opening.start(0)
+
+    @pyqtSlot()
+    def _settle(self):
+        dialog, dock = self.parent(), self._dock()
+        screen = self._opening_screen
+        # 首轮让出事件循环给 LayoutRequest 和内容高度定时器，再复核一次原生外框。
+        if self._opening.interval() == 0:
+            self._opening.start(20)
+            return
+        dialog.removeEventFilter(self)
+        if (self._user_moved or dock is None or sip.isdeleted(dock) or getattr(dock, "_closed", False)
+                or not dialog.isVisible() or dialog.isMinimized() or dialog.isMaximized()
+                or dialog.isFullScreen() or dialog.screen() != screen):
+            return
+        frame = dialog.frameGeometry()
+        front = dock if dock.isVisible() else dock.floating_ball
+        if (frame != self._initial_frame or not screen.availableGeometry().contains(frame)
+                or (front.isVisible() and front.frameGeometry().intersects(frame))):
+            _place(dialog, dock, screen, None, compact=self._compact, loading=self._loading,
+                   anchor_center=self._center)
+
     @pyqtSlot()
     def schedule(self):
         self._timer.start()
 
     def eventFilter(self, watched, event):
-        # 只在一次待处理的显示变化被打断时监听，恢复或松手后再等原生布局稳定。
         if watched is self.parent():
+            if self._opening.isActive():
+                guard = getattr(watched, "_tool_frame_guard", None)
+                if event.type() == QEvent.Move and not self._placing and not getattr(guard, "adjusting", False):
+                    self._user_moved = True
+                    self._opening.stop()
+                    watched.removeEventFilter(self)
+                elif event.type() in (QEvent.Hide, QEvent.WindowStateChange):
+                    self._opening.stop()
+                    watched.removeEventFilter(self)
+                return False
             resume = event.type() in (QEvent.WindowStateChange, QEvent.Show)
         else:
             resume = event.type() in (QEvent.MouseButtonRelease, QEvent.UngrabMouse, QEvent.Hide)
@@ -109,20 +171,38 @@ class _DialogDisplay(QObject):
             _place(dialog, dock, screen, frame.topLeft(), compact=self._compact, loading=self._loading)
 
 
-def place_line_dialog(dialog: QWidget, dock, screen, anchor: QPoint | None = None, *, loading: bool = False) -> None:
-    loading = loading or anchor is None
-    _place(dialog, dock, screen, anchor, compact=False, loading=loading)
+def place_line_dialog(dialog: QWidget, dock, screen, anchor: QPoint | None = None, *,
+                      loading: bool = False, anchor_center: QPoint | None = None) -> None:
+    loading = loading or (anchor is None and anchor_center is None)
+    _place(dialog, dock, screen, anchor, compact=False, loading=loading, anchor_center=anchor_center)
     if isinstance(dock, QWidget) and not hasattr(dialog, "_line_display"):
         dialog._line_display = _DialogDisplay(dialog, dock, loading)
+        if anchor is None or anchor_center is not None:
+            dialog._line_display.watch_opening(screen, anchor_center)
 
 
-def place_tool_dialog(dialog: QWidget, dock, screen, anchor: QPoint) -> None:
-    _place(dialog, dock, screen, anchor, compact=True)
+def place_tool_dialog(dialog: QWidget, dock, screen, anchor: QPoint | None = None, *,
+                      anchor_center: QPoint | None = None) -> None:
+    _place(dialog, dock, screen, anchor, compact=True, anchor_center=anchor_center)
     if isinstance(dock, QWidget) and not hasattr(dialog, "_tool_display"):
         dialog._tool_display = _DialogDisplay(dialog, dock, False, compact=True)
+        if anchor is None or anchor_center is not None:
+            dialog._tool_display.watch_opening(screen, anchor_center)
 
 
-def _place(dialog: QWidget, dock, screen, anchor: QPoint | None, *, compact: bool, loading: bool = False) -> None:
+def _place(dialog: QWidget, dock, screen, anchor: QPoint | None, *, compact: bool, loading: bool = False,
+           anchor_center: QPoint | None = None) -> None:
+    display = getattr(dialog, "_tool_display" if compact else "_line_display", None)
+    if display is not None:
+        display._placing = True
+    try:
+        _position(dialog, dock, screen, anchor, compact, loading, anchor_center)
+    finally:
+        if display is not None:
+            display._placing = False
+
+
+def _position(dialog, dock, screen, anchor, compact, loading, anchor_center):
     area = screen.availableGeometry().adjusted(SPACING.xs, SPACING.xs, -SPACING.xs, -SPACING.xs)
     if dialog.screen() != screen:
         # 先移到目标屏，使用该屏 DPI 下的原生边框。
@@ -130,11 +210,12 @@ def _place(dialog: QWidget, dock, screen, anchor: QPoint | None, *, compact: boo
     if compact:
         borders = dialog.frameGeometry().size() - dialog.size()
         fit_tool_body(dialog, area.size() - borders)
+        margins = dialog.frameGeometry().size() - dialog.size()
+        limit = (area.size() - margins).expandedTo(QSize(1, 1))
+        if dialog.minimumWidth() > limit.width() or dialog.minimumHeight() > limit.height():
+            dialog.setMinimumSize(dialog.minimumSize().boundedTo(limit))
     frame = dialog.frameGeometry()
     offset = dialog.geometry().topLeft() - frame.topLeft()
-    if anchor is None:
-        frame.moveCenter(area.center())
-        anchor = frame.topLeft()
     margins = frame.size() - dialog.size()
     # 线检正文自带滚动。热切后初开时的高度下限可能高于整个新工作区。
     if not loading and not compact:
@@ -144,26 +225,35 @@ def _place(dialog: QWidget, dock, screen, anchor: QPoint | None, *, compact: boo
             helper._floor = available
             dialog._sync_content_height()
     minimum = dialog.minimumSize().expandedTo(dialog.minimumSizeHint()) + margins
-    size = frame.size().expandedTo(minimum)
+    if compact:
+        minimum = minimum.boundedTo(area.size())
+    size = dialog.frameGeometry().size().expandedTo(minimum).boundedTo(area.size())
     front = dock if dock.isVisible() else dock.floating_ball
     obstacle = front.frameGeometry() if front.isVisible() else QRect()
-    target = _beside(area, anchor, size, minimum, obstacle)
+    target = _beside(area, anchor, size, minimum, obstacle, anchor_center=anchor_center)
     if target is None and dock.isVisible():
         # 高缩放下两窗可能无法并排。为用户主动收球预留位置，不代替用户收球或移动工作台。
         pos, _ = dock._ball_pos_from_expanded()
         obstacle = QRect(pos, QSize(BALL_DIAMETER, BALL_DIAMETER))
         if loading:
             # 工作台居中且两侧均过窄时，靠右放置加载窗，露出右下角的关闭与重试按钮。
-            anchor = QPoint(area.right() - size.width() + 1, anchor.y())
-        target = _beside(area, anchor, size, minimum, obstacle)
+            y = anchor.y() if anchor is not None else _centered(area.center(), size).y()
+            anchor = QPoint(area.right() - size.width() + 1, y)
+            anchor_center = None
+        target = _beside(area, anchor, size, minimum, obstacle, anchor_center=anchor_center)
     narrow = getattr(dialog, "_set_narrow_spacing", None)
     if (target is None and not compact and not loading and narrow is not None
             and not getattr(dialog, "_wide_layout_width", 0)):
         narrow(True)
         minimum = dialog.minimumSize().expandedTo(dialog.minimumSizeHint()) + margins
-        target = _beside(area, anchor, size, minimum, obstacle)
+        target = _beside(area, anchor, size, minimum, obstacle, anchor_center=anchor_center)
         if target is None:
             narrow(False)
     if target is None:
+        if anchor_center is not None or anchor is None:
+            anchor = _centered(anchor_center if anchor_center is not None else area.center(), size)
         target = _fit(area, anchor, size)
     dialog.setGeometry(QRect(target.topLeft() + offset, target.size() - margins))
+    actual = dialog.frameGeometry()
+    if not area.contains(actual):
+        dialog.move(_fit(area, actual.topLeft(), actual.size()).topLeft())
