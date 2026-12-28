@@ -76,7 +76,7 @@ ui = (
     'slot_add_one_layout', 'step_naming_dialog', 'stretch_edge_canvas', 'stretch_edge_layout',
     'stretch_edge_paint',
     'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
-    'smt_bom_dialog', 'fengbian_window', 'endhole_window',
+    'smt_bom_dialog', 'fengbian_window', 'fengbian_controls', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
     'output_drl_window', 'drl_review_dialog', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',

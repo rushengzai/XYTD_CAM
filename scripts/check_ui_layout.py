@@ -73,13 +73,14 @@ def _label(control) -> str:
 
 def geometry_errors(window, area) -> list[str]:
     from PyQt5.QtWidgets import QComboBox, QLineEdit, QPushButton
+    from xytd_cam.ui.choice_controls import SegmentedControl
 
     errors = []
     frame = window.frameGeometry()
     if not window.isVisible() or window.size().isEmpty() or not area.contains(frame):
         errors.append(f"窗体未展示、尺寸无效或超出可用区，外框 {frame.getRect()}")
     groups = {}
-    for control in window.findChildren((QPushButton, QLineEdit, QComboBox)):
+    for control in window.findChildren((QPushButton, QLineEdit, QComboBox, SegmentedControl)):
         if not control.isVisible():
             continue
         parent = control.parentWidget()
@@ -104,13 +105,16 @@ def shrank(before, minimum, after) -> bool:
 
 
 @contextmanager
-def isolated_prefs():
+def isolated_prefs(*, screenshots=False):
     # 继承临时目录的权限，兼容限制创建私有 ACL 的 Windows 沙箱。
     folder = Path(tempfile.gettempdir()) / f"xytd-layout-{uuid4().hex}"
     folder.mkdir()
     try:
         with patch.dict(os.environ, {
-            "QT_QPA_PLATFORM": os.environ.get("QT_QPA_PLATFORM") or "offscreen",
+            # Windows 的 offscreen 插件可能缺少中文字形。截图仍由 WA_DontShowOnScreen 隔离。
+            "QT_QPA_PLATFORM": os.environ.get("QT_QPA_PLATFORM") or (
+                "windows" if screenshots and os.name == "nt" else "offscreen"
+            ),
             "XYTD_THEME_PREFS_PATH": str(folder / "dock_prefs.json"),
             "XYTD_EXPORT_STATE_PATH": str(folder / "export_dir_state.json"),
         }):
@@ -125,6 +129,15 @@ def _update(window, tool):
         window._show_feedback(message, is_error=False)
     elif tool in ("output_drl", "output_gerber"):
         window.show_result_banner(message, "")
+    elif tool.startswith("fengbian_"):
+        window.btn_refresh.click()
+        _settle(window)
+        if not window.btn_ok.isVisible() or not window.btn_ok.isEnabled():
+            raise RuntimeError("补齐图层并刷新后未恢复封边操作")
+        if tool == "fengbian_vent_pnl":
+            window.layer_rows["t"].checkbox.setChecked(True)
+        elif tool == "fengbian_complex":
+            window.layer_rows["t"].style_control.setCurrentData("vent", animate=False)
     else:
         window.status_label.setText(message)
 
@@ -180,6 +193,12 @@ def _preview_window(services, tool):
 
     service = services.create_tool_service(tool)
     factory = _default_window_factory(tool)
+    if tool.startswith("fengbian_"):
+        from xytd_cam.ui.preview import _PreviewFengbianService
+
+        # 工作台预览初始缺 l2，刷新模拟补齐，截图留存可操作态。
+        context = service.load_context()
+        return factory(_PreviewFengbianService(context.mode), context)
     options = {}
     if tool in GEOMETRY_TOOLS or tool in OPERATION_TOOLS:
         options["action"] = tool
@@ -305,7 +324,7 @@ def main(argv=None) -> int:
     try:
         themes, viewports = _options(args)
         report["token_warnings"] = token_warnings(UI)
-        with isolated_prefs():
+        with isolated_prefs(screenshots=args.dump_screenshots is not None):
             check_layout(report, themes, viewports, args.dump_screenshots, _selected_tools(args.tools))
         count = len(report["checked_windows"])
         report["proven"].append(f"完成 {count} 个窗口组合的初始和更新后几何检查")
