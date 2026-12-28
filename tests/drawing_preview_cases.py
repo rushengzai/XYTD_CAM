@@ -100,6 +100,22 @@ class _DrawingPreviewCases:
             self.assertEqual((context.job, context.step), ("JobX", "edit"))
             self.assertEqual(self.cam.params("delete_unused_sym"), [{"job": "JobX"}])
 
+    def test_runner_checks_independent_page_even_when_both_script_reads_agree(self):
+        with patch.dict(os.environ, {"JOB": "JobX", "STEP": "edit"}, clear=True):
+            self.cam.get_active_context.side_effect = None
+            self.cam.get_active_context.return_value = ("JobX", "edit")
+            for variant in ("dwg", "smt"):
+                service = MakeDwgService(self.cam, frame_variant=variant)
+                for page in (("Other", "edit"), ("JobX", "orig"), ("JobX", ""), ()):
+                    for keys in ((), (("jobx", "edit"),)):
+                        with self.subTest(variant=variant, page=page, keys=keys):
+                            with self.assertRaisesRegex(RuntimeError, "未清理符号"):
+                                service.load_context(expected_editor=page, resume_keys=keys)
+                            self.assertFalse(self.cam.calls)
+            result = service.load_context(expected_editor=("jobx", "EDIT"))
+            self.assertEqual(result.step, "edit")
+            self.assertEqual(self.cam.params("delete_unused_sym"), [{"job": "JobX"}])
+
     def test_load_context_fills_steps_and_falls_back_on_list_error(self):
         context = self.service.load_context()
         self.assertEqual(context.steps, ("edit", "set"))

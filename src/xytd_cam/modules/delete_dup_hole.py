@@ -6,7 +6,7 @@ import logging
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_types import DFM_DRILL_PARAM
-from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.ui.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
     LayerMeta,
@@ -35,6 +35,23 @@ def drill_layers(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
     )
 
 
+def require_drill_page(client: GenesisClient, job: str, step: str = "") -> str:
+    """清孔和导出均须核实当前编辑组，不能以矩阵中存在目标 Step 代替。"""
+    message = f"未确认当前编辑页，期望 {job}" + (f"/{step}" if step else "")
+    if client.communication_failed:
+        raise GenesisCommunicationError(f"{message}，通信已中断。")
+    try:
+        actual_job, actual_step = client.get_active_context(live=True)
+        actual = actual_job.strip(), actual_step.strip()
+    except (GenesisCommunicationError, EOFError) as exc:
+        raise GenesisCommunicationError(f"{message}，通信失败：{exc}") from exc
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+        raise RuntimeError(f"{message}，实际页面读取失败：{exc}") from exc
+    if not all(actual) or actual[0].casefold() != job.casefold() or (step and actual[1].casefold() != step.casefold()):
+        raise RuntimeError(f"{message}，实际 {actual[0] or '未知'}/{actual[1] or '未知'}。")
+    return actual[1]
+
+
 def _clip(text: str) -> str:
     text = (text or "").strip()
     return text if len(text) <= RAW_TEXT_LIMIT else text[:RAW_TEXT_LIMIT] + "…"
@@ -43,10 +60,12 @@ def _clip(text: str) -> str:
 class DeleteDupHoleService:
     def __init__(self, client: GenesisClient, job: Optional[str] = None,
                  step: Optional[str] = None, *, metadata=None,
-                 read_matrix: Optional[Callable[[str, str], Sequence[LayerMeta]]] = None) -> None:
+                 read_matrix: Optional[Callable[[str, str], Sequence[LayerMeta]]] = None,
+                 verify_batch: bool = False) -> None:
         self._client = client
         self._metadata = metadata
         self._read_matrix = read_matrix
+        self._verify_batch = verify_batch
         self._job = job
         self._step = step
         self.checklist_attempted = False
@@ -113,6 +132,8 @@ class DeleteDupHoleService:
         raw = ""
         failure = ""
         try:
+            if self._verify_batch and client.communication_failed:
+                raise GenesisCommunicationError(f"未确认当前编辑页为 {job}/{step}，通信已中断。")
             # 交互入口不能凭旧窗口的请求重新打开旧工单。钻带批次另有自己的跨 Step 目标。
             if self._metadata is None:
                 active_job, _ = client.get_active_context(live=True)
@@ -131,8 +152,12 @@ class DeleteDupHoleService:
                 return DeleteDupHoleResult(False, step, message=str(exc))
 
             with client.command_scope(errors):
-                client.open_step(job, step)
-                if self._metadata is None:
+                if self._verify_batch:
+                    client.open_step(job, step, require_group=True)
+                    require_drill_page(client, job, step)
+                else:
+                    client.open_step(job, step)
+                if self._metadata is None and not self._verify_batch:
                     active_job, active_step = client.get_active_context(live=True)
                     if (active_job.casefold(), active_step.casefold()) != (job.casefold(), step.casefold()):
                         raise RuntimeError(f"未确认当前编辑页为 {job}/{step}，未执行删除重孔。")
@@ -149,6 +174,8 @@ class DeleteDupHoleService:
             errors.append(f"通信中断，请核对 {step} 的单位、工作层、显示层和影响层")
         target = f"{job}/{step}：{'、'.join(layers)}"
         message = failure or f"{target} 已执行删除重孔（Duplicate）"
+        if self._verify_batch and (failure or errors):
+            message += f"\n{target} " + ("已尝试清孔。" if self.checklist_attempted else "未尝试清孔。")
         if failure and self.checklist_attempted:
             message += f"\n{target} 可能已部分处理，无法确认各层结果。请核对现场，不要重复执行。"
         if errors:
@@ -166,36 +193,62 @@ class DeleteDupHoleService:
         """按录制顺序驱动 DFM 检查表，返回 (chklist_run 状态码, 回显)。"""
         client = self._client
         com = client.checked_com
+        page_lost = False
+
+        def guard() -> None:
+            # 一次核页失败即作废本次恢复权限，即使之后又切回同名页。
+            nonlocal page_lost
+            if not self._verify_batch:
+                return
+            if page_lost:
+                raise RuntimeError(f"未确认当前编辑页为 {job}/{step}，已停止操作。")
+            page_lost = True
+            require_drill_page(client, job, step)
+            page_lost = False
+
         original = com("get_units").strip().lower()
         if original not in ("inch", "mm"):
             raise RuntimeError(f"Genesis get_units 返回的单位无法确认：{original or '空'}。")
         opened = False
         try:
             if original != "mm":
+                guard()
                 com("units", type="mm")
                 actual = com("get_units").strip().lower()
                 if actual != "mm":
                     raise RuntimeError(f"切换到 mm 后回读为 {actual or '空'}，未执行删除重孔。")
             with client.isolated_layer_scope(
                 layers, clear_selection=False, restore_state=True, strict_snapshot=True, errors=errors,
+                guard=guard if self._verify_batch else None,
             ):
+                guard()
                 com("clear_layers")
+                guard()
                 com("chklist_single", show="no", action=CHECKLIST)
                 opened = True
+                guard()
                 com("chklist_cupd", params=DFM_PARAMS, mode="regular", nact="1", chklist=CHECKLIST)
                 # 打开 Step 和配置检查表期间出现的同名层不能归本次 DFM 清理。
                 self._check_matrix(job, step, layers, expected)
+                guard()
                 self.checklist_attempted = True
                 try:
                     return client.com("chklist_run", area="global", nact="1", chklist=CHECKLIST)
                 except (OSError, RuntimeError, EOFError, ValueError) as exc:
                     raise RuntimeError(f"{step}：{'、'.join(layers)} 删除重孔结果未知，chklist_run 未确认：{exc}") from exc
         finally:
-            self._restore_units(original, errors)
-            if opened:
-                self._cleanup_command(errors, "关闭检查表", "chklist_close", mode="hide", chklist=CHECKLIST)
-            if self.checklist_attempted:
-                self._cleanup_temps(job, expected, notes, errors)
+            try:
+                guard()
+                self._restore_units(original, errors)
+                if opened:
+                    guard()
+                    self._cleanup_command(errors, "关闭检查表", "chklist_close", mode="hide", chklist=CHECKLIST)
+                if self.checklist_attempted:
+                    guard()
+                    self._cleanup_temps(job, expected, notes, errors, guard)
+            except (OSError, RuntimeError, EOFError, ValueError) as exc:
+                residue = f"，请核对临时层 {'、'.join(expected)}" if self.checklist_attempted else ""
+                errors.append(f"清孔收尾未完成：{exc}{residue}")
 
     def _restore_units(self, original: str, errors: List[str]) -> None:
         if self._client.communication_failed:
@@ -234,10 +287,12 @@ class DeleteDupHoleService:
         keys = {name.casefold() for name in expected}
         return [layer.name.strip() for layer in matrix if layer.name.strip().casefold() in keys]
 
-    def _cleanup_temps(self, job: str, expected: Sequence[str], notes: List[str], errors: List[str]) -> None:
+    def _cleanup_temps(self, job: str, expected: Sequence[str], notes: List[str], errors: List[str],
+                       guard: Callable[[], None]) -> None:
         """只清理由本次所选层派生且执行前不存在的 +++ 层。"""
         acknowledged = []
         for name in self._present_temps(job, expected, errors) or ():
+            guard()
             if self._cleanup_command(errors, f"删除临时层 {name}", "delete_layer", layer=name):
                 acknowledged.append(name)
         if not acknowledged:

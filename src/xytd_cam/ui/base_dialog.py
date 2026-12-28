@@ -9,7 +9,7 @@ from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor, QKeySequence
 from PyQt5.QtWidgets import (
     QAbstractSpinBox, QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QShortcut, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QShortcut, QVBoxLayout, QWidget,
 )
 
 from xytd_cam.core.logging_utils import resolve_log_dir
@@ -68,9 +68,11 @@ class CopyButton(QPushButton):
 class _ErrorDialog(QDialog):
     """统一报错弹窗：点「复制报错」「打开日志目录」不关窗，便于产线对照排障。"""
 
-    def __init__(self, parent: Optional[QWidget], title: str, message: str, report=None) -> None:
+    def __init__(self, parent: Optional[QWidget], title: str, message: str, report=None, *,
+                 level: str = "", action: Optional[Tuple[str, Callable[[QDialog], None]]] = None) -> None:
         super().__init__(parent)
         self.report = report
+        self._warning = level == "warn"
         self._title_text = title
         self._message_text = message
         self.setWindowTitle(title)
@@ -99,11 +101,17 @@ class _ErrorDialog(QDialog):
         msg_col.setSpacing(4)
         self._head_lbl = QLabel(title, card)
         self._head_lbl.setProperty("role", "sectionTitle")
-        msg_lbl = QLabel(message, card)
-        msg_lbl.setTextFormat(Qt.PlainText)
-        msg_lbl.setWordWrap(True)
-        msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        msg_lbl.setStyleSheet("background: transparent;")
+        if level:
+            msg_lbl = QPlainTextEdit(message, card)
+            msg_lbl.setReadOnly(True)
+            msg_lbl.setAccessibleName(title)
+            install_smooth_scroll(msg_lbl, step_px=msg_lbl.fontMetrics().height())
+        else:
+            msg_lbl = QLabel(message, card)
+            msg_lbl.setTextFormat(Qt.PlainText)
+            msg_lbl.setWordWrap(True)
+            msg_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            msg_lbl.setStyleSheet("background: transparent;")
         msg_col.addWidget(self._head_lbl)
         msg_col.addWidget(msg_lbl)
         card_row.addLayout(msg_col, 1)
@@ -124,6 +132,13 @@ class _ErrorDialog(QDialog):
         self.btn_export = QPushButton("导出诊断包", self)
         self.btn_export.setVisible(bool(report))
         self.btn_export.clicked.connect(self._on_export)
+        self.btn_action = None
+        if action:
+            self.btn_action = QPushButton(action[0], self)
+            self.btn_action.setAutoDefault(False)
+            self.btn_action.setCursor(QCursor(Qt.PointingHandCursor))
+            self.btn_action.clicked.connect(lambda: action[1](self))
+            btn_row.addWidget(self.btn_action)
         for btn in (self.btn_log, self.btn_close, self.btn_export):
             btn.setCursor(QCursor(Qt.PointingHandCursor))
         for btn in (self.btn_copy, self.btn_export, self.btn_log):
@@ -136,10 +151,14 @@ class _ErrorDialog(QDialog):
         self.btn_log.clicked.connect(self._on_open_logs)
         self.btn_close.clicked.connect(self.accept)
         self.adjustSize()
+        if level:
+            self.setMinimumWidth(max(self.minimumWidth(), self.minimumSizeHint().width()))
+            self.resize(self.maximumWidth(), max(self.height(), 340))
 
     def buttons(self) -> List[QPushButton]:
         """兼容 QMessageBox.buttons() 契约，供单测与调用方检索操作按钮。"""
-        return [self.btn_copy, *([self.btn_export] if self.report else []), self.btn_log, self.btn_close]
+        buttons = [self.btn_copy, *([self.btn_export] if self.report else []), self.btn_log, self.btn_close]
+        return [self.btn_action, *buttons] if self.btn_action else buttons
 
     def _on_export(self):
         text, _ = export_feedback(self, self.report)
@@ -159,9 +178,11 @@ class _ErrorDialog(QDialog):
             self.note.show()
 
     def _refresh_theme_styles(self) -> None:
-        self._icon_lbl.setStyleSheet(f"background-color: {COLORS.status_danger_bg}; border: none; border-radius: 16px;")
-        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, COLORS.status_danger_fg, stroke_width=1.8))
-        self._head_lbl.setStyleSheet(f"color: {COLORS.status_danger_fg}; font-weight: 700; background: transparent;")
+        bg = COLORS.status_warn_bg if self._warning else COLORS.status_danger_bg
+        fg = COLORS.status_warn_fg if self._warning else COLORS.status_danger_fg
+        self._icon_lbl.setStyleSheet(f"background-color: {bg}; border: none; border-radius: 16px;")
+        self._icon_lbl.setPixmap(render_vector_pixmap("error", 18, fg, stroke_width=1.8))
+        self._head_lbl.setStyleSheet(f"color: {fg}; font-weight: 700; background: transparent;")
 
     def _on_theme_changed(self, _theme: str) -> None:
         apply_win10_window_chrome(self)
@@ -173,14 +194,14 @@ class _ErrorDialog(QDialog):
         apply_win10_window_chrome(self)
 
 
-def build_error_dialog(parent: Optional[QWidget], title: str, message: str, report=None) -> _ErrorDialog:
+def build_error_dialog(parent: Optional[QWidget], title: str, message: str, report=None, **options) -> _ErrorDialog:
     """构建带「复制报错」与「打开日志目录」快捷按钮的统一报错弹窗（操作不关窗）。"""
-    return _ErrorDialog(parent, title, message, report)
+    return _ErrorDialog(parent, title, message, report, **options)
 
 
-def show_error_dialog(parent: Optional[QWidget], title: str, message: str) -> int:
+def show_error_dialog(parent: Optional[QWidget], title: str, message: str, **options) -> int:
     """展示统一报错弹窗，便于产线一键复制详情或定位日志目录。"""
-    return build_error_dialog(parent, title, message, dialog_report(parent, title, message)).exec_()
+    return build_error_dialog(parent, title, message, dialog_report(parent, title, message), **options).exec_()
 
 
 class BaseToolDialog(_DialogLayout, _DialogTasks, QDialog):

@@ -182,6 +182,7 @@ def run_profile_checklist(
     output_layer: str = "",
     linear_matrix: List[LayerMeta] | None = None,
     capture_output: Callable[[], None] | None = None,
+    before_backup_delete: Callable[[str], None] | None = None,
 ) -> Tuple[str, bool, str]:
     """保留三项返回。线性分离成功后将本层实测矩阵回填到批次快照副本。"""
     if action == "linear_separate" and (not output_layer or len(target_layers) != 1):
@@ -193,7 +194,8 @@ def run_profile_checklist(
         layer = target_layers[0]
         if not output_layer.startswith(layer) or output_layer == layer:
             return "", False, f"线性铜皮输出层 {output_layer} 与原层 {layer} 不匹配。"
-        reserved = (*linear_output_names(layer, output_layer.removeprefix(layer)), *plus_layers)
+        expected_output, output_alias = linear_output_names(layer, output_layer.removeprefix(layer))
+        reserved = (expected_output, output_alias, *plus_layers)
     opened = False
     attempted = False
     raw_echo = ""
@@ -236,7 +238,8 @@ def run_profile_checklist(
             detail = str(exc).strip() or type(exc).__name__
             failure = "；".join(filter(None, (failure, f"无法核对{label}归属 {'、'.join(plus_layers)}：{detail}")))
             return
-        cleanup_layers(client, job, owned, notes, errors, label=label, step=step, snapshot=after_run)
+        cleanup_layers(client, job, owned, notes, errors, label=label, step=step, snapshot=after_run,
+                       before_delete=before_backup_delete)
         if action == "linear_separate" and owned and not errors:
             cleaned, = owned
 
@@ -272,6 +275,17 @@ def run_profile_checklist(
                 if not client.communication_failed:
                     after_run = client.list_layers(job, strict_metadata=True, fresh=True)
             raw_echo = clip_text(answer)
+            if status == "0" and action == "linear_separate" and after_run is not None:
+                # 后缀前额外插入下划线的层仅作占用保护，不能按名称推断检查表的转换结果。
+                if any(row.name.casefold() == output_alias.casefold() for row in after_run):
+                    capture_failed = True
+                    prior = {row.name.casefold() for row in matrix}
+                    added = "、".join(f"{row.name}（{row.context}/{row.layer_type}）" for row in after_run
+                                     if row.name.casefold() not in prior)
+                    raise RuntimeError(
+                        f"线性分离预期输出层 {output_layer}（board/signal 或 board/mixed），实际新增 {added}。"
+                        "已保留现场并停止处理，请核对图层归属、DFM 报告、线宽及孔洞。"
+                    )
             if (status == "0" and capture_output is not None and after_run is not None
                     and output_layer in copper_layer_names(after_run)):
                 # 关表前锁定输出内容。无法复核时仅关表，保留备份及异常现场。

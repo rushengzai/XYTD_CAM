@@ -222,7 +222,7 @@ BRAND_SHORT = "鑫盈通达 CAM"
 APP_TITLE_DOCK = "鑫盈通达 CAM 工作台"
 APP_TITLE_MAKEDWG = "生成单体图"
 APP_TITLE_MAKEDWG_SMT = "生成贴片图"
-APP_VERSION = "V3.34"
+APP_VERSION = "V3.57"
 RECORDER_VERSION = "V1.9"
 MODULE_VERSIONS = {
     "prepare_origin": "V1.1",
@@ -230,20 +230,20 @@ MODULE_VERSIONS = {
     "tidy_outline": "V1.1",
     "build_profile": "V1.1",
     "construct_pads": "V1.1",
-    "select_pad": "V1.0",
+    "select_pad": "V1.11",
     "analyze_width_spacing": "V1.6",
-    "delete_plus_layers": "V1.1",
+    "delete_plus_layers": "V1.21",
     "copy_edit": "V1.1",
-    "makedwg": "V1.34",
-    "makedwg_smt": "V1.6",
+    "makedwg": "V1.36",
+    "makedwg_smt": "V1.62",
     "output_tgz": "V1.9",
     "output_dxf": "V1.18",
     "output_gerber": "V2.43",
-    "output_drl": "V1.22",
+    "output_drl": "V1.29",
     "fengbian_pnl": "V1.3",
     "fengbian_set": "V1.3",
-    "align_frame": "V1.17",
-    "add_mark_smt": "V1.11",
+    "align_frame": "V1.19",
+    "add_mark_smt": "V1.13",
     "stretch_edge": "V1.8",
     "endhole": "V1.11",
     "gold_area": "V1.15",
@@ -251,7 +251,7 @@ MODULE_VERSIONS = {
     "delete_dup_hole": "V1.8",
     "drill_resize": "V1.6",
     "line_check": "V1.24",
-    "linear_separate": "V1.1",
+    "linear_separate": "V1.11",
     "surface_separate": "V1.1",
     "copper_to_mesh": "V1.43",
     "mesh_to_copper": "V1.43",

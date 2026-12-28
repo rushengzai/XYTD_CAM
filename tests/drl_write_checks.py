@@ -207,6 +207,7 @@ class _DrlWriteChecks:
 
     def _fail_second_step(self, command, *, disconnect=False):
         transport = FakeTransport(self.genesis.layers)
+        transport.opened = ("JobX", "pnl")
         client = GenesisClient(transport)
         send, recv = transport.send_line, transport.recv_line
         runs = []

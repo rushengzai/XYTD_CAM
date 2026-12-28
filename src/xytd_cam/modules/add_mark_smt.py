@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from math import isfinite
-from typing import Iterator, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
@@ -141,14 +141,16 @@ class AddMarkSmtService:
 
     def _write_layer(
         self, target: MarkSmtLayerTarget, corners: Tuple[MarkSmtCorner, ...], labels: Tuple[_Label, ...],
-        cleanup_errors: List[str],
+        cleanup_errors: List[str], guard: Callable[[], None],
     ) -> Iterator[None]:
         com = self._client.checked_com
+        guard()
         com("clear_layers")
         with self._client.isolated_layer_scope(
             target.layer_name, work_layer=target.layer_name, clear_selection=False, restore_state=False,
             errors=cleanup_errors,
         ):
+            guard()
             com("cur_atr_reset")
 
             for symbol, points in (
@@ -158,19 +160,22 @@ class AddMarkSmtService:
                 if not symbol:
                     continue
                 for x, y in points:
+                    guard()
                     com("add_pad", attributes="no", x=_coord(x), y=_coord(y), symbol=symbol, polarity="positive",
                         angle=0, mirror="no", nx=1, ny=1, dx=0, dy=0, xscale=1, yscale=1)
                     yield
             if target.add_labels:
                 for label in labels:
+                    guard()
                     com("add_text", attributes="no", type="string", x=_coord(label.x), y=_coord(label.y),
                         text=label.text, x_size=_coord(label.x_size), y_size=_coord(label.y_size),
                         w_factor=_coord(label.w_factor), polarity="positive", angle=label.angle,
                         mirror="no", fontname="simple", ver=1)
                     yield
 
-    def _cleanup(self, errors: List[str]) -> None:
+    def _cleanup(self, errors: List[str], guard: Callable[[], None]) -> None:
         try:
+            guard()
             self._client.checked_com("cur_atr_reset")
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("MARK/SMT 收尾命令 cur_atr_reset 失败")
@@ -202,22 +207,42 @@ class AddMarkSmtService:
         written_counts = {}
         layer_name = ""
         failure = ""
+        target_page = job.casefold(), step.casefold()
+        page_lost = False
+
+        def guard() -> None:
+            # 编辑命令跟随当前组。首次失去原页后，即使又切回同名页也不能继续写入或恢复。
+            nonlocal page_lost
+            if page_lost:
+                raise RuntimeError("无法确认原编辑页，已停止操作。")
+            page_lost = True
+            active_job, active_step = client.get_active_context(live=True)
+            if (active_job.casefold(), active_step.casefold()) != target_page:
+                raise RuntimeError(f"当前编辑页与目标 {job}/{step} 不符，请核对现场后刷新。")
+            page_lost = False
+
         try:
+            # 允许从同一料号的其他 Step 打开指定目标，不能重新打开已离开的料号。
+            active_job, _ = client.get_active_context(live=True)
+            if active_job.casefold() != target_page[0]:
+                raise RuntimeError("活动料号已切换，未打开目标 Step，请刷新后重试。")
             client.open_step(job, step)
             if resolve_targets(client.list_layers(job, strict_types=True)) != context.targets:
                 return AddMarkSmtResult(False, message="打开 Step 后目标图层发生变化，未写入。请刷新后重新确认。")
-            with client.working_units("mm", cleanup_errors), client.preserve_editor_state(
-                cleanup_errors, strict_snapshot=True,
+            with client.working_units("mm", cleanup_errors, guard=guard), client.preserve_editor_state(
+                cleanup_errors, strict_snapshot=True, guard=guard,
             ):
                 try:
                     for target in context.targets:
                         if not target.exists:
                             continue
                         layer_name = target.layer_name
-                        for _ in self._write_layer(target, corners, labels, cleanup_errors):
+                        for _ in self._write_layer(target, corners, labels, cleanup_errors, guard):
                             written_counts[layer_name] = written_counts.get(layer_name, 0) + 1
+                        if cleanup_errors:
+                            raise RuntimeError("当前层收尾未确认，已停止后续写入。")
                 finally:
-                    self._cleanup(cleanup_errors)
+                    self._cleanup(cleanup_errors, guard)
                 layer_name = ""
         except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("添加 MARK/SMT 失败")

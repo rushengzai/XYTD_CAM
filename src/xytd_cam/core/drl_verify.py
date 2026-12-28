@@ -6,9 +6,13 @@ import logging
 import re
 from collections import Counter
 from decimal import Decimal
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import Callable, Optional
 
+from .drl_findings import (
+    DrillFinding, DrillReport, RequiredCenters, _operation_differences, feature_context, operation_findings,
+    record_equivalences, tail_findings,
+)
 from .drl_parser import DrlFile
 from .drl_registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
@@ -16,104 +20,17 @@ from .drl_registration import (
     _parse_scaled12, _um,
 )
 from .drl_text import expand_lt_text
-from .drl_types import NC_REPORT_SHAPES, NC_REPORT_TYPES, TOOL_TYPE2_VALUES, TOOL_TYPES
+from .drl_verify_tools import (
+    _ALLOWED_NC_SHAPES, _ALLOWED_NC_TYPES, _ALLOWED_TOOL_TYPES, _ALLOWED_TOOL_TYPE2,
+    HoleTools, _field_value, _slot_conversion, _source_rows, _tool_map, check_source_types,
+)
 
 logger = logging.getLogger(__name__)
 
-_COLUMNS = ("TOOL", "SIZE", "HITS", "SHAPE", "STEP", "TYPE")
-_LT_HOLE_ROUNDING_UM = Decimal("0.01")
-_ALLOWED_NC_SHAPES = NC_REPORT_SHAPES
-_ALLOWED_NC_TYPES = NC_REPORT_TYPES
-_ALLOWED_TOOL_TYPES = TOOL_TYPES
-_ALLOWED_TOOL_TYPE2 = TOOL_TYPE2_VALUES
-_WORD = re.compile(r"""(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_./+:-]+))(?=\s|$)""")
-_TABLE_ROW_RES = {
-    "ncrep": re.compile(r"\s*set\s+ncrep([A-Z_]+)\s*=\s*\((.*)\)\s*"),
-    "gTOOL": re.compile(r"\s*set\s+gTOOL([a-z0-9_]+)\s*=\s*\((.*)\)\s*"),
-}
-_SAFE_FIELD_RE = re.compile(r"[#A-Za-z0-9_.+ -]{0,64}")
-_NC_TOOL_NO_RE = re.compile(r"[0-9]{1,9}")
-_NC_HITS_RE = re.compile(r"[0-9]{1,10}")
 _OVAL_RE = re.compile(r"oval([0-9.]+)x([0-9.]+)")
 _ROUND_SYMBOL_RE = re.compile(r"r[0-9.]+")
 _ATTR_SEP_RE = re.compile(r"[,;\s]+")
-_SOURCE_HITS_RE = re.compile(r"[1-9][0-9]{0,9}")
-_GTOOL_TYPE2_RE = re.compile(r"^\s*set\s+gTOOLtype2\s*=", re.MULTILINE)
 _TEXT_FEATURE = re.compile(r"^[ \t]*#?T[ \t]", re.MULTILINE)
-
-
-def _table_rows(text: str, prefix="ncrep", fields=_COLUMNS):
-    """报告为 C Shell 字面数组。拒绝重复字段、缺列和不等长的报告。"""
-    columns, label = {}, ("NC 刀表" if prefix == "ncrep" else "TOOL 刀表")
-    row_re = _TABLE_ROW_RES.get(prefix) or re.compile(
-        r"\s*set\s+" + prefix + (r"([A-Z_]+)" if prefix == "ncrep" else r"([a-z0-9_]+)") + r"\s*=\s*\((.*)\)\s*"
-    )
-    for line in text.replace("\\\r\n", " ").replace("\\\n", " ").splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        match = row_re.fullmatch(line)
-        if not match or match[1] in columns:
-            raise ValueError(f"{label}格式无效或字段重复。")
-        name, body = match.groups()
-        values, pos = [], 0
-        for word in _WORD.finditer(body):
-            if body[pos:word.start()].strip():
-                raise ValueError(f"{label} {name} 字段无效。")
-            values.append(next(value for value in word.groups() if value is not None))
-            pos = word.end()
-        if body[pos:].strip():
-            raise ValueError(f"{label} {name} 字段不完整。")
-        columns[name] = values
-    count = len(columns.get(fields[0], ()))
-    if prefix == "gTOOL" and not columns.get("type"):
-        raise ValueError("TOOL 刀表为空或缺少 gTOOLtype。")
-    if not count or not set(fields).issubset(columns) or any(len(c) != count for c in columns.values()):
-        raise ValueError(f"{label}为空、缺列或行数不符。")
-    return zip(*(columns[name] for name in fields))
-
-
-def _field_value(value: str) -> str:
-    """故障摘要只回显短协议值，不带出路径、属性或任意引号内容。"""
-    return repr(value) if _SAFE_FIELD_RE.fullmatch(value) else "[已隐藏]"
-
-
-def _tool_map(table: str, drl: DrlFile, allow_text: bool):
-    """NC 报告分列文字与普通孔，钻带成品按同一刀号合并核对圆孔次数。"""
-    tools, diameters, groups, counts, text_hits = {}, {}, set(), Counter(), 0
-    for number, size, hits, shape, step, plating in _table_rows(table):
-        if not _NC_TOOL_NO_RE.fullmatch(number) or not int(number):
-            raise ValueError(f"NC 刀表刀号（ncrepTOOL）无效：{_field_value(number)}。")
-        if not _NC_HITS_RE.fullmatch(hits) or not int(hits):
-            raise ValueError(f"NC 刀表加工数（ncrepHITS）无效：{_field_value(hits)}。")
-        if shape not in _ALLOWED_NC_SHAPES:
-            raise ValueError(f"NC 刀表孔型（ncrepSHAPE）暂不支持：{_field_value(shape)}。")
-        if step != ".overlay":
-            raise ValueError(f"NC 刀表 Step（ncrepSTEP）异常：{_field_value(step)}，预期 '.overlay'。")
-        if plating not in _ALLOWED_NC_TYPES:
-            raise ValueError(f"NC 刀表镀别（ncrepTYPE）暂不支持：{_field_value(plating)}。")
-        tool = f"T{int(number):02d}"
-        raw = _decimal(size, "NC 刀径")
-        if raw <= 0 or raw % 1 == Decimal("0.5"):
-            raise ValueError(f"{tool} 刀径非正或处于未确认的半微米舍入边界。")
-        slot = shape == "slot"
-        if shape == "text":
-            if not allow_text or text_hits or raw != 400 or plating != "Nplate":
-                raise ValueError("NC 文字刀组未核实。")
-            text_hits = int(hits)
-        if tools.setdefault((raw, shape), tool) != tool:
-            raise ValueError(f"同径分刀缺少唯一图元归属，无法区分 {raw} µm 的多把刀。")
-        if (raw, shape, plating) in groups:
-            raise ValueError(f"{tool} NC 刀表原组重复，无法确认加工次数。")
-        groups.add((raw, shape, plating))
-        if diameters.setdefault(tool, raw) != raw:
-            raise ValueError(f"NC 刀表 {tool} 对应多个刀径。")
-        counts[tool, slot] += int(hits)
-    if {t.number: t.diameter_um for t in drl.tools} != {tool: _um(d) for tool, d in diameters.items()}:
-        raise ValueError("NC 刀号或刀径与钻带声明不符。")
-    actual = Counter([(s.tool.number, op.end is not None) for s in drl.sections for op in s.operations])
-    if counts != actual:
-        raise ValueError("NC 刀表与钻带逐刀圆孔、槽孔加工数不符。")
-    return tools, text_hits
 
 
 def _log_feature(layer, number, mm, inch, reason):
@@ -242,41 +159,6 @@ def _feature(line: str, registration: DrillRegistration, inch: Optional[str], re
     return raw, start, end, tail, False
 
 
-def _check_tool_type(number: int, plating: str) -> None:
-    if plating not in _ALLOWED_TOOL_TYPES:
-        raise ValueError(f"TOOL 第 {number} 行，钻孔类型（gTOOLtype）暂不支持：{_field_value(plating)}。")
-
-
-def _check_tool_type2(number: int, kind: str) -> None:
-    if kind and kind not in _ALLOWED_TOOL_TYPE2:
-        raise ValueError(f"TOOL 第 {number} 行，钻孔子类型（gTOOLtype2）暂不支持：{_field_value(kind)}。")
-
-
-def _source_rows(text: str):
-    fields = ("drill_size", "shape", "type", "type2", "count", "min_tol", "max_tol")
-    for number, row in enumerate(_table_rows(text, "gTOOL", fields), 1):
-        size, shape, plating, kind, hits, lo, hi = row
-        _check_tool_type(number, plating)
-        _check_tool_type2(number, kind)
-        if not _SOURCE_HITS_RE.fullmatch(hits):
-            raise ValueError("展平 TOOL 加工数无效。")
-        yield (_decimal(size, "TOOL 钻径"), shape,
-               plating, kind, int(hits), _decimal(lo, "下公差"), _decimal(hi, "上公差"))
-
-
-def _slot_conversion(source: str, table: str) -> int:
-    """仅限实导证实的 r51.18 槽。禁止按最近刀径猜分刀或补偿。"""
-    size = Decimal("1299.97")
-    origin = [row for row in _source_rows(source) if row[1] == "slot" and row[0] in (size, 1300)]
-    assigned = [row for row in _table_rows(table) if row[3] == "slot" and Decimal(row[1]) == 1300]
-    if len(origin) == len(assigned) == 1:
-        _, _, hits, _, _, plating = assigned[0]
-        if (plating == "Plate"
-                and origin[0] == (size, "slot", "plated", "standard", int(hits), 0, 0)):
-            return int(hits)
-    raise ValueError("1299.97 µm 直槽缺少唯一同批 TOOL、NC 刀径和加工数依据。")
-
-
 def has_drill_text(features: str) -> bool:
     return bool(_TEXT_FEATURE.search(features))
 
@@ -306,70 +188,165 @@ def _text_points(mm: str, inch: str, job: str, layer: str, font: bytes, reg: Dri
         yield reg.lt_point(_um(x * _PER_INCH), _um(y * _PER_INCH))
 
 
-def preflight_drill_features(layer: str, features: str, source_tools: str, *, allow_lt_features: bool) -> None:
-    """清孔前只查展开结构。坐标、加工次数和配刀仍以清孔后同批证据为准。"""
+def preflight_drill_features(layer: str, features: str, source_tools: str, *, allow_lt_features: bool,
+                             findings: list[DrillFinding] | None = None) -> None:
+    """清孔前检查图元结构、坐标格式及刀表类型。清孔后再核定实际数量和分刀。"""
+    report = DrillReport(findings)
+    _check_feature_rows(layer, features, allow_lt_features, report)
+    check_source_types(source_tools, report)
+    report.finish()
+
+
+def _check_feature_rows(layer, features, allow_lt_features, report):
     found = seen_text = False
-    for number, line in enumerate(_lines(features, layer), 2):
+    try:
+        records = _lines(features, layer)
+    except ValueError as exc:
+        report.reject(str(exc), f"{exc}请核对源图层与 FEATURES 表头。")
+    else:
+        for number, line in enumerate(records, 2):
+            if not line.strip():
+                continue
+            found = True
+            try:
+                if _TEXT_FEATURE.match(line):
+                    if not allow_lt_features or seen_text:
+                        raise ValueError("仅 LT 支持单条钻孔文字。")
+                    coords = _text_origin(line)
+                    seen_text = True
+                else:
+                    body, _, attrs = line.partition(";")
+                    parts, slot, *_ = _feature_structure(body, attrs, allow_lt_features)
+                    coords = parts[1:5 if slot else 3]
+                for value in coords:
+                    if _parse_scaled12(value) is None:
+                        _decimal(value, "图元坐标")
+            except ValueError as exc:
+                _review_feature(report, number, line, exc)
+        if not found:
+            report.reject("FEATURES 无加工记录。", "FEATURES 无加工记录。请核对源图层及展开范围。")
+
+
+def _review_feature(report, number, line, exc):
+    reason = f"FEATURES 第 {number} 行，{exc}"
+    context = feature_context(_split_feature_body((line or "").partition(";")[0])[0])
+    tip = "" if "请" in reason else "请核对原图元、单位和对应刀表。"
+    report.reject(reason, f"{reason}{context}{tip}")
+
+
+def _check_minimum_hits(report, drl, layer, features, inch_features, registration, *, check_units=False):
+    """配刀或部分行存疑时，核对可独立解析的数量下限及双单位圆孔中心。绝不重发补查。"""
+    try:
+        mm = _lines(features, layer)
+        if inch_features is None:
+            rows = ((line, None) for line in mm)
+        else:
+            rows = zip_longest(mm, _lines(inch_features, layer))
+    except ValueError as exc:
+        if check_units:
+            report.reject(str(exc), f"{exc}请核对双单位 FEATURES 表头。")
+        return
+    minimum = Counter()
+    examples = {}
+    centers = RequiredCenters()
+    for number, (line, inch) in enumerate(rows, 2):
+        if line is None or (inch_features is not None and (
+                inch is None or bool(line.strip()) != bool(inch.strip()))):
+            if check_units:
+                _review_feature(report, number, line, "双单位图元数量或顺序不一致。")
+            continue
         if not line.strip():
             continue
-        found = True
         try:
             if _TEXT_FEATURE.match(line):
-                if not allow_lt_features or seen_text:
-                    raise ValueError("仅 LT 支持单条钻孔文字。")
-                _text_origin(line)
-                seen_text = True
-            else:
-                body, _, attrs = line.partition(";")
-                _feature_structure(body, attrs, allow_lt_features)
-        except ValueError as exc:
-            raise ValueError(f"FEATURES 第 {number} 行，{exc}") from exc
-    if not found:
-        raise ValueError("FEATURES 无加工记录。")
-    # 清孔会改变数量，预检只要求源刀表提供钻孔类型；若含 gTOOLtype2 一并核对。
-    has_type2 = bool(_GTOOL_TYPE2_RE.search(source_tools))
-    fields = ("type", "type2") if has_type2 else ("type",)
-    for number, row in enumerate(_table_rows(source_tools, "gTOOL", fields), 1):
-        _check_tool_type(number, row[0])
-        if has_type2:
-            _check_tool_type2(number, row[1])
-
-
-def _operation_differences(expected, ovals, actual):
-    """先逐条扣除有向直槽和普通孔。只有剩余的 G85 可以匹配未指定起钻端的 oval。"""
-    missing, extra = expected - actual, actual - expected
-    if ovals:
-        remaining = ovals.copy()
-        for key in list(extra):
-            tool, start, end = key
-            if end is None:
+                if check_units and inch is not None:
+                    for a, b in zip(_text_origin(line), _text_origin(inch, inch=True)):
+                        _axis_ticks(a, b)
                 continue
-            pair = (tool, min(start, end), max(start, end))
-            used = min(extra[key], remaining[pair])
-            if used:
-                remaining[pair] -= used
-                extra[key] -= used
-                if not extra[key]:
-                    del extra[key]
-        missing += remaining
-    return missing, extra
+            _, start, end, _, _ = _feature(line, registration, inch)
+        except ValueError as exc:
+            if check_units:
+                # 结构错误已由毫米预检记录，只补充可独立判断的配对和坐标异常。
+                body, _, attrs = line.partition(";")
+                try:
+                    if _TEXT_FEATURE.match(line):
+                        _text_origin(line)
+                    else:
+                        _feature_structure(body, attrs, True)
+                except ValueError:
+                    continue
+                _review_feature(report, number, line, exc)
+            continue
+        slot = end is not None
+        minimum[slot] += 1
+        examples.setdefault(slot, (number, line))
+        if not slot and inch is not None:
+            centers.add(start, number, line)
+    located = centers.report_missing(report, drl)
+    actual = Counter(op.end is not None for s in drl.sections for op in s.operations)
+    for slot, count in minimum.items():
+        if count <= actual[slot] + (0 if slot else located):
+            continue
+        shape = "槽孔" if slot else "圆孔"
+        detail = f"至少缺{shape} {count - actual[slot]} 次，源层已确认 {count} 次，DRL 共 {actual[slot]} 次。"
+        if not actual[slot]:
+            number, line = examples[slot]
+            detail += f"FEATURES 第 {number} 行，" + feature_context(_split_feature_body(line.partition(";")[0])[0])
+        else:
+            detail += "具体缺项尚不能定位。"
+        report.reject(detail + "请核对展开结果、加工数和配刀。", confirmed=True)
 
 
 def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration: DrillRegistration, *,
                inch_features: Optional[str] = None, source_tools: str = "", job: str = "", font: bytes = b"",
-               read_repeat: Optional[Callable[[], DrillRepeat]] = None) -> None:
+               numbered_tools: tuple[str, str] | None = None,
+               read_repeat: Optional[Callable[[], DrillRepeat]] = None,
+               findings: list[DrillFinding] | None = None) -> None:
+    """有明细接收方时继续汇总能独立判定的差异。证据不足和加工错误均不放行。"""
+    report = DrillReport(findings)
     paired = inch_features is not None
-    tools, text_hits = _tool_map(table, drl, paired)
-    hole_tools_per_um = Counter(_um(size) for size, shape in tools if shape == "hole")
-    mm_lines = list(_lines(features, layer))
-    in_lines = list(_lines(inch_features, layer)) if paired else None
+
+    def reject_batch():
+        # 显式提供的 TOOL 也要核实类型。优先保留原有 NC、图元及特殊换刀的首错。
+        if source_tools:
+            check_source_types(source_tools, report)
+        report.finish()
+
+    tools, text_hits, diameters, complete = _tool_map(table, drl, paired, report)
+    if not complete:
+        # 配刀依据不全时，仍可独立检查源图元，但不能拿局部刀表计算差集。
+        _check_feature_rows(layer, features, paired, report)
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration, check_units=paired)
+        reject_batch()
+    # 单独的声明取整疑点不影响已明确的刀号、次数和几何差集检查。
+    header_reviews = report.counts["review"]
+    holes = HoleTools(tools, source_tools, table, numbered_tools, (features, inch_features))
+    try:
+        mm_lines = list(_lines(features, layer))
+        in_lines = list(_lines(inch_features, layer)) if paired else None
+    except ValueError as exc:
+        report.reject(str(exc), f"{exc}请核对展平层与双单位 FEATURES 表头。")
+        reject_batch()
+    uncertain = False
     ascii_ok = paired and features.isascii() and inch_features.isascii()
     rows = (zip(mm_lines, in_lines) if paired and len(mm_lines) == len(in_lines)
             else zip_longest(mm_lines, in_lines or ()))
     expected_map, ovals, tails, source_lines, tail_lines = {}, Counter(), Counter(), {}, {}
     resolved, slot_hits, converted, text_count = None, None, 0, 0
-    hole_cache, source_hole_sizes = {}, {}
+    hole_cache = {}
+
+    def resolve():
+        # 一次请求只补查一遍。无回执或不完整时，后续行不能重发。
+        nonlocal resolved
+        if resolved is None:
+            resolved = {}
+            if not report.first:
+                resolved = read_repeat().resolve(layer, features, inch_features)
+        return resolved
+
     paired_xy, hc_get, exp_get = registration._paired_xy, hole_cache.get, expected_map.get
+    axes = ([{}, {}] if paired and type(registration) is DrillRegistration
+            and not registration.angle and not registration.mirror else None)
     for number, (line, inch) in enumerate(rows, 2):
         try:
             if paired and line and inch:
@@ -391,13 +368,15 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                             tool = hc_get(sig)
                             if tool is not None:
                                 try:
-                                    start = paired_xy(parts[1], parts[2], imp[1], imp[2], ascii_ok)
+                                    if axes:
+                                        start = registration._repeated_xy(
+                                            parts[1], parts[2], imp[1], imp[2], ascii_ok, axes, number)
+                                    else:
+                                        start = paired_xy(parts[1], parts[2], imp[1], imp[2], ascii_ok)
                                 except AmbiguousPosition:
                                     if read_repeat is None:
                                         raise
-                                    if resolved is None:
-                                        resolved = read_repeat().resolve(layer, features, inch_features)
-                                    if number not in resolved:
+                                    if number not in resolve():
                                         raise
                                     start = registration.lt_point(*resolved[number])
                                 key = (tool, start, None)
@@ -421,38 +400,33 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
             except AmbiguousPosition:
                 if read_repeat is None or not paired:
                     raise
-                if resolved is None:
-                    resolved = read_repeat().resolve(layer, features, inch_features)
-                if number not in resolved:
+                if number not in resolve():
                     raise
                 raw, start, end, tail, oval = _feature(line, registration, inch, resolved[number])
             shape = "slot" if end is not None else "hole"
-            tool = tools.get((raw, shape))
-            if paired and shape == "hole":
-                # LT 仅允许原径到唯一整微米圆刀的微小取整，禁止不同图元原径合刀。
-                if not tool:
-                    nominal = _um(raw)
-                    if abs(raw - nominal) <= _LT_HOLE_ROUNDING_UM and hole_tools_per_um[nominal] == 1:
-                        tool = tools.get((nominal, shape))
-                if tool and source_hole_sizes.setdefault(tool, raw) != raw:
-                    raise ValueError(f"{tool} 对应多个圆孔图元刀径（{source_hole_sizes[tool]}、{raw} µm），无法确认取整归属。")
+            if paired and end is not None:
+                holes.observe_slot(raw, line, oval)
+            tool = holes.match(raw, line, inch) if paired and shape == "hole" else tools.get((raw, shape))
             if not tool and paired and not oval and end is not None and raw == Decimal("1299.97"):
-                if ".drill=non_plated" in line.casefold():
-                    raise ValueError("直槽镀别与已核实的换算条件冲突。")
+                if line.partition(";")[2] not in ("", ".drill=plated"):
+                    raise ValueError("1299.97 µm 直槽镀别或属性与已核实的换算条件冲突。")
                 if slot_hits is None:
                     slot_hits = _slot_conversion(source_tools, table)
                 tool = tools.get((1300, shape))
                 converted += 1
             if not tool:
-                raise ValueError(f"{raw} µm 无对应的 NC 刀径与孔型。")
-            if paired and not oval and end is None:
+                raise ValueError(holes.unmatched(raw, shape))
+            if paired and not oval and end is None and tool not in holes.required:
                 p_mm, p_in = line.partition(";")[0].split(), inch.partition(";")[0].split()
                 if p_mm and p_mm[0] in ("#P", "P") and len(p_mm) in (6, 8) and len(p_in) == len(p_mm):
                     hole_cache[(p_mm[3], p_in[3], p_mm[5], p_mm[6], p_mm[7]) if len(p_mm) == 8
                                else (p_mm[3], p_in[3], p_mm[5])] = tool
         except ValueError as exc:
-            _log_feature(layer, number, line, inch, exc)
-            raise ValueError(f"FEATURES 第 {number} 行，{exc}") from exc
+            if report.counts["review"] < 50:
+                _log_feature(layer, number, line, inch, exc)
+            _review_feature(report, number, line, exc)
+            uncertain = True
+            continue
         if oval:
             key = (tool, min(start, end), max(start, end))
             ovals[key] += 1
@@ -462,14 +436,30 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
         source_lines[key], expected_map[key] = number, exp_get(key, 0) + 1
         if tail:
             tails[key], tail_lines[key] = tails[key] + 1, number
+    if uncertain:
+        # 不能依据残缺的图元集合推断多孔或具体漏孔位置。
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration)
+        reject_batch()
+    holes.check_counts(report)
     if slot_hits is not None and slot_hits != converted:
-        raise ValueError("直槽图元与展平 TOOL 的加工数不符。")
+        report.reject("直槽图元与展平 TOOL 的加工数不符。",
+                      f"直槽图元 {converted} 次，展平 TOOL {slot_hits} 次，请核对 1299.97 µm 换刀依据。")
     if text_count != text_hits:
-        raise ValueError("文字点阵与 NC 文字加工数不符。")
+        report.reject("文字点阵与 NC 文字加工数不符。",
+                      f"文字点阵 {text_count} 次，NC 文字 {text_hits} 次，请核对文字刀组和点阵。")
     if text_count:
-        rows = [r for r in _source_rows(source_tools) if r[0] == 400 and r[1:3] == ("hole", "non_plated")]
-        if len(rows) != 1 or rows[0][3] != "standard" or rows[0][4:] != (text_count, 0, 0):
-            raise ValueError("文字点阵与展平 TOOL 的刀径、镀别、子类型或加工数不符。")
+        try:
+            rows = [r for r in _source_rows(source_tools) if r[0] == 400 and r[1:3] == ("hole", "non_plated")]
+            if len(rows) != 1 or rows[0][3] != "standard" or rows[0][4:] != (text_count, 0, 0):
+                raise ValueError("文字点阵与展平 TOOL 的刀径、镀别、子类型或加工数不符。")
+        except ValueError as exc:
+            report.reject(str(exc), f"{exc}请核对文字对应的 400 µm 非镀刀。")
+    if report.counts["review"] > header_reviews:
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration)
+        reject_batch()
+    if findings is not None and not expected_map and not ovals:
+        report.reject("FEATURES 无加工记录，无法确认该层加工内容。请核对展平层和图元回显是否完整。")
+        reject_batch()
     actual = Counter([(s.tool.number, op.start, op.end) for s in drl.sections for op in s.operations])
     missing, extra = ((Counter(), Counter()) if not ovals and expected_map == actual
                       else _operation_differences(Counter(expected_map), ovals, actual))
@@ -481,20 +471,26 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                      [op.line for s in drl.sections for op in s.operations
                       if (s.tool.number, op.start, op.end) in extra])
         if missing:
-            metric_lines = features.splitlines()
-            inch_lines = inch_features.splitlines() if paired else None
-            for key in list(missing)[:50]:
+            for key in islice(missing, 50):
                 line_number = source_lines[key]
-                _log_feature(layer, line_number, metric_lines[line_number - 1],
-                             inch_lines[line_number - 1] if paired else None, f"钻带缺项 {key}")
+                _log_feature(layer, line_number, mm_lines[line_number - 2],
+                             in_lines[line_number - 2] if paired else None, f"钻带缺项 {key}")
         other = next(iter(extra), None)
         detail = f"多项示例 {other[0]} {other[1:]} µm。" if other else ""
-        raise ValueError(f"{sample[0]} 孔位、槽方向、端点或加工次数不符，缺 {sum(missing.values())} 条，"
-                         f"多 {sum(extra.values())} 条。请核对 {sample[1:]} µm。{detail if missing else ''}")
+        reason = (f"{sample[0]} 孔位、槽方向、端点或加工次数不符，缺 {sum(missing.values())} 条，"
+                  f"多 {sum(extra.values())} 条。请核对 {sample[1:]} µm。{detail if missing else ''}")
+        operation_findings(report, reason, drl, missing, extra, source_lines, diameters)
     if tails:
         ends = Counter([(s.tool.number, s.operations[-1].start, s.operations[-1].end) for s in drl.sections])
-        if tails - ends:
-            number = tail_lines[next(iter(tails - ends))]
-            _log_feature(layer, number, features.splitlines()[number - 1],
-                         inch_features.splitlines()[number - 1] if paired else None, "尾孔位置不符")
-            raise ValueError("标记尾孔未按刀号、孔位和次数出现在刀段末尾。")
+        wrong_tails = tails - ends
+        if wrong_tails:
+            number = tail_lines[next(iter(wrong_tails))]
+            _log_feature(layer, number, mm_lines[number - 2],
+                         in_lines[number - 2] if paired else None, "尾孔位置不符")
+            reason = "标记尾孔未按刀号、孔位和次数出现在刀段末尾。"
+            tail_findings(report, reason, drl, wrong_tails, tail_lines, diameters)
+    if source_tools:
+        check_source_types(source_tools, report)
+    if findings is not None and not report.first:
+        record_equivalences(report, diameters, holes, ovals, converted, tools.get((1300, "slot")), resolved)
+    report.finish()

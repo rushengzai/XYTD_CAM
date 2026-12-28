@@ -410,9 +410,54 @@ def _redacted(report):
     return clean(report)
 
 
+def _drl_export_summary(report):
+    """分级回执含本地复核明细。导出只重建类别与建议，不解析或替换各类坐标写法。"""
+    message = report.get("message", "")
+    grades = ("【确认异常】", "【待人工复核】")
+    if not message.startswith(grades) or not (
+        report.get("tool") == "导出钻带" or any(c.get("tool") == "output_drl" for c in report.get("calls", []))
+    ):
+        return report
+    from .drl_review_store import review_id
+
+    grade = next(label for label in grades if message.startswith(label))
+    issues = ("预检", "注册", "定位基准", "涨缩", "双单位", "极性", "图元", "孔位", "槽方向", "端点",
+              "加工次数", "尾孔", "钻径", "刀径", "刀号", "刀表", "文字", "格式", "收尾", "通信")
+    labels = "、".join(key for key in issues if key in message) or "钻带核验"
+    lines = [f"{grade}{labels}。请核对同版源层、注册参数和 NC 刀表。"]
+    if "定位基准" in message:
+        lines.append("请核对 LT 注册原点与变换顺序，不要平移补偿。")
+    if "尾孔" in message:
+        lines.append("请核对尾孔属性及加工顺序。")
+    if "删除重孔可能已修改工单" in message:
+        lines.append("删除重孔可能已修改工单，未回滚，请先核对现场，不要重复执行。")
+    elif "未执行删除重孔" in message:
+        lines.append("预检未通过，未执行删除重孔。")
+    if "隔离记录保存失败" in message:
+        lines.append("隔离记录保存失败，请保留现场并核对磁盘与目录权限。")
+    elif identifier := review_id(message):
+        lines.extend(("请在本机「钻带复核」查看同批明细。", f"复核编号 {identifier}"))
+    excerpts = [label for key, label in (("drl_feature", "首组异常图元"), ("drl_nc_table", "NC 刀表"))
+                if report.get(key)]
+    if excerpts:
+        lines.append("应用日志含" + "、".join(excerpts) + "摘录，分享前请核对内容。")
+    # Runner 事件可能只保留了回执的第一行，不能依赖完整编号或完整的坐标对。
+    events = []
+    for event in report.get("events", []):
+        if (any(label in event for label in grades) or "xytd_cam.core.drl_verify:" in event
+                or "xytd_cam.modules.output_drl:" in event or "xytd_cam.core.drl_review:" in event):
+            request = re.match(r"Runner [0-9]+_[0-9a-f]{8} ", event)
+            note = (request[0] if request else "") + "钻带核验事件明细已省略。"
+            if not events or events[-1] != note:
+                events.append(note)
+        else:
+            events.append(event)
+    return dict(report, message="\n".join(lines), events=events)
+
+
 def export_report(report, path):
     """固定八个文本条目，不遍历目录，不包含整天日志、客户文件或进程环境。"""
-    safe = _redacted(report)
+    safe = _redacted(_drl_export_summary(report))
     operations = {k: safe[k] for k in ("context", "calls", "recent")}
     snapshot = safe.get("snapshot") if isinstance(safe.get("snapshot"), dict) else {}
     content = {

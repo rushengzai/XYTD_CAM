@@ -191,6 +191,7 @@ class _DrlProfileCases:
 
     def test_staged_drl_routes_by_request_scale_even_without_filename_marker(self):
         job = "2S43556A0"
+        self.genesis.live = (job, "pnl")
         target = self.target / "中文料号" / job
         filename = f"{job} F01_.DRL"
         with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
@@ -264,29 +265,42 @@ class _DrlProfileCases:
         matrix_read = call.do_info("-t matrix -e JobX/matrix -d ROW -p name+context+layer_type+side", units="mm")
         expected = [
             call.com("open_entity", name="pnl", type="step", iconic="no", job="JobX"),
-            call.aux("set_group", group="0"), call.com("get_units"),
+            call.aux("set_group", group="0"), call.get_active_context(live=True), call.com("get_units"),
             call.com("get_work_layer"), call.do_info("-t step -e JobX/pnl -d PROF_LIMITS", units="mm"), matrix_read,
-            call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
+            call.get_active_context(live=True),
+            call.com("display_layer", number=1, name="f01", display="yes"),
+            call.get_active_context(live=True), call.com("work_layer", name="f01"),
+            call.get_active_context(live=True),
             call.com("create_layer", ins_layer="", layer="f01_", context="misc", polarity="positive", type="signal"),
+            call.get_active_context(live=True),
             call.com("matrix_layer_type", layer="f01_", type="drill", matrix="matrix", job="JobX"),
+            call.get_active_context(live=True),
             call.com("flatten_layer", target_layer="f01_", source_layer="f01"),
-            call.com("display_layer", number=1, name="f01_", display="yes"), call.com("work_layer", name="f01_"),
+            call.get_active_context(live=True), call.com("display_layer", number=1, name="f01_", display="yes"),
+            call.get_active_context(live=True), call.com("work_layer", name="f01_"),
             call.do_info_text("-t layer -e JobX/pnl/f01_ -d FEATURES", units="mm"),
             call.do_info_text("-t layer -e JobX/pnl/f01_ -d FEATURES", units="inch"),
+            call.get_active_context(live=True),
             call.com("ncset_cur", ncset="", layer="f01_", step="pnl", job="JobX"),
+            call.get_active_context(live=True),
             call.com("ncset_cur", ncset="f01_", layer="f01_", step="pnl", job="JobX"),
             call.com("ncd_get_current"),
-            call.com("ncd_set_machine", thickness=0, machine="lt_excellon"), call.com("ncset_units", units="mm"),
-            call.com("ncd_auto_all", create_drill="no"),
+            call.get_active_context(live=True), call.com("ncd_set_machine", thickness=0, machine="lt_excellon"),
+            call.get_active_context(live=True), call.com("ncset_units", units="mm"),
+            call.get_active_context(live=True), call.com("ncd_auto_all", create_drill="no"),
+            call.get_active_context(live=True),
             call.com("ncd_register", xscale="1.0000", yorigin=0, yoff=0, yscale_o=0, xorigin=0, xoff=0,
                      yscale="1.0000", version=1, mirror="no", angle=0, xscale_o=0),
-            call.com("ncd_cre_drill"),
+            call.get_active_context(live=True), call.com("ncd_cre_drill"),
+            call.get_active_context(live=True),
             call.com("ncd_ncf_export", stage=1, name="JOBX F01_.DRL", dir=staging.as_posix(), split=1),
             call.com("ncd_get_current"),
+            call.get_active_context(live=True),
             call.com("ncd_tools_table", stage=1, split=1, path=(staging / "xytd_nc_0.txt").as_posix()),
             call.com("ncd_get_current"),
-            call.com("display_layer", number=1, name="f01", display="yes"), call.com("work_layer", name="f01"),
-            call.com("get_work_layer"), call.com("delete_layer", layer="f01_"), matrix_read, call.von(),
+            call.get_active_context(live=True), call.com("display_layer", number=1, name="f01", display="yes"),
+            call.get_active_context(live=True), call.com("work_layer", name="f01"), call.com("get_work_layer"),
+            call.get_active_context(live=True), call.com("delete_layer", layer="f01_"), matrix_read, call.von(),
         ]
         # 前面是删除重孔前置（edit/pnl 各一遍，只动勾选的 f01），导出段必须完整落在尾部
         self.assertEqual(self.genesis.calls.mock_calls[-len(expected):], expected)

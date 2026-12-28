@@ -8,18 +8,24 @@ import stat
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.core.drl_findings import DrillFinding
+from xytd_cam.core.drl_preflight import read_drill_font
+from xytd_cam.core.drl_review import check_fractional_origin, registration_risk, report_failure
+from xytd_cam.core.drl_review_store import ReviewLayer
 from xytd_cam.core.drl_registration import _decimal, _feature_attr_tokens, _lines
-from xytd_cam.core.drl_verify import DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, verify_drl
+from xytd_cam.core.drl_verify import (
+    DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, preflight_drill_features, verify_drl,
+)
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, StepNamingConfig, is_step_role,
     primary_step_name, resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import drill_layers
-from xytd_cam.ui.contracts import LayerMeta
+from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
 
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")
@@ -103,10 +109,20 @@ class _DrillEvidence:
 
 
 def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
-                  evidence: Optional[_DrillEvidence], read_repeat=None) -> bytes:
+                  evidence: Optional[_DrillEvidence], read_repeat=None, *, record: ReviewLayer | None = None) -> bytes:
     # 同一份原始字节用于回读和交付核验，不对换行或坐标做任何转换。
     data = path.read_bytes()
     digest = hashlib.sha256(data)
+    if record is not None:
+        record.data = data
+        record.stage = "verify"
+
+    def capture_repeat():
+        proof = read_repeat()
+        if record is not None:
+            record.repeat = proof
+        return proof
+
     try:
         drl = parse_drl(data, path.name)
         if registration is not None:
@@ -114,7 +130,15 @@ def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: s
                 raise ValueError("缺少同批钻层核验数据。")
             verify_drl(drl, temp, evidence.features, evidence.table, registration,
                        inch_features=evidence.inch_features, source_tools=evidence.source_tools,
-                       job=evidence.job, font=evidence.font, read_repeat=read_repeat)
+                       numbered_tools=record.numbered_tools if record is not None else None,
+                       job=evidence.job, font=evidence.font, read_repeat=capture_repeat if read_repeat else None,
+                       findings=record.findings if record is not None else None)
+            if record is not None:
+                details = [issue.message for issue in record.findings]
+                if record.normalized:
+                    details.append(f"临时层钻字圆孔 {', '.join(record.normalized)} 已规范为 r400。")
+                logger.info("钻带核验通过 图层 %s DRL SHA256=%s %s", record.name, digest.hexdigest(),
+                            " ".join(details) or "刀表、加工数、孔位、槽端点及尾孔核对一致。")
     except (ValueError, RuntimeError):
         if evidence is not None:
             logger.error("钻带核验失败 %s 注册=%s DRL SHA256=%s NC刀表=%s",
@@ -122,6 +146,80 @@ def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: s
                          extra={"drl_nc_table": (path.name, evidence.table)})
         raise
     return digest.digest()
+
+
+def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registration: DrillRegistration,
+                      records: list[ReviewLayer], *, stale: bool, panel: bool) -> None:
+    """同次只读预检收集各层独立问题。宿主读取失败立即停止，禁止继续访问失联的管道。"""
+    machine = request.machine.strip()
+    risk = registration_risk(registration, machine, fractional=stale, panel=panel)
+    fractional = "" if risk else registration_risk(registration, machine, fractional=True, panel=panel)
+    if stale and not risk:
+        return
+    messages = []
+    for name in request.layers:
+        row = ReviewLayer(name, "preflight")
+        query = f"-t layer -e {request.job.strip()}/{request.step.strip()}/{name}"
+        if risk:
+            row.findings.append(DrillFinding("review", risk))
+        if not stale:
+            try:
+                row.source_tools = client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+                row.features = client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
+            except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                row.findings.append(DrillFinding("review", f"{exc} 请核对源层回显和连接。"))
+                records.append(row)
+                messages.append(f"图层 {name}，{exc}")
+                break
+            try:
+                preflight_drill_features(name, row.features, row.source_tools,
+                                         allow_lt_features=machine == "lt_excellon", findings=row.findings)
+            except ValueError as exc:
+                row.reject(str(exc))
+                messages.append(f"图层 {name}，{row.explain(str(exc))}")
+            if fractional and not row.findings:
+                try:
+                    row.inch_features = client.do_info_text(query + " -d FEATURES -o break_sr", units="inch")
+                    if has_drill_text(row.features):
+                        row.font = read_drill_font()
+                    check_fractional_origin(row, request.job.strip(), registration, fractional)
+                except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                    row.reject(f"{exc} 请核对源层双单位回显、字体和连接。")
+                    records.append(row)
+                    messages.append(f"图层 {name}，{exc}")
+                    break
+                if row.findings:
+                    messages.append(f"图层 {name}，{row.findings[0].message}")
+        if row.findings:
+            records.append(row)
+    if records:
+        if risk:
+            messages.append(f"图层 {'、'.join(request.layers[:4])}，{risk}")
+        raise RuntimeError("导出前预检未通过（未执行删除重孔，工单未修改）：" + "；".join(messages[:3]))
+
+
+def _record_failure(request, reg, records, failure, dedup, errors, panel):
+    metadata = dict(job=request.job.strip(), step=request.step.strip(), machine=request.machine.strip(),
+                    layers=request.layers, sx=format(reg.x_scale, "f"), sy=format(reg.y_scale, "f"), angle=reg.angle,
+                    mirror=reg.mirror, bounds=[format(v, "f") for v in reg.profile_bounds],
+                    dedup=dedup, failure=failure, panel=panel,
+                    complete=not errors and len(records) == len(request.layers)
+                    and all(r.stage == "verify" for r in records))
+    return report_failure(metadata, records, Path(request.output_dir.strip()))
+
+
+def _retain_unverified(path: Path, record: ReviewLayer) -> None:
+    """只取本层新导出的独立普通文件。刀表或命令链不完整时，即使有字节也不能放行。"""
+    if record.data is not None:
+        return
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return
+        record.data = path.read_bytes()
+    except OSError:
+        logger.warning("未取得本次钻带隔离件 %s", path.name)
 
 
 def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
@@ -190,7 +288,7 @@ def _sr_children(info: Info, step: str) -> List[str]:
 
 def _resolve_drill_steps(
     client: GenesisClient, job: str, steps: Sequence[str], current: str,
-    dedup: bool, notes: List[str], load_config: Callable[[], StepNamingConfig],
+    dedup: bool, notes: List[str], config: StepNamingConfig,
 ) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
     actual = {name.casefold(): name for name in steps}
     if len(actual) != len(steps):
@@ -198,7 +296,6 @@ def _resolve_drill_steps(
     roots: Dict[str, str] = {}
     visiting = set()
     sync: List[str] = []
-    config = load_config()
     pieces: List[str] = []
     roles: Dict[str, str] = {}
 

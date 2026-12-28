@@ -14,14 +14,17 @@ from xytd_cam.ui.tokens import module_version
 class _SmokeDrawing:
     def test_makedwg_step_switcher_and_matrix_order(self):
         service = _PreviewMockService()
+        service._select_drawing_step = mock.Mock()
         expected_order = [layer.name for layer in service.load_context().layers]
         win = self._track(MakeDwgWindow(service))
         dlg = win.dialog
         self.assertIn(module_version("makedwg"), dlg.windowTitle())
         self.assertIsNotNone(dlg.step_combo)
         self.assertEqual(dlg._current_step(), "edit")
+        service._select_drawing_step.assert_called_once_with(dlg._context)
         dlg.step_combo.setCurrentText("set")
         self.assertEqual(dlg._current_step(), "set")
+        self.assertEqual([c.args[0].step for c in service._select_drawing_step.call_args_list], ["edit", "set"])
         self.assertIn("set-dwg", dlg._header_subtitle_label.text())
 
         # 弹窗列表严格按 Genesis Matrix 原始顺序平铺，不重排、不插分组标题

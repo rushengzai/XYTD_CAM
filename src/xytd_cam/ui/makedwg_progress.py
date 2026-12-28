@@ -147,6 +147,9 @@ class _MakedwgProgress:
 
     def _restore_progress(self) -> str:
         ctx = self._context
+        select_step = getattr(self._service, "_select_drawing_step", None)
+        if select_step is not None:
+            select_step(ctx)
         saved = self._progress.get(progress_key(ctx.job, ctx.step))
         self._exported = False
         self._generated_layer = ""

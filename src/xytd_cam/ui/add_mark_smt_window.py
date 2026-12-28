@@ -173,7 +173,13 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self._reloading = True
         self._set_busy(True, f"正在读取 {step or self._context.step} 板框与图层…")
 
-        def _on_ok(new_ctx: AddMarkSmtContext) -> None:
+        def _read() -> AddMarkSmtContext:
+            ctx = self._service.load_context(step) if step else self._service.load_context()
+            if step and ctx.ready and ctx.step.casefold() != step.casefold():
+                raise RuntimeError(f"请求 {step}，实际返回 {ctx.step}。")
+            return ctx
+
+        def _loaded(new_ctx: AddMarkSmtContext, detail: str = "") -> None:
             if not new_ctx.steps and self._context.steps:
                 from dataclasses import replace
                 new_ctx = replace(new_ctx, steps=self._context.steps)
@@ -181,26 +187,22 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
             if new_ctx.job:
                 self.update_header_job(new_ctx.job)
             self.sync_step_combo(self.step_combo, new_ctx.steps, new_ctx.step)
-            self._reloading = False
-            self._set_busy(False)
             self._rebuild_notice()
             self._rebuild_target_chips()
             self._refresh_profile_label()
             self._refresh_preview()
+            # 重建非连片确认和预览后才允许处理下一次点击或快捷键。
+            self._reloading = False
+            self._set_busy(False, detail or self.status_label.text())
 
         def _on_err(exc: Exception) -> None:
-            self._reloading = False
-            self._set_busy(False, f"切换 Step 失败：{exc}")
+            _loaded(AddMarkSmtContext(self._context.job, step or self._context.step,
+                                      error_message="未能读取 Step，板框和图层尚未确认，请刷新后重试。"), str(exc))
 
-        self.run_async(
-            lambda: self._service.load_context(step) if step else self._service.load_context(),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
+        self.run_async(_read, on_success=_loaded, on_error=_on_err)
 
     def _on_refresh(self) -> None:
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-        self._reload_context(step or None)
+        self._reload_context(None)
 
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
@@ -279,9 +281,10 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         )
 
         if err:
-            self.param_error_banner.set_banner("danger", err)
-            self.preview_badge.setText("参数越界")
-            repolish(self.preview_badge, badge="danger")
+            # 没有可用板框时，不能据此判定距边参数越界。
+            self.param_error_banner.set_banner("danger", "" if ctx.error_message else err)
+            self.preview_badge.setText("未就绪" if ctx.error_message else "参数越界")
+            repolish(self.preview_badge, badge="neutral" if ctx.error_message else "danger")
             for name_lbl, tag_lbl, smt_lbl, mark_lbl in self._corner_views:
                 name_lbl.setText("—")
                 tag_lbl.setText("未就绪")
@@ -307,7 +310,7 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self._update_action_state()
 
     def _can_submit(self) -> bool:
-        if self._busy:
+        if self._busy or self.current_step() != self._context.step:
             return False
         if self._context.error_message or not self._context.ready:
             return False

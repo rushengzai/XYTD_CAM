@@ -334,7 +334,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
             result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
         sync.assert_called_once_with("JobX", "PNL", dependent_steps=())
-        open_step.assert_called_once_with("JobX", "PNL")
+        open_step.assert_called_once_with("JobX", "PNL", require_group=True)
         self.assertEqual(service_type.return_value.run.call_args_list, [
             call(DeleteDupHoleRequest("JobX", "EDIT", ("f01",))),
             call(DeleteDupHoleRequest("JobX", "PNL", ("f01",))),

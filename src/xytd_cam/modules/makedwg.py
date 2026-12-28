@@ -107,7 +107,7 @@ class MakeDwgService(_MakedwgDrawing):
         self._publisher = DrawingPublisher(client, live=job is None and step is None)
 
     @_timed
-    def load_context(self, *, resume_keys=()) -> MakeDwgContext:
+    def load_context(self, *, resume_keys=(), expected_editor: tuple[str, str] | None = None) -> MakeDwgContext:
         client = self._client
         if resume_keys and self._job is None and self._step is None:
             # 恢复时只读当前编辑器，避免环境变量或历史日志将进度指向旧页面。
@@ -116,8 +116,9 @@ class MakeDwgService(_MakedwgDrawing):
             error = "未检测到 Genesis 环境变量 JOB/STEP，请在 Genesis 编辑器中运行此程序。"
             job, step = client.resolve_context(self._job, self._step, error_message=error)
         target = (job.strip().casefold(), step.strip().casefold())
+        if expected_editor is not None and tuple(v.strip().casefold() for v in expected_editor) != target:
+            raise RuntimeError("独立核对的编辑页与加载目标不一致，未清理符号。请核对编辑页后刷新。")
         if not resume_keys:
-            # 仅固定指定料号和 Step 的调用无需推断目标。动态加载清理符号前独立复核当前编辑页。
             if self._job is None or self._step is None:
                 current = client.get_active_context(live=True)
                 if tuple(value.strip().casefold() for value in current) != target:

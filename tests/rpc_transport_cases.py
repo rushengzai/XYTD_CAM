@@ -10,8 +10,18 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
+from xytd_cam.ui.contracts import MakeDwgContext
+
+
+def fake_instance(gateway, session):
+    return GenesisInstance(session, 1, "sim/get/get.exe", 301, 123456789)
+
+
+def simulated_instance():
+    return patch("xytd_cam.core.gateway_client.local_instance", new=fake_instance)
 
 
 def rpc_paths(params):
@@ -223,6 +233,8 @@ class _RpcTransportCases:
         # 保留真实 GatewayClient 的缓存与切会话逻辑，只替换进程调用。
         gateway = GatewayClient(self.runner.parent / "gateway.exe")
         gateway._session = "1@HOST"
+        gateway._instance = fake_instance(gateway.exe, gateway._session)
+        gateway.probe_editor = Mock(return_value=("1@HOST", "job", "edit"))
         sent = []
 
         def dispatch(session, command="", *, timeout):
@@ -246,6 +258,7 @@ class _RpcTransportCases:
         gateway._run = dispatch
         return GenesisRpcBridge(gateway, lambda: self.runner, self.rpc_dir), sent
 
+    @simulated_instance()
     def test_context_with_side_effects_dispatches_once_on_busy_stale_or_timeout(self):
         for tool in _SIDE_EFFECT_CONTEXTS:
             for failure in ("busy", "stale", "timeout"):
@@ -259,15 +272,17 @@ class _RpcTransportCases:
                     self.assertIn("不要重复执行", str(exc.exception))
                     self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
+    @simulated_instance()
     def test_context_with_side_effects_keeps_final_reply_on_gateway_failure(self):
         for tool in _SIDE_EFFECT_CONTEXTS:
             for ok in (True, False):
                 for failure in ("busy", "stale", "timeout"):
-                    reply = encode_response(ok, "完成", "ValueError", "目标层不存在")
+                    result = MakeDwgContext("job", "edit") if tool.startswith("makedwg") else "完成"
+                    reply = encode_response(ok, result, "ValueError", "目标层不存在")
                     bridge, sent = self._gateway_failure_case(failure, reply)
                     with self.subTest(tool=tool, ok=ok, failure=failure):
                         if ok:
-                            self.assertEqual(bridge.call(tool, "load_context"), "完成")
+                            self.assertEqual(bridge.call(tool, "load_context"), result)
                         else:
                             with self.assertRaisesRegex(RpcError, "^目标层不存在$") as exc:
                                 bridge.call(tool, "load_context")
@@ -275,6 +290,7 @@ class _RpcTransportCases:
                         self.assertEqual(sent, [("1@HOST", 60)])
                         self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
+    @simulated_instance()
     def test_read_only_context_can_still_recover_from_stale_session(self):
         bridge, sent = self._gateway_failure_case("stale")
         self.assertEqual(bridge.call("char_edit", "load_context"), "新会话")

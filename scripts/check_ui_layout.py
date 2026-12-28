@@ -1,0 +1,297 @@
+"""离线展示预览窗，检查逻辑工作区、交互控件、状态更新与颜色基线。"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from itertools import combinations
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import tokenize
+from unittest.mock import patch
+from uuid import uuid4
+
+
+ROOT = Path(__file__).resolve().parents[1]
+UI = ROOT / "src" / "xytd_cam" / "ui"
+EXCLUDED = {"tokens.py", "theme_palette.py", "liquid_theme.py", "vector_icons.py", "icon_paint.py"}
+HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![a-zA-Z0-9_])")
+TOOLS = ("line_check", "makedwg", "output_drl", "output_gerber", "drill_resize", "fengbian_pnl")
+
+
+def token_warnings(directory: Path) -> list[dict]:
+    """只统计字符串和 f-string 正文，豁免标记必须来自同一物理行的注释。"""
+    warnings = []
+    if not directory.is_dir():
+        raise ValueError(f"找不到 UI 源码目录 {directory}")
+    for path in sorted(directory.glob("*.py")):
+        if path.name in EXCLUDED:
+            continue
+        with path.open("rb") as stream:
+            tokens = list(tokenize.tokenize(stream.readline))
+        exempt = {t.start[0] for t in tokens
+                  if t.type == tokenize.COMMENT and t.string.startswith("# token-exempt:")}
+        for token in tokens:
+            if token.type not in (tokenize.STRING, tokenize.FSTRING_MIDDLE):
+                continue
+            for line, content in enumerate(token.string.split("\n"), token.start[0]):
+                if line not in exempt:
+                    warnings.extend({"file": path.name, "line": line, "color": color}
+                                    for color in HEX.findall(content))
+    return warnings
+
+
+def _luminance(color: str) -> float:
+    if not HEX.fullmatch(color):
+        raise ValueError(f"颜色必须是 #RGB 或 #RRGGBB 格式，收到 {color!r}")
+    digits = color[1:]
+    if len(digits) == 3:
+        digits = "".join(c * 2 for c in digits)
+    channels = [v / 255 for v in bytes.fromhex(digits)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    low, high = sorted((_luminance(foreground), _luminance(background)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def meets_contrast(foreground: str, background: str, *, large_text: bool = False) -> bool:
+    return contrast_ratio(foreground, background) >= (3.0 if large_text else 4.5)
+
+
+def _label(control) -> str:
+    name = control.objectName() or getattr(control, "text", lambda: "")()[:30]
+    return f"{type(control).__name__}({name}){control.geometry().getRect()}"
+
+
+def geometry_errors(window, area) -> list[str]:
+    from PyQt5.QtWidgets import QComboBox, QLineEdit, QPushButton
+
+    errors = []
+    frame = window.frameGeometry()
+    if not window.isVisible() or window.size().isEmpty() or not area.contains(frame):
+        errors.append(f"窗体未展示、尺寸无效或超出可用区，外框 {frame.getRect()}")
+    groups = {}
+    for control in window.findChildren((QPushButton, QLineEdit, QComboBox)):
+        if not control.isVisible():
+            continue
+        parent = control.parentWidget()
+        rect = control.geometry()
+        if rect.isEmpty():
+            errors.append(f"控件尺寸无效 {_label(control)}")
+        elif not parent.rect().adjusted(-2, -2, 2, 2).contains(rect):
+            errors.append(f"控件超出父容器 {_label(control)}，父容器 {parent.rect().getRect()}")
+        groups.setdefault(parent, []).append(control)
+    for group in groups.values():
+        for left, right in combinations(group, 2):
+            overlap = left.geometry().intersected(right.geometry())
+            smaller = min(c.width() * c.height() for c in (left, right))
+            if overlap.width() * overlap.height() * 4 > smaller:
+                errors.append(f"同级控件重叠超过 25% {_label(left)} 与 {_label(right)}")
+    return errors
+
+
+def shrank(before, minimum, after) -> bool:
+    return any(start - end > 20 and end < floor
+               for start, floor, end in zip(before, minimum, after))
+
+
+@contextmanager
+def isolated_prefs():
+    # 继承临时目录的权限，兼容限制创建私有 ACL 的 Windows 沙箱。
+    folder = Path(tempfile.gettempdir()) / f"xytd-layout-{uuid4().hex}"
+    folder.mkdir()
+    try:
+        with patch.dict(os.environ, {
+            "QT_QPA_PLATFORM": os.environ.get("QT_QPA_PLATFORM") or "offscreen",
+            "XYTD_THEME_PREFS_PATH": str(folder / "dock_prefs.json"),
+            "XYTD_EXPORT_STATE_PATH": str(folder / "export_dir_state.json"),
+        }):
+            yield folder
+    finally:
+        shutil.rmtree(folder)
+
+
+def _update(window, tool):
+    message = "预览检查完成，请核对结果"
+    if tool == "dock":
+        window._show_feedback(message, is_error=False)
+    elif tool in ("output_drl", "output_gerber"):
+        window.show_result_banner(message, "")
+    else:
+        window.status_label.setText(message)
+
+
+def _settle(window):
+    from PyQt5.QtTest import QTest
+
+    if hasattr(window, "wait_for_idle") and not window.wait_for_idle():
+        raise RuntimeError("等待预览窗口空闲超时")
+    QTest.qWait(30)
+
+
+def _save_screenshot(window, path):
+    from PyQt5.QtCore import QBuffer, QIODevice
+
+    buffer = QBuffer()
+    if not buffer.open(QIODevice.WriteOnly) or not window.grab().save(buffer, "PNG"):
+        raise OSError(f"截图编码失败 {path}")
+    try:
+        with path.open("xb") as stream:
+            stream.write(buffer.data())
+    except FileExistsError as exc:
+        raise ValueError(f"截图已存在，请指定新的输出目录 {path}") from exc
+
+
+def _inspect(report, window, tool, area, theme, output):
+    name = type(window).__name__
+    viewport = f"{area.width()}x{area.height()}"
+    key = f"{name}-{theme}-{viewport}"
+    before = window.width(), window.height()
+    minimum = window.minimumWidth(), window.minimumHeight()
+    for stage in ("初始", "更新后"):
+        if stage == "更新后":
+            _update(window, tool)
+            _settle(window)
+        report["violations"].extend(f"{key} {stage} {error}" for error in geometry_errors(window, area))
+    after = window.width(), window.height()
+    if shrank(before, minimum, after):
+        report["violations"].append(f"{key} 更新后异常缩水 {before} → {after}，初始下限 {minimum}")
+    report["checked_windows"].append({"window": name, "viewport": viewport, "theme": theme,
+                                      "before": before, "minimum": minimum, "after": after})
+    if output is not None:
+        path = output / f"{key}.png"
+        _save_screenshot(window, path)
+        report["screenshots"].append(str(path))
+
+
+def _check_viewport(report, app, area, theme, output):
+    from PyQt5.QtCore import QEvent, Qt
+    from xytd_cam.ui.dock_window import DockWindow, _default_window_factory
+    from xytd_cam.ui.line_check_placement import place_line_dialog, place_tool_dialog
+    from xytd_cam.ui.preview import _PreviewDockService
+
+    services = _PreviewDockService()
+    dock = DockWindow(services, preview_mode=True)
+    try:
+        dock.setAttribute(Qt.WA_DontShowOnScreen)
+        dock.show()
+        _settle(dock)
+        _inspect(report, dock, "dock", area, theme, output)
+        for tool in TOOLS:
+            window = None
+            try:
+                service = services.create_tool_service(tool)
+                factory = _default_window_factory(tool)
+                window = factory(service, service.load_context())
+                window.setAttribute(Qt.WA_DontShowOnScreen)
+                window.show()
+                place = place_line_dialog if tool == "line_check" else place_tool_dialog
+                place(window, dock, app.primaryScreen(), window.pos())
+                _settle(window)
+                _inspect(report, window, tool, area, theme, output)
+            except Exception as exc:
+                report["violations"].append(f"{theme} {area.getRect()} {tool} 巡检失败 {exc}")
+            finally:
+                if window is not None:
+                    window.close()
+                    window.deleteLater()
+                    app.sendPostedEvents(window, QEvent.DeferredDelete)
+    finally:
+        dock.close()
+        dock.deleteLater()
+        app.sendPostedEvents(dock, QEvent.DeferredDelete)
+
+
+def check_layout(report, themes, viewports, output):
+    from PyQt5.QtCore import QRect
+    from PyQt5.QtGui import QScreen
+    from xytd_cam.ui.dock_window import DockWindow
+    from xytd_cam.ui.liquid_theme import get_theme_manager
+    from xytd_cam.ui.tokens import COLORS
+    from xytd_cam.ui.window_utils import ensure_qt_app
+
+    if output is not None:
+        output.mkdir(parents=True, exist_ok=True)
+    app = ensure_qt_app()
+    manager = get_theme_manager()
+    original = manager.current_spec
+    try:
+        with (patch.object(DockWindow, "_refresh_connection_async"),
+              patch("xytd_cam.ui.dock_window.bring_to_front"),
+              patch("xytd_cam.ui.base_dialog.bring_to_front"),
+              patch("xytd_cam.ui.window_effects._PERFORMANCE_MODE", True)):
+            for theme in themes:
+                manager.apply_theme(theme, persist=False)
+                if manager.current_theme != theme:
+                    raise RuntimeError(f"未能应用主题 {theme}")
+                ratio = contrast_ratio(COLORS.text_primary, COLORS.bg_canvas)
+                report["proven"].append(f"{theme} 正文与画布对比度 {ratio:.2f}:1")
+                for width, height in viewports:
+                    area = QRect(0, 0, width, height)
+                    with patch.object(QScreen, "availableGeometry", lambda screen: QRect(area)):
+                        _check_viewport(report, app, area, theme, output)
+    finally:
+        manager.apply_theme_spec(original, persist=False)
+
+
+def _options(args):
+    themes = [name.strip() for name in args.themes.split(",")]
+    if not all(name in ("light", "dark") for name in themes):
+        raise ValueError("主题仅支持 light 和 dark，请用逗号分隔")
+    viewports = []
+    for item in args.viewports.split(","):
+        match = re.fullmatch(r"([1-9][0-9]*)[xX]([1-9][0-9]*)", item.strip())
+        if not match:
+            raise ValueError("视口格式应为正整数宽x高，例如 960x520")
+        viewports.append(tuple(map(int, match.groups())))
+    return list(dict.fromkeys(themes)), list(dict.fromkeys(viewports))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--themes", default="light,dark")
+    parser.add_argument("--viewports", default="1600x900,960x520")
+    parser.add_argument("--strict-tokens", action="store_true")
+    parser.add_argument("--dump-screenshots", type=Path)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    report = {"ok": False, "checked_windows": [], "proven": [],
+              "skipped": ["真实 Genesis 连接、原生屏幕与人工视觉验收"],
+              "violations": [], "token_warnings": [], "screenshots": []}
+    try:
+        themes, viewports = _options(args)
+        report["token_warnings"] = token_warnings(UI)
+        with isolated_prefs():
+            check_layout(report, themes, viewports, args.dump_screenshots)
+        count = len(report["checked_windows"])
+        report["proven"].append(f"完成 {count} 个窗口组合的初始和更新后几何检查")
+    except Exception as exc:
+        report["violations"].append(f"巡检失败 {type(exc).__name__} {exc}")
+    warnings = report["token_warnings"]
+    report["ok"] = not report["violations"] and not (args.strict_tokens and warnings)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"巡检{'通过' if report['ok'] else '失败'}，检查 {len(report['checked_windows'])} 个窗口组合，"
+              f"硬编码颜色告警 {len(warnings)} 条，截图 {len(report['screenshots'])} 张。")
+        for item in report["violations"]:
+            print(item)
+        if args.strict_tokens:
+            for item in warnings:
+                print(f"{item['file']}:{item['line']} 硬编码颜色 {item['color']}")
+    return int(not report["ok"])
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT / "src"))
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

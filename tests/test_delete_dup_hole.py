@@ -2,23 +2,11 @@ from __future__ import annotations
 
 import os
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
-if __package__:
-    from .fakes import ChecklistFake
-else:
-    from fakes import ChecklistFake
-from xytd_cam.core.genesis_client import GenesisCommunicationError
-from xytd_cam.modules.delete_dup_hole import (
-    CHECKLIST,
-    DFM_PARAMS,
-    DeleteDupHoleService,
-    drill_layers,
-)
-from xytd_cam.ui.contracts import (
-    DeleteDupHoleRequest,
-    LayerMeta,
-)
+from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.modules.delete_dup_hole import CHECKLIST, DFM_PARAMS, DeleteDupHoleService, drill_layers
+from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta
 
 if __package__:
     from .dup_hole_fake import _DRILL, FakeGenesis, _SIGNAL
@@ -112,6 +100,51 @@ class DeleteDupHoleRunTests(unittest.TestCase):
             ],
         )
         self.assertIn("(pp_delete=Duplicate)", DFM_PARAMS)
+
+    def test_strict_group_must_be_numeric_and_activated(self):
+        cam = self.genesis
+        with patch.object(cam, "checked_com") as com, patch.object(cam, "aux", return_value=("0", "")) as aux:
+            for group in ("", " ", "-1", "2,3", "２", "abc", None):
+                com.return_value = group
+                with self.subTest(group=group), self.assertRaisesRegex(RuntimeError, "切页未确认"):
+                    GenesisClient.open_step(cam, "JobX", "edit", require_group=True)
+            aux.assert_not_called()
+            com.return_value = " 0 "
+            GenesisClient.open_step(cam, "JobX", "edit", require_group=True)
+            aux.assert_called_once_with("set_group", group="0")
+            aux.return_value = ("19", "failed")
+            with self.assertRaisesRegex(RuntimeError, "切页未确认.*19"):
+                GenesisClient.open_step(cam, "JobX", "edit", require_group=True)
+
+    def test_batch_page_loss_stops_before_run_restore_or_each_temp_deletion(self):
+        for last, attempted in (("open_entity", False), ("chklist_cupd", False), ("chklist_run", True),
+                                ("chklist_close", True), ("delete_layer", True)):
+            with self.subTest(last=last):
+                cam = FakeGenesis()
+                cam.temp_layers = ("1.txt+++", "f01+++")
+                cam.open_step = GenesisClient.open_step.__get__(cam)
+                cam.aux = Mock(return_value=("0", ""))
+                reply = cam.reply
+                cam.reply = lambda cmd, args: ("0", "0") if cmd == "open_entity" else reply(cmd, args)
+                cam.get_active_context = Mock(side_effect=lambda *, live:
+                                              ("JobX", "pnl") if last in cam.command_names() else ("jobx", "EDIT"))
+                service = DeleteDupHoleService(cam, metadata=(cam.steps, {}), verify_batch=True)
+                result = service.run(self.request)
+                self.assertFalse(result.ok)
+                self.assertIn("未确认当前编辑页", result.message)
+                self.assertIn("已尝试清孔" if attempted else "未尝试清孔", result.message)
+                self.assertEqual(service.checklist_attempted, attempted)
+                self.assertEqual(cam.command_names()[-1], last)
+                self.assertEqual(len(cam.deleted), int(last == "delete_layer"))
+                self.assertTrue(all(item == call(live=True) for item in cam.get_active_context.call_args_list))
+
+    def test_disconnected_batch_never_reopens_a_step(self):
+        self.genesis._communication_error = "测试断管"
+        service = DeleteDupHoleService(self.genesis, metadata=(self.genesis.steps, {}), verify_batch=True)
+        result = service.run(self.request)
+        self.assertFalse(result.ok or service.checklist_attempted)
+        self.assertIn("未确认当前编辑页", result.message)
+        self.assertFalse(self.genesis.commands)
 
     def test_context_and_run_preserve_listed_step_name(self):
         self.genesis.steps = ("EDIT", "PNL")

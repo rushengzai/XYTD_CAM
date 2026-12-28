@@ -218,7 +218,13 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         self._reloading = True
         self._set_busy(True, f"正在检测 {step or self._context.step}…")
 
-        def _on_ok(new_ctx: AlignFrameContext) -> None:
+        def _read() -> AlignFrameContext:
+            ctx = self._service.load_context(step) if step else self._service.load_context()
+            if step and ctx.ready and ctx.step.casefold() != step.casefold():
+                raise RuntimeError(f"请求 {step}，实际返回 {ctx.step}。")
+            return ctx
+
+        def _loaded(new_ctx: AlignFrameContext, detail: str = "") -> None:
             if not new_ctx.steps and self._context.steps:
                 from dataclasses import replace
                 new_ctx = replace(new_ctx, steps=self._context.steps)
@@ -226,24 +232,19 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
             if new_ctx.job:
                 self.update_header_job(new_ctx.job)
             self.sync_step_combo(self.step_combo, new_ctx.steps, new_ctx.step)
-            self._reloading = False
-            self._set_busy(False)
             self._rebuild_body()
             self._sync_window_height()
+            self._reloading = False
+            self._set_busy(False, detail)
 
         def _on_err(exc: Exception) -> None:
-            self._reloading = False
-            self._set_busy(False, f"切换 Step 失败：{exc}")
+            _loaded(AlignFrameContext(self._context.job, step or self._context.step,
+                                      error_message="未能读取 Step，板框和图层尚未确认，请刷新后重试。"), str(exc))
 
-        self.run_async(
-            lambda: self._service.load_context(step) if step else self._service.load_context(),
-            on_success=_on_ok,
-            on_error=_on_err,
-        )
+        self.run_async(_read, on_success=_loaded, on_error=_on_err)
 
     def _on_refresh(self) -> None:
-        step = self.step_combo.currentText().strip() if self.step_combo is not None else self._context.step
-        self._reload_context(step or None)
+        self._reload_context(None)
 
     def _on_step_changed(self, step: str) -> None:
         clean = step.strip()
@@ -315,7 +316,7 @@ class AlignFrameWindow(_AlignFrameLayout, BaseToolDialog):
         return self._base_ready and (not self._context.already_aligned)
 
     def _can_run(self) -> bool:
-        if not self._base_ready or self._busy:
+        if not self._base_ready or self._busy or self.current_step() != self._context.step:
             return False
         return self._want_align() or self._want_spec() or self._want_break()
 

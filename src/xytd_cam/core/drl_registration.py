@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from itertools import zip_longest
 from typing import Optional, Tuple
 
 from .drl_numbers import (
@@ -338,6 +339,21 @@ class DrillRegistration:
     def paired_point(self, mm, inch) -> Tuple[int, int]:
         return self._paired_xy(mm[0], mm[1], inch[0], inch[1])
 
+    def _repeated_xy(self, mx, my, ix, iy, ascii_ok, axes, line):
+        """同层同向两轴独立。仅复用原串完全相同且已独立确定的双单位加工坐标。"""
+        xs, ys = axes
+        kx, ky = (mx, ix), (my, iy)
+        x, y = xs.get(kx), ys.get(ky)
+        if x is not None and y is not None:
+            return x, y
+        # 歧义或异常不入缓存，仍由上层按图元行号单独查证。
+        point = self._paired_xy(mx, my, ix, iy, ascii_ok)
+        xs[kx], ys[ky] = point
+        # 开头 256 行两轴均已有 128 种取值，或任一轴达到上限，本层余下记录直接换算。
+        if (line <= 256 and len(xs) >= 128 and len(ys) >= 128) or len(xs) >= 2048 or len(ys) >= 2048:
+            axes.clear()
+        return point
+
 
 def _lines(features: str, layer: str):
     lines = iter(features.splitlines())
@@ -361,10 +377,11 @@ class DrillRepeat:
     normalized_canned_text: Tuple[str, ...] = ()
 
     def resolve(self, layer: str, mm: str, inch: str):
-        """用直接子板坐标和阵列偏移交叉核对每一行。只接受单条无旋转、无镜像的直线阵列。"""
+        """仅按单引用平移阵列的源坐标、间距和原顺序复核每个网格点。"""
         def field(name):
             a, b = self.metric.get("gSR" + name), self.imperial.get("gSR" + name)
-            if not isinstance(a, list) or not isinstance(b, list) or len(a) != 1 or len(b) != 1:
+            if (not isinstance(a, list) or not isinstance(b, list) or len(a) != 1 or len(b) != 1
+                    or not isinstance(a[0], str) or not isinstance(b[0], str)):
                 raise ValueError(f"S&R {name} 不是单行。")
             return a[0], b[0]
 
@@ -384,77 +401,96 @@ class DrillRepeat:
                 or any(info.get("gSRflip") not in (None, [], ["no"]) for info in (self.metric, self.imperial))):
             raise ValueError("无法按平移阵列复核 S&R。")
         sizes = single("nx"), single("ny")
-        if not all(_SR_COUNT_RE.fullmatch(value) for value in sizes) or "1" not in sizes:
-            raise ValueError("S&R 不是单行或单列阵列。")
+        if not all(_SR_COUNT_RE.fullmatch(value) for value in sizes):
+            raise ValueError("S&R 阵列行列数无效。")
         nx, ny = map(int, sizes)
         x0, y0, dx, dy = (ticks(key) for key in ("xa", "ya", "dx", "dy"))
         if (nx > 1 and not dx) or (ny > 1 and not dy):
             raise ValueError("S&R 重复间距为零。")
 
-        def pads(text, name):
-            result = []
-            for line in _lines(text, name):
-                parts = line.split()
-                if len(parts) < 6 or parts[0] != "#P" or not parts[5].isdecimal():
-                    raise ValueError("S&R 补充核验仅支持有序圆孔。")
-                # 展平后会重新编号，刀径、极性、角度、镜像和属性仍须一致。
-                result.append((parts[1:3], parts[3:5] + parts[6:]))
-            return result
+        def rows(metric, imperial):
+            for a, b in zip_longest(metric, imperial):
+                if a is None or b is None:
+                    raise ValueError("S&R 双单位图元数量不一致。")
+                body, _, attrs = a.partition(";")
+                other, _, other_attrs = b.partition(";")
+                p, q = body.split(), other.split()
+                slot = bool(p and p[0] == "#L")
+                idx = 5 if slot else 3
+                if (len(p) not in ((8,) if slot else (6, 8)) or p[0] not in ("#P", "#L")
+                        or p[idx + 1] != "P" or not p[idx + 2].isdecimal()):
+                    raise ValueError("S&R 补充核验仅支持有序正极性焊盘和直槽。")
+                # 仅层级之间许可重新编号，同层双单位的源刀号、属性和方向须完全相同。
+                if (len(q) != len(p) or p[0] != q[0] or p[idx + 1:] != q[idx + 1:] or attrs != other_attrs):
+                    raise ValueError("S&R 双单位图元类型、刀号、属性或方向不一致。")
+                if p[idx].startswith("r") and q[idx].startswith("r"):
+                    sizes = [(p[idx][1:], q[idx][1:])]
+                elif not slot and p[idx].startswith("oval") and q[idx].startswith("oval"):
+                    # 长圆焊盘保留既有中心与属性核对，实际槽端点仍由逐孔核验器独立求出。
+                    widths = p[idx][4:].split("x"), q[idx][4:].split("x")
+                    if any(len(pair) != 2 for pair in widths):
+                        raise ValueError("S&R 长圆槽尺寸未核实。")
+                    sizes = zip(*widths)
+                else:
+                    raise ValueError("S&R 图元刀具符号未核实。")
+                for size_mm, size_in in sizes:
+                    raw = _decimal(size_mm, "图元刀径")
+                    if raw <= 0:
+                        raise ValueError("S&R 图元刀径必须为正。")
+                    _check_mm_mil(size_mm, size_in, raw, "英制图元刀径", "S&R 双单位图元刀径不一致。")
+                meta = (p[0], *p[idx + 3:], attrs)
+                yield tuple(zip(p[1:idx], q[1:idx])), (p[idx], q[idx]), meta
 
-        norm_mm = set(self.normalized_canned_text)
-        norm_in = {
-            "r" + format((_decimal(sym[1:], "图元刀径") / Decimal("25.4")).quantize(
-                Decimal(".001"), rounding=ROUND_HALF_UP
-            ), "f")
-            for sym in norm_mm
-        }
+        normalized = set(self.normalized_canned_text)
 
-        def meta_matches(flat_meta, src_meta, is_inch: bool) -> bool:
-            if flat_meta == src_meta:
+        def matches(flat, origin):
+            if flat[2] != origin[2]:
+                return False
+            if flat[1] == origin[1]:
                 return True
-            if not norm_mm or flat_meta[1:] != src_meta[1:] or flat_meta[1] != "P":
+            # 仅本次已确认的非镀钻字圆孔可以规范成 r400，直槽不得借用该规则。
+            if (flat[2][0] != "#P" or flat[1] != ("r400", "r15.748")
+                    or not origin[1][0].startswith("r") or origin[1][0] not in normalized):
                 return False
-            target_sym = "r15.748" if is_inch else "r400"
-            allowed_src = norm_in if is_inch else norm_mm
-            if flat_meta[0] != target_sym or src_meta[0] not in allowed_src:
-                return False
-            _, sep, attrs = " ".join(flat_meta[2:]).partition(";")
-            if not sep:
-                return False
-            tokens = _feature_attr_tokens(attrs)
+            tokens = _feature_attr_tokens(flat[2][-1])
             return ".canned_text" in tokens and ".drill=non_plated" in tokens
 
         if not layer.endswith("_"):
             raise ValueError("无法确定 S&R 源图层。")
         source = layer[:-1]
-        flat = pads(mm, layer), pads(inch, layer)
-        child = pads(self.child_mm, source), pads(self.child_inch, source)
-        local = pads(self.local_mm, source), pads(self.local_inch, source)
-        if (not child[0] or any(len(a) != len(b) for a, b in (flat, child, local))
-                or len(flat[0]) != nx * ny * len(child[0]) + len(local[0])):
+        full_mm, full_in = tuple(_lines(mm, layer)), tuple(_lines(inch, layer))
+        child = list(rows(_lines(self.child_mm, source), _lines(self.child_inch, source)))
+        own = list(rows(_lines(self.local_mm, source), _lines(self.local_inch, source)))
+        if not child:
+            raise ValueError("S&R 子板无加工记录。")
+        count = nx * ny * len(child)
+        if len(full_mm) != count + len(own) or len(full_in) != len(full_mm):
             raise ValueError("S&R 展开数量与展平层不一致。")
-        for is_inch, (full, own) in enumerate(zip(flat, local)):
-            if own and any(
-                f_xy != o_xy or not meta_matches(f_meta, o_meta, bool(is_inch))
-                for (f_xy, f_meta), (o_xy, o_meta) in zip(full[-len(own):], own)
-            ):
-                raise ValueError("S&R 本层圆孔与展平层不一致。")
-        resolved = {}
-        for i in range(nx * ny * len(child[0])):
-            index, pos = divmod(i, len(child[0]))
-            offsets = x0 + (index % nx) * dx, y0 + (index // nx) * dy
-            if any(
-                not meta_matches(full[i][1], part[pos][1], bool(is_inch))
-                for is_inch, (full, part) in enumerate(zip(flat, child))
-            ):
-                raise ValueError("S&R 圆孔属性或顺序不一致。")
-            point = []
-            for axis, offset in enumerate(offsets):
-                targets = _axis_ticks(*(rows[i][0][axis] for rows in flat))
-                origins = _axis_ticks(*(rows[pos][0][axis] for rows in child))
-                common = set(targets).intersection(t + offset for t in origins)
+        for current, item in zip(rows(full_mm[count:], full_in[count:]), own, strict=True):
+            if current[0] != item[0] or not matches(current, item):
+                raise ValueError("S&R 本层圆孔与展平层不一致，或本层直槽有差异。")
+            for pair in item[0]:
+                _axis_ticks(*pair)
+        # 单引用展开按列排列，列内先走 Y。只按源顺序正算，不重排或从钻带选择匹配。
+        resolved, chosen = {}, {}
+        flat = rows(full_mm, full_in)
+        for i in range(count):
+            index, pos = divmod(i, len(child))
+            col, row = divmod(index, ny)
+            offset = x0 + col * dx, y0 + row * dy
+            current = next(flat)
+            if not matches(current, child[pos]):
+                raise ValueError(f"S&R 第 {i + 2} 行图元属性或顺序不一致。")
+            local = []
+            for axis, (target, origin) in enumerate(zip(current[0], child[pos][0], strict=True)):
+                delta = offset[axis % 2]
+                common = set(_axis_ticks(*origin)).intersection(t - delta for t in _axis_ticks(*target))
                 if len(common) != 1:
-                    raise ValueError("S&R 与展平层无法确定唯一网格位置。")
-                point.append(common.pop())
-            resolved[i + 2] = tuple(point)
+                    raise ValueError(f"S&R 第 {i + 2} 行与展平层无法确定唯一网格位置。")
+                local.append(common.pop())
+            if chosen.setdefault(pos, local) != local:
+                raise ValueError(f"S&R 第 {i + 2} 行与其他副本的子板网格位置不一致。")
+            # 直槽在此核对有向起终点，仍须由逐孔核验器独立确认两端的加工位置。
+            if len(local) == 2 and current[1][0].startswith("r"):
+                resolved[i + 2] = local[0] + offset[0], local[1] + offset[1]
         return resolved

@@ -113,6 +113,7 @@ class _DrlSourceCases:
 
     def test_five_digit_scale_reaches_nc_command_and_sorted_delivery(self):
         transport = FakeTransport(self.genesis.layers)
+        transport.opened = ("2S42931A0-S", "pnl")
         client = GenesisClient(transport)
         send = transport.send_line
         self.genesis.features = _FEATURES.replace(" 2 ", " 1.9994 ")

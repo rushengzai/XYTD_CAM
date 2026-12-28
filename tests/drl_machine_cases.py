@@ -22,6 +22,7 @@ else:
 class _DrlMachineCases:
     def test_lost_create_reply_stops_real_client_transport_including_von(self):
         transport = FakeTransport(self.genesis.layers)
+        transport.opened = ("JobX", "pnl")
         client = GenesisClient(transport)
         send = transport.send_line
 

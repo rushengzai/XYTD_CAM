@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -16,9 +17,9 @@ from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import (
     PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
 )
-from xytd_cam.core.drl_verify import (
-    DrillRegistration, DrillRepeat, has_drill_text, preflight_drill_features, verify_drl,
-)
+from xytd_cam.core.drl_review_store import ReviewLayer, check_review_destination
+from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, has_drill_text
+from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
@@ -29,7 +30,7 @@ from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config,
     primary_step_name, resolve_step_by_role,
 )
-from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
+from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers, require_drill_page
 from xytd_cam.modules.export_format import build_dxf_scale_suffix, is_scale_active
 from xytd_cam.modules.output_drl_format import DRILL_SCALE_DECIMALS, build_drill_filename, format_drill_scale
 from xytd_cam.ui.contracts import (
@@ -37,9 +38,11 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.modules.output_drl_checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column,
-    _resolve_drill_steps, _source_step, _sr_children,
+    _preflight_layers, _record_failure, _resolve_drill_steps, _retain_unverified, _source_step, _sr_children,
 )
-from xytd_cam.modules.output_drl_temp import _DISCONNECT, _ExportCleanup, _normalize_canned_text_pads
+from xytd_cam.modules.output_drl_temp import (
+    _DISCONNECT, _ExportCleanup, _normalize_canned_text_pads, _refresh_drill_numbers,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -50,12 +53,6 @@ DEDUP_STEPS = ("edit", "pnl")
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_DRILL", export_root)
-
-
-def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], current: str,
-                      dedup: bool, notes: List[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
-    """只读遍历一次有效引用关系，分别返回可写目标和由内到外的同步顺序。"""
-    return _resolve_drill_steps(client, job, steps, current, dedup, notes, load_step_naming_config)
 
 
 class OutputDrlService(ExportService):
@@ -122,17 +119,6 @@ class OutputDrlService(ExportService):
             request.angle, request.mirror,
         )
 
-    def _preflight_layers(self, job: str, step: str, request: OutputDrlRequest) -> None:
-        for layer in request.layers:
-            query = f"-t layer -e {job}/{step}/{layer}"
-            try:
-                tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
-                features = self._client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
-                preflight_drill_features(layer, features, tools,
-                                         allow_lt_features=request.machine.strip() == _DEFAULT_MACHINE)
-            except (OSError, RuntimeError, ValueError, EOFError) as exc:
-                raise RuntimeError(f"导出前预检未通过（未执行删除重孔，工单未修改）：图层 {layer}，{exc}") from exc
-
     def _confirm_nc(self, job: str, step: str, temp: str) -> None:
         current = self._client.checked_com("ncd_get_current").casefold().split()
         if current != [part.casefold() for part in (job, step, temp, temp)]:
@@ -161,55 +147,61 @@ class OutputDrlService(ExportService):
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise RuntimeError("NC 刀表不是独立普通文件。")
-            text = path.read_text(encoding=ENCODING)
+            raw = path.read_bytes()
+            # 取原始文件摘要以便与同版 LT 独立对照。保留既有文本读取的通用换行行为。
+            logger.info("本批 NC 刀表 %s，%d 字节，SHA256=%s", path.name, len(raw), hashlib.sha256(raw).hexdigest())
+            text = raw.decode(ENCODING).replace("\r\n", "\n").replace("\r", "\n")
             path.unlink()
             return text
         except OSError as exc:
             raise RuntimeError(f"NC 刀表读取或清理失败：{exc}") from exc
 
-    def _normalize_canned_text_pads(
-        self, job: str, step: str, layer: str, temp: str, features: str,
-        cleanup: _ExportCleanup, notes: List[str],
-    ) -> Tuple[str, Tuple[str, ...]]:
-        return _normalize_canned_text_pads(
-            self._client, self._set_units, job, step, layer, temp, features, cleanup, notes,
-        )
-
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
                       original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str],
-                      notes: List[str]) -> Optional[_DrillEvidence]:
+                      notes: List[str], records: list[ReviewLayer]) -> Optional[_DrillEvidence]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
         _check_layers(step, request.layers, self._client.list_layers(job, strict_types=True), layer_types)
+        write = cleanup.write
         created = False
         creating = False
         try:
-            self._work_layer(layer)
+            cleanup.work_layer(layer)
+            cleanup.confirm()
             creating = True
             self._client.checked_com("create_layer", ins_layer="", layer=temp, context="misc", polarity="positive", type="signal")
             created = True
-            self._client.checked_com("matrix_layer_type", layer=temp, type="drill", matrix="matrix", job=job)
-            self._client.checked_com("flatten_layer", target_layer=temp, source_layer=layer)
-            self._work_layer(temp)
+            write("matrix_layer_type", layer=temp, type="drill", matrix="matrix", job=job)
+            write("flatten_layer", target_layer=temp, source_layer=layer)
+            cleanup.work_layer(temp)
             note_stage("read_features", current_layer=layer)
             normalized_symbols: Tuple[str, ...] = ()
             if self._deployment is None:
                 try:
                     query = f"-t layer -e {job}/{step}/{temp}"
-                    features = self._client.do_info_text(query + " -d FEATURES", units="mm")
-                    features, normalized_symbols = self._normalize_canned_text_pads(
-                        job, step, layer, temp, features, cleanup, notes,
+                    initial = self._client.do_info_text(query + " -d FEATURES", units="mm")
+                    features, normalized_symbols = _normalize_canned_text_pads(
+                        self._client, self._set_units, job, step, layer, temp, initial, cleanup, notes,
                     )
-                    inch_features, source_tools, font = None, "", b""
+                    inch_features, source_tools, font, numbered = None, "", b"", None
                     if request.machine.strip() == _DEFAULT_MACHINE:
                         inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
                         if not inch_features:
                             raise ValueError("缺少英寸 FEATURES。")
                         has_text = has_drill_text(features)
-                        if has_text or "r1299.97 " in features:
+                        if has_text or needs_flat_tools(features):
                             source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+                            if needs_numbered_tools(source_tools, features):
+                                numbered = tuple(self._client.do_info_text(query + " -d TOOL", units=units)
+                                                 for units in ("mm", "inch"))
+                                if normalized_symbols:
+                                    features, inch_features = _refresh_drill_numbers(
+                                        self._client, query, layer, initial, (features, inch_features),
+                                        source_tools, numbered, normalized_symbols, records,
+                                    )
                         if has_text:
                             font = read_drill_font()
+                    del initial
                     note_stage(
                         "nc_setup",
                         current_layer=layer,
@@ -221,29 +213,34 @@ class OutputDrlService(ExportService):
                     )
                 except OSError as exc:
                     raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
-            self._client.checked_com("ncset_cur", ncset="", layer=temp, step=step, job=job)
-            self._client.checked_com("ncset_cur", ncset=temp, layer=temp, step=step, job=job)
+            write("ncset_cur", ncset="", layer=temp, step=step, job=job)
+            write("ncset_cur", ncset=temp, layer=temp, step=step, job=job)
             if self._deployment is None:
                 self._confirm_nc(job, step, temp)
             note_stage("ncd_set_machine", current_layer=layer)
-            self._client.checked_com("ncd_set_machine", thickness=0, machine=request.machine.strip())
-            self._client.checked_com("ncset_units", units="mm")
+            write("ncd_set_machine", thickness=0, machine=request.machine.strip())
+            write("ncset_units", units="mm")
             note_stage("ncd_auto_all", current_layer=layer)
-            self._client.checked_com("ncd_auto_all", create_drill="no")
+            write("ncd_auto_all", create_drill="no")
             note_stage("ncd_register", current_layer=layer)
-            self._client.checked_com(
+            write(
                 "ncd_register", xscale=format_drill_scale(request.x_scale), yorigin=0, yoff=0, yscale_o=0,
                 xorigin=0, xoff=0, yscale=format_drill_scale(request.y_scale), version=1,
                 mirror="yes" if request.mirror else "no", angle=request.angle, xscale_o=0,
             )
             note_stage("ncd_cre_drill", current_layer=layer)
-            self._client.checked_com("ncd_cre_drill")
+            write("ncd_cre_drill")
             _check_export_slot(path)
+            if self._deployment is None:
+                records.append(ReviewLayer(layer, "export", features, inch_features, source_tools,
+                                           font=font, normalized=normalized_symbols, numbered_tools=numbered))
             note_stage("ncd_ncf_export", current_layer=layer)
-            self._client.checked_com("ncd_ncf_export", stage=1, name=path.name, dir=path.parent.as_posix(), split=1)
+            write("ncd_ncf_export", stage=1, name=path.name, dir=path.parent.as_posix(), split=1)
             if self._deployment is None:
                 self._confirm_nc(job, step, temp)
+                cleanup.confirm()
                 table = self._nc_table(path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
+                records[-1].table = table
                 self._confirm_nc(job, step, temp)
                 return _DrillEvidence(
                     job, features, table, inch_features, source_tools, font,
@@ -266,16 +263,19 @@ class OutputDrlService(ExportService):
 
     def _export_layers(self, job: str, step: str, directory: Path, filenames: Tuple[str, ...],
                        request: OutputDrlRequest, errors: List[str], layer_types: Dict[str, str],
-                       registration: Optional[DrillRegistration], notes: List[str]) -> Dict[Path, bytes]:
+                       registration: Optional[DrillRegistration], notes: List[str],
+                       records: list[ReviewLayer]) -> Dict[Path, bytes]:
         client = self._client
         digests = {}
+        cleanup = _ExportCleanup(client, errors, (job, step) if self._deployment is None else None)
+        cleanup.confirm()
         original_units = client.checked_com("get_units").strip().lower()
         if original_units not in ("mm", "inch"):
             raise RuntimeError("无法确认 Genesis 当前单位，已停止导出。")
         original_work = client.checked_com("get_work_layer").strip()
-        cleanup = _ExportCleanup(client, errors)
         try:
             if original_units != "inch":
+                cleanup.confirm()
                 self._set_units("inch")
             for index, layer in enumerate(request.layers):
                 path = directory / filenames[index]
@@ -284,18 +284,27 @@ class OutputDrlService(ExportService):
                     if registration is not None and self._registration(job, step, request) != registration:
                         raise RuntimeError("清重孔或同步后 Profile 边界已变化，请刷新工单。")
                     evidence = self._export_layer(
-                        job, step, layer, path, request, original_work, cleanup, layer_types, notes,
+                        job, step, layer, path, request, original_work, cleanup, layer_types, notes, records,
                     )
+                    record = records[-1] if records else None
                     if errors:
+                        if record is not None:
+                            record.reject("临时层或工作层收尾未确认。请先核对现场。")
+                            _retain_unverified(path, record)
                         break
                     _check_manifest(directory, filenames[:index + 1])
                     normalized = evidence.normalized_canned_text if evidence is not None else ()
                     digests[path] = _validate_drl(
                         path, registration, layer + "_", evidence,
-                        lambda norm=normalized: self._read_repeat(job, step, layer, norm),
+                        lambda norm=normalized: self._read_repeat(job, step, layer, norm), record=record,
                     )
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
-                    raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{exc}") from exc
+                    reason = str(exc)
+                    if records and records[-1].name == layer:
+                        records[-1].reject(f"{exc} 请核对同批钻带、NC 刀表和图元。")
+                        _retain_unverified(path, records[-1])
+                        reason = records[-1].explain(reason)
+                    raise RuntimeError(f"图层 {layer}，钻带内容未核验通过，已停止交付：{reason}") from exc
         except _DISCONNECT:
             cleanup.disconnected = True
             raise
@@ -305,16 +314,25 @@ class OutputDrlService(ExportService):
         return digests
 
     def _dedup_before_output(self, job: str, steps: Sequence[str], layer_types: Dict[str, str],
-                             targets: Sequence[str], layers: Tuple[str, ...], notes: List[str]) -> Tuple[bool, str]:
+                             targets: Sequence[str], layers: Tuple[str, ...], notes: List[str],
+                             entry: str) -> Tuple[bool, str]:
         """逐 Step 复核钻孔层，保留已处理的对象和首次失败。"""
         def read_matrix(job: str, step: str) -> Sequence[LayerMeta]:
+            nonlocal entry, opening
             matrix = self._client.list_layers(job, strict_types=True)
             _check_layers(step, tuple(layer_types), matrix, layer_types)
+            if self._deployment is None and opening:
+                # 首次读矩阵时仍是来页，打开目标后及下次切页前应停留在该目标。
+                require_drill_page(self._client, job, entry)
+                entry = step
+                opening = False  # 随后的核页由检查表内持有恢复权限的 guard 负责。
             return matrix
 
-        service = DeleteDupHoleService(self._client, metadata=(steps, layer_types), read_matrix=read_matrix)
+        service = DeleteDupHoleService(self._client, metadata=(steps, layer_types), read_matrix=read_matrix,
+                                       verify_batch=self._deployment is None)
         started = False
         for step in targets:
+            opening = True
             result = service.run(DeleteDupHoleRequest(job=job, step=step, layers=layers))
             started = started or service.checklist_attempted
             if not result.ok:
@@ -356,6 +374,8 @@ class OutputDrlService(ExportService):
         files: Tuple[str, ...] = ()
         sorted_paths: Tuple[str, ...] = ()
         dedup_started = False
+        registration = None
+        records: list[ReviewLayer] = []
         stack = ExitStack()
         export_dir = None
         try:
@@ -363,9 +383,10 @@ class OutputDrlService(ExportService):
                               for layer in request.layers)
             " ".join(values + filenames).encode(ENCODING)
             expected_digest = self._check_machine(request)
-            check_drl_output(target, job, filenames, auto_sort=request.auto_sort, scaled=scaled)
             exported = tuple(sorted(filenames))
             targets = drl_output_paths(target, job, exported, auto_sort=request.auto_sort, scaled=scaled)
+            check_review_destination(target, targets)
+            check_drl_output(target, job, filenames, auto_sort=request.auto_sort, scaled=scaled)
             originals = snapshot_drl_targets(targets)
             # 无论是否分拣，清重孔之前就要落实本批独占的空目录。
             export_dir = stack.enter_context(genesis_export_tempdir())
@@ -381,34 +402,48 @@ class OutputDrlService(ExportService):
                 layer_types = _check_layers(step, request.layers, matrix, expected_layer_types)
                 drilling = set(drill_layers(matrix))
                 layers = tuple(name for name in request.layers if name in drilling)
-                clean_steps, sync_steps = _plan_drill_steps(client, job, steps, step, bool(layers), dedup_notes)
+                config = load_step_naming_config()
+                clean_steps, sync_steps = _resolve_drill_steps(client, job, steps, step, bool(layers), dedup_notes, config)
+                # 已确认原点行为的是直接拼板。待同步从属的旧 Profile 仍须在同步后复读。
+                panel = not sync_steps and is_step_role(step, ROLE_PNL, config)
                 note_stage("plan", clean_steps=list(clean_steps), sync_steps=list(sync_steps), layer_types=layer_types)
-                registration = None
+                entry = ""
                 if self._deployment is None:
+                    entry = require_drill_page(client, job)
                     try:
                         registration = self._registration(job, step, request)
                         note_stage("registration", profile_bounds=[str(v) for v in registration.profile_bounds])
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
-                    # 同步前的从属展开可能过期，此时只用同步后的展平证据核验。
-                    if not sync_steps:
-                        note_stage("preflight")
-                        self._preflight_layers(job, step, request)
+                    note_stage("preflight")
+                    _preflight_layers(client, request, registration, records, stale=bool(sync_steps), panel=panel)
+                    require_drill_page(client, job, entry)
                 note_stage("dedup")
                 dedup_started, dedup_error = self._dedup_before_output(
-                    job, steps, layer_types, clean_steps, layers, dedup_notes,
+                    job, steps, layer_types, clean_steps, layers, dedup_notes, entry,
                 )
                 if dedup_error:
                     raise RuntimeError(dedup_error)
                 note_stage("sync")
-                client.sync_dependent_steps(job, step, dependent_steps=sync_steps)
-                client.open_step(job, step)
+                current = clean_steps[-1] if clean_steps else entry
+                if sync_steps and self._deployment is None:
+                    for dependent in sync_steps:
+                        require_drill_page(client, job, current)
+                        client.sync_dependent_steps(job, step, dependent_steps=(dependent,))
+                else:
+                    client.sync_dependent_steps(job, step, dependent_steps=sync_steps)
+                if self._deployment is None:
+                    require_drill_page(client, job, current)
+                    client.open_step(job, step, require_group=True)
+                else:
+                    client.open_step(job, step)
                 note_stage("export_layers")
                 digests = self._export_layers(job, step, export_dir, filenames, request, errors, layer_types,
-                                              registration, dedup_notes)
+                                              registration, dedup_notes, records)
             # command_scope 退出时才报告 VON 恢复结果。收尾不完整时绝不发布。
             if not errors:
                 note_stage("deliver")
+                check_review_destination(target, targets)
                 _check_manifest(export_dir, filenames)
                 batch = tuple((export_dir / path.name, path) for path in targets)
                 if expected_digest is not None and any(digests[path] != expected_digest for path, _ in batch):
@@ -444,9 +479,17 @@ class OutputDrlService(ExportService):
                 failure += "\n" + "\n".join(dedup_notes)
             if files:
                 failure += f"\n整批钻带已交付至 {output_dir}，请核对后再操作：" + "、".join(files)
+            elif registration is not None and records and (
+                len(records) < len(request.layers) or records[-1].stage != "verify"
+                or any(issue.level != "equivalent" for issue in records[-1].findings)
+            ):
+                failure = _record_failure(request, registration, records, failure, dedup_started, errors, panel)
             logger.error("%s/%s %s", job, step, failure)
             return OutputDrlResult(False, output_dir, files, failure, sorted_paths)
+        equivalent = [r.name for r in records if r.normalized or any(f.level == "equivalent" for f in r.findings)]
         message = "钻带导出完成"
+        if equivalent:
+            message = "【核验通过】" + message + "，已记录等效处理的图层 " + "、".join(equivalent)
         if dedup_notes:
             message += "\n" + "\n".join(dedup_notes)
         return OutputDrlResult(True, output_dir, files, message, sorted_paths)

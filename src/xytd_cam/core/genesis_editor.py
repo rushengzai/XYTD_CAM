@@ -136,7 +136,7 @@ class _GenesisEditor:
         return tuple(dict.fromkeys(query("get_disp_layers").split()))
 
     def _cleanup_editor_layers(self, action: str, commands: Iterable[Tuple[str, Dict[str, object]]],
-                               errors: Optional[List[str]]) -> None:
+                               errors: Optional[List[str]], *, guard_each: bool = False) -> None:
         if self._editor_restore_pending is False:
             return
         pending = tuple(commands)
@@ -166,7 +166,16 @@ class _GenesisEditor:
                     self._editor_restore_pending = False
                 return
 
-            for command, params in pending:
+            for index, (command, params) in enumerate(pending):
+                if index and guard_each and self._restore_guard is not None:
+                    try:
+                        self._restore_guard()
+                    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+                        self._editor_restore_pending = False
+                        disconnected = self.communication_failed or isinstance(exc, GenesisCommunicationError)
+                        if errors is not None:
+                            errors.append(f"中止{action}，无法确认原编辑页面：{exc}")
+                        break
                 try:
                     self.checked_com(command, **params)
                 except (RuntimeError, OSError) as exc:
@@ -194,7 +203,7 @@ class _GenesisEditor:
     @contextmanager
     def preserve_editor_state(self, errors: Optional[List[str]] = None, *,
                               guard: Optional[Callable[[], None]] = None,
-                              strict_snapshot: bool = False) -> Iterator[None]:
+                              strict_snapshot: bool = False, guard_each: bool = False) -> Iterator[None]:
         """保存显示层、工作层和影响层，退出时尽力还原。严格模式下快照读取失败即中止。"""
         orig_work, orig_affected = self.get_editor_layer_state(strict=strict_snapshot)
         # () 是有效的空现场。只有读失败才不能在退出时清空显示层。
@@ -230,7 +239,7 @@ class _GenesisEditor:
                 for layer in orig_affected
             )
             try:
-                self._cleanup_editor_layers("恢复编辑器图层状态", commands, errors)
+                self._cleanup_editor_layers("恢复编辑器图层状态", commands, errors, guard_each=guard_each)
             finally:
                 if outermost:
                     self._editor_restore_pending = None
@@ -239,25 +248,34 @@ class _GenesisEditor:
     @contextmanager
     def isolated_layer_scope(self, layers: Union[str, Sequence[str]], *, work_layer: Optional[str] = None,
                              clear_selection: bool = True, restore_state: bool = True,
-                             errors: Optional[List[str]] = None, strict_snapshot: bool = False) -> Iterator[None]:
+                             errors: Optional[List[str]] = None, strict_snapshot: bool = False,
+                             guard: Optional[Callable[[], None]] = None) -> Iterator[None]:
         """将影响层限制为目标图层，并在退出时清理临时状态。"""
         names = (layers,) if isinstance(layers, str) else layers
         targets = tuple(dict.fromkeys(name for name in map(str.strip, names) if name))
         if not targets:
             raise ValueError("isolated_layer_scope 至少需要一个目标图层。")
 
-        with self.preserve_editor_state(errors, strict_snapshot=strict_snapshot) if restore_state else nullcontext():
+        def write(command, **params):
+            if guard is not None:
+                guard()
+            self.checked_com(command, **params)
+
+        scope = (self.preserve_editor_state(errors, strict_snapshot=strict_snapshot, guard=guard,
+                                            guard_each=guard is not None)
+                 if restore_state else nullcontext())
+        with scope:
             selection_isolated = False
             try:
-                self.checked_com("affected_layer", affected="no", mode="all")
+                write("affected_layer", affected="no", mode="all")
                 if work_layer:
-                    self.checked_com("display_layer", number=1, name=work_layer, display="yes")
-                    self.checked_com("work_layer", name=work_layer)
+                    write("display_layer", number=1, name=work_layer, display="yes")
+                    write("work_layer", name=work_layer)
                 for target in targets:
-                    self.checked_com("affected_layer", affected="yes", mode="single", name=target)
+                    write("affected_layer", affected="yes", mode="single", name=target)
                 selection_isolated = True
                 if clear_selection:
-                    self.checked_com("sel_clear_feat")
+                    write("sel_clear_feat")
                 yield
             finally:
                 commands: List[Tuple[str, Dict[str, object]]] = []
@@ -280,12 +298,21 @@ class _GenesisEditor:
             raise RuntimeError(error_message or _NO_ACTIVE_EDITOR)
         return job, step
 
-    def open_step(self, job: str, step: str) -> None:
-        group = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job).strip()
-        if group:
-            status, answer = self.aux("set_group", group=group)
-            if status != "0":
-                raise RuntimeError(f"Genesis AUX set_group 失败，状态码 {status}：{answer}")
+    def open_step(self, job: str, step: str, *, require_group: bool = False) -> None:
+        try:
+            answer = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job)
+            group = "" if require_group and not isinstance(answer, str) else answer.strip()
+            if require_group and not (group.isascii() and group.isdigit()):
+                raise RuntimeError("open_entity 未返回有效的编辑组号。")
+            if group:
+                status, answer = self.aux("set_group", group=group)
+                if status != "0":
+                    raise RuntimeError(f"Genesis AUX set_group 失败，状态码 {status}：{answer}")
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
+            if not require_group:
+                raise
+            error = GenesisCommunicationError if isinstance(exc, GenesisCommunicationError) else RuntimeError
+            raise error(f"切页未确认（{job}/{step}）：{exc}") from exc
 
     def exists(self, entity_type: str, entity: str) -> bool:
         return self.do_info(f"-t {entity_type} -e {entity} -d EXISTS", units="mm").get("gEXISTS") == "yes"

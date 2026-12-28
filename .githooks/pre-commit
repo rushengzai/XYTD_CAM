@@ -1,4 +1,12 @@
 #!/bin/sh
+if [ -f .agent_no_commit ]; then
+    echo "检测到 .agent_no_commit 锁文件，已阻止提交" >&2
+    exit 1
+fi
+if [ "${XYTD_PROTECT_MAIN:-}" = "1" ] && [ "$(git branch --show-current)" = "main" ]; then
+    echo "已启用 XYTD_PROTECT_MAIN，禁止直接提交到 main 分支" >&2
+    exit 1
+fi
 if [ -f .venv312/Scripts/python.exe ]; then
     set -- .venv312/Scripts/python.exe
 else

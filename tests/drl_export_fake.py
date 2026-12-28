@@ -57,6 +57,13 @@ class FakeGenesis(PanelFake):
         self._filter_attrs = []
         self._selected_lines = []
         self.select_count_override = None
+        self.live = ("JobX", "pnl")
+
+    def get_active_context(self, *, live=False):
+        if not live:
+            return super().get_active_context()
+        self.calls.get_active_context(live=True)
+        return self.live
 
     def do_info_text(self, args, units="mm"):
         self.calls.do_info_text(args, units=units)
@@ -140,6 +147,7 @@ class FakeGenesis(PanelFake):
         if command == "get_disp_layers":
             return "0", " ".join(self.displayed)
         if command == "open_entity":
+            self.live = (params["job"], params["name"])
             return "0", " 0 "
         if command == "units":
             self.units = params["type"]

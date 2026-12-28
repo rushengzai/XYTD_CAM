@@ -34,9 +34,11 @@ from xytd_cam.ui.window_utils import ensure_qt_app
 class _GatedMakeDwgService:
     """可控阻塞与可配置失败次数的预览服务替身。"""
 
-    def __init__(self, inner, *, gate: threading.Event, fail_times: int = 0) -> None:
+    def __init__(self, inner, *, gate: threading.Event, fail_times: int = 0,
+                 release_timeout: float | None = None) -> None:
         self._inner = inner
         self._gate = gate
+        self._release_timeout = release_timeout
         self._fail_times = fail_times
         self.calls = 0
         self.entered = threading.Event()
@@ -49,7 +51,10 @@ class _GatedMakeDwgService:
             attempt = self.calls
         self.entered.set()
         try:
-            self._gate.wait(timeout=3.0)
+            if self._release_timeout is None:
+                self._gate.wait(timeout=3.0)
+            elif not self._gate.wait(timeout=self._release_timeout):
+                raise TimeoutError(f"等待骨架窗口定位后显式放行超时（{self._release_timeout:g} 秒）")
             if attempt <= self._fail_times:
                 raise RuntimeError(f"模拟上下文读取失败 #{attempt}")
             return self._inner.load_context(**kwargs)
@@ -160,7 +165,9 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
     def test_slow_load_context_opens_skeleton_under_100ms_then_replaces_cleanly(self) -> None:
         preview = _PreviewDockService()
         gate = threading.Event()
-        gated_svc = _GatedMakeDwgService(preview.create_tool_service("makedwg"), gate=gate)
+        self.addCleanup(gate.set)
+        # 全局换肤可能耗时数秒。只允许定位完成后显式放行，等待上限仅用于发现测试挂起。
+        gated_svc = _GatedMakeDwgService(preview.create_tool_service("makedwg"), gate=gate, release_timeout=30.0)
         dock_svc = _CustomDockService({"makedwg": gated_svc})
         dock = self._track(DockWindow(dock_svc, preview_mode=True))
         dock._poll_timer.stop()
@@ -195,6 +202,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self._app.processEvents()
         self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
         self._app.processEvents()
+        self.assertFalse(gated_svc.finished.is_set(), "等待骨架窗口定位超时，模拟服务在显式放行前已结束")
         skeleton.move(QPoint(40, 30))
         expected_pos = QPoint(skeleton.pos())
 

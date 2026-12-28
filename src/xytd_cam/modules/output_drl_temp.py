@@ -6,7 +6,10 @@ import logging
 from typing import Callable, List, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_stage
+from xytd_cam.core.drl_review_store import ReviewLayer
+from xytd_cam.core.drl_verify_tools import checked_number_refresh
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.modules.delete_dup_hole import require_drill_page
 from xytd_cam.modules.output_drl_checks import (
     _CANNED_TEXT_TARGET_SYM, _canned_text_pads_to_normalize, _count_feature_records,
 )
@@ -18,21 +21,60 @@ _DISCONNECT = (GenesisCommunicationError, OSError, EOFError)
 class _ExportCleanup:
     """一次导出共用断连状态。未发出的恢复命令也要逐项告知操作者。"""
 
-    def __init__(self, client: GenesisClient, errors: List[str]):
+    def __init__(self, client: GenesisClient, errors: List[str], page: tuple[str, str] | None = None):
         self.client = client
         self.errors = errors
         self.disconnected = False
+        self.page = page
+        self.lost_page = False
+
+    def confirm(self) -> None:
+        if self.lost_page:
+            raise RuntimeError("未确认当前编辑页，已停止后续写入。")
+        if self.page is not None:
+            try:
+                require_drill_page(self.client, *self.page)
+            except (RuntimeError, OSError, ValueError, EOFError):
+                self.lost_page = True
+                raise
 
     def attempt(self, label, action, *args, **kwargs) -> None:
         if self.disconnected or self.client.communication_failed:
             self.errors.append(f"{label}（通信中断，未执行）")
             return
         try:
+            self.confirm()
             action(*args, **kwargs)
         except Exception as exc:
             self.disconnected = isinstance(exc, _DISCONNECT) or self.client.communication_failed
             self.errors.append(f"{label}：{exc}")
             logger.error("钻带收尾失败，%s：%s", label, exc)
+
+    def write(self, command: str, **params) -> str:
+        self.confirm()
+        return self.client.checked_com(command, **params)
+
+    def work_layer(self, name: str) -> None:
+        self.write("display_layer", number=1, name=name, display="yes")
+        self.write("work_layer", name=name)
+
+
+def _refresh_drill_numbers(client, query, layer, initial, prior, source, numbered, normalized, records):
+    """钻字规范后原号表可能触发拆号。双单位各重读一次，任何疑点都在配刀前停止。"""
+    fresh = prior
+    try:
+        fresh = tuple(client.do_info_text(query + " -d FEATURES", units=u) for u in ("mm", "inch"))
+        if not all(fresh):
+            raise ValueError("缺少 TOOL 生成后的双单位 FEATURES。")
+        split = checked_number_refresh(initial, prior, fresh, source, numbered)
+    except (RuntimeError, OSError, ValueError, EOFError) as exc:
+        record = ReviewLayer(layer, "export", *fresh, source, normalized=normalized, numbered_tools=numbered)
+        record.reject(f"{exc} 请核对钻字规范前后临时层的双单位图元和原编号 TOOL。")
+        records.append(record)
+        raise
+    if split:
+        logger.info("钻带 %s 钻字规范后，按同批双单位图元与 TOOL 确认普通非镀圆孔源刀号更新 %s", layer, split)
+    return fresh
 
 
 def _normalize_canned_text_pads(
@@ -48,10 +90,11 @@ def _normalize_canned_text_pads(
     com = client.checked_com
     errors_before = len(cleanup.errors)
     units_touched = False
+    cleanup.confirm()
     try:
         with client.isolated_layer_scope(
             temp, work_layer=temp, clear_selection=True, restore_state=True,
-            errors=cleanup.errors, strict_snapshot=True,
+            errors=cleanup.errors, strict_snapshot=True, guard=cleanup.confirm,
         ):
             actual_affected = [name.casefold() for name in com("get_affect_layer").split()]
             if actual_affected != [temp.casefold()]:
@@ -59,21 +102,24 @@ def _normalize_canned_text_pads(
                     f"临时层钻字孔规范化前影响层隔离未确认（预期 {temp}，实际 {'、'.join(actual_affected) or '无'}）。"
                 )
             units_touched = True
+            cleanup.confirm()
             set_units("mm")
-            com("filter_reset", filter_name="popup")
-            com("filter_set", filter_name="popup", update_popup="no", feat_types="pad",
-                polarity="positive", include_syms=";".join(symbols))
-            com("filter_atr_set", filter_name="popup", condition="yes", attribute=".canned_text")
-            com("filter_atr_set", filter_name="popup", condition="yes", attribute=".drill", option="non_plated")
-            com("filter_area_strt")
-            com("filter_area_end", layer="", filter_name="popup", operation="select",
-                area_type="none", inside_area="no", intersect_area="no")
+            write = cleanup.write
+            write("filter_reset", filter_name="popup")
+            write("filter_set", filter_name="popup", update_popup="no", feat_types="pad",
+                  polarity="positive", include_syms=";".join(symbols))
+            write("filter_atr_set", filter_name="popup", condition="yes", attribute=".canned_text")
+            write("filter_atr_set", filter_name="popup", condition="yes", attribute=".drill", option="non_plated")
+            write("filter_area_strt")
+            write("filter_area_end", layer="", filter_name="popup", operation="select",
+                  area_type="none", inside_area="no", intersect_area="no")
             raw_count = com("get_select_count").strip()
             if not raw_count.isdecimal():
                 raise RuntimeError(f"临时层钻字孔选中数量回读无效：{raw_count!r}，已停止规范化。")
             selected = int(raw_count)
             if selected != count:
                 raise RuntimeError(f"临时层钻字孔选中数量不一致（预期 {count}，实际 {selected}），已停止规范化。")
+            cleanup.confirm()
             com("sel_change_sym", symbol=_CANNED_TEXT_TARGET_SYM, reset_angle="no")
     finally:
         cleanup.attempt("复位临时钻字孔过滤器", com, "filter_reset", filter_name="popup")

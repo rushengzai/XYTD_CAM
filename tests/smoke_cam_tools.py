@@ -127,6 +127,92 @@ class _SmokeCamTools:
         self.assertIsNone(dlg._non_set_guard)
         self.assertTrue(dlg.btn_ok.isEnabled())
 
+    def test_mark_and_frame_failed_load_blocks_old_request_until_refresh(self):
+        for window, preview in ((AddMarkSmtWindow, _PreviewAddMarkSmtService),
+                                (AlignFrameWindow, _PreviewAlignFrameService)):
+            for switch in (True, False):
+                with self.subTest(window=window.__name__, switch=switch):
+                    service = preview()
+                    dlg = self._track(window(service)).dialog
+                    self.assertTrue(dlg.btn_ok.isEnabled())
+                    with patch.object(dlg, "show_error"), patch.object(
+                        service, "load_context", side_effect=RuntimeError("读取 Step 中断")
+                    ) as load:
+                        if switch:
+                            dlg.step_combo.setCurrentText("edit")
+                        else:
+                            dlg.btn_refresh.click()
+                        self.assertTrue(dlg.wait_for_idle())
+                        load.assert_called_once()
+                        if switch:
+                            load.assert_called_once_with("edit")
+                        else:
+                            load.assert_called_once_with()
+                    self.assertFalse(dlg._context.ready)
+                    self.assertEqual(dlg._context.step, dlg.step_combo.currentText())
+                    self.assertIn("读取 Step 中断", dlg.status_label.text())
+                    with patch.object(service, "run", wraps=service.run) as run:
+                        enabled = dlg.btn_ok.isEnabled()
+                        dlg.btn_ok.click()
+                        self.assertTrue(dlg.wait_for_idle())
+                        self.assertEqual((enabled, run.call_count), (False, 0))
+                        # 即使绕开按钮直接进入提交处理，也不能发出旧请求。
+                        if window is AddMarkSmtWindow:
+                            dlg._on_apply()
+                        else:
+                            dlg._on_confirm()
+                        self.assertTrue(dlg.wait_for_idle())
+                        run.assert_not_called()
+                    self.assertTrue(dlg.btn_refresh.isEnabled())
+                    dlg.btn_refresh.click()
+                    self.assertTrue(dlg.wait_for_idle())
+                    self.assertEqual(dlg.step_combo.currentText(), dlg._context.step)
+                    dlg.step_combo.setCurrentText("set" if window is AddMarkSmtWindow else "pnl")
+                    self.assertTrue(dlg.wait_for_idle())
+                    self.assertTrue(dlg.btn_ok.isEnabled())
+
+    def test_mark_and_frame_discard_reply_for_a_different_step(self):
+        for window, service in ((AddMarkSmtWindow, _PreviewAddMarkSmtService()),
+                                (AlignFrameWindow, _PreviewAlignFrameService())):
+            with self.subTest(window=window.__name__):
+                dlg = self._track(window(service)).dialog
+                with patch.object(service, "load_context", return_value=dlg._context):
+                    dlg.step_combo.setCurrentText("edit")
+                    self.assertTrue(dlg.wait_for_idle())
+                self.assertFalse(dlg._context.ready)
+                self.assertEqual(dlg.step_combo.currentText(), "edit")
+                self.assertFalse(dlg.btn_ok.isEnabled())
+
+    def test_mark_refresh_replaces_previous_non_set_confirmation(self):
+        dlg = self._track(AddMarkSmtWindow(_PreviewAddMarkSmtService("non-set"))).dialog
+        dlg._non_set_guard.set_checked(True)
+        dlg._update_action_state()
+        self.assertTrue(dlg.btn_ok.isEnabled())
+        dlg.btn_refresh.click()
+        self.assertTrue(dlg.wait_for_idle())
+        self.assertFalse(dlg._non_set_guard.is_checked())
+        self.assertFalse(dlg.btn_ok.isEnabled())
+
+    def test_mark_and_frame_send_only_the_explicitly_selected_step(self):
+        for window, service, target in ((AddMarkSmtWindow, _PreviewAddMarkSmtService(), "pnl"),
+                                        (AlignFrameWindow, _PreviewAlignFrameService(), "set")):
+            with self.subTest(window=window.__name__):
+                dlg = self._track(window(service)).dialog
+                self.assertNotEqual(dlg._context.step, target)
+                dlg.step_combo.setCurrentText(target)
+                self.assertTrue(dlg.wait_for_idle())
+                self.assertEqual((dlg.step_combo.currentText(), dlg._context.step), (target, target))
+                if window is AddMarkSmtWindow:
+                    self.assertFalse(dlg.btn_ok.isEnabled())
+                    dlg._non_set_guard.set_checked(True)
+                    dlg._update_action_state()
+                self.assertTrue(dlg.btn_ok.isEnabled())
+                with patch.object(service, "run", wraps=service.run) as run:
+                    dlg.btn_ok.click()
+                    self.assertTrue(dlg.wait_for_idle())
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.args[0].step, target)
+
     def test_error_dialog_provides_copy_and_open_logs_buttons(self):
         log_dir = resolve_log_dir()
         self.assertTrue(log_dir.endswith("logs") or bool(log_dir))

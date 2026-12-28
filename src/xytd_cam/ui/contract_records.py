@@ -312,6 +312,11 @@ OutputDrlRequest = _record("OutputDrlRequest",
 )
 OutputDrlResult = _record("OutputDrlResult",
     ("ok", bool), ("output_dir", str, ""), ("exported_files", "Tuple[str, ...]", ()), _MESSAGE, _SORTED,
+    # 沿用既有回执字段。「未执行删除重孔」允许改参数重试，清孔已开始或结果不明须先刷新。
+    requires_refresh=property(lambda self: not self.ok and (bool(self.exported_files) or any(
+        flag in self.message for flag in ("删除重孔可能已修改工单", "已执行删除重孔", "已删除重孔", "结果未知",
+                                         "未回滚", "收尾失败", "已交付", "未确认当前编辑页", "切页未确认", "已尝试清孔")
+    ))),
 )
 
 EndholePlacement = _record("EndholePlacement", ("symbol", str), ("diameter_um", float), ("x", float), ("y", float))

@@ -31,7 +31,7 @@
 ## 3. 核心算法流程（mm 坐标系）
 
 ### 3.1 前置检查（`load_context`）
-1. 解析当前打开的 `job` / `step`；若未打开任何编辑器窗口则报错。
+1. 首次打开和刷新时按[当前页绑定规则](../docs/context/MAP.md#调用链)读取 Genesis 当前料号与 Step。手选同一料号的其他 Step 时重新检测所选页。读取失败、结果不可用或返回的 Step 不符时，不能用旧检测结果提交对齐或文字修改。2026-12-28 [离屏窗口测试](../tests/smoke_cam_tools.py)覆盖切页失败、刷新恢复及手选提交。
 2. 读取矩阵全部图层，统计总层数与板层数，保留实际存在的非钻孔顶边打散目标层。
 3. 读取 Step 的 `PROF_LIMITS`（mm），校验宽高均有效且为正。
 4. 逐层读取 `FEATURES -o feat_index`（mm），按第 2 节建立宽度与高度移动和框线计划。差值 `delta_x = prof_xmax - template_xmax`、`delta_y = prof_ymax - template_ymax`，两轴绝对值均小于 0.01 mm 时记为已对齐（跳过移动）。

@@ -89,9 +89,11 @@ class _DrlLayout:
             self._context.job,
             step=self._context.step,
             steps=self._context.steps,
-            on_step_changed=self._on_step_or_option_changed,
+            on_step_changed=self._on_step_selected,
             on_refresh=self._on_refresh,
         )
+        # 再次点选当前项也算明确选定。刷新列表时 sync_step_combo 会屏蔽信号。
+        self.step_combo.activated.connect(self._on_step_selected)
         root.addWidget(header)
 
         self.validation_banner = StatusBanner(self)
@@ -104,14 +106,14 @@ class _DrlLayout:
         root.addLayout(body, 1)
 
         root.addWidget(self._build_result_banner())
-        root.addLayout(
-            self._build_footer(
-                "导出钻带",
-                cancel_text="关闭",
-                on_ok=self._on_export,
-                on_cancel=self._on_cancel,
-            )
-        )
+        footer = self._build_footer("导出钻带", on_ok=self._on_export)
+        self.btn_review = QPushButton("钻带复核", self)
+        self.btn_review.setAutoDefault(False)
+        self.btn_review.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_review.setToolTip("离线查看隔离件和核验依据，不清孔、不导出")
+        self.btn_review.clicked.connect(self._open_review)
+        footer.insertWidget(1, self.btn_review)
+        root.addLayout(footer)
 
     def _build_left_card(self) -> QFrame:
         naming = load_step_naming_config()

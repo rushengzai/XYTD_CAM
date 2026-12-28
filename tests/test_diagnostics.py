@@ -415,7 +415,9 @@ class DiagnosticTests(unittest.TestCase):
             "GFX Version 03.05(187654)(05)\nOLD_LINE unrelated_old_job\n", encoding="utf-8",
         )
         transport = Mock()
-        transport.recv_line.side_effect = ["0", "", "0", "", "10004", ""]
+        transport.recv_line.side_effect = ["0", "", "0", "", "0", "", "10004", ""]
+        registration = ("xscale=1.01001,yorigin=0,yoff=0,yscale_o=0,xorigin=0,xoff=0,"
+                        "yscale=1.02003,version=1,mirror=yes,angle=90,xscale_o=0")
         client = GenesisClient(transport)
         with patch.dict(os.environ, {"GENESIS_DIR": str(groot), "XYTD_GENESIS_LOG_DIR": str(glog_dir)}):
             with runner_trace(Path("req_201_deadbeef.json")) as trace:
@@ -423,6 +425,9 @@ class DiagnosticTests(unittest.TestCase):
                 note_stage("ncd_cre_drill", current_layer="f02", feature_counts={"pads": 12, "lines": 2, "texts": 1})
                 client.com("info", units="mm", args=" -t layer -e private_job/pnl/f02_ -d FEATURES -o break_sr")
                 client.com("ncd_set_machine", thickness=0, machine="lt_excellon", secret_note="secret_val")
+                values = dict(field.split("=") for field in registration.split(","))
+                self.assertEqual(client.com("ncd_register", **values), ("0", ""))
+                transport.send_line.assert_called_with("@%#%@COM ncd_register," + registration)
                 client.com("ncd_cre_drill")
                 with glog_file.open("a", encoding="utf-8") as handle:
                     handle.write("sed: Command not found\nERROR Status raised 10004 in C:/secret_dir/private_job\n")
@@ -451,6 +456,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(len(files), 8)
         self.assertIn("info[-t layer -d FEATURES -o break_sr units=mm]", files["Genesis通信.log"])
         self.assertIn("ncd_set_machine[thickness=0,machine=lt_excellon]", files["Genesis通信.log"])
+        self.assertIn(f"ncd_register[{registration}] status=0 ", files["Genesis通信.log"])
         self.assertNotIn("secret_", "".join(files.values()))
         self.assertNotIn("private_job", "".join(files.values()))
         self.assertNotIn("unrelated_old_job", files["Genesis原生日志.log"])

@@ -147,11 +147,13 @@ class AddMarkSmtTests(unittest.TestCase):
         self.profile = profile()
         self.calls = Mock()
         self.calls.resolve_context.return_value = ("board", "set")
+        self.calls.get_active_context.return_value = ("board", "set")
         self.calls.do_info.side_effect = self.read_info
         self.calls.com.side_effect = self.com_reply
         self.calls.aux.return_value = ("0", "")
         self.calls.list_steps.return_value = ("edit", "set")
         patches = patch.multiple(self.client, resolve_context=self.calls.resolve_context, do_info=self.calls.do_info,
+                                 get_active_context=self.calls.get_active_context,
                                  com=self.calls.com, aux=self.calls.aux, list_steps=self.calls.list_steps)
         patches.start()
         self.addCleanup(patches.stop)
@@ -299,6 +301,27 @@ class AddMarkSmtTests(unittest.TestCase):
         self.assertEqual(result.total_features, 0)
         self.assertEqual(self.calls.com.call_args_list, [call("open_entity", name="set", type="step",
                                                               iconic="no", job="board")])
+
+    def test_step_switch_stops_mark_writes_and_cross_page_cleanup(self):
+        for after, count in (("open_entity", 0), ("cur_atr_reset", 0), ("add_pad", 1), ("add_text", 13)):
+            active = ("board", "set")
+            foreign = []
+
+            def switch(command, **params):
+                nonlocal active
+                if active[1] == "edit" and not command.startswith("get_"):
+                    foreign.append(command)
+                if command == after:
+                    active = ("board", "edit")
+                return self.com_reply(command, **params)
+
+            with self.subTest(after=after), self.assertLogs("xytd_cam", "ERROR"):
+                self.units = "inch"
+                self.calls.com.side_effect = switch
+                self.calls.get_active_context.side_effect = lambda *, live=False: active if live else ("board", "set")
+                result = self.service.run(self.request)
+                self.assertEqual((result.ok, result.total_features), (False, count), result.message)
+                self.assertEqual(foreign, [], "切页后不得向新页面写图、重置属性、图层或单位")
 
     def test_conflict_after_a_valid_preview_blocks_all_layers(self):
         self.assertTrue(self.service.load_context().ready)

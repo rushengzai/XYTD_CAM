@@ -200,8 +200,14 @@ class DiagnosticCenter(BaseToolDialog):
         logs.setCursor(QCursor(Qt.PointingHandCursor))
         logs.clicked.connect(self._open_logs)
         footer.insertWidget(1, logs)
+        self.btn_review = QPushButton("钻带复核", self)
+        self.btn_review.setAutoDefault(False)
+        self.btn_review.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_review.setToolTip("离线查看隔离件和核验依据，无需连接 Genesis")
+        self.btn_review.clicked.connect(self._open_review)
+        footer.insertWidget(1, self.btn_review)
         root.addLayout(footer)
-        self.status_label.setText("仅保存在本机，分享前请核对内容。")
+        self.status_label.setText("仅存本机，分享前请核对")
         self.records.currentItemChanged.connect(self._select)
         self.search.textChanged.connect(self._filter)
         self.tool_filter.currentIndexChanged.connect(self._filter)
@@ -275,6 +281,12 @@ class DiagnosticCenter(BaseToolDialog):
             except Exception:
                 self.detail.setPlainText("当前记录无法读取，请刷新或查看应用日志。")
         self.btn_ok.setEnabled(self.selected is not None)
+
+    def _open_review(self):
+        from .drl_review_dialog import show_drl_review
+
+        row = self.selected or {}
+        show_drl_review(self, row.get("message", "") if row.get("tool") == "导出钻带" else "")
 
     def _open_logs(self):
         try:

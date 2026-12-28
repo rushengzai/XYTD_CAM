@@ -4,6 +4,8 @@
 
 本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[排版模块](../src/xytd_cam/core/makedwg_layout.py)、[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)及[图框与 DXF 校验](../src/xytd_cam/core/makedwg_frame.py)，通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
 
+2026-12-28 核对[当前页绑定规则](../docs/context/MAP.md#调用链)与[离线用例](../tests/test_rpc_active_editor.py)。贴片图沿用[单体图加载检查](makedwg.md#1-启动前置检查与画布分组排序规则)。常规加载须先确认编辑页才能清理符号，恢复进度时跳过清理。可手选同一料号的其他 Step。刷新失败或会话变化后，须重新加载再预览、生成或导出。
+
 ## 1. 固定源层与两组合并排版
 
 1. **固定四层**：仅展示与处理 `GW-GTP`、`GW-GTO`、`GW-GBP`、`GW-GBO`（大小写不敏感）。缺失部分层时自动跳过，四层全部缺失时在界面内联横幅提示并在服务端明确拦截报错；传入非固定源层时直接拒绝。

@@ -10,10 +10,16 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import encode_response
+from xytd_cam.ui.contracts import MakeDwgContext
+if __package__:
+    from .rpc_transport_cases import simulated_instance
+else:
+    from rpc_transport_cases import simulated_instance
 
 
 class RpcSessionRetryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(simulated_instance())
         temp = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name).resolve()
@@ -28,28 +34,46 @@ class RpcSessionRetryTests(unittest.TestCase):
         self.sent = []
         self.who = 0
         response = None
+        drawing = tool in ("makedwg", "makedwg_smt")
+        first = MakeDwgContext("job", "edit") if drawing else "first"
+
+        def publish():
+            if reply:
+                pending = response.with_suffix(".json.tmp")
+                payload = encode_response(reply != "error", first, "ValueError", "first denied")
+                pending.write_text(payload, encoding="utf-8")
+                if reply != "pending":
+                    pending.replace(response)
 
         def dispatch(session, command="", *, timeout):
             nonlocal response
             if session == "WHO":
                 self.who += 1
                 self.assertEqual(timeout, 5)
+                if drawing:
+                    self.assertIsNone(response)
+                    return subprocess.CompletedProcess([], 0, "1@HOST", "")
                 self.assertIsNotNone(response)
-                if reply:
-                    pending = response.with_suffix(".json.tmp")
-                    payload = encode_response(reply != "error", "first", "ValueError", "first denied")
-                    pending.write_text(payload, encoding="utf-8")
-                    if reply != "pending":
-                        pending.replace(response)
+                publish()
                 if who_timeout:
                     raise subprocess.TimeoutExpired("WHO", timeout)
                 return subprocess.CompletedProcess([], 0, sessions, "")
+            if drawing and command.startswith("COM display_get_conf,file="):
+                self.assertEqual(session, "1@HOST")
+                path = Path(command.partition("file=")[2])
+                self.assertTrue(path.is_relative_to(self.folder))
+                path.write_text("job=job\nstep=edit\nlayers=\nx1=0\ny1=0\nx2=1\ny2=1\n"
+                                "width=on\nsr=no\nprofile=yes\nnegative=no\n", encoding="ascii")
+                return subprocess.CompletedProcess([], 0, "0", "")
             self.sent.append((session, timeout))
             self.assertTrue(command.startswith(f"COM script_run,name={runner.as_posix()},params=--rpc "))
             target = Path(command.rsplit(" ", 1)[1])
             self.assertEqual(target.parent, self.folder)
             if not response:
                 response = target
+                if drawing:
+                    # 图纸先独立核页再固定会话，只在首次派发返回前模拟 Runner 发布回执。
+                    publish()
                 # 非空错误输出让 10004 走桥接层延时重试，此时 Gateway 的缓存已清空。
                 if busy:
                     return subprocess.CompletedProcess([], 10004, "10004", "")
@@ -68,7 +92,7 @@ class RpcSessionRetryTests(unittest.TestCase):
                 if expected_error == "remote_error":
                     self.assertEqual(str(error.exception), "first denied")
             else:
-                self.assertEqual(bridge.call(tool, action), "first" if reply else "second")
+                self.assertEqual(bridge.call(tool, action), first if reply else "second")
         if busy:
             wait.assert_called_once_with(0.2)
         else:
@@ -78,7 +102,7 @@ class RpcSessionRetryTests(unittest.TestCase):
             expected.append(("2@HOST", timeout))
         self.assertEqual(self.sent, expected)
         self.assertEqual(self.who, 1)
-        self.assertEqual(gateway._session, "2@HOST" if len(expected) == 2 else None)
+        self.assertEqual(gateway._session, "1@HOST" if drawing else ("2@HOST" if len(expected) == 2 else None))
         self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_receipt_during_session_lookup_blocks_both_retry_paths(self):

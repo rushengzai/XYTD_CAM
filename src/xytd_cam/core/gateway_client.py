@@ -12,6 +12,9 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional, Tuple, Union
 
+from xytd_cam.core.editor_binding import EditorBinding, EditorChanged
+from xytd_cam.core.genesis_instance import GenesisInstance, local_instance
+
 DEFAULT_ROOT = Path("C:/genesis")
 DEFAULT_GATEWAY = DEFAULT_ROOT / "e105/misc/gateway.exe"
 GENESIS_ROOTS = (DEFAULT_ROOT, Path("D:/genesis"), Path("E:/genesis"))
@@ -37,6 +40,8 @@ def configured_genesis_dir() -> str:
 class GatewayClient:
     def __init__(self, gateway_exe: Optional[Union[str, Path]] = None) -> None:
         self._session = None
+        self._instance: Optional[GenesisInstance] = None
+        self._windows = EditorBinding()
         self.exe = Path(gateway_exe) if gateway_exe is not None else self._discover()
 
     @staticmethod
@@ -86,11 +91,57 @@ class GatewayClient:
     def current_session(self) -> Optional[str]:
         return self._session
 
+    @property
+    def current_instance(self) -> Optional[GenesisInstance]:
+        # 其他工具的只读重试可能只更新路由。路由相同也不能作为实例相同的证据。
+        return self._instance if self._instance and self._instance.session == self._session else None
+
+    @property
+    def editor_binding(self) -> Optional[tuple[GenesisInstance, int]]:
+        instance = self.current_instance
+        return (instance, self._windows.epoch) if instance else None
+
+    def _check_idle(self, instance, path, limit, require_clear) -> None:
+        # 关掉所有工单后刷新才允许清除同名旧页记录，空目录、缺回执和残留图标均不算。
+        require_clear()
+        reply = self._run(instance.session, f"COM list_open_jobs,file={path.as_posix()}", timeout=limit)
+        require_clear()
+        if (reply.returncode == 0 and reply.stdout.strip() == "0" and not reply.stderr.strip()
+                and path.is_file() and not path.is_symlink() and path.stat().st_size == 0
+                and local_instance(self.exe, instance.session) == instance):
+            self._windows.confirm_idle(instance)
+
+    def observe_completion(self, job: str, step: str) -> bool:
+        """手选目标可能在 Runner 内新开。保留已完成的回执，只决定下一次可否沿用。"""
+        if not self._windows.tracked:
+            return True
+        instance = self.current_instance
+        try:
+            if instance and local_instance(self.exe, instance.session) == instance:
+                self._windows.check(instance, begin=True)
+                self._windows.bind(job, step)
+                return True
+        except (RuntimeError, OSError):
+            pass
+        self._windows.revoke(job, step)
+        return False
+
     def confirm_editor(
         self, job: str, step: str, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool],
     ) -> str:
         """单独向 Gateway 查当前页，不能用同一 Runner 重读、日志或其他会话替代。"""
+        session, _, _ = self.probe_editor(directory, timeout=timeout, can_dispatch=can_dispatch,
+                                          expected=(job.casefold(), step.casefold()))
+        return session
+
+    def probe_editor(
+        self, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool], fresh: bool = False,
+        expected: Optional[tuple[str, str]] = None,
+    ) -> tuple[str, str, str]:
+        """仅新加载允许重新绑定唯一会话。执行与重试必须沿用原会话。"""
         from xytd_cam.core.genesis_text import ENCODING, read_genesis_text
+
+        cached, previous = self._session, self._instance
 
         def require_clear() -> None:
             if not can_dispatch():
@@ -105,11 +156,14 @@ class GatewayClient:
         sessions = self._sessions(who.stdout)
         if not sessions:
             raise RuntimeError("未检测到运行中的 Genesis 会话。")
-        if len(sessions) != 1 or (self._session and self._session != sessions[0]):
+        if len(sessions) != 1 or (not fresh and cached and cached != sessions[0]):
             raise RuntimeError("Genesis 会话已变化或不唯一。")
         session = sessions[0]
         if not re.fullmatch(r"[0-9]+@[A-Za-z0-9][A-Za-z0-9._-]*", session):
             raise RuntimeError("无法识别 Genesis 会话。")
+        instance = local_instance(self.exe, session)
+        if not fresh and previous is not None and instance != previous:
+            raise RuntimeError("Genesis 实例已变化，请刷新后重新确认。")
         # 独占新目录，不能读取上次的同名文件。只移除本次查询的文件和空目录。
         folder = Path(tempfile.mkdtemp(dir=directory, prefix="page_"))
         path = folder / "live.conf"
@@ -117,6 +171,13 @@ class GatewayClient:
         try:
             if any(folder.iterdir()) or any(char in path.as_posix() for char in ";,="):
                 raise RuntimeError("当前页临时目录不可用。")
+            try:
+                self._windows.check(instance, fresh=fresh, begin=True)
+            except EditorChanged:
+                if fresh and self._windows.needs_idle_check:
+                    issued = True
+                    self._check_idle(instance, path, limit, require_clear)
+                raise
             require_clear()
             issued = True
             reply = self._run(session, f"COM display_get_conf,file={path.as_posix()}", timeout=limit)
@@ -125,19 +186,25 @@ class GatewayClient:
                 raise RuntimeError("无法读取当前编辑页。")
             if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
                 raise RuntimeError("未取得有效的当前页文件。")
-            self._check_editor(read_genesis_text(path, ENCODING), job, step)
+            job, step = self._parse_editor(read_genesis_text(path, ENCODING))
+            self._windows.bind(job, step)
+            if expected is not None and (job.casefold(), step.casefold()) != expected:
+                raise RuntimeError("活动料号或 Step 与本次操作不一致。")
         finally:
             if issued:
                 path.unlink(missing_ok=True)
             folder.rmdir()
         require_clear()
-        if self._session and self._session != session:
+        if (local_instance(self.exe, session) != instance
+                or (self._session, self._instance) != (cached, previous)):
             raise RuntimeError("核对编辑页期间会话已变化。")
-        self._session = session
-        return session
+        self._windows.check(instance)
+        require_clear()
+        self._session, self._instance = session, instance
+        return session, job, step
 
     @staticmethod
-    def _check_editor(text: str, job: str, step: str) -> None:
+    def _parse_editor(text: str) -> tuple[str, str]:
         # E105 的 display_get_conf 以换行结束。仅有 job/step 的截断文件不能放行。
         fields = {}
         for line in text.splitlines():
@@ -160,8 +227,7 @@ class GatewayClient:
         if (not all(math.isfinite(value) for value in bounds)
                 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]):
             raise RuntimeError("当前编辑页视野范围无效。")
-        if (fields["job"].casefold(), fields["step"].casefold()) != (job.casefold(), step.casefold()):
-            raise RuntimeError("活动料号或 Step 与本次操作不一致。")
+        return fields["job"], fields["step"]
 
     def run_script(
         self, script_path: str, params: str = "", session_id: Optional[str] = None,
@@ -180,8 +246,18 @@ class GatewayClient:
             if not sessions:
                 raise RuntimeError("未检测到运行中的 Genesis 会话，请先启动 Genesis 并打开工单。")
             session_id = sessions[0]
-        if not automatic and can_dispatch is not None and not can_dispatch():
-            raise RuntimeError("派发前回执状态变化。")
+        if not automatic and can_dispatch is not None:
+            if not can_dispatch():
+                raise RuntimeError("派发前回执状态变化。")
+            try:
+                current = local_instance(self.exe, session_id)
+            except RuntimeError as exc:
+                raise EditorChanged(str(exc)) from exc
+            if self.current_instance != current:
+                raise EditorChanged("Genesis 实例已变化，请刷新后重新确认。")
+            self._windows.check(current)
+            if not can_dispatch():
+                raise RuntimeError("核对实例期间回执状态变化。")
         posix_path = str(script_path).replace("\\", "/")
         result = self._run(session_id, self._script_command(posix_path, params), timeout=timeout)
         if automatic:

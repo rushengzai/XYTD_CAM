@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
+from PyQt5.QtWidgets import QPushButton, QWidget
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
 from xytd_cam.modules.output_drl_format import (
@@ -15,7 +15,7 @@ from xytd_cam.modules.output_drl_format import (
 
 from .base_dialog import (
     BaseToolDialog, LayerSelectCard, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,
-    make_layer_type_badge, make_scale_spin, repolish,
+    make_layer_type_badge, make_scale_spin, repolish, show_error_dialog,
 )
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
 from .export_widgets import OutputDirCard
@@ -42,6 +42,8 @@ __all__ = [
     "format_drill_filename",
 ]
 
+_CHECK_FIRST = "先复核，确认现场后刷新再导出。"
+
 
 class OutputDrlWindow(_DrlLayout, BaseToolDialog):
     """导出钻带对话框：默认 0 选中、仅显示钻孔属性图层，支持快捷全选与涨缩预设。"""
@@ -65,6 +67,10 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self._quick_btns: List[QPushButton] = []
         self._preset_btns: List[QPushButton] = []
         self._machine_touched = False
+        self._manual_step = ""
+        self._refreshing = False
+        self._hold = ""
+        self._review_message = ""
 
         self._build_layout()
         self._rebuild_layer_list()
@@ -73,14 +79,24 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self.finalize_window(840, 600, min_w=720, min_h=500)
         self._fit_dynamic_content()
 
+    def _on_step_selected(self, *_args) -> None:
+        if not self._busy:
+            self._manual_step = self.current_step()
+            self.hide_result_banner()
+
     def _on_refresh(self) -> None:
-        if self._busy:
+        if self._busy or self._refreshing or self._closed:
             return
+        self._refreshing = True
         self.hide_result_banner()
         prev_job = self._context.job
 
         def _on_loaded(new_ctx: OutputDrlContext) -> None:
             job_changed = (prev_job or "").strip().lower() != (new_ctx.job or "").strip().lower()
+            # 通用刷新保留同料号旧选项。钻带只保留明确手选且仍在本次清单内的 Step。
+            names = {name.strip().casefold(): name for name in new_ctx.steps}
+            self._manual_step = "" if job_changed else names.get(self._manual_step.casefold(), "")
+            self.sync_step_combo(self.step_combo, new_ctx.steps, self._manual_step or new_ctx.step)
             prev_default_dir = self.dir_card._default_dir
             if new_ctx.default_output_dir:
                 self.dir_card._default_dir = new_ctx.default_output_dir
@@ -102,9 +118,12 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self._selected = set() if job_changed else (self._selected & valid_names)
             self._rebuild_layer_list()
             self._update_filename_preview()
-            msg = f"已刷新：{new_ctx.job.upper()} · {len(self._layers)} 个钻孔层"
-            self.status_label.setText(msg)
-            self.status_label.setToolTip(msg)
+            self._clear_receipt()
+            self._refreshing = False
+            self._hold = ""
+            self._clear_validation()
+            msg = f"已刷新：{new_ctx.job.upper()} · {self.current_step()} · {len(self._layers)} 个钻孔层"
+            self._set_busy(False, msg)
 
         self.reload_step_context(None, "正在刷新工单与钻孔层…", _on_loaded)
 
@@ -205,6 +224,8 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self.dir_card.auto_sort_switch.update()
 
     def _primary_button_text(self) -> str:
+        if self._hold:
+            return "请先刷新"
         count = len(self._selected)
         return f"导出 {count} 层钻孔" if count > 0 else "导出钻带"
 
@@ -213,9 +234,9 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         self.count_label.setText(f"已选 {count} / {len(self._layers)}")
         repolish(self.count_label, badge="countActive" if count > 0 else "count")
         if self.btn_ok is not None and not self._busy:
-            self.btn_ok.setEnabled(count > 0)
+            self.btn_ok.setEnabled(count > 0 and not self._hold)
             self.btn_ok.setText(self._primary_button_text())
-        if not self._busy:
+        if not self._busy and not self._hold and not self._review_message:
             self.status_label.setText("")
             self.status_label.setToolTip("")
 
@@ -223,6 +244,12 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
         return tuple(layer.name for layer in self._layers if layer.name in self._selected)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
+        if self._refreshing and not busy:
+            # reload_step_context 成功时先请求解忙，等 _on_loaded 完成矩阵和选择同步再启用控件。
+            if not text:
+                return
+            self._refreshing = False
+            self._hold = self._hold or "刷新失败，旧工单信息已失效。请核对现场后重新刷新。"
         self.set_busy_controls(
             busy,
             self.dir_card,
@@ -234,16 +261,21 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             self.y_scale_spin,
             self.angle_combo,
             self.btn_refresh,
+            self.btn_review,
             self.btn_cancel,
             self.step_combo,
         )
         if self.btn_ok is not None:
-            self.btn_ok.setEnabled((not busy) and bool(self._selected))
-            self.btn_ok.setText("导出中…" if busy else self._primary_button_text())
+            self.btn_ok.setEnabled(not busy and not self._hold and bool(self._selected))
+            active = "刷新中…" if self._refreshing else "导出中…"
+            self.btn_ok.setText(active if busy else self._primary_button_text())
         status_text = text or ("正在导出…" if busy else "")
-        self.status_label.setText(status_text)
+        summary = status_text
+        if not busy and self._hold:
+            self.validation_banner.set_banner("warn", self._hold)
+            summary = status_text.splitlines()[0] if status_text else self._hold
+        self.status_label.setText(summary)
         self.status_label.setToolTip(status_text)
-        QApplication.processEvents()
 
     def _clear_validation(self) -> None:
         if hasattr(self, "validation_banner"):
@@ -251,10 +283,54 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
 
     def hide_result_banner(self) -> None:
         super().hide_result_banner()
-        self._clear_validation()
+        if not self._hold:
+            self._clear_validation()
+
+    def _clear_receipt(self) -> None:
+        if self._review_message:
+            self.btn_review.setText("钻带复核")
+            self._review_message = ""
+
+    def _open_review(self) -> None:
+        if not self._busy:
+            from .drl_review_dialog import show_drl_review
+
+            show_drl_review(self, self._review_message)
+
+    def _report_failure(self, result: OutputDrlResult) -> None:
+        from xytd_cam.core.drl_review import review_id
+
+        message = result.message or "钻带导出失败。"
+        if result.requires_refresh:
+            self._hold = _CHECK_FIRST
+        elif "+++" in message and "占用" in message:
+            self.validation_banner.set_banner("warn", "请在「原稿处理 → 删除+++层」预览并核实占用层来源。")
+        graded = message.startswith(("【确认异常】", "【待人工复核】"))
+        identifier = review_id(message)
+        if identifier or graded:
+            self._review_message = message
+            grade = message.partition("】")[0] + "】" if graded else "导出失败，"
+            if identifier:
+                self.btn_review.setText("复核本批")
+            summary = grade + ("请查看本批依据" if identifier else "请保留现场并核对报错")
+        else:
+            summary = message.partition("\n")[0]
+        self._set_busy(False, summary)
+        self.status_label.setToolTip(message)
+        self.show_error("导出失败", message)
+
+    def show_error(self, title: str, message: str) -> int:
+        if not message or message != self._review_message:
+            return super().show_error(title, message)
+        from xytd_cam.core.drl_review import review_id
+        from .drl_review_dialog import show_drl_review
+
+        action = ("复核本批", lambda dialog: show_drl_review(dialog, message)) if review_id(message) else None
+        level = "warn" if message.startswith("【待人工复核】") else "danger"
+        return show_error_dialog(self, title, message, level=level, action=action)
 
     def _on_export(self) -> None:
-        if self._busy:
+        if self._busy or self._refreshing or self._hold or self._closed:
             return
         selected = self.get_selected_layers()
         if not selected:
@@ -287,25 +363,29 @@ class OutputDrlWindow(_DrlLayout, BaseToolDialog):
             auto_sort=self.dir_card.auto_sort_enabled(),
         )
         self.hide_result_banner()
+        self._clear_receipt()
         self._set_busy(True, f"正在导出 {len(selected)} 个钻孔层…")
 
         def _on_ok(result: OutputDrlResult) -> None:
-            self._set_busy(False, "" if result.ok else result.message or "导出失败")
             if not result.ok:
-                self.show_error("导出失败", result.message or "钻带导出失败。")
+                self._report_failure(result)
                 return
             count = len(result.exported_files)
             if not count:
+                self._hold = _CHECK_FIRST
                 self._set_busy(False, "未确认导出文件")
                 self.show_error("导出失败", "未收到本次导出的钻带文件清单，请先核对输出目录。")
                 return
+            self._set_busy(False)
             self.result_text.setToolTip(result.message)
+            grade = "【核验通过】" if (result.message or "").startswith("【核验通过】") else ""
             self.show_result_banner(
-                f"成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
+                f"{grade}成功导出 {count} 个钻带文件 → {result.output_dir or output_dir}",
                 result.output_dir or output_dir,
             )
 
         def _on_err(exc: Exception) -> None:
+            self._hold = _CHECK_FIRST
             self._set_busy(False, "导出失败")
             self.show_error("导出失败", str(exc))
 

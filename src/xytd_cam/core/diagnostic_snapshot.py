@@ -22,6 +22,17 @@ _SAFE_COM_KEYS = frozenset({
     "display", "number", "mode", "operation", "chklist", "action", "format",
 })
 _SAFE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,40}$")
+# 注册摘要连同 COM 状态和耗时须容纳在单行 240 字符内。仅记录普通十进制，
+# 不转换浮点，保留实际发送的四位、五位倍率和零偏移。
+_REGISTER_SCALE = re.compile(r"(?=[0-9.]{0,9}[1-9])[0-9]{1,4}(?:\.[0-9]{1,5})?")
+_REGISTER_POSITION = re.compile(r"[+-]?[0-9]{1,4}(?:\.[0-9]{1,5})?")
+_REGISTER_FIELDS = {
+    "xscale": _REGISTER_SCALE, "yscale": _REGISTER_SCALE,
+    "xorigin": _REGISTER_POSITION, "yorigin": _REGISTER_POSITION,
+    "xoff": _REGISTER_POSITION, "yoff": _REGISTER_POSITION,
+    "xscale_o": _REGISTER_POSITION, "yscale_o": _REGISTER_POSITION,
+    "angle": re.compile("0|90|180|270"), "mirror": re.compile("yes|no"), "version": re.compile("1"),
+}
 _INFO_FLAG_RE = re.compile(r"-(t|d|o)\s+([A-Za-z0-9_+-]{1,32})")
 _INFO_UNITS_RE = re.compile(r"(?:^|,)units=(mm|inch)(?:,|$)", re.IGNORECASE)
 _GENESIS_LOG_PREFIXES = ("log-genflex", "log-genesis")
@@ -55,10 +66,27 @@ class GenesisLogCursor:
     directory_mtime_ns: int = 0
 
 
+def _registration_brief(payload: str) -> str:
+    """仅处理注册命令的 11 个参数。重复键整项舍弃，单位由 ncset_units 单独记录。"""
+    if not payload.startswith("ncd_register,") or any(ch in payload for ch in "\"'\r\n"):
+        return ""
+    fields = {}
+    for part in payload.split(",")[1:]:
+        key, _, value = part.partition("=")
+        key = key.strip().lower()
+        rule = _REGISTER_FIELDS.get(key)
+        if rule is not None:
+            fields[key] = value if key not in fields and rule.fullmatch(value) else ""
+    items = [f"{k}={v}" for k, v in fields.items() if v]
+    return f"[{','.join(items)}]" if items else ""
+
+
 def format_command_brief(command: str, payload: str) -> str:
     """只提取白名单协议字段，不记录工单、路径或任意自由文本。"""
     if not command or not payload:
         return ""
+    if command == "ncd_register":
+        return _registration_brief(payload)
     if command == "info":
         parts = [f"-{flag} {val}" for flag, val in _INFO_FLAG_RE.findall(payload)]
         units_match = _INFO_UNITS_RE.search(payload)

@@ -78,7 +78,7 @@ ui = (
     'dock_window', 'makedwg_window', 'makedwg_smt_window', 'makedwg_preview', 'makedwg_rules_dialog',
     'smt_bom_dialog', 'fengbian_window', 'endhole_window',
     'output_tgz_window', 'output_dxf_window', 'output_gerber_window',
-    'output_drl_window', 'align_frame_window', 'add_mark_smt_window',
+    'output_drl_window', 'drl_review_dialog', 'align_frame_window', 'add_mark_smt_window',
     'stretch_edge_window', 'gold_area_window', 'slot_add_one_window', 'delete_dup_hole_window',
     'drill_widgets', 'drill_resize_window',
     'line_check_window', 'line_check_placement', 'compact_tool_body', 'line_cleanup', 'origin_window', 'origin_diagram',
@@ -109,12 +109,13 @@ modules = (
 core = (
     'diagnostics', 'diagnostic_snapshot', 'diagnostic_trace',
     'makedwg_groups',
-    'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_log',
-    'genesis_text', 'genesis_transport',
+    'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_instance', 'genesis_log',
+    'genesis_text', 'genesis_transport', 'genesis_windows', 'editor_binding',
     'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_numbers', 'drl_panel', 'drl_parser',
-        'drl_preflight', 'drl_registration', 'drl_source', 'drl_text', 'drl_types', 'drl_verify')
+        'drl_preflight', 'drl_registration', 'drl_source', 'drl_text', 'drl_types', 'drl_verify',
+        'drl_findings', 'drl_numbered', 'drl_verify_tools', 'drl_review', 'drl_review_store')
 runner_ui = (
     'contracts', 'contract_records', 'tokens', 'theme_palette',
     'stylesheet_inputs', 'stylesheet_actions',

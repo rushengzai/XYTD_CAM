@@ -11,7 +11,14 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import OriginRequest
+from xytd_cam.ui.contracts import (
+    AddMarkSmtContext, AddMarkSmtRequest, AlignFrameContext, AlignFrameRequest,
+    MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, OriginRequest,
+)
+if __package__:
+    from .rpc_transport_cases import simulated_instance
+else:
+    from rpc_transport_cases import simulated_instance
 
 
 _SESSION = "7@SIM"
@@ -27,6 +34,7 @@ _GUARDED = (("select_pad", "run"), ("delete_plus_layers", "preview"), ("delete_p
 
 class RpcActiveEditorTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(simulated_instance())
         self.enterContext(patch.object(rpc_bridge, "_dev_src_dir", return_value=None))
         self.enterContext(patch.object(subprocess, "Popen", side_effect=AssertionError("禁止启动外部进程")))
 
@@ -327,3 +335,163 @@ class RpcActiveEditorTests(unittest.TestCase):
         self.assertNotIn(write, [name for name, _ in pages[old].commands])
         self.assertEqual([name for name, _ in pages[new].commands].count(write), 1)
         self.assertEqual(list(folder.iterdir()), [])
+
+
+class StepWindowTests(unittest.TestCase):
+    tools = ("makedwg", "makedwg_smt", "align_frame", "add_mark_smt")
+
+    def setUp(self):
+        self.enterContext(simulated_instance())
+        self.enterContext(patch.object(rpc_bridge, "_dev_src_dir", return_value=None))
+        self.enterContext(patch.object(subprocess, "Popen", side_effect=AssertionError("禁止启动进程")))
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.gateway = GatewayClient(self.folder / "gateway.exe")
+        self.gateway._run = self.dispatch
+        self.bridge = GenesisRpcBridge(self.gateway, lambda: self.folder / "Runner.exe", self.folder)
+
+    def window(self, tool):
+        self.session, self.conf = _SESSION, _DISPLAY
+        self.context_step, self.job, self.ready = "orig", "lab_board", True
+        self.scripts, self.busy = [], False
+        self.drawing = tool.startswith("makedwg")
+        self.request = (MakeDwgRequest(self.job, "orig", ("gko",)) if self.drawing else
+                        (AlignFrameRequest if tool == "align_frame" else AddMarkSmtRequest)(self.job, "orig"))
+        return rpc_bridge.create_rpc_service(tool, self.bridge)
+
+    def dispatch(self, session, command="", *, timeout):
+        if session == "WHO":
+            return subprocess.CompletedProcess([], 0, self.session, "")
+        self.assertEqual(session, self.session)
+        if command.startswith("COM display_get_conf,file="):
+            path = Path(command.partition("file=")[2])
+            self.assertTrue(path.is_relative_to(self.folder))
+            if self.conf:
+                path.write_text(self.conf, encoding="ascii")
+        else:
+            self.assertTrue(command.startswith("COM script_run,name="))
+            req, = self.folder.glob("req_*.json")
+            res = req.with_name(req.name.replace("req_", "res_", 1))
+            self.assertEqual(Path(command.rsplit(" ", 1)[1]), res)
+            tool, action, args, kwargs = decode_request(req.read_text("utf-8"))
+            self.scripts.append((session, action))
+            if self.busy:
+                self.busy = False
+                self.conf = _DISPLAY.replace("orig", "edit")
+                return subprocess.CompletedProcess([], 0, "10004", "")
+            if action != "load_context":
+                result = MakeDwgResult(True) if self.drawing else "sent"
+            elif self.drawing:
+                self.assertEqual(kwargs["expected_editor"], ("lab_board", "edit" if "step=edit" in self.conf else "orig"))
+                result = MakeDwgContext(self.job, self.context_step, steps=("orig", "edit", "set"))
+            else:
+                self.assertNotIn("expected_editor", kwargs)
+                context = AlignFrameContext if tool == "align_frame" else AddMarkSmtContext
+                result = context(self.job, self.context_step, ready=self.ready)
+            res.write_text(encode_response(True, result), encoding="utf-8")
+        return subprocess.CompletedProcess([], 0, "0", "")
+
+    def tearDown(self):
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_no_page_or_ambiguous_sessions_cannot_start_load(self):
+        for tool in self.tools:
+            for session, conf in ((_SESSION, None), (_SESSION, "job=lab_board\nstep=orig\n"),
+                                  ("", _DISPLAY), ("1@SIM 7@SIM", _DISPLAY)):
+                with self.subTest(tool=tool, session=session):
+                    window = self.window(tool)
+                    self.session, self.conf = session, conf
+                    with self.assertRaises(RpcError):
+                        window.load_context()
+                    self.assertFalse(self.scripts)
+
+    def test_stale_context_and_failed_reload_invalidate_window_including_drawing_recovery(self):
+        for tool in self.tools:
+            with self.subTest(tool=tool):
+                window = self.window(tool)
+                window.load_context()
+                self.context_step = "edit"
+                with self.assertRaises(RpcError):
+                    window.load_context(**({"resume_keys": (("lab_board", "edit"),)} if self.drawing else {}))
+                with self.assertRaises(RpcError):
+                    window.run(self.request)
+                self.assertEqual(self.scripts, [(_SESSION, "load_context")] * 2)
+                self.conf = _DISPLAY.replace("orig", "edit")
+                self.assertEqual(window.load_context().step, "edit")
+                with self.assertRaises(RpcError):
+                    window.run(self.request)
+                self.assertEqual(len(self.scripts), 3)
+
+    def test_default_page_change_and_same_name_in_new_session_block_old_window(self):
+        for tool in self.tools:
+            for change in ("step", "job", "session", "shared_cache"):
+                with self.subTest(tool=tool, change=change):
+                    window = self.window(tool)
+                    window.load_context()
+                    if change == "step":
+                        self.conf = _DISPLAY.replace("orig", "edit")
+                    elif change == "job":
+                        self.conf = _DISPLAY.replace("lab_board", "other")
+                    else:
+                        self.session = "8@SIM"
+                        if change == "shared_cache":
+                            self.gateway._session = self.session
+                    with self.assertRaises(RpcError):
+                        window.run(request=self.request)
+                    self.assertEqual(self.scripts, [(_SESSION, "load_context")])
+                    self.conf = _DISPLAY
+                    window.load_context()
+                    window.run(self.request)
+                    self.assertEqual(self.scripts[-1], (self.session, "run"))
+
+    def test_manual_step_remains_possible_but_unselected_target_and_old_export_do_not(self):
+        from dataclasses import replace
+
+        for tool in self.tools:
+            with self.subTest(tool=tool):
+                window = self.window(tool)
+                ctx = window.load_context()
+                if self.drawing:
+                    window._select_drawing_step(replace(ctx, step="set"))
+                else:
+                    self.context_step = "set"
+                    window.load_context(step="set")
+                window.run(replace(self.request, step="set"))
+                self.assertEqual(self.scripts[-1], (_SESSION, "run"))
+                sent = list(self.scripts)
+                with self.assertRaises(RpcError):
+                    if self.drawing:
+                        window.export_dwg(MakeDwgExportRequest(self.job, "orig", "orig-dwg", "D:/out"))
+                    else:
+                        window.run(self.request)
+                self.assertEqual(self.scripts, sent)
+
+    def test_read_retry_cannot_follow_a_changed_page(self):
+        for tool in ("align_frame", "add_mark_smt"):
+            with self.subTest(tool=tool), patch.object(rpc_bridge.time, "sleep") as wait:
+                window = self.window(tool)
+                self.busy = True
+                with self.assertRaises(RpcError):
+                    window.load_context()
+                wait.assert_called_once()
+                self.assertEqual(self.scripts, [(_SESSION, "load_context")])
+
+    def test_manual_load_cannot_switch_jobs_or_sessions_and_failed_inspection_revokes_request(self):
+        for tool in ("align_frame", "add_mark_smt"):
+            for change in ("job", "session", "inspection"):
+                with self.subTest(tool=tool, change=change):
+                    window = self.window(tool)
+                    window.load_context()
+                    if change == "inspection":
+                        self.ready = False
+                        self.assertFalse(window.load_context().ready)
+                    else:
+                        if change == "job":
+                            self.conf = _DISPLAY.replace(self.job, "other")
+                        else:
+                            self.session = "8@SIM"
+                        with self.assertRaises(RpcError):
+                            window.load_context("set")
+                        self.assertEqual(self.scripts, [(_SESSION, "load_context")])
+                    with self.assertRaises(RpcError):
+                        window.run(self.request)
+                    self.assertNotIn("run", [action for _, action in self.scripts])

@@ -121,7 +121,12 @@ class FakeTransport:
             names = " ".join(sorted(self.layers))
             Path(params["out_file"]).write_text(f"set gROWname = ({names})", encoding="ascii")
         elif name == "COM open_entity":
+            if params.get("type") == "step":
+                self.opened = params["job"], params["name"]
             answer = " 7 "
+        elif name == "COM display_get_conf" and hasattr(self, "opened"):
+            job, step = self.opened
+            Path(params["file"]).write_text(f"job={job}\nstep={step}\n", encoding="ascii")
         elif name == "COM get_units":
             answer = self.units
         elif name == "COM units":
