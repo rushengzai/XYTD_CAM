@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 from typing import Optional, Tuple
-from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
-from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
-from xytd_cam.modules.output_gerber import build_gerber_output_suffix
+from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements
+from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber_output_suffix, is_scale_active
+from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
 from .contracts import (
     EndholeContext, EndholeRequest, EndholeResult, FengbianContext, FengbianLayerStatus, FengbianRequest,
     FengbianResult, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputDrlContext,
@@ -14,7 +14,6 @@ from .contracts import (
     OutputGerberContext, OutputGerberRequest, OutputGerberResult, OutputTgzContext, OutputTgzRequest,
     OutputTgzResult,
 )
-from .output_drl_window import format_drill_filename
 
 
 class _PreviewFengbianService:

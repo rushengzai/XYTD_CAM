@@ -1,4 +1,4 @@
-"""在独立解释器验证通用控件、主题和错误框的依赖方向与兼容导出。"""
+"""在独立解释器验证窗口工厂、离线预览与通用控件的依赖方向和兼容导出。"""
 
 from pathlib import Path
 import os
@@ -21,6 +21,34 @@ class UiImportTests(unittest.TestCase):
                 cwd=ROOT, env=env, encoding="utf-8", capture_output=True, timeout=20,
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_resolving_window_factories_does_not_load_services_or_genesis_client(self):
+        self.probe("""
+from xytd_cam.ui.contracts import TOOL_SPECS
+from xytd_cam.ui.dock_window import _default_window_factory, _WINDOW_FACTORY_SPECS
+assert set(_WINDOW_FACTORY_SPECS) == set(TOOL_SPECS) - {"select_pad"}
+assert _default_window_factory("select_pad") is None
+services = {spec.module for spec in TOOL_SPECS.values()} | {"xytd_cam.core.genesis_client"}
+for tool, (_, expected) in _WINDOW_FACTORY_SPECS.items():
+    factory = _default_window_factory(tool)
+    assert callable(factory) and factory.__name__ == expected, tool
+    loaded = services.intersection(sys.modules)
+    assert not loaded, (tool, loaded)
+""")
+
+    def test_preview_helpers_do_not_load_windows_qt_or_host_services(self):
+        self.probe("""
+from xytd_cam.ui import preview
+from xytd_cam.ui.contracts import TOOL_SPECS, CharEditRequest
+ctx = preview._PreviewCopperScriptService("copper_to_mesh").load_context()
+assert ctx.work_layer == "gtl" and "gbl" in ctx.copper_layers
+result = preview._PreviewCharEditService().run(CharEditRequest("job", "edit"))
+assert result.ok and result.symbol == "r120"
+blocked = {spec.module for spec in TOOL_SPECS.values()} | {"xytd_cam.core.genesis_client", "PyQt5"}
+loaded = blocked.intersection(sys.modules)
+loaded.update(n for n in sys.modules if n.startswith("xytd_cam.ui.") and n.endswith("_window"))
+assert not loaded, loaded
+""")
 
     def test_output_card_only_loads_switch_when_needed(self):
         self.probe("""

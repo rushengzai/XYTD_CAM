@@ -6,8 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QWidget
 
-from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE, pool_label
-from xytd_cam.modules.copper_separate import separation_suffix
+from xytd_cam.modules.copper_rules import MODE_PARTIAL, MODE_WHOLE, pool_label, separation_suffix
 from .base_dialog import LayerSelectionDialog, SegmentedControl, ToggleOptionRow, repolish
 from .char_controls import _SelectionBar, _SelectionBarMixin
 from .contracts import (

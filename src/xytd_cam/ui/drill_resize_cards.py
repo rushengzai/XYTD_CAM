@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
 )
 
-from xytd_cam.modules.drill_resize import format_mm
+from xytd_cam.modules.drill_tool_rules import format_mm
 
 from .base_dialog import _ElidedStatusLabel, repolish
 from .contracts import DrillAnalysisRequest

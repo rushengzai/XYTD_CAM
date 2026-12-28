@@ -13,6 +13,7 @@ else:
     from fakes import isolate_step_naming
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules import export_format
 from xytd_cam.modules.output_gerber import (
     OutputGerberService, build_gerber_output_suffix, default_job_gerber_dir, format_netlist_mismatch_lines,
     is_scale_active, parse_netlist_compare_report,
@@ -28,6 +29,21 @@ else:
 
 
 class NetlistCompareReportTests(unittest.TestCase):
+    def test_shared_formatters_preserve_mixed_mismatch_order_and_numbering(self):
+        self.assertIs(is_scale_active, export_format.is_scale_active)
+        self.assertIs(build_gerber_output_suffix, export_format.build_gerber_output_suffix)
+        self.assertIs(format_netlist_mismatch_lines, export_format.format_netlist_mismatch_lines)
+        report = NetlistCompareReport("orig", "edit", 2, 1, (
+            NetlistMismatchGroup("short", ("A", "C"), ("B",)),
+            NetlistMismatchGroup("broken", ("D",), ("E", "F")),
+            NetlistMismatchGroup("short", ("G", "H"), ("I",)),
+        ), "")
+        self.assertEqual(format_netlist_mismatch_lines(report), (
+            "短路 #1：orig [A, C] → edit B",
+            "开路 #1：orig D → edit [E, F]",
+            "短路 #2：orig [G, H] → edit I",
+        ))
+
     def test_parses_and_formats_2s43556a0_shorted_report(self):
         report = parse_netlist_compare_report(SHORTED_REPORT, "orig", "edit")
         self.assertEqual(report, NetlistCompareReport("orig", "edit", 3, 0, (

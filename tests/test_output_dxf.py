@@ -9,6 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from xytd_cam.core.genesis_client import GenesisCommunicationError
 from xytd_cam.core.step_naming import StepNamingConfig, save_step_naming_config
+from xytd_cam.modules import export_format
 if __package__:
     from .fakes import PanelFake, isolate_step_naming
 else:
@@ -214,6 +215,14 @@ class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
                     self.assertFalse((folder / "program.log").exists())
                     self.assertEqual(staging_dirs[-1].parent, self.target.parent)
                     self.assertFalse(staging_dirs[-1].exists())
+
+    def test_scale_rounding_does_not_disable_transformation_or_show_negative_zero(self):
+        self.assertIs(is_scale_active, export_format.is_scale_active)
+        self.assertIs(build_dxf_scale_suffix, export_format.build_dxf_scale_suffix)
+        self.assertIs(build_dxf_output_suffix, export_format.build_dxf_output_suffix)
+        self.assertTrue(is_scale_active(0.999999, 1.000001))
+        self.assertEqual(build_dxf_output_suffix(0.999999, 1.000001), ".dxf")
+        self.assertEqual(build_dxf_output_suffix(0.999999, 1.000011), " X+0.0Y+0.1.dxf")
 
     def test_scale_helpers_and_boundaries(self):
         self.assertFalse(is_scale_active(1.0, 1.0))

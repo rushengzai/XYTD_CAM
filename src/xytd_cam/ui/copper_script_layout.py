@@ -13,11 +13,10 @@ from PyQt5.QtWidgets import (
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.modules.copper_common import TOOL_DEFS
-from xytd_cam.modules.copper_dfm import (
-    CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX,
+from xytd_cam.modules.copper_rules import (
+    CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, GRID_SPACING_MAX, GRID_WIDTH_MAX, HOLE_THRESHOLD_MAX,
+    TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX, TOOL_DEFS,
 )
-from xytd_cam.modules.copper_mesh import GRID_SPACING_MAX, GRID_WIDTH_MAX, HOLE_THRESHOLD_MAX
 from .base_dialog import (
     LayerSelectCard, LayerSelectRow, SegmentedControl, ToggleOptionRow,
     make_help_badge, make_layer_type_badge,

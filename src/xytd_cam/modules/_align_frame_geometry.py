@@ -12,6 +12,7 @@ from typing import Iterator, List, Optional, Tuple, Union
 from xytd_cam.ui.contracts import AlignFrameLine
 
 
+_SPEC_RE = re.compile(r"\d+(?:\.\d+)?\*\d+(?:\.\d+)?\*\d+(?=\s*PCS/PNL\b)", re.IGNORECASE)
 _RECORD = re.compile(r"^\s*(?:#(\d+)\s+)?#([A-Z])(?:\s+|$)")
 _WIDTH = re.compile(r"[rs](\d+(?:\.\d+)?)", re.I)
 _RING = re.compile(r"donut_[rs]\d+(?:\.\d+)?x\d+(?:\.\d+)?")
@@ -19,6 +20,16 @@ _POINT_TOL = 0.02
 _EDGE_TOL = 0.01
 _SIDE_INSET = 2.5
 _EXTRA_SPACING = 13.0
+
+
+def _fmt_dim(value: float) -> str:
+    if abs(value - round(value)) < 0.005:
+        return str(round(value))
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def replace_spec_text(original: str, width: float, height: float, pcs: int) -> str:
+    return _SPEC_RE.sub(f"{_fmt_dim(width)}*{_fmt_dim(height)}*{pcs}", original, count=1)
 
 
 @dataclass(frozen=True)

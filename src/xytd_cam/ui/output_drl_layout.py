@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
 )
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
-from xytd_cam.modules.output_drl import DRILL_SCALE_DECIMALS, format_drill_scale
+from xytd_cam.modules.output_drl_format import DRILL_SCALE_DECIMALS, format_drill_scale
 
 from .base_dialog import (
     LayerSelectCard, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,

@@ -12,7 +12,7 @@ from xytd_cam.core.step_naming import (
     ROLE_EDIT, ROLE_ORIG, ROLE_PNL, STEP_ROLES, is_step_role, load_step_naming_config,
     primary_step_name, resolve_step_by_role,
 )
-from xytd_cam.modules.output_gerber import (
+from xytd_cam.modules.export_format import (
     build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
 )
 

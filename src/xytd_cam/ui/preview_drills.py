@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import List, Optional, Tuple
-from xytd_cam.modules.drill_resize import compensated_size as compensate_drill_um
+from xytd_cam.modules.drill_clearance import compensated_size as compensate_drill_um
 from .contracts import (
     DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillGapPlace,
     DrillResizeContext, DrillResizeLayerInfo, DrillResizeRequest, DrillResizeResult,

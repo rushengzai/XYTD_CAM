@@ -6,7 +6,7 @@ from typing import Optional
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from xytd_cam.modules.align_frame import replace_spec_text
+from xytd_cam.modules._align_frame_geometry import replace_spec_text
 from .tokens import COLORS, FONTS, RADII
 
 

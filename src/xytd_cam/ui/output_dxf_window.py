@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
+from xytd_cam.modules.export_format import build_dxf_output_suffix, is_scale_active
 
 from .base_dialog import (
     BaseToolDialog,

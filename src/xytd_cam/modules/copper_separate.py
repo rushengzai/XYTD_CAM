@@ -24,6 +24,7 @@ from xytd_cam.modules.copper_common import (
     verify_write_scope,
 )
 from xytd_cam.modules.copper_dfm import format_dfm_params, linear_output_names, require_fresh_matrix, run_profile_checklist
+from xytd_cam.modules.copper_rules import separation_suffix
 from xytd_cam.modules.origin_snapshots import LayerDigest, layer_snapshot_from_lines, snapshot_digest
 from xytd_cam.ui.contracts import CopperRequest, LayerMeta
 
@@ -250,13 +251,6 @@ def _run_surface_separate(
         return selected_count, attempted, str(exc).strip() or type(exc).__name__
 
     return selected_count, attempted, ""
-
-
-def separation_suffix(value: str, layers: Sequence[str]) -> str:
-    suffix = clean_suffix(value)
-    if any((layer + suffix).endswith("+++") for layer in layers):
-        raise ValueError("输出层名称不能以保留的 +++ 结尾。")
-    return suffix
 
 
 def run_separate_action(

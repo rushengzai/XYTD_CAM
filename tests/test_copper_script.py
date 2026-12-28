@@ -12,6 +12,23 @@ from xytd_cam.ui.contracts import CopperRequest, LayerMeta
 
 
 class CopperScriptServiceTests(unittest.TestCase):
+    def test_service_modules_reexport_the_shared_copper_rules(self):
+        from xytd_cam.modules import copper_common, copper_dfm, copper_mesh, copper_rules, copper_separate
+
+        self.assertEqual(set(copper_rules.TOOL_DEFS), set(COPPER_TOOLS))
+        self.assertIs(copper_common.TOOL_DEFS, copper_rules.TOOL_DEFS)
+        self.assertIs(copper_common.candidate_layer_names, copper_rules.candidate_layer_names)
+        self.assertIs(copper_common.clean_suffix, copper_rules.clean_suffix)
+        self.assertIs(copper_separate.separation_suffix, copper_rules.separation_suffix)
+        for module, names in (
+            (copper_dfm, ("CHAMFER_RADIUS_MAX", "FILL_GAP_SIZE_MAX", "TEARDROP_HOLE_SPACING_MAX",
+                          "TEARDROP_SPACING_MAX")),
+            (copper_mesh, ("GRID_SPACING_MAX", "GRID_WIDTH_MAX", "HOLE_THRESHOLD_MAX")),
+        ):
+            for name in names:
+                with self.subTest(limit=name):
+                    self.assertEqual(getattr(module, name), getattr(copper_rules, name))
+
     def setUp(self) -> None:
         self.client = CopperGenesisFake()
 

@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from xytd_cam.modules.endhole import format_endhole_coordinate
+from xytd_cam.modules.endhole_plan import format_endhole_coordinate
 from .contracts import EndholePlacement
 from .tokens import COLORS, FONTS, RADII, SPACING
 

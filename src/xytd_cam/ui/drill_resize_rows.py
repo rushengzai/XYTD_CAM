@@ -9,7 +9,8 @@ from PyQt5.QtCore import QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, py
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
-from xytd_cam.modules.drill_resize import compensated_size, format_mm, needs_compensation
+from xytd_cam.modules.drill_clearance import compensated_size, needs_compensation
+from xytd_cam.modules.drill_tool_rules import format_mm
 
 
 def parse_target_um(raw: str) -> Tuple[Optional[int], str]:

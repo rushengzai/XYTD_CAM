@@ -14,11 +14,13 @@ from xytd_cam.core.export_sorter import (
 )
 from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, is_step_role
+from xytd_cam.modules.export_format import (
+    SCALE_EPSILON, build_dxf_output_suffix, build_dxf_scale_suffix, is_scale_active,
+)
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 
 logger = logging.getLogger(__name__)
 
-SCALE_EPSILON = 1e-9
 CHECKLIST_LINE = "valor_dfm_nflr"
 CHECKLIST_HOLE = "valor_dfm_nfpr"
 LINE_DEDUP_PARAMS = (
@@ -56,35 +58,10 @@ def default_job_dxf_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_DXF", export_root)
 
 
-def is_scale_active(x_scale: float, y_scale: float) -> bool:
-    """判定是否需要实体涨缩；1:1 时返回 False，走零开销直通路径。"""
-    return abs(x_scale - 1.0) > SCALE_EPSILON or abs(y_scale - 1.0) > SCALE_EPSILON
-
-
 def _format_num(value: float) -> str:
     """格式化为无科学计数法、无多余零的紧凑文本（1.0 -> "1"）。"""
     text = f"{value:.6f}".rstrip("0").rstrip(".")
     return "0" if text in ("", "-0") else text
-
-
-def build_dxf_scale_suffix(x_scale: float, y_scale: float) -> str:
-    """生成万分比涨缩标识；1:1 或涨缩量不足 1e-6 ppm 时返回空串。"""
-    if not is_scale_active(x_scale, y_scale):
-        return ""
-    x_ppm = round((x_scale - 1.0) * 10000.0, 1)
-    y_ppm = round((y_scale - 1.0) * 10000.0, 1)
-    if abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6:
-        return ""
-    if abs(x_ppm) < 1e-6:
-        x_ppm = 0.0
-    if abs(y_ppm) < 1e-6:
-        y_ppm = 0.0
-    return f" X{x_ppm:+.1f}Y{y_ppm:+.1f}"
-
-
-def build_dxf_output_suffix(x_scale: float, y_scale: float) -> str:
-    """生成传给 COM output 的文件后缀；1:1 为 “.dxf”。"""
-    return f"{build_dxf_scale_suffix(x_scale, y_scale)}.dxf"
 
 
 def _restore_merged_scale_separator(directory: Path, name: str, suffix: str) -> str:

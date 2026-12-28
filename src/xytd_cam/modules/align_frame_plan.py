@@ -8,6 +8,7 @@ from math import isfinite
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import Info
 from xytd_cam.modules._align_frame_geometry import (
+    _SPEC_RE, _fmt_dim, replace_spec_text,
     matches_moved_right, matches_moved_top, unchanged_horizontals,
     frame_edges, has_x_cut_crossing_line, HorizontalLine, LayerGeometry, middle_groups, VerticalLine,
 )
@@ -16,7 +17,6 @@ from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameResult, LayerMeta
 
 _LAYER = "mk"
 _TEXT = re.compile(r"^\s*(?:#\d+\s+)?#T\s+([^']+?)\s+'((?:\\.|[^'\\])*)'")
-_SPEC_RE = re.compile(r"\d+(?:\.\d+)?\*\d+(?:\.\d+)?\*\d+(?=\s*PCS/PNL\b)", re.IGNORECASE)
 _LINE_MARGIN = 0.1
 _TEXT_MARGIN = 0.3
 _BREAK_LAYERS = {"ct", "cb", "ym-1", "ym-2"}
@@ -201,16 +201,6 @@ def _parse_text_features(text: str) -> Tuple[_TextFeature, ...]:
         features.append(_TextFeature(tx, ty, font, "negative" if polarity.upper() == "N" else "positive",
                                      angle, "yes" if mirrored else "no", xs, ys, weight, content))
     return tuple(features)
-
-
-def _fmt_dim(value: float) -> str:
-    if abs(value - round(value)) < 0.005:
-        return str(round(value))
-    return f"{value:.2f}".rstrip("0").rstrip(".")
-
-
-def replace_spec_text(original: str, width: float, height: float, pcs: int) -> str:
-    return _SPEC_RE.sub(f"{_fmt_dim(width)}*{_fmt_dim(height)}*{pcs}", original, count=1)
 
 
 def _is_break_text(feature: _TextFeature, mid_y: float) -> bool:

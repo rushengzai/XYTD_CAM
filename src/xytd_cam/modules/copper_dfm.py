@@ -22,6 +22,9 @@ from xytd_cam.modules.copper_common import (
     require_copper_targets,
     verify_write_scope,
 )
+from xytd_cam.modules.copper_rules import (
+    CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX,
+)
 from xytd_cam.ui.contracts import CopperRequest, LayerMeta
 
 logger = logging.getLogger(__name__)
@@ -29,12 +32,6 @@ logger = logging.getLogger(__name__)
 TEARDROP_CHECKLIST = "frontline_dfm_tear_drop"
 FILL_GAP_CHECKLIST = "valor_dfm_clean_holes"
 CHAMFER_CHECKLIST = "smooth_joints"
-
-# E105 工艺上限（单位 µm）：20 mil / 270 mil / 200 mil / 200 mil
-TEARDROP_SPACING_MAX = 508.0
-TEARDROP_HOLE_SPACING_MAX = 6858.0
-FILL_GAP_SIZE_MAX = 5080.0
-CHAMFER_RADIUS_MAX = 5080.0
 
 __all__ = [
     "CHAMFER_CHECKLIST",

@@ -16,7 +16,7 @@ class _PreviewCopperScriptService:
         self.action = action
 
     def load_context(self, step: Optional[str] = None) -> CopperContext:
-        from xytd_cam.modules.copper_common import candidate_layer_names
+        from xytd_cam.modules.copper_rules import candidate_layer_names
 
         layers = (
             LayerMeta("gtl", "board", "signal", "top"),
@@ -68,7 +68,7 @@ class _PreviewCharEditService:
         )
 
     def run(self, request: CharEditRequest) -> CharEditResult:
-        from xytd_cam.modules.char_edit import dot_symbol, validate_params
+        from xytd_cam.modules.char_features import dot_symbol, validate_params
 
         err = validate_params(request.height, request.dot_diameter, request.spacing, request.direction)
         if err:

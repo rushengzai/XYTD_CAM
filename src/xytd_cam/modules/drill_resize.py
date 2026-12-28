@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_analysis import DrillAnalysisService
 from xytd_cam.modules.drill_big_small import holes_in_layer
 from xytd_cam.modules.drill_clearance import (
     GRID as COMPENSATION_GRID_UM, clearances, compensated_size, needs_compensation, parse_holes, select_safe,
-    DEFAULT_CLEARANCE_MARGIN_UM, find_min_gap_place, write_order,
+    DEFAULT_CLEARANCE_MARGIN_UM, find_min_gap_place, plan_compensation, write_order,
 )
 from xytd_cam.modules.origin_common import fingerprint, require_active
-from xytd_cam.modules.drill_table import (
-    DrillTableService, ToolTablePlan, format_mm,
-)
+from xytd_cam.modules.drill_table import DrillTableService, ToolTablePlan
+from xytd_cam.modules.drill_tool_rules import format_mm
 from xytd_cam.ui.contracts import (
     DrillAnalysisRequest, DrillAnalysisResult,
     DrillResizeContext,
@@ -27,32 +26,6 @@ from xytd_cam.ui.contracts import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def plan_compensation(
-    tools: Sequence[SlotTool],
-    selected_numbers: Sequence[int],
-    targets: Optional[Mapping[int, int]] = None,
-) -> Tuple[Tuple[SlotTool, ...], Tuple[str, ...]]:
-    """返回（补偿后刀具列表, 冲突说明）；冲突非空时调用方必须整体中止。"""
-    wanted = {int(number) for number in selected_numbers}
-    planned: List[SlotTool] = []
-    conflicts: List[str] = []
-    for tool in tools:
-        if tool.number not in wanted:
-            planned.append(tool)
-            continue
-        target = (targets or {}).get(tool.number, compensated_size(tool.drill_size_um))
-        if tool.shape != "hole" or target <= 0:
-            conflicts.append(f"刀 {tool.number}：仅可补整目标刀径为正的圆孔刀（{tool.drill_size_um}）。")
-            planned.append(tool)
-            continue
-        if target == tool.drill_size_um:
-            planned.append(tool)
-            continue
-        planned.append(replace(tool, new_drill_size_um=target))
-
-    return tuple(planned), tuple(conflicts)
 
 
 class DrillResizeService(DrillTableService):

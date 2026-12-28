@@ -9,11 +9,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.modules.drill_clearance import select_safe, write_order
-from xytd_cam.modules.drill_resize import (
-    compensated_size, format_mm, needs_compensation, plan_compensation,
+from xytd_cam.modules.drill_clearance import (
+    compensated_size, needs_compensation, plan_compensation, select_safe, write_order,
 )
-from xytd_cam.modules.drill_table import verify_slot_table
+from xytd_cam.modules.drill_tool_rules import format_mm, verify_slot_table
 
 from .base_dialog import (
     BaseToolDialog, LayerSelectCard, StatusBanner, _ElidedStatusLabel, make_help_badge, repolish,

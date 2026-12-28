@@ -11,7 +11,8 @@ from typing import Any, Dict, Optional, Set, Tuple
 from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.modules.slot_add_one import plan_increment, verify_slot_table
+from xytd_cam.modules.drill_tool_rules import verify_slot_table
+from xytd_cam.modules.slot_add_one_plan import plan_increment
 
 from .base_dialog import BaseToolDialog, repolish
 from .contracts import (

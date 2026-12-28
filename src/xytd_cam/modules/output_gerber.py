@@ -16,7 +16,9 @@ from xytd_cam.core.export_sorter import (
 )
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
-from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
+from xytd_cam.modules.export_format import (
+    build_dxf_scale_suffix, build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
+)
 from xytd_cam.ui.contracts import (
     GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,
     OutputGerberResult,
@@ -32,12 +34,6 @@ __all__ = [
 
 def default_job_gerber_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "", export_root)
-
-
-def build_gerber_output_suffix(x_scale: float, y_scale: float, base_suffix: str = ".gbr") -> str:
-    """按万分比涨缩规则拼接最终 Gerber 文件后缀；1:1 返回归一化基础后缀。"""
-    base = base_suffix.strip() or ".gbr"
-    return f"{build_dxf_scale_suffix(x_scale, y_scale)}{base}"
 
 
 def _gerber_output_names(request: OutputGerberRequest, base_suffix: str) -> Tuple[List[str], Dict[str, str]]:
@@ -98,23 +94,6 @@ def parse_netlist_compare_report(text: str, ref_step: str, target_step: str) -> 
         for (kind, anchor), nets in groups.items()
     )
     return NetlistCompareReport(ref_step, target_step, totals["shorted"], totals["broken"], mismatches, text)
-
-
-def format_netlist_mismatch_lines(report: NetlistCompareReport) -> Tuple[str, ...]:
-    def format_nets(nets: Tuple[str, ...]) -> str:
-        return nets[0] if len(nets) == 1 else f"[{', '.join(nets)}]"
-
-    lines = []
-    counts = {"short": 0, "broken": 0}
-    labels = {"short": "短路", "broken": "开路"}
-    for mismatch in report.mismatches:
-        kind = mismatch.kind
-        counts[kind] += 1
-        lines.append(
-            f"{labels[kind]} #{counts[kind]}：{report.ref_step} {format_nets(mismatch.ref_nets)} → "
-            f"{report.target_step} {format_nets(mismatch.target_nets)}"
-        )
-    return tuple(lines)
 
 
 class OutputGerberService(ExportService):

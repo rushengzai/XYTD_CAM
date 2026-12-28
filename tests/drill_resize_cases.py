@@ -91,6 +91,19 @@ class DrillTableRegressionTests(CheckedCase):
 
 
 class DrillResizeTests(CheckedCase):
+    def test_resize_window_and_service_share_compensation_and_readback(self):
+        from xytd_cam.modules import drill_table
+        from xytd_cam.ui import drill_resize_cards, drill_resize_rows, drill_resize_window
+
+        self.assertIs(drill_resize_window.plan_compensation, plan_compensation)
+        self.assertIs(drill_resize_window.select_safe, select_safe)
+        self.assertIs(drill_resize_window.write_order, write_order)
+        self.assertIs(drill_resize_window.verify_slot_table, drill_table.verify_slot_table)
+        self.assertIs(drill_resize_rows.compensated_size, compensated_size)
+        self.assertIs(drill_resize_rows.needs_compensation, needs_compensation)
+        for module in (drill_resize_cards, drill_resize_rows, drill_resize_window):
+            self.assertIs(module.format_mm, drill_table.format_mm)
+
     def test_fractional_resize_uses_real_sizes_and_excludes_rout_from_snapshot(self):
         from xytd_cam.core.rpc_codec import decode_response, encode_response
         client = CheckedGenesis()
@@ -339,6 +352,20 @@ class DrillResizeTests(CheckedCase):
 
 
 class ClearanceTests(CheckedCase):
+    def test_compensation_requires_shrink_first_and_rejects_cyclic_order(self):
+        a, b, c, d = ("a", 1), ("b", 1), ("a", 2), ("b", 2)
+        tables = tuple((layer, (SlotTool(1, "hole", 200, 200), SlotTool(2, "hole", 200, 200)))
+                       for layer in ("a", "b"))
+        targets = {a: 240, b: 160, c: 160, d: 240}
+        ctx = DrillResizeContext("j", "edit", layers=(DrillResizeLayerInfo("a"), DrillResizeLayerInfo("b")),
+                                 tools_by_layer=tables, clearances=(DrillClearance(a, b, 105, "a1-b1"),
+                                                                   DrillClearance(c, d, 105, "a2-b2")))
+        chosen, reasons = select_safe(ctx, set(targets), targets)
+        self.assertEqual((chosen, reasons), (set(targets), {}))
+        self.assertEqual(write_order(ctx, {a, b}, ("a", "b"), targets), ("b", "a"))
+        with self.assertRaisesRegex(ValueError, "跨层扩径与缩径相互依赖"):
+            write_order(ctx, chosen, ("a", "b"), targets)
+
     def _context(self, sizes, edges, counts=()):
         tools = tuple(SlotTool(n, "hole", size, size) for n, size in enumerate(sizes, 1))
         return DrillResizeContext(

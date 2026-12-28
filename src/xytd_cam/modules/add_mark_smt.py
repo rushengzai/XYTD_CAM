@@ -9,6 +9,7 @@ from typing import Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import ROLE_SET, primary_step_name
+from xytd_cam.modules.add_mark_smt_plan import _NO_PROFILE, calculate_corners
 from xytd_cam.ui.contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
@@ -19,7 +20,6 @@ from xytd_cam.ui.contracts import (
 )
 
 logger = logging.getLogger(__name__)
-_NO_PROFILE = "当前 Step 未定义有效的板框外形（Profile），无法自动计算四角坐标。"
 _NO_TARGETS = "当前工单未命中任何目标图层（f01/t/b/ct/cb/ym-1/ym-2/gko/mk），无法执行。"
 _LAYER_SPECS = (
     ("copper", "t", "donut_r3200x2900", "donut_r2000x1000", True),
@@ -72,67 +72,6 @@ def resolve_targets(layers: Sequence[LayerMeta]) -> Tuple[MarkSmtLayerTarget, ..
         targets.append(MarkSmtLayerTarget(role, layer.name if layer else name, layer is not None,
                                           smt, mark, add_labels))
     return tuple(targets)
-
-
-def calculate_corners(
-    xmin: float,
-    ymin: float,
-    xmax: float,
-    ymax: float,
-    *,
-    edge_side: str = "left_right",
-    edge_x_mm: float = 2.5,
-    edge_y_mm: float = 2.5,
-    mark_spacing_mm: float = 5.0,
-    asymmetric_offset_mm: float = 5.0,
-) -> Tuple[MarkSmtCorner, ...]:
-    width, height = xmax - xmin, ymax - ymin
-    if not all(isfinite(size) and size > 0 for size in (width, height)):
-        raise ValueError(_NO_PROFILE)
-    if edge_side not in ("left_right", "top_bottom"):
-        raise ValueError("请选择左右工艺边或上下工艺边。")
-
-    spacing, offset = mark_spacing_mm, asymmetric_offset_mm
-    if not all(isfinite(value) for value in (edge_x_mm, edge_y_mm, spacing, offset)):
-        raise ValueError("边距、MARK 间距和防呆偏移必须为有限数值。")
-    if edge_x_mm <= 0 or edge_y_mm <= 0:
-        raise ValueError("X / Y 边距必须大于 0 mm。")
-    if spacing <= 0:
-        raise ValueError("MARK 距 SMT 间距必须大于 0 mm。")
-    if offset < 0:
-        raise ValueError("右下角防呆偏移不能为负数。")
-    if 2 * edge_x_mm >= width:
-        raise ValueError(f"X 边距过大（2 × {edge_x_mm:g} ≥ 板宽 {width:g} mm）。")
-    if 2 * edge_y_mm >= height:
-        raise ValueError(f"Y 边距过大（2 × {edge_y_mm:g} ≥ 板高 {height:g} mm）。")
-
-    horizontal = edge_side == "top_bottom"
-    if horizontal and 2 * (edge_x_mm + spacing) + offset >= width:
-        raise ValueError(f"上下工艺边参数超出板宽 {width:g} mm。")
-    if not horizontal and 2 * (edge_y_mm + spacing) + offset >= height:
-        raise ValueError(f"左右工艺边参数超出板高 {height:g} mm。")
-
-    left, right = xmin + edge_x_mm, xmax - edge_x_mm
-    bottom, top = ymin + edge_y_mm, ymax - edge_y_mm
-    positions = (("BL", "左下", left, bottom), ("TL", "左上", left, top),
-                 ("TR", "右上", right, top), ("BR", "右下", right, bottom))
-    corners = []
-    for corner, label, x, y in positions:
-        asymmetric = corner == "BR" and offset > 0
-        mark_x, mark_y = x, y
-        if horizontal:
-            mark_x = x + spacing if corner in ("BL", "TL") else x - spacing
-            if asymmetric:
-                mark_x -= offset
-        else:
-            mark_y = y + spacing if corner in ("BL", "BR") else y - spacing
-            if asymmetric:
-                mark_y += offset
-        if asymmetric:
-            label += "（防呆）"
-        corners.append(MarkSmtCorner(corner, label, round(x, 6), round(y, 6),
-                                     round(mark_x, 6), round(mark_y, 6), asymmetric))
-    return tuple(corners)
 
 
 def calculate_labels(corners: Sequence[MarkSmtCorner], edge_side: str) -> Tuple[_Label, ...]:

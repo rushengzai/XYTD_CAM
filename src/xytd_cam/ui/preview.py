@@ -9,15 +9,15 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from xytd_cam.core.makedwg_layout import smt_output_layers
+from xytd_cam.modules.add_mark_smt_plan import compute_mark_smt_corners
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
-from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+from xytd_cam.modules.drill_clearance import compensated_size as compensate_drill_um
+from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements
+from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber_output_suffix, is_scale_active
 from xytd_cam.modules.gold_area_format import format_area_pair
-from xytd_cam.modules.output_dxf import build_dxf_output_suffix, is_scale_active
-from xytd_cam.modules.output_gerber import build_gerber_output_suffix
-from xytd_cam.modules.drill_resize import compensated_size as compensate_drill_um
-from xytd_cam.modules.slot_add_one import plan_increment
+from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
+from xytd_cam.modules.slot_add_one_plan import plan_increment
 
-from .add_mark_smt_window import compute_mark_smt_corners
 from .contracts import (
     AddMarkSmtContext,
     AddMarkSmtRequest,
@@ -103,7 +103,6 @@ from .contracts import (
     StretchEdgeRequest,
     StretchEdgeResult,
 )
-from .output_drl_window import format_drill_filename
 from .tokens import APP_VERSION
 
 from .preview_exports import (

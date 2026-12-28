@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements, format_endhole_coordinate
+from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements, format_endhole_coordinate
 
 from .base_dialog import BaseToolDialog, repolish
 from .contracts import (

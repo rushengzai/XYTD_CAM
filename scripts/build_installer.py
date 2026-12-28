@@ -90,6 +90,8 @@ ui = (
     'copper_script_window', 'char_edit_window',
 )
 modules = (
+    'add_mark_smt_plan', 'copper_rules', 'drill_tool_rules', 'endhole_plan',
+    'export_format', 'output_drl_format', 'slot_add_one_plan',
     'char_arrange', 'char_boxes', 'char_features', 'char_groups', 'installer_bindings', 'origin_move', 'origin_pad_batch', 'origin_pad_cleanup',
     'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
     'align_frame_plan', 'align_frame_guard', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',

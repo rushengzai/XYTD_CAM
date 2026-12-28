@@ -7,15 +7,11 @@ from typing import Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from xytd_cam.modules.add_mark_smt import calculate_corners
+from xytd_cam.modules.add_mark_smt_plan import (
+    _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, calculate_corners, compute_mark_smt_corners,
+)
 from .contracts import MarkSmtCorner
 from .tokens import COLORS, FONTS, RADII
-
-
-_DEFAULT_EDGE_X = 2.5
-_DEFAULT_EDGE_Y = 2.5
-_DEFAULT_SPACING = 5.0
-_DEFAULT_ASYM = 5.0
 
 
 def _fmt_mm(value: float) -> str:
@@ -49,36 +45,6 @@ def _estimate_conflict_points(
         (rx, ty, rx, ty - _DEFAULT_SPACING, False),
         (rx, by, rx, by + _DEFAULT_SPACING + _DEFAULT_ASYM, True),
     )
-
-
-def compute_mark_smt_corners(
-    xmin: float,
-    ymin: float,
-    xmax: float,
-    ymax: float,
-    *,
-    edge_side: str = "left_right",
-    edge_x_mm: float = _DEFAULT_EDGE_X,
-    edge_y_mm: float = _DEFAULT_EDGE_Y,
-    mark_spacing_mm: float = _DEFAULT_SPACING,
-    asymmetric_offset_mm: float = _DEFAULT_ASYM,
-) -> Tuple[Tuple[MarkSmtCorner, ...], str]:
-    """直接复用后端 calculate_corners 单一真源计算四角坐标；越界返回错误文案。"""
-    try:
-        corners = calculate_corners(
-            xmin,
-            ymin,
-            xmax,
-            ymax,
-            edge_side=edge_side,
-            edge_x_mm=edge_x_mm,
-            edge_y_mm=edge_y_mm,
-            mark_spacing_mm=mark_spacing_mm,
-            asymmetric_offset_mm=asymmetric_offset_mm,
-        )
-    except ValueError as exc:
-        return (), str(exc)
-    return corners, ""
 
 
 class _MarkSmtBlueprintCanvas(QWidget):

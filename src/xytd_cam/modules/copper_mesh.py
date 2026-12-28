@@ -28,6 +28,7 @@ from xytd_cam.modules.copper_common import (
     stop_on_cleanup,
     validate_command_tokens,
 )
+from xytd_cam.modules.copper_rules import GRID_SPACING_MAX, GRID_WIDTH_MAX, HOLE_THRESHOLD_MAX
 from xytd_cam.modules.copper_writeback import (
     CopperLayer, remaining_snapshot, same_snapshot, select_features, surface_snapshot,
 )
@@ -40,9 +41,6 @@ def _grid(width: str, spacing: str) -> Dict[str, str]:
 
 
 FILL_GRID = _grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_SPACING)
-HOLE_THRESHOLD_MAX = 50000.0
-GRID_WIDTH_MAX = 10000.0
-GRID_SPACING_MAX = 50000.0
 
 __all__ = [
     "FILL_GRID",

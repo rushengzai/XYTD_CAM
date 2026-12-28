@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
 
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
-from xytd_cam.modules.output_drl import (
+from xytd_cam.modules.output_drl_format import (
     DRILL_SCALE_DECIMALS, build_drill_filename as format_drill_filename, format_drill_scale,
 )
 

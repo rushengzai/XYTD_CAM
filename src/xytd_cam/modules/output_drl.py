@@ -30,7 +30,8 @@ from xytd_cam.core.step_naming import (
     primary_step_name, resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers
-from xytd_cam.modules.output_dxf import build_dxf_scale_suffix, is_scale_active
+from xytd_cam.modules.export_format import build_dxf_scale_suffix, is_scale_active
+from xytd_cam.modules.output_drl_format import DRILL_SCALE_DECIMALS, build_drill_filename, format_drill_scale
 from xytd_cam.ui.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
@@ -43,25 +44,12 @@ from xytd_cam.modules.output_drl_temp import _DISCONNECT, _ExportCleanup, _norma
 
 logger = logging.getLogger(__name__)
 _DEFAULT_MACHINE = "lt_excellon"
-DRILL_SCALE_DECIMALS = 5
 # 兼容旧调用方的默认角色名，实际清孔对象由工单关系决定。
 DEDUP_STEPS = ("edit", "pnl")
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_DRILL", export_root)
-
-
-def format_drill_scale(value: float) -> str:
-    """保留有效的第五位，其余系数沿用四位 NC 文本。"""
-    text = f"{value:.{DRILL_SCALE_DECIMALS}f}"
-    return text[:-1] if text.endswith("0") else text
-
-
-def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
-    # 文件名按注册值生成，避免高精度请求在两处独立舍入。
-    suffix = build_dxf_scale_suffix(float(format_drill_scale(x_scale)), float(format_drill_scale(y_scale))) or "_"
-    return f"{job.strip().upper()} {layer.strip().upper()}{suffix}.DRL"
 
 
 def _plan_drill_steps(client: GenesisClient, job: str, steps: Sequence[str], current: str,

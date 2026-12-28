@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 import math
 import re
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.ui.contracts import DrillClearance, DrillGapPlace, DrillResizeContext
+from xytd_cam.ui.contracts import DrillClearance, DrillGapPlace, DrillResizeContext, SlotTool
 
 GRID = 50
 LIMIT = 100
@@ -26,6 +26,32 @@ def compensated_size(drill_um: float) -> int:
 
 def needs_compensation(drill_um: float) -> bool:
     return drill_um > 0 and compensated_size(drill_um) > 0 and drill_um % GRID != 0
+
+
+def plan_compensation(
+    tools: Sequence[SlotTool],
+    selected_numbers: Sequence[int],
+    targets: Optional[Mapping[int, int]] = None,
+) -> Tuple[Tuple[SlotTool, ...], Tuple[str, ...]]:
+    """返回（补偿后刀具列表, 冲突说明）；冲突非空时调用方必须整体中止。"""
+    wanted = {int(number) for number in selected_numbers}
+    planned: List[SlotTool] = []
+    conflicts: List[str] = []
+    for tool in tools:
+        if tool.number not in wanted:
+            planned.append(tool)
+            continue
+        target = (targets or {}).get(tool.number, compensated_size(tool.drill_size_um))
+        if tool.shape != "hole" or target <= 0:
+            conflicts.append(f"刀 {tool.number}：仅可补整目标刀径为正的圆孔刀（{tool.drill_size_um}）。")
+            planned.append(tool)
+            continue
+        if target == tool.drill_size_um:
+            planned.append(tool)
+            continue
+        planned.append(replace(tool, new_drill_size_um=target))
+
+    return tuple(planned), tuple(conflicts)
 
 
 @dataclass(frozen=True)

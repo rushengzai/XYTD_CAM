@@ -6,9 +6,14 @@ import logging
 import math
 import re
 from contextlib import contextmanager
-from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.modules.copper_rules import (
+    BAD_SUFFIX_CHARS, INTERCHANGE_ACTIONS, MODE_PARTIAL, MODE_WHOLE, SIGNAL_ACTIONS, TOOL_DEFS,
+    _ToolDefinition, _board_layers, candidate_layer_names, clean_suffix, copper_layer_names,
+    interchange_layer_names, pool_empty_message, pool_label,
+)
 from xytd_cam.ui.contracts import (
     COPPER_TOOLS, DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,
     DEFAULT_HOLE_THRESHOLD, DEFAULT_SMOOTH_MODE, DEFAULT_SUFFIX, DEFAULT_TEARDROP_COPPER,
@@ -17,50 +22,10 @@ from xytd_cam.ui.contracts import (
 
 logger = logging.getLogger(__name__)
 
-MODE_WHOLE = "whole"
-MODE_PARTIAL = "partial"
 RAW_TEXT_LIMIT = 400
 BAD_COMMAND_CHARS = ",=/\r\n\0"
-BAD_SUFFIX_CHARS = "/\\,=;()'\"\0"
 _DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
-
-class _ToolDefinition(TypedDict):
-    title: str
-    kind: str
-    modes: Tuple[str, ...]
-    pool: str
-
-
-TOOL_DEFS: Dict[str, _ToolDefinition] = {
-    "linear_separate": {
-        "title": "分离线性铜皮", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-    "surface_separate": {
-        "title": "分离面铜", "kind": "separate", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-    "copper_to_mesh": {
-        "title": "铜皮转网格", "kind": "mesh", "modes": (MODE_WHOLE, MODE_PARTIAL), "pool": "interchange",
-    },
-    "mesh_to_copper": {
-        "title": "网格转铜皮", "kind": "mesh", "modes": (MODE_WHOLE, MODE_PARTIAL), "pool": "interchange",
-    },
-    "fill_gap": {
-        "title": "填充网络间隙", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-    "teardrop": {
-        "title": "加泪滴", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-    "chamfer": {
-        "title": "倒角", "kind": "dfm", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-    "smooth_copper": {
-        "title": "铜皮平滑", "kind": "smooth", "modes": (MODE_WHOLE,), "pool": "signal",
-    },
-}
-
-INTERCHANGE_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "interchange")
-SIGNAL_ACTIONS = tuple(key for key in COPPER_TOOLS if TOOL_DEFS[key]["pool"] == "signal")
 
 # 互转与圆滑共用交叉填充的固定参数。两个入口各自保持录制时的参数顺序。
 CROSS_FILL = {
@@ -150,20 +115,6 @@ def validate_command_tokens(*values: str) -> None:
         raise ValueError("工单、Step 或图层名含无效的命令分隔符。")
 
 
-def clean_suffix(value: str, *, default: str = DEFAULT_SUFFIX, max_len: int = 10) -> str:
-    """校验铜皮层后缀：去空白、禁分隔符、限制长度（兼容 valor_dfm_fill_to_outline 上限）。"""
-    suffix = (value or "").strip()
-    if not suffix:
-        return default
-    if suffix.endswith("+++"):
-        raise ValueError("铜皮层后缀不能以 DFM 备份层标记 +++ 结尾。")
-    if any(ch.isspace() or ch in BAD_SUFFIX_CHARS for ch in suffix):
-        raise ValueError(f"铜皮层后缀包含非法字符：{suffix}")
-    if len(suffix) > max_len:
-        raise ValueError(f"铜皮层后缀长度不能超过 {max_len} 个字符：{suffix}")
-    return suffix
-
-
 def parse_positive_number(
     value: str, default: str, label: str, *, max_value: Optional[float] = None,
 ) -> Tuple[str, float]:
@@ -199,42 +150,6 @@ def normalize_layers(layers: Sequence[str]) -> Tuple[str, ...]:
         if name:
             names.setdefault(name.casefold(), name)
     return tuple(names.values())
-
-
-def _board_layers(layers: Sequence[LayerMeta]) -> Iterator[Tuple[str, str]]:
-    for layer in layers:
-        name = layer.name.strip()
-        if (name and layer.context.strip().lower() == "board"
-                and not name.endswith("+++") and not name.lower().startswith("xytd_")):
-            yield name, layer.layer_type.strip().lower()
-
-
-def copper_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    return tuple(name for name, kind in _board_layers(layers) if kind in ("signal", "mixed"))
-
-
-def interchange_layer_names(layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    return tuple(
-        layer.name.strip()
-        for layer in layers
-        if layer.name.strip() and not layer.name.strip().lower().startswith("xytd_")
-    )
-
-
-def candidate_layer_names(action: str, layers: Sequence[LayerMeta]) -> Tuple[str, ...]:
-    if action in INTERCHANGE_ACTIONS:
-        return interchange_layer_names(layers)
-    return copper_layer_names(layers) if action in SIGNAL_ACTIONS else ()
-
-
-def pool_label(action: str) -> str:
-    return "图层" if action in INTERCHANGE_ACTIONS else "信号层"
-
-
-def pool_empty_message(action: str) -> str:
-    if action in INTERCHANGE_ACTIONS:
-        return "当前料号没有可用的图层，无法执行。"
-    return "当前料号没有可用的信号/混合层，无法执行。"
 
 
 def require_copper_targets(
