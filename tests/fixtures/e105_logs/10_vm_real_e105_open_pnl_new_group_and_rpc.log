@@ -1,0 +1,34 @@
+***********COMMAND    29Dec2026.203037.475 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=pnl,iconic=no (-1)
+***********COMMAND    29Dec2026.203037.756 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (6)
+***********COMMAND    29Dec2026.203037.756 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=6 (-1)
+***********COMMAND    29Dec2026.203040.075 GFX 42 1 03.05(187654)(05) Windows
+script_run,name=runner_entry.csh,params=--rpc req.json res.json (-1)
+***********COMMAND    29Dec2026.203041.138 GFX 42 1 03.05(187654)(05) Windows
+list_open_jobs,file=reply.txt (6)
+***********COMMAND    29Dec2026.203041.153 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (6)
+***********COMMAND    29Dec2026.203041.169 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=6 (-1)
+***********COMMAND    29Dec2026.203041.169 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (6)
+***********COMMAND    29Dec2026.203041.638 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t matrix -e demo_board/matrix -d ROW -p name+context+layer_type+side (6)
+***********COMMAND    29Dec2026.203041.669 GFX 42 1 03.05(187654)(05) Windows
+origin_on (-1)
+***********COMMAND    29Dec2026.203042.372 GFX 42 1 03.05(187654)(05) Windows
+script_run,name=runner_entry.csh,params=--rpc req.json res.json (-1)
+***********COMMAND    29Dec2026.203043.278 GFX 42 1 03.05(187654)(05) Windows
+list_open_jobs,file=reply.txt (6)
+***********COMMAND    29Dec2026.203043.278 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t job -e demo_board -d STEPS_LIST (6)
+***********COMMAND    29Dec2026.203043.294 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=6 (-1)
+***********COMMAND    29Dec2026.203043.294 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=disp_conf.txt (6)
+***********COMMAND    29Dec2026.203043.325 GFX 42 1 03.05(187654)(05) Windows
+info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t matrix -e demo_board/matrix -d ROW -p name+context+layer_type+side (6)
+***********COMMAND    29Dec2026.203043.356 GFX 42 1 03.05(187654)(05) Windows
+origin_on (-1)

@@ -1,0 +1,26 @@
+***********COMMAND    29Dec2026.203055.430 GFX 42 1 03.05(187654)(05) Windows
+close_job,job=demo_board (-1)
+***********COMMAND    29Dec2026.203055.524 GFX 42 1 03.05(187654)(05) Windows
+close_form,job=demo_board (-1)
+***********COMMAND    29Dec2026.203055.539 GFX 42 1 03.05(187654)(05) Windows
+close_flow,job=demo_board (-1)
+***********COMMAND    29Dec2026.203055.602 GFX 42 1 03.05(187654)(05) Windows
+delete_entity,job=,type=job,name=demo_board (-1)
+***********COMMAND    29Dec2026.203055.789 GFX 42 1 03.05(187654)(05) Windows
+close_form,job=demo_board (-1)
+***********COMMAND    29Dec2026.203055.789 GFX 42 1 03.05(187654)(05) Windows
+close_flow,job=demo_board (-1)
+***********COMMAND    29Dec2026.203055.821 GFX 42 1 03.05(187654)(05) Windows
+close_job,job=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203056.180 GFX 42 1 03.05(187654)(05) Windows
+close_form,job=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203056.180 GFX 42 1 03.05(187654)(05) Windows
+close_flow,job=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203056.242 GFX 42 1 03.05(187654)(05) Windows
+delete_entity,job=,type=job,name=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203056.492 GFX 42 1 03.05(187654)(05) Windows
+close_form,job=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203056.492 GFX 42 1 03.05(187654)(05) Windows
+close_flow,job=demo_board_4l (-1)
+***********COMMAND    29Dec2026.203057.408 GFX 42 1 03.05(187654)(05) Windows
+list_open_jobs,file=reply.txt (-1)

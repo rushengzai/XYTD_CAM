@@ -16,6 +16,7 @@ from xytd_cam.core.job_scope import RunnerJob
 
 LOGS = Path(__file__).parent / "fixtures" / "e105_logs"
 JOB = "demo_board"
+OTHER = "demo_board_4l"
 CASES = {
     "01_set_panel_start_no_group.log": ("set", "2"),
     "02_netlist_recalc_virtual_group.log": ("pnl", "1"),
@@ -23,7 +24,33 @@ CASES = {
     "04_close_page_and_job_cleanup.log": ("", None),
     "05_script_open_then_user_interact.log": ("edit", "3"),
     "06_vm_real_e105_pnl_readonly_and_get_units.log": ("pnl", "2"),
+    "07_vm_real_e105_multi_job_six_groups.log": ("set", "5", OTHER),
+    "08_vm_real_e105_reopen_existing_group_and_script_stale_group.log": ("edit", "1", JOB),
+    "09_vm_real_e105_drill_resize_chklist_group_stable.log": ("edit", "1", JOB),
+    "10_vm_real_e105_open_pnl_new_group_and_rpc.log": ("pnl", "6", JOB),
+    "11_vm_real_e105_cross_job_switch_back_existing_group.log": ("edit", "4", OTHER),
+    "12_vm_real_e105_close_dual_jobs_empty_state.log": ("", None, ""),
 }
+VM_CASES = [name for name in CASES if name[:2] >= "07"]
+SIX = (("5", (OTHER, "set")), ("4", (OTHER, "edit")), ("3", (OTHER, "orig")),
+       ("2", (JOB, "set")), ("1", (JOB, "edit")), ("0", (JOB, "orig")))
+REOPENED = (SIX[4], *SIX[:4], SIX[5])
+SEVEN = (("6", (JOB, "pnl")), *REOPENED)
+SWITCHED = (SIX[1], *SEVEN[:3], *SEVEN[4:])
+
+
+def vm_log(number, through=None):
+    """07–12 是同一会话的有序摘录，through 指本段最后一条命令的前缀。"""
+    parts = []
+    for name in VM_CASES:
+        lines = (LOGS / name).read_text(encoding="ascii").splitlines()
+        if int(name[:2]) == number:
+            if through:
+                end = next(i for i in range(1, len(lines), 2) if lines[i].startswith(through))
+                lines = lines[:end + 1]
+            return "\n".join(parts + lines)
+        parts.extend(lines)
+    raise ValueError(number)
 
 
 class E105LogReplayTests(unittest.TestCase):
@@ -35,14 +62,16 @@ class E105LogReplayTests(unittest.TestCase):
         view = EditorWindows((100, 11, 17), frozenset({20}), frozenset())
         self.enterContext(patch.object(genesis_context, "window_view", return_value=view))
 
-    def replay(self, text, step, group):
+    def replay(self, text, step, group, job=None):
         timeline = parse_group_timeline(text, self.instance)
-        self.assertEqual(timeline.active, (JOB, step) if step else None)
-        choices = ((JOB, ("orig", "edit", "set", "pnl")),)
+        jobs = (JOB,) if job is None else (JOB, OTHER)
+        expected_job = (job or JOB) if step else ""
+        self.assertEqual(timeline.active, (expected_job, step) if step else None)
+        choices = tuple((name, ("orig", "edit", "set", "pnl")) for name in jobs)
         with patch.object(genesis_context, "read_instance_log", return_value=text):
-            page = genesis_context.resolve_editor(self.instance, (JOB,), choices, self.gateway, LOGS)
+            page = genesis_context.resolve_editor(self.instance, jobs, choices, self.gateway, LOGS)
         source = "log_group" if group else "log_open" if step else ""
-        self.assertEqual((page.job, page.step, page.group, page.source), (JOB if step else "", step, group, source))
+        self.assertEqual((page.job, page.step, page.group, page.source), (expected_job, step, group, source))
         return timeline
 
     def test_all_samples(self):
@@ -57,7 +86,47 @@ class E105LogReplayTests(unittest.TestCase):
                 for header, command in zip(lines[::2], lines[1::2]):
                     self.assertTrue(header.startswith("***********COMMAND"))
                     self.assertRegex(command, r"^[a-z_]+.* \(-?\d+\)$")
-                self.replay(text, *CASES[name])
+                self.replay(vm_log(int(name[:2])) if name in VM_CASES else text, *CASES[name])
+
+    def test_vm_reopen_before_script_group_correction(self):
+        self.assertEqual(self.replay(vm_log(7), "set", "5", OTHER).groups, SIX)
+        for number, job, old, new, stack in (
+            (8, JOB, "5", "1", REOPENED),
+            (11, OTHER, "6", "4", SWITCHED),
+        ):
+            with self.subTest(sample=number):
+                stale = f"list_open_jobs,file=reply.txt ({old})"
+                prefix = vm_log(number, stale)
+                self.assertTrue(prefix.splitlines()[-3].startswith("script_run,"))
+                for text in (vm_log(number, "open_entity,"), prefix,
+                             vm_log(number, f"set_group,group={new} "), vm_log(number)):
+                    self.assertEqual(self.replay(text, "edit", new, job).groups, stack)
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_vm_drill_checklist_and_tool_query(self):
+        for command in ("chklist_single,", "chklist_run,area=global,nact=1,chklist=valor_analysis_brd_drill (1)",
+                        "chklist_close,", "info,out_file=info_csh.txt,write_mode=replace,units=mm,args= -t layer"):
+            self.assertEqual(self.replay(vm_log(9, command), "edit", "1", JOB).groups, REOPENED)
+        text = vm_log(9)
+        self.assertIn("-e demo_board/edit/f01 -d TOOL (1)", text)
+        self.assertEqual(self.replay(text, "edit", "1", JOB).groups, REOPENED)
+
+    def test_vm_new_pnl_and_two_rpc_calls(self):
+        text = vm_log(10)
+        self.assertEqual(text[len(vm_log(9)):].count("script_run,"), 2)
+        self.assertEqual(text.count("list_open_jobs,file=reply.txt (6)"), 2)
+        for prefix in (vm_log(10, "units,type=inch (6)"), vm_log(10, "origin_on"), text):
+            self.assertEqual(self.replay(prefix, "pnl", "6", JOB).groups, SEVEN)
+
+    def test_vm_close_jobs_with_stale_inventory(self):
+        first = self.replay(vm_log(12, f"close_job,job={JOB} "), "edit", "4", OTHER)
+        self.assertEqual(first.groups, (SIX[1], SIX[0], SIX[2]))
+        self.assertEqual(first.closed, {page for _, page in SEVEN if page[0] == JOB})
+        self.gateway.probe_editor.return_value = self.instance.session, OTHER, "edit"
+        for text in (vm_log(12, f"close_job,job={OTHER} "), vm_log(12)):
+            final = self.replay(text, "", None, "")
+            self.assertFalse(final.groups)
+            self.assertEqual(final.closed, {page for _, page in SEVEN})
 
     def test_open_before_first_canvas_command(self):
         text = (LOGS / "01_set_panel_start_no_group.log").read_text(encoding="ascii")

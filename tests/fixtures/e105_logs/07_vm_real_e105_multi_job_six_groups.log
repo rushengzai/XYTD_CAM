@@ -1,0 +1,26 @@
+***********COMMAND    29Dec2026.202948.435 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=orig,iconic=no (-1)
+***********COMMAND    29Dec2026.202948.951 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (0)
+***********COMMAND    29Dec2026.202950.107 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=edit,iconic=no (-1)
+***********COMMAND    29Dec2026.202950.216 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (1)
+***********COMMAND    29Dec2026.202951.318 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=set,iconic=no (-1)
+***********COMMAND    29Dec2026.202951.443 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (2)
+***********COMMAND    29Dec2026.202952.585 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board_4l,type=step,name=orig,iconic=no (-1)
+***********COMMAND    29Dec2026.202952.757 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (3)
+***********COMMAND    29Dec2026.202953.884 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board_4l,type=step,name=edit,iconic=no (-1)
+***********COMMAND    29Dec2026.202954.009 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (4)
+***********COMMAND    29Dec2026.202955.183 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board_4l,type=step,name=set,iconic=no (-1)
+***********COMMAND    29Dec2026.202955.339 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (5)
+***********COMMAND    29Dec2026.202955.339 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=5 (-1)
