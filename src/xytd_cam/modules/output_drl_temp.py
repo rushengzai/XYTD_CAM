@@ -4,22 +4,33 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import stat
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, List, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_stage
+from xytd_cam.core.drl_machine import MACHINE
+from xytd_cam.core.drl_preflight import read_drill_font
+from xytd_cam.core.drl_selection import DUAL_UNIT_MACHINES
 from xytd_cam.core.drl_machine_cycle import bind_rounds
 from xytd_cam.core.drl_measured import needs_measured
+from xytd_cam.core.drl_numbered import check_converted_numbers
 from xytd_cam.core.drl_split import needs_split
 from xytd_cam.core.drl_via import needs_via
-from xytd_cam.core.drl_review import check_xytd_tools
+from xytd_cam.core.drl_review import check_fractional_origin, check_xytd_tools, registration_risk
 from xytd_cam.core.drl_review_store import ReviewLayer
-from xytd_cam.core.drl_verify_tools import checked_number_refresh
+from xytd_cam.core.drl_registration import _decimal, _is_canned_text_dot, _lines, _non_plated_text
+from xytd_cam.core.drl_verify import _split_feature_body, has_drill_text
+from xytd_cam.core.drl_verify_tools import checked_number_refresh, needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import require_drill_page
+from xytd_cam.modules.align_frame_plan import _coord, _parse_text_features, _TEXT_MARGIN
+from xytd_cam.modules.copper_common import MOVE_OTHER
 from xytd_cam.modules.output_drl_checks import (
-    _CANNED_TEXT_TARGET_SYM, _canned_text_pads_to_normalize, _check_export_slot, _count_feature_records,
+    _CANNED_TEXT_TARGET_SYM, _DrillEvidence, _canned_text_pads_to_normalize, _check_export_slot, _count_feature_records,
 )
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")
@@ -86,7 +97,8 @@ class _ExportCleanup:
         self.write("work_layer", name=name)
 
 
-def _flat_tool_evidence(client, query, layer, temp, initial, prior, source, normalized, records, *, xytd, need_numbers):
+def _flat_tool_evidence(client, query, layer, temp, initial, prior, source, normalized, records,
+                        *, xytd, need_numbers, converted=()):
     """独立机台的实测配对、同径 Via 及同声明分刀须在绑定前取齐原编号表并回读临时层。"""
     bind_numbers = xytd and (needs_measured(source) or needs_via(source) or needs_split(source))
     if xytd and not bind_numbers:
@@ -94,11 +106,15 @@ def _flat_tool_evidence(client, query, layer, temp, initial, prior, source, norm
     if not bind_numbers and not need_numbers:
         return *prior, None
     numbered = tuple(client.do_info_text(query + " -d TOOL", units=u) for u in ("mm", "inch"))
+    if normalized:
+        prior = _refresh_drill_numbers(client, query, layer, initial, prior, source, numbered, normalized, records)
     if bind_numbers:
         try:
-            fresh = tuple(client.do_info_text(query + " -d FEATURES", units=u) for u in ("mm", "inch"))
-            if normalized or prior != fresh:
-                raise ValueError("实测圆孔在配刀前发生图元变更或拆号，拒绝绑定。")
+            if not normalized:
+                fresh = tuple(client.do_info_text(query + " -d FEATURES", units=u) for u in ("mm", "inch"))
+                if prior != fresh:
+                    check_converted_numbers(prior, fresh, converted)
+                    prior = fresh
             groups = check_xytd_tools(source, prior[0], temp, inch_features=prior[1], numbered_tools=numbered)
         except (RuntimeError, OSError, ValueError, EOFError) as exc:
             record = ReviewLayer(layer, "export", *prior, source, normalized=normalized, numbered_tools=numbered)
@@ -106,8 +122,6 @@ def _flat_tool_evidence(client, query, layer, temp, initial, prior, source, norm
             records.append(record)
             raise
         bind_rounds(source, precise=groups)
-    elif normalized:
-        prior = _refresh_drill_numbers(client, query, layer, initial, prior, source, numbered, normalized, records)
     return *prior, numbered
 
 
@@ -118,6 +132,8 @@ def _refresh_drill_numbers(client, query, layer, initial, prior, source, numbere
         fresh = tuple(client.do_info_text(query + " -d FEATURES", units=u) for u in ("mm", "inch"))
         if not all(fresh):
             raise ValueError("缺少 TOOL 生成后的双单位 FEATURES。")
+        if initial == prior[0] or _canned_text_pads_to_normalize(initial, layer + "_")[1] != normalized:
+            raise ValueError("钻字规范记录与改径前的图元不一致。")
         split = checked_number_refresh(initial, prior, fresh, source, numbered)
     except (RuntimeError, OSError, ValueError, EOFError) as exc:
         record = ReviewLayer(layer, "export", *fresh, source, normalized=normalized, numbered_tools=numbered)
@@ -134,7 +150,7 @@ def _normalize_canned_text_pads(
     job: str, step: str, layer: str, temp: str, features: str,
     cleanup: _ExportCleanup, notes: List[str],
 ) -> Tuple[str, Tuple[str, ...]]:
-    """仅在展平临时层上将 399~401 µm 非镀钻字圆孔规范为标准 r400，不改动正式工单。"""
+    """仅在展平临时层上将非镀钻字圆孔规范为标准 r400。"""
     count, symbols = _canned_text_pads_to_normalize(features, temp)
     if not count:
         return features, ()
@@ -182,7 +198,7 @@ def _normalize_canned_text_pads(
     updated = client.do_info_text(f"-t layer -e {job}/{step}/{temp} -d FEATURES", units="mm")
     after_total = _count_feature_records(updated, temp)
     remaining, _ = _canned_text_pads_to_normalize(updated, temp)
-    if after_total != before_total or remaining != 0:
+    if after_total != before_total or remaining != 0 or not _only_pad_size_changed(features, updated, temp, symbols):
         raise RuntimeError(
             f"临时层钻字孔规范化后回读校验失败（图元数 {before_total}→{after_total}，剩余待规范 {remaining}）。"
         )
@@ -196,3 +212,265 @@ def _normalize_canned_text_pads(
     notes.append(summary)
     logger.info("钻带%s", summary)
     return updated, symbols
+
+
+def _only_pad_size_changed(before, after, layer, symbols):
+    for old, new in zip(_rows(before, layer), _rows(after, layer), strict=True):
+        fields = _parts(old)
+        if (len(fields) in (6, 8) and fields[0] in ("#P", "P") and fields[4] == "P"
+                and fields[3] in symbols and _non_plated_text(old.partition(";")[2])):
+            fields[3] = _CANNED_TEXT_TARGET_SYM
+        if fields != _parts(new) or old.partition(";")[2] != new.partition(";")[2]:
+            return False
+    return True
+
+
+_LAYER_VAR = re.compile(r"\$\$layer\b", re.IGNORECASE)
+
+
+def _rows(features, name):
+    return tuple(line for line in _lines(features, name) if line.strip())
+
+
+def _parts(line):
+    return _split_feature_body(line.partition(";")[0])[0]
+
+
+def _identity(line):
+    # 剪切到另一钻层时局部刀号和图元序号可变，几何、极性和属性必须相同。
+    fields = _parts(line)
+    if fields[0] in ("#P", "P", "#L", "L"):
+        index = 5 if fields[0].endswith("P") else 7
+        if len(fields) <= index or not fields[index].isdecimal():
+            raise ValueError("钻字剪切前后图元刀号无效。")
+        fields[index] = ""
+        return tuple(fields), line.partition(";")[2]
+    return line.strip()
+
+
+def _select(cleanup, kind, expected, *, canned=False, at=None):
+    write = cleanup.write
+    write("sel_clear_feat")
+    write("filter_reset", filter_name="popup")
+    write("filter_set", filter_name="popup", update_popup="no", feat_types=kind, polarity="positive")
+    if canned:
+        write("filter_atr_set", filter_name="popup", condition="yes", attribute=".canned_text")
+    write("filter_area_strt")
+    if at:
+        for margin in (-_TEXT_MARGIN, _TEXT_MARGIN):
+            write("filter_area_xy", x=_coord(at.x + margin), y=_coord(at.y + margin))
+    write("filter_area_end", layer="", filter_name="popup", operation="select",
+          area_type="rectangle" if at else "none", inside_area="yes" if at else "no",
+          intersect_area="yes" if at else "no")
+    count = cleanup.client.checked_com("get_select_count").strip()
+    if not expected or not count.isdecimal() or int(count) != expected:
+        raise RuntimeError(f"钻字 {kind} 选中数量不一致（预期 {expected}，实际 {count}）。")
+
+
+def _confirm_isolation(cleanup, name):
+    if cleanup.client.checked_com("get_affect_layer").casefold().split() != [name.casefold()]:
+        raise RuntimeError(f"钻字影响层隔离未确认：{name}。")
+
+
+def _break_text(cleanup, layer, rows, count, read):
+    texts = _parse_text_features("\n".join(rows))
+    if len(texts) != count:
+        raise RuntimeError("钻字文字格式无法完整解析。")
+    expected = []
+    for feature in texts:
+        value = _LAYER_VAR.sub(layer.upper(), feature.text)
+        if any(c in value for c in ",\r\n"):
+            raise ValueError("钻字包含逗号或换行，无法安全写回。")
+        expected.append(replace(feature, text=value))
+        if feature.text != value:
+            _select(cleanup, "text", 1, at=feature)
+            cleanup.write("sel_change_txt", text=value, x_size=_coord(feature.x_size), x_space=0,
+                          y_size=_coord(feature.y_size), w_factor=_coord(feature.w_factor), polarity=feature.polarity,
+                          angle=_coord(feature.angle), mirror=feature.mirror, fontname=feature.fontname)
+    if tuple(expected) != texts and Counter(_parse_text_features("\n".join(read()))) != Counter(expected):
+        raise RuntimeError("钻字层名替换或文字参数回读不一致。")
+    _select(cleanup, "text", count)
+    cleanup.write("sel_break")
+    return read()
+
+
+def _positions(rows, kind):
+    result = Counter()
+    for line in rows:
+        parts = _parts(line)
+        if (not parts or parts[0] not in (kind, "#" + kind)
+                or len(parts) not in ((8,) if kind == "L" else (6, 8))
+                or parts[6 if kind == "L" else 4] != "P"):
+            raise RuntimeError("钻字转换失败，残留文字、线段或出现非预期图元。")
+        point = tuple(_decimal(v, "钻字坐标") for v in parts[1:3])
+        if kind == "L" and point != tuple(_decimal(v, "钻字坐标") for v in parts[3:5]):
+            raise RuntimeError("钻字打散后含非零长线段，无法转为点阵焊盘。")
+        result[point] += 1
+    if not result:
+        raise RuntimeError("钻字转换未生成点阵线或焊盘。")
+    return result
+
+
+def _complete_attributes(cleanup, pads, read):
+    def complete(rows):
+        return all(_non_plated_text(line.partition(";")[2]) for line in rows)
+
+    if not complete(pads):
+        _select(cleanup, "pad", len(pads))
+        try:
+            cleanup.write("cur_atr_reset")
+            cleanup.write("cur_atr_set", attribute=".canned_text")
+            cleanup.write("cur_atr_set", attribute=".drill", option="non_plated")
+            cleanup.write("sel_change_atr", mode="add")
+        finally:
+            cleanup.attempt("复位钻字属性", cleanup.client.checked_com, "cur_atr_reset")
+        pads = read()
+    if not complete(pads) or any(_parts(line)[3:4] != ["r400"] for line in pads):
+        raise RuntimeError("钻字 r400 焊盘或非镀属性回读不一致。")
+    return pads
+
+
+def _convert_isolated(cleanup, layer, temp, sources, texts, read):
+    name = f"{layer}_txt_"
+    cleanup.confirm()
+    with cleanup.client.isolated_layer_scope(
+        name, work_layer=name, clear_selection=True, restore_state=True,
+        errors=cleanup.errors, strict_snapshot=True, guard=cleanup.confirm,
+    ):
+        _confirm_isolation(cleanup, name)
+        rows = read()
+        if Counter(map(_identity, rows)) != Counter(map(_identity, sources)):
+            raise RuntimeError("隔离层钻字与待转换图元不一致。")
+        if texts:
+            rows = _break_text(cleanup, layer, rows, texts, read)
+            if len(rows) <= len(sources) - texts:
+                raise RuntimeError("文字打散未生成点阵线。")
+        points = _positions(rows, "L")
+        _select(cleanup, "line", len(rows))
+        cleanup.write("sel_line2pad")
+        pads = read()
+        if _positions(pads, "P") != points:
+            raise RuntimeError("钻字转焊盘后点位或数量变化。")
+        _select(cleanup, "pad", len(pads))
+        cleanup.write("sel_change_sym", symbol="r400", reset_angle="no")
+        pads = _complete_attributes(cleanup, read(), read)
+        if _positions(pads, "P") != points:
+            raise RuntimeError("钻字改径后点位或数量变化。")
+        _select(cleanup, "pad", len(pads))
+        cleanup.write("sel_move_other", target_layer=temp, **MOVE_OTHER)
+        if read():
+            raise RuntimeError("钻字移回后隔离层未清空。")
+        return pads
+
+
+def _convert_canned_text(service, cleanup, job, step, layer, temp, initial, notes):
+    sources = []
+    texts = 0
+    for line in _lines(initial, temp):
+        if "T" not in line and "L" not in line:
+            continue
+        parts = _parts(line)
+        if parts[:1] in (["#T"], ["T"]):
+            texts += 1
+        elif not _is_canned_text_dot(parts, line.partition(";")[2]):
+            continue
+        sources.append(line)
+    if not sources:
+        return initial, (), ()
+    name = f"{layer}_txt_"
+    client = cleanup.client
+
+    def features(target):
+        return client.do_info_text(f"-t layer -e {job}/{step}/{target} -d FEATURES", units="mm")
+
+    def read():
+        return _rows(features(name), name)
+
+    before = len(cleanup.errors)
+    created = False
+    cleanup.confirm()
+    try:
+        service._set_units("mm")
+        cleanup.write("create_layer", ins_layer="", layer=name, context="misc", polarity="positive", type="signal")
+        created = True
+        cleanup.write("matrix_layer_type", layer=name, type="drill", matrix="matrix", job=job)
+        if read():
+            raise RuntimeError(f"钻字隔离层 {name} 非空。")
+        cleanup.confirm()
+        with client.isolated_layer_scope(
+            temp, work_layer=temp, clear_selection=True, restore_state=True,
+            errors=cleanup.errors, strict_snapshot=True, guard=cleanup.confirm,
+        ):
+            _confirm_isolation(cleanup, temp)
+            if texts:
+                _select(cleanup, "text", texts)
+                cleanup.write("sel_move_other", target_layer=name, **MOVE_OTHER)
+            if len(sources) > texts:
+                _select(cleanup, "line", len(sources) - texts, canned=True)
+                cleanup.write("sel_move_other", target_layer=name, **MOVE_OTHER)
+        pads = _convert_isolated(cleanup, layer, temp, sources, texts, read)
+    finally:
+        cleanup.attempt("复位钻字过滤器", client.checked_com, "filter_reset", filter_name="popup")
+        cleanup.attempt("恢复导出单位 inch 未确认", service._set_units, "inch")
+        cleanup.attempt(f"工作层 {temp} 恢复未确认", service._restore_work_layer, temp)
+        if created:
+            cleanup.attempt(f"临时层 {name} 可能残留", service._remove_temp, job, name)
+    if len(cleanup.errors) != before:
+        raise RuntimeError("钻字隔离层收尾未确认。")
+    updated = features(temp)
+    expected = Counter(map(_identity, _rows(initial, temp)))
+    expected.subtract(map(_identity, sources))
+    expected.update(map(_identity, pads))
+    if Counter(map(_identity, _rows(updated, temp))) != expected:
+        raise RuntimeError("钻字移回后图元不一致，已停止导出。")
+    summary = f"{layer} 临时层已将 {texts} 条文字、{len(sources) - texts} 条钻字点阵线转为 {len(pads)} 个 r400 非镀孔"
+    notes.append(summary)
+    logger.info("钻带%s", summary)
+    return updated, tuple(sources), pads
+
+
+def _prepare_flat(service, job, step, layer, temp, request, cleanup, notes, records, registration, panel):
+    try:
+        query = f"-t layer -e {job}/{step}/{temp}"
+        initial = cleanup.client.do_info_text(query + " -d FEATURES", units="mm")
+        initial, sources, pads = _convert_canned_text(
+            service, cleanup, job, step, layer, temp, initial, notes,
+        )
+        features, normalized_symbols = _normalize_canned_text_pads(
+            cleanup.client, service._set_units, job, step, layer, temp, initial, cleanup, notes,
+        )
+        inch_features, source_tools, font, numbered = None, "", b"", None
+        if request.machine.strip() in DUAL_UNIT_MACHINES:
+            inch_features = cleanup.client.do_info_text(query + " -d FEATURES", units="inch")
+            if not inch_features:
+                raise ValueError("缺少英寸 FEATURES。")
+            has_text = has_drill_text(features)
+            if request.machine.strip() == MACHINE or has_text or needs_flat_tools(features):
+                source_tools = cleanup.client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+                features, inch_features, numbered = _flat_tool_evidence(
+                    cleanup.client, query, layer, temp, initial, (features, inch_features),
+                    source_tools, normalized_symbols, records, xytd=request.machine.strip() == MACHINE,
+                    need_numbers=needs_numbered_tools(source_tools, features), converted=pads,
+                )
+            if has_text:
+                font = read_drill_font()
+        if sources and registration is not None:
+            risk = registration_risk(registration, request.machine.strip(), fractional=True, panel=panel)
+            if risk:
+                row = ReviewLayer(temp, "export", features, inch_features)
+                check_fractional_origin(row, job, registration, risk, xytd=request.machine.strip() == MACHINE)
+                if row.findings:
+                    raise ValueError(row.findings[0].message)
+        note_stage(
+            "nc_setup",
+            current_layer=layer,
+            feature_counts={
+                "pads": features.count("\n#P ") + (1 if features.startswith("#P ") else 0),
+                "lines": features.count("\n#L ") + (1 if features.startswith("#L ") else 0),
+                "texts": features.count("\n#T ") + (1 if features.startswith("#T ") else 0),
+            },
+        )
+    except OSError as exc:
+        raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
+    return _DrillEvidence(job, features, "", inch_features, source_tools, font, normalized_symbols,
+                          request.machine.strip(), sources, pads), numbered

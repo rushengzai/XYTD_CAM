@@ -6,6 +6,7 @@ import logging
 import math
 import re
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -14,12 +15,10 @@ from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snap
 from xytd_cam.core.drl_machine import MACHINE
 from xytd_cam.core.drl_machine_cycle import check_optimization, machine_cycle, pin_measured_receipts
 from xytd_cam.core.drl_preflight import (
-    PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
+    PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths,
 )
 from xytd_cam.core.drl_review_store import ReviewLayer, check_review_destination
-from xytd_cam.core.drl_selection import DUAL_UNIT_MACHINES
-from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, has_drill_text
-from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tools
+from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
@@ -39,7 +38,7 @@ from xytd_cam.modules.output_drl_checks import (
 from xytd_cam.modules.output_drl_result import DrillCleanupStats, same_name_warning, success_message
 from xytd_cam.modules.output_drl_selection import empty_drill_layers, verify_board_selection
 from xytd_cam.modules.output_drl_temp import (
-    _DISCONNECT, _ExportCleanup, _flat_tool_evidence, _nc_table, _normalize_canned_text_pads,
+    _DISCONNECT, _ExportCleanup, _nc_table, _prepare_flat,
 )
 
 
@@ -119,7 +118,7 @@ class OutputDrlService(ExportService):
             raise RuntimeError(f"当前 NC 工单、Step、层或 Set 与 {job}/{step}/{temp} 不符。")
 
     def _read_repeat(self, job: str, step: str, layer: str,
-                     normalized_canned_text: Tuple[str, ...] = ()) -> DrillRepeat:
+                     evidence: _DrillEvidence) -> DrillRepeat:
         query = f"-t step -e {job}/{step} -d SR"
         mm, inch = (self._client.do_info(query, units=u) for u in ("mm", "inch"))
         children = _sr_children(mm, step)
@@ -130,14 +129,16 @@ class OutputDrlService(ExportService):
         local = f"-t layer -e {job}/{step}/{layer} -d FEATURES"
         return DrillRepeat(mm, inch, *(self._client.do_info_text(q, units=u)
                                       for q in (child, local) for u in ("mm", "inch")),
-                           normalized_canned_text=normalized_canned_text)
+                           normalized_canned_text=evidence.normalized_canned_text,
+                           converted_sources=evidence.converted_sources, converted_pads=evidence.converted_pads)
 
     def _export_layer(self, job: str, step: str, layer: str, path: Path, request: OutputDrlRequest,
                       original_work: str, cleanup: _ExportCleanup, layer_types: Dict[str, str],
-                      notes: List[str], records: list[ReviewLayer]) -> Optional[_DrillEvidence]:
+                      notes: List[str], records: list[ReviewLayer], registration=None, panel=False) -> Optional[_DrillEvidence]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
-        _check_layers(step, request.layers, _drill_matrix(self._client, request, before_export=True), layer_types)
+        _check_layers(step, request.layers, _drill_matrix(self._client, request, before_export=True), layer_types,
+                      check_text=self._deployment is None)
         write = cleanup.write
         created = False
         creating = False
@@ -151,41 +152,10 @@ class OutputDrlService(ExportService):
             write("flatten_layer", target_layer=temp, source_layer=layer)
             cleanup.work_layer(temp)
             note_stage("read_features", current_layer=layer)
-            normalized_symbols: Tuple[str, ...] = ()
             if self._deployment is None:
-                try:
-                    query = f"-t layer -e {job}/{step}/{temp}"
-                    initial = self._client.do_info_text(query + " -d FEATURES", units="mm")
-                    features, normalized_symbols = _normalize_canned_text_pads(
-                        self._client, self._set_units, job, step, layer, temp, initial, cleanup, notes,
-                    )
-                    inch_features, source_tools, font, numbered = None, "", b"", None
-                    if request.machine.strip() in DUAL_UNIT_MACHINES:
-                        inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
-                        if not inch_features:
-                            raise ValueError("缺少英寸 FEATURES。")
-                        has_text = has_drill_text(features)
-                        if request.machine.strip() == MACHINE or has_text or needs_flat_tools(features):
-                            source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
-                            features, inch_features, numbered = _flat_tool_evidence(
-                                self._client, query, layer, temp, initial, (features, inch_features),
-                                source_tools, normalized_symbols, records, xytd=request.machine.strip() == MACHINE,
-                                need_numbers=needs_numbered_tools(source_tools, features),
-                            )
-                        if has_text:
-                            font = read_drill_font()
-                    del initial
-                    note_stage(
-                        "nc_setup",
-                        current_layer=layer,
-                        feature_counts={
-                            "pads": features.count("\n#P ") + (1 if features.startswith("#P ") else 0),
-                            "lines": features.count("\n#L ") + (1 if features.startswith("#L ") else 0),
-                            "texts": features.count("\n#T ") + (1 if features.startswith("#T ") else 0),
-                        },
-                    )
-                except OSError as exc:
-                    raise RuntimeError(f"展平层 FEATURES 读取失败：{exc}") from exc
+                evidence, numbered = _prepare_flat(
+                    self, job, step, layer, temp, request, cleanup, notes, records, registration, panel,
+                )
             write("ncset_cur", ncset="", layer=temp, step=step, job=job)
             write("ncset_cur", ncset=temp, layer=temp, step=step, job=job)
             if self._deployment is None:
@@ -215,8 +185,9 @@ class OutputDrlService(ExportService):
             pin_measured_receipts(6)
             _check_export_slot(path)
             if self._deployment is None:
-                records.append(ReviewLayer(layer, "export", features, inch_features, source_tools,
-                                           font=font, normalized=normalized_symbols, numbered_tools=numbered))
+                records.append(ReviewLayer(layer, "export", evidence.features, evidence.inch_features,
+                                           evidence.source_tools, font=evidence.font,
+                                           normalized=evidence.normalized_canned_text, numbered_tools=numbered))
             note_stage("ncd_ncf_export", current_layer=layer)
             write("ncd_ncf_export", stage=1, name=path.name, dir=path.parent.as_posix(), split=1)
             if self._deployment is None:
@@ -225,10 +196,7 @@ class OutputDrlService(ExportService):
                 table = _nc_table(self._client, path.parent / f"xytd_nc_{request.layers.index(layer)}.txt")
                 records[-1].table = table
                 self._confirm_nc(job, step, temp)
-                return _DrillEvidence(
-                    job, features, table, inch_features, source_tools, font,
-                    normalized_canned_text=normalized_symbols, machine=request.machine.strip(),
-                )
+                return replace(evidence, table=table)
             # 隔离站有固定实录命令序列，沿用同版 LT 整件摘要核对。
             return None
         except _DISCONNECT:
@@ -247,7 +215,7 @@ class OutputDrlService(ExportService):
     def _export_layers(self, job: str, step: str, directory: Path, filenames: Tuple[str, ...],
                        request: OutputDrlRequest, errors: List[str], layer_types: Dict[str, str],
                        registration: Optional[DrillRegistration], notes: List[str],
-                       records: list[ReviewLayer]) -> Dict[Path, bytes]:
+                       records: list[ReviewLayer], *, panel=False) -> Dict[Path, bytes]:
         client = self._client
         digests = {}
         cleanup = _ExportCleanup(client, errors, (job, step) if self._deployment is None else None)
@@ -268,6 +236,7 @@ class OutputDrlService(ExportService):
                         raise RuntimeError("清重孔或同步后 Profile 边界已变化，请刷新工单。")
                     evidence = self._export_layer(
                         job, step, layer, path, request, original_work, cleanup, layer_types, notes, records,
+                        registration, panel,
                     )
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     reason = _reject_layer(records, layer, path, str(exc))
@@ -280,10 +249,9 @@ class OutputDrlService(ExportService):
                     break
                 try:
                     _check_manifest(directory, filenames[:index + 1])
-                    normalized = evidence.normalized_canned_text if evidence is not None else ()
                     digests[path] = _validate_drl(
                         path, registration, layer + "_", evidence,
-                        lambda norm=normalized: self._read_repeat(job, step, layer, norm), record=record,
+                        lambda: self._read_repeat(job, step, layer, evidence), record=record,
                     )
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     reason = _reject_layer(records, layer, path, str(exc))
@@ -303,7 +271,7 @@ class OutputDrlService(ExportService):
         def read_matrix(job: str, step: str) -> Sequence[LayerMeta]:
             nonlocal entry, opening
             matrix = self._client.list_layers(job, strict_types=True)
-            _check_layers(step, tuple(layer_types), matrix, layer_types)
+            _check_layers(step, tuple(layer_types), matrix, layer_types, check_text=self._deployment is None)
             if self._deployment is None and opening:
                 # 首次读矩阵时仍是来页，打开目标后及下次切页前应停留在该目标。
                 require_drill_page(self._client, job, entry)
@@ -386,7 +354,8 @@ class OutputDrlService(ExportService):
                 matrix = _drill_matrix(client, request)
                 if self._context and self._context.job.casefold() == job.casefold():
                     expected_layer_types = {row.name: row.layer_type for row in self._context.layers}
-                layer_types = _check_layers(step, request.layers, matrix, expected_layer_types)
+                layer_types = _check_layers(step, request.layers, matrix, expected_layer_types,
+                                            check_text=self._deployment is None)
                 drilling = set(drill_layers(matrix))
                 layers = tuple(name for name in request.layers if name in drilling)
                 config = load_step_naming_config()
@@ -436,7 +405,7 @@ class OutputDrlService(ExportService):
                     client.open_step(job, step)
                 note_stage("export_layers")
                 digests = self._export_layers(job, step, export_dir, filenames, request, errors, layer_types,
-                                              registration, dedup_notes, records)
+                                              registration, dedup_notes, records, panel=panel)
             # command_scope 退出时才报告 VON 恢复结果。收尾不完整时绝不发布。
             if not errors:
                 note_stage("deliver")

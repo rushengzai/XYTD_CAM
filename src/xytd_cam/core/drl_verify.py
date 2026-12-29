@@ -18,7 +18,7 @@ from .drl_parser import DrlFile
 from .drl_registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
     _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _lt_um,
-    _parse_scaled12, _um,
+    _is_canned_text_dot, _parse_scaled12, _um,
 )
 from .drl_text import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
 from .drl_verify_tools import (
@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 _OVAL_RE = re.compile(r"oval([0-9.]+)x([0-9.]+)")
 _ROUND_SYMBOL_RE = re.compile(r"r[0-9.]+")
 _ATTR_SEP_RE = re.compile(r"[,;\s]+")
+_LAYER_VARIABLE = re.compile(r"\$\$layer\b", re.IGNORECASE)
+
+
+def _canonical_layer_variable(line: str) -> str:
+    return _LAYER_VARIABLE.sub("$$layer", line)
 
 
 def _log_feature(layer, number, mm, inch, reason):
@@ -196,13 +201,15 @@ def _check_feature_rows(layer, features, allow_lt_features, report, *, xytd=Fals
             found = True
             try:
                 if _TEXT_FEATURE.match(line):
-                    if not allow_lt_features or seen_text:
-                        raise ValueError("仅 LT 支持单条钻孔文字。")
-                    coords = _text_origin(line, xytd=xytd)
+                    if seen_text:
+                        raise ValueError("仅支持单条钻孔文字。")
+                    coords = _text_origin(_canonical_layer_variable(line), xytd=xytd)
                     seen_text = True
                 else:
                     body, _, attrs = line.partition(";")
                     parts, slot, *_ = _feature_structure(body, attrs, allow_lt_features)
+                    if slot:
+                        _is_canned_text_dot(parts, attrs)
                     coords = parts[1:5 if slot else 3]
                 for value in coords:
                     if _parse_scaled12(value) is None:

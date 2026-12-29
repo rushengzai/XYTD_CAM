@@ -4,22 +4,28 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
 from .drl_findings import DrillFinding, DrillReport, feature_context, feature_group
-from .drl_machine import MACHINE, Source, ordered_sizes
+from .drl_machine import MACHINE, MEASURED_PAIRS, Source, ordered_sizes
 from .drl_machine_cycle import check_precise_order, precise_groups, verify_groups
 from .drl_measured import measure
 from .drl_parser import DrlFile, parse_drl
-from .drl_registration import DrillRegistration, _PER_MM, _axis_ticks, _lines, _lt_um
+from .drl_registration import (
+    DrillRegistration, _PER_MM, _axis_ticks, _is_canned_text_dot, _lines, _lt_um, _non_plated_text,
+)
 from .drl_review_store import (
     ReviewLayer, list_reviews, read_review, review_directory, review_id, store_review,
 )
 from .drl_selection import DUAL_UNIT_MACHINES, is_empty_drill_layer
 from .drl_split import needs_split, split_groups
-from .drl_verify import _feature, _split_feature_body, _text_points, has_drill_text, preflight_drill_features, verify_drl
+from .drl_verify import (
+    _canonical_layer_variable, _feature, _feature_structure, _split_feature_body, _text_points,
+    has_drill_text, preflight_drill_features, verify_drl,
+)
 from .drl_verify_tools import _LT_HOLE_ROUNDING_UM, _LT_PLATED_300, _source_rows
 from .drl_via import needs_via, via_groups
 
@@ -105,18 +111,47 @@ class _OriginCheck:
         return points.pop()
 
 
+def _preflight_text_sizes(features, layer, rows):
+    """只有同径全部图元与刀表分组逐项吻合的钻字才可豁免原径配刀检查。"""
+    expected, actual, other = Counter(), Counter(), set()
+    for size, shape, plating, _, hits, *_ in rows:
+        if size != int(size):
+            if shape == "slot" or (shape, plating) == ("hole", "non_plated"):
+                expected[size, shape] += hits
+            else:
+                other.add(size)
+    if not expected or not features:
+        return set()
+    for line in _lines(features, layer):
+        if not line.strip() or has_drill_text(line):
+            continue
+        body, _, attrs = line.partition(";")
+        parts, slot, raw, _, oval = _feature_structure(body, attrs, True)
+        if slot and _is_canned_text_dot(parts, attrs):
+            actual[raw, "slot"] += 1
+        elif not slot and not oval and _non_plated_text(attrs):
+            actual[raw, "hole"] += 1
+        else:
+            other.add(min(oval[:2]) if oval else raw)
+    other.update(key[0] for key in actual.keys() | expected.keys() if actual[key] != expected[key])
+    return {size for size, _ in actual if size not in other}
+
+
 def check_xytd_tools(source: str, features: str = "", layer: str = "f01_", *,
                      inch_features=None, numbered_tools=None, preflight=False) -> Source:
     """NC 可合并不同子类型，须在配刀前分别核实源层及实际展平层的 TOOL。"""
     if needs_via(source):
         return via_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
-    if needs_split(source):
+    rows = list(_source_rows(source))
+    text_sizes = _preflight_text_sizes(features, layer, rows) if preflight else set()
+    if needs_split(source) and Decimal("250.09") not in text_sizes:
         return split_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
-    measured = measure(source, features, inch_features, layer, numbered_tools, preflight=preflight)
-    if measured:
-        return measured.groups
+    if not text_sizes or any(size * 100 in MEASURED_PAIRS and size not in text_sizes for size, *_ in rows):
+        measured = measure(source, features, inch_features, layer, numbered_tools, preflight=preflight)
+        if measured:
+            return measured.groups
     proof = precise_groups(source, features, layer) if features else ()
-    for index, (size, shape, plating, kind, _, lo, hi) in enumerate(_source_rows(source), 1):
+    for index, (size, shape, plating, kind, _, lo, hi) in enumerate(rows, 1):
         if not 0 < size <= 6000:
             raise ValueError(f"TOOL 第 {index} 行钻径 {size} µm 超出独立机台范围。")
         if kind != "standard" or shape not in ("hole", "slot", "text") or plating not in ("plated", "non_plated"):
@@ -126,6 +161,8 @@ def check_xytd_tools(source: str, features: str = "", layer: str = "f01_", *,
         # 已知无法进入整数配刀的源刀径在清孔前报告。这里只保留后续有独立核验证据
         # 的转换候选，绝不在此舍入或改写钻径。成品径不是实际刀径。
         if not proof and size != size.to_integral_value():
+            if size in text_sizes:
+                continue
             if shape == "slot" and size == Decimal("1299.97"):
                 continue
             if shape == "hole" and (abs(size - round(size)) <= _LT_HOLE_ROUNDING_UM
@@ -216,7 +253,9 @@ def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, 
                 continue
             try:
                 if has_drill_text(mm):
-                    for _ in _text_points(mm, inch, job, row.name + "_", row.font, check, xytd=xytd):
+                    # 源层只核实模板、字体和双单位原点。实际孔位待打散后逐孔试算，勿套用 NC 旧字距。
+                    metric, imperial = map(_canonical_layer_variable, (mm, inch))
+                    for _ in _text_points(metric, imperial, job, row.name, row.font, reg, xytd=xytd):
                         pass
                 else:
                     _feature(mm, check, inch)

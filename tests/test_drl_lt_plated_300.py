@@ -225,7 +225,7 @@ class Plated300ExportTests(OutputDrlCase):
         self.assertFalse(self.queries or self.genesis.calls.mock_calls or self.target.exists())
 
     def test_old_batch_without_original_numbers_stays_in_review(self):
-        with patch("xytd_cam.modules.output_drl.needs_numbered_tools", return_value=False):
+        with patch("xytd_cam.modules.output_drl_temp.needs_numbered_tools", return_value=False):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         key = review_id(result.message)

@@ -38,8 +38,6 @@ from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
 
 
 logger = logging.getLogger("xytd_cam.modules.output_drl")
-_CANNED_TEXT_MIN_UM = Decimal("399")
-_CANNED_TEXT_MAX_UM = Decimal("401")
 _CANNED_TEXT_TARGET_UM = Decimal("400")
 _CANNED_TEXT_TARGET_SYM = "r400"
 
@@ -49,7 +47,7 @@ def _count_feature_records(features: str, layer: str) -> int:
 
 
 def _canned_text_pads_to_normalize(features: str, layer: str) -> Tuple[int, Tuple[str, ...]]:
-    """识别临时层中需规范为 r400 的非镀钻字圆孔（399~401 µm 且不等于 400）。"""
+    """仅识别正极性、非镀且直径不是 400 µm 的钻字圆孔。"""
     count = 0
     symbols = set()
     for line in _lines(features, layer):
@@ -65,10 +63,12 @@ def _canned_text_pads_to_normalize(features: str, layer: str) -> Tuple[int, Tupl
         if not _ROUND_SYMBOL_RE.fullmatch(symbol):
             continue
         size = _decimal(symbol[1:], "图元刀径")
-        if size == _CANNED_TEXT_TARGET_UM or not (_CANNED_TEXT_MIN_UM <= size <= _CANNED_TEXT_MAX_UM):
+        if size == _CANNED_TEXT_TARGET_UM:
             continue
         tokens = _feature_attr_tokens(attrs)
         if ".canned_text" in tokens and ".drill=non_plated" in tokens:
+            if size <= 0 or any(t.startswith(".drill=") and t != ".drill=non_plated" for t in tokens):
+                raise ValueError("钻字圆孔刀径或镀别无效。")
             count += 1
             symbols.add(symbol)
     return count, tuple(sorted(symbols))
@@ -116,6 +116,8 @@ class _DrillEvidence:
     font: bytes
     normalized_canned_text: Tuple[str, ...] = ()
     machine: str = ""
+    converted_sources: tuple[str, ...] = ()
+    converted_pads: tuple[str, ...] = ()
 
 
 def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
@@ -282,7 +284,7 @@ def _retain_unverified(path: Path, record: ReviewLayer) -> None:
 
 
 def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
-                  expected: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+                  expected: Optional[Dict[str, str]] = None, *, check_text: bool = True) -> Dict[str, str]:
     available = {row.name: row.layer_type for row in matrix}
     missing = [name for name in layers if name not in available]
     if missing:
@@ -295,8 +297,9 @@ def _check_layers(step: str, layers: Sequence[str], matrix: Sequence[LayerMeta],
                                f"{available[name]}），请刷新后重新选层。")
     occupied = {name.casefold(): name for name in available}
     drilling = set(drill_layers(matrix))
-    conflicts = [occupied[(name + suffix).casefold()] for name in layers for suffix in ("_", "+++")
-                 if (suffix == "_" or name in drilling) and (name + suffix).casefold() in occupied]
+    suffixes = ("_", "+++", "_txt_") if check_text else ("_", "+++")
+    conflicts = [occupied[(name + suffix).casefold()] for name in layers for suffix in suffixes
+                 if (suffix != "+++" or name in drilling) and (name + suffix).casefold() in occupied]
     if conflicts:
         raise RuntimeError(f"临时层名已被占用：{'、'.join(conflicts)}。请核对图层归属，未删除已有层。")
     ambiguous = [name for name in layers if name.endswith("_") and name[:-1].casefold() in occupied]

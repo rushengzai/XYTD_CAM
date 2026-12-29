@@ -74,6 +74,31 @@ def _case(small=False, *, preflight=False, merged=False):
 
 
 class MeasuredTests(unittest.TestCase):
+    def test_bind_only_assigns_numbers_to_confirmed_new_text_pads(self):
+        source, mm, inch, pair, _ = _case()
+        converted = tuple(line for line in mm.splitlines() if _TEXT in line)
+        prior = tuple(value.replace(" P 25 ", " P 0 ") for value in (mm, inch))
+        for change in ("", "ordinary", "inch", "unproven", "position", "wrong_tool"):
+            with self.subTest(change=change), patch("xytd_cam.modules.output_drl_temp.bind_rounds") as bind:
+                client = Mock()
+                fresh = mm.replace(" P 13 ", " P 0 ", 1) if change == "ordinary" else mm
+                if change == "position":
+                    fresh = fresh.replace("#P 76.2 ", "#P 76.3 ")
+                imperial = prior[1] if change == "inch" else inch
+                if change == "wrong_tool":
+                    fresh, imperial = (v.replace(" P 25 ", " P 18 ") for v in (fresh, imperial))
+                client.do_info_text.side_effect = [*pair, fresh, imperial]
+                args = client, "layer", "f01", "f01_", prior[0], prior, source, (), []
+                proof = converted[:1] if change == "unproven" else converted
+                if change:
+                    with self.assertRaises(ValueError):
+                        _flat_tool_evidence(*args, xytd=True, need_numbers=False, converted=proof)
+                    bind.assert_not_called()
+                else:
+                    result = _flat_tool_evidence(*args, xytd=True, need_numbers=False, converted=proof)
+                    self.assertEqual(result, (mm, inch, pair))
+                    bind.assert_called_once_with(source, precise=measure(source, mm, inch, "f01_", pair).groups)
+
     def test_bind_only_after_reading_both_tables_and_unchanged_features(self):
         source, mm, inch, pair, _ = _case()
         for change in ("", "move", "number", "missing", "normalized"):

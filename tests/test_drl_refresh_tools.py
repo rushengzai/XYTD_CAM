@@ -1,9 +1,12 @@
 """规范化后 TOOL 才拆号时，必须用同一临时层真实重读的双单位图元完成核验。"""
 
-from unittest.mock import patch
+import unittest
+from unittest.mock import Mock, patch
 
 from xytd_cam.core.drl_review import load_review, review_id
 from xytd_cam.core.drl_review_store import read_review
+from xytd_cam.core.drl_verify_tools import checked_number_refresh
+from xytd_cam.modules import output_drl_temp as temp
 
 if __package__:
     from . import test_output_drl as drl
@@ -44,6 +47,42 @@ set ncrepSTEP=(.overlay .overlay .overlay)
 """
 _DRL = (b"M48\nMETRIC,LZ\nVER,1\nFMAT,2\nT01C0.400\nT02C0.401\nDETECT,ON\nATC,ON\n%\n"
         b"G93X0Y0\nT01\nX3.000Y1.000\nT02\nX1.000Y1.000\nX2.000Y1.000\nM30\n")
+
+
+class CannedSplitTests(unittest.TestCase):
+    def _evidence(self, raw="350", mil="13.78"):
+        def metric(value):
+            return value.replace("400.64", raw).replace(".canned_text,", ".canned_text,.nomenclature,")
+
+        def imperial(value):
+            return value.replace("15.773", mil).replace(".canned_text,", ".canned_text,.nomenclature,")
+
+        initial = _HEADER + metric(_ORIGINAL)
+        prior = _HEADER + metric(_NORMALIZED), _HEADER + imperial(_INCH.replace("P 8", "P 5"))
+        fresh = _HEADER + metric(_REFRESHED), _HEADER + imperial(_INCH)
+        return initial, prior, fresh, metric(_SUMMARY), (metric(_DIRECT), imperial(_MIL))
+
+    def test_split_requires_the_actual_original_diameter_in_both_units(self):
+        for raw, mil in (("350", "13.78"), ("500", "19.685"), ("400.64", "15.773")):
+            with self.subTest(raw=raw):
+                initial, *rest = self._evidence(raw, mil)
+                self.assertEqual(checked_number_refresh(initial, *rest), {"5": "8"})
+                with self.assertRaisesRegex(ValueError, "同号拆分"):
+                    checked_number_refresh(initial.replace(f"#P 3 1 r{raw}", "#P 3 1 r399"), *rest)
+        with self.assertRaisesRegex(ValueError, "双单位原径不符"):
+            checked_number_refresh(*self._evidence(mil="13.781"))
+
+    def test_bind_numbers_uses_only_the_proven_pair_after_refresh(self):
+        initial, prior, fresh, source, numbered = self._evidence()
+        client = Mock()
+        client.do_info_text.side_effect = [*numbered, *fresh]
+        with patch.object(temp, "needs_measured", return_value=True), patch.object(temp, "bind_rounds") as bind, \
+                patch.object(temp, "check_xytd_tools") as check:
+            result = temp._flat_tool_evidence(client, _QUERY, "f01", "f01_", initial, prior, source,
+                                              ("r350",), [], xytd=True, need_numbers=True)
+        self.assertEqual(result, (*fresh, numbered))
+        check.assert_called_once_with(source, fresh[0], "f01_", inch_features=fresh[1], numbered_tools=numbered)
+        bind.assert_called_once_with(source, precise=check.return_value)
 
 
 class RefreshNumberedToolsTests(drl.OutputDrlCase):

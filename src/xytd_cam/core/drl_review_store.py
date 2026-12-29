@@ -203,7 +203,11 @@ def _layer(folder: Path, hashes: dict, i: int) -> ReviewLayer:
             raise ValueError("原编号 TOOL 双单位记录无效。")
         info["numbered_tools"] = tuple(pair)
     if (repeat := info["repeat"]) is not None:
-        repeat["normalized_canned_text"] = tuple(repeat["normalized_canned_text"])
+        for key in ("normalized_canned_text", "converted_sources", "converted_pads"):
+            values = repeat.get(key, [])
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise ValueError("拼板钻字转换证据无效。")
+            repeat[key] = tuple(values)
         info["repeat"] = DrillRepeat(**repeat)
     data = name + ".drl.bin"
     font = name + ".font.bin"

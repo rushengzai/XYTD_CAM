@@ -2,11 +2,15 @@
 
 from dataclasses import replace
 from decimal import Decimal
+import json
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
+from xytd_cam.core import drl_review_store as store
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_registration import DrillRegistration, DrillRepeat, _axis_ticks
+from xytd_cam.core.drl_review import check_fractional_origin, check_xytd_tools
 from xytd_cam.core.drl_verify import verify_drl
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="30", gPROF_LIMITSymax="18")
@@ -101,6 +105,97 @@ class PanelRepeatTests(unittest.TestCase):
     def verify(self, raw=_FILE, reader=None):
         verify_drl(parse_drl(raw.encode("ascii")), "f01_", self.mm, _NC, _REG, inch_features=self.inch,
                    read_repeat=reader, findings=self.findings)
+
+    def _converted(self):
+        attrs = ";.canned_text,.drill=non_plated"
+        text = ("#T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 '$$job $$LaYer -FK' "
+                "1;.canned_text,.nomenclature,.drill=non_plated")
+        dot = "#L 1 1 1 1 r350 P 4;.canned_text"
+        old = "#P 2 1 r350 P 4 0 N" + attrs
+        local = self.proof.local_mm + "\n".join((text, dot, old))
+        inch = self.proof.local_inch + "\n".join((
+            text.replace("3.0226 4.2164", "0.119 0.166"),
+            "#L 0.0393701 0.0393701 0.0393701 0.0393701 r13.78 P 4;.canned_text",
+            "#P 0.0787402 0.0393701 r13.78 P 4 0 N" + attrs,
+        ))
+        pads = tuple(f"#P {x} 1 r400 P 2 0 N{attrs}" for x in (0, 1))
+        proof = replace(self.proof, local_mm=local, local_inch=inch, normalized_canned_text=("r350",),
+                        converted_sources=(text, dot), converted_pads=pads)
+        mm = self.mm + "\n".join((old.replace("r350", "r400"), *pads))
+        inch = self.inch + "\n".join(f"#P {x} 0.0393701 r15.748 P {tool} 0 N{attrs}"
+                                     for x, tool in (("0.0787402", 4), ("0", 2), ("0.0393701", 2)))
+        return proof, mm, inch
+
+    def test_only_confirmed_text_and_dots_are_removed_from_panel_comparison(self):
+        proof, mm, inch = self._converted()
+        expected = self.proof.resolve("f01_", self.mm, self.inch)
+        self.assertEqual(proof.resolve("f01_", mm, inch), expected)
+        for bad in (replace(proof, converted_sources=()), replace(proof, converted_pads=()),
+                    replace(proof, normalized_canned_text=()), replace(proof, converted_pads=proof.converted_pads[:1]),
+                    replace(proof, local_mm=proof.local_mm.replace("#T 0 0", "#T 1 0")),
+                    replace(proof, local_mm=proof.local_mm.replace("1 1 1 1", "1 1 1 2"))):
+            with self.assertRaises(ValueError):
+                bad.resolve("f01_", mm, inch)
+        for change in (mm.replace("#P 25 9", "#P 25 8"), mm.replace("#P 1 1 r400", "#P 2 1 r400"),
+                       mm.replace("6.4 2", "6.5 2"), mm.replace(".canned_text", ".comment"),
+                       mm.replace("non_plated", "plated")):
+            with self.assertRaises(ValueError):
+                proof.resolve("f01_", change, inch)
+
+    def test_child_dot_must_follow_every_translation_and_keep_actual_flat_line_indices(self):
+        proof, mm, inch = _case(2, 1)
+        dot = "#L 0 0 0 0 r350 P 4;.canned_text"
+        sources = tuple(dot.replace("0 0 0 0", f"{x} 1 {x} 1") for x in ("1.4", "10.4"))
+        attrs = ";.canned_text,.drill=non_plated"
+        pads = tuple(f"#P {x} 1 r400 P 4 0 N{attrs}" for x in ("1.4", "10.4"))
+        proof = replace(proof, child_mm=proof.child_mm + dot, child_inch=proof.child_inch + dot.replace("350", "13.78"),
+                        converted_sources=sources, converted_pads=pads)
+        mm = mm.replace("#P", "\n".join(pads) + "\n#P", 1)
+        converted = "".join(f"#P {_fmt(x, True)} 0.0393701 r15.748 P 4 0 N{attrs}\n" for x in ("1.4", "10.4"))
+        inch = inch.replace("#P", converted + "#P", 1)
+        self.assertEqual(proof.resolve("f01_", mm, inch)[4], (662400, 700000))
+        with self.assertRaisesRegex(ValueError, "源坐标"):
+            replace(proof, converted_sources=sources[::-1]).resolve("f01_", mm, inch)
+
+    def test_review_store_round_trip_and_missing_conversion_fields(self):
+        proof, _, _ = self._converted()
+        row = store.ReviewLayer("f01", "verify", repeat=proof)
+        raw = dict(store._files([row], ""))["0001.json"]
+        with patch.object(store, "_read", return_value=raw):
+            self.assertEqual(store._layer(Path(), {"0001.json": ""}, 1).repeat, proof)
+        legacy = json.loads(raw)
+        del legacy["repeat"]["converted_sources"], legacy["repeat"]["converted_pads"]
+        with patch.object(store, "_read", return_value=json.dumps(legacy).encode()):
+            loaded = store._layer(Path(), {"0001.json": ""}, 1).repeat
+        self.assertEqual(loaded, replace(proof, converted_sources=(), converted_pads=()))
+
+    def test_fractional_text_uses_source_name_and_actual_pad_for_risk(self):
+        proof, _, _ = self._converted()
+        row = store.ReviewLayer("f01", "preflight", proof.local_mm, proof.local_inch)
+        with patch("xytd_cam.core.drl_review._text_points", return_value=()) as points:
+            check_fractional_origin(row, "jobx", _REG, "risk")
+        self.assertEqual(points.call_args.args[3], "f01")
+        self.assertIn("$$job $$layer -FK", points.call_args.args[0])
+        self.assertFalse(row.findings, row.findings)
+
+    def test_nonstandard_decimal_only_preflight_for_proven_non_plated_text_pads(self):
+        source = ("set gTOOLdrill_size=(350.56)\nset gTOOLshape=(hole)\nset gTOOLtype=(non_plated)\n"
+                  "set gTOOLtype2=(standard)\nset gTOOLcount=(1)\nset gTOOLmin_tol=(0)\nset gTOOLmax_tol=(0)\n")
+        feature = "### Layer - f01 features data ###\n#P 1 1 r350.56 P 2 0 N;.canned_text,.drill=non_plated"
+        for raw in ("350.56", "150.12", "500.13", "250.09"):
+            with self.subTest(raw=raw):
+                check_xytd_tools(source.replace("350.56", raw), feature.replace("350.56", raw),
+                                 "f01", preflight=True)
+        dot = feature.replace("#P 1 1", "#L 1 1 1 1").replace("P 2 0 N", "P 2").replace(",.drill=non_plated", "")
+        check_xytd_tools(source.replace("hole", "slot"), dot, "f01", preflight=True)
+        with self.assertRaisesRegex(ValueError, "未验证的小数刀径"):
+            check_xytd_tools(source.replace("hole", "slot"), dot.replace(";.canned_text", ""), "f01", preflight=True)
+        for invalid in (feature.replace(".canned_text,", ""), feature.replace("non_plated", "plated"),
+                        feature.replace("350.56", "350.55"), feature + "\n" + feature.splitlines()[1]):
+            with self.assertRaisesRegex(ValueError, "未验证的小数刀径"):
+                check_xytd_tools(source, invalid, "f01", preflight=True)
+        with self.assertRaisesRegex(ValueError, "未验证的小数刀径"):
+            check_xytd_tools(source, feature, "f01")
 
     def test_no_selection_by_result_and_one_lookup_for_all_ambiguous_holes(self):
         self.assertEqual(_axis_ticks("1.656", "0.0651969"), (662400, 662401))

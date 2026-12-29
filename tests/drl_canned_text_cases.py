@@ -6,41 +6,39 @@ from dataclasses import replace
 
 
 class _DrlCannedTextCases:
-    def test_canned_text_near_400um_pads_normalized_on_temp_layer_only(self):
+    def test_canned_text_all_diameters_normalized_on_temp_layer_only(self):
         features = (
             "#P 10 20 r399.85 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
             "#P 12 20 r400.64 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
             "#P 14 20 r400 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
-            "#P 16 20 r398.9 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
+            "#P 16 20 r350 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
             "#P 18 20 r401.1 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
             "#P 20 20 r500 P 3 0 N;.canned_text,.nomenclature,.drill=non_plated\n"
             "#P 22 20 r400.64 P 3 0 N;.canned_text,.drill=plated\n"
             "#P 24 20 r400.64 P 3 0 N;.drill=non_plated\n"
         )
         table = (
-            "set ncrepTOOL=(1 2 3 4 5)\n"
-            "set ncrepSIZE=(398.9 400 400.64 401.1 500)\n"
-            "set ncrepHITS=(1 3 2 1 1)\n"
-            "set ncrepSHAPE=(hole hole hole hole hole)\n"
-            "set ncrepTYPE=(Nplate Nplate Plate Nplate Nplate)\n"
-            "set ncrepFINISH_SIZE=(-1 -1 -1 -1 -1)\n"
-            "set ncrepSTEP=(.overlay .overlay .overlay .overlay .overlay)\n"
+            "set ncrepTOOL=(1 2)\n"
+            "set ncrepSIZE=(400 400.64)\n"
+            "set ncrepHITS=(6 2)\n"
+            "set ncrepSHAPE=(hole hole)\n"
+            "set ncrepTYPE=(Nplate Plate)\n"
+            "set ncrepFINISH_SIZE=(-1 -1)\n"
+            "set ncrepSTEP=(.overlay .overlay)\n"
         )
         output = (
             b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\n"
-            b"T01C0.399\r\nT02C0.400\r\nT03C0.401\r\nT04C0.401\r\nT05C0.500\r\n"
+            b"T01C0.400\r\nT02C0.401\r\n"
             b"DETECT,ON\r\nATC,ON\r\n%\r\nG93X0Y0\r\n"
-            b"T01\nX16.000Y20.000\n"
-            b"T02\nX10.000Y20.000\nX12.000Y20.000\nX14.000Y20.000\n"
-            b"T03\nX22.000Y20.000\nX24.000Y20.000\n"
-            b"T04\nX18.000Y20.000\n"
-            b"T05\nX20.000Y20.000\nM30\r\n"
+            b"T01\nX10.000Y20.000\nX12.000Y20.000\nX14.000Y20.000\n"
+            b"X16.000Y20.000\nX18.000Y20.000\nX20.000Y20.000\n"
+            b"T02\nX22.000Y20.000\nX24.000Y20.000\nM30\r\n"
         )
         self.genesis.units = "mm"
         self.genesis.source_features = features
         self.genesis.features = features
         self.genesis.source_tools = (
-            "set gTOOLdrill_size=(399.85 400.64 400 398.9 401.1 500)\n"
+            "set gTOOLdrill_size=(399.85 400.64 400 350 401.1 500)\n"
             "set gTOOLfinish_size=(0 0 0 0 0 0)\n"
             "set gTOOLshape=(hole hole hole hole hole hole)\n"
             "set gTOOLtype=(non_plated non_plated non_plated non_plated non_plated non_plated)\n"
@@ -54,7 +52,10 @@ class _DrlCannedTextCases:
 
         result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
-        self.assertIn("已将 2 个钻字孔（r399.85、r400.64）规范为 r400", result.message)
+        self.assertIn("已将 5 个钻字孔（r350、r399.85、r400.64、r401.1、r500）规范为 r400", result.message)
+        rows = self.genesis.features.splitlines()
+        self.assertEqual([row.split()[3] for row in rows[:6]], ["r400"] * 6)
+        self.assertEqual(rows[6:], features.splitlines()[6:])
         self.assertEqual(self.genesis.source_features, features)
         self.assertEqual(self.genesis.units, "mm")
         self.assertEqual((self.target / "JOBX F01_.DRL").read_bytes(), output)

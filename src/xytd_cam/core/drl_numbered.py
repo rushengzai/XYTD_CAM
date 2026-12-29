@@ -6,12 +6,13 @@ from collections import Counter
 from decimal import Decimal
 import re
 
-from .drl_numbers import _decimal, _um
+from .drl_numbers import _check_mm_mil, _decimal, _um
 
 
 _KINDS = {"plated": "Plate", "non_plated": "Nplate", "via": "Via"}
+_TEXT_ATTRS = {".canned_text,.drill=non_plated", ".canned_text,.nomenclature,.drill=non_plated"}
 _ATTR_TYPES = {
-    "": "plated", ".drill_first_last=last": "plated", ".canned_text,.drill=non_plated": "non_plated",
+    "": "plated", ".drill_first_last=last": "plated",
     **{f".drill={kind}": kind for kind in _KINDS},
 }
 _COLUMNS = {"num", "count", "shape", "type", "type2", "min_tol", "max_tol",
@@ -49,7 +50,9 @@ def _numbered_features(metric, imperial, features):
         if n not in metric or units[i + 2] != n:
             raise ValueError(f"第 {index} 行源刀号与双单位 TOOL 不符。")
         row = metric[n]
-        if (attrs != other.partition(";")[2] or _ATTR_TYPES.get(attrs) != row[2]
+        text_pad = shape == "hole" and attrs in _TEXT_ATTRS and parts[4] == units[4] == "P"
+        kind = "non_plated" if text_pad else _ATTR_TYPES.get(attrs)
+        if (attrs != other.partition(";")[2] or kind != row[2]
                 or row[1] != shape or row[3] != "standard" or row[5:] != (0, 0)
                 or parts[i] != f"r{row[0]}" or units[i] != f"r{imperial[n][0]}"):
             raise ValueError(f"第 {index} 行源刀号 {n} 与双单位 TOOL 的孔型、镀别、公差或钻径不符。")
@@ -62,6 +65,24 @@ def _numbered_features(metric, imperial, features):
 _PAD = re.compile(r"(#P \S+ \S+ r(\S+) P )([1-9][0-9]{0,9})( [0-9]+ [NY];(.+))")
 
 
+def check_converted_numbers(prior, fresh, converted):
+    """新生成的点阵孔可由 0 分配正号，随后仍须由同批机台核验器逐号验证。"""
+    pending = Counter(re.sub(r" P [0-9]+ ", " P 0 ", row, count=1) for row in converted)
+    assigned = set()
+    for mm, inch, new_mm, new_inch in zip(*(s.splitlines() for s in (*prior, *fresh)), strict=True):
+        if (mm, inch) == (new_mm, new_inch):
+            continue
+        a, b = map(_PAD.fullmatch, (new_mm, new_inch))
+        if (not pending[mm] or not a or not b or a[2] != "400" or b[2] != "15.748"
+                or a.groups()[2:] != b.groups()[2:] or a[5] not in _TEXT_ATTRS
+                or mm != a[1] + "0" + a[4] or inch != b[1] + "0" + b[4]):
+            raise ValueError("实测圆孔在配刀前发生图元变更或拆号，拒绝绑定。")
+        pending[mm] -= 1
+        assigned.add(a[3])
+    if len(assigned) != 1:
+        raise ValueError("新转钻字非镀孔未分配唯一刀号。")
+
+
 def check_split_numbers(initial, prior, fresh, rows, metric, imperial):
     """实测钻字改径后，TOOL 查询才使普通孔的源号更新。仅认同层两次回显证明的拆号。"""
     _check_numbered_rows(metric, imperial, rows)
@@ -69,27 +90,32 @@ def check_split_numbers(initial, prior, fresh, rows, metric, imperial):
     columns = [s.splitlines() for s in (initial, *prior, *fresh)]
     if len({len(c) for c in columns}) != 1:
         raise ValueError("钻字规范前后或 TOOL 回读后图元行数不符。")
-    split, text, occupied = {}, set(), set()
+    split, text, ordinary, occupied = {}, {}, {}, set()
     for line, (original, mm, inch, new_mm, new_inch) in enumerate(zip(*columns, strict=True), 1):
         body = mm.partition(";")[0].split()
         if len(body) == 8 and body[0] in ("#P", "#L"):
             occupied.add(body[5 if body[0] == "#P" else 7])
         if (mm, inch) == (new_mm, new_inch):
             if original != mm:
-                pad, mil = _PAD.fullmatch(mm), _PAD.fullmatch(inch)
-                if (not pad or not mil or pad[2] != "400" or mil[2] != "15.748"
-                        or pad[5] != ".canned_text,.drill=non_plated"
-                        or original != mm.replace(" r400 P ", " r400.64 P ", 1)):
+                old, pad, mil = map(_PAD.fullmatch, (original, mm, inch))
+                if (not old or not pad or not mil or pad[2] != "400" or mil[2] != "15.748"
+                        or pad[5] not in _TEXT_ATTRS or original != mm.replace(" r400 P ", f" r{old[2]} P ", 1)):
                     raise ValueError(f"第 {line} 行钻字规范前后有未核实的变化。")
-                text.add(pad[3])
+                raw = _decimal(old[2], "钻字原径")
+                if raw <= 0 or raw == 400 or text.setdefault(pad[3], raw) != raw:
+                    raise ValueError(f"第 {line} 行钻字原径无效或同号多径。")
             continue
         a, b, c, d = map(_PAD.fullmatch, (mm, inch, new_mm, new_inch))
-        if (not all((a, b, c, d)) or original != mm or a[2] != "400.64" or b[2] != "15.773"
+        if (not all((a, b, c, d)) or original != mm
                 or a[5] != ".drill=non_plated" or a[3] != b[3] or c[3] != d[3]
                 or a[1] != c[1] or a[4] != c[4] or b[1] != d[1] or b[4] != d[4]
                 or split.setdefault(a[3], c[3]) != c[3]):
             raise ValueError(f"第 {line} 行 TOOL 回读前后并非仅普通非镀圆孔源刀号更新。")
-    if (not split or not split.keys() <= text or occupied.intersection(split.values())
+        raw = _decimal(a[2], "普通孔原径")
+        _check_mm_mil(a[2], b[2], raw, "普通孔原径", f"第 {line} 行普通孔双单位原径不符。")
+        if ordinary.setdefault(a[3], raw) != raw:
+            raise ValueError(f"第 {line} 行普通孔同号多径。")
+    if (not split or not ordinary.items() <= text.items() or occupied.intersection(split.values())
             or len(set(split.values())) != len(split)):
         raise ValueError("双单位回读未证实钻字与普通孔同号拆分，或更新后号已被占用。")
     return split

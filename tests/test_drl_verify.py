@@ -137,9 +137,12 @@ class DrillVerificationTests(unittest.TestCase):
         text = ("T 0 0 canned_57 P 0 N 3.0226 4.2164 1.31234 '$$job $$layer -FK' "
                 "1;.canned_text,.nomenclature,.drill=non_plated")
         tail = ";.drill_first_last=last"
-        for good in (oval, text, "#" + text, slot, pad + tail):
+        dot = "#L 1 2 1.0 2.00 r350 P 1;.canned_text"
+        for good in (oval, text, "#" + text, text.replace("$$layer", "$$LaYeR"), slot, pad + tail, dot,
+                     slot + ";.comment='note .canned_text'", "#12 " + dot):
             check(good)
         for bad, reason in (("#A 1 2", "#A"), ("#S", "#S"), (pad.replace("r201", "rect201"), "rect201"),
+                            (slot + ";.canned_text", "非零长"), (dot.replace(" P ", " N "), "极性"),
                             (slot.replace(" P ", " N "), "极性"), (pad + ";.drill_first_last=first", "尾孔"),
                             (oval.replace("90", "45"), "oval1480.52x501.88.*45"), (oval + tail, "尾孔"),
                             (slot + tail, "尾孔"), (text.replace("canned_57", "custom"), "文字"),
@@ -147,7 +150,8 @@ class DrillVerificationTests(unittest.TestCase):
             number = 5 if "\n" in bad else 4
             with self.subTest(line=bad), self.assertRaisesRegex(ValueError, f"FEATURES 第 {number} 行.*{reason}"):
                 check(bad)
-        for special in (text, oval):
+        check(text, lt=False)
+        for special in (text + "\n" + text, oval):
             with self.assertRaises(ValueError):
                 check(special, lt=False)
         with self.assertRaisesRegex(ValueError, "无加工记录"):
