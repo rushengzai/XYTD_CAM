@@ -18,6 +18,8 @@ logs/
 install_config.json
 
 # Temporary & backup files
+xytd_cam_icons_v3/
+tmp*/
 *.tmp
 *.bak
 *.swp

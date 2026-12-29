@@ -441,7 +441,7 @@ def parse_group_timeline(text: str, instance=None) -> GroupTimeline:
             if active and active[0].casefold() == job:
                 active = next(reversed(groups.values()), None)
             continue
-        if name == "display_get_conf" and source < 0:
+        if name in ("display_get_conf", "get_units") and source < 0:
             resetting = True
             continue
         if name == "set_group":

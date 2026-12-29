@@ -1,6 +1,7 @@
 """只读分诊 XYTD_CAM 诊断包，生成脱敏报告和离线复现测试骨架。"""
 
 import argparse
+from collections import deque
 import hashlib
 import json
 from pathlib import Path, PureWindowsPath
@@ -26,7 +27,7 @@ def linked(path):
     return path.is_symlink() or path.is_junction()
 
 
-def read_files(path):
+def read_files(path, *, require_native=False):
     """ZIP 在内存中解压。先校验全部路径，未知文件也不能夹带越界条目。"""
     files = {}
     parents = set()
@@ -65,6 +66,8 @@ def read_files(path):
                     add(name.parent, name.name, stream)
     else:
         raise InvalidPackage("找不到输入的诊断包或目录。")
+    if require_native and not files.get("Genesis原生日志.log", "").strip():
+        raise InvalidPackage("Genesis原生日志.log 缺失或为空，无法提取回放。")
     if not files:
         raise InvalidPackage("未找到 XYTD_CAM 诊断条目。")
     return files
@@ -94,12 +97,15 @@ class Redactor:
     def __init__(self):
         self.applied = False
         self.secrets = set()
+        self.jobs = set()
         self.pattern = None
 
     def collect(self, value):
         """对结构化字段之外再次出现的主机名、工单等做相同处理。"""
         if isinstance(value, dict):
             for key, item in value.items():
+                if re.fullmatch(r"job(?:[_ -]?name)?|料号", key, re.I) and isinstance(item, str) and item.strip():
+                    self.jobs.add(item.strip())
                 if re.fullmatch(FIELD, key, re.I) and isinstance(item, str) and len(item) >= 3:
                     self.secrets.add(item)
                 elif isinstance(item, (dict, list)):
@@ -130,6 +136,60 @@ class Redactor:
                 value, count = self.pattern.subn("<REDACTED>", value)
                 self.applied |= bool(count)
         return value
+
+
+JOB_ARG = re.compile(r"""(?i)\bjob\s*=\s*["']?([^\s,;"'()]+)""")
+LOCAL_PATH = re.compile(r"""(?i)(?:[a-z]:[\\/]|[\\/]{2})[^,;"'\r\n]*""")
+COMMAND = re.compile(
+    r"(?m)^(\*{11}COMMAND[^\r\n]*)\r?\n[ \t]*([a-zA-Z_]\w*)"
+    r"([, \t][^\r\n]*?)??([ \t]+\(-?\d+\))?\r?$"
+)
+
+
+def extract_replay(native, redact, fingerprint, limit):
+    """按完整的 COMMAND 头和命令行成对截尾，不把响应、注释或半条命令写入回放。"""
+    if not native.strip():
+        raise InvalidPackage("Genesis原生日志.log 缺失或为空，无法提取回放。")
+    records = deque(COMMAND.finditer(native), maxlen=limit)
+    if not records:
+        raise InvalidPackage("Genesis原生日志.log 中未找到有效的 E105 命令记录。")
+    redact.jobs.update(JOB_ARG.findall(native))
+    jobs = sorted(redact.jobs, key=len, reverse=True)
+    job_pattern = re.compile("|".join(map(re.escape, jobs)), re.I) if jobs else None
+
+    def clean(value):
+        value, count = LOCAL_PATH.subn("<PATH>", value)
+        redact.applied |= bool(count)
+        parts = job_pattern.split(value) if job_pattern else [value]
+        redact.applied |= len(parts) > 1
+        return "DEMO_BOARD".join(redact.clean(part) for part in parts)
+
+    lines = [f"# 故障指纹 {fingerprint}", "# 脱敏来源 Genesis原生日志.log（E105）"]
+    for record in records:
+        header, name, args, group = record.groups("")
+        # 命令名、参数键和数字组号不参与自由文本替换，避免短料号误伤协议。
+        fields = []
+        step_entity = name == "open_entity" and re.search(r"(?i),\s*type\s*=\s*step\s*(?:,|$)", args)
+        for field in args.split(","):
+            key, sep, value = field.partition("=")
+            kind = key.strip().lower()
+            if not sep:
+                fields.append(clean(field))
+            elif kind == "job" and value.strip():
+                redact.applied = True
+                fields.append(key + "=DEMO_BOARD")
+            elif (kind == "group" and value.strip().isdigit()
+                  or (kind == "step" or (step_entity and kind == "name"))
+                  and re.fullmatch(r"[\w.-]+", value)):
+                fields.append(field)
+            elif re.fullmatch(FIELD, kind, re.I):
+                redact.applied = True
+                fields.append(key + "=<REDACTED>")
+            else:
+                fields.append(key + "=" + clean(value))
+        lines.extend(("***********COMMAND" + clean(header[len("***********COMMAND"):]),
+                      name + ",".join(fields) + group))
+    return "\n".join(lines) + "\n"
 
 
 def parse(files, redact, skipped):
@@ -279,8 +339,9 @@ def locate(root, tool, error, stack, skipped):
     return tool, found, ranked(specs)
 
 
-def triage(path, root, report, redact):
-    files = read_files(path)
+def triage(path, root, report, redact, *, files=None):
+    if files is None:
+        files = read_files(path)
     report["files_found"] = [name for name in FILES if name in files]
     skipped = report["skipped"]
     missing = [name for name in FILES if name not in files]
@@ -349,25 +410,41 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--out-md", type=Path, help="新建 Markdown 分诊单，拒绝覆盖")
     parser.add_argument("--emit-repro", type=Path, help="新建先红后绿的离线单测骨架")
+    parser.add_argument("--extract-replay", type=Path, help="新建脱敏的 E105 回放 .log 文件")
+    parser.add_argument("--replay-lines", type=int, default=30, help="末尾有效命令条数（10..120，默认 30）")
     args = parser.parse_args(argv)
+    if not 10 <= args.replay_lines <= 120:
+        parser.error("--replay-lines 必须在 10..120 范围内")
     redact = Redactor()
     report = dict(ok=False, input=redact.clean(str(args.input)), fingerprint="", app_version="",
                   tool_id="", error_title="", error_summary="", files_found=[], candidate_sources=[],
                   candidate_specs=[], redaction_applied=False, proven=[], skipped=[])
     try:
-        snapshot = triage(args.input, args.root, report, redact)
+        targets = [p for p in (args.emit_repro, args.out_md, args.extract_replay) if p]
+        if len({p.resolve() for p in targets}) != len(targets):
+            raise InvalidPackage("复现脚本、分诊单与回放必须使用不同文件。")
+        if any(p.exists() or linked(p) for p in targets):
+            raise FileExistsError
+        if args.extract_replay and args.extract_replay.suffix.lower() != ".log":
+            raise InvalidPackage("回放目标必须为 .log 文件。")
+        files = read_files(args.input, require_native=bool(args.extract_replay))
+        snapshot = triage(args.input, args.root, report, redact, files=files)
+        if args.extract_replay:
+            redact.jobs.update(JOB_ARG.findall(files.get("Genesis通信.log", "")))
+            replay = extract_replay(files.get("Genesis原生日志.log", ""), redact,
+                                    report["fingerprint"], args.replay_lines)
         report["input"] = redact.clean(report["input"])
         report["redaction_applied"] = redact.applied
-        if args.emit_repro and args.out_md and args.emit_repro.resolve() == args.out_md.resolve():
-            raise InvalidPackage("复现脚本与分诊单必须使用不同文件。")
-        if args.out_md and args.out_md.exists():
-            raise FileExistsError
         if args.emit_repro:
             body = repro(report["fingerprint"], snapshot)
             compile(body, "<repro>", "exec")
             with args.emit_repro.open("x", encoding="utf-8") as stream:
                 stream.write(body)
             report["proven"].append("已生成复现骨架，尚未验证故障。")
+        if args.extract_replay:
+            with args.extract_replay.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(replay)
+            report["proven"].append("已提取脱敏 E105 回放片段。")
         if args.out_md:
             with args.out_md.open("x", encoding="utf-8") as stream:
                 stream.write(markdown(report))

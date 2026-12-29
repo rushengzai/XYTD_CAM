@@ -118,6 +118,7 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
     with scratch_dir(root) as scratch:
         env.update(dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(scratch.parent)))
         env["XYTD_THEME_PREFS_PATH"] = str(scratch / "dock_prefs.json")
+        env["XYTD_ICON_CACHE_DIR"] = str(scratch / "icons")
         return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
 
 

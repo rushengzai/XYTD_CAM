@@ -60,6 +60,9 @@ class ReleaseGroupTests(unittest.TestCase):
                     "class Probe(unittest.TestCase):\n"
                     "    def test_once(self):\n"
                     "        self.assertTrue(prefs.is_absolute() and prefs.parent.is_dir())\n"
+                    "        icons = Path(os.environ['XYTD_ICON_CACHE_DIR'])\n"
+                    "        self.assertEqual(icons, prefs.parent / 'icons')\n"
+                    "        icons.mkdir()\n"
                     "        with Path(__name__).open('x', encoding='utf-8') as output:\n"
                     "            output.write(str(prefs))\n"
                     "        self.assertEqual(sys.argv[1:], [__name__])\n",

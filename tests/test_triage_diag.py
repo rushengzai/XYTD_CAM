@@ -9,6 +9,7 @@ import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from tests.temp_paths import temp_dir
+from xytd_cam.core.genesis_log import parse_group_timeline
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -278,6 +279,71 @@ class TriageCliTests(unittest.TestCase):
         original = b"# keep this exact file\r\n"
         (ROOT / target).write_bytes(original)
         self.invoke(self.folder(export_files()), "--emit-repro", target, status=1)
+        self.assertEqual((ROOT / target).read_bytes(), original)
+
+    def test_replay_keeps_complete_command_pairs_and_sanitizes_raw_zip(self):
+        files = export_files()
+        files["现场快照.json"]["nested"] = {"job_name": "SNAP-123", "hostname": "PrivateHost"}
+        files["操作记录.json"]["context"]["job"] = "CTX-456"
+        header = "***********COMMAND    28Dec2026.200113.960 GFX 42 1 03.05(187654)(05) Windows"
+        commands = [
+            "close_job,job=OLD-789 (0)", *["zoom_home (0)"] * 4,
+            "open_entity,type=job,name=CTX-456 (-1)",
+            "open_entity,job=LOG-123,type=step,name=orig,iconic=no (-1)",
+            "set_group,group=2 (-1)",
+            "open_entity,job=LOG-123,type=step,name=set,iconic=no (-1)",
+            "set_group,group=17 (-1)",
+            r"info,args=-e snap-123/set,other=CTX-456,ref=old-789,path=D:\private folder\part.txt,"
+            r"file=C:\Users\synthetic_profile\case,user=private-user,host=private-host,"
+            "note=PrivateHost 192.0.2.15 robot@example.invalid (17)",
+        ]
+        files["Genesis原生日志.log"] = "".join(
+            f"{header}\r\n{command}\r\nignored response\r\n" for command in commands
+        ) + header
+        target = self.work / "tail.log"
+        report = self.invoke(self.archive(files), "--extract-replay", target, "--replay-lines", "10")
+        body = (ROOT / target).read_text(encoding="utf-8")
+        lines = body.splitlines()
+        self.assertEqual(len(lines), 22)
+        self.assertTrue(all(line.startswith("#") for line in lines[:2]))
+        self.assertIn(report["fingerprint"], lines[0])
+        self.assertIn("Genesis原生日志.log", lines[1])
+        self.assertEqual(lines[2::2], [header] * 10)
+        self.assertIn("open_entity,type=job,name=DEMO_BOARD (-1)", body)
+        self.assertIn("args=-e DEMO_BOARD/set,other=DEMO_BOARD,ref=DEMO_BOARD", body)
+        for secret in ("close_job", "ignored", "log-123", "ctx-456", "snap-123", "old-789",
+                       "private", "part.txt", "synthetic_profile", "192.0.2.15", "example.invalid"):
+            self.assertNotIn(secret, body.lower())
+        timeline = parse_group_timeline(body)
+        self.assertEqual(timeline.active, ("DEMO_BOARD", "set"))
+        self.assertEqual(timeline.groups, (("17", ("DEMO_BOARD", "set")), ("2", ("DEMO_BOARD", "orig"))))
+
+    def test_replay_requires_nonempty_native_commands(self):
+        target = self.work / "missing.log"
+        for native in (None, " \r\n", "未获取到本次请求的原生日志"):
+            files = export_files()
+            if native is None:
+                del files["Genesis原生日志.log"]
+            else:
+                files["Genesis原生日志.log"] = native
+            report = self.invoke(self.archive(files), "--extract-replay", target, status=1)
+            self.assertIn("Genesis原生日志.log", report["skipped"][-1])
+            self.assertFalse((ROOT / target).exists())
+
+    def test_replay_range_default_and_safe_destinations(self):
+        package = self.archive({"Genesis原生日志.log": "***********COMMAND\nzoom_home (1)\n" * 121})
+        target = self.work / "tail.log"
+        for option in ("--out-md", "--emit-repro"):
+            self.invoke(package, "--extract-replay", target, option, target, status=1)
+        for count in ("9", "121"):
+            self.invoke(package, "--extract-replay", target, "--replay-lines", count, status=2, as_json=False)
+        self.assertFalse((ROOT / target).exists())
+        self.invoke(package, "--extract-replay", target)
+        original = (ROOT / target).read_bytes()
+        self.assertEqual(original.count(b"COMMAND"), 30)
+        other = self.work / "unused.md"
+        self.invoke(package, "--extract-replay", target, "--out-md", other, status=1)
+        self.assertFalse((ROOT / other).exists())
         self.assertEqual((ROOT / target).read_bytes(), original)
 
     def test_conflicting_outputs_do_not_leave_a_partial_repro(self):

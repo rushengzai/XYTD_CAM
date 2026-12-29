@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 import weakref
 from pathlib import Path
 from uuid import uuid4
@@ -103,7 +104,14 @@ _active = set()
 
 def _cleanup(path):
     try:
-        shutil.rmtree(path, onexc=_remove_readonly)
+        for attempt in range(5):
+            try:
+                shutil.rmtree(path, onexc=_remove_readonly)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
     finally:
         _active.discard(path)
         if not _active and isinstance(tempfile._os, _TempOS):

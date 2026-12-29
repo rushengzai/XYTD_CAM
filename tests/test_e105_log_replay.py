@@ -22,6 +22,7 @@ CASES = {
     "03_display_get_conf_stale_orig.log": ("pnl", "1"),
     "04_close_page_and_job_cleanup.log": ("", None),
     "05_script_open_then_user_interact.log": ("edit", "3"),
+    "06_vm_real_e105_pnl_readonly_and_get_units.log": ("pnl", "2"),
 }
 
 

@@ -1,0 +1,30 @@
+***********COMMAND    29Dec2026.162811.599 GFX 42 1 03.05(187654)(05) Windows
+open_entity,name=orig,type=step,iconic=no,job=demo_board (-1)
+***********COMMAND    29Dec2026.162811.610 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (0)
+***********COMMAND    29Dec2026.162811.610 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=0 (-1)
+***********COMMAND    29Dec2026.162813.333 GFX 42 1 03.05(187654)(05) Windows
+open_entity,name=set,type=step,iconic=no,job=demo_board (-1)
+***********COMMAND    29Dec2026.162814.005 GFX 42 1 03.05(187654)(05) Windows
+script_run,name=<PATH>,params=--rpc <PATH> (-1)
+***********COMMAND    29Dec2026.162814.771 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=0 (-1)
+***********COMMAND    29Dec2026.162814.771 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=<PATH> (0)
+***********COMMAND    29Dec2026.162814.849 GFX 42 1 03.05(187654)(05) Windows
+disp_on (-1)
+***********COMMAND    29Dec2026.162814.849 GFX 42 1 03.05(187654)(05) Windows
+origin_on (-1)
+***********COMMAND    29Dec2026.162814.927 GFX 42 1 03.05(187654)(05) Windows
+list_open_jobs,file=<PATH> (-1)
+***********COMMAND    29Dec2026.162815.067 GFX 42 1 03.05(187654)(05) Windows
+open_entity,name=pnl,type=step,iconic=no,job=demo_board (-1)
+***********COMMAND    29Dec2026.162815.177 GFX 42 1 03.05(187654)(05) Windows
+units,type=inch (2)
+***********COMMAND    29Dec2026.162815.177 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=2 (-1)
+***********COMMAND    29Dec2026.162815.474 GFX 42 1 03.05(187654)(05) Windows
+get_units (-1)
+***********COMMAND    29Dec2026.162815.474 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=0 (-1)

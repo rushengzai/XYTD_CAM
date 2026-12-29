@@ -63,6 +63,8 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 # 2. 故障诊断包只读离线分诊与回归测试骨架生成
 .venv312\Scripts\python.exe scripts/triage_diag.py --input <诊断包.zip或解压目录> --out-md build/triage.md --emit-repro tests/test_repro_tmp.py
+# 从 Genesis原生日志.log 提取末尾 30 条有效命令，料号统一为 DEMO_BOARD。范围 10..120，各输出须为不同的新文件。
+.venv312\Scripts\python.exe scripts/triage_diag.py --input <诊断包.zip或解压目录> --extract-replay build/replay.log --replay-lines 30
 
 # 3. 同事分支开发包离线静态体检（安全红线、行限、契约、与主干差异）
 .venv312\Scripts\python.exe scripts/audit_branch_pack.py --source <开发包.zip或目录> --out-md build/branch_audit.md --report-only
