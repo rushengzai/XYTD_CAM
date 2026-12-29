@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from typing import Optional, Tuple
-from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements
 from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber_output_suffix, is_scale_active
 from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
 from xytd_cam.contracts import (
@@ -253,6 +252,8 @@ class _PreviewEndholeService:
 
     def apply(self, request: EndholeRequest, *,
               expected_tool_sizes_um: Optional[Tuple[float, ...]] = None) -> EndholeResult:
+        from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements
+
         sizes = self.load_tools(request.job, request.step, request.drill_layer)
         if expected_tool_sizes_um is not None and sizes != expected_tool_sizes_um:
             return EndholeResult(False, request.drill_layer, message="刀径已变化，请刷新并重新确认尾孔预览。")

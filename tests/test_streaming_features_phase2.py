@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.core import genesis_client, genesis_transport
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.char_edit import CharEditService
-from xytd_cam.modules.copper_writeback import CopperLayer, remaining_snapshot, surface_snapshot
+from xytd_cam.modules.copper.common import CopperLayer, remaining_snapshot, surface_snapshot
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg_publish import (
     DrawingPublisher,
@@ -22,7 +22,7 @@ from xytd_cam.modules.makedwg_publish import (
     canvas_digest,
     drawing_digest,
 )
-from xytd_cam.modules.origin_snapshots import (
+from xytd_cam.modules.origin.common import (
     LayerSnapshot,
     layer_digest_from_lines,
     layer_snapshot,

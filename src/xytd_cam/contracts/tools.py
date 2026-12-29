@@ -185,11 +185,11 @@ OPERATION_TOOLS = ("construct_pads", "select_pad", "delete_plus_layers", "copy_e
 _ORIGIN_ACTIONS = ("load_context", "preview", "run", "locate")
 
 TOOL_SPECS = {
-    **{name: ToolSpec("xytd_cam.modules.origin_geometry", "OriginGeometryService",
+    **{name: ToolSpec("xytd_cam.modules.origin.geometry", "OriginGeometryService",
                       _ORIGIN_ACTIONS, {"action": name}) for name in GEOMETRY_TOOLS},
-    **{name: ToolSpec("xytd_cam.modules.origin_operations", "OriginOperationsService",
+    **{name: ToolSpec("xytd_cam.modules.origin.operations", "OriginOperationsService",
                       _ORIGIN_ACTIONS, {"action": name}) for name in OPERATION_TOOLS},
-    "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
+    "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check.service", "LineCheckService",
                                      (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler"), {"origin": True}),
     "makedwg": ToolSpec("xytd_cam.modules.makedwg_service", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg", "preview_layout")),
     "makedwg_smt": ToolSpec("xytd_cam.modules.makedwg_service", "MakeDwgService",
@@ -209,9 +209,9 @@ TOOL_SPECS = {
     "gold_area": ToolSpec("xytd_cam.modules.gold_area", "GoldAreaService", ("load_context", "compute")),
     "slot_add_one": ToolSpec("xytd_cam.modules.slot_add_one", "SlotAddOneService", _TOOL_ACTIONS),
     "delete_dup_hole": ToolSpec("xytd_cam.modules.delete_dup_hole", "DeleteDupHoleService", _RUN_ACTIONS),
-    "drill_resize": ToolSpec("xytd_cam.modules.drill_resize", "DrillResizeService", (*_TOOL_ACTIONS, "locate", "clear_ruler")),
-    "line_check": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
+    "drill_resize": ToolSpec("xytd_cam.modules.drill.resize", "DrillResizeService", (*_TOOL_ACTIONS, "locate", "clear_ruler")),
+    "line_check": ToolSpec("xytd_cam.modules.line_check.service", "LineCheckService",
                            (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler")),
-    **{name: ToolSpec("xytd_cam.modules.copper_script", "CopperScriptService",
+    **{name: ToolSpec("xytd_cam.modules.copper.dfm", "CopperScriptService",
                       _RUN_ACTIONS, {"action": name}) for name in COPPER_TOOLS},
 }

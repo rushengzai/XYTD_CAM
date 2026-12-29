@@ -2,7 +2,7 @@
 
 - **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `surface_separate` 登记与[工具清单](../README.md#工具清单)
 - **核验日期**：2026-12-28
-- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)（层池与后缀规则见 [copper_rules.py](../src/xytd_cam/modules/copper_rules.py)，公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper_common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
+- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper/separate.py)（层池与后缀规则见 [copper_rules.py](../src/xytd_cam/modules/copper/common.py)，公共辅助见 [copper_common.py](../src/xytd_cam/modules/copper/common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
 - **对应单测**：[test_copper_separate.py](../tests/test_copper_separate.py)
 
 ## 1. 目标与工艺口径

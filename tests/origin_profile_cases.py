@@ -1,8 +1,8 @@
 """Origin profile cases."""
 
 from dataclasses import replace
-from xytd_cam.modules.origin_contours import bounds, outer_profile, read_edges
-from xytd_cam.modules.origin_geometry import OriginGeometryService
+from xytd_cam.modules.origin.geometry import bounds, outer_profile, read_edges
+from xytd_cam.modules.origin.geometry import OriginGeometryService
 from xytd_cam.contracts import OriginRequest
 
 if __package__:
@@ -285,7 +285,7 @@ class _OriginProfileCases:
             return result
 
         self.client.checked_com = shift_joint
-        with self.assertLogs("xytd_cam.modules.origin_translation", "ERROR") as logs:
+        with self.assertLogs("xytd_cam.modules.origin.translation", "ERROR") as logs:
             result = service.run(req)
         self.assertFalse(result.ok)
         self.assertIn("0.000142500", " ".join(logs.output))
@@ -314,7 +314,7 @@ class _OriginProfileCases:
         self.client.profile = rectangle(20)
         service, req = self.prepare("build_profile")
         writes = self._simulate_profile_readback(rectangle(1.001))
-        with self.assertLogs("xytd_cam.modules.origin_geometry", level="ERROR") as logs:
+        with self.assertLogs("xytd_cam.modules.origin.geometry", level="ERROR") as logs:
             result = service.run(replace(req, confirmed=True))
         self.assertFalse(result.ok)
         self.assertIn("最大偏差", " ".join(logs.output))

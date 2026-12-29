@@ -5,8 +5,8 @@ import random
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.modules.line_geometry import BoardLayer, Feature, build_layer
-from xytd_cam.modules.line_width import _cuts, _surface_pairs, _unbroken_sections, analyze_width
+from xytd_cam.modules.line_check.geometry import BoardLayer, Feature, build_layer
+from xytd_cam.modules.line_check.width import _cuts, _surface_pairs, _unbroken_sections, analyze_width
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
@@ -206,7 +206,7 @@ class WidthTests(unittest.TestCase):
     def test_multipart_surface_reuses_copper_and_measures_each_part(self):
         parts = unary_union([box(0, i, 1, i+.1) for i in range(12)])
         pads = [area(i+1, Point(0, i+.05).buffer(.2)) for i in range(12)]
-        with patch("xytd_cam.modules.line_width.unary_union", wraps=unary_union) as merge:
+        with patch("xytd_cam.modules.line_check.width.unary_union", wraps=unary_union) as merge:
             self.assertEqual(self.analyze(area(0, parts, "S"), *pads), [.1] * 12)
         merge.assert_called_once()
 

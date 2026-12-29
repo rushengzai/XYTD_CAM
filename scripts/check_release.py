@@ -127,12 +127,17 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
 def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
     package = root / "src" / "xytd_cam"
     suffix = "_window"
+    services = {
+        "line_check": "line_check.service", "origin": "origin.geometry",
+        "drill_resize": "drill.resize", "copper_script": "copper.dfm",
+    }
     pairs = []
     for path in (package / "ui").glob(f"*{suffix}.py"):
         stem = path.stem[:-len(suffix)]
-        if not (package / "modules" / f"{stem}.py").is_file():
+        stem = services.get(stem, stem)
+        if not (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
             stem += "_service"
-        if path.is_file() and (package / "modules" / f"{stem}.py").is_file():
+        if path.is_file() and (package / "modules" / f"{stem.replace('.', '/')}.py").is_file():
             pairs.append((f"xytd_cam.ui.{path.stem}", f"xytd_cam.modules.{stem}"))
     return tuple(sorted(pairs))
 
@@ -226,8 +231,8 @@ def check_hiddenimports_sync(root: Path) -> CheckResult:
     exclusions = {
         "contracts": set(),
         "ui": {"preview", "installer_window", "recorder_window"},
-        # 安装权限模块由 installer 静态导入，仅随 Setup 打包。
-        "modules": {"installer", "installer_permissions", "recorder"},
+        # 安装器及其权限检查仅随 Setup 打包。
+        "modules": {"installer", "recorder"},
         "core": {"genesis_client", "gateway_client", "logging_utils"},
     }
     failures = []
@@ -331,6 +336,7 @@ def check_code_guardrails(root: Path) -> CheckResult:
             failures.append(f"{relative}:{getattr(exc, 'lineno', None) or 1} 无法检查：{exc}")
             continue
 
+        protocol_source = relative.removeprefix("src/xytd_cam/modules/") in _ORIGIN_SOURCES
         violations = []
         for node, isolated in _walk_guardrail_nodes(tree):
             if ((isinstance(node, ast.Attribute) and node.attr == "WA_TranslucentBackground")
@@ -341,7 +347,7 @@ def check_code_guardrails(root: Path) -> CheckResult:
             if isinstance(node, ast.Call):
                 violations.extend((node.lineno, reason) for reason in _call_guardrail_failures(node, isolated))
                 violations.extend((node.lineno, reason) for reason in
-                                  _protocol_failures(node, path.name in _ORIGIN_SOURCES))
+                                  _protocol_failures(node, protocol_source))
         failures.extend(f"{relative}:{line} {reason}" for line, reason in sorted(violations))
     if failures:
         return CheckResult("code_guardrails", False, "\n".join(failures))

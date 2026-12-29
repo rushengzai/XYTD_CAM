@@ -38,7 +38,7 @@ class RunnerGeometryTests(unittest.TestCase):
         contracts = Path(app_runner.__file__).parent / "contracts/tools.py"
         services = set(registered_services(ast.parse(contracts.read_bytes())))
         lazy = self.run_fresh(
-            "--self-check", forbidden=("PyQt5", "numpy", "shapely", "xytd_cam.modules.line_analysis"),
+            "--self-check", forbidden=("PyQt5", "numpy", "shapely", "xytd_cam.modules.line_check.analysis"),
             verify=(
                 "registered = {spec.module for spec in app_runner.TOOL_SPECS.values()}\n"
                 f"diff = registered ^ {services!r}\n"
@@ -69,8 +69,8 @@ class RunnerGeometryTests(unittest.TestCase):
     def test_failed_geos_call_or_wrong_results_cannot_pass(self):
         from shapely import box
         for target, kwargs, reason in (
-            ("xytd_cam.modules.line_geometry.union_all", {"side_effect": OSError("GEOS unavailable")}, "GEOS unavailable"),
-            ("xytd_cam.modules.line_geometry.union_all", {"return_value": box(0, 0, 1, 1)}, "并集"),
+            ("xytd_cam.modules.line_check.geometry.union_all", {"side_effect": OSError("GEOS unavailable")}, "GEOS unavailable"),
+            ("xytd_cam.modules.line_check.geometry.union_all", {"return_value": box(0, 0, 1, 1)}, "并集"),
             ("shapely.STRtree.query", {"return_value": []}, "索引"),
         ):
             with (

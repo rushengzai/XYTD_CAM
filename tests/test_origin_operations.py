@@ -7,7 +7,7 @@ if __package__:
 else:
     from fakes import EditorFake, FakeTransport, isolate_step_naming
 
-from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import LayerMeta, OriginRequest
 
 if __package__:
@@ -30,7 +30,7 @@ class OriginOperationTests(_OriginCopyCases, unittest.TestCase):
                 OriginRequest("JobX", "orig", name, layers=layers, target=target))
 
     def test_restore_does_not_modify_the_newly_active_page(self):
-        from xytd_cam.modules.origin_common import require_active
+        from xytd_cam.modules.origin.common import require_active
 
         notes = []
         with self.client.preserve_editor_state(notes, guard=lambda: require_active(self.client, "JobX", "orig")):
@@ -287,8 +287,8 @@ class OriginOperationTests(_OriginCopyCases, unittest.TestCase):
         self.assertNotIn("sel_delete", [cmd for cmd, _ in self.client.commands])
 
     def test_pad_analysis_blocks_suspicious_changes(self):
-        from xytd_cam.modules.origin_pad_analysis import analyze_pads
-        from xytd_cam.modules.origin_translation import LayerSnapshot, _records
+        from xytd_cam.modules.origin.pads import analyze_pads
+        from xytd_cam.modules.origin.translation import LayerSnapshot, _records
         original = self.client.features["front.art"]
         pad = "#P 1 2 rect150x100 P 0"
         def check(before, after):

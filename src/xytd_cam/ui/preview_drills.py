@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import List, Optional, Tuple
-from xytd_cam.modules.drill_clearance import compensated_size as compensate_drill_um
 from xytd_cam.contracts import (
     DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillGapPlace,
     DrillResizeContext, DrillResizeLayerInfo, DrillResizeRequest, DrillResizeResult,
@@ -56,6 +55,8 @@ class _PreviewDrillResizeService:
         return _PreviewDrillAnalysisService().clear_ruler(job, step, ruler_layer)
 
     def apply(self, request: DrillResizeRequest, *, preview=None) -> DrillResizeResult:
+        from xytd_cam.modules.drill.resize import compensated_size as compensate_drill_um
+
         details: List[str] = []
         written: List[str] = []
         has_custom = False

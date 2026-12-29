@@ -11,7 +11,7 @@ from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult,
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, LayerMeta,

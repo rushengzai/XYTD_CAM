@@ -189,8 +189,8 @@ class LineCheckOwnershipTests(unittest.TestCase):
 
     def test_status_summary_and_detail_after_rpc_roundtrip(self):
         from xytd_cam.core.rpc_codec import decode_response, encode_response
-        from xytd_cam.modules.line_analysis import Inspection
-        from xytd_cam.modules.line_geometry import Finding
+        from xytd_cam.modules.line_check.analysis import Inspection
+        from xytd_cam.modules.line_check.geometry import Finding
 
         dlg = LineCheckWindow(self.service, self.ctx)
         self.addCleanup(dlg.close)

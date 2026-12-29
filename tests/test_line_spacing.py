@@ -3,10 +3,10 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from xytd_cam.modules import line_spacing
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_geometry import Finding, TOL
-from xytd_cam.modules.line_spacing import analyze_spacing
+import xytd_cam.modules.line_check.spacing as line_spacing
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.geometry import Finding, TOL
+from xytd_cam.modules.line_check.spacing import analyze_spacing
 from shapely import STRtree
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, Polygon, box

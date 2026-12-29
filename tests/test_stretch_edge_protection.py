@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.modules.profile_path import find_profile_path
+from xytd_cam.modules.origin.common import find_profile_path
 from xytd_cam.modules.stretch_edge import _find_profile_path, StretchEdgeService
 from xytd_cam.contracts import LayerMeta, StretchEdgeRequest, StretchEdgeResult
 
@@ -132,8 +132,8 @@ class ProbeTests(unittest.TestCase):
                  "C:/genesis/fw/jobs", "D:/genesis/fw/jobs", "E:/genesis/fw/jobs")
         paths = [Path(root) / "board/steps/edit/profile" for root in roots]
         with (
-            patch("xytd_cam.modules.profile_path.os") as system,
-            patch("xytd_cam.modules.profile_path.configured_genesis_dir", return_value="configured") as config,
+            patch("xytd_cam.modules.origin.common.os") as system,
+            patch("xytd_cam.modules.origin.common.configured_genesis_dir", return_value="configured") as config,
             patch.object(Path, "is_file", autospec=True) as exists,
         ):
             system.environ = {"XYTD_GENESIS_JOBS_DIR": "jobs", "GENESIS_DIR": "env"}

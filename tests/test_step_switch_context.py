@@ -18,7 +18,7 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_serv
 from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, FengbianRequest, FengbianResult,
     LineCheckRequest, LineCheckResult, MakeDwgRequest, OriginRequest, OriginResult,
@@ -465,12 +465,12 @@ class StepSwitchContextTests(unittest.TestCase):
         self.open_page("3", "pnl")
         self.record("zoom_home (2)")
         window = self.window("line_check")
-        with patch("xytd_cam.modules.line_check.LineCheckService._empty_layer", return_value=False):
+        with patch("xytd_cam.modules.line_check.service.LineCheckService._empty_layer", return_value=False):
             context = window.load_context(preferred_step="PNL")
         self.assertFalse(context.error_message)
         self.assertEqual((context.job, context.step, context.layers), ("alpha", "pnl", ("gtl",)))
         self.assertEqual((window._job_scope.step, window._job_scope.group), ("pnl", "3"))
-        with patch("xytd_cam.modules.line_check.LineCheckService.run", return_value=LineCheckResult(True)):
+        with patch("xytd_cam.modules.line_check.service.LineCheckService.run", return_value=LineCheckResult(True)):
             self.assertTrue(window.run(LineCheckRequest("alpha", "pnl", context.layers)).ok)
         self.assertEqual(self.routes[-1][2:], ("pnl", "3", "editor"))
         self.assertEqual(self.page, ("alpha", "pnl"))

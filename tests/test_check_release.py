@@ -315,10 +315,15 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
         package = ROOT / "src" / "xytd_cam"
         window_stems = {path.stem.rsplit("_window", 1)[0] for path in (package / "ui").glob("*_window.py")}
         module_stems = {path.stem for path in (package / "modules").glob("*.py")}
-        expected = tuple(sorted(
+        expected = tuple(sorted([
             (f"xytd_cam.ui.{stem.removesuffix('_service')}_window", f"xytd_cam.modules.{stem}")
             for stem in module_stems if stem.removesuffix("_service") in window_stems
-        ))
+        ] + [
+            ("xytd_cam.ui.line_check_window", "xytd_cam.modules.line_check.service"),
+            ("xytd_cam.ui.origin_window", "xytd_cam.modules.origin.geometry"),
+            ("xytd_cam.ui.drill_resize_window", "xytd_cam.modules.drill.resize"),
+            ("xytd_cam.ui.copper_script_window", "xytd_cam.modules.copper.dfm"),
+        ]))
         self.assertIn(("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg_service"), expected)
         self.assertEqual(discover_import_pairs(ROOT), expected)
 

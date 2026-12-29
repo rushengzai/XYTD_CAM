@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QCheckBox, QDoubleSpinBox, QFrame, QLineEdit, QMessageBox, QPushButton
 
-from xytd_cam.modules.copper_common import TOOL_DEFS
+from xytd_cam.modules.copper.common import TOOL_DEFS
 from xytd_cam.ui.base_dialog import LayerSelectCard, SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import COPPER_TOOLS, CopperContext, CopperRequest, CopperResult, LayerMeta
 from xytd_cam.ui.copper_script_window import COPPER_WINDOW_DEFS, CopperScriptWindow

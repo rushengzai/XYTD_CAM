@@ -353,7 +353,7 @@ class _SmokeWindowLayout:
 
     def test_copper_partial_continuous_selection_bar_flow_and_validation(self):
         from unittest.mock import Mock, patch
-        from xytd_cam.modules.copper_common import MODE_PARTIAL
+        from xytd_cam.modules.copper.common import MODE_PARTIAL
         from xytd_cam.contracts import CopperContext, CopperResult, LayerMeta
         from xytd_cam.ui.copper_script_window import CopperScriptWindow
 

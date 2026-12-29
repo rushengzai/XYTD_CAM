@@ -5,9 +5,9 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from xytd_cam.modules.slot_add_one import SlotAddOneService
-from xytd_cam.modules.drill_table import read_tool_rows
-from xytd_cam.modules.drill_clearance import Hole, clearances, find_min_gap_place, select_safe, write_order
-from xytd_cam.modules.drill_resize import (
+from xytd_cam.modules.drill.table import read_tool_rows
+from xytd_cam.modules.drill.resize import Hole, clearances, find_min_gap_place, select_safe, write_order
+from xytd_cam.modules.drill.resize import (
     COMPENSATION_GRID_UM, DrillResizeService, compensated_size, needs_compensation,
     plan_compensation,
 )
@@ -92,7 +92,7 @@ class DrillTableRegressionTests(CheckedCase):
 
 class DrillResizeTests(CheckedCase):
     def test_resize_window_and_service_share_compensation_and_readback(self):
-        from xytd_cam.modules import drill_table
+        import xytd_cam.modules.drill.table as drill_table
         from xytd_cam.ui import drill_resize_cards, drill_resize_rows, drill_resize_window
 
         self.assertIs(drill_resize_window.plan_compensation, plan_compensation)

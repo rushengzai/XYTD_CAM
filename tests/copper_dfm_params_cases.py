@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import List
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_dfm import (
+from xytd_cam.modules.copper.dfm import (
     build_chamfer_params, build_fill_gap_params, build_teardrop_params, CHAMFER_CHECKLIST,
     FILL_GAP_CHECKLIST, run_dfm_action, TEARDROP_CHECKLIST,
 )

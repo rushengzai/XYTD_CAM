@@ -233,8 +233,8 @@ class _ReleasePolicyCases:
     def test_origin_commands_reject_invalid_e105_fields_values_and_unpacking(self):
         with temp_dir() as tmp:
             root = Path(tmp)
-            path = root / "src" / "origin_geometry.py"
-            path.parent.mkdir()
+            path = root / "src/xytd_cam/modules/origin/geometry.py"
+            path.parent.mkdir(parents=True)
             path.write_text(
                 'client.checked_com("add_arc", clockwise="no")\n'
                 'com("add_arc", direction="yes", xs=0,ys=0,xe=1,ye=1,xc=1,yc=0,'
@@ -253,9 +253,13 @@ class _ReleasePolicyCases:
             root = Path(tmp)
             package = root / "src/xytd_cam/modules"
             package.mkdir(parents=True)
-            for name in ("origin_profile_temp.py", "line_analysis.py"):
+            for name in (
+                "origin/common.py", "origin/geometry.py", "origin/translation.py", "origin/operations.py",
+                "origin/pads.py", "line_check/analysis.py", "line_check/service.py", "line_check/actions.py",
+            ):
                 with self.subTest(name=name):
                     path = package / name
+                    path.parent.mkdir(exist_ok=True)
                     path.write_text(
                         'client.checked_com("profile_to_rout", layer=name, width=1, bogus=True)\n'
                         'client.com("compare_layers", tol=0)\n', encoding="utf-8")

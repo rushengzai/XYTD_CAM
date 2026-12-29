@@ -41,7 +41,7 @@
    - `run()` 通过 `client.get_active_context(live=True)` 校验活动工单/Step 与请求一致；
    - 实时调用 `get_work_layer` 读取当前活动工作层并核对矩阵存在性，绝不盲信打开窗体时的旧 `request.work_layer`；将实际处理的 `work_layer` 回传 `CharEditResult.work_layer`。
 2. **保留用户框选与唯一临时层隔离**：
-   - 工作层核对后，[temporary_names](../src/xytd_cam/modules/origin_common.py) 在分配时独立读取一次实时矩阵，用于本批 `xytd_cesrc_*`、`xytd_cestg_*`、`xytd_ceorg_*` 的大小写无关重名检查。每个用途最多尝试 16 次，失败时不创建任何层。矩阵结果不跨批复用。
+   - 工作层核对后，[temporary_names](../src/xytd_cam/modules/origin/common.py) 在分配时独立读取一次实时矩阵，用于本批 `xytd_cesrc_*`、`xytd_cestg_*`、`xytd_ceorg_*` 的大小写无关重名检查。每个用途最多尝试 16 次，失败时不创建任何层。矩阵结果不跨批复用。
    - 首次 `sel_copy_other`（选区 → `src`）之前严禁 `clear_layers` / `affected_layer` / `sel_clear_feat`，完整保留用户框选；
    - `orig` 仅保存未打散原文字备份；`src` 在 `isolated_layer_scope` 内执行 `sel_break` 打散后，按第 3 步先仅对 `line;pad;arc` 换为加工期极细符号 `r10`（单组拷入 `stage`，多组经 `xytd_cegrp_*` 隔离加工后汇总到 `stage`），待全部变换复核通过后再统一换回目标 `rNNN`，杜绝原字与圆点字双重叠加。
 3. **自动分组、任意角度识别与 `surface` 保护**：

@@ -16,8 +16,8 @@ import logging
 from typing import List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
-from xytd_cam.modules.origin_common import require_active, temporary_names
-from xytd_cam.modules.origin_snapshots import (
+from xytd_cam.modules.origin.common import require_active, temporary_names
+from xytd_cam.modules.origin.common import (
     LayerDigest,
     LayerSnapshot,
     layer_digest_from_lines,

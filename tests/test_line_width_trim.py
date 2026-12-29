@@ -4,8 +4,8 @@ from unittest.mock import patch
 from shapely import union_all
 from shapely.geometry import LineString, Point, box
 
-from xytd_cam.modules.line_geometry import BoardLayer, Feature
-from xytd_cam.modules.line_width import _raster_sections, analyze_width
+from xytd_cam.modules.line_check.geometry import BoardLayer, Feature
+from xytd_cam.modules.line_check.width import _raster_sections, analyze_width
 
 
 def _layer(surface, *pads):
@@ -19,7 +19,7 @@ class TrimmedWidthTests(unittest.TestCase):
     def test_dense_perforations_bypass_edge_pairing(self):
         holes = [Point(x, y).buffer(.4, quad_segs=16) for x in range(1, 17) for y in range(1, 17)]
         mesh = box(0, 0, 17, 17).difference(union_all(holes))
-        with patch("xytd_cam.modules.line_width._surface_spans") as spans:
+        with patch("xytd_cam.modules.line_check.width._surface_spans") as spans:
             findings, _, errors = analyze_width(_layer(mesh))
         spans.assert_not_called()
         self.assertEqual((findings, errors), ([], []))

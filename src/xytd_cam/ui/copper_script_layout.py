@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.modules.copper_rules import (
+from xytd_cam.modules.copper.common import (
     CHAMFER_RADIUS_MAX, FILL_GAP_SIZE_MAX, GRID_SPACING_MAX, GRID_WIDTH_MAX, HOLE_THRESHOLD_MAX,
     TEARDROP_HOLE_SPACING_MAX, TEARDROP_SPACING_MAX, TOOL_DEFS,
 )

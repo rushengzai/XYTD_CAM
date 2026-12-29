@@ -11,11 +11,17 @@ from PyQt5.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
 )
 
-from xytd_cam.modules.drill_tool_rules import format_mm
-
 from .base_dialog import _ElidedStatusLabel, repolish
 from xytd_cam.contracts import DrillAnalysisRequest
 from .tokens import SPACING
+
+
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name in ("format_mm",):
+        from xytd_cam.modules.drill import table
+        return getattr(table, name)
+    raise AttributeError(name)
 
 
 class _DrillResizeOverviewMixin:
@@ -155,6 +161,8 @@ class _DrillResizeOverviewMixin:
         self._update_diameters()
 
     def _update_diameters(self):
+        from xytd_cam.modules.drill.table import format_mm
+
         index = self._tool_index
         layer = self.diameter_layer.currentText()
         self.diameter_layer.setToolTip(layer)
@@ -196,6 +204,8 @@ class _DrillResizeOverviewMixin:
                                  f"预计 {format_mm(after)} mm（{dest} 刀{num}）")
 
     def _update_analysis(self):
+        from xytd_cam.modules.drill.table import format_mm
+
         result = self._context.analysis
         original = [e for e in self._context.clearances if e.gap_um < 100]
         value = "—"
@@ -232,6 +242,8 @@ class _DrillResizeOverviewMixin:
         self._update_locate_state()
 
     def _build_locate_request(self, result) -> Optional[DrillAnalysisRequest]:
+        from xytd_cam.modules.drill.table import format_mm
+
         if not result or result.finding_count <= 0:
             return None
         bad_analysis = not result.ok or result.incomplete

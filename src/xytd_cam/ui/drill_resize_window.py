@@ -9,11 +9,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.modules.drill_clearance import (
-    compensated_size, needs_compensation, plan_compensation, select_safe, write_order,
-)
-from xytd_cam.modules.drill_tool_rules import format_mm, verify_slot_table
-
 from .base_dialog import BaseToolDialog, repolish
 from xytd_cam.contracts import (
     DrillResizeContext, DrillResizePick, DrillResizeRequest, DrillResizeResult, SlotTool,
@@ -30,7 +25,20 @@ __all__ = ["DrillResizeContext", "DrillResizePick", "DrillResizeRequest", "Drill
 logger = logging.getLogger(__name__)
 
 
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name in ("compensated_size", "needs_compensation", "plan_compensation", "select_safe", "write_order"):
+        from xytd_cam.modules.drill import resize
+        return getattr(resize, name)
+    if name in ("format_mm", "verify_slot_table"):
+        from xytd_cam.modules.drill import table
+        return getattr(table, name)
+    raise AttributeError(name)
+
+
 def _need_numbers(tools: Tuple[SlotTool, ...]) -> Tuple[int, ...]:
+    from xytd_cam.modules.drill.resize import needs_compensation
+
     return tuple(tool.number for tool in _valid_tools(tools) if tool.shape == "hole" and needs_compensation(tool.drill_size_um))
 
 
@@ -123,6 +131,8 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         return sum((layer, number) in self._picked for number in set(self._need_numbers(layer)))
 
     def _picked_picks(self) -> Tuple[DrillResizePick, ...]:
+        from xytd_cam.modules.drill.resize import compensated_size, needs_compensation
+
         index = self._tool_index
         picked = sorted(self._picked & self._effective_eligible(), key=lambda item: (index.order[item[0]], item[1]))
         result = []
@@ -135,6 +145,8 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         return tuple(result)
 
     def _reset_selection(self):
+        from xytd_cam.modules.drill.resize import select_safe
+
         self._wanted = self._tool_index.eligible.copy() if self._context.ready else set()
         self._picked, self._reasons = select_safe(self._context, self._wanted, targets=self._custom_targets)
 
@@ -200,6 +212,8 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         self._recalculate()
 
     def _recalculate(self):
+        from xytd_cam.modules.drill.resize import select_safe
+
         wanted = {key for key in self._wanted if key not in self._custom_errors}
         picked, reasons = select_safe(self._context, wanted, targets=self._custom_targets)
         self._picked = picked
@@ -355,6 +369,9 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         self._set_status(status_text, banner_text)
 
     def _on_apply(self) -> None:
+        from xytd_cam.modules.drill.resize import plan_compensation, write_order
+        from xytd_cam.modules.drill.table import verify_slot_table
+
         if self._busy or self._needs_refresh or not self._context.ready:
             return
         self._commit_pending_targets()
@@ -403,6 +420,8 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
 
         def _apply_and_read_back():
             # 异常可能发生在 tools_set 之后，任何失败都交由下方的锁定流程处理。
+            from xytd_cam.modules.drill.table import verify_slot_table
+
             result = self._service.apply(request, preview=preview)
             if not result.ok:
                 return result, None

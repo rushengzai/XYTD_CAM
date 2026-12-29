@@ -13,12 +13,13 @@ if __package__:
 else:
     from perf_worker import isolated_benchmark
 
-from xytd_cam.modules import line_analysis, line_geometry
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
-from xytd_cam.modules.line_geometry import TOL, _resolution, build_layer
-from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_width import analyze_width
+import xytd_cam.modules.line_check.analysis as line_analysis
+import xytd_cam.modules.line_check.geometry as line_geometry
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.service import SPACING_CATEGORY_KEYS
+from xytd_cam.modules.line_check.geometry import TOL, _resolution, build_layer
+from xytd_cam.modules.line_check.spacing import analyze_spacing
+from xytd_cam.modules.line_check.width import analyze_width
 from xytd_cam.contracts import LayerMeta
 
 

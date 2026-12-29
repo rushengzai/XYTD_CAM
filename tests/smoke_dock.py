@@ -122,7 +122,7 @@ class _SmokeDock:
 
     def test_dock_reopens_paused_origin_with_a_new_service_and_live_geometry(self):
         from test_origin_geometry import Fake, rectangle
-        from xytd_cam.modules.origin_geometry import OriginGeometryService
+        from xytd_cam.modules.origin.geometry import OriginGeometryService
 
         cam = Fake()
         cam.data["gko"] += "\n#L -3 -4 -2 -3 r100 P 0"

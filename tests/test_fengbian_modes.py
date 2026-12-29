@@ -252,7 +252,7 @@ class FengbianModesTests(PanelCase):
         return [layer for layer in self.transport.created if layer.startswith(f"xytd_{kind}_")]
 
     def assert_mesh(self, count):
-        from xytd_cam.modules.fengbian_params import _MESH_SOLID_SR_FILL, _MESH_SR_FILL
+        from xytd_cam.modules.fengbian import _MESH_SOLID_SR_FILL, _MESH_SR_FILL
 
         locked = dict(
             polarity="positive", step_margin_x=1.5, step_margin_y=1.5, step_max_dist_x=2540, step_max_dist_y=2540,

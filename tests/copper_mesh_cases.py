@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import copy
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE
-from xytd_cam.modules.copper_mesh import run_mesh_action
+from xytd_cam.modules.copper.common import MODE_PARTIAL, MODE_WHOLE
+from xytd_cam.modules.copper.mesh_smooth import run_mesh_action
 from xytd_cam.contracts import CopperRequest, LayerMeta
 
 

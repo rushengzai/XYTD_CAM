@@ -300,7 +300,7 @@ def locate(root, tool, error, stack, skipped):
     modules = {tool} if tool else set()
     contracts = sources.get("src/xytd_cam/contracts/tools.py")
     if contracts and tool:
-        module = match(rf"""["']{re.escape(tool)}["']\s*:\s*ToolSpec\(\s*["']xytd_cam\.modules\.(\w+)""",
+        module = match(rf"""["']{re.escape(tool)}["']\s*:\s*ToolSpec\(\s*["']xytd_cam\.modules\.([\w.]+)""",
                        read(contracts))
         if module:
             modules.add(module)
@@ -316,9 +316,11 @@ def locate(root, tool, error, stack, skipped):
         for rel, path in files.items():
             if rel.removeprefix("src/") in paths or path.name in names:
                 score = 0
-            elif path.stem in modules:
+            elif path.stem in modules or rel.removeprefix("src/xytd_cam/modules/").removesuffix(
+                ".py").replace("/", ".") in modules:
                 score = 1
-            elif path.stem in keywords or any(path.stem.startswith(m + "_") for m in modules):
+            elif (path.stem in keywords or path.parent.name in keywords
+                  or any(path.stem.startswith(m + "_") for m in modules)):
                 score = 2
             elif tool or keywords:
                 content = read(path)

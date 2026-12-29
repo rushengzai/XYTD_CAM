@@ -17,7 +17,7 @@ from xytd_cam.core.rpc_codec import (
     encode_response,
     encode_value,
 )
-from xytd_cam.modules.line_check import LineCheckService
+from xytd_cam.modules.line_check.service import LineCheckService
 from xytd_cam.contracts import (
     DrillAnalysisResult,
     DrillResizeContext,

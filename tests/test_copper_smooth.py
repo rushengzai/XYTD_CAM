@@ -7,8 +7,8 @@ import unittest
 from typing import List
 
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_script import CopperScriptService
-from xytd_cam.modules.copper_smooth import (
+from xytd_cam.modules.copper.dfm import CopperScriptService
+from xytd_cam.modules.copper.mesh_smooth import (
     SMOOTH_MODE_SIZES,
     build_smooth_fill_params,
     run_smooth_action,

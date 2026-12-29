@@ -6,8 +6,8 @@ import unittest
 from typing import List
 
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_common import RAW_TEXT_LIMIT
-from xytd_cam.modules.copper_dfm import (
+from xytd_cam.modules.copper.common import RAW_TEXT_LIMIT
+from xytd_cam.modules.copper.dfm import (
     CHAMFER_CHECKLIST,
     CHAMFER_RADIUS_MAX,
     FILL_GAP_CHECKLIST,

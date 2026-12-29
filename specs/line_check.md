@@ -1,6 +1,6 @@
 # 原稿线宽线距与单片线宽线距
 
-2026-12-29 核对两入口的[检查服务](../src/xytd_cam/modules/line_check.py)（检查表与快照动作见 [line_check_actions.py](../src/xytd_cam/modules/line_check_actions.py)，参数与常量见 [line_measurements.py](../src/xytd_cam/modules/line_measurements.py)）、[结果界面](../src/xytd_cam/ui/line_check_window.py)（布局、明细表与会话状态拆至 [line_check_layout.py](../src/xytd_cam/ui/line_check_layout.py)、[line_check_report.py](../src/xytd_cam/ui/line_check_report.py)、[line_check_state.py](../src/xytd_cam/ui/line_check_state.py)）及本地自动化回归。工具版本见[工具清单](../README.md#工具清单)。历史 Genesis 实机覆盖范围与计时见[实机核验记录](../docs/context/history/line_check_20261220.md)。
+2026-12-29 核对两入口的[检查服务](../src/xytd_cam/modules/line_check/service.py)（检查表与快照动作见 [line_check_actions.py](../src/xytd_cam/modules/line_check/actions.py)，参数与常量见 [line_measurements.py](../src/xytd_cam/modules/line_check/actions.py)）、[结果界面](../src/xytd_cam/ui/line_check_window.py)（布局、明细表与会话状态拆至 [line_check_layout.py](../src/xytd_cam/ui/line_check_layout.py)、[line_check_report.py](../src/xytd_cam/ui/line_check_report.py)、[line_check_state.py](../src/xytd_cam/ui/line_check_state.py)）及本地自动化回归。工具版本见[工具清单](../README.md#工具清单)。历史 Genesis 实机覆盖范围与计时见[实机核验记录](../docs/context/history/line_check_20261220.md)。
 
 结果区三张仪表卡依次显示勾选层的**最小线宽**、**最小线距**和**最小孔环尺寸**，不设顶部报警横幅。**线距门禁**默认留空（不设门禁、不产生间距超限报警），左栏底部「线距门禁 (mm)」支持输入 `(0, 10]` mm 或点击预设芯片（`0.05 / 0.075 / 0.10 / 不限`）后点「开始扫描 / 重新扫描」生效；图层列表支持 `Shift` 连续多选。无论是否设置门禁，主卡「最小线距」与下方「异网络间距」明细表「最小值 (mm)」均展示全部已确认异网络间距的真实最小值（不再跳过低于门禁的数值）。未设门禁时下框第 3 列显示「门禁(未设) / —」；设置门禁后表头变为「低于 X mm」，低于门禁的异网线距以红底红字标出「N 处」。结果顶栏提供「短路 N 处 / 超限 N 处」快捷跳转芯片，明细条支持「自动定位」开关及 `F3 / Shift+F3` 快捷键逐条巡检。空层、检查不完整、网络短路等状态收敛到底栏状态栏与可展开的「原始报告摘要」。线宽不设下限。最小孔环尺寸取自 Genesis 结果分类 `pth_ar`（`PTH (Comp) Annular ring`）最小值，异网络间距表第 6 行附带 Genesis 结果分类 `pth2c`（`PTH to Copper`）异网孔到铜最小值，两项均仅作指标展示与定位，不参与主卡线距统计或红字超限。
 
@@ -10,7 +10,7 @@
 - 按矩阵顺序列出板内（`context=board`）信号层及混合层，排除内部临时层和以 `+++` 结尾的辅助层。
 - 默认全选。只统计并定位勾选层。更换 Step 或改选图层后，界面清空旧测量结果。
 - 点击检查后按指定料号、Step 和层读取实时 `FEATURES`，无需先存盘。所选层经确认全空时跳过 DFM，提示空层和「检查不完整」。直方图可用于打开窗口时探测空层。
-- [跨层核对](../src/xytd_cam/modules/line_analysis.py)还读取其他板内铜层及钻孔信息。依据实际铜岛、孔径、金属化属性及起止层判断连接。跨层归属不确定时，缺少原生测量佐证的异网结果转待复核。
+- [跨层核对](../src/xytd_cam/modules/line_check/analysis.py)还读取其他板内铜层及钻孔信息。依据实际铜岛、孔径、金属化属性及起止层判断连接。跨层归属不确定时，缺少原生测量佐证的异网结果转待复核。
 
 ## 2. Genesis 检查表
 
@@ -37,7 +37,7 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 
 - `params` 保留外层括号，形如 `((pp_layer=…)…(pp_sm_spacing=No))`。少一层有 `58010` 风险。`pp_layer` 仅列勾选层，以分号分隔。`pp_tests` 沿用包括 `Spacing` 在内的十项检查。
 - 已建 Profile 时按其范围检查，明确未建立时使用 `area=global` 并提示整层检查。Profile 读取失败时提示检查不完整，整层几何结果仅供参考。
-- 2026-12-28 [线检离线回归](../tests/test_line_profile.py)核对临时层处理。非零长度时，线检与原稿服务复用[取边及清理逻辑](../src/xytd_cam/modules/origin_profile_temp.py)。在毫米单位下取边，完成临时层清理并退出单位上下文后再构造多边形。创建回执、活动页、矩阵、Step 或图元快照无法确认时保留现场。删除失败不重试。
+- 2026-12-28 [线检离线回归](../tests/test_line_profile.py)核对临时层处理。非零长度时，线检与原稿服务复用[取边及清理逻辑](../src/xytd_cam/modules/origin/common.py)。在毫米单位下取边，完成临时层清理并退出单位上下文后再构造多边形。创建回执、活动页、矩阵、Step 或图元快照无法确认时保留现场。删除失败不重试。
 - 首轮 `pp_spacing=254`（0.254 mm）；当用户自定义线距门禁高于 0.254 mm 时，首轮自动取 `min(508, max(254, ceil(limit * 1000)))` µm（不超过 ERF 508 µm 上限以避开 `58006`）。首轮非 508 µm 且五类计数齐全且均为零、勾选层存在非空铜面时，尝试更新至 `508`（0.508 mm，20 mil）复测。更新参数以 `VOF` / `VON` 保护，Genesis 拒绝时保留首轮结果并提示。此阈值只控制 DFM 搜索。
 - [版本档案](../docs/context/history/releases.md#版本变更记录)的 V1.38 记载，`chklist_res_exp` 两次返回 `58001`，即使先打开结果窗口也失败，随后可能断管。当前走分类清单和快照。V1.56 另记录了 `pp_spacing` 超出 ERF 上限导致的 `58006`。
 
@@ -52,7 +52,7 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 3. 读取 `<快照目录>/<同名>.txt` 首行，按空白分列，从 1 开始计数。第 4 项须为目标分类，第 5 项须匹配勾选层。[公英制实测](../docs/context/history/line_check_20261220.md#连续超限实机复测)表明第 6、7 项坐标及第 8 项尺寸随工作单位改变。毫米模式分别是 mm 和 µm，英寸模式分别是 inch 和 mil。同一处净距 0.508 µm 的尺寸字段分别为 `0.51` 和 `0.02`。检查和定位均在确认毫米模式后读取，不按数值大小猜单位。分级使用核实后的几何值。
 4. [服务测试](../tests/test_line_check.py)覆盖实际调用的 `_read_snapshot`。模拟裸值 `0.1499` 读作 `0.0001499 mm`，`0.1499mm` 和 `149.89micron` 判无效（原废弃旧辅助函数 `size_from_snapshot` 已随旧版 D 码测宽死代码清理移除）。其他现场格式需用原始快照及同位置的已知尺寸核实。
 5. 分类内序号按红档优先的读取顺序保存。窗口 Index 可能带有偏移。同档中两个序号落在同层、同坐标、同尺寸时，只允许从首条重放一次。用 `chklist_next_meas` 前进，每次单独导出快照，核对已读前缀，重放后仍重复则提示首次出现的序号。E105 帮助要求当前编辑器只有一个结果窗口且已选分类。跨档和重放会增加命令与快照次数。
-6. 检查表与定位用 `get_units` 回读单位。无法确认毫米单位时终止对应操作，不将英寸坐标用于毫米定位。[Profile 读取](../src/xytd_cam/modules/line_analysis.py)同样复核单位。无法确认 Profile 时标记检查不完整，整层结果仅供参考。无效快照按分类和逻辑序号记录原因，区分文件不可读、首行缺列、分类残留、未选层、坐标、尺寸、单位及严重度不符。日志 `snapshot_errors` 不保存原文。分类不符时不得借用其他分类的尺寸或箭标。
+6. 检查表与定位用 `get_units` 回读单位。无法确认毫米单位时终止对应操作，不将英寸坐标用于毫米定位。[Profile 读取](../src/xytd_cam/modules/line_check/analysis.py)同样复核单位。无法确认 Profile 时标记检查不完整，整层结果仅供参考。无效快照按分类和逻辑序号记录原因，区分文件不可读、首行缺列、分类残留、未选层、坐标、尺寸、单位及严重度不符。日志 `snapshot_errors` 不保存原文。分类不符时不得借用其他分类的尺寸或箭标。
 
 下表保留早期 `edit`、`gtl+gbl` 的原生分类样例，用于核对读取范围。第一处尺寸单位为 µm，分类总数与几何连续段计数分开理解。
 
@@ -67,25 +67,25 @@ COM chklist_close,chklist=valor_analysis_signal,mode=hide
 
 ### 3.2 有效线宽
 
-[建铜](../src/xytd_cam/modules/line_geometry.py)按图元顺序处理正负片，将 `FEATURES` 英寸坐标转换为毫米。[线宽计算](../src/xytd_cam/modules/line_width.py)沿有效走线取实际铜面截面，合并同宽连通段，按最小值对应的连续区域计数。孤立图元和网格本体不计线宽。保留细长 Surface 走线，不报告铜面颈缩或单侧扩张提醒。密集扫描填充按成片铜面分析。
+[建铜](../src/xytd_cam/modules/line_check/geometry.py)按图元顺序处理正负片，将 `FEATURES` 英寸坐标转换为毫米。[线宽计算](../src/xytd_cam/modules/line_check/width.py)沿有效走线取实际铜面截面，合并同宽连通段，按最小值对应的连续区域计数。孤立图元和网格本体不计线宽。保留细长 Surface 走线，不报告铜面颈缩或单侧扩张提醒。密集扫描填充按成片铜面分析。
 
 - [圆角矩形](../tests/test_line_geometry.py)的 `rect宽x高xr半径` 三项均按 mil 换算。由内缩矩形外扩圆角半径，半径等于短边一半时按长圆或圆处理。焊盘绕符号原点顺时针旋转，镜像标志 `Y` 再将 X 取反，最后平移到图元位置。线段与圆弧按固定方向的光圈扫掠。
 - 遇到自定义焊盘时，以英寸查询 `-t symbol -e <Job>/<符号> -d FEATURES`，核实符号名后按内部图元顺序还原实铜，再应用外层焊盘的变换和极性。单次检查复用同一份符号原文，临界复算重新细分曲线。读取失败、空轮廓、未知记录或嵌套私有符号均提示所在层检查不完整，不从名称推算尺寸。
 - 复杂 Surface 以方向和投影筛选相对边，保留原铜面截面复核，按内孔和 Profile 切分连续区域。同一 Surface 被切成多块时复用合并后的实铜。探点超出包围盒可排除端部扩张，恰在边界仍按铜面复核。邻接图元较多时复用空间索引，分别查询轴线和两侧铜边，保留仅与侧边相交的覆盖物。单个多边形粗筛超过 1,000,000 对，或合并共线分段后仍超过 512 边且有效投影超过 20,000 对时，该区域提示线宽未完整检查。
-- [Line 网格](../src/xytd_cam/modules/width_mesh.py)须由两组同宽、各自平行且等距的线交叉形成至少 2×2 个闭合网孔。按相同方向和节距沿闭合网孔扩展，允许裁切后的外围线只剩两个交点。普通平行总线不算网格。外伸引线仍测宽，出口拆分与否不改变结果。见[裁切与旋转回归](../tests/test_line_mesh_trim.py)。
+- [Line 网格](../src/xytd_cam/modules/line_check/width_mesh.py)须由两组同宽、各自平行且等距的线交叉形成至少 2×2 个闭合网孔。按相同方向和节距沿闭合网孔扩展，允许裁切后的外围线只剩两个交点。普通平行总线不算网格。外伸引线仍测宽，出口拆分与否不改变结果。见[裁切与旋转回归](../tests/test_line_mesh_trim.py)。
 - Surface 内至少四个长宽和面积相近、中心呈二维周期排列的孔可组成规则孔阵。方形、矩形、菱形及圆形孔阵所在多边形跳过对边测宽，同一图元中独立的走线仍参与测量。两三个避让孔或单排孔不满足条件。见[线宽回归](../tests/test_line_width_trim.py)。
 - 负片擦过原中心线时，从与相邻图元相连的原线余铜测至实际铜边，定位点随余铜偏移。完全切断的两侧分别处理，多条余铜路径归属不清时转待复核。[缺口回归](../tests/test_line_width.py)中，4 mil 走线浅、深缺口分别剩余 0.0762 和 0.0254 mm。
 - 历史样例中 `Conductor width` 首条为 45.07 µm，Lines List 最小符号 `r2.754` 为 69.95 µm。当前检查直接测量实时铜面。实时数据不可用时报告原因，不以磁盘 D 码、直方图或 `Conductor width` 填补缺失结果。
 
 ### 3.3 线距搜索和网络
 
-[线距计算](../src/xytd_cam/modules/line_spacing.py)按真实铜边测量，Profile 裁剪线不作为新铜边。连续等距段按区域计数。只扫描异网边对。单点相接仍参与网络连接判断，不单独提醒，也不报告凹角酸陷阱。网格外轮廓完整建边，规则内孔先通过铜岛空间索引和相交判断核对，孔内有异网铜岛时保留整圈铜边，其余规则空孔不拆边。见[孔内外测距回归](../tests/test_spacing_mesh_trim.py)。存在网络名时，同一连通铜岛上的不同网络名提示短路，同名但未确认连通的铜岛提示复核。
+[线距计算](../src/xytd_cam/modules/line_check/spacing.py)按真实铜边测量，Profile 裁剪线不作为新铜边。连续等距段按区域计数。只扫描异网边对。单点相接仍参与网络连接判断，不单独提醒，也不报告凹角酸陷阱。网格外轮廓完整建边，规则内孔先通过铜岛空间索引和相交判断核对，孔内有异网铜岛时保留整圈铜边，其余规则空孔不拆边。见[孔内外测距回归](../tests/test_spacing_mesh_trim.py)。存在网络名时，同一连通铜岛上的不同网络名提示短路，同名但未确认连通的铜岛提示复核。
 
 2026-12-26 使用合成图元核对[两入口](../tests/line_source_cases.py)与[跨层网络](../tests/test_line_networks.py)。参与物理连接的未选铜层与选层按同一精度建铜。只要短路网络在选层仍有可定位的铜岛，切换选层后仍须报告该短路，落点限于选层。
 
 选中铜岛或与其导通的铜岛有有效网络名时，还要核对钻孔跨度以外及没有钻孔层时的同名图元。按网络名精确筛选，再按图元极性、剩余实铜及孔壁接触确认归属。核对命中层之间经无标签内层形成的通路，按矩阵顺序选取参照铜岛。空名、无效名和已擦除图元不作为网络依据。必要数据读取失败时提示「检查不完整」。
 
-2026-12-28 [离线测试](../tests/test_line_analysis.py)核对了钻孔查询顺序。[采集侧](../src/xytd_cam/modules/line_analysis.py)先按 inch 读取钻孔层 `FEATURES`，仅在文本非空时按 mm 查询 `TOOL -o break_sr` 并解析刀表。读取失败时保留跨层网络未确认提示。[孔几何计算](../src/xytd_cam/modules/spacing_edges.py)只接收已取得的图元、刀具和层信息。
+2026-12-28 [离线测试](../tests/test_line_analysis.py)核对了钻孔查询顺序。[采集侧](../src/xytd_cam/modules/line_check/analysis.py)先按 inch 读取钻孔层 `FEATURES`，仅在文本非空时按 mm 查询 `TOOL -o break_sr` 并解析刀表。读取失败时保留跨层网络未确认提示。[孔几何计算](../src/xytd_cam/modules/line_check/spacing_edges.py)只接收已取得的图元、刀具和层信息。
 
 圆孔与长圆槽孔分别依照 TOOL 的 `hole` 与 `slot` 核对刀径和镀性，长圆短边为刀径，两端圆心间距为长短边之差。仅按实际孔壁接触连接铜岛。非金属化孔不连接，同形同径刀具镀性冲突或属性缺失时保留已确认的孔，提示跨层归属不完整。按矩阵 `gROWdrl_start/end`（兼容 `gROWdrill_start/end`）区间取板内铜层，起止层可为阻焊、丝印等非铜层。仅在没有起止字段且恰有两层铜时沿用双层范围。未勾选铜层仍参与网络判断。
 

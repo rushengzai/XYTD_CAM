@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout,
 )
 
-from xytd_cam.modules.origin_common import copper_layers, plus_layers
+from xytd_cam.modules.origin.common import copper_layers, plus_layers
 from .base_dialog import (
     BaseToolDialog, LayerSelectRow, StatusBanner,
     progress_key, repolish, show_confirm_dialog, tool_progress,

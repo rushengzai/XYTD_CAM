@@ -16,7 +16,7 @@ from .base_dialog import (
 from xytd_cam.contracts import MarkSmtLayerTarget
 from .tokens import COLORS, RADII, SPACING
 
-from .mark_smt_diagram import _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _MarkSmtBlueprintCanvas
+from .mark_smt_diagram import _MarkSmtBlueprintCanvas
 
 
 _ROLE_FALLBACK_TYPE = {
@@ -67,6 +67,8 @@ class _MarkSmtLayout:
         return None
 
     def _build_left_card(self) -> QFrame:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y
+
         card = QFrame(self)
         card.setProperty("card", True)
         layout = QVBoxLayout(card)

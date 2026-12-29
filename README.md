@@ -56,15 +56,15 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 分组 | 模块 | `tool_id` | 模块版本 | 核心能力与交互约定 | 行为规格 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| 原稿处理 | **一键整理** | `prepare_origin` | **`V1.1`** | 按勾选步骤先整理外形，再归零、建立 Profile。外形异常时在归零前暂停，修复后重检再继续 | [实现](src/xytd_cam/modules/origin_geometry.py) |
-| 原稿处理 | **整理外形** | `tidy_outline` | **`V1.1`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin_geometry.py) |
-| 原稿处理 | **图形归零** | `zero_point` | **`V1.1`** | 以外形层（默认 GKO）闭合外框中心线的实际最低点归零，同高取最左点，含圆弧极值。所有图层与已有 Profile 同步移动，允许负 X。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin_geometry.py) |
-| 原稿处理 | **建立 Profile** | `build_profile` | **`V1.1`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin_geometry.py) · [复核](src/xytd_cam/modules/origin_translation.py) |
-| 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.1`** | 在临时层转换焊盘，对比铜面后写回 | [规格](specs/construct_pads.md) · [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **全选 PAD** | `select_pad` | **`V1.11`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **一键整理** | `prepare_origin` | **`V1.1`** | 按勾选步骤先整理外形，再归零、建立 Profile。外形异常时在归零前暂停，修复后重检再继续 | [实现](src/xytd_cam/modules/origin/geometry.py) |
+| 原稿处理 | **整理外形** | `tidy_outline` | **`V1.1`** | 统一 r1 线宽，检查并定位异常轮廓 | [实现](src/xytd_cam/modules/origin/geometry.py) |
+| 原稿处理 | **图形归零** | `zero_point` | **`V1.1`** | 以外形层（默认 GKO）闭合外框中心线的实际最低点归零，同高取最左点，含圆弧极值。所有图层与已有 Profile 同步移动，允许负 X。有选区时须选中一个完整的独立外框 | [实现](src/xytd_cam/modules/origin/geometry.py) |
+| 原稿处理 | **建立 Profile** | `build_profile` | **`V1.1`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin/geometry.py) · [复核](src/xytd_cam/modules/origin/translation.py) |
+| 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.1`** | 在临时层转换焊盘，对比铜面后写回 | [规格](specs/construct_pads.md) · [实现](src/xytd_cam/modules/origin/operations.py) |
+| 原稿处理 | **全选 PAD** | `select_pad` | **`V1.11`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin/operations.py) |
 | 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.7`** | 优先匹配原稿 Step，测量有效走线宽度、异网最小线距和最小孔环。跳过网格本体测宽，保留外伸引线及网格内外异网测距。支持线距门禁、虚拟标尺和同料号会话记忆 | [line_check.md](specs/line_check.md) |
-| 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.21`** | 勾选整个料号中以恰好三个加号结尾的图层。确认后逐层复核各 Step 图元、矩阵、Step 列表和活动页，发现变化或核验失败即停止 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **创建单片** | `copy_edit` | **`V1.1`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin_operations.py) |
+| 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.21`** | 勾选整个料号中以恰好三个加号结尾的图层。确认后逐层复核各 Step 图元、矩阵、Step 列表和活动页，发现变化或核验失败即停止 | [实现](src/xytd_cam/modules/origin/operations.py) |
+| 原稿处理 | **创建单片** | `copy_edit` | **`V1.1`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin/operations.py) |
 | 单片处理 | **生成单体图** | `makedwg` | **`V1.37`** | 按矩阵顺序选层，主窗口支持切换 `PROFILE`/`GKO` 外形来源（默认 `PROFILE`，无则回退 `gko` 改 `r10`），「图层规则设置」可恢复安装包预置规则、排序、导入导出及合并同面辅料（自动过滤单体图与贴片图双画布层）。「排版与预览」可改名称和面别，自动字高放大 1.5 倍。保留板外和跨界图元，生成 1:1 画布。图框顶部工艺文字横排 3 行、标题栏下方新增 7 行工艺说明。「导出为 DWG」交付含可编辑名称的 `<JOB>-单体图.dxf`，可分拣至 `DWG`，交付后强制删除本次新建的画布与参考框层 | [makedwg.md](specs/makedwg.md) |
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.63`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，顶底两组各自同位置叠放，并按丝印/锡膏生成 `<STEP>-smt-silk`、`<STEP>-smt-paste` 两个独立工艺层（保留负片消除与全量可删预检）。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 校验保留两个独立 DXF 图层属性与实体图元，可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.8`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |

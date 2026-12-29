@@ -125,9 +125,8 @@ def _info_args_text(node: Optional[ast.AST]) -> str:
 
 # E105 all/helps/line/editor、get 中原稿处理所用的 COM 字段。新增调用须先核对手册。
 _ORIGIN_SOURCES = {
-    "origin_common.py", "origin_geometry.py", "origin_move.py",
-    "origin_operations.py", "origin_pad_batch.py", "origin_profile_temp.py",
-    "line_analysis.py", "line_check.py", "line_check_actions.py", "line_measurements.py", "line_ruler.py",
+    "origin/common.py", "origin/geometry.py", "origin/translation.py", "origin/operations.py", "origin/pads.py",
+    "line_check/analysis.py", "line_check/service.py", "line_check/actions.py",
 }
 _E105_FIELDS = {
     "add_arc": "attributes direction polarity symbol xc xe xs yc ye ys",

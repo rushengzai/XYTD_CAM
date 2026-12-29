@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tests.origin_geometry_fake import rectangle
 from tests.origin_operation_fake import OperationsFake
-from xytd_cam.modules import line_analysis
+import xytd_cam.modules.line_check.analysis as line_analysis
 
 
 class _ProfileClient(OperationsFake):
@@ -127,8 +127,8 @@ class LineProfileTests(unittest.TestCase):
     def test_line_analysis_does_not_load_origin_service(self):
         proc = subprocess.run(
             [sys.executable, "-I", "-B", "-X", "utf8", "-c",
-             "import sys; sys.path.insert(0, 'src'); sys.modules['xytd_cam.modules.origin_operations'] = None; "
-             "from xytd_cam.modules.line_analysis import Inspection"],
+             "import sys; sys.path.insert(0, 'src'); sys.modules['xytd_cam.modules.origin.operations'] = None; "
+             "from xytd_cam.modules.line_check.analysis import Inspection"],
             cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding="utf-8", timeout=15,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)

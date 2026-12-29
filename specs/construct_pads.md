@@ -1,6 +1,6 @@
 # 焊盘转 PAD（`construct_pads`）
 
-2026-12-27 核验开发树。[转换与写回](../src/xytd_cam/modules/origin_pad_batch.py) · [图元核对](../src/xytd_cam/modules/origin_pad_analysis.py) · [定位](../src/xytd_cam/modules/origin_operations.py)
+2026-12-27 核验开发树。[转换与写回](../src/xytd_cam/modules/origin/pads.py) · [图元核对](../src/xytd_cam/modules/origin/pads.py) · [定位](../src/xytd_cam/modules/origin/operations.py)
 
 ## 试转和写回
 
@@ -18,7 +18,7 @@
 
 ## 临时层归属
 
-[临时层核验](../src/xytd_cam/modules/origin_pad_cleanup.py)在创建前检查当前工单、Step 列表和大小写冲突。命令成功后，仅登记与预期新增行、层名、类型、极性、图元及数量相符的层。分配了名字或原生命令失败，均不能据此删除同名层。
+[临时层核验](../src/xytd_cam/modules/origin/pads.py)在创建前检查当前工单、Step 列表和大小写冲突。命令成功后，仅登记与预期新增行、层名、类型、极性、图元及数量相符的层。分配了名字或原生命令失败，均不能据此删除同名层。
 
 清理前两次核对本 Step 的图元摘要与属性，并逐一检查其他 Step 的同名层是否同时满足统计为零、图元报告只有正确表头。清理前再核对活动页和矩阵。无法核实时保留并提示，通信中断或删除结果不明时停止清理，禁止重发。末次读取至删除仍有并发风险，须独占测试工单。
 

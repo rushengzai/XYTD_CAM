@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from typing import Optional
-from xytd_cam.modules.add_mark_smt_plan import compute_mark_smt_corners
-from xytd_cam.modules.gold_area_format import format_area_pair
 from xytd_cam.contracts import (
     AddMarkSmtContext, AddMarkSmtRequest, AddMarkSmtResult, AlignFrameContext, AlignFrameLine,
     AlignFrameRequest, AlignFrameResult, GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
@@ -273,6 +271,8 @@ class _PreviewAddMarkSmtService:
         )
 
     def run(self, request: AddMarkSmtRequest) -> AddMarkSmtResult:
+        from xytd_cam.modules.add_mark_smt import compute_mark_smt_corners
+
         ctx = self.load_context()
         corners, err = compute_mark_smt_corners(
             ctx.profile_xmin,
@@ -377,6 +377,8 @@ class _PreviewGoldAreaService:
         )
 
     def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
+        from xytd_cam.modules.gold_area import format_area_pair
+
         area = 12845.62
         mm_text, dm_text = format_area_pair(area)
         return GoldAreaResult(

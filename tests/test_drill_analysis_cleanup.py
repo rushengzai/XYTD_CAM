@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.modules import drill_analysis as da
+import xytd_cam.modules.drill.analysis as da
 from xytd_cam.contracts import DrillAnalysisRequest, LayerMeta
 from tests.temp_paths import temp_dir
 

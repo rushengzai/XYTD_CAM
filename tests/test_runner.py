@@ -13,13 +13,13 @@ from scripts.check_release import check_runner_no_qt
 from xytd_cam.modules.add_mark_smt import AddMarkSmtService
 from xytd_cam.modules.align_frame import AlignFrameService
 from xytd_cam.modules.char_edit import CharEditService
-from xytd_cam.modules.copper_script import CopperScriptService
+from xytd_cam.modules.copper.dfm import CopperScriptService
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
-from xytd_cam.modules.drill_resize import DrillResizeService
+from xytd_cam.modules.drill.resize import DrillResizeService
 from xytd_cam.modules.endhole import EndholeService
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.modules.gold_area import GoldAreaService
-from xytd_cam.modules.line_check import LineCheckService
+from xytd_cam.modules.line_check.service import LineCheckService
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.modules.output_dxf import OutputDxfService
@@ -178,8 +178,8 @@ class RunnerTests(unittest.TestCase):
               "close_results": (job, step),
               "clear_ruler": (job, step, "")}),
         )
-        from xytd_cam.modules.origin_geometry import OriginGeometryService
-        from xytd_cam.modules.origin_operations import OriginOperationsService
+        from xytd_cam.modules.origin.geometry import OriginGeometryService
+        from xytd_cam.modules.origin.operations import OriginOperationsService
         cases += (("analyze_width_spacing", LineCheckService, "",
                    dto.LineCheckRequest(job, step, ("top.art",)),
                    {"locate": (dto.LineCheckLocateRequest("spacing", dto.LineCheckPlace()),),

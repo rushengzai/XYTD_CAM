@@ -8,8 +8,6 @@ from PyQt5.QtWidgets import (
     QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.modules.fengbian_params import vent_default_angles
-
 from .choice_controls import SegmentedControl, ToggleOptionRow
 from xytd_cam.contracts import FengbianLayerStatus
 from .layer_controls import paint_animated_checkbox
@@ -166,6 +164,8 @@ class FengbianLayerRow(QFrame):
         self.refresh_theme()
 
     def _add_controls(self, row: QHBoxLayout, mode: str) -> None:
+        from xytd_cam.modules.fengbian import vent_default_angles
+
         if mode == "complex":
             self.style_control = SegmentedControl(_STYLES, self)
             self.style_control.setFixedWidth(264)

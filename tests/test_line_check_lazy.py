@@ -15,13 +15,13 @@ class LazyImportTests(unittest.TestCase):
         env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing}" if existing else src_dir
         script = "\n".join((
             "import sys",
-            "import xytd_cam.modules.line_check as lc",
+            "import xytd_cam.modules.line_check.service as lc",
             "from xytd_cam.contracts import LayerMeta",
             "def _assert_clean():",
             "    loaded = [",
             "        name for name in sys.modules",
             "        if name == 'shapely' or name.startswith('shapely.')",
-            "        or name in ('xytd_cam.modules.line_analysis', 'xytd_cam.modules.line_geometry')",
+            "        or name in ('xytd_cam.modules.line_check.analysis', 'xytd_cam.modules.line_check.geometry')",
             "    ]",
             "    assert not loaded, f'unexpected eager imports: {loaded}'",
             "_assert_clean()",

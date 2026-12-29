@@ -7,9 +7,6 @@ from typing import Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from xytd_cam.modules.add_mark_smt_plan import (
-    _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, compute_mark_smt_corners,
-)
 from xytd_cam.contracts import MarkSmtCorner
 from .tokens import COLORS, FONTS, RADII
 
@@ -28,6 +25,8 @@ def _estimate_conflict_points(
     edge_y: float,
 ) -> Tuple[Tuple[float, float, float, float, bool], ...]:
     """越界态下估算四角理论点位，用于绘制半透明红虚线冲突位置。"""
+    from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM, _DEFAULT_SPACING
+
     if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax, edge_x, edge_y)):
         return ()
     lx, rx = xmin + edge_x, xmax - edge_x
@@ -51,6 +50,8 @@ class _MarkSmtBlueprintCanvas(QWidget):
     """自绘等比板框空间蓝图：实时呈现工艺边带、四角 SMT/MARK 靶点与右下角防呆偏置标尺。"""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y
+
         super().__init__(parent)
         self._xmin = 0.0
         self._ymin = 0.0
@@ -92,6 +93,8 @@ class _MarkSmtBlueprintCanvas(QWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         w = float(self.width())
@@ -270,6 +273,8 @@ class _MarkSmtBlueprintCanvas(QWidget):
         painter.end()
 
     def _draw_legend(self, painter: QPainter, w: float) -> None:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM
+
         y_mid = 13.0
         painter.setFont(QFont(FONTS.ui, 7))
         if self._error:
@@ -324,6 +329,8 @@ class _MarkSmtBlueprintCanvas(QWidget):
         prof_w: float,
         prof_h: float,
     ) -> None:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM, _DEFAULT_SPACING
+
         points = _estimate_conflict_points(
             self._xmin, self._ymin, self._xmax, self._ymax,
             self._edge_side, self._edge_x, self._edge_y,

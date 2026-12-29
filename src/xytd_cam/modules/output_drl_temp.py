@@ -27,8 +27,8 @@ from xytd_cam.modules.drl.verify import _split_feature_body, has_drill_text
 from xytd_cam.modules.drl.verify_tools import checked_number_refresh, needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import require_drill_page
-from xytd_cam.modules.align_frame_plan import _coord, _parse_text_features, _TEXT_MARGIN
-from xytd_cam.modules.copper_common import MOVE_OTHER
+from xytd_cam.modules.align_frame_geometry import _coord, _parse_text_features, _TEXT_MARGIN
+from xytd_cam.modules.copper.common import MOVE_OTHER
 from xytd_cam.modules.output_drl_checks import (
     _CANNED_TEXT_TARGET_SYM, _DrillEvidence, _canned_text_pads_to_normalize, _check_export_slot, _count_feature_records,
 )

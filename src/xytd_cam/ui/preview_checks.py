@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple
-from xytd_cam.modules.slot_add_one_plan import plan_increment
 from xytd_cam.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult, InstallerContext, InstallRequest,
     InstallResult, LayerMeta, line_check_level, LineCheckContext, LineCheckLocateRequest,
@@ -36,6 +35,8 @@ class _PreviewSlotAddOneService:
         )
 
     def load_tools(self, job: str, step: str, layer: str) -> Tuple[SlotTool, ...]:
+        from xytd_cam.modules.slot_add_one import plan_increment
+
         if layer == "f01":
             tools = (
                 SlotTool(1, "hole", 200, 200),

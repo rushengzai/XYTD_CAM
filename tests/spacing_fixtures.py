@@ -1,8 +1,8 @@
 """Spacing fixtures."""
 
-from xytd_cam.modules.line_geometry import BoardLayer, Feature
-from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_width import analyze_width
+from xytd_cam.modules.line_check.geometry import BoardLayer, Feature
+from xytd_cam.modules.line_check.spacing import analyze_spacing
+from xytd_cam.modules.line_check.width import analyze_width
 from shapely.geometry import LineString
 from shapely.ops import unary_union
 

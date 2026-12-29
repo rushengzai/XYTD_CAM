@@ -7,10 +7,10 @@ from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
-from xytd_cam.modules.line_geometry import BoardLayer, Feature
-from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_width import analyze_width
-from xytd_cam.modules.width_mesh import _mesh_holes
+from xytd_cam.modules.line_check.geometry import BoardLayer, Feature
+from xytd_cam.modules.line_check.spacing import analyze_spacing
+from xytd_cam.modules.line_check.width import analyze_width
+from xytd_cam.modules.line_check.width_mesh import _mesh_holes
 
 
 def _line(index, a, b):

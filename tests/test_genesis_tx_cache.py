@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.step_naming import StepNamingConfig
-from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import LayerMeta, OriginRequest
 from tests.temp_paths import temp_dir
 
@@ -177,7 +177,7 @@ class GenesisTxCacheTests(unittest.TestCase):
         preview_host = _DeletionTransport(names)
         host = _DeletionTransport(names, after_hist, change)
         config = StepNamingConfig.from_preset("default")
-        with patch("xytd_cam.modules.origin_common.load_step_naming_config", return_value=config):
+        with patch("xytd_cam.modules.origin.common.load_step_naming_config", return_value=config):
             preview = OriginOperationsService(GenesisClient(preview_host), action=req.action).preview(req)
             self.assertTrue(preview.ok and preview.requires_confirmation and preview.token, preview.message)
             self.assertEqual(preview_host.deletes(), [])

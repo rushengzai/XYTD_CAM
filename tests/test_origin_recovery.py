@@ -6,9 +6,9 @@ from dataclasses import replace
 from tests.fakes import isolate_step_naming
 from tests.origin_geometry_fake import Fake, rectangle
 from tests.origin_operation_fake import OperationsFake
-from xytd_cam.modules.origin_geometry import OriginGeometryService
-from xytd_cam.modules.origin_operations import OriginOperationsService
-from xytd_cam.modules.origin_profile_temp import profile_route
+from xytd_cam.modules.origin.geometry import OriginGeometryService
+from xytd_cam.modules.origin.operations import OriginOperationsService
+from xytd_cam.modules.origin.common import profile_route
 from xytd_cam.contracts import OriginRequest
 
 

@@ -55,7 +55,7 @@ def _check_geometry() -> int:
     try:
         import numpy as np
         from shapely import Point, STRtree
-        from xytd_cam.modules.line_analysis import build_layer
+        from xytd_cam.modules.line_check.analysis import build_layer
 
         # 两个边长 1 inch 的方焊盘重叠一半，右侧内点仅落在第二个焊盘。
         layer = build_layer("gtl", "#P 0 0 s1000 P 0\n#P .5 0 s1000 P 0")

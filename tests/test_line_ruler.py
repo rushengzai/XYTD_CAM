@@ -11,9 +11,9 @@ from unittest.mock import MagicMock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xytd_cam.core.rpc_codec import decode_value, encode_value
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_check import LineCheckService
-from xytd_cam.modules.line_ruler import (
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.service import LineCheckService
+from xytd_cam.modules.line_check.service import (
     GENESIS_TEXT_UNIT_MM,
     clear_ruler_layer,
     format_ruler_text,

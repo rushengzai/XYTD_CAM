@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from shapely.geometry import box
 
-from xytd_cam.modules import line_spacing as spacing
-from xytd_cam.modules.line_geometry import TOL
+import xytd_cam.modules.line_check.spacing as spacing
+from xytd_cam.modules.line_check.geometry import TOL
 
 if __package__:
     from .spacing_fixtures import board

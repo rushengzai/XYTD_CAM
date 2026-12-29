@@ -32,9 +32,7 @@ from .liquid_theme import get_theme_manager
 from .tokens import SPACING, module_version
 from .window_utils import ensure_qt_app
 
-from .mark_smt_diagram import (
-    compute_mark_smt_corners, _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, _fmt_mm,
-)
+from .mark_smt_diagram import _fmt_mm
 from .mark_smt_layout import _MarkSmtLayout
 
 
@@ -47,6 +45,14 @@ __all__ = [
     "MarkSmtLayerTarget",
     "compute_mark_smt_corners",
 ]
+
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name == "compute_mark_smt_corners":
+        from xytd_cam.modules.add_mark_smt import compute_mark_smt_corners
+        return compute_mark_smt_corners
+    raise AttributeError(name)
+
 
 class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
     """加 MARK 点与定位孔 参数配置与等比空间蓝图实时预览弹窗。"""
@@ -229,6 +235,8 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         return str(self.edge_side_combo.currentData() or "left_right")
 
     def _build_request(self) -> AddMarkSmtRequest:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_ASYM, _DEFAULT_SPACING
+
         return AddMarkSmtRequest(
             job=self._context.job,
             step=self._context.step,
@@ -241,6 +249,8 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         )
 
     def _reset_defaults(self) -> None:
+        from xytd_cam.modules.add_mark_smt import _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y
+
         self.edge_side_combo.setCurrentIndex(0)
         self.edge_x_spin.setValue(_DEFAULT_EDGE_X)
         self.edge_y_spin.setValue(_DEFAULT_EDGE_Y)
@@ -248,6 +258,8 @@ class AddMarkSmtWindow(_MarkSmtLayout, BaseToolDialog):
         self._refresh_preview()
 
     def _refresh_preview(self) -> None:
+        from xytd_cam.modules.add_mark_smt import compute_mark_smt_corners, _DEFAULT_ASYM, _DEFAULT_SPACING
+
         self._set_success()
         ctx = self._context
         edge_side = self._current_edge_side()

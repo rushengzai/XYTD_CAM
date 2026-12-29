@@ -6,7 +6,6 @@ from typing import List, Optional, Tuple
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import QSizePolicy, QWidget
-from xytd_cam.modules.endhole_plan import format_endhole_coordinate
 from xytd_cam.contracts import EndholePlacement
 from .tokens import COLORS, FONTS, RADII, SPACING
 
@@ -35,6 +34,8 @@ class _EndholeDiagramCanvas(QWidget):
         direction: str,
         layer_name: str,
     ) -> None:
+        from xytd_cam.modules.endhole import format_endhole_coordinate
+
         self._placements = tuple(placements)
         self._start_x = float(start_x)
         self._start_y = float(start_y)
@@ -76,6 +77,8 @@ class _EndholeDiagramCanvas(QWidget):
         painter.drawPolygon(QPolygonF([tip, left, right]))
 
     def paintEvent(self, _event) -> None:
+        from xytd_cam.modules.endhole import format_endhole_coordinate
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         w = float(self.width())

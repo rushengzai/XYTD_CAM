@@ -27,7 +27,7 @@
 | 保留字段 | `shape`、`type`、`type2`、`min_tol`、`max_tol`、`bit`、`user_des`、`finish_size`、`slot_len` |
 | 层写入 | `tools_tab_reset` → 逐刀 `tools_tab_add(num=原始刀号)` → `tools_set(layer, thickness=0, slots=yes, user_params="")` |
 
-`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），刀具表 info 回显为 `plated` 一类。镀别映射真源已集中至 [basics.py](../src/xytd_cam/modules/drl/basics.py) 的 `TOOLS_TAB_TYPE_PARAM`（[drill_table.py](../src/xytd_cam/modules/drill_table.py) 保留 `_TYPE_PARAM` 别名），未知取值时停止写入；规划与复核纯规则见 [slot_add_one_plan.py](../src/xytd_cam/modules/slot_add_one_plan.py) 与 [drill_tool_rules.py](../src/xytd_cam/modules/drill_tool_rules.py)。
+`tools_tab_add` 的 `type` 只认 `plate/nplate/via`（官方帮助第 291 条），刀具表 info 回显为 `plated` 一类。镀别映射真源已集中至 [basics.py](../src/xytd_cam/modules/drl/basics.py) 的 `TOOLS_TAB_TYPE_PARAM`（[drill_table.py](../src/xytd_cam/modules/drill/table.py) 保留 `_TYPE_PARAM` 别名），未知取值时停止写入；规划与复核纯规则见 [slot_add_one_plan.py](../src/xytd_cam/modules/slot_add_one.py) 与 [drill_tool_rules.py](../src/xytd_cam/modules/drill/table.py)。
 
 ---
 

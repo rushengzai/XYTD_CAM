@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from xytd_cam.modules.fengbian import _PanelWork
-from xytd_cam.modules.fengbian_text import _dynamic_text_rows, _text_rows, _text_spec
+from xytd_cam.modules.fengbian_fill import _dynamic_text_rows, _text_rows, _text_spec
 
 if __package__:
     from .test_fengbian_modes import PanelCase

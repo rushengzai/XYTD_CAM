@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from tests.line_check_fake import FakeGenesis
 from tests.temp_paths import temp_dir
-from xytd_cam.modules import line_check as lc
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_geometry import Finding, build_layer
+import xytd_cam.modules.line_check.service as lc
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.geometry import Finding, build_layer
 from xytd_cam.contracts import LineCheckRequest
 
 
@@ -130,7 +130,7 @@ class LayerCalculationTests(unittest.TestCase):
             last.set()
             return [Finding("width", "L", board.name, .1, 0, 0)], set(), ["提示"]
 
-        with patch("xytd_cam.modules.line_analysis.analyze_width", measure), self.assertLogs(level="ERROR"):
+        with patch("xytd_cam.modules.line_check.analysis.analyze_width", measure), self.assertLogs(level="ERROR"):
             run.calculate([])
         self.assertEqual([f.layer for f in run.findings], ["b", "t"])
         self.assertEqual(run.errors, ["b 提示", "bad 线宽计算失败（断面无效）", "t 提示"])

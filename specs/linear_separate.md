@@ -2,7 +2,7 @@
 
 - **工具版本**见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `linear_separate` 登记。
 - **2026-12-28 核验结论**　Win10 x64 单屏合成工单的原生 DFM 产物仍不符合分离要求。开发树已补充回删保护，密集线分离工艺未通过验收。**生产工单继续停用该入口。**
-- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper_separate.py)、[层池与后缀规则](../src/xytd_cam/modules/copper_rules.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper_dfm.py)、前端[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) 和[通用写入保护](mesh_to_copper.md#通用写入保护)
+- **对应实现**：[copper_separate.py](../src/xytd_cam/modules/copper/separate.py)、[层池与后缀规则](../src/xytd_cam/modules/copper/common.py)、[共用 DFM 检查表](../src/xytd_cam/modules/copper/dfm.py)、前端[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) 和[通用写入保护](mesh_to_copper.md#通用写入保护)
 - **对应单测**见[分离流程](../tests/test_copper_separate.py)、[矩阵与跨页保护](../tests/copper_linear_cases.py)和[产物、选区及回删复核](../tests/test_copper_linear_output.py)。
 
 ## 1. 目标与工艺口径
@@ -25,7 +25,7 @@
 
 ## 3. 执行流程与安全边界
 
-对每个目标层 `layer` 依次独立执行，严禁将多个目标层同时挂入同一个 `isolated_layer_scope`。批次以预检矩阵为基准。矩阵复读使用 `list_layers(strict_metadata=True, fresh=True)`，按顺序逐行比对名称、上下文、层型和面别。图元另按[完整快照与摘要](../src/xytd_cam/modules/origin_snapshots.py)核对，保留重复次数与极性顺序，连续同极性段内允许换序。查询与写入之间仍有时间间隔，执行期间不要切页或并行改图。
+对每个目标层 `layer` 依次独立执行，严禁将多个目标层同时挂入同一个 `isolated_layer_scope`。批次以预检矩阵为基准。矩阵复读使用 `list_layers(strict_metadata=True, fresh=True)`，按顺序逐行比对名称、上下文、层型和面别。图元另按[完整快照与摘要](../src/xytd_cam/modules/origin/common.py)核对，保留重复次数与极性顺序，连续同极性段内允许换序。查询与写入之间仍有时间间隔，执行期间不要切页或并行改图。
 
 1. **阶段 A（生成线性铜皮层）**：
    - 确认编辑页，读取本层完整 `FEATURES`，与 `FEAT_HIST` 总数核对，保存原图快照与摘要。进入单层 `isolated_layer_scope(layer, work_layer=layer, clear_selection=True, restore_state=True, strict_snapshot=True)`。
@@ -43,7 +43,7 @@
    - 在 `<layer><suffix>` 单层隔离作用域内执行 `sel_multi_feat(operation="select", feat_types="surface;line;arc", include_syms="")`，读取 `get_select_count`，须与关表前产物总数一致。
      - 数量为 `0` 时，先退出隔离。`delete_layer` 影响整个工单，须以 `list_steps(fresh=True)` 取得包含当前 Step 且无重名的列表。逐 Step 读取输出层的 `FEAT_HIST`，共两轮，每轮末尾刷新并比对 Step 列表。每次 `gFEAT_HISTtotal` 均须明确为 `"0"`。删除前核对编辑页和矩阵快照，删除后复读确认仅少了本层输出。非空、未知或发生变化时停止，不重复删除。
      - 数量大于 `0` 时保留输出层。切回原层的单层隔离作用域，执行 `sel_ref_feat(layers=<out_layer>, use="filter", mode="cover", pads_as="shape", f_types="line;arc", polarity="positive;negative", include_syms="", exclude_syms="")` 并读取选中数。正数时立即用 `FEATURES -o select` 记录选区。引用前、读取选区后及回删后均复核参考层在其他 Step 为空、产物摘要及六项统计一致，并核对图层资格、编辑页、工作层、影响层和矩阵。
-   - 选区读取后复查原图摘要。零命中须再确认选区仍为空，禁止删除。正数时只接受线弧，按[原图扣除选区](../src/xytd_cam/modules/copper_writeback.py)推算余层。原图缺少选中图元、重叠图元无法区分、选区等数换图或数量变化，均在删除前停止。
+   - 选区读取后复查原图摘要。零命中须再确认选区仍为空，禁止删除。正数时只接受线弧，按[原图扣除选区](../src/xytd_cam/modules/copper/common.py)推算余层。原图缺少选中图元、重叠图元无法区分、选区等数换图或数量变化，均在删除前停止。
    - 仅对上述正数选区再读摘要，核对编辑页、工作层、影响层、矩阵及选中数，在同一作用域执行一次 `sel_delete`。回执成功后还须核对参考层及实际余层摘要。未删、错删或产物变化均停批，不重发、不自动回滚。
    - 本层成功保留输出时将该层纳入下一层的批次基准。无产出或已确认删除空产出时保持原基准。
 

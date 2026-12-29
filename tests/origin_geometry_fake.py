@@ -3,7 +3,7 @@
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.origin_contours import bounds, read_edges
+from xytd_cam.modules.origin.geometry import bounds, read_edges
 from xytd_cam.contracts import LayerMeta
 
 

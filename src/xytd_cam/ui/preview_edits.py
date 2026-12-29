@@ -16,7 +16,7 @@ class _PreviewCopperScriptService:
         self.action = action
 
     def load_context(self, step: Optional[str] = None) -> CopperContext:
-        from xytd_cam.modules.copper_rules import candidate_layer_names
+        from xytd_cam.modules.copper.common import candidate_layer_names
 
         layers = (
             LayerMeta("gtl", "board", "signal", "top"),

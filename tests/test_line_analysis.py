@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call
 
-from xytd_cam.modules.line_analysis import Inspection, _vias
-from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, _symbol_layer, TOL
-from xytd_cam.modules.origin_contours import Edge
-from xytd_cam.modules.line_check import ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS
+from xytd_cam.modules.line_check.analysis import Inspection, _vias
+from xytd_cam.modules.line_check.geometry import build_layer, Finding, profile_polygon, _symbol_layer, TOL
+from xytd_cam.modules.origin.geometry import Edge
+from xytd_cam.modules.line_check.service import ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS
 from xytd_cam.contracts import LayerMeta, LineCheckPlace
 from shapely.geometry import Point
 
@@ -46,7 +46,7 @@ class LineAnalysisTests(unittest.TestCase):
                          (baseline.findings, baseline.states, baseline.warning_level, baseline.notes))
 
     def test_pth2c_minimum_uses_only_finite_positive_places_and_preserves_states(self):
-        from xytd_cam.modules.line_measurements import PTH2C_CATEGORY_KEY
+        from xytd_cam.modules.line_check.actions import PTH2C_CATEGORY_KEY
 
         run = inspection(pairs(.05))
         baseline = result(run)
@@ -126,7 +126,7 @@ class LineAnalysisTests(unittest.TestCase):
             "import sys\n"
             f"sys.path.insert(0, {str(root / 'src')!r})\n"
             "sys.frozen = True\n"
-            "import shapely, xytd_cam.modules.line_geometry\n"
+            "import shapely, xytd_cam.modules.line_check.geometry\n"
             "assert int(shapely.__version__.split('.')[0]) >= 2, shapely.__version__\n"
             f"assert {str(deps)!r} not in sys.path, sys.path\n"
         )
@@ -278,12 +278,12 @@ class LineAnalysisTests(unittest.TestCase):
         code = """
 import sys
 sys.path.insert(0, 'src')
-blocked = ('xytd_cam.modules.drill_table', 'xytd_cam.core.genesis_client',
+blocked = ('xytd_cam.modules.drill.table', 'xytd_cam.core.genesis_client',
            'xytd_cam.core.genesis_transport', 'xytd_cam.core.gateway_client')
 sys.modules.update(dict.fromkeys(blocked))
-from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_geometry import build_layer
-from xytd_cam.modules.spacing_edges import _via_geometry
+from xytd_cam.modules.line_check.spacing import analyze_spacing
+from xytd_cam.modules.line_check.geometry import build_layer
+from xytd_cam.modules.line_check.spacing_edges import _via_geometry
 from types import SimpleNamespace
 tool = SimpleNamespace(shape='hole', finish_size_um=254, drill_size_um=254)
 rows = [SimpleNamespace(tool=tool, type='plated')]

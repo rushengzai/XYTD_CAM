@@ -4,9 +4,9 @@ import math
 import unittest
 from itertools import combinations
 
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_geometry import build_layer
-from xytd_cam.modules.line_spacing import analyze_spacing
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.geometry import build_layer
+from xytd_cam.modules.line_check.spacing import analyze_spacing
 from xytd_cam.contracts import LayerMeta
 
 

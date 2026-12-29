@@ -1,6 +1,6 @@
 # 行为规格卡：PNL封边 / 网格PNL封边 / 排气槽PNL封边 / 复杂产品封边 / SET封边（Fengbian）
 
-2026-12-28 核对[封边服务](../src/xytd_cam/modules/fengbian.py)（拆分参数 [fengbian_params.py](../src/xytd_cam/modules/fengbian_params.py)、填铜与修剪 [fengbian_fill.py](../src/xytd_cam/modules/fengbian_fill.py)、文字分流与局部铜底 [fengbian_text.py](../src/xytd_cam/modules/fengbian_text.py)，窗体见 [fengbian_window.py](../src/xytd_cam/ui/fengbian_window.py) 与 [fengbian_controls.py](../src/xytd_cam/ui/fengbian_controls.py)）。五种模式的当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[封边服务](../src/xytd_cam/modules/fengbian.py)（拆分参数 [fengbian_params.py](../src/xytd_cam/modules/fengbian.py)、填铜与修剪 [fengbian_fill.py](../src/xytd_cam/modules/fengbian_fill.py)、文字分流与局部铜底 [fengbian_text.py](../src/xytd_cam/modules/fengbian_fill.py)，窗体见 [fengbian_window.py](../src/xytd_cam/ui/fengbian_window.py) 与 [fengbian_controls.py](../src/xytd_cam/ui/fengbian_controls.py)）。五种模式的当前版本见[工具清单](../README.md#工具清单)。
 
 - **对标旧脚本**：
   - 2 层封边：`C:\genesis\sys\C+F3-FB`（明文 24 行）

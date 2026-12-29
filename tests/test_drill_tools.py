@@ -12,10 +12,10 @@ from unittest.mock import Mock
 from xytd_cam.core.chklist_utils import (
     DEFAULT_PROBE_DIR, cleanup_probe_entries, parse_category_catalog, resolve_probe_dir,
 )
-from xytd_cam.modules import drill_analysis as da
+import xytd_cam.modules.drill.analysis as da
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
-from xytd_cam.modules.drill_resize import DrillResizeService
-from xytd_cam.modules.drill_table import format_mm, holes_in_layer, read_tool_rows
+from xytd_cam.modules.drill.resize import DrillResizeService
+from xytd_cam.modules.drill.table import format_mm, holes_in_layer, read_tool_rows
 from xytd_cam.modules.gold_area import GoldAreaService
 from tests.temp_paths import temp_dir
 
@@ -44,7 +44,7 @@ def setUpModule():
 
 class ChklistUtilsAndIsolationTests(unittest.TestCase):
     def test_locate_ruler_and_point_fallback(self):
-        from xytd_cam.modules.drill_resize import DrillResizeService
+        from xytd_cam.modules.drill.resize import DrillResizeService
         from xytd_cam.contracts import DrillAnalysisRequest, LayerMeta
 
         client = CheckedGenesis()
@@ -115,8 +115,8 @@ class ChklistUtilsAndIsolationTests(unittest.TestCase):
             "    return real_import(name, *args, **kwargs)\n"
             "builtins.__import__ = guarded\n"
             "import xytd_cam.core.chklist_utils as cu\n"
-            "import xytd_cam.modules.drill_analysis as da\n"
-            "import xytd_cam.modules.drill_resize\n"
+            "import xytd_cam.modules.drill.analysis as da\n"
+            "import xytd_cam.modules.drill.resize\n"
             "assert 'PyQt5' not in sys.modules\n"
             "assert 'shapely' not in sys.modules\n"
             "assert len(da.DRILL_CATEGORIES) == 9\n"

@@ -4,9 +4,9 @@
 
 ## 1. 读取与安全口径
 
-1. 通过 [drill_table.py](../src/xytd_cam/modules/drill_table.py) 的 `read_tool_rows` 查询本层刀具表 `info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。合并窗口和[槽刀 +2](slot_add_one.md)启用小数微米；旧独立统计服务已下线移除，统一由[钻孔取整](../src/xytd_cam/modules/drill_resize.py)承接。
+1. 通过 [drill_table.py](../src/xytd_cam/modules/drill/table.py) 的 `read_tool_rows` 查询本层刀具表 `info -t layer -e <job>/<step>/<layer> -d TOOL`（**不带 `-o break_sr`**）。合并窗口和[槽刀 +2](slot_add_one.md)启用小数微米；旧独立统计服务已下线移除，统一由[钻孔取整](../src/xytd_cam/modules/drill/resize.py)承接。
 2. 通过 `_local_tool_rows` + `_check_dimensions` 绑定真实 `gTOOLnum` 刀号与 `gTOOLcount` 加工数，严禁按数组下标 `index + 1` 伪造刀号。
-3. [加载检查结果](../src/xytd_cam/modules/drill_resize.py)复用板内已读刀表，仅补读其他钻孔层。刀表查询指定毫米单位。孔距检查未通过时，核对活动工单和 Step 后可独立读取刀表，禁止补整。补读期间会话中断或活动工单、Step 变化时，检查快照失效，需重新刷新。写前重检不追加孔径查询。
+3. [加载检查结果](../src/xytd_cam/modules/drill/resize.py)复用板内已读刀表，仅补读其他钻孔层。刀表查询指定毫米单位。孔距检查未通过时，核对活动工单和 Step 后可独立读取刀表，禁止补整。补读期间会话中断或活动工单、Step 变化时，检查快照失效，需重新刷新。写前重检不追加孔径查询。
 
 ## 2. 统计规则
 
@@ -17,7 +17,7 @@
 | 空层 | 无在用刀具时明确提示，空刀不参与极值比较 |
 | 读取失败 | 任一钻孔层未读到时，全层显示未确认，悬停可查失败层，仍可查看已读单层。辅助层失败不改变板内补整资格 |
 | 预计值 | 只替换本轮最终勾选刀的预计刀径，再对全部在用刀重新比较。极值换刀时显示前后来源。同径取矩阵和刀表顺序中的首把 |
-| 显示单位 | mm，经 [drill_tool_rules.py](../src/xytd_cam/modules/drill_tool_rules.py) 的 `format_mm(um)` 格式化：整数微米显示三位小数，含小数的微米值保留有效小数位不舍入（如 `250.14 µm` 显示为 `0.25014`，取整前后变化显示为 `0.25014 → 0.250`）。统计按原始数值比较 |
+| 显示单位 | mm，经 [drill_tool_rules.py](../src/xytd_cam/modules/drill/table.py) 的 `format_mm(um)` 格式化：整数微米显示三位小数，含小数的微米值保留有效小数位不舍入（如 `250.14 µm` 显示为 `0.25014`，取整前后变化显示为 `0.25014 → 0.250`）。统计按原始数值比较 |
 
 ## 3. 界面
 

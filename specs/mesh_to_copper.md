@@ -1,6 +1,6 @@
 # 网格转铜皮（`mesh_to_copper`）
 
-- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper_mesh.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper_rules.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper_common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper_writeback.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
+- **模块实现**：[copper_mesh.py](../src/xytd_cam/modules/copper/mesh_smooth.py)（层池规则见 [copper_rules.py](../src/xytd_cam/modules/copper/common.py)，公共辅助与写回核验见 [copper_common.py](../src/xytd_cam/modules/copper/common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper/common.py)，前端窗体见 [copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py)）
 - **所属分组**：单片处理 · 网格互转组
 - **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `mesh_to_copper` 登记与[工具清单](../README.md#工具清单)
 
@@ -44,7 +44,7 @@
 
 - 服务在请求 Genesis 前检查工艺参数。加载和执行时按矩阵原序核实板层，拒绝重名、列缺失、错位或板层类型为空。打开 Step 后复查目标。影响层、编辑页或需要的工作层不符时停止写入。
 - 选区数只接受非负十进制整数。删除或移出选中图元前再核对正数及数量。收尾失败后停止后续处理，已完成层不会自动撤销。
-- [共用 DFM 检查表](../src/xytd_cam/modules/copper_dfm.py)在核对编辑页和影响层后以 `fresh=True` 复读矩阵，检查一致才运行。通信正常时，运行后立即记录矩阵。清理前再比对，只处理运行后快照中精确匹配的本次 `+++` 层。首次回读发现仅大小写不同的备份时保留并报错，停止本批。无法取得快照或关表、恢复期间矩阵变化时停止，保留未核实的层。线性分离另有[输出层预留与跨 Step 保护](linear_separate.md#3-执行流程与安全边界)。
+- [共用 DFM 检查表](../src/xytd_cam/modules/copper/dfm.py)在核对编辑页和影响层后以 `fresh=True` 复读矩阵，检查一致才运行。通信正常时，运行后立即记录矩阵。清理前再比对，只处理运行后快照中精确匹配的本次 `+++` 层。首次回读发现仅大小写不同的备份时保留并报错，停止本批。无法取得快照或关表、恢复期间矩阵变化时停止，保留未核实的层。线性分离另有[输出层预留与跨 Step 保护](linear_separate.md#3-执行流程与安全边界)。
 - 派生层整批预检，创建前复查占用。只清理本次已尝试产生的临时层，删除后回读矩阵。通信中断或无法确认活动页时，按结果中的层名核对残留。检查与实际命令之间仍有时间间隔，执行中不要并行修改图层。
 
 ### 互转写回与恢复

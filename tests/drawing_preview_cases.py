@@ -361,7 +361,7 @@ class _DrawingPreviewCases:
         path = self.scratch / "profile"
         path.write_text("UNITS=MM\nOB -10 5 I\nOS 90 5\nOS 90 45\nOS -10 45\nOE\n", encoding="ascii")
         req = MakeDwgRequest("JobX", "edit", ("a",), False)
-        with patch("xytd_cam.modules.profile_path.find_profile_path", return_value=path):
+        with patch("xytd_cam.modules.origin.common.find_profile_path", return_value=path):
             result = self.service.preview_layout(req)
             self.assertTrue(result.ok, result.message)
             self.assertEqual(len(result.outline_segments), 4)
@@ -373,7 +373,7 @@ class _DrawingPreviewCases:
         self.assertEqual({cmd for cmd, _ in self.cam.calls}, {"info"})
 
     def test_preview_gko_segment_limit_without_stretch_service_or_profile_writes(self):
-        blocked = {"xytd_cam.modules.stretch_edge": None, "xytd_cam.modules.origin_profile_temp": None}
+        blocked = {"xytd_cam.modules.stretch_edge": None, "xytd_cam.modules.origin.common": None}
         self.cam.contents["gko"] = ["#L -10 5 90 45 r100 P 0"] * 5000
         with patch.dict(sys.modules, blocked):
             self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 0, (-10, 90, 5, 45)),
@@ -385,7 +385,7 @@ class _DrawingPreviewCases:
     def test_preview_saved_profile_size_limit_and_shifted_bounds(self):
         path = Mock()
         path.read_text.return_value = "UNITS=MM\nOB -10 5 I\nOS 90 5\nOS 90 45\nOS -10 45\nOE\n"
-        with patch("xytd_cam.modules.profile_path.find_profile_path", return_value=path) as find:
+        with patch("xytd_cam.modules.origin.common.find_profile_path", return_value=path) as find:
             path.stat.return_value.st_size = 4_000_001
             self.assertEqual(_preview_outline(self.cam, "JobX", "edit", 280, (-10, 90, 5, 45)), ())
             find.assert_called_once_with(None, "JobX", "edit")

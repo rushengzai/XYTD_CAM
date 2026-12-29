@@ -2,11 +2,11 @@ import math
 import unittest
 from unittest.mock import MagicMock, patch
 
-from xytd_cam.modules import line_analysis
-from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_check import SPACING_CATEGORY_KEYS
-from xytd_cam.modules.line_geometry import TOL, aperture, build_layer
-from xytd_cam.modules.line_spacing import analyze_spacing
+import xytd_cam.modules.line_check.analysis as line_analysis
+from xytd_cam.modules.line_check.analysis import Inspection
+from xytd_cam.modules.line_check.service import SPACING_CATEGORY_KEYS
+from xytd_cam.modules.line_check.geometry import TOL, aperture, build_layer
+from xytd_cam.modules.line_check.spacing import analyze_spacing
 from xytd_cam.contracts import LayerMeta
 from shapely.geometry import Point, box
 

@@ -6,19 +6,22 @@ import unittest
 from unittest.mock import patch
 
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_common import get_select_count
-from xytd_cam.modules.copper_script import COPPER_TOOLS, CopperScriptService
+from xytd_cam.modules.copper.common import get_select_count
+from xytd_cam.modules.copper.dfm import COPPER_TOOLS, CopperScriptService
 from xytd_cam.contracts import CopperRequest, LayerMeta
 
 
 class CopperScriptServiceTests(unittest.TestCase):
     def test_service_modules_reexport_the_shared_copper_rules(self):
-        from xytd_cam.modules import copper_common, copper_dfm, copper_mesh, copper_rules, copper_separate
+        import xytd_cam.modules.copper.dfm as copper_dfm
+        import xytd_cam.modules.copper.mesh_smooth as copper_mesh
+        import xytd_cam.modules.copper.common as copper_rules
+        import xytd_cam.modules.copper.separate as copper_separate
 
         self.assertEqual(set(copper_rules.TOOL_DEFS), set(COPPER_TOOLS))
-        self.assertIs(copper_common.TOOL_DEFS, copper_rules.TOOL_DEFS)
-        self.assertIs(copper_common.candidate_layer_names, copper_rules.candidate_layer_names)
-        self.assertIs(copper_common.clean_suffix, copper_rules.clean_suffix)
+        self.assertIs(copper_dfm.TOOL_DEFS, copper_rules.TOOL_DEFS)
+        self.assertIs(copper_dfm.candidate_layer_names, copper_rules.candidate_layer_names)
+        self.assertIs(copper_separate.clean_suffix, copper_rules.clean_suffix)
         self.assertIs(copper_separate.separation_suffix, copper_rules.separation_suffix)
         for module, names in (
             (copper_dfm, ("CHAMFER_RADIUS_MAX", "FILL_GAP_SIZE_MAX", "TEARDROP_HOLE_SPACING_MAX",

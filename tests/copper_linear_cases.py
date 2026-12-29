@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import List
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_dfm import run_dfm_action
-from xytd_cam.modules.copper_separate import run_separate_action
+from xytd_cam.modules.copper.dfm import run_dfm_action
+from xytd_cam.modules.copper.separate import run_separate_action
 from xytd_cam.contracts import CopperRequest, LayerMeta
 
 

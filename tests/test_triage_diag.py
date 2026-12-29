@@ -157,7 +157,7 @@ class TriageCliTests(unittest.TestCase):
     def test_keyword_locates_sources_and_specs_without_tool_id(self):
         files = {"故障摘要.txt": export_files("line_check 计算失败")["故障摘要.txt"]}
         report = self.invoke(self.folder(files), default_root=True)
-        self.assertIn("src/xytd_cam/modules/line_check.py", report["candidate_sources"])
+        self.assertIn("src/xytd_cam/modules/line_check/service.py", report["candidate_sources"])
         self.assertIn("specs/line_check.md", report["candidate_specs"])
 
     def test_display_name_in_error_follows_shared_service_mapping(self):
@@ -166,7 +166,7 @@ class TriageCliTests(unittest.TestCase):
         }), default_root=True)
         self.assertEqual(report["tool_id"], "analyze_width_spacing")
         self.assertEqual(report["error_summary"], "计算异常")
-        self.assertIn("src/xytd_cam/modules/line_check.py", report["candidate_sources"])
+        self.assertIn("src/xytd_cam/modules/line_check/service.py", report["candidate_sources"])
         self.assertIn("specs/line_check.md", report["candidate_specs"])
 
     def test_broken_snapshot_does_not_hide_usable_evidence(self):

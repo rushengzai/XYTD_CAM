@@ -5,7 +5,7 @@ import unittest
 
 from tests.fakes import isolate_step_naming
 from tests.origin_operation_fake import OperationsFake
-from xytd_cam.modules.origin_operations import OriginOperationsService
+from xytd_cam.modules.origin.operations import OriginOperationsService
 from xytd_cam.contracts import LayerMeta, OriginRequest
 
 

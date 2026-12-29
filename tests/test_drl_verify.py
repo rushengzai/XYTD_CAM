@@ -56,7 +56,8 @@ class DrillVerificationTests(unittest.TestCase):
     def test_protocol_enum_contract(self):
         from xytd_cam.modules.drl import basics as drl_types
         from xytd_cam.modules.drl import verify as drl_verify
-        from xytd_cam.modules import delete_dup_hole, drill_table
+        from xytd_cam.modules import delete_dup_hole
+        import xytd_cam.modules.drill.table as drill_table
 
         self.assertEqual(drl_verify._ALLOWED_NC_SHAPES, drl_types.NC_REPORT_SHAPES)
         self.assertEqual(drl_verify._ALLOWED_NC_TYPES, drl_types.NC_REPORT_TYPES)

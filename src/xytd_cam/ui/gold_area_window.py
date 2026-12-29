@@ -18,7 +18,6 @@ from PyQt5.QtWidgets import (
 )
 
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config, primary_step_name
-from xytd_cam.modules.gold_area_format import format_area_pair
 
 from .base_dialog import BaseToolDialog, CopyButton, StatusBanner, make_help_badge, repolish
 from xytd_cam.contracts import (
@@ -386,6 +385,8 @@ class GoldAreaWindow(BaseToolDialog):
         self.reload_step_context(None, "正在刷新上下文…", self._on_context_loaded)
 
     def _on_compute(self) -> None:
+        from xytd_cam.modules.gold_area import format_area_pair
+
         if self._busy:
             return
         if not self._can_compute():
@@ -397,6 +398,8 @@ class GoldAreaWindow(BaseToolDialog):
         request = GoldAreaRequest(job=self._context.job, step=step)
 
         def _on_ok(result: GoldAreaResult) -> None:
+            from xytd_cam.modules.gold_area import format_area_pair
+
             self._set_busy(False, "")
             if not result.ok:
                 self._reset_display("未取得结果")

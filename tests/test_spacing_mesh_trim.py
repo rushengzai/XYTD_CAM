@@ -4,7 +4,7 @@ import unittest
 
 from shapely.geometry import Point, Polygon, box
 
-from xytd_cam.modules.spacing_edges import _Index, _edges, _networks, _same_at
+from xytd_cam.modules.line_check.spacing_edges import _Index, _edges, _networks, _same_at
 
 if __package__:
     from .spacing_fixtures import board, scan

@@ -97,6 +97,8 @@ def _rows(readme, tools):
 def _affected(path, tools, rows):
     """按服务、窗口及同名测试定位工具。共用底层能力按可能受影响的范围列举。"""
     stem = re.sub(r"^(?:test_|app_)", "", Path(path).stem).lstrip("_")
+    if path.startswith("src/xytd_cam/modules/") and Path(path).parent.name in ("origin", "line_check", "drill", "copper"):
+        stem = f"{Path(path).parent.name}_{stem}"
     ids = {key for key in tools if stem == key or stem.startswith(key + "_")}
     docs = set()
     if path.startswith("src/xytd_cam/ui/"):
@@ -116,7 +118,7 @@ def _affected(path, tools, rows):
     elif stem.startswith("origin_"):
         # 原稿各入口在 README 中直接链接实现。公用窗口及复核代码跨两组服务。
         source = stem if stem in ("origin_geometry", "origin_operations") else "origin_"
-        ids.update(key for key, row in rows.items() if f"/modules/{source}" in row)
+        ids.update(key for key, row in rows.items() if f"/modules/{source.replace('_', '/')}" in row or f"/modules/{source}" in row)
     elif stem.startswith(("installer", "recorder", "build_installer", "bind_dev_hotkey")):
         docs.update((RUNBOOK, MAP, CHECKLIST))
     elif stem.startswith(("check_release", "sync_docs", "doc_impact", "doc_links")):
@@ -136,7 +138,7 @@ def _review_hint(key, row):
         return "导出前提、临时层、分拣及失败交付边界"
     if key in ("line_check", "analyze_width_spacing"):
         return "测量口径、阈值、定位与样本范围"
-    if "/modules/origin_" in row:
+    if "/modules/origin/" in row or "/modules/origin_" in row:
         return "原稿选区、操作顺序与复核条件"
     return "入口、前置条件、异常处理与验证范围"
 

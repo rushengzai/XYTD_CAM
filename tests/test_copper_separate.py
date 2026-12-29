@@ -6,7 +6,7 @@ import unittest
 from typing import List
 
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_separate import (
+from xytd_cam.modules.copper.separate import (
     FILL_TO_OUTLINE_CHECKLIST,
     build_fill_to_outline_params,
     run_separate_action,

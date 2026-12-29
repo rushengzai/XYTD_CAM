@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from unittest.mock import patch
-from xytd_cam.modules import line_check as lc
-from xytd_cam.modules.line_check import CHECKLIST, ERF
+import xytd_cam.modules.line_check.service as lc
+from xytd_cam.modules.line_check.service import CHECKLIST, ERF
 from xytd_cam.contracts import LayerMeta, LineCheckLocateRequest, LineCheckRequest
 
 if __package__:

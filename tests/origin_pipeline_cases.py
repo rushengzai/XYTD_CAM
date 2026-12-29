@@ -1,8 +1,8 @@
 """Origin pipeline cases."""
 
 from dataclasses import replace
-from xytd_cam.modules.origin_contours import bounds, read_edges
-from xytd_cam.modules.origin_geometry import OriginGeometryService
+from xytd_cam.modules.origin.geometry import bounds, read_edges
+from xytd_cam.modules.origin.geometry import OriginGeometryService
 from xytd_cam.contracts import OriginRequest
 
 if __package__:
@@ -238,7 +238,7 @@ class _OriginPipelineCases:
     def test_bad_surface_stops_before_backups_and_identifies_layer(self):
         self.client = SurfaceClient("truncated")
         service, req = self.prepare("zero_point")
-        with self.assertLogs("xytd_cam.modules.origin_geometry", "ERROR") as logs:
+        with self.assertLogs("xytd_cam.modules.origin.geometry", "ERROR") as logs:
             result = service.run(req)
         self.assertFalse(result.ok)
         self.assertIn("1.gbs", result.message)
@@ -313,7 +313,7 @@ class _OriginPipelineCases:
             return answer
 
         self.client.checked_com = shifted
-        with self.assertLogs("xytd_cam.modules.origin_translation", "ERROR") as logs:
+        with self.assertLogs("xytd_cam.modules.origin.translation", "ERROR") as logs:
             result = service.run(req)
         self.assertFalse(result.ok)
         self.assertIn("已复核恢复", result.message)

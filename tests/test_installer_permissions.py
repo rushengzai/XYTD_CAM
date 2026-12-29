@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.temp_paths import temp_dir
-from xytd_cam.modules import installer, installer_permissions as permissions
+from xytd_cam.modules import installer
+import xytd_cam.modules.installer as permissions
 
 if __package__:
     from . import test_installer as fixtures

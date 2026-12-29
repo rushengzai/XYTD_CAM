@@ -3,9 +3,9 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.origin_contours import bounds, distinct, outer_profile, read_edges
-from xytd_cam.modules.origin_geometry import OriginGeometryService, _matches_frame
-from xytd_cam.modules.origin_translation import LayerSnapshot, revision, verify_translation
+from xytd_cam.modules.origin.geometry import bounds, distinct, outer_profile, read_edges
+from xytd_cam.modules.origin.geometry import OriginGeometryService, _matches_frame
+from xytd_cam.modules.origin.translation import LayerSnapshot, revision, verify_translation
 from xytd_cam.contracts import LayerMeta, OriginRequest
 
 if __package__:
@@ -168,7 +168,7 @@ class MoveVerification(unittest.TestCase):
     def test_tolerance_and_duplicate_pads_across_cells(self):
         pads = ("P 0 0 r100 P 0",) * 2 + ("P 2 2 r100 P 0",)
         moved = ("P 3 -1 r100 P 0", "P 0.9999 -3.0001 r100 P 0", "P 1.00005 -3 r100 P 0")
-        with self.assertLogs("xytd_cam.modules.origin_translation", "INFO") as logs:
+        with self.assertLogs("xytd_cam.modules.origin.translation", "INFO") as logs:
             _verify_move("1.gpt", pads, moved, 1, -3)
         self.assertIn("最大偏差=0.000100000", logs.output[0])
         with self.assertRaisesRegex(RuntimeError, "一一匹配"):

@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.modules import line_check as lc
+import xytd_cam.modules.line_check.service as lc
 from xytd_cam.core.rpc_codec import decode_value, encode_value
-from xytd_cam.modules.line_geometry import build_layer
-from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_check import LineCheckService, build_params, line_layers, symbol_size_mil
+from xytd_cam.modules.line_check.geometry import build_layer
+from xytd_cam.modules.line_check.spacing import analyze_spacing
+from xytd_cam.modules.line_check.service import LineCheckService, build_params, line_layers, symbol_size_mil
 from xytd_cam.contracts import (
     LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 from tests.temp_paths import temp_dir

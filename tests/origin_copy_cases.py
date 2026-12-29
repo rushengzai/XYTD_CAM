@@ -193,7 +193,7 @@ class _OriginCopyCases:
                 self.client = OperationsFake()
                 self.client.profiles.update(orig=source, edit=changed)
                 service, request = self.tool("copy_edit", target="edit")
-                with self.assertLogs("xytd_cam.modules.origin_operations", level="ERROR") as logs:
+                with self.assertLogs("xytd_cam.modules.origin.operations", level="ERROR") as logs:
                     result = service.run(replace(request, token=service.preview(request).token))
                 self.assertFalse(result.ok)
                 self.assertIn("首个新增", logs.output[0])

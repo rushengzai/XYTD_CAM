@@ -178,7 +178,7 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         occupied = "xytd_cestg_01010101"
         client.layers[occupied.upper()] = []
         with patch.object(client, "list_layers", wraps=client.list_layers) as matrix, \
-                patch("xytd_cam.modules.origin_common.os.urandom",
+                patch("xytd_cam.modules.origin.common.os.urandom",
                       side_effect=[bytes([v]) * 4 for v in (1, 1, 2, 1, 1, 3, 2, 1)]):
             first = service._allocate_temp_layers("job1")
             self.assertEqual(first, ("xytd_cesrc_01010101", "xytd_cestg_02020202", "xytd_ceorg_01010101"))
@@ -201,7 +201,7 @@ class CharEditServiceSafetyTests(unittest.TestCase):
         name = "xytd_ceorg_01010101"
         client = _SimGenesisClient(layers=("gto", name))
         before = copy.deepcopy(client.layers)
-        with patch("xytd_cam.modules.origin_common.os.urandom", return_value=b"\x01" * 4):
+        with patch("xytd_cam.modules.origin.common.os.urandom", return_value=b"\x01" * 4):
             result = CharEditService(client).run(CharEditRequest("job1", "edit", "gto"))
         self.assertFalse(result.ok)
         self.assertIn("临时层名称", result.message)

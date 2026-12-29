@@ -9,8 +9,17 @@ from PyQt5.QtCore import QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, py
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QWidget
 
-from xytd_cam.modules.drill_clearance import compensated_size, needs_compensation
-from xytd_cam.modules.drill_tool_rules import format_mm
+
+
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name in ("compensated_size", "needs_compensation"):
+        from xytd_cam.modules.drill import resize
+        return getattr(resize, name)
+    if name in ("format_mm",):
+        from xytd_cam.modules.drill import table
+        return getattr(table, name)
+    raise AttributeError(name)
 
 
 def parse_target_um(raw: str) -> Tuple[Optional[int], str]:
@@ -207,6 +216,9 @@ class _ResizePreviewRow(QFrame):
     def __init__(self, layer: str, tool: SlotTool, checked: bool, on_toggle, parent: Optional[QWidget] = None,
                  *, editable: bool = False, target_um: Optional[int] = None, raw_text: Optional[str] = None,
                  on_target=None, read_only: bool = False, col_widths: Tuple[int, int] = (34, 46)) -> None:
+        from xytd_cam.modules.drill.resize import compensated_size, needs_compensation
+        from xytd_cam.modules.drill.table import format_mm
+
         super().__init__(parent)
         self.layer = layer
         self.tool = tool
@@ -310,6 +322,8 @@ class _ResizePreviewRow(QFrame):
 
     def set_target(self, target_um: float) -> None:
         """外部回写格式化后的目标孔径（µm），不触发提交回调。"""
+        from xytd_cam.modules.drill.table import format_mm
+
         if self.target_edit is None:
             return
         self._target_um = target_um
@@ -426,6 +440,8 @@ class _DrillResizeInteractionMixin:
         self._recalculate()
 
     def _commit_pending_targets(self) -> None:
+        from xytd_cam.modules.drill.table import format_mm
+
         for row in self._preview_rows:
             if row.target_edit is None:
                 continue
@@ -435,6 +451,8 @@ class _DrillResizeInteractionMixin:
                 self._on_target_changed(row.layer, row.tool.number, text)
 
     def _projected_size(self, layer: str, number: int, current_um: float) -> float:
+        from xytd_cam.modules.drill.resize import compensated_size
+
         target = self._custom_targets.get((layer, number))
         return target if target is not None else compensated_size(current_um)
 

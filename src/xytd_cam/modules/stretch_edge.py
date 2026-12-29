@@ -3,24 +3,278 @@
 from __future__ import annotations
 
 import logging
+import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 
-from .origin_common import require_active
-from .origin_profile_temp import profile_route
-from .profile_path import find_profile_path as _find_profile_path
-from .stretch_plan import (
-    _arc_segments, BoxEdge, _clip_range, ClosedBox, extract_closed_boxes, parse_odb_profile,
-    parse_reference_features, parse_selected_lines, plan_stretch_boxes, _prof_limits_segments,
-    RefSegment, _validate_request,
+from .align_frame_geometry import (
+    RefSegment, _arc_segments, _near, _prof_limits_segments, parse_odb_profile, parse_reference_features,
 )
-
+from .origin.common import find_profile_path as _find_profile_path, profile_route, require_active
 
 logger = logging.getLogger(__name__)
+
+
+_TOL = 0.005
+_SELECT_LINE_RE = re.compile(r"^\s*(?:#\d+\s+)?#L\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(\S+))?")
+_NON_LINE_RE = re.compile(r"^\s*(?:#\d+\s+)?#(?:P|A|S|T|C|R|F|V)\b")
+
+
+@dataclass(frozen=True)
+class SelectedLine:
+    xs: float
+    ys: float
+    xe: float
+    ye: float
+    symbol: str
+    polarity: str
+
+
+@dataclass(frozen=True)
+class BoxEdge(SelectedLine):
+    side: str
+    nx: float
+    ny: float
+
+
+@dataclass(frozen=True)
+class ClosedBox:
+    edges: Tuple[BoxEdge, ...]
+    vertices: Tuple[Tuple[float, float], ...]
+    xmin: float
+    ymin: float
+    xmax: float
+    ymax: float
+
+
+@dataclass(frozen=True)
+class StretchPlan:
+    modified_boxes: int
+    unchanged_boxes: int
+    moved_edges: int
+    output_boxes: Tuple[Tuple[BoxEdge, ...], ...]
+
+
+def parse_selected_lines(text: str) -> Tuple[SelectedLine, ...]:
+    result: List[SelectedLine] = []
+    for raw in text.splitlines():
+        if _NON_LINE_RE.match(raw):
+            raise ValueError("选区包含非线段图元，请仅框选闭合线段框。")
+        match = _SELECT_LINE_RE.match(raw)
+        if not match:
+            continue
+        try:
+            xs, ys, xe, ye = (float(match.group(i)) for i in (1, 2, 3, 4))
+        except (TypeError, ValueError):
+            continue
+        symbol = match.group(5) or ""
+        polarity = "positive" if (match.group(6) or "P").upper() == "P" else "negative"
+        result.append(SelectedLine(xs, ys, xe, ye, symbol, polarity))
+    return tuple(result)
+
+
+def _snap(grid, point, tol, order):
+    # 邻格候选可能有多个，沿用原先最早录入的顶点。
+    if tol <= 0:
+        return point
+    x, y = (math.floor(v / tol) for v in point)
+    nearby = (item for i in range(x - 1, x + 2) for j in range(y - 1, y + 2)
+              for item in grid.get((i, j), ()) if _near(item[1], point, tol))
+    match = min(nearby, default=None)
+    if match:
+        return match[1]
+    bucket = grid.setdefault((x, y), [])
+    bucket.append((order, point))
+    return point
+
+
+def _signed_area(vertices: Sequence[Tuple[float, float]]) -> float:
+    area = 0.0
+    for i in range(len(vertices)):
+        x1, y1 = vertices[i]
+        x2, y2 = vertices[(i + 1) % len(vertices)]
+        area += x1 * y2 - x2 * y1
+    return area / 2.0
+
+
+def _side_of_edge(nx: float, ny: float) -> str:
+    if abs(nx) >= abs(ny):
+        return "right" if nx > 0 else "left"
+    return "top" if ny > 0 else "bottom"
+
+
+def _edge(a, b, source):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    nx, ny = (dy / length, -dx / length) if length > 1e-12 else (source.nx, source.ny)
+    return BoxEdge(*a, *b, source.symbol, source.polarity, _side_of_edge(nx, ny), nx, ny)
+
+
+def extract_closed_boxes(lines: Sequence[SelectedLine], tol: float = _TOL) -> Tuple[ClosedBox, ...]:
+    grid, neighbors = {}, {}
+    invalid = "选区包含未闭合或交叉线段，请仅框选独立闭合线框。"
+    for i, line in enumerate(lines):
+        start, end = (line.xs, line.ys), (line.xe, line.ye)
+        if not all(map(math.isfinite, (*start, *end))):
+            raise ValueError(invalid)
+        a = _snap(grid, start, tol, i * 2)
+        b = _snap(grid, end, tol, i * 2 + 1)
+        if a == b or _near(start, end, 0.001):
+            raise ValueError("选区包含零长度退化线段，请重新框选。")
+        neighbors.setdefault(a, {})[b] = line
+        neighbors.setdefault(b, {})[a] = line
+    if any(len(adj) != 2 for adj in neighbors.values()) or len(neighbors) != len(lines):
+        raise ValueError(invalid)
+
+    boxes, visited = [], set()
+    for start in neighbors:
+        if start in visited:
+            continue
+        ring = []
+        prev, current = None, start
+        while current not in visited:
+            visited.add(current)
+            ring.append(current)
+            prev, current = current, next(p for p in neighbors[current] if p != prev)
+        if _signed_area(ring) < 0:
+            ring.reverse()
+        edges = tuple(_edge(a, b, neighbors[a][b]) for a, b in zip(ring, ring[1:] + ring[:1]))
+        xs, ys = zip(*ring)
+        boxes.append(ClosedBox(edges, tuple(ring), min(xs), min(ys), max(xs), max(ys)))
+    return tuple(boxes)
+
+
+def _validate_request(request: StretchEdgeRequest) -> None:
+    if request.mode not in ("auto_near", "manual_edges"):
+        raise ValueError("mode 必须为 auto_near 或 manual_edges。")
+    if request.ref_type not in ("profile", "layer", "none"):
+        raise ValueError("ref_type 必须为 profile、layer 或 none。")
+    if request.mode == "auto_near" and request.ref_type == "none":
+        raise ValueError("自动贴边模式必须有基准，不能选无基准。")
+    if request.direction not in ("out", "in"):
+        raise ValueError("direction 必须为 out 或 in。")
+    if not math.isfinite(request.offset_mm) or request.offset_mm < 0.0:
+        raise ValueError("offset_mm 必须为有限非负数。")
+    if request.ref_type == "none" and request.offset_mm <= 0.0:
+        raise ValueError("无基准模式下 offset_mm 必须大于 0。")
+    if request.mode == "auto_near" and request.near_threshold_mm <= 0.0:
+        raise ValueError("自动贴边模式 near_threshold_mm 必须大于 0。")
+    if request.mode == "manual_edges":
+        if not request.edges:
+            raise ValueError("手动指定边模式必须至少勾选一条边。")
+        for edge in request.edges:
+            if edge not in ("top", "bottom", "left", "right"):
+                raise ValueError("手动指定边包含非法边：" + edge)
+
+
+def _clip_range(seg: RefSegment, axis: str, lo: float, hi: float) -> Optional[Tuple[float, float]]:
+    """返回段与 [lo, hi] 条带交集的 min/max 坐标（axis='x' 或 'y'）。"""
+    if axis == "x":
+        a, b, start, end = seg.ys, seg.ye, seg.xs, seg.xe
+    else:
+        a, b, start, end = seg.xs, seg.xe, seg.ys, seg.ye
+    if max(a, b) < lo or min(a, b) > hi:
+        return None
+    values = [value for u, value in ((a, start), (b, end)) if lo <= u <= hi]
+    if abs(b - a) > 1e-6:
+        for bound in (lo, hi):
+            t = (bound - a) / (b - a)
+            if 0 <= t <= 1:
+                values.append(start + t * (end - start))
+    elif abs(end - start) > 0.005:
+        return None
+    return (min(values), max(values)) if values else None
+
+
+_SIDES = {"left": ("x", -1), "right": ("x", 1), "bottom": ("y", -1), "top": ("y", 1)}
+
+
+def _edge_pos(box: ClosedBox, side: str) -> float:
+    axis, sign = _SIDES[side]
+    return getattr(box, axis + ("max" if sign > 0 else "min"))
+
+
+def _reference_ranges(box, segments, axis):
+    # 一次裁剪同时提供同轴两侧的参考边。
+    lo, hi = (box.ymin, box.ymax) if axis == "x" else (box.xmin, box.xmax)
+    return [(bounds[0] - seg.radius, bounds[1] + seg.radius) for seg in segments
+            if (bounds := _clip_range(seg, axis, lo - 0.001, hi + 0.001)) is not None]
+
+
+def plan_stretch_boxes(boxes: Sequence[ClosedBox], ref_segments: Sequence[RefSegment], request: StretchEdgeRequest) -> StretchPlan:
+    _validate_request(request)
+    moved_edges = 0
+    modified_boxes = 0
+    output: List[Tuple[BoxEdge, ...]] = []
+
+    offset = request.offset_mm if request.direction == "out" else -request.offset_mm
+    for box in boxes:
+        ranges = {}
+        vertices = [list(v) for v in box.vertices]
+        n = len(vertices)
+        box_moved = False
+        for side in ("left", "right", "top", "bottom"):
+            if request.mode == "manual_edges" and side not in request.edges:
+                continue
+            axis, sign = _SIDES[side]
+            opposite = getattr(box, axis + ("min" if sign > 0 else "max"))
+            edge_pos = _edge_pos(box, side)
+            ref_edge = edge_pos
+            if request.ref_type != "none":
+                if axis not in ranges:
+                    ranges[axis] = _reference_ranges(box, ref_segments, axis)
+                column = int(sign > 0)
+                candidates = [pair[column] for pair in ranges[axis]
+                              if sign * pair[column] > sign * opposite + _TOL]
+                if not candidates:
+                    continue
+                d_min = min(abs(v - edge_pos) for v in candidates)
+                if request.mode == "auto_near":
+                    if d_min > request.near_threshold_mm:
+                        continue
+                    if any(_blocks(box, other, side, d_min) for other in boxes if other is not box):
+                        continue
+                cluster = [v for v in candidates if abs(v - edge_pos) <= d_min + 0.25]
+                ref_edge = min(cluster) if side in ("left", "bottom") else max(cluster)
+            delta = ref_edge + sign * offset - edge_pos
+            if abs(delta) <= 0.0005:
+                continue
+            coord = 0 if axis == "x" else 1
+            for i, edge in enumerate(box.edges):
+                if edge.side != side:
+                    continue
+                # 同侧的相邻分段共享顶点，按原始坐标平移，避免把同一位移累加两次。
+                for index in (i, (i + 1) % n):
+                    vertices[index][coord] = box.vertices[index][coord] + delta
+                moved_edges += 1
+                box_moved = True
+
+        new_edges = tuple(_edge(vertices[i], vertices[(i + 1) % n], edge)
+                          for i, edge in enumerate(box.edges))
+        if box_moved:
+            xs, ys = zip(*vertices)
+            if _signed_area(vertices) <= 0 or max(xs) - min(xs) <= 0.01 or max(ys) - min(ys) <= 0.01:
+                raise ValueError("内缩距离过大导致闭合框反转或塌缩，已中止操作。")
+            modified_boxes += 1
+        output.append(new_edges)
+
+    return StretchPlan(modified_boxes, len(boxes) - modified_boxes, moved_edges, tuple(output))
+
+
+def _blocks(box: ClosedBox, other: ClosedBox, side: str, min_ref_dist: float) -> bool:
+    axis, sign = _SIDES[side]
+    facing = getattr(other, axis + ("min" if sign > 0 else "max"))
+    edge = _edge_pos(box, side)
+    if axis == "x":
+        overlap = min(box.ymax, other.ymax) - max(box.ymin, other.ymin)
+    else:
+        overlap = min(box.xmax, other.xmax) - max(box.xmin, other.xmin)
+    return overlap > 0.005 and sign * facing >= sign * edge - 0.005 and sign * (facing - edge) < min_ref_dist
 
 
 @dataclass

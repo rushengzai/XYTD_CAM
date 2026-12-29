@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.modules import drill_analysis as da
-from xytd_cam.modules.drill_analysis import (
+import xytd_cam.modules.drill.analysis as da
+from xytd_cam.modules.drill.analysis import (
     BRD_DRILL_PARAMS, DRILL_CATEGORIES, MAX_MEASUREMENTS_PER_CATEGORY, DrillAnalysisService,
     format_mm, parse_spacing_snapshot,
 )

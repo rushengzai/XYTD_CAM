@@ -16,8 +16,6 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements, format_endhole_coordinate
-
 from .base_dialog import BaseToolDialog, repolish
 from xytd_cam.contracts import (
     EndholeContext,
@@ -40,6 +38,14 @@ __all__ = [
     "EndholeWindow",
     "compute_endhole_placements",
 ]
+
+
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name == "compute_endhole_placements":
+        from xytd_cam.modules.endhole import calculate_placements
+        return calculate_placements
+    raise AttributeError(name)
 
 
 class EndholeWindow(_EndholeLayout, BaseToolDialog):
@@ -265,6 +271,8 @@ class EndholeWindow(_EndholeLayout, BaseToolDialog):
         self.run_async(lambda: self._service.load_tools(job, step, layer), on_success=_on_ok, on_error=_on_err)
 
     def _refresh_preview_list(self) -> None:
+        from xytd_cam.modules.endhole import calculate_placements as compute_endhole_placements, format_endhole_coordinate
+
         layer = self._current_layer()
         start_x = float(self.x_spin.value())
         start_y = float(self.y_spin.value())

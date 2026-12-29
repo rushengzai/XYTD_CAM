@@ -6,8 +6,8 @@ import copy
 import unittest
 
 from tests.copper_fakes import CopperGenesisFake
-from xytd_cam.modules.copper_common import MODE_PARTIAL, MODE_WHOLE
-from xytd_cam.modules.copper_mesh import (
+from xytd_cam.modules.copper.common import MODE_PARTIAL, MODE_WHOLE
+from xytd_cam.modules.copper.mesh_smooth import (
     FILL_GRID,
     GRID_SPACING_MAX,
     GRID_WIDTH_MAX,

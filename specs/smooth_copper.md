@@ -1,6 +1,6 @@
 # 铜皮平滑（铜皮工具 · `smooth_copper`）
 
-> 版本见 [tokens.py](../src/xytd_cam/ui/tokens.py) 与[工具清单](../README.md#工具清单) · 实现：[copper_smooth.py](../src/xytd_cam/modules/copper_smooth.py) · 规则与写回核验：[copper_rules.py](../src/xytd_cam/modules/copper_rules.py) / [copper_common.py](../src/xytd_cam/modules/copper_common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper_writeback.py) · 契约：[contracts/](../src/xytd_cam/contracts/) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) · 单测：[test_copper_smooth.py](../tests/test_copper_smooth.py)
+> 版本见 [tokens.py](../src/xytd_cam/ui/tokens.py) 与[工具清单](../README.md#工具清单) · 实现：[copper_smooth.py](../src/xytd_cam/modules/copper/mesh_smooth.py) · 规则与写回核验：[copper_rules.py](../src/xytd_cam/modules/copper/common.py) / [copper_common.py](../src/xytd_cam/modules/copper/common.py) / [copper_writeback.py](../src/xytd_cam/modules/copper/common.py) · 契约：[contracts/](../src/xytd_cam/contracts/) · 窗体：[copper_script_window.py](../src/xytd_cam/ui/copper_script_window.py) / [copper_script_layout.py](../src/xytd_cam/ui/copper_script_layout.py) · 单测：[test_copper_smooth.py](../tests/test_copper_smooth.py)
 
 ## 1. 目标与适用范围
 

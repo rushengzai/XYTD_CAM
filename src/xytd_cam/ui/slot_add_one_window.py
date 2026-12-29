@@ -11,9 +11,6 @@ from typing import Any, Dict, Optional, Set, Tuple
 from PyQt5.QtCore import QEvent
 from PyQt5.QtWidgets import QApplication, QWidget
 
-from xytd_cam.modules.drill_tool_rules import verify_slot_table
-from xytd_cam.modules.slot_add_one_plan import plan_increment
-
 from .base_dialog import BaseToolDialog, repolish
 from xytd_cam.contracts import (
     SlotAddOneContext,
@@ -36,6 +33,14 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+def __getattr__(name: str):
+    """按需保留窗口原有的规则导出，解析工厂时不加载服务。"""
+    if name == "plan_increment":
+        from xytd_cam.modules.slot_add_one import plan_increment
+        return plan_increment
+    raise AttributeError(name)
+
 
 class SlotAddOneWindow(_SlotAddOneLayout, BaseToolDialog):
     """槽刀 +2μm 对话框：勾层 → 预览 → 写入。"""
@@ -326,6 +331,8 @@ class SlotAddOneWindow(_SlotAddOneLayout, BaseToolDialog):
             self._render_preview(self._preview_layer, self._preview_tools, unread=self._preview_unread)
 
     def _on_apply(self) -> None:
+        from xytd_cam.modules.drill.table import verify_slot_table
+
         if not self._can_apply():
             return
         layers = self._selected_layers()
@@ -346,6 +353,8 @@ class SlotAddOneWindow(_SlotAddOneLayout, BaseToolDialog):
         self._set_busy(True, f"正在改写 {len(layers)} 层的槽孔刀径…")
 
         def _apply_and_read_back():
+            from xytd_cam.modules.drill.table import verify_slot_table
+
             result = self._service.apply(request, preview=preview)
             if not result.ok:
                 return result, None

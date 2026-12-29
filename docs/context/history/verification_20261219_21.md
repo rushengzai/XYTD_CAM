@@ -34,8 +34,8 @@
 
 2026-12-21，在 `f736135` 及前两批未提交改动上并行整改。Python 3.8 x64 全量 1,656 项测试、默认发布检查 9 项通过。源码中 6 组 25 个工具均启用，24 个有窗口，选择 PAD 直接执行。未改变启用状态。
 
-- 01–04、06、09 的[原稿几何](../../../src/xytd_cam/modules/origin_geometry.py)与[共享快照](../../../src/xytd_cam/modules/origin_translation.py)已复现英寸定位偏差、整圆误判为极短弧、正负片换序、同窗 Profile 未重检和面摘要未变但轮廓变化。现核实毫米单位，单步重新检查。同极性连续图元可等价换序，跨极性不能换序。缺少轮廓时仅在能独立展开并核对单一面时继续。见[几何回归](../../../tests/test_origin_geometry.py)及[窗口回归](../../../tests/test_origin_ui.py)。
-- 05、06、08、09 的[焊盘与图层操作](../../../src/xytd_cam/modules/origin_operations.py)已修复恢复影响层覆盖首错、错序备份误恢复、凭面摘要删层及单片复制错序仍通过的问题。恢复不明保留备份，拷贝异常可能已创建目标，批量删层可能部分完成。先查现场，见[服务回归](../../../tests/test_origin_operations.py)。
+- 01–04、06、09 的[原稿几何](../../../src/xytd_cam/modules/origin/geometry.py)与[共享快照](../../../src/xytd_cam/modules/origin/translation.py)已复现英寸定位偏差、整圆误判为极短弧、正负片换序、同窗 Profile 未重检和面摘要未变但轮廓变化。现核实毫米单位，单步重新检查。同极性连续图元可等价换序，跨极性不能换序。缺少轮廓时仅在能独立展开并核对单一面时继续。见[几何回归](../../../tests/test_origin_geometry.py)及[窗口回归](../../../tests/test_origin_ui.py)。
+- 05、06、08、09 的[焊盘与图层操作](../../../src/xytd_cam/modules/origin/operations.py)已修复恢复影响层覆盖首错、错序备份误恢复、凭面摘要删层及单片复制错序仍通过的问题。恢复不明保留备份，拷贝异常可能已创建目标，批量删层可能部分完成。先查现场，见[服务回归](../../../tests/test_origin_operations.py)。
 - 22–24、S06 的 [TGZ](../../../specs/output_tgz.md)、[DXF](../../../specs/output_dxf.md)、[GBR](../../../specs/output_gerber.md) 均独立暂存，缺件、空件、错名、多件和[分拣撞名](../../../specs/export_sorter.md)阻止整批交付。DXF 拦截同名临时层并按 Step 确认复制。GBR 换料号重置，固定 1.0000 保持锁定。新增[离屏窗口测试](../../../tests/test_output_gerber_window.py)。
 - S02、S03 已修复[别名冲突与偏好覆盖](../MAP.md#配置与日志)。S09、S12 已复现并修复[跨目录卸载影响 F10](../RUNBOOK.md#安装与排障)及[开发解绑误删同名脚本](../RUNBOOK.md#开发调试)。S10 [需求采集器](../../../src/xytd_cam/modules/recorder.py)打包失败保留记录，可换目录重试，见[录制与打包测试](../../../tests/test_recorder.py)。
 - S01、S11 已检查工具入口和逐项版本。完整构建将输出[源码及产物记录](../RUNBOOK.md#构建与发布检查)。已补[实机清单](../../../specs/release_checklist.md)的安装版钻孔失败样本。尚未生成本批候选包，不能据此确定已装版本和入口。

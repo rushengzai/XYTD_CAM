@@ -15,9 +15,9 @@ TOOLS = {key: (key.upper(), "测试", "V1.0") for key in (
 )}
 LINKS = {
     "fengbian_2l": "specs/fengbian.md", "fengbian_4l": "specs/fengbian.md",
-    "prepare_origin": "src/xytd_cam/modules/origin_geometry.py",
-    "zero_point": "src/xytd_cam/modules/origin_geometry.py",
-    "select_pad": "src/xytd_cam/modules/origin_operations.py",
+    "prepare_origin": "src/xytd_cam/modules/origin/geometry.py",
+    "zero_point": "src/xytd_cam/modules/origin/geometry.py",
+    "select_pad": "src/xytd_cam/modules/origin/operations.py",
     "analyze_width_spacing": "specs/line_check.md",
 }
 README = "\n".join(
@@ -86,7 +86,7 @@ class DocImpactTests(unittest.TestCase):
 
     def test_source_rename_and_deletion_report_both_sides(self):
         result = self.report(staged="R100\0src/xytd_cam/modules/endhole.py\0src/new.py\0",
-                             unstaged="D\0src/xytd_cam/modules/line_spacing.py\0")
+                             unstaged="D\0src/xytd_cam/modules/line_check/spacing.py\0")
         for value in ("移至 src/new.py", "来自 src/xytd_cam/modules/endhole.py",
                       "specs/endhole.md", "未暂存删除", "specs/line_check.md"):
             self.assertIn(value, result)

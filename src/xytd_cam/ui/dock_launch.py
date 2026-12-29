@@ -30,7 +30,7 @@ def direct_launch_action(tool_id: str, context) -> FengbianRequest | OriginReque
             return OriginRequest(context.job, context.step, tool_id, layers=(context.work_layer,))
         return OriginResult(False, context.error_message or "请先指定工作层。")
     elif tool_id == "delete_plus_layers" and context.ready:
-        from xytd_cam.modules.origin_common import plus_layers
+        from xytd_cam.modules.origin.common import plus_layers
         if not plus_layers(context.layers):
             return OriginResult(True, "当前料号没有以三个加号结尾的图层。")
     return None
