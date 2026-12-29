@@ -100,7 +100,8 @@ class _PreviewLineCheckService:
             ("GTL", "GBL", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"),
         )
 
-    def run(self, request: LineCheckRequest) -> LineCheckResult:
+    @staticmethod
+    def _sample_findings(request: LineCheckRequest) -> tuple[LineFinding, ...]:
         def sample(kind, category, value, x, y, note="", layer="gtl"):
             half = float(value) / 2 if float(value) > 0 else 0.0
             cx, cy = float(x), float(y)
@@ -110,12 +111,10 @@ class _PreviewLineCheckService:
 
         limit = request.spacing_limit_mm
 
-        def spacing_kind(value: str, same: bool = False) -> str:
-            if limit is not None and float(value) < limit:
-                return "same_limit" if same else "limit"
-            return "same" if same else "spacing"
+        def spacing_kind(value: str) -> str:
+            return "limit" if limit is not None and float(value) < limit else "spacing"
 
-        findings = [
+        return (
             sample(spacing_kind("0.032"), "p2p", "0.032", "7.1182", "5.1040"),
             sample(spacing_kind("0.038"), "p2p", "0.038", "3.1025", "8.6610", layer="gbl"),
             sample(spacing_kind("0.045"), "c2c", "0.045", "7.5498", "16.3389"),
@@ -123,17 +122,17 @@ class _PreviewLineCheckService:
             sample(spacing_kind("0.062"), "p2c", "0.062", "2.1000", "3.6320"),
             sample(spacing_kind("0.085"), "p2p", "0.085", "7.6482", "3.1000"),
             sample(spacing_kind("0.130"), "c2l", "0.130", "3.2700", "2.1510"),
-            sample(spacing_kind("0.036", same=True), "l2l", "0.036", "1.1620", "4.6680"),
             sample("review", "p2c", "0.039999", "5.6215", "3.3700", "临界值需复核"),
             sample("short", "unknown", "0.000", "1.6081", "3.5172", "不同网络接触"),
-            sample("neck", "Surface", "0.056", "7.1250", "1.1080"),
-        ]
-        has_limit = any(item.kind == "limit" for item in findings)
-        states = ("制程异常", "待复核", "网络短路") if (has_limit or True) else ("待复核",)
+            sample("width", "Surface", "0.080", "7.1250", "1.1080"),
+        )
+
+    def run(self, request: LineCheckRequest) -> LineCheckResult:
+        states = ("制程异常", "待复核", "网络短路")
         return LineCheckResult(
             states=states, warning_level=line_check_level(states),
             notes=("未建立 Profile，按整层图形检查",),
-            findings=tuple(findings),
+            findings=self._sample_findings(request),
             ok=True,
             step=request.step,
             layers=tuple(request.layers),
@@ -204,7 +203,7 @@ class _PreviewLineCheckService:
                 size_mm="0.195100000",
                 span_mm="0.195100000",
             ),
-            spacing_limit_mm=limit,
+            spacing_limit_mm=request.spacing_limit_mm,
         )
 
     def locate(self, request: LineCheckLocateRequest) -> LineCheckLocateResult:

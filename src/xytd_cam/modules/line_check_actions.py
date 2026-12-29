@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Iterator, List, Optional, Tuple, TYPE_CHECKING
@@ -297,7 +298,6 @@ class _LineCheckActions:
             return LineCheckResult(False, step, message="请至少勾选一个要检查的线路层。")
         if any(re.search(r"[,;()=\s]", name) for name in layers):
             return LineCheckResult(False, step, message="图层名含检查表参数分隔符，无法安全检查。")
-        stamp = uuid4().hex
         try:
             if request.check_job and live_editor(client)[0].casefold() != job.casefold():
                 return LineCheckResult(False, step, message="当前料号已变化，请刷新后重新确认。")
@@ -333,22 +333,39 @@ class _LineCheckActions:
             logger.exception("读取线宽线距检查上下文失败")
             return LineCheckResult(False, step, layers=layers, message=f"线宽线距检查失败：{exc}")
 
-        execution = _ChecklistRun()
-        raw = threshold = ""
-        try:
-            raw, threshold = self._run_checklist(check, stamp, execution, check.spacing_limit_mm)
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("Genesis 检查表执行失败")
-            check.errors.append(f"Genesis 检查失败：{exc}")
-        finally:
-            stats["valid_snapshots"] = len(check.dfm) + len(check.annular) + len(check.pth2c)
-            with timed(stats, "cleanup"):
-                keep_results = bool(check.dfm or check.annular or check.pth2c)
-                check.errors.extend(self._cleanup(job, step, stamp, execution, keep_results=keep_results))
-        check.calculate(vias)
+        # DFM 独占快照列表和 client。replace 为 stats（init=False）创建独立字典。
+        native = replace(check, errors=[])
+        prior = len(check.errors)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            calculation = pool.submit(check.calculate, vias)
+            try:
+                raw, threshold = self._run_native(native, uuid4().hex)
+            finally:
+                try:
+                    calculation.result()
+                except Exception as exc:
+                    logger.exception("本地线宽线距计算失败")
+                    check.errors.append(f"本地线宽线距计算失败：{exc}")
+                stats.update(native.stats)
+                check.errors[prior:prior] = native.errors
+                check.annular_count_capped = native.annular_count_capped
         result = check.result(dict(SPACING_CATEGORY_KEYS + (ANNULAR_CATEGORY_KEY, PTH2C_CATEGORY_KEY)),
                               threshold, _clip(raw))
         return replace(result, ok=False) if not result.findings and not (check.boards.keys() & set(layers)) else result
+
+    def _run_native(self, check, stamp):
+        from .line_analysis import timed
+        execution = _ChecklistRun()
+        try:
+            return self._run_checklist(check, stamp, execution, check.spacing_limit_mm)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.exception("Genesis 检查表执行失败")
+            check.errors.append(f"Genesis 检查失败：{exc}")
+            return "", ""
+        finally:
+            count = check.stats["valid_snapshots"] = len(check.dfm) + len(check.annular) + len(check.pth2c)
+            with timed(check.stats, "cleanup"):
+                check.errors.extend(self._cleanup(check.job, check.step, stamp, execution, keep_results=bool(count)))
 
     def _read_results(self, check, stamp, catalog):
         check.stats.update(goto=0, next=0, snapshots=0)

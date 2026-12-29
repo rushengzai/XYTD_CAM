@@ -69,9 +69,9 @@ class LineAnalysisTests(unittest.TestCase):
         cases = (
             ((), False, ("检查通过",), "success"),
             ((), True, ("检查不完整",), "danger"),
-            (("same_limit",), False, ("检查通过",), "success"),
-            (("review", "same_limit"), False, ("待复核",), "warn"),
-            (("review", "same_limit"), True, ("待复核", "检查不完整"), "danger"),
+            (("width",), False, ("检查通过",), "success"),
+            (("review", "width"), False, ("待复核",), "warn"),
+            (("review", "width"), True, ("待复核", "检查不完整"), "danger"),
             (("short", "review"), False, ("制程异常", "网络短路", "待复核"), "danger"),
         )
         for kinds, empty, states, level in cases:
@@ -166,13 +166,13 @@ class LineAnalysisTests(unittest.TestCase):
                 run = inspection(pairs(.030), spacing_limit_mm=limit)
                 run.findings.extend([Finding("spacing", "p2p", "t", .030, 4, 5),
                                      Finding("spacing", "p2p", "t", .080, 6, 7),
-                                     Finding("same", "l2l", "t", .010, 8, 9)])
+                                     Finding("width", "l2l", "t", .010, 8, 9)])
                 report = result(run)
                 self.assertEqual(report.spacing_limit_mm, limit)
                 self.assertEqual(report.states, ("检查通过",) if limit is None else ("制程异常",))
                 self.assertEqual([f.kind for f in report.findings],
-                                 ["same", "spacing", "spacing", "spacing"] if limit is None else
-                                 ["same_limit", "limit", "limit", "spacing"])
+                                 ["width", "spacing", "spacing", "spacing"] if limit is None else
+                                 ["width", "limit", "limit", "spacing"])
                 self.assertEqual((report.min_spacing, report.min_spacing_count), ("0.030", 2))
                 self.assertEqual(report.spacing_place, report.findings[1].place)
                 self.assertIn("，最小线距 0.030 mm", report.message)
@@ -210,20 +210,20 @@ class LineAnalysisTests(unittest.TestCase):
                 self.assertEqual((report.min_width_count, report.no_trace_layers), (2, ()))
                 self.assertEqual((report.min_spacing, report.min_spacing_count), ("", 0))
                 self.assertEqual([(f.kind, f.place.size_mm) for f in report.findings],
-                                 [("same_limit", "0.039200000"), ("width", "0.050800000"),
+                                 [("width", "0.050800000"),
                                   ("width", "0.050800000")])
                 self.assertTrue(all(.18 < float(f.place.x) < 1.4 for f in report.findings))
 
-    def test_both_network_types_and_short(self):
+    def test_width_spacing_and_short(self):
         run = inspection(pairs(.1), spacing_limit_mm=.040)
-        run.findings.extend([Finding("same", "l2l", "t", .02, 4, 5),
+        run.findings.extend([Finding("spacing", "l2l", "t", .2, 4, 5),
                              Finding("width", "r0.1", "t", .00254, 6, 7)])
         report = result(run)
         self.assertEqual(report.states, ("检查通过",))
         self.assertEqual(report.warning_level, "success")
         self.assertEqual(report.min_spacing, "0.100")
         self.assertEqual(report.min_width, "0.003")
-        self.assertIn("same_limit", {f.kind for f in report.findings})
+        self.assertEqual([f.kind for f in report.findings], ["width", "spacing", "spacing"])
         report = result(inspection("#P 0 0 r10 P 0 ;.net_name=A\n#P .005 0 r10 P 0 ;.net_name=B"))
         self.assertIn("short", {f.kind for f in report.findings})
         self.assertTrue({"制程异常", "网络短路"}.issubset(report.states))
@@ -473,7 +473,7 @@ if errors or not any(f.kind == 'spacing' and abs(f.value - .0508) < 1e-9 for f i
                   LayerMeta("f01", "board", "drill", "none"))
         matrix = {"gROWname": ["gtl", "gbl", "f01"], "gROWpolarity": ["positive"] * 3}
         # 底层横条只有经竖向槽和圆孔两处金属化孔才能连通顶层两块铜。
-        for angle, plating, kind, count in ((90, "plated", "same", 2), (0, "plated", "spacing", 2),
+        for angle, plating, kind, count in ((90, "plated", None, 2), (0, "plated", "spacing", 2),
                                             (90, "non-plated", "spacing", 1), (90, "unknown", "review", 1)):
             with self.subTest(angle=angle, plating=plating):
                 client = Mock()
@@ -488,7 +488,7 @@ if errors or not any(f.kind == 'spacing' and abs(f.value - .0508) < 1e-9 for f i
                 report = result(run)
                 self.assertEqual(run.stats["via_count"], count)
                 self.assertEqual([(v.kind, v.place.layer, v.place.size_mm) for v in report.findings],
-                                 [(kind, "gtl", "0.101600000")])
+                                 [(kind, "gtl", "0.101600000")] if kind else [])
                 self.assertEqual(report.min_spacing, "0.102" if kind == "spacing" else "")
                 if kind == "review":
                     self.assertEqual(report.states, ("待复核", "检查不完整"))

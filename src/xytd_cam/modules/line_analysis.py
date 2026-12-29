@@ -1,7 +1,8 @@
 """线宽线距的双路测量、证据核对与分级。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import logging
@@ -20,7 +21,9 @@ from shapely.ops import linemerge, nearest_points
 from .drill_table import parse_tool_rows
 from .line_width import analyze_width
 from .line_spacing import analyze_spacing
-from .spacing_edges import _column, _drill_plan, _linked_layers, _reachable_copper, _selected_labels, _via_geometry
+from .spacing_edges import (
+    _column, _drill_plan, _linked_layers, _reachable_copper, _selected_labels, _round_gap, _same_at, _network_index, _via_geometry,
+)
 from .origin_profile_temp import read_profile_edges
 from ..ui.contracts import LineCheckPlace, LineCheckResult, LineFinding, line_check_level
 
@@ -47,6 +50,19 @@ def _vias(client, job, step, drill, matrix, stack, *, issues=None):
     return _via_geometry(raw, tools, drill, matrix, stack, issues=issues)
 
 
+def _read_vias(client, job, step, drills, matrix, stack):
+    vias, errors = [], []
+    for drill in drills:
+        issues = set()
+        try:
+            vias.extend(_vias(client, job, step, drill.name, matrix, stack, issues=issues))
+        except _ERRORS as exc:
+            issues.add(str(exc))
+        if issues:
+            errors.append(f"{drill.name} 跨层网络未确认（{'、'.join(sorted(issues))}）")
+    return vias, errors
+
+
 @dataclass
 class Inspection:
     job: str
@@ -70,6 +86,7 @@ class Inspection:
     stats: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _symbols: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _recheck_src: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _networks: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def layer_stats(self, name):
         return self.stats.setdefault("layers", {}).setdefault(name, {"selected": name in self.selected})
@@ -101,22 +118,25 @@ class Inspection:
         budget = max((layer.arc_tol for layer in outlines.values()), default=0.)
         return replace(board, arc_tol=budget) if budget > board.arc_tol else board
 
-    def read(self, client, matrix_layers):
-        job, step = self.job, self.step
+    def _read_profile(self, client):
         try:
-            info = client.do_info(f"-t step -e {job}/{step} -d PROF_LENGTH", units="mm")
+            info = client.do_info(f"-t step -e {self.job}/{self.step} -d PROF_LENGTH", units="mm")
             length = float(info["gPROF_LENGTH"])
             if not math.isfinite(length) or length < 0:
                 raise ValueError("Profile 长度无效")
             if length:
                 with client.metric_units(self.errors):
-                    edges = read_profile_edges(client, job, step)
+                    edges = read_profile_edges(client, self.job, self.step)
                 self.profile = profile_polygon(edges)
             else:
                 self.no_profile = True
                 self.notes.append("未建立 Profile，按整层图形检查")
         except _ERRORS as exc:
             self.errors.append(f"Profile 未确认，整层结果仅供参考（{exc}）")
+
+    def read(self, client, matrix_layers):
+        self._read_profile(client)
+        job, step = self.job, self.step
         try:
             matrix = client.do_info(f"-t matrix -e {job}/matrix -d ROW", units="mm")
         except _ERRORS as exc:
@@ -166,17 +186,11 @@ class Inspection:
 
         for name in (n for n in stack if n in candidates):
             load(name, defer=name not in selected_set)
-        vias, drill_failed = [], False
         with timed(self.stats, "vias"):
-            for m in drills:
-                issues = set()
-                try:
-                    vias.extend(_vias(client, job, step, m.name, matrix, stack, issues=issues))
-                except _ERRORS as exc:
-                    issues.add(str(exc))
-                if issues:
-                    drill_failed = self.network_uncertain = True
-                    self.errors.append(f"{m.name} 跨层网络未确认（{'、'.join(sorted(issues))}）")
+            vias, issues = _read_vias(client, job, step, drills, matrix, stack)
+        drill_failed = bool(issues)
+        self.errors.extend(issues)
+        self.network_uncertain |= drill_failed
         # 过孔可达层与选层使用同一精度。单孔末端仅在可能带网络名时参与核对。
         reachable, via_hits = _reachable_copper(selected_set, vias)
         for name in tuple(pending):
@@ -211,20 +225,29 @@ class Inspection:
 
     def calculate(self, vias):
         grids = {}
-        for name in self.selected:
-            if name not in self.boards or name in self.empty:
-                continue
+        names = [n for n in self.selected if n in self.boards and not self.boards[n].copper.is_empty]
+
+        def measure(name):
+            stats = {}
             try:
-                with timed(self.layer_stats(name), "width"):
-                    widths, grids[name], errors = analyze_width(self.boards[name])
-                self.findings.extend(widths)
-                self.errors.extend(f"{name} {e}" for e in errors)
+                with timed(stats, "width"):
+                    widths, grid, errors = analyze_width(self.boards[name])
+                return widths, grid, errors, stats
             except _ERRORS as exc:
                 logger.exception("线宽计算失败 %s", name)
-                self.errors.append(f"{name} 线宽计算失败（{exc}）")
+                return [], set(), [f"线宽计算失败（{exc}）"], stats
+
+        with ThreadPoolExecutor(max_workers=min(4, len(names))) if len(names) > 1 else nullcontext() as pool:
+            results = pool.map(measure, names) if pool else map(measure, names)
+            for name, (widths, grid, errors, stats) in zip(names, results):
+                self.layer_stats(name).update(stats)
+                grids[name] = grid
+                self.findings.extend(widths)
+                self.errors.extend(f"{name} {e}" for e in errors)
         try:
             with timed(self.stats, "spacing"):
-                gaps, errors = analyze_spacing(self.boards, self.selected, grids, vias, spacing_limit_mm=self.spacing_limit_mm)
+                gaps, errors = analyze_spacing(self.boards, self.selected, grids, vias,
+                                               spacing_limit_mm=self.spacing_limit_mm, network_map=self._networks)
             self.findings.extend(gaps)
             self.errors.extend(errors)
         except _ERRORS as exc:
@@ -317,42 +340,17 @@ class Inspection:
         pads = [f for f in board.features if f.geom.distance(point) <= native.value/2 + 3*TOL]
         if len(pads) != 2 or any(f.kind != "P" for f in pads):
             return []
-        cores = []
-        for pad in pads:
-            g = pad.geom
-            if g.geom_type != "Polygon" or not g.equals(g.convex_hull):
-                return []
-            if re.fullmatch(r"r\d+(?:\.\d+)?", pad.symbol, re.I):
-                center = g.centroid
-                radius = pad.width / 2
-                xy = center.coords[0]
-                if any(abs(math.dist(xy, p) - radius) > 1e-8 for p in g.exterior.coords):
-                    return []
-                cores.append((center, radius))
-            elif len(g.exterior.coords) == 5:
-                cores.append((g, 0.))
-            else:
-                return []
-        (a, r), (b, s) = cores
-        if not (r or s):
+        result = _round_gap(board, pads, native.value)
+        if result is None:
             return []
-        axis = LineString(nearest_points(a, b))
-        gap = axis.length - r - s
-        if gap <= 0 or abs(gap - native.value) > 3*TOL:
-            return []
-        mid = axis.interpolate(r + gap / 2)
+        gap, mid, segment = result
         if not self._paired(replace(native, x=mid.x, y=mid.y), native):
-            return []
-        segment = LineString([axis.interpolate(r), axis.interpolate(r + gap)])
-        if board.profile is not None and not board.profile.covers(segment):
-            return []
-        if board.copper.intersects(LineString([segment.interpolate(1e-8), segment.interpolate(-1e-8)])):
             return []
         # 两个中点必须均由这对焊盘支撑，且尺寸差在两侧弦高预算内。
         matches = []
         for i, f in enumerate(self.findings):
             if (i in paired or f.layer != native.layer or f.category != "p2p" or f.span or
-                    f.kind not in ("spacing", "same") or abs(f.value-gap) > 2*TOL):
+                    f.kind != "spacing" or abs(f.value-gap) > 2*TOL):
                 continue
             probe = Point(f.x, f.y)
             if all(abs(pad.geom.distance(probe)-f.value/2) <= 1e-8 for pad in pads):
@@ -364,10 +362,11 @@ class Inspection:
         # 原生核对与门禁复算共用最近两层，避免多层板同时持有所有解压文本或索引。
         fine = lru_cache(maxsize=2)(self._recheck_source)
         limit, paired = self.spacing_limit_mm, set()
+        network_index = lru_cache(maxsize=2)(lambda name: _network_index(self._networks.get(name, ())))
         for native in self.dfm:
             # 快照只有中点，无图元 ID。要求同层、唯一且同位置，不能把邻近另一处合并。
             matches = [(i, f) for i, f in enumerate(self.findings)
-                       if f.kind in ("spacing", "same") and f.layer == native.layer
+                       if f.kind == "spacing" and f.layer == native.layer
                        and self._paired(f, native) and i not in paired]
             if not matches:
                 matches = self._round_pad_matches(native, paired)
@@ -377,13 +376,13 @@ class Inspection:
                 if board and board.copper.contains(point) and board.copper.boundary.distance(point) > TOL * 3:
                     self.notes.append(f"{native.layer} {native.category} 测量点位于实铜内部，已排除")
                     continue
-                self.findings.append(replace(native, kind="review", note="原生测量未能与唯一铜面间距配对"))
+                conflict = not matches and _same_at(network_index(native.layer), point, native.value,
+                                                    3 * self._budget(native.layer))
+                note = "原生异网与实铜同网判定冲突" if conflict else "原生测量未能与唯一铜面间距配对"
+                self.findings.append(replace(native, kind="review", note=note))
                 continue
             i, item = matches[0]
             paired.add(i)
-            if item.kind == "same":
-                self.findings.append(replace(native, kind="review", note="原生异网与几何同网判定冲突"))
-                continue
             budget = self._budget(item.layer)
             if abs(item.value - native.value) > budget * 3 or (
                     limit is not None and (item.value < limit) != (native.value < limit)):
@@ -398,9 +397,9 @@ class Inspection:
             self.findings[i] = replace(item, category=native.category, source="Genesis + 几何验证",
                                        index=native.index, x=native.x, y=native.y, p1=p[0], p2=p[1])
         for i, f in enumerate(self.findings):
-            if f.kind not in ("spacing", "same"):
+            if f.kind != "spacing":
                 continue
-            if self.network_uncertain and f.kind == "spacing" and not f.index:
+            if self.network_uncertain and not f.index:
                 self.findings[i] = replace(f, kind="review", note="未确认跨层网络归属")
                 continue
             budget = self._budget(f.layer)
@@ -413,9 +412,10 @@ class Inspection:
                     continue
                 f = replace(f, value=limit if abs(precise-limit) <= 1e-10 else precise, **location)
             if limit is not None and f.value < limit:
-                f = replace(f, kind="limit" if f.kind == "spacing" else "same_limit")
+                f = replace(f, kind="limit")
             self.findings[i] = f
         self._recheck_src.clear()
+        self._networks.clear()
 
     def result(self, labels, threshold, raw=""):
         try:
@@ -424,7 +424,7 @@ class Inspection:
         except _ERRORS as exc:
             logger.exception("高精度核验失败")
             self.errors.append(f"高精度核验未完成（{exc}）")
-            self.findings = [replace(f, kind="review") if f.kind in ("spacing", "same") else f
+            self.findings = [replace(f, kind="review") if f.kind == "spacing" else f
                              for f in self.findings]
 
         def finite(item):
@@ -454,7 +454,7 @@ class Inspection:
             states.append("制程异常")
         if "short" in kinds:
             states.append("网络短路")
-        if kinds & {"review", "acid"} or any(f.category == "unknown" and f.kind != "short" for f in findings):
+        if "review" in kinds or any(f.category == "unknown" and f.kind != "short" for f in findings):
             states.append("待复核")
         if self.errors or len(self.empty) == len(self.selected):
             states.append("检查不完整")

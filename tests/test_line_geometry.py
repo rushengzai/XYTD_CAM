@@ -223,9 +223,11 @@ class RoundedRectangleTests(unittest.TestCase):
                     self.assertEqual(len(pair), 2)
                     self.assertLess(min(r.x for r in pair), x-.0005)
                     self.assertGreater(max(r.x for r in pair), x+.0005)
+                elif case == "connected":
+                    self.assertEqual(rows, [])
                 else:
                     self.assertEqual(len(pair), 1)
-                    self.assertEqual(pair[0].kind, "same" if case == "connected" else "spacing")
+                    self.assertEqual(pair[0].kind, "spacing")
                     self.assertEqual(pair[0].span, 0)
                     self.assertAlmostEqual(pair[0].x, x)
                     self.assertAlmostEqual(pair[0].y, y)

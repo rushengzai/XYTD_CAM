@@ -12,12 +12,40 @@ from shapely.strtree import STRtree
 from shapely.prepared import prep
 
 from .width_mesh import (
-    _axis, _cut_strips, _cuts, _dot, _EPS, _index, _mesh, _notch_stations, _offset, _pieces,
+    _axis, _cut_strips, _cuts, _dot, _EPS, _index, _mesh, _mesh_holes, _notch_stations, _offset, _pieces,
     _remaining, _section, _Strip, _unit,
 )
 from .width_surfaces import (
     _surface_breaks, _surface_edges, _surface_expands, _surface_pairs, _surface_spans,
 )
+
+
+def _tangent(f, path, a, b, distance, length):
+    if f.kind != "A":
+        return _unit(a, b)
+    step = min(length / 3, 0.000001)
+    tangent = (path.interpolate(distance - step).coords[0],
+               path.interpolate(distance + step).coords[0])
+    if math.dist(*tangent) > _EPS:
+        return _unit(*tangent)
+
+
+def _parallel_bundle(f, near, axis, cache):
+    parallel, other_copper = [], []
+    for other in near:
+        if (axis and other.kind == "L" and other.path and other.path.length > _EPS
+                and abs(_dot(_axis(other.path), axis)) > 0.999999):
+            parallel.append(other)
+        else:
+            other_copper.append(other.geom)
+    bundle = None
+    if parallel:
+        group = frozenset([f.index] + [g.index for g in parallel])
+        if group not in cache:
+            cache[group] = unary_union([f.geom] + [g.geom for g in parallel])
+        bundle = cache[group]
+    reach = f.width * 1.5 + sum(g.width for g in parallel)
+    return parallel, other_copper, bundle, reach
 
 
 def _strokes(f, near, profile, cache):
@@ -40,20 +68,7 @@ def _strokes(f, near, profile, cache):
         owner = unary_union(connected)
         stations.update(_notch_stations(copper, f.path, axis, half))
     active = f.path.intersection(profile) if profile is not None and owner is None else f.path
-    parallel, other_copper = [], []
-    for other in near:
-        if (axis and other.kind == "L" and other.path and other.path.length > _EPS
-                and abs(_dot(_axis(other.path), axis)) > 0.999999):
-            parallel.append(other)
-        else:
-            other_copper.append(other.geom)
-    bundle = None
-    if parallel:
-        group = frozenset([f.index] + [g.index for g in parallel])
-        if group not in cache:
-            cache[group] = unary_union([f.geom] + [g.geom for g in parallel])
-        bundle = cache[group]
-    reach = f.width * 1.5 + sum(g.width for g in parallel)
+    parallel, other_copper, bundle, reach = _parallel_bundle(f, near, axis, cache)
     # 单侧被大铜面覆盖时，不把另一侧的裸露边缘当成独立细线。
     for path in _pieces(active):
         if path.length <= _EPS:
@@ -73,15 +88,9 @@ def _strokes(f, near, profile, cache):
             if owner is None and (not f.geom.covers(point) or any(g.covers(point) for g in other_copper)):
                 continue
             a, b = path.interpolate(lo).coords[0], path.interpolate(hi).coords[0]
-            if f.kind == "A":
-                step = min((hi - lo) / 3, 0.000001)
-                tangent = (path.interpolate(distance - step).coords[0],
-                           path.interpolate(distance + step).coords[0])
-                if math.dist(*tangent) <= _EPS:
-                    continue
-                d = _unit(*tangent)
-            else:
-                d = _unit(a, b)
+            d = _tangent(f, path, a, b, distance, hi - lo)
+            if d is None:
+                continue
             center = point.coords[0]
             normal = -d[1], d[0]
             ambiguous = False
@@ -127,6 +136,18 @@ def _strokes(f, near, profile, cache):
             yield from _cut_strips(segment, width, category, profile, ambiguous, slope)
 
 
+def _surface_contours(poly):
+    edges, holes = [], {}
+    exterior_ccw = poly.exterior.is_ccw
+    for index, ring in enumerate([poly.exterior] + list(poly.interiors)):
+        start = len(edges)
+        # 让所有边的铜侧一致，输入内孔的点序不能改变余铜测量。
+        edges.extend(_surface_edges(ring, index > 0 and ring.is_ccw == exterior_ccw))
+        if index and ring.convex_hull.exterior.equals(ring):
+            holes.update(dict.fromkeys(range(start, len(edges)), index))
+    return edges, holes
+
+
 def _surface_candidates(surface, near, profile, incomplete):
     """查找朝向相反的两侧边界，在重叠投影区复核完整横截面和端部扩张。"""
     adjacent = [f.geom for f in near]
@@ -138,23 +159,16 @@ def _surface_candidates(surface, near, profile, incomplete):
         pad_index = _index(pads)
     copper = None
     for poly in _pieces(surface.geom):
-        if poly.geom_type != "Polygon":
+        if poly.geom_type != "Polygon" or _mesh_holes(poly):
             continue
-        edges, holes = [], {}
-        exterior_ccw = poly.exterior.is_ccw
-        for index, ring in enumerate([poly.exterior] + list(poly.interiors)):
-            start = len(edges)
-            # 让所有边的铜侧一致，输入内孔的点序不能改变余铜测量。
-            edges.extend(_surface_edges(ring, index > 0 and ring.is_ccw == exterior_ccw))
-            if index and ring.convex_hull.exterior.equals(ring):
-                holes.update(dict.fromkeys(range(start, len(edges)), index))
+        edges, holes = _surface_contours(poly)
         if len(edges) <= 4 and not any(poly.intersects(f.geom) for f in near):
             # 孤立的矩形或梯形条带与孤立单根 Line 相同。
             continue
         spans = _surface_spans(poly, edges, holes)
         if spans is None:
             origin = f"Surface #{surface.index}"
-            incomplete.append(f"{origin} 对边候选过多，需复核线宽和颈缩")
+            incomplete.append(f"{origin} 对边候选过多，需复核线宽")
             continue
         bounds = poly.bounds
         filled = prep(poly)
@@ -173,33 +187,21 @@ def _surface_candidates(surface, near, profile, incomplete):
                 if min(w0, w1) <= _EPS:
                     continue
                 middle = (w0 + w1) / 2
-                # 无焊盘时先按长度和端部扩张分类，未入选的短弦无需构造轴线。
-                axis = None
-                contacts = 0
-                if pads:
-                    axis = LineString((start, end))
-                    if not filled.intersects(axis):
-                        continue
-                    candidates = pad_index.query(axis) if pad_index else pads
-                    contacts = sum(p.intersects(axis) for p in candidates)
-                expanded = 0
-                # 已接触焊盘时不按端部扩张分类。否则短段只有两端扩张才是颈缩。
-                if not contacts:
-                    for pt, sign, width in ((start, -1, w0), (end, 1, w1)):
-                        beyond = _offset(pt, direction, width * 0.05 * sign)
-                        expanded += _surface_expands(filled, bounds, beyond, normal, width)
-                        if not expanded and hi - lo <= middle * 1.5:
-                            break
-                if expanded == 2 and contacts == 0:
-                    kind, note = "neck", "两端铜面扩张"
-                elif hi - lo > middle * 1.5 or contacts >= 2 or contacts and hi - lo >= middle:
-                    kind, note = "width", ""
-                else:
+                if not pads and hi - lo <= middle * 1.5:
                     continue
-                if axis is None:
-                    axis = LineString((start, end))
-                    if not filled.intersects(axis):
-                        continue
+                axis = LineString((start, end))
+                if not filled.intersects(axis):
+                    continue
+                candidates = pad_index.query(axis) if pad_index else pads
+                contacts = sum(p.intersects(axis) for p in candidates)
+                if not (hi - lo > middle * 1.5 or contacts >= 2 or contacts and hi - lo >= middle):
+                    continue
+                # 两端都接入宽铜面的长桥不能改计为走线。
+                if not contacts and all(
+                    _surface_expands(filled, bounds, _offset(pt, direction, width * .05 * sign), normal, width)
+                    for pt, sign, width in ((start, -1, w0), (end, 1, w1))
+                ):
+                    continue
                 # 焊盘或局部覆盖物可能遮住轴线中点，分段复核，保留外露的极短桥。
                 visible = axis if profile is None else axis.intersection(profile)
                 if visible.is_empty:
@@ -233,11 +235,7 @@ def _surface_candidates(surface, near, profile, incomplete):
                                           key=lambda x: at(x)[1])
                             center, width = at(station)
                             endpoints = [center, center]
-                        measured = LineString(endpoints)
-                        normal = (-direction[1], direction[0])
-                        yield _Strip(measured, width, "Surface", kind, note, normal)
-                        if kind == "width" and expanded == 1 and not contacts:
-                            yield _Strip(measured, width, "Surface", "review", "单侧扩张，走线或铜面颈缩待复核", normal)
+                        yield _Strip(LineString(endpoints), width, "Surface", normal=normal)
 
 
 def _merge(strips, layer):
@@ -370,7 +368,7 @@ def _unbroken_sections(shape, rails, axis):
 def _raster_sections(layer, rows, incomplete):
     """不简化铜面。按扫描方向找裸露直边，圆头弦不作为走线对边。"""
     if any(min(map(abs, _axis(f.path))) > _EPS for f in rows):
-        incomplete.append("斜向密集扫描填充区需复核线宽和颈缩")
+        incomplete.append("斜向密集扫描填充区需复核线宽")
         return
     shape = unary_union([f.geom for f in rows])
     visible = shape.boundary.intersection(layer.copper.boundary)
@@ -397,19 +395,16 @@ def _raster_sections(layer, rows, incomplete):
                 continue
             if any(copper.covers(Point(xy(station, y))) for y in (bottom - _EPS, top + _EPS)):
                 continue
-            expanded = sum(all(copper.covers(Point(xy(x, mid + sign * width * .7))) for sign in (-1, 1))
-                           for x in (lo - .05 * width, hi + .05 * width))
-            if expanded == 2:
-                kind = "neck"
-            elif hi - lo > width * 1.5:
-                kind = "width"
-            else:
+            if hi - lo <= width * 1.5:
+                continue
+            if all(copper.covers(Point(xy(x, mid + sign * width * .7)))
+                   for x in (lo - .05 * width, hi + .05 * width) for sign in (-1, 1)):
                 continue
             path = LineString([xy(lo, mid), xy(hi, mid)])
             visible_axis = path if layer.profile is None else path.intersection(layer.profile)
             for part in _pieces(visible_axis):
                 if part.length > _EPS:
-                    yield _Strip(part, width, "组合线路", kind, "扫描填充区实际铜宽")
+                    yield _Strip(part, width, "组合线路", note="扫描填充区实际铜宽")
 
 
 def analyze_width(layer):
@@ -446,7 +441,7 @@ def analyze_width(layer):
             strips.extend(_raster_sections(layer, [f for f in features if f.index in raster], incomplete))
         except (ShapelyError, ValueError, ArithmeticError) as exc:
             incomplete.append(f"扫描填充区横截面计算失败：{exc}")
-    mesh, suspect = _mesh([f for f in features if f.index not in raster], neighbours)
+    mesh = _mesh([f for f in features if f.index not in raster], neighbours)
     for f in features:
         if f.index in mesh or f.index in raster or f.kind not in ("L", "A", "S"):
             continue
@@ -457,8 +452,6 @@ def analyze_width(layer):
                 continue
             if not f.path or f.path.length <= _EPS or f.width <= 0:
                 continue
-            if f.index in suspect:
-                strips.append(_Strip(f.path, f.width, f.symbol, "review", "疑似网格，保留线宽待复核"))
             if f.kind == "L" and near:
                 seen = {f.index}.union(g.index for g in near)
                 axis = _axis(f.path)

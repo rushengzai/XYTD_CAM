@@ -164,16 +164,16 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.service.run.assert_not_called()
         self.assertIn("大于 0", dlg.status_label.text())
 
-    def test_same_net_limit_keeps_dropdown_finding_without_top_banner(self):
+    def test_native_net_conflict_only_appears_as_review(self):
         place = LineCheckPlace("l2l", "gtl", "1.2000", "3.4000", job="job", step="edit", size_mm="0.018300000")
         self.service.run.return_value = LineCheckResult(
             True, "edit", ("gtl",), "0.120", 1, "0.200", 1,
             spacing_place=LineCheckPlace("c2c", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.120"),
             width_place=LineCheckPlace("r8", "gtl", "5.0000", "6.0000", 0, "job", "edit", "0.200"),
-            findings=(LineFinding("same_limit", "l2l", place, "自主几何"),),
-            states=("检查通过",),
-            warning_banner="检查通过",
-            warning_level="success",
+            findings=(LineFinding("review", "l2l", place, "Genesis", "原生与实铜同异网冲突"),),
+            states=("待复核",),
+            warning_banner="待复核",
+            warning_level="warn",
             spacing_limit_mm=0.040,
         )
         dlg = LineCheckWindow(self.service, self.ctx)
@@ -182,8 +182,10 @@ class LineCheckOwnershipTests(unittest.TestCase):
         self.assertTrue(dlg.wait_for_idle())
         self.assertNotIn("同网提示", dlg.status_label.text())
         self.assertNotIn("低于 0.040", dlg.status_label.text())
-        self.assertIn("same_limit", dlg._groups)
-        self.assertGreaterEqual(dlg._kind_combo.findData("same_limit"), 0)
+        self.assertEqual(set(dlg._groups), {"review"})
+        self.assertEqual(dlg._kind_combo.currentData(), "review")
+        self.assertIn("原生与实铜同异网冲突", dlg._finding_text.text())
+        self.assertEqual(dlg._category_rows["l2l"][0].text(), "—")
 
     def test_status_summary_and_detail_after_rpc_roundtrip(self):
         from xytd_cam.core.rpc_codec import decode_response, encode_response
@@ -193,9 +195,9 @@ class LineCheckOwnershipTests(unittest.TestCase):
         dlg = LineCheckWindow(self.service, self.ctx)
         self.addCleanup(dlg.close)
         for kinds, empty, expected in (
-            ((), False, "success"), ((), True, "danger"), (("same_limit",), False, "success"),
-            (("review", "same_limit"), False, "warn"), (("short", "same_limit"), False, "danger"),
-            (("review", "same_limit"), True, "danger"),
+            ((), False, "success"), ((), True, "danger"), (("width",), False, "success"),
+            (("review", "width"), False, "warn"), (("short", "width"), False, "danger"),
+            (("review", "width"), True, "danger"),
         ):
             with self.subTest(kinds=kinds, empty=empty):
                 run = Inspection("job", "edit", ("gtl",), spacing_limit_mm=0.040)

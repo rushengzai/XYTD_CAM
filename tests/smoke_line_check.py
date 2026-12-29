@@ -173,7 +173,11 @@ class _SmokeLineCheck:
         self.assertEqual(service.locate.call_args.args[0].place.layer, "gbl")
         dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("review"))
         self.assertIn("0.039999", dlg._finding_text.text())
-        dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("neck"))
+        for removed in ("same", "same_limit", "neck", "acid"):
+            self.assertNotIn(removed, dlg._groups)
+            self.assertEqual(dlg._kind_combo.findData(removed), -1)
+        dlg._kind_combo.setCurrentIndex(dlg._kind_combo.findData("width"))
+        self.assertIn("Surface", dlg._finding_text.text())
         dlg._locate_btn.click()
         self.assertTrue(dlg.wait_for_idle())
         self.assertEqual(service.locate.call_args.args[0].kind, "width")

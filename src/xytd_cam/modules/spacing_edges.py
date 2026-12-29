@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass
-from .line_geometry import Finding, aperture, _pad_angle, _rows, _xy, valid_net
+
+import numpy as np
+import shapely
 from shapely.affinity import rotate
 from shapely.geometry import box, LineString, Point
+from shapely.ops import nearest_points
 from shapely.prepared import prep
 from shapely.strtree import STRtree
+
+from . import width_mesh
+from .line_geometry import TOL, aperture, _pad_angle, _rows, _xy, valid_net
 
 
 _EPS = 1e-8
@@ -38,6 +45,30 @@ class _Index:
             return
         for idx in self.tree.query(shape):
             yield from self._records[idx]
+
+
+def _same_at(index, point, value, tol):
+    """原生快照仅给中点，须在最近铜边的镜像位置找到同网铜边。"""
+    half = value / 2
+    if not math.isfinite(half) or half <= tol:
+        return False
+    x, y = point.coords[0]
+    radius = half + tol
+    nearby = []
+    for poly, key in index.query(box(x-radius, y-radius, x+radius, y+radius)):
+        distance = poly.distance(point)
+        if distance < half - tol:
+            return False
+        if distance <= radius:
+            nearby.append((poly, key))
+    if len({key for _, key in nearby}) != 1:
+        return False
+    for poly, _ in nearby:
+        p, _ = nearest_points(poly, point)
+        opposite = Point(2*x-p.x, 2*y-p.y)
+        if any(other.boundary.distance(opposite) <= 2*tol for other, _ in nearby):
+            return True
+    return False
 
 
 def _parts(shape, kind):
@@ -176,7 +207,42 @@ def _touches_wall(poly, axis, radius, window):
         axis.distance(Point(v)) > radius for v in poly.exterior.coords)
 
 
-def _networks(layers, vias, contacts=None):
+def _round_gap(board, pads, value):
+    cores = []
+    for pad in pads:
+        g = pad.geom
+        if g.geom_type != "Polygon" or not g.equals(g.convex_hull):
+            return None
+        if re.fullmatch(r"r\d+(?:\.\d+)?", pad.symbol, re.I):
+            center = g.centroid
+            radius = pad.width / 2
+            xy = center.coords[0]
+            if any(abs(math.dist(xy, p) - radius) > 1e-8 for p in g.exterior.coords):
+                return None
+            cores.append((center, radius))
+        elif len(g.exterior.coords) == 5:
+            cores.append((g, 0.))
+        else:
+            return None
+    (a, r), (b, s) = cores
+    axis = LineString(nearest_points(a, b))
+    gap = axis.length - r - s
+    if not (r or s) or gap <= 0 or abs(gap - value) > 3*TOL:
+        return None
+    mid = axis.interpolate(r + gap / 2)
+    segment = LineString([axis.interpolate(r), axis.interpolate(r + gap)])
+    if board.profile is not None and not board.profile.covers(segment):
+        return None
+    if board.copper.intersects(LineString([segment.interpolate(1e-8), segment.interpolate(-1e-8)])):
+        return None
+    return gap, mid, segment
+
+
+def _network_index(islands):
+    return _Index((poly, (poly, net)) for poly, net in islands)
+
+
+def _networks(layers, vias):
     islands = {name: list(_parts(layer.copper, "Polygon")) for name, layer in layers.items()}
     parent = {id(poly): id(poly) for polys in islands.values() for poly in polys}
 
@@ -193,11 +259,6 @@ def _networks(layers, vias, contacts=None):
             for other in indexes[name].query(poly):
                 if id(other) < id(poly) and poly.intersects(other):
                     parent[root(id(poly))] = root(id(other))
-                    if contacts is not None and name in contacts:
-                        profile = layers[name].profile
-                        for point in _parts(poly.intersection(other), "Point"):
-                            if profile is None or profile.covers(point):
-                                contacts[name].add((point.x, point.y))
     for via in vias:
         if isinstance(via, SlotVia):
             axis, diameter, names = via.axis, via.diameter, via.layers
@@ -296,7 +357,7 @@ def _chains(coords, outer, ccw):
             breaks.add(i)
             bend = 0.
     if not breaks:
-        yield LineString(coords), None, None, None
+        yield LineString(coords), None, None
         return
     # 短槽壁与圆底的弦长可能相近。只看非共线转角，在连续凹弧与相邻凸角
     # 之间分出直壁，否则两条槽壁各连半段圆弧，最近点就落在共用端点。
@@ -312,13 +373,7 @@ def _chains(coords, outer, ccw):
     for k, start in enumerate(breaks):
         end = breaks[(k+1) % len(breaks)]
         path = points[start:end+1] if end > start else points[start:] + points[:end+1]
-        a, b, c = points[start-1], path[0], path[1]
-        u, v = _sub(a, b), _sub(c, b)
-        # 仅对凹入的尖角提示酸陷阱风险，普通直角和自然连接不产生间距。
-        acute = (direction*(u[0]*v[1]-u[1]*v[0]) > 0
-                 and _dot(u, v) > math.cos(math.pi/4)*_length(u)*_length(v))
-        tip = (b, min(_length(u), _length(v))) if acute else None
-        yield LineString(path), a, points[(end+1) % len(points)], tip
+        yield LineString(path), points[start-1], points[(end+1) % len(points)]
 
 
 @dataclass
@@ -331,12 +386,10 @@ class _Edge:
     after: tuple
     bounds: tuple
     kind: str
-    grid: bool
     island: int
     ring: int
     straight: bool
     ccw: bool
-    leads: tuple = ()
 
     def supports(self, p, q):
         # 端点沿相邻边还能继续靠近对侧的，属于自然收敛，非局部极小。
@@ -358,53 +411,44 @@ def _single_owner(index, probe):
     return matches[0] if len(matches) == 1 else None
 
 
-def _owner(index, point, grids):
+def _owner(index, point):
     probe = Point(point)
     matches = _owners(index, point, probe)
     kinds = {f.kind for f in matches}
-    kind = "P" if "P" in kinds else "L" if kinds.intersection(("L", "A")) else "S" if "S" in kinds else "?"
-    # 跨网格出口的长线沿原始轴线投影，和线宽剔除完全相同的区间。
-    partial = getattr(grids, "partial", {})
-    for f in matches:
-        if f.index in grids:
-            continue
-        if f.index not in partial:
-            return kind, False
-        lo, hi = partial[f.index]
-        if not lo - _EPS <= f.path.project(probe) <= hi + _EPS:
-            return kind, False
-    return kind, bool(matches)
+    return "P" if "P" in kinds else "L" if kinds.intersection(("L", "A")) else "S" if "S" in kinds else "?"
 
 
-def _outer_leads(part, exits, index, grids):
-    """只在横跨网格出口的直边上记录引出区间。保持原边完整，异网仍按整段计数。"""
-    if not exits or len(part.coords) != 2:
-        return ()
-    length = part.length
-    cuts = {0., length}
-    for geom, point in exits.query(part):
-        station = part.project(point)
-        if _EPS < station < length - _EPS and geom.distance(part.interpolate(station)) < _EPS:
-            cuts.add(station)
-    if len(cuts) == 2:
-        return ()
-    cuts = sorted(cuts)
-    leads = []
-    for lo, hi in zip(cuts, cuts[1:]):
-        if hi - lo > _EPS and not _owner(index, part.interpolate((lo+hi)/2).coords[0], grids)[1]:
-            leads.append((part.interpolate(lo).coords[0], part.interpolate(hi).coords[0]))
-    return tuple(leads)
+def _empty_mesh_holes(poly, net, holes, tree, nets):
+    """先按包围盒查异网铜岛，仅对命中的孔做精确相交判断。孔号从零开始。"""
+    ids = np.fromiter(holes, dtype=np.intp)
+    rings = shapely.get_interior_ring(poly, ids)
+    i, j = tree.query(rings)
+    other = nets[j] != net
+    if not other.any():
+        return holes
+    i, j = i[other], j[other]
+    occupied = shapely.intersects(shapely.polygons(rings[i]), tree.geometries[j])
+    return holes.difference(ids[i[occupied]])
 
 
-def _edges(layer, islands, index, grids, findings):
+def _edges(layer, islands, index):
     profile = layer.profile
-    cuts = getattr(grids, "exits", ())
-    exits = _Index((g, (g, pt)) for g, pt in cuts) if cuts else None
+    tree = nets = None
     for poly, net in islands:
-        for n, ring in enumerate((poly.exterior, *poly.interiors)):
+        interiors = poly.interiors
+        holes = width_mesh._mesh_holes(poly) if len(interiors) >= 4 else set()
+        if holes:
+            if tree is None:
+                tree = STRtree([p for p, _ in islands])
+                nets = np.asarray([key for _, key in islands])
+            holes = _empty_mesh_holes(poly, net, holes, tree, nets)
+        for n in range(len(interiors) + 1):
+            if n - 1 in holes:
+                continue
+            ring = interiors[n-1] if n else poly.exterior
             coords = list(ring.coords)
             ccw = _ring_ccw(coords)
-            for path, before, after, tip in _chains(coords, n == 0, ccw):
+            for path, before, after in _chains(coords, n == 0, ccw):
                 if profile is not None and not profile.covers(path):
                     clipped = path.intersection(profile)
                 else:
@@ -417,14 +461,10 @@ def _edges(layer, islands, index, grids, findings):
                     if not straight and not part.is_ring:
                         part = part.simplify(1e-12)
                         straight = len(part.coords) == 2
-                    kind, grid = _owner(index, part.interpolate(0.5, normalized=True).coords[0], grids)
-                    leads = _outer_leads(part, exits, index, grids)
+                    kind = _owner(index, part.interpolate(0.5, normalized=True).coords[0])
                     vertices = part.coords
                     start, end = vertices[0], vertices[-1]
-                    if tip and not grid and tip[1] > _EPS and start == tip[0]:
-                        findings.append(Finding("acid", "unknown", layer.name, 0., *tip[0],
-                                                tip[1], note="铜面凹角小于45°，复核酸陷阱风险"))
                     yield _Edge(part, net, start, end,
                                 before if clipped is path or start == path.coords[0] else None,
                                 after if clipped is path or end == path.coords[-1] else None,
-                                part.bounds, kind, grid and not leads, id(poly), n, straight, ccw, leads)
+                                part.bounds, kind, id(poly), n, straight, ccw)

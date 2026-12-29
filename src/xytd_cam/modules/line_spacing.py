@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import combinations_with_replacement
 from typing import Optional
 
 from .line_geometry import Finding, TOL, _resolution, _sweep
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, box
 from shapely.ops import nearest_points
 from shapely.prepared import prep
@@ -71,47 +74,13 @@ def _measure(layer, a, b, copper, radius):
     if copper.intersects(connector) or (layer.profile is not None and not layer.profile.covers(connector)):
         return None
     category = _CATEGORIES.get("".join(sorted((a.kind, b.kind))), "unknown")
-    kind = "same" if a.net == b.net else "spacing"
     x, y = (p[0]+q[0])/2, (p[1]+q[1])/2
     direction = _sub(a.end, a.start)
     axis = tuple(v/_length(direction) for v in direction) if span > _EPS else ()
     if gap <= 2*TOL:
         return Finding("review", category, layer.name, gap, x, y, span, axis=axis, p1=p, p2=q,
-                       note="同网细槽接近曲线离散精度，复核实际铜面" if kind == "same" else "异网细缝接近曲线离散精度")
-    return Finding(kind, category, layer.name, gap, x, y, span, axis=axis, p1=p, p2=q)
-
-
-def _outside_grid(a, b, result):
-    """同网时仅排除两侧均为网格的区间，连续的引出区域合并计数。"""
-    if a.net != b.net or not (a.grid or a.leads) or not (b.grid or b.leads):
-        yield result
-        return
-    if not result.span:
-        p, q = nearest_points(a.geom, b.geom)
-        for edge, point in ((a, p.coords[0]), (b, q.coords[0])):
-            if any(_dot(_sub(u, point), _sub(v, point)) <= _EPS**2 for u, v in edge.leads):
-                yield result
-                return
-        return
-    # 两侧的引线投影到同一距离轴，取并集再限制在真实重叠范围内。
-    mid, axis, half = (result.x, result.y), result.axis, result.span/2
-    spans = []
-    intervals = sorted(sorted(_dot(_sub(p, mid), axis) for p in pair)
-                       for pair in a.leads + b.leads)
-    for lo, hi in intervals:
-        lo, hi = max(lo, -half), min(hi, half)
-        if hi - lo <= _EPS:
-            continue
-        if spans and lo <= spans[-1][1] + _EPS:
-            spans[-1] = spans[-1][0], max(hi, spans[-1][1])
-        else:
-            spans.append((lo, hi))
-    for lo, hi in spans:
-        offset = (lo + hi) / 2
-        dx, dy = axis[0] * offset, axis[1] * offset
-        p1, p2 = (((result.p1[0] + dx, result.p1[1] + dy), (result.p2[0] + dx, result.p2[1] + dy))
-                  if result.p1 and result.p2 else ((), ()))
-        yield replace(result, x=result.x + dx, y=result.y + dy, span=hi - lo, p1=p1, p2=p2)
+                       note="异网细缝接近曲线离散精度")
+    return Finding("spacing", category, layer.name, gap, x, y, span, axis=axis, p1=p, p2=q)
 
 
 @dataclass
@@ -157,12 +126,6 @@ def _recess_axis(edge, copper, ccw):
         if not copper.contains(box(*lo, *hi)):
             return None
     return axis
-
-
-def _outside(edge, axis, other):
-    # 仅允许落入端点判定容差内的投影误差。跨入直边内部仍须精算。
-    return (other.bounds[axis+2] <= edge.bounds[axis] + _EPS/8 or
-            other.bounds[axis] >= edge.bounds[axis+2] - _EPS/8)
 
 
 def _round_core(feature):
@@ -254,40 +217,106 @@ def _merge_round_joints(edge, keys, collected, index, profile, spacing_limit_mm:
             del collected[group[1][0]]
 
 
-def _scan(layer, islands, grids, findings, errors, stats=None, spacing_limit_mm: Optional[float] = None):
-    index = _Index((f.geom, f) for f in layer.features)
-    edges = list(_edges(layer, islands, index, grids, findings))
-    if not edges:
-        return
-    groups = defaultdict(set)
-    for e in edges:
-        groups[e.kind].add(e.net)
-    needed = {_CATEGORIES.get("".join(sorted((a, b))), "unknown")
-              for a, b in combinations_with_replacement(groups, 2)
-              if len(groups[a] | groups[b]) > 1}
-    left, bottom, right, top = layer.copper.bounds
-    diagonal = math.hypot(right-left, top-bottom)
-    radius = max(spacing_limit_mm or 0.0, _LIMIT) + 5*TOL
-    previous = -1.
-    span_ends = set()
-    collected = {}
-    pad_points = defaultdict(list)
-    line_points = defaultdict(list)
+class _Candidates:
+    """每层只构建一次索引和边属性。各轮按 STRtree 的返回顺序筛选。"""
 
-    def identity(kind, x, y, value):
-        return kind, round(x, 7), round(y, 7), round(value, 7)
+    def __init__(self, edges, copper, needed):
+        self.geom = np.asarray([e.geom for e in edges], dtype=object)
+        self.tree = shapely.STRtree(self.geom)
+        self.bounds = np.array([e.bounds for e in edges]).T.copy()
+        self.sx, self.sy = np.array([e.start for e in edges]).T.copy()
+        self.net = np.array([e.net for e in edges], dtype=np.int64)
+        kinds = sorted({e.kind for e in edges})
+        self.kind = np.array([kinds.index(e.kind) for e in edges], dtype=np.int8)
+        self.categories = np.array([[_CATEGORIES.get("".join(sorted((a, b))), "unknown")
+                                     for b in kinds] for a in kinds])
+        self.axes = None
+        if "p2c" in needed:
+            axes = [_recess_axis(e, copper, e.ccw) for e in edges]
+            if any(axis is not None for axis in axes):
+                self.axes = np.array([-1 if axis is None else axis for axis in axes], dtype=np.int8)
+                self.curved = np.array([e.kind == "P" and not e.ring and not e.straight for e in edges])
 
-    def convex_pad(poly, net):
-        # non_convex 还包含跨孔连通的多个凸岛，遇到这种网络再按单岛确认。
-        if net in non_convex and (counts[net] == 1 or not poly.equals(poly.convex_hull)):
+    def _outside(self, i, j):
+        axis = self.axes[i]
+        bounds = self.bounds
+        return ((axis >= 0) & self.curved[j] &
+                ((bounds[axis+2, j] <= bounds[axis, i] + _EPS/8) |
+                 (bounds[axis, j] >= bounds[axis+2, i] - _EPS/8)))
+
+    def pairs(self, radius, previous, closed, row):
+        x1, y1, x2, y2 = self.bounds
+        windows = shapely.box(x1-radius, y1-radius, x2+radius, y2+radius)
+        i, j = self.tree.query(windows)
+        if row is not None:
+            row.hits = len(i)
+        keep = (i < j) & (self.net[i] != self.net[j])
+        i, j = i[keep], j[keep]
+        if closed:
+            active = ~np.isin(self.categories, list(closed))
+            keep = active[self.kind[i], self.kind[j]]
+            i, j = i[keep], j[keep]
+        lower = np.maximum.reduce((x1[i]-x2[j], x1[j]-x2[i], y1[i]-y2[j], y1[j]-y2[i]))
+        keep = lower <= radius
+        if self.axes is not None:
+            keep &= ~((lower > 100*_EPS) & (self._outside(i, j) | self._outside(j, i)))
+        if previous >= 0:
+            # 起点距离为距离上界。其余跨轮重复候选由 GEOS 批量核对。
+            old = keep & (lower <= previous)
+            keep[old] = np.hypot(self.sx[i[old]]-self.sx[j[old]], self.sy[i[old]]-self.sy[j[old]]) >= previous-_EPS
+            old &= keep
+            if row is not None:
+                row.distances = int(old.sum())
+            keep[old] = shapely.distance(self.geom[i[old]], self.geom[j[old]]) > previous
+        # 仅转换可能进入精算的索引，额外一对用来触发上限诊断。
+        take = np.flatnonzero(keep)[:_MAX_CANDIDATES+1]
+        return zip(i[take].tolist(), j[take].tolist())
+
+
+def _identity(kind, x, y, value):
+    return kind, round(x, 7), round(y, 7), round(value, 7)
+
+
+class _Results:
+    def __init__(self, edges):
+        self.edges = edges
+        self.island_ids = np.array([e.island for e in edges], dtype=np.int64)
+        self.ring_ids = np.array([e.ring for e in edges], dtype=np.int32)
+        self.span_ends = set()
+        self.collected = {}
+        self.pad_points = defaultdict(list)
+        self.line_points = defaultdict(list)
+
+    def add(self, i, j, result):
+        ident = _identity(result.kind, result.x, result.y, result.value)
+        if ident in self.collected:
             return False
-        return [f.kind for f in index.query(poly) if poly.intersects(f.geom)] == ["P"]
+        self.collected[ident] = result
+        if result.span > _EPS:
+            u = result.axis
+            for offset in (-result.span/2, result.span/2):
+                self.span_ends.add(_identity(result.kind, result.x+u[0]*offset, result.y+u[1]*offset, result.value))
+        elif result.kind == "spacing":
+            a, b = self.edges[i], self.edges[j]
+            if result.category == "p2p":
+                self.pad_points[self.island_ids[i], self.island_ids[j]].append(ident)
+            if b.kind == "L" and a.kind in ("P", "L"):
+                self.line_points[i, self.island_ids[j], self.ring_ids[j]].append(ident)
+            if a.kind == "L" and b.kind in ("P", "L"):
+                self.line_points[j, self.island_ids[i], self.ring_ids[i]].append(ident)
+        return True
 
-    def finish():
+    def finish(self, layer, islands, index, findings, spacing_limit_mm):
+        collected, span_ends = self.collected, self.span_ends
+
+        def convex_pad(poly):
+            return poly.equals(poly.convex_hull) and [f.kind for f in index.query(poly)
+                                                      if poly.intersects(f.geom)] == ["P"]
+
         # 两凸焊盘的最短连线互相平行，等距位置连续。直边与圆角交界处
         # 同一对离散弦的两端可能各被计一次，按弦中点定位，不虚报直边长度。
-        shapes = {id(p): (p, n) for p, n in islands} if pad_points else {}
-        for pair, keys in pad_points.items():
+        shapes = {id(p): p for p, _ in islands} if self.pad_points else {}
+        for pair, keys in self.pad_points.items():
             if len(keys) < 2:
                 continue
             points = [k for k in keys if k not in span_ends]
@@ -296,8 +325,8 @@ def _scan(layer, islands, grids, findings, errors, stats=None, spacing_limit_mm:
             first, last = (collected[k] for k in points)
             if first.kind != last.kind or abs(first.value-last.value) > 1e-10:
                 continue
-            (a, n), (b, m) = (shapes[i] for i in pair)
-            if not convex_pad(a, n) or not convex_pad(b, m) or abs(a.distance(b)-first.value) > 1e-10:
+            a, b = (shapes[i] for i in pair)
+            if not convex_pad(a) or not convex_pad(b) or abs(a.distance(b)-first.value) > 1e-10:
                 continue
             middle = LineString([(first.x, first.y), (last.x, last.y)])
             radius = first.value/2 - _EPS
@@ -312,119 +341,70 @@ def _scan(layer, islands, grids, findings, errors, stats=None, spacing_limit_mm:
                       if first.p1 and first.p2 else ((), ()))
             collected[points[0]] = replace(first, x=nx, y=ny, p1=p1, p2=p2)
             del collected[points[1]]
-        for (i, _, _), keys in line_points.items():
+        for (i, _, _), keys in self.line_points.items():
             if len(keys) < 2:
                 continue
             points = [k for k in keys if k not in span_ends and k in collected]
             if len(points) >= 2:
-                _merge_round_joints(edges[i], points, collected, index, layer.profile, spacing_limit_mm)
+                _merge_round_joints(self.edges[i], points, collected, index, layer.profile, spacing_limit_mm)
         findings.extend(val for key, val in collected.items() if key not in span_ends)
 
-    best = {}
-    counts = defaultdict(int)
-    for _, net in islands:
-        counts[net] += 1
-    non_convex = {n for p, n in islands if counts[n] > 1 or not p.equals(p.convex_hull)}
-    same_possible = any(e.net in non_convex and not e.grid for e in edges)
-    if not needed and not same_possible:
+
+def _scan(layer, islands, findings, errors, stats=None, spacing_limit_mm: Optional[float] = None):
+    if len({net for _, net in islands}) < 2:
         return
-    tree = _Index((e.geom, i) for i, e in enumerate(edges))
+    index = _Index((f.geom, f) for f in layer.features)
+    edges = list(_edges(layer, islands, index))
+    groups = defaultdict(set)
+    for e in edges:
+        groups[e.kind].add(e.net)
+    needed = {_CATEGORIES.get("".join(sorted((a, b))), "unknown")
+              for a, b in combinations_with_replacement(groups, 2)
+              if len(groups[a] | groups[b]) > 1}
+    if not needed:
+        return
+    left, bottom, right, top = layer.copper.bounds
+    diagonal = math.hypot(right-left, top-bottom)
+    cap = max(spacing_limit_mm or 0.0, .508) + 5*TOL
+    radius = max(spacing_limit_mm or 0.0, _LIMIT) + 5*TOL
+    previous = -1.
     copper = prep(layer.copper)
-    # 只优化走线直边与焊盘曲边的异网比较。内孔、斜线、裁断端及同网保持精算。
-    if "p2c" in needed:
-        axes = [_recess_axis(e, copper, e.ccw) for e in edges]
-        curved = [e.kind == "P" and not e.ring and not e.straight for e in edges]
-    categories = {(a, b): _CATEGORIES.get("".join(sorted((a, b))), "unknown")
-                  for a in groups for b in groups}
-    # 半径倍增，首次找到某类合格结果后仍完成该轮，避免仅取首条。
+    candidates = _Candidates(edges, copper, needed)
+    results = _Results(edges)
     attempts = 0
-    all_hits = None
+    closed = set()
+    best = {}
     while True:
+        row = None
         if stats is not None:
-            missing = needed.difference(best)
-            if same_possible and "same" not in best:
-                missing.add("same")
-            row = _ScanRound(layer.name, radius, tuple(sorted(missing)))
+            row = _ScanRound(layer.name, radius, tuple(sorted(needed - closed)))
             stats.append(row)
-        for i, a in enumerate(edges):
-            x1, y1, x2, y2 = a.bounds
-            xlo, ylo, xhi, yhi = x1-radius, y1-radius, x2+radius, y2+radius
-            if xlo <= left and ylo <= bottom and xhi >= right and yhi >= top:
-                # 查询框已覆盖全层。保留本棵树的实际遍历顺序，候选上限仍按原顺序触发。
-                if all_hits is None:
-                    all_hits = tuple(tree.query(box(xlo, ylo, xhi, yhi)))
-                candidates = all_hits
-            else:
-                candidates = tree.query(box(xlo, ylo, xhi, yhi))
-            for j in candidates:
-                if stats is not None:
-                    row.hits += 1
-                if j <= i:
-                    continue
-                b = edges[j]
-                # 同一铜岛的不同内孔之间必有铜面阻隔。
-                if a.island == b.island and a.ring != b.ring:
-                    continue
-                if a.net == b.net and (a.net not in non_convex or (a.grid and b.grid)):
-                    continue
-                key = "same" if a.net == b.net else categories[a.kind, b.kind]
-                if key in best and previous >= best[key]:
-                    continue
-                u1, v1, u2, v2 = b.bounds
-                lower = max(x1-u2, u1-x2, y1-v2, v1-y2, 0.)
-                if lower > radius:
-                    continue
-                if key == "p2c" and lower > 100*_EPS:
-                    if axes[i] is not None and curved[j] and _outside(a, axes[i], b):
-                        continue
-                    if axes[j] is not None and curved[i] and _outside(b, axes[j], a):
-                        continue
-                if lower <= previous:
-                    # 任意一对端点的距离都是最短距离的上界。上轮已覆盖时无需再问 GEOS。
-                    if math.dist(a.start, b.start) < previous - _EPS:
-                        continue
-                    if stats is not None:
-                        row.distances += 1
-                    if a.geom.distance(b.geom) <= previous:
-                        continue
-                attempts += 1
-                if attempts > _MAX_CANDIDATES:
-                    if stats is not None:
-                        row.capped = True
-                    errors.append(f"{layer.name} 铜边候选过多，远距搜索未完成")
-                    finish()
-                    return
-                if stats is not None:
-                    row.measurements += 1
-                measured = _measure(layer, a, b, copper, radius)
-                if measured is None:
-                    continue
-                for result in _outside_grid(a, b, measured):
-                    ident = identity(result.kind, result.x, result.y, result.value)
-                    if ident in collected:
-                        continue
-                    collected[ident] = result
-                    if (result.category == "p2p" and not result.span and
-                            result.kind != "review" and a.island != b.island):
-                        pad_points[a.island, b.island].append(ident)
-                    if result.kind == "spacing" and not result.span:
-                        if b.kind == "L" and a.kind in ("P", "L"):
-                            line_points[i, b.island, b.ring].append(ident)
-                        if a.kind == "L" and b.kind in ("P", "L"):
-                            line_points[j, a.island, a.ring].append(ident)
-                    if stats is not None:
-                        row.added += 1
-                    if result.span > _EPS:
-                        u = result.axis
-                        for offset in (-result.span/2, result.span/2):
-                            span_ends.add(identity(result.kind, result.x+u[0]*offset,
-                                                   result.y+u[1]*offset, result.value))
-                    if spacing_limit_mm is None or result.value >= spacing_limit_mm + 2*TOL or key == "same":
-                        best[key] = min(best.get(key, math.inf), result.value)
-        if radius >= diagonal or (needed.issubset(best) and ("same" in best or not same_possible)):
-            finish()
-            return
-        previous, radius = radius, radius*2
+        for i, j in candidates.pairs(radius, previous, closed, row):
+            if attempts >= _MAX_CANDIDATES:
+                if row is not None:
+                    row.capped = True
+                errors.append(f"{layer.name} 铜边候选过多，远距搜索未完成")
+                break
+            attempts += 1
+            if row is not None:
+                row.measurements += 1
+            result = _measure(layer, edges[i], edges[j], copper, radius)
+            if result is None or not results.add(i, j, result):
+                continue
+            if row is not None:
+                row.added += 1
+            if result.kind == "spacing":
+                key = result.category
+                best[key] = min(best.get(key, math.inf), result.value)
+                if spacing_limit_mm is None or result.value >= spacing_limit_mm + 2*TOL:
+                    closed.add(key)
+        else:
+            # 本轮已覆盖门禁。仅命中超限也计入最小值，但在封顶前仍可寻找同类正常值。
+            if radius < diagonal and not needed.issubset(closed) and (radius < cap or not best):
+                previous, radius = radius, min(2*radius, cap) if radius < cap else 2*radius
+                continue
+        break
+    results.finish(layer, islands, index, findings, spacing_limit_mm)
 
 
 def _baseline(layers, islands, selected, findings):
@@ -461,17 +441,36 @@ def _baseline(layers, islands, selected, findings):
     return {name: [(p, alias.get(key, key)) for p, key in group] for name, group in islands.items()}
 
 
-def analyze_spacing(layers, selected, grids, vias, stats=None, *, spacing_limit_mm: Optional[float] = None):
-    """返回选层连续间距区域及未完成原因。传入列表时追加逐层逐轮的搜索统计。"""
+def analyze_spacing(layers, selected, grids, vias, stats=None, *, spacing_limit_mm: Optional[float] = None,
+                    network_map=None):
+    """网络统一建模后逐层独立扫描，按选层顺序合并结果和诊断。"""
     findings, errors = [], []
-    contacts = {name: set() for name in selected}
-    islands = _networks(layers, vias, contacts)
-    islands = _baseline(layers, islands, selected, findings)
-    for name in selected:
+    islands = _baseline(layers, _networks(layers, vias), selected, findings)
+    if network_map is not None:
+        network_map.update((name, islands[name]) for name in selected if name in islands)
+    groups = defaultdict(list)
+    for item in findings:
+        groups[item.layer].append(item)
+    count = sum(bool(islands.get(name)) for name in selected)
+
+    def scan_layer(name):
+        rows = [] if count >= 2 and stats is not None else stats
+        local, issues = list(groups.get(name, ())), []
         if name not in layers:
-            errors.append(f"{name} 未取得线路铜面")
-            continue
-        for x, y in sorted(contacts[name]):
-            findings.append(Finding("review", "unknown", name, 0., x, y, note="铜岛仅单点相接，复核连接意图"))
-        _scan(layers[name], islands[name], grids.get(name, set()), findings, errors, stats, spacing_limit_mm)
+            issues.append(f"{name} 未取得线路铜面")
+        elif islands[name]:
+            _scan(layers[name], islands[name], local, issues, rows, spacing_limit_mm)
+        return local, issues, rows
+
+    if count >= 2:
+        with ThreadPoolExecutor(max_workers=min(4, count)) as pool:
+            results = list(pool.map(scan_layer, selected))
+    else:
+        results = map(scan_layer, selected)
+    findings = []
+    for local, issues, rows in results:
+        findings.extend(local)
+        errors.extend(issues)
+        if stats is not None and rows is not stats:
+            stats.extend(rows)
     return findings, errors

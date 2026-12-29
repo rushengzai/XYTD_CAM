@@ -6,6 +6,8 @@ import math
 from collections import defaultdict
 from dataclasses import replace
 from typing import NamedTuple
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 from shapely.strtree import STRtree
@@ -62,10 +64,73 @@ def _axis(path):
     return _unit(path.coords[0], path.coords[-1])
 
 
-def _regular(items):
-    distances = sorted(set(round(x, 7) for x in items))
-    steps = [b - a for a, b in zip(distances, distances[1:])]
-    return len(steps) >= 2 and min(steps) > 0 and max(steps) <= min(steps) * 1.05
+def _hole_rows(centers, direction, tolerance):
+    """在孔阵自身坐标系归并同行孔，避免将斜向排列误作离散孔。"""
+    x, y = direction
+    u, v = (centers @ np.array([[x, -y], [y, x]])).T
+    order = np.argsort(v)
+    rows, row = [], []
+    for i in order:
+        if row and v[i] - v[row[0]] > tolerance:
+            rows.append(sorted(row, key=u.__getitem__))
+            row = []
+        row.append(i)
+    rows.append(sorted(row, key=u.__getitem__))
+    return [row for row in rows if len(row) >= 2], u, v
+
+
+def _regular_hole_cells(rows, u, v, sizes, tolerance):
+    cells = []
+    for upper, lower in zip(rows, rows[1:]):
+        # 两行中至少两列相互对齐，构成非退化的 2×2 重复单元。
+        j = 0
+        previous = None
+        for i in upper:
+            while j < len(lower) and u[lower[j]] < u[i] - tolerance:
+                j += 1
+            if j == len(lower) or abs(u[lower[j]] - u[i]) > tolerance:
+                continue
+            if previous is not None:
+                cells.append((*previous, i, lower[j]))
+            previous = i, lower[j]
+            j += 1
+    if not cells:
+        return set()
+    cells = np.asarray(cells)
+    dimensions = sizes[cells]
+    same_size = dimensions.max(axis=1) <= dimensions.min(axis=1) * (1.05, 1.05, 1.10)
+    cells = cells[np.all(same_size, axis=1)]
+    # 多排或多列时还要核对相邻单元节距，排除间隔不规则的避让孔。
+    for positions, end in ((u, 2), (v, 1)):
+        if not len(cells):
+            return set()
+        pitch = positions[cells[:, end]] - positions[cells[:, 0]]
+        cells = cells[np.isclose(pitch, np.median(pitch), rtol=.05, atol=_EPS)]
+    return set(cells.ravel().tolist())
+
+
+def _mesh_holes(poly):
+    """返回参与二维规则孔阵的内环编号。其他内环（包括孤立避让孔）不省略。"""
+    count = len(poly.interiors)
+    if count < 4:
+        return set()
+    holes = shapely.polygons(shapely.get_interior_ring(poly, np.arange(count)))
+    bounds = shapely.bounds(holes)
+    sizes = np.column_stack((bounds[:, 2:] - bounds[:, :2], shapely.area(holes)))
+    points = shapely.centroid(holes)
+    centers = shapely.get_coordinates(points)
+    # 主方向取重复最多的近邻方向，正交方向等价。圆孔不依赖轮廓起点。
+    a, b = STRtree(points).query_nearest(points, exclusive=True, all_matches=False)
+    if not len(a):
+        return set()
+    vectors = centers[b] - centers[a]
+    angles = np.arctan2(vectors[:, 1], vectors[:, 0])
+    bins = np.rint(np.degrees(angles)).astype(int) % 90
+    dominant = np.bincount(bins).argmax()
+    angle = np.angle(np.mean(np.exp(4j * angles[bins == dominant]))) / 4
+    tolerance = .05 * np.median(np.min(sizes[:, :2], axis=1))
+    rows, u, v = _hole_rows(centers, (math.cos(angle), math.sin(angle)), tolerance)
+    return _regular_hole_cells(rows, u, v, sizes, tolerance)
 
 
 class _Mesh(set):
@@ -73,7 +138,6 @@ class _Mesh(set):
     def __init__(self):
         super().__init__()
         self.partial = {}
-        self.exits = []
 
     def leads(self, f):
         if f.index not in self.partial:
@@ -87,16 +151,21 @@ class _Mesh(set):
             yield replace(f, path=LineString([f.path.interpolate(hi), f.path.coords[-1]]))
 
 
-def _mesh(features, neighbours):
-    """要求两组等距平行线交叉，且存在完整的至少 2×2 个重复闭合网孔。"""
+def _crossings(features, neighbours):
     # 一条网格边可能在每个交点被拆分。先沿同方向、同宽的公共端点串接。
     members = defaultdict(list)
     merged = {}
     seen = set()
     axes = {}
+    paths = {}
     for f in features:
-        if f.kind == "L" and f.path and f.path.length > _EPS and f.geom.covers(f.path):
+        if f.kind != "L" or not f.path or f.path.length <= _EPS:
+            continue
+        path = f.path if f.geom.covers(f.path) else f.path.intersection(f.geom)
+        # 负片裁去端部时只数实铜交点，不跨断口拼成闭合网孔。
+        if path.geom_type == "LineString" and path.length > _EPS:
             axes[f.index] = _axis(f.path)
+            paths[f.index] = path
     for f in features:
         if f.index not in axes or f.index in seen:
             continue
@@ -109,7 +178,7 @@ def _mesh(features, neighbours):
                     continue
                 if abs(_dot(axis, axes[other.index])) < 1 - 1e-12:
                     continue
-                if current.path.distance(other.path) <= _EPS:
+                if paths[current.index].distance(paths[other.index]) <= _EPS:
                     group.append(other)
                     seen.add(other.index)
         for member in group:
@@ -125,43 +194,78 @@ def _mesh(features, neighbours):
                 continue
             if abs(_dot(axes[f.index], axes[other.index])) > 0.95:
                 continue
-            point = f.path.intersection(other.path)
+            a, b = paths[f.index], paths[other.index]
+            point = a.intersection(b)
             # 旋转后的端点与相交轴线可能只差浮点舍入量。
-            if point.is_empty and f.path.distance(other.path) <= _EPS:
-                point = nearest_points(f.path, other.path)[0]
+            if point.is_empty and a.distance(b) <= _EPS:
+                point = nearest_points(a, b)[0]
             if point.geom_type == "Point" and not point.is_empty:
                 i, j = merged[f.index], merged[other.index]
                 xy = point.coords[0]
                 crossings[i][j] = _dot(xy, axes[i])
                 crossings[j][i] = _dot(xy, axes[j])
-    grid = set()
-    suspect = set()
+    return members, axes, crossings
+
+
+def _adjacent(axes, crossings):
+    """相邻交点按交叉线方向分组。不同方向的引线不会打断周期。"""
+    adjacent = {}
     for i, row in crossings.items():
-        if len(row) < 3 or i in grid:
+        directions = defaultdict(list)
+        for j in row:
+            x, y = axes[j]
+            directions[round(math.atan2(y, x) * 1e6 / math.pi) % 1_000_000].append(j)
+        for parallel in directions.values():
+            parallel.sort(key=row.__getitem__)
+            for n, j in enumerate(parallel):
+                adjacent[i, j] = [(k, abs(row[k] - row[j]))
+                                  for k in parallel[max(n - 1, 0):n + 2]
+                                  if k != j and abs(row[k] - row[j]) > _EPS]
+    return adjacent
+
+
+def _grid_nodes(axes, crossings):
+    """先确认 3×3 交点，再沿同节距闭合单元扩展到只有两个交点的外围线。"""
+    adjacent = _adjacent(axes, crossings)
+    grid = defaultdict(set)
+    for (i, j), cols in adjacent.items():
+        rows = adjacent[j, i]
+        if i > j or j in grid.get(i, ()) or len(cols) != 2 or len(rows) != 2:
             continue
-        common = set.intersection(*(set(crossings[j]) for j in row))
-        if len(common) < 3:
+        dx, dy = min(d for _, d in cols), min(d for _, d in rows)
+        if any(d > dx * 1.05 for _, d in cols) or any(d > dy * 1.05 for _, d in rows):
             continue
-        group = common.union(row)
-        if all(_regular(crossings[j].values()) for j in group):
-            grid.update(group)
-        else:
-            suspect.update(group)
+        if not all(c in crossings[r] for c, _ in cols for r, _ in rows):
+            continue
+        pending = {(i, j)}
+        while pending:
+            a, b = pending.pop()
+            if b in grid[a]:
+                continue
+            grid[a].add(b)
+            grid[b].add(a)
+            for c, x in adjacent[a, b]:
+                if not math.isclose(x, dx, rel_tol=.05):
+                    continue
+                for r, y in adjacent[b, a]:
+                    if c in crossings[r] and math.isclose(y, dy, rel_tol=.05):
+                        pending.update(((a, c), (r, b), (r, c)))
+    return grid
+
+
+def _mesh(features, neighbours):
+    members, axes, crossings = _crossings(features, neighbours)
+    grid = _grid_nodes(axes, crossings)
 
     # 网格出口上延续的独立同宽引线仍然是有效走线。
     confirmed = _Mesh()
     for group in grid:
-        values = [x for j, x in crossings[group].items() if j in grid]
+        values = [crossings[group][j] for j in grid[group]]
         lo, hi = min(values), max(values)
         for member in members[group]:
             a, b = (_dot(pt, axes[group]) for pt in member.path.coords)
             start, end = (lo - a, hi - a) if b > a else (a - hi, a - lo)
             length = member.path.length
-            # 分段出口也需要在外露的连续直边上标记网格终点。
-            if _EPS < start <= length + _EPS:
-                confirmed.exits.append((member.geom, member.path.interpolate(min(length, start))))
-            if -_EPS <= end < length - _EPS:
-                confirmed.exits.append((member.geom, member.path.interpolate(max(0., end))))
             start, end = max(0., start), min(length, end)
             if end - start <= _EPS:
                 continue
@@ -169,8 +273,7 @@ def _mesh(features, neighbours):
                 confirmed.add(member.index)
             else:
                 confirmed.partial[member.index] = (start, end)
-    uncertain = {member.index for group in suspect - grid for member in members[group]}
-    return confirmed, uncertain
+    return confirmed
 
 
 class _Strip(NamedTuple):

@@ -36,10 +36,6 @@ _KINDS = {
     "limit": "异网络超限",
     "short": "网络短路",
     "review": "待复核",
-    "same_limit": "同网细缝提示",
-    "acid": "锐角风险",
-    "neck": "铜面颈缩",
-    "same": "同网络间距",
     "spacing": "异网络间距",
     "width": "有效线宽",
 }
@@ -102,7 +98,9 @@ class _LineCheckReport:
 
         table_layout.addLayout(grid)
         layout.addWidget(self._table_box)
+        self._build_finding_controls(body, layout)
 
+    def _build_finding_controls(self, body, layout):
         self._groups = {}
         self._minima = {}
         self._finding = None
@@ -302,13 +300,13 @@ class _LineCheckReport:
         if item:
             if item.kind == "short":
                 item = replace(item, place=replace(item.place, index=0))
-            self._on_locate("width" if item.kind in ("width", "neck") else "spacing", item)
+            self._on_locate("width" if item.kind == "width" else "spacing", item)
 
     def _build_status_summary(self, result: LineCheckResult) -> str:
         """生成收敛到底栏状态栏的精炼结果摘要（不再使用顶部报警横幅）。"""
         parts = []
         if result.states:
-            states = tuple(s for s in result.states if s != "同网提示") or ("检查通过",)
+            states = result.states
             if "short" in self._groups and "网络短路" not in states:
                 states = (*states, "网络短路")
             parts.append(" · ".join(states))
@@ -330,7 +328,7 @@ class _LineCheckReport:
             return f"{result.step}：" + "；".join(parts)
         return (result.message or "检查完成").splitlines()[0]
 
-    def _render_result(self, result: LineCheckResult) -> None:
+    def _render_metrics(self, result: LineCheckResult) -> None:
         all_empty = bool(result.layers) and len(result.empty_layers) == len(result.layers)
         non_empty_count = max(0, len(result.layers) - len(result.empty_layers))
         all_no_trace = (not all_empty) and non_empty_count > 0 and len(result.no_trace_layers) == non_empty_count
@@ -417,6 +415,8 @@ class _LineCheckReport:
             self.annular_count.setText("未检出孔环测量")
             self._annular_tone = "normal"
 
+    def _render_result(self, result: LineCheckResult) -> None:
+        self._render_metrics(result)
         self._set_findings(result)
 
         for kind, prefix, place in (
@@ -469,8 +469,7 @@ class _LineCheckReport:
         else:
             limit_str = ""
         if result.states:
-            copied_states = tuple(s for s in result.states if s != "同网提示") or ("检查通过",)
-            text += "\n" + " · ".join(copied_states)
+            text += "\n" + " · ".join(result.states)
             for key, title in _CATEGORIES.items():
                 minimum, count, _ = self._category_rows[key]
                 if key == "pth2c" or not limit_str:

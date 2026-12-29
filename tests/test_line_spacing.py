@@ -5,12 +5,11 @@ from unittest.mock import patch
 
 from xytd_cam.modules import line_spacing
 from xytd_cam.modules.line_analysis import Inspection
-from xytd_cam.modules.line_geometry import BoardLayer, Feature, Finding
+from xytd_cam.modules.line_geometry import Finding, TOL
 from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_width import analyze_width
+from shapely import STRtree
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, Polygon, box
-from shapely.ops import unary_union
 
 if __package__:
     from .spacing_fixtures import board, mesh_paths, mesh_scan, scan
@@ -31,7 +30,7 @@ class SpacingTests(unittest.TestCase):
         def curve(points):
             geom = LineString(points)
             return line_spacing._Edge(geom, 1, points[0], points[-1], None, None, geom.bounds,
-                                      "L", False, 1, 0, straight=False, ccw=True)
+                                      "L", 1, 0, straight=False, ccw=True)
 
         a = curve([(-2., -1.), (-1., -.25), (0., 0.)])
         for reverse in (False, True):
@@ -46,31 +45,36 @@ class SpacingTests(unittest.TestCase):
 
     def test_point_search_preserves_radius_boundary_and_retries_far_diagonal(self):
         nearest = line_spacing.nearest_points
+        measure = line_spacing._measure
+
+        def observe(layer, a, b, copper, radius):
+            nonlocal current_radius
+            current_radius = radius
+            return measure(layer, a, b, copper, radius)
 
         def record(a, b):
-            calls.add(len(rounds))
+            calls.add(round(current_radius, 4))
             return nearest(a, b)
 
         # 两角的横纵差都落在第一轮搜索框内。临界点仍取坐标，明显超出时留到下一轮。
         for gap, expected in ((.0401, {1}), (.040100001, {1, 2}), (.049, {2})):
             layer = board(("P", box(-1, -1, 0, 0)), ("P", box(.6*gap, .8*gap, 1, 1)))
-            calls, rounds = set(), []
-            with self.subTest(gap=gap), patch.object(line_spacing, "nearest_points", record):
+            calls, rounds, current_radius = set(), [], None
+            with self.subTest(gap=gap), patch.object(line_spacing, "nearest_points", record), \
+                    patch.object(line_spacing, "_measure", observe):
                 rows, errors = analyze_spacing({"gtl": layer}, ("gtl",), {}, [], stats=rounds)
                 self.assertEqual(errors, [])
-                self.assertEqual(calls, expected)
+                self.assertEqual(calls, {round(rounds[i-1].radius, 4) for i in expected})
                 self.assertEqual(len(rows), 1)
                 self.assertAlmostEqual(rows[0].value, gap, places=12)
                 self.assertAlmostEqual(rows[0].x, .3*gap, places=12)
                 self.assertAlmostEqual(rows[0].y, .4*gap, places=12)
 
-    def test_shared_corner_skips_nearest_points(self):
+    def test_single_net_skips_nearest_points(self):
         layer = board(("S", box(-1, -1, 1, 1).difference(box(0, 0, 2, 2))))
         with patch.object(line_spacing, "nearest_points", wraps=line_spacing.nearest_points) as nearest:
             self.assertEqual(scan(layer), [])
-        self.assertTrue(nearest.called)
-        for (a, b), _ in nearest.call_args_list:
-            self.assertGreater(a.distance(b), 0.)
+        nearest.assert_not_called()
 
     def test_categories_and_unbounded_search(self):
         for kinds, category in [("PP","p2p"),("PS","p2c"),("SS","c2c"),("LL","l2l"),("AS","c2l")]:
@@ -89,8 +93,7 @@ class SpacingTests(unittest.TestCase):
 
     def test_same_net_slot_and_grid(self):
         layer = board(("L", box(0,0,2,.1)), ("L",box(0,.125,2,.225)), ("L",box(0,.1,.1,.125)))
-        gaps = scan(layer)
-        self.assertTrue(any(v.kind == "same" and abs(v.value-.025) < 1e-8 for v in gaps), gaps)
+        self.assertEqual(scan(layer), [])
         self.assertFalse(scan(layer, (0,1,2)))
 
     def test_custom_pad_short_slot_walls_survive_collinear_splits(self):
@@ -127,28 +130,26 @@ class SpacingTests(unittest.TestCase):
                     report = run.result({}, "0.254")
                     self.assertEqual(report.states, ("检查通过",))
                     self.assertEqual(report.warning_level, "success")
-                    self.assertEqual([f.kind for f in report.findings], ["same_limit"])
-                    place = report.findings[0].place
-                    self.assertAlmostEqual(float(place.size_mm), .03)
-                    self.assertAlmostEqual(float(place.span_mm), span)
-                    self.assertAlmostEqual(float(place.x), mid)
-                    self.assertAlmostEqual(float(place.y), .12)
+                    self.assertEqual(report.findings, ())
+                    # 同网不出报告，仍直接核对分段与裁切后真实槽壁的测距精度。
+                    index = line_spacing._Index((f.geom, f) for f in layer.features)
+                    edges = line_spacing._edges(layer, [(layer.copper, 0)], index)
+                    walls = [e for e in edges if e.straight and
+                             any(e.geom.distance(Point(mid, y)) < 1e-9 for y in (.105, .135))]
+                    self.assertEqual(len(walls), 2)
+                    p, q, overlap = line_spacing._shortest(*walls, .04)
+                    self.assertAlmostEqual(math.dist(p, q), .03)
+                    self.assertAlmostEqual(overlap, span)
+                    self.assertAlmostEqual((p[0]+q[0])/2, mid)
+                    self.assertAlmostEqual((p[1]+q[1])/2, .12)
 
-    def test_mesh_exits_only_report_the_external_slot(self):
+    def test_same_net_mesh_exits_are_excluded_even_after_clipping(self):
         for split in (True, False):
             rows = mesh_paths(0., 0., {1: (0., 1.4), 2: (0., 1.4)}, split)
             paths = [[(y, x) for x, y in reversed(path)] for path in rows]
-            for profile, span in ((None, 1.4-.18-.0254), (box(-1, -1, 1, .18), 0.),
-                                  (box(-1, .3, 1, .8), .5)):
+            for profile in (None, box(-1, -1, 1, .18), box(-1, .3, 1, .8)):
                 with self.subTest(split=split, profile=profile):
-                    gaps = mesh_scan(paths, profile=profile)
-                    if not span:
-                        self.assertEqual(gaps, [])
-                        continue
-                    self.assertEqual([(f.kind, f.category) for f in gaps], [("same", "l2l")])
-                    self.assertAlmostEqual(gaps[0].value, .0392)
-                    self.assertGreater(gaps[0].y, .18)
-                    self.assertAlmostEqual(gaps[0].span, span)
+                    self.assertEqual(mesh_scan(paths, profile=profile), [])
 
     def test_short_leads_on_continuous_outer_grid_edges(self):
         # 两个错开的网格相向引出，长边中点都还在网格内，重合区却在引线上。
@@ -159,13 +160,16 @@ class SpacingTests(unittest.TestCase):
                         paths = mesh_paths(0., 0., {2: (0., end)}, split)
                         paths += mesh_paths(.35, .27, {0: (.25, .53)}, split)
                         gaps = mesh_scan(paths, same=same)
+                        if same:
+                            self.assertEqual([f.kind for f in gaps], ["review"])
+                            continue
                         slots = [f for f in gaps if abs(f.value - .0392) < 1e-8]
                         self.assertEqual(len(slots), 1, slots)
-                        self.assertEqual(slots[0].kind, "same" if same else "spacing")
+                        self.assertEqual(slots[0].kind, "spacing")
                         self.assertAlmostEqual(slots[0].span, end - .25)
                         self.assertAlmostEqual(slots[0].x, (end+.25)/2)
 
-    def test_grid_interior_splits_only_the_same_net_span(self):
+    def test_grid_interior_keeps_full_different_net_span(self):
         for split in (False, True):
             paths = mesh_paths(0., 0., {2: (-.05, .23)}, split)
             paths += mesh_paths(0., .27, {0: (-.05, .23)}, split)
@@ -173,7 +177,7 @@ class SpacingTests(unittest.TestCase):
                 with self.subTest(split=split, same=same):
                     slots = sorted((round(f.x, 7), round(f.span, 7)) for f in mesh_scan(paths, same)
                                    if abs(f.value - .0392) < 1e-8)
-                    self.assertEqual(slots, [(-.025, .05), (.205, .05)] if same else [(.09, .28)])
+                    self.assertEqual(slots, [] if same else [(.09, .28)])
 
     def test_continuous_parallel_lines(self):
         a = LineString([(0,0),(10,0)]).buffer(.05)
@@ -294,17 +298,17 @@ class SpacingTests(unittest.TestCase):
                     self.assertEqual(len(gaps), 2 if case == "offset" else 3)
                     self.assertTrue(any(f.kind == "review" and f.place.index == 1 for f in report.findings))
 
-    def test_single_point_contact_requires_review(self):
+    def test_single_point_contact_without_review(self):
         layer = board(("L", box(0, 0, 1, 1)), ("L", box(1, 1, 2, 2)))
         results = scan(layer)
-        self.assertEqual([(v.kind, v.value) for v in results], [("review", 0.)])
+        self.assertEqual(results, [])
 
-    def test_distant_normal_minimum_survives_closer_limit_violation(self):
+    def test_distant_normal_not_required_after_closer_limit_violation(self):
         layer = board(("P", box(0, 0, 1, 1)), ("P", box(1.001, 0, 2, 1)),
                       ("P", box(3, 0, 4, 1)))
         values, errors = analyze_spacing({"gtl": layer}, ("gtl",), {}, [], spacing_limit_mm=.040)
         self.assertFalse(errors)
-        self.assertEqual(sorted(round(v.value, 5) for v in values), [.001, 1.])
+        self.assertEqual([round(v.value, 5) for v in values], [.001])
 
     def test_independent_segments_count_separately(self):
         layer = board(("L", box(0, 0, 1, .1)), ("L", box(0, .15, .4, .25)),
@@ -326,7 +330,7 @@ class SpacingTests(unittest.TestCase):
         self.assertEqual([f.kind for f in scan(tagged)], ["short"])
         distant = board(("P", box(0, 0, 1, 1)), ("P", box(1.2, 0, 2, 1)))
         tagged = replace(distant, features=tuple(replace(f, net="GND") for f in distant.features))
-        self.assertEqual({f.kind for f in scan(tagged)}, {"review", "same"})
+        self.assertEqual([f.kind for f in scan(tagged)], ["review"])
 
     def test_named_network_conflict_through_via(self):
         top = board(("P", box(0, 0, 1, 1)))
@@ -346,7 +350,7 @@ class SpacingTests(unittest.TestCase):
 
     def test_acute_angle(self):
         layer = board(("S",Polygon([(0,0),(1,0),(1,1),(.6,1),(.5,.1),(.4,1),(0,1)])))
-        self.assertTrue(any(g.kind == "acid" for g in scan(layer)))
+        self.assertEqual(scan(layer), [])
 
     def test_profile_does_not_add_trim_edges(self):
         layer = board(("L",box(-2,0,2,.1)), ("P",box(-1,.11,-.5,.5)),
@@ -358,31 +362,30 @@ class SpacingTests(unittest.TestCase):
         top = board(("P",box(0,0,1,1)),("P",box(1.03,0,2,1)))
         bot = board(("L",box(0,0,2,1)),name="gbl")
         names = ("gtl","gbl")
-        for end, expected in [(names,"same"), (("gtl",),"spacing")]:
+        for end, expected in [(names, []), (("gtl",), [("gtl", "spacing")])]:
             results, errors = analyze_spacing(dict(gtl=top,gbl=bot),("gtl",),{},
                                               [(.5,.5,.1,names),(1.5,.5,.1,end)])
             self.assertFalse(errors)
-            self.assertEqual({v.layer for v in results}, {"gtl"})
-            self.assertEqual({v.kind for v in results}, {expected})
+            self.assertEqual([(v.layer, v.kind) for v in results], expected)
 
     def test_slot_uses_round_caps_and_excludes_copper_wholly_inside_hole(self):
         names = ("gtl", "gbl")
         slot = line_spacing.SlotVia(LineString([(0, 0), (1, 0)]), .4, names)
         bot = board(("L", box(-.5, -.5, 3, .5)), name="gbl")
-        for copper, expected in ((box(1.18, .02, 1.3, .10), "same"),       # 圆头
-                                 (box(1.18, .15, 1.3, .19), "spacing"),    # 包围盒角落
-                                 (box(.1, .02, .3, .10), "spacing"),       # 完全落在槽内
-                                 (box(.1, .15, .3, .22), "same")):         # 直边
+        for copper, expected in ((box(1.18, .02, 1.3, .10), []),             # 圆头
+                                 (box(1.18, .15, 1.3, .19), ["spacing"]),    # 包围盒角落
+                                 (box(.1, .02, .3, .10), ["spacing"]),       # 完全落在槽内
+                                 (box(.1, .15, .3, .22), [])):               # 直边
             with self.subTest(bounds=copper.bounds):
                 top = board(("P", copper), ("P", box(2, -.2, 2.5, .2)))
                 results, errors = analyze_spacing(dict(gtl=top, gbl=bot), ("gtl",), {},
                                                   [slot, (2.25, 0, .1, names)])
                 self.assertFalse(errors)
-                self.assertEqual([item.kind for item in results], [expected])
+                self.assertEqual([item.kind for item in results], expected)
 
 
 class SpacingSearchTests(unittest.TestCase):
-    def test_full_layer_queries_reuse_ordered_hits_without_losing_rounds(self):
+    def test_one_bulk_query_per_round_stops_at_cap_with_missing_category(self):
         rows = []
         for i in range(5):
             y = .3*i/25.4
@@ -391,23 +394,23 @@ class SpacingSearchTests(unittest.TestCase):
         run = Inspection("j", "edit", ("gtl",))
         run.raw["gtl"] = "\n".join(rows)
         layer = run._build("gtl")
-        original = line_spacing._Index.query
-        full, hits, rounds = [], [], []
+        original = STRtree.query
+        hits, rounds = [], []
 
-        def count(tree, window):
-            found = tuple(original(tree, window))
-            if found and isinstance(found[0], int):
-                hits.append(len(found))
-                if window.covers(layer.copper):
-                    full.append(found)
-            return iter(found)
+        def count(tree, window, *args, **kwargs):
+            found = original(tree, window, *args, **kwargs)
+            if found.ndim == 2:
+                self.assertEqual(len(window), len(tree))
+                hits.append(found.shape[1])
+            return found
 
-        with patch.object(line_spacing._Index, "query", count):
+        with patch.object(STRtree, "query", count):
             values, errors = analyze_spacing({"gtl": layer}, ("gtl",), {}, [], stats=rounds)
         self.assertEqual(errors, [])
-        self.assertEqual(len(full), 1)
-        self.assertEqual(rounds[-1].hits, len(full[0])**2)
-        self.assertGreater(sum(r.hits for r in rounds), sum(hits))
+        self.assertEqual(hits, [r.hits for r in rounds])
+        self.assertLess(rounds[-2].radius, .508 + 5*TOL)
+        self.assertGreaterEqual(rounds[-1].radius, .508 + 5*TOL)
+        self.assertEqual(rounds[-1].missing, ("p2c",))
         self.assertEqual(sorted((f.category, round(f.value, 7)) for f in values),
                          [("l2l", .1984)]*4 + [("p2p", .0968)]*8)
 
@@ -457,7 +460,7 @@ class SpacingSearchTests(unittest.TestCase):
                 self._compare_recess(self._recess(**options), False)
         layer = self._recess()
         tagged = replace(layer, features=tuple(replace(f, net="GND") for f in layer.features))
-        self.assertTrue(any(f.kind == "same" for f in self._compare_recess(tagged, False)))
+        self.assertEqual([f.kind for f in scan(tagged)], ["review"])
 
     def test_optional_scan_rounds_and_candidate_limit(self):
         layer = board(("P", box(0, 0, 1, 1)), ("P", box(1.01, 0, 2, 1)), ("P", box(2.2, 0, 3, 1)))

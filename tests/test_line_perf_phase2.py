@@ -265,7 +265,8 @@ class LinePerfPhase2Tests(unittest.TestCase):
             self.assertEqual(run.raw, {})
             run.calculate(vias)
             report = run.result(dict(SPACING_CATEGORY_KEYS), "0.254")
-            self.assertEqual([(f.kind, f.place.size_mm) for f in report.findings], [("same", "0.101600000")])
+            self.assertEqual(report.findings, ())
+            self.assertEqual(report.states, ("检查通过",))
 
     def test_two_tier_arc_precision_matches_full_precision_at_limit(self):
         self.assertLessEqual(_resolution(15.0, TOL), 256)

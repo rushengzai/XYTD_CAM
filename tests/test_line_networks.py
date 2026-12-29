@@ -99,7 +99,7 @@ class LineNetworkTests(unittest.TestCase):
                 with self.subTest(drill=drill, x=x, plating=plating):
                     report, _, _ = self.scan(_bridge(x, drill), plating=plating)
                     self.assertEqual("网络短路" in report.states, short)
-                    self.assertEqual({f.kind for f in report.findings}, {"short", "same"} if short else {"spacing"})
+                    self.assertEqual({f.kind for f in report.findings}, {"short"} if short else {"spacing"})
 
     def test_two_blind_spans_through_an_untagged_inner_layer(self):
         # 每个孔只跨两层。内层两块铜的亚微米重叠是 A 和 B 之间唯一通路。

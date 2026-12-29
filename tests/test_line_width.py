@@ -26,7 +26,7 @@ class WidthTests(unittest.TestCase):
         board = BoardLayer("gtl", unary_union([f.geom for f in features]), features, profile)
         findings, self.mesh, incomplete = analyze_width(board)
         self.assertEqual(incomplete, [])
-        self.necks = [f for f in findings if f.kind == "neck"]
+        self.assertFalse(any(f.kind == "neck" or "单侧扩张" in f.note for f in findings))
         return [round(f.value, 7) for f in findings if f.kind == "width"]
 
     def test_isolated_and_single_ended(self):
@@ -161,14 +161,17 @@ class WidthTests(unittest.TestCase):
                     board = BoardLayer("gtl", copper, (area(0, copper, "S"),), clip)
                     rows, _, missing = analyze_width(board)
                     self.assertEqual(missing, [])
+                    if not taper:
+                        self.assertEqual(rows, [])
+                        continue
                     self.assertEqual(len(rows), 1)
                     hit = rows[0]
-                    self.assertEqual(hit.kind, "width" if taper else "neck")
+                    self.assertEqual(hit.kind, "width")
                     self.assertTrue(clip.buffer(1e-9).covers(Point(hit.x, hit.y)))
                     pt = rotate(Point(hit.x, hit.y), -angle, origin=(0,0))
-                    self.assertAlmostEqual(pt.x, 1.2 if taper else 1.15)
-                    self.assertAlmostEqual(hit.value, .053215211 if taper else .04)
-                    self.assertAlmostEqual(hit.span, 0. if taper else .1)
+                    self.assertAlmostEqual(pt.x, 1.2)
+                    self.assertAlmostEqual(hit.value, .053215211)
+                    self.assertAlmostEqual(hit.span, 0.)
                     results.append((hit.x, hit.y, hit.value, hit.span))
                 for small, complex_value in zip(*results):
                     self.assertAlmostEqual(complex_value, small, places=9)
@@ -199,9 +202,6 @@ class WidthTests(unittest.TestCase):
             h = .25 * .7 + delta
             copper = unary_union([box(0, -h, .4, h), box(.4, -.125, .55, .125), box(.55, -h, 1, h)])
             self.assertEqual(self.analyze(area(0, copper, "S"), profile=box(.41, -.3, .54, .3)), [])
-            self.assertEqual([f.value for f in self.necks], [] if delta < 0 else [.25])
-            if self.necks:
-                self.assertAlmostEqual(self.necks[0].span, .13)
 
     def test_multipart_surface_reuses_copper_and_measures_each_part(self):
         parts = unary_union([box(0, i, 1, i+.1) for i in range(12)])
@@ -363,7 +363,6 @@ class WidthTests(unittest.TestCase):
     def test_neck(self):
         copper = unary_union([box(0,0,1,1), box(1,.4,1.3,.44), box(1.3,0,2.3,1)])
         self.assertEqual(self.analyze(area(1, copper, "S")), [])
-        self.assertEqual([round(f.value, 6) for f in self.necks], [.04])
 
     def test_non_overlapping_duplicates(self):
         self.assertEqual(self.analyze(stroke(1,(0,0),(1,0)), stroke(2,(1,0),(2,0))), [.05])

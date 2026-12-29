@@ -89,13 +89,14 @@ class RulerGeometryTests(unittest.TestCase):
 
     def test_geometry_analysis_populates_exact_p1_p2_for_width_and_spacing(self):
         # 两条带端焊盘的水平 4 mil 有效走线（宽 0.1016 mm），中心距 0.1516 mm → 走线净距 0.0500 mm
+        # 6 mil 焊盘直径超过中心距，改用 5 mil 以保持两网分离。
         y_top = 0.1516 / 25.4
         text = (
-            "#P 0 0 r6 P 0 ;.net_name=A\n"
-            "#P 0.08 0 r6 P 0 ;.net_name=A\n"
+            "#P 0 0 r5 P 0 ;.net_name=A\n"
+            "#P 0.08 0 r5 P 0 ;.net_name=A\n"
             "#L 0 0 0.08 0 r4 P 0 ;.net_name=A\n"
-            f"#P 0 {y_top:.10f} r6 P 0 ;.net_name=B\n"
-            f"#P 0.08 {y_top:.10f} r6 P 0 ;.net_name=B\n"
+            f"#P 0 {y_top:.10f} r5 P 0 ;.net_name=B\n"
+            f"#P 0.08 {y_top:.10f} r5 P 0 ;.net_name=B\n"
             f"#L 0 {y_top:.10f} 0.08 {y_top:.10f} r4 P 0 ;.net_name=B"
         )
         run = Inspection("job", "edit", ("gtl",))
@@ -106,7 +107,7 @@ class RulerGeometryTests(unittest.TestCase):
         self.assertTrue(report.width_place.has_ruler)
         wx1, wy1, wx2, wy2 = ruler_endpoints(report.width_place)
         self.assertAlmostEqual(math.hypot(wx2 - wx1, wy2 - wy1), 0.1016, places=4)
-        l2l = next(f for f in report.findings if f.category == "l2l")
+        l2l = next(f for f in report.findings if f.kind == "spacing" and f.category == "l2l")
         self.assertTrue(l2l.place.has_ruler)
         sx1, sy1, sx2, sy2 = ruler_endpoints(l2l.place)
         self.assertAlmostEqual(math.hypot(sx2 - sx1, sy2 - sy1), 0.05, places=4)

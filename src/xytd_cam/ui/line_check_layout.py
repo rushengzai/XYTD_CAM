@@ -18,7 +18,7 @@ from .window_utils import CollapsibleReveal, make_vector_icon
 
 _RULE_TOOLTIP = (
     "结合 Genesis 信号层分析 valor_analysis_signal 与铜面几何检查。\n"
-    "「最小线宽」按有效走线的实际铜宽统计，不设下限；网格铜和铜面颈缩不计入主线宽。\n"
+    "「最小线宽」按有效走线的实际铜宽统计，不设下限。跳过网格本体，保留外伸引线和细长铜面走线。\n"
     "「最小线距」显示所选层全部已确认异网络间距的最小值（包含低于门禁的数值）。\n"
     "线距门禁默认留空不报警；填写正数（mm）并重新扫描后，下方异网络间距表将按该门禁以红字标出超限处数。\n"
     "「最小孔环尺寸」取 PTH (Comp) Annular ring 最小值，「PTH to Copper」取异网孔到铜最小值，均仅作展示与定位。\n"
@@ -202,7 +202,12 @@ class _LineCheckLayout(_LineCheckStateMixin):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.md)
+        self._build_result_header(card, layout)
+        self._build_result_metrics(card, layout)
+        self._build_result_details(card, layout)
+        return card
 
+    def _build_result_header(self, card, layout) -> None:
         top = QHBoxLayout()
         top.setSpacing(6)
         result_title = QLabel("检查结果", card)
@@ -240,6 +245,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         top.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         layout.addLayout(top)
 
+    def _build_result_metrics(self, card, layout) -> None:
         # 三张核心仪表卡：严格按「最小线宽 → 最小线距 → 最小孔环尺寸」排布
         stats = QHBoxLayout()
         stats.setSpacing(SPACING.sm)
@@ -282,6 +288,7 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._stats_layout = stats
         layout.addLayout(stats)
 
+    def _build_result_details(self, card, layout) -> None:
         scroll = QScrollArea(card)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
@@ -341,7 +348,6 @@ class _LineCheckLayout(_LineCheckStateMixin):
         self._detail_reveal.setAutoFillBackground(False)
         body_layout.addWidget(self._detail_reveal)
         body_layout.addStretch(1)
-        return card
 
     def _build_stat_card(
         self,

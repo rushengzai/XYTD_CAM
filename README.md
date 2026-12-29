@@ -8,7 +8,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 | 组件 | 版本 | 构建产物 |
 | --- | --- | --- |
-| CAM 套件 | **V3.69** | `dist/XYTD_CAM_Setup_V3.69.exe` |
+| CAM 套件 | **V3.70** | `dist/XYTD_CAM_Setup_V3.70.exe` |
 | 需求采集器 | **V1.10** | `dist/XYTD_Recorder_V1.10.exe` |
 
 版本由 [tokens.py](src/xytd_cam/ui/tokens.py) 定义。支持 Windows 10/11 x64，开发与构建使用 64 位 Python 3.12。表中列出预期文件名，同名旧包仍需按[构建记录](docs/context/RUNBOOK.md#构建与发布检查)核实来源。部署前核对[实机验证缺口](docs/context/RISKS.md)和[冒烟清单](specs/release_checklist.md)。
@@ -62,13 +62,13 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 | 原稿处理 | **建立 Profile** | `build_profile` | **`V1.1`** | 从外围闭合轮廓建立 Profile。一致时跳过。核对闭合、形状、位置和尺寸，允许等价共线分段。仅最终 Profile 复核允许顺接圆弧接点沿切向微调，不能据此放宽 GKO 平移检查 | [实现](src/xytd_cam/modules/origin_geometry.py) · [复核](src/xytd_cam/modules/origin_translation.py) |
 | 原稿处理 | **焊盘转 PAD** | `construct_pads` | **`V1.1`** | 在临时层转换焊盘，对比铜面后写回 | [规格](specs/construct_pads.md) · [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **全选 PAD** | `select_pad` | **`V1.11`** | 选中当前工作层的全部焊盘 | [实现](src/xytd_cam/modules/origin_operations.py) |
-| 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.6`** | 优先匹配原稿 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字统计超限处数（附 `PTH to Copper` 展示定位）；支持虚拟标尺层与同料号会话记忆，与单片共用测量和定位口径 | [line_check.md](specs/line_check.md) |
+| 原稿处理 | **原稿线宽线距** | `analyze_width_spacing` | **`V1.7`** | 优先匹配原稿 Step，测量有效走线宽度、异网最小线距和最小孔环。跳过网格本体测宽，保留外伸引线及网格内外异网测距。支持线距门禁、虚拟标尺和同料号会话记忆 | [line_check.md](specs/line_check.md) |
 | 原稿处理 | **删除+++层** | `delete_plus_layers` | **`V1.21`** | 勾选整个料号中以恰好三个加号结尾的图层。确认后逐层复核各 Step 图元、矩阵、Step 列表和活动页，发现变化或核验失败即停止 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 原稿处理 | **创建单片** | `copy_edit` | **`V1.1`** | 从原稿创建单片，不覆盖已有单片。创建后逐层复核，发现差异时保留单片，提示首处差异，请核查后再使用 | [实现](src/xytd_cam/modules/origin_operations.py) |
 | 单片处理 | **生成单体图** | `makedwg` | **`V1.37`** | 按矩阵顺序选层，主窗口支持切换 `PROFILE`/`GKO` 外形来源（默认 `PROFILE`，无则回退 `gko` 改 `r10`），「图层规则设置」可恢复安装包预置规则、排序、导入导出及合并同面辅料（自动过滤单体图与贴片图双画布层）。「排版与预览」可改名称和面别，自动字高放大 1.5 倍。保留板外和跨界图元，生成 1:1 画布。图框顶部工艺文字横排 3 行、标题栏下方新增 7 行工艺说明。「导出为 DWG」交付含可编辑名称的 `<JOB>-单体图.dxf`，可分拣至 `DWG`，交付后强制删除本次新建的画布与参考框层 | [makedwg.md](specs/makedwg.md) |
 | 单片处理 | **生成贴片图** | `makedwg_smt` | **`V1.63`** | 仅列 `GW-GTP`/`GW-GTO`/`GW-GBP`/`GW-GBO` 四层，顶底两组各自同位置叠放，并按丝印/锡膏生成 `<STEP>-smt-silk`、`<STEP>-smt-paste` 两个独立工艺层（保留负片消除与全量可删预检）。支持 Excel BOM 自动识别、手动框选或预留空白，按 A4 横向图框的剩余空间排版。导出 `<JOB>-贴片图.dxf` 校验保留两个独立 DXF 图层属性与实体图元，可分拣至 `SMT` | [makedwg_smt.md](specs/makedwg_smt.md) |
 | 单片处理 | **批量拉边** | `stretch_edge` | **`V1.8`** | 按当前工作层预选闭合线框拉边。自动贴边或手动指定边，可参考 Profile 或图层。无参照时重复执行会累加位移。删除后逐段重绘，中断需核对现场 | [stretch_edge.md](specs/stretch_edge.md) |
-| 单片处理 | **单片线宽线距** | `line_check` | **`V1.24`** | 优先匹配单片 Step，左栏选层并按需配置「线距门禁 (mm)」（默认留空不报警），右栏依次展示最小线宽、全量异网最小线距和最小孔环尺寸（`pth_ar`），移除顶部报警横幅并统一在下框异网络间距表红字标出超限处数（附 `PTH to Copper` 展示定位）；几何项定位绘制虚拟双端标尺并支持一键/关窗清除；同料号内支持重开记忆恢复与「重新扫描」 | [line_check.md](specs/line_check.md) |
+| 单片处理 | **单片线宽线距** | `line_check` | **`V1.25`** | 优先匹配单片 Step，与原稿共用测量和定位规则。多层并行测量，Genesis DFM 与本地计算同步进行。门禁默认留空，设置后按异网类别标红超限处数。保留孔环和 PTH to Copper 定位 | [line_check.md](specs/line_check.md) |
 | 单片处理 | **分离线性铜皮** | `linear_separate` | **`V1.11`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层与 `+++` 占用后运行 `valor_dfm_fill_to_outline` 输出 `<层名><后缀>` 层，保留产物，核对覆盖、符号、孔洞与选区后才可回删。现场仍有非目标混入，生产停用 | [linear_separate.md](specs/linear_separate.md) |
 | 单片处理 | **分离面铜** | `surface_separate` | **`V1.1`** | 默认不选层，仅列信号/混合层。逐层独立隔离，预检输出层占用后移出 `surface` 至 `<层名><后缀>` 层并保留；开启「铜皮外框线」时同步移出被铜皮包络的 `line`/`arc` | [surface_separate.md](specs/surface_separate.md) |
 | 单片处理 | **铜皮转网格** | `copper_to_mesh` | **`V1.43`** | 无图层勾选列表：在 Genesis 当前激活工作层点选或框选目标铜皮图元（不限 `board`/`misc` 及图层属性，仅排除 `xytd_` 临时层，自动忽略其他图层残留选区），确认网格线宽与步距后点「确定」执行；单次 `sel_copy_other` 采集并 `copy_layer` 镜像复核，隔离临时层转为 45° 交叉网格后安全写回；支持右上角置顶「连续框选」悬浮栏 | [copper_to_mesh.md](specs/copper_to_mesh.md) |
