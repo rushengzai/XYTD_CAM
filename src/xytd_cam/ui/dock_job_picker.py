@@ -120,6 +120,8 @@ class JobChoice:
                 return
             try:
                 service._choose_job(*dialog.target)
+                if skeleton is None:
+                    dock._schedule_skeleton_window(tool, generation)
                 threading.Thread(target=self.worker, args=(service,), daemon=True).start()
             except Exception as exc:
                 failed(exc)

@@ -40,7 +40,7 @@ from .liquid_theme import (
 from .step_naming_dialog import StepNamingDialog
 from .tokens import APP_TITLE_DOCK, THEME_DARK
 from .tool_skeleton_dialog import (
-    _DIRECT_EXEC_TOOLS, _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
+    SKELETON_SHOW_DELAY_MS, _DIRECT_EXEC_TOOLS, _DockSkeletonMixin, _ToolLoadingSkeletonDialog,
     align_dialog_to_skeleton, attach_modeless_cleanup,
 )
 from .window_utils import bring_to_front, ensure_qt_app, queue_dock_wake
@@ -114,6 +114,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         self._geometry_initialized, self._pinned = False, True
         self._loading_tools: Set[str] = set()
         self._launch_tasks, self._open_windows, self._tool_buttons = {}, {}, {}
+        self._skeleton_timers: Dict[str, QTimer] = {}
+        self._skeleton_delay_ms: int = SKELETON_SHOW_DELAY_MS
         self._skeleton_windows: Dict[str, _ToolLoadingSkeletonDialog] = {}
         self._launch_generations: Dict[str, int] = {}
         self._keyboard_active_btn: Optional[_ToolCardButton] = None
@@ -214,13 +216,12 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             self._show_feedback(f"正在读取「{tool.name}」上下文，请稍候…", is_error=False)
             return
 
-        if self._has_window_factory(tool.tool_id):
-            self._open_skeleton_window(tool)
         self._start_tool_launch(tool)
 
     def _start_tool_launch(self, tool: DockToolItem) -> None:
         generation = self._next_launch_generation(tool.tool_id)
         self._loading_tools.add(tool.tool_id)
+        self._schedule_skeleton_window(tool, generation)
         self._sync_tool_button_state(tool.tool_id)
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
         resume_keys, line_memory = launch_progress(tool.tool_id, self._tool_progress.get(tool.tool_id, {}))
@@ -275,13 +276,11 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_tool_ready(self, payload: object) -> None:
-        if len(payload) == 5:  # type: ignore[arg-type]
-            tool_id, service, context, direct_result, generation = payload  # type: ignore[misc]
-        else:
-            tool_id, service, context, direct_result = payload  # type: ignore[misc]
-            generation = None
+        tool_id, service, context, direct_result = payload[:4]  # type: ignore[index]
+        generation = payload[4] if len(payload) == 5 else None  # type: ignore[arg-type,index]
         if generation is not None and generation != self._launch_generations.get(tool_id):
             return
+        self._cancel_skeleton_timer(tool_id)
         if isinstance(context, JobChoice):
             context.present(self, tool_id, service, generation)
             return
@@ -330,7 +329,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             return
 
         skeleton = self._skeleton_windows.pop(tool_id, None)
-        align_dialog_to_skeleton(dlg, skeleton, self)
+        align_dialog_to_skeleton(dlg, skeleton, self, tool_id=tool_id)
         if skeleton is not None:
             skeleton.finish_and_replace()
 

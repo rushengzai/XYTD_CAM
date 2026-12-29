@@ -1,4 +1,4 @@
-"""Phase 4 工具窗体「先秒开骨架、再异步填数据」专项单元测试。"""
+"""工具窗异步启动、延迟骨架与故障重试测试。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QHBoxLayout
 
+from xytd_cam.ui import tool_skeleton_dialog as skeleton_ui
 from xytd_cam.ui.contracts import (
     FengbianContext,
     FengbianLayerStatus,
@@ -22,11 +24,11 @@ from xytd_cam.ui.contracts import (
     OriginContext,
     OriginResult,
 )
-from xytd_cam.ui.dock_window import DockWindow
+from xytd_cam.ui.dock_window import DockWindow, _WINDOW_FACTORY_SPECS
 from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.preview import _PreviewDockService
 from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
-from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog
+from xytd_cam.ui.tool_skeleton_dialog import _ToolLoadingSkeletonDialog, skeleton_spec_for
 from xytd_cam.ui.window_utils import ensure_qt_app
 
 
@@ -161,7 +163,52 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
     def _live_skeletons(self):
         return [w for w in QApplication.topLevelWidgets() if isinstance(w, _ToolLoadingSkeletonDialog)]
 
-    def test_slow_load_context_opens_skeleton_under_100ms_then_replaces_cleanly(self) -> None:
+    def _assert_skeleton_size(self, dlg, width, height):
+        area = QApplication.primaryScreen().availableGeometry()
+        self.assertEqual(dlg.width(), min(width, max(dlg.minimumWidth(), area.width() - 64)))
+        self.assertEqual(dlg.height(), min(height, max(320, int(area.height() * 0.88))))
+        self.assertLessEqual(dlg.minimumWidth(), min(width, 440))
+        self.assertLessEqual(dlg.minimumHeight(), 280)
+        self.assertLessEqual(dlg.minimumSizeHint().height(), 280)
+        self.assertLessEqual(dlg.minimumSizeHint().width(), min(width, 440))
+
+    def test_registered_windows_have_specs_and_flexible_minimum_sizes(self):
+        fallback = skeleton_spec_for("unknown")
+        self.assertEqual((fallback.width, fallback.height, fallback.layout_kind), (520, 340, "single"))
+        for tid in _WINDOW_FACTORY_SPECS:
+            self.assertNotEqual(skeleton_spec_for(tid), fallback, tid)
+        for tid, w, h, kind in (
+            ("line_check", 1040, 768, "split"), ("drill_resize", 940, 660, "split"),
+            ("makedwg", 640, 700, "single"), ("gold_area", 620, 368, "single"),
+            ("char_edit", 420, 320, "single"),
+        ):
+            with self.subTest(tool_id=tid):
+                spec = skeleton_spec_for(tid)
+                self.assertEqual((spec.width, spec.height, spec.layout_kind), (w, h, kind))
+                dlg = self._track(_ToolLoadingSkeletonDialog(tid, tid))
+                self._assert_skeleton_size(dlg, w, h)
+                layout = dlg._skeleton_body.layout()
+                self.assertEqual(isinstance(layout, QHBoxLayout), kind == "split")
+                if kind == "split":
+                    self.assertEqual([layout.stretch(i) for i in range(layout.count())], [4, 5])
+
+    def test_fast_load_skips_skeleton_creation_for_normal_and_line_windows(self):
+        dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
+        dock._poll_timer.stop()
+        with mock.patch.object(dock, "_open_skeleton_window", wraps=dock._open_skeleton_window) as opened:
+            for tid, place in (("makedwg", "place_tool_dialog"), ("line_check", "place_line_dialog")):
+                with mock.patch.object(skeleton_ui, place, wraps=getattr(skeleton_ui, place)) as placed:
+                    dock._on_click_tool(dock._tools_by_id[tid])
+                    self.assertTrue(dock.wait_for_launches())
+                dlg = dock._open_windows[tid].dialog
+                self.assertTrue(dlg.isVisible())
+                placed.assert_called_once_with(dlg, dock, dock._target_screen())
+                self.assertNotIn(tid, dock._skeleton_timers)
+            QTest.qWait(220)
+            opened.assert_not_called()
+            self.assertEqual(self._live_skeletons(), [])
+
+    def test_slow_load_context_delays_skeleton_then_replaces_cleanly(self) -> None:
         preview = _PreviewDockService()
         gate = threading.Event()
         self.addCleanup(gate.set)
@@ -177,10 +224,16 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         dock._on_click_tool(tool)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-        self.assertLess(elapsed_ms, 100.0, f"骨架秒开耗时过长：{elapsed_ms:.1f}ms")
+        self.assertLess(elapsed_ms, 100.0, f"工具点击阻塞过长：{elapsed_ms:.1f}ms")
+        self.assertEqual(dock._skeleton_timers["makedwg"].interval(), 180)
+        self.assertEqual(self._live_skeletons(), [])
+        self.assertTrue(gated_svc.entered.wait(timeout=2.0))
+        QTest.qWait(220)
+        self.assertNotIn("makedwg", dock._skeleton_timers)
         self.assertIn("makedwg", dock._skeleton_windows)
         self.assertNotIn("makedwg", dock._open_windows)
         skeleton = dock._skeleton_windows["makedwg"]
+        self._assert_skeleton_size(skeleton, 640, 700)
         self.assertTrue(skeleton.isVisible())
         self.assertTrue(skeleton.is_loading)
         self.assertFalse(skeleton.is_error)
@@ -188,10 +241,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self.assertFalse(btn._loading_lbl.isHidden())
         self.assertTrue(btn._open_dot.isHidden())
 
-        # 等待后台真正进入阻塞状态，验证超过 200ms 期间骨架稳态且重复点击不发二次 RPC
-        self.assertTrue(gated_svc.entered.wait(timeout=2.0))
-        time.sleep(0.22)
-        self._app.processEvents()
+        # 重复点击不发二次 RPC
         dock._on_click_tool(tool)
         self.assertEqual(dock_svc.create_counts.get("makedwg"), 1)
         self.assertEqual(gated_svc.calls, 1)
@@ -282,15 +332,18 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         tool = dock._tools_by_id["makedwg"]
         btn = dock._tool_buttons["makedwg"]
 
-        # 第一次加载失败：骨架留在屏幕切至错误态
+        # 快速失败时按需创建错误窗
         dock._on_click_tool(tool)
+        self.assertNotIn("makedwg", dock._skeleton_windows)
         self.assertTrue(dock.wait_for_launches())
+        self.assertNotIn("makedwg", dock._skeleton_timers)
         self.assertNotIn("makedwg", dock._open_windows)
         self.assertIn("makedwg", dock._skeleton_windows)
         self.assertTrue(btn._loading_lbl.isHidden())
         self.assertTrue(btn._open_dot.isHidden())
 
         skeleton = dock._skeleton_windows["makedwg"]
+        self._assert_skeleton_size(skeleton, 640, 700)
         self.assertTrue(skeleton.isVisible())
         self.assertTrue(skeleton.is_error)
         self.assertFalse(skeleton.is_loading)
@@ -355,6 +408,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
 
         dock._on_click_tool(tool)
         self.assertTrue(gated_svc.entered.wait(timeout=2.0))
+        QTest.qWait(220)
         skeleton = dock._skeleton_windows["makedwg"]
 
         # 用户在 load_context 返回前手动关闭骨架窗体
@@ -389,6 +443,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         dock._tool_progress["line_check"] = {"job": "2P43217A0", "last_step": "pnl"}
 
         dock._on_click_tool(dock._tools_by_id["line_check"])
+        QTest.qWait(220)
         self.assertIn("line_check", dock._skeleton_windows)
         self.assertTrue(dock._skeleton_windows["line_check"].is_loading)
         self.assertTrue(line_svc.entered.wait(timeout=2.0))
@@ -417,15 +472,21 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self.assertEqual(dock._tool_progress["analyze_width_spacing"], other)
 
     def test_dock_close_cleans_up_all_open_skeletons(self) -> None:
-        preview = _PreviewDockService()
         gate = threading.Event()
-        gated_svc = _GatedMakeDwgService(preview.create_tool_service("makedwg"), gate=gate)
-        dock = self._track(DockWindow(_CustomDockService({"makedwg": gated_svc}), preview_mode=True))
+        gated_svc = _GatedMakeDwgService(_PreviewDockService().create_tool_service("makedwg"), gate=gate)
+        services = {"makedwg": gated_svc, "char_edit": gated_svc}
+        dock = self._track(DockWindow(_CustomDockService(services), preview_mode=True))
         dock._poll_timer.stop()
 
         dock._on_click_tool(dock._tools_by_id["makedwg"])
+        QTest.qWait(220)
         self.assertIn("makedwg", dock._skeleton_windows)
+        dock._on_click_tool(dock._tools_by_id["char_edit"])
+        timer = dock._skeleton_timers["char_edit"]
+        self.assertTrue(timer.isActive())
         dock.close()
+        self.assertFalse(timer.isActive())
+        self.assertEqual(dock._skeleton_timers, {})
         gate.set()
         self.assertTrue(gated_svc.finished.wait(timeout=2.0))
         self._drain_events()

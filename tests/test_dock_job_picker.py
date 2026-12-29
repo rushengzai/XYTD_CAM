@@ -1,7 +1,7 @@
 """多工单启动的选择、取消、代次和线程边界。"""
 
 import os
-import tempfile
+import uuid
 import threading
 import time
 import unittest
@@ -52,9 +52,9 @@ class JobPickerTests(unittest.TestCase):
     def setUp(self):
         cache = Path(".pytest_cache")
         cache.mkdir(exist_ok=True)
-        scratch = self.enterContext(tempfile.TemporaryDirectory(dir=cache))
-        prefs = str(Path(scratch).resolve() / "prefs.json")
-        self.enterContext(patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": prefs}))
+        prefs = cache.resolve() / f"picker-{uuid.uuid4().hex}.json"
+        self.addCleanup(prefs.unlink, missing_ok=True)
+        self.enterContext(patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(prefs)}))
         self.app = ensure_qt_app()
         self.service = _Proxy()
         dock_service = _PreviewDockService()
@@ -113,6 +113,10 @@ class JobPickerTests(unittest.TestCase):
 
     def test_cancel_releases_loading_and_skeleton_without_failure(self):
         picker = self._open("output_drl")
+        self.assertFalse(self.dock._skeleton_timers)
+        QTest.qWait(self.dock._skeleton_delay_ms + 50)
+        self.assertTrue(picker.isVisible())
+        self.assertFalse(self.dock._skeleton_windows)
         self.dock._on_click_tool(self.dock._tools_by_id["output_drl"])
         self.factory.assert_called_once()
         picker.btn_cancel.click()
@@ -140,17 +144,52 @@ class JobPickerTests(unittest.TestCase):
 
     def test_stale_choice_failure_never_falls_back_to_default(self):
         picker = self._open("output_drl")
+        self.assertFalse(self.dock._skeleton_windows)
         self.service._choose_job = Mock(side_effect=RuntimeError("目标已关闭"))
         picker.job_combo.setCurrentIndex(0)
         picker.step_combo.setCurrentIndex(1)
         picker.btn_ok.click()
         self.assertTrue(self.dock.wait_for_launches())
         self.assertTrue(self.dock._skeleton_windows["output_drl"].is_error)
+        self.assertTrue(self.dock._skeleton_windows["output_drl"].isVisible())
+        self.assertFalse(self.dock._skeleton_timers)
         self.service._choose_job.assert_called_once_with("a", "pnl")
         self.assertEqual(len(self.service.events), 1)
         self.report.assert_called_once()
 
+    def test_confirm_restarts_delay_and_slow_failure_reuses_skeleton(self):
+        release = threading.Event()
+
+        def load():
+            release.wait(5)
+            raise RuntimeError("读取工单失败")
+
+        self.service.load_context = load
+        picker = self._open("output_drl")
+        picker.job_combo.setCurrentIndex(0)
+        picker.step_combo.setCurrentIndex(1)
+        try:
+            picker.btn_ok.click()
+            self.assertFalse(self.dock._skeleton_windows)
+            timer = self.dock._skeleton_timers["output_drl"]
+            self.assertTrue(timer.isActive())
+            self.assertEqual(timer.interval(), 180)
+            deadline = time.monotonic() + 3
+            while not self.dock._skeleton_windows and time.monotonic() < deadline:
+                QTest.qWait(10)
+            skeleton = self.dock._skeleton_windows["output_drl"]
+            self.assertTrue(skeleton.isVisible())
+            self.assertFalse(skeleton.is_error)
+        finally:
+            release.set()
+        self.assertTrue(self.dock.wait_for_launches())
+        self.assertIs(self.dock._skeleton_windows["output_drl"], skeleton)
+        self.assertTrue(skeleton.is_error)
+        self.assertFalse(self.dock._skeleton_timers)
+        self.report.assert_called_once()
+
     def test_closing_skeleton_while_choosing_cancels_dialog(self):
+        self.dock._skeleton_delay_ms = 0
         picker = self._open("output_drl")
         self.dock._skeleton_windows["output_drl"].close()
         self.assertFalse(picker.isVisible())
