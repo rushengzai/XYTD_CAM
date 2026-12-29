@@ -7,11 +7,11 @@ import io
 import json
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from tests.temp_paths import temp_dir
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "poc_runner_channel.py"
 
@@ -25,13 +25,6 @@ def _load_poc_module():
 
 
 poc = _load_poc_module()
-
-
-def _ascii_temp_dir() -> Path:
-    base = tempfile.gettempdir()
-    parent = Path(base) if (base.isascii() and not any(ch.isspace() for ch in base)) else Path("C:/tmp")
-    parent.mkdir(parents=True, exist_ok=True)
-    return Path(tempfile.mkdtemp(prefix="xytd_poc_ut_", dir=str(parent)))
 
 
 class _WorkerThread:
@@ -77,13 +70,11 @@ class _WorkerThread:
 
 
 class PocRunnerChannelTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp_dir = _ascii_temp_dir()
+    # 线程启动已等待 on_ready，连接就绪端点无需再保留冷启动的 5 秒重试窗口。
+    CONNECT_TIMEOUT = 1.0
 
-    def tearDown(self) -> None:
-        for child in self.temp_dir.iterdir():
-            child.unlink(missing_ok=True)
-        self.temp_dir.rmdir()
+    def setUp(self) -> None:
+        self.temp_dir = Path(self.enterContext(temp_dir(prefix="xytd_poc_ut_")))
 
     def _endpoint(self, name: str = "worker.sock") -> str:
         return (self.temp_dir / name).as_posix()
@@ -92,7 +83,7 @@ class PocRunnerChannelTests(unittest.TestCase):
         endpoint = self._endpoint("ping.sock")
         worker = _WorkerThread(endpoint, idle_timeout=5.0).start()
 
-        probe = poc.run_probe(endpoint, count=6, shutdown=True)
+        probe = poc.run_probe(endpoint, count=6, shutdown=True, connect_timeout=self.CONNECT_TIMEOUT)
         summary = worker.join(timeout=5.0)
 
         self.assertEqual(probe["mode"], "probe")
@@ -133,16 +124,16 @@ class PocRunnerChannelTests(unittest.TestCase):
         worker = _WorkerThread(endpoint, idle_timeout=5.0).start()
 
         # 1. 连接后立即异常断开（无数据）
-        conn_drop = poc.connect_channel(endpoint)
+        conn_drop = poc.connect_channel(endpoint, timeout_s=self.CONNECT_TIMEOUT)
         conn_drop.close()
 
         # 2. 发送半包无换行后断开
-        conn_partial = poc.connect_channel(endpoint)
+        conn_partial = poc.connect_channel(endpoint, timeout_s=self.CONNECT_TIMEOUT)
         conn_partial.send_bytes(b'{"cmd": "ping"')
         conn_partial.close()
 
         # 3. 同一连接内发送畸形 JSON、非 dict、未知命令，再接正常 ping
-        conn_bad = poc.connect_channel(endpoint)
+        conn_bad = poc.connect_channel(endpoint, timeout_s=self.CONNECT_TIMEOUT)
         try:
             conn_bad.send_bytes(b"{not-json}\n")
             resp1 = json.loads(conn_bad.recv_line(2.0).decode("utf-8"))
@@ -166,7 +157,7 @@ class PocRunnerChannelTests(unittest.TestCase):
             conn_bad.close()
 
         # 4. 超长单行被拒绝但不打崩 worker
-        conn_big = poc.connect_channel(endpoint)
+        conn_big = poc.connect_channel(endpoint, timeout_s=self.CONNECT_TIMEOUT)
         try:
             conn_big.send_bytes(b"a" * (poc.MAX_LINE_BYTES + 128) + b"\n")
             raw = conn_big.recv_line(2.0)
@@ -179,7 +170,7 @@ class PocRunnerChannelTests(unittest.TestCase):
             conn_big.close()
 
         # 5. 最终仍可正常 probe 并优雅 shutdown
-        probe = poc.run_probe(endpoint, count=2, shutdown=True)
+        probe = poc.run_probe(endpoint, count=2, shutdown=True, connect_timeout=self.CONNECT_TIMEOUT)
         summary = worker.join(timeout=5.0)
         self.assertEqual(probe["latency"]["count"], 2)
         self.assertGreaterEqual(summary["invalid_requests"], 4)
@@ -207,7 +198,7 @@ class PocRunnerChannelTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 poc.run_worker(endpoint, idle_timeout=0.5)
         finally:
-            poc.run_probe(endpoint, count=1, shutdown=True)
+            poc.run_probe(endpoint, count=1, shutdown=True, connect_timeout=self.CONNECT_TIMEOUT)
             worker.join(timeout=5.0)
 
     def test_genesis_echo_readonly_probe_and_clean_closedown(self) -> None:
@@ -217,7 +208,7 @@ class PocRunnerChannelTests(unittest.TestCase):
         echo = poc.GenesisEchoChannel(reader=fake_in, writer=fake_out)
 
         worker = _WorkerThread(endpoint, idle_timeout=5.0, genesis_echo=True, echo_channel=echo).start()
-        probe = poc.run_probe(endpoint, count=1, shutdown=True)
+        probe = poc.run_probe(endpoint, count=1, shutdown=True, connect_timeout=self.CONNECT_TIMEOUT)
         summary = worker.join(timeout=5.0)
 
         sent_lines = fake_out.getvalue().decode("ascii").splitlines()

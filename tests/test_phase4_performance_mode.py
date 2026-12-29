@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +29,7 @@ from xytd_cam.ui.window_effects import (
     shake_widget,
 )
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class Phase4PerformanceModeTests(unittest.TestCase):
@@ -38,14 +38,15 @@ class Phase4PerformanceModeTests(unittest.TestCase):
         cls._app = ensure_qt_app()
 
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
+        self._tmpdir = temp_dir()
         self._prefs_path = Path(self._tmpdir.name) / "dock_prefs.json"
         self._env_patch = mock.patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self._prefs_path)})
         self._env_patch.start()
         self._widgets = []
         self._mgr = get_theme_manager()
         self._orig_spec = self._mgr.current_spec
-        self._mgr.apply_theme_spec(ThemeSpec(), persist=False)
+        if self._orig_spec != ThemeSpec():
+            self._mgr.apply_theme_spec(ThemeSpec(), persist=False)
         window_effects._reset_reduced_motion_cache()
 
     def tearDown(self) -> None:
@@ -57,7 +58,8 @@ class Phase4PerformanceModeTests(unittest.TestCase):
                 pass
         self._app.processEvents()
         window_effects._reset_reduced_motion_cache()
-        self._mgr.apply_theme_spec(self._orig_spec, persist=False)
+        if self._mgr.current_spec != self._orig_spec:
+            self._mgr.apply_theme_spec(self._orig_spec, persist=False)
         self._env_patch.stop()
         self._tmpdir.cleanup()
 

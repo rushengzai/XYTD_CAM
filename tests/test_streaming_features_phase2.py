@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import logging
 import os
-import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,6 +31,7 @@ from xytd_cam.modules.origin_snapshots import (
     snapshot_digest_chain,
 )
 from xytd_cam.ui.contracts import CharEditRequest, MakeDwgRequest
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .char_edit_fake import _SimGenesisClient
@@ -116,7 +116,7 @@ class IterInfoLinesTests(unittest.TestCase):
 
     def test_utf8_sig_bom_stripped_and_temp_file_cleaned(self):
         payload = b"\xef\xbb\xbf### Layer - gtl features data ###\r\n#1 #L 0 0 1 0 r10 P 0 ;.note=\xe4\xb8\xad\xe6\x96\x87\n"
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             client, info_path = self._make_writer_client(tmp, payload)
             with self.assertLogs("xytd_cam.core.genesis_client", "DEBUG") as logs:
                 with client.iter_info_lines("-t layer -e j/s/gtl -d FEATURES") as lines:
@@ -135,7 +135,7 @@ class IterInfoLinesTests(unittest.TestCase):
             ("first_line_gbk", ["中文首行", "#L 0 0 1 0 r10 P 0"]),
             ("ascii_then_gbk", ["### Layer - gtl features data ###", "#L 0 0 1 0 r10 P 0 ;.txt=字符回退"]),
         ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory(dir=".") as tmp, \
+            with self.subTest(name=name), temp_dir() as tmp, \
                     patch.dict(os.environ, {"GENESIS_DIR": tmp}), \
                     patch.object(genesis_client, "ENCODING", "gbk"), \
                     patch.object(genesis_transport, "ENCODING", "gbk"):
@@ -153,7 +153,7 @@ class IterInfoLinesTests(unittest.TestCase):
                 "#L 0 0 1 1 r10 P 0 ;.txt=中文\r\n")
         for encoding in ("gbk", "utf-8", "utf-8-sig", "ascii"):
             source = text.replace("图", "a").replace("中文", "b") if encoding == "ascii" else text
-            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory(dir=".") as tmp, \
+            with self.subTest(encoding=encoding), temp_dir() as tmp, \
                     patch.dict(os.environ, {"GENESIS_DIR": tmp}):
                 client, path = self._make_writer_client(tmp, source.encode(encoding))
                 with client.iter_info_lines("-t layer -e j/s/a -d FEATURES") as lines:
@@ -190,7 +190,7 @@ class IterInfoLinesTests(unittest.TestCase):
             ("bom_only", b"\xef\xbb\xbf"),
             ("embedded_bom", "a\n\ufeffb".encode("utf-8-sig")),
         ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory(dir=".") as tmp, \
+            with self.subTest(name=name), temp_dir() as tmp, \
                     patch.dict(os.environ, {"GENESIS_DIR": tmp}):
                 client, path = self._make_writer_client(tmp, payload)
                 with client.iter_info_lines("-d FEATURES") as lines:
@@ -200,7 +200,7 @@ class IterInfoLinesTests(unittest.TestCase):
     @patch.object(genesis_client, "ENCODING", "gbk")
     @patch.object(genesis_transport, "ENCODING", "gbk")
     def test_truncated_in_both_encodings_raises_and_cleans_file(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             client, path = self._make_writer_client(tmp, b"header\n\xe4")
             with client.iter_info_lines("-d FEATURES") as lines:
                 with self.assertRaises(UnicodeDecodeError):
@@ -211,7 +211,7 @@ class IterInfoLinesTests(unittest.TestCase):
 
     def test_exception_and_early_break_close_handle_and_delete_temp_file(self):
         payload = b"line1\nline2\nline3\n"
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             client, info_path = self._make_writer_client(tmp, payload)
             with self.assertRaisesRegex(ValueError, "stop early"):
                 with client.iter_info_lines("-t layer -e j/s/gtl -d FEATURES") as lines:

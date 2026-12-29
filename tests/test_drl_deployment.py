@@ -3,7 +3,6 @@
 import json
 import os
 import stat
-import tempfile
 import unittest
 from hashlib import sha256
 from pathlib import Path
@@ -12,6 +11,7 @@ from unittest.mock import patch
 
 from xytd_cam.core import drl_deployment as deployment
 from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies
+from tests.temp_paths import temp_dir
 
 
 def _digest(data):
@@ -20,7 +20,7 @@ def _digest(data):
 
 class DrlDeploymentTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=".")
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         outer = Path(temp.name).resolve()
         self.manifest = outer / "trusted.json"

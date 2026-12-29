@@ -2,7 +2,6 @@
 
 import os
 import subprocess
-import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime
@@ -14,6 +13,7 @@ from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.job_scope import _mode, _READONLY_LOAD_TOOLS
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.modules.align_frame import AlignFrameService
@@ -23,6 +23,7 @@ from xytd_cam.ui.contracts import (
     AlignFrameContext, AlignFrameRequest, AlignFrameResult, FengbianRequest, FengbianResult,
     LineCheckRequest, LineCheckResult, MakeDwgRequest, OriginRequest, OriginResult,
 )
+from tests.temp_paths import temp_dir
 
 
 _PAGE = ("job={}\nstep={}\nlayers=gko;\nx1=0\ny1=0\nx2=10\ny2=20\n"
@@ -37,7 +38,7 @@ _PREVIEW = MakeDwgRequest("alpha", "edit", ("gw-gtp",), add_frame=False, frame_v
 
 class StepSwitchContextTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        self.root = Path(self.enterContext(temp_dir()))
         self.enterContext(patch.dict(os.environ, GENESIS_DIR=str(self.root), XYTD_GENESIS_LOG_DIR=str(self.root),
                                      JOB="alpha", STEP="edit", XYTD_THEME_PREFS_PATH=str(self.root / "prefs.json")))
         self.log = self.root / "log-genflex186a1.42"
@@ -91,6 +92,8 @@ class StepSwitchContextTests(unittest.TestCase):
             return "set gEXISTS = no\n"
         if args.endswith("PROF_LENGTH"):
             return "set gPROF_LENGTH = 0\n"
+        if args.endswith("FEAT_HIST"):
+            return "set gFEAT_HISTtotal = 1\nset gFEAT_HISTline = 1\nset gFEAT_HISTarc = 0\n"
         if args.endswith("LIMITS"):
             return "set gLIMITSxmin = 0\nset gLIMITSxmax = 10\nset gLIMITSymin = 0\nset gLIMITSymax = 20\n"
         if args.endswith("FEATURES"):
@@ -176,6 +179,47 @@ class StepSwitchContextTests(unittest.TestCase):
         for query in self.geometry:
             self.assertIn(f"-e {request.job}/{request.step}", query)
 
+    def test_all_load_routes_and_fengbian_execution(self):
+        readonly = set("""
+            output_tgz output_dxf output_gerber output_drl
+            prepare_origin zero_point tidy_outline build_profile construct_pads copy_edit
+            endhole slot_add_one delete_dup_hole line_check analyze_width_spacing
+            align_frame add_mark_smt gold_area fengbian_vent_pnl fengbian_complex
+            fengbian_set fengbian_pnl fengbian_mesh_pnl
+            linear_separate surface_separate copper_to_mesh mesh_to_copper
+            fill_gap teardrop chamfer smooth_copper
+        """.split())
+        self.assertEqual(len(readonly), 31)
+        self.assertEqual(_READONLY_LOAD_TOOLS, readonly)
+        for tool in sorted(readonly):
+            with self.subTest(tool=tool):
+                self.assertEqual(_mode(tool, "load_context"), "readonly_entity")
+                self.assertEqual(_mode(tool, "run"), "editor")
+                if tool.startswith("fengbian_"):
+                    self.assertEqual(_mode(tool, "run_if_ready"), "editor")
+                context = self.window(tool).load_context()
+                self.assertEqual(self.routes[-1][-1], "readonly_entity")
+                self.assertFalse(self.client.communication_failed)
+                self.assertNotIn("只读实体查询禁止", getattr(context, "error_message", ""))
+        self.assertNotIn("open_entity", self.commands)
+        self.assertNotIn("get_work_layer", self.commands)
+        for tool in ("char_edit", "stretch_edge", "makedwg", "makedwg_smt", "drill_resize"):
+            self.assertEqual(_mode(tool, "load_context"), "editor", tool)
+        for tool in ("select_pad", "delete_plus_layers"):
+            self.assertEqual(_mode(tool, "load_context"), "strict_existing", tool)
+
+    def test_locked_drawing_rejects_local_step_change_before_restoring_progress(self):
+        from xytd_cam.ui.makedwg_progress import _MakedwgProgress
+
+        drawing = create_rpc_service("makedwg_smt", self.bridge, interactive=True)
+        drawing._lock_target("alpha", "edit")
+        context = drawing.load_context()
+        window = Mock(_service=drawing, _context=context)
+        _MakedwgProgress._on_step_changed(window, "set")
+        window.sync_step_combo.assert_called_once_with(window.step_combo, context.steps, "edit")
+        window._restore_progress.assert_not_called()
+        self.assertEqual(drawing._job_scope.step, "edit")
+
     def test_single_job_new_step_beats_stale_default(self):
         self.close_page("2")
         self.open_page("3", "pnl")
@@ -184,6 +228,34 @@ class StepSwitchContextTests(unittest.TestCase):
         self.assertEqual((context.job, context.step), ("alpha", "pnl"))
         self.assertEqual(self.routes, [("1@LOCAL", "alpha", "pnl", "3", "readonly_entity")])
         self.assertEqual(self.probes, [])
+        self.assertNotIn("open_entity", self.commands)
+
+    @patch(__name__ + "._STEPS", (*_STEPS, "orig"))
+    def test_unbound_set_routes_to_set_even_when_default_is_orig(self):
+        self.close_page("2")
+        self.default = ("alpha", "orig")
+        self.groups.update({"0": self.default, "2": ("alpha", "set")})
+        self.record("open_entity,job=alpha,type=step,name=set (-1)", "disp_on (-1)", "origin_on (-1)",
+                    "list_open_jobs (-1)", "info (-1)")
+        context = self.window("makedwg_smt").load_context()
+        self.assertEqual((context.job, context.step), ("alpha", "set"))
+        self.assertEqual(self.routes, [("1@LOCAL", "alpha", "set", None, "editor")])
+        self.assertEqual(self.page, ("alpha", "set"))
+        self.assertFalse(self.probes)
+        self.record("zoom_home (2)")
+        self.assertEqual(self.window().load_context().step, "set")
+        self.assertEqual(self.routes[-1][2:4], ("set", "2"))
+        self.assertFalse(self.probes)
+
+    def test_script_opened_pnl_becomes_target_only_after_user_interaction(self):
+        self.groups["4"] = "alpha", "pnl"
+        self.record("script_run,name=setup.exe (-1)", "open_entity,job=alpha,type=step,name=pnl (-1)",
+                    "set_group,group=4 (-1)", "add_pad (4)", "origin_on (-1)", "set_group,group=2 (-1)")
+        self.assertEqual(self.window().load_context().step, "edit")
+        self.record("filter_area_strt (4)")
+        self.assertEqual(self.window().load_context().step, "pnl")
+        self.assertEqual([route[2:4] for route in self.routes], [("edit", "2"), ("pnl", "4")])
+        self.assertFalse(self.probes)
         self.assertNotIn("open_entity", self.commands)
 
     def test_e105_external_display_query_reset_does_not_steal_pnl_focus(self):

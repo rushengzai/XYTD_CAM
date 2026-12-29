@@ -6,16 +6,14 @@ import json
 import os
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import (
-    decode_request,
     decode_response,
     decode_value,
-    encode_request,
     encode_response,
     encode_value,
 )
@@ -107,22 +105,17 @@ class LineCheckPreferredStepTests(unittest.TestCase):
     def test_rpc_proxy_forwards_preferred_step_in_one_round_trip(self):
         client = _StubLineCheckClient(steps=("orig", "edit", "set"))
 
-        def dispatch(tool_id, action, args, kwargs):
-            wire = encode_request(tool_id, action, args, kwargs)
-            _, method, dec_args, dec_kwargs = decode_request(wire)
-            result = getattr(LineCheckService(client, job="JobX", step="edit"), method)(*dec_args, **dec_kwargs)
-            ok, payload, _, err = decode_response(encode_response(True, result))
-            self.assertTrue(ok, err)
-            return payload
+        from tests.fakes import local_rpc_bridge
 
-        bridge = Mock()
-        bridge.call.side_effect = dispatch
+        service = LineCheckService(client, job="JobX", step="edit")
+        dispatch = Mock(side_effect=lambda tool, method, args, kwargs: getattr(service, method)(*args, **kwargs))
+        bridge = local_rpc_bridge(self, dispatch, step="edit", steps=client.steps)
         proxy = create_rpc_service("line_check", bridge)
 
         ctx = proxy.load_context(preferred_step="SET")
         self.assertTrue(ctx.ready, ctx.error_message)
         self.assertEqual(ctx.step, "set")
-        bridge.call.assert_called_once_with("line_check", "load_context", (), {"preferred_step": "SET"})
+        dispatch.assert_called_once_with("line_check", "load_context", (), {"preferred_step": "SET"})
 
 
 class EndholeContextRpcCompatTests(unittest.TestCase):
@@ -149,10 +142,13 @@ class EndholeContextRpcCompatTests(unittest.TestCase):
 
 
 class DrillWindowsZeroRedundantLoadToolsTests(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         from xytd_cam.ui.window_utils import ensure_qt_app
 
-        self._app = ensure_qt_app()
+        cls._app = ensure_qt_app()
+
+    def setUp(self):
         self._tracked = []
 
     def tearDown(self):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from pathlib import Path
 from unittest import mock
 from unittest.mock import patch
@@ -29,6 +28,7 @@ from xytd_cam.ui.window_utils import (
     _cached_logo_pixmap, _cached_vector_icon, _cached_vector_pixmap, ensure_qss_arrow_icons,
     load_logo_pixmap, make_vector_icon, render_vector_pixmap, single_instance_guard,
 )
+from tests.temp_paths import temp_dir
 
 
 class _SmokePreferences:
@@ -86,7 +86,7 @@ class _SmokePreferences:
         self.assertFalse(Path(os.environ["XYTD_THEME_PREFS_PATH"]).exists())
 
     def test_step_naming_dialog_preset_custom_save_and_reset(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             prefs = Path(tmp) / "dock_prefs.json"
             prefs.write_text(json.dumps({"theme": "dark", "dock_side": "left"}), encoding="utf-8")
             with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(prefs)}):

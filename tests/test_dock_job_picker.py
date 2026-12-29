@@ -231,6 +231,58 @@ class JobPickerTests(unittest.TestCase):
         self.assertFalse(self.dock.findChildren(JobPickerDialog))
         self.report.assert_called_once()
 
+    def _target_picker(self):
+        self.dock.context_strip.click()
+        for _ in range(200):
+            QTest.qWait(5)
+            for picker in self.dock.findChildren(JobPickerDialog):
+                if picker.isVisible():
+                    return picker
+        self.fail("目标选择窗未打开")
+
+    def test_async_lock_bypasses_launch_picker_and_restores_auto(self):
+        main = threading.get_ident()
+        reads = []
+
+        def query():
+            reads.append(threading.get_ident())
+            return self.service.options, ("a", "edit")
+
+        self.dock._service.list_open_targets = query
+        self.service._lock_target = Mock(side_effect=self.service._choose_job)
+        picker = self._target_picker()
+        self.assertNotEqual(reads, [main])
+        self.assertEqual(picker.step_combo.currentText(), "edit")
+        picker.job_combo.setCurrentText("b")
+        picker.step_combo.setCurrentText("pnl")
+        picker.btn_ok.click()
+        self.assertEqual(self.dock._locked_target, ("b", "pnl"))
+        self.assertNotIn("pnl", str(self.dock._build_prefs_payload()))
+        self.dock._on_click_tool(self.dock._tools_by_id["select_pad"])
+        self.assertTrue(self.dock.wait_for_launches())
+        self.service._lock_target.assert_called_once_with("b", "pnl")
+        self.assertEqual([e[0] for e in self.service.events], ["choose", "load", "run"])
+        self._target_picker().reject()
+        self.assertEqual(self.dock._locked_target, ("b", "pnl"))
+        self._target_picker().btn_cancel.click()
+        self.assertIsNone(self.dock._locked_target)
+        self.assertEqual(self.dock.ctx_summary.text(), "A · EDIT")
+
+    def test_offline_target_query_keeps_lock_and_allows_immediate_unlock(self):
+        self.dock._locked_target = ("b", "pnl")
+        self.dock._refresh_target_strip()
+        self.dock._service.list_open_targets = Mock(side_effect=RuntimeError("未连接"))
+        self.dock.context_strip.click()
+        for _ in range(200):
+            QTest.qWait(5)
+            if self.dock._target_query is None:
+                break
+        self.assertIn("未连接", self.dock.feedback_label.text())
+        self.assertEqual(self.dock._locked_target, ("b", "pnl"))
+        self.dock.btn_unlock.click()
+        self.assertIsNone(self.dock._locked_target)
+        self.assertFalse(self.dock.findChildren(JobPickerDialog))
+
     def test_single_job_bypasses_picker(self):
         self.service.options = ()
         self.dock._on_click_tool(self.dock._tools_by_id["select_pad"])

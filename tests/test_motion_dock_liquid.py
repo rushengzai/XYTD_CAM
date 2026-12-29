@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath
-from PyQt5.QtTest import QTest
+from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
 from xytd_cam.ui import liquid_theme, window_effects
@@ -230,16 +230,22 @@ class DockAndLiquidMotionTests(unittest.TestCase):
         self._tracked = []
         self._theme_mgr = liquid_theme.get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
+        if self._orig_theme != THEME_LIGHT:
+            self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._tracked):
             try:
                 widget.close()
+                windows = (widget.floating_ball, widget) if isinstance(widget, DockWindow) else (widget,)
+                for window in windows:
+                    window.deleteLater()
+                    self._app.sendPostedEvents(window, QEvent.DeferredDelete)
             except RuntimeError:
                 pass
         self._app.processEvents()
-        self._theme_mgr.apply_theme(self._orig_theme, persist=False)
+        if self._theme_mgr.current_theme != self._orig_theme:
+            self._theme_mgr.apply_theme(self._orig_theme, persist=False)
 
     def _track(self, widget):
         self._tracked.append(widget)
@@ -327,7 +333,7 @@ class DockAndLiquidMotionTests(unittest.TestCase):
             self.assertFalse(dock.status_dot.grab().isNull())
 
             # 等待脉冲自然结束后完全静止，绝不常驻循环
-            QTest.qWait(600)
+            self.assertTrue(QSignalSpy(dock.status_dot._pulse_anim.finished).wait(2000))
             self.assertFalse(dock.status_dot.is_pulsing)
             self.assertEqual(dock.status_dot._pulse_anim.state(), QVariantAnimation.Stopped)
 
@@ -425,11 +431,11 @@ class DockAndLiquidMotionTests(unittest.TestCase):
                 QApplication.sendEvent(ball, QEvent(QEvent.Enter))
                 self.assertIsNotNone(ball._opacity_anim)
                 self.assertEqual(ball._opacity_anim.duration(), MOTION.micro)
-                QTest.qWait(MOTION.micro + 60)
+                self.assertTrue(QSignalSpy(ball._opacity_anim.finished).wait(2000))
                 self.assertAlmostEqual(ball.windowOpacity(), HOVER_OPACITY, places=2)
 
                 QApplication.sendEvent(ball, QEvent(QEvent.Leave))
-                QTest.qWait(MOTION.micro + 60)
+                self.assertTrue(QSignalSpy(ball._opacity_anim.finished).wait(2000))
                 self.assertAlmostEqual(ball.windowOpacity(), IDLE_OPACITY, places=2)
 
             with mock.patch("xytd_cam.ui.window_effects.is_reduced_motion_enabled", return_value=True):

@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -13,19 +12,24 @@ from unittest.mock import patch
 from scripts.drl_station_baseline import export_baseline, main, verify_baseline
 from scripts.drl_station_baseline import _snapshot as _station_snapshot
 from test_drl_nc_cycle import _make
+from tests.temp_paths import temp_dir
 
 
-def _change(folder, before, after):
-    # 仅修改本测试新建的合成样本，保留转录、目录事件、入口前缀与命令之间的对应关系。
-    changed = 0
+def _change(folder, before, after, *more):
+    # 每个文件只读写一次，替换顺序和每条替换必须命中的约束保持不变。
+    pairs = [(before, after), *more]
+    missing = set(range(len(pairs)))
     for p in folder.rglob("*"):
         if p.is_file():
-            data = p.read_bytes()
-            if before in data:
-                p.write_bytes(data.replace(before, after))
-                changed += 1
-    if not changed:
-        raise AssertionError(before)
+            original = data = p.read_bytes()
+            for index, (old, new) in enumerate(pairs):
+                if old in data:
+                    data = data.replace(old, new)
+                    missing.discard(index)
+            if data != original:
+                p.write_bytes(data)
+    if missing:
+        raise AssertionError(pairs[min(missing)][0])
 
 
 def _snapshot(folder):
@@ -34,7 +38,7 @@ def _snapshot(folder):
 
 class StationBaselineTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.lt = self.root / "lt"

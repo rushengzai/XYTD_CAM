@@ -2,18 +2,18 @@
 
 import logging
 import os
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 from xytd_cam.core.genesis_client import GenesisClient, parse_active_step_from_log, _read_recent_genesis_log
 from xytd_cam.core.logging_utils import setup_logging
+from tests.temp_paths import temp_dir
 
 
 class _GenesisLogCases:
     def test_live_context_ignores_launch_environment_and_previous_log(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+        with temp_dir() as tmp, patch.dict(
             os.environ, {"GENESIS_DIR": tmp, "JOB": "Old", "STEP": "edit"}, clear=True
         ):
             path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
@@ -27,7 +27,7 @@ class _GenesisLogCases:
             self.assertFalse(path.exists())
 
     def test_active_context_reads_display_config_and_preserves_existing_environment(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
             for env, expected in (
                 ({}, ("JobX", "Edit")),
@@ -44,7 +44,7 @@ class _GenesisLogCases:
                     self.assertFalse(path.exists())
 
     def test_active_context_reports_no_editor_and_removes_temp_file(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
             path = Path(tmp) / "share/tmp" / f"disp_conf.{os.getpid()}"
             path.parent.mkdir(parents=True)
             for status, text in (("8008", "job=J\nstep=S"), ("0", "job=J"), ("0", None)):
@@ -59,7 +59,7 @@ class _GenesisLogCases:
                     self.assertFalse(path.exists())
 
     def test_info_file_lifecycle(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
             for data, status, units, error in [
                 ("set gEXISTS = yes", "0", "mm", None),
@@ -84,7 +84,7 @@ class _GenesisLogCases:
     def test_info_text_returns_raw_indexed_features_and_cleans_up(self):
         args = "-t layer -e job/pnl/mk -d FEATURES -o feat_index"
         raw = "#5   #L 0 0 0 350 r100 P 0\r\n#7\t#L 250 350 250 0 r100 P 0\r\n"
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             path = Path(tmp) / "share/tmp" / f"info_csh.{os.getpid()}"
             self.transport.send_line.side_effect = lambda line: path.write_bytes(raw.encode("utf-8-sig"))
             self.transport.recv_line.side_effect = ["0", ""]
@@ -96,7 +96,7 @@ class _GenesisLogCases:
 
     def test_daily_log(self):
         log = logging.getLogger("xytd_cam")
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+        with temp_dir() as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
                 patch.object(log, "handlers", []), patch.object(log, "level", logging.NOTSET):
             setup_logging()
             setup_logging()
@@ -109,7 +109,7 @@ class _GenesisLogCases:
 
     def test_daily_log_recovers_if_directory_removed_after_startup(self):
         log = logging.getLogger("xytd_cam")
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(log, "handlers", []), \
+        with temp_dir() as tmp, patch.object(log, "handlers", []), \
                 patch.object(log, "level", logging.NOTSET):
             directory = Path(tmp) / "logs"
             with patch.dict(os.environ, {"XYTD_LOG_DIR": str(directory)}):
@@ -215,7 +215,7 @@ class _GenesisLogCases:
         self.assertIsNone(parse_active_step_from_log(text))
 
     def test_read_recent_genesis_log_joins_same_prefix_tail(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             archive = log_dir / "log-genflex9.9.20261128.1616"
             active = log_dir / "log-genflex9.9"
@@ -229,7 +229,7 @@ class _GenesisLogCases:
             self.assertIn("TAIL_ARCHIVE", text)
 
     def test_read_recent_genesis_log_empty_for_missing_or_stale(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             self.assertEqual(_read_recent_genesis_log(log_dir), "")
             self.assertEqual(_read_recent_genesis_log(Path(tmp) / "nope"), "")
@@ -269,7 +269,7 @@ class _GenesisLogCases:
         with self.subTest(source="parse_active_step_from_log"):
             self.assertEqual(parse_active_step_from_log(text), (job, "pnl"))
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             (log_dir / "log-genflex9.9").write_text(text, encoding="latin1")
             client = self._conf_client(tmp, log_dir=log_dir, job=job)
@@ -279,7 +279,7 @@ class _GenesisLogCases:
                     exists.assert_not_called()
 
     def test_active_context_corrects_stale_step_via_log(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             (log_dir / "log-genflex9.9").write_text(self._log_text(
                 "open_entity,job=job,type=step,name=pnl,iconic=no (-1)",
@@ -295,7 +295,7 @@ class _GenesisLogCases:
                     exists.assert_called_once_with("step", "job/edit")
 
     def test_active_context_uses_display_conf_when_log_missing(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             client = self._conf_client(tmp, log_dir=Path(tmp))
             with patch.dict(os.environ, {"GENESIS_DIR": tmp}, clear=True):
                 with patch.object(client, "exists", return_value=True) as exists:
@@ -303,7 +303,7 @@ class _GenesisLogCases:
                     exists.assert_not_called()
 
     def test_active_context_keeps_display_conf_when_log_step_absent(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             (log_dir / "log-genflex9.9").write_text(self._log_text(
                 "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
@@ -335,7 +335,7 @@ class _GenesisLogCases:
             self.assertEqual(_default_genesis_log_dirs(), (Path("C:/tmp"),))
 
     def test_detect_active_step_scans_tmp_fallback(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             (Path(tmp) / "log-genflex9.9").write_text(self._log_text(
                 "open_entity,job=job,type=step,name=edit,iconic=no (-1)",
             ), encoding="latin1")
@@ -348,7 +348,7 @@ class _GenesisLogCases:
 
         real_scandir = os.scandir
         c_tmp_key = os.path.normcase(os.path.normpath("C:/tmp"))
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             primary = root / "genesis_tmp"
             fallback_tmp = root / "sys_tmp"
@@ -395,7 +395,7 @@ class _GenesisLogCases:
         from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor, read_genesis_log_delta
         from xytd_cam.core.diagnostic_trace import runner_trace
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+        with temp_dir() as tmp, patch.dict(
             os.environ, {"GENESIS_DIR": tmp, "XYTD_GENESIS_LOG_DIR": tmp}, clear=True
         ):
             folder = Path(tmp)
@@ -434,7 +434,7 @@ class _GenesisLogCases:
         from xytd_cam.core.diagnostic_trace import runner_trace
 
         for replace, padding in ((True, 0), (True, 512), (False, 0), (False, 512)):
-            with self.subTest(replace=replace, padding=padding), tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(
+            with self.subTest(replace=replace, padding=padding), temp_dir() as tmp, patch.dict(
                 os.environ, {"GENESIS_DIR": tmp, "XYTD_GENESIS_LOG_DIR": tmp}, clear=True
             ):
                 folder = Path(tmp)
@@ -471,7 +471,7 @@ class _GenesisLogCases:
         from xytd_cam.core.diagnostic_trace import runner_trace
         from xytd_cam.core.genesis_log import _LOG_CACHE
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp)
             log_file = log_dir / "log-genflex9.9"
             body = self._log_text("open_entity,job=job,type=step,name=edit,iconic=no (-1)")

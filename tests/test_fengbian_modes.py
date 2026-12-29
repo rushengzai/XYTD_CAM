@@ -16,6 +16,7 @@ else:
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.fengbian import FengbianService
 from xytd_cam.ui.contracts import FengbianRequest
+from tests.temp_paths import test_tmp_dir
 
 
 def _fields(row):
@@ -226,7 +227,7 @@ class PanelTransport(FakeTransport):
 
 class PanelCase(unittest.TestCase):
     def setUp(self):
-        scratch = Path.cwd() / f"tmp_fengbian_{uuid4().hex}"
+        scratch = test_tmp_dir() / f"tmp_fengbian_{uuid4().hex}"
         scratch.mkdir()
         self.addCleanup(shutil.rmtree, scratch)
         environment = patch.dict(os.environ, {"GENESIS_DIR": str(scratch)}, clear=True)

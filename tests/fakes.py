@@ -1,19 +1,44 @@
 """共享 Genesis 读接口与有序调用记录。"""
 
 import os
-import tempfile
 from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from xytd_cam.core.gateway_client import read_install_config
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.ui.contracts import LayerMeta
+from tests.temp_paths import temp_dir
+
+
+def local_rpc_bridge(test, dispatch, *, job="JobX", step="pnl", steps=()):
+    """走真实工单绑定和文件编解码，只用本地业务派发替代外部 Runner。"""
+    from xytd_cam.core.rpc_bridge import GenesisRpcBridge
+    from xytd_cam.core.rpc_codec import decode_request, encode_response
+    from tests.rpc_transport_cases import scoped_context
+
+    directory = Path(test.enterContext(temp_dir()))
+    test.enterContext(scoped_context(job=job, step=step, steps=steps))
+
+    def exchange(script, params, timeout, *, session_id, can_dispatch):
+        request, response = map(Path, params.split()[-2:])
+        test.assertTrue(can_dispatch())
+        tool, action, args, kwargs = decode_request(request.read_text("utf-8"))
+        route = kwargs.pop("_job_scope")
+        test.assertEqual(route[:2], (session_id, job))
+        test.assertIn(route[2], steps or (step,))
+        result = dispatch(tool, action, args, kwargs)
+        response.write_text(encode_response(True, result), encoding="utf-8")
+        return 0, ""
+
+    gateway = SimpleNamespace(run_script=exchange, bind_job_instance=lambda instance, fresh: None)
+    return GenesisRpcBridge(gateway, lambda: directory / "runner.exe", directory)
 
 
 def isolate_step_naming(test_case, directory=None):
     if directory is None:
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         test_case.addCleanup(scratch.cleanup)
         directory = scratch.name
     root = Path(directory).resolve()

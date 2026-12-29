@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +16,7 @@ from xytd_cam.modules.line_check import (
 )
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .fakes import ChecklistFake, FakeGenesisClient
@@ -69,7 +69,7 @@ class FeaturesPathTests(unittest.TestCase):
         return layers
 
     def test_resolves_data_root_when_edir_points_to_program_dir(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             root = Path(scratch).resolve()
             layers = self._job_tree(root)
             (layers / "gtl").mkdir()
@@ -81,7 +81,7 @@ class FeaturesPathTests(unittest.TestCase):
                                  layers / "gtl/features")
 
     def test_prefixed_layer_dir_falls_back_to_newest(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             layers = self._job_tree(Path(scratch).resolve())
             old, new = layers / "1.gtl", layers / "2.gtl"
             for folder in (old, new):
@@ -181,7 +181,7 @@ class SeamTests(unittest.TestCase):
 
 class LocateTests(_LineLocateCases, unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.report_dir = Path(scratch.name).resolve()
         probe = patch.object(lc, "PROBE_DIR", self.report_dir)
@@ -317,7 +317,7 @@ class SymbolTests(unittest.TestCase):
 
 class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurementCases, unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.report_dir = Path(scratch.name).resolve()
         self.genesis = FakeGenesis(self.report_dir)

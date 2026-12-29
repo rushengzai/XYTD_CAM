@@ -100,7 +100,9 @@ def check_version_sync(root: Path) -> CheckResult:
 @contextmanager
 def scratch_dir(root: Path):
     # 继承工作目录权限，兼容无法访问私有 ACL 目录的 Windows 沙箱。
-    folder = root.resolve() / f"xytd-check-{uuid4().hex}"
+    base = root.resolve() / "build" / "test_tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    folder = base / f"xytd-check-{uuid4().hex}"
     folder.mkdir()
     try:
         yield folder
@@ -114,6 +116,7 @@ def _run(cmd, root: Path, timeout: int) -> subprocess.CompletedProcess:
            "PYTHONIOENCODING": "utf-8"}
     # 在子进程导入测试或初始化 Qt 之前隔离偏好，避免并行组共享父进程的路径。
     with scratch_dir(root) as scratch:
+        env.update(dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(scratch.parent)))
         env["XYTD_THEME_PREFS_PATH"] = str(scratch / "dock_prefs.json")
         return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=timeout)
 
@@ -348,43 +351,104 @@ def check_ui_layout(root: Path) -> CheckResult:
         return CheckResult("ui_layout", False, f"UI 巡检异常：{exc}")
 
 
-def check_unit_tests(root: Path) -> CheckResult:
-    parallel = ("backend", "test_ui_smoke", "test_liquid_theme", "test_check_release")
-    serial = ("test_drl_verify_perf", "test_line_perf_phase2")
-    groups = parallel + serial
-    # 同一份模块列表决定分组和发现范围，性能模块不进入并发的 backend。
+SERIAL = ("test_drl_verify_perf", "test_line_perf_phase2", "test_logging_utils")
+FAST_CORE = {
+    "test_e105_log_replay",
+    "test_active_editor", "test_step_switch_context", "test_runner_job", "test_rpc_bridge",
+    "test_rpc_window_change", "test_gateway_client", "test_genesis_client", "test_lint", "test_release_groups",
+}
+# 相对耗时权重，长测先分配，普通模块每个计 1。
+WEIGHTS = {
+    "test_ui_smoke": 45, "test_poc_runner_channel": 11, "test_drl_station_suite": 28,
+    "test_check_ui_layout": 21, "test_drl_machine_check": 17, "test_copper_window": 16,
+    "test_output_drl": 15, "test_standalone_layout": 14, "test_tool_display": 13,
+    "test_check_release_dist": 12, "test_drl_machine_install": 12, "test_check_release": 11,
+    "test_dock_status": 10, "test_check_drl": 10, "test_runner": 13, "test_triage_diag": 13,
+    "test_drl_machine_kit": 8, "test_drl_delivery": 8, "test_line_check": 8,
+    "test_dock_display": 7, "test_dock_wakeup": 7, "test_phase4_virtual_list": 10,
+    "test_theme_custom": 6, "test_makedwg_rules_ui": 6, "test_compact_tool_windows": 6,
+    "test_liquid_theme": 5, "test_dock_ux": 4, "test_phase4_skeleton_launch": 3,
+    "test_drl_review_dialog": 6, "test_drl_deployment": 4, "test_drl_machine_hook": 4,
+    "test_drl_phase4_pair": 4, "test_drl_geometry": 3, "test_diagnostics": 4,
+    "test_output_drl_preflight": 3, "test_output_drl_retry_ui": 3, "test_ui_imports": 4,
+    "test_drill_tools": 4, "test_runner_geometry": 3, "test_step_switch_context": 3,
+    "test_line_check_cleanup": 4, "test_output_drl_xytd": 3, "test_drl_station_baseline": 3,
+    "test_motion_dock_liquid": 3, "test_dock_prefs_debounce": 3, "test_dock_ball": 2,
+}
+
+
+def _fast_modules(root, available):
+    paths = set()
+    for args in (("diff", "--name-only", "-z", "HEAD"), ("ls-files", "--others", "--exclude-standard", "-z")):
+        proc = subprocess.run(["git", *args, "--", "src", "tests", "scripts"], cwd=root,
+                              capture_output=True, encoding="utf-8", timeout=15, check=True)
+        paths.update(Path(name) for name in proc.stdout.split("\0") if name.endswith(".py"))
+    wanted = set(FAST_CORE)
+    for path in paths:
+        stem = path.stem
+        if path.parts[0] == "tests":
+            wanted.add(stem)
+        else:
+            wanted.update(name for name in available if name == f"test_{stem}" or
+                          (name.startswith(f"test_{stem}_") and name not in SERIAL))
+    return wanted & available
+
+
+def _shards(modules):
+    count = min(len(modules), 12, max(4, os.cpu_count() or 4))
+    buckets, loads = [[] for _ in range(count)], [0] * count
+    for name in sorted(modules, key=lambda n: (-WEIGHTS.get(n, 1), n)):
+        index = loads.index(min(loads))
+        buckets[index].append(name)
+        loads[index] += WEIGHTS.get(name, 1)
+    # 先验证初始焦点和主题，避免已隐藏的窗口影响鼠标事件或反复刷新样式。
+    first = ("test_ui_ux_batch1", "test_ui_scroll_perf", "test_theme_custom")
+    return [tuple(sorted(bucket, key=lambda name: first.index(name) if name in first else len(first)))
+            for bucket in buckets]
+
+
+def check_unit_tests(root: Path, *, fast=False, static_checks=None) -> CheckResult:
+    available = {p.stem for p in (root / "tests").glob("test_*.py") if p.is_file()}
+    missing = (FAST_CORE if fast else set(SERIAL)) - available
+    if missing:
+        return CheckResult("unit_tests", False, "缺少测试模块：" + ", ".join(sorted(missing)))
     code = """
 import sys, unittest
-group = sys.argv[-1]
-special = set(sys.argv[1:-1])
-class Loader(unittest.TestLoader):
-    def _match_path(self, path, full_path, pattern):
-        name = path[:-3]
-        selected = name if name in special else "backend"
-        return selected == group and super()._match_path(path, full_path, pattern)
-suite = Loader().discover("tests")
+sys.path.insert(0, "tests")
+suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
+# 保持应用与主题管理器同寿命，避免单个用例的局部引用释放整个 Qt 应用。
+if "xytd_cam.ui.window_utils" in sys.modules:
+    app = sys.modules["xytd_cam.ui.window_utils"].ensure_qt_app()
 result = unittest.TextTestRunner().run(suite)
 sys.exit(not result.wasSuccessful() or not result.testsRun)
 """
 
     def run(group):
-        return _run([sys.executable, "-c", code, *groups[1:], group], root, timeout=600)
+        return _run([sys.executable, "-c", code, *group], root, timeout=600)
 
     try:
-        with ThreadPoolExecutor(max_workers=len(parallel)) as pool:
+        selected = _fast_modules(root, available) if fast else available
+        parallel = _shards(selected.difference(SERIAL))
+        serial = [(name,) for name in SERIAL if name in selected]
+        with ThreadPoolExecutor(max_workers=max(1, len(parallel))) as pool:
             processes = list(pool.map(run, parallel))
-        # 等所有普通组退出后再逐个运行，各模块必须独立发现到用例。
+        if serial and static_checks is not None:
+            static_checks.result()
         processes.extend(run(group) for group in serial)
-    except subprocess.TimeoutExpired:
-        return CheckResult("unit_tests", False, "单元测试超时")
+    except subprocess.TimeoutExpired as exc:
+        return CheckResult("unit_tests", False, f"检查超时：{exc.cmd[-1]}")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return CheckResult("unit_tests", False, str(exc))
     failures, total = [], 0
-    for group, proc in zip(groups, processes):
+    for group, proc in zip(parallel + serial, processes, strict=True):
         counts = re.findall(r"^Ran (\d+) tests?\b", proc.stderr, re.MULTILINE)
-        if proc.returncode or not counts or not int(counts[-1]):
-            failures.append(f"{group} 退出码 {proc.returncode}\n{proc.stderr[-1200:]}")
-        else:
+        if counts:
             total += int(counts[-1])
-    return CheckResult("unit_tests", not failures, "\n".join(failures) or f"{total} 项单元测试通过")
+        if proc.returncode or not counts or not int(counts[-1]):
+            failures.append(f"{', '.join(group)} 退出码 {proc.returncode}\n{proc.stderr[-4000:]}")
+    if failures:
+        return CheckResult("unit_tests", False, f"共执行 {total} 项单元测试，失败分组如下\n" + "\n".join(failures))
+    return CheckResult("unit_tests", True, f"{total} 项单元测试通过")
 
 
 def check_dist_artifacts(root: Path, app_version: str, build_record: Path | None = None) -> CheckResult:
@@ -456,14 +520,25 @@ def check_git_clean(root: Path) -> CheckResult:
 
 
 def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False,
-               skip_tests: bool = False, skip_ui: bool = False, build_record: Path | None = None) -> Tuple[CheckResult, ...]:
-    results = [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
-               check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
-               check_rpc_contracts_sync(root), check_code_guardrails(root)]
-    if not skip_tests:
-        results.append(check_unit_tests(root))
-        if not skip_ui:
-            results.append(check_ui_layout(root))
+               fast: bool = False, skip_tests: bool = False, skip_ui: bool = False,
+               build_record: Path | None = None) -> Tuple[CheckResult, ...]:
+    def static_checks():
+        return [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
+                check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
+                check_rpc_contracts_sync(root), check_code_guardrails(root)]
+
+    if fast and not skip_tests:
+        # 日常检查允许只读静态扫描与普通单测重叠，结果仍按原顺序展示。
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(static_checks)
+            unit = check_unit_tests(root, fast=True, static_checks=pending)
+            results = [*pending.result(), unit]
+    else:
+        results = static_checks()
+        if not skip_tests:
+            results.append(check_unit_tests(root))
+            if not skip_ui:
+                results.append(check_ui_layout(root))
     if check_dist:
         try:
             app_version, _, _ = _read_tokens(root)
@@ -483,18 +558,23 @@ def main(argv=None) -> int:
     parser.add_argument("--strict-git", action="store_true", help="校验工作区无未提交改动")
     parser.add_argument("--skip-tests", action="store_true", help="跳过单元测试和 UI 布局巡检")
     parser.add_argument("--skip-ui", action="store_true", help="仅跳过独立的 UI 布局巡检")
+    parser.add_argument("--fast", action="store_true", help="静态检查及核心和变更相关单测，省略独立 UI 巡检")
     args = parser.parse_args(argv)
+    if args.fast and (args.skip_tests or args.check_dist):
+        parser.error("--fast 不能与 --skip-tests 或 --check-dist 同用")
     if args.build_record is not None and not args.check_dist:
         parser.error("--build-record 仅与 --check-dist 一起使用")
     if sys.version_info[:2] != (3, 12) or sys.maxsize <= 2**32:
         print("发布检查需要 64 位 Python 3.12，请用 .venv312\\Scripts\\python.exe 或 py -3.12。", file=sys.stderr)
         return 1
     results = run_checks(ROOT, check_dist=args.check_dist, strict_git=args.strict_git,
-                         skip_tests=args.skip_tests, skip_ui=args.skip_ui, build_record=args.build_record)
+                         fast=args.fast, skip_tests=args.skip_tests, skip_ui=args.skip_ui, build_record=args.build_record)
     for result in results:
         print(f"{'[PASS]' if result.ok else '[FAIL]'} {result.name}: {result.detail}")
     return 0 if all(result.ok for result in results) else 1
 
 
 if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

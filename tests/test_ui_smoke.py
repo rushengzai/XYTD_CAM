@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime
@@ -143,6 +142,7 @@ from xytd_cam.ui.window_utils import (
     render_vector_pixmap,
     single_instance_guard,
 )
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .smoke_exports import _SmokeExports
@@ -201,7 +201,7 @@ class UiSmokeTests(
 
     def setUp(self) -> None:
         self._windows = []
-        self._export_state_dir = tempfile.TemporaryDirectory()
+        self._export_state_dir = temp_dir()
         self._export_state_patch = mock.patch.dict(
             os.environ,
             {
@@ -212,6 +212,8 @@ class UiSmokeTests(
         self._export_state_patch.start()
 
     def tearDown(self) -> None:
+        from PyQt5.QtCore import QEvent
+
         for win in reversed(self._windows):
             widget = getattr(win, "dialog", None) or getattr(win, "widget", None)
             if widget is not None:
@@ -220,6 +222,9 @@ class UiSmokeTests(
                 if hasattr(widget, "_poll_timer"):
                     widget._poll_timer.stop()
                 widget.close()
+                # close 仅隐藏窗体，后续切换主题仍会刷新累积的控件树。
+                widget.deleteLater()
+                self._app.sendPostedEvents(widget, QEvent.DeferredDelete)
         self._windows.clear()
         self._export_state_patch.stop()
         self._export_state_dir.cleanup()

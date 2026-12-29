@@ -40,16 +40,22 @@ class DockFloatingBallTests(unittest.TestCase):
         self._tracked = []
         self._theme_mgr = get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
+        if self._orig_theme != THEME_LIGHT:
+            self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._tracked):
             try:
                 widget.close()
+                windows = (widget.floating_ball, widget) if isinstance(widget, DockWindow) else (widget,)
+                for window in windows:
+                    window.deleteLater()
+                    self._app.sendPostedEvents(window, QEvent.DeferredDelete)
             except RuntimeError:
                 pass
         self._app.processEvents()
-        self._theme_mgr.apply_theme(self._orig_theme, persist=False)
+        if self._theme_mgr.current_theme != self._orig_theme:
+            self._theme_mgr.apply_theme(self._orig_theme, persist=False)
 
     def _track(self, widget):
         self._tracked.append(widget)

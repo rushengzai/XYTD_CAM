@@ -348,8 +348,9 @@ _HOLE_LABELS = {"plated": "镀孔", "non_plated": "普通非镀孔", "via": "Via
 class HoleTools:
     """只用同批输入判定 LT 圆孔配刀。需原编号的孔逐行核属性及源刀号，不走快捷缓存。"""
 
-    def __init__(self, tools, source, table, numbered=None, features=("", None)):
+    def __init__(self, tools, source, table, numbered=None, features=("", None), measured=None):
         self.tools, self.source, self.table = tools, source, table
+        self.measured = measured
         self.numbered, self.features = numbered, features
         self.by_um = Counter(_um(size) for size, shape in tools if shape == "hole")
         self.origins, self.required = {}, {}
@@ -394,6 +395,8 @@ class HoleTools:
 
     def match(self, raw, line, inch):
         tool = self.tools.get((raw, "hole"))
+        if not tool and self.measured and raw == self.measured.raw:
+            tool = self.tools.get((self.measured.nc, "hole"))
         if not tool:
             nominal = _um(raw)
             if abs(raw - nominal) <= _LT_HOLE_ROUNDING_UM and self.by_um[nominal] == 1:
@@ -468,7 +471,12 @@ class HoleTools:
     def record(self, report, diameters):
         for tool, raw in self.origins.items():
             size = diameters[tool]
-            if tool in self.required:
+            if self.measured and raw == self.measured.raw:
+                pair = self.measured
+                report.add("equivalent", f"{tool} 独立机台镀圆孔 {raw} µm / {pair.mil} mil，"
+                           f"普通源刀号 {pair.ordinary} 共 {pair.hits - 1} 次，尾孔源刀号 {pair.tail} 1 次，"
+                           f"NC {size} µm，DRL {_um(size)} µm。")
+            elif tool in self.required:
                 mil, _ = _LT_HOLE_PAIRS[raw]
                 for kind, n in self.required[tool]:
                     report.add("equivalent", f"{tool} {_HOLE_LABELS[kind]} {raw} µm / {mil} mil，源刀号 {n}，"

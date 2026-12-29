@@ -2,7 +2,6 @@
 
 import os
 import subprocess
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -19,15 +18,14 @@ from xytd_cam.ui.contracts import (
     MakeDwgContext, MakeDwgExportRequest, MakeDwgRequest, MakeDwgResult, OriginRequest,
     OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
+from tests.temp_paths import temp_dir
 
 if __package__:
-    from .origin_operation_fake import OperationsFake
+    from .origin_operation_fake import OperationsFake, isolate_step_naming
     from .rpc_transport_cases import fake_instance
-    from .test_rpc_active_editor import _DISPLAY
 else:
-    from origin_operation_fake import OperationsFake
+    from origin_operation_fake import OperationsFake, isolate_step_naming
     from rpc_transport_cases import fake_instance
-    from test_rpc_active_editor import _DISPLAY
 
 
 _SESSION = "7@SIM.SIM"
@@ -39,7 +37,9 @@ _TOOLS = (*_DRAWINGS, *_SELECTABLE, *_ORIGIN, "output_drl")
 
 class RpcInstanceChangeTests(unittest.TestCase):
     def setUp(self):
-        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.folder = Path(self.enterContext(temp_dir())).resolve()
+        isolate_step_naming(self, self.folder)
+        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", return_value=None))
         self.logs = self.folder / "logs"
         self.logs.mkdir()
         self.enterContext(patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": str(self.logs)}))
@@ -53,6 +53,11 @@ class RpcInstanceChangeTests(unittest.TestCase):
         self.initial = fake_instance(self.gateway.exe, _SESSION)
         self.reused = replace(self.initial, created=self.initial.created + 1)
         self.restarted = replace(self.reused, pid=self.initial.pid + 1)
+        for instance in (self.initial, self.restarted):
+            header = f"***********COMMAND    28Dec2026.200113.967 GFX {instance.pid} 7 03.05 Windows\n"
+            (self.logs / f"log-genflexSIM.{instance.pid}").write_text(
+                header + "open_entity,job=JobX,type=step,name=orig,iconic=no (-1)\n"
+                + header + "set_group,group=1 (-1)\n", encoding="ascii")
         self.rpc = []
         self.reset()
 
@@ -77,12 +82,12 @@ class RpcInstanceChangeTests(unittest.TestCase):
             self.current = self.restarted
         elif fault == "unknown":
             raise RuntimeError("进程身份无法确认")
-        elif fault in ("pending", "final"):
+        elif fault in ("pending", "final", "error"):
             req, = self.folder.glob("req_*.json")
             target = req.with_name(req.name.replace("req_", "res_", 1))
             if fault == "pending":
                 target = target.with_suffix(".json.tmp")
-            target.write_text(encode_response(True, "earlier"), encoding="utf-8")
+            target.write_text(encode_response(fault != "error", "earlier", "ValueError", "earlier failure"), "utf-8")
         return self.current
 
     def dispatch(self, session, command="", *, timeout):
@@ -90,16 +95,22 @@ class RpcInstanceChangeTests(unittest.TestCase):
             self.assertEqual(command, "")
             return subprocess.CompletedProcess([], 0, f"gateway12@SIM\r\n{_SESSION}\r\n", "")
         self.assertEqual(session, _SESSION, "命令中必须使用原始 WHO")
-        if command.startswith("COM display_get_conf,file="):
-            path = Path(command.partition("file=")[2]).resolve()
-            self.assertTrue(path.is_relative_to(self.folder))
-            path.write_text(_DISPLAY.replace("lab_board", "JobX"), encoding="ascii")
+        if command.startswith("COM list_open_jobs,"):
+            Path(command.partition("file=")[2]).write_text(f"JobX {session}\n", "ascii")
+        elif command.startswith("COM info,"):
+            self.assertIn("-t job -e JobX -d STEPS_LIST", command)
+            Path(command.partition("file=")[2].partition(",")[0]).write_text("set gSTEPS_LIST = ('orig' 'set')\n", "ascii")
         else:
             req, = self.folder.glob("req_*.json")
             res = req.with_name(req.name.replace("req_", "res_", 1))
             self.assertEqual(command, f"COM script_run,name={self.runner.as_posix()},"
                                       f"params=--rpc {req.as_posix()} {res.as_posix()}")
             tool, action, args, kwargs = decode_request(req.read_text("utf-8"))
+            route = kwargs.pop("_job_scope")
+            self.assertEqual(route[:2], (_SESSION, "JobX"))
+            self.assertEqual(route[3], "1" if route[2] == "orig" else None)
+            if tool in _ORIGIN:
+                self.assertEqual(route[2:], ("orig", "1", "strict_existing"))
             self.rpc.append((self.current, tool, action))
             if self.disconnect:
                 self.current = self.restarted
@@ -185,16 +196,15 @@ class RpcInstanceChangeTests(unittest.TestCase):
                         self.assertEqual(self.rpc[-1], (replacement, tool, "run"))
                         self.assertEqual(sum(action == "run" for _, _, action in self.rpc), 1)
 
-    def test_failed_refresh_revokes_credentials_even_if_original_process_reappears(self):
-        for tool in _TOOLS:
+    def test_failed_refresh_revokes_preview_and_drill_credentials(self):
+        for tool in ("delete_plus_layers", "output_drl"):
             with self.subTest(tool=tool):
                 self.reset()
                 old, req = self.load(tool)
                 self.inject[self.probes + 1] = "unknown"
                 self.assert_blocked(old.load_context)
                 self.assert_blocked(old.run, req)
-                if tool == "delete_plus_layers":
-                    self.assert_blocked(old.preview, replace(req, token="", confirmed=False))
+                self.assertTrue(old._job_scope.loaded)
 
     def test_explicit_step_cannot_rebind_an_old_window(self):
         for tool in (*_SELECTABLE, *_DRAWINGS, "output_drl"):
@@ -241,13 +251,13 @@ class RpcInstanceChangeTests(unittest.TestCase):
     def test_first_load_never_starts_runner_with_a_mixed_identity(self):
         # 图纸打开时即可能清理符号，首次核页也须在派发前拦截。
         for tool in _TOOLS:
-            for offset in (2, 3):
+            for offset in (2, 3, 4, 5, 6):
                 with self.subTest(tool=tool, offset=offset):
                     self.reset()
                     self.inject[offset] = "restart"
                     window = create_rpc_service(tool, self.bridge)
                     self.assert_blocked(window.load_context)
-                    self.assertEqual(self.probes, offset)
+                    self.assertEqual(self.probes, 4 if offset == 3 else offset)
                     self.assertEqual(window.load_context().job, "JobX")
                     self.assertEqual(self.rpc, [(self.restarted, tool, "load_context")])
 
@@ -281,7 +291,7 @@ class RpcInstanceChangeTests(unittest.TestCase):
 
     def test_process_change_or_lookup_failure_during_probe_or_immediately_before_dispatch(self):
         for tool in _TOOLS:
-            for offset in (1, 2, 3):
+            for offset in (1, 2, 3, 4):
                 for fault in ("restart", "unknown"):
                     with self.subTest(tool=tool, offset=offset, fault=fault):
                         self.reset()
@@ -289,49 +299,46 @@ class RpcInstanceChangeTests(unittest.TestCase):
                         trigger = self.probes + offset
                         self.inject[trigger] = fault
                         error = self.assert_blocked(window.run, req)
-                        self.assertEqual(self.probes, trigger)
+                        self.assertEqual(self.probes, trigger + int(offset == 1 and fault == "restart"))
                         self.assertNotIn("可能已生效", str(error))
 
     def test_receipt_during_identity_check_prevents_dispatch(self):
-        for tool, offsets in (("select_pad", (1, 2, 3)), ("output_drl", (3,)), ("makedwg", (3,))):
-            for offset in offsets:
-                for kind in ("pending", "final"):
-                    with self.subTest(tool=tool, offset=offset, kind=kind):
-                        self.reset()
-                        window, req = self.load(tool)
-                        self.inject[self.probes + offset] = kind
-                        before = list(self.rpc)
-                        if kind == "pending":
-                            self.assert_blocked(window.run, req)
-                        else:
-                            self.assertEqual(window.run(req), "earlier")
-                        self.assertEqual(self.rpc, before)
-
-    def test_busy_query_revalidates_identity_and_receipts_before_retry(self):
-        for tool in (*_SELECTABLE, *_ORIGIN, "output_drl"):
-            for fault in ("restart", "pending", None):
-                with self.subTest(tool=tool, fault=fault), patch.object(rpc_bridge.time, "sleep") as sleep:
+        for tool in _TOOLS:
+            for kind in ("pending", "final", "error"):
+                with self.subTest(tool=tool, kind=kind):
                     self.reset()
-                    self.busy = True
-                    self.inject[4] = fault
-                    window = create_rpc_service(tool, self.bridge)
-                    if fault is None:
-                        self.assertEqual(window.load_context().job, "JobX")
+                    window, req = self.load(tool)
+                    # 工单清单前后、绑定实例后，第四次核验紧邻 script_run，此时才已有请求文件。
+                    self.inject[self.probes + 4] = kind
+                    before = list(self.rpc)
+                    if kind == "pending":
+                        self.assert_blocked(window.run, req)
+                    elif kind == "error":
+                        error = self.assert_blocked(window.run, req)
+                        self.assertEqual((error.code, str(error)), ("remote_error", "earlier failure"))
                     else:
-                        with self.assertRaises(RpcError):
-                            window.load_context()
-                    self.assertEqual(self.rpc, [(self.initial, tool, "load_context")] * (1 if fault else 2))
-                    sleep.assert_called_once_with(0.2)
-                    self.assertEqual(list(self.folder.iterdir()), [self.logs])
+                        self.assertEqual(window.run(req), "earlier")
+                    self.assertEqual(self.rpc, before)
+
+    def test_explicit_job_load_is_never_replayed_on_busy(self):
+        for tool in _TOOLS:
+            with self.subTest(tool=tool):
+                self.reset()
+                self.busy = True
+                window = create_rpc_service(tool, self.bridge)
+                with self.assertRaisesRegex(RpcError, "10004"):
+                    window.load_context()
+                self.assertEqual(self.rpc, [(self.initial, tool, "load_context")])
 
     def test_log_rotation_does_not_invalidate_same_process(self):
         for index, tool in enumerate(_TOOLS):
             with self.subTest(tool=tool):
                 self.reset()
-                log = self.logs / "log-genflexSIM.7"
-                log.write_text("old", encoding="ascii")
+                log = self.logs / f"log-genflexSIM.{self.initial.pid}"
+                original = log.read_text("ascii")
                 window, req = self.load(tool)
-                log.rename(log.with_suffix(f".7.20261228.{index:04}"))
+                log.rename(log.with_suffix(f".{self.initial.pid}.20261228.{index:04}"))
                 log.write_text("new", encoding="ascii")
                 self.assertTrue(window.run(req).ok)
                 self.assertEqual(self.rpc[-1], (self.initial, tool, "run"))
+                log.write_text(original, "ascii")

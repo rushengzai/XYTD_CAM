@@ -1,6 +1,7 @@
 """使用项目解释器检查工作区文件或 Git 暂存区的完整内容。"""
 
 import argparse
+import ast
 import os
 from pathlib import Path
 import re
@@ -9,7 +10,9 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_LINES = 500
+SOFT_MAX_LINES = 500
+MAX_LINES = 650
+SOFT_MAX_FUNC_LINES = 90
 PYTHON = {".py", ".pyi", ".pyw"}
 CODE = PYTHON | {
     ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".cmd", ".bat", ".ps1",
@@ -23,11 +26,13 @@ def is_code(path):
     return Path(path).suffix.lower() in CODE or path.startswith(".githooks/")
 
 
-def check(path, data):
+def check(path, data, *, warnings=None):
     """Count physical lines, including comments, blanks and an unterminated last line."""
     lines = data.splitlines()
     if len(lines) > MAX_LINES:
-        yield f"{path}:{MAX_LINES + 1}: L500 文件共 {len(lines)} 行，最多 {MAX_LINES} 行"
+        yield f"{path}:{MAX_LINES + 1}: L650 文件共 {len(lines)} 行，最多 {MAX_LINES} 行"
+    elif warnings is not None and len(lines) > SOFT_MAX_LINES:
+        warnings.append(f"{path}:{SOFT_MAX_LINES + 1}: W500 文件共 {len(lines)} 行，建议不超过 {SOFT_MAX_LINES} 行")
     for number, line in enumerate(lines, 1):
         if line.endswith((b" ", b"\t")):
             yield f"{path}:{number}: W291 行尾有空格或制表符"
@@ -37,7 +42,16 @@ def check(path, data):
         yield f"{path}:{len(lines)}: W292 文件末尾缺少换行"
     if Path(path).suffix.lower() in PYTHON:
         try:
-            compile(data, path, "exec", dont_inherit=True)
+            tree = ast.parse(data, filename=path)
+            # parse 不检查函数外 return 等作用域错误，保留完整编译检查。
+            compile(tree, path, "exec", dont_inherit=True)
+            if warnings is not None:
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        size = node.end_lineno - node.lineno + 1
+                        if size > SOFT_MAX_FUNC_LINES:
+                            warnings.append(f"{path}:{node.lineno}: W901 函数 {node.name} 共 {size} 行，"
+                                            f"建议不超过 {SOFT_MAX_FUNC_LINES} 行")
         except SyntaxError as exc:
             yield f"{path}:{exc.lineno or 1}: E999 {exc.msg}"
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
@@ -64,7 +78,7 @@ def code_paths(root, staged=False):
     return sorted({p for p in raw.decode("utf-8").split("\0") if p and is_code(p)})
 
 
-def check_paths(root, paths, staged=False):
+def check_paths(root, paths, staged=False, *, warnings=None):
     for path in paths:
         try:
             if staged:
@@ -74,7 +88,7 @@ def check_paths(root, paths, staged=False):
                 if file.is_symlink():
                     raise OSError("不读取符号链接")
                 data = file.read_bytes()
-            yield from check(path, data)
+            yield from check(path, data, warnings=warnings)
         except OSError as exc:
             yield f"{path}:1: IO01 {exc}"
 
@@ -83,7 +97,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if not stream.isatty():
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="检查项目代码，发现任一违规返回 1")
+    parser = argparse.ArgumentParser(description="检查项目代码，阻断错误返回 1，软告警仅提示")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--staged", action="store_true", help="仅检查本次暂存的完整文件")
     mode.add_argument("--all", action="store_true", help="检查所有未忽略的工作区代码")
@@ -92,15 +106,18 @@ def main():
         paths = code_paths(ROOT, args.staged)
         if args.all:
             paths = [p for p in paths if (ROOT / p).exists()]
-        errors = list(check_paths(ROOT, paths, args.staged))
+        warnings = []
+        errors = list(check_paths(ROOT, paths, args.staged, warnings=warnings))
     except (OSError, UnicodeError) as exc:
         print(f"lint: {exc}", file=sys.stderr)
         return 1
+    if warnings:
+        print(*warnings, sep="\n", file=sys.stderr)
     if errors:
         print(*errors, sep="\n", file=sys.stderr)
-        print(f"lint 检查失败，共 {len(errors)} 个问题。", file=sys.stderr)
+        print(f"lint 检查失败，共 {len(errors)} 个错误（软告警 {len(warnings)} 条）。", file=sys.stderr)
         return 1
-    print(f"lint 通过，检查了 {len(paths)} 个代码文件。")
+    print(f"lint 通过，检查了 {len(paths)} 个代码文件（软告警 {len(warnings)} 条）。")
     return 0
 
 

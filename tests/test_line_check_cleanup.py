@@ -3,18 +3,25 @@
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from xytd_cam.core.job_scope import JobScope
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.line_cleanup import LineCleanupThread, wait_for_line_cleanup
+
+if __package__:
+    from .rpc_transport_cases import scoped_context
+    from .temp_paths import temp_dir
+else:
+    from rpc_transport_cases import scoped_context
+    from temp_paths import temp_dir
 
 
 def _exit_after_response(folder, case):
@@ -26,23 +33,28 @@ def _exit_after_response(folder, case):
     ruler = "" if cached else "xytd_ruler"
     action = "close_results" if cached else "clear_ruler"
 
-    def exchange(script, params, timeout):
+    def exchange(script, params, timeout, *, session_id, can_dispatch):
         request, response = map(Path, params.split()[-2:])
         args = target if cached else (*target, ruler)
         payload = decode_request(request.read_text("utf-8"))
         flags = {"clear_markers": False} if case == "unlocated" else {}
-        if payload != ("line_check", action, args, flags):
+        flags["_job_scope"] = ("1@HOST", *target, "1", "strict_existing")
+        if session_id != "1@HOST" or not can_dispatch() or payload != ("line_check", action, args, flags):
             raise ValueError(payload)
         response.write_text(encode_response(True, "received"), encoding="utf-8")
         posted.set()
         threading.main_thread().join(5)
         return 0, ""
 
-    bridge = GenesisRpcBridge(SimpleNamespace(run_script=exchange), lambda: rpc / "runner.exe", rpc)
+    gateway = SimpleNamespace(run_script=exchange, bind_job_instance=lambda instance, fresh: None)
+    bridge = GenesisRpcBridge(gateway, lambda: rpc / "runner.exe", rpc)
     proxy = create_rpc_service("line_check", bridge)
 
     def receive(*args, **kwargs):
-        result = getattr(proxy, action)(*args, **kwargs)
+        with scoped_context(*target):
+            proxy._job_scope = JobScope.discover(gateway, rpc)
+            proxy._job_scope.loaded = True
+            result = getattr(proxy, action)(*args, **kwargs)
         print(result, flush=True)
 
     window = SimpleNamespace(
@@ -60,17 +72,21 @@ def _exit_after_response(folder, case):
 
 
 class LineCleanupTests(unittest.TestCase):
-    def test_dock_keeps_busy_line_window_until_result_can_be_released(self):
-        from xytd_cam.ui.contracts import LineCheckContext
-        from xytd_cam.ui.preview import _PreviewDockService
+    @classmethod
+    def setUpClass(cls):
         from xytd_cam.ui.window_utils import ensure_qt_app
 
-        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
-        self.enterContext(patch.dict(os.environ, {
+        scratch = cls.enterClassContext(temp_dir())
+        cls.enterClassContext(patch.dict(os.environ, {
             "QT_QPA_PLATFORM": "offscreen",
             "XYTD_THEME_PREFS_PATH": str(Path(scratch).resolve() / "prefs.json"),
         }))
-        app = ensure_qt_app()
+        cls.app = ensure_qt_app()
+
+    def test_dock_keeps_busy_line_window_until_result_can_be_released(self):
+        from xytd_cam.ui.contracts import LineCheckContext
+        from xytd_cam.ui.preview import _PreviewDockService
+
         for tool_id, step in (("line_check", "edit"), ("analyze_width_spacing", "orig")):
             with self.subTest(tool_id=tool_id):
                 service = Mock()
@@ -100,20 +116,13 @@ class LineCleanupTests(unittest.TestCase):
                         dock.close()
                     dlg.deleteLater()
                     dock.deleteLater()
-                    app.processEvents()
+                    self.app.processEvents()
 
     def test_dock_close_handles_deleted_window_other_busy_window_and_loading_line(self):
         from PyQt5 import sip
         from xytd_cam.ui.contracts import LineCheckContext
         from xytd_cam.ui.preview import _PreviewDockService
-        from xytd_cam.ui.window_utils import ensure_qt_app
 
-        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
-        self.enterContext(patch.dict(os.environ, {
-            "QT_QPA_PLATFORM": "offscreen",
-            "XYTD_THEME_PREFS_PATH": str(Path(scratch).resolve() / "prefs.json"),
-        }))
-        app = ensure_qt_app()
         dock = DockWindow(_PreviewDockService(), preview_mode=True)
         try:
             # 1) 忙碌中的非线检窗口（如 output_drl）也必须阻止工作台退出并提示。
@@ -147,10 +156,10 @@ class LineCleanupTests(unittest.TestCase):
             if not dock._closed:
                 dock.close()
             dock.deleteLater()
-            app.processEvents()
+            self.app.processEvents()
 
     def check_cleanup(self, case):
-        with tempfile.TemporaryDirectory(dir=".") as folder:
+        with temp_dir() as folder:
             rpc = Path(folder)
             old = rpc / "req_old.json"
             old.write_bytes(b"old")
@@ -182,6 +191,7 @@ class LineCleanupTests(unittest.TestCase):
                 release, waiting, ready = threading.Event(), threading.Event(), threading.Event()
                 old = LineCleanupThread(target=lambda: release.wait(5))
                 dock = Mock(_closed=False, _tool_progress={}, _launch_tasks={})
+                dock._launch_options.side_effect = DockWindow._launch_options
                 service = dock._service.create_tool_service.return_value
                 dock.tool_ready.emit.side_effect = lambda payload: ready.set()
                 original_join = old.join
@@ -200,6 +210,7 @@ class LineCleanupTests(unittest.TestCase):
                     release.set()
                     original_join(5)
                 self.assertTrue(ready.wait(3))
+                dock._launch_options.assert_called_once_with(service, None)
                 service.load_context.assert_called_once_with()
 
     def test_dock_run_waits_after_event_loop_before_returning(self):

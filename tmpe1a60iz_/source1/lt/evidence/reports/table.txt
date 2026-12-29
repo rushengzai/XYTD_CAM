@@ -1,7 +1,0 @@
-set ncrepTOOL=(1 2 2)
-set ncrepSIZE=(201 1000 1000)
-set ncrepHITS=(1 1 1)
-set ncrepTYPE=(Plate Plate Plate)
-set ncrepSHAPE=(hole hole slot)
-set ncrepSTEP=(.overlay .overlay .overlay)
-set ncrepFINISH_SIZE=(201 1000 1000)

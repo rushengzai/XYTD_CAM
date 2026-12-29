@@ -13,13 +13,14 @@ from .compact_tool_body import CanvasScrollArea
 from .contracts import DockToolItem
 from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
-from .tokens import APP_VERSION, BRAND_SHORT, COLORS, MOTION, RADII, SPACING, THEME_DARK
+from .tokens import APP_VERSION, BRAND_SHORT, COLORS, FONTS, MOTION, RADII, SPACING, THEME_DARK
 from .window_utils import (
     CollapsibleReveal,
     install_refresh_spin,
     install_smooth_scroll,
     load_logo_pixmap,
     make_vector_icon,
+    render_vector_pixmap,
 )
 
 from .dock_controls import _ChevronIcon, _StatusDot, _ToolCardButton
@@ -80,7 +81,7 @@ class _DockLayout:
         top_card = _HeaderCard(panel)
         top_col = QVBoxLayout(top_card)
         top_col.setContentsMargins(8, 6, 6, 6)
-        top_col.setSpacing(4)
+        top_col.setSpacing(SPACING.xs)
 
         top_layout = QHBoxLayout()
         top_layout.setContentsMargins(0, 0, 0, 0)
@@ -121,21 +122,7 @@ class _DockLayout:
         top_layout.addWidget(self.btn_close)
         top_col.addLayout(top_layout)
 
-        # 活跃料号/Step 紧凑上下文条（有活跃工具上下文时自动显露）
-        self.context_strip = QWidget(top_card)
-        self.context_strip.setStyleSheet("background: transparent;")
-        ctx_row = QHBoxLayout(self.context_strip)
-        ctx_row.setContentsMargins(0, 0, 2, 0)
-        ctx_row.setSpacing(4)
-        self.ctx_job_badge = QLabel("", self.context_strip)
-        self.ctx_job_badge.setProperty("badge", "brand")
-        ctx_row.addWidget(self.ctx_job_badge)
-        self.ctx_step_badge = QLabel("", self.context_strip)
-        self.ctx_step_badge.setProperty("badge", "monoNeutral")
-        ctx_row.addWidget(self.ctx_step_badge)
-        ctx_row.addStretch(1)
-        self.context_strip.setVisible(False)
-        top_col.addWidget(self.context_strip)
+        top_col.addWidget(self._build_target_strip(top_card))
 
         self.drag_bar = top_card
         layout.addWidget(top_card)
@@ -224,6 +211,65 @@ class _DockLayout:
         layout.addWidget(self.status_card)
         return panel
 
+    def _build_target_strip(self, parent: QWidget) -> QPushButton:
+        strip = self.context_strip = QPushButton(parent)
+        strip.setObjectName("context_strip")
+        strip.setFixedHeight(26)
+        strip.setCursor(Qt.PointingHandCursor)
+        strip.clicked.connect(self._pick_target)
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(SPACING.sm, 0, SPACING.xs, 0)
+        row.setSpacing(SPACING.sm)
+        self.ctx_mode = QLabel(strip)
+        self.ctx_summary = _ElidedStatusLabel(parent=strip, elide_mode=Qt.ElideMiddle)
+        self.ctx_summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.ctx_arrow = QLabel(strip)
+        self.ctx_arrow.setFixedSize(20, 20)
+        self.ctx_arrow.setAlignment(Qt.AlignCenter)
+        for label in (self.ctx_mode, self.ctx_summary, self.ctx_arrow):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            row.addWidget(label, int(label is self.ctx_summary))
+        self.btn_unlock = self._make_icon_btn("close", "恢复自动跟随")
+        self.btn_unlock.setAccessibleName("恢复自动跟随")
+        self.btn_unlock.setFixedSize(20, 20)
+        self.btn_unlock.clicked.connect(self._unlock_target)
+        row.addWidget(self.btn_unlock)
+        return strip
+
+    def _refresh_target_strip(self) -> None:
+        locked = self._locked_target is not None
+        target = self._locked_target or self._auto_target
+        summary = " · ".join(part.upper() for part in target if part) if target else "自动跟随活动页"
+        self.ctx_summary.setText(summary)
+        self.ctx_summary.setToolTip(summary)
+        self.context_strip.setToolTip(f"{summary}\n点击切换或锁定工作目标")
+        self.context_strip.setAccessibleName(f"{'已锁定' if locked else '自动'} {summary}，切换工作目标")
+        bg = COLORS.bg_selected if locked else COLORS.bg_subtle
+        border = COLORS.border_brand if locked else "transparent"
+        style = (
+            f"QPushButton#context_strip {{ background: {bg}; border: 1px solid {border};"
+            f"border-radius: {RADII.control}px; padding: 0; }}"
+            f'QPushButton#context_strip[tabFocus="true"]:focus {{ border-color: {COLORS.brand_primary}; }}'
+        )
+        if locked:
+            self.ctx_mode.setPixmap(render_vector_pixmap("lock", 16, COLORS.brand_fg, stroke_width=1.5))
+            self.btn_unlock.setIcon(make_vector_icon("close", size=14, color=COLORS.brand_fg))
+        else:
+            self.ctx_mode.setText("自动")
+            self.ctx_arrow.setPixmap(render_vector_pixmap("chevron_down", 14, COLORS.text_secondary))
+            style += (
+                f"QPushButton#context_strip:hover {{ background: {COLORS.bg_hover};"
+                f"border-color: {COLORS.border_strong}; }}"
+            )
+        self.context_strip.setStyleSheet(style)
+        self.ctx_mode.setStyleSheet(f"color: {COLORS.text_secondary}; font-size: {FONTS.small_size}px;")
+        self.ctx_summary.setStyleSheet(
+            f"color: {COLORS.brand_fg if locked else COLORS.text_primary};"
+            f"font-family: {FONTS.mono}; font-size: {FONTS.small_size}px; font-weight: {700 if locked else 400};"
+        )
+        self.ctx_arrow.setVisible(not locked)
+        self.btn_unlock.setVisible(locked)
+
     def _open_diagnostics(self):
         from .diagnostic_center import DiagnosticCenter
 
@@ -272,6 +318,7 @@ class _DockLayout:
                 widget.deleteLater()
 
     def _refresh_theme_styles(self) -> None:
+        self._refresh_target_strip()
         self._menu_scroll.refresh_canvas()
         is_dark = get_theme_manager().current_theme == THEME_DARK
         if hasattr(self, "btn_palette"):

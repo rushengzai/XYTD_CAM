@@ -1,6 +1,5 @@
 """用真实 GenesisClient 和可控逐行传输核对单体图协议、异常及计时。"""
 
-import tempfile
 import unittest
 from itertools import count
 from pathlib import Path
@@ -10,6 +9,7 @@ from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationErro
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.modules.makedwg_publish import DrawingPublisher
 from xytd_cam.ui.contracts import MakeDwgRequest
+from tests.temp_paths import temp_dir
 
 
 class DrawingCommunicationTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class DrawingCommunicationTests(unittest.TestCase):
 
         self.transport.send_line.side_effect = send
         self.transport.recv_line.side_effect = replies
-        with tempfile.TemporaryDirectory() as directory:
+        with temp_dir() as directory:
             path = Path(directory) / "disp_conf"
             with patch("xytd_cam.core.genesis_client._temp_path", return_value=path):
                 errors = self.publisher.cleanup(self.request, ("a1", "a2", "a3"), clear=False)

@@ -6,7 +6,6 @@ import hashlib
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from dataclasses import replace
 from decimal import Decimal
@@ -30,6 +29,7 @@ from xytd_cam.core.genesis_windows import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
+from tests.temp_paths import temp_dir
 
 
 def _snapshot(folder):
@@ -374,9 +374,12 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance",
                                 side_effect=lambda path, route: GenesisInstance(route, 1, "get.exe", 101, 1001)))
         self.enterContext(patch("xytd_cam.core.rpc_bridge._dev_src_dir", return_value=None))
-        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.dir = Path(self.enterContext(temp_dir())).resolve()
         gateway = GatewayClient(self.dir / "Gateway.exe")
         gateway._run = self.receive
+        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", return_value=""))
+        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
+            (100, 101, 102), frozenset({1}), frozenset())))
         self.session, self.active = "1@SIM", ("test", "edit")
         self.context = OutputDrlContext("test", "edit", ("edit", "set", "pnl"),
                                         (LayerMeta("f01", "board", "drill"),))
@@ -387,12 +390,20 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.probes = []
         self.window = create_rpc_service(
             "output_drl", GenesisRpcBridge(gateway, lambda: self.dir / "Runner.exe", self.dir))
+        self.assertEqual(self.window._job_options(), ())
+        self.probes.clear()
 
     def receive(self, session, command="", *, timeout):
         if session == "WHO":
             return subprocess.CompletedProcess([], 0, self.session, "")
         self.assertEqual(session, self.session)
-        if command.startswith("COM display_get_conf,file="):
+        if command.startswith("COM list_open_jobs,file="):
+            job = self.active[0] if self.active else "test"
+            Path(command.partition("file=")[2]).write_text(f"{job} {session}\n", "ascii")
+        elif command.startswith("COM info,"):
+            path = Path(command.partition("out_file=")[2].partition(",")[0])
+            path.write_text("set gSTEPS_LIST = ('edit' 'set' 'pnl')\n", "ascii")
+        elif command.startswith("COM display_get_conf,file="):
             self.probes.append(self.active)
             live = Path(command.partition("file=")[2])
             self.assertTrue(live.is_relative_to(self.dir))
@@ -405,6 +416,9 @@ class DrillWindowIdentityTests(unittest.TestCase):
             req, = self.dir.glob("req_*.json")
             _, action, args, kwargs = decode_request(req.read_text("utf-8"))
             self.actions.append(action)
+            target = self.request.step if action == "run" else self.active[1]
+            mode = "readonly_entity" if action == "load_context" else "editor"
+            self.assertEqual(kwargs.pop("_job_scope"), (session, self.active[0], target, None, mode))
             if action == "run":
                 self.assertEqual(args, (self.request,))
                 self.assertEqual(kwargs, {"expected_layer_types": {"f01": "drill"}})
@@ -419,9 +433,7 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.assertTrue(self.window.run(self.request).ok)
         self.assertEqual(self.actions, ["load_context", "run"])
 
-    @patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
-        (100, 101, 102), frozenset({1}), frozenset()))
-    def test_unconfirmed_edit_does_not_pin_the_only_window_against_pnl(self, _windows):
+    def test_unconfirmed_edit_does_not_pin_the_only_window_against_pnl(self):
         self.context = replace(self.context, step="pnl")
         with self.assertRaisesRegex(RpcError, "edit.*pnl"):
             self.window.load_context()
@@ -433,9 +445,7 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.assertEqual(self.actions, ["load_context", "load_context"])
         self.assertTrue(self.window.run(self.request).ok)
 
-    @patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
-        (100, 101, 102), frozenset({1}), frozenset()))
-    def test_late_pnl_requires_independent_confirmation_without_replaying_runner(self, _windows):
+    def test_late_pnl_requires_independent_confirmation_without_replaying_runner(self):
         self.context = replace(self.context, step="pnl")
         self.after_load = ("test", "pnl")
         self.assertEqual(self.window.load_context().step, "pnl")
@@ -466,10 +476,15 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.assertTrue(self.window.run(self.request).ok)
         self.assertEqual(self.actions, ["load_context", "run", "run"])
 
-    def test_wrong_page_job_session_or_step_never_reaches_run(self):
+    def test_manual_target_stays_bound_when_another_step_becomes_active(self):
+        self.window.load_context()
+        self.active = ("test", "set")
+        self.assertTrue(self.window.run(self.request).ok)
+        self.assertEqual(self.actions, ["load_context", "run"])
+
+    def test_closed_job_wrong_session_or_unknown_step_never_reaches_run(self):
         for session, job, step, target in (("2@SIM", "test", "edit", "pnl"),
                                             ("1@SIM", "other", "edit", "pnl"),
-                                            ("1@SIM", "test", "set", "pnl"),
                                             ("1@SIM", "test", "edit", "absent")):
             with self.subTest(session=session, job=job, step=step, target=target):
                 self.active, self.session = ("test", "edit"), "1@SIM"

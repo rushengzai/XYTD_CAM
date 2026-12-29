@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from unittest.mock import patch
 
 from scripts import drl_lab_nc as nc
 from scripts.drl_nc_trace import check_nc_selection, read_nc_trace
+from tests.temp_paths import temp_dir
 
 
 _VERSION = "V3.5(187654) (30Aug17)"
@@ -33,7 +33,7 @@ def _responses(script, answers, statuses=None, skip=()):
 
 class LabNcTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         lab = Path(tmp.name).absolute()
         setting = patch.object(nc, "_LAB", lab)

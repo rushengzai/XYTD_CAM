@@ -8,6 +8,7 @@ from xytd_cam.modules.stretch_edge import (
     plan_stretch_boxes,
 )
 from xytd_cam.ui.contracts import LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
+from tests.temp_paths import temp_dir
 
 
 def rect_lines(x0=0.0, y0=0.0, x1=10.0, y1=10.0):
@@ -392,9 +393,8 @@ class ServiceTests(unittest.TestCase):
         self.client.delete_layers_quietly.assert_called()
 
     def test_load_profile_fallback_chain(self):
-        import tempfile
         from pathlib import Path
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             profile_root = Path(tmp)
             p = profile_root / "job" / "steps" / "edit" / "profile"
             p.parent.mkdir(parents=True)

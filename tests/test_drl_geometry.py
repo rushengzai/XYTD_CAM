@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
@@ -13,6 +12,7 @@ from scripts.drl_geometry import _grid, check_geometry, main
 from scripts.drl_lab_nc import Trial
 from xytd_cam.core.drl_archive import DrillArchive
 from xytd_cam.core.drl_panel import expand_panel
+from tests.temp_paths import temp_dir
 
 
 HEADER = "X_DATUM=0\nY_DATUM=0\nX_ORIGIN=0\nY_ORIGIN=0\n"
@@ -29,7 +29,7 @@ def _repeat(step, nx, ny, angle=0, mirror="NO"):
 
 class DrlGeometryTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=".")
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
         self.source = self.folder / "board"

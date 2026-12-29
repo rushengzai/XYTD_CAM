@@ -5,17 +5,17 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
 from scripts import drl_lab_capture as capture
+from tests.temp_paths import temp_dir
 
 
 class DrlLabCaptureTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.lab = Path(temp.name)
         lab = patch.object(capture, "_LAB", self.lab)

@@ -3,12 +3,12 @@
 import ast
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import unittest
-from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
+
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,9 +58,7 @@ def encoded(value):
 
 class TriageCliTests(unittest.TestCase):
     def setUp(self):
-        self.work = Path("tmp" + uuid4().hex)
-        (ROOT / self.work).mkdir()
-        self.addCleanup(shutil.rmtree, ROOT / self.work)
+        self.work = Path(self.enterContext(temp_dir())).relative_to(ROOT)
         self.repo = self.work / "project"
         for path in ("src/xytd_cam/modules/demo_tool.py", "src/xytd_cam/core/worker.py",
                      "src/xytd_cam/ui/panel.py", "specs/demo_tool.md", "specs/unrelated.md"):

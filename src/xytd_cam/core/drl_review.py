@@ -5,16 +5,23 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from .drl_findings import DrillFinding, DrillReport, feature_context, feature_group
-from .drl_parser import parse_drl
+from .drl_machine import MACHINE, Source, ordered_sizes
+from .drl_machine_cycle import check_precise_order, precise_groups, verify_groups
+from .drl_measured import measure
+from .drl_parser import DrlFile, parse_drl
 from .drl_registration import DrillRegistration, _PER_MM, _axis_ticks, _lines, _lt_um
 from .drl_review_store import (
     ReviewLayer, list_reviews, read_review, review_directory, review_id, store_review,
 )
-from .drl_selection import is_empty_drill_layer
+from .drl_selection import DUAL_UNIT_MACHINES, is_empty_drill_layer
+from .drl_split import needs_split, split_groups
 from .drl_verify import _feature, _split_feature_body, _text_points, has_drill_text, preflight_drill_features, verify_drl
+from .drl_verify_tools import _LT_HOLE_ROUNDING_UM, _LT_PLATED_300, _source_rows
+from .drl_via import needs_via, via_groups
 
 __all__ = ["ReviewReport", "list_reviews", "load_review", "review_directory", "review_id"]
 
@@ -42,16 +49,17 @@ def registration_risk(registration: DrillRegistration, machine: str, *, fraction
                       panel: bool = False) -> str:
     """提前识别 LT 按原框定位与规格按涨缩后框定位的歧义。绝不用于补偿坐标。"""
     reg = registration
-    if machine != "lt_excellon":
+    if machine not in DUAL_UNIT_MACHINES:
         return ""
     x, y, width, height = reg.profile_bounds
     if not (reg.angle or reg.mirror):
         # 本轮拼板原生 LT 同版对照在涨缩后扣除了未涨缩左下角。只识别风险，不改注册。
-        if not panel or not (x or y) or (max(abs(x), abs(y)) * 1000 < 1 and not fractional):
+        if not (panel or machine == MACHINE) or not (x or y) or (max(abs(x), abs(y)) * 1000 < 1 and not fractional):
             return ""
         dx, dy = (format((-v * 1000).normalize(), "f") if v else "0" for v in (x, y))
-        return (f"LT 拼板 Profile 左下角 X={x} Y={y} mm，0° 不镜像时基准可能相差 X={dx} Y={dy} µm。"
-                "请核对拼板原点和同版 LT 注册依据，不要平移补偿。")
+        label = "XYTD" if machine == MACHINE else "LT"
+        return (f"{label} 拼板 Profile 左下角 X={x} Y={y} mm，0° 不镜像时基准可能相差 X={dx} Y={dy} µm。"
+                f"请核对拼板原点和同版 {label} 注册依据，不要平移补偿。")
     original = reg._orient(x, y, width, height)
     scaled = reg._orient(x, y, reg.width, reg.height)
     delta = tuple((a - b) * 1000 for a, b in zip(original, scaled))
@@ -97,12 +105,93 @@ class _OriginCheck:
         return points.pop()
 
 
-def check_source_layer(row: ReviewLayer, *, lt: bool) -> None:
+def check_xytd_tools(source: str, features: str = "", layer: str = "f01_", *,
+                     inch_features=None, numbered_tools=None, preflight=False) -> Source:
+    """NC 可合并不同子类型，须在配刀前分别核实源层及实际展平层的 TOOL。"""
+    if needs_via(source):
+        return via_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
+    if needs_split(source):
+        return split_groups(source, features, inch_features, layer, numbered_tools, preflight=preflight)
+    measured = measure(source, features, inch_features, layer, numbered_tools, preflight=preflight)
+    if measured:
+        return measured.groups
+    proof = precise_groups(source, features, layer) if features else ()
+    for index, (size, shape, plating, kind, _, lo, hi) in enumerate(_source_rows(source), 1):
+        if not 0 < size <= 6000:
+            raise ValueError(f"TOOL 第 {index} 行钻径 {size} µm 超出独立机台范围。")
+        if kind != "standard" or shape not in ("hole", "slot", "text") or plating not in ("plated", "non_plated"):
+            raise ValueError(f"TOOL 第 {index} 行，{MACHINE} 仅支持已确认的 standard 普通圆孔、直槽和钻字。")
+        if lo or hi:
+            raise ValueError(f"TOOL 第 {index} 行，{MACHINE} 暂不支持非零刀具公差。")
+        # 已知无法进入整数配刀的源刀径在清孔前报告。这里只保留后续有独立核验证据
+        # 的转换候选，绝不在此舍入或改写钻径。成品径不是实际刀径。
+        if not proof and size != size.to_integral_value():
+            if shape == "slot" and size == Decimal("1299.97"):
+                continue
+            if shape == "hole" and (abs(size - round(size)) <= _LT_HOLE_ROUNDING_UM
+                                    or (plating == "plated" and size == _LT_PLATED_300)
+                                    or (plating == "non_plated" and 399 <= size <= 401)):
+                continue
+            raise ValueError(f"TOOL 第 {index} 行实际钻径 {size} µm 为未验证的小数刀径，"
+                             "独立机台不能自动取整或合刀。")
+    return proof
+
+
+def check_xytd_output(drl: DrlFile, findings: list[DrillFinding] | None, *, source: str = "",
+                      features: str = "", table: str = "", inch_features=None, numbered_tools=None) -> None:
+    """在普通逐孔核验之外，独立检查专用头尾、选刀顺序和换行。"""
+    def reject(reason: str) -> None:
+        if findings is not None:
+            findings.append(DrillFinding("error", reason))
+        raise ValueError(reason)
+
+    sizes = [tool.diameter_um for tool in drl.tools]
+    priority = [size for size in (201, 2010) if size in sizes]
+    try:
+        measured = measure(source, features, inch_features, "f01_", numbered_tools, table=table)
+        if measured:
+            if sizes != [(n + 50) // 100 for n in ordered_sizes(measured.groups)]:
+                raise ValueError("实测圆孔 NC 刀序或成品声明不一致。")
+        elif needs_split(source):
+            split = split_groups(source, features, inch_features, "f01_", numbered_tools, table=table)
+            check_precise_order(split, table, sizes)
+        elif source and features and (proof := precise_groups(source, features, "f01_")):
+            check_precise_order(proof, table, sizes)
+        elif sizes != priority + sorted(set(sizes).difference(priority)):
+            raise ValueError("独立机台刀序异常，请核对特殊刀顺序、重复刀径和后续刀径次序。")
+    except ValueError as exc:
+        reject(str(exc))
+    if tuple(section.tool for section in drl.sections) != drl.tools:
+        reject("独立机台加工刀段与刀具声明顺序不符，请核对换刀和重复选刀。")
+    # 子拼板自身的重孔可能与展平图元、TOOL 和成品完全一致。不能只比较三方次数，
+    # 也不能擅自去掉成品中的加工或扩大源层清孔范围。
+    positions = {}
+    for section in drl.sections:
+        for op in section.operations:
+            path = (op.start,) if op.end is None else tuple(sorted((op.start, op.end)))
+            previous = positions.setdefault(path, op.line)
+            if previous != op.line:
+                reject(f"独立机台清孔后仍有同位重孔或重槽，DRL 第 {previous}、{op.line} 行。"
+                       "请核实各子拼板和展平层，勿重复清孔。")
+    for index, tool in enumerate(drl.tools, 1):
+        size = tool.diameter_um
+        expected = f"T{index:02d}C{size // 1000}.{size % 1000:03d}"
+        if index > 99 or drl.lines[tool.line - 1].text != expected:
+            reject(f"DRL 第 {tool.line} 行独立机台刀号或声明格式异常，应为 {expected}。")
+    for line in drl.lines:
+        head_or_end = line.number < drl.sections[0].line or line.number == len(drl.lines)
+        if line.ending != ("\r\n" if head_or_end else "\n"):
+            reject(f"DRL 第 {line.number} 行换行不符，独立机台头尾须用 CRLF，主体须用 LF。")
+
+
+def check_source_layer(row: ReviewLayer, *, lt: bool, xytd: bool = False) -> None:
     """空回显仍然停批。只在同批两份证据均能确认空层时合并原因。"""
     start = len(row.findings)
     try:
         preflight_drill_features(row.name, row.features, row.source_tools,
-                                 allow_lt_features=lt, findings=row.findings)
+                                 allow_lt_features=lt, xytd=xytd, findings=row.findings)
+        if xytd:
+            check_xytd_tools(row.source_tools, row.features, row.name, inch_features=row.inch_features, preflight=True)
     except ValueError as exc:
         if not is_empty_drill_layer(row.name, row.features, row.source_tools):
             raise
@@ -113,7 +202,7 @@ def check_source_layer(row: ReviewLayer, *, lt: bool) -> None:
         raise ValueError(reason) from exc
 
 
-def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, risk: str) -> None:
+def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, risk: str, *, xytd=False) -> None:
     """基准相差不足 1 µm 时，仅按可比较的双单位源图元判断。无法取证仍须复核。"""
     if not row.inch_features:
         row.reject(risk + "缺少可用的双单位源图元。")
@@ -127,7 +216,7 @@ def check_fractional_origin(row: ReviewLayer, job: str, reg: DrillRegistration, 
                 continue
             try:
                 if has_drill_text(mm):
-                    for _ in _text_points(mm, inch, job, row.name + "_", row.font, check):
+                    for _ in _text_points(mm, inch, job, row.name + "_", row.font, check, xytd=xytd):
                         pass
                 else:
                     _feature(mm, check, inch)
@@ -213,25 +302,32 @@ def _repeat(row: ReviewLayer):
 
 def _recheck(row: ReviewLayer, batch: dict, registration: DrillRegistration) -> None:
     try:
-        lt = batch["machine"] == "lt_excellon"
+        lt = batch["machine"] in DUAL_UNIT_MACHINES
         if row.stage == "preflight":
             panel = batch.get("panel", False)
             if risk := registration_risk(registration, batch["machine"], panel=panel):
                 row.findings.append(DrillFinding("review", risk, shared=True))
             if row.features or row.source_tools:
-                check_source_layer(row, lt=lt)
+                check_source_layer(row, lt=lt, xytd=batch["machine"] == MACHINE)
             elif not row.findings:
                 raise ValueError("未留存可核对的源层数据。")
             if not row.findings and (risk := registration_risk(registration, batch["machine"], fractional=True, panel=panel)):
-                check_fractional_origin(row, batch["job"], registration, risk)
+                check_fractional_origin(row, batch["job"], registration, risk, xytd=batch["machine"] == MACHINE)
             row.reject("源层预检已通过，但没有可供逐孔核对的原钻带。")
             return
         if row.stage != "verify" or row.data is None or not row.table or (lt and not row.inch_features):
             raise ValueError("缺少完整的同批钻带、刀表、图元或现场确认，不能判定通过。")
         drl = parse_drl(row.data, f"{row.name} 隔离件")
+        if batch["machine"] == MACHINE:
+            evidence = dict(inch_features=row.inch_features, numbered_tools=row.numbered_tools)
+            check_xytd_tools(row.source_tools, row.features, row.name + "_", **evidence)
         verify_drl(drl, row.name + "_", row.features, row.table, registration, inch_features=row.inch_features,
                    source_tools=row.source_tools, numbered_tools=row.numbered_tools, job=batch["job"], font=row.font,
-                   read_repeat=lambda: _repeat(row), findings=row.findings)
+                   read_repeat=lambda: _repeat(row), findings=row.findings, xytd=batch["machine"] == MACHINE)
+        if batch["machine"] == MACHINE:
+            verify_groups(row.source_tools, row.features, row.table, **evidence)
+            check_xytd_output(drl, row.findings, source=row.source_tools, features=row.features, table=row.table,
+                              **evidence)
     except ValueError as exc:
         row.reject(f"{exc} 请核对原始文件及数据来源。")
 

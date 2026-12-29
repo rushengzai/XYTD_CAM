@@ -1,7 +1,6 @@
 import gc
 import logging
 import shutil
-import tempfile
 import time
 import unittest
 import weakref
@@ -10,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core.logging_utils import _DailyLog, _close_all_handlers
+from tests.temp_paths import temp_dir
 
 
 def _make_record(
@@ -72,7 +72,7 @@ class _FailOnceStream:
 
 class DailyLogTests(unittest.TestCase):
     def test_reuses_persistent_handle_for_500_writes_under_10ms(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp) / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             handler = _DailyLog(log_dir)
@@ -103,7 +103,7 @@ class DailyLogTests(unittest.TestCase):
             self.assertIn("line-499", lines[-1])
 
     def test_recreates_deleted_directory_on_stat_interval_and_skips_frequent_stat(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             log_dir = root / "logs"
             detached_file = root / "detached.log"
@@ -138,7 +138,7 @@ class DailyLogTests(unittest.TestCase):
             self.assertIn("after-delete", rebuilt.read_text(encoding="utf-8"))
 
     def test_recovers_from_write_oserror_by_rebuilding_directory_and_replaying(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp) / "logs"
             handler = _DailyLog(log_dir)
             ts = datetime(2026, 5, 10, 12, 0, 0).timestamp()
@@ -165,7 +165,7 @@ class DailyLogTests(unittest.TestCase):
             self.assertIn("replayed-after-oserror", rebuilt.read_text(encoding="utf-8"))
 
     def test_switches_file_and_closes_old_stream_across_days(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp) / "logs"
             handler = _DailyLog(log_dir)
             day1_ts = datetime(2026, 5, 10, 23, 59, 59).timestamp()
@@ -192,7 +192,7 @@ class DailyLogTests(unittest.TestCase):
             self.assertNotIn("day1-msg", day2_text)
 
     def test_flushes_only_warning_and_rpc_trace_while_info_flushes_on_close(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp) / "logs"
             handler = _DailyLog(log_dir)
             ts = datetime(2026, 5, 10, 12, 0, 0).timestamp()
@@ -229,7 +229,7 @@ class DailyLogTests(unittest.TestCase):
                 self.assertIn(item, text)
 
     def test_atexit_weakref_closes_active_handler_without_blocking_gc(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             log_dir = Path(tmp) / "logs"
             ts = datetime(2026, 5, 10, 12, 0, 0).timestamp()
 

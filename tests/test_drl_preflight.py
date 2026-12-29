@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output
+from tests.temp_paths import temp_dir
 
 
 class DrlPreflightTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class DrlPreflightTests(unittest.TestCase):
     )
 
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve() / "genesis"
         self.other = self.root.parent / "another_genesis"
@@ -122,7 +123,7 @@ class DrlPreflightTests(unittest.TestCase):
 
 class DrlOutputPathTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.job = "2S12345B0"

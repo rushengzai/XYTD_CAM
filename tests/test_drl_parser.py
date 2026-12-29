@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 
 from xytd_cam.core.drl_parser import DrlOperation, DrlParseError, DrlTool, parse_drl, read_drl
+from tests.temp_paths import temp_dir
 
 
 _HEADER = (b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\n"
@@ -55,7 +55,7 @@ class DrlParserTests(unittest.TestCase):
                                                      DrlOperation(14, (0, 1000), (0, -1000))))
 
     def test_read_preserves_original_lines_and_line_endings(self):
-        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+        with temp_dir() as tmp:
             path = Path(tmp) / "sample.DRL"
             lf = _DRL.replace(b"\r\n", b"\n")
             for data in (_DRL, lf, lf.replace(b"\n", b"\r\n"), lf.rstrip(b"\n")):

@@ -1,1 +1,0 @@
-{"version": 1, "tool_id": "align_frame", "action": "run", "args": [{"__dc__": "AlignFrameRequest", "fields": {"job": "工单", "step": "pnl", "frame_layer": "mk", "update_spec_text": true, "pcs_count": null, "break_top_text": true}}], "kwargs": {}}

@@ -1,12 +1,12 @@
 """钻孔分析临时层在检查前后、切页和连续删除期间的归属保护。"""
 
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.modules import drill_analysis as da
 from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drill_fakes import FakeDrillGenesis
@@ -16,7 +16,7 @@ else:
 
 class DrillAnalysisCleanupTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
         self.enterContext(patch.object(da, "PROBE_DIR", self.directory))

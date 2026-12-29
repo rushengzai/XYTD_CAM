@@ -2,7 +2,6 @@ import io
 import json
 import struct
 import subprocess
-import tempfile
 import unittest
 import zipfile
 import zlib
@@ -15,6 +14,7 @@ from scripts.check_release import (
     check_dist_artifacts,
     read_carchive_toc,
 )
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .release_policy_cases import make_pe, ROOT
@@ -131,7 +131,7 @@ class Candidate:
 
 class CheckReleaseDistTests(unittest.TestCase):
     def sample(self):
-        folder = tempfile.TemporaryDirectory(dir=".")
+        folder = temp_dir()
         self.addCleanup(folder.cleanup)
         return Candidate(Path(folder.name))
 
@@ -253,7 +253,7 @@ class CheckReleaseDistTests(unittest.TestCase):
         self.assert_rejected(sample.check(), "python38.dll", sample.recorder.name, "x64")
 
     def test_old_structurally_valid_setup_without_record_is_not_a_candidate(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             suite = root / "dist" / "XYTD_CAM_Suite"
             (suite / "_internal").mkdir(parents=True)
@@ -267,7 +267,7 @@ class CheckReleaseDistTests(unittest.TestCase):
 
     def test_dist_artifacts_fails_on_wrong_runner_or_missing_setup(self):
         runner_entries = (("app_runner", "s", 1024), ("PYZ-00.pyz", "z", 1_200_000))
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             sample = Candidate(root)
             passed = sample.check()
@@ -289,7 +289,7 @@ class CheckReleaseDistTests(unittest.TestCase):
 
     def test_dist_artifacts_rejects_forbidden_runner_scripts_and_pyz_bloat(self):
         dock_entries = (("app_dock", "s", 1024), ("pyi_rth_pyqt5", "s", 512), ("PYZ.pyz", "z", 2_500_000))
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             suite = root / "dist" / "XYTD_CAM_Suite"
             (suite / "_internal").mkdir(parents=True)
@@ -326,7 +326,7 @@ class CheckReleaseDistTests(unittest.TestCase):
             "PyQt5/Qt5/bin/D3DCOMPILER_47.DLL",
             "nested/sub/LibGLESv2.dll",
         ):
-            with self.subTest(rel_path=rel_path), tempfile.TemporaryDirectory(dir=".") as tmp:
+            with self.subTest(rel_path=rel_path), temp_dir() as tmp:
                 root = Path(tmp)
                 suite = root / "dist" / "XYTD_CAM_Suite"
                 (suite / "_internal").mkdir(parents=True)
@@ -362,7 +362,7 @@ class CheckReleaseDistTests(unittest.TestCase):
     def test_read_carchive_toc_parses_entries_and_rejects_non_carchive(self):
         self.assertIs(CArchiveEntry, release_carchive.CArchiveEntry)
         self.assertIs(read_carchive_toc, release_carchive.read_carchive_toc)
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             exe = Path(tmp) / "sample.exe"
             exe.write_bytes(_make_pyinstaller_pe(3, (("app_runner", "s", 2048), ("PYZ-00.pyz", "z", 654321))))
             entries = read_carchive_toc(exe)

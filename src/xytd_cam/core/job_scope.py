@@ -6,11 +6,21 @@ from dataclasses import dataclass, replace
 
 from xytd_cam.ui.contracts import GEOMETRY_TOOLS, OPERATION_TOOLS
 
-from .genesis_context import EditorGroup, resolve_context
+from .genesis_context import EditorGroup, NoOpenTargets, resolve_context
 from .genesis_instance import GenesisInstance
 from .runner_job import check_request_job
 
 _CURRENT = {"select_pad", "delete_plus_layers"}
+_READONLY_LOAD_TOOLS = {
+    "output_tgz", "output_dxf", "output_gerber", "output_drl",
+    "prepare_origin", "zero_point", "tidy_outline", "build_profile", "construct_pads", "copy_edit",
+    "endhole", "slot_add_one", "delete_dup_hole",
+    "line_check", "analyze_width_spacing",
+    "align_frame", "add_mark_smt", "gold_area", "fengbian_vent_pnl", "fengbian_complex",
+    "fengbian_set", "fengbian_pnl", "fengbian_mesh_pnl",
+    "linear_separate", "surface_separate", "copper_to_mesh", "mesh_to_copper",
+    "fill_gap", "teardrop", "chamfer", "smooth_copper",
+}
 _CLEANUP = {"close_results", "clear_ruler"}
 _ROLE = (set(GEOMETRY_TOOLS) | set(OPERATION_TOOLS) | {
     "output_drl", "line_check", "analyze_width_spacing", "gold_area", "fengbian_set",
@@ -27,7 +37,7 @@ def _mode(tool, action):
     if tool in _CURRENT or action in _CLEANUP:
         return "strict_existing"
     if action in ("preview_layout", "empty_drill_layers", "load_tools") or (
-            action == "load_context" and tool == "align_frame"):
+            action == "load_context" and tool in _READONLY_LOAD_TOOLS):
         return "readonly_entity"
     return "editor"
 
@@ -47,6 +57,16 @@ class JobScope:
     source: str = ""
     loaded: bool = False
     groups: tuple[EditorGroup, ...] = ()
+    locked: bool = False
+
+    @classmethod
+    def discover_locked(cls, gateway, directory, job, step):
+        live = _locked_context(gateway, directory, job, step)
+        scope = cls.from_context(live)
+        scope.job = _canonical(live.jobs, job)
+        scope.select(step)
+        scope.locked = True
+        return scope
 
     @classmethod
     def discover(cls, gateway, directory):
@@ -71,6 +91,8 @@ class JobScope:
         self.select(step)
 
     def select(self, step, *, manual=True):
+        if self.locked and step.casefold() != self.step.casefold():
+            raise RuntimeError(f"工作台已锁定「{self.job}/{self.step}」，请解除锁定或重新选择。")
         name = _canonical(dict(self.choices).get(self.job, ()), step)
         if not name:
             raise RuntimeError(f"工单 {self.job} 中不存在 Step「{step}」，请刷新。")
@@ -84,9 +106,10 @@ class JobScope:
         if not self.loaded and not loading:
             raise RuntimeError("请先点击「刷新」加载本窗口的工单。")
         selected = (args[0] if args else kwargs.get("step")) if loading else None
-        follow = loading and not selected and (self.loaded or self.source != "manual")
+        follow = not self.locked and loading and not selected and (self.loaded or self.source != "manual")
         current = tool in _CURRENT
-        live = resolve_context(gateway, directory, allow_display=bool(follow or confirming))
+        live = (_locked_context(gateway, directory, self.job, self.step) if self.locked else
+                resolve_context(gateway, directory, allow_display=bool(follow or confirming)))
         if live.instance != self.instance and not (follow and self.loaded):
             raise RuntimeError("Genesis 实例已变化，请刷新后重新确认。")
         if follow:
@@ -102,6 +125,15 @@ class JobScope:
             candidate = replace(self, jobs=live.jobs, choices=live.choices, groups=live.groups, job=job)
             candidate.select(selected or self.step, manual=bool(selected))
         check_request_job(candidate.job, action, args, kwargs)
+        if self.locked and loading and tool == "fengbian_set":
+            # run_if_ready 会在返回回执前执行，必须预先阻止自动改选其他 SET。
+            from .step_naming import ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config
+
+            config = load_step_naming_config()
+            if [r for r in STEP_ROLES if is_step_role(candidate.step, r, config)] != [ROLE_SET]:
+                raise RuntimeError("锁定目标不是唯一的连片角色，请在工作台重新选择 SET。")
+        if self.locked and action == "load_context" and not args and tool in _ROLE - {"output_drl", "fengbian_set"}:
+            kwargs["step"] = candidate.step
         if not loading:
             item = args[0] if args else kwargs.get("request")
             if action in _CLEANUP or action == "load_tools":
@@ -130,6 +162,9 @@ class JobScope:
             if job.casefold() != self.job.casefold():
                 raise RuntimeError(getattr(context, "error_message", "") or "加载结果与目标料号不符，请刷新。")
             if step.casefold() != self.step.casefold():
+                if self.locked:
+                    raise RuntimeError(getattr(context, "error_message", "") or
+                                       f"加载结果与工作台锁定的「{self.job}/{self.step}」不符，请重新选择。")
                 if selected or tool not in _ROLE:
                     raise RuntimeError(getattr(context, "error_message", "") or "加载结果与目标 Step 不符，请刷新。")
                 if not step and getattr(context, "error_message", ""):
@@ -140,3 +175,15 @@ class JobScope:
                 self.select(step, manual=False)
             self.loaded = True
         return action not in _CLEANUP
+
+
+def _locked_context(gateway, directory, job, step):
+    message = f"已锁定的目标「{job}/{step}」已关闭或不存在，请解除工作台锁定或重新选择"
+    try:
+        live = resolve_context(gateway, directory, allow_display=False)
+    except NoOpenTargets as exc:
+        raise RuntimeError(message) from exc
+    canonical = _canonical(live.jobs, job)
+    if not canonical or not _canonical(dict(live.choices).get(canonical, ()), step):
+        raise RuntimeError(message)
+    return live

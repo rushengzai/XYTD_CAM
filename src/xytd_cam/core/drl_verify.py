@@ -11,15 +11,16 @@ from typing import Callable, Optional
 
 from .drl_findings import (
     DrillFinding, DrillReport, RequiredCenters, _operation_differences, feature_context, operation_findings,
-    feature_group, record_equivalences, tail_findings,
+    feature_group, record_equivalences, tail_findings, wrong_tails,
 )
+from .drl_measured import measure
 from .drl_parser import DrlFile
 from .drl_registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
     _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _lt_um,
     _parse_scaled12, _um,
 )
-from .drl_text import expand_lt_text
+from .drl_text import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
 from .drl_verify_tools import (
     _ALLOWED_NC_SHAPES, _ALLOWED_NC_TYPES, _ALLOWED_TOOL_TYPES, _ALLOWED_TOOL_TYPE2,
     HoleTools, _field_value, _slot_conversion, _source_rows, _tool_map, check_source_types,
@@ -30,7 +31,6 @@ logger = logging.getLogger(__name__)
 _OVAL_RE = re.compile(r"oval([0-9.]+)x([0-9.]+)")
 _ROUND_SYMBOL_RE = re.compile(r"r[0-9.]+")
 _ATTR_SEP_RE = re.compile(r"[,;\s]+")
-_TEXT_FEATURE = re.compile(r"^[ \t]*#?T[ \t]", re.MULTILINE)
 
 
 def _log_feature(layer, number, mm, inch, reason):
@@ -163,41 +163,27 @@ def has_drill_text(features: str) -> bool:
     return bool(_TEXT_FEATURE.search(features))
 
 
-def _text_origin(line: str, *, inch=False):
-    parts = line.split()
-    width, height = ("0.119", "0.166") if inch else ("3.0226", "4.2164")
-    template = ["canned_57", "P", "0", "N", width, height, "1.31234", "'$$job", "$$layer",
-                "-FK'", "1;.canned_text,.nomenclature,.drill=non_plated"]
-    if not _TEXT_FEATURE.match(line) or parts[3:] != template:
-        raise ValueError("未核实的钻孔文字格式、字号、方向或属性，须符合 canned_57 模板。")
-    return parts[1:3]
-
-
-def _text_points(mm: str, inch: str, job: str, layer: str, font: bytes, reg: DrillRegistration):
-    metric = _text_origin(mm)
-    imperial = _text_origin(inch, inch=True)
-    if mm.split(None, 1)[0] != inch.split(None, 1)[0]:
-        raise ValueError("双单位钻孔文字标记不一致。")
-    ticks = [_axis_ticks(a, b) for a, b in zip(metric, imperial)]
+def _text_points(mm: str, inch: str, job: str, layer: str, font: bytes, reg: DrillRegistration, *, xytd=False):
+    ticks = [_axis_ticks(a, b) for a, b in paired_text_origins(mm, inch, xytd=xytd)]
     if any(len(values) != 1 for values in ticks):
         raise ValueError("钻孔文字原点不唯一。")
     position = tuple(Decimal(values[0]) / _PER_INCH for values in ticks)
-    for x, y, diameter in expand_lt_text(position, job, layer, font):
+    for x, y, diameter in expand_lt_text(position, job, layer, font, xytd_line=mm if xytd else None):
         if _um(diameter * Decimal("25.4")) != 400:
             raise ValueError("文字钻径与字体不符。")
         yield reg.lt_point(_um(x * _PER_INCH), _um(y * _PER_INCH))
 
 
-def preflight_drill_features(layer: str, features: str, source_tools: str, *, allow_lt_features: bool,
+def preflight_drill_features(layer: str, features: str, source_tools: str, *, allow_lt_features: bool, xytd=False,
                              findings: list[DrillFinding] | None = None) -> None:
     """清孔前检查图元结构、坐标格式及刀表类型。清孔后再核定实际数量和分刀。"""
     report = DrillReport(findings)
-    _check_feature_rows(layer, features, allow_lt_features, report)
+    _check_feature_rows(layer, features, allow_lt_features, report, xytd=xytd)
     check_source_types(source_tools, report)
     report.finish()
 
 
-def _check_feature_rows(layer, features, allow_lt_features, report):
+def _check_feature_rows(layer, features, allow_lt_features, report, *, xytd=False):
     found = seen_text = False
     try:
         records = _lines(features, layer)
@@ -212,7 +198,7 @@ def _check_feature_rows(layer, features, allow_lt_features, report):
                 if _TEXT_FEATURE.match(line):
                     if not allow_lt_features or seen_text:
                         raise ValueError("仅 LT 支持单条钻孔文字。")
-                    coords = _text_origin(line)
+                    coords = _text_origin(line, xytd=xytd)
                     seen_text = True
                 else:
                     body, _, attrs = line.partition(";")
@@ -236,7 +222,7 @@ def _review_feature(report, number, line, exc):
                   example=f"FEATURES 第 {number} 行 {context}", line=number)
 
 
-def _check_minimum_hits(report, drl, layer, features, inch_features, registration, *, check_units=False):
+def _check_minimum_hits(report, drl, layer, features, inch_features, registration, *, check_units=False, xytd=False):
     """配刀或部分行存疑时，核对可独立解析的数量下限及双单位圆孔中心。绝不重发补查。"""
     try:
         mm = _lines(features, layer)
@@ -262,7 +248,7 @@ def _check_minimum_hits(report, drl, layer, features, inch_features, registratio
         try:
             if _TEXT_FEATURE.match(line):
                 if check_units and inch is not None:
-                    for a, b in zip(_text_origin(line), _text_origin(inch, inch=True)):
+                    for a, b in paired_text_origins(line, inch, xytd=xytd):
                         _axis_ticks(a, b)
                 continue
             _, start, end, _, _ = _feature(line, registration, inch)
@@ -272,7 +258,7 @@ def _check_minimum_hits(report, drl, layer, features, inch_features, registratio
                 body, _, attrs = line.partition(";")
                 try:
                     if _TEXT_FEATURE.match(line):
-                        _text_origin(line)
+                        _text_origin(line, xytd=xytd)
                     else:
                         _feature_structure(body, attrs, True)
                 except ValueError:
@@ -301,7 +287,7 @@ def _check_minimum_hits(report, drl, layer, features, inch_features, registratio
 
 def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration: DrillRegistration, *,
                inch_features: Optional[str] = None, source_tools: str = "", job: str = "", font: bytes = b"",
-               numbered_tools: tuple[str, str] | None = None,
+               numbered_tools: tuple[str, str] | None = None, xytd: bool = False,
                read_repeat: Optional[Callable[[], DrillRepeat]] = None,
                findings: list[DrillFinding] | None = None) -> None:
     """有明细接收方时继续汇总能独立判定的差异。证据不足和加工错误均不放行。"""
@@ -317,12 +303,19 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
     tools, text_hits, diameters, complete = _tool_map(table, drl, paired, report)
     if not complete:
         # 配刀依据不全时，仍可独立检查源图元，但不能拿局部刀表计算差集。
-        _check_feature_rows(layer, features, paired, report)
-        _check_minimum_hits(report, drl, layer, features, inch_features, registration, check_units=paired)
+        _check_feature_rows(layer, features, paired, report, xytd=xytd)
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration, check_units=paired, xytd=xytd)
         reject_batch()
     # 单独的声明取整疑点不影响已明确的刀号、次数和几何差集检查。
     header_reviews = report.counts["review"]
-    holes = HoleTools(tools, source_tools, table, numbered_tools, (features, inch_features))
+    measured = None
+    if xytd:
+        try:
+            measured = measure(source_tools, features, inch_features, layer, numbered_tools, table=table)
+        except ValueError as exc:
+            report.reject(str(exc))
+            reject_batch()
+    holes = HoleTools(tools, source_tools, table, numbered_tools, (features, inch_features), measured)
     try:
         mm_lines = list(_lines(features, layer))
         in_lines = list(_lines(inch_features, layer)) if paired else None
@@ -392,7 +385,7 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
             if paired and _TEXT_FEATURE.match(line):
                 if not text_hits or text_count:
                     raise ValueError("无唯一 NC 文字刀组或存在多条文字。")
-                for point in _text_points(line, inch, job, layer, font, registration):
+                for point in _text_points(line, inch, job, layer, font, registration, xytd=xytd):
                     key = (tools[400, "text"], point, None)
                     source_lines[key], expected_map[key] = number, exp_get(key, 0) + 1
                     text_count += 1
@@ -483,14 +476,12 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                   f"多 {sum(extra.values())} 条。请核对 {sample[1:]} µm。{detail if missing else ''}")
         operation_findings(report, reason, drl, missing, extra, source_lines, diameters)
     if tails:
-        ends = Counter([(s.tool.number, s.operations[-1].start, s.operations[-1].end) for s in drl.sections])
-        wrong_tails = tails - ends
-        if wrong_tails:
-            number = tail_lines[next(iter(wrong_tails))]
+        if wrong := wrong_tails(drl, tails, ordered=xytd):
+            number = tail_lines[next(iter(wrong))]
             _log_feature(layer, number, mm_lines[number - 2],
                          in_lines[number - 2] if paired else None, "尾孔位置不符")
             reason = "标记尾孔未按刀号、孔位和次数出现在刀段末尾。"
-            tail_findings(report, reason, drl, wrong_tails, tail_lines, diameters)
+            tail_findings(report, reason, drl, wrong, tail_lines, diameters)
     if source_tools:
         check_source_types(source_tools, report)
     if findings is not None and not report.first:

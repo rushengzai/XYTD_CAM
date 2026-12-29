@@ -1,6 +1,5 @@
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,11 +10,12 @@ from xytd_cam.core.export_sorter import (
     needs_genesis_staging, resolve_eq_dir, resolve_version_root, save_remembered_job_dir,
     sort_exported_files,
 )
+from tests.temp_paths import temp_dir
 
 
 class ExportSorterTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).absolute()
         self.source = self.root / "incoming"

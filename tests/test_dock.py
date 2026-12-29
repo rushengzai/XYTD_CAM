@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -12,6 +11,7 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, RpcServiceProxy
 from xytd_cam.modules.dock import DockService
 from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
 from xytd_cam.ui.tokens import module_version
+from tests.temp_paths import temp_dir
 
 
 class DockTests(unittest.TestCase):
@@ -152,7 +152,7 @@ class DockTests(unittest.TestCase):
                 self.assertIn(f"Gateway 不可用：{error}", status.message)
 
     def test_resolves_source_and_frozen_layouts(self):
-        with tempfile.TemporaryDirectory(dir=".") as folder:
+        with temp_dir() as folder:
             root = Path(folder).resolve()
             dist = root / "dist"
             filename = "XYTD_Runner.exe"
@@ -189,8 +189,8 @@ class DockTests(unittest.TestCase):
             bridge_type.assert_called_once_with(gateway=self.gateway, runner_finder=service._find_runner)
             for tool_id in ("makedwg", "fengbian_pnl"):
                 proxy = service.create_tool_service(tool_id)
-                self.assertIs(proxy.load_context(), bridge_type.return_value.call.return_value)
-                bridge_type.return_value.call.assert_called_with(tool_id, "load_context", (), {})
+                self.assertIs(proxy.load_context(), bridge_type.return_value._call.return_value)
+                bridge_type.return_value._call.assert_called_with(tool_id, "load_context", (), {}, owner=proxy)
 
     def test_all_tools_use_proxies_on_injected_shared_bridge(self):
         bridge = Mock(spec=GenesisRpcBridge)
@@ -198,10 +198,11 @@ class DockTests(unittest.TestCase):
         tools = service.list_tools()
         self.assertEqual(len(tools), 38)
         proxies = [service.create_tool_service(tool.tool_id) for tool in tools]
+        bridge._call.assert_not_called()
         bridge.call.assert_not_called()
         for tool, proxy in zip(tools, proxies):
             with self.subTest(tool_id=tool.tool_id):
                 self.assertIsInstance(proxy, RpcServiceProxy)
-                self.assertIs(proxy.load_context(), bridge.call.return_value)
-                bridge.call.assert_called_with(tool.tool_id, "load_context", (), {})
+                self.assertIs(proxy.load_context(), bridge._call.return_value)
+                bridge._call.assert_called_with(tool.tool_id, "load_context", (), {}, owner=proxy)
         self.gateway.run_script.assert_not_called()

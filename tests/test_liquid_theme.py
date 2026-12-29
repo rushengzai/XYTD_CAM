@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from xytd_cam.ui.align_frame_window import AlignFrameWindow
@@ -57,6 +56,7 @@ from xytd_cam.ui.tokens import (
     get_active_theme,
 )
 from xytd_cam.ui.window_utils import ensure_qss_arrow_icons, ensure_qt_app, render_vector_pixmap
+from tests.temp_paths import temp_dir
 
 
 class LiquidGeometryEngineTests(unittest.TestCase):
@@ -102,14 +102,16 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         cls.app = ensure_qt_app()
 
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
+        self._tmpdir = temp_dir()
         self._prefs_path = Path(self._tmpdir.name) / "dock_prefs.json"
         self._env_patch = mock.patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self._prefs_path)})
         self._env_patch.start()
-        get_theme_manager().apply_theme(THEME_LIGHT, persist=False)
+        if get_active_theme() != THEME_LIGHT:
+            get_theme_manager().apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
-        get_theme_manager().apply_theme(THEME_LIGHT, persist=False)
+        if get_active_theme() != THEME_LIGHT:
+            get_theme_manager().apply_theme(THEME_LIGHT, persist=False)
         self._env_patch.stop()
         self._tmpdir.cleanup()
 
@@ -260,6 +262,9 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
                 win.dialog.wait_for_idle()
             win.dialog.close()
         w.close()
+        for window in (w.floating_ball, w):
+            window.deleteLater()
+            self.app.sendPostedEvents(window, QEvent.DeferredDelete)
 
 
 if __name__ == "__main__":

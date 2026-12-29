@@ -12,10 +12,18 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_findings import DrillFinding
+from xytd_cam.core.drl_machine import MACHINE
+from xytd_cam.core.drl_machine_cycle import verify_groups
+from xytd_cam.core.drl_measured import needs_measured_preflight
+from xytd_cam.core.drl_split import needs_split
+from xytd_cam.core.drl_via import needs_via
 from xytd_cam.core.drl_preflight import read_drill_font
-from xytd_cam.core.drl_review import check_fractional_origin, check_source_layer, registration_risk, report_failure
+from xytd_cam.core.drl_review import (
+    check_fractional_origin, check_source_layer, check_xytd_output, registration_risk, report_failure,
+)
 from xytd_cam.core.drl_review_store import ReviewLayer
 from xytd_cam.core.drl_registration import _decimal, _feature_attr_tokens, _lines
+from xytd_cam.core.drl_selection import DUAL_UNIT_MACHINES, check_xytd_matrix, check_xytd_scope, is_empty_drill_layer
 from xytd_cam.core.drl_verify import (
     DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, verify_drl,
 )
@@ -107,6 +115,7 @@ class _DrillEvidence:
     source_tools: str
     font: bytes
     normalized_canned_text: Tuple[str, ...] = ()
+    machine: str = ""
 
 
 def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: str,
@@ -133,7 +142,13 @@ def _validate_drl(path: Path, registration: Optional[DrillRegistration], temp: s
                        inch_features=evidence.inch_features, source_tools=evidence.source_tools,
                        numbered_tools=record.numbered_tools if record is not None else None,
                        job=evidence.job, font=evidence.font, read_repeat=capture_repeat if read_repeat else None,
-                       findings=record.findings if record is not None else None)
+                       findings=record.findings if record is not None else None, xytd=evidence.machine == MACHINE)
+            if evidence.machine == MACHINE:
+                proof = dict(inch_features=evidence.inch_features,
+                             numbered_tools=record.numbered_tools if record is not None else None)
+                verify_groups(evidence.source_tools, evidence.features, evidence.table, **proof)
+                check_xytd_output(drl, record.findings if record is not None else None,
+                                  source=evidence.source_tools, features=evidence.features, table=evidence.table, **proof)
             if record is not None:
                 details = [issue.message for issue in record.findings]
                 if record.normalized:
@@ -157,6 +172,27 @@ def _read_registration(client: GenesisClient, job: str, step: str, request: Outp
     )
 
 
+def _empty(client: GenesisClient, job: str, step: str, layer: str) -> bool:
+    query = f"-t layer -e {job}/{step}/{layer}"
+    tools = client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
+    features = client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
+    return is_empty_drill_layer(layer, features, tools)
+
+
+def _drill_matrix(client: GenesisClient, request: OutputDrlRequest, *, before_export: bool = False):
+    job = request.job.strip()
+    if request.machine.strip() == MACHINE:
+        check_xytd_scope(job, request.step.strip(), request.layers, request.angle, request.mirror,
+                         request.x_scale, request.y_scale)
+        matrix = client.list_layers(job, strict_metadata=True, fresh=True)
+        check_xytd_matrix(matrix, job=job, empty=lambda name: _empty(client, job, request.step.strip(), name),
+                          read_matrix=lambda: client.do_info(f"-t matrix -e {job}/matrix -d ROW", units="mm"))
+        return matrix
+    if request.board_layers and not before_export:
+        return client.list_layers(job, strict_metadata=True, fresh=True)
+    return client.list_layers(job, strict_types=True)
+
+
 def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registration: DrillRegistration,
                       records: list[ReviewLayer], *, stale: bool, panel: bool, stats=None) -> None:
     """同次只读预检收集各层独立问题。宿主读取失败立即停止，禁止继续访问失联的管道。"""
@@ -175,13 +211,16 @@ def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registra
             try:
                 row.source_tools = client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
                 row.features = client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
+                if machine == MACHINE and any(check(row.source_tools) for check in (
+                        needs_measured_preflight, needs_via, needs_split)):
+                    row.inch_features = client.do_info_text(query + " -d FEATURES -o break_sr", units="inch")
             except (OSError, RuntimeError, ValueError, EOFError) as exc:
                 row.findings.append(DrillFinding("review", f"{exc} 请核对源层回显和连接。"))
                 records.append(row)
                 messages.append(f"图层 {name}，{exc}")
                 break
             try:
-                check_source_layer(row, lt=machine == "lt_excellon")
+                check_source_layer(row, lt=machine in DUAL_UNIT_MACHINES, xytd=machine == MACHINE)
             except ValueError as exc:
                 row.reject(str(exc))
                 messages.append(f"图层 {name}，{row.explain(str(exc))}")
@@ -190,10 +229,11 @@ def _preflight_layers(client: GenesisClient, request: OutputDrlRequest, registra
                     stats.capture(name, row.features)
             if fractional and not row.findings:
                 try:
-                    row.inch_features = client.do_info_text(query + " -d FEATURES -o break_sr", units="inch")
+                    if row.inch_features is None:
+                        row.inch_features = client.do_info_text(query + " -d FEATURES -o break_sr", units="inch")
                     if has_drill_text(row.features):
                         row.font = read_drill_font()
-                    check_fractional_origin(row, request.job.strip(), registration, fractional)
+                    check_fractional_origin(row, request.job.strip(), registration, fractional, xytd=machine == MACHINE)
                 except (OSError, RuntimeError, ValueError, EOFError) as exc:
                     row.reject(f"{exc} 请核对源层双单位回显、字体和连接。")
                     records.append(row)
@@ -217,6 +257,14 @@ def _record_failure(request, reg, records, failure, dedup, errors, panel):
                     complete=not errors and len(records) == len(request.layers)
                     and all(r.stage == "verify" for r in records))
     return report_failure(metadata, records, Path(request.output_dir.strip()))
+
+
+def _reject_layer(records: list[ReviewLayer], layer: str, path: Path, reason: str) -> str:
+    if not records or records[-1].name != layer:
+        return reason
+    records[-1].reject(f"{reason} 请核对同批钻带、NC 刀表和图元。")
+    _retain_unverified(path, records[-1])
+    return records[-1].explain(reason)
 
 
 def _retain_unverified(path: Path, record: ReviewLayer) -> None:

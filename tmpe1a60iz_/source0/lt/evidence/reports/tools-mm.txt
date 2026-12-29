@@ -1,5 +1,0 @@
-set gTOOLcount=(1 1 1)
-set gTOOLshape=(hole slot hole)
-set gTOOLtype=(plated plated plated)
-set gTOOLdrill_size=(1000 1000 201)
-set gTOOLfinish_size=(1000 1000 201)

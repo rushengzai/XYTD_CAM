@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from xytd_cam.core.drl_selection import board_drill_names, is_empty_drill_layer
+from xytd_cam.core.drl_selection import board_drill_names
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import load_step_naming_config
 from xytd_cam.modules.delete_dup_hole import require_drill_page
-from xytd_cam.modules.output_drl_checks import _resolve_drill_steps
+from xytd_cam.modules.output_drl_checks import _empty, _resolve_drill_steps
 from xytd_cam.ui.contracts import LayerMeta, OutputDrlRequest
 
 
@@ -14,13 +14,6 @@ def _check_names(job, step, layers):
     if not layers or any(not word or any(c.isspace() or c in ",=/\\;\0" for c in word)
                          for word in (job, step, *layers)):
         raise ValueError("工单、Step 或板层名称无效，请刷新后重新选层。")
-
-
-def _empty(client: GenesisClient, job: str, step: str, layer: str) -> bool:
-    query = f"-t layer -e {job}/{step}/{layer}"
-    tools = client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
-    features = client.do_info_text(query + " -d FEATURES -o break_sr", units="mm")
-    return is_empty_drill_layer(layer, features, tools)
 
 
 def empty_drill_layers(client: GenesisClient, request: OutputDrlRequest) -> tuple[str, ...]:

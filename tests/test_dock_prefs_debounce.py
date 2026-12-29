@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import threading
 import time
 import unittest
@@ -13,8 +12,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPoint
-from PyQt5.QtTest import QTest
+from PyQt5.QtCore import QEvent, QPoint
+from PyQt5.QtTest import QSignalSpy
 
 from xytd_cam.core.step_naming import SerialPrefsWriter, load_dock_prefs
 from xytd_cam.ui.contracts import LineCheckContext
@@ -23,6 +22,7 @@ from xytd_cam.ui.liquid_theme import get_theme_manager, save_dock_prefs
 from xytd_cam.ui.preview import _PreviewDockService
 from xytd_cam.ui.tokens import THEME_LIGHT
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class _SingleRpcLineCheckService:
@@ -96,7 +96,7 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tracked = []
-        self._tmpdir = tempfile.TemporaryDirectory()
+        self._tmpdir = temp_dir()
         self._prefs_path = Path(self._tmpdir.name) / "dock_prefs.json"
         self._env_patch = mock.patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self._prefs_path)})
         self._env_patch.start()
@@ -104,7 +104,8 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
         self._conn_patch.start()
         self._theme_mgr = get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
+        if self._orig_theme != THEME_LIGHT:
+            self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._tracked):
@@ -117,10 +118,15 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
                     except RuntimeError:
                         pass
                 widget.close()
+                windows = (widget.floating_ball, widget) if isinstance(widget, DockWindow) else (widget,)
+                for window in windows:
+                    window.deleteLater()
+                    self._app.sendPostedEvents(window, QEvent.DeferredDelete)
             except RuntimeError:
                 pass
         self._app.processEvents()
-        self._theme_mgr.apply_theme(self._orig_theme, persist=False)
+        if self._theme_mgr.current_theme != self._orig_theme:
+            self._theme_mgr.apply_theme(self._orig_theme, persist=False)
         self._conn_patch.stop()
         self._env_patch.stop()
         self._tmpdir.cleanup()
@@ -159,7 +165,8 @@ class DockPrefsDebounceAndLineCheckRpcTests(unittest.TestCase):
             self.assertEqual(len(writes), 0)
 
             # 等待防抖窗口到期并由单线程后台串行落盘
-            QTest.qWait(620)
+            dock._prefs_timer.setInterval(20)
+            self.assertTrue(QSignalSpy(dock._prefs_timer.timeout).wait(2000))
             self.assertTrue(done.wait(timeout=2.0))
             self.assertTrue(dock.flush_prefs())
 

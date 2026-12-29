@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import os
+import tempfile
 import unittest
 from ctypes import byref, wintypes as w
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.temp_paths import temp_dir
 from xytd_cam.modules import installer, installer_permissions as permissions
 
 if __package__:
@@ -41,6 +43,13 @@ class InstallerPermissionTests(fixtures.InstallerCase):
     def snapshot(self):
         return {p: (_dacl(p), None if p.is_dir() else p.read_bytes())
                 for p in self.root.rglob("*") if p != self.payload}
+
+    def test_private_scratch_is_distinct_while_another_fixture_is_active(self):
+        with temp_dir() as other, tempfile.TemporaryDirectory(dir=self.root) as private:
+            reference = self.root / "inherited"
+            reference.mkdir()
+            self.assertEqual(_dacl(Path(other)), _dacl(self.root))
+            self.assertNotEqual(_dacl(Path(private)), _dacl(reference))
 
     def assert_inherited(self, path):
         reference = path.with_name("reference")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -33,6 +32,7 @@ from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.preview import _PreviewMockService
 from xytd_cam.ui.tokens import APP_TITLE_MAKEDWG_SMT, THEME_DARK, THEME_LIGHT, get_active_theme, module_version
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 def _smt_cam(names=("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"), *, sides=None) -> FakeGenesis:
@@ -54,7 +54,7 @@ def _smt_cam(names=("gw-gtp", "gw-gto", "gw-gbp", "gw-gbo"), *, sides=None) -> F
 
 class MakeDwgSmtServiceTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).absolute()
         prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
@@ -329,7 +329,7 @@ class MakeDwgSmtWindowTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._windows = []
-        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._tmp = temp_dir()
         self._env = patch.dict(os.environ, {
             "XYTD_EXPORT_STATE_PATH": str(Path(self._tmp.name) / "export_dir_state.json"),
             "XYTD_THEME_PREFS_PATH": str(Path(self._tmp.name) / "dock_prefs.json"),

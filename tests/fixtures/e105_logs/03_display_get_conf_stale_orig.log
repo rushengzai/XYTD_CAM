@@ -1,0 +1,18 @@
+***********COMMAND    28Dec2026.200113.960 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=orig,iconic=no (-1)
+***********COMMAND    28Dec2026.200113.961 GFX 42 1 03.05(187654)(05) Windows
+zoom_home (0)
+***********COMMAND    28Dec2026.200113.962 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=edit,iconic=no (-1)
+***********COMMAND    28Dec2026.200113.963 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=3 (-1)
+***********COMMAND    28Dec2026.200113.964 GFX 42 1 03.05(187654)(05) Windows
+open_entity,job=demo_board,type=step,name=pnl,iconic=no (-1)
+***********COMMAND    28Dec2026.200113.965 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=1 (-1)
+***********COMMAND    28Dec2026.200113.966 GFX 42 1 03.05(187654)(05) Windows
+zoom_area,x1=0 (1)
+***********COMMAND    28Dec2026.200113.967 GFX 42 1 03.05(187654)(05) Windows
+display_get_conf,file=default (-1)
+***********COMMAND    28Dec2026.200113.968 GFX 42 1 03.05(187654)(05) Windows
+set_group,group=0 (-1)

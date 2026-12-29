@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,11 +16,12 @@ from xytd_cam.ui.contracts import LayerMeta, MakeDwgContext, MakeDwgExportReques
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.makedwg_window import MakeDwgWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class MakeDwgSmtAuditRegressionTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._tmp = temp_dir()
         self.scratch = Path(self._tmp.name)
 
     def tearDown(self):

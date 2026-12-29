@@ -1,6 +1,5 @@
 import json
 import os
-import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -8,6 +7,7 @@ from unittest.mock import patch
 
 from xytd_cam.core import makedwg_frame as frame
 from xytd_cam.ui.contracts import MakeDwgFrameConfig
+from tests.temp_paths import temp_dir
 
 
 if __package__:
@@ -34,7 +34,7 @@ PROCESS_NOTES = (
 
 class FramePrefsTests(unittest.TestCase):
     def test_a4_default_and_explicit_fill_are_shared_by_both_drawings(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "dock_prefs.json"
             with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(path)}):
                 self.assertEqual(frame.load_makedwg_frame_config("dwg").max_fill_ratio, 0.99)
@@ -51,7 +51,7 @@ class FramePrefsTests(unittest.TestCase):
                         self.assertEqual(frame.load_makedwg_frame_config(variant).max_fill_ratio, ratio)
 
     def test_round_trip_preserves_other_preferences_and_sanitizes_fields(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "prefs" / "dock_prefs.json"
             with patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(path)}):
                 self.assertEqual(frame.load_makedwg_frame_config(), frame.DEFAULT_FRAME_CONFIG)
@@ -83,7 +83,7 @@ class FramePrefsTests(unittest.TestCase):
                 self.assertEqual(frame.load_makedwg_frame_config(), frame.DEFAULT_FRAME_CONFIG)
 
     def test_failed_replacement_keeps_existing_file_and_cleans_staging(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "dock_prefs.json"
             original = '{"theme":"dark"}'
             path.write_text(original, encoding="utf-8")
@@ -150,7 +150,7 @@ class FrameGeometryTests(unittest.TestCase):
 
     def test_dxf_r12_entities_are_ascii_lines_on_target_layer(self):
         segments = ((-0.25, 5.0, 0.25, 5.0), (0.25, 5.0, 0.25, 7.0))
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "frame.dxf"
             self.assertEqual(frame.write_r12_dxf(path, segments, "42frm"), path)
             data = path.read_bytes().decode("ascii").splitlines()
@@ -239,7 +239,7 @@ class DxfEntityTests(unittest.TestCase):
                 frame.inspect_makedwg_dxf(self.drawing(*circle, *record))
 
     def test_cannot_inject_frame_to_hide_missing_original_geometry(self):
-        with tempfile.TemporaryDirectory(dir=".") as folder:
+        with temp_dir() as folder:
             path = Path(folder) / "invalid.dxf"
             source = self.drawing((0, "LINE"))
             path.write_bytes(source)
@@ -253,7 +253,7 @@ class DxfEntityTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "原生 DXF 文字测量需要 Windows GDI")
 class NativeDxfTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.path = Path(scratch.name) / "edit-dwg.dxf"
         self.placement = frame.compute_frame_placement((-10, 5, 1266.425, 737))

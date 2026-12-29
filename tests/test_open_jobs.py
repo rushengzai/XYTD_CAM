@@ -1,12 +1,12 @@
 """仅模拟 Gateway 和管道回执，不启动 Genesis。"""
 
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core.open_jobs import gateway_jobs, gateway_steps, runner_jobs, validate_name
+from tests.temp_paths import temp_dir
 
 SESSION = "1@host.host"
 JOBS = b"b-2 1@host.host\r\nA.1\t1@host.host\r\n"
@@ -14,7 +14,7 @@ JOBS = b"b-2 1@host.host\r\nA.1\t1@host.host\r\n"
 
 class OpenJobsTests(unittest.TestCase):
     def setUp(self):
-        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        self.folder = Path(self.enterContext(temp_dir()))
         self.enterContext(patch("xytd_cam.core.genesis_transport._temp_path",
                                 side_effect=lambda name: self.folder / name))
         self.gateway = Mock()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -32,6 +31,7 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.ui.line_check_window import LineCheckWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .line_check_fake import FakeGenesis
@@ -114,7 +114,7 @@ class RulerGeometryTests(unittest.TestCase):
 
 class RulerGenesisServiceTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = temp_dir()
         self.addCleanup(self._tmp.cleanup)
         self.genesis = FakeGenesis(Path(self._tmp.name))
         self.genesis.active_job = "JobX"

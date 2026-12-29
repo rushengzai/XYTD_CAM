@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -10,6 +9,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.ui.contracts import LayerMeta, OutputDrlContext, OutputDrlResult
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 _LAYERS = (
@@ -26,7 +26,7 @@ _BOARD = ("aux", "F01", "f01-bak")
 class DrillSelectionTests(TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(cls.enterClassContext(TemporaryDirectory(dir="."))).resolve()
+        cls.root = Path(cls.enterClassContext(temp_dir())).resolve()
         cls.enterClassContext(patch.dict(os.environ, QT_QPA_PLATFORM="offscreen",
                                          XYTD_THEME_PREFS_PATH=str(cls.root / "prefs.json"),
                                          XYTD_EXPORT_STATE_PATH=str(cls.root / "export.json"),

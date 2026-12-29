@@ -1,19 +1,19 @@
 """原生图元编码与跨页单位保护的最小回归。"""
 
 import io
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from xytd_cam.core import genesis_client, genesis_transport
+from tests.temp_paths import temp_dir
 
 
 class NativeFeatureTextTests(unittest.TestCase):
     def _read_both(self, data, native, expected, *, pipe_features=False):
         with patch.object(genesis_client, "ENCODING", native), \
                 patch.object(genesis_transport, "ENCODING", native), \
-                tempfile.TemporaryDirectory(dir=".") as folder:
+                temp_dir() as folder:
             path = Path(folder, "FEATURES")
             path.write_bytes(data)
             self.assertEqual(genesis_transport._read_genesis_text(path, pipe_features=pipe_features), expected)

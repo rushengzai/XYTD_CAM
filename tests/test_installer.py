@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import struct
 import unittest
-import uuid
 import zipfile
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
@@ -22,6 +20,7 @@ from xytd_cam.modules.installer import (
 )
 from xytd_cam.ui.contracts import InstallRequest, InstallResult
 from xytd_cam.ui.tokens import APP_VERSION
+from tests.temp_paths import temp_dir
 
 _TEAM_CODE = "XYTD" + "135791"
 
@@ -96,10 +95,7 @@ class DefaultInstallDirTests(unittest.TestCase):
 
 class InstallerCase(unittest.TestCase):
     def setUp(self):
-        # 模拟正常安装父目录。TemporaryDirectory 的私有 ACL 会阻止提权进程的关联普通令牌。
-        self.root = Path.cwd() / ("tmp_install_" + uuid.uuid4().hex)
-        self.root.mkdir()
-        self.addCleanup(shutil.rmtree, self.root)
+        self.root = Path(self.enterContext(temp_dir(prefix="tmp_install_")))
         self.genesis = self.root / "genesis"
         self.sys_dir = self.genesis / "sys"
         self.sys_dir.mkdir(parents=True)

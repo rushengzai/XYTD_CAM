@@ -4,13 +4,13 @@ import hashlib
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
 from scripts import check_drl_deployment as deployment
 from scripts.drl_machine_check import compare_machines
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .machine_runtime_cases import _MACHINE, _MachineRuntimeCases
@@ -20,7 +20,7 @@ else:
 
 class MachineCheckTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.left = Path(tmp.name) / "reference"
         self.right = Path(tmp.name) / "candidate"
@@ -92,7 +92,7 @@ class DeploymentTests(_MachineRuntimeCases, unittest.TestCase):
         return json.loads(path.read_bytes())
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.ref = Path(temp.name) / "baseline"
         self.site = Path(temp.name) / "sample" / "lt"

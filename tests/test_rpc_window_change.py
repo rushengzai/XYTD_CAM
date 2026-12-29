@@ -1,7 +1,6 @@
 """真实工作台选单、窗口凭证和 RPC 编解码，模拟 Xmanager、日志和 Genesis 管道。"""
 
 import subprocess
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +13,7 @@ from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_serv
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules.origin_operations import OriginOperationsService
 from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameRequest, AlignFrameResult, OriginRequest
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .origin_operation_fake import OperationsFake, isolate_step_naming
@@ -27,7 +27,7 @@ def windows(*handles, iconic=(), host=(1234, 5678, 10)):
 
 class RpcWindowChangeTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.root = Path(self.enterContext(temp_dir())).resolve()
         isolate_step_naming(self, self.root)
         self.instance = GenesisInstance("7@SIM", 1, "get.exe", 301, 123456789)
         self.view = windows(1)

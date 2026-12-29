@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import tarfile
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +16,7 @@ from scripts.drl_phase4_sources import archive_revision
 from test_drl_lab_nc import _EXPORT, _responses
 from test_drl_nc_cycle import _make
 from test_drl_station_baseline import _change, _snapshot
+from tests.temp_paths import temp_dir
 
 
 def _write(path, obj):
@@ -29,7 +29,7 @@ def _sha(path):
 
 class PairTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=".")
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         base = Path(temp.name).absolute()
         self.lt = base / "20261220_C4P01a/lt/evidence"

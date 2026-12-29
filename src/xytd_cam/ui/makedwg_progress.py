@@ -219,6 +219,10 @@ class _MakedwgProgress:
         self._set_status("请重新选择输出图层")
 
     def _on_step_changed(self, step: str) -> None:
+        if getattr(self._service, "drawing_step_locked", False) is True:
+            self.sync_step_combo(self.step_combo, self._context.steps, self._context.step)
+            self._set_status("工作台已锁定目标，请重新选择后重开工具。")
+            return
         self._save_progress()
         step = step.strip()
         saved = self._progress.get(progress_key(self._context.job, step))

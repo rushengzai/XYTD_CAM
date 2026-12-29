@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 import unittest
@@ -20,6 +19,7 @@ from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.tokens import MOTION, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.tool_skeleton_dialog import align_dialog_to_skeleton
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 _ID = "复核编号 20261228-095300-abcdef012345"
 _STOP = "【确认异常】图层 f01，T02 孔位错误\n删除重孔可能已修改工单，未回滚。\n" + _ID
@@ -29,7 +29,7 @@ _CONFIRM = "xytd_cam.ui.output_drl_window.show_confirm_dialog"
 class OutputDrlRetryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(cls.enterClassContext(TemporaryDirectory(dir="."))).resolve()
+        cls.root = Path(cls.enterClassContext(temp_dir())).resolve()
         cls.enterClassContext(patch.dict(os.environ, XYTD_THEME_PREFS_PATH=str(cls.root / "prefs.json"),
                                          XYTD_EXPORT_STATE_PATH=str(cls.root / "export.json"),
                                          XYTD_LOG_DIR=str(cls.root)))

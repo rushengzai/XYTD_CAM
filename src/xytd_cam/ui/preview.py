@@ -308,6 +308,9 @@ class _PreviewDockService:
     def list_groups(self) -> Tuple[str, ...]:
         return GROUP_ORDER
 
+    def list_open_targets(self):
+        return (("DEMO_JOB", ("SET", "PNL")),), ("DEMO_JOB", "SET")
+
     def check_connection(self) -> GenesisConnectionStatus:
         return GenesisConnectionStatus(
             connected=True,

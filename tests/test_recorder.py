@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import tempfile
 import unittest
 import zipfile
 from datetime import datetime
@@ -12,6 +11,7 @@ from unittest.mock import patch
 from xytd_cam.modules import recorder
 from xytd_cam.modules.recorder import RecorderService, parse_timestamp, sanitize_filename
 from xytd_cam.ui.contracts import RecorderExportRequest, RecorderSnapshot
+from tests.temp_paths import temp_dir
 
 
 def log_entry(line, second=0, millis=600, *, pid=7344, kind="COMMAND", stamp=None):
@@ -30,7 +30,7 @@ class _Clock(datetime):
 
 class RecorderTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.logs = self.root / "logs"

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -8,6 +7,7 @@ from unittest.mock import Mock
 from scripts.drl_nc_trace import check_nc_selection, compare_nc_conditions, format_nc_trace, read_nc_trace
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.logging_utils import _DailyLog
+from tests.temp_paths import temp_dir
 
 
 _MACHINE = "ncd_set_machine,thickness=0,machine=sample"
@@ -34,13 +34,13 @@ def _com(*commands: str) -> str:
 
 class NcTraceTests(unittest.TestCase):
     def read_log(self, text):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             path = Path(tmp) / "synthetic.log"
             path.write_bytes(text.encode("utf-8-sig"))
             return read_nc_trace(path)
 
     def selection(self, text):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             path = Path(tmp) / "synthetic.log"
             path.write_bytes(text.encode("utf-8-sig"))
             issues = check_nc_selection(path, job="private_job", step="pnl", layer="drill_", ncset="selected")

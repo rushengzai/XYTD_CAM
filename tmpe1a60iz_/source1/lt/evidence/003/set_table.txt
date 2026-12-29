@@ -1,3 +1,0 @@
-1 1000 n regular 300 85 machine 1 sep 500 1 1000 2 2 400 
-2 1000 n regular 300 85 machine 1 sep 500 2 1000 2 2 400 
-3 201 n regular 300 85 machine 1 sep 500 3 201 1 1 400 

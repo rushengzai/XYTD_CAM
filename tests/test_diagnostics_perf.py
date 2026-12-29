@@ -3,7 +3,6 @@
 import logging
 import os
 import sqlite3
-import tempfile
 import threading
 import time
 import unittest
@@ -15,13 +14,14 @@ from xytd_cam import app_dock
 from xytd_cam.core import diagnostics as diag
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.ui.diagnostic_actions import new_task
+from tests.temp_paths import temp_dir
 
 
 class DiagnosticPerfTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.root = Path(stack.enter_context(temp_dir())).resolve()
         stack.enter_context(patch.dict(os.environ, {
             "XYTD_LOG_DIR": str(self.root),
             "USERNAME": "private_user",

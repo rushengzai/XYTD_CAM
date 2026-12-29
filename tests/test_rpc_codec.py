@@ -306,8 +306,8 @@ class RpcCodecTests(unittest.TestCase):
     def test_line_check_proxy_forwards_close_results(self):
         bridge = Mock()
         proxy = create_rpc_service("line_check", bridge)
-        self.assertIs(proxy.close_results("JobX", "edit"), bridge.call.return_value)
-        bridge.call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"), {})
+        self.assertIs(proxy.close_results("JobX", "edit"), bridge._call.return_value)
+        bridge._call.assert_called_once_with("line_check", "close_results", ("JobX", "edit"), {}, owner=proxy)
 
     def test_rejects_damaged_fields_and_tagged_values(self):
         for value in (

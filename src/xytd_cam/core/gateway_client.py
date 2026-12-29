@@ -12,17 +12,13 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional, Tuple, Union
 
-from xytd_cam.core.editor_binding import EditorBinding, EditorChanged
+from xytd_cam.core.editor_binding import EditorChanged, window_view
 from xytd_cam.core.genesis_instance import GenesisInstance, local_instance
 
 DEFAULT_ROOT = Path("C:/genesis")
 DEFAULT_GATEWAY = DEFAULT_ROOT / "e105/misc/gateway.exe"
 GENESIS_ROOTS = (DEFAULT_ROOT, Path("D:/genesis"), Path("E:/genesis"))
 INSTALL_CONFIG_NAME = "install_config.json"
-
-
-class DrillStepConflict(EditorChanged):
-    """仅限原会话、同料号、两次稳定来页和唯一的清单目标。"""
 
 
 def read_install_config(directory: Optional[Path] = None) -> dict:
@@ -99,10 +95,6 @@ class GatewayClient:
         # 其他工具的只读重试可能只更新路由。路由相同也不能作为实例相同的证据。
         return self._instance if self._instance and self._instance.session == self._session else None
 
-    @property
-    def editor_binding(self) -> Optional[GenesisInstance]:
-        return self.current_instance
-
     def unique_instance(self) -> GenesisInstance:
         who = self._run("WHO", timeout=5)
         sessions = self._sessions(who.stdout)
@@ -116,52 +108,6 @@ class GatewayClient:
         if (not fresh and self.current_instance != instance) or local_instance(self.exe, instance.session) != instance:
             raise EditorChanged("Genesis 实例已变化，请重新打开工具。")
         self._session, self._instance = instance.session, instance
-
-    def observe_completion(self, job: str, step: str, *, confirmed_conflict: bool = False) -> bool:
-        """旧接口的完成回执不重放，仍核对执行实例是否存续。"""
-        instance = self.current_instance
-        try:
-            return bool(instance and local_instance(self.exe, instance.session) == instance)
-        except (RuntimeError, OSError):
-            return False
-
-    def confirm_editor(
-        self, job: str, step: str, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool],
-    ) -> str:
-        """单独向 Gateway 查当前页，不能用同一 Runner 重读、日志或其他会话替代。"""
-        session, _, _ = self.probe_editor(directory, timeout=timeout, can_dispatch=can_dispatch,
-                                          expected=(job.casefold(), step.casefold()))
-        return session
-
-    def check_drill_target(self, job: str, step: str) -> None:
-        instance = self.current_instance
-        if not instance:
-            raise EditorChanged("无法核实原编辑页会话，请刷新。")
-        EditorBinding.check(instance)
-
-    def recheck_loaded_step(self, directory: Path, page: tuple[str, str, str], job: str, step: str,
-                            steps: Tuple[str, ...], *, timeout: float) -> tuple[str, str, str]:
-        """只读回包已收到。仅同料号的 Step 分歧可再独立查一次，不能用日志替代。"""
-        session, source_job, source_step = page
-        target = step.strip().casefold()
-        if (job.strip().casefold() != source_job.casefold() or target == source_step.casefold()
-                or not target or sum(name.casefold() == target for name in steps) != 1):
-            return page  # 由调用方统一校验原回显和回包。
-        binding = self.editor_binding
-        if binding is None:
-            raise EditorChanged("无法核实原编辑页会话，请刷新。")
-        current = self.probe_editor(directory, timeout=timeout, can_dispatch=lambda: self.editor_binding == binding)
-        if (current[0] != session or current[1].casefold() != source_job.casefold()
-                or self.editor_binding != binding):
-            raise EditorChanged("复核期间会话或料号已变化，请刷新。")
-        if current[2].casefold() != target:
-            message = f"Genesis 当前页回报「{current[2]}」，钻带加载为「{step}」。请切回目标编辑页再刷新，未清孔。"
-            source = source_step.casefold()
-            if current[2].casefold() != source or sum(name.casefold() == source for name in steps) != 1:
-                raise EditorChanged(message)
-            self.check_drill_target(job, step)
-            raise DrillStepConflict(message)
-        return current
 
     def probe_editor(
         self, directory: Path, *, timeout: float, can_dispatch: Callable[[], bool], fresh: bool = False,
@@ -193,6 +139,15 @@ class GatewayClient:
         instance = local_instance(self.exe, session)
         if not fresh and previous is not None and instance != previous:
             raise RuntimeError("Genesis 实例已变化，请刷新后重新确认。")
+
+        def checked_view():
+            view = window_view(instance)
+            if view is not None and not (view.editors - view.iconic):
+                if view.iconic:
+                    raise EditorChanged("Genesis 编辑窗口已最小化，请还原目标页后刷新。")
+                raise EditorChanged("没有可核实的 Genesis 编辑窗口，请打开目标页后刷新。")
+            return view
+
         # 独占新目录，不能读取上次的同名文件。只移除本次查询的文件和空目录。
         folder = Path(tempfile.mkdtemp(dir=directory, prefix="page_"))
         path = folder / "live.conf"
@@ -200,7 +155,7 @@ class GatewayClient:
         try:
             if any(folder.iterdir()) or any(char in path.as_posix() for char in ";,="):
                 raise RuntimeError("当前页临时目录不可用。")
-            view = EditorBinding.check(instance)
+            view = checked_view()
             require_clear()
             issued = True
             reply = self._run(session, f"COM display_get_conf,file={path.as_posix()}", timeout=limit)
@@ -223,7 +178,7 @@ class GatewayClient:
         if (local_instance(self.exe, session) != instance
                 or (self._session, self._instance) != (cached, previous)):
             raise RuntimeError("核对编辑页期间会话已变化。")
-        if EditorBinding.check(instance) != view:
+        if checked_view() != view:
             raise EditorChanged("核对期间 Genesis 编辑窗口已变化，请刷新。")
         require_clear()
         self._session, self._instance = session, instance

@@ -9,14 +9,9 @@ from xytd_cam.ui.contracts import MakeDwgContext, OutputDrlContext, OutputDrlReq
 
 class RpcServiceProxy:
     def __init__(self, tool_id, bridge, allowed_actions):
-        self._interactive = False
-        self._bound = tool_id in getattr(type(bridge), "_bound_tools", ())
         self._tool_id = tool_id
         self._bridge = bridge
         self._actions = allowed_actions
-        self._editor_instance = None
-        self._window_instance = None
-        self._editor_job = self._source_step = self._editor_step = ""
         self._editor_token = ""
         self._job_scope = None
 
@@ -29,6 +24,12 @@ class RpcServiceProxy:
 
     def _choose_job(self, job, step):
         self._job_scope.choose(job, step)
+
+    def _lock_target(self, job, step):
+        from .job_scope import JobScope
+
+        with self._bridge._lock:
+            self._job_scope = JobScope.discover_locked(self._bridge._gateway, self._bridge._directory(), job, step)
 
     def _prepare_target(self, action, args, kwargs, directory, confirmation):
         candidate, route, live = self._job_scope.prepare(
@@ -51,7 +52,7 @@ class RpcServiceProxy:
                     raise RuntimeError("删层预览已失效，请重新预览并确认。")
                 self._editor_token = ""
         kwargs["_job_scope"] = route
-        return candidate, route[:3], live
+        return candidate, route[0], live
 
     def _accept_target(self, candidate, action, result, selected, live, confirmation, directory):
         source = candidate.step
@@ -81,35 +82,28 @@ class RpcServiceProxy:
             raise AttributeError(action)
 
         def invoke(*args, **kwargs):
-            if self._bound or self._job_scope is not None or (self._interactive and hasattr(type(self._bridge), "_call")):
-                try:
-                    return self._bridge._call(self._tool_id, action, args, kwargs, owner=self)
-                except RuntimeError as exc:
-                    if (getattr(exc, "code", None) == "auto_page_uncertain" and self._job_scope
-                            and not self._job_scope.loaded and len(self._job_scope.jobs) > 1
-                            and self._job_scope.source == "log_group" and action in ("load_context", "run_if_ready")):
-                        self._job_scope.ask()
-                    raise
-            return self._bridge.call(self._tool_id, action, args, kwargs)
+            try:
+                return self._bridge._call(self._tool_id, action, args, kwargs, owner=self)
+            except RuntimeError as exc:
+                if (getattr(exc, "code", None) == "auto_page_uncertain" and self._job_scope
+                        and not self._job_scope.loaded and len(self._job_scope.jobs) > 1
+                        and self._job_scope.source in ("log_group", "log_open")
+                        and action in ("load_context", "run_if_ready")):
+                    self._job_scope.ask()
+                raise
 
         return invoke
 
 
 class _DrawingRpcProxy(RpcServiceProxy):
+    @property
+    def drawing_step_locked(self) -> bool:
+        return bool(self._job_scope and self._job_scope.locked)
+
     def _select_drawing_step(self, context: MakeDwgContext) -> None:
-        if self._job_scope is not None:
-            scope = self._job_scope
-            if scope.loaded and context.job.casefold() == scope.job.casefold() and context.step in context.steps:
-                scope.select(context.step)
-            return
-        # 图纸手选复用矩阵，只在本窗记录当前选择，不向 Runner 追加动作。
-        step = context.step.strip().casefold()
-        if not self._editor_instance or context.job.strip().casefold() != self._editor_job:
-            return
-        if step != self._editor_step and step not in {name.strip().casefold() for name in context.steps}:
-            self._editor_instance = None
-            return
-        self._editor_step = step
+        scope = self._job_scope
+        if scope and scope.loaded and context.job.casefold() == scope.job.casefold() and context.step in context.steps:
+            scope.select(context.step)
 
 
 class _OutputDrlRpcProxy(RpcServiceProxy):
@@ -124,7 +118,7 @@ class _OutputDrlRpcProxy(RpcServiceProxy):
 
     def run_confirmed_drill(self, request: OutputDrlRequest, conflict: tuple[str, str]):
         """确认只在本窗使用，不能通过 RPC 请求中的同名字段代替。"""
-        if not self._bound or not self._interactive or conflict is None:
+        if not self._interactive or conflict is None:
             raise RuntimeError("未取得本窗口的钻带确认，请刷新。")
         return self._bridge._call(self._tool_id, "run", (request,), {}, owner=self, confirmation=conflict)
 
@@ -161,19 +155,3 @@ class _OutputDrlRpcProxy(RpcServiceProxy):
     def _layer_types(self, request: OutputDrlRequest):
         types = {layer.name: layer.layer_type for layer in self._context.layers}
         return {name: types.get(name, "") for name in request.layers}
-
-    def __getattr__(self, action):
-        invoke = super().__getattr__(action)
-
-        def with_context(*args, **kwargs):
-            context = self._context
-            request = args[0] if args else kwargs.get("request")
-            if (action == "run" and context is not None and isinstance(request, OutputDrlRequest)
-                    and request.job.strip().casefold() == context.job.strip().casefold()):
-                kwargs["expected_layer_types"] = self._layer_types(request)
-            result = invoke(*args, **kwargs)
-            if action == "load_context" and isinstance(result, OutputDrlContext):
-                self._context = result
-            return result
-
-        return with_context

@@ -2,7 +2,6 @@ import io
 import logging
 import os
 import sys
-import tempfile
 import time
 import unittest
 from datetime import datetime
@@ -15,6 +14,7 @@ from xytd_cam.core.genesis_client import (
 )
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.ui.contracts import LayerMeta
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .genesis_editor_cases import _GenesisEditorCases
@@ -39,7 +39,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                                  (expected, client.steps))
 
     def test_empty_rotation_and_another_session(self):
-        with tempfile.TemporaryDirectory(dir=".") as folder:
+        with temp_dir() as folder:
             root = Path(folder)
             active, other = root / "log-genflexA.1", root / "log-genflexB.2"
             other.write_bytes(b"old")
@@ -59,7 +59,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
     def test_runner_started_between_archive_and_new_active_log_reads_new_page(self):
         from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             folder = Path(tmp)
             archive = folder / "log-genflex9.9.20261128.1616"
             archive.write_text(self._log_text("open_entity,job=job,type=step,name=pnl (-1)"), encoding="ascii")
@@ -75,7 +75,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
         from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
 
         for archive_first in (False, True):
-            with self.subTest(archive_first=archive_first), tempfile.TemporaryDirectory(dir=".") as tmp:
+            with self.subTest(archive_first=archive_first), temp_dir() as tmp:
                 folder = Path(tmp)
                 archive = folder / "log-genflex9.9.20261128.1616"
                 active = folder / "log-genflex9.9"
@@ -99,7 +99,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
     def test_runner_uses_only_current_directory_and_respects_empty_or_closed_log(self):
         from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             folder = Path(tmp)
             other = folder / "other"
             other.mkdir()
@@ -124,7 +124,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                 self.assertEqual(_read_recent_genesis_log(folder), text)
 
     def test_log_cache_change_and_expiry(self):
-        with tempfile.TemporaryDirectory(dir=".") as folder:
+        with temp_dir() as folder:
             root = Path(folder)
             first = root / "log-genflexA.1"
             first.write_bytes(b"one")
@@ -255,7 +255,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
         ])
 
     def test_communication_failure_does_not_report_missing_editor(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
+        with temp_dir() as tmp, patch.dict(os.environ, {"GENESIS_DIR": tmp}):
             self.transport.send_line.side_effect = OSError("broken pipe")
             with self.assertLogs("xytd_cam.core.genesis_client", "ERROR"):
                 with self.assertRaisesRegex(GenesisCommunicationError, "display_get_conf.*通信失败"):
@@ -429,7 +429,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
 
         root_logger = logging.getLogger("xytd_cam")
         app_logger = logging.getLogger("xytd_cam.core.test_trace")
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+        with temp_dir() as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
                 patch.object(root_logger, "handlers", []), patch.object(root_logger, "level", logging.NOTSET):
             setup_logging()
             replies = ["0", ""] * 125 + ["19", "rejected"]

@@ -10,10 +10,14 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
+from xytd_cam.core.genesis_context import EditorGroup, ResolvedContext
+from xytd_cam.core.job_scope import JobScope
 from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
+from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
-from xytd_cam.ui.contracts import MakeDwgContext
+from xytd_cam.ui.contracts import (
+    EndholeRequest, MakeDwgContext, MakeDwgRequest, OriginRequest, OutputDrlContext, OutputDrlRequest,
+)
 
 
 def fake_instance(gateway, session):
@@ -22,6 +26,13 @@ def fake_instance(gateway, session):
 
 def simulated_instance():
     return patch("xytd_cam.core.gateway_client.local_instance", new=fake_instance)
+
+
+def scoped_context(job="job", step="edit", steps=(), session="1@HOST"):
+    page = EditorGroup(job, step, "1")
+    context = ResolvedContext(fake_instance(None, session), (job,), ((job, steps or (step,)),),
+                              job, step, page.group, "log_group", (page,))
+    return patch("xytd_cam.core.job_scope.resolve_context", return_value=context)
 
 
 def rpc_paths(params):
@@ -35,11 +46,32 @@ _SIDE_EFFECT_CONTEXTS = ("makedwg", "makedwg_smt", "stretch_edge")
 
 
 class _RpcTransportCases:
+    def loaded_proxy(self, tool, bridge=None):
+        proxy = create_rpc_service(tool, bridge or self.bridge)
+        scope = JobScope.from_context(self.resolve.return_value)
+        scope.loaded = True
+        proxy._job_scope = scope
+        if tool == "output_drl":
+            proxy._context = OutputDrlContext(scope.job, scope.step, (scope.step,))
+        return proxy
+
+    def invoke_action(self, tool, action):
+        proxy = self.loaded_proxy(tool)
+        if action in ("load_context", "run_if_ready"):
+            return getattr(proxy, action)()
+        if action in ("close_results", "clear_ruler", "load_tools"):
+            return getattr(proxy, action)("job", "edit", "drl")
+        if tool == "output_drl":
+            request = OutputDrlRequest("job", "edit", "D:/out", ("f01",))
+        else:
+            request = OriginRequest("job", "edit", tool)
+        return getattr(proxy, action)(request)
+
     def test_dev_source_prefix_uses_posix_path(self):
         source = self.rpc_dir.parent / "src"
         source.mkdir()
 
-        def exchange(script, params, timeout):
+        def exchange(script, params, timeout, **options):
             self.assertEqual(script, self.runner.as_posix())
             flag, path, rpc_params = params.split(" ", 2)
             self.assertEqual((flag, path), ("--dev-src", source.as_posix()))
@@ -50,7 +82,7 @@ class _RpcTransportCases:
 
         self.gateway.run_script.side_effect = exchange
         with patch.object(sys, "frozen", False, create=True), patch.dict(os.environ, {"XYTD_DEV_SRC": f" {source} "}):
-            self.assertEqual(self.bridge.call("makedwg", "load_context"), "live source")
+            self.assertEqual(self.loaded_proxy("makedwg").run(MakeDwgRequest("job", "edit", ())), "live source")
 
     def test_invalid_dev_source_directory_prevents_gateway_call(self):
         with patch.object(sys, "frozen", False, create=True):
@@ -69,7 +101,7 @@ class _RpcTransportCases:
         override.touch()
         bridge = GenesisRpcBridge(self.gateway, rpc_dir=self.rpc_dir)
 
-        def exchange(script, params, timeout):
+        def exchange(script, params, timeout, **options):
             self.assertEqual(script, self.runner.as_posix())
             _, response = rpc_paths(params)
             response.write_text(encode_response(True, "frozen"), encoding="utf-8")
@@ -79,26 +111,39 @@ class _RpcTransportCases:
         with patch.object(sys, "frozen", True, create=True), patch.object(
             sys, "executable", str(folder / "XYTD_Dock.exe"),
         ), patch.dict(os.environ, {"XYTD_RUNNER_EXE": str(override), "XYTD_DEV_SRC": str(folder / "missing")}):
-            self.assertEqual(bridge.call("makedwg", "load_context"), "frozen")
+            self.assertEqual(self.loaded_proxy("makedwg", bridge).run(MakeDwgRequest("job", "edit", ())), "frozen")
 
     def test_query_action_and_explicit_timeouts(self):
-        def exchange(script, params, timeout):
-            _, response = rpc_paths(params)
-            response.write_text(encode_response(True, timeout), encoding="utf-8")
+        def exchange(script, params, timeout, **options):
+            request, response = rpc_paths(params)
+            tool, action, _, kwargs = decode_request(request.read_text("utf-8"))
+            self.assertEqual(options["session_id"], "1@HOST")
+            self.assertEqual(kwargs["_job_scope"][:4], ("1@HOST", "job", "edit", "1"))
+            self.assertTrue(options["can_dispatch"]())
+            result = MakeDwgContext("job", "edit") if action == "load_context" else timeout
+            response.write_text(encode_response(True, result), encoding="utf-8")
+            self.assertFalse(options["can_dispatch"]())
             return 0, ""
 
         self.gateway.run_script.side_effect = exchange
-        self.assertEqual(self.bridge.call("makedwg", "load_context"), 60)
+        self.bridge.call("makedwg", "load_context")
+        self.assertEqual(self.gateway.run_script.call_args.kwargs["timeout"], 60)
         bridge = GenesisRpcBridge(self.gateway, lambda: self.runner, self.rpc_dir, 7, 19)
-        self.assertEqual(bridge.call("endhole", "load_tools"), 7)
-        self.assertEqual(bridge.call("endhole", "apply"), 19)
-        self.assertEqual(bridge.call("drill_resize", "load_context"), 19)
-        self.assertEqual(bridge.call("drill_resize", "load_tools"), 7)
+        endhole = self.loaded_proxy("endhole", bridge)
+        self.assertEqual(endhole.load_tools("job", "edit", "drl"), 7)
+        self.assertEqual(endhole.apply(EndholeRequest("job", "edit", "drl")), 19)
+        bridge.call("drill_resize", "load_context")
+        self.assertEqual(self.gateway.run_script.call_args.kwargs["timeout"], 19)
+        self.assertEqual(self.loaded_proxy("drill_resize", bridge).load_tools("job", "edit", "drl"), 7)
         for tool in _SIDE_EFFECT_CONTEXTS:
             with self.subTest(tool=tool):
-                self.assertEqual(bridge.call(tool, "load_context"), 7)
-                self.assertEqual(bridge.call(tool, "load_context", timeout=2.5), 2.5)
-        self.assertEqual(bridge.call("makedwg", "export_dwg", timeout=2.5), 2.5)
+                bridge.call(tool, "load_context")
+                self.assertEqual(self.gateway.run_script.call_args.kwargs["timeout"], 7)
+                bridge.call(tool, "load_context", timeout=2.5)
+                self.assertEqual(self.gateway.run_script.call_args.kwargs["timeout"], 2.5)
+        owner = self.loaded_proxy("makedwg", bridge)
+        request = MakeDwgRequest("job", "edit", ())
+        self.assertEqual(bridge._call("makedwg", "export_dwg", (request,), {}, owner=owner, timeout=2.5), 2.5)
 
     def test_concurrent_calls_serialize_across_bridges(self):
         second_bridge = GenesisRpcBridge(self.gateway, lambda: self.runner, self.rpc_dir)
@@ -109,7 +154,7 @@ class _RpcTransportCases:
         names = []
         active = 0
 
-        def exchange(script, params, timeout):
+        def exchange(script, params, timeout, **options):
             nonlocal active
             request, response = rpc_paths(params)
             with guard:
@@ -119,7 +164,7 @@ class _RpcTransportCases:
             try:
                 time.sleep(0.025)
                 _, _, args, _ = decode_request(request.read_text(encoding="utf-8"))
-                response.write_text(encode_response(True, args[0]), encoding="utf-8")
+                response.write_text(encode_response(True, args[0].index), encoding="utf-8")
                 return 0, ""
             finally:
                 with guard:
@@ -127,7 +172,7 @@ class _RpcTransportCases:
 
         def invoke(index, bridge):
             start.wait(timeout=5)
-            return bridge.call("makedwg", "run", (index,))
+            return self.loaded_proxy("zero_point", bridge).run(OriginRequest("job", "edit", "zero_point", index=index))
 
         self.gateway.run_script.side_effect = exchange
         with ThreadPoolExecutor(max_workers=len(bridges)) as pool:
@@ -152,7 +197,7 @@ class _RpcTransportCases:
             (subprocess.SubprocessError("管道异常"), "gateway_busy", "管道异常"),
             (RuntimeError("WHO 失败"), "gateway_busy", "WHO 失败"),
         ):
-            def exchange(script, params, timeout):
+            def exchange(script, params, timeout, **options):
                 _, response = rpc_paths(params)
                 response.with_suffix(".json.tmp").touch()
                 raise error
@@ -163,7 +208,7 @@ class _RpcTransportCases:
 
     def test_completed_action_reply_survives_gateway_timeout_without_replay(self):
         for ok in (True, False):
-            def exchange(script, params, timeout):
+            def exchange(script, params, timeout, **options):
                 request, response = rpc_paths(params)
                 self.assertEqual(decode_request(request.read_text("utf-8"))[1], "apply")
                 pending = response.with_suffix(".json.tmp")
@@ -175,10 +220,10 @@ class _RpcTransportCases:
                 self.gateway.run_script.reset_mock()
                 self.gateway.run_script.side_effect = exchange
                 if ok:
-                    self.assertEqual(self.bridge.call("endhole", "apply"), "已执行")
+                    self.assertEqual(self.invoke_action("endhole", "apply"), "已执行")
                 else:
                     with self.assertRaisesRegex(RpcError, "^未选层$") as exc:
-                        self.bridge.call("endhole", "apply")
+                        self.invoke_action("endhole", "apply")
                     self.assertEqual(exc.exception.code, "remote_error")
                 self.gateway.run_script.assert_called_once()
                 self.assertFalse(list(self.rpc_dir.iterdir()))
@@ -188,7 +233,7 @@ class _RpcTransportCases:
         previous = self.rpc_dir / "res_previous.json"
         previous.write_text(encode_response(True, "旧请求"), encoding="utf-8")
         for case in ("pending", "partial", "duplicate", "busy", "missing", "failure"):
-            def exchange(script, params, timeout):
+            def exchange(script, params, timeout, **options):
                 _, response = rpc_paths(params)
                 response.with_suffix(".json.tmp").write_text(encode_response(True, "尚未提交"), encoding="utf-8")
                 if case == "partial":
@@ -205,7 +250,7 @@ class _RpcTransportCases:
                 self.gateway.run_script.reset_mock()
                 self.gateway.run_script.side_effect = exchange
                 with self.assertRaises(RpcError) as exc:
-                    self.bridge.call("output_drl", "run")
+                    self.invoke_action("output_drl", "run")
                 self.assertIn("核对", str(exc.exception))
                 self.assertNotIn("重试", str(exc.exception))
                 self.assertIn("不要重复", str(exc.exception))
@@ -220,13 +265,13 @@ class _RpcTransportCases:
         self.gateway.run_script.return_value = (0, "")
         with patch.object(rpc_bridge.uuid, "uuid4", return_value=Mock(hex="abcdef12")):
             with self.assertRaises(RpcError):
-                self.bridge.call("output_drl", "run")
+                self.invoke_action("output_drl", "run")
         self.gateway.run_script.assert_not_called()
         self.assertEqual(old.read_text("utf-8"), encode_response(True, "上次的结果"))
 
     def test_gateway_status_without_response(self):
         self.gateway.run_script.return_value = (13, "invalid")
-        self.assert_rpc_error("gateway_busy", "状态码 13.*invalid", tool="char_edit")
+        self.assert_rpc_error("gateway_busy", "状态码 13.*\n.*不要重复执行", tool="char_edit")
         self.gateway.run_script.assert_called_once()
 
     def _gateway_failure_case(self, failure, reply=None):
@@ -234,7 +279,6 @@ class _RpcTransportCases:
         gateway = GatewayClient(self.runner.parent / "gateway.exe")
         gateway._session = "1@HOST"
         gateway._instance = fake_instance(gateway.exe, gateway._session)
-        gateway.probe_editor = Mock(return_value=("1@HOST", "job", "edit"))
         sent = []
 
         def dispatch(session, command="", *, timeout):
@@ -263,11 +307,10 @@ class _RpcTransportCases:
         for tool in _SIDE_EFFECT_CONTEXTS:
             for failure in ("busy", "stale", "timeout"):
                 bridge, sent = self._gateway_failure_case(failure)
-                with self.subTest(tool=tool, failure=failure), patch.object(rpc_bridge.time, "sleep") as sleep:
+                with self.subTest(tool=tool, failure=failure):
                     with self.assertRaises(RpcError) as exc:
                         bridge.call(tool, "load_context")
                     self.assertEqual(sent, [("1@HOST", 60)])
-                    sleep.assert_not_called()
                     self.assertEqual(exc.exception.code, "timeout" if failure == "timeout" else "gateway_busy")
                     self.assertIn("不要重复执行", str(exc.exception))
                     self.assertEqual(list(self.rpc_dir.iterdir()), [])
@@ -277,7 +320,7 @@ class _RpcTransportCases:
         for tool in _SIDE_EFFECT_CONTEXTS:
             for ok in (True, False):
                 for failure in ("busy", "stale", "timeout"):
-                    result = MakeDwgContext("job", "edit") if tool.startswith("makedwg") else "完成"
+                    result = MakeDwgContext("job", "edit")
                     reply = encode_response(ok, result, "ValueError", "目标层不存在")
                     bridge, sent = self._gateway_failure_case(failure, reply)
                     with self.subTest(tool=tool, ok=ok, failure=failure):
@@ -291,47 +334,17 @@ class _RpcTransportCases:
                         self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
     @simulated_instance()
-    def test_read_only_context_can_still_recover_from_stale_session(self):
+    def test_stale_session_never_redirects_scoped_query(self):
         bridge, sent = self._gateway_failure_case("stale")
-        self.assertEqual(bridge.call("char_edit", "load_context"), "新会话")
-        self.assertEqual(sent, [("1@HOST", 60), ("2@HOST", 60)])
+        with self.assertRaisesRegex(RpcError, "不要重复执行"):
+            bridge.call("char_edit", "load_context")
+        self.assertEqual(sent, [("1@HOST", 60)])
         self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
-    def test_transient_10004_retries_and_recovers_when_no_files_exist(self):
-        calls = 0
-
-        def exchange(script, params, timeout):
-            nonlocal calls
-            calls += 1
-            _, response = rpc_paths(params)
-            if calls <= 2:
-                return 10004, "transient"
-            response.write_text(encode_response(True, "recovered"), encoding="utf-8")
-            return 0, ""
-
-        self.gateway.run_script.side_effect = exchange
-        with patch.object(rpc_bridge.time, "sleep") as sleep, \
-                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
-            self.assertEqual(self.bridge.call("char_edit", "load_context"), "recovered")
-        self.assertEqual(calls, 3)
-        self.assertEqual(sleep.call_count, 2)
-        sleep.assert_called_with(0.2)
-        self.assertEqual(len(logs.output), 2)
-        self.assertEqual(list(self.rpc_dir.iterdir()), [])
-
-    def test_10004_exhausts_query_retries(self):
-        self.gateway.run_script.return_value = (10004, "busy")
-        with patch.object(rpc_bridge.time, "sleep") as sleep, \
-                self.assertLogs("xytd_cam.core.rpc_bridge", "WARNING") as logs:
-            self.assert_rpc_error("gateway_busy", "状态码 10004.*busy", tool="char_edit")
-        self.assertEqual(self.gateway.run_script.call_count, 4)
-        self.assertEqual(sleep.call_count, 3)
-        self.assertEqual(len(logs.output), 3)
-
-    def test_line_context_missing_reply_hints_and_retry_limits(self):
+    def test_line_context_missing_reply_hints_and_no_replay(self):
         for tool in ("line_check", "analyze_width_spacing"):
-            for status, calls, hint in ((8008, 1, "目标 Step 编辑页"), (10004, 4, "直接运行 Runner EXE")):
-                with self.subTest(tool=tool, status=status), patch.object(rpc_bridge.time, "sleep") as sleep:
+            for status, hint in ((8008, "目标 Step 编辑页"), (10004, "直接运行 Runner EXE")):
+                with self.subTest(tool=tool, status=status):
                     self.gateway.run_script.reset_mock()
                     self.gateway.run_script.return_value = (status, f"{status}\r\nGateway details")
                     with self.assertRaises(RpcError) as caught:
@@ -340,22 +353,23 @@ class _RpcTransportCases:
                     message = str(caught.exception)
                     self.assertEqual(message.count(str(status)), 1)
                     self.assertIn(hint, message)
-                    self.assertTrue(message.endswith("\nGateway details"))
+                    self.assertNotIn("Gateway details", message)
                     if status == 8008:
                         self.assertIn("重试 / 刷新", message)
                         self.assertNotIn("忙", message)
-                    self.assertEqual(self.gateway.run_script.call_count, calls)
-                    self.assertEqual(sleep.call_count, calls - 1)
+                    self.gateway.run_script.assert_called_once()
                     self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
     def test_line_context_final_response_takes_priority_over_gateway_hint(self):
-        def exchange(script, params, timeout):
+        result = MakeDwgContext("job", "edit")
+
+        def exchange(script, params, timeout, **options):
             _, response = rpc_paths(params)
-            response.write_text(encode_response(True, "active"), encoding="utf-8")
+            response.write_text(encode_response(True, result), encoding="utf-8")
             return 8008, "8008"
 
         self.gateway.run_script.side_effect = exchange
-        self.assertEqual(self.bridge.call("line_check", "load_context"), "active")
+        self.assertEqual(self.bridge.call("line_check", "load_context"), result)
         self.gateway.run_script.assert_called_once()
 
     def test_missing_editor_hint_excludes_writes_and_other_tools(self):
@@ -363,75 +377,41 @@ class _RpcTransportCases:
         for tool, action in (("line_check", "run"), ("drill_resize", "load_context"), ("makedwg", "load_context")):
             with self.subTest(tool=tool, action=action):
                 with self.assertRaises(RpcError) as caught:
-                    self.bridge.call(tool, action)
+                    self.invoke_action(tool, action)
                 self.assertNotIn("重试 / 刷新", str(caught.exception))
                 self.assertIn("不要重复执行", str(caught.exception))
 
-    def test_10004_drill_board_query_is_read_only_and_bounded(self):
+    def test_10004_never_replays_scoped_queries_or_writes(self):
         self.gateway.run_script.return_value = (10004, "busy")
-        with patch.object(rpc_bridge.time, "sleep") as sleep, self.assertRaises(RpcError) as exc:
-            self.bridge.call("output_drl", "empty_drill_layers")
-        self.assertEqual(exc.exception.code, "gateway_busy")
-        self.assertIn("10004", str(exc.exception))
-        self.assertNotIn("不要重复执行", str(exc.exception))
-        self.assertEqual(self.gateway.run_script.call_count, 4)
-        self.assertEqual(sleep.call_count, 3)
-        self.assertEqual(list(self.rpc_dir.iterdir()), [])
+        for tool, spec in rpc_bridge.TOOL_SPECS.items():
+            for action in spec.actions:
+                with self.subTest(tool=tool, action=action):
+                    self.gateway.run_script.reset_mock()
+                    with self.assertRaises(RpcError) as exc:
+                        self.invoke_action(tool, action)
+                    self.assertEqual(exc.exception.code, "gateway_busy")
+                    self.assertIn("10004", str(exc.exception))
+                    self.assertIn("不要重复执行", str(exc.exception))
+                    self.gateway.run_script.assert_called_once()
+                    self.assertEqual(list(self.rpc_dir.iterdir()), [])
 
-    def test_10004_never_replays_unconfirmed_actions(self):
-        self.gateway.run_script.return_value = (10004, "busy")
-        actions = [(tool, action) for tool, spec in rpc_bridge.TOOL_SPECS.items()
-                   for action in spec.actions if action not in ("load_context", "load_tools")
-                   and (tool, action) != ("output_drl", "empty_drill_layers")]
-        for tool, action in actions:
-            with self.subTest(tool=tool, action=action), patch.object(rpc_bridge.time, "sleep") as sleep:
-                self.gateway.run_script.reset_mock()
-                with self.assertRaises(RpcError) as exc:
-                    self.bridge.call(tool, action)
-                self.assertEqual(exc.exception.code, "gateway_busy")
-                self.assertIn("不要重复执行", str(exc.exception))
-                self.gateway.run_script.assert_called_once()
-                sleep.assert_not_called()
-
-    def test_10004_stops_query_retry_when_reply_arrives_during_sleep(self):
-        self.gateway.run_script.return_value = (10004, "busy")
+    def test_10004_only_accepts_final_response_and_never_replays(self):
         for pending in (False, True):
-            def publish(_delay):
-                _, response = rpc_paths(self.gateway.run_script.call_args.kwargs["params"])
+            def exchange(script, params, timeout, **options):
+                _, response = rpc_paths(params)
                 path = response.with_suffix(".json.tmp") if pending else response
-                path.write_text(encode_response(True, "first"), encoding="utf-8")
+                path.write_text(encode_response(True, "done"), encoding="utf-8")
+                self.assertFalse(options["can_dispatch"]())
+                return 10004, "late status"
 
-            with self.subTest(pending=pending), patch.object(rpc_bridge.time, "sleep", side_effect=publish):
+            with self.subTest(pending=pending):
                 self.gateway.run_script.reset_mock()
+                self.gateway.run_script.side_effect = exchange
                 if pending:
-                    self.assert_rpc_error("gateway_busy", "10004", tool="char_edit")
+                    with self.assertRaisesRegex(RpcError, "不要重复执行") as exc:
+                        self.invoke_action("output_drl", "run")
+                    self.assertEqual(exc.exception.code, "gateway_busy")
                 else:
-                    self.assertEqual(self.bridge.call("char_edit", "load_context"), "first")
+                    self.assertEqual(self.invoke_action("output_drl", "run"), "done")
                 self.gateway.run_script.assert_called_once()
-
-    def test_10004_never_retries_when_response_or_tmp_exists(self):
-        def with_response(script, params, timeout):
-            _, response = rpc_paths(params)
-            response.write_text(encode_response(True, "done"), encoding="utf-8")
-            return 10004, "late status"
-
-        self.gateway.run_script.side_effect = with_response
-        with patch.object(rpc_bridge.time, "sleep") as sleep:
-            self.assertEqual(self.bridge.call("output_drl", "run"), "done")
-        self.gateway.run_script.assert_called_once()
-        sleep.assert_not_called()
-
-        def with_tmp(script, params, timeout):
-            _, response = rpc_paths(params)
-            response.with_suffix(".json.tmp").write_text("partial", encoding="utf-8")
-            return 10004, "in progress"
-
-        self.gateway.run_script.reset_mock()
-        self.gateway.run_script.side_effect = with_tmp
-        with patch.object(rpc_bridge.time, "sleep") as sleep:
-            with self.assertRaises(RpcError) as exc:
-                self.bridge.call("output_drl", "run")
-        self.assertEqual(exc.exception.code, "gateway_busy")
-        self.assertIn("不要重复执行", str(exc.exception))
-        self.gateway.run_script.assert_called_once()
-        sleep.assert_not_called()
+                self.assertEqual(list(self.rpc_dir.iterdir()), [])

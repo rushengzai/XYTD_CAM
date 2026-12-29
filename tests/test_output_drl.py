@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from decimal import Decimal
@@ -18,6 +17,7 @@ from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationErro
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
 from xytd_cam.ui.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drl_export_fake import _DRL, FakeGenesis, _FEATURES, _OLD_DRL, _TABLE
@@ -43,7 +43,7 @@ else:
 
 class OutputDrlCase(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
         self.step_naming_env = isolate_step_naming(self, self.target.parent)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -36,6 +35,7 @@ from xytd_cam.ui.output_tgz_window import OutputTgzWindow
 from xytd_cam.ui.tokens import SPACING
 from xytd_cam.ui.window_effects import CollapsibleReveal
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TARGET_UI_FILES = (
@@ -63,7 +63,7 @@ class UiUxBatch3OutputsTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._windows = []
-        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._tmp = temp_dir()
         self.addCleanup(self._tmp.cleanup)
         env = patch.dict(
             os.environ,

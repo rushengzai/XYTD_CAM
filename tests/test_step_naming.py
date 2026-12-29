@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +13,7 @@ from xytd_cam.core.step_naming import (
     normalize_preset_name, parse_alias_text, primary_step_name, resolve_step_by_role,
     save_step_naming_config,
 )
+from tests.temp_paths import temp_dir
 
 
 class StepNamingConfigTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class StepNamingConfigTests(unittest.TestCase):
 
 class StepNamingPreferenceTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(dir=".")
+        directory = temp_dir()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         self.prefs = self.root / "prefs" / "dock_prefs.json"

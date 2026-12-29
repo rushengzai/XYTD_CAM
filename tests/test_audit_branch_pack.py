@@ -4,16 +4,15 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
 from scripts import audit_branch_pack as audit
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,9 +33,9 @@ def write(root, files):
 
 class BranchAuditTests(unittest.TestCase):
     def setUp(self):
-        self.work = ROOT / ("tmp" + uuid4().hex[:12])
-        self.work.mkdir()
-        self.addCleanup(shutil.rmtree, self.work)
+        folder = temp_dir()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
         self.base = self.work / "base"
         self.source = self.work / "source"
         self.temp = self.work / "temp"
@@ -189,6 +188,15 @@ class BranchAuditTests(unittest.TestCase):
         result = self.run_audit("--out-md", str(archive), source=archive, expected=1)
         self.assertFalse(result["ok"])
         self.assertEqual(archive.read_bytes(), before)
+
+    def test_line_limit_blocks_only_above_650(self):
+        write(self.source, {"scripts/soft.py": "#\n" * 650, "scripts/hard.py": "#\n" * 651})
+        result = self.run_audit(expected=1)
+        self.assertFalse(result["ok"])
+        self.assertEqual([(item["path"], item["line"]) for item in result["blockers"]],
+                         [("scripts/hard.py", 651)])
+        self.assertEqual([(item["path"], item["line"]) for item in result["warnings"]],
+                         [("scripts/soft.py", 501)])
 
     def test_warnings_only_and_boundary_of_500_lines(self):
         files = {CORE: "pass\n", MODULE: "pass\n", "scripts/limit.py": "#\n" * 500,

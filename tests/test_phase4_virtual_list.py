@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -35,6 +34,7 @@ from xytd_cam.ui.output_gerber_window import OutputGerberWindow
 from xytd_cam.ui.theme_palette import PRESET_TITANIUM, THEME_DARK, THEME_LIGHT, ThemeSpec
 from xytd_cam.ui.tokens import get_active_theme_spec
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 def _make_layers(count: int, *, layer_type: str = "signal", prefix: str = "lyr") -> tuple[LayerMeta, ...]:
@@ -52,7 +52,7 @@ class Phase4VirtualListTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._widgets: list[QWidget] = []
-        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._tmp = temp_dir()
         self.addCleanup(self._tmp.cleanup)
         env = patch.dict(
             os.environ,
@@ -64,7 +64,11 @@ class Phase4VirtualListTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self._orig_spec = get_active_theme_spec()
-        self.addCleanup(get_theme_manager().apply_theme_spec, self._orig_spec, persist=False)
+        self.addCleanup(self._restore_theme)
+
+    def _restore_theme(self):
+        if get_active_theme_spec() != self._orig_spec:
+            get_theme_manager().apply_theme_spec(self._orig_spec, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._widgets):

@@ -3,7 +3,6 @@
 import json
 import logging
 import os
-import tempfile
 import time
 import unittest
 from contextlib import ExitStack
@@ -15,11 +14,13 @@ from xytd_cam import app_dock, app_runner
 from xytd_cam.core import diagnostics as diag
 from xytd_cam.core.diagnostic_trace import observe_task
 from xytd_cam.core.genesis_client import GenesisClient
+from xytd_cam.core.genesis_context import ResolvedContext
+from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.logging_utils import setup_logging
-from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
+from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import encode_response
 from xytd_cam.ui.base_dialog import BaseToolDialog, build_error_dialog
-from xytd_cam.ui.contracts import MakeDwgRequest, MakeDwgResult, SmtBom
+from xytd_cam.ui.contracts import MakeDwgContext, MakeDwgRequest, MakeDwgResult, SmtBom
 from xytd_cam.ui.diagnostic_actions import new_task
 from xytd_cam.ui.diagnostic_center import DiagnosticCenter
 from xytd_cam.ui.dock_window import DockWindow
@@ -27,6 +28,7 @@ from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.preview import _PreviewDockService
 from xytd_cam.ui.tokens import THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class DiagnosticTests(unittest.TestCase):
@@ -37,7 +39,7 @@ class DiagnosticTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="."))).resolve()
+        self.root = Path(stack.enter_context(temp_dir())).resolve()
         stack.enter_context(patch.dict(os.environ, {"XYTD_LOG_DIR": str(self.root), "USERNAME": "private_user",
                                                    "XYTD_DEV_SRC": "", "XYTD_THEME_PREFS_PATH": str(self.root / "prefs")}))
         logger = logging.getLogger("xytd_cam")
@@ -48,6 +50,23 @@ class DiagnosticTests(unittest.TestCase):
         self.gateway.exe = Path("D:/private_install/misc/gateway.exe")
         self.bridge = GenesisRpcBridge(self.gateway, lambda: self.root / "runner.exe", self.root / "rpc")
 
+    def _drawing_service(self, request):
+        job, step = request.job, request.step
+        instance = GenesisInstance("1@HOST", 1, "get.exe", 42, 1)
+        live = ResolvedContext(instance, (job,), ((job, (step,)),), job, step, None, "single_step")
+        self.enterContext(patch("xytd_cam.core.job_scope.resolve_context", return_value=live))
+        service = create_rpc_service("makedwg", self.bridge)
+
+        def load(script, params, timeout, *, session_id, can_dispatch):
+            self.assertEqual(session_id, instance.session)
+            self.assertTrue(can_dispatch())
+            Path(params.split()[-1]).write_text(encode_response(True, MakeDwgContext(job, step)), encoding="utf-8")
+            return 0, ""
+
+        with patch.object(self.gateway, "run_script", side_effect=load):
+            service.load_context()
+        return service
+
     def test_runner_failure_links_only_matching_request_and_excludes_raw_data(self):
         transport = Mock()
         transport.recv_line.side_effect = ["17", "secret_reply"]
@@ -56,13 +75,21 @@ class DiagnosticTests(unittest.TestCase):
                                  bom=SmtBom((("secret_bom",),)))
 
         def broken(_request):
+            self.assertEqual(client._runner_job.context(), (request.job, request.step))
             client.com("get_units", layer="secret_command_arg")
             raise ValueError("private_job/pcs private_user 读取异常 C:/客户/secret_design.gbr")
 
-        def exchange(script, params, timeout):
+        service = self._drawing_service(request)
+
+        def exchange(script, params, timeout, *, session_id, can_dispatch):
+            self.assertEqual(session_id, "1@HOST")
+            self.assertTrue(can_dispatch())
             req, res = map(Path, params.split()[-2:])
             spec = app_runner.TOOL_SPECS["makedwg"]
             with patch.object(app_runner, "GenesisClient", return_value=client), \
+                    patch("xytd_cam.core.runner_job.runner_jobs", return_value=(request.job,)), \
+                    patch.object(client, "list_steps", return_value=(request.step,)), \
+                    patch.object(client, "open_step"), \
                     patch(f"{spec.module}.{spec.class_name}") as factory:
                 factory.return_value.run.side_effect = broken
                 self.assertEqual(app_runner._run_rpc(req, res), 0)
@@ -73,7 +100,7 @@ class DiagnosticTests(unittest.TestCase):
         task = new_task()
         with observe_task(task):
             try:
-                self.bridge.call("makedwg", "run", (request,))
+                service.run(request)
             except RpcError as exc:
                 report = diag.record(task, "生成失败", str(exc), exc)
             else:
@@ -219,8 +246,11 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_negative_receipt_and_unconfirmed_write_have_distinct_reports(self):
         request = MakeDwgRequest("board_498", "pcs", ("gko",))
+        service = self._drawing_service(request)
 
-        def exchange(script, params, timeout):
+        def exchange(script, params, timeout, *, session_id, can_dispatch):
+            self.assertEqual(session_id, "1@HOST")
+            self.assertTrue(can_dispatch())
             _, res = map(Path, params.split()[-2:])
             result = MakeDwgResult(False, message="生成中断", created_layers=("dwg",))
             res.write_text(encode_response(True, result), encoding="utf-8")
@@ -230,7 +260,7 @@ class DiagnosticTests(unittest.TestCase):
         for _ in range(2):
             task = new_task()
             with observe_task(task):
-                result = self.bridge.call("makedwg", "run", (request,))
+                result = service.run(request)
             report = diag.record(task, "生成失败", result.message)
         self.assertEqual(report["repeats"], 2)
         self.assertEqual(report["calls"][0]["outcome"]["created_layers_count"], 1)
@@ -238,7 +268,7 @@ class DiagnosticTests(unittest.TestCase):
         self.gateway.run_script.return_value = 17, "unrelated"
         task = new_task()
         with observe_task(task), self.assertRaises(RpcError) as error:
-            self.bridge.call("makedwg", "run", (request,))
+            service.run(request)
         report = diag.record(task, "生成失败", str(error.exception), error.exception)
         self.assertEqual(report["category"], "严重故障")
         self.assertEqual(report["calls"][0]["gateway"], 17)

@@ -1,7 +1,6 @@
 """Drawing export cases."""
 
 import os
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -12,11 +11,12 @@ from xytd_cam.core.makedwg_frame import (
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest
+from tests.temp_paths import temp_dir
 
 
 class _DrawingExportCases:
     def test_export_dwg_uses_recorded_commands_and_archives_to_dwg(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             root = Path(scratch).absolute()
             target = root / "中文料号" / "2S43556A0"
             self.cam.special_layers.add("edit-dwg")
@@ -55,7 +55,7 @@ class _DrawingExportCases:
             ))
 
     def test_export_dwg_direct_uses_only_changed_file_and_canonical_name(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             target = Path(scratch).absolute()
             self.cam.special_layers.add("drawing")
             self.cam.export_names = ("generated.dxf",)

@@ -268,6 +268,39 @@ def operation_findings(report, reason, drl, missing, extra, source_lines, diamet
     report.counts["error"] += max(0, len(missing) + len(extra) - remaining)
 
 
+def wrong_tails(drl, tails, *, ordered: bool) -> Counter:
+    """普通机台沿用每段末孔判据，独立机台逐刀核对整段连续尾孔。"""
+    if not ordered:
+        ends = Counter((s.tool.number, s.operations[-1].start, s.operations[-1].end) for s in drl.sections)
+        return tails - ends
+
+    # Counter 首次插入顺序即展平源序。重复标记的位置已无法重建次序，必须拒绝。
+    groups = {}
+    positions = Counter()
+    for key, count in tails.items():
+        tool, start, _ = key
+        groups.setdefault(tool, []).append(key)
+        positions[start] += count
+    sections = {}
+    hits = Counter()
+    for section in drl.sections:
+        sections.setdefault(section.tool.number, []).append(section.operations)
+        for op in section.operations:
+            if op.end is None and op.start in positions:
+                hits[op.start] += 1
+
+    wrong = Counter()
+    for tool, keys in groups.items():
+        parts = sections.get(tool, ())
+        ops = parts[0] if len(parts) == 1 else ()
+        for offset, key in enumerate(keys, -len(keys)):
+            _, start, end = key
+            if (tails[key] != 1 or end is not None or positions[start] != 1 or hits[start] != 1
+                    or len(ops) < -offset or ops[offset].start != start or ops[offset].end is not None):
+                wrong[key] = max(tails[key], 1)
+    return wrong
+
+
 def tail_findings(report, reason, drl, missing, tail_lines, diameters):
     last = {section.tool.number: section.operations[-1] for section in drl.sections}
     for key, count in missing.items():

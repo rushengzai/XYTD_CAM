@@ -74,7 +74,7 @@ class DrillConfirmationTests(drl.OutputDrlCase):
             self.calls.append(action)
             route = kwargs.pop("_job_scope")
             if action == "load_context":
-                self.assertEqual(route, (session, "JobX", "edit", "2", "editor"))
+                self.assertEqual(route, (session, "JobX", "edit", "2", "readonly_entity"))
                 self.assertEqual((args, kwargs), ((), {}))
                 self.source = self.second
                 result = self.result

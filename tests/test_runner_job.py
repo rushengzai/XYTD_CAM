@@ -11,6 +11,7 @@ from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationErro
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.core.runner_job import AutoPageUncertain, bind_runner_job, check_request_job
 from xytd_cam.ui.contracts import GoldAreaRequest, LineCheckLocateRequest, LineCheckPlace
+from tests.temp_paths import temp_dir
 
 
 _MULTI = ("1@host", "job-b", "pnl", None, "editor")
@@ -22,7 +23,7 @@ _PAGE = ("job={}\nstep={}\nlayers=\nx1=0\ny1=0\nx2=10\ny2=20\n"
 
 class RunnerJobTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(dir=".")
+        directory = temp_dir()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         self.enterContext(patch.dict(os.environ, GENESIS_DIR=str(self.root), JOB="job-a", STEP="orig"))
@@ -204,11 +205,56 @@ class RunnerJobTests(unittest.TestCase):
         logged.assert_called_once()
         self.assertEqual(self.commands, ["list_open_jobs", "info", "VOF", "set_group", "VON"])
 
+    def test_netlist_recalc_leaves_virtual_group_and_open_step_restores_pnl(self):
+        self.group = "1"
+        bind_runner_job(self.client, (*_MULTI[:3], self.group, "editor"), "load_context", (), {})
+        self.assertEqual(self.client._runner_job.group, "1")
+
+        def respond(line):
+            if "netlist_recalc," in line:
+                self.page = None  # E105 已切到虚拟网络组 718001。
+                self.transport.recv_line.side_effect = ["0", ""]
+                return
+            if "display_get_conf," in line and self.page is None:
+                self.page = "job-b", "orig"
+            self.send(line)
+
+        self.transport.send_line.side_effect = respond
+        self.client.checked_com("netlist_recalc", step="orig")
+        self.assertIsNone(self.page)
+        self.commands.clear()
+        self.client.open_step("job-b", "pnl")
+        self.assertEqual(self.commands, ["VOF", "set_group", "display_get_conf", "VON"])
+        self.assertEqual(self.page, ("job-b", "pnl"))
+        self.assertEqual(self.client._runner_job.group, "1")
+
+    def test_closed_group_reopens_target_and_remembers_replacement(self):
+        self.group = "1"
+        bind_runner_job(self.client, (*_MULTI[:3], self.group, "editor"), "load_context", (), {})
+        self.commands.clear()
+        self.set_status = "19"
+
+        def respond(line):
+            if "open_entity," in line:
+                self.assertIsNone(self.client._runner_job.group)
+                self.assertFalse(self.client._runner_job.grouped)
+                self.group, self.set_status = "7", "0"
+            self.send(line)
+
+        self.transport.send_line.side_effect = respond
+        self.client.open_step("job-b", "pnl")
+        self.assertEqual(self.commands, ["VOF", "set_group", "VON", "open_entity", "set_group", "display_get_conf"])
+        self.assertEqual(self.client._runner_job.group, "7")
+        self.assertEqual(self.page, ("job-b", "pnl"))
+        self.commands.clear()
+        self.client.open_step("job-b", "pnl")
+        self.assertEqual(self.commands, ["VOF", "set_group", "display_get_conf", "VON"])
+
     def test_automatic_group_does_not_override_manual_same_job_step_switch(self):
         self.group = "3"
         bind_runner_job(self.client, _AUTO, "load_context", (), {})
         self.client.open_step("job-b", "pnl")
-        self.assertEqual(self.commands[-1], "display_get_conf")
+        self.assertEqual(self.commands[-4:], ["VOF", "set_group", "display_get_conf", "VON"])
         self.assertNotIn("open_entity", self.commands)
         self.group = "4"
         self.client.open_step("job-b", "edit")

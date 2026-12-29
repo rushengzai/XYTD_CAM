@@ -17,6 +17,8 @@ from typing import Iterator
 from .drl_findings import DrillFinding, ReviewFindings
 from .drl_preflight import PROTOTYPE_MACHINE, _invalid_component
 from .drl_registration import DrillRepeat
+from .drl_machine import MACHINE
+from .drl_selection import DUAL_UNIT_MACHINES, check_xytd_scope
 
 _ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{12}")
 _LABEL = "复核编号 "
@@ -217,7 +219,7 @@ def _check_batch(batch: dict, rows: list[ReviewLayer]) -> None:
             or not all(isinstance(v, str) and v.strip() and not re.search(r"[,=\r\n\0]", v)
                        for v in (batch["job"], batch["step"], machine, *layers))
             or machine != machine.strip() or _invalid_component(machine) or machine.casefold() == PROTOTYPE_MACHINE
-            or (machine.casefold() == "lt_excellon" and machine != "lt_excellon")
+            or (machine.casefold() in DUAL_UNIT_MACHINES and machine not in DUAL_UNIT_MACHINES)
             or len({v.strip().casefold() for v in layers}) != len(layers)
             or len({row.name for row in rows}) != len(rows) or any(row.name not in layers for row in rows)
             or not isinstance(bounds, list) or len(bounds) != 4
@@ -226,6 +228,9 @@ def _check_batch(batch: dict, rows: list[ReviewLayer]) -> None:
             or type(batch.get("panel", False)) is not bool
             or not all(type(batch[k]) is bool for k in ("mirror", "complete", "dedup"))):
         raise ValueError("隔离件图层清单、机台或注册信息不符，无法确认本批加工内容。")
+    if machine == MACHINE:
+        check_xytd_scope(batch["job"], batch["step"], layers, batch["angle"], batch["mirror"],
+                         float(batch["sx"]), float(batch["sy"]))
 
 
 def read_review(identifier: str) -> tuple[Path, dict, list[ReviewLayer], str]:

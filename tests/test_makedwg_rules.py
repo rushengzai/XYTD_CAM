@@ -1,6 +1,5 @@
 import hashlib
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -16,11 +15,12 @@ from xytd_cam.core.makedwg_rules import (
 )
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import LayerMeta, MakeDwgRequest, MakeDwgExportRequest
+from tests.temp_paths import temp_dir
 
 
 class RuleCase(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         for p in (patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.root / "prefs.json"),

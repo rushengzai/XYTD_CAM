@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +11,7 @@ from xytd_cam.modules import drill_analysis as da
 from xytd_cam.modules.drill_analysis import CHECKLIST as DRILL_CHECKLIST
 from xytd_cam.modules.drill_resize import DrillResizeService
 from xytd_cam.ui.contracts import DrillResizeRequest, LayerMeta
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .fakes import ChecklistFake
@@ -284,7 +284,7 @@ class CheckedGenesis(FakeDrillGenesis):
 
 class CheckedCase(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=".")
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         probe = patch.object(da, "PROBE_DIR", Path(temp.name))
         probe.start()

@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +10,7 @@ from xytd_cam.ui.contracts import OutputDrlRequest
 from xytd_cam.ui.output_drl_window import OutputDrlWindow, format_drill_filename
 from xytd_cam.ui.preview_exports import _PreviewOutputDrlService
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 # 以现有注册文本为准，保留浮点输入在第五位舍入边界两侧的表现。
@@ -36,7 +36,7 @@ class DrillFilenamePreviewTests(unittest.TestCase):
                     self.assertEqual(formatter(" 2s42931a0-s ", " f01 ", x, y), "2S42931A0-S F01" + suffix)
 
     def test_live_preview_and_offline_service_match_registration(self):
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir="."))).resolve()
+        folder = Path(self.enterContext(temp_dir())).resolve()
         self.enterContext(patch.dict(os.environ, XYTD_THEME_PREFS_PATH=str(folder / "prefs.json"),
                                      XYTD_EXPORT_STATE_PATH=str(folder / "export.json")))
         app = ensure_qt_app()

@@ -2,11 +2,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 import venv
 
 from scripts import lint
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,10 +17,33 @@ class LintTests(unittest.TestCase):
         for file in ("a.py", "b.MJS", "c.cmd", ".githooks/pre-commit"):
             self.assertTrue(lint.is_code(file))
             self.assertEqual([], list(lint.check(file, b"#\r\n\r\n" * 250)))
-            errors = list(lint.check(file, b"\n" * 500 + b"#"))
-            self.assertIn(":501: L500", errors[0])
+            errors = list(lint.check(file, b"\n" * 650 + b"#"))
+            self.assertIn(":651: L650", errors[0])
             self.assertIn("W292", errors[1])
         self.assertFalse(lint.is_code("manual.md"))
+
+    def test_soft_limit_does_not_block(self):
+        for lines in (500, 501, 650, 651):
+            with self.subTest(lines=lines):
+                warnings = []
+                data = b"#\n" * lines
+                errors = list(lint.check("a.py", data, warnings=warnings))
+                self.assertEqual(errors, list(lint.check("a.py", data)))
+                self.assertEqual(len(errors), int(lines > 650))
+                self.assertEqual(len(warnings), int(500 < lines <= 650))
+                if warnings:
+                    self.assertIn(":501: W500", warnings[0])
+
+    def test_long_functions_and_async_methods_only_warn(self):
+        for lines in (90, 91):
+            data = (b"def f():\n" + b"    pass\n" * (lines - 1) +
+                    b"class A:\n    async def g(self):\n" + b"        pass\n" * (lines - 1))
+            warnings = []
+            self.assertEqual([], list(lint.check("a.py", data, warnings=warnings)))
+            self.assertEqual(len(warnings), 2 if lines > 90 else 0)
+            if warnings:
+                self.assertIn(":1: W901", warnings[0])
+                self.assertIn(":93: W901", warnings[1])
 
     def test_syntax_and_shared_rules(self):
         for data, rule in [(b"return 0\n", "E999"), (b"x = 1 \n", "W291"),
@@ -33,9 +56,7 @@ class LintTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt" and shutil.which("git"), "Windows Git integration")
 class LintIntegrationTests(unittest.TestCase):
     def setUp(self):
-        folder = ROOT / "build"
-        folder.mkdir(exist_ok=True)
-        temp = tempfile.TemporaryDirectory(dir=folder)
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.env = os.environ.copy()
@@ -55,36 +76,46 @@ class LintIntegrationTests(unittest.TestCase):
 
     def test_pre_commit_reads_index_not_worktree(self):
         file = self.root / "a b.py"
-        file.write_bytes(b"#\n" * 501)
+        file.write_bytes(b"#\n" * 651)
         self.git("add", "--", file.name)
         file.write_bytes(b"x = 1\n")
         result = self.git("hook", "run", "pre-commit", check=False)
         self.assertNotEqual(0, result.returncode)
-        self.assertIn(b"a b.py:501: L500", result.stderr)
+        self.assertIn(b"a b.py:651: L650", result.stderr)
         self.git("add", "--", file.name)
-        file.write_bytes(b"#\n" * 501)
+        file.write_bytes(b"#\n" * 651)
         self.git("hook", "run", "pre-commit")
         self.assertEqual(b"x = 1\n", self.git("show", ":" + file.name).stdout.replace(b"\r\n", b"\n"))
 
+    def test_pre_commit_reports_soft_warnings_without_blocking(self):
+        file = self.root / "probe.py"
+        file.write_bytes(b"def f():\n" + b"    pass\n" * 90 + b"#\n" * 410)
+        self.git("add", file.name)
+        result = self.git("hook", "run", "pre-commit")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"probe.py:501: W500", result.stderr)
+        self.assertIn(b"probe.py:1: W901", result.stderr)
+
     def test_rename_and_delete(self):
-        (self.root / "old.txt").write_bytes(b"#\n" * 501)
+        (self.root / "old.txt").write_bytes(b"#\n" * 651)
         self.git("add", "old.txt")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                 "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+        tree = self.git("write-tree").stdout.decode().strip()
+        baseline = self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit-tree", tree, "-m", "fixture").stdout.decode().strip()
+        self.git("update-ref", "HEAD", baseline)
         self.git("mv", "old.txt", "new.py")
-        self.assertIn(b"L500", self.git("hook", "run", "pre-commit", check=False).stderr)
+        self.assertIn(b"L650", self.git("hook", "run", "pre-commit", check=False).stderr)
         self.git("rm", "--cached", "new.py")
         self.git("hook", "run", "pre-commit")
 
-    def test_commit_rejects_invalid_code_until_fixed(self):
+    def test_pre_commit_rejects_invalid_code_until_fixed(self):
         file = self.root / "probe.py"
-        commit = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                  "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+        hook = ("hook", "run", "pre-commit")
         file.write_bytes(b"x = 1 \n")
         self.git("add", file.name)
-        result = self.git(*commit, check=False)
+        result = self.git(*hook, check=False)
         self.assertNotEqual(0, result.returncode)
         self.assertIn(b"probe.py:1: W291", result.stderr)
         file.write_bytes(b"x = 1\n")
         self.git("add", file.name)
-        self.git(*commit)
+        self.git(*hook)

@@ -5,7 +5,6 @@ import io
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -14,6 +13,7 @@ from unittest.mock import patch
 from scripts import build_installer
 from scripts.release_imports import RUNNER_UI, registered_services
 from xytd_cam import app_runner
+from tests.temp_paths import temp_dir
 
 
 class RunnerGeometryTests(unittest.TestCase):
@@ -100,10 +100,14 @@ class InstallerGeometryTests(unittest.TestCase):
                     build_installer._smoke_runner(Path("XYTD_Runner.exe"), "--check-geometry")
 
     def test_suite_probes_frozen_runner_before_packaging_and_rejects_invalid_output(self):
-        with tempfile.TemporaryDirectory(dir=".") as temp:
+        with temp_dir() as temp:
             root = Path(temp).resolve()
             suite = root / "dist/XYTD_CAM_Suite"
             runner = suite / "XYTD_Runner.exe"
+            bundled = suite / "_internal/xytd_cam/core"
+            bundled.mkdir(parents=True)
+            for name in build_installer.DRL_SCRIPTS:
+                (bundled / name).write_bytes((build_installer.ROOT / "src/xytd_cam/core" / name).read_bytes())
             with (
                 patch.multiple(
                     build_installer, BUILD=root / "build", DIST=root / "dist", SUITE=suite,

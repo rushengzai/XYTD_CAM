@@ -5,8 +5,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
+
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +34,7 @@ class PreCommitTests(unittest.TestCase):
         ).strip()
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(dir=ROOT)
+        folder = temp_dir()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 

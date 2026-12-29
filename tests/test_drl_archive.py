@@ -4,13 +4,13 @@ import io
 import os
 import stat
 import tarfile
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from xytd_cam.core.drl_archive import DrillArchive
+from tests.temp_paths import temp_dir
 
 
 STEP = "steps/part_rot45"
@@ -25,7 +25,7 @@ FILES = (
 
 class DrillArchiveTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).absolute()
 

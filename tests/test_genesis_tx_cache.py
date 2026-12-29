@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from collections import deque
 from dataclasses import replace
@@ -14,6 +13,7 @@ from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationErro
 from xytd_cam.core.step_naming import StepNamingConfig
 from xytd_cam.modules.origin_operations import OriginOperationsService
 from xytd_cam.ui.contracts import LayerMeta, OriginRequest
+from tests.temp_paths import temp_dir
 
 
 class _TxCacheTransport:
@@ -164,7 +164,7 @@ class _DeletionTransport(_TxCacheTransport):
 
 class GenesisTxCacheTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(dir=".")
+        self._tmp = temp_dir()
         self.addCleanup(self._tmp.cleanup)
         env = patch.dict(os.environ, {"GENESIS_DIR": self._tmp.name})
         env.start()

@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import stat
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from unittest.mock import patch
 from scripts.drl_hook_check import Report
 from scripts.drl_prototype import sample_drl
 from scripts.drl_run_check import check_runs
+from tests.temp_paths import temp_dir
 
 
 _COMMON = "set ncMACHINE=(fixture)\nset ncLAYER=(drill_)\nset ncSET=(nc1)\n"
@@ -90,7 +90,7 @@ def _numbered(folder, meta, count=3):
 
 class RunCheckTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.a, self.b = Path(temp.name) / "a", Path(temp.name) / "b"
         self.meta = _make_run(self.a)
@@ -170,7 +170,7 @@ class RunCheckTests(unittest.TestCase):
             report = check_runs(self.a, reports=True)
             self.assertEqual(report.issues, [])
             self.assertEqual(sum("1 个文字对象展开为 2 个圆孔" in s for s in report.details), 5)
-            with tempfile.TemporaryDirectory(dir=self.a.parent) as tmp:
+            with temp_dir(dir=self.a.parent) as tmp:
                 prior = shutil.copytree(self.a, Path(tmp) / "prior")
                 for change, reason in (({}, "另一轮"), (dict(run_id="before", revision="other"), "同版"),
                                        (dict(run_id="before"), "仅用于 381")):

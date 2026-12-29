@@ -68,6 +68,15 @@ def _cached_vector_pixmap(
         painter.drawPath(head)
         painter.setBrush(Qt.NoBrush)
         painter.drawLine(QPointF(8.0, 9.2), QPointF(8.0, 13.5))
+    elif name == "lock":
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(QRectF(3.0, 6.7, 10.0, 7.2), 1.5, 1.5)
+        shackle = QPainterPath(QPointF(5.0, 6.7))
+        shackle.lineTo(5.0, 5.0)
+        shackle.arcTo(QRectF(5.0, 2.0, 6.0, 6.0), 180, -180)
+        shackle.lineTo(11.0, 6.7)
+        painter.drawPath(shackle)
+        painter.drawLine(QPointF(8.0, 9.6), QPointF(8.0, 11.0))
     elif name == "swap":
         # 左右停靠切换双箭头
         painter.drawLine(QPointF(3.0, 5.5), QPointF(12.5, 5.5))

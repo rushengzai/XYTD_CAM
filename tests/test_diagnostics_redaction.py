@@ -2,7 +2,6 @@
 
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -10,6 +9,7 @@ from zipfile import ZipFile
 
 from xytd_cam.core import diagnostics
 from xytd_cam.core.diagnostic_snapshot import format_command_brief
+from tests.temp_paths import temp_dir
 
 
 class RegistrationBriefTests(unittest.TestCase):
@@ -84,7 +84,7 @@ class DiagnosticRedactionTests(unittest.TestCase):
         )
         report.update(overrides)
         original = json.dumps(report)
-        with tempfile.TemporaryDirectory(dir=".") as root:
+        with temp_dir() as root:
             path = Path(root) / "synthetic.zip"
             diagnostics.export_report(report, path)
             with ZipFile(path) as archive:
@@ -159,7 +159,7 @@ class DiagnosticRedactionTests(unittest.TestCase):
             genesis_log={"lines": [raw], "error_highlights": [raw]},
         )
         original = json.dumps(report)
-        with tempfile.TemporaryDirectory(dir=".") as directory:
+        with temp_dir() as directory:
             path = Path(directory) / "demo.zip"
             diagnostics.export_report(report, path)
             with ZipFile(path) as archive:

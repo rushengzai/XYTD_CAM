@@ -10,6 +10,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Dict, Optional, Sequence, Tuple
 
 from xytd_cam.core.export_sorter import resolve_version_root, sorted_drl_path
+from xytd_cam.core.drl_machine import MACHINE
 from xytd_cam.core.gateway_client import GENESIS_ROOTS, configured_genesis_dir
 
 PROTOTYPE_MACHINE = "xytd_excellon_proto"
@@ -80,11 +81,18 @@ def check_drl_dependencies(machine: str, *, deployment: Optional[Path] = None) -
         raise RuntimeError("专用机台部署清单不能用于其他机台。")
     if name.casefold() == _LT_MACHINE and name != _LT_MACHINE:
         raise RuntimeError(f"LT Hook 按机台名精确匹配，请使用 {_LT_MACHINE}。")
+    if name.casefold() == MACHINE and name != MACHINE:
+        raise RuntimeError(f"独立机台 Hook 按机台名精确匹配，请使用 {MACHINE}。")
 
     try:
         root = _genesis_root()
     except (OSError, RuntimeError) as exc:
         raise RuntimeError(f"钻带机台 {name} 预检失败：{exc}。") from exc
+    if name == MACHINE:
+        from xytd_cam.core.drl_machine_site import check_site
+
+        check_site(root)
+        return None
     required = [_NCD / "config/machines" / name]
     if name == _LT_MACHINE:
         required.extend(_LT_DEPENDENCIES)

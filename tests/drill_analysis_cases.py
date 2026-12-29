@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +12,7 @@ from xytd_cam.modules.drill_analysis import (
     format_mm, parse_spacing_snapshot, spacing_categories,
 )
 from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drill_fakes import FakeDrillGenesis, ROOT
@@ -22,7 +22,7 @@ else:
 
 class DrillAnalysisTests(unittest.TestCase):
     def _run_catalog(self, genesis, text):
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)):
+        with temp_dir() as tmp, patch.object(da, "PROBE_DIR", Path(tmp)):
             service = DrillAnalysisService(genesis)
             with patch.object(service, "_category_catalog", return_value=text):
                 result = service.run(DrillAnalysisRequest("JobX", "edit"))
@@ -226,7 +226,7 @@ class DrillAnalysisTests(unittest.TestCase):
                 genesis.layers.append(LayerMeta("f01+++", "board", "signal", "top"))
             return com(command, **params)
 
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(da, "PROBE_DIR", Path(tmp)), \
+        with temp_dir() as tmp, patch.object(da, "PROBE_DIR", Path(tmp)), \
                 patch.object(genesis, "com", insert_signal):
             result = DrillAnalysisService(genesis).run(DrillAnalysisRequest("JobX", "edit"))
         self.assertEqual(genesis.deleted, [])
@@ -286,7 +286,7 @@ class DrillAnalysisTests(unittest.TestCase):
             self.assertIsNone(parse_spacing_snapshot(bad_text, "via2via", "Via to Via", 1), bad_val)
 
     def test_run_ignores_npth2rout_percentage_and_cleans_probes_and_temp_layers(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             probe_dir = Path(tmp)
             genesis = FakeDrillGenesis()
             genesis.categories = {
@@ -313,7 +313,7 @@ class DrillAnalysisTests(unittest.TestCase):
             self.assertEqual(list(probe_dir.glob("xytd_brddrill_*")), [])
 
     def test_run_flags_incomplete_when_category_exceeds_limit(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             probe_dir = Path(tmp)
             genesis = FakeDrillGenesis()
             total = MAX_MEASUREMENTS_PER_CATEGORY + 5
@@ -330,7 +330,7 @@ class DrillAnalysisTests(unittest.TestCase):
             self.assertEqual(list(probe_dir.glob("xytd_brddrill_*")), [])
 
     def test_run_flags_incomplete_on_bad_snapshot_or_sel_failure_and_cleans_on_exception(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             probe_dir = Path(tmp)
             # 1) 快照含非法单位后缀 -> incomplete=True, ok=False
             genesis = FakeDrillGenesis()

@@ -330,7 +330,6 @@ def _split_words(value: str) -> List[str]:
 
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 _HEADER = re.compile(r"\*+COMMAND\s+(\d\d)([A-Za-z]{3})(\d{4})\.(\d{6})\.(\d{3})\s+GFX\s+(\d+)\s+(\d+)\s")
-_INITIAL = {"units", "display_layer", "work_layer", "affected_layer"}
 Page = tuple[str, str]
 
 
@@ -349,7 +348,7 @@ def _belongs(event, instance) -> bool:
 
 @dataclass(frozen=True)
 class GroupTimeline:
-    # 按最新活动优先排列。未确认组号的 open_entity 只供旧的页名接口使用。
+    # 按最新活动优先排列。active 也可指向尚未确认组号的新页。
     groups: tuple[tuple[str, Page], ...]
     active: Page | None
     closed: frozenset[Page]
@@ -362,25 +361,20 @@ def _key(page: Page) -> Page:
 @lru_cache(maxsize=2)
 def parse_group_timeline(text: str, instance=None) -> GroupTimeline:
     """只从开页后回执绑定组，绝不使用 open_entity 自身的来源组号。"""
+    # 字典按活动顺序插入，末项是最近操作的用户页。脚本页等用户交互后再加入。
     groups: dict[str, Page] = {}
-    mru: list[str] = []
+    script_groups: dict[str, Page] = {}
     closed: set[Page] = set()
-    pending = active = None
+    pending = active = script_pending = legacy_open = None
     in_script = resetting = False
 
-    def remove(group):
-        if group in groups:
-            mru.remove(group)
-            return groups.pop(group)
-        return None
+    def find(mapping, page):
+        return next((g for g, p in mapping.items() if _key(p) == _key(page)), None)
 
     def touch(group):
         nonlocal active
         if group in groups:
-            if group in mru:
-                mru.remove(group)
-            mru.insert(0, group)
-            active = groups[group]
+            active = groups[group] = groups.pop(group)
 
     for event in _COMMAND.finditer(text):
         if event.start() and text[event.start() - 1] not in "\r\n":
@@ -391,81 +385,95 @@ def parse_group_timeline(text: str, instance=None) -> GroupTimeline:
         if not parsed:
             continue
         name, source, params = parsed
-        group = str(source)
-        if name == "script_run":
-            in_script = True
-            pending = None
+        group = params.get("group", "") if name == "set_group" else str(source)
+        if name == "set_group" and not re.fullmatch(r"0|[1-9][0-9]*", group):
             continue
-        if in_script and name == "origin_on" and event[1].rstrip().endswith("(-1)"):
-            in_script, resetting = False, True
-            pending = None
+        if name == "script_run":
+            in_script, script_pending, legacy_open = True, None, None
+            continue
+        if name == "open_entity":
+            if params.get("type", "").casefold() != "step" or not params.get("job") or not params.get("name"):
+                continue
+            page = params["job"], params["name"]
+            if in_script:
+                script_pending = page
+                if instance is None and not groups:
+                    legacy_open = page
+            else:
+                resetting = False
+                closed.discard(_key(page))
+                script_groups.pop(find(script_groups, page), None)
+                touch(find(groups, page))
+                pending = active = page
+            continue
+        if in_script and name != "editor_page_close":
+            if name == "origin_on" and event[1].rstrip().endswith("(-1)"):
+                in_script, resetting, script_pending, legacy_open = False, True, None, None
+            elif name == "set_group" and script_pending:
+                script_groups.pop(find(script_groups, script_pending), None)
+                script_groups[group] = script_pending
+                script_pending = None
             continue
         if name == "editor_page_close":
-            gone = remove(group)
-            if gone:
-                closed.add(_key(gone))
-            if pending and not gone:
-                active = next((p for p in groups.values() if _key(p) == _key(pending)), None)
+            gone = groups.pop(group, None), script_groups.pop(group, None)
+            closed.update(_key(page) for page in gone if page)
+            if pending and _key(pending) in closed:
                 pending = None
-            elif gone and active and _key(gone) == _key(active):
+            if in_script:
+                if script_pending and (not any(gone) or _key(script_pending) in closed):
+                    script_pending = legacy_open = None
+                if legacy_open and _key(legacy_open) in closed:
+                    legacy_open = None
+            if not in_script and pending and not any(gone):
+                active = groups.get(find(groups, pending))
                 pending = None
-                active = groups[mru[0]] if mru else None
+            elif active and _key(active) in closed:
+                active = next(reversed(groups.values()), None)
             continue
         if name == "close_job":
             job = params.get("job", "").casefold()
-            for key, page in list(groups.items()):
-                if page[0].casefold() == job:
-                    closed.add(_key(remove(key)))
+            for mapping in (groups, script_groups):
+                for gid, page in list(mapping.items()):
+                    if page[0].casefold() == job:
+                        closed.add(_key(mapping.pop(gid)))
             if pending and pending[0].casefold() == job:
                 pending = None
             if active and active[0].casefold() == job:
-                active = groups[mru[0]] if mru else None
-            continue
-        if in_script:
-            # 无进程信息的旧入口可能只拿到缺失脚本尾部的残段；不将其作为组证据。
-            if instance is None and not groups and name == "open_entity" and params.get("type") == "step":
-                pending = params.get("job"), params.get("name")
+                active = next(reversed(groups.values()), None)
             continue
         if name == "display_get_conf" and source < 0:
             resetting = True
-            pending = None
-            continue
-        if resetting and name != "open_entity" and name in _NON_INTERACTIVE_COMMANDS:
-            continue
-        resetting = False
-        if name == "open_entity":
-            pending = None
-            if params.get("type", "").casefold() == "step" and params.get("job") and params.get("name"):
-                pending = active = params["job"], params["name"]
-                closed.discard(_key(pending))
-                existing = next((gid for gid, page in groups.items() if _key(page) == _key(pending)), None)
-                if existing is not None:
-                    touch(existing)
-                    active = pending
             continue
         if name == "set_group":
-            group = params.get("group", "")
-            if not re.fullmatch(r"0|[1-9][0-9]*", group):
-                pending = None
+            if resetting:
+                resetting = False
                 continue
-        elif source < 0 or not (name in _INITIAL or name.startswith(("zoom_", "pan_", "sel_"))):
-            if name not in _NON_INTERACTIVE_COMMANDS and not name.startswith("get_"):
-                pending = None
-                touch(group)
-            elif instance is not None:
-                pending = None
+        elif source < 0 or (name != "units" and (name in _NON_INTERACTIVE_COMMANDS or name.startswith("get_"))):
             continue
+        resetting = False
         if pending:
-            for key, page in list(groups.items()):
-                if _key(page) == _key(pending):
-                    remove(key)
-            groups[group] = pending
-            pending = None
+            if name not in ("set_group", "units") and group in groups and _key(groups[group]) != _key(pending):
+                touch(group)
+                continue
+            page, pending = pending, None
+            script_groups.pop(group, None)
+            script_groups.pop(find(script_groups, page), None)
         elif name == "units":
             continue
+        elif group not in groups and group in script_groups:
+            page = script_groups.pop(group)
+        else:
+            touch(group)
+            continue
+        groups.pop(find(groups, page), None)
+        closed.discard(_key(page))
+        groups[group] = page
         touch(group)
 
-    return GroupTimeline(tuple((g, groups[g]) for g in mru), active or pending, frozenset(closed))
+    # 旧页名接口可能只读到脚本残段，所有旧组已关时沿用最后的开页证据。
+    if legacy_open and not pending:
+        active = legacy_open
+    return GroupTimeline(tuple(reversed(groups.items())), active or pending, frozenset(closed))
 
 
 def parse_active_step_from_log(text: str) -> Optional[Tuple[str, str]]:

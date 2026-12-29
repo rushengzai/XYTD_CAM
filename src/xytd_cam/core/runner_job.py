@@ -67,6 +67,7 @@ class RunnerJob:
     mode: str
     grouped: bool = False
     lost: bool = False
+    group: str | None = None
 
     def require_job(self, job):
         _require_job(self.job, job)
@@ -104,10 +105,12 @@ class RunnerJob:
             status, _ = client.aux("set_group", group=group)
             if not isinstance(status, str) or not status.isascii() or not status.isdigit():
                 raise GenesisCommunicationError("核对编辑组时未取得有效状态。")
-            if status == "0":
-                self.grouped = True
+            self.group = None
+            self.grouped = status == "0"
+            if self.grouped:
                 try:
                     self.verify(client, self.step)
+                    self.group = group
                 except GenesisCommunicationError:
                     raise
                 except RuntimeError:

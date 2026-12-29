@@ -1,5 +1,4 @@
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -15,6 +14,7 @@ from xytd_cam.modules.makedwg import MakeDwgService, build_adaptive_layout_plan,
 from xytd_cam.ui.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, MakeDwgResult, TOOL_SPECS,
 )
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drawing_fake import bounds, FakeGenesis
@@ -49,7 +49,7 @@ class MakeDwgTests(
     def setUp(self):
         self.cam = FakeGenesis()
         self.service = MakeDwgService(self.cam, "JobX", "edit", 42)
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.scratch = Path(scratch.name).absolute()
         prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),

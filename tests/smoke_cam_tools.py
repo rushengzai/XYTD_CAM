@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import tempfile
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +23,7 @@ from xytd_cam.ui.preview import (
 )
 from xytd_cam.ui.stretch_edge_window import StretchEdgeWindow
 from xytd_cam.ui.tokens import module_version
+from tests.temp_paths import temp_dir
 
 
 class _SmokeCamTools:
@@ -229,7 +229,7 @@ class _SmokeCamTools:
         tool = self._track(BaseToolDialog("测试工具"))
         logger = logging.getLogger("xytd_cam")
         message = "未收到回执，进度 50%\n请核对输出文件。"
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
+        with temp_dir() as tmp, patch.dict(os.environ, {"XYTD_LOG_DIR": tmp}), \
                 patch.object(logger, "handlers", []), patch.object(logger, "level", logging.NOTSET), \
                 patch("xytd_cam.ui.base_dialog.open_in_explorer") as open_dir:
             setup_logging()

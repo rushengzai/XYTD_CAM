@@ -2,7 +2,6 @@
 
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -11,6 +10,7 @@ from pathlib import Path
 from scripts.check_drl_hooks import main
 from scripts.drl_prototype import sample_drl
 from test_drl_run_check import _make_run
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +37,7 @@ set ncTOOL_FINISH = ("" "")
 
 class HookCliTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=ROOT)
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.script = self.root / "hook.csh"

@@ -1,9 +1,9 @@
 """在不依赖 PYTHONPATH 的独立解释器中检查 DRL 诊断入口。"""
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,7 @@ SCALED = (
 
 class CheckDrlTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(dir=ROOT)
+        folder = temp_dir()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.expected = self.root / "基准 F01.DRL"

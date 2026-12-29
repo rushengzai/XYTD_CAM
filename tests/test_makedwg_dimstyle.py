@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +11,7 @@ from xytd_cam.core.frame_geometry import A4_FRAME_HEIGHT, A4_FRAME_WIDTH, comput
 from xytd_cam.core.makedwg_frame import DEFAULT_FRAME_CONFIG, inject_native_dxf_frame, inspect_makedwg_dxf
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.ui.contracts import MakeDwgExportRequest
+from tests.temp_paths import temp_dir
 
 
 class MakeDwgDimStyleTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class MakeDwgDimStyleTests(unittest.TestCase):
                 compute_dim_scale(bad)
 
     def test_inject_dimstyle_writes_ac1015_table_record_and_header_vars(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "dwg.dxf"
             path.write_bytes(genesis_dxf(seed="200"))
             placement = compute_frame_placement((-0.5, -45.8, 94.4, 9.6))
@@ -80,7 +80,7 @@ class MakeDwgDimStyleTests(unittest.TestCase):
             self.assertEqual(rec[278], "46")
 
     def test_unframed_dimstyle_does_not_add_frame_layers_or_text_style(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "unframed.dxf"
             path.write_bytes(genesis_dxf(seed="200"))
             inject_native_dxf_frame(path, job="JobX", config=None, placement=None, dim_scale=0.3316)
@@ -92,7 +92,7 @@ class MakeDwgDimStyleTests(unittest.TestCase):
             self.assertEqual(len(_table(pairs, "STYLE")) - 1, 1)
 
     def test_missing_dimstyle_table_and_invalid_dim_scale_fail_safely(self):
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             path = Path(scratch) / "bad.dxf"
             original = genesis_dxf().replace(b"\r\nDIMSTYLE\r\n", b"\r\nOTHER\r\n")
             path.write_bytes(original)
@@ -113,7 +113,7 @@ class MakeDwgDimStyleTests(unittest.TestCase):
         original = genesis_dxf(layers=layers)
         cam.export_data = {"edit-smt-silk.dxf": original}
         service = MakeDwgService(cam, "JobX", "edit", 42, frame_variant="smt")
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with temp_dir() as scratch:
             unframed = service.export_dwg(MakeDwgExportRequest(
                 "JobX", "edit", layers[0], scratch, auto_sort=False, add_frame=False,
                 frame_variant="smt", output_layers=layers,

@@ -1,7 +1,6 @@
 """工作台选单到 Runner 的回归。默认组始终滞留在另一工单。"""
 
 import subprocess
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +17,7 @@ from xytd_cam.core.rpc_codec import decode_request
 from xytd_cam.ui.contracts import (
     AlignFrameContext, LayerMeta, OutputDrlRequest, OutputDrlResult, OutputTgzRequest, OutputTgzResult,
 )
+from tests.temp_paths import temp_dir
 
 
 def records(*commands):
@@ -31,7 +31,7 @@ OTHER = records("open_entity,job=alpha,type=step,name=orig,iconic=no (-1)", "uni
 
 class MultiJobTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
+        self.root = Path(self.enterContext(temp_dir()))
         self.instance = GenesisInstance("1@LOCAL", 1, "get.exe", 42, 123)
         self.view = EditorWindows((100, 11, 17), frozenset({20, 21}), frozenset())
         self.jobs = ("alpha", "beta")
@@ -122,7 +122,7 @@ class MultiJobTests(unittest.TestCase):
     def test_automatic_uses_existing_group_and_verifies_again_before_export(self):
         service = self.automatic()
         self.assertEqual(service.load_context().job, "beta")
-        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "beta", "pnl", "3", "editor"))
+        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "beta", "pnl", "3", "readonly_entity"))
         self.assertTrue(service.run(self.request).ok)
         self.assertEqual(self.bound, ["3", "3"])
         self.assertFalse(self.opened)
@@ -135,14 +135,18 @@ class MultiJobTests(unittest.TestCase):
         self.assertEqual(self.opened, [("beta", "pnl")])
         self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
 
-    def test_stale_group_hint_reopens_and_verifies_the_selected_entity_once(self):
+    def test_stale_group_hint_only_reopens_and_verifies_on_execution(self):
         service = self.automatic()
         self.groups["3"] = ("alpha", "orig")
         self.assertEqual(service.load_context().job, "beta")
-        self.assertEqual(self.bound, ["3", "5"])
-        self.assertEqual(self.opened, [("beta", "pnl")])
+        self.assertEqual(self.bound, ["3"])
+        self.assertFalse(self.opened)
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.writes)
+        self.assertTrue(service.run(self.request).ok)
+        self.assertEqual(self.bound, ["3", "3", "5"])
+        self.assertEqual(self.opened, [("beta", "pnl")])
+        self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
 
     def test_ambiguous_launch_waits_for_explicit_choice(self):
         service = create_rpc_service("output_drl", self.bridge, interactive=True)
@@ -155,7 +159,8 @@ class MultiJobTests(unittest.TestCase):
         self.assertFalse(self.calls or self.writes)
         service._choose_job("alpha", "pnl")
         self.assertEqual(service.load_context().job, "alpha")
-        self.assertEqual(self.opened, [("alpha", "pnl")])
+        self.assertEqual(self.calls[-1][2][1:], ("alpha", "pnl", None, "readonly_entity"))
+        self.assertFalse(self.opened)
 
     def test_refresh_resolves_current_job_on_replaced_window(self):
         service = self.automatic()
@@ -163,7 +168,7 @@ class MultiJobTests(unittest.TestCase):
         self.view = replace(self.view, editors=frozenset({22}))
         self.log += records("editor_page_close (3)", "zoom_home (0)")
         self.assertEqual(service.load_context().job, "alpha")
-        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "alpha", "orig", "0", "editor"))
+        self.assertEqual(self.calls[-1][2], ("1@LOCAL", "alpha", "orig", "0", "readonly_entity"))
         with self.assertRaises(RpcError):
             service.run(self.request)
         self.assertEqual(len(self.calls), 2)
@@ -179,7 +184,8 @@ class MultiJobTests(unittest.TestCase):
         self.assertFalse(self.calls or self.opened or self.writes)
         service._choose_job("beta", "edit")
         self.assertEqual(service.load_context().step, "edit")
-        self.assertEqual(self.opened, [("beta", "edit")])
+        self.assertEqual(self.calls[-1][2][1:], ("beta", "edit", None, "readonly_entity"))
+        self.assertFalse(self.opened)
 
     def test_closed_manual_choice_never_silently_switches_to_other_open_job(self):
         service = self.window()
@@ -189,6 +195,60 @@ class MultiJobTests(unittest.TestCase):
             service.load_context()
         self.assertFalse(service._job_scope.loaded)
         self.assertFalse(self.calls or self.bound or self.opened)
+
+    def test_locked_target_survives_refresh_and_rechecks_entities_before_dispatch(self):
+        from xytd_cam.modules.dock import DockService
+
+        self.log = OTHER
+        choices, active = DockService(bridge=self.bridge).list_open_targets()
+        self.assertEqual(choices, tuple((name, self.steps) for name in self.jobs))
+        self.assertEqual(active, ("alpha", "orig"))
+        self.assertFalse(self.calls)
+        service = create_rpc_service("output_drl", self.bridge, interactive=True)
+        service._lock_target("BETA", "PNL")
+        for self.log in ("", OTHER):
+            context = service.load_context()
+            self.assertEqual((context.job, context.step), ("beta", "pnl"))
+            self.assertTrue(service._job_scope.locked)
+        with self.assertRaisesRegex(RpcError, "已锁定"):
+            service.run(replace(self.request, step="edit"))
+        self.steps = ("orig", "edit")
+        with self.assertRaisesRegex(RpcError, "已锁定的目标「beta/pnl」已关闭或不存在"):
+            service.load_context()
+        self.jobs = ("alpha",)
+        with self.assertRaisesRegex(RpcError, "解除工作台锁定"):
+            service.run(self.request)
+        self.jobs = ()
+        with self.assertRaisesRegex(RpcError, "已锁定的目标「beta/pnl」已关闭或不存在"):
+            service.load_context()
+        self.assertEqual(len(self.calls), 2)
+        self.assertFalse(self.opened or self.writes)
+
+    def test_lock_cannot_redirect_current_page_tools_or_automatic_set_write(self):
+        self.log = OPEN + OTHER
+        for tool in ("select_pad", "delete_plus_layers", "fengbian_set"):
+            with self.subTest(tool=tool):
+                service = create_rpc_service(tool, self.bridge, interactive=True)
+                service._lock_target("beta", "pnl")
+                if tool == "fengbian_set":
+                    with self.assertRaisesRegex(RpcError, "连片"):
+                        service.run_if_ready()
+                else:
+                    with self.assertRaisesRegex(RpcError, "活动页"):
+                        service.load_context()
+        self.assertFalse(self.calls or self.opened or self.writes)
+
+    def test_locked_role_tools_ignore_preferred_step_and_reject_step_drift(self):
+        for tool in ("line_check", "prepare_origin", "gold_area"):
+            with self.subTest(tool=tool):
+                service = create_rpc_service(tool, self.bridge, interactive=True)
+                service._lock_target("beta", "edit")
+                kwargs = {"preferred_step": "orig"} if tool == "line_check" else {}
+                context = service.load_context(**kwargs)
+                self.assertEqual((context.job, context.step), ("beta", "edit"))
+                with self.assertRaisesRegex(RpcError, "已锁定"):
+                    service.load_context(step="orig")
+        self.assertFalse(self.opened)
 
     def test_auto_busy_does_not_prompt_or_replay(self):
         service = self.automatic()
@@ -224,8 +284,12 @@ class MultiJobTests(unittest.TestCase):
         self.assertEqual(first.load_context().job, "beta")
         second = self.window("output_tgz", "alpha")
         self.assertEqual(second.load_context().job, "alpha")
+        self.assertFalse(self.opened)
+        self.assertEqual([route[1:] for _, _, route in self.calls], [
+            ("beta", "pnl", None, "readonly_entity"), ("alpha", "pnl", None, "readonly_entity"),
+        ])
         self.assertTrue(first.run(self.request).ok)
-        self.assertEqual(self.opened, [("beta", "pnl"), ("alpha", "pnl"), ("beta", "pnl")])
+        self.assertEqual(self.opened, [("beta", "pnl")])
         self.assertEqual(self.writes, [(("beta", "pnl"), "beta", "pnl")])
         with self.assertRaises(RpcError):
             second.run(OutputTgzRequest("beta", "unused"))
@@ -295,9 +359,11 @@ class MultiJobTests(unittest.TestCase):
         self.bad_open = True
         with self.assertRaises(RpcError):
             service.run(self.request)
+        # 只读刷新不再打开编辑页，因此用网关忙验证刷新失败后仍不能写入。
+        self.busy = True
         with self.assertRaises(RpcError):
             service.load_context()
-        self.bad_open = False
+        self.bad_open = self.busy = False
         with self.assertRaises(RpcError):
             service.run(self.request)
         self.assertFalse(self.writes)

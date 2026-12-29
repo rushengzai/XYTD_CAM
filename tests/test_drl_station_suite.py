@@ -2,7 +2,6 @@
 
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -17,6 +16,7 @@ from scripts import drl_station_suite as suite
 from test_drl_lab_nc import _EXPORT, _PROBE, _responses
 from test_drl_nc_cycle import _make
 from test_drl_station_baseline import _change, _snapshot
+from tests.temp_paths import temp_dir
 
 
 _MACHINE = b"synthetic machine"
@@ -79,7 +79,7 @@ def _generic(site, tool_report, reference, after):
 
 class StationSuiteTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         # 合成样本沿用完整的五次配刀、报告与目录事件，仅将实物机台摘要与样本规模绑定到测试夹具。
@@ -97,14 +97,15 @@ class StationSuiteTests(unittest.TestCase):
                 name = ("source" if lt else "private") + str(i)
                 folder = self.root / name / "lt/evidence"
                 _make(folder, lt=lt)
-                _change(folder, source.encode(), target.encode())
-                _change(folder, b'"revision": "test"', b'"revision": "' + bytes([97 + i]) * 64 + b'"')
-                _change(folder, b"sample", name.encode())
-                _change(folder, b"demo", job.encode())
+                changes = [
+                    (b'"revision": "test"', b'"revision": "' + bytes([97 + i]) * 64 + b'"'),
+                    (b"sample", name.encode()), (b"demo", job.encode()),
+                ]
                 if i:
-                    _change(folder, b"xscale=1.00001", b"xscale=1.0000")
-                    _change(folder, b"yscale=1.0003", b"yscale=1.0000")
-                    _change(folder, b"X1.000Y0.000", b"X1.00%dY0.000" % i)
+                    changes.extend([(b"xscale=1.00001", b"xscale=1.0000"),
+                                    (b"yscale=1.0003", b"yscale=1.0000"),
+                                    (b"X1.000Y0.000", b"X1.00%dY0.000" % i)])
+                _change(folder, source.encode(), target.encode(), *changes)
                 if lt:
                     path = self.root / (name + ".json")
                     path.write_text(baseline.export_baseline(folder), encoding="utf-8-sig")

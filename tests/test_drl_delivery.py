@@ -3,13 +3,13 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core import drl_delivery
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, recover_drl_batch, snapshot_drl_targets
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drl_recovery_cases import _DrlRecoveryCases
@@ -19,7 +19,7 @@ else:
 
 class DrlDeliveryTests(_DrlRecoveryCases, unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.out = self.root / "钻带 成品"

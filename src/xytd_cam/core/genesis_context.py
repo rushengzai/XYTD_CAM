@@ -16,6 +16,10 @@ from .open_jobs import gateway_jobs, gateway_steps
 Choices = tuple[tuple[str, tuple[str, ...]], ...]
 
 
+class NoOpenTargets(EditorChanged):
+    """已成功查询清单，但没有可用目标。"""
+
+
 @dataclass(frozen=True)
 class EditorGroup:
     job: str
@@ -68,11 +72,18 @@ def resolve_editor(instance: GenesisInstance, jobs: tuple[str, ...], choices: Ch
     if visible:
         timeline = parse_group_timeline(read_instance_log(instance), instance)
         groups = tuple(EditorGroup(*inventory[_key(*page)], gid)
-                       for gid, page in timeline.groups if _key(*page) in inventory)
-        candidate = next((item for item in groups if _key(item.job, item.step) not in hidden), None)
+                       for gid, page in timeline.groups if _key(*page) in inventory and _key(*page) not in timeline.closed)
+        active_key = _key(*timeline.active) if timeline.active else None
+        if active_key in inventory and active_key not in hidden and active_key not in timeline.closed:
+            candidate = next((item for item in groups if _key(item.job, item.step) == active_key), None)
+            if candidate is None:
+                job, step = inventory[active_key]
+                source = "log_open"
+        else:
+            candidate = next((item for item in groups if _key(item.job, item.step) not in hidden), None)
         if candidate:
             job, step, group, source = candidate.job, candidate.step, candidate.group, "log_group"
-        elif not candidate and view and allow_display:
+        elif not job and view and allow_display:
             fallback = _fallback(gateway, directory, instance)
             if fallback in inventory and fallback not in hidden and fallback not in timeline.closed:
                 job, step = inventory[fallback]
@@ -89,11 +100,11 @@ def resolve_context(gateway: GatewayClient, directory: Path, *, allow_display: b
     instance = gateway.unique_instance()
     jobs = gateway_jobs(gateway, instance.session, directory)
     if not jobs:
-        raise EditorChanged("请先打开工单及目标 Step 编辑页。")
+        raise NoOpenTargets("请先打开工单及目标 Step 编辑页。")
     choices = tuple((job, steps) for job in jobs
                     if (steps := gateway_steps(gateway, instance.session, directory, job)))
     if not choices:
-        raise EditorChanged("当前工单没有可用的 Step，请核对后刷新。")
+        raise NoOpenTargets("当前工单没有可用的 Step，请核对后刷新。")
     context = resolve_editor(instance, jobs, choices, gateway, directory, allow_display=allow_display)
     if gateway.unique_instance() != instance:
         raise EditorChanged("识别期间 Genesis 实例已变化，请刷新。")

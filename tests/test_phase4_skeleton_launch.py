@@ -11,7 +11,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtTest import QTest
+from PyQt5.QtCore import QEvent
+from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QHBoxLayout
 
 from xytd_cam.ui import tool_skeleton_dialog as skeleton_ui
@@ -137,7 +138,8 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self._conn_patch.start()
         self._theme_mgr = get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
+        if self._orig_theme != THEME_LIGHT:
+            self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._tracked):
@@ -145,10 +147,15 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
                 if hasattr(widget, "_poll_timer"):
                     widget._poll_timer.stop()
                 widget.close()
+                windows = (widget.floating_ball, widget) if isinstance(widget, DockWindow) else (widget,)
+                for window in windows:
+                    window.deleteLater()
+                    self._app.sendPostedEvents(window, QEvent.DeferredDelete)
             except RuntimeError:
                 pass
         self._drain_events()
-        self._theme_mgr.apply_theme(self._orig_theme, persist=False)
+        if self._theme_mgr.current_theme != self._orig_theme:
+            self._theme_mgr.apply_theme(self._orig_theme, persist=False)
         self._conn_patch.stop()
 
     def _track(self, widget):
@@ -162,6 +169,12 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
 
     def _live_skeletons(self):
         return [w for w in QApplication.topLevelWidgets() if isinstance(w, _ToolLoadingSkeletonDialog)]
+
+    def _wait_for_skeleton(self, dock, tool_id):
+        timer = dock._skeleton_timers[tool_id]
+        self.assertTrue(timer.isActive())
+        timer.setInterval(20)
+        self.assertTrue(QSignalSpy(timer.timeout).wait(2000))
 
     def _assert_skeleton_size(self, dlg, width, height):
         area = QApplication.primaryScreen().availableGeometry()
@@ -228,7 +241,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         self.assertEqual(dock._skeleton_timers["makedwg"].interval(), 180)
         self.assertEqual(self._live_skeletons(), [])
         self.assertTrue(gated_svc.entered.wait(timeout=2.0))
-        QTest.qWait(220)
+        self._wait_for_skeleton(dock, "makedwg")
         self.assertNotIn("makedwg", dock._skeleton_timers)
         self.assertIn("makedwg", dock._skeleton_windows)
         self.assertNotIn("makedwg", dock._open_windows)
@@ -408,7 +421,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
 
         dock._on_click_tool(tool)
         self.assertTrue(gated_svc.entered.wait(timeout=2.0))
-        QTest.qWait(220)
+        self._wait_for_skeleton(dock, "makedwg")
         skeleton = dock._skeleton_windows["makedwg"]
 
         # 用户在 load_context 返回前手动关闭骨架窗体
@@ -443,7 +456,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         dock._tool_progress["line_check"] = {"job": "2P43217A0", "last_step": "pnl"}
 
         dock._on_click_tool(dock._tools_by_id["line_check"])
-        QTest.qWait(220)
+        self._wait_for_skeleton(dock, "line_check")
         self.assertIn("line_check", dock._skeleton_windows)
         self.assertTrue(dock._skeleton_windows["line_check"].is_loading)
         self.assertTrue(line_svc.entered.wait(timeout=2.0))
@@ -479,7 +492,7 @@ class Phase4SkeletonLaunchTests(unittest.TestCase):
         dock._poll_timer.stop()
 
         dock._on_click_tool(dock._tools_by_id["makedwg"])
-        QTest.qWait(220)
+        self._wait_for_skeleton(dock, "makedwg")
         self.assertIn("makedwg", dock._skeleton_windows)
         dock._on_click_tool(dock._tools_by_id["char_edit"])
         timer = dock._skeleton_timers["char_edit"]

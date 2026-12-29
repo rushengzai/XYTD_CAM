@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -47,6 +46,7 @@ from xytd_cam.ui.theme_palette import (
 )
 from xytd_cam.ui.tokens import RADII, Colors, build_app_stylesheet, build_colors_for_spec
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class ThemeCustomAndPlanBTests(unittest.TestCase):
@@ -58,7 +58,8 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
         self._widgets = []
         self._mgr = get_theme_manager()
         self._orig_spec = self._mgr.current_spec
-        self._mgr.apply_theme_spec(ThemeSpec(), persist=False)
+        if self._orig_spec != ThemeSpec():
+            self._mgr.apply_theme_spec(ThemeSpec(), persist=False)
 
     def tearDown(self) -> None:
         for w in self._widgets:
@@ -68,7 +69,8 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
             except RuntimeError:
                 pass
         self._app.processEvents()
-        self._mgr.apply_theme_spec(self._orig_spec, persist=False)
+        if self._mgr.current_spec != self._orig_spec:
+            self._mgr.apply_theme_spec(self._orig_spec, persist=False)
         _SAVED_BAR_POS.clear()
 
     def _track(self, widget):
@@ -136,7 +138,7 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
                     self.assertEqual(color.name().upper(), build_colors_for_spec(spec).text_secondary)
 
     def test_theme_spec_persistence_and_legacy_compat(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             prefs_path = Path(tmp) / "dock_prefs.json"
             prefs_path.write_text('{"theme": "dark", "dock_side": "left"}', encoding="utf-8")
             with mock.patch("xytd_cam.core.step_naming.dock_prefs_path", return_value=prefs_path):
@@ -155,7 +157,7 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
                 self.assertEqual(raw["theme_surface"], SURFACE_OLED)
 
     def test_theme_dialog_live_preview_cancel_and_save(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             prefs_path = Path(tmp) / "dock_prefs.json"
             with mock.patch("xytd_cam.core.step_naming.dock_prefs_path", return_value=prefs_path):
                 dlg = self._track(ThemeSettingsDialog())
@@ -224,8 +226,8 @@ class ThemeCustomAndPlanBTests(unittest.TestCase):
 
         dock._update_active_context_strip(_Ctx())
         self.assertTrue(dock.context_strip.isVisible())
-        self.assertEqual(dock.ctx_job_badge.text(), "JOB: X260418A")
-        self.assertEqual(dock.ctx_step_badge.text(), "EDIT")
+        self.assertEqual(dock.ctx_summary.text(), "X260418A · EDIT")
+        self.assertIn("X260418A · EDIT", dock.context_strip.toolTip())
 
         # Ctrl+K 聚焦函数
         dock._focus_search()

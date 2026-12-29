@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
@@ -9,6 +8,7 @@ from unittest.mock import patch
 
 from scripts import build_installer
 from xytd_cam import app_dock
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ class DevRunnerStartupTests(unittest.TestCase):
 
 class DevRunnerBuildTests(unittest.TestCase):
     def test_update_preserves_logs_and_rolls_back_incomplete_replacement(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        with temp_dir() as folder:
             dist = Path(folder)
             target = dist / "XYTD_Runner"
             (target / "_internal").mkdir(parents=True)

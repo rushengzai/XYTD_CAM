@@ -2,12 +2,12 @@
 
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.drl_run_check import check_runs
 from test_drl_nc_report import _COMMANDS, _DRL, _META, _OUTPUT, _STATION, _SUMMARY, _TABLE, _TRANSCRIPT
+from tests.temp_paths import temp_dir
 
 
 def _fields(data):
@@ -96,7 +96,7 @@ def _make(folder, lt=False):
 
 class CycleTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "sample"
         self.reports = self.root / "reports"

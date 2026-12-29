@@ -1,6 +1,5 @@
 import io
 import subprocess
-import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -8,13 +7,14 @@ from unittest.mock import Mock, patch
 
 from scripts import bind_dev_hotkey
 from xytd_cam.modules import installer
+from tests.temp_paths import temp_dir
 
 
 class BindDevHotkeyTests(unittest.TestCase):
     def setUp(self):
         scope = ExitStack()
         self.addCleanup(scope.close)
-        root = Path(scope.enter_context(tempfile.TemporaryDirectory(dir="."))).resolve()
+        root = Path(scope.enter_context(temp_dir())).resolve()
         self.genesis = root / "genesis"
         self.sys_dir = self.genesis / "sys"
         self.sys_dir.mkdir(parents=True)

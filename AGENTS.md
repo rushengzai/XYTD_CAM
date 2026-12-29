@@ -5,6 +5,8 @@
 - 使用中文沟通。面向 Windows 10/11 x64（不再兼容 Win7），使用 64 位 Python 3.12（优先 `.venv312\Scripts\python.exe`，回退 `py -3.12`），依赖见 [requirements.txt](requirements.txt)。
 - 禁止修改 `C:\genesis\e105\`。仓库和安装路径只用 ASCII 字符且不含空格。Win32 `ctypes` 调用显式声明 `wintypes.HWND`。
 - 修改界面前查阅 [design.md](design.md)，复用现有设计变量、组件和交互。工艺行为查对应 [规格](specs/)，保留接口、协议和已有用户改动。
+- 开发或测试钻带独立机台前按问题查阅[机台开发专属](机台开发专属.md)。按其中的路径和分级验证流程，先复用已封存证据做离线回放，再集中做必要的隔离实导。
+- **核心底座（`src/xytd_cam/core/`）冻结原则与分级护栏**：没有真实故障诊断包（`Genesis原生日志.log` + `Genesis通信.log`）作为证据时，禁止以“顺手防呆 / 预防理论并发”为名向 `core/` 新增状态机分支或隐形拦截；每次现场抓到新的 E105 异常，须脱敏截取 10–35 行真实命令序列沉淀至 `tests/fixtures/e105_logs/` 并纳入 `tests/test_e105_log_replay.py` 回放。安全护栏按风险分级：不可逆写入（删层、删重孔、写钻刀、覆写交付件）保持严格核验，纯只读加载与带弹窗确认的工具优先走 `readonly_entity`，不抢跳用户编辑页。
 
 ## 按需读取
 
@@ -22,5 +24,5 @@
 
 ## 验证与交付
 
-- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，并运行发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（无 `.venv312` 时可用 `py -3.12`；该检查默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 500 行上限与格式校验）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 验证受影响项及核心流程。
+- 在仓库根目录运行单测（建议设独立偏好路径避免改写本机主题配置）：`$env:PYTHONPATH="src"; $env:XYTD_THEME_PREFS_PATH="$env:TEMP\xytd_test_prefs.json"; .venv312\Scripts\python.exe -m unittest discover -s tests`，日常开发可先跑快速门禁 `.venv312\Scripts\python.exe scripts/check_release.py --fast`（静态 8 项 + 核心/改动相关测试，≤ 30s），提交与交付前运行完整发布检查 `.venv312\Scripts\python.exe scripts/check_release.py`（默认包含 `ui_layout` 离屏巡检，纯后端验证可加 `--skip-ui`；提交前另由 `.githooks/pre-commit` 执行 `scripts/lint.py` 500 行软告警 / 650 行硬上限、单函数 90 行软告警与格式校验）。发版时使用 `--check-dist --build-record <构建记录文件> --strict-git`，并按 [实机清单](specs/release_checklist.md) 与 `scripts/smoke_e2e_board.py` 验证受影响项及跨工具核心流程。
 - 文档变更另查本次改动及直接关联的相对路径、标题锚点和迁移内容。改动工具表时按 `tool_id` 逐项对照版本。交付时说明新建、修改、沿用的文件、实际检查结果和未核实项。

@@ -1,11 +1,11 @@
 """在隔离目录模拟 Git 原始输出，不修改项目索引或创建提交。"""
 from pathlib import Path
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
 from scripts import doc_impact
+from tests.temp_paths import temp_dir
 
 
 TOOLS = {key: (key.upper(), "测试", "V1.0") for key in (
@@ -28,7 +28,7 @@ README = "\n".join(
 
 class DocImpactTests(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        work = temp_dir()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.readme = self.root / "README.md"

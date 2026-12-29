@@ -4,9 +4,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest import mock
+
+if __package__:
+    from .temp_paths import temp_dir
+else:
+    from temp_paths import temp_dir
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +21,7 @@ class DockStatusTests(unittest.TestCase):
         scratch = _ROOT / "build" / "s01_status_test"
         scratch.mkdir(parents=True, exist_ok=True)
         for scale in ("1", "1.5", "2"):
-            with self.subTest(scale=scale), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            with self.subTest(scale=scale), temp_dir(dir=scratch) as tmp:
                 env = dict(os.environ, QT_QPA_PLATFORM="windows", QT_SCALE_FACTOR=scale,
                            PYTHONPATH=str(_ROOT / "src"), PYTHONUTF8="1",
                            XYTD_THEME_PREFS_PATH=str(Path(tmp) / "theme.json"),
@@ -25,6 +29,39 @@ class DockStatusTests(unittest.TestCase):
                 proc = subprocess.run([sys.executable, "-B", __file__, "--check-status"],
                                       cwd=_ROOT, env=env, capture_output=True, timeout=30)
                 self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
+
+
+def _check_target_strip(check, dock, painted):
+    from xytd_cam.ui.tokens import COLORS, FONTS
+
+    check.assertTrue(dock.context_strip.isVisible())
+    check.assertEqual(dock.context_strip.height(), 26)
+    check.assertEqual(painted(dock.ctx_summary), "自动跟随活动页")
+    check.assertIn(COLORS.bg_subtle, dock.context_strip.styleSheet())
+    check.assertTrue(dock.ctx_arrow.isVisible())
+    check.assertFalse(dock.btn_unlock.isVisible())
+    dock._update_active_context_strip(mock.Mock(job="demo_job", step="set"))
+    check.assertEqual(painted(dock.ctx_summary), "DEMO_JOB · SET")
+    dock._locked_target = ("demo_job", "pnl")
+    dock._refresh_target_strip()
+    dock._update_active_context_strip(mock.Mock(job="changed", step="edit"))
+    check.assertEqual(painted(dock.ctx_summary), "DEMO_JOB · PNL")
+    check.assertTrue(dock.ctx_summary.font().bold())
+    check.assertEqual(dock.ctx_summary.font().family(), FONTS.mono)
+    check.assertEqual(dock.ctx_summary.font().pixelSize(), FONTS.small_size)
+    check.assertIn(COLORS.bg_selected, dock.context_strip.styleSheet())
+    check.assertIn(COLORS.border_brand, dock.context_strip.styleSheet())
+    check.assertFalse(dock.ctx_mode.pixmap().isNull())
+    check.assertTrue(dock.btn_unlock.isVisible())
+    check.assertEqual((dock.btn_unlock.width(), dock.btn_unlock.height()), (20, 20))
+    check.assertFalse(dock.ctx_arrow.isVisible())
+    check.assertNotIn("_locked_target", dock._build_prefs_payload())
+    dock.btn_unlock.click()
+    check.assertIsNone(dock._locked_target)
+    check.assertEqual(painted(dock.ctx_summary), "DEMO_JOB · SET")
+    dock._update_active_context_strip(mock.Mock(job="LONG_JOB" * 12, step="pnl"))
+    check.assertIn("…", painted(dock.ctx_summary))
+    check.assertIn("LONG_JOB" * 12 + " · PNL", dock.context_strip.toolTip())
 
 
 def _check_status():
@@ -58,7 +95,7 @@ def _check_status():
         dock.show()
         label = dock.status_text
 
-        def painted():
+        def painted(label=label):
             app.processEvents()
             with mock.patch("xytd_cam.ui.dialog_layout.QPainter") as painter:
                 label.paintEvent(None)
@@ -70,6 +107,7 @@ def _check_status():
                 check.assertEqual((dock.width(), dock.height()), (308, 500))
             for theme in (THEME_LIGHT, THEME_DARK):
                 get_theme_manager().apply_theme(theme, persist=False)
+                _check_target_strip(check, dock, painted)
                 for message in ("已连接", "Genesis 已连接"):
                     dock._apply_connection_status(GenesisConnectionStatus(True, "1@HOST", message))
                     check.assertEqual(painted(), message)
@@ -93,6 +131,7 @@ def _check_status():
 
                 error = "Gateway 不可用：未检测到运行中的 Genesis"
                 dock._apply_connection_status(GenesisConnectionStatus(False, message=error))
+                check.assertEqual(painted(dock.ctx_summary), "自动跟随活动页")
                 visible = painted()
                 check.assertTrue(visible.endswith("…"))
                 check.assertEqual(visible, label.fontMetrics().elidedText(error, Qt.ElideRight, label.contentsRect().width()))

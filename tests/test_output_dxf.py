@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +18,7 @@ from xytd_cam.modules.output_dxf import (
     is_scale_active, should_convert_outline,
 )
 from xytd_cam.ui.contracts import DxfLayerOption, LayerMeta, OutputDxfRequest
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .dxf_export_fake import EMPTY_LAYER_LIMITS, EMPTY_PROF_LIMITS, FakeGenesis
@@ -32,7 +32,7 @@ else:
 
 class OutputDxfTests(_DxfScaleCases, unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
         temp = patch.dict(os.environ, {"TEMP": str(self.target.parent)})

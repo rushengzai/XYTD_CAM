@@ -6,12 +6,11 @@ from dataclasses import replace
 from unittest.mock import Mock, call, patch
 
 if __package__:
-    from .fakes import FakeTransport, PanelFake
+    from .fakes import FakeTransport, PanelFake, local_rpc_bridge
 else:
-    from fakes import FakeTransport, PanelFake
+    from fakes import FakeTransport, PanelFake, local_rpc_bridge
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.rpc_bridge import create_rpc_service
-from xytd_cam.core.rpc_codec import decode_request, encode_request
 from xytd_cam.modules.endhole import EndholeService, calculate_placements, format_endhole_coordinate
 from xytd_cam.ui.contracts import EndholePlacement, EndholeRequest
 
@@ -150,13 +149,9 @@ class EndholeTests(unittest.TestCase):
 
     def test_preview_change_across_runner_calls_requires_new_confirmation(self):
         def dispatch(tool_id, action, args, kwargs):
-            # 工作台和 Runner 间每次调用独立编解码并创建服务。
-            _, method, args, kwargs = decode_request(encode_request(tool_id, action, args, kwargs))
-            return getattr(EndholeService(self.genesis), method)(*args, **kwargs)
+            return getattr(EndholeService(self.genesis), action)(*args, **kwargs)
 
-        bridge = Mock()
-        bridge.call.side_effect = dispatch
-        proxy = create_rpc_service("endhole", bridge)
+        proxy = create_rpc_service("endhole", local_rpc_bridge(self, dispatch))
         self.genesis.tools = ["200", "201"]
         preview = dict(proxy.load_context().tools_by_layer)["f01"]
         self.genesis.tools = ["300", "200", "201"]

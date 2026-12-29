@@ -5,18 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts import genesis_runner_compat as compat
 from scripts.genesis_runner_compat import _check_install, _require_idle
+from tests.temp_paths import temp_dir
 
 
 class GenesisRunnerCompatTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="test_compat_", dir=Path(__file__).resolve().parents[1])
+        tmp = temp_dir(prefix="test_compat_")
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
         self.root = self.base / "genesis"

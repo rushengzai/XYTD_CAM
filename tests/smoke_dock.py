@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from dataclasses import replace
 from unittest.mock import Mock, call, patch
 from xytd_cam.core.rpc_bridge import create_rpc_service
@@ -17,6 +16,8 @@ from PyQt5.QtWidgets import QLabel, QMessageBox
 from xytd_cam.ui.preview import _PreviewDockService, _PreviewFengbianService
 
 from pathlib import Path
+from tests.fakes import local_rpc_bridge
+from tests.temp_paths import temp_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,7 +26,7 @@ class _SmokeDock:
     def test_dock_prefs_no_recent_card_and_no_raw_critical_dialogs(self):
         from PyQt5.QtWidgets import QLabel
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             with patch.dict(os.environ, {"APPDATA": tmp}):
                 payload = {"dock_side": "left", "group_collapsed": {"资料输出": True}}
                 _save_dock_prefs(payload)
@@ -60,17 +61,8 @@ class _SmokeDock:
                 dialog.close()
 
     def test_dock_group_counts_and_order(self):
-        from PyQt5.QtCore import QEvent
-
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))
         widget = dock.widget
-
-        # tearDown 关闭侧栏后，在 Qt 事件循环退出前释放搜索控件和分组动画。
-        def dispose_dock():
-            widget.deleteLater()
-            self._app.sendPostedEvents(widget, QEvent.DeferredDelete)
-
-        self.addCleanup(dispose_dock)
         self.assertEqual(list(widget._group_sections),
                          ["原稿处理", "单片处理", "钻孔处理", "SET 处理", "PNL 处理", "资料导出"])
 
@@ -321,10 +313,10 @@ class _SmokeDock:
                 client.list_steps.return_value = ("edit", "set", "pnl")
                 client.list_layers.return_value = (LayerMeta("t", "board", "signal", "top"),)
                 client.exists.return_value = True
-                bridge = Mock()
-                bridge.call.side_effect = lambda _id, action, args, kwargs: getattr(
+                dispatch = Mock(side_effect=lambda _id, action, args, kwargs: getattr(
                     FengbianService(client, mode), action
-                )(*args, **kwargs)
+                )(*args, **kwargs))
+                bridge = local_rpc_bridge(self, dispatch, steps=client.list_steps.return_value)
                 service = create_rpc_service(tool_id, bridge)
                 context, result = service.run_if_ready()
                 self.assertIsNone(result)
@@ -337,7 +329,7 @@ class _SmokeDock:
                     win.btn_refresh.click()
                     self.assertTrue(win.wait_for_idle())
                     error.assert_not_called()
-                self.assertEqual(bridge.call.call_args_list, [
+                self.assertEqual(dispatch.call_args_list, [
                     call(tool_id, "run_if_ready", (), {}), call(tool_id, "load_context", (), {}),
                 ])
                 self.assertEqual(win.current_step(), mode)

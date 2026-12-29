@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -19,6 +18,7 @@ from xytd_cam.ui.liquid_theme import get_theme_manager
 from xytd_cam.ui.preview import _PreviewDockService
 from xytd_cam.ui.tokens import COLORS, DARK_COLORS, LIGHT_COLORS, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 
 class _FakeScreen:
@@ -99,14 +99,15 @@ class _ControlledDockService:
 class DockUxTests(unittest.TestCase):
     def setUp(self) -> None:
         # 首次 Qt 初始化会读取主题，tearDown 中 close() 还会刷出未到期的拖拽偏好。
-        scratch = self.enterContext(tempfile.TemporaryDirectory(dir="."))
+        scratch = self.enterContext(temp_dir())
         self._prefs_path = Path(scratch).resolve() / "dock_prefs.json"
         self.enterContext(mock.patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self._prefs_path)}))
         type(self)._app = ensure_qt_app()
         self._tracked = []
         self._theme_mgr = get_theme_manager()
         self._orig_theme = self._theme_mgr.current_theme
-        self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
+        if self._orig_theme != THEME_LIGHT:
+            self._theme_mgr.apply_theme(THEME_LIGHT, persist=False)
 
     def tearDown(self) -> None:
         for widget in reversed(self._tracked):
@@ -121,7 +122,8 @@ class DockUxTests(unittest.TestCase):
             for window in windows:
                 window.deleteLater()
                 self._app.sendPostedEvents(window, QEvent.DeferredDelete)
-        self._theme_mgr.apply_theme(self._orig_theme, persist=False)
+        if self._theme_mgr.current_theme != self._orig_theme:
+            self._theme_mgr.apply_theme(self._orig_theme, persist=False)
 
     def _track(self, widget):
         self._tracked.append(widget)

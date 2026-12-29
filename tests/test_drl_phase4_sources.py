@@ -3,7 +3,6 @@
 import io
 import json
 import tarfile
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +11,7 @@ from scripts.drl_geometry import _revision
 from scripts.drl_phase4_samples import catalog
 from scripts.drl_phase4_sources import archive_revision, audit_candidate
 from xytd_cam.core.drl_source import compare_holes
+from tests.temp_paths import temp_dir
 
 
 _HEADER = "X_DATUM=0\nY_DATUM=0\nX_ORIGIN=0\nY_ORIGIN=0\n"
@@ -30,7 +30,7 @@ def _drl(*ops, tools=("T03C0.254", "T09C0.254")):
 
 class Phase4SourcesTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=".")
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).absolute()
         self.prepare_version("2S12345A0")

@@ -209,6 +209,17 @@ class CopperScriptServiceTests(unittest.TestCase):
                 # 互转放开所有非 xytd_ 图层（不限 board/misc 及层属性）
                 self.assertEqual(ctx.copper_layers, ("gtl", "gbl", "gts", "gto", "gko", "drl", "steel"))
 
+    def test_denied_work_layer_keeps_layer_choices_without_opening_editor(self):
+        def denied(_params):
+            raise RuntimeError("只读实体查询禁止执行编辑器命令。")
+
+        self.client.fail_on["get_work_layer"] = denied
+        context = self._service("chamfer").load_context()
+        self.assertTrue(context.ready, context.error_message)
+        self.assertEqual(context.work_layer, "")
+        self.assertEqual(context.copper_layers, ("gtl", "gbl"))
+        self.assertEqual([cmd for cmd, _ in self.client.commands], ["get_work_layer"])
+
     def test_rejects_live_job_switch_before_any_write(self) -> None:
         self.client.active_job = "OtherJob"
         res = self._service("teardrop").run(

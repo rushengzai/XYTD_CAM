@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +10,7 @@ from scripts.drl_hook_check import Report
 from scripts.drl_nc_rows import read_nc_rows
 from scripts.drl_nc_trace import NcCommand, NcTrace
 from xytd_cam.core.drl_parser import parse_drl
+from tests.temp_paths import temp_dir
 
 
 _DRL = (b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\nT01C0.400\r\nT02C1.300\r\n"
@@ -113,7 +113,7 @@ set ncrepSTEP=({'.overlay ' * len(sizes)})
 
 class NcRowsTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        temp = temp_dir()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.report = Report()

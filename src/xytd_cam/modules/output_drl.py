@@ -11,11 +11,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_stage
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
+from xytd_cam.core.drl_machine import MACHINE
+from xytd_cam.core.drl_machine_cycle import check_optimization, machine_cycle, pin_measured_receipts
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import (
     PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
 )
 from xytd_cam.core.drl_review_store import ReviewLayer, check_review_destination
+from xytd_cam.core.drl_selection import DUAL_UNIT_MACHINES
 from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, has_drill_text
 from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.export_sorter import (
@@ -34,12 +37,13 @@ from xytd_cam.ui.contracts import (
 )
 from xytd_cam.modules.output_drl_checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column, _read_registration,
-    _preflight_layers, _record_failure, _resolve_drill_steps, _retain_unverified, _source_step, _sr_children,
+    _drill_matrix, _preflight_layers, _record_failure, _reject_layer, _resolve_drill_steps, _retain_unverified,
+    _source_step, _sr_children,
 )
 from xytd_cam.modules.output_drl_result import DrillCleanupStats, same_name_warning, success_message
 from xytd_cam.modules.output_drl_selection import empty_drill_layers, verify_board_selection
 from xytd_cam.modules.output_drl_temp import (
-    _DISCONNECT, _ExportCleanup, _nc_table, _normalize_canned_text_pads, _refresh_drill_numbers,
+    _DISCONNECT, _ExportCleanup, _flat_tool_evidence, _nc_table, _normalize_canned_text_pads,
 )
 
 
@@ -51,14 +55,6 @@ DEDUP_STEPS = ("edit", "pnl")
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:
     return default_job_export_dir(job, "_DRILL", export_root)
-
-
-def _reject_layer(records: list[ReviewLayer], layer: str, path: Path, reason: str) -> str:
-    if not records or records[-1].name != layer:
-        return reason
-    records[-1].reject(f"{reason} 请核对同批钻带、NC 刀表和图元。")
-    _retain_unverified(path, records[-1])
-    return records[-1].explain(reason)
 
 
 class OutputDrlService(ExportService):
@@ -147,7 +143,7 @@ class OutputDrlService(ExportService):
                       notes: List[str], records: list[ReviewLayer]) -> Optional[_DrillEvidence]:
         temp = f"{layer}_"
         # 清重孔、同步从属 Step 与创建之间矩阵可能变化。创建未确认时绝不能按名字补删。
-        _check_layers(step, request.layers, self._client.list_layers(job, strict_types=True), layer_types)
+        _check_layers(step, request.layers, _drill_matrix(self._client, request, before_export=True), layer_types)
         write = cleanup.write
         created = False
         creating = False
@@ -170,21 +166,18 @@ class OutputDrlService(ExportService):
                         self._client, self._set_units, job, step, layer, temp, initial, cleanup, notes,
                     )
                     inch_features, source_tools, font, numbered = None, "", b"", None
-                    if request.machine.strip() == _DEFAULT_MACHINE:
+                    if request.machine.strip() in DUAL_UNIT_MACHINES:
                         inch_features = self._client.do_info_text(query + " -d FEATURES", units="inch")
                         if not inch_features:
                             raise ValueError("缺少英寸 FEATURES。")
                         has_text = has_drill_text(features)
-                        if has_text or needs_flat_tools(features):
+                        if request.machine.strip() == MACHINE or has_text or needs_flat_tools(features):
                             source_tools = self._client.do_info_text(query + " -d TOOL -o break_sr", units="mm")
-                            if needs_numbered_tools(source_tools, features):
-                                numbered = tuple(self._client.do_info_text(query + " -d TOOL", units=units)
-                                                 for units in ("mm", "inch"))
-                                if normalized_symbols:
-                                    features, inch_features = _refresh_drill_numbers(
-                                        self._client, query, layer, initial, (features, inch_features),
-                                        source_tools, numbered, normalized_symbols, records,
-                                    )
+                            features, inch_features, numbered = _flat_tool_evidence(
+                                self._client, query, layer, temp, initial, (features, inch_features),
+                                source_tools, normalized_symbols, records, xytd=request.machine.strip() == MACHINE,
+                                need_numbers=needs_numbered_tools(source_tools, features),
+                            )
                         if has_text:
                             font = read_drill_font()
                     del initial
@@ -205,9 +198,11 @@ class OutputDrlService(ExportService):
                 self._confirm_nc(job, step, temp)
             note_stage("ncd_set_machine", current_layer=layer)
             write("ncd_set_machine", thickness=0, machine=request.machine.strip())
+            pin_measured_receipts(2)
             write("ncset_units", units="mm")
             note_stage("ncd_auto_all", current_layer=layer)
             write("ncd_auto_all", create_drill="no")
+            pin_measured_receipts(4)
             note_stage("ncd_register", current_layer=layer)
             write(
                 "ncd_register", xscale=format_drill_scale(request.x_scale), yorigin=0, yoff=0, yscale_o=0,
@@ -223,6 +218,7 @@ class OutputDrlService(ExportService):
                 raise RuntimeError(f"{exc}。Genesis 生成钻带失败，常见原因为优化许可 drlopti 不可用、"
                                    "Hook 运行环境缺少 sed 等命令、或 Genesis 存在未关闭弹窗/其他占用；"
                                    "请查看 Genesis 控制台与 logs/gnd.log 中的对应报错。") from exc
+            pin_measured_receipts(6)
             _check_export_slot(path)
             if self._deployment is None:
                 records.append(ReviewLayer(layer, "export", features, inch_features, source_tools,
@@ -237,7 +233,7 @@ class OutputDrlService(ExportService):
                 self._confirm_nc(job, step, temp)
                 return _DrillEvidence(
                     job, features, table, inch_features, source_tools, font,
-                    normalized_canned_text=normalized_symbols,
+                    normalized_canned_text=normalized_symbols, machine=request.machine.strip(),
                 )
             # 隔离站有固定实录命令序列，沿用同版 LT 整件摘要核对。
             return None
@@ -387,14 +383,13 @@ class OutputDrlService(ExportService):
             export_dir = stack.enter_context(genesis_export_tempdir())
             if any(export_dir.iterdir()):
                 raise RuntimeError(f"钻带中转目录非空，已停止导出：{export_dir}")
-            with client.command_scope(errors):
+            with machine_cycle(machine, export_dir, filenames), client.command_scope(errors):
                 steps = client.list_steps(job)
                 if step not in steps:
                     raise RuntimeError(f"工单 {job} 中不存在 Step {step}。")
                 if request.board_layers and self._deployment is not None:
                     raise RuntimeError("专用机台不支持自动排除板钻层。")
-                matrix = (client.list_layers(job, strict_metadata=True, fresh=True) if request.board_layers
-                          else client.list_layers(job, strict_types=True))
+                matrix = _drill_matrix(client, request)
                 if self._context and self._context.job.casefold() == job.casefold():
                     expected_layer_types = {row.name: row.layer_type for row in self._context.layers}
                 layer_types = _check_layers(step, request.layers, matrix, expected_layer_types)
@@ -417,6 +412,8 @@ class OutputDrlService(ExportService):
                     except (OSError, RuntimeError, ValueError, EOFError) as exc:
                         raise RuntimeError(f"钻带内容未核验，无法确认注册边界：{exc}") from exc
                     note_stage("preflight")
+                    if machine == MACHINE:
+                        check_optimization(client, export_dir)
                     _preflight_layers(client, request, registration, records, stale=bool(sync_steps), panel=panel,
                                       stats=stats)
                     require_drill_page(client, job, entry)

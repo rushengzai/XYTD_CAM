@@ -1,13 +1,13 @@
 """Release policy cases."""
 
 import struct
-import tempfile
 from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 from scripts.check_release import (
     check_code_guardrails, check_hiddenimports_sync, check_rpc_contracts_sync, check_runner_no_qt,
 )
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ def make_pe(subsystem: int) -> bytes:
 
 class _ReleasePolicyCases:
     def test_runner_hiddenimports_are_checked_independently_of_dock(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             ui = root / "src/xytd_cam/ui"
             ui.mkdir(parents=True)
@@ -93,7 +93,7 @@ class _ReleasePolicyCases:
         self.assertTrue(result.ok, result.detail)
 
     def _runner_sources(self, **sources):
-        work = tempfile.TemporaryDirectory(dir=ROOT)
+        work = temp_dir()
         self.addCleanup(work.cleanup)
         root = Path(work.name)
         files = {
@@ -181,7 +181,7 @@ class _ReleasePolicyCases:
         self.assertTrue(result.ok, result.detail)
 
     def test_rpc_contracts_sync_reports_registry_proxy_and_service_drift(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             package = root / "src" / "xytd_cam"
             (package / "core").mkdir(parents=True)
@@ -222,7 +222,7 @@ class _ReleasePolicyCases:
         self.assertTrue(result.ok, result.detail)
 
     def test_origin_commands_reject_invalid_e105_fields_values_and_unpacking(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             path = root / "src" / "origin_geometry.py"
             path.parent.mkdir()
@@ -240,7 +240,7 @@ class _ReleasePolicyCases:
                 self.assertIn(expected, report.detail)
 
     def test_shared_profile_and_line_reader_keep_e105_protocol_checks(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             package = root / "src/xytd_cam/modules"
             package.mkdir(parents=True)
@@ -269,7 +269,7 @@ class _ReleasePolicyCases:
             ('com("add_pad", symbol="mk-1")', "内置标准符号 donut_r2000x1000"),
             ('com("add_pad", symbol="MK-1")', "内置标准符号 donut_r2000x1000"),
         )
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             source = root / "src" / "pkg" / "violations.py"
             source.parent.mkdir(parents=True)
@@ -283,7 +283,7 @@ class _ReleasePolicyCases:
                 self.assertIn(fix, report)
 
     def test_code_guardrails_allow_documentation_and_supported_calls(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             source = root / "src" / "valid.py"
             source.parent.mkdir()
@@ -302,7 +302,7 @@ class _ReleasePolicyCases:
             self.assertTrue(result.ok, result.detail)
 
     def test_high_risk_selection_writes_require_isolation_in_the_same_procedure(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             source = root / "src" / "writes.py"
             source.parent.mkdir()
@@ -335,7 +335,7 @@ class _ReleasePolicyCases:
             ])
 
     def test_high_risk_selection_writes_allow_direct_and_multiple_context_items(self):
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             source = root / "src" / "writes.py"
             source.parent.mkdir()

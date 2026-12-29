@@ -2,11 +2,11 @@
 
 import io
 import tarfile
-import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.drl_phase4_samples import catalog
+from tests.temp_paths import temp_dir
 
 
 def _file(*ops):
@@ -16,7 +16,7 @@ def _file(*ops):
 
 class Phase4SamplesTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).absolute()
 

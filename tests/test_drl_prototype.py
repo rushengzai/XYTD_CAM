@@ -2,7 +2,6 @@
 
 import subprocess
 import sys
-import tempfile
 import unittest
 from dataclasses import replace
 from decimal import Decimal as D
@@ -13,6 +12,7 @@ from scripts.drl_prototype import Section, expand_lettering, sample_drl, simulat
 from xytd_cam.core.drl_compare import compare_drl, duplicate_warnings
 from xytd_cam.core.drl_layer import parse_layer
 from xytd_cam.core.drl_parser import parse_drl
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .test_drl_text import synthetic_font
@@ -30,7 +30,7 @@ NC = NcTool(1, SIZE, 2, (1,))
 
 class PrototypeTests(unittest.TestCase):
     def test_standalone_sample_checks_both_references_without_writing_or_falling_back(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        with temp_dir() as folder:
             def run(*args):
                 return subprocess.run(
                     [sys.executable, "-I", "-X", "utf8", str(ROOT / "scripts/drl_prototype.py"), *args],

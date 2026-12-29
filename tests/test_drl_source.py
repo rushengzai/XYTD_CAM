@@ -1,12 +1,12 @@
 """从合成工单到成品的对照，检查几何、图元关联、尾孔和加工顺序各自的结论。"""
 
-import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
 
 from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_source import compare_source
+from tests.temp_paths import temp_dir
 
 
 HEADER = "X_DATUM=0\nY_DATUM=0\nX_ORIGIN=0\nY_ORIGIN=0\n"
@@ -24,7 +24,7 @@ def _drl(*body, tools=("T01C0.254",)):
 
 class DrlSourceTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(dir=".")
+        folder = temp_dir()
         self.addCleanup(folder.cleanup)
         self.job = Path(folder.name) / "board"
         step = self.job / "steps" / "pnl"

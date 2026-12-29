@@ -17,7 +17,6 @@ from PyQt5.QtWidgets import QShortcut, QWidget
 
 from xytd_cam.core.diagnostic_trace import observe_task
 from xytd_cam.core.job_scope import JobChoiceRequired
-from xytd_cam.core.rpc_proxy import RpcServiceProxy
 from xytd_cam.core.step_naming import STEP_ROLES
 from .contracts import (
     COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
@@ -27,7 +26,7 @@ from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget
 from .dock_controls import _ToolCardButton
 from .dock_display import DockDisplay
-from .dock_job_picker import JobChoice, JobPickerDialog
+from .dock_job_picker import JobChoice, JobPickerDialog, TargetPickerMixin
 from .dock_launch import FENGBIAN_TOOLS, LINE_TOOLS, RESUME_TOOLS, direct_launch_action, launch_progress
 from .dock_layout import _DockLayout
 from .dock_menu import _DockMenu, _PREVIOUS_GROUP_NAMES
@@ -86,17 +85,19 @@ def _default_window_factory(tool_id: str):
     return factory
 
 
-class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidget):
+class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, TargetPickerMixin, QWidget):
     """无边框始终置顶工作台主窗口，支持自由拖动停放、半透明悬浮球收展、搜索与非模态多窗体调度。"""
 
     connection_updated = pyqtSignal(object)
     launch_finished = pyqtSignal(object)
     tool_ready = pyqtSignal(object)
+    targets_ready = pyqtSignal(object)
 
     def __init__(self, service: Any, *, preview_mode: bool = False) -> None:
         self._app = ensure_qt_app()
         super().__init__()
         self._service = service
+        self._init_target_picker()
         self._preview_mode = preview_mode
         self._tools: Tuple[DockToolItem, ...] = service.list_tools()
         self._tools_by_id: Dict[str, DockToolItem] = {tool.tool_id: tool for tool in self._tools}
@@ -226,6 +227,8 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
         self._show_feedback(f"正在读取「{tool.name}」上下文…", is_error=False)
         resume_keys, line_memory = launch_progress(tool.tool_id, self._tool_progress.get(tool.tool_id, {}))
         task = self._launch_tasks[tool.tool_id] = new_task(self, tool)
+        target = getattr(self, "_locked_target", None)
+        locked = target if isinstance(target, tuple) and len(target) == 2 else None
 
         def emit_ready(payload: tuple) -> None:
             if not self._closed:
@@ -242,7 +245,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
             try:
                 if service is None:
                     service = self._service.create_tool_service(tool.tool_id)
-                    options = service._job_options() if isinstance(service, RpcServiceProxy) else ()
+                    options = self._launch_options(service, locked)
                     if options:
                         emit_ready((tool.tool_id, service, JobChoice(options, worker), None, generation))
                         return
@@ -257,7 +260,7 @@ class DockWindow(_DockLayout, _DockMenu, _DockStatus, _DockSkeletonMixin, QWidge
                     wait_for_line_cleanup()
                     if self._closed:
                         return
-                    context = _restore_line_check_context(service, memory=line_memory)
+                    context = _restore_line_check_context(service, memory=None if locked else line_memory)
                 else:
                     context = service.load_context()
                     action = direct_launch_action(tool.tool_id, context)

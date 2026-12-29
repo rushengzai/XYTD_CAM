@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +10,7 @@ from unittest.mock import patch
 
 from scripts.drl_hook_check import check_output
 from xytd_cam.core.drl_parser import parse_drl
+from tests.temp_paths import temp_dir
 
 
 _HEADER = (b"M48\r\nMETRIC,LZ\r\nVER,1\r\nFMAT,2\r\nT01C0.254\r\nT02C0.254\r\n"
@@ -22,7 +22,7 @@ _DRL = parse_drl(_HEADER + _BODY + b"M30\r\n")
 
 class HookOutputTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.blocks = self.root / "copies"

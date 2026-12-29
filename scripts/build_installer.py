@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from xytd_cam.core.drl_machine_site import SCRIPTS as DRL_SCRIPTS
 from xytd_cam.core.makedwg_rules import RULE_FILE, default_rules
 from xytd_cam.ui.tokens import APP_VERSION, RECORDER_VERSION
 
@@ -64,6 +65,9 @@ def needed(entry):
 
 _SUITE_SPEC = _SHARED + """
 assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
+# 供站点按原字节核对，冻结程序仍从 PYZ 导入模块。
+assets.extend((str(src / 'xytd_cam/core' / name), 'xytd_cam/core')
+              for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
 ui = (
     'diagnostic_actions', 'diagnostic_center',
     'char_controls', 'copper_script_layout', 'makedwg_preview_params', 'makedwg_unit_editor',
@@ -112,13 +116,15 @@ core = (
     'makedwg_groups',
     'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_instance', 'genesis_log',
     'genesis_text', 'genesis_transport', 'genesis_windows', 'editor_binding', 'open_jobs', 'job_scope', 'runner_job',
-    'active_editor', 'genesis_context',
+    'genesis_context',
     'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'rpc_proxy',
     'step_naming', 'makedwg_frame', 'makedwg_layout',
         'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
         'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_numbers', 'drl_panel', 'drl_parser',
+        'drl_machine', 'drl_machine_input', 'drl_machine_hook', 'drl_machine_site', 'drl_machine_cycle',
         'drl_preflight', 'drl_registration', 'drl_selection', 'drl_source', 'drl_text', 'drl_types', 'drl_verify',
-        'drl_findings', 'drl_numbered', 'drl_verify_tools', 'drl_review', 'drl_review_store')
+        'drl_findings', 'drl_numbered', 'drl_measured', 'drl_via', 'drl_split', 'drl_verify_tools', 'drl_review',
+        'drl_review_store')
 runner_ui = (
     'contracts', 'contract_records', 'tokens', 'theme_palette',
     'stylesheet_inputs', 'stylesheet_actions',
@@ -254,6 +260,13 @@ def _smoke_runner(runner: Path, option: str = "--self-check") -> None:
         )
 
 
+def _check_drl_sources(suite: Path) -> None:
+    for name in DRL_SCRIPTS:
+        bundled = suite / "_internal/xytd_cam/core" / name
+        if not bundled.is_file() or bundled.read_bytes() != (ROOT / "src/xytd_cam/core" / name).read_bytes():
+            raise RuntimeError(f"套件中独立钻带机台核验文件缺失或与源码不符：{name}")
+
+
 def _zip_suite() -> None:
     PAYLOAD.parent.mkdir(parents=True, exist_ok=True)
     pending = PAYLOAD.with_suffix(".zip.tmp")
@@ -299,6 +312,8 @@ def _standalone(target, dist=DIST):
     args = ["--onefile" if recorder else "--onedir", "--console" if runner else "--windowed"]
     if not recorder:
         args += ["--add-data", f"{ROOT / 'assets' / RULE_FILE};assets"]
+        for script in DRL_SCRIPTS:
+            args += ["--add-data", f"{ROOT / 'src/xytd_cam/core' / script};xytd_cam/core"]
     if runner:
         from xytd_cam.ui.contracts import TOOL_SPECS
         args += ["--exclude-module", "PyQt5"]
@@ -393,6 +408,7 @@ def main() -> None:
         return _standalone(target)
     before = _source_revision() if target == "all" else None
     _build("XYTD_CAM_Suite", _SUITE_SPEC)
+    _check_drl_sources(SUITE)
     runner = SUITE / "XYTD_Runner.exe"
     _check_pe(SUITE / "XYTD_Dock.exe", 2)
     _check_pe(runner, 3)

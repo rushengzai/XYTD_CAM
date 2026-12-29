@@ -4,7 +4,6 @@ import io
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -32,11 +31,12 @@ from xytd_cam.modules.stretch_edge import StretchEdgeService
 from xytd_cam import app_runner
 from xytd_cam.core.rpc_codec import decode_response, encode_request
 from xytd_cam.ui import contracts as dto
+from tests.temp_paths import temp_dir
 
 
 class RunnerDevSourceTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.src_dir = Path(tmp.name).resolve()
 
@@ -88,7 +88,7 @@ class RunnerDevSourceTests(unittest.TestCase):
 
 class RunnerTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = temp_dir()
         self.addCleanup(tmp.cleanup)
         self.request = Path(tmp.name) / "req.json"
         self.response = Path(tmp.name) / "res.json"

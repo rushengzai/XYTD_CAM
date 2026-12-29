@@ -21,6 +21,7 @@ from xytd_cam.modules.output_gerber import (
 from xytd_cam.ui.contracts import (
     GerberLayerOption, LayerMeta, NetlistCompareReport, NetlistMismatchGroup, OutputGerberRequest, OutputGerberResult,
 )
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .gerber_netlist_cases import BROKEN_REPORT, CLEAN_REPORT, _GerberNetlistCases, SHORTED_REPORT
@@ -107,7 +108,7 @@ Total:1
 
 class OutputGerberTests(_GerberNetlistCases, unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "output"
         temp = patch.dict(os.environ, {"TEMP": str(self.target.parent)})

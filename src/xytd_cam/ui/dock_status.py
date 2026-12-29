@@ -102,17 +102,12 @@ class _DockStatus:
             self._filter_groups()
 
     def _update_active_context_strip(self, context: object) -> None:
-        if not hasattr(self, "context_strip"):
+        if not hasattr(self, "context_strip") or self._locked_target is not None:
             return
         job = str(getattr(context, "job", "") or "").strip()
         step = str(getattr(context, "step", "") or "").strip()
-        if not job:
-            return
-        self.ctx_job_badge.setText(f"JOB: {job.upper()}")
-        self.ctx_job_badge.setToolTip(f"最近活跃工单：{job}")
-        self.ctx_step_badge.setText(step.upper() if step else "—")
-        self.ctx_step_badge.setVisible(bool(step))
-        self.context_strip.setVisible(True)
+        self._auto_target = (job, step) if job else None
+        self._refresh_target_strip()
 
     def wait_for_launches(self, timeout_ms: int = 5000) -> bool:
         """等待侧栏正在进行的工具上下文拉取完成（供单测使用）。"""
@@ -225,6 +220,9 @@ class _DockStatus:
         raw_text = status.message or ("已连接" if is_connected else "未连接")
         session_id = str(getattr(status, "session_id", "") or "")
         snapshot = (is_connected, raw_text, session_id)
+        if not is_connected and self._auto_target is not None:
+            self._auto_target = None
+            self._refresh_target_strip()
         if getattr(self, "_last_conn_status", None) == snapshot and self._last_connected == is_connected:
             return
         self._last_conn_status = snapshot

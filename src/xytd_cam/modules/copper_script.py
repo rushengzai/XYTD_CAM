@@ -10,6 +10,7 @@ import logging
 from typing import List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, StepService
+from xytd_cam.core.genesis_transport import GenesisCommunicationError
 from xytd_cam.modules.copper_common import (
     COPPER_TOOLS,
     MODE_PARTIAL,
@@ -72,11 +73,7 @@ class CopperScriptService(StepService):
             step_hint = target
             layers = read_copper_layers(self._client, job)
             candidates = candidate_layer_names(self.action, layers)
-            work = ""
-            status, answer = self._client.com("get_work_layer")
-            if status == "0":
-                live_work = (answer or "").strip()
-                work = next((name for name in candidates if name.casefold() == live_work.casefold()), "")
+            work = self._optional_work_layer(candidates)
             error = ""
             if self.action not in TOOL_DEFS:
                 error = "未指定有效的铜皮/DFM 工具入口。"
@@ -86,6 +83,20 @@ class CopperScriptService(StepService):
         except (OSError, RuntimeError, EOFError, ValueError) as exc:
             logger.exception("读取铜皮工具上下文失败")
             return CopperContext(job, step_hint, error_message=str(exc).strip() or type(exc).__name__)
+
+    def _optional_work_layer(self, candidates: Sequence[str]) -> str:
+        # 工作层仅用于预选，不为读取它切换编辑页。
+        binding = getattr(self._client, "_runner_job", None)
+        if binding is not None and binding.mode == "readonly_entity":
+            return ""
+        try:
+            status, answer = self._client.com("get_work_layer")
+        except GenesisCommunicationError:
+            raise
+        except RuntimeError:
+            return ""
+        live_work = (answer or "").strip() if status == "0" else ""
+        return next((name for name in candidates if name.casefold() == live_work.casefold()), "")
 
     def run(self, request: CopperRequest) -> CopperResult:
         definition = TOOL_DEFS.get(self.action)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from xytd_cam.modules.drill_big_small import (
     DrillBigSmallService, format_mm as diameter_mm, holes_in_layer, read_tool_rows,
 )
 from xytd_cam.ui.contracts import DrillBigSmallRequest
+from tests.temp_paths import temp_dir
 
 if __package__:
     from .drill_fakes import (
@@ -75,7 +75,7 @@ class ChklistUtilsAndIsolationTests(unittest.TestCase):
         self.assertEqual(client.units, "inch")
 
     def test_resolve_probe_dir_and_parse_and_cleanup(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             tmp_dir = root / "tmp"
             tmp_dir.mkdir()

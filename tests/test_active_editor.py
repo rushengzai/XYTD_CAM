@@ -1,19 +1,18 @@
 """验证实际日志时间线、进程隔离、实时实体清单与 Xmanager 窗口证据。"""
 
 import os
-import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from xytd_cam.core import active_editor as active
 from xytd_cam.core import genesis_context as resolver
 from xytd_cam.core.editor_binding import EditorChanged
 from xytd_cam.core.genesis_log import parse_active_step_from_log, parse_group_timeline, read_instance_log
 from xytd_cam.core.genesis_instance import GenesisInstance
 from xytd_cam.core.genesis_windows import EditorWindows
+from tests.temp_paths import temp_dir
 
 
 def records(*commands):
@@ -67,6 +66,104 @@ class ActiveEditorTests(unittest.TestCase):
                 self.assertEqual(context.source, "log_group")
         self.gateway.probe_editor.assert_not_called()
 
+    def test_first_canvas_command_binds_before_explicit_set_group(self):
+        for command in ("set_panel_start", "sredit_popup", "add_pad", "filter_area_strt"):
+            with self.subTest(command=command):
+                text = records("open_entity,job=2s43831a0,type=step,name=set (-1)", f"{command} (2)")
+                for suffix in ("", records("set_group,group=2 (-1)")):
+                    timeline = parse_group_timeline(text + suffix, self.instance)
+                    self.assertEqual(timeline.groups, (("2", ("2s43831a0", "set")),))
+                    self.assertEqual(timeline.active, ("2s43831a0", "set"))
+
+    def test_open_without_group_beats_stale_display_until_first_zoom(self):
+        self.jobs = ("2s43831a0",)
+        self.steps = {"2s43831a0": ("orig", "set")}
+        self.gateway.probe_editor.return_value = self.instance.session, "2s43831a0", "orig"
+        text = records("open_entity,job=2s43831a0,type=step,name=SET (-1)", "disp_on (-1)",
+                       "origin_on (-1)", "list_open_jobs (-1)", "info (-1)", "get_units (0)")
+        opened = self.resolve(text)
+        self.assertEqual((opened.job, opened.step, opened.group, opened.source),
+                         ("2s43831a0", "set", None, "log_open"))
+        self.assertFalse(opened.groups)
+        bound = self.resolve(text + records("zoom_home (2)"))
+        self.assertEqual((bound.step, bound.group, bound.source), ("set", "2", "log_group"))
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_closing_script_page_preserves_unbound_user_page(self):
+        text = records("open_entity,job=2s43831a0,type=step,name=set (-1)", "display_get_conf (-1)",
+                       "set_group,group=0 (-1)", "script_run,name=runner (-1)",
+                       "open_entity,job=2s43831a0,type=step,name=orig (-1)", "set_group,group=0 (-1)",
+                       "origin_on (-1)", "set_group,group=0 (-1)", "editor_page_close (0)")
+        for instance in (None, self.instance):
+            with self.subTest(instance=instance):
+                timeline = parse_group_timeline(text, instance)
+                self.assertEqual(timeline.active, ("2s43831a0", "set"))
+                self.assertEqual(timeline.closed, {("2s43831a0", "orig")})
+                self.assertFalse(timeline.groups)
+                bound = parse_group_timeline(text + records("zoom_home (2)"), instance)
+                self.assertEqual(bound.groups, (("2", ("2s43831a0", "set")),))
+
+    def test_pending_switch_does_not_overwrite_another_open_step(self):
+        steps = ("orig", "edit", "set", "pnl", "custom_1")
+        self.steps["beta"] = steps
+        self.view = replace(self.view, editors=frozenset({20, 21}))
+        for first in steps:
+            for second in steps:
+                if first == second:
+                    continue
+                with self.subTest(first=first, second=second):
+                    text = records(f"open_entity,job=beta,type=step,name={first} (-1)",
+                                   "set_group,group=0 (-1)", f"open_entity,job=beta,type=step,name={second} (0)")
+                    opened = self.resolve(text)
+                    self.assertEqual((opened.step, opened.group, opened.source), (second, None, "log_open"))
+                    text += records("zoom_home (0)")
+                    old = self.resolve(text)
+                    self.assertEqual((old.step, old.group), (first, "0"))
+                    new = self.resolve(text + records("add_pad (1)"))
+                    self.assertEqual([(g.step, g.group) for g in new.groups], [(second, "1"), (first, "0")])
+        self.gateway.probe_editor.assert_not_called()
+
+    def test_script_close_removes_temporary_group_without_reviving_it(self):
+        script = records("script_run,name=output_dxf (-1)", "open_entity,job=beta,type=step,name=edit (-1)",
+                         "set_group,group=3 (-1)", "editor_page_close (3)")
+        tail = records("origin_on (-1)", "set_group,group=0 (-1)", "zoom_home (3)", "set_group,group=3 (-1)")
+        for instance in (None, self.instance):
+            for base in ("", OTHER):
+                with self.subTest(instance=instance, base=base):
+                    original = parse_group_timeline(base, instance)
+                    for suffix in ("", tail):
+                        timeline = parse_group_timeline(base + script + suffix, instance)
+                        self.assertEqual(timeline.groups, original.groups)
+                        self.assertEqual(timeline.active, original.active)
+                        self.assertEqual(timeline.closed, {("beta", "edit")})
+
+    def test_script_closing_user_group_only_changes_activity_if_active_was_closed(self):
+        for group, remaining, closed in (("0", OPEN, "alpha"), ("3", OTHER, "beta")):
+            with self.subTest(group=group):
+                text = OTHER + OPEN + records("script_run,name=cleanup (-1)", f"editor_page_close ({group})",
+                                              "origin_on (-1)", f"zoom_home ({group})")
+                timeline = parse_group_timeline(text, self.instance)
+                expected = parse_group_timeline(remaining, self.instance)
+                self.assertEqual((timeline.groups, timeline.active), (expected.groups, expected.active))
+                self.assertEqual(timeline.closed, {(closed, "pnl")})
+
+    def test_script_groups_need_user_interaction_and_do_not_survive_job_close(self):
+        text = OTHER + records("script_run,name=runner (-1)", "open_entity,job=beta,type=step,name=edit (-1)",
+                               "set_group,group=4 (-1)", "open_entity,job=beta,type=step,name=pnl (-1)",
+                               "set_group,group=5 (-1)", "origin_on (-1)", "set_group,group=0 (-1)",
+                               "units,type=inch (4)", "get_units (5)")
+        original = parse_group_timeline(OTHER, self.instance)
+        self.assertEqual(parse_group_timeline(text, self.instance), original)
+        for command, step, group in (("sredit_popup (4)", "edit", "4"), ("set_group,group=5 (-1)", "pnl", "5")):
+            with self.subTest(command=command):
+                promoted = parse_group_timeline(text + records(command), self.instance)
+                self.assertEqual(promoted.active, ("beta", step))
+                self.assertEqual(promoted.groups, ((group, ("beta", step)), *original.groups))
+        closed = parse_group_timeline(text + records("close_job,job=BETA (-1)", "add_pad (4)", "zoom_home (5)"),
+                                      self.instance)
+        self.assertEqual(closed.closed, {("beta", "edit"), ("beta", "pnl")})
+        self.assertEqual(closed.groups, original.groups)
+
     def test_minimized_page_does_not_block_same_job_or_other_job(self):
         for job in ("alpha", "beta"):
             self.view = replace(self.view, iconic=frozenset({21}), editor_icons=frozenset({21}),
@@ -117,6 +214,12 @@ class ActiveEditorTests(unittest.TestCase):
         self.gateway.probe_editor.assert_not_called()
 
     def test_close_and_reopen_same_name_and_reuse_group(self):
+        closed = OPEN + records("open_entity,job=beta,type=step,name=PNL (-1)", "editor_page_close (3)",
+                                "zoom_home (8)")
+        timeline = parse_group_timeline(closed, self.instance)
+        self.assertFalse(timeline.groups)
+        self.assertIsNone(timeline.active)
+        self.assertIn(("beta", "pnl"), timeline.closed)
         reopened = OPEN.replace("(3)", "(8)").replace("group=3", "group=8")
         for previous in (OPEN, OPEN + records("editor_page_close (3)"), OPEN + records("close_job,job=beta (3)")):
             context = self.resolve(previous + reopened + records("editor_page_close (3)"))
@@ -160,15 +263,9 @@ class ActiveEditorTests(unittest.TestCase):
         with self.assertRaisesRegex(EditorChanged, "实例"):
             self.resolve(OPEN)
 
-    def test_legacy_entry_uses_identical_group_order(self):
-        with patch.object(resolver, "read_instance_log", return_value=OTHER + OPEN):
-            page = active.identify_editor(self.instance, tuple(self.steps.items()), self.gateway,
-                                          Path.cwd(), self.jobs)
-        self.assertEqual(page, active.ActiveEditor("beta", "pnl", "3", self.view.host, 20))
-
     def test_rotation_uses_exact_pid_and_two_archives_across_script_boundary(self):
         for prefix in ("log-genflex186a1.42", "log-genflex.42"):
-            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory(dir=".") as folder:
+            with self.subTest(prefix=prefix), temp_dir() as folder:
                 root = Path(folder)
                 with patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": folder}):
                     (root / (prefix + ".20261228.1910")).write_text(OPEN.replace("pnl", "orig"), "ascii")

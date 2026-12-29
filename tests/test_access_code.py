@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import struct
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +13,7 @@ from xytd_cam.core.access_code import (
     verify_install_password,
 )
 from xytd_cam.core.gateway_client import INSTALL_CONFIG_NAME
+from tests.temp_paths import temp_dir
 
 _TEAM_CODE = "XYTD" + "135791"
 
@@ -29,7 +29,7 @@ def _write_minimal_pe(path: Path, size: int = 4096) -> None:
 
 class AccessCodeTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.genesis = self.root / "genesis"

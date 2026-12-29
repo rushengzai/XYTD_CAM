@@ -217,6 +217,14 @@ class DockService:
     def list_groups(self) -> Tuple[str, ...]:
         return GROUP_ORDER
 
+    def list_open_targets(self):
+        """与工具启动共用同一把桥锁，清单与自动目标来自同一次只读识别。"""
+        from xytd_cam.core.job_scope import JobScope
+
+        with self._bridge._lock:
+            scope = JobScope.discover(self._bridge._gateway, self._bridge._directory())
+        return scope.choices, (scope.job, scope.step) if scope.job and scope.step else None
+
     def check_connection(self) -> GenesisConnectionStatus:
         try:
             sessions = self._gateway.list_sessions()

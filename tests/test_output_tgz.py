@@ -12,6 +12,7 @@ from unittest.mock import Mock, call, patch
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.output_tgz import OutputTgzService, default_job_cam_dir
 from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
+from tests.temp_paths import temp_dir
 
 
 def _tar(data=b"matrix", *, fmt=tarfile.GNU_FORMAT, name="jobx/matrix/matrix"):
@@ -33,7 +34,7 @@ def _tgz():
 
 class OutputTgzTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=".")
+        scratch = temp_dir()
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "nested" / "export"
         self.enterContext(patch.dict(os.environ, {"TEMP": str(self.target.parent.parent)}))

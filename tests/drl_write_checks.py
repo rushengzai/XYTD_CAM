@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.rpc_bridge import create_rpc_service
@@ -13,10 +13,10 @@ from xytd_cam.ui.contracts import TOOL_SPECS
 
 if __package__:
     from . import test_output_drl as drl
-    from .fakes import FakeTransport
+    from .fakes import FakeTransport, local_rpc_bridge
 else:
     import test_output_drl as drl
-    from fakes import FakeTransport
+    from fakes import FakeTransport, local_rpc_bridge
 
 
 class _DrlWriteChecks:
@@ -67,9 +67,7 @@ class _DrlWriteChecks:
             service = tool.service(self.genesis, **(tool.options or {}))
             return getattr(service, action)(*args, **kwargs)
 
-        bridge = Mock()
-        bridge.call.side_effect = dispatch
-        return create_rpc_service("output_drl", bridge)
+        return create_rpc_service("output_drl", local_rpc_bridge(self, dispatch))
 
     def test_runner_rechecks_selected_type_even_with_new_service_instance(self):
         self.service = self._rpc_service()

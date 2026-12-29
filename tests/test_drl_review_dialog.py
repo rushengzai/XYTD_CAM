@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event, get_ident
 from types import SimpleNamespace
 import unittest
@@ -23,6 +22,7 @@ from xytd_cam.ui.drl_review_dialog import DrlReviewDialog
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
 from xytd_cam.ui.tokens import COLORS, THEME_DARK, THEME_LIGHT
 from xytd_cam.ui.window_utils import ensure_qt_app
+from tests.temp_paths import temp_dir
 
 _OLD = "20261227-234500-abcdef012347"
 _NEW = "20261228-012300-1234567890ab"
@@ -40,7 +40,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         cls.app = ensure_qt_app()
 
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.root = Path(self.enterContext(temp_dir())).resolve()
         self.enterContext(patch.dict(os.environ, XYTD_THEME_PREFS_PATH=str(self.root / "prefs.json"),
                                      XYTD_EXPORT_STATE_PATH=str(self.root / "export.json"),
                                      XYTD_LOG_DIR=str(self.root)))

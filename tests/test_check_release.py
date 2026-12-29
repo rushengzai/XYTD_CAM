@@ -1,6 +1,6 @@
 import hashlib
 import io
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import subprocess
 import unittest
 import zipfile
@@ -163,21 +163,7 @@ class DocumentSyncTests(unittest.TestCase):
         self.assertIn("PROJECT_INDEX.md:4", detail)
 
 
-class PolicyScratch(ExitStack):
-    def __init__(self, dir):
-        super().__init__()
-        self.name = self.enter_context(check_release.scratch_dir(Path(dir)))
-
-    def __enter__(self):
-        return self.name
-
-    cleanup = ExitStack.close
-
-
 class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
-    def setUp(self):
-        self.enterContext(patch(f"{_ReleasePolicyCases.__module__}.tempfile", TemporaryDirectory=PolicyScratch))
-
     @patch("scripts.check_release._run")
     def test_ui_layout_requires_valid_report_and_successful_process(self, run):
         self.assertFalse(check_release.check_ui_layout(ROOT / "tests").ok)
@@ -218,7 +204,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             ) as checks, redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(check_release.main(args + (["--skip-ui"] if skip_ui else [])), 0 if ok else 1)
                 checks.assert_called_once_with(ROOT, check_dist=True, strict_git=True,
-                                               skip_tests=True, skip_ui=skip_ui, build_record=record)
+                                               fast=False, skip_tests=True, skip_ui=skip_ui, build_record=record)
                 self.assertIn("[PASS]" if ok else "[FAIL]", output.getvalue())
                 self.assertIn("dist_artifacts", output.getvalue())
 

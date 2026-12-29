@@ -4,8 +4,8 @@ from pathlib import Path
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
+from tests.temp_paths import temp_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UiImportTests(unittest.TestCase):
     def probe(self, code):
-        with tempfile.TemporaryDirectory(dir=ROOT) as scratch:
+        with temp_dir() as scratch:
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "TMP": scratch, "TEMP": scratch,
                    "XYTD_THEME_PREFS_PATH": str(Path(scratch) / "dock_prefs.json")}
             proc = subprocess.run(

@@ -315,10 +315,13 @@ class _GenesisEditor:
             validate_name(step)
             if binding.mode == "readonly_entity":
                 raise RuntimeError("只读实体查询禁止打开编辑页。")
-            # 多数服务在写回前会再次请求打开同页。复核本组即可，避免重复弹窗。
-            if binding.mode == "strict_existing" or (binding.grouped and binding.step.casefold() == step.casefold()):
+            if binding.mode == "strict_existing":
                 binding.verify(self, step)
                 return
+            # netlist_recalc 等命令可能把会话切到虚拟组，先切回已核实的编辑组。
+            if binding.grouped and binding.step.casefold() == step.casefold() and binding.group:
+                if binding.try_group(self, binding.group):
+                    return
             require_group = True
         try:
             answer = self.checked_com("open_entity", name=step, type="step", iconic="no", job=job)
@@ -332,6 +335,7 @@ class _GenesisEditor:
             if binding is not None:
                 binding.step = step
                 binding.grouped = True
+                binding.group = group
                 binding.verify(self, step)
         except (OSError, RuntimeError, ValueError, EOFError) as exc:
             if binding is not None:

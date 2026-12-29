@@ -5,12 +5,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import uuid
 from ctypes import wintypes
 from unittest import mock
+
+if __package__:
+    from .temp_paths import temp_dir
+else:
+    from temp_paths import temp_dir
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +36,7 @@ class DockWakeupTests(unittest.TestCase):
     def test_second_instance_resumes_floating_and_minimized_dock(self):
         scratch = _ROOT / "build" / "s01_f10_test"
         scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        with temp_dir(dir=scratch) as tmp:
             env = dict(os.environ, QT_QPA_PLATFORM="windows", PYTHONPATH=str(_ROOT / "src"),
                        XYTD_THEME_PREFS_PATH=str(Path(tmp) / "theme.json"))
             proc = subprocess.run([sys.executable, "-B", __file__, "--host"], cwd=_ROOT,

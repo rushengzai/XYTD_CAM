@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Callable, List, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_stage
+from xytd_cam.core.drl_machine_cycle import bind_rounds
+from xytd_cam.core.drl_measured import needs_measured
+from xytd_cam.core.drl_split import needs_split
+from xytd_cam.core.drl_via import needs_via
+from xytd_cam.core.drl_review import check_xytd_tools
 from xytd_cam.core.drl_review_store import ReviewLayer
 from xytd_cam.core.drl_verify_tools import checked_number_refresh
 from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
@@ -79,6 +84,31 @@ class _ExportCleanup:
     def work_layer(self, name: str) -> None:
         self.write("display_layer", number=1, name=name, display="yes")
         self.write("work_layer", name=name)
+
+
+def _flat_tool_evidence(client, query, layer, temp, initial, prior, source, normalized, records, *, xytd, need_numbers):
+    """独立机台的实测配对、同径 Via 及同声明分刀须在绑定前取齐原编号表并回读临时层。"""
+    bind_numbers = xytd and (needs_measured(source) or needs_via(source) or needs_split(source))
+    if xytd and not bind_numbers:
+        bind_rounds(source, precise=check_xytd_tools(source, prior[0], temp))
+    if not bind_numbers and not need_numbers:
+        return *prior, None
+    numbered = tuple(client.do_info_text(query + " -d TOOL", units=u) for u in ("mm", "inch"))
+    if bind_numbers:
+        try:
+            fresh = tuple(client.do_info_text(query + " -d FEATURES", units=u) for u in ("mm", "inch"))
+            if normalized or prior != fresh:
+                raise ValueError("实测圆孔在配刀前发生图元变更或拆号，拒绝绑定。")
+            groups = check_xytd_tools(source, prior[0], temp, inch_features=prior[1], numbered_tools=numbered)
+        except (RuntimeError, OSError, ValueError, EOFError) as exc:
+            record = ReviewLayer(layer, "export", *prior, source, normalized=normalized, numbered_tools=numbered)
+            record.reject(str(exc))
+            records.append(record)
+            raise
+        bind_rounds(source, precise=groups)
+    elif normalized:
+        prior = _refresh_drill_numbers(client, query, layer, initial, prior, source, numbered, normalized, records)
+    return *prior, numbered
 
 
 def _refresh_drill_numbers(client, query, layer, initial, prior, source, numbered, normalized, records):
