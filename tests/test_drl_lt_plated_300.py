@@ -212,7 +212,7 @@ class Plated300ExportTests(OutputDrlCase):
         self.assertNotIn("sel_change_sym", [c.args[0] for c in self.genesis.calls.com.call_args_list])
 
     def test_replay_uses_only_the_proof_from_this_export(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("未核验")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("未核验")):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         key = review_id(result.message)
@@ -225,7 +225,7 @@ class Plated300ExportTests(OutputDrlCase):
         self.assertFalse(self.queries or self.genesis.calls.mock_calls or self.target.exists())
 
     def test_old_batch_without_original_numbers_stays_in_review(self):
-        with patch("xytd_cam.modules.output_drl_temp.needs_numbered_tools", return_value=False):
+        with patch("xytd_cam.modules.drl.temp.needs_numbered_tools", return_value=False):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         key = review_id(result.message)

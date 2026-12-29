@@ -14,7 +14,7 @@ else:
 from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
-from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.drl.service import OutputDrlService
 
 if __package__:
     from .drl_export_fake import _DRL, _FEATURES, _OLD_DRL, _TABLE
@@ -41,7 +41,7 @@ class _DrlSourceCases:
         self.genesis.steps = {"UNIT", "Unit-2", "Unit_90", "BOARD", "Board-2"}
         self.genesis.sr_steps = {"Board-2": ("BOARD",), "BOARD": ("Unit_90",)}
         self.genesis.rotated_steps["Unit_90"] = "unit-2"
-        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config):
+        with patch("xytd_cam.modules.drl.service.load_step_naming_config", return_value=config):
             result = self.service.run(replace(self.request, step="Board-2"))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.genesis.drill_events(), [
@@ -198,7 +198,7 @@ class _DrlSourceCases:
         self.target.mkdir()
         previous = self.target / "JOBX F01 X+0.1Y+3.0.DRL"
         previous.write_bytes(_OLD_DRL)
-        with patch("xytd_cam.modules.output_drl.check_drl_dependencies",
+        with patch("xytd_cam.modules.drl.service.check_drl_dependencies",
                    return_value={"jobx": {"ref": ref}}) as check:
             for change in (dict(job="other"), dict(step="edit"), dict(layers=("f01", "f02")),
                            dict(x_scale=1.0), dict(x_scale=1.000011), dict(y_scale=1.0),
@@ -244,7 +244,7 @@ class _DrlSourceCases:
                 (Path(params["dir"]) / params["name"]).write_bytes(_OLD_DRL)
             return answer
 
-        with patch("xytd_cam.modules.output_drl.check_drl_dependencies", return_value=baseline):
+        with patch("xytd_cam.modules.drl.service.check_drl_dependencies", return_value=baseline):
             with patch.object(self.genesis, "com", side_effect=change_second):
                 rejected = service.run(request)
             self.assertIn("基准摘要不符", rejected.message)

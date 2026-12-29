@@ -10,7 +10,7 @@ from xytd_cam.modules.drl.measured import measure, needs_measured
 from xytd_cam.modules.drl.registration import DrillRegistration
 from xytd_cam.modules.drl.review import _recheck, check_xytd_tools
 from xytd_cam.modules.drl.review import ReviewLayer
-from xytd_cam.modules.output_drl_temp import _flat_tool_evidence
+from xytd_cam.modules.drl.temp import _flat_tool_evidence
 
 
 _TOOL = "num count shape type type2 min_tol max_tol finish_size drill_size bit slot_len user_des"
@@ -79,7 +79,7 @@ class MeasuredTests(unittest.TestCase):
         converted = tuple(line for line in mm.splitlines() if _TEXT in line)
         prior = tuple(value.replace(" P 25 ", " P 0 ") for value in (mm, inch))
         for change in ("", "ordinary", "inch", "unproven", "position", "wrong_tool"):
-            with self.subTest(change=change), patch("xytd_cam.modules.output_drl_temp.bind_rounds") as bind:
+            with self.subTest(change=change), patch("xytd_cam.modules.drl.temp.bind_rounds") as bind:
                 client = Mock()
                 fresh = mm.replace(" P 13 ", " P 0 ", 1) if change == "ordinary" else mm
                 if change == "position":
@@ -102,7 +102,7 @@ class MeasuredTests(unittest.TestCase):
     def test_bind_only_after_reading_both_tables_and_unchanged_features(self):
         source, mm, inch, pair, _ = _case()
         for change in ("", "move", "number", "missing", "normalized"):
-            with self.subTest(change=change), patch("xytd_cam.modules.output_drl_temp.bind_rounds") as bind:
+            with self.subTest(change=change), patch("xytd_cam.modules.drl.temp.bind_rounds") as bind:
                 client, records = Mock(), []
                 fresh = mm.replace("P 71 ", "P 53 ") if change == "number" else mm
                 fresh_inch = inch.replace("#P 1 0", "#P 2 0") if change == "move" else inch

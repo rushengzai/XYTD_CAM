@@ -22,7 +22,7 @@ from xytd_cam.modules.drl.drl_machine_hook import execute
 from xytd_cam.modules.drl.basics import parse_drl
 from xytd_cam.modules.drl.review import check_xytd_output, check_xytd_tools, load_review, read_review, review_id
 from xytd_cam.modules.drl.review import store_review
-from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.drl.service import OutputDrlService
 from xytd_cam.contracts import OutputDrlRequest
 from tests.temp_paths import temp_dir
 
@@ -126,7 +126,7 @@ class IndependentDrlTests(unittest.TestCase):
         isolate_step_naming(self, root)
         self.enterContext(patch.dict(os.environ, {"GENESIS_DIR": str(root), "GENESIS_TMP": str(root), "TEMP": str(root),
                                                  "LOCALAPPDATA": str(root)}))
-        self.dependencies = self.enterContext(patch("xytd_cam.modules.output_drl.check_drl_dependencies",
+        self.dependencies = self.enterContext(patch("xytd_cam.modules.drl.service.check_drl_dependencies",
                                                     return_value=None))
         self.genesis = _DoubleSided()
         self.service = OutputDrlService(self.genesis, _JOB, "pnl")
@@ -200,7 +200,7 @@ class IndependentDrlTests(unittest.TestCase):
         name = "fr4-2-frl"
         self.genesis.layers.add(name)
         self.genesis.metadata[name] = ("board", "drill", "none")
-        empty = "xytd_cam.modules.output_drl_checks._empty"
+        empty = "xytd_cam.modules.drl.checks._empty"
         with patch(empty, return_value=False):
             self._before_cleanup("BOARD")
         with patch(empty, side_effect=(True, False)) as reads:

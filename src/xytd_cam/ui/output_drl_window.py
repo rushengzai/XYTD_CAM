@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtWidgets import QPushButton, QWidget
 
-from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
+from xytd_cam.modules.drl.basics import build_drill_filename as format_drill_filename
 
 from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog, show_error_dialog
 from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.modules.drl.machine_runtime import check_precise_order, verify_groups
 from xytd_cam.modules.drl.review import check_xytd_tools
 from xytd_cam.modules.drl.measured import needs_split, split_groups
-from xytd_cam.modules import output_drl_temp
+from xytd_cam.modules.drl import temp
 
 
 _DRILLS = (
@@ -69,15 +69,15 @@ class TestSplitGroups(unittest.TestCase):
         for fresh in (inch, inch.replace("9.846", "9.843")):
             client = Mock()
             client.do_info_text.side_effect = [*numbered, mm, fresh]
-            with patch.object(output_drl_temp, "bind_rounds") as bind:
+            with patch.object(temp, "bind_rounds") as bind:
                 args = client, "query", "f01", "f01_", mm, (mm, inch), source, (), []
                 if fresh == inch:
-                    proof = output_drl_temp._flat_tool_evidence(*args, xytd=True, need_numbers=False)
+                    proof = temp._flat_tool_evidence(*args, xytd=True, need_numbers=False)
                     self.assertEqual(proof, (mm, inch, numbered))
                     bind.assert_called_once_with(source, precise=groups)
                 else:
                     with self.assertRaises(ValueError):
-                        output_drl_temp._flat_tool_evidence(*args, xytd=True, need_numbers=False)
+                        temp._flat_tool_evidence(*args, xytd=True, need_numbers=False)
                     bind.assert_not_called()
         verify_groups(source, mm, table, inch_features=inch, numbered_tools=numbered)
         check_precise_order(groups, table, [2010, 150, 250, 250, 400, 1000, 2000])

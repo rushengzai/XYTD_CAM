@@ -145,7 +145,7 @@ class NplateExportTests(OutputDrlCase):
         cam.table, cam.output = _NC, _DRL
 
     def test_pnl_uses_its_actual_flat_table_and_never_rewrites_the_pad_or_delivered_bytes(self):
-        with self.assertLogs("xytd_cam.modules.output_drl", level="INFO") as logs:
+        with self.assertLogs("xytd_cam.modules.drl.service", level="INFO") as logs:
             result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertIn("15.773 mil", "\n".join(logs.output))
@@ -156,7 +156,7 @@ class NplateExportTests(OutputDrlCase):
         self.assertNotIn("sel_change_sym", [c.args[0] for c in self.genesis.calls.com.call_args_list])
 
     def test_recheck_can_only_use_archived_tool_and_original_drl_without_contacting_genesis(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("旧判据")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("旧判据")):
             failed = self.service.run(self.request)
         key = review_id(failed.message)
         self.assertFalse(failed.ok or self.target.exists())

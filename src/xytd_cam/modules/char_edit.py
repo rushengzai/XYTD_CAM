@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
@@ -33,15 +34,34 @@ from xytd_cam.contracts import (
     CharEditResult,
 )
 
-from .char_arrange import _CharArrangeMixin, _parse_count
-from .char_features import (
-    dot_symbol, _parse_feature_geoms, _parse_text_metas, scale_for_char, _TEMP_KINDS, validate_params,
+from .char_geometry import (
+    _TEMP_KINDS, _TextMeta, _parse_feature_geoms, _parse_text_metas, dot_symbol, scale_for_char, validate_params,
 )
-from .char_boxes import _char_boxes_from_features, _geoms_connected, _nearby_pairs
-from .char_groups import plan_char_groups
+from .char_layout import _CharArrangeMixin, _parse_count, plan_char_groups
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _CharEditRun:
+    """单次编辑共用的层名与进度；异常路径也需要保留已加工数和备份状态。"""
+
+    job: str
+    step: str
+    work: str
+    selected: int
+    src: str
+    stage: str
+    orig: str
+    cleanup_errors: List[str]
+    created_temps: List[str] = field(default_factory=list)
+    processed: int = 0
+    replacement_pending: bool = False
+
+    @property
+    def base(self) -> str:
+        return f"{self.job}/{self.step}"
 
 
 class CharEditService(_CharArrangeMixin):
@@ -178,6 +198,202 @@ class CharEditService(_CharArrangeMixin):
             else:
                 com("sel_change_sym", symbol=symbol, reset_angle="no")
 
+    def _backup_selection(
+        self, edit: _CharEditRun,
+    ) -> Tuple[LayerSnapshot, LayerSnapshot, LayerDigest, Tuple[_TextMeta, ...]]:
+        client = self._client
+        com = client.checked_com
+        job, step, base = edit.job, edit.step, edit.base
+        work, selected = edit.work, edit.selected
+        src, stage, orig = edit.src, edit.stage, edit.orig
+        created_temps = edit.created_temps
+        original = self._snapshot(base, work)
+        selected_raw = client.do_info_text(
+            f"-t layer -e {base}/{work} -d FEATURES -o select",
+            units="mm",
+        )
+        text_metas = _parse_text_metas(selected_raw)
+        selected_copy = layer_snapshot(selected_raw, f"{base}/{work}")
+        if selected_copy.count != selected:
+            raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
+        selected_digest = snapshot_digest(selected_copy)
+        retained = remaining_snapshot(
+            original, selected_copy,
+            error_message="原字选区与工作层不一致或包含无法区分的重叠图元。",
+        )
+        # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
+        for temp_layer in (src, stage, orig):
+            self._create_temp_layer(temp_layer)
+            created_temps.append(temp_layer)
+
+        # 5) 首次复制：直接将用户框选选区复制到 src；再将未打散原字备份到 orig。
+        #    严禁将未打散原字拷入 stage！
+        require_active(client, job, step)
+        if (com("get_work_layer").strip().casefold() != work.casefold()
+                or _parse_count(com("get_select_count")) != selected):
+            raise RuntimeError("工作层或选区已变化，已停止复制。")
+        com("sel_copy_other", dest="layer_name", target_layer=src, invert="no", size=0)
+        if self._digest(base, src) != selected_digest:
+            raise RuntimeError("选区复制不一致，已停止加工。")
+        self._copy_layer(src, orig)
+        return original, retained, selected_digest, text_metas
+
+    def _build_product(
+        self, edit: _CharEditRun, request: CharEditRequest, direction: str, symbol: str,
+        text_metas: Tuple[_TextMeta, ...],
+    ) -> LayerSnapshot:
+        client = self._client
+        com = client.checked_com
+        job, step, base = edit.job, edit.step, edit.base
+        src, stage = edit.src, edit.stage
+        created_temps, cleanup_errors = edit.created_temps, edit.cleanup_errors
+        # 6) 在隔离作用域内打散原文字；加工期先换极细符号 r10 防密排粗 D 码中间态粘连，
+        #    完整保留 surface 实体，待全部缩放与间距拉开后再统一换回目标 D 码。
+        with client.isolated_layer_scope(
+            src, work_layer=src, clear_selection=True, restore_state=False,
+            errors=cleanup_errors,
+        ):
+            self._require_isolated(job, step, src)
+            com("sel_break")
+            broken_geoms = _parse_feature_geoms(
+                client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
+            )
+            has_stroke = any(g.kind in ("L", "A", "P", "T", "B") for g in broken_geoms)
+            has_surface = any(g.kind == "S" for g in broken_geoms)
+
+        work_diameter = min(0.01, request.dot_diameter)
+        work_symbol = dot_symbol(work_diameter) if request.dot_diameter > 0.01 else symbol
+        work_radius = work_diameter / 2.0
+        if has_stroke:
+            self._apply_symbol_to_strokes(
+                job, step, src, work_symbol, has_surface, cleanup_errors,
+            )
+
+        # 7) 自动拆分组并识别每组角度与排向，逐组隔离加工与复核。
+        src_text = client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
+        src_snapshot = layer_snapshot(src_text, src)
+        plans = plan_char_groups(
+            src_text,
+            direction=direction,
+            dot_diameter=request.dot_diameter,
+            spacing=request.spacing,
+            text_metas=text_metas,
+        )
+        if not plans or not src_snapshot.count:
+            raise RuntimeError("未能从打散后的选中文字读取有效图元坐标，无法重建字符。")
+
+        if len(plans) == 1:
+            self._copy_layer(src, stage)
+            if self._digest(base, stage) != snapshot_digest(src_snapshot):
+                raise RuntimeError("打散图元与排版副本不一致，已中止。")
+            edit.processed, product = self._process_group_layer(
+                request, base, stage, plans[0], cleanup_errors,
+                select_radius=work_radius,
+            )
+        else:
+            (grp_layer,) = temporary_names(client, job, ("cegrp",))
+            self._create_temp_layer(grp_layer)
+            created_temps.append(grp_layer)
+            src_geoms = _parse_feature_geoms(src_text)
+            stage_items = []
+            for idx, plan in enumerate(plans):
+                if idx > 0:
+                    self._clear_layer(job, step, grp_layer, cleanup_errors)
+                self._copy_layer(src, grp_layer)
+                if abs(plan.rotate_to_align_deg) >= 1e-4:
+                    self._rotate_layer(
+                        job, step, grp_layer, plan.rotate_to_align_deg,
+                        plan.anchor_x, plan.anchor_y, cleanup_errors,
+                    )
+                self._isolate_aligned_group(
+                    job, step, grp_layer, plan, plans, src_geoms,
+                    request.dot_diameter, cleanup_errors,
+                    select_radius=work_radius,
+                )
+                count_g, group_product = self._process_group_layer(
+                    request, base, grp_layer, plan, cleanup_errors,
+                    already_rotated=True,
+                    select_radius=work_radius,
+                )
+                edit.processed += count_g
+                stage_items.extend(group_product.geometry)
+                self._copy_layer(grp_layer, stage)
+            expected_stage = LayerSnapshot(len(stage_items), tuple(stage_items))
+            product = self._snapshot(base, stage)
+            if cleanup_errors or not expected_stage.matches(product):
+                raise RuntimeError("多组文字汇总复核失败，原字未删除。")
+
+        if has_stroke and work_symbol != symbol:
+            pre_sym = product
+            self._apply_symbol_to_strokes(
+                job, step, stage, symbol, has_surface, cleanup_errors,
+            )
+            product = self._snapshot(base, stage)
+            if cleanup_errors or product.count != pre_sym.count:
+                raise RuntimeError("换回目标圆点符号后图元复核失败，原字未删除。")
+        return product
+
+    def _replace_selection(
+        self, edit: _CharEditRun, original: LayerSnapshot, retained: LayerSnapshot,
+        selected_digest: LayerDigest, product: LayerSnapshot,
+    ) -> None:
+        client = self._client
+        com = client.checked_com
+        job, step, base = edit.job, edit.step, edit.base
+        work, selected = edit.work, edit.selected
+        stage, orig = edit.stage, edit.orig
+        created_temps, cleanup_errors = edit.created_temps, edit.cleanup_errors
+        original_digest = snapshot_digest(original)
+        product_digest = snapshot_digest(product)
+        require_active(client, job, step)
+        self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
+
+        # 9) 在 work 隔离作用域内以 orig 精准匹配（mode="cover"）选中并核验原文字，再删旧写新。
+        with client.isolated_layer_scope(
+            work, work_layer=work, clear_selection=True, restore_state=False,
+            errors=cleanup_errors,
+        ):
+            com(
+                "sel_ref_feat",
+                layers=orig,
+                use="filter",
+                mode="cover",
+                pads_as="shape",
+                f_types="line;pad;surface;arc;text",
+                polarity="positive;negative",
+                include_syms="",
+                exclude_syms="",
+            )
+            matched = _parse_count(com("get_select_count"))
+            if matched <= 0:
+                raise RuntimeError(
+                    f"在工作层 {work} 未精准匹配到原文字（0 图元），已中止删除与写回，原图形未改动。"
+                )
+            if matched != selected or self._digest(base, work, matched) != selected_digest:
+                raise RuntimeError("工作层或匹配原字与初始选区不一致，已中止删除。")
+            self._require_isolated(job, step, work)
+            self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
+            self._check_temp(base, stage, product_digest, "加工层", created_temps)
+            if cleanup_errors or self._digest(base, work) != original_digest:
+                raise RuntimeError("工作层与初始快照不一致或收尾异常，已中止删除。")
+            # 整层复核可能耗时。再次核对活动页与隔离层，选区摘要紧邻删除，
+            # 避免查询影响层期间换选同数量的背景图元后仅凭数量删旧。
+            self._require_isolated(job, step, work)
+            if (_parse_count(com("get_select_count")) != matched
+                    or self._digest(base, work, matched) != selected_digest):
+                raise RuntimeError("工作层或选区已变化，已中止删除。")
+            edit.replacement_pending = True
+            com("sel_delete")
+        require_active(client, job, step)
+        if cleanup_errors or self._digest(base, work) != snapshot_digest(retained):
+            raise RuntimeError("删旧后工作层复核失败，已停止写回。")
+        self._check_temp(base, stage, product_digest, "加工层", created_temps)
+        self._copy_layer(stage, work)
+        require_active(client, job, step)
+        if self._digest(base, work) != snapshot_digest_chain(retained, product):
+            raise RuntimeError("写回图元与预期不一致。")
+        edit.replacement_pending = False
+
     def run(self, request: CharEditRequest) -> CharEditResult:
         job = (request.job or "").strip()
         step = (request.step or "").strip()
@@ -193,10 +409,8 @@ class CharEditService(_CharArrangeMixin):
         client = self._client
         com = client.checked_com
         cleanup_errors: List[str] = []
-        created_temps: List[str] = []
-        replacement_pending = False
+        edit: Optional[_CharEditRun] = None
         work = ""
-        processed = 0
 
         try:
             # 1) 实时校验活动工单/Step 并动态读取当前活动工作层（彻底杜绝连续框选串层）。
@@ -239,7 +453,8 @@ class CharEditService(_CharArrangeMixin):
 
             # 3) 分配独立临时层名（src / stage / orig，绝不使用固定前缀，也无无用 unit 死层）。
             src, stage, orig = self._allocate_temp_layers(job)
-            base = f"{job}/{step}"
+            edit = _CharEditRun(job, step, work, selected, src, stage, orig, cleanup_errors)
+            created_temps = edit.created_temps
 
             def check_page():
                 require_active(client, job, step)
@@ -249,176 +464,14 @@ class CharEditService(_CharArrangeMixin):
                     cleanup_errors, guard=check_page, strict_snapshot=True,
                 ):
                     try:
-                        original = self._snapshot(base, work)
-                        selected_raw = client.do_info_text(
-                            f"-t layer -e {base}/{work} -d FEATURES -o select",
-                            units="mm",
-                        )
-                        text_metas = _parse_text_metas(selected_raw)
-                        selected_copy = layer_snapshot(selected_raw, f"{base}/{work}")
-                        if selected_copy.count != selected:
-                            raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
-                        selected_digest = snapshot_digest(selected_copy)
-                        retained = remaining_snapshot(
-                            original, selected_copy,
-                            error_message="原字选区与工作层不一致或包含无法区分的重叠图元。",
-                        )
-                        # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
-                        for temp_layer in (src, stage, orig):
-                            self._create_temp_layer(temp_layer)
-                            created_temps.append(temp_layer)
-
-                        # 5) 首次复制：直接将用户框选选区复制到 src；再将未打散原字备份到 orig。
-                        #    严禁将未打散原字拷入 stage！
-                        require_active(client, job, step)
-                        if (com("get_work_layer").strip().casefold() != work.casefold()
-                                or _parse_count(com("get_select_count")) != selected):
-                            raise RuntimeError("工作层或选区已变化，已停止复制。")
-                        com("sel_copy_other", dest="layer_name", target_layer=src, invert="no", size=0)
-                        if self._digest(base, src) != selected_digest:
-                            raise RuntimeError("选区复制不一致，已停止加工。")
-                        self._copy_layer(src, orig)
-
-                        # 6) 在隔离作用域内打散原文字；加工期先换极细符号 r10 防密排粗 D 码中间态粘连，
-                        #    完整保留 surface 实体，待全部缩放与间距拉开后再统一换回目标 D 码。
-                        with client.isolated_layer_scope(
-                            src, work_layer=src, clear_selection=True, restore_state=False,
-                            errors=cleanup_errors,
-                        ):
-                            self._require_isolated(job, step, src)
-                            com("sel_break")
-                            broken_geoms = _parse_feature_geoms(
-                                client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
-                            )
-                            has_stroke = any(g.kind in ("L", "A", "P", "T", "B") for g in broken_geoms)
-                            has_surface = any(g.kind == "S" for g in broken_geoms)
-
-                        work_diameter = min(0.01, request.dot_diameter)
-                        work_symbol = dot_symbol(work_diameter) if request.dot_diameter > 0.01 else symbol
-                        work_radius = work_diameter / 2.0
-                        if has_stroke:
-                            self._apply_symbol_to_strokes(
-                                job, step, src, work_symbol, has_surface, cleanup_errors,
-                            )
-
-                        # 7) 自动拆分组并识别每组角度与排向，逐组隔离加工与复核。
-                        src_text = client.do_info_text(f"-t layer -e {base}/{src} -d FEATURES", units="mm")
-                        src_snapshot = layer_snapshot(src_text, src)
-                        plans = plan_char_groups(
-                            src_text,
-                            direction=direction,
-                            dot_diameter=request.dot_diameter,
-                            spacing=request.spacing,
-                            text_metas=text_metas,
-                        )
-                        if not plans or not src_snapshot.count:
-                            raise RuntimeError("未能从打散后的选中文字读取有效图元坐标，无法重建字符。")
-
-                        if len(plans) == 1:
-                            self._copy_layer(src, stage)
-                            if self._digest(base, stage) != snapshot_digest(src_snapshot):
-                                raise RuntimeError("打散图元与排版副本不一致，已中止。")
-                            processed, product = self._process_group_layer(
-                                request, base, stage, plans[0], cleanup_errors,
-                                select_radius=work_radius,
-                            )
-                        else:
-                            (grp_layer,) = temporary_names(client, job, ("cegrp",))
-                            self._create_temp_layer(grp_layer)
-                            created_temps.append(grp_layer)
-                            src_geoms = _parse_feature_geoms(src_text)
-                            stage_items = []
-                            for idx, plan in enumerate(plans):
-                                if idx > 0:
-                                    self._clear_layer(job, step, grp_layer, cleanup_errors)
-                                self._copy_layer(src, grp_layer)
-                                if abs(plan.rotate_to_align_deg) >= 1e-4:
-                                    self._rotate_layer(
-                                        job, step, grp_layer, plan.rotate_to_align_deg,
-                                        plan.anchor_x, plan.anchor_y, cleanup_errors,
-                                    )
-                                self._isolate_aligned_group(
-                                    job, step, grp_layer, plan, plans, src_geoms,
-                                    request.dot_diameter, cleanup_errors,
-                                    select_radius=work_radius,
-                                )
-                                count_g, group_product = self._process_group_layer(
-                                    request, base, grp_layer, plan, cleanup_errors,
-                                    already_rotated=True,
-                                    select_radius=work_radius,
-                                )
-                                processed += count_g
-                                stage_items.extend(group_product.geometry)
-                                self._copy_layer(grp_layer, stage)
-                            expected_stage = LayerSnapshot(len(stage_items), tuple(stage_items))
-                            product = self._snapshot(base, stage)
-                            if cleanup_errors or not expected_stage.matches(product):
-                                raise RuntimeError("多组文字汇总复核失败，原字未删除。")
-
-                        if has_stroke and work_symbol != symbol:
-                            pre_sym = product
-                            self._apply_symbol_to_strokes(
-                                job, step, stage, symbol, has_surface, cleanup_errors,
-                            )
-                            product = self._snapshot(base, stage)
-                            if cleanup_errors or product.count != pre_sym.count:
-                                raise RuntimeError("换回目标圆点符号后图元复核失败，原字未删除。")
-
-                        original_digest = snapshot_digest(original)
-                        product_digest = snapshot_digest(product)
-                        require_active(client, job, step)
-                        self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
-
-                        # 9) 在 work 隔离作用域内以 orig 精准匹配（mode="cover"）选中并核验原文字，再删旧写新。
-                        with client.isolated_layer_scope(
-                            work, work_layer=work, clear_selection=True, restore_state=False,
-                            errors=cleanup_errors,
-                        ):
-                            com(
-                                "sel_ref_feat",
-                                layers=orig,
-                                use="filter",
-                                mode="cover",
-                                pads_as="shape",
-                                f_types="line;pad;surface;arc;text",
-                                polarity="positive;negative",
-                                include_syms="",
-                                exclude_syms="",
-                            )
-                            matched = _parse_count(com("get_select_count"))
-                            if matched <= 0:
-                                raise RuntimeError(
-                                    f"在工作层 {work} 未精准匹配到原文字（0 图元），已中止删除与写回，原图形未改动。"
-                                )
-                            if matched != selected or self._digest(base, work, matched) != selected_digest:
-                                raise RuntimeError("工作层或匹配原字与初始选区不一致，已中止删除。")
-                            self._require_isolated(job, step, work)
-                            self._check_temp(base, orig, selected_digest, "原字备份", created_temps)
-                            self._check_temp(base, stage, product_digest, "加工层", created_temps)
-                            if cleanup_errors or self._digest(base, work) != original_digest:
-                                raise RuntimeError("工作层与初始快照不一致或收尾异常，已中止删除。")
-                            # 整层复核可能耗时。再次核对活动页与隔离层，选区摘要紧邻删除，
-                            # 避免查询影响层期间换选同数量的背景图元后仅凭数量删旧。
-                            self._require_isolated(job, step, work)
-                            if (_parse_count(com("get_select_count")) != matched
-                                    or self._digest(base, work, matched) != selected_digest):
-                                raise RuntimeError("工作层或选区已变化，已中止删除。")
-                            replacement_pending = True
-                            com("sel_delete")
-                        require_active(client, job, step)
-                        if cleanup_errors or self._digest(base, work) != snapshot_digest(retained):
-                            raise RuntimeError("删旧后工作层复核失败，已停止写回。")
-                        self._check_temp(base, stage, product_digest, "加工层", created_temps)
-                        self._copy_layer(stage, work)
-                        require_active(client, job, step)
-                        if self._digest(base, work) != snapshot_digest_chain(retained, product):
-                            raise RuntimeError("写回图元与预期不一致。")
-                        replacement_pending = False
+                        original, retained, selected_digest, text_metas = self._backup_selection(edit)
+                        product = self._build_product(edit, request, direction, symbol, text_metas)
+                        self._replace_selection(edit, original, retained, selected_digest, product)
                     finally:
-                        if replacement_pending:
+                        if edit.replacement_pending:
                             created_temps.remove(orig)
                             cleanup_errors.append(
-                                f"{base}/{work} 写回未确认，已保留原字备份 {orig}，请人工核对恢复，不要重复执行。"
+                                f"{edit.base}/{work} 写回未确认，已保留原字备份 {orig}，请人工核对恢复，不要重复执行。"
                             )
                         if created_temps:
                             try:
@@ -437,7 +490,7 @@ class CharEditService(_CharArrangeMixin):
             return CharEditResult(
                 False,
                 work_layer=work,
-                processed_chars=processed,
+                processed_chars=edit.processed if edit else 0,
                 symbol=symbol,
                 message=f"转圆点字失败：{exc}{suffix}",
                 cleanup_notes=notes,
@@ -449,7 +502,7 @@ class CharEditService(_CharArrangeMixin):
             return CharEditResult(
                 False,
                 work_layer=work,
-                processed_chars=processed,
+                processed_chars=edit.processed,
                 symbol=symbol,
                 message=f"字符已写入 {work}，但收尾清理未完成，请核对临时层与编辑器状态：{'；'.join(notes)}",
                 cleanup_notes=notes,
@@ -458,7 +511,7 @@ class CharEditService(_CharArrangeMixin):
         return CharEditResult(
             True,
             work_layer=work,
-            processed_chars=processed,
+            processed_chars=edit.processed,
             symbol=symbol,
-            message=f"转圆点字完成（{work}），已处理 {processed} 个字符，圆点符号 {symbol}。",
+            message=f"转圆点字完成（{work}），已处理 {edit.processed} 个字符，圆点符号 {symbol}。",
         )

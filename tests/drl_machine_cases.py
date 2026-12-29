@@ -11,7 +11,7 @@ if __package__:
 else:
     from fakes import FakeTransport, PanelFake, isolate_step_naming
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.drl.service import OutputDrlService
 
 if __package__:
     from .drl_export_fake import _DRL, _OLD_DRL

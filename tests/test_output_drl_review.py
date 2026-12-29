@@ -241,7 +241,7 @@ class OutputDrlReviewTests(drl.OutputDrlCase):
         self.assertIn("X=1659 Y=750", report.text)
 
     def test_later_verifier_can_prove_equivalence_without_redelivery(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("旧版无法证明等效")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("旧版无法证明等效")):
             key, _, report = self.fail_export("review")
         original = _snapshot(report.directory)
         self.assertEqual(load_review(key, recheck=True).level, "equivalent")
@@ -250,7 +250,7 @@ class OutputDrlReviewTests(drl.OutputDrlCase):
         self.assertFalse(self.target.exists())
 
     def test_unknown_machine_spelling_or_untyped_metadata_cannot_skip_lt_proof(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("旧版拒交")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("旧版拒交")):
             key, _, report = self.fail_export("review")
         _, batch, rows, text = store.read_review(key)
         rows[0].inch_features = None
@@ -357,7 +357,7 @@ class OutputDrlReviewTests(drl.OutputDrlCase):
     def test_valid_rounding_is_logged_and_delivered_without_quarantine(self):
         self.genesis.source_features = self.genesis.features = drl._FEATURES.replace("r201 P 0 0", "r200.99 P 0 0")
         self.genesis.source_tools = self.genesis.source_tools.replace("201 201", "200.99 201")
-        with self.assertLogs("xytd_cam.modules.output_drl", "INFO") as logs:
+        with self.assertLogs("xytd_cam.modules.drl.service", "INFO") as logs:
             result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
         self.assertIn("200.99 µm 唯一匹配 201 µm", "\n".join(logs.output))

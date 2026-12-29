@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from xytd_cam.modules.drl.review import ReviewLayer
-from xytd_cam.modules.output_drl_result import DrillCleanupStats
+from xytd_cam.modules.drl.service import DrillCleanupStats
 
 if __package__:
     from .test_output_drl import OutputDrlCase, _DRL, _OLD_DRL

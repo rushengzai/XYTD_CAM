@@ -151,7 +151,7 @@ class TriageCliTests(unittest.TestCase):
         report = self.invoke(self.folder({"故障摘要.txt": summary}), default_root=True)
         self.assertEqual(report["tool_id"], "makedwg")
         self.assertEqual(report["app_version"], "V1.23")
-        self.assertIn("src/xytd_cam/modules/makedwg_service.py", report["candidate_sources"])
+        self.assertIn("src/xytd_cam/modules/makedwg/service.py", report["candidate_sources"])
         self.assertIn("specs/makedwg.md", report["candidate_specs"])
 
     def test_keyword_locates_sources_and_specs_without_tool_id(self):

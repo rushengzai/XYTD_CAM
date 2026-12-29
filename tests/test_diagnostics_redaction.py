@@ -102,6 +102,7 @@ class DiagnosticRedactionTests(unittest.TestCase):
         files = self._export_drl(
             message, commands=["COM ncd_register[angle=90] status=0 1ms"],
             events=["Runner 123_abcd1234 ERROR xytd_cam.modules.output_drl:451 run | " + message[:80],
+                    "Runner 123_abcd1234 ERROR xytd_cam.modules.drl.service:1 run | SENSITIVE",
                     "Runner 123_abcd1234 ERROR xytd_cam.core.drl_verify:447 verify_drl | 钻带差集 SENSITIVE",
                     "Runner 123_abcd1234 ERROR xytd_cam.core.drl_review:1 review | SENSITIVE",
                     "Runner 123_abcd1234 ERROR xytd_cam.modules.drl.verify:1 verify_drl | SENSITIVE",

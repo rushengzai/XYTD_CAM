@@ -15,7 +15,8 @@ else:
 from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
-from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
+from xytd_cam.modules.drl.basics import build_drill_filename
+from xytd_cam.modules.drl.service import OutputDrlService, default_job_drill_dir
 from xytd_cam.contracts import DeleteDupHoleRequest, LayerMeta, OutputDrlRequest
 from tests.temp_paths import temp_dir
 
@@ -335,7 +336,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
         with patch.object(self.genesis, "list_layers", return_value=matrix) as list_layers, \
                 patch.object(self.genesis, "open_step") as open_step, \
                 patch.object(self.genesis, "sync_dependent_steps", side_effect=before_sync) as sync, \
-                patch("xytd_cam.modules.output_drl.DeleteDupHoleService") as service_type:
+                patch("xytd_cam.modules.drl.service.DeleteDupHoleService") as service_type:
             service_type.return_value.run.return_value.ok = True
             result = self.service.run(request)
         self.assertTrue(result.ok, result.message)
@@ -368,7 +369,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
     def test_dedup_reports_configured_names_when_both_roles_are_missing(self):
         self.genesis.steps = {"set"}
         config = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "edit": ["unit"], "pnl": ["board"]})
-        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config):
+        with patch("xytd_cam.modules.drl.service.load_step_naming_config", return_value=config):
             result = self.service.run(replace(self.request, step="set"))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.message.splitlines()[1:], [
@@ -440,7 +441,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
                 return original(command, **params)
 
             with self.subTest(failed=failed), patch.object(self.genesis, "com", fail_command):
-                with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
+                with self.assertLogs("xytd_cam.modules.drl.service", "ERROR"):
                     result = self.service.run(self.request)
                 self._assert_generation_failure(result)
                 self.assertIn(f"{failed} 失败，状态码 10004：NC error", result.message)
@@ -451,7 +452,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
     def test_create_drill_failure_still_cleans_temp_and_restores_units(self):
         self.genesis.units = "mm"
         self.genesis.failure = "ncd_cre_drill"
-        with self.assertLogs("xytd_cam.modules.output_drl", "ERROR"):
+        with self.assertLogs("xytd_cam.modules.drl.service", "ERROR"):
             result = self.service.run(self.request)
         self._assert_generation_failure(result)
         self.assertRegex(result.message, "ncd_cre_drill.*19")

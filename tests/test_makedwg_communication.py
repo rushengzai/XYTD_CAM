@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.modules.makedwg_publish import DrawingPublisher
+from xytd_cam.modules.makedwg.publish import DrawingPublisher
 from xytd_cam.contracts import MakeDwgRequest
 from tests.temp_paths import temp_dir
 

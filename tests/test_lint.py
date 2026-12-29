@@ -56,18 +56,30 @@ class LintTests(unittest.TestCase):
                             self.assertIn(":1: W901 ", warnings[0])
 
     def test_function_exemptions_require_exact_path_and_name(self):
-        for path, name, warn in ((r"src\xytd_cam\ui\stylesheet_actions.py", "action_styles", False),
-                                 ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles", False),
-                                 (r"src\xytd_cam\modules\char_edit.py", "run", True)):
+        for path, name in ((r"src\xytd_cam\ui\stylesheet_actions.py", "action_styles"),
+                           ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles")):
             with self.subTest(path=path, name=name):
                 data = f"def {name}():\n".encode() + b"    pass\n" * 180
                 warnings = []
                 self.assertEqual([], list(lint.check(path, data, warnings=warnings)))
-                self.assertEqual(len(warnings), int(warn))
-                if warn:
-                    self.assertIn("W901", warnings[0])
+                self.assertEqual([], warnings)
                 self.assertIn("L180", list(lint.check("other/" + path, data))[0])
                 self.assertIn("L180", list(lint.check(path, data.replace(b"():", b"_other():")))[0])
+
+    def test_former_legacy_functions_hit_hard_limit(self):
+        for path, name in (
+            ("modules/drl/verify.py", "verify_drl"),
+            (r"modules\char_edit.py", "run"),
+            ("ui/align_frame_diagram.py", "paintEvent"),
+            ("ui/align_frame_layout.py", "_build_summary_card"),
+            ("ui/liquid_geometry.py", "compute_state"),
+            ("ui/preview_artwork.py", "load_context"),
+        ):
+            with self.subTest(path=path, name=name):
+                data = f"def {name}():\n".encode() + b"    pass\n" * 180
+                errors = list(lint.check("src/xytd_cam/" + path, data))
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f":1: L180 函数 {name} ", errors[0])
 
     def test_long_functions_and_async_methods_only_warn(self):
         for lines in (90, 91):

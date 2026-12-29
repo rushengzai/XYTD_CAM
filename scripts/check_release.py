@@ -29,6 +29,7 @@ if __package__:
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
+        no_private_reexports_failures,
     )
 else:
     import release_evidence, sync_docs
@@ -41,6 +42,7 @@ else:
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
         contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
+        no_private_reexports_failures,
     )
 
 
@@ -130,6 +132,7 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
     services = {
         "line_check": "line_check.service", "origin": "origin.geometry",
         "drill_resize": "drill.resize", "copper_script": "copper.dfm",
+        "output_drl": "drl.service", "makedwg": "makedwg.service",
     }
     pairs = []
     for path in (package / "ui").glob(f"*{suffix}.py"):
@@ -322,6 +325,11 @@ def check_layer_boundaries(root: Path) -> CheckResult:
 def check_contracts_dataclass(root: Path) -> CheckResult:
     failures = contracts_dataclass_failures(root)
     return CheckResult("contracts_dataclass", not failures, "\n".join(failures) or "共享 DTO 均为显式冻结数据类")
+
+
+def check_no_private_reexports(root: Path) -> CheckResult:
+    failures = no_private_reexports_failures(root)
+    return CheckResult("no_private_reexports", not failures, "\n".join(failures) or "未发现显式私有符号透传")
 
 
 def check_code_guardrails(root: Path) -> CheckResult:
@@ -557,7 +565,8 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
         return [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                 check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
-                check_core_allowlist(root), check_layer_boundaries(root), check_contracts_dataclass(root)]
+                check_core_allowlist(root), check_layer_boundaries(root), check_contracts_dataclass(root),
+                check_no_private_reexports(root)]
 
     if fast and not skip_tests:
         # 日常检查允许只读静态扫描与普通单测重叠，结果仍按原顺序展示。

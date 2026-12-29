@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.rpc_bridge import create_rpc_service
-from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.drl.service import OutputDrlService
 from xytd_cam.contracts import TOOL_SPECS
 
 if __package__:

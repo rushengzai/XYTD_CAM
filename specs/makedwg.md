@@ -1,8 +1,8 @@
 # 行为规格卡：生成单体图（MakeDwg）
 
-2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg_service.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg/service.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg_drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[分类和排版](../src/xytd_cam/modules/makedwg/layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)、[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（实体解析与校验拆至 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[makedwg_unit_editor.py](../src/xytd_cam/ui/makedwg_unit_editor.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
+维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[分类和排版](../src/xytd_cam/modules/makedwg/layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)、[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（实体解析与校验拆至 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[makedwg_unit_editor.py](../src/xytd_cam/ui/makedwg_unit_editor.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
@@ -40,7 +40,7 @@
 ### 排版与预览
 
 - 选层后打开「排版与预览」。`preview_layout` 仅读取矩阵和几何信息，不打开 Step、切换单位或写层。单元尺寸按同组全部成员与外形的并集估算，计入板外图元。轮廓虚线和底层底色用于核对位置与方向，未模拟实际线路和阻焊轮廓化结果。名称默认开启，字高和间距输入 0 自动计算。同一张图共用字高，按宋体实测字宽扩展排版空间，预览对小比例字适度放大以便核对。
-- 外形来源为 `PROFILE`（默认）且有 PROFILE 时以实时 `PROF_LIMITS` 为准。[只读预览](../src/xytd_cam/modules/makedwg_drawing.py)只使用不超过 4,000,000 字节且通过边界和周长核对的[已保存 ODB++ 轮廓](../src/xytd_cam/modules/origin/common.py)作示意，仍可能与未保存修改有差别。外形来源为 `GKO` 或无 PROFILE 时直接读取 GKO 边界与图元（选 `GKO` 时跳过 `PROF_LENGTH` 查询）。两种示意均以 5,000 条边为上限，超限或缺少可用轮廓时标明外接矩形。见[只读与边界测试](../tests/drawing_preview_cases.py)。生成按实际变换后边界排版，导出按微调后的画布计算图框。
+- 外形来源为 `PROFILE`（默认）且有 PROFILE 时以实时 `PROF_LIMITS` 为准。[只读预览](../src/xytd_cam/modules/makedwg/drawing.py)只使用不超过 4,000,000 字节且通过边界和周长核对的[已保存 ODB++ 轮廓](../src/xytd_cam/modules/origin/common.py)作示意，仍可能与未保存修改有差别。外形来源为 `GKO` 或无 PROFILE 时直接读取 GKO 边界与图元（选 `GKO` 时跳过 `PROF_LENGTH` 查询）。两种示意均以 5,000 条边为上限，超限或缺少可用轮廓时标明外接矩形。见[只读与边界测试](../tests/drawing_preview_cases.py)。生成按实际变换后边界排版，导出按微调后的画布计算图框。
 - 行列间距单位为 mm，0 表示自动。指定任一间距后不再额外拉伸，组间横向间距采用列间距，列宽和行高按同列、同行最大单元计算。列数是每行上限，0 表示自动。旋转可选自动、0°、90°、180°、270°。「恢复自动排版」重置间距、列数和旋转。
 - **A4 横向单体图**。2026-12-21 确认保留原图框样式、工艺文字位置、公差和标题栏。模型空间产品保持 1:1，图框按内容大小调整，固定外框中心线宽高比为 286.5∶199.5。目标纸张为 297 × 210 mm，每边约 5 mm 安全边距，另计半线宽。模板净空仍为 1117 × 522，计算列数时使用映射到纸面的净空比例。预览、Genesis 参考框和 DXF 采用同一算法，以宽高两项中需要更多空间的一项定框，缩放下限 0.01。固定文字、线宽和圆点按较小轴缩放，回执 `frame_scale` 记录较大轴。
 - 带框时自动列数优先放大纸面图形，末行按实际占宽居中。自动间距随单元大小调整，名称预留空间参与试排，自动字高按纸面宋体字身约 3 mm 的 1.5 倍（约 4.5 mm）估算，无框自动字高同步按 1.5 倍缩放；过长名称或过多视图时可能较小。手动输入的字高和间距仍为模型空间毫米，不受放大影响。无框沿用原 1117∶582 试排。[贴片图](makedwg_smt.md)仍按 BOM 和产品尺寸排版。

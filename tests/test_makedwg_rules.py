@@ -26,7 +26,7 @@ class RuleCase(unittest.TestCase):
         for p in (patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.root / "prefs.json"),
                                         "XYTD_EXPORT_STATE_PATH": str(self.root / "state.json"),
                                         "TEMP": str(self.root)}),
-                  patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", self.root)):
+                  patch("xytd_cam.modules.makedwg.service._GENESIS_TEMP_ROOT", self.root)):
             p.start()
             self.addCleanup(p.stop)
         self.rules = default_rules()

@@ -11,14 +11,15 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_stage
-from xytd_cam.modules.drl.delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
-from xytd_cam.modules.drl.drl_machine import MACHINE
-from xytd_cam.modules.drl.machine_runtime import check_optimization, machine_cycle, pin_measured_receipts
-from xytd_cam.modules.drl.selection import (
-    PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths,
+from .delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
+from .drl_machine import MACHINE
+from .machine_runtime import check_optimization, machine_cycle, pin_measured_receipts
+from .selection import (
+    PROTOTYPE_MACHINE, board_drill_names, check_drl_dependencies, check_drl_output, drl_output_paths,
 )
-from xytd_cam.modules.drl.review import ReviewLayer, check_review_destination
-from xytd_cam.modules.drl.verify import DrillRegistration, DrillRepeat
+from .review import ReviewLayer, check_review_destination
+from .registration import DrillRegistration, DrillRepeat, _lines
+from .verify import _split_feature_body
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
@@ -26,24 +27,158 @@ from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers, require_drill_page
 from xytd_cam.modules.export_format import is_scale_active
-from xytd_cam.modules.output_drl_format import build_drill_filename, format_drill_scale
+from .basics import build_drill_filename, format_drill_scale
 from xytd_cam.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
-from xytd_cam.modules.output_drl_checks import (
+from .checks import (
     _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers,
     _read_registration, _drill_matrix, _preflight_layers, _record_failure, _reject_layer,
-    _resolve_drill_steps, _retain_unverified, _sr_children,
+    _empty, _resolve_drill_steps, _retain_unverified, _sr_children,
 )
-from xytd_cam.modules.output_drl_result import DrillCleanupStats, same_name_warning, success_message
-from xytd_cam.modules.output_drl_selection import empty_drill_layers, verify_board_selection
-from xytd_cam.modules.output_drl_temp import (
+from .temp import (
     _DISCONNECT, _ExportCleanup, _nc_table, _prepare_flat,
 )
 
 
 logger = logging.getLogger(__name__)
 _DEFAULT_MACHINE = "lt_excellon"
+
+
+def _check_names(job, step, layers):
+    if not layers or any(not word or any(c.isspace() or c in ",=/\\;\0" for c in word)
+                         for word in (job, step, *layers)):
+        raise ValueError("工单、Step 或板层名称无效，请刷新后重新选层。")
+
+
+def empty_drill_layers(client: GenesisClient, request: OutputDrlRequest) -> tuple[str, ...]:
+    """仅读取当前工单。待同步从属层的旧展开不能证明空层。"""
+    job, step = request.job.strip(), request.step.strip()
+    _check_names(job, step, request.layers)
+    errors: list[str] = []
+    with client.command_scope(errors):
+        entry = require_drill_page(client, job)
+        steps = client.list_steps(job)
+        if step not in steps:
+            raise RuntimeError(f"工单 {job} 缺少 Step {step}，请刷新。")
+        matrix = client.list_layers(job, strict_metadata=True, fresh=True)
+        if request.layers != board_drill_names(matrix):
+            raise RuntimeError("板钻层清单或归属已变化，请刷新后重新选层。")
+        _, sync = _resolve_drill_steps(client, job, steps, step, True, [], load_step_naming_config())
+        empty = () if sync else tuple(
+            name for name in request.layers if name.casefold() != "f01" and _empty(client, job, step, name)
+        )
+        require_drill_page(client, job, entry)
+    if errors:
+        raise RuntimeError("查询板层收尾失败，请核对现场后刷新。" + "、".join(errors))
+    return empty
+
+
+def verify_board_selection(client: GenesisClient, request: OutputDrlRequest, matrix: tuple[LayerMeta, ...],
+                           *, stale: bool) -> None:
+    """只核对快捷操作生成的清单，手选层一律交由完整预检与逐孔核验。"""
+    if not request.board_layers and not request.manual_omissions:
+        return
+    job, step = request.job.strip(), request.step.strip()
+    _check_names(job, step, request.board_layers)
+    selected, manual = set(request.layers), set(request.manual_omissions)
+    if (request.board_layers != board_drill_names(matrix)
+            or tuple(row.name for row in matrix if row.name in selected) != request.layers
+            or manual & selected
+            or tuple(n for n in request.board_layers if n in manual) != request.manual_omissions):
+        raise RuntimeError("板钻层清单或归属已变化，请刷新后重新选层。")
+    for name in request.board_layers:
+        if name in selected or name in manual:
+            continue
+        if name.casefold() == "f01" or stale or not _empty(client, job, step, name):
+            raise RuntimeError(f"无法确认 {step}/{name} 可排除，请刷新后重新选层。未执行删除重孔。")
+
+
+def _geometry(name: str, features: str) -> dict[str, tuple[str, int]]:
+    """源层和临时层可重新编刀。除刀号和图元序号外，保留尺寸、位置、方向、极性和属性。"""
+    rows: dict[str, tuple[str, int]] = {}
+    try:
+        for line in _lines(features, name):
+            if not line.strip():
+                continue
+            body, sep, attrs = line.partition(";")
+            parts, _ = _split_feature_body(body)
+            kind = parts[0].lstrip("#") if parts else ""
+            if kind in ("P", "L"):
+                tool = 5 if kind == "P" else 7
+                if len(parts) <= tool or not parts[tool].isdecimal() or parts[tool - 1] != "P":
+                    return {}
+                number = parts.pop(tool)
+                parts[0] = kind
+                key = " ".join(parts) + sep + attrs
+            elif kind == "T":
+                number = ""
+                key = line
+            else:
+                return {}
+            previous, count = rows.get(key, (number, 0))
+            # 跨层允许重编刀。同层同位不同刀可能有不同镀别或公差，不能据此判为重孔。
+            if previous != number:
+                return {}
+            rows[key] = number, count + 1
+    except ValueError:
+        return {}
+    return rows
+
+
+class DrillCleanupStats:
+    def __init__(self):
+        self._before: dict[str, dict[str, tuple[str, int]]] = {}
+
+    def capture(self, name: str, features: str) -> None:
+        self._before[name] = _geometry(name, features)
+
+    def summary(self, step: str, layers: Sequence[str], records: Sequence[ReviewLayer]) -> str:
+        unknown = f"清孔结果　{step} 已执行清孔，实际减少数量未核实"
+        found = {row.name: row for row in records if row.stage == "verify" and not row.normalized}
+        removed = 0
+        positions = set()
+        for name in layers:
+            before = self._before.pop(name, None)
+            if not before or name not in found:
+                return unknown
+            after = _geometry(name + "_", found[name].features)
+            # 同一孔位保留一次才计为消重。新增、整孔消失、属性变化或未清尽均不能据此报数。
+            if before.keys() != after.keys() or any(n != 1 for _, n in after.values()):
+                return unknown
+            for key, (_, count) in before.items():
+                if count == 1:
+                    continue
+                fields = key.split()
+                if fields[0] != "P" or not fields[3].startswith("r"):
+                    return unknown
+                removed += count - 1
+                positions.add((name, fields[1], fields[2]))
+        if removed:
+            return f"清孔结果　{step} 毫米展开少了 {removed} 条重复圆孔记录，涉及 {len(positions)} 个孔位"
+        return f"清孔结果　{step} 毫米展开孔位和记录数未变"
+
+
+def success_message(records: Sequence[ReviewLayer], notes: Sequence[str], summary: str) -> str:
+    equivalent = [r.name for r in records if r.normalized or any(f.level == "equivalent" for f in r.findings)]
+    title = "钻带导出完成"
+    if equivalent:
+        title = "【核验通过】" + title + "，已记录等效处理的图层 " + "、".join(equivalent)
+    lines = [title, *notes]
+    if summary:
+        lines.append(summary)
+    for row in records:
+        lines.extend(f"{row.name}　{f.message}" for f in row.findings if f.level == "equivalent")
+    return "\n".join(lines)
+
+
+def same_name_warning(targets: Sequence[Path]) -> str:
+    try:
+        if any(path.is_file() for path in targets):
+            return "\n输出目录仍有同名钻带，请勿作为本次成品使用。"
+    except OSError:
+        return "\n未能核对输出目录内的同名钻带，请先核对文件。"
+    return ""
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:

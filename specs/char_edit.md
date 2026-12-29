@@ -1,6 +1,6 @@
 # 字符编辑（`char_edit`，旧称「转圆点字」）
 
-- **模块实现**：[char_edit.py](../src/xytd_cam/modules/char_edit.py)（图元解析见 [char_features.py](../src/xytd_cam/modules/char_features.py)，包围盒见 [char_boxes.py](../src/xytd_cam/modules/char_boxes.py)，分组与角度识别见 [char_groups.py](../src/xytd_cam/modules/char_groups.py)，逐组变换引擎见 [char_arrange.py](../src/xytd_cam/modules/char_arrange.py)，前端窗体与自绘控件见 [char_edit_window.py](../src/xytd_cam/ui/char_edit_window.py) / [char_controls.py](../src/xytd_cam/ui/char_controls.py)）
+- **模块实现**：[char_edit.py](../src/xytd_cam/modules/char_edit.py)（图元解析与包围盒见 [char_geometry.py](../src/xytd_cam/modules/char_geometry.py)，分组、角度识别与逐组变换见 [char_layout.py](../src/xytd_cam/modules/char_layout.py)，前端窗体与自绘控件见 [char_edit_window.py](../src/xytd_cam/ui/char_edit_window.py) / [char_controls.py](../src/xytd_cam/ui/char_controls.py)）
 - **所属分组**：单片处理
 - **版本**：见 [tokens.py](../src/xytd_cam/ui/tokens.py) 的 `char_edit` 登记与[工具清单](../README.md#工具清单)
 
@@ -48,7 +48,7 @@
    - 打散原文字（`#T`）后回读图元类型，加工期先仅对 `line;pad;arc` 换为极细符号 `r10`（`0.01 mm`，若目标 `dot_diameter ≤ 0.01` 则直接用目标符号），彻底杜绝目标 D 码较粗时密排文字中间态粘连串选；待全部缩放、排间距与旋转还原复核完毕后，最后一步再统一换回目标 `rNNN` 并复核；全程完整保留 `surface`（`#S`）实体不变（油墨外扩按 `0` 计）。
    - 剥离行首可选图元序号（如 `#12 #L` / `#12 L`），按类型完整抽取 `#L` 起终点、`#A` 起终点与弧段极值、`#P/#T/#B` 位置点及 `#S/#OB/#OS/#OC` 轮廓顶点，并解析原选区 `#T` 的精确顺时针旋转角（兼容 `0..7` 枚举与任意小数角）。
    - 先按旋转不变的欧氏连通距离聚合组件，并在分组前合并内嵌套/高覆盖重叠组件（覆盖率 ≥ 85% 且质心落入大组件内，避免带内笔画的字把整行劈断，同时不误合 45° 斜排相邻字）；在 `AUTO` 模式下通过共线近邻链式分组自动拆分单次框选中的 `1..N` 组不同角度/排向文字，结合主轴拟合与直笔画 `mod 90°` 主导方向精修排向角，并在竖排时按字符纵横比与尺寸齐整度自动区分「旋转 90°/270° 躺排」与「正立上下排」。
-   - [图元配对](../src/xytd_cam/modules/char_boxes.py)在 8 个图元以内直接枚举，更多时沿包围盒起点分布较宽的轴扫描。分体笔画在每组摆正后按排版轴合并，成员保留原图元序号。
+   - [图元配对](../src/xytd_cam/modules/char_geometry.py)在 8 个图元以内直接枚举，更多时沿包围盒起点分布较宽的轴扫描。分体笔画在每组摆正后按排版轴合并，成员保留原图元序号。
 4. **逐组旋转摆平、整组统一等比缩放与笔画复核**
    - 单组直接在 `stage` 加工；多组时临时申请 `xytd_cegrp_*` 逐组隔离加工并汇总至 `stage`。旋转竖排或任意斜角组先用 `sel_transform(oper="rotate")`（角度统一归一化至 `[0.0, 360.0)` 满足 E105 协议范围）绕组中心摆正到 `0°` 水平，处理复核后再绕同一锚点旋转精确逆角还原并复核坐标。
    - 每组按正常全高基准字符的表面高度计算**整组统一等比缩放比** `(height - vertical_ink_pad) / ref_center_height`（`#L/#A/#P/#T/#B` 四周外扩 `dot_diameter / 2`，`#S` 外扩 `0`），缩放锚点沿副轴采用整组统一中心（基线/中线对齐），保护 `-`、`.`、`=`、`:` 与大小写比例且杜绝单字畸变；按最终油墨表面宽度或高度计算相邻表面净空（圆点/圆线字等价于中心距 = `spacing + dot_diameter`）。先缩、防碰撞移位、后放。

@@ -59,7 +59,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.scratch = Path(scratch.name).absolute()
         prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
                                         "TEMP": str(self.scratch)})
-        staging = patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", self.scratch)
+        staging = patch("xytd_cam.modules.makedwg.service._GENESIS_TEMP_ROOT", self.scratch)
         for setting in (prefs, staging):
             setting.start()
             self.addCleanup(setting.stop)

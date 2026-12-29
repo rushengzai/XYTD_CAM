@@ -1,4 +1,4 @@
-"""钻孔类型协议、计量换算、文字图元与 Excellon 解析。"""
+"""钻孔类型协议、计量换算、文字图元、Excellon 解析与文件命名。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,22 @@ from io import BytesIO
 from pathlib import Path
 from types import MappingProxyType
 from typing import Dict, List, Optional, Tuple, Union
+
+from xytd_cam.modules.export_format import build_dxf_scale_suffix
+
+DRILL_SCALE_DECIMALS = 5
+
+
+def format_drill_scale(value: float) -> str:
+    """保留有效的第五位，其余系数沿用四位 NC 文本。"""
+    text = f"{value:.{DRILL_SCALE_DECIMALS}f}"
+    return text[:-1] if text.endswith("0") else text
+
+
+def build_drill_filename(job: str, layer: str, x_scale: float, y_scale: float) -> str:
+    # 文件名按注册值生成，避免高精度请求在两处独立舍入。
+    suffix = build_dxf_scale_suffix(float(format_drill_scale(x_scale)), float(format_drill_scale(y_scale))) or "_"
+    return f"{job.strip().upper()} {layer.strip().upper()}{suffix}.DRL"
 
 
 # Genesis 钻孔层类型的协议单一真相源（2026-12-22 e105 实测对齐）。

@@ -205,34 +205,7 @@ class _AlignHeightDiagram(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         w = float(self.width())
         h = float(self.height())
-        outer = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
-
-        invalid_data = self._error or self._profile_height <= 0 or self._template_height <= 0
-        border_color = COLORS.status_danger_border if invalid_data else COLORS.border
-        bg_color = COLORS.status_danger_bg if (invalid_data and self._profile_height <= 0) else COLORS.bg_canvas
-
-        painter.setPen(QPen(QColor(border_color), 1.0))
-        painter.setBrush(QColor(bg_color))
-        painter.drawRoundedRect(outer, float(RADII.control), float(RADII.control))
-
-        clip = QPainterPath()
-        clip.addRoundedRect(
-            outer.adjusted(1.0, 1.0, -1.0, -1.0),
-            float(RADII.control - 1),
-            float(RADII.control - 1),
-        )
-        painter.setClipPath(clip)
-
-        # 轻工程网格背景
-        grid_color = QColor(COLORS.status_danger_fg if invalid_data else COLORS.brand_fg)
-        grid_color.setAlpha(15)
-        painter.setPen(QPen(grid_color, 1.0))
-        for idx in range(1, 4):
-            gy = 22.0 + (h - 44.0) * (idx / 4.0)
-            painter.drawLine(QPointF(8.0, gy), QPointF(w - 8.0, gy))
-        for idx in range(1, 4):
-            gx = 20.0 + (w - 30.0) * (idx / 4.0)
-            painter.drawLine(QPointF(gx, 22.0), QPointF(gx, h - 20.0))
+        invalid_data = self._draw_background(painter, w, h)
 
         # 情况 1：无有效 Profile
         if self._profile_height <= 0:
@@ -265,13 +238,43 @@ class _AlignHeightDiagram(QWidget):
             return
 
         self._draw_legend(painter, w)
+        self._draw_overlay(painter, w, h)
+        painter.end()
 
-        # 有效数据：二维左下锚点叠加框
-        prof_w_mm = self._profile_width if self._profile_width > 0 else self._profile_height
-        tpl_w_mm = self._template_width if self._template_width > 0 else prof_w_mm
-        need_x = abs(self._delta_x) >= 0.01
-        need_y = abs(self._delta_y) >= 0.01
+    def _draw_background(self, painter: QPainter, w: float, h: float) -> bool:
+        outer = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
 
+        invalid_data = self._error or self._profile_height <= 0 or self._template_height <= 0
+        border_color = COLORS.status_danger_border if invalid_data else COLORS.border
+        bg_color = COLORS.status_danger_bg if (invalid_data and self._profile_height <= 0) else COLORS.bg_canvas
+
+        painter.setPen(QPen(QColor(border_color), 1.0))
+        painter.setBrush(QColor(bg_color))
+        painter.drawRoundedRect(outer, float(RADII.control), float(RADII.control))
+
+        clip = QPainterPath()
+        clip.addRoundedRect(
+            outer.adjusted(1.0, 1.0, -1.0, -1.0),
+            float(RADII.control - 1),
+            float(RADII.control - 1),
+        )
+        painter.setClipPath(clip)
+
+        # 轻工程网格背景
+        grid_color = QColor(COLORS.status_danger_fg if invalid_data else COLORS.brand_fg)
+        grid_color.setAlpha(15)
+        painter.setPen(QPen(grid_color, 1.0))
+        for idx in range(1, 4):
+            gy = 22.0 + (h - 44.0) * (idx / 4.0)
+            painter.drawLine(QPointF(8.0, gy), QPointF(w - 8.0, gy))
+        for idx in range(1, 4):
+            gx = 20.0 + (w - 30.0) * (idx / 4.0)
+            painter.drawLine(QPointF(gx, 22.0), QPointF(gx, h - 20.0))
+        return invalid_data
+
+    def _overlay_bounds(
+        self, w: float, h: float, prof_w_mm: float, tpl_w_mm: float,
+    ) -> tuple[float, float, float, float]:
         avail_left = 26.0
         avail_right = w - 14.0
         avail_top = 26.0
@@ -294,7 +297,16 @@ class _AlignHeightDiagram(QWidget):
 
         ox = avail_left + (avail_w - env_w) * 0.5
         oy = avail_bottom - (avail_h - env_h) * 0.5
+        return ox, oy, env_w, env_h
 
+    def _draw_overlay(self, painter: QPainter, w: float, h: float) -> None:
+        # 有效数据：二维左下锚点叠加框
+        prof_w_mm = self._profile_width if self._profile_width > 0 else self._profile_height
+        tpl_w_mm = self._template_width if self._template_width > 0 else prof_w_mm
+        need_x = abs(self._delta_x) >= 0.01
+        need_y = abs(self._delta_y) >= 0.01
+
+        ox, oy, env_w, env_h = self._overlay_bounds(w, h, prof_w_mm, tpl_w_mm)
         pnl_w, tpl_w = self._axis_spans(env_w, prof_w_mm, tpl_w_mm, self._delta_x, min_band=25.0)
         pnl_h, tpl_h = self._axis_spans(env_h, self._profile_height, self._template_height, self._delta_y, min_band=22.0)
 
@@ -405,4 +417,3 @@ class _AlignHeightDiagram(QWidget):
             y_text=y_text,
             y_color=y_accent if need_y else QColor(COLORS.brand_fg if all_aligned else COLORS.text_secondary),
         )
-        painter.end()

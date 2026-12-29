@@ -114,7 +114,7 @@ class _DrlCannedTextCases:
         self.assertEqual(self.genesis.source_features, features)
 
     def test_canned_text_normalize_handles_invalid_symbol_and_quoted_attrs(self):
-        from xytd_cam.modules.output_drl_checks import _canned_text_pads_to_normalize
+        from xytd_cam.modules.drl.checks import _canned_text_pads_to_normalize
 
         quoted = (
             "### Layer - f01_ features data ###\n"

@@ -115,6 +115,19 @@ def contracts_dataclass_failures(root: Path) -> list[str]:
     return _scan_layers(root, ("contracts",), _contract_violations)
 
 
+def _private_reexports(tree, _layer, _package):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name.startswith("_") and alias.asname == alias.name:
+                    yield alias.lineno, f"禁止显式透传私有符号 {alias.name}，请从定义模块直接导入"
+
+
+def no_private_reexports_failures(root: Path) -> list[str]:
+    """扫描整个 xytd_cam 包，包含包根目录及各层的嵌套导入。"""
+    return _scan_layers(root, (".",), _private_reexports)
+
+
 def _info_args_text(node: Optional[ast.AST]) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value

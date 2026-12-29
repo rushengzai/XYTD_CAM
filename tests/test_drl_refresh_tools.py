@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from xytd_cam.modules.drl.review import load_review, review_id
 from xytd_cam.modules.drl.review import read_review
 from xytd_cam.modules.drl.verify_tools import checked_number_refresh
-from xytd_cam.modules import output_drl_temp as temp
+from xytd_cam.modules.drl import temp
 
 if __package__:
     from . import test_output_drl as drl
@@ -141,7 +141,7 @@ class RefreshNumberedToolsTests(drl.OutputDrlCase):
         self.assertEqual((self.target / result.exported_files[0]).read_bytes(), _DRL)
 
     def test_review_uses_the_new_original_pair_without_live_queries_or_delivery(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("fixture")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("fixture")):
             result = self.service.run(self.request)
         self.assertFalse(result.ok)
         key = review_id(result.message)

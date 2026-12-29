@@ -7,7 +7,7 @@ from xytd_cam.modules.drl.basics import parse_drl
 from xytd_cam.modules.drl.review import check_source_layer, load_review, read_review, review_id
 from xytd_cam.modules.drl.review import ReviewLayer
 from xytd_cam.modules.drl.verify import DrillRegistration, verify_drl
-from xytd_cam.modules.output_drl_checks import _preflight_layers
+from xytd_cam.modules.drl.checks import _preflight_layers
 
 if __package__:
     from .test_output_drl import OutputDrlCase

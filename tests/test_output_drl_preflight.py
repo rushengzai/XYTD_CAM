@@ -41,8 +41,8 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
         return result.message
 
     def _assert_structure_stopped(self, layer):
-        with patch("xytd_cam.modules.output_drl.DeleteDupHoleService.run") as clean, \
-                patch("xytd_cam.modules.output_drl.deliver_drl_batch") as deliver:
+        with patch("xytd_cam.modules.drl.service.DeleteDupHoleService.run") as clean, \
+                patch("xytd_cam.modules.drl.service.deliver_drl_batch") as deliver:
             message = self._assert_read_only()
         clean.assert_not_called()
         deliver.assert_not_called()
@@ -157,7 +157,7 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
         self.genesis.steps.update(("ARRAY", "pcs-2"))
         self.genesis.sr_steps["ARRAY"] = ("pcs-2",)
         self.genesis.flipped_steps["ARRAY"] = " "
-        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config):
+        with patch("xytd_cam.modules.drl.service.load_step_naming_config", return_value=config):
             result = self.service.run(replace(self.request, step="ARRAY"))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.genesis.drill_events(), [
@@ -199,7 +199,7 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
         self.genesis.sr_steps = {"pnl": ("set",), "set": ("edit", "pcs", "UNIT", "edit-90")}
         self.genesis.rotated_steps = {"pnl": "", "set": "", "edit-90": "edit", "pcs": " "}
         self.genesis.flipped_steps["UNIT"] = ""
-        with patch("xytd_cam.modules.output_drl.load_step_naming_config", return_value=config), \
+        with patch("xytd_cam.modules.drl.service.load_step_naming_config", return_value=config), \
                 self._step_attrs("edit", ".rotated_of .flipped_of", "'' ' '"):
             result = self.service.run(self.request)
         self.assertTrue(result.ok, result.message)
@@ -407,7 +407,7 @@ class OutputDrlPreflightTests(_DrlWriteChecks, drl.OutputDrlCase):
         for source in ("orig", "net", "edit"):
             self.genesis.rotated_steps["edit-90"] = source
             config = StepNamingConfig.from_dict({"preset": PRESET_CUSTOM, "orig": ["edit"], "edit": ["part"]})
-            with self.subTest(source=source), patch("xytd_cam.modules.output_drl.load_step_naming_config",
+            with self.subTest(source=source), patch("xytd_cam.modules.drl.service.load_step_naming_config",
                                                     return_value=config):
                 self.assertIn(source, self._assert_read_only())
 

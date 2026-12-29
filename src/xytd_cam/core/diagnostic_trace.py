@@ -450,7 +450,8 @@ class RunnerTrace(logging.Handler):
                     layer, number, mm, inch = record.drl_feature
                     self.drl_feature = [f"{layer[:128]} FEATURES 第 {number} 行",
                                         _feature_line("mm", mm), _feature_line("inch", inch)]
-                if (not self.drl_nc_table and record.name == "xytd_cam.modules.output_drl"
+                if (not self.drl_nc_table and record.name in (
+                        "xytd_cam.modules.output_drl", "xytd_cam.modules.drl.service")
                         and hasattr(record, "drl_nc_table")):
                     name, table = record.drl_nc_table
                     self.drl_nc_table = _nc_table_lines(name, table)

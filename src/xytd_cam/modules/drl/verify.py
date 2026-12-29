@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import islice, zip_longest
 from typing import Callable, Optional
@@ -292,43 +293,27 @@ def _check_minimum_hits(report, drl, layer, features, inch_features, registratio
         report.reject(detail + "请核对展开结果、加工数和配刀。", confirmed=True)
 
 
-def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration: DrillRegistration, *,
-               inch_features: Optional[str] = None, source_tools: str = "", job: str = "", font: bytes = b"",
-               numbered_tools: tuple[str, str] | None = None, xytd: bool = False,
-               read_repeat: Optional[Callable[[], DrillRepeat]] = None,
-               findings: list[DrillFinding] | None = None) -> None:
-    """有明细接收方时继续汇总能独立判定的差异。证据不足和加工错误均不放行。"""
-    report = DrillReport(findings)
+@dataclass(frozen=True)
+class _ExpectedOperations:
+    """按加工类型保留计数和对应的 FEATURES 行号，供差集和尾孔核对。"""
+    hits: dict
+    ovals: Counter
+    tails: Counter
+    source_lines: dict
+    tail_lines: dict
+    resolved: dict | None
+    converted: int
+    slot_hits: int | None
+    text_count: int
+    uncertain: bool
+
+
+def _collect_operations(report, layer, mm_lines, in_lines, registration, holes: HoleTools, *,
+                        text_hits, job, font, xytd, read_repeat) -> _ExpectedOperations:
+    """遍历展平图元，按刀号和位置累计加工。补查与缓存仅在本次遍历有效。"""
+    features, inch_features = holes.features
+    tools, source_tools, table = holes.tools, holes.source, holes.table
     paired = inch_features is not None
-
-    def reject_batch():
-        # 显式提供的 TOOL 也要核实类型。优先保留原有 NC、图元及特殊换刀的首错。
-        if source_tools:
-            check_source_types(source_tools, report)
-        report.finish()
-
-    tools, text_hits, diameters, complete = _tool_map(table, drl, paired, report)
-    if not complete:
-        # 配刀依据不全时，仍可独立检查源图元，但不能拿局部刀表计算差集。
-        _check_feature_rows(layer, features, paired, report, xytd=xytd)
-        _check_minimum_hits(report, drl, layer, features, inch_features, registration, check_units=paired, xytd=xytd)
-        reject_batch()
-    # 单独的声明取整疑点不影响已明确的刀号、次数和几何差集检查。
-    header_reviews = report.counts["review"]
-    measured = None
-    if xytd:
-        try:
-            measured = measure(source_tools, features, inch_features, layer, numbered_tools, table=table)
-        except ValueError as exc:
-            report.reject(str(exc))
-            reject_batch()
-    holes = HoleTools(tools, source_tools, table, numbered_tools, (features, inch_features), measured)
-    try:
-        mm_lines = list(_lines(features, layer))
-        in_lines = list(_lines(inch_features, layer)) if paired else None
-    except ValueError as exc:
-        report.reject(str(exc), f"{exc}请核对展平层与双单位 FEATURES 表头。")
-        reject_batch()
     uncertain = False
     ascii_ok = paired and features.isascii() and inch_features.isascii()
     rows = (zip(mm_lines, in_lines) if paired and len(mm_lines) == len(in_lines)
@@ -438,10 +423,12 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
         source_lines[key], expected_map[key] = number, exp_get(key, 0) + 1
         if tail:
             tails[key], tail_lines[key] = tails[key] + 1, number
-    if uncertain:
-        # 不能依据残缺的图元集合推断多孔或具体漏孔位置。
-        _check_minimum_hits(report, drl, layer, features, inch_features, registration)
-        reject_batch()
+    return _ExpectedOperations(expected_map, ovals, tails, source_lines, tail_lines, resolved,
+                               converted, slot_hits, text_count, uncertain)
+
+
+def _check_tool_counts(report, holes, expected: _ExpectedOperations, text_hits, source_tools):
+    slot_hits, converted, text_count = expected.slot_hits, expected.converted, expected.text_count
     holes.check_counts(report)
     if slot_hits is not None and slot_hits != converted:
         report.reject("直槽图元与展平 TOOL 的加工数不符。",
@@ -456,9 +443,57 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
                 raise ValueError("文字点阵与展平 TOOL 的刀径、镀别、子类型或加工数不符。")
         except ValueError as exc:
             report.reject(str(exc), f"{exc}请核对文字对应的 400 µm 非镀刀。")
+
+
+def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration: DrillRegistration, *,
+               inch_features: Optional[str] = None, source_tools: str = "", job: str = "", font: bytes = b"",
+               numbered_tools: tuple[str, str] | None = None, xytd: bool = False,
+               read_repeat: Optional[Callable[[], DrillRepeat]] = None,
+               findings: list[DrillFinding] | None = None) -> None:
+    """有明细接收方时继续汇总能独立判定的差异。证据不足和加工错误均不放行。"""
+    report = DrillReport(findings)
+    paired = inch_features is not None
+
+    def reject_batch():
+        # 显式提供的 TOOL 也要核实类型。优先保留原有 NC、图元及特殊换刀的首错。
+        if source_tools:
+            check_source_types(source_tools, report)
+        report.finish()
+
+    tools, text_hits, diameters, complete = _tool_map(table, drl, paired, report)
+    if not complete:
+        # 配刀依据不全时，仍可独立检查源图元，但不能拿局部刀表计算差集。
+        _check_feature_rows(layer, features, paired, report, xytd=xytd)
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration, check_units=paired, xytd=xytd)
+        reject_batch()
+    # 单独的声明取整疑点不影响已明确的刀号、次数和几何差集检查。
+    header_reviews = report.counts["review"]
+    measured = None
+    if xytd:
+        try:
+            measured = measure(source_tools, features, inch_features, layer, numbered_tools, table=table)
+        except ValueError as exc:
+            report.reject(str(exc))
+            reject_batch()
+    holes = HoleTools(tools, source_tools, table, numbered_tools, (features, inch_features), measured)
+    try:
+        mm_lines = list(_lines(features, layer))
+        in_lines = list(_lines(inch_features, layer)) if paired else None
+    except ValueError as exc:
+        report.reject(str(exc), f"{exc}请核对展平层与双单位 FEATURES 表头。")
+        reject_batch()
+    expected = _collect_operations(report, layer, mm_lines, in_lines, registration, holes,
+                                   text_hits=text_hits, job=job, font=font, xytd=xytd, read_repeat=read_repeat)
+    if expected.uncertain:
+        # 不能依据残缺的图元集合推断多孔或具体漏孔位置。
+        _check_minimum_hits(report, drl, layer, features, inch_features, registration)
+        reject_batch()
+    _check_tool_counts(report, holes, expected, text_hits, source_tools)
     if report.counts["review"] > header_reviews:
         _check_minimum_hits(report, drl, layer, features, inch_features, registration)
         reject_batch()
+    expected_map, ovals, tails = expected.hits, expected.ovals, expected.tails
+    source_lines, tail_lines = expected.source_lines, expected.tail_lines
     if findings is not None and not expected_map and not ovals:
         report.reject("FEATURES 无加工记录，无法确认该层加工内容。请核对展平层和图元回显是否完整。")
         reject_batch()
@@ -492,5 +527,6 @@ def verify_drl(drl: DrlFile, layer: str, features: str, table: str, registration
     if source_tools:
         check_source_types(source_tools, report)
     if findings is not None and not report.first:
-        record_equivalences(report, diameters, holes, ovals, converted, tools.get((1300, "slot")), resolved)
+        record_equivalences(report, diameters, holes, ovals, expected.converted,
+                            tools.get((1300, "slot")), expected.resolved)
     report.finish()

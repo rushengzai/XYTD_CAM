@@ -156,7 +156,7 @@ class NumberedExportTests(OutputDrlCase):
         self.assertNotIn("sel_change_sym", [call.args[0] for call in self.genesis.calls.com.call_args_list])
 
     def test_replay_recovers_only_the_two_original_tables_without_live_requery(self):
-        with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=ValueError("旧判据")):
+        with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=ValueError("旧判据")):
             result = self.service.run(self.request)
         key = review_id(result.message)
         _, _, rows, _ = read_review(key)

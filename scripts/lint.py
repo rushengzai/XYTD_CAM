@@ -20,15 +20,6 @@ _STYLE_FUNC_EXEMPT = {
     ("src/xytd_cam/ui/stylesheet_actions.py", "action_styles"),
     ("src/xytd_cam/ui/stylesheet_inputs.py", "input_styles"),
 }
-# P4 拆分后逐项移除，存量函数仍报告 W901。
-_LEGACY_LONG_FUNCS = {
-    ("src/xytd_cam/modules/drl/verify.py", "verify_drl"),
-    ("src/xytd_cam/modules/char_edit.py", "run"),
-    ("src/xytd_cam/ui/align_frame_diagram.py", "paintEvent"),
-    ("src/xytd_cam/ui/align_frame_layout.py", "_build_summary_card"),
-    ("src/xytd_cam/ui/liquid_geometry.py", "compute_state"),
-    ("src/xytd_cam/ui/preview_artwork.py", "load_context"),
-}
 PYTHON = {".py", ".pyi", ".pyw"}
 CODE = PYTHON | {
     ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".cmd", ".bat", ".ps1",
@@ -71,7 +62,7 @@ def check(path, data, *, warnings=None):
                 key = (path, node.name)
                 if size <= SOFT_MAX_FUNC_LINES or key in _STYLE_FUNC_EXEMPT:
                     continue
-                if size > MAX_FUNC_LINES and not is_test and key not in _LEGACY_LONG_FUNCS:
+                if size > MAX_FUNC_LINES and not is_test:
                     yield (f"{path}:{node.lineno}: L{MAX_FUNC_LINES} 函数 {node.name} 共 {size} 行，"
                            f"最多 {MAX_FUNC_LINES} 行")
                 elif warnings is not None:

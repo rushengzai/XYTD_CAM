@@ -17,7 +17,9 @@ if __package__:
 else:
     from perf_worker import isolated_benchmark
 
-from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.basics import (
+    _check_mm_mil, _decimal, _mm_matches_mil_scaled, _parse_scaled12, _um, parse_drl,
+)
 from xytd_cam.modules.drl.registration import (
     AmbiguousPosition,
     DrillRegistration,
@@ -25,13 +27,8 @@ from xytd_cam.modules.drl.registration import (
     _PER_MM,
     _axis_ticks,
     _axis_ticks_decimal,
-    _check_mm_mil,
-    _decimal,
     _lt_um,
     _lt_um_decimal,
-    _mm_matches_mil_scaled,
-    _parse_scaled12,
-    _um,
 )
 from xytd_cam.modules.drl.verify import _feature, verify_drl
 

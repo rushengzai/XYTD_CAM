@@ -8,15 +8,15 @@ from itertools import combinations
 from typing import List
 from unittest.mock import patch
 
-from xytd_cam.modules import char_edit
-from xytd_cam.modules.char_edit import (
-    CharEditService,
+from xytd_cam.modules import char_geometry
+from xytd_cam.modules.char_edit import CharEditService
+from xytd_cam.modules.char_geometry import (
+    _parse_feature_geoms,
     _char_boxes_from_features,
     dot_symbol,
     scale_for_char,
     validate_params,
 )
-from xytd_cam.modules.char_features import _parse_feature_geoms
 from xytd_cam.contracts import CharEditRequest
 
 if __package__:
@@ -33,7 +33,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
                 coords = [0.13, 0.0, -1.0, -0.869999] + list(range(2, 102))
                 text = "\n".join(f"#P {v} 0 r120 P 0 0 N" if axis == "X" else f"#P 0 {v} r120 P 0 0 N"
                                  for v in coords)
-                with patch.object(char_edit, "_geoms_connected", wraps=char_edit._geoms_connected) as compare:
+                with patch.object(char_geometry, "_geoms_connected", wraps=char_geometry._geoms_connected) as compare:
                     boxes = _char_boxes_from_features(text, direction=axis)
                 self.assertEqual([box.members for box in boxes], [(2,), (3,), (0, 1)] +
                                  [(i,) for i in range(4, len(coords))])
@@ -48,7 +48,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
 
     def test_scan_axis_is_independent_of_layout_and_matches_exhaustive_grouping(self):
         column = "\n".join(f"#P 0 {k / 10} r100 P 0 0 N" for k in range(100))
-        with patch.object(char_edit, "_geoms_connected", wraps=char_edit._geoms_connected) as compare:
+        with patch.object(char_geometry, "_geoms_connected", wraps=char_geometry._geoms_connected) as compare:
             boxes = _char_boxes_from_features(column, "X")
         self.assertEqual(boxes[0].members, tuple(range(100)))
         self.assertLess(compare.call_count, 200)
@@ -67,7 +67,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
         for axis in ("X", "Y"):
             for diameter in (0.01, 0.12, 0.6):
                 with self.subTest(axis=axis, diameter=diameter):
-                    with patch.object(char_edit, "_nearby_pairs", exhaustive):
+                    with patch.object(char_geometry, "_nearby_pairs", exhaustive):
                         expected = _char_boxes_from_features(text, axis, dot_diameter=diameter)
                     self.assertEqual(_char_boxes_from_features(text, axis, dot_diameter=diameter), expected)
 

@@ -10,22 +10,20 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from xytd_cam.modules.drl.basics import parse_drl
-from xytd_cam.modules.drl.compare import DrillFinding
-from xytd_cam.modules.drl.drl_machine import MACHINE
-from xytd_cam.modules.drl.machine_runtime import verify_groups
-from xytd_cam.modules.drl.measured import needs_measured_preflight
-from xytd_cam.modules.drl.measured import needs_split
-from xytd_cam.modules.drl.measured import needs_via
-from xytd_cam.modules.drl.selection import read_drill_font
-from xytd_cam.modules.drl.review import (
-    check_fractional_origin, check_source_layer, check_xytd_output, registration_risk, report_failure,
+from .basics import _decimal, format_drill_scale, parse_drl
+from .compare import DrillFinding
+from .drl_machine import MACHINE
+from .machine_runtime import verify_groups
+from .measured import needs_measured_preflight, needs_split, needs_via
+from .review import (
+    ReviewLayer, check_fractional_origin, check_source_layer, check_xytd_output, registration_risk, report_failure,
 )
-from xytd_cam.modules.drl.review import ReviewLayer
-from xytd_cam.modules.drl.registration import _decimal, _feature_attr_tokens, _lines
-from xytd_cam.modules.drl.selection import DUAL_UNIT_MACHINES, check_xytd_matrix, check_xytd_scope, is_empty_drill_layer
-from xytd_cam.modules.drl.verify import (
-    DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, verify_drl,
+from .registration import DrillRegistration, _feature_attr_tokens, _lines
+from .selection import (
+    DUAL_UNIT_MACHINES, check_xytd_matrix, check_xytd_scope, is_empty_drill_layer, read_drill_font,
+)
+from .verify import (
+    _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, verify_drl,
 )
 from xytd_cam.core.genesis_client import GenesisClient, Info
 from xytd_cam.core.step_naming import (
@@ -33,11 +31,10 @@ from xytd_cam.core.step_naming import (
     resolve_step_by_role,
 )
 from xytd_cam.modules.delete_dup_hole import drill_layers
-from xytd_cam.modules.output_drl_format import format_drill_scale
 from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 
 
-logger = logging.getLogger("xytd_cam.modules.output_drl")
+logger = logging.getLogger("xytd_cam.modules.drl.service")
 _CANNED_TEXT_TARGET_UM = Decimal("400")
 _CANNED_TEXT_TARGET_SYM = "r400"
 

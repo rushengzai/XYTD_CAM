@@ -13,7 +13,7 @@ else:
 
 from xytd_cam.modules.drl.drl_machine import MACHINE
 from xytd_cam.modules.drl.selection import check_xytd_matrix
-from xytd_cam.modules.output_drl import OutputDrlService
+from xytd_cam.modules.drl.service import OutputDrlService
 from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 from tests.temp_paths import temp_dir
 
@@ -157,7 +157,7 @@ class AuxiliaryServiceTests(unittest.TestCase):
         isolate_step_naming(self, root)
         self.enterContext(patch.dict(os.environ, dict.fromkeys(("GENESIS_DIR", "GENESIS_TMP", "TEMP", "LOCALAPPDATA"),
                                                              str(root))))
-        self.enterContext(patch("xytd_cam.modules.output_drl.check_drl_dependencies", return_value=None))
+        self.enterContext(patch("xytd_cam.modules.drl.service.check_drl_dependencies", return_value=None))
         self.root = root
 
     def _setup_group(self, group):

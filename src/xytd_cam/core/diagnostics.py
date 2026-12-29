@@ -450,7 +450,8 @@ def _drl_export_summary(report):
     events = []
     for event in report.get("events", []):
         if (any(label in event for label in grades) or "xytd_cam.core.drl_verify:" in event
-                or "xytd_cam.modules.output_drl:" in event or "xytd_cam.core.drl_review:" in event
+                or "xytd_cam.modules.output_drl:" in event or "xytd_cam.modules.drl.service:" in event
+                or "xytd_cam.core.drl_review:" in event
                 or "xytd_cam.modules.drl.verify:" in event or "xytd_cam.modules.drl.review:" in event):
             request = re.match(r"Runner [0-9]+_[0-9a-f]{8} ", event)
             note = (request[0] if request else "") + "钻带核验事件明细已省略。"

@@ -179,9 +179,9 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
                  "rpc_contracts_sync code_guardrails core_allowlist layer_boundaries contracts_dataclass "
-                 "unit_tests ui_layout").split()
+                 "no_private_reexports unit_tests ui_layout").split()
         with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
-            for options, end in (({}, 13), ({"skip_ui": True}, 12), ({"skip_tests": True}, 11), ({"fast": True}, 12)):
+            for options, end in (({}, 14), ({"skip_ui": True}, 13), ({"skip_tests": True}, 12), ({"fast": True}, 13)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
 
     def test_release_cli_requires_python312_x64_before_any_checks(self):
@@ -228,11 +228,47 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_static_checks_pass_on_real_repo(self):
         for check in (check_forbidden_terms, check_version_sync, check_runner_no_qt,
                       check_hiddenimports_sync, check_readme_links, check_release.check_layer_boundaries,
-                      check_release.check_core_allowlist, check_release.check_contracts_dataclass):
+                      check_release.check_core_allowlist, check_release.check_contracts_dataclass,
+                      check_release.check_no_private_reexports):
             with self.subTest(check=check.__name__):
                 result = check(ROOT)
                 self.assertEqual(result.name, check.__name__.removeprefix("check_"))
                 self.assertTrue(result.ok, result.detail)
+
+    def test_no_private_reexports_reports_each_symbol_at_its_import_line(self):
+        with check_release.scratch_dir(ROOT) as root:
+            package = root / "src/xytd_cam"
+            (package / "ui/widgets").mkdir(parents=True)
+            (package / "__init__.py").write_text("from .helper import _root as _root\n", encoding="utf-8")
+            (package / "ui/widgets/widget.py").write_text(
+                "def load():\n"
+                "    from ..helper import (\n"
+                "        _first as _first,\n"
+                "        _second as _second,\n"
+                "    )\n", encoding="utf-8",
+            )
+            result = check_release.check_no_private_reexports(root)
+            self.assertFalse(result.ok)
+            self.assertEqual(result.name, "no_private_reexports")
+            details = result.detail.splitlines()
+            self.assertEqual(len(details), 3)
+            for detail, path, symbol in zip(details, ("__init__.py:1", "ui/widgets/widget.py:3",
+                                                     "ui/widgets/widget.py:4"), ("_root", "_first", "_second")):
+                self.assertIn(f"src/xytd_cam/{path} ", detail)
+                self.assertIn(symbol, detail)
+
+    def test_no_private_reexports_allows_imports_without_private_identity_aliases(self):
+        with check_release.scratch_dir(ROOT) as root:
+            package = root / "src/xytd_cam"
+            package.mkdir(parents=True)
+            (package / "helper.py").write_text(
+                "from .source import _direct, _private as _local, public as public\n"
+                "import _module as _module\n"
+                "example = 'from source import _name as _name'\n", encoding="utf-8",
+            )
+            (root / "src/other.py").write_text("from source import _name as _name\n", encoding="utf-8")
+            result = check_release.check_no_private_reexports(root)
+            self.assertTrue(result.ok, result.detail)
 
     def test_forbidden_terms_detects_offenders_in_src_and_design(self):
         with check_release.scratch_dir(ROOT) as root:
@@ -323,9 +359,14 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             ("xytd_cam.ui.origin_window", "xytd_cam.modules.origin.geometry"),
             ("xytd_cam.ui.drill_resize_window", "xytd_cam.modules.drill.resize"),
             ("xytd_cam.ui.copper_script_window", "xytd_cam.modules.copper.dfm"),
+            ("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg.service"),
+            ("xytd_cam.ui.output_drl_window", "xytd_cam.modules.drl.service"),
         ]))
-        self.assertIn(("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg_service"), expected)
-        self.assertEqual(discover_import_pairs(ROOT), expected)
+        pairs = discover_import_pairs(ROOT)
+        for window, module in (("char_edit", "char_edit"), ("makedwg", "makedwg.service"),
+                               ("output_drl", "drl.service")):
+            self.assertIn((f"xytd_cam.ui.{window}_window", f"xytd_cam.modules.{module}"), pairs)
+        self.assertEqual(pairs, expected)
 
     def test_discover_import_pairs_excludes_unpaired_files_and_sorts_new_pairs(self):
         with check_release.scratch_dir(ROOT) as root:

@@ -79,7 +79,7 @@ class RunnerJobTests(unittest.TestCase):
                            encoding="utf-8")
         with (patch.object(app_runner, "setup_logging"),
               patch.object(app_runner, "GenesisClient", return_value=self.client),
-              patch("xytd_cam.modules.output_drl.OutputDrlService.load_context",
+              patch("xytd_cam.modules.drl.service.OutputDrlService.load_context",
                     side_effect=service_effect or self.client.resolve_context) as service,
               patch("logging.Logger.exception") as self.logged):
             status = app_runner._dispatch_rpc(request, response, Mock())

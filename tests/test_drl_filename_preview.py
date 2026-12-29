@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.modules.output_drl import build_drill_filename, format_drill_scale
+from xytd_cam.modules.drl.basics import build_drill_filename, format_drill_scale
 from xytd_cam.contracts import OutputDrlRequest
 from xytd_cam.ui.output_drl_window import OutputDrlWindow, format_drill_filename
 from xytd_cam.ui.preview_exports import _PreviewOutputDrlService

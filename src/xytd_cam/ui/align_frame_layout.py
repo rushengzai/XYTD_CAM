@@ -22,6 +22,44 @@ class _AlignFrameLayout:
         layout.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
         layout.setSpacing(SPACING.sm)
 
+        layout.addLayout(self._build_summary_header(card))
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(SPACING.md)
+
+        # 左侧：自绘宽高视差标尺图
+        self._diagram = _AlignHeightDiagram(card)
+        self._diagram.set_state(
+            profile_height=ctx.profile_height,
+            template_height=ctx.template_height,
+            delta_y=ctx.delta_y,
+            already_aligned=ctx.already_aligned,
+            error=bool(ctx.error_message),
+            profile_width=ctx.profile_width,
+            template_width=ctx.template_width,
+            delta_x=ctx.delta_x,
+        )
+        body.addWidget(self._diagram, 0)
+
+        # 右侧：X/Y 双轴位移与拼板信息
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(SPACING.sm)
+
+        has_dims = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
+        need_x = has_dims and abs(ctx.delta_x) >= 0.01
+        need_y = has_dims and abs(ctx.delta_y) >= 0.01
+
+        right.addWidget(self._build_axis_box(card, has_dims, need_x, need_y), 1)
+        right.addLayout(self._build_frame_details(card, need_x, need_y))
+
+        body.addLayout(right, 1)
+        layout.addLayout(body)
+        return card
+
+    def _build_summary_header(self, card: QFrame) -> QHBoxLayout:
+        ctx = self._context
         top = QHBoxLayout()
         top.setSpacing(6)
         title = QLabel("尺寸契合预览", card)
@@ -56,31 +94,10 @@ class _AlignFrameLayout:
         layers_pill.setToolTip("当前 Step 全部图层参与移动，包括钻孔层和辅助层。识别到的中部孔组随顶边整体移动。")
         top.addWidget(layers_pill, 0, Qt.AlignVCenter)
         top.addWidget(self.state_badge, 0, Qt.AlignVCenter)
-        layout.addLayout(top)
+        return top
 
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(SPACING.md)
-
-        # 左侧：自绘宽高视差标尺图
-        self._diagram = _AlignHeightDiagram(card)
-        self._diagram.set_state(
-            profile_height=ctx.profile_height,
-            template_height=ctx.template_height,
-            delta_y=ctx.delta_y,
-            already_aligned=ctx.already_aligned,
-            error=bool(ctx.error_message),
-            profile_width=ctx.profile_width,
-            template_width=ctx.template_width,
-            delta_x=ctx.delta_x,
-        )
-        body.addWidget(self._diagram, 0)
-
-        # 右侧：X/Y 双轴位移与拼板信息
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(SPACING.sm)
-
+    def _build_axis_box(self, card: QFrame, has_dims: bool, need_x: bool, need_y: bool) -> QFrame:
+        ctx = self._context
         kpi_box = QFrame(card)
         kpi_box.setProperty("ruleBox", True)
         kpi_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -88,10 +105,6 @@ class _AlignFrameLayout:
         kpi_col.setContentsMargins(SPACING.md, SPACING.sm, SPACING.md, SPACING.sm)
         kpi_col.setSpacing(0)
         kpi_col.addStretch(1)
-
-        has_dims = (not ctx.error_message) and ctx.template_height > 0 and ctx.profile_height > 0
-        need_x = has_dims and abs(ctx.delta_x) >= 0.01
-        need_y = has_dims and abs(ctx.delta_y) >= 0.01
 
         # 水平 X（宽）分区
         x_top = QHBoxLayout()
@@ -154,8 +167,10 @@ class _AlignFrameLayout:
         kpi_col.addSpacing(SPACING.xs)
         kpi_col.addWidget(top_y_lbl)
         kpi_col.addStretch(1)
-        right.addWidget(kpi_box, 1)
+        return kpi_box
 
+    def _build_frame_details(self, card: QFrame, need_x: bool, need_y: bool) -> QHBoxLayout:
+        ctx = self._context
         # 拼板外形与待重绘框线数分别保留完整坐标提示。
         pills_row = QHBoxLayout()
         pills_row.setContentsMargins(0, 0, 0, 0)
@@ -221,11 +236,7 @@ class _AlignFrameLayout:
         pills_row.addWidget(separator)
         pills_row.addWidget(lines_pill)
         pills_row.addStretch(1)
-        right.addLayout(pills_row)
-
-        body.addLayout(right, 1)
-        layout.addLayout(body)
-        return card
+        return pills_row
 
     def _build_text_card(self) -> QFrame:
         ctx = self._context

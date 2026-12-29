@@ -1,8 +1,8 @@
 # 行为规格卡：生成贴片图（MakeDwgSmt）
 
-2026-12-28 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg_service.py)和[贴片图主窗口](../src/xytd_cam/ui/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图与贴片图服务](../src/xytd_cam/modules/makedwg/service.py)和[贴片图主窗口](../src/xytd_cam/ui/makedwg_smt_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[绘图与外形](../src/xytd_cam/modules/makedwg_drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[排版模块](../src/xytd_cam/modules/makedwg/layout.py)、[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)及[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（含 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
+本工具与[生成单体图](makedwg.md)共用 `MakeDwgService`、[绘图与外形](../src/xytd_cam/modules/makedwg/drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[排版模块](../src/xytd_cam/modules/makedwg/layout.py)、[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg/publish.py)及[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（含 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），通过 `frame_variant="smt"` 隔离画布、排版合并规则、原生图框与分拣交付。
 
 2026-12-28 核对[当前页绑定规则](../docs/context/MAP.md#调用链)与[离线用例](../tests/test_rpc_active_editor.py)。贴片图沿用[单体图加载检查](makedwg.md#1-启动前置检查与画布分组排序规则)。常规加载须先确认编辑页才能清理符号，恢复进度时跳过清理。可手选同一料号的其他 Step。刷新失败或会话变化后，须重新加载再预览、生成或导出。
 

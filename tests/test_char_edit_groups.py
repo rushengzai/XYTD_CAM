@@ -5,10 +5,9 @@ from __future__ import annotations
 import math
 import unittest
 
-from xytd_cam.modules.char_boxes import _char_boxes_from_features
 from xytd_cam.modules.char_edit import CharEditService
-from xytd_cam.modules.char_features import _parse_text_metas, rotate_coords_cw
-from xytd_cam.modules.char_groups import plan_char_groups
+from xytd_cam.modules.char_geometry import _char_boxes_from_features, _parse_text_metas, rotate_coords_cw
+from xytd_cam.modules.char_layout import plan_char_groups
 from xytd_cam.contracts import CharEditRequest
 
 if __package__:

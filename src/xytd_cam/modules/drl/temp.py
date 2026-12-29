@@ -12,28 +12,24 @@ from pathlib import Path
 from typing import Callable, List, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_stage
-from xytd_cam.modules.drl.drl_machine import MACHINE
-from xytd_cam.modules.drl.selection import read_drill_font
-from xytd_cam.modules.drl.selection import DUAL_UNIT_MACHINES
-from xytd_cam.modules.drl.machine_runtime import bind_rounds
-from xytd_cam.modules.drl.measured import needs_measured
-from xytd_cam.modules.drl.measured import check_converted_numbers
-from xytd_cam.modules.drl.measured import needs_split
-from xytd_cam.modules.drl.measured import needs_via
-from xytd_cam.modules.drl.review import check_fractional_origin, check_xytd_tools, registration_risk
-from xytd_cam.modules.drl.review import ReviewLayer
-from xytd_cam.modules.drl.registration import _decimal, _is_canned_text_dot, _lines, _non_plated_text
-from xytd_cam.modules.drl.verify import _split_feature_body, has_drill_text
-from xytd_cam.modules.drl.verify_tools import checked_number_refresh, needs_flat_tools, needs_numbered_tools
+from .drl_machine import MACHINE
+from .selection import DUAL_UNIT_MACHINES, read_drill_font
+from .machine_runtime import bind_rounds
+from .measured import check_converted_numbers, needs_measured, needs_split, needs_via
+from .review import ReviewLayer, check_fractional_origin, check_xytd_tools, registration_risk
+from .basics import _decimal
+from .registration import _is_canned_text_dot, _lines, _non_plated_text
+from .verify import _split_feature_body, has_drill_text
+from .verify_tools import checked_number_refresh, needs_flat_tools, needs_numbered_tools
 from xytd_cam.core.genesis_client import ENCODING, GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.delete_dup_hole import require_drill_page
 from xytd_cam.modules.align_frame_geometry import _coord, _parse_text_features, _TEXT_MARGIN
 from xytd_cam.modules.copper.common import MOVE_OTHER
-from xytd_cam.modules.output_drl_checks import (
+from .checks import (
     _CANNED_TEXT_TARGET_SYM, _DrillEvidence, _canned_text_pads_to_normalize, _check_export_slot, _count_feature_records,
 )
 
-logger = logging.getLogger("xytd_cam.modules.output_drl")
+logger = logging.getLogger("xytd_cam.modules.drl.service")
 _DISCONNECT = (GenesisCommunicationError, OSError, EOFError)
 
 

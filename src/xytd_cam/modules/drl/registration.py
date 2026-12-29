@@ -9,20 +9,14 @@ from decimal import Decimal
 from itertools import zip_longest
 from typing import Optional, Tuple
 
-from .basics import paired_text_origins
 from .basics import (
-    _DECIMAL_RE as _DECIMAL_RE,
-    _MIL_DIV as _MIL_DIV,
-    _MIL_HALF as _MIL_HALF,
-    _MIL_UNIT as _MIL_UNIT,
-    _POW10 as _POW10,
     _SCALE12,
-    _check_mm_mil as _check_mm_mil,
+    _check_mm_mil,
     _decimal,
     _decimal_ratio,
-    _mm_matches_mil_scaled as _mm_matches_mil_scaled,
     _parse_scaled12,
     _um,
+    paired_text_origins,
 )
 
 _PER_MM = 400000  # 一个网格单位为 0.0025 µm

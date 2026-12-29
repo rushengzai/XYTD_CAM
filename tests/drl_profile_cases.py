@@ -7,7 +7,8 @@ import os
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import call, patch
-from xytd_cam.modules.output_drl import build_drill_filename, default_job_drill_dir, OutputDrlService
+from xytd_cam.modules.drl.basics import build_drill_filename
+from xytd_cam.modules.drl.service import default_job_drill_dir, OutputDrlService
 from xytd_cam.contracts import LayerMeta
 
 if __package__:

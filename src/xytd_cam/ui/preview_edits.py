@@ -68,7 +68,7 @@ class _PreviewCharEditService:
         )
 
     def run(self, request: CharEditRequest) -> CharEditResult:
-        from xytd_cam.modules.char_features import dot_symbol, validate_params
+        from xytd_cam.modules.char_geometry import dot_symbol, validate_params
 
         err = validate_params(request.height, request.dot_diameter, request.spacing, request.direction)
         if err:

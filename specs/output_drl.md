@@ -11,8 +11,8 @@
   - 其余跨料号日志含 `fr4-f01`、`2s43446a0`、`2s43424a0`、`2s43412a0`、`2s43393a0`、`2s43334a0`
 - **默认输出目录规范**：`D:/job/<JOB.upper()>/<JOB.upper()>_DRILL/`（支持 `XYTD_JOB_EXPORT_ROOT` 覆盖根目录，默认 `D:/job`）。
 - **默认机台名**：`lt_excellon`。
-- **模块分层**：导出主服务位于 [output_drl.py](../src/xytd_cam/modules/output_drl.py)，命名与比例格式拆至 [output_drl_format.py](../src/xytd_cam/modules/output_drl_format.py)，预检与 Step 规划拆至 [output_drl_checks.py](../src/xytd_cam/modules/output_drl_checks.py)，临时层钻字规范与源号重读拆至 [output_drl_temp.py](../src/xytd_cam/modules/output_drl_temp.py)；前端窗体与布局分别位于 [output_drl_window.py](../src/xytd_cam/ui/output_drl_window.py) 和 [output_drl_layout.py](../src/xytd_cam/ui/output_drl_layout.py)（含四档涨缩预设与底栏「钻带复核」入口 `btn_review`）。
-- **文件名与涨缩**　[输入和预览](../src/xytd_cam/ui/output_drl_window.py)两轴均为五位小数（微调范围 `0.9~1.1`，步长 `0.00001`，右卡提供 `1.0000` / `X+1 Y+3` / `X+1 Y+4` / `X+2 Y+5` 四档预设）。请求仍用原有浮点字段。[格式化模块](../src/xytd_cam/modules/output_drl_format.py)统一用 `format_drill_scale` 生成注册文本，第五位是 0 时沿用四位，如 `1.0000`、`1.0003`。下式使用与注册文本相同的数值。超过五位的程序调用按同一格式取值，分拣仍按原请求判断涨缩。
+- **模块分层**：导出主服务位于 [drl/service.py](../src/xytd_cam/modules/drl/service.py)，命名与比例格式拆至 [drl/basics.py](../src/xytd_cam/modules/drl/basics.py)，预检与 Step 规划拆至 [drl/checks.py](../src/xytd_cam/modules/drl/checks.py)，临时层钻字规范与源号重读拆至 [drl/temp.py](../src/xytd_cam/modules/drl/temp.py)；前端窗体与布局分别位于 [output_drl_window.py](../src/xytd_cam/ui/output_drl_window.py) 和 [output_drl_layout.py](../src/xytd_cam/ui/output_drl_layout.py)（含四档涨缩预设与底栏「钻带复核」入口 `btn_review`）。
+- **文件名与涨缩**　[输入和预览](../src/xytd_cam/ui/output_drl_window.py)两轴均为五位小数（微调范围 `0.9~1.1`，步长 `0.00001`，右卡提供 `1.0000` / `X+1 Y+3` / `X+1 Y+4` / `X+2 Y+5` 四档预设）。请求仍用原有浮点字段。[格式化模块](../src/xytd_cam/modules/drl/basics.py)统一用 `format_drill_scale` 生成注册文本，第五位是 0 时沿用四位，如 `1.0000`、`1.0003`。下式使用与注册文本相同的数值。超过五位的程序调用按同一格式取值，分拣仍按原请求判断涨缩。
   - `x_ppm = round((x_scale - 1.0) * 10000.0, 1)`、`y_ppm = round((y_scale - 1.0) * 10000.0, 1)`
   - 无涨缩（`abs(x_ppm) < 1e-6 and abs(y_ppm) < 1e-6`）：`f"{job.upper()} {layer.upper()}_.DRL"`（如 `2S43456A0 F01_.DRL`）
   - 带涨缩：`f"{job.upper()} {layer.upper()} X{x_ppm:+.1f}Y{y_ppm:+.1f}.DRL"`（如 `2S43456A0 F01 X+1.0Y+3.0.DRL`）
@@ -28,7 +28,7 @@
 4. [工作台窗口](../src/xytd_cam/ui/output_drl_window.py)只列钻孔层，初始不选。按板层、资料层和归属未知分组显示，勾选及文件预览沿用矩阵顺序。底栏保留「钻带复核」。换料号清空勾选。切换 Step 或刷新清除快捷选择和空层标记，同料号仅保留有效的手选。跟随当前编辑页刷新可从 `edit` 跟到 `pnl`，同料号明确手选的有效 Step 保留。导出前核对工单、Step、图层、机台、涨缩、镜像、角度和输出目录。清孔不可撤销，不另开删除重孔确认窗。
    - 2026-12-28 开发版[选层操作](../src/xytd_cam/ui/output_drl_selection.py)中，「选主钻」只选唯一的板钻层 `f01`（忽略大小写）。不存在或不唯一时留空。「选本步板层」按 `board` 与 `drill` 取候选，有副钻时通过只读 `empty_drill_layers` 查询当前所选 Step。资料层和归属未知层可手选。「清空」取消全部勾选。
    - [空层判定](../src/xytd_cam/modules/drl/selection.py)要求展开 FEATURES 有匹配的层头且无图元，同次毫米 `TOOL -o break_sr` 具有完整的 12 个空列。仅可排除满足上述条件的副钻层，标为「本步无加工」。待同步、回显不完整或有图元时不排除。查询失败须刷新。手选空层照常预检，不能连带跳过主钻或其他勾选层。
-   - 快捷选择提交时附带当时的板钻层清单与用户明确排除的层。清孔前[重读矩阵与自动排除依据](../src/xytd_cam/modules/output_drl_selection.py)。加选资料层不取消原有复查。归属变化、自动排除的层新增加工或无法再次确认时，停止并重新选层。选层查询不切页、不清孔、不代替切页确认。见[选层服务测试](../tests/test_drl_board_selection.py)与[窗口测试](../tests/test_output_drl_selection_ui.py)。
+   - 快捷选择提交时附带当时的板钻层清单与用户明确排除的层。清孔前[重读矩阵与自动排除依据](../src/xytd_cam/modules/drl/service.py)。加选资料层不取消原有复查。归属变化、自动排除的层新增加工或无法再次确认时，停止并重新选层。选层查询不切页、不清孔、不代替切页确认。见[选层服务测试](../tests/test_drl_board_selection.py)与[窗口测试](../tests/test_output_drl_selection_ui.py)。
 5. 工作台原生代理按[当前页绑定规则](../docs/context/MAP.md#调用链)核对独立回显、加载结果及本次请求。导出前须保持同一会话和料号，导出 Step 必须在该窗口读回的清单内。允许同料号手选，当前页须为加载页或已选页。刷新失败时旧矩阵不能授权再次清孔。 失败回执含清孔已尝试、状态未知、失页或收尾异常时，按钮及快捷键均锁定。先核对现场或复核本批，再刷新。只读预检失败可改选后重试。
 6. 2026-12-28，[只读加载](../tests/test_output_drl_review.py)遇到同料号默认 Step 不一致，且加载的 Step 在清单中唯一时，在原会话再独立查一次。两路一致则正常加载。复查不切页、不重发脚本、不清孔，并按现行 `JobScope` 与只读窗口快照（[genesis_session.py](../src/xytd_cam/core/genesis_session.py)、[窗口回归](../tests/test_rpc_window_change.py)）核验目标有效性。
 7. **同料号持续冲突**　例如独立查询两次均为 `edit`，Runner 返回 `pnl`。仅当会话、实例和窗口核对通过、两个 Step 在本批清单内均唯一时，[工作台](../tests/test_rpc_drill_confirmation.py)可显示待确认的层清单。默认选择加载结果，保留同料号有效手选。点击导出或按快捷键时，[确认弹窗](../tests/test_output_drl_retry_ui.py)列出料号、两路回显及本次实际导出 Step。取消不派发。确认只适用于本窗本次请求，刷新、改选或失效后不能沿用。其他调用仍拒绝冲突。换料号、第三页、目标不明或已失窗时停止。尚待安装版实测。
@@ -39,7 +39,7 @@
 
 ## 1.5 导出前检查与删除重孔
 
-[导出服务](../src/xytd_cam/modules/output_drl.py) 在清重孔前检查整批输入。任一已知条件不满足时，停止本批，不打开 Step 写入、不清重孔、不创建正式输出目录。
+[导出服务](../src/xytd_cam/modules/drl/service.py) 在清重孔前检查整批输入。任一已知条件不满足时，停止本批，不打开 Step 写入、不清重孔、不创建正式输出目录。
 
 1. **输入与路径**　核对工单、Step、机台、所选层、命令分隔符和编码。图层不可重复。角度限于 0、90、180、270 度，涨缩系数必须有限且按五位格式输出后大于零。按[分拣规则](export_sorter.md)核对最终文件名、同名目录、只读文件及上级目录。仅在最近已有父目录试写自动清理的临时文件。记录每个目标是否存在、文件标识及内容摘要，旧件不可读即中止。清孔前和交付前，均核对所选目录及分拣后的实际目录，禁止与本机复核目录相同、包含或被包含。开关分拣都要先创建本批独立的空中转目录。预检不能保证之后的权限、文件占用或剩余空间。
 2. **机台和 Hook**　[依赖预检](../src/xytd_cam/modules/drl/selection.py)默认拒绝保留名 `xytd_excellon_proto` 及大小写变体，即使有同名文件也不放行。只有显式指定并通过[专用部署检查](../src/xytd_cam/modules/drl/machine_runtime.py)的隔离站可用精确拼写的专名，不回退至其他机台。普通机台按当前 `GENESIS_DIR`、绝对 `GENESIS_EDIR` 的父目录、安装配置、唯一可定位的标准根目录依次定位。已指定的路径缺件时不借用其他安装。检查 `sys/hooks/ncd/config/machines/<机台名>`。精确拼写的 `lt_excellon` 还检查 `sys/hooks/ncd/{set_table,out_file}` 与 `AutoCAM.LT/{ncd_set_table.LT.exe,ncd_out_file.LT.exe}`。标准布局下文件须存在、非空、可读。非标准布局需核对实际路径。预检不运行 Hook，不能证明运行时许可或工艺等效性。
@@ -87,13 +87,13 @@ ncset_cur(ncset="") → ncset_cur(ncset=L_)
 4. **中断记录**　每个目标目录独占创建 `.xytd_drl.txn`，记录完整目标、待发件和备份的文件标识及摘要。替换前先写入磁盘，整批回读成功后仅在主记录末尾追加完成标志。遇到已有记录，下一批在清重孔前停止。可捕获异常逆序撤回，撤回失败保留首错、剩余备份及恢复记录，暂停使用该批。
 5. **显式恢复**　先查上一批完整目标清单和现场文件，确认没有并发导出。只可向 [`recover_drl_batch`](../src/xytd_cam/modules/drl/delivery.py) 传入独立核对的全部目标路径。函数先检查整批归属，返回 `False` 表示恢复至交付前，返回 `True` 表示已确认整批交付并清理残留。记录不完整、仍有进程占用、目标或备份已变时保留现场，按提示人工核对，不自动重发或回滚工单。跨目录缺副记录时完整恢复会拒绝，单查缺记录的目录看不到另一目录的状态。准备阶段的孤立临时件、物理断电和外部进程在末次核对与替换之间竞写仍需人工处理。
 
-**[清孔回执](../src/xytd_cam/modules/output_drl_result.py)**　每个 Step 记录已执行的命令。成功后只比较本次导出 Step 的预检毫米展开与核验通过的临时层图元，按层和坐标统计孔位，避免把单片和拼板重复相加。仅同层同刀的相同正圆孔记录由多条变为一条、其余记录不变时，显示减少条数和涉及孔位数。待同步、图元规范化、同位异刀、属性变化、增孔或整孔消失等无法直接比较时，明确数量未核实。统计不额外查询 Genesis，不参与放行。见[回执与覆盖回归](../tests/test_output_drl_receipts.py)。
+**[清孔回执](../src/xytd_cam/modules/drl/service.py)**　每个 Step 记录已执行的命令。成功后只比较本次导出 Step 的预检毫米展开与核验通过的临时层图元，按层和坐标统计孔位，避免把单片和拼板重复相加。仅同层同刀的相同正圆孔记录由多条变为一条、其余记录不变时，显示减少条数和涉及孔位数。待同步、图元规范化、同位异刀、属性变化、增孔或整孔消失等无法直接比较时，明确数量未核实。统计不额外查询 Genesis，不参与放行。见[回执与覆盖回归](../tests/test_output_drl_receipts.py)。
 
 ### 2.2 普通入口钻带内容核验
 
-2026-12-21，按已确认工艺规则，[导出服务](../src/xytd_cam/modules/output_drl.py)在逐层格式回读和整批交付之间执行[内容核验](../src/xytd_cam/modules/drl/verify.py)。任一层缺乏可靠依据或发现差异，整批不交付，原有 DRL 保留。隔离站专用部署沿用原有命令实录与同版 LT 成品摘要检查。
+2026-12-21，按已确认工艺规则，[导出服务](../src/xytd_cam/modules/drl/service.py)在逐层格式回读和整批交付之间执行[内容核验](../src/xytd_cam/modules/drl/verify.py)。任一层缺乏可靠依据或发现差异，整批不交付，原有 DRL 保留。隔离站专用部署沿用原有命令实录与同版 LT 成品摘要检查。
 
-1. **同次数据**　2026-12-29，V1.37 普通入口默认在展平后、配刀前执行[临时层钻字转换](../src/xytd_cam/modules/output_drl_temp.py)，无开关。转换只编辑 `L_` 和本次创建的 `L_txt_`，不回写正式源层。既有清重孔流程不变。隔离站专用部署跳过此流程。
+1. **同次数据**　2026-12-29，V1.37 普通入口默认在展平后、配刀前执行[临时层钻字转换](../src/xytd_cam/modules/drl/temp.py)，无开关。转换只编辑 `L_` 和本次创建的 `L_txt_`，不回写正式源层。既有清重孔流程不变。隔离站专用部署跳过此流程。
    - 初读 `L_` 毫米 `FEATURES`。有文字或正极性零长钻字线时，以毫米创建空白资料钻层 `L_txt_`。分别按文字、带 `.canned_text` 的线过滤，选中数须各自等于初读数，再剪切到隔离层。普通直槽不参与。逐条定位文字，将大小写不敏感的 `$$layer` 替换为大写源层名（如 `F01`），保留 `$$job`、字号、方向和镜像。拒绝逗号或换行。
    - `sel_break` 后只接受正极性点阵线，`sel_line2pad` 后须只剩非空焊盘且点位和数量一致。统一改为 `r400`，补齐并复查 `.canned_text` 和 `.drill=non_plated`。移回后核对隔离层已空、原有孔槽未变。失败即停，复位过滤器、恢复 inch 和工作层，删除已确认创建的二级层并回读矩阵。断连或失页时停止写入，按残留提示人工核对。见[转换与清理回归](../tests/test_output_drl_text.py)。
    - 以移回后的毫米图元为基线。对同时带上述双属性的正极性圆孔，凡直径不等于 400 µm，均按符号和双属性筛选，核对选中数后执行 `sel_change_sym(symbol="r400", reset_angle="no")`，复位过滤器及单位并逐行回验。无待处理钻字时无额外编辑命令。
@@ -258,7 +258,7 @@ ncset_cur(ncset="") → ncset_cur(ncset=L_)
 
 ### 五位涨缩与 Hook 实录复核
 
-2026-12-20，在同一宿主的 GenFlex `V3.5(187654) (30Aug17)` 新副本中验证。[正式服务](../src/xytd_cam/modules/output_drl.py)的涨缩格式化结果进入副本注册命令。界面键盘输入、请求、命令传输及分拣用[界面测试](../tests/test_ui_smoke.py)和[服务测试](../tests/test_output_drl.py)验证，真实 NC 走副本脚本，未让正式服务执行清重孔或向成品目录交付。
+2026-12-20，在同一宿主的 GenFlex `V3.5(187654) (30Aug17)` 新副本中验证。[正式服务](../src/xytd_cam/modules/drl/service.py)的涨缩格式化结果进入副本注册命令。界面键盘输入、请求、命令传输及分拣用[界面测试](../tests/test_ui_smoke.py)和[服务测试](../tests/test_output_drl.py)验证，真实 NC 走副本脚本，未让正式服务执行清重孔或向成品目录交付。
 
 - **导出与隔离**　专用副本未放置 LT 程序、LT 机台名或两个 LT 分支。五位涨缩、斜槽、文字和 FR4-1-2 复测 4 份共 5,191 条，分别与[上批](#代表料号与工艺对照)的 LT 和历史成品逐字节相同，不重复计入样本数。五位样本另以同版 LT 新副本重跑，两侧成品均为 24,526 字节，配刀、原生报告和文件头尾一致。四份专用主样本 Windows 作业分别启动 92、96、92、92 个进程，计数与可执行路径记录相符，均未见 LT。LT 对照有 101 个启动记录，含 5 次配刀和 1 次头尾程序。宿主有 LT，受限进程仍使用已有站点身份、许可、X 显示和系统工具。此结果不能排除全部宿主读取。
 - **调用时点**　每次 Hook 开始时复制尚未返回的命令实录。设机和自动配刀各发生两次 `set_table`，各自的第二次带 `+1`。在 `ncd_cre_drill` 内第五次配刀，随后调用 `out_file`，都回到基础 Set。此时尚未发出 `ncd_ncf_export`。仅在同轮时序、层名、原行、返回字节及后续报告均符合时接受这一模式。未确认软件内部为何使用此后缀。
@@ -310,7 +310,7 @@ ncset_cur(ncset="") → ncset_cur(ncset=L_)
 
 ### 正式服务导出与失败保护
 
-2026-12-20，`2S42931A0-S`，与 C16m 同版。4 个新副本均先过登录及 NC 探针，以真实管道调用[钻带服务](../src/xytd_cam/modules/output_drl.py)工作树源码。各次均先验证原型名在发送命令前被拒绝，再按默认机台请求原大基础上的 X 1.00001、Y 1.0003，单层 `pnl/f01`，不开分拣。目标目录仅放本轮创建的同名测试文件。未经过安装版、窗口或独立 Runner。
+2026-12-20，`2S42931A0-S`，与 C16m 同版。4 个新副本均先过登录及 NC 探针，以真实管道调用[钻带服务](../src/xytd_cam/modules/drl/service.py)工作树源码。各次均先验证原型名在发送命令前被拒绝，再按默认机台请求原大基础上的 X 1.00001、Y 1.0003，单层 `pnl/f01`，不开分拣。目标目录仅放本轮创建的同名测试文件。未经过安装版、窗口或独立 Runner。
 
 | 场景 | 结果 |
 | --- | --- |
@@ -538,7 +538,7 @@ py -3.8 scripts/check_drl_hooks.py run reference candidate --vary machine --repo
 
 ### 隔离站正式服务验证
 
-2026-12-20，独立启动端向 [`OutputDrlService`](../src/xytd_cam/modules/output_drl.py) 显式传入 `deployment`，只在已有三份工单的新副本运行。使用原有请求与响应契约、清重孔、从属 Step 同步、逐层回读、整批交付和分拣。没有改普通 Runner 的机台选择，没有安装或分发 XYTD_CAM。专用入口不接受任意生产料号。
+2026-12-20，独立启动端向 [`OutputDrlService`](../src/xytd_cam/modules/drl/service.py) 显式传入 `deployment`，只在已有三份工单的新副本运行。使用原有请求与响应契约、清重孔、从属 Step 同步、逐层回读、整批交付和分拣。没有改普通 Runner 的机台选择，没有安装或分发 XYTD_CAM。专用入口不接受任意生产料号。
 
 **执行条件**　[预检](../src/xytd_cam/modules/drl/machine_runtime.py)绑定已核对的两份清单摘要，逐项检查私有路径、专用机台、原始通用脚本与插入分支的字节、解释器、Hook、GNU 工具、GenFlex 程序和新采集目录。工单、`pnl`、图层组合和注册参数不符时，服务在首次 COM 前停止。清单不由 RPC 提供。每层回读后还需匹配本轮 LT 成品 SHA256，错一层即拦截整批。站点控制器另外核实实际数据库路径与工单全量摘要，独立检查脚本回执、Gateway 归零、进程退出及模块采样。普通工作站不具备这些隔离条件。
 

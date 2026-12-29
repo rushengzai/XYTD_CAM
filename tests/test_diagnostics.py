@@ -175,7 +175,7 @@ class DiagnosticTests(unittest.TestCase):
         )
         call = dict(tool="output_drl", action="run", request="126_abc0def0")
         with runner_trace(Path("req_126_abc0def0.json")):
-            logging.getLogger("xytd_cam.modules.output_drl").error(
+            logging.getLogger("xytd_cam.modules.drl.service").error(
                 "钻带核验失败 private_job F01_.DRL NC刀表=%s",
                 table,
                 extra={"drl_nc_table": ("private_job F01_.DRL", table)},
@@ -203,7 +203,7 @@ class DiagnosticTests(unittest.TestCase):
         from unittest.mock import patch
         from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
         from xytd_cam.modules.drl.registration import DrillRegistration
-        from xytd_cam.modules.output_drl_checks import _DrillEvidence, _validate_drl
+        from xytd_cam.modules.drl.checks import _DrillEvidence, _validate_drl
 
         table = "set ncrepTOOL=('1')\nset ncrepSIZE=('201')\n"
         call = dict(tool="output_drl", action="run", request="127_abc0def0")
@@ -229,7 +229,7 @@ class DiagnosticTests(unittest.TestCase):
                             table, None, "", b"")
         call_rt = dict(tool="output_drl", action="run", request="128_abc0def0")
         with runner_trace(Path("req_128_abc0def0.json")):
-            with patch("xytd_cam.modules.output_drl_checks.verify_drl", side_effect=RuntimeError("S&R 子 Step 为空")):
+            with patch("xytd_cam.modules.drl.checks.verify_drl", side_effect=RuntimeError("S&R 子 Step 为空")):
                 with self.assertRaisesRegex(RuntimeError, "S&R 子 Step 为空"):
                     _validate_drl(drl_path, reg, "f01_", ev)
         self.assertIn("drl_nc_table", runner_details(call_rt))

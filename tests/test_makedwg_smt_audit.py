@@ -11,7 +11,7 @@ from frame_fixture import genesis_dxf
 from test_makedwg import FakeGenesis
 from xytd_cam.modules.makedwg.rules import smt_process_key
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.modules.makedwg_publish import canvas_digest, drawing_digest
+from xytd_cam.modules.makedwg.publish import canvas_digest, drawing_digest
 from xytd_cam.contracts import LayerMeta, MakeDwgContext, MakeDwgExportRequest
 from xytd_cam.ui.makedwg_smt_window import MakeDwgSmtWindow
 from xytd_cam.ui.makedwg_window import MakeDwgWindow

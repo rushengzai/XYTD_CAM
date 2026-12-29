@@ -4,6 +4,6 @@
 def __getattr__(name):
     if name.startswith("__"):
         raise AttributeError(name)
-    from .. import makedwg_service
+    from importlib import import_module
 
-    return getattr(makedwg_service, name)
+    return getattr(import_module(".service", __name__), name)

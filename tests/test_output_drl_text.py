@@ -212,7 +212,7 @@ class TextExportTests(drl.OutputDrlCase):
         request = replace(self.request, machine=drl.PROTOTYPE_MACHINE)
         ref = {"options": {"xscale": "1.0000", "yscale": "1.0000", "mirror": "no", "angle": "0"},
                "drl_sha256": hashlib.sha256(drl._DRL).hexdigest()}
-        with patch("xytd_cam.modules.output_drl.check_drl_dependencies", return_value={"JobX": {"ref": ref}}):
+        with patch("xytd_cam.modules.drl.service.check_drl_dependencies", return_value={"JobX": {"ref": ref}}):
             result = service.run(request)
         self.assertTrue(result.ok, result.message)
         self.genesis.calls.do_info_text.assert_not_called()

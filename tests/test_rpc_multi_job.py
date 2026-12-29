@@ -54,7 +54,7 @@ class MultiJobTests(unittest.TestCase):
         self.enterContext(patch.object(app_runner, "setup_logging"))
         self.enterContext(patch("logging.Logger.exception"))
         self.enterContext(patch("xytd_cam.core.job_scope.runner_jobs", lambda *_: self.jobs))
-        self.enterContext(patch("xytd_cam.modules.output_drl.OutputDrlService.run", side_effect=self.write))
+        self.enterContext(patch("xytd_cam.modules.drl.service.OutputDrlService.run", side_effect=self.write))
 
     def write(self, request, **kwargs):
         self.writes.append((self.page, request.job, request.step))

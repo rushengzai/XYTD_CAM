@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.modules.char_features import rotate_coords_cw
+from xytd_cam.modules.char_geometry import rotate_coords_cw
 from xytd_cam.contracts import LayerMeta
 
 

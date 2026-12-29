@@ -15,7 +15,7 @@ from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.char_edit import CharEditService
 from xytd_cam.modules.copper.common import CopperLayer, remaining_snapshot, surface_snapshot
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.modules.makedwg_publish import (
+from xytd_cam.modules.makedwg.publish import (
     DrawingPublisher,
     LayerFingerprint,
     _scan_features,

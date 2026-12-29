@@ -18,16 +18,7 @@ class _PreviewAlignFrameService:
         self._mode = mode
 
     def load_context(self, step: Optional[str] = None) -> AlignFrameContext:
-        lines = (
-            AlignFrameLine(5, 0.0, 0.0, 350.0, False),
-            AlignFrameLine(7, 250.0, 0.0, 350.0, True),
-        )
         steps = ("orig", "edit", "set", "pnl")
-        spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
-        break_layers = ("ct", "cb", "ym-1", "ym-2")
-        sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
-        reference_layers = ("f01", "gko", *spec_layers, *break_layers)
-
         mode = "missing" if step == "edit" else ("grow" if step == "pnl" else self._mode)
         if mode == "missing":
             return AlignFrameContext(
@@ -45,162 +36,59 @@ class _PreviewAlignFrameService:
                 error_message=f"当前 Step（{step or 'edit'}）未识别到模板定位点或框线，请检查所选 Step。",
                 steps=steps,
             )
-        if mode == "widen":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=260.0,
-                profile_height=645.0,
-                profile_ymin=0.0,
-                profile_ymax=645.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=295.0,
-                board_layer_count=10,
-                all_layer_count=18,
-                reference_layers=reference_layers,
-                frame_layers=("mk",),
-                vertical_lines=lines,
-                ready=True,
-                detected_pcs=10,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-                profile_xmin=0.0,
-                profile_xmax=260.0,
-                template_width=250.0,
-                template_xmax=250.0,
-                delta_x=10.0,
-                horizontal_line_count=2,
-            )
-        if mode == "widen_only":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=260.0,
-                profile_height=350.0,
-                profile_ymin=0.0,
-                profile_ymax=350.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=0.0,
-                board_layer_count=10,
-                all_layer_count=18,
-                reference_layers=reference_layers,
-                frame_layers=("mk",),
-                vertical_lines=lines,
-                ready=True,
-                already_aligned=False,
-                detected_pcs=10,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-                profile_xmin=0.0,
-                profile_xmax=260.0,
-                template_width=250.0,
-                template_xmax=250.0,
-                delta_x=10.0,
-                horizontal_line_count=2,
-            )
-        if mode == "aligned":
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=True,
-                profile_width=250.0,
-                profile_height=350.0,
-                profile_ymin=0.0,
-                profile_ymax=350.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=0.0,
-                board_layer_count=10,
-                all_layer_count=18,
-                reference_layers=reference_layers,
-                frame_layers=("mk",),
-                vertical_lines=lines,
-                ready=True,
-                already_aligned=True,
-                detected_pcs=10,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-                profile_xmin=0.0,
-                profile_xmax=250.0,
-                template_width=250.0,
-                template_xmax=250.0,
-                delta_x=0.0,
-                horizontal_line_count=2,
-            )
-        if mode == "shrink":
-            frame_layers = ("0", "2", "3", "b", "gko", "t")
-            return AlignFrameContext(
-                job="2S43484A0",
-                step=step or "pnl",
-                frame_layer="mk",
-                frame_layer_exists=False,
-                profile_width=250.0,
-                profile_height=280.0,
-                profile_ymin=0.0,
-                profile_ymax=280.0,
-                template_height=350.0,
-                template_ymax=350.0,
-                delta_y=-70.0,
-                board_layer_count=10,
-                all_layer_count=31,
-                reference_layers=reference_layers,
-                frame_layers=frame_layers,
-                vertical_lines=lines * len(frame_layers),
-                ready=True,
-                detected_pcs=8,
-                spec_text_layers=spec_layers,
-                break_text_layers=break_layers,
-                current_spec_sample=sample,
-                steps=steps,
-                profile_xmin=0.0,
-                profile_xmax=250.0,
-                template_width=250.0,
-                template_xmax=250.0,
-                delta_x=0.0,
-                horizontal_line_count=2 * len(frame_layers),
-            )
+        return self._ready_context(mode, step, steps)
+
+    @staticmethod
+    def _ready_context(mode: str, step: Optional[str], steps: tuple[str, ...]) -> AlignFrameContext:
+        lines = (
+            AlignFrameLine(5, 0.0, 0.0, 350.0, False),
+            AlignFrameLine(7, 250.0, 0.0, 350.0, True),
+        )
+        spec_layers = ("t", "b", "gto", "gbo", "gts", "gbs", "ly1", "ly2")
+        break_layers = ("ct", "cb", "ym-1", "ym-2")
+        sample = "250*200*0PCS/PNL $$yyyy -$$mm -$$dd  FW"
+        reference_layers = ("f01", "gko", *spec_layers, *break_layers)
+
+        shrink = mode == "shrink"
+        frame_layers = ("0", "2", "3", "b", "gko", "t") if shrink else ("mk",)
+        width, delta_x = (260.0, 10.0) if mode in ("widen", "widen_only") else (250.0, 0.0)
+        if shrink:
+            height, delta_y = 280.0, -70.0
+        elif mode in ("widen_only", "aligned"):
+            height, delta_y = 350.0, 0.0
+        else:
+            height, delta_y = 645.0, 295.0
+
         return AlignFrameContext(
             job="2S43484A0",
             step=step or "pnl",
             frame_layer="mk",
-            frame_layer_exists=True,
-            profile_width=250.0,
-            profile_height=645.0,
+            frame_layer_exists=not shrink,
+            profile_width=width,
+            profile_height=height,
             profile_ymin=0.0,
-            profile_ymax=645.0,
+            profile_ymax=height,
             template_height=350.0,
             template_ymax=350.0,
-            delta_y=295.0,
+            delta_y=delta_y,
             board_layer_count=10,
-            all_layer_count=18,
+            all_layer_count=31 if shrink else 18,
             reference_layers=reference_layers,
-            frame_layers=("mk",),
-            vertical_lines=lines,
+            frame_layers=frame_layers,
+            vertical_lines=lines * len(frame_layers),
             ready=True,
-            detected_pcs=10,
+            already_aligned=mode == "aligned",
+            detected_pcs=8 if shrink else 10,
             spec_text_layers=spec_layers,
             break_text_layers=break_layers,
             current_spec_sample=sample,
             steps=steps,
             profile_xmin=0.0,
-            profile_xmax=250.0,
+            profile_xmax=width,
             template_width=250.0,
             template_xmax=250.0,
-            delta_x=0.0,
-            horizontal_line_count=2,
+            delta_x=delta_x,
+            horizontal_line_count=2 * len(frame_layers),
         )
 
     def run(self, request: AlignFrameRequest) -> AlignFrameResult:
