@@ -20,13 +20,28 @@ def repolish(widget: QWidget, **props: object) -> None:
     widget.update()
 
 
-class _ButtonFocusFilter(QObject):
-    """只为 Tab / Shift+Tab 导航显示焦点框，保留按钮的实际焦点和快捷键。"""
+_FOCUS_EVENTS = frozenset((
+    QEvent.KeyPress, QEvent.KeyRelease, QEvent.MouseButtonPress, QEvent.FocusIn, QEvent.FocusOut,
+))
+_WHEEL_EVENTS = frozenset((QEvent.Wheel,))
 
-    _tab_pressed = False
+
+class _AppInputGuardFilter(QObject):
+    """一次应用级分发，处理键盘焦点框和未聚焦参数控件的滚轮保护。"""
+
+    _events = _FOCUS_EVENTS | _WHEEL_EVENTS
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._tab_pressed = False
+        self._forwarding = False
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         kind = event.type()
+        if kind not in self._events:
+            return False
+        if kind == QEvent.Wheel:
+            return self._guard_wheel(obj, event)
         if kind == QEvent.KeyPress:
             self._tab_pressed = event.key() in (Qt.Key_Tab, Qt.Key_Backtab)
             return False
@@ -42,16 +57,12 @@ class _ButtonFocusFilter(QObject):
         else:
             return False
         if isinstance(obj, QPushButton) and bool(obj.property("tabFocus")) != visible:
-            repolish(obj, tabFocus=visible)
+            if obj.property("variant") == "toolItem":
+                obj.setProperty("tabFocus", visible)
+                obj.update()
+            else:
+                repolish(obj, tabFocus=visible)
         return False
-
-
-class _UnfocusedWheelGuard(QObject):
-    """防止鼠标滚轮划过未聚焦的微调框或下拉框时误改参数，并把滚轮透传给外层滚动容器。"""
-
-    def __init__(self, parent: Optional[QObject] = None) -> None:
-        super().__init__(parent)
-        self._forwarding = False
 
     @staticmethod
     def _find_guarded_control(obj: QObject) -> Optional[QWidget]:
@@ -85,12 +96,12 @@ class _UnfocusedWheelGuard(QObject):
             cur = cur.parentWidget()
         return None
 
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if self._forwarding or event.type() != QEvent.Wheel or not isinstance(obj, QWidget):
-            return super().eventFilter(obj, event)
+    def _guard_wheel(self, obj: QObject, event: QEvent) -> bool:
+        if self._forwarding or not isinstance(obj, QWidget):
+            return False
         ctrl = self._find_guarded_control(obj)
         if ctrl is None or self._is_control_active(ctrl):
-            return super().eventFilter(obj, event)
+            return False
         area = self._find_ancestor_scroll_area(ctrl)
         if area is not None and isinstance(event, QWheelEvent):
             viewport = area.viewport()
@@ -107,12 +118,24 @@ class _UnfocusedWheelGuard(QObject):
         return True
 
 
-def install_unfocused_wheel_guard(app: QApplication) -> _UnfocusedWheelGuard:
-    """在应用级安装非聚焦滚轮防误改过滤器（幂等）。"""
+class _ButtonFocusFilter(_AppInputGuardFilter):
+    """兼容单独安装的键盘焦点框过滤器。"""
+
+    _events = _FOCUS_EVENTS
+
+
+class _UnfocusedWheelGuard(_AppInputGuardFilter):
+    """兼容单独安装的未聚焦滚轮保护过滤器。"""
+
+    _events = _WHEEL_EVENTS
+
+
+def install_unfocused_wheel_guard(app: QApplication) -> _AppInputGuardFilter:
+    """在应用级安装统一输入过滤器（幂等）。"""
     existing = app.property("_xytd_wheel_guard")
-    if isinstance(existing, _UnfocusedWheelGuard):
+    if type(existing) is _AppInputGuardFilter:
         return existing
-    guard = _UnfocusedWheelGuard(app)
+    guard = _AppInputGuardFilter(app)
     app.installEventFilter(guard)
     app.setProperty("_xytd_wheel_guard", guard)
     return guard

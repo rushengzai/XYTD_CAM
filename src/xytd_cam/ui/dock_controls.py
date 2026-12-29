@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from typing import Any, Optional
-from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPointF, QRect, QSize, Qt, QTimer, QVariantAnimation
+from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QVBoxLayout, QWidget
 from .contracts import DockToolItem
-from .tokens import COLORS, FONTS, MOTION, RADII, SPACING
-from .window_effects import is_reduced_motion_enabled, motion_duration, repolish
+from .tokens import COLORS, MOTION
+from .window_effects import is_reduced_motion_enabled, motion_duration, scroll_filter_for
+from .stylesheet_actions import _ToolPart, ToolItemStyle, paint_spinner
 
 _BG_COLOR_RE = re.compile(r"background-color\s*:\s*([^;]+)", re.IGNORECASE)
 
@@ -114,15 +115,7 @@ class _LoadingSpinnerLabel(QLabel):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        rect = QRectF(2.0, 2.0, 12.0, 12.0)
-        track = QColor(COLORS.brand_fg)
-        track.setAlpha(46)
-        painter.setPen(QPen(track, 1.8, Qt.SolidLine, Qt.RoundCap))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(rect)
-        painter.setPen(QPen(QColor(COLORS.brand_fg), 1.8, Qt.SolidLine, Qt.RoundCap))
-        angle = 0.0 if is_reduced_motion_enabled() else self._angle
-        painter.drawArc(rect, int(round((90.0 - angle) * 16.0)), -115 * 16)
+        paint_spinner(painter, 0 if is_reduced_motion_enabled() else self._angle)
         painter.end()
 
 
@@ -211,8 +204,16 @@ class _StatusDot(QLabel):
         painter.end()
 
 
+class _SectionLayout(QVBoxLayout):
+    """折叠仅裁剪可见区域，工具项始终按完整高度布局。"""
+
+    def setGeometry(self, rect):
+        full = QRect(rect)
+        full.setHeight(self.parentWidget()._full_h)
+        super().setGeometry(full)
+
+
 class _CollapsibleSection(QWidget):
-    """零闪烁、零字体挤压的双层原生裁剪抽屉：内层真控件锁死完整高度，外层平滑裁切可见高度。"""
 
     def __init__(self, parent: Optional[QWidget] = None, on_progress: Optional[Any] = None) -> None:
         super().__init__(parent)
@@ -221,9 +222,8 @@ class _CollapsibleSection(QWidget):
         self._expanded = True
         self._progress = 1.0
         self._full_h = 0
-        self._content = QWidget(self)
-        self._content.setStyleSheet("background: transparent;")
-        self.content_layout = QVBoxLayout(self._content)
+        self.content_layout = _SectionLayout(self)
+        self.content_layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
         # 顶部的 4px 间距收进抽屉内部，折叠到 0px 隐藏时消除外层布局最后一帧 4px 跳变
         self.content_layout.setContentsMargins(0, 4, 0, 0)
         self.content_layout.setSpacing(2)
@@ -234,24 +234,18 @@ class _CollapsibleSection(QWidget):
 
     @property
     def content_widget(self) -> QWidget:
-        return self._content
+        return self
 
     def _calc_content_height(self) -> int:
-        self.content_layout.activate()
-        return max(0, int(self._content.sizeHint().height()))
+        return max(0, self.content_layout.heightForWidth(self.width()))
 
-    def _resolve_target_width(self) -> int:
-        if self.width() > 20:
-            return self.width()
-        parent = self.parentWidget()
-        if parent is not None and parent.width() > 20:
-            return max(20, parent.width() - SPACING.sm * 2)
-        return max(180, self._content.sizeHint().width())
-
-    def _lock_inner_geometry(self, full_h: int) -> None:
-        w = self._resolve_target_width()
-        if self._content.width() != w or self._content.height() != full_h or self._content.pos() != QPoint(0, 0):
-            self._content.setGeometry(0, 0, w, full_h)
+    def _sync_height(self):
+        height = self._calc_content_height()
+        if height != self._full_h:
+            self._full_h = height
+            if self._expanded and self._anim.state() == QVariantAnimation.Stopped:
+                self.setFixedHeight(height)
+            self.content_layout.setGeometry(self.rect())
 
     def sync_static_state(self, *, expanded: bool) -> None:
         """立即同步静态展开/折叠高度（用于初始化、搜索过滤与取消动画）。"""
@@ -261,12 +255,10 @@ class _CollapsibleSection(QWidget):
         full_h = self._calc_content_height()
         self._full_h = full_h
         if self._expanded and full_h > 0:
-            self._lock_inner_geometry(full_h)
-            self._content.setVisible(True)
+            self.content_layout.setGeometry(self.rect())
             self.setFixedHeight(full_h)
             self.setVisible(True)
         else:
-            self._content.setVisible(False)
             self.setFixedHeight(0)
             self.setVisible(False)
         if self._on_progress is not None:
@@ -295,8 +287,7 @@ class _CollapsibleSection(QWidget):
             self.sync_static_state(expanded=expanded)
             return
         # 全程保持真实 ClearType 子控件可见且几何锁死在 (0, 0, w, full_h)，由父容器原生裁切，零快照切换零闪烁
-        self._lock_inner_geometry(full_h)
-        self._content.setVisible(True)
+        self.content_layout.setGeometry(self.rect())
         self.setVisible(True)
         self._anim.setDuration(dur)
         self._anim.setStartValue(start_t)
@@ -315,21 +306,13 @@ class _CollapsibleSection(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if self.width() > 0 and self._full_h > 0:
-            self._lock_inner_geometry(self._full_h)
+        if event.oldSize().width() != self.width():
+            self._sync_height()
 
-
-class _AccentBarMetrics:
-    """兼容既有单测对 `_accent_bar.height()` 的只读查询，避免每帧触发子控件布局重排。"""
-
-    def __init__(self, owner: "_ToolCardButton") -> None:
-        self._owner = owner
-
-    def height(self) -> int:
-        return int(round(self._owner._bar_height))
-
-    def width(self) -> int:
-        return 3
+    def event(self, event):
+        if event.type() == QEvent.LayoutRequest and hasattr(self, "_anim"):
+            self._sync_height()
+        return super().event(event)
 
 
 class _ToolCardButton(QPushButton):
@@ -348,39 +331,82 @@ class _ToolCardButton(QPushButton):
         self.setMinimumHeight(34)
         self.setToolTip("\n".join(p for p in (f"{tool.name} {tool.badge}".strip(), tool.description) if p))
 
-        layout = QHBoxLayout(self)
-        # 左侧预留 8px 边距 + 3px 自绘品牌竖条 + SPACING.sm(8px) 间距，与原布局文字对齐完全一致
-        layout.setContentsMargins(8 + 3 + SPACING.sm, 3, 8, 3)
-        layout.setSpacing(SPACING.sm)
-
-        self._accent_bar = _AccentBarMetrics(self)
+        self.setAccessibleName(tool.name)
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._timer = None
+        self._elapsed = QElapsedTimer()
+        self._accent_bar = _ToolPart(self, "bar")
+        self._name_lbl = _ToolPart(self, "name")
+        self._open_dot = _ToolPart(self, "dot")
+        self._loading_lbl = _ToolPart(self, "loading")
+        self._planned_badge = _ToolPart(self, "badge") if not tool.enabled and tool.badge else None
         self._bar_anim = QVariantAnimation(self)
         self._bar_anim.setDuration(MOTION.fast)
         self._bar_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._bar_anim.valueChanged.connect(self._on_bar_height)
 
-        self._name_lbl = QLabel(tool.name, self)
-        self._name_lbl.setProperty("toolItemName", "true")
-        self._name_lbl.setWordWrap(True)
-        layout.addWidget(self._name_lbl, 1)
-
-        self._loading_lbl = _LoadingSpinnerLabel(self)
-        self._loading_lbl.setVisible(False)
-        layout.addWidget(self._loading_lbl, 0, Qt.AlignVCenter)
-
-        self._open_dot = QLabel(self)
-        self._open_dot.setFixedSize(6, 6)
-        self._open_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._open_dot.setVisible(False)
-        layout.addWidget(self._open_dot, 0, Qt.AlignVCenter)
-
-        self._planned_badge: Optional[QLabel] = None
-        if not tool.enabled and tool.badge:
-            badge = QLabel(tool.badge, self)
-            badge.setProperty("badge", "planned")
-            layout.addWidget(badge, 0, Qt.AlignVCenter)
-            self._planned_badge = badge
         self._refresh_visuals()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._visual.height(width)
+
+    def _title_metrics(self):
+        return QFontMetrics(self._visual.font())
+
+    def sizeHint(self):
+        width = self._name_lbl.fontMetrics().horizontalAdvance(self.tool.name) + self._visual.left + self._visual.right
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        return QSize(0, 34)
+
+    def _cache_rect(self):
+        self._text_rect = QRect(self._visual.left, 3, self._visual.text_width(self.width()), max(0, self.height() - 6))
+
+    def resizeEvent(self, event):
+        self._cache_rect()
+        super().resizeEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange and hasattr(self, "_visual"):
+            self._refresh_visuals()
+
+    def _refresh_visuals(self):
+        self._visual = ToolItemStyle(self)
+        self._cache_rect()
+        self.updateGeometry()
+        self._sync_timer()
+        self.update()
+
+    def _sync_timer(self):
+        if self._loading and self.isVisible() and not is_reduced_motion_enabled():
+            if self._timer is None:
+                self._timer = QTimer(self)
+                self._timer.setTimerType(Qt.PreciseTimer)
+                self._timer.timeout.connect(self._tick_spinner)
+            if not self._timer.isActive():
+                self._elapsed.start()
+                self._timer.start(16)
+        elif self._timer:
+            self._timer.stop()
+
+    def _tick_spinner(self):
+        self._sync_timer()
+        self.update(self.width() - self._visual.right - 16, self.height() // 2 - 8, 16, 16)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_timer()
+
+    def hideEvent(self, event):
+        if self._timer:
+            self._timer.stop()
+        super().hideEvent(event)
 
     def _target_bar_height(self) -> int:
         return 20 if (self._hovered or self._keyboard_active or self._opened) else 14
@@ -391,19 +417,18 @@ class _ToolCardButton(QPushButton):
             return
         self._keyboard_active = target
         self._sync_state_props()
-        self._sync_keyboard_stylesheet()
-        if self.tool.enabled:
-            self._animate_bar(self._target_bar_height())
+        self._animate_bar(self._target_bar_height())
 
     def set_runtime_state(self, *, opened: bool = False, loading: bool = False) -> None:
-        self._opened = bool(opened) if self.tool.enabled else False
-        self._loading = bool(loading) if self.tool.enabled else False
-        self._loading_lbl.setVisible(self._loading)
-        self._open_dot.setVisible(self._opened and not self._loading)
-        if self.tool.enabled:
-            self._animate_bar(self._target_bar_height())
+        state = bool(self.tool.enabled and opened), bool(self.tool.enabled and loading)
+        if state == (self._opened, self._loading):
+            return
+        self._opened, self._loading = state
+        self._cache_rect()
+        self.updateGeometry()
+        self._sync_timer()
         self._sync_state_props()
-        self._loading_lbl.update()
+        self._animate_bar(self._target_bar_height())
 
     def _on_bar_height(self, value: object) -> None:
         h = max(8.0, min(22.0, float(value)))
@@ -413,6 +438,8 @@ class _ToolCardButton(QPushButton):
 
     def _animate_bar(self, target_h: int) -> None:
         self._bar_anim.stop()
+        if self._bar_height == target_h:
+            return
         dur = motion_duration(MOTION.fast) if self.isVisible() else 0
         if dur > 0:
             self._bar_anim.setDuration(dur)
@@ -429,59 +456,43 @@ class _ToolCardButton(QPushButton):
         return COLORS.brand_fg if (self._hovered or self._keyboard_active or self._opened) else COLORS.border_brand
 
     def _sync_state_props(self) -> None:
-        en = self.tool.enabled
-        is_active_visual = en and (self._hovered or self._keyboard_active or self._opened)
-        props = {
-            "hovered": "true" if (en and self._hovered) else "false",
-            "active": "true" if (en and (self._keyboard_active or self._opened)) else "false",
-            "keyboardActive": "true" if self._keyboard_active else "false",
-            "loading": "true" if self._loading else "false",
-        }
-        if any(self.property(k) != v for k, v in props.items()):
-            repolish(self, **props)
-        name_state = "disabled" if not en else ("active" if is_active_visual else "normal")
-        if self._name_lbl.property("toolState") != name_state:
-            repolish(self._name_lbl, toolState=name_state)
+        for key, value in (("hovered", self._hovered), ("active", self._keyboard_active or self._opened),
+                           ("keyboardActive", self._keyboard_active), ("loading", self._loading)):
+            self.setProperty(key, "true" if value else "false")
         self.update()
 
-    def _sync_keyboard_stylesheet(self) -> None:
-        css = (
-            f'QPushButton[variant="toolItem"] {{ background-color: {COLORS.bg_selected};'
-            f' border: none; border-radius: {RADII.control}px; text-align: left; padding: 5px 10px; }}'
-            f'QPushButton[variant="toolItem"]:hover {{ background-color: {COLORS.bg_selected}; }}'
-        ) if self._keyboard_active else ""
-        if self.styleSheet() != css:
-            self.setStyleSheet(css)
+    def styleSheet(self):
+        # 旧调用方通过此接口读取键盘选中色，实际绘制无需安装局部 QSS。
+        return f"background-color: {COLORS.bg_selected};" if self._keyboard_active else super().styleSheet()
 
-    def _refresh_visuals(self) -> None:
-        self._sync_state_props()
-        self._sync_keyboard_stylesheet()
-        radius = min(RADII.pill, self._open_dot.width() // 2, self._open_dot.height() // 2)
-        dot_css = f"background-color: {COLORS.brand_accent}; border-radius: {radius}px; border: none;"
-        if self._open_dot.styleSheet() != dot_css:
-            self._open_dot.setStyleSheet(dot_css)
-        self._loading_lbl.update()
-
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
+    def paintEvent(self, event):
+        if self._loading and not (self._timer and self._timer.isActive()):
+            self._sync_timer()
+        angle = self._elapsed.elapsed() * .48 if self._loading and self._timer and self._timer.isActive() else 0
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(self._accent_bar_color()))
-        bar_h = max(8.0, min(22.0, float(self._bar_height)))
-        painter.drawRoundedRect(QRectF(8.0, (self.height() - bar_h) / 2.0, 3.0, bar_h), 1.0, 1.0)
+        painter.setRenderHint(QPainter.Antialiasing)
+        self._visual.paint(painter, angle)
         painter.end()
 
-    def _set_hovered(self, hovered: bool) -> None:
-        self._hovered = hovered
-        self._sync_state_props()
-        if self.tool.enabled:
+    def _set_hovered(self, hovered):
+        if self.tool.enabled and self._hovered != hovered:
+            self._hovered = hovered
+            self._sync_state_props()
             self._animate_bar(self._target_bar_height())
 
-    def enterEvent(self, event) -> None:
-        self._set_hovered(True)
+    def enterEvent(self, event):
+        filt = scroll_filter_for(self)
+        if filt and filt.is_scrolling():
+            filt.defer_hover(self)
+        else:
+            self._set_hovered(True)
         super().enterEvent(event)
 
-    def leaveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event):
+        if not self._hovered and event.source() == Qt.MouseEventNotSynthesized:
+            self._set_hovered(True)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
         self._set_hovered(False)
         super().leaveEvent(event)

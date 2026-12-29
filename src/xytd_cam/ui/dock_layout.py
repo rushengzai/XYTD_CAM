@@ -6,9 +6,10 @@ from typing import List, Tuple
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 from .choice_controls import SegmentedControl
+from .compact_tool_body import CanvasScrollArea
 from .contracts import DockToolItem
 from .dialog_layout import _ElidedStatusLabel, _HeaderCard
 from .liquid_theme import get_theme_manager
@@ -161,7 +162,7 @@ class _DockLayout:
         layout.addWidget(search_group)
 
         # 3. 可滚动分组菜单区
-        scroll = QScrollArea(panel)
+        scroll = CanvasScrollArea(panel)
         self._menu_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -170,7 +171,6 @@ class _DockLayout:
         install_smooth_scroll(scroll, step_px=48)
         scroll.verticalScrollBar().valueChanged.connect(self._on_menu_scrolled)
         self.menu_container = QWidget()
-        self.menu_container.setStyleSheet("background: transparent;")
         self.menu_layout = QVBoxLayout(self.menu_container)
         self.menu_layout.setContentsMargins(0, 0, 2, 0)
         self.menu_layout.setSpacing(SPACING.md)
@@ -272,6 +272,7 @@ class _DockLayout:
                 widget.deleteLater()
 
     def _refresh_theme_styles(self) -> None:
+        self._menu_scroll.refresh_canvas()
         is_dark = get_theme_manager().current_theme == THEME_DARK
         if hasattr(self, "btn_palette"):
             self.btn_palette.setIcon(

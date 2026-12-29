@@ -103,24 +103,45 @@ class _SmoothScrollFilter(QObject):
         self._bar = scroll_area.verticalScrollBar()
         self._bar.setSingleStep(max(12, self._step_px // 2))
         self._current = self._target = float(self._bar.value())
-        self._tau_ms, self._elapsed = 45.0, QElapsedTimer()
+        self._tau_ms, self._elapsed = 32.0, QElapsedTimer()
+        self._activity = QElapsedTimer()
+        self._pending_hover = None
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._on_tick)
         self._bar.sliderPressed.connect(self._stop)
 
+    def is_scrolling(self) -> bool:
+        return self._timer.isActive() or (self._activity.isValid() and self._activity.elapsed() < 90)
+
+    def defer_hover(self, button):
+        self._pending_hover = weakref.ref(button)
+        if not self._timer.isActive() and not is_reduced_motion_enabled():
+            # 触控板直接移动像素，复用同一只表等待最后一次 Enter。
+            self._timer.setSingleShot(True)
+            self._timer.start(max(1, 90 - self._activity.elapsed()))
+
     def _stop(self) -> None:
         self._timer.stop()
         self._current = self._target = float(self._bar.value())
+        pending, self._pending_hover = self._pending_hover, None
+        button = pending() if pending else None
+        if button is not None:
+            from PyQt5 import sip
+            if not sip.isdeleted(button) and button.underMouse() and button.isVisible():
+                button._set_hovered(True)
 
     def _on_tick(self) -> None:
+        if self._timer.isSingleShot():
+            self._stop()
+            return
+        self._activity.start()
         dt = max(4.0, min(64.0, float(self._elapsed.restart()) if self._elapsed.isValid() else 16.0))
         diff = self._target - self._current
-        if abs(diff) <= 0.6:
-            final_val = max(self._bar.minimum(), min(self._bar.maximum(), int(round(self._target))))
-            self._current = float(final_val)
-            self._bar.setValue(final_val)
-            self._timer.stop()
+        if abs(diff) <= 0.8:
+            self._bar.setValue(round(self._target))
+            self._stop()
             return
         self._current += diff * (1.0 - math.exp(-dt / self._tau_ms))
         nxt = max(self._bar.minimum(), min(self._bar.maximum(), int(round(self._current))))
@@ -131,29 +152,43 @@ class _SmoothScrollFilter(QObject):
         if event.type() == QEvent.Wheel and self._bar.maximum() > 0:
             pixel_y = event.pixelDelta().y()
             if pixel_y != 0:
+                self._activity.start()
                 self._timer.stop()
-                nxt = max(self._bar.minimum(), min(self._bar.maximum(), self._bar.value() - pixel_y))
-                self._bar.setValue(nxt)
-                self._current = self._target = float(nxt)
+                self._bar.setValue(self._bar.value() - pixel_y)
+                self._current = self._target = float(self._bar.value())
+                if self._pending_hover and not is_reduced_motion_enabled():
+                    self._timer.setSingleShot(True)
+                    self._timer.start(90)
                 event.accept()
                 return True
             delta_y = event.angleDelta().y()
             if delta_y != 0:
+                self._activity.start()
+                if self._timer.isSingleShot():
+                    self._timer.stop()
+                    self._timer.setSingleShot(False)
                 if not self._timer.isActive():
                     self._current = self._target = float(self._bar.value())
                 nxt_target = self._target - (delta_y / 120.0) * self._step_px
                 self._target = max(float(self._bar.minimum()), min(float(self._bar.maximum()), nxt_target))
                 if is_reduced_motion_enabled():
-                    self._timer.stop()
-                    final_val = int(round(self._target))
-                    self._current = float(final_val)
-                    self._bar.setValue(final_val)
+                    self._bar.setValue(round(self._target))
+                    self._stop()
                 elif not self._timer.isActive():
                     self._elapsed.start()
-                    self._timer.start()
+                    self._timer.start(16)
                 event.accept()
                 return True
         return super().eventFilter(obj, event)
+
+
+def scroll_filter_for(widget):
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QAbstractScrollArea):
+            return parent.property("_xytd_smooth_scroll")
+        parent = parent.parentWidget()
+    return None
 
 
 def install_smooth_scroll(scroll_area: QAbstractScrollArea, step_px: int = 44) -> None:

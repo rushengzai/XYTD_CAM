@@ -6,13 +6,30 @@ from contextlib import ExitStack
 
 from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QSignalBlocker, QSize, Qt, QTimer, pyqtSlot
+from PyQt5.QtGui import QColor, QPalette
 from PyQt5.QtWidgets import (
     QAbstractSpinBox, QApplication, QFrame, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .dialog_prompts import InlineConfirmBar, StatusBanner
-from .tokens import SPACING
+from .liquid_theme import get_theme_manager
+from .tokens import COLORS, SPACING
 from .window_effects import install_smooth_scroll
+
+
+class CanvasScrollArea(QScrollArea):
+    """视口和正文共用不透明画布，滚动时可直接复用已绘制区域。"""
+
+    def refresh_canvas(self, _mode=None) -> None:
+        # 首次应用全局 QScrollArea 透明样式会重置视口调色板和自动填充。
+        self.ensurePolished()
+        color = QColor(COLORS.bg_canvas)
+        for widget in (self.viewport(), self.widget()):
+            palette = widget.palette()
+            palette.setColor(QPalette.Window, color)
+            widget.setPalette(palette)
+            widget.setBackgroundRole(QPalette.Window)
+            widget.setAutoFillBackground(True)
 
 
 class _SpinReparentGuard(QObject):
@@ -235,7 +252,7 @@ def _wrap_body(dialog, root, available, first, end, helper, focused):
             selection = (start + length, -length) if field.cursorPosition() == start else (start, length)
         else:
             selection = (field.cursorPosition(), 0)
-    scroll = QScrollArea(dialog)
+    scroll = CanvasScrollArea(dialog)
     scroll.setFrameShape(QFrame.NoFrame)
     scroll.setWidgetResizable(True)
     scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -256,7 +273,8 @@ def _wrap_body(dialog, root, available, first, end, helper, focused):
         else:
             contents.addItem(item)
     scroll.setWidget(body)
-    body.setAutoFillBackground(False)
+    scroll.refresh_canvas()
+    get_theme_manager().subscribe(scroll, "refresh_canvas")
     install_smooth_scroll(scroll)
     # 即使随后出现纵向滚动条，也不要为了与工作台并排而挤窄参数输入框。
     margins = root.contentsMargins()

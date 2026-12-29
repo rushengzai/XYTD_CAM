@@ -78,7 +78,6 @@ def _apply_app_defaults(app: QApplication) -> None:
     if ico_path.exists():
         app.setWindowIcon(QIcon(str(ico_path)))
     install_unfocused_wheel_guard(app)
-    app.installEventFilter(_ButtonFocusFilter(app))
     app.setProperty("_xytd_styled", True)
 
 
