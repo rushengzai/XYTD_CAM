@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, make_dataclass
-from typing import Optional, Tuple
+from typing import Tuple
 
 
 # RPC 注册、类型提示解析和旧的序列化数据均依赖原模块名。

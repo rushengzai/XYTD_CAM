@@ -221,10 +221,6 @@ def _same_style(*edges: Union[_Segment, VerticalLine, HorizontalLine]) -> bool:
     return len({(edge.symbol.lower(), edge.polarity) for edge in edges}) == 1
 
 
-def frame_lines(geometry: LayerGeometry, reference: FrameReference) -> Tuple[VerticalLine, ...]:
-    return frame_edges(geometry, reference)[0]
-
-
 def frame_edges(
     geometry: LayerGeometry, reference: FrameReference,
 ) -> Tuple[Tuple[VerticalLine, ...], Tuple[HorizontalLine, ...]]:

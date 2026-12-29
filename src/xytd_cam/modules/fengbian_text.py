@@ -63,10 +63,6 @@ def _dynamic_text_rows(text: str) -> tuple[str, ...]:
     return tuple(row for row in _text_rows(text) if "$$" in _text_spec(row)["text"])
 
 
-def _dynamic_text_specs(text: str) -> tuple[dict[str, str], ...]:
-    return tuple(spec for spec in map(_text_spec, _text_rows(text)) if "$$" in spec["text"])
-
-
 def _with_polarity(row: str, polarity: str) -> str:
     return _POLARITY.sub(lambda m: m[1] + polarity, row, count=1)
 

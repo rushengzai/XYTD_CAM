@@ -13,12 +13,7 @@
 from __future__ import annotations
 
 import logging
-import math
-import re
-from collections import Counter
-from dataclasses import dataclass, replace
-from itertools import combinations
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.origin_common import require_active, temporary_names
@@ -28,6 +23,7 @@ from xytd_cam.modules.origin_snapshots import (
     layer_digest_from_lines,
     layer_snapshot,
     layer_snapshot_from_lines,
+    remaining_snapshot,
     snapshot_digest,
     snapshot_digest_chain,
 )
@@ -37,33 +33,15 @@ from xytd_cam.ui.contracts import (
     CharEditResult,
 )
 
-from .char_arrange import _CharArrangeMixin, _parse_count, _snapshots_match_rotated
+from .char_arrange import _CharArrangeMixin, _parse_count
 from .char_features import (
-    _ARC_EPS, _arc_points, _bbox_from_points, bounds_of, DEFAULT_DOT_DIAMETER, DEFAULT_HEIGHT,
-    _DEFAULT_SELECT_PAD, DEFAULT_SPACING, _detect_arc_cw, dot_symbol, _FEATURE_LINE_RE, _FeatureGeom,
-    _MIN_SELECT_PAD, _parse_feature_geoms, _parse_text_metas, parse_feature_points, _parse_floats,
-    rotate_coords_cw, scale_for_char, _TEMP_KINDS, VALID_DIRECTIONS, validate_params,
+    dot_symbol, _parse_feature_geoms, _parse_text_metas, scale_for_char, _TEMP_KINDS, validate_params,
 )
-from .char_boxes import (
-    _char_boxes_from_features, _CharBox, _Components, _geometry_pairs, _geoms_connected,
-    _group_uniform_scale, _merge_split_strokes, _nearby_pairs, _plan_rearrange_moves,
-    _point_to_segment_dist, _safe_select_rect, _scale_box, _segment_to_segment_dist,
-    _segments_intersect, _union_boxes,
-)
-from .char_groups import _CharGroupPlan, plan_char_groups
+from .char_boxes import _char_boxes_from_features, _geoms_connected, _nearby_pairs
+from .char_groups import plan_char_groups
 
 
 logger = logging.getLogger(__name__)
-
-
-def _retained_features(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
-    """有重叠同形图元且仅选中其中一部分时，cover 无法唯一确定原字。"""
-    available = Counter(original.geometry)
-    remove = Counter(selected.geometry)
-    if any(available[item] != count for item, count in remove.items()):
-        raise RuntimeError("原字选区与工作层不一致或包含无法区分的重叠图元。")
-    kept = tuple(item for item in original.geometry if item not in remove)
-    return LayerSnapshot(len(kept), kept)
 
 
 class CharEditService(_CharArrangeMixin):
@@ -281,7 +259,10 @@ class CharEditService(_CharArrangeMixin):
                         if selected_copy.count != selected:
                             raise RuntimeError(f"{base}/{work} 选区图元数量与回读不一致，已停止操作。")
                         selected_digest = snapshot_digest(selected_copy)
-                        retained = _retained_features(original, selected_copy)
+                        retained = remaining_snapshot(
+                            original, selected_copy,
+                            error_message="原字选区与工作层不一致或包含无法区分的重叠图元。",
+                        )
                         # 4) 先创建临时层（此步前绝不 clear_layers，保留用户在 Genesis 框选的选区）。
                         for temp_layer in (src, stage, orig):
                             self._create_temp_layer(temp_layer)

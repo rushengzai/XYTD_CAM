@@ -262,7 +262,7 @@ class _FloatingBallWidget(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
-        # 球体底盘（不透明底色配合 QRegion 椭圆裁剪与 windowOpacity，兼容 Win7/Win10/Win11）
+        # 球体底盘（不透明底色配合 QRegion 椭圆裁剪与 windowOpacity）
         bg_color = QColor(COLORS.bg_header_tint if (self._hovered or self._pressing) else COLORS.bg_surface)
         border_color = QColor(COLORS.brand_primary if (self._hovered or self._pressing) else COLORS.border_brand)
         border_w = 2.2 if (self._hovered or self._pressing) else 1.8

@@ -9,7 +9,7 @@ from PyQt5.QtGui import QColor, QCursor, QPainter
 from PyQt5.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget
 
 from .liquid_theme import get_theme_manager
-from .tokens import COLORS, FONTS, MOTION, RADII, SPACING
+from .tokens import COLORS, MOTION, RADII, SPACING
 from .icon_paint import render_vector_pixmap
 from .window_effects import is_reduced_motion_enabled, lerp_color, motion_duration
 from .window_presentation import apply_win10_window_chrome

@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from xytd_cam.modules.slot_add_one import SlotAddOneService
-from xytd_cam.modules.drill_big_small import read_tool_rows
+from xytd_cam.modules.drill_table import read_tool_rows
 from xytd_cam.modules.drill_clearance import Hole, clearances, find_min_gap_place, select_safe, write_order
 from xytd_cam.modules.drill_resize import (
     COMPENSATION_GRID_UM, DrillResizeService, compensated_size, needs_compensation,

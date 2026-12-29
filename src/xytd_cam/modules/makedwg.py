@@ -3,43 +3,40 @@
 from __future__ import annotations
 
 import logging
-import math
 import os
-import re
 import tempfile
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
-from typing import List, Mapping, Tuple
+from typing import List
 
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
-from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, Info
+from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.frame_inspection import validate_smt_dxf_layers
 from xytd_cam.core.makedwg_frame import (
-    FILL_RATIO_MAX, FILL_RATIO_MIN, CLEAR_BOX_ASPECT, build_reference_frame_segments,
-    clear_box_aspect, compute_dim_scale, compute_frame_placement, inject_native_dxf_frame,
-    inspect_makedwg_dxf, load_makedwg_frame_config, validate_frame_variant, write_r12_dxf, label_bounds,
+    FILL_RATIO_MAX, FILL_RATIO_MIN, build_reference_frame_segments, clear_box_aspect,
+    compute_dim_scale, compute_frame_placement, inject_native_dxf_frame, inspect_makedwg_dxf,
+    load_makedwg_frame_config, validate_frame_variant, write_r12_dxf, label_bounds,
 )
 # 原有排版函数仍可从此模块导入，生产路径只传递一次分组结果。
 from xytd_cam.core.makedwg_layout import (
-    GAP_MM, GROUP_GAP_MM, MAKEDWG_LAYER_GROUPS, MAX_COLS_PER_GROUP_ROW, SMT_FIXED_LAYERS,
-    SMT_PROCESS_KEYS, _adaptive_plan, _layout_options, build_adaptive_layout_plan, build_layout_plan,
+    SMT_PROCESS_KEYS, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
     protected_drawing_layers, smt_cell_groups, smt_output_layers, sort_layers_for_makedwg,
-    drawing_plan, clip_smt_outside, resolve_outline_source,
+    clip_smt_outside, resolve_outline_source,
 )
 from xytd_cam.core.makedwg_rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, canvas_digest, drawing_digest
 from xytd_cam.ui.contracts import (
-    LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest,
-    MakeDwgResult, MakeDwgFrameConfig, MakeDwgLayoutPreview,
+    MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
+    MakeDwgFrameConfig, MakeDwgLayoutPreview,
 )
 
 from .makedwg_drawing import (
-    _allocate_temp_layers, _drawing_layers, _drawing_title, GKO_SYMBOL, _limits, _MakedwgDrawing,
-    _output_layer_name, _pick_exported_dxf, _preview_outline, _profile_length,
-    _resolve_export_layers, _resolve_run_layers, _resolve_smt_selection, _rotation,
+    _allocate_temp_layers, _drawing_layers, _drawing_title, _limits, _MakedwgDrawing,
+    _output_layer_name, _pick_exported_dxf, _preview_outline, _profile_length, _resolve_export_layers,
+    _resolve_run_layers, _resolve_smt_selection, _rotation,
 )
 
 

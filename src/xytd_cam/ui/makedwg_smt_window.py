@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from xytd_cam.core.makedwg_layout import SMT_FIXED_LAYERS, filter_smt_layers, smt_output_layers
+from xytd_cam.core.makedwg_layout import filter_smt_layers, smt_output_layers
 from xytd_cam.core.smt_excel import read_bom_file
 
 from .base_dialog import SegmentedControl, _ElidedStatusLabel
@@ -21,9 +21,8 @@ from .makedwg_window import MakeDwgWindow, _DwgProgress, _LayerRowWidget
 from .tokens import APP_TITLE_MAKEDWG_SMT, MOTION
 from .window_utils import CollapsibleReveal
 
-__all__ = ["MakeDwgSmtWindow", "SMT_VISIBLE_LAYERS"]
+__all__ = ["MakeDwgSmtWindow"]
 
-SMT_VISIBLE_LAYERS = SMT_FIXED_LAYERS
 _SMT_BOTTOM_NAMES = frozenset(("gw-gbp", "gw-gbo"))
 
 

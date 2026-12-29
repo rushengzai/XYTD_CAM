@@ -3,21 +3,17 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import replace
-from typing import NamedTuple
 
 from .line_geometry import Finding
 from shapely import union_all as unary_union
 from shapely.errors import ShapelyError
-from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points
+from shapely.geometry import LineString, Point
 from shapely.strtree import STRtree
 from shapely.prepared import prep
 
 from .width_mesh import (
-    _axis, _cut_strips, _cuts, _dot, _EPS, _index, _MAX_SURFACE_PROJECTIONS, _MAX_SURFACE_SECTIONS,
-    _Mesh, _mesh, _notch_stations, _offset, _pieces, _regular, _remaining, _section, _sections, _Strip,
-    _SURFACE_MIN_COS, _unit,
+    _axis, _cut_strips, _cuts, _dot, _EPS, _index, _mesh, _notch_stations, _offset, _pieces,
+    _remaining, _section, _Strip, _unit,
 )
 from .width_surfaces import (
     _surface_breaks, _surface_edges, _surface_expands, _surface_pairs, _surface_spans,

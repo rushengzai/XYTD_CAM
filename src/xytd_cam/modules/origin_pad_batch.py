@@ -16,7 +16,6 @@ from .origin_translation import layer_snapshot as _layer_snapshot
 logger = logging.getLogger("xytd_cam.modules.origin_operations")
 _CHECKLIST = "valor_cleanup_auto_subst"
 _ERRORS = (RuntimeError, ValueError, OSError, EOFError)
-_FEATURE = re.compile(r"^(?:#\d+\s+)?#?(?:L|A|P|S|T|B|OB|OS|OC|OE|SE)\b")
 _CELL = Decimal("5.08")  # compare_layers 的 200 mil 差异格，FEATURES 以 mm 回读。
 _INVALID_MAP = "铜面差异定位图层格式不完整或不匹配，禁止写回。"
 

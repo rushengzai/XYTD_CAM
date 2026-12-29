@@ -34,7 +34,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 **钻带未交付时**　先看报错中的清孔状态。点击「复核本批」，也可以从导出窗口或故障诊断中心打开「钻带复核」，按编号查看图层、刀号、孔径、坐标和处理建议。「重新核验」只读同批隔离记录，可在无 Genesis 会话时使用。已尝试清孔的工单请先核对现场，复核不会重复清孔、导出或交付。隔离件含原始工艺数据，按[留存范围](specs/output_drl.md#分级与离线复核)在本机保管。
 
-诊断包固定包含 8 项文本/JSON 记录（故障摘要、运行环境、操作记录、异常堆栈、Genesis 通信、应用日志、本次请求期间增量截取的 Genesis 原生日志，以及含环境与机台 Hook 文件哈希指纹的现场快照），只保存在本机。故障诊断中心详情区同步展示脱敏后的关键诊断摘录。分享前请检查报错原文、层名、工艺参数和钻带核验失败时附带的异常图元坐标及属性，确认可以交给维护人员。若提示写入结果未确认，先核对 Genesis 现场和输出文件，不要重复执行。保留周期和资料范围见[配置与日志](docs/context/MAP.md#配置与日志)。
+诊断包固定包含 8 项脱敏后的文本/JSON 诊断记录（只保存在本机，故障诊断中心详情区同步展示关键摘录），具体包含项、保留周期与限长脱敏规则见[配置与日志](docs/context/MAP.md#配置与日志)。分享前请检查报错原文、层名、工艺参数和钻带核验失败时附带的异常图元坐标及属性，确认可以交给维护人员。若提示写入结果未确认，先核对 Genesis 现场和输出文件，不要重复执行。
 
 ### 误关页面后继续
 
@@ -48,7 +48,7 @@ XYTD_CAM 为 Genesis 2000 提供 38 个 CAM 工具，覆盖原稿、单片、钻
 
 ## 开发入口
 
-工程边界见 [AGENTS.md](AGENTS.md)，开发依赖见 [requirements.txt](requirements.txt)。查找源码、配置和运行路径用 [项目结构](docs/context/MAP.md)，修改界面前查阅 [设计规范](design.md)。改动后先做[文档核验](docs/context/RUNBOOK.md#文档核验)。测试与打包见 [操作手册](docs/context/RUNBOOK.md)，发布检查由 [check_release.py](scripts/check_release.py) 执行。
+工程边界见 [AGENTS.md](AGENTS.md)，开发依赖见 [requirements.txt](requirements.txt)。查找源码、配置和运行路径用 [项目结构](docs/context/MAP.md)，修改界面前查阅 [设计规范](design.md)，钻带独立机台开发与盘库见 [机台开发专属.md](机台开发专属.md)。改动后先做[文档核验](docs/context/RUNBOOK.md#文档核验)。测试与打包见 [操作手册](docs/context/RUNBOOK.md)，发布检查由 [check_release.py](scripts/check_release.py) 执行（日常快测可用 `--fast`，跨工具离线连跑见 [smoke_e2e_board.py](scripts/smoke_e2e_board.py)）。
 
 ## 工具清单
 

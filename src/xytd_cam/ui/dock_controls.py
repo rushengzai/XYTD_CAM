@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QVBoxLayout, QWidg
 from .contracts import DockToolItem
 from .tokens import COLORS, MOTION, SPACING
 from .window_effects import is_reduced_motion_enabled, motion_duration, scroll_filter_for
-from .stylesheet_actions import _ToolPart, ToolItemStyle, paint_spinner
+from .stylesheet_actions import _ToolPart, ToolItemStyle
 
 _BG_COLOR_RE = re.compile(r"background-color\s*:\s*([^;]+)", re.IGNORECASE)
 
@@ -65,58 +65,6 @@ class _GroupHeaderButton(QPushButton):
     def leaveEvent(self, event) -> None:
         self._chevron.set_hovered(False)
         super().leaveEvent(event)
-
-
-class _LoadingSpinnerLabel(QLabel):
-    """工具加载态自绘双层弧线 Spinner：兼容 QLabel('…') 文本与属性契约，隐藏或减动效时零后台 CPU。"""
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__("…", parent)
-        self.setProperty("role", "monoSmall")
-        self.setAlignment(Qt.AlignCenter)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setFixedSize(16, 16)
-        self._angle = 0.0
-        self._elapsed = QElapsedTimer()
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._on_tick)
-
-    def _sync_timer(self) -> None:
-        if self.isVisible() and not is_reduced_motion_enabled():
-            if not self._timer.isActive():
-                self._elapsed.start()
-                self._timer.start()
-        elif self._timer.isActive():
-            self._timer.stop()
-
-    def _on_tick(self) -> None:
-        if not self.isVisible() or is_reduced_motion_enabled():
-            self._timer.stop()
-            self.update()
-            return
-        dt = max(4.0, min(64.0, float(self._elapsed.restart()) if self._elapsed.isValid() else 16.0))
-        # 每 750ms 旋转一圈，顺滑且不焦躁
-        self._angle = (self._angle + dt * (360.0 / 750.0)) % 360.0
-        self.update()
-
-    def setVisible(self, visible: bool) -> None:
-        super().setVisible(visible)
-        self._sync_timer()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._sync_timer()
-
-    def hideEvent(self, event) -> None:
-        self._timer.stop()
-        super().hideEvent(event)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        paint_spinner(painter, 0 if is_reduced_motion_enabled() else self._angle)
-        painter.end()
 
 
 class _StatusDot(QLabel):

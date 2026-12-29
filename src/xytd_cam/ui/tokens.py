@@ -7,31 +7,10 @@ from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
 from .theme_palette import (
-    DEFAULT_ACCENT,
-    PRESET_AMETHYST,
-    PRESET_COPPER,
-    PRESET_CUSTOM,
-    PRESET_GRAPHITE,
-    PRESET_PINE,
-    PRESET_TITANIUM,
-    SURFACE_NEUTRAL,
-    SURFACE_OLED,
-    SURFACE_TINTED,
-    SURFACE_TONE_LABELS,
-    SURFACE_WARM,
-    THEME_DARK,
-    THEME_LIGHT,
-    THEME_PRESETS,
-    ThemePresetInfo,
-    ThemeSpec,
-    contrast_ratio,
-    derive_palette_fields,
-    normalize_hex,
-    normalize_mode,
-    normalize_preset,
-    normalize_surface,
-    normalize_theme_spec,
-    parse_theme_spec_from_prefs,
+    DEFAULT_ACCENT, PRESET_AMETHYST, PRESET_COPPER, PRESET_CUSTOM, PRESET_PINE, PRESET_TITANIUM,
+    SURFACE_TINTED, SURFACE_TONE_LABELS, THEME_DARK, THEME_LIGHT, THEME_PRESETS, ThemePresetInfo,
+    ThemeSpec, contrast_ratio, derive_palette_fields, normalize_hex, normalize_mode,
+    normalize_theme_spec, parse_theme_spec_from_prefs,
 )
 
 

@@ -175,9 +175,8 @@ class UiScrollPerfTests(unittest.TestCase):
         guard = self.app.property("_xytd_wheel_guard")
         self.assertIsInstance(guard, input_guards._AppInputGuardFilter)
         self.assertIs(input_guards.install_unfocused_wheel_guard(self.app), guard)
-        guard_types = (input_guards._AppInputGuardFilter, input_guards._ButtonFocusFilter,
-                       input_guards._UnfocusedWheelGuard)
-        self.assertEqual([obj for obj in self.app.children() if isinstance(obj, guard_types)], [guard])
+        guards = [obj for obj in self.app.children() if isinstance(obj, input_guards._AppInputGuardFilter)]
+        self.assertEqual(guards, [guard])
         area = QScrollArea()
         area.resize(260, 200)
         body = QWidget()

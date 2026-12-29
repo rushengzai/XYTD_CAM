@@ -9,14 +9,14 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, Qt, QVariantAnimation
+from PyQt5.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QImage, QMouseEvent, QPainter, QPainterPath
-from PyQt5.QtTest import QSignalSpy, QTest
+from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 
 from xytd_cam.ui import liquid_theme, window_effects
 from xytd_cam.ui.contracts import DockToolItem, GenesisConnectionStatus
-from xytd_cam.ui.dock_controls import _CollapsibleSection, _LoadingSpinnerLabel, _StatusDot, _ToolCardButton
+from xytd_cam.ui.dock_controls import _CollapsibleSection, _StatusDot, _ToolCardButton
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.liquid_geometry import LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig
 from xytd_cam.ui.preview import _PreviewDockService
@@ -250,53 +250,6 @@ class DockAndLiquidMotionTests(unittest.TestCase):
     def _track(self, widget):
         self._tracked.append(widget)
         return widget
-
-    def test_loading_spinner_timer_lifecycle_and_reduced_motion(self) -> None:
-        host = self._track(QWidget())
-        host.resize(80, 40)
-        spinner = _LoadingSpinnerLabel(host)
-        spinner.setVisible(False)
-
-        # 单测兼容红线属性
-        self.assertEqual(spinner.text(), "…")
-        self.assertEqual(spinner.property("role"), "monoSmall")
-        self.assertEqual((spinner.width(), spinner.height()), (16, 16))
-        self.assertFalse(spinner._timer.isActive())
-
-        # 正常模式下：可见启动定时器并推进角度，隐藏立即停止
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=False):
-            host.show()
-            self._app.processEvents()
-            self.assertFalse(spinner._timer.isActive())
-
-            spinner.setVisible(True)
-            self._app.processEvents()
-            self.assertTrue(spinner._timer.isActive())
-            start_angle = spinner._angle
-            QTest.qWait(45)
-            self.assertNotEqual(spinner._angle, start_angle)
-            # 自绘无异常
-            self.assertFalse(spinner.grab().isNull())
-
-            spinner.setVisible(False)
-            self._app.processEvents()
-            self.assertFalse(spinner._timer.isActive())
-
-            # 父窗隐藏时自动停表，零后台 CPU
-            spinner.setVisible(True)
-            self._app.processEvents()
-            self.assertTrue(spinner._timer.isActive())
-            host.hide()
-            self._app.processEvents()
-            self.assertFalse(spinner._timer.isActive())
-
-        # 减动效模式下：可见不启动定时器，仍可静态绘制
-        with mock.patch("xytd_cam.ui.dock_controls.is_reduced_motion_enabled", return_value=True):
-            host.show()
-            spinner.setVisible(True)
-            self._app.processEvents()
-            self.assertFalse(spinner._timer.isActive())
-            self.assertFalse(spinner.grab().isNull())
 
     def test_status_dot_single_pulse_only_on_offline_to_online_transition(self) -> None:
         dock = self._track(DockWindow(_PreviewDockService(), preview_mode=True))

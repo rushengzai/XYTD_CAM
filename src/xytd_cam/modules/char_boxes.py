@@ -9,7 +9,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .char_features import (
     DEFAULT_DOT_DIAMETER, _DEFAULT_SELECT_PAD, _FeatureGeom, _MIN_SELECT_PAD, _parse_feature_geoms,
-    scale_for_char, VALID_DIRECTIONS,
+    scale_for_char,
 )
 
 

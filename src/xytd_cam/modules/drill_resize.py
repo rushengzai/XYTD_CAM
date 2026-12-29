@@ -8,14 +8,14 @@ from typing import Dict, List, Mapping, Optional, Tuple
 
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_analysis import DrillAnalysisService
-from xytd_cam.modules.drill_big_small import holes_in_layer
 from xytd_cam.modules.drill_clearance import (
     GRID as COMPENSATION_GRID_UM, clearances, compensated_size, needs_compensation, parse_holes, select_safe,
     DEFAULT_CLEARANCE_MARGIN_UM, find_min_gap_place, plan_compensation, write_order,
 )
 from xytd_cam.modules.origin_common import fingerprint, require_active
-from xytd_cam.modules.drill_table import DrillTableService, ToolTablePlan
+from xytd_cam.modules.drill_table import DrillTableService, ToolTablePlan, holes_in_layer
 from xytd_cam.modules.drill_tool_rules import format_mm
+from xytd_cam.modules.step_context import load_step_context
 from xytd_cam.ui.contracts import (
     DrillAnalysisRequest, DrillAnalysisResult,
     DrillResizeContext,
@@ -53,32 +53,13 @@ class DrillResizeService(DrillTableService):
         return tuple(row.tool for row in rows)
 
     def load_context(self, step: Optional[str] = None) -> DrillResizeContext:
-        job = step_hint = ""
-        try:
-            job, active_step = self._client.resolve_context(
-                self._job,
-                self._step,
-                error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
-            )
-            requested = (step or "").strip()
-            target, steps = self._client.resolve_step_context(
-                job,
-                active_step,
-                preferred=requested,
-                strict=True,
-            )
-            if requested and target.casefold() != requested.casefold():
-                return DrillResizeContext(
-                    job,
-                    requested,
-                    steps,
-                    error_message=f"工单 {job} 中不存在 Step {requested}。",
-                )
-            step_hint = target
+        def read(job, target, steps):
             return self._inspect(job, target, steps, include_diameters=True)[0]
-        except (OSError, RuntimeError, ValueError, EOFError) as exc:
-            logger.exception("读取钻孔检查上下文失败")
-            return DrillResizeContext(job, step_hint, error_message=str(exc))
+
+        return load_step_context(
+            self, step, DrillResizeContext, read, logger, "钻孔检查",
+            catch_eof=True,
+        )
 
     def _features(self, job, step, layer, rows):
         text = self._client.do_info_text(f"-t layer -e {job}/{step}/{layer} -d FEATURES", units="mm")

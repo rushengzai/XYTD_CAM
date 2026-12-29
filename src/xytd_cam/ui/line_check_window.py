@@ -17,8 +17,8 @@ from .base_dialog import BaseToolDialog
 from .contracts import (
     LineCheckContext, LineCheckLocateRequest, LineCheckLocateResult, LineCheckRequest, LineCheckResult, LineFinding,
 )
-from .line_check_layout import _LAYER_TOOLTIP, _LineCheckLayout, _LineLayerRow, _RULE_TOOLTIP
-from .line_check_report import _CATEGORIES, _KINDS, _LineCheckReport
+from .line_check_layout import _LineCheckLayout, _LineLayerRow
+from .line_check_report import _KINDS, _LineCheckReport
 from .line_cleanup import LineCleanupThread
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget

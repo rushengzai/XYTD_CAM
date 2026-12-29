@@ -72,12 +72,6 @@ def parse_spacing_snapshot(
     )
 
 
-def spacing_categories(text: str, *, issues: Optional[List[str]] = None,
-                       holes_only: bool = False) -> Tuple[Tuple[str, str, int], ...]:
-    return tuple((key, screen, sum(counts)) for key, screen, counts in
-                 spacing_category_bands(text, issues=issues, holes_only=holes_only))
-
-
 def spacing_category_bands(
     text: str, *, issues: Optional[List[str]] = None, holes_only: bool = False,
 ) -> Tuple[Tuple[str, str, Tuple[int, ...]], ...]:

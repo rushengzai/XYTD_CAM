@@ -415,6 +415,25 @@ class DockDisplayTests(_DockDisplayCases, unittest.TestCase):
         self.assertEqual(self.dock.height(), 510)
         self.assertTrue(target.area.contains(self.dock.frameGeometry()))
 
+    def test_dialog_releases_old_signals_when_handle_disappears_or_is_deleted(self):
+        dialog = QDialog()
+        handle = self.place_on_virtual_screen(dialog, QRect(30, 30, 520, 340))
+        display = dialog._line_display
+        dialog.windowHandle.return_value = None
+        self.assertIsNone(display._bind())
+        display._timer.stop()
+        handle.screenChanged.emit(self.screen)
+        self.screen.availableGeometryChanged.emit(self.screen.area)
+        self.screen.logicalDotsPerInchChanged.emit(120.0)
+        self.assertFalse(display._timer.isActive())
+        handle.current = _Screen("B", self.screen.area, 1.25)
+        dialog.windowHandle.return_value = handle
+        self.assertIs(display._bind(), handle.current)
+        sip.delete(handle.current)
+        sip.delete(handle)
+        dialog.windowHandle.return_value = None
+        self.assertIsNone(display._bind())
+
     def test_no_reposition_while_dragging_or_hidden(self):
         dock = self.dock
         before = dock.geometry()

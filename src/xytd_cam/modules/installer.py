@@ -30,9 +30,9 @@ from xytd_cam.ui.contracts import InstallerContext, InstallRequest, InstallResul
 from xytd_cam.ui.tokens import APP_VERSION
 
 from .installer_bindings import (
-    _BINDING, _BOM, CSH_FILENAME, _decode_bindings, _FIELD, find_bound_script, _matching_bindings,
-    patch_bindings_text, remove_binding_text, _restore_bindings, _check_upgrade_binding, _check_snapshot,
-    _read_optional, _rollback_file, _restore_previous,
+    _BINDING, CSH_FILENAME, _decode_bindings, _FIELD, find_bound_script, _matching_bindings,
+    patch_bindings_text, remove_binding_text, _restore_bindings, _check_upgrade_binding,
+    _check_snapshot, _read_optional, _rollback_file, _restore_previous,
 )
 from .installer_permissions import inherit_destination_acl, verify_install_access
 

@@ -17,7 +17,7 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 .venv312\Scripts\python.exe scripts/check_release.py
 ```
 
-查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **10 项**检查：8 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **12 项**。纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 8 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
+查看用例汇总及退出码。[发布检查](../../scripts/check_release.py)为各检查子进程分配独立临时偏好路径。默认执行 **10 项**检查：8 项静态检查（禁用词、版本与工具登记、循环导入、Runner 的 Qt 依赖、打包隐式导入、项目文档链接与锚点、RPC 契约及宿主操作限制）+ 分组单元测试（`unit_tests`）+ 离屏 UI 布局与 Token 巡检（`ui_layout`）；加 `--check-dist --build-record <文件> --strict-git` 时共 **12 项**。日常开发可先跑 `--fast`（8 项静态检查 + 核心与改动相关单测，≤ 30s，不可与 `--skip-tests` / `--check-dist` 同用）；纯后端验证可传 `--skip-ui` 仅跳过 `ui_layout`，`--skip-tests` 同时跳过 `unit_tests` 与 `ui_layout`（仅跑 8 项静态检查）。失败时按检查名定位[对应测试](../../tests/test_check_release.py)。
 
 2026-12-28 核对 Runner 依赖。收到 `runner_no_qt` 报错时，沿[导入检查](../../scripts/release_imports.py)给出的最短路径和行号排查。扫描从 Runner、RPC 和注册服务开始，包含函数内导入，排除可确定的类型检查和被导入模块的独立预览分支。若报 `hiddenimports_sync`，单独核对[套件清单](../../scripts/build_installer.py)的 `runner_ui` 与允许的共享模块、源码及重复项。检查 `a_runner` 按包名直接展开 `runner_ui`、`modules` 和 `core`，各一次。不要在清单外拼入 Qt 或窗口。调整服务登记方式时，用[独立解释器自检](../../tests/test_runner_geometry.py)比对静态扫描起点与实际加载的服务。仅运行静态检查不能覆盖任意动态导入。
 
@@ -25,17 +25,17 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 
 ### 性能回归
 
-2026-12-26 核对。全量测试、默认发布检查、全仓 lint 和构建依次执行，避免相互影响。发布检查在静态检查和普通测试组结束后，依次运行以下两个模块。直接运行 unittest 和发布检查均为两个基准方法分别启动[独立解释器](../../tests/perf_worker.py)。子进程失败、超时或未完成测量均报错。分组规则见[发布分组测试](../../tests/test_release_groups.py)。
+2026-12-29 核对。全量测试、默认发布检查、全仓 lint 和构建依次执行，避免相互影响。发布检查在静态检查和普通并发测试组结束后，进入串行阶段依次运行 3 个模块：两项独立子进程性能基准（`test_drl_verify_perf`、`test_line_perf_phase2`）以及日志并发敏感测试 `test_logging_utils`。直接运行 unittest 和发布检查均为两个基准方法分别启动[独立解释器](../../tests/perf_worker.py)。子进程失败、超时或未完成测量均报错。分组规则见[发布分组测试](../../tests/test_release_groups.py)。
 
 - [5 万孔双单位核验](../../tests/test_drl_verify_perf.py)在同一批已解析数据上交替执行两种算法，固定各测六次，双方各有三次先测。每次在计时前执行同样的垃圾回收，计时期间保留正常回收。每次均须完成核验，参考耗时中位数除以当前耗时中位数须至少为 4。
 - [高密六层板单层检查](../../tests/test_line_perf_phase2.py)对同一输入独立运行两轮，均从新建检查对象到生成报告。第一轮不追踪内存，耗时须低于 8,000 ms。第二轮用 `tracemalloc` 核对峰值低于 20 MiB。两轮读取状态和报告须一致，保留最小线宽、线距、定位及全精度对照。
 
 ## 提交检查
 
-2026-12-21 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，最多 500 个物理行，含注释、空行和末行。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。行尾空白、缺少末尾换行、疑似合并冲突标记以及当前解释器报告的 Python 编译错误均报错。检查不改写文件。
+2026-12-29 核验 Windows 开发环境。[代码检查](../../scripts/lint.py)以整个文件为单位，采用 **500 行软告警（`W500`）/ 650 行硬上限阻断（`L650`）** 及 **单函数 90 行软告警（`W901`）**，均按物理行计（含注释、空行和末行）。旧文件同样适用。代码扩展名见脚本中的 `CODE`，覆盖本项目 Python、MJS、CMD 和 Git 钩子。超过硬上限、行尾空白、缺少末尾换行、疑似合并冲突标记以及当前解释器报告的 Python 编译错误均报错。检查不改写文件。
 
 - 仅在 Git 提交时自动运行 lint，错误显示在提交输出中。保存文件时不检查，也不弹窗。
-- [提交钩子](../../.githooks/pre-commit)由 Git 的 `sh` 执行。先检查项目解释器，仅在文件不存在时回退 `py -3.12`。无法启动、版本或位数不符时阻止提交，见[解释器选择测试](../../tests/test_pre_commit.py)。
+- [提交钩子](../../.githooks/pre-commit)由 Git 的 `sh` 执行：先检查仓库根是否存在 `.agent_no_commit` 锁文件及是否启用 `XYTD_PROTECT_MAIN=1`（命中即阻断直提 `main`），再检查项目解释器，仅在文件不存在时回退 `py -3.12`。无法启动、版本或位数不符时阻止提交，见[解释器选择测试](../../tests/test_pre_commit.py)。
 - 钩子只读本次暂存的新增、修改或改名后代码，检查暂存区完整内容。删除文件不检查。违规或读取失败会阻止普通提交。新克隆先确认没有其他自定义钩子，再运行 `git config --local core.hooksPath .githooks`。本地配置由同一仓库的工作树共享，钩子文件取自各工作树当前检出的版本。
 - 手动预检用 `.venv312\Scripts\python.exe scripts/lint.py --staged`，全仓盘点用 `.venv312\Scripts\python.exe scripts/lint.py --all`。通过返回 0，违规返回 1。全仓盘点不作为无关提交的前置条件。回归用例见[检查测试](../../tests/test_lint.py)。
 
@@ -69,9 +69,10 @@ $env:XYTD_THEME_PREFS_PATH = Join-Path $PWD "build/test-$([guid]::NewGuid())/doc
 # 3. 同事分支开发包离线静态体检（安全红线、行限、契约、与主干差异）
 .venv312\Scripts\python.exe scripts/audit_branch_pack.py --source <开发包.zip或目录> --out-md build/branch_audit.md --report-only
 
-# 4. Hyper-V 隔离验收环境预检、只读 ISO 9660 打包（底层 iso_builder.py）、批跑计划与回执核验
+# 4. Hyper-V 隔离验收环境预检、只读介质打包与 ISO 9660 构建（底层 iso_builder.py；--pack-media 与 --build-iso 互斥，须传入 --source）
 .venv312\Scripts\python.exe scripts/vm_verify_runner.py --doctor
-.venv312\Scripts\python.exe scripts/vm_verify_runner.py --pack-media --out-dir build/vm_media --build-iso
+.venv312\Scripts\python.exe scripts/vm_verify_runner.py --pack-media --source <样本目录> --out build/vm_media
+.venv312\Scripts\python.exe scripts/vm_verify_runner.py --build-iso --source <样本目录> --out-iso build/vm_media.iso
 ```
 
 ## 离线预览
@@ -144,7 +145,7 @@ $env:PYTHONPATH = "src"
 
 - 2026-12-27，线检读取上下文先按[回执区分](RISKS.md#待实机验证)。若 `display_get_conf` 返回 8008，Runner 已回传有效空上下文且提示打开编辑页，先打开目标工单的 Step，核对活动页后点「刷新」。若 8008 且没有最终回执，核对编辑页后按提示点「重试 / 刷新」。若编辑页已打开仍失败，留存控制台及请求编号，核对 `display_get_conf` 是否受支持。10004 按上文排查。重试只用于读取上下文，未确认的业务动作不得重发。
 
-- **加载失败后先核现场**　按[通信规则](MAP.md#调用链)，单体图、贴片图、批量拉边和钻孔取整加载上下文时均禁止自动重发。10004、超时或异常时优先核对同一请求的正式回执。没有可信回执也可能已执行。手动刷新或重开前，确认 Runner 已结束、无未决请求，核对工单、活动 Step、工作层和选区，按工具检查未用符号清理记录、Profile 临时层归属或检查表状态。情况不明时保留现场，不重发。
+- **加载失败后先核现场**　按[通信规则](MAP.md#调用链)，所有工具的上下文加载与写入请求均只下发一次、禁止自动重发（其中单体图、贴片图、批量拉边和钻孔取整加载阶段涉及潜在符号清理、探测层或检查表操作，失败后更须核查对应现场对象）。10004、超时或异常时优先核对同一请求的正式回执。没有可信回执也可能已执行。手动刷新或重开前，确认 Runner 已结束、无未决请求，核对工单、活动 Step、工作层和选区，按工具检查未用符号清理记录、Profile 临时层归属或检查表状态。情况不明时保留现场，不重发。
 - **运行中切换缩放**　先停止发起写入，等在途操作完成并核对回执、临时对象及现场状态。切换期间保持停写。屏幕可用区变小时，普通工具窗会复核外框并在必要时滚动正文。检查输入中的数值与选区是否保留，遇到工作台遮挡时先收球。旧版若出现绘制错位、按钮位置与点击区域不符，停止点击工具，确认空闲后安全退出工作台。待缩放稳定、复核工单与编辑页后重开，先在无写入界面核对显示和点击位置，再恢复作业。
 
 ### 旧版启动入口适配

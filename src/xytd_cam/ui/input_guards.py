@@ -118,18 +118,6 @@ class _AppInputGuardFilter(QObject):
         return True
 
 
-class _ButtonFocusFilter(_AppInputGuardFilter):
-    """兼容单独安装的键盘焦点框过滤器。"""
-
-    _events = _FOCUS_EVENTS
-
-
-class _UnfocusedWheelGuard(_AppInputGuardFilter):
-    """兼容单独安装的未聚焦滚轮保护过滤器。"""
-
-    _events = _WHEEL_EVENTS
-
-
 def install_unfocused_wheel_guard(app: QApplication) -> _AppInputGuardFilter:
     """在应用级安装统一输入过滤器（幂等）。"""
     existing = app.property("_xytd_wheel_guard")

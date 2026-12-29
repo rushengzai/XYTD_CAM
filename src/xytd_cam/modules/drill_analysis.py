@@ -9,19 +9,17 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 from uuid import uuid4
 
-from xytd_cam.core.chklist_utils import (
-    DEFAULT_PROBE_DIR, category_entries, cleanup_probe_entries, resolve_probe_dir,
-)
+from xytd_cam.core.chklist_utils import DEFAULT_PROBE_DIR, cleanup_probe_entries, resolve_probe_dir
 from xytd_cam.core.genesis_client import StepService
 from xytd_cam.modules.delete_dup_hole import drill_layers
 from xytd_cam.modules.drill_table import format_mm
 from xytd_cam.modules.origin_common import require_active
+from xytd_cam.modules.step_context import load_step_context
 from xytd_cam.ui.contracts import (
     DrillAnalysisContext, DrillAnalysisRequest, DrillAnalysisResult, DrillSpacingFinding, LayerMeta,
 )
 from xytd_cam.modules.drill_spacing import (
-    DRILL_CATEGORIES, DRILL_CATEGORY_KEYS, _STRICT_COORD, _STRICT_NONNEG_NUMBER,
-    clear_spacing_ruler, locate_spacing, parse_spacing_snapshot, spacing_categories,
+    DRILL_CATEGORIES, clear_spacing_ruler, locate_spacing, parse_spacing_snapshot,
     select_spacing_severity, spacing_category_bands,
 )
 
@@ -73,28 +71,7 @@ class DrillAnalysisService(StepService):
     # ---------- 读取 ----------
 
     def load_context(self, step: Optional[str] = None) -> DrillAnalysisContext:
-        job = step_hint = ""
-        try:
-            job, active_step = self._client.resolve_context(
-                self._job,
-                self._step,
-                error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
-            )
-            requested = (step or "").strip()
-            target, steps = self._client.resolve_step_context(
-                job,
-                active_step,
-                preferred=requested,
-                strict=True,
-            )
-            if requested and target.casefold() != requested.casefold():
-                return DrillAnalysisContext(
-                    job,
-                    requested,
-                    steps,
-                    error_message=f"工单 {job} 中不存在 Step {requested}。",
-                )
-            step_hint = target
+        def read(job, target, steps):
             layers = drill_layers(self._client.list_layers(job))
             if not layers:
                 return DrillAnalysisContext(
@@ -105,9 +82,10 @@ class DrillAnalysisService(StepService):
                     "当前料号没有钻孔层（矩阵 layer_type=drill），无法钻孔分析检查。",
                 )
             return DrillAnalysisContext(job, target, steps, layers)
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("读取钻孔分析检查上下文失败")
-            return DrillAnalysisContext(job, step_hint, error_message=str(exc))
+
+        return load_step_context(
+            self, step, DrillAnalysisContext, read, logger, "钻孔分析检查",
+        )
 
     def clear_ruler(self, job: str = "", step: str = "", ruler_layer: str = "") -> DrillAnalysisResult:
         return clear_spacing_ruler(self._client, job, step, ruler_layer)

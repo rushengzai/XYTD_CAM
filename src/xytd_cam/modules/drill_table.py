@@ -12,7 +12,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from xytd_cam.core.drl_types import TOOLS_TAB_TYPE_PARAM
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, StepService
 from xytd_cam.modules.drill_tool_rules import (
-    SLOT_SHAPE, effective_drill_size, format_mm, slot_readback_sizes, verify_slot_table, verify_tool_table,
+    SLOT_SHAPE, effective_drill_size, format_mm, verify_slot_table, verify_tool_table,
 )
 from xytd_cam.ui.contracts import SlotTool
 
@@ -82,6 +82,19 @@ class ToolRow:
     user_des: str = ""
     slot_len: str = "0"
     count: int = 0
+
+
+def holes_in_layer(layer: str, rows: Sequence[ToolRow]) -> Tuple[Tuple[str, int, str, float], ...]:
+    """提取层内实际在用的有效钻孔刀具：(层, 真实刀号, shape, drill_size µm)。
+
+    过滤 `drill_size_um <= 0` 及未钻空刀（`count <= 0`）。
+    """
+    holes: List[Tuple[str, int, str, float]] = []
+    for row in rows:
+        size = row.tool.drill_size_um
+        if size > 0 and int(row.count) > 0:
+            holes.append((layer, int(row.tool.number), row.tool.shape, size))
+    return tuple(holes)
 
 
 def parse_tool_rows(info: Mapping[str, object]) -> Tuple[ToolRow, ...]:

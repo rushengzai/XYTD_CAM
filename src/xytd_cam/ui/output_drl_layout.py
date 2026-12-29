@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor, QPainter
@@ -14,11 +13,7 @@ from PyQt5.QtWidgets import (
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
 from xytd_cam.modules.output_drl_format import DRILL_SCALE_DECIMALS, format_drill_scale
 
-from .base_dialog import (
-    LayerSelectCard, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,
-    make_layer_type_badge, make_scale_spin,
-)
-from .contracts import LayerMeta
+from .base_dialog import LayerSelectCard, SegmentedControl, StatusBanner, ToggleOptionRow, make_scale_spin
 from .export_widgets import OutputDirCard
 from .tokens import SPACING
 
@@ -39,30 +34,6 @@ class _FilenamePreview(QLabel):
         painter.setPen(self.palette().color(self.foregroundRole()))
         painter.drawText(rect, int(self.alignment()), "\n".join(lines))
         painter.end()
-
-
-class _DrlLayerRow(LayerSelectRow):
-    """导出钻带图层勾选行（含左侧松绿选中/悬停指示条）。"""
-
-    def __init__(
-        self,
-        layer: LayerMeta,
-        checked: bool,
-        on_toggle,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent, layer.name, checked, on_toggle, "drlRow")
-        self.layer = layer
-        row = self.layout()
-
-        if layer.layer_type.lower() == "drill":
-            badge = QLabel("钻孔", self)
-            badge.setProperty("badge", "board")
-            row.addWidget(badge)
-        else:
-            badge = make_layer_type_badge(layer.layer_type, self, layer_name=layer.name)
-            if badge is not None:
-                row.addWidget(badge)
 
 
 class _DrlLayout:

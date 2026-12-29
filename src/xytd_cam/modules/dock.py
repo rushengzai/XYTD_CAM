@@ -63,7 +63,7 @@ TOOLS = (
     DockToolItem(
         tool_id="output_drl", name="导出钻带", group="资料导出",
         keywords=("drl", "drill", "zd", "excellon", "钻带", "钻带输出"),
-        description="按 lt_excellon 机台与涨缩参数导出 Excellon 钻孔带文件", enabled=True,
+        description="按涨缩参数使用 xytd_excellon 独立机台或通用机台导出 Excellon 钻带", enabled=True,
         badge=module_version("output_drl"),
     ),
     DockToolItem(

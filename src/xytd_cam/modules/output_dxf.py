@@ -15,7 +15,7 @@ from xytd_cam.core.export_sorter import (
 from xytd_cam.core.genesis_client import ExportService, GenesisCommunicationError
 from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, is_step_role
 from xytd_cam.modules.export_format import (
-    SCALE_EPSILON, build_dxf_output_suffix, build_dxf_scale_suffix, is_scale_active,
+    build_dxf_output_suffix, build_dxf_scale_suffix, is_scale_active,
 )
 from xytd_cam.ui.contracts import OutputDxfContext, OutputDxfRequest, OutputDxfResult
 

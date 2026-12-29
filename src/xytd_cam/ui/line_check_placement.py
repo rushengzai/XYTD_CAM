@@ -58,25 +58,53 @@ def _beside(area: QRect, anchor: QPoint | None, size: QSize, minimum: QSize, obs
     return min(choices, key=lambda item: item[0])[1] if choices else None
 
 
-class _DialogDisplay(QObject):
+class DisplayBinding(QObject):
+    def __init__(self, parent, interval_ms):
+        super().__init__(parent)
+        self._window = self._screen = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(interval_ms)
+        self._timer.timeout.connect(self._sync)
+
+    @pyqtSlot()
+    def schedule(self):
+        # WM_DPICHANGED、工作区和 QScreen 通知可能先后到达，等 Qt 完成原生调整。
+        self._timer.start()
+
+    def _bind_window(self, window):
+        if window is not self._window:
+            if self._window is not None and not sip.isdeleted(self._window):
+                self._window.screenChanged.disconnect(self.schedule)
+            self._window = window
+            if window is not None:
+                window.screenChanged.connect(self.schedule)
+        screen = window.screen() if window is not None else None
+        if screen is not self._screen:
+            if self._screen is not None and not sip.isdeleted(self._screen):
+                self._screen.availableGeometryChanged.disconnect(self.schedule)
+                self._screen.logicalDotsPerInchChanged.disconnect(self.schedule)
+            self._screen = screen
+            if screen is not None:
+                screen.availableGeometryChanged.connect(self.schedule)
+                screen.logicalDotsPerInchChanged.connect(self.schedule)
+        return screen
+
+
+class _DialogDisplay(DisplayBinding):
     """收球或工具窗移至另一屏时，仍按工具窗自己的可用区域重新定位。"""
 
     def __init__(self, dialog, dock, loading, *, compact=False):
-        super().__init__(dialog)
+        # 先让工作台或悬浮球完成 80 ms 的位置同步，再按新的障碍物边界避让。
+        super().__init__(dialog, 120)
         self._dock = ref(dock)
         self._loading = loading
         self._compact = compact
-        self._window = self._screen = None
         self._user_moved = False
         self._placing = False
         self._opening = QTimer(self)
         self._opening.setSingleShot(True)
         self._opening.timeout.connect(self._settle)
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        # 先让工作台或悬浮球完成 80 ms 的位置同步，再按新的障碍物边界避让。
-        self._timer.setInterval(120)
-        self._timer.timeout.connect(self._sync)
         self._bind()
 
     def watch_opening(self, screen, center):
@@ -106,10 +134,6 @@ class _DialogDisplay(QObject):
             _place(dialog, dock, screen, None, compact=self._compact, loading=self._loading,
                    anchor_center=self._center)
 
-    @pyqtSlot()
-    def schedule(self):
-        self._timer.start()
-
     def eventFilter(self, watched, event):
         if watched is self.parent():
             if self._opening.isActive():
@@ -131,23 +155,7 @@ class _DialogDisplay(QObject):
         return False
 
     def _bind(self):
-        window = self.parent().windowHandle()
-        if window is not self._window:
-            if self._window is not None and not sip.isdeleted(self._window):
-                self._window.screenChanged.disconnect(self.schedule)
-            self._window = window
-            if window is not None:
-                window.screenChanged.connect(self.schedule)
-        screen = window.screen() if window is not None else None
-        if screen is not self._screen:
-            if self._screen is not None and not sip.isdeleted(self._screen):
-                self._screen.availableGeometryChanged.disconnect(self.schedule)
-                self._screen.logicalDotsPerInchChanged.disconnect(self.schedule)
-            self._screen = screen
-            if screen is not None:
-                screen.availableGeometryChanged.connect(self.schedule)
-                screen.logicalDotsPerInchChanged.connect(self.schedule)
-        return screen
+        return self._bind_window(self.parent().windowHandle())
 
     @pyqtSlot()
     def _sync(self):

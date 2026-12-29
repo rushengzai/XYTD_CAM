@@ -114,30 +114,34 @@ class StepNamingPreferenceTests(unittest.TestCase):
             self.assertEqual(load_step_naming_config(self.root).preset, PRESET_NET_PCS)
 
     def test_invalid_shared_preferences_are_not_replaced_by_any_writer(self):
-        from xytd_cam.ui.liquid_theme import save_persisted_theme, save_dock_prefs
+        from xytd_cam.ui.liquid_theme import save_dock_prefs, save_persisted_theme_spec
+        from xytd_cam.ui.tokens import ThemeSpec
         for raw in (b'{"theme": "dark",', b"[]", b"\xff", b'{"step_naming":{}, "step_naming":{}}',
                     b'{"unknown":1e500}', b'{"unknown":NaN}'):
             with self.subTest(raw=raw):
                 self.prefs.write_bytes(raw)
-                save_persisted_theme("dark")
+                save_persisted_theme_spec(ThemeSpec(mode="dark"))
                 save_dock_prefs({"dock_side": "left"})
                 with self.assertRaises(ValueError):
                     save_step_naming_config(StepNamingConfig.from_preset(PRESET_NET_PCS))
                 self.assertEqual(self.prefs.read_bytes(), raw)
 
     def test_bom_theme_and_dock_updates_preserve_step_mapping_and_unknown_keys(self):
-        from xytd_cam.ui.liquid_theme import save_persisted_theme, save_dock_prefs
+        from xytd_cam.ui.liquid_theme import save_dock_prefs, save_persisted_theme_spec
+        from xytd_cam.ui.tokens import ThemeSpec
         original = {"step_naming": {"edit": "board1"}, "future_field": 123}
         self.prefs.write_text(json.dumps(original), encoding="utf-8-sig")
         self.assertEqual(load_step_naming_config().edit, ("board1",))
-        save_persisted_theme("dark")
+        spec = ThemeSpec(mode="dark")
+        save_persisted_theme_spec(spec)
         save_dock_prefs({"dock_side": "left"})
         self.assertEqual(json.loads(self.prefs.read_text(encoding="utf-8-sig")),
-                         dict(original, theme="dark", dock_side="left"))
+                         dict(original, theme="dark", theme_preset=spec.preset, theme_accent=spec.accent,
+                              theme_surface=spec.surface, dock_side="left"))
         self.assertEqual(load_step_naming_config().edit, ("board1",))
         saved = self.prefs.read_bytes()
         with patch.object(Path, "replace", side_effect=PermissionError("locked")):
-            save_persisted_theme("light")
+            save_persisted_theme_spec(ThemeSpec(mode="light"))
         self.assertEqual(self.prefs.read_bytes(), saved)
         self.assertEqual(list(self.prefs.parent.iterdir()), [self.prefs])
 

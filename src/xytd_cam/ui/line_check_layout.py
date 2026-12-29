@@ -11,9 +11,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .base_dialog import CopyButton, LayerSelectCard, LayerSelectRow, make_help_badge, repolish
-from .line_check_state import (
-    _LineCheckStateMixin, format_limit_mm, parse_spacing_limit_text, same_limit,
-)
+from .line_check_state import _LineCheckStateMixin, format_limit_mm
 from .tokens import COLORS, MOTION, SPACING
 from .window_utils import CollapsibleReveal, make_vector_icon
 

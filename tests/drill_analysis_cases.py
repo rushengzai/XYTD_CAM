@@ -9,7 +9,7 @@ from unittest.mock import patch
 from xytd_cam.modules import drill_analysis as da
 from xytd_cam.modules.drill_analysis import (
     BRD_DRILL_PARAMS, DRILL_CATEGORIES, MAX_MEASUREMENTS_PER_CATEGORY, DrillAnalysisService,
-    format_mm, parse_spacing_snapshot, spacing_categories,
+    format_mm, parse_spacing_snapshot,
 )
 from xytd_cam.ui.contracts import DrillAnalysisRequest, LayerMeta
 from tests.temp_paths import temp_dir
@@ -50,11 +50,11 @@ class DrillAnalysisTests(unittest.TestCase):
         self.assertFalse(mismatch.ok)
         self.assertEqual([f.category for f in mismatch.findings], ["pth2rout"])
 
-    def test_category_bands_preserve_counts_and_legacy_total(self):
+    def test_category_bands_preserve_counts_and_total(self):
         catalog = ".category 'pth2pth' 'PTH to PTH ' 1 33 55 0 0 0"
         self.assertEqual(da.spacing_category_bands(catalog),
                          (("pth2pth", "PTH to PTH", (1, 33, 55, 0, 0, 0)),))
-        self.assertEqual(spacing_categories(catalog), (("pth2pth", "PTH to PTH", 89),))
+        self.assertEqual(sum(da.spacing_category_bands(catalog)[0][2]), 89)
         self.assertEqual(da.select_spacing_severity((0, 0, 3, 2)), ("0", 5))
 
     def test_reads_only_most_severe_nonempty_band(self):
@@ -272,7 +272,7 @@ class DrillAnalysisTests(unittest.TestCase):
             ".category 'npth2rout_p' 'NPTH to Rout %' 5 0 0\n"
             ".category 'pth2pth' 'PTH to PTH' 0 0 0\n"
         )
-        self.assertEqual(spacing_categories(catalog), (("via2via", "Via to Via", 2),))
+        self.assertEqual(da.spacing_category_bands(catalog), (("via2via", "Via to Via", (2, 0, 0)),))
 
         # 合法快照
         ok_text = "valor_analysis_brd_drill 1 valor_analysis_brd_drill via2via f01 12.3456 7.8900 254 R 200"

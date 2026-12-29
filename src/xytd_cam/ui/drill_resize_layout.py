@@ -10,8 +10,9 @@ from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout,
 )
 
-from .base_dialog import InlineConfirmBar, LayerSelectCard, StatusBanner, make_help_badge, repolish
+from .base_dialog import LayerSelectCard, StatusBanner, make_help_badge, repolish
 from .contracts import DrillAnalysisRequest, SlotTool
+from .drill_widgets import DrillConfirmMixin
 from .tokens import SPACING
 from .window_utils import install_smooth_scroll
 from .drill_resize_cards import _DrillResizeOverviewMixin
@@ -30,7 +31,7 @@ def _valid_tools(tools: Tuple[SlotTool, ...]) -> Tuple[SlotTool, ...]:
     return tuple(tool for tool in tools if tool.drill_size_um > 0)
 
 
-class _DrillResizeLayout(_DrillResizeOverviewMixin):
+class _DrillResizeLayout(_DrillResizeOverviewMixin, DrillConfirmMixin):
     # ---------- 布局 ----------
 
     def _build_layout(self) -> None:
@@ -169,14 +170,6 @@ class _DrillResizeLayout(_DrillResizeOverviewMixin):
         num_w = max(34, fm.horizontalAdvance("#999") + 8)  # token-exempt: 刀号测宽样本
         shape_w = max(46, fm.horizontalAdvance("槽孔") + 16)
         return num_w, shape_w
-
-    def _build_confirm_bar(self) -> InlineConfirmBar:
-        bar = self.confirm_bar = InlineConfirmBar(self)
-        bar.cancelled.connect(self._cancel_confirm)
-        self.confirm_badge = bar.badge
-        self.confirm_label = bar.label
-        self.btn_cancel_confirm = bar.btn_cancel
-        return bar
 
     def _sync_context_banner(self) -> None:
         if self._context.error_message:

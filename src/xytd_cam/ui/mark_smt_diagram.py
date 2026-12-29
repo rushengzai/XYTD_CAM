@@ -8,7 +8,7 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QWidget
 from xytd_cam.modules.add_mark_smt_plan import (
-    _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, calculate_corners, compute_mark_smt_corners,
+    _DEFAULT_ASYM, _DEFAULT_EDGE_X, _DEFAULT_EDGE_Y, _DEFAULT_SPACING, compute_mark_smt_corners,
 )
 from .contracts import MarkSmtCorner
 from .tokens import COLORS, FONTS, RADII

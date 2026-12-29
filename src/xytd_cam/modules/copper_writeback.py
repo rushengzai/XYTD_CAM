@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -24,6 +23,7 @@ from xytd_cam.modules.origin_snapshots import (
     LayerSnapshot,
     layer_digest_from_lines,
     layer_snapshot_from_lines,
+    remaining_snapshot,
     snapshot_digest,
     snapshot_digest_chain,
 )
@@ -37,16 +37,6 @@ def select_features(client: GenesisClient, types: str) -> int:
 def same_snapshot(left: LayerSnapshot, right: LayerSnapshot) -> bool:
     # 顺序未变时直接比较完整图元，换序时仍须保持连续同极性分组。
     return left == right or left.digest() == right.digest()
-
-
-def remaining_snapshot(original: LayerSnapshot, selected: LayerSnapshot) -> LayerSnapshot:
-    """只移除选中图元，保留其余图元的极性顺序和重数。"""
-    remove = Counter(selected.geometry)
-    available = Counter(original.geometry)
-    if any(available[item] != count for item, count in remove.items()):
-        raise RuntimeError("选区与原层不一致或包含无法区分的重叠图元，已停止写回。")
-    kept = tuple(item for item in original.geometry if item not in remove)
-    return LayerSnapshot(len(kept), kept)
 
 
 def surface_snapshot(original: LayerSnapshot) -> LayerSnapshot:

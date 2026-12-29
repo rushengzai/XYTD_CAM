@@ -5,19 +5,16 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation
+from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from .dialog_prompts import _HelpBadge, make_help_badge
-from .layer_virtual_list import (
-    _LayerItemDelegate, _LayerListModel, _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy,
-)
+from .layer_virtual_list import _VirtualItemHandle, _VirtualLayerListView, _VirtualRowProxy
 from .liquid_theme import get_theme_manager
 from .tokens import COLORS, LIGHT_COLORS, MOTION, RADII, SPACING
-from .icon_paint import render_vector_pixmap
 from .window_effects import install_smooth_scroll, lerp_color, motion_duration
 
 
@@ -57,14 +54,6 @@ def is_bottom_layer(layer) -> bool:
         return True
     name = (getattr(layer, "name", "") or "").strip().lower()
     return name in _BOTTOM_LAYER_NAMES
-
-
-def make_checkbox_badge(parent: Optional[QWidget] = None) -> QLabel:
-    """创建统一的 18x18 圆角复选框视觉标签。"""
-    box = QLabel(parent)
-    box.setFixedSize(18, 18)
-    box.setAlignment(Qt.AlignCenter)
-    return box
 
 
 def paint_animated_checkbox(
@@ -109,17 +98,6 @@ def paint_animated_checkbox(
         painter.setPen(QPen(QColor(check_fg), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
-
-
-def style_checkbox_badge(box: QLabel, checked: bool) -> None:
-    """按勾选状态刷新复选框标签样式（使用抗锯齿矢量对勾保证光学居中）。"""
-    if checked:
-        box.setText("")
-        box.setPixmap(render_vector_pixmap("check", 12, COLORS.brand_on_primary, stroke_width=2.2))
-        box.setStyleSheet(f"background-color: {COLORS.brand_primary};border: 1px solid {COLORS.brand_primary}; border-radius: {RADII.badge}px;")
-    else:
-        box.clear()
-        box.setStyleSheet(f"background-color: {COLORS.bg_surface};border: 1px solid {COLORS.border_strong}; border-radius: {RADII.badge}px;")
 
 
 def resolve_layer_badge(layer: Any) -> Optional[Tuple[str, str]]:

@@ -319,6 +319,18 @@ class LayerSnapshot:
         return ""
 
 
+def remaining_snapshot(
+    original: LayerSnapshot, selected: LayerSnapshot, *,
+    error_message: str = "选区与原层不一致或包含无法区分的重叠图元，已停止写回。",
+) -> LayerSnapshot:
+    """同形图元须全部选中或全部保留，保留其余图元的极性顺序和重数。"""
+    remove, available = Counter(selected.geometry), Counter(original.geometry)
+    if any(available[item] != count for item, count in remove.items()):
+        raise RuntimeError(error_message)
+    kept = tuple(item for item in original.geometry if item not in remove)
+    return LayerSnapshot(len(kept), kept)
+
+
 def _direction_independent(geometry, for_copy=False):
     """独立弧统一方向。直线在匹配时尝试两个方向，每条仍只占一个名额。"""
     records = []

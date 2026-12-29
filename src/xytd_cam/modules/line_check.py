@@ -6,7 +6,7 @@ import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from uuid import uuid4
 
 from xytd_cam.core.chklist_utils import (
@@ -22,15 +22,9 @@ from xytd_cam.ui.contracts import (
 )
 
 from .line_measurements import (
-    ANNULAR_CATEGORY_KEY, annular_category, catalog_category,
-    build_params, CHECKLIST, _ChecklistRun, _clip, DEFAULT_SPACING_UM, _disk_minimum, ERF,
-    EXPANDED_SPACING_UM, _feature_position, _feature_records, _histogram, INCH_TO_MM, _LayerFeatures,
-    line_layers, _locate_histogram_minimum, _location, logger, _MAX_MEASURES, _measurement_mm, MIL_TO_MM,
-    mil_to_mm_text, min_width_from_features, min_width_place, PARAM_TEMPLATE, parse_features,
-    _parse_live_features, place_from_snapshot, PTH2C_CATEGORY_KEY, pth2c_category, RAW_TEXT_LIMIT,
-    _record_kind, result_categories,
-    _scan_disk, _SIZE_FIELD, size_from_snapshot, SPACING_CATEGORY_KEYS, spacing_locate_half_span,
-    _SYMBOL_FIELD, _SYMBOL_SIZE, symbol_size_mil, _trace_symbol, WIDTH_CATEGORY_KEY,
+    ANNULAR_CATEGORY_KEY, build_params, CHECKLIST, ERF, _feature_records, _histogram, line_layers,
+    _location, logger, _MAX_MEASURES, _measurement_mm, PTH2C_CATEGORY_KEY, result_categories,
+    SPACING_CATEGORY_KEYS, spacing_locate_half_span, symbol_size_mil, WIDTH_CATEGORY_KEY,
     width_locate_half_span,
 )
 from .line_check_actions import _LineCheckActions
@@ -47,24 +41,6 @@ def genesis_roots() -> Tuple[Path, ...]:
 
 def _resolve_probe_dir() -> Path:
     return resolve_probe_dir(PROBE_DIR, default_dir=_DEFAULT_PROBE_DIR, roots=genesis_roots())
-
-
-def layer_features_path(job: str, step: str, layer: str) -> Optional[Path]:
-    """优先读取同名层目录，否则取最新的带矩阵行号前缀的目录。"""
-    for root in genesis_roots():
-        layers_dir = root / "fw" / "jobs" / job.lower() / "steps" / step / "layers"
-        if not layers_dir.is_dir():
-            continue
-        exact = layers_dir / layer / "features"
-        if exact.is_file():
-            return exact
-        prefixed = [candidate / "features" for candidate in layers_dir.iterdir()
-                    if candidate.is_dir()
-                    and candidate.name.lower().endswith(f".{layer.lower()}")
-                    and (candidate / "features").is_file()]
-        if prefixed:
-            return max(prefixed, key=lambda path: path.stat().st_mtime)
-    return None
 
 
 class LineCheckService(_LineCheckActions, StepService):
@@ -414,59 +390,8 @@ class LineCheckService(_LineCheckActions, StepService):
         except (KeyError, TypeError, ValueError, RuntimeError, OSError):
             return not any(_feature_records(self._query_layer_features(job, step, layer)))
 
-    def _measure_layers(self, job, step, layers):
-        results = {}
-        pending = set()
-        for layer in layers:
-            try:
-                results[layer] = _histogram(self._client, f"{job}/{step}/{layer}")
-                pending.add(layer)
-            except (KeyError, TypeError, ValueError, RuntimeError, OSError):
-                data = self._inspect_layer_features(job, step, layer)
-                if data is not None:
-                    results[layer] = data
-        while pending:
-            best = self._min_width_by_dcode(results)[3]
-            if best not in pending:
-                break
-            pending.remove(best)
-            try:
-                text = self._query_layer_features(job, step, best)
-                results[best] = _locate_histogram_minimum(text, results[best])
-            except (OSError, RuntimeError, ValueError):
-                logger.warning("未取得 %s 的最小线宽位置", best, exc_info=True)
-        return results
-
     def _query_layer_features(self, job: str, step: str, layer: str) -> str:
         return self._client.do_info_text(f"-t layer -e {job}/{step}/{layer} -d FEATURES", units="inch")
-
-    def _inspect_layer_features(self, job: str, step: str, layer: str) -> Optional[_LayerFeatures]:
-        try:
-            text = self._query_layer_features(job, step, layer)
-        except Exception:
-            logger.debug("实时图元查询失败，尝试读取 %s 的 features 文件", layer, exc_info=True)
-        else:
-            return _parse_live_features(text)
-
-        try:
-            path = layer_features_path(job, step, layer)
-            if path is None:
-                return None
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            logger.warning("读取 %s features 失败", layer, exc_info=True)
-            return None
-        return _scan_disk(text, locate=True)
-
-    @staticmethod
-    def _min_width_by_dcode(features: Dict[str, _LayerFeatures]) -> Tuple[str, str, int, str, str, str, str]:
-        """从已读取的全部线路层图元中取最小 D 码及其位置。"""
-        widths = ((layer, data) for layer, data in features.items() if data.min_mm_text)
-        best = min(widths, key=lambda candidate: float(candidate[1].min_mm_text), default=None)
-        if best is None:
-            return "", "", 0, "", "", "", ""
-        layer, data = best
-        return data.min_mm_text, data.min_symbol, data.min_count, layer, data.x_mm, data.y_mm, data.span_mm
 
     @staticmethod
     def _cleanup_probe_files(stamp: Optional[str] = None) -> None:

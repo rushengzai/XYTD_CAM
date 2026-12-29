@@ -6,34 +6,11 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
 
 from xytd_cam.modules.export_format import build_dxf_output_suffix, is_scale_active
 
-from .base_dialog import (
-    BaseToolDialog,
-    LayerSelectCard,
-    LayerSelectRow,
-    SegmentedControl,
-    StatusBanner,
-    ToggleOptionRow,
-    is_bottom_layer,
-    is_solder_mask_layer,
-    make_layer_type_badge,
-    make_scale_spin,
-    repolish,
-)
+from .base_dialog import BaseToolDialog, is_bottom_layer, is_solder_mask_layer, repolish
 from .contracts import (
     DxfLayerOption,
     LayerMeta,
@@ -41,7 +18,6 @@ from .contracts import (
     OutputDxfRequest,
     OutputDxfResult,
 )
-from .export_widgets import OutputDirCard
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
 

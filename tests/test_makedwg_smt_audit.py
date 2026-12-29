@@ -23,6 +23,7 @@ class MakeDwgSmtAuditRegressionTests(unittest.TestCase):
     def setUp(self):
         self._tmp = temp_dir()
         self.scratch = Path(self._tmp.name)
+        self.enterContext(patch.dict(os.environ, TEMP=self._tmp.name))
 
     def tearDown(self):
         self._tmp.cleanup()

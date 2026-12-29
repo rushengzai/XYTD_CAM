@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 from xytd_cam.modules.line_analysis import Inspection, _vias
-from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, symbol_outline, TOL
+from xytd_cam.modules.line_geometry import build_layer, Finding, profile_polygon, _symbol_layer, TOL
 from xytd_cam.modules.origin_contours import Edge
 from xytd_cam.modules.line_check import ANNULAR_CATEGORY_KEY, SPACING_CATEGORY_KEYS
 from xytd_cam.ui.contracts import LayerMeta, LineCheckPlace
@@ -117,7 +117,7 @@ class LineAnalysisTests(unittest.TestCase):
                        header + "#S P 0\n#OB 0 0 I\n#OS 1 0\n#OS 1 1",
                        header + "#P 0 0 r8 N 0"):
             with self.subTest(source=source), self.assertRaises(ValueError):
-                symbol_outline("part", source, TOL)
+                _symbol_layer("part", source, TOL)
 
     def test_frozen_dev_src_imports_local_shapely(self):
         root = Path(__file__).resolve().parents[1]

@@ -18,10 +18,10 @@ from xytd_cam.ui.contracts import (
 
 from .align_frame_guard import _AlignmentEditor
 from .align_frame_plan import (
-    _after_width_move, _alignment_result, _selection_box, _selection_box_x, _verify_width_layer, _verify_height_layer,
-    _alignment_plan, _AlignmentPlan, _as_list, _Bounds, _BREAK_LAYERS, _coord, _fmt_dim, _is_break_layer,
+    _after_width_move, _alignment_result, _selection_box, _selection_box_x, _verify_width_layer,
+    _verify_height_layer, _alignment_plan, _AlignmentPlan, _as_list, _Bounds, _coord, _is_break_layer,
     _is_break_text, _LAYER, _LINE_MARGIN, _NO_PROFILE, _parse_text_features, _read_bounds,
-    replace_spec_text, _SPEC_RE, _TEXT, _TEXT_MARGIN, _TextFeature, _TextProgress,
+    replace_spec_text, _SPEC_RE, _TEXT_MARGIN, _TextFeature, _TextProgress,
 )
 
 

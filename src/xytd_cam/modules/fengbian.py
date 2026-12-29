@@ -20,7 +20,7 @@ from xytd_cam.core.step_naming import (
     resolve_step_by_role,
 )
 from xytd_cam.modules.fengbian_fill import FillMixin
-from xytd_cam.modules.fengbian_params import PNL_LAYER_PAIRS, _mode_config, resolve_styles
+from xytd_cam.modules.fengbian_params import _mode_config, resolve_styles
 from xytd_cam.modules.fengbian_text import TextMixin
 from xytd_cam.modules.origin_common import live_editor, require_active
 from xytd_cam.modules.origin_translation import LayerSnapshot, _records as feature_rows

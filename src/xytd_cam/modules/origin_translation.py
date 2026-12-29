@@ -1,20 +1,14 @@
 """原稿图层快照、轮廓和位移复核。只允许连续同极性图元在段内换序。"""
 from __future__ import annotations
 
-from collections import Counter, defaultdict, deque
-from dataclasses import dataclass
-from itertools import groupby
-import logging
+from collections import Counter, defaultdict
 import math
-import re
 
-from .origin_common import fingerprint
-from .origin_contours import Edge, bounds, outer_profile, read_edges
+from .origin_contours import Edge, bounds, outer_profile
 
 from .origin_snapshots import (
-    _arcs, _BOUNDARY, _direction_independent, _error, _FEATURE, _geometry, _geometry_polarity, _groups,
-    layer_snapshot, LayerSnapshot, _LENGTHS, logger, _match, _match_layer, _ordered, _polarity,
-    profile_edges, _PROFILE_JOINT_LIMIT, _raw_polarity, _records, revision, _same_arcs, _sweep, _TOL,
+    _error, layer_snapshot, LayerSnapshot, logger, _match, _match_layer, profile_edges,
+    _PROFILE_JOINT_LIMIT, _records, revision, _sweep, _TOL,
 )
 
 

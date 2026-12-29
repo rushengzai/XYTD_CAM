@@ -1,6 +1,6 @@
 # XYTD_CAM 功能验收地图（Feature Map）
 
-> 本目录是 XYTD_CAM 的维护型用户视角验收真相源，对应 [specs/release_checklist.md](../../../specs/release_checklist.md) 的 8 大高频核心路径。每次新增高频回归或修复线上缺陷时同步更新。
+> 本目录是 XYTD_CAM 的维护型用户视角验收真相源，对应 [specs/release_checklist.md](../../../../specs/release_checklist.md) 的 8 大高频核心路径。每次新增高频回归或修复线上缺陷时同步更新。
 
 ## 通用驱动约定
 

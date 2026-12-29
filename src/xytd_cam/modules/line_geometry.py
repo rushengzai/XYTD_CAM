@@ -218,10 +218,6 @@ def _surface(rows, tol, track=None):
     return area
 
 
-def symbol_outline(symbol, text, tol):
-    return _symbol_layer(symbol, text, tol).copper
-
-
 def _symbol_layer(symbol, text, tol):
     """只接受指定符号的实时 FEATURES，避免把残留的图层或其他符号当作轮廓。"""
     lines = text.strip().splitlines() if isinstance(text, str) else []

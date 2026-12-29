@@ -10,11 +10,12 @@ from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .liquid_theme import get_theme_manager
-from .tokens import COLORS, FONTS, MOTION, RADII, SPACING
+from .press_animation import PressAnimationMixin
+from .tokens import COLORS, MOTION, RADII, SPACING
 from .window_effects import lerp_color, motion_duration
 
 
-class AnimatedSwitch(QWidget):
+class AnimatedSwitch(PressAnimationMixin, QWidget):
     """抗锯齿自绘弹性滑块开关（OutBack 轻过冲 + Squash & Stretch 圆球微拉伸，支持独立松手切换与键盘操作）。"""
 
     toggled = pyqtSignal(bool)
@@ -23,7 +24,7 @@ class AnimatedSwitch(QWidget):
     def __init__(self, checked: bool = False, parent: Optional[QWidget] = None, *, interactive: bool = True) -> None:
         super().__init__(parent)
         self._checked, self._interactive, self._hovered, self._pressed = bool(checked), bool(interactive), False, False
-        self._pos, self._press_t = (1.0 if self._checked else 0.0), 0.0
+        self._pos = 1.0 if self._checked else 0.0
         self.setFixedSize(40, 22)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setFocusPolicy(Qt.TabFocus if self._interactive else Qt.NoFocus)
@@ -35,31 +36,11 @@ class AnimatedSwitch(QWidget):
         curve.setOvershoot(1.05)
         self._anim.setEasingCurve(curve)
         self._anim.valueChanged.connect(self._on_anim_value)
-        self._press_anim = QVariantAnimation(self)
-        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._press_anim.valueChanged.connect(self._on_press_value)
+        self._init_press_animation()
         get_theme_manager().subscribe(self, "_on_theme_changed")
 
     def _on_theme_changed(self, _theme: str) -> None:
         self.update()
-
-    def _on_press_value(self, value: object) -> None:
-        self._press_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _animate_press(self, pressed: bool) -> None:
-        target = 1.0 if (pressed and self.isEnabled()) else 0.0
-        self._press_anim.stop()
-        dist = abs(target - self._press_t)
-        dur = motion_duration(MOTION.micro, ratio=0.8 * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
-        if dur > 0:
-            self._press_anim.setDuration(dur)
-            self._press_anim.setStartValue(self._press_t)
-            self._press_anim.setEndValue(target)
-            self._press_anim.start()
-        else:
-            self._press_t = target
-            self.update()
 
     def set_pressed(self, pressed: bool) -> None:
         pressed = bool(pressed)

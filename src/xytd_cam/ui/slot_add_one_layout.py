@@ -8,9 +8,9 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
 )
-from .base_dialog import InlineConfirmBar, LayerSelectCard, StatusBanner, make_help_badge, repolish
+from .base_dialog import LayerSelectCard, StatusBanner, make_help_badge, repolish
 from .contracts import SlotLayerInfo, SlotTool
-from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
+from .drill_widgets import DrillConfirmMixin, DrillLayerCheckBox, DrillLayerRow
 from .tokens import COLORS, FONTS, LIGHT_COLORS, SPACING
 from .window_utils import install_smooth_scroll
 
@@ -88,7 +88,7 @@ class _SlotLayerRow(DrillLayerRow):
         self.refresh_visuals()
 
 
-class _SlotAddOneLayout:
+class _SlotAddOneLayout(DrillConfirmMixin):
     def _build_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACING.md, SPACING.md, SPACING.md, SPACING.md)
@@ -122,14 +122,6 @@ class _SlotAddOneLayout:
                 on_cancel=self._on_cancel,
             )
         )
-
-    def _build_confirm_bar(self) -> InlineConfirmBar:
-        bar = self.confirm_bar = InlineConfirmBar(self)
-        bar.cancelled.connect(self._cancel_confirm)
-        self.confirm_badge = bar.badge
-        self.confirm_label = bar.label
-        self.btn_cancel_confirm = bar.btn_cancel
-        return bar
 
     def _build_left_card(self) -> QFrame:
         card = self._layer_card = LayerSelectCard(

@@ -7,21 +7,9 @@ from typing import Callable, List, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient, info_lines
 from xytd_cam.modules.copper_common import (
-    MOVE_OTHER,
-    REF_FEAT_COVER_LINE_ARC,
-    clean_suffix,
-    cleanup_command,
-    ensure_layers_absent,
-    get_select_count,
-    normalize_layers,
-    present_layers,
-    require_copper_targets,
-    require_empty_steps,
-    require_selection_count,
-    stop_on_cleanup,
-    validate_command_tokens,
-    verify_active_context,
-    verify_write_scope,
+    MOVE_OTHER, REF_FEAT_COVER_LINE_ARC, clean_suffix, cleanup_command, ensure_layers_absent,
+    get_select_count, normalize_layers, present_layers, require_copper_targets, require_empty_steps,
+    require_selection_count, stop_on_cleanup, verify_active_context, verify_write_scope,
 )
 from xytd_cam.modules.copper_dfm import format_dfm_params, linear_output_names, require_fresh_matrix, run_profile_checklist
 from xytd_cam.modules.copper_rules import separation_suffix

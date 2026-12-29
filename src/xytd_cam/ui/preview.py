@@ -2,109 +2,17 @@
 
 from __future__ import annotations
 
-import os
 import sys
-import time
-from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Tuple
 
 from xytd_cam.core.makedwg_layout import smt_output_layers
-from xytd_cam.modules.add_mark_smt_plan import compute_mark_smt_corners
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
-from xytd_cam.modules.drill_clearance import compensated_size as compensate_drill_um
-from xytd_cam.modules.endhole_plan import calculate_placements as compute_endhole_placements
-from xytd_cam.modules.export_format import build_dxf_output_suffix, build_gerber_output_suffix, is_scale_active
-from xytd_cam.modules.gold_area_format import format_area_pair
-from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
-from xytd_cam.modules.slot_add_one_plan import plan_increment
 
 from .contracts import (
-    AddMarkSmtContext,
-    AddMarkSmtRequest,
-    AddMarkSmtResult,
-    AlignFrameContext,
-    AlignFrameLine,
-    AlignFrameRequest,
-    AlignFrameResult,
-    COPPER_TOOLS,
-    CharEditContext,
-    CharEditRequest,
-    CharEditResult,
-    CopperContext,
-    CopperRequest,
-    CopperResult,
-    DeleteDupHoleContext,
-    DeleteDupHoleRequest,
-    DeleteDupHoleResult,
-    DrillAnalysisContext,
-    DrillAnalysisRequest,
-    DrillAnalysisResult,
-    DrillResizeContext,
-    DrillResizeLayerInfo,
-    DrillResizeRequest,
-    DrillResizeResult,
-    DrillSpacingFinding,
-    DockToolItem, GEOMETRY_TOOLS, OPERATION_TOOLS, OriginContext, OriginResult,
-    EndholeContext,
-    EndholeRequest,
-    EndholeResult,
-    FENGBIAN_TITLES,
-    FengbianContext,
-    FengbianLayerStatus,
-    FengbianRequest,
-    FengbianResult,
-    GenesisConnectionStatus,
-    GoldAreaContext,
-    GoldAreaRequest,
-    GoldAreaResult,
-    InstallRequest,
-    InstallResult,
-    InstallerContext,
-    LayerMeta,
-    LineCheckContext,
-    LineCheckLocateRequest,
-    LineCheckLocateResult,
-    LineCheckPlace,
-    LineCheckRequest,
-    LineCheckResult,
-    LineFinding,
-    line_check_level,
-    MakeDwgContext,
-    MakeDwgExportRequest,
-    MakeDwgExportResult,
-    MakeDwgLayoutPreview,
-    MakeDwgRequest,
-    MakeDwgResult,
-    MarkSmtLayerTarget,
-    NetlistCompareReport,
-    NetlistMismatchGroup,
-    OutputDrlContext,
-    OutputDrlRequest,
-    OutputDrlResult,
-    OutputDxfContext,
-    OutputDxfRequest,
-    OutputDxfResult,
-    OutputGerberContext,
-    OutputGerberRequest,
-    OutputGerberResult,
-    OutputTgzContext,
-    OutputTgzRequest,
-    OutputTgzResult,
-    RecorderContext,
-    RecorderExportRequest,
-    RecorderExportResult,
-    RecorderNote,
-    RecorderSnapshot,
-    SlotAddOneContext,
-    SlotAddOneRequest,
-    SlotAddOneResult,
-    SlotLayerInfo,
-    SlotTool,
-    StretchEdgeContext,
-    StretchEdgeRequest,
-    StretchEdgeResult,
+    COPPER_TOOLS, DockToolItem, GEOMETRY_TOOLS, OPERATION_TOOLS, FENGBIAN_TITLES,
+    GenesisConnectionStatus, LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult,
+    MakeDwgLayoutPreview, MakeDwgRequest, MakeDwgResult,
 )
-from .tokens import APP_VERSION
 
 from .preview_exports import (
     _PreviewEndholeService, _PreviewFengbianService, _PreviewOutputDrlService, _PreviewOutputDxfService,
@@ -118,9 +26,7 @@ from .preview_checks import (
     _PreviewDeleteDupHoleService, _PreviewInstallerService, _PreviewLineCheckService,
     _PreviewOriginService, _PreviewRecorderService, _PreviewSlotAddOneService,
 )
-from .preview_drills import (
-    _PREVIEW_RESIZE_TABLES, _PreviewDrillAnalysisService, _PreviewDrillResizeService,
-)
+from .preview_drills import _PreviewDrillAnalysisService, _PreviewDrillResizeService
 from .preview_edits import _PreviewCharEditService, _PreviewCopperScriptService
 
 

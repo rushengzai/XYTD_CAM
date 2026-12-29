@@ -6,28 +6,13 @@ import html
 import os
 import re
 import sys
-import time
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Optional
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QApplication,
-    QDialog,
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPlainTextEdit,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import QTimer
+from PyQt5.QtWidgets import QApplication, QFileDialog, QWidget
 
-from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog
+from .base_dialog import BaseToolDialog, show_confirm_dialog
 from .compact_tool_body import StandaloneWindowFit
 from .contracts import (
     RecorderContext,
@@ -36,8 +21,8 @@ from .contracts import (
     RecorderNote,
     RecorderSnapshot,
 )
-from .tokens import COLORS, RADII, RECORDER_VERSION, SPACING
-from .window_utils import apply_win10_window_chrome, ensure_qt_app, load_logo_pixmap, render_vector_pixmap
+from .tokens import COLORS, RADII, RECORDER_VERSION
+from .window_utils import ensure_qt_app
 
 from .recorder_layout import _format_duration, _LogDirWarningDialog, _RecorderLayout
 

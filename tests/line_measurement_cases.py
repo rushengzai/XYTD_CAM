@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xytd_cam.modules import line_check as lc
 from xytd_cam.modules.line_check import (
-    build_params, CHECKLIST, parse_category_catalog, result_categories, size_from_snapshot,
+    build_params, CHECKLIST, parse_category_catalog, result_categories,
 )
 from xytd_cam.ui.contracts import LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest
 
@@ -306,12 +306,6 @@ class _LineMeasurementCases:
         self.assertEqual(width, ("conductor_width", "Conductor width", 19469))
         self.assertEqual(result_categories(""), ([], ("", "", 0)))
 
-    def test_size_from_snapshot_reads_space_separated_fields(self):
-        line = "valor_analysis_signal 1 valor_analysis_signal {} gtl 3.1466 199.1445 {} R 200"
-        self.assertEqual(size_from_snapshot(line.format("c2c", "149.89")), ("c2c", "0.150"))
-        self.assertEqual(size_from_snapshot(line.format("c2c", "0.1499")), ("c2c", "0.150"), "已是 mm 不再折算")
-        self.assertEqual(size_from_snapshot("too few fields"), ("", ""))
-
     def test_run_reads_unsaved_features_once_per_layer_and_reports_empty_layer(self):
         self.genesis.layers[1] = LayerMeta("gbl", "board", _SIGNAL, "bottom")
         self.genesis.layer_features = {
@@ -319,15 +313,14 @@ class _LineMeasurementCases:
             "gbl": "",
             "L2": "#L 0 0 1 1 r125 P 0",
         }
-        disk_file = self._features_file("")
-        with patch.object(lc, "layer_features_path", return_value=disk_file) as features_path:
-            result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL", "gbl")))
+        reads = self._disk_feature_reads("")
+        result = self.service.run(LineCheckRequest("JobX", "edit", ("GTL", "gbl")))
         self.assertTrue(result.ok, result.message)
         self.assertEqual((result.min_width, result.min_width_count), ("0.070", 1))
         self.assertEqual(result.width_place.layer, "GTL")
         self.assertEqual((result.empty_layers, result.no_trace_layers), (("gbl",), ()))
         self.assertIn("检查不完整", result.states)
-        features_path.assert_not_called()
+        self.assertEqual(reads, [])
         self.assertEqual(
             self.genesis.commands[:2],
             [("do_info_text", {"args": f"-t layer -e JobX/edit/{layer} -d FEATURES", "units": "inch"})
@@ -493,8 +486,9 @@ class _LineMeasurementCases:
             self.assertEqual((result.min_width, result.width_place.layer), (width, layer))
 
     def test_no_fallback_to_disk_dcode_or_conductor_width(self):
-        with patch.object(lc, "layer_features_path", return_value=self._features_file(_FEATURES_SAMPLE)):
-            result = self.service.run(self.request)
+        reads = self._disk_feature_reads(_FEATURES_SAMPLE)
+        result = self.service.run(self.request)
+        self.assertEqual(reads, [])
         self.assertEqual(result.min_width, "")
         self.assertIn("检查不完整", result.states)
         self.assertNotIn("Conductor width", result.message)

@@ -8,21 +8,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtWidgets import QPushButton, QWidget
 
-from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_PNL, load_step_naming_config, primary_step_name
-from xytd_cam.modules.output_drl_format import (
-    DRILL_SCALE_DECIMALS, build_drill_filename as format_drill_filename, format_drill_scale,
-)
+from xytd_cam.modules.output_drl_format import build_drill_filename as format_drill_filename
 
-from .base_dialog import (
-    BaseToolDialog, LayerSelectCard, LayerSelectRow, SegmentedControl, StatusBanner, ToggleOptionRow,
-    make_layer_type_badge, make_scale_spin, repolish, show_confirm_dialog, show_error_dialog,
-)
+from .base_dialog import BaseToolDialog, repolish, show_confirm_dialog, show_error_dialog
 from .contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
-from .export_widgets import OutputDirCard
 from .layer_controls import _VirtualRowProxy
 from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
-from .output_drl_layout import _DrlLayout, _DrlLayerRow, _FilenamePreview
+from .output_drl_layout import _DrlLayout
 from .output_drl_selection import _DrlSelection, _display_group
 
 

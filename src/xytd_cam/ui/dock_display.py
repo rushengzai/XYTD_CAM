@@ -3,29 +3,19 @@
 from ctypes import wintypes
 
 from PyQt5 import sip
-from PyQt5.QtCore import QObject, QTimer, pyqtSlot
 from PyQt5.QtWidgets import QWidget
 
-from .line_check_placement import place_line_dialog
+from .line_check_placement import DisplayBinding, place_line_dialog
 from .tool_skeleton_dialog import _LINE_TOOLS
 
 _WM_DPICHANGED = 0x02E0
 
 
-class DockDisplay(QObject):
+class DockDisplay(DisplayBinding):
     def __init__(self, dock):
-        super().__init__(dock)
-        self._window = self._screen = self._metrics = None
+        super().__init__(dock, 80)
+        self._metrics = None
         self._dpi_pending = False
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(80)
-        self._timer.timeout.connect(self._sync)
-
-    @pyqtSlot()
-    def schedule(self):
-        # WM_DPICHANGED、工作区和 QScreen 通知可能先后到达，等 Qt 完成原生调整。
-        self._timer.start()
 
     def native_event(self, event_type, message):
         if event_type == b"windows_generic_MSG" and wintypes.MSG.from_address(int(message)).message == _WM_DPICHANGED:
@@ -36,21 +26,7 @@ class DockDisplay(QObject):
         window = self.parent().windowHandle()
         if window is None:
             return None
-        if window is not self._window:
-            if self._window is not None and not sip.isdeleted(self._window):
-                self._window.screenChanged.disconnect(self.schedule)
-            self._window = window
-            window.screenChanged.connect(self.schedule)
-        screen = window.screen()
-        if screen is not self._screen:
-            if self._screen is not None and not sip.isdeleted(self._screen):
-                self._screen.availableGeometryChanged.disconnect(self.schedule)
-                self._screen.logicalDotsPerInchChanged.disconnect(self.schedule)
-            self._screen = screen
-            if screen is not None:
-                screen.availableGeometryChanged.connect(self.schedule)
-                screen.logicalDotsPerInchChanged.connect(self.schedule)
-        return screen
+        return self._bind_window(window)
 
     @staticmethod
     def _snapshot(screen):

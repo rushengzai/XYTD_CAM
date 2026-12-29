@@ -13,7 +13,6 @@ from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_st
 from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
 from xytd_cam.core.drl_machine import MACHINE
 from xytd_cam.core.drl_machine_cycle import check_optimization, machine_cycle, pin_measured_receipts
-from xytd_cam.core.drl_parser import parse_drl
 from xytd_cam.core.drl_preflight import (
     PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths, read_drill_font,
 )
@@ -24,21 +23,18 @@ from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tool
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )
-from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient, Info
-from xytd_cam.core.step_naming import (
-    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, ROLE_SET, STEP_ROLES, is_step_role, load_step_naming_config,
-    primary_step_name, resolve_step_by_role,
-)
+from xytd_cam.core.genesis_client import ENCODING, ExportService, GenesisClient
+from xytd_cam.core.step_naming import ROLE_PNL, is_step_role, load_step_naming_config
 from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService, drill_layers, require_drill_page
-from xytd_cam.modules.export_format import build_dxf_scale_suffix, is_scale_active
-from xytd_cam.modules.output_drl_format import DRILL_SCALE_DECIMALS, build_drill_filename, format_drill_scale
+from xytd_cam.modules.export_format import is_scale_active
+from xytd_cam.modules.output_drl_format import build_drill_filename, format_drill_scale
 from xytd_cam.ui.contracts import (
     DeleteDupHoleRequest, LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult,
 )
 from xytd_cam.modules.output_drl_checks import (
-    _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers, _step_column, _read_registration,
-    _drill_matrix, _preflight_layers, _record_failure, _reject_layer, _resolve_drill_steps, _retain_unverified,
-    _source_step, _sr_children,
+    _check_export_slot, _check_manifest, _DrillEvidence, _validate_drl, _check_layers,
+    _read_registration, _drill_matrix, _preflight_layers, _record_failure, _reject_layer,
+    _resolve_drill_steps, _retain_unverified, _sr_children,
 )
 from xytd_cam.modules.output_drl_result import DrillCleanupStats, same_name_warning, success_message
 from xytd_cam.modules.output_drl_selection import empty_drill_layers, verify_board_selection
@@ -49,8 +45,6 @@ from xytd_cam.modules.output_drl_temp import (
 
 logger = logging.getLogger(__name__)
 _DEFAULT_MACHINE = "lt_excellon"
-# 兼容旧调用方的默认角色名，实际清孔对象由工单关系决定。
-DEDUP_STEPS = ("edit", "pnl")
 
 
 def default_job_drill_dir(job: str, export_root: Optional[str] = None) -> str:

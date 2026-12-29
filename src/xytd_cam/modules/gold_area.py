@@ -8,7 +8,7 @@ from math import isfinite
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import StepService
-from xytd_cam.core.step_naming import ROLE_PNL, resolve_step_by_role
+from xytd_cam.modules.step_context import load_step_context
 from xytd_cam.ui.contracts import (
     GoldAreaContext, GoldAreaRequest, GoldAreaResult, LayerMeta,
 )
@@ -155,31 +155,17 @@ def _step_name_map(steps: Sequence[str]) -> Dict[str, str]:
 
 class GoldAreaService(StepService):
     def load_context(self, step: Optional[str] = None) -> GoldAreaContext:
-        job = step_hint = ""
-        try:
-            job, active_step = self._client.resolve_context(
-                self._job, self._step, error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。"
-            )
-            requested = (step or "").strip()
-            target, steps = self._client.resolve_step_context(
-                job, active_step, preferred=requested or PREFERRED_STEP, strict=True,
-            )
-            resolved_pnl = resolve_step_by_role(steps, ROLE_PNL)
-            pnl_available = bool(resolved_pnl)
-            if not requested:
-                target = resolved_pnl or target
-            if requested and target.casefold() != requested.casefold():
-                return GoldAreaContext(job, requested, steps, (), pnl_available,
-                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
-            step_hint = target
+        def read(job, target, steps, pnl_available):
             layers = self._client.list_layers(job)
             active_sides, missing = _resolve_side_pairs(job, _layer_name_map(layers))
             return GoldAreaContext(
                 job, target, steps, layers, pnl_available, missing_layers=missing, active_sides=active_sides,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.exception("读取沉镀金面积计算上下文失败")
-            return GoldAreaContext(job, step_hint, error_message=str(exc))
+
+        return load_step_context(
+            self, step, GoldAreaContext, read, logger, "沉镀金面积计算",
+            preferred_pnl=PREFERRED_STEP,
+        )
 
     def compute(self, request: GoldAreaRequest) -> GoldAreaResult:
         job, step = (request.job or "").strip(), (request.step or "").strip()

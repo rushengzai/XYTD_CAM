@@ -23,8 +23,8 @@ from xytd_cam.ui.liquid_theme import (
     LiquidRevealConfig,
     LiquidThemeController,
     get_theme_manager,
-    load_persisted_theme,
-    save_persisted_theme,
+    load_persisted_theme_spec,
+    save_persisted_theme_spec,
 )
 from xytd_cam.ui.makedwg_window import MakeDwgWindow
 from xytd_cam.ui.output_drl_window import OutputDrlWindow
@@ -52,6 +52,7 @@ from xytd_cam.ui.tokens import (
     LIGHT_COLORS,
     THEME_DARK,
     THEME_LIGHT,
+    ThemeSpec,
     build_app_stylesheet,
     get_active_theme,
 )
@@ -137,8 +138,8 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
             '{"dock_side": "left", "recent_tools": ["makedwg"]}',
             encoding="utf-8",
         )
-        save_persisted_theme(THEME_DARK)
-        self.assertEqual(load_persisted_theme(), THEME_DARK)
+        save_persisted_theme_spec(ThemeSpec(mode=THEME_DARK))
+        self.assertEqual(load_persisted_theme_spec().mode, THEME_DARK)
         saved_text = self._prefs_path.read_text(encoding="utf-8")
         self.assertIn('"dock_side": "left"', saved_text)
         self.assertIn('"makedwg"', saved_text)
@@ -233,7 +234,7 @@ class LiquidThemeControllerAndIntegrationTests(unittest.TestCase):
         self.assertEqual(get_active_theme(), THEME_DARK)
         self.assertEqual(w.search_input.text(), "gbr")
         self.assertTrue(w._liquid_controller.is_animating)
-        self.assertEqual(load_persisted_theme(), THEME_DARK)
+        self.assertEqual(load_persisted_theme_spec().mode, THEME_DARK)
         # 防回归：确认双层快照包含真实子控件像素（非纯色空画布）
         ov = w._liquid_controller._overlay
         self.assertIsNotNone(ov)

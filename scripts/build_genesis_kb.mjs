@@ -4,9 +4,13 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { parseErf, parseHelpHtml } from "./genesis_kb_parsers.mjs";
 
-const DEFAULT_SRC = "c:\\Users\\Administrator\\Desktop\\脚本\\脚本";
 const WORKSPACE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC_ROOT = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_SRC;
+const SRC_ROOT = process.argv[2] ? path.resolve(process.argv[2]) : "";
+const SOURCE_ROOT_LABEL = "<external-genesis-scripts>";
+if (!SRC_ROOT || !fs.existsSync(SRC_ROOT)) {
+  console.error("Usage: node scripts/build_genesis_kb.mjs <genesis-scripts-source-dir>");
+  process.exit(1);
+}
 const OUT_DIR = path.join(WORKSPACE, "genesis_kb");
 
 function walkFiles(dir, out = []) {
@@ -295,7 +299,7 @@ assert.ok(Object.keys(comKb.commands).length >= 20, `Expected >=20 COM commands,
 const sortedActions = Object.fromEntries(Object.keys(actions).sort().map((k) => [k, actions[k]]));
 const sortedCom = {
   generated_at: new Date().toISOString(),
-  source_root: SRC_ROOT,
+  source_root: SOURCE_ROOT_LABEL,
   scanned_scripts: comKb.scannedScripts,
   commands: Object.fromEntries(Object.keys(comKb.commands).sort().map((k) => [k, comKb.commands[k]])),
   do_info: Object.fromEntries(Object.keys(comKb.doInfo).sort().map((k) => [k, comKb.doInfo[k]])),
@@ -303,7 +307,7 @@ const sortedCom = {
 
 fs.writeFileSync(
   path.join(OUT_DIR, "actions.json"),
-  JSON.stringify({ generated_at: new Date().toISOString(), source_root: SRC_ROOT, stats: actStats, actions: sortedActions }, null, 2),
+  JSON.stringify({ generated_at: new Date().toISOString(), source_root: SOURCE_ROOT_LABEL, stats: actStats, actions: sortedActions }, null, 2),
   "utf8"
 );
 fs.writeFileSync(path.join(OUT_DIR, "com_commands.json"), JSON.stringify(sortedCom, null, 2), "utf8");

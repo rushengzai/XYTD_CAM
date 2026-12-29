@@ -90,11 +90,11 @@ class _LineSourceCases:
         self.assertEqual(context.empty_layers, ("GTL", "GBL"))
 
         del self.genesis.layer_features["GBL"]
-        with patch.object(lc, "layer_features_path") as features_path:
-            context = self.service.load_context()
+        reads = self._disk_feature_reads("#P 1 2 r100 P", layer="gbl")
+        context = self.service.load_context()
         self.assertTrue(context.ready, context.error_message)
         self.assertEqual(context.empty_layers, ())
-        features_path.assert_not_called()
+        self.assertEqual(reads, [])
 
     def test_probe_dir_uses_genesis_root_and_honors_override(self):
         share_tmp = self.report_dir / "share" / "tmp"

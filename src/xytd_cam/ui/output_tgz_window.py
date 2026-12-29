@@ -30,12 +30,7 @@ __all__ = [
     "OutputTgzRequest",
     "OutputTgzResult",
     "OutputTgzWindow",
-    "_ToggleOptionRow",
 ]
-
-# 兼容旧引用别名
-_ToggleOptionRow = ToggleOptionRow
-
 
 class OutputTgzWindow(BaseToolDialog):
     """输出 TGZ 对话框：确认输出目录与选项后一键导出完整归档。"""

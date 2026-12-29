@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-from .icon_paint import _cached_vector_icon, _cached_vector_pixmap, _screen_dpr, make_vector_icon, render_vector_pixmap
+from .icon_paint import _cached_vector_icon, _cached_vector_pixmap, make_vector_icon, render_vector_pixmap
 from .tokens import ThemeSpec, get_active_theme, get_theme_colors, normalize_theme
 from .window_effects import _RefreshSpinController, install_refresh_spin
 

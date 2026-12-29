@@ -1,7 +1,6 @@
 """原稿处理中的选盘、线路焊盘转换、矩阵清理与单片复制。"""
 from __future__ import annotations
 
-import logging
 import math
 import re
 from collections import Counter
@@ -13,13 +12,10 @@ from xytd_cam.modules.origin_common import (
     copper_layers, fingerprint, load_origin_context, plus_layers, require_active, validate_origin,
 )
 from xytd_cam.ui.contracts import OriginRequest, OriginResult
-from .origin_pad_analysis import analyze_pads
 from .origin_translation import _profile_matches, _TOL, layer_snapshot as _layer_snapshot
-from .origin_profile_temp import profile_route, read_profile_edges
+from .origin_profile_temp import read_profile_edges
 
-from .origin_pad_batch import (
-    _check_token, _CHECKLIST, _ERRORS, _FEATURE, logger, _PadBatch, _positions, _records,
-)
+from .origin_pad_batch import _check_token, _ERRORS, logger, _PadBatch
 
 
 class _CopyMismatch(RuntimeError):

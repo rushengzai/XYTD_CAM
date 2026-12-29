@@ -1,7 +1,6 @@
 """单体图规则编辑。所有操作先作用于草稿，保存时才更换长期配置。"""
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from PyQt5.QtCore import Qt

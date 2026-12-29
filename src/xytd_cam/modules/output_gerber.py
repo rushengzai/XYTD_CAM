@@ -17,7 +17,7 @@ from xytd_cam.core.export_sorter import (
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.core.step_naming import ROLE_PNL, is_step_role
 from xytd_cam.modules.export_format import (
-    build_dxf_scale_suffix, build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
+    build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
 )
 from xytd_cam.ui.contracts import (
     GerberLayerOption, NetlistCompareReport, NetlistMismatchGroup, OutputGerberContext, OutputGerberRequest,

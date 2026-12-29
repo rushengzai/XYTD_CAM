@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.drawing_fake import FakeGenesis
 from tests.frame_fixture import _pairs, _section, _table, genesis_dxf
@@ -113,7 +115,7 @@ class MakeDwgDimStyleTests(unittest.TestCase):
         original = genesis_dxf(layers=layers)
         cam.export_data = {"edit-smt-silk.dxf": original}
         service = MakeDwgService(cam, "JobX", "edit", 42, frame_variant="smt")
-        with temp_dir() as scratch:
+        with temp_dir() as scratch, patch.dict(os.environ, TEMP=scratch):
             unframed = service.export_dwg(MakeDwgExportRequest(
                 "JobX", "edit", layers[0], scratch, auto_sort=False, add_frame=False,
                 frame_variant="smt", output_layers=layers,

@@ -8,14 +8,14 @@ from typing import NamedTuple, Optional, Tuple
 
 from xytd_cam.core.step_naming import PRESET_ORIG_EDIT, ROLE_SET, is_step_role
 from .contract_records import (
-    _record, _JOB_STEP, _STEPS, _LAYERS, _MESSAGE, _SORTED, LayerMeta, MakeDwgContext,
-    MakeDwgFrameConfig, SmtBom, MakeDwgStandard, MakeDwgMaterial, MakeDwgRules, MakeDwgOverride,
-    MakeDwgUnit, MakeDwgLabel, MakeDwgRequest, MakeDwgResult, MakeDwgPreviewCell,
-    MakeDwgLayoutPreview, MakeDwgExportRequest, MakeDwgExportResult, DockToolItem,
-    GenesisConnectionStatus, DockLaunchResult, DEFAULT_SUFFIX, DEFAULT_GRID_WIDTH,
-    DEFAULT_GRID_SPACING, DEFAULT_HOLE_THRESHOLD, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE,
-    DEFAULT_GAP_SIZE, DEFAULT_CHAMFER_RADIUS, DEFAULT_SMOOTH_MODE, CopperContext, CopperRequest,
-    CopperResult, COPPER_TOOLS, FENGBIAN_TITLES, FengbianLayerStatus, FengbianContext, FengbianRequest,
+    _record, _JOB_STEP, _STEPS, _LAYERS, _MESSAGE, LayerMeta, MakeDwgContext, MakeDwgFrameConfig,
+    SmtBom, MakeDwgStandard, MakeDwgMaterial, MakeDwgRules, MakeDwgOverride, MakeDwgUnit,
+    MakeDwgLabel, MakeDwgRequest, MakeDwgResult, MakeDwgPreviewCell, MakeDwgLayoutPreview,
+    MakeDwgExportRequest, MakeDwgExportResult, DockToolItem, GenesisConnectionStatus,
+    DockLaunchResult, DEFAULT_SUFFIX, DEFAULT_GRID_WIDTH, DEFAULT_GRID_SPACING,
+    DEFAULT_HOLE_THRESHOLD, DEFAULT_TEARDROP_COPPER, DEFAULT_TEARDROP_HOLE, DEFAULT_GAP_SIZE,
+    DEFAULT_CHAMFER_RADIUS, DEFAULT_SMOOTH_MODE, CopperContext, CopperRequest, CopperResult,
+    COPPER_TOOLS, FENGBIAN_TITLES, FengbianLayerStatus, FengbianContext, FengbianRequest,
     FengbianResult, OutputTgzContext, OutputTgzRequest, OutputTgzResult, DxfLayerOption,
     OutputDxfContext, OutputDxfRequest, OutputDxfResult, GerberLayerOption, NetlistMismatchGroup,
     NetlistCompareReport, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
@@ -60,20 +60,6 @@ DeleteDupHoleRequest = _record("DeleteDupHoleRequest", *_JOB_STEP, ("layers", "T
 DeleteDupHoleResult = _record("DeleteDupHoleResult",
     ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()), ("raw_text", str, ""),
     ("cleanup_notes", "Tuple[str, ...]", ()), _MESSAGE,
-)
-
-DrillBigSmallContext = _record("DrillBigSmallContext",
-    ("job", str), ("step", str), _STEPS, ("layers", "Tuple[str, ...]", ()), ("error_message", str, ""),
-    ready=property(lambda self: bool(self.job and self.step and self.layers and not self.error_message)),
-)
-DrillBigSmallRequest = _record("DrillBigSmallRequest", *_JOB_STEP, ("layers", "Tuple[str, ...]", ()))
-DrillBigSmallResult = _record("DrillBigSmallResult",
-    ("ok", bool), ("step", str, ""), ("layers", "Tuple[str, ...]", ()),
-    ("max_um", int, 0), ("min_um", int, 0),
-    ("max_layer", str, ""), ("max_tool", int, 0),
-    ("min_layer", str, ""), ("min_tool", int, 0),
-    ("tool_count", int, 0), ("details", "Tuple[str, ...]", ()),
-    ("failed_layers", "Tuple[str, ...]", ()), _MESSAGE,
 )
 
 DrillResizeLayerInfo = _record("DrillResizeLayerInfo",

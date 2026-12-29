@@ -100,7 +100,7 @@
    - 所有子功能弹窗与独立工具统一调用 [window_presentation.py](src/xytd_cam/ui/window_presentation.py) 的 `bring_to_front(widget)` 执行前台唤醒；Windows 10/11 沉浸深/浅标题栏与原生圆角（`apply_win10_window_chrome`）在 `BaseToolDialog.showEvent` / `_on_theme_changed`、通用错误/确认弹窗及 `apply_app_theme_stylesheet` 中自动同步；
    - **工作台主窗口（`XYTD_Dock`）与悬浮球均默认始终置顶**；工作台顶栏与所有业务模块弹窗（`BaseToolDialog`）、需求采集器（`RecorderWindow`）均不放置冗余的「置顶」图钉按钮。
 2. **自绘轻量交互组件与矢量图标**　参见[通用对话框](src/xytd_cam/ui/base_dialog.py)、[图标绘制](src/xytd_cam/ui/icon_paint.py)、[虚拟化选层](src/xytd_cam/ui/layer_virtual_list.py)和[窗口动效](src/xytd_cam/ui/window_effects.py)。
-   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
+   - **单色矢量图标工厂**：零 `QtSvg` 依赖 `QPainter` 抗锯齿绘制（`1.5px` 统一描边），覆盖工作台操作键（换肤调色盘、深浅切换、收起为悬浮球、关闭）、分组箭头、下拉框及数值微调框箭头；图标磁盘缓存优先落在 `XYTD_ICON_CACHE_DIR` / `%LOCALAPPDATA%/XYTD_CAM/icon_cache`（见 [vector_icons.py](src/xytd_cam/ui/vector_icons.py)），不污染源码根；刷新按钮挂载 `install_refresh_spin` 点击顺滑 360° 旋转反馈；
    - `LayerSelectCard` / `LayerSelectRow` 与 `DrillLayerCheckBox`：`LayerSelectCard` 默认通过 [layer_virtual_list.py](src/xytd_cam/ui/layer_virtual_list.py)（`QListView` + `QAbstractListModel` + `QStyledItemDelegate`）承接大层表零卡顿虚拟化渲染与搜索过滤；传统行组件共享 `paint_animated_checkbox` 统一勾选手感，悬停稳不抖动，行底色、左侧竖条与复选框底色/底厚随进度同步 `lerp_color` 过渡，点击带按下 `0.96` 微缩、峰值 `1.06` 阻尼轻弹与 `QPainterPath` 一笔画渐绘对勾；
    - `AnimatedSwitch`：抗锯齿 `QPainter` 滑块开关（`OutBack` 轻过冲 + 按住平滑横向拉伸 + 打断按剩余路程缩时），嵌入无框 `ToggleOptionRow`（悬停/选中底色平滑过渡，支持 Tab/Space 键盘切换、焦点框与禁用灰态）；
    - `SegmentedControl` 用于 2–4 项互斥切换。文字位置和字号固定，字重统一为 `600`，选中项使用 `brand_fg`。浮起的键帽滑块按跨越距离自适应时长（单格约 `150ms`、跨多格封顶 `195ms`、折返按剩余距离缩时）减速滑行，文字高亮随滑块同步过渡，到位不回弹，首次渲染无入场动画。
@@ -116,7 +116,7 @@
        - **交互与传递**：点击目标条异步读取当前已打开的 `JOB / STEP` 清单并弹出基于 `BaseToolDialog` 的紧凑目标选择窗（支持一键「恢复自动跟随」或选择指定 `JOB / STEP` 并「锁定目标」）；锁定态仅限当前工作台会话生效（不持久化跨天误锁），期间启动支持锁定的工具严格使用锁定目标且不弹歧义选单，强依赖当前实时编辑页的选区工具（`select_pad` / `delete_plus_layers`）保持原有活动页防误操作核验；
      - 点击未打开工具时仅在耗时超过 `180ms` 的慢加载或启动报错时，按目标功能窗自身默认尺寸与单/双栏结构按需弹出轻量化骨架屏（[tool_skeleton_dialog.py](src/xytd_cam/ui/tool_skeleton_dialog.py)），快加载直接直开真实窗体；
    - **52px 半透明圆形悬浮球（`_FloatingBallWidget`）**：点击顶栏「收起为悬浮球」后缩为 `52×52` 抗锯齿圆形浮窗（居中品牌 Logo + 主题色外环 + 右下角 Genesis 在线状态圆点），常态 `75%` 透明不遮图、悬停/拖拽平滑变为 `100%` 实心；支持任意拖动停放、左键单击就近展开（自动防出屏）与右键「展开/退出」菜单；
-   - 分组卡片（`dockGroup`）采用 `1px solid card_border` 极微外框、内部功能项无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；
+   - 分组卡片（`dockGroup`）采用 `1px solid card_border` 极微外框、内部功能项无硬外框套娃，分组折叠采用**纯真控件双层原生裁剪抽屉（`_CollapsibleSection`）+ 同步旋转箭头（`_ChevronIcon`）**，恒定预留透明滚动槽宽防止横向跳动、支持连点打断、折叠记忆与系统减动效；侧栏功能项统一由自绘拍平控件 `_ToolCardButton` 渲染（使用显式 `QFont.DemiBold` 避免合成假粗体、放宽行高与项间距），列表滚动区启用不透明滚动加速并收敛全局事件过滤，保障低配机长列表滚动帧率；
    - **Liquid Theme Reveal（液体主题揭示）**：默认节奏收紧至 `820ms`，采用全顺时针 `Qt.WindingFill` 合并路径稳跑高帧率，并同步联动所有已打开窗口的 Windows 10/11 深/浅沉浸标题栏；
    - 功能项悬停**稳不抖动**（仅柔底浮起 + 左侧松绿竖条 `14px → 20px` 平滑伸展），工具启动加载态展示 `12px` 抗锯齿松绿旋转 Spinner，底部 Genesis 状态点仅在离线→在线瞬间触发单次扩散微脉冲（随后静止）。
 4. **快捷键约定**：

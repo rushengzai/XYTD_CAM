@@ -213,13 +213,6 @@ class SlotAddOneWindow(_SlotAddOneLayout, BaseToolDialog):
         )
         self._refresh_summary()
 
-    def _cancel_confirm(self) -> None:
-        if not self._confirming:
-            return
-        self._confirming = False
-        self.confirm_bar.clear_prompt()
-        self._refresh_summary()
-
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.set_busy_controls(
             busy, self._layer_card, self.step_combo, self.btn_cancel, self.btn_refresh, self.btn_only_slot,

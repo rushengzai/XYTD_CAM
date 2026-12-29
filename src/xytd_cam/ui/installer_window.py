@@ -7,40 +7,23 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QProgressBar,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import QThread, pyqtSignal
+from PyQt5.QtWidgets import QFileDialog, QWidget
 
 from xytd_cam.core.access_code import is_verified_upgrade
-from xytd_cam.core.step_naming import (
-    PRESET_LABELS,
-    PRESET_NET_PCS,
-    PRESET_ORIG_EDIT,
-    normalize_preset_name,
-)
+from xytd_cam.core.step_naming import PRESET_NET_PCS, PRESET_ORIG_EDIT, normalize_preset_name
 
-from .base_dialog import BaseToolDialog, SegmentedControl, StatusBanner
+from .base_dialog import BaseToolDialog
 from .compact_tool_body import StandaloneWindowFit
 from .contracts import (
     InstallRequest,
     InstallResult,
     InstallerContext,
 )
-from .tokens import COLORS, RADII, SPACING
-from .window_utils import ensure_qt_app, load_logo_pixmap
+from .tokens import COLORS, RADII
+from .window_utils import ensure_qt_app
 
-from .installer_layout import _InstallerLayout, _SegmentPresetProxy
+from .installer_layout import _InstallerLayout
 
 
 __all__ = [

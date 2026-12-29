@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from xytd_cam.modules.fengbian import _PanelWork
-from xytd_cam.modules.fengbian_text import _dynamic_text_specs, _text_rows, _text_spec
+from xytd_cam.modules.fengbian_text import _dynamic_text_rows, _text_rows, _text_spec
 
 if __package__:
     from .test_fengbian_modes import PanelCase
@@ -23,7 +23,8 @@ class TextParsingTests(unittest.TestCase):
                 for tail in (" 1;.nomenclature", ";.nomenclature", " 1", ""):
                     row = f"{prefix} -1.25 2 simple P {orientation} 1.6 1.8 0.65617 '$$layer (-)'{tail}"
                     with self.subTest(row=row):
-                        spec, = _dynamic_text_specs("### Layer - fb features data ###\n" + row)
+                        dynamic, = _dynamic_text_rows("### Layer - fb features data ###\n" + row)
+                        spec = _text_spec(dynamic)
                         self.assertEqual(spec["text"], "$$layer (-)")
                         self.assertEqual((spec["x"], spec["y"]), ("-1.25", "2"))
                         self.assertEqual((spec["x_size"], spec["y_size"], spec["line_width"]),
@@ -33,7 +34,7 @@ class TextParsingTests(unittest.TestCase):
 
     def test_marker_in_attribute_is_not_dynamic(self):
         row = label(1, "STATIC") + ",.comment=$$job"
-        self.assertFalse(_dynamic_text_specs(row))
+        self.assertFalse(_dynamic_text_rows(row))
         self.assertEqual(_text_spec(row)["text"], "STATIC")
 
     def test_orient_quarter_turns_and_mirrors(self):

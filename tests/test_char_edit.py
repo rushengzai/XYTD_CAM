@@ -12,12 +12,11 @@ from xytd_cam.modules import char_edit
 from xytd_cam.modules.char_edit import (
     CharEditService,
     _char_boxes_from_features,
-    bounds_of,
     dot_symbol,
-    parse_feature_points,
     scale_for_char,
     validate_params,
 )
+from xytd_cam.modules.char_features import _parse_feature_geoms
 from xytd_cam.ui.contracts import CharEditRequest
 
 if __package__:
@@ -108,7 +107,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
             "#SE",
             "garbage line 99.0 88.0",
         ])
-        pts = parse_feature_points(text)
+        pts = tuple(point for geom in _parse_feature_geoms(text) for point in geom.points)
         # 绝不能把 #12/#25/#33/#44 中的行号或 r120 中的 120 当坐标
         self.assertNotIn((12.0, 1.0), pts)
         self.assertNotIn((25.0, 5.0), pts)
@@ -126,7 +125,7 @@ class CharEditPureFunctionTests(unittest.TestCase):
         arc_boxes = _char_boxes_from_features("#44 #A -1.0 0.0 1.0 0.0 0.0 0.0 r120 P 0 Y", direction="X")
         self.assertEqual(len(arc_boxes), 1)
         self.assertAlmostEqual(arc_boxes[0].height, 1.0, places=5)
-        self.assertIsNone(bounds_of(()))
+        self.assertEqual(_parse_feature_geoms(""), ())
 
     def test_cluster_dense_pcb_silkscreen_x_and_y(self):
         """回归缺陷 3：0.8mm 高、0.2mm 字距的密排字符在 X/Y 方向均精确分离并有序。"""

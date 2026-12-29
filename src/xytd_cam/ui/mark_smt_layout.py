@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor, QPainter
+from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )

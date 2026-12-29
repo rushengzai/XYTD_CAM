@@ -14,8 +14,8 @@ from shapely.ops import nearest_points
 from shapely.prepared import prep
 
 from .spacing_edges import (
-    _CATEGORIES, _chains, _dot, _Edge, _edges, _EPS, _Index, _length, _LIMIT, _MAX_CANDIDATES, _networks,
-    _island_labels, _outer_leads, _owner, _owners, _parts, _ring_ccw, _single_owner, SlotVia, _sub, _touches_wall,
+    _CATEGORIES, _dot, _Edge, _edges, _EPS, _Index, _length, _LIMIT, _MAX_CANDIDATES, _networks,
+    _island_labels, _ring_ccw, _single_owner, SlotVia, _sub,
 )
 
 

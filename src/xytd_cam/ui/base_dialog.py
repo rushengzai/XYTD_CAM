@@ -15,20 +15,18 @@ from PyQt5.QtWidgets import (
 from xytd_cam.core.logging_utils import resolve_log_dir
 from .diagnostic_actions import dialog_report, export_feedback, setup_notice
 from .export_widgets import open_in_explorer
-from .liquid_theme import get_theme_manager, is_reduced_motion_enabled
-from .tokens import APP_VERSION, BRAND_NAME, COLORS, FONTS, RADII, SPACING
+from .liquid_theme import get_theme_manager
+from .tokens import APP_VERSION, BRAND_NAME, COLORS, SPACING
 from .icon_paint import make_vector_icon, render_vector_pixmap
 from .window_effects import install_smooth_scroll, repolish
-from .window_presentation import apply_win10_window_chrome, bring_to_front, load_logo_pixmap
+from .window_presentation import apply_win10_window_chrome, bring_to_front
 from .choice_controls import AnimatedSwitch, SegmentedControl, ToggleOptionRow
 from .dialog_layout import _DialogLayout, _HeaderCard, _ElidedStatusLabel
 from .dialog_prompts import ConfirmDialog, InlineConfirmBar, StatusBanner, _style_prompt_header, show_confirm_dialog
 from .dialog_tasks import _AsyncTaskBridge, _DialogTasks, tool_progress, progress_key
 from .layer_controls import (
-    LAYER_NAME_BADGES, LAYER_TYPE_BADGES, _EMI_LAYER_NAMES, _SOLDER_MASK_LAYER_NAMES,
-    _BOTTOM_LAYER_NAMES, is_solder_mask_layer, is_bottom_layer, make_checkbox_badge, _HelpBadge,
-    make_help_badge, style_checkbox_badge, make_layer_type_badge, make_scale_spin, LayerSelectCard,
-    LayerSelectRow,
+    LAYER_NAME_BADGES, is_solder_mask_layer, is_bottom_layer, make_help_badge, make_layer_type_badge,
+    make_scale_spin, LayerSelectCard, LayerSelectRow,
 )
 
 

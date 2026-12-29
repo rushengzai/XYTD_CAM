@@ -8,28 +8,18 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtWidgets import QApplication, QPushButton, QWidget
 
-from xytd_cam.core.step_naming import (
-    ROLE_EDIT, ROLE_ORIG, ROLE_PNL, STEP_ROLES, is_step_role, load_step_naming_config,
-    primary_step_name, resolve_step_by_role,
-)
+from xytd_cam.core.step_naming import ROLE_EDIT, ROLE_ORIG, ROLE_PNL, is_step_role
 from xytd_cam.modules.export_format import (
     build_gerber_output_suffix, format_netlist_mismatch_lines, is_scale_active,
 )
 
-from .base_dialog import (
-    BaseToolDialog, LayerSelectCard, LayerSelectRow, StatusBanner, ToggleOptionRow,
-    is_solder_mask_layer, make_layer_type_badge, make_scale_spin, repolish,
-)
+from .base_dialog import BaseToolDialog, is_solder_mask_layer
 from .contracts import (
     GerberLayerOption, LayerMeta, OutputGerberContext, OutputGerberRequest, OutputGerberResult,
 )
-from .export_widgets import OutputDirCard
-from .tokens import COLORS, FONTS, SPACING, module_version
+from .tokens import module_version
 from .window_utils import ensure_qt_app, shake_widget
-from .output_gerber_layout import (
-    _GerberLayout, _GerberLayerRow, _match_step_name, COMMON_SCALE_LABEL, COMMON_SCALE_X,
-    COMMON_SCALE_Y,
-)
+from .output_gerber_layout import _GerberLayout, _GerberLayerRow, COMMON_SCALE_X, COMMON_SCALE_Y
 
 
 __all__ = [

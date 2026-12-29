@@ -5,13 +5,12 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 from xytd_cam.ui.contracts import CharEditRequest
 
 
 VALID_DIRECTIONS = ("AUTO", "X", "Y")
 # 保留原有导入名，统一沿用请求契约的默认值。
-DEFAULT_HEIGHT = CharEditRequest.height
 DEFAULT_DOT_DIAMETER = CharEditRequest.dot_diameter
 DEFAULT_SPACING = CharEditRequest.spacing
 
@@ -291,14 +290,6 @@ def _parse_feature_geoms(text: str) -> Tuple[_FeatureGeom, ...]:
     return tuple(geoms)
 
 
-def parse_feature_points(text: str) -> Tuple[Tuple[float, float], ...]:
-    """从 Genesis ``info -d FEATURES`` 抽取所有图元的几何坐标点（自动剥离行号）。"""
-    points: List[Tuple[float, float]] = []
-    for geom in _parse_feature_geoms(text):
-        points.extend(geom.points)
-    return tuple(points)
-
-
 @dataclass(frozen=True)
 class _TextMeta:
     x: float
@@ -367,11 +358,3 @@ def rotate_coords_cw(
     if len(coords) % 2:
         out.append(coords[-1])
     return tuple(out)
-
-
-def bounds_of(points: Iterable[Tuple[float, float]]) -> Optional[Tuple[float, float, float, float]]:
-    """返回 (xmin, xmax, ymin, ymax)；无点时返回 None。"""
-    pts = tuple(points)
-    if not pts:
-        return None
-    return _bbox_from_points(pts)

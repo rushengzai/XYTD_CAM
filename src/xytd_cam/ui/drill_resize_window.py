@@ -14,19 +14,15 @@ from xytd_cam.modules.drill_clearance import (
 )
 from xytd_cam.modules.drill_tool_rules import format_mm, verify_slot_table
 
-from .base_dialog import (
-    BaseToolDialog, LayerSelectCard, StatusBanner, _ElidedStatusLabel, make_help_badge, repolish,
-)
+from .base_dialog import BaseToolDialog, repolish
 from .contracts import (
-    DrillAnalysisRequest, DrillResizeContext, DrillResizeLayerInfo, DrillResizePick,
-    DrillResizeRequest, DrillResizeResult, SlotTool,
+    DrillResizeContext, DrillResizePick, DrillResizeRequest, DrillResizeResult, SlotTool,
 )
-from .drill_widgets import DrillLayerCheckBox, DrillLayerRow
-from .tokens import COLORS, FONTS, RADII, SPACING, module_version
-from .window_utils import ensure_qt_app, install_smooth_scroll, render_vector_pixmap
-from .drill_resize_layout import _DrillResizeLayout, _RULE_TOOLTIP, _valid_tools
+from .tokens import module_version
+from .window_utils import ensure_qt_app
+from .drill_resize_layout import _DrillResizeLayout, _valid_tools
 from .drill_resize_rows import (
-    _DrillResizeInteractionMixin, _ResizeCheckBox, _ResizeLayerRow, _ToolCheckBox, _ResizePreviewRow,
+    _DrillResizeInteractionMixin, _ResizeLayerRow, _ToolCheckBox, _ResizePreviewRow,
 )
 
 
@@ -143,13 +139,6 @@ class DrillResizeWindow(_DrillResizeInteractionMixin, _DrillResizeLayout, BaseTo
         self._picked, self._reasons = select_safe(self._context, self._wanted, targets=self._custom_targets)
 
     # ---------- 确认态 ----------
-
-    def _cancel_confirm(self) -> None:
-        if not self._confirming:
-            return
-        self._confirming = False
-        self.confirm_bar.clear_prompt()
-        self._refresh_summary()
 
     def _enter_confirm(self, picks: Tuple[DrillResizePick, ...]) -> None:
         layers = tuple(dict.fromkeys(pick.layer for pick in picks))

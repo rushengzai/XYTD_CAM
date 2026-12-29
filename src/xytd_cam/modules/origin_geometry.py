@@ -1,18 +1,16 @@
 """在目标 Step 预检、逐阶段执行并复核原稿外形操作。"""
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
-import logging
 import math
 
 from xytd_cam.ui.contracts import OriginResult
 from .origin_common import (
     fingerprint, live_editor, load_origin_context, require_active, temporary_name, validate_origin,
 )
-from .origin_translation import (LayerSnapshot, _profile_matches, _records, _TOL, profile_edges,
-                                 revision, verify_translation)
-from .origin_contours import bottom_left, distinct, outer_profile, read_edges, segments
+from .origin_translation import LayerSnapshot, _profile_matches, _records, profile_edges, revision
+from .origin_contours import distinct, outer_profile, read_edges, segments
 from .origin_profile_temp import profile_route
 
 from .origin_move import (

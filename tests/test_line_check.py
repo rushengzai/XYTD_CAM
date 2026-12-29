@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,25 +8,21 @@ from xytd_cam.modules import line_check as lc
 from xytd_cam.core.rpc_codec import decode_value, encode_value
 from xytd_cam.modules.line_geometry import build_layer
 from xytd_cam.modules.line_spacing import analyze_spacing
-from xytd_cam.modules.line_check import (
-    CHECKLIST, ERF, LineCheckService, build_params, line_layers,
-    min_width_from_features, min_width_place, parse_features, parse_category_catalog,
-    place_from_snapshot, result_categories, size_from_snapshot, symbol_size_mil,
-)
+from xytd_cam.modules.line_check import LineCheckService, build_params, line_layers, symbol_size_mil
 from xytd_cam.ui.contracts import (
     LayerMeta, LineCheckLocateRequest, LineCheckPlace, LineCheckRequest, LineCheckResult)
 from tests.temp_paths import temp_dir
 
 if __package__:
-    from .fakes import ChecklistFake, FakeGenesisClient
-    from .line_check_fake import FakeGenesis, _FEATURES_SAMPLE, SEAM_PADS, _SIGNAL
+    from .fakes import FakeGenesisClient
+    from .line_check_fake import FakeGenesis, SEAM_PADS, _SIGNAL
     from .line_locate_cases import _LineLocateCases
     from .line_measurement_cases import _LineMeasurementCases
     from .line_source_cases import _LineSourceCases
     from .line_viewer_cases import _LineViewerCases
 else:
-    from fakes import ChecklistFake, FakeGenesisClient
-    from line_check_fake import FakeGenesis, _FEATURES_SAMPLE, SEAM_PADS, _SIGNAL
+    from fakes import FakeGenesisClient
+    from line_check_fake import FakeGenesis, SEAM_PADS, _SIGNAL
     from line_locate_cases import _LineLocateCases
     from line_measurement_cases import _LineMeasurementCases
     from line_source_cases import _LineSourceCases
@@ -60,39 +55,6 @@ class LineLayerFilterTests(unittest.TestCase):
         self.assertEqual(line_layers(layers), ())
 
 
-class FeaturesPathTests(unittest.TestCase):
-    """现场 `GENESIS_EDIR` 指向程序目录（e105），数据根是它的上一级。"""
-
-    def _job_tree(self, root: Path) -> Path:
-        layers = root / "fw/jobs/2p43217a0/steps/edit/layers"
-        layers.mkdir(parents=True)
-        return layers
-
-    def test_resolves_data_root_when_edir_points_to_program_dir(self):
-        with temp_dir() as scratch:
-            root = Path(scratch).resolve()
-            layers = self._job_tree(root)
-            (layers / "gtl").mkdir()
-            (layers / "gtl/features").write_text("$0 r2.754\n", encoding="utf-8")
-            program = root / "e105"
-            program.mkdir()
-            with patch.dict(os.environ, {"GENESIS_EDIR": str(program), "GENESIS_DIR": ""}):
-                self.assertEqual(lc.layer_features_path("2P43217A0", "edit", "gtl"),
-                                 layers / "gtl/features")
-
-    def test_prefixed_layer_dir_falls_back_to_newest(self):
-        with temp_dir() as scratch:
-            layers = self._job_tree(Path(scratch).resolve())
-            old, new = layers / "1.gtl", layers / "2.gtl"
-            for folder in (old, new):
-                folder.mkdir()
-                (folder / "features").write_text("$0 r2.36\n", encoding="utf-8")
-            os.utime(old / "features", (1_600_000_000, 1_600_000_000))
-            with patch.dict(os.environ, {"GENESIS_EDIR": str(layers.parents[4]), "GENESIS_DIR": ""}):
-                self.assertEqual(lc.layer_features_path("2P43217A0", "edit", "gtl"),
-                                 new / "features", "同名多份时取最新修改的")
-
-
 class PlaceTests(unittest.TestCase):
     def test_annular_contract_round_trip_and_legacy_defaults(self):
         place = LineCheckPlace("PTH (Comp) Annular ring", "gtl", "1", "2", 3, "job", "edit", "0.030000000")
@@ -112,57 +74,12 @@ class PlaceTests(unittest.TestCase):
                           legacy.min_pth2c, legacy.pth2c_place),
                          ("", 0, LineCheckPlace(), "", LineCheckPlace()))
 
-    def test_disk_minimum_with_late_symbol_table_and_invalid_first_point(self):
-        text = ("L bad 0 1 1 0 P 0\nL 1 1 3 1 1 P 0\nL 5 5 7 5 0 P 0\n"
-                "$0 r2\n$1 r2\nP 1 2 0 P 0")
-        result = lc._scan_disk(text, locate=True)
-        self.assertEqual(result[:2], (4, 3))
-        self.assertEqual(result[2:], ("0.051", "r2", 2, "50.8000", "25.4000", "50.8000"))
-
-    """「位置查看栏」用的坐标口径：快照 mm、features inch×25.4。"""
-
-    _SNAPSHOT = ("valor_analysis_signal 1 valor_analysis_signal c2c gtl "
-                 "7.54981 16.3389425 45 R 200")
-
-    def test_place_from_snapshot_reads_layer_and_mm_coordinates(self):
-        place = place_from_snapshot(self._SNAPSHOT, "Circuit to circuit")
-        self.assertEqual(place,
-                         LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389"))
+    def test_place_text_and_readiness(self):
+        place = LineCheckPlace("Circuit to circuit", "gtl", "7.5498", "16.3389")
         self.assertTrue(place.ready)
         self.assertEqual(place.text, "gtl  (7.5498, 16.3389) mm")
-
-    def test_place_from_snapshot_defaults_category_to_internal_name(self):
-        self.assertEqual(place_from_snapshot(self._SNAPSHOT).category, "c2c")
-
-    def test_place_from_snapshot_handles_empty_text(self):
-        self.assertFalse(place_from_snapshot("").ready)
+        self.assertFalse(LineCheckPlace().ready)
         self.assertEqual(LineCheckPlace().text, "未取到位置")
-
-    def test_min_width_place_converts_inch_features_to_mm(self):
-        text = "\n".join([
-            "$0 r2.754", "$1 r4.334",
-            "L 0.35496004 0.64307008 0.35996004 0.64307008 0 P 0",
-            "L 0.1 0.2 0.3 0.4 1 P 1",
-        ])
-        size, name, count, x, y, span = min_width_place(text)
-        self.assertEqual((size, name, count), ("0.070", "r2.754", 1))
-        self.assertEqual((x, y, span), ("9.0795", "16.3340", "0.1270"))
-
-    def test_min_width_place_keeps_invalid_disk_geometry_empty(self):
-        self.assertEqual(min_width_place("$0 r2.754\nL 0 0 bad 1 0 P 0"),
-                         ("0.070", "r2.754", 1, "", "", ""))
-
-    def test_live_line_uses_midpoint_and_length(self):
-        data = lc._parse_live_features("#L 1 2 4 6 r2.754 P 0")
-        self.assertEqual((data.x_mm, data.y_mm, data.span_mm), ("63.5000", "101.6000", "127.0000"))
-
-    def test_arc_is_not_a_line_even_when_thinner(self):
-        data = lc._parse_live_features("#A 1 0 0 1 0 0 r1 P 0 N")
-        self.assertEqual((data.total_features, data.line_count, data.min_mm_text), (1, 0, ""))
-        data = lc._parse_live_features("#A 1 2 3 4 r1 P 0 N\n#L 1 0 r2.754 P 0")
-        self.assertEqual((data.min_symbol, data.x_mm, data.y_mm), ("r2.754", "25.4000", "0.0000"))
-        disk = "$0 r1\n$1 r2\nA 1 2 3 4 5 6 0 P 0 N\nL 0 0 1 1 1 P 0"
-        self.assertEqual(min_width_from_features(disk), ("0.051", "r2", 1))
 
 
 class SeamTests(unittest.TestCase):
@@ -226,7 +143,7 @@ class ParamsTests(unittest.TestCase):
 
 
 class HistogramTests(unittest.TestCase):
-    def test_mixed_symbols_and_short_records(self):
+    def test_mixed_symbols_and_unrecognized_symbols(self):
         client = FakeGenesisClient(info={
             "FEAT_HIST": {"gFEAT_HISTtotal": "3", "gFEAT_HISTline": "2", "gFEAT_HISTarc": "1"},
             "SYMS_HIST": {"gSYMS_HISTsymbol": ["custom", "r2.0", "r2"],
@@ -234,38 +151,16 @@ class HistogramTests(unittest.TestCase):
         })
         summary = lc._histogram(client, "j/s/l")
         self.assertEqual(summary.min_symbol, "r2.0")
-        for record in ("#L 1 2 r2.0 P 0", "#A 1 2 3 4 r2 P 0 N\n#L 0 0 1 1 r2.0 P 0"):
-            with self.subTest(record=record), patch.object(lc, "_parse_live_features", side_effect=AssertionError):
-                self.assertTrue(lc._locate_histogram_minimum(record, summary).x_mm)
+        self.assertEqual((summary.min_mm_text, summary.min_count), ("0.051", 1))
         client.info["SYMS_HIST"]["gSYMS_HISTsymbol"] = ["custom"] * 3
         with self.assertRaises(ValueError):
             lc._histogram(client, "j/s/l")
-
-    def test_only_minimum_layer_needs_geometry(self):
-        class Client:
-            def do_info(self, args, units):
-                if args.endswith("FEAT_HIST"):
-                    return {"gFEAT_HISTtotal": "1", "gFEAT_HISTline": "1", "gFEAT_HISTarc": "0"}
-                return {"gSYMS_HISTsymbol": ["r2" if "gtl" in args else "r4"],
-                        "gSYMS_HISTline": ["1"], "gSYMS_HISTarc": ["0"]}
-
-        service = lc.LineCheckService(Client())
-        with patch.object(service, "_query_layer_features", return_value="#L 0 0 1 1 r2 P 0") as query:
-            data = service._measure_layers("j", "s", ("gbl", "gtl"))
-        query.assert_called_once_with("j", "s", "gtl")
-        self.assertEqual(data["gtl"].min_symbol, "r2")
-        self.assertTrue(data["gtl"].x_mm)
-
-    def test_missing_histogram_symbol_recomputes_from_feature_records(self):
-        summary = lc._LayerFeatures(1, 1, "0.051", "r2", 1, "", "")
-        data = lc._locate_histogram_minimum("#L 0 0 1 1 r3 P 0", summary)
-        self.assertEqual((data.min_symbol, data.min_count), ("r3", 1))
 
     def test_malformed_histogram_falls_back_to_live_geometry(self):
         with patch.object(lc, "_histogram", side_effect=ValueError):
             service = lc.LineCheckService(None)
             with patch.object(service, "_query_layer_features", return_value="#L 0 1 2 3 r4 P 0"):
-                self.assertEqual(service._measure_layers("j", "s", ("gtl",))["gtl"].min_symbol, "r4")
+                self.assertFalse(service._empty_layer("j", "s", "gtl"))
 
 
 class SymbolTests(unittest.TestCase):
@@ -280,41 +175,6 @@ class SymbolTests(unittest.TestCase):
         self.assertIsNone(symbol_size_mil(""))
         self.assertIsNone(symbol_size_mil("construct+1_inc_0.394"), "construct 不是线宽符号")
 
-    def test_parse_features_reads_symbol_table_and_line_usage(self):
-        symbols, used, lines = parse_features(_FEATURES_SAMPLE)
-        self.assertEqual(symbols[0], "r2.36")
-        self.assertEqual(symbols[2], "rect11.81x27.56")
-        self.assertEqual(used, {0: 1, 1: 1, 2: 1}, "只统计线段与圆弧，pad 不计入")
-        self.assertEqual(lines, {0: 1, 1: 1}, "线段单独计数，圆弧不算线段")
-
-    def test_width_count_matches_lines_list_not_arcs(self):
-        """条数按线段报（对齐特征直方图 Lines List），圆弧同符号时不计入。"""
-        text = "\n".join([
-            "$0 r2.754",
-            "L 0 0 1 1 0 P 0", "L 0 0 2 2 0 P 0",
-            "A 0 0 1 1 0.5 0.5 0 P 0 N",
-        ])
-        self.assertEqual(min_width_from_features(text), ("0.070", "r2.754", 2))
-
-    def test_parse_features_uses_symbol_column_not_trailing_dcode(self):
-        """行尾是孔径 D 码编号，符号索引在第 6 列；取错会算出别的线宽。"""
-        text = "\n".join([
-            "$0 r2.754", "$1 r4.334", "$10 rect12.204x45.669",
-            "L 0.1 0.2 0.3 0.4 1 P 10",
-        ])
-        symbols, used, lines = parse_features(text)
-        self.assertEqual(used, {1: 1})
-        self.assertEqual(symbols[1], "r4.334")
-
-    def test_min_width_takes_smallest_dcode(self):
-        # 2.36 mil -> 0.060 mm
-        self.assertEqual(min_width_from_features(_FEATURES_SAMPLE), ("0.060", "r2.36", 1))
-
-    def test_min_width_empty_when_no_recognizable_symbol(self):
-        text = "$0 i274x.rotatedrectd15.d15\nL 0 0 1 1 0 P 0\n"
-        self.assertEqual(min_width_from_features(text), ("", "", 0))
-
-
 class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurementCases, unittest.TestCase):
     def setUp(self):
         scratch = temp_dir()
@@ -324,19 +184,27 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
         self.patch_probe = patch.object(lc, "PROBE_DIR", self.report_dir)
         self.patch_probe.start()
         self.addCleanup(self.patch_probe.stop)
-        path_patch = patch.object(lc, "layer_features_path", return_value=None)
-        path_patch.start()
-        self.addCleanup(path_patch.stop)
         self.service = LineCheckService(self.genesis)
         self.request = LineCheckRequest("JobX", "edit", ("GTL", "GBL"))
 
     def _names(self):
         return [name for name, _ in self.genesis.commands]
 
-    def _features_file(self, text: str) -> Path:
-        path = self.report_dir / f"feat_{len(list(self.report_dir.glob('feat_*.features')))}.features"
+    def _disk_feature_reads(self, text, layer="gtl"):
+        path = self.report_dir / f"fw/jobs/jobx/steps/edit/layers/{layer}/features"
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-        return path
+        self.enterContext(patch.object(lc, "genesis_roots", return_value=(self.report_dir,)))
+        read = Path.read_text
+        reads = []
+
+        def track_read(file, *args, **kwargs):
+            if file.name == "features":
+                reads.append(file)
+            return read(file, *args, **kwargs)
+
+        self.enterContext(patch.object(Path, "read_text", track_read))
+        return reads
 
     def _clear_spacing_and_width_counts(self):
         for key, screen in (*lc.SPACING_CATEGORY_KEYS, lc.WIDTH_CATEGORY_KEY):
@@ -393,8 +261,7 @@ class LineCheckServiceTests(_LineSourceCases, _LineViewerCases, _LineMeasurement
 
     def test_run_reports_no_width_without_any_source(self):
         self.genesis.drop_width_category = True
-        with patch.object(lc, "layer_features_path", return_value=None):
-            result = self.service.run(self.request)
+        result = self.service.run(self.request)
         self.assertEqual(result.min_width, "")
         self.assertIn("实时图元不可用", result.message)
 

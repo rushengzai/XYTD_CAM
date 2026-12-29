@@ -7,6 +7,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.drl_types import DFM_DRILL_PARAM
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
+from xytd_cam.modules.step_context import load_step_context
 from xytd_cam.ui.contracts import (
     DeleteDupHoleContext, DeleteDupHoleRequest, DeleteDupHoleResult,
     LayerMeta,
@@ -73,32 +74,18 @@ class DeleteDupHoleService:
     # ---------- 读取 ----------
 
     def load_context(self, step: Optional[str] = None) -> DeleteDupHoleContext:
-        job = step_hint = ""
-        try:
-            if self._job is None and self._step is None:
-                job, active_step = self._client.get_active_context(live=True)
-            else:
-                job, active_step = self._client.resolve_context(
-                    self._job, self._step,
-                    error_message="未检测到当前打开的料号 Step，请先在 Genesis 中打开工单。",
-                )
-            requested = (step or "").strip()
-            target, steps = self._client.resolve_step_context(
-                job, active_step, preferred=requested, strict=True,
-            )
-            if requested and target.casefold() != requested.casefold():
-                return DeleteDupHoleContext(job, requested, steps,
-                                       error_message=f"工单 {job} 中不存在 Step {requested}。")
-            step_hint = target
+        def read(job, target, steps):
             layers = drill_layers(self._client.list_layers(job, strict_types=True))
             context = DeleteDupHoleContext(job, target, steps, layers)
             if not layers:
                 return DeleteDupHoleContext(job, target, steps, layers,
                                             error_message="当前料号没有钻孔层（矩阵 layer_type=drill），无法删除重孔。")
             return context
-        except (OSError, RuntimeError, EOFError, ValueError) as exc:
-            logger.exception("读取删除重孔上下文失败")
-            return DeleteDupHoleContext(job, step_hint, error_message=str(exc))
+
+        return load_step_context(
+            self, step, DeleteDupHoleContext, read, logger, "删除重孔",
+            live=True, catch_eof=True,
+        )
 
     # ---------- 写入 ----------
 

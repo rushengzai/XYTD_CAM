@@ -9,12 +9,31 @@ from PyQt5.QtGui import QColor, QCursor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from .contracts import DrillResizeLayerInfo, SlotLayerInfo
+from .dialog_prompts import InlineConfirmBar
 from .layer_controls import paint_animated_checkbox
+from .press_animation import PressAnimationMixin
 from .tokens import COLORS, MOTION, RADII, SPACING
 from .window_effects import lerp_color, motion_duration
 
 
-class DrillLayerCheckBox(QWidget):
+class DrillConfirmMixin:
+    def _build_confirm_bar(self) -> InlineConfirmBar:
+        bar = self.confirm_bar = InlineConfirmBar(self)
+        bar.cancelled.connect(self._cancel_confirm)
+        self.confirm_badge = bar.badge
+        self.confirm_label = bar.label
+        self.btn_cancel_confirm = bar.btn_cancel
+        return bar
+
+    def _cancel_confirm(self) -> None:
+        if not self._confirming:
+            return
+        self._confirming = False
+        self.confirm_bar.clear_prompt()
+        self._refresh_summary()
+
+
+class DrillLayerCheckBox(PressAnimationMixin, QWidget):
     """仅派发勾选请求，勾选状态由所在窗口同步。"""
 
     tooltip = ""
@@ -29,7 +48,6 @@ class DrillLayerCheckBox(QWidget):
         self._pressed = False
         self._check_progress = 1.0 if self._checked else 0.0
         self._pop_t = 0.0
-        self._press_t = 0.0
         self._on_toggle = on_toggle
         self.setFixedSize(34, 34)
         self.setCursor(QCursor(Qt.PointingHandCursor))
@@ -45,9 +63,7 @@ class DrillLayerCheckBox(QWidget):
         self._pop_anim.setEasingCurve(QEasingCurve.OutQuad)
         self._pop_anim.valueChanged.connect(self._on_pop_step)
 
-        self._press_anim = QVariantAnimation(self)
-        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._press_anim.valueChanged.connect(self._on_press_step)
+        self._init_press_animation()
 
     def _on_check_step(self, value: object) -> None:
         self._check_progress = max(0.0, min(1.0, float(value)))
@@ -56,24 +72,6 @@ class DrillLayerCheckBox(QWidget):
     def _on_pop_step(self, value: object) -> None:
         self._pop_t = max(0.0, min(1.0, float(value)))
         self.update()
-
-    def _on_press_step(self, value: object) -> None:
-        self._press_t = max(0.0, min(1.0, float(value)))
-        self.update()
-
-    def _animate_press(self, pressed: bool) -> None:
-        target = 1.0 if (pressed and self.isEnabled()) else 0.0
-        self._press_anim.stop()
-        dist = abs(target - self._press_t)
-        dur = motion_duration(MOTION.micro, ratio=0.8 * dist, min_ms=50) if (self.isVisible() and dist > 0.001) else 0
-        if dur > 0:
-            self._press_anim.setDuration(dur)
-            self._press_anim.setStartValue(self._press_t)
-            self._press_anim.setEndValue(target)
-            self._press_anim.start()
-        else:
-            self._press_t = target
-            self.update()
 
     def set_checked(self, checked: bool) -> None:
         checked = bool(checked)

@@ -3,27 +3,20 @@
 from __future__ import annotations
 
 import logging
-import math
-import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.ui.contracts import (
-    LayerMeta, StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult,
-)
+from xytd_cam.ui.contracts import StretchEdgeContext, StretchEdgeRequest, StretchEdgeResult
 
 from .origin_common import require_active
 from .origin_profile_temp import profile_route
 from .profile_path import find_profile_path as _find_profile_path
 from .stretch_plan import (
-    _arc_segments, _blocks, BoxEdge, _clip_range, ClosedBox, _discretize_arc, _edge, _edge_pos,
-    extract_closed_boxes, _INDEX, _near, _NON_LINE_RE, _pad_size_mm, parse_odb_profile,
+    _arc_segments, BoxEdge, _clip_range, ClosedBox, extract_closed_boxes, parse_odb_profile,
     parse_reference_features, parse_selected_lines, plan_stretch_boxes, _prof_limits_segments,
-    _reference_ranges, _reference_shape, RefSegment, _segments, _SELECT_LINE_RE, SelectedLine,
-    _side_of_edge, _SIDES, _signed_area, _snap, StretchPlan, _symbol_half_width_mm, _TOL,
-    _validate_request,
+    RefSegment, _validate_request,
 )
 
 

@@ -19,8 +19,8 @@ from xytd_cam.core.diagnostic_trace import observe_task
 from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.step_naming import STEP_ROLES
 from .contracts import (
-    COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem,
-    FENGBIAN_TITLES, FengbianRequest, GenesisConnectionStatus, OriginRequest, OriginResult,
+    COPPER_TOOLS, GEOMETRY_TOOLS, OPERATION_TOOLS, DockLaunchResult, DockToolItem, FENGBIAN_TITLES,
+    FengbianRequest, GenesisConnectionStatus, OriginRequest,
 )
 from .diagnostic_actions import new_task
 from .dock_ball import _FloatingBallWidget

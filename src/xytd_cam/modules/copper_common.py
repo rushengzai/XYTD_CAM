@@ -10,9 +10,8 @@ from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.modules.copper_rules import (
-    BAD_SUFFIX_CHARS, INTERCHANGE_ACTIONS, MODE_PARTIAL, MODE_WHOLE, SIGNAL_ACTIONS, TOOL_DEFS,
-    _ToolDefinition, _board_layers, candidate_layer_names, clean_suffix, copper_layer_names,
-    interchange_layer_names, pool_empty_message, pool_label,
+    INTERCHANGE_ACTIONS, MODE_PARTIAL, MODE_WHOLE, SIGNAL_ACTIONS, TOOL_DEFS, candidate_layer_names,
+    clean_suffix, copper_layer_names, interchange_layer_names, pool_empty_message, pool_label,
 )
 from xytd_cam.ui.contracts import (
     COPPER_TOOLS, DEFAULT_CHAMFER_RADIUS, DEFAULT_GAP_SIZE, DEFAULT_GRID_SPACING, DEFAULT_GRID_WIDTH,

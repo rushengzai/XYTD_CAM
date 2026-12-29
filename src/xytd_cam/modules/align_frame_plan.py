@@ -8,8 +8,7 @@ from math import isfinite
 from typing import Dict, List, Optional, Tuple
 from xytd_cam.core.genesis_client import Info
 from xytd_cam.modules._align_frame_geometry import (
-    _SPEC_RE, _fmt_dim, replace_spec_text,
-    matches_moved_right, matches_moved_top, unchanged_horizontals,
+    _SPEC_RE, replace_spec_text, matches_moved_right, matches_moved_top, unchanged_horizontals,
     frame_edges, has_x_cut_crossing_line, HorizontalLine, LayerGeometry, middle_groups, VerticalLine,
 )
 from xytd_cam.ui.contracts import AlignFrameContext, AlignFrameResult, LayerMeta

@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import QAbstractScrollArea, QPushButton, QWidget
 
 from xytd_cam.core.step_naming import load_performance_mode, save_performance_mode
 from .icon_paint import _screen_dpr, make_vector_icon, render_vector_pixmap
-from .input_guards import _ButtonFocusFilter, _UnfocusedWheelGuard, install_unfocused_wheel_guard, repolish
+from .input_guards import install_unfocused_wheel_guard, repolish
 from .tokens import COLORS, MOTION
 
 _SPI_GETCLIENTAREAANIMATION = 0x1042

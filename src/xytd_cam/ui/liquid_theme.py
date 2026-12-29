@@ -14,9 +14,7 @@
 
 from __future__ import annotations
 
-import math
 import weakref
-from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
 try:
@@ -24,7 +22,7 @@ try:
 except ImportError:
     import sip as _sip  # type: ignore[no-redef]
 
-from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QApplication, QWidget
 
@@ -32,18 +30,15 @@ from xytd_cam.core.step_naming import load_dock_prefs, update_dock_prefs
 
 from .tokens import (
     COLORS, THEME_DARK, THEME_LIGHT, ThemeSpec, get_active_theme, get_active_theme_spec,
-    get_theme_colors, normalize_theme, parse_theme_spec_from_prefs, set_active_theme, set_active_theme_spec,
+    get_theme_colors, normalize_theme, parse_theme_spec_from_prefs, set_active_theme_spec,
 )
 
-from .liquid_geometry import (
-    _clamp, _DETACHED_SPECS, LiquidDroplet, LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig,
-    _smoothstep, _SPLASH_SPECS, ThemeMode,
-)
+from .liquid_geometry import _clamp, LiquidFrameState, LiquidGeometryEngine, LiquidRevealConfig, ThemeMode
 from .window_effects import get_performance_mode, is_reduced_motion_enabled
 
 
 class _LiquidRevealOverlay(QWidget):
-    """宿主的顶层绘制子控件：不抢焦点、透传鼠标事件、兼容 Win7（无 WA_TranslucentBackground）。"""
+    """宿主的顶层绘制子控件：不抢焦点、透传鼠标事件、无需 WA_TranslucentBackground。"""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -376,17 +371,6 @@ def load_persisted_theme_spec() -> ThemeSpec:
 def save_persisted_theme_spec(spec: ThemeSpec) -> None:
     """将当前主题规格合并写入本地偏好文件，保留 dock_side 等其他配置项。"""
     save_dock_prefs(dict(spec.to_prefs_dict()))
-
-
-def load_persisted_theme() -> ThemeMode:
-    """从本地偏好文件恢复持久化明暗模式（读取失败时回退浅色主题）。"""
-    return load_persisted_theme_spec().mode
-
-
-def save_persisted_theme(theme: ThemeMode) -> None:
-    """将当前明暗模式合并写入本地偏好文件，保留自定义配色与 dock_side 等其他配置项。"""
-    resolved = normalize_theme(theme)
-    save_dock_prefs({"theme": resolved})
 
 
 class ThemeManager(QObject):

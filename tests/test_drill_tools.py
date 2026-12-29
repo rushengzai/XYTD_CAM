@@ -1,4 +1,4 @@
-"""钻孔处理三件套（drill_big_small / drill_resize / drill_analysis）与 chklist_utils 完整单测。"""
+"""钻孔检查、钻孔分析与 chklist_utils 单测。"""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from xytd_cam.core.chklist_utils import (
     DEFAULT_PROBE_DIR, cleanup_probe_entries, parse_category_catalog, resolve_probe_dir,
 )
 from xytd_cam.modules import drill_analysis as da
-from xytd_cam.modules.drill_analysis import DRILL_CATEGORIES
-from xytd_cam.modules.drill_big_small import (
-    DrillBigSmallService, format_mm as diameter_mm, holes_in_layer, read_tool_rows,
-)
-from xytd_cam.ui.contracts import DrillBigSmallRequest
+from xytd_cam.modules.delete_dup_hole import DeleteDupHoleService
+from xytd_cam.modules.drill_resize import DrillResizeService
+from xytd_cam.modules.drill_table import format_mm, holes_in_layer, read_tool_rows
+from xytd_cam.modules.gold_area import GoldAreaService
 from tests.temp_paths import temp_dir
 
 if __package__:
@@ -135,16 +135,36 @@ class ChklistUtilsAndIsolationTests(unittest.TestCase):
         self.assertIn("ISOLATED_OK", proc.stdout)
 
 
-class DrillBigSmallTests(unittest.TestCase):
-    def test_context_lists_drill_layers_and_validates_step(self):
-        service = DrillBigSmallService(FakeDrillGenesis())
-        context = service.load_context()
-        self.assertEqual((context.job, context.step), ("JobX", "edit"))
-        self.assertEqual(context.layers, ("f01", "1.txt"))
-        self.assertTrue(context.ready)
-        bad = service.load_context("dwg")
-        self.assertIn("不存在 Step dwg", bad.error_message)
+class StepContextTests(unittest.TestCase):
+    def test_eof_handling_preserves_each_tools_read_boundary(self):
+        for service in (DeleteDupHoleService, DrillResizeService, da.DrillAnalysisService, GoldAreaService):
+            with self.subTest(service=service):
+                client = Mock()
+                client.resolve_context.return_value = client.get_active_context.return_value = ("JobX", "edit")
+                client.resolve_step_context.side_effect = EOFError("管道中断")
+                if service in (DeleteDupHoleService, DrillResizeService):
+                    with self.assertLogs(service.__module__, level="ERROR"):
+                        context = service(client).load_context(" set ")
+                    self.assertEqual((context.job, context.step, context.error_message), ("JobX", "", "管道中断"))
+                else:
+                    with self.assertRaisesRegex(EOFError, "管道中断"):
+                        service(client).load_context(" set ")
+                client.resolve_step_context.assert_called_once_with("JobX", "edit", preferred="set", strict=True)
+                client.list_layers.assert_not_called()
 
+    def test_delete_dup_hole_requires_live_context_and_strict_layer_types(self):
+        client = Mock()
+        client.get_active_context.return_value = ("JobX", "edit")
+        client.resolve_step_context.return_value = ("set", ("edit", "set"))
+        client.list_layers.side_effect = RuntimeError("矩阵读取失败")
+        with self.assertLogs(DeleteDupHoleService.__module__, level="ERROR"):
+            context = DeleteDupHoleService(client).load_context("SET")
+        client.get_active_context.assert_called_once_with(live=True)
+        client.list_layers.assert_called_once_with("JobX", strict_types=True)
+        self.assertEqual((context.job, context.step, context.error_message), ("JobX", "set", "矩阵读取失败"))
+
+
+class DrillDiameterTests(unittest.TestCase):
     def test_uses_local_tool_info_real_tool_numbers_and_filters_zero_count_holes(self):
         genesis = FakeDrillGenesis()
         genesis.tables["f01"] = [
@@ -156,38 +176,13 @@ class DrillBigSmallTests(unittest.TestCase):
         genesis.tables["1.txt"] = [
             _tool("hole", 300, 300, num=5, count=0),    # 整层空刀
         ]
-        result = DrillBigSmallService(genesis).run(
-            DrillBigSmallRequest("JobX", "edit", ("f01", "1.txt"))
-        )
-        self.assertTrue(result.ok, result.message)
+        rows = read_tool_rows(genesis, "JobX", "edit", "f01")
+        empty = read_tool_rows(genesis, "JobX", "edit", "1.txt")
+        self.assertEqual(holes_in_layer("f01", rows), (("f01", 10, "hole", 250), ("f01", 25, "slot", 1800)))
+        self.assertEqual(holes_in_layer("1.txt", empty), ())
         self.assertTrue(all("-o break_sr" not in arg for arg in genesis.info_args))
-        self.assertEqual((result.max_um, result.max_tool, result.max_layer), (1800, 25, "f01"))
-        self.assertEqual((result.min_um, result.min_tool, result.min_layer), (250, 10, "f01"))
-        self.assertEqual(result.tool_count, 2)
-        self.assertIn("1.txt：无实际钻孔刀具", "\n".join(result.details))
-        self.assertEqual(diameter_mm(1250), "1.250")
+        self.assertEqual(format_mm(1250), "1.250")
         self.assertEqual(genesis.units, "inch")
-
-    def test_run_fails_when_any_selected_layer_read_fails(self):
-        genesis = FakeDrillGenesis()
-        genesis.fail_layers.add("1.txt")
-        result = DrillBigSmallService(genesis).run(
-            DrillBigSmallRequest("JobX", "edit", ("f01", "1.txt"))
-        )
-        self.assertFalse(result.ok)
-        self.assertEqual(result.layers, ("f01",))
-        self.assertEqual(result.failed_layers, ("1.txt",))
-        self.assertIn("1.txt", result.message)
-        self.assertIn("1.txt：读取刀具表失败", "\n".join(result.details))
-
-    def test_run_rejects_all_empty_count_layers(self):
-        genesis = FakeDrillGenesis()
-        genesis.tables["1.txt"] = [_tool("hole", 200, 200, num=3, count=0)]
-        result = DrillBigSmallService(genesis).run(
-            DrillBigSmallRequest("JobX", "edit", ("1.txt",))
-        )
-        self.assertFalse(result.ok)
-        self.assertIn("无实际钻孔刀具", result.message)
 
     def test_holes_in_layer_binds_real_number_and_skips_zero_count(self):
         genesis = FakeDrillGenesis()
