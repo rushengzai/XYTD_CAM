@@ -385,7 +385,8 @@ class ToolItemStyle:
         self.button = button
         self.left, self.right = 2 * SPACING.sm + 3, SPACING.sm
         self.normal = button.font()
-        self.normal.setWeight(QFont.DemiBold if button.tool.enabled else QFont.Normal)
+        # Qt5 QSS 的 font-weight: 600 映射为 QFont.Bold(75)；DemiBold(63) 会在 Windows 微软雅黑下触发合成假粗体发胖。
+        self.normal.setWeight(QFont.Bold if button.tool.enabled else QFont.Normal)
         self.bold = QFont(self.normal)
         self.bold.setWeight(QFont.Bold)
         if button._planned_badge:
@@ -411,7 +412,7 @@ class ToolItemStyle:
         w = self.text_width(width)
         heights = (QFontMetrics(f).boundingRect(0, 0, w, 10000, Qt.TextWordWrap, self.button.tool.name).height()
                    for f in fonts)
-        return max(34, max(heights) + 6)
+        return max(38, max(heights) + 12)
 
     def paint(self, painter, angle):
         from PyQt5.QtCore import QRect, QRectF, Qt

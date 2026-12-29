@@ -8,7 +8,7 @@ from PyQt5.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPointF, QRect, QS
 from PyQt5.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QSizePolicy, QLabel, QPushButton, QVBoxLayout, QWidget
 from .contracts import DockToolItem
-from .tokens import COLORS, MOTION
+from .tokens import COLORS, MOTION, SPACING
 from .window_effects import is_reduced_motion_enabled, motion_duration, scroll_filter_for
 from .stylesheet_actions import _ToolPart, ToolItemStyle, paint_spinner
 
@@ -225,8 +225,8 @@ class _CollapsibleSection(QWidget):
         self.content_layout = _SectionLayout(self)
         self.content_layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
         # 顶部的 4px 间距收进抽屉内部，折叠到 0px 隐藏时消除外层布局最后一帧 4px 跳变
-        self.content_layout.setContentsMargins(0, 4, 0, 0)
-        self.content_layout.setSpacing(2)
+        self.content_layout.setContentsMargins(0, 6, 0, 0)
+        self.content_layout.setSpacing(SPACING.xs)
 
         self._anim = QVariantAnimation(self)
         self._anim.valueChanged.connect(self._on_anim_step)
@@ -328,7 +328,7 @@ class _ToolCardButton(QPushButton):
             self.setProperty(prop, "false")
         self.setEnabled(tool.enabled)
         self.setCursor(QCursor(Qt.PointingHandCursor if tool.enabled else Qt.ArrowCursor))
-        self.setMinimumHeight(34)
+        self.setMinimumHeight(38)
         self.setToolTip("\n".join(p for p in (f"{tool.name} {tool.badge}".strip(), tool.description) if p))
 
         self.setAccessibleName(tool.name)
@@ -362,7 +362,7 @@ class _ToolCardButton(QPushButton):
         return QSize(width, self.heightForWidth(width))
 
     def minimumSizeHint(self):
-        return QSize(0, 34)
+        return QSize(0, 38)
 
     def _cache_rect(self):
         self._text_rect = QRect(self._visual.left, 3, self._visual.text_width(self.width()), max(0, self.height() - 6))
