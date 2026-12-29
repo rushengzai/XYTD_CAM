@@ -4,7 +4,7 @@ import unittest
 from decimal import Decimal as D
 from unittest.mock import patch
 
-from xytd_cam.core.drl_panel import expand_panel
+from xytd_cam.modules.drl.compare import expand_panel
 
 
 HEADER = "UNITS=INCH\nX_DATUM=0\nY_DATUM=0\nX_ORIGIN=0\nY_ORIGIN=0\n"
@@ -107,11 +107,11 @@ class DrlPanelTests(unittest.TestCase):
     def test_repeat_limit_includes_existing_parent_features(self):
         steps = {"pnl": (HEADER + _repeat("edit", NX=2, NY=2), TOOL, PAD),
                  "edit": (HEADER, TOOL, PAD)}
-        with patch("xytd_cam.core.drl_panel._MAX_RECORDS", 4), self.assertRaisesRegex(ValueError, "超过"):
+        with patch("xytd_cam.modules.drl.compare._MAX_RECORDS", 4), self.assertRaisesRegex(ValueError, "超过"):
             _expand(steps)
 
     def test_parent_alone_cannot_exceed_limit(self):
-        with patch("xytd_cam.core.drl_panel._MAX_RECORDS", 1), self.assertRaisesRegex(ValueError, "超过"):
+        with patch("xytd_cam.modules.drl.compare._MAX_RECORDS", 1), self.assertRaisesRegex(ValueError, "超过"):
             _expand({"pnl": (HEADER, TOOL, PAD + "P 1 1 0 P 1 0\n")})
 
     def test_truncation_in_child_cannot_leave_apparently_valid_parent_only(self):

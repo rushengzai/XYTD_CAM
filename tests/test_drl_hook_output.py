@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.drl_hook_check import check_output
-from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.modules.drl.basics import parse_drl
 from tests.temp_paths import temp_dir
 
 

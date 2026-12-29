@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
+from xytd_cam.modules.makedwg.layout import load_makedwg_frame_config
 from .base_dialog import BaseToolDialog
 from .makedwg_rules_dialog import table_theme
 from xytd_cam.contracts import MakeDwgLayoutPreview, MakeDwgRequest

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core import makedwg_frame as frame
+from xytd_cam.modules.makedwg import layout as frame
 from xytd_cam.contracts import MakeDwgFrameConfig
 from tests.temp_paths import temp_dir
 

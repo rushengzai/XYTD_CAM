@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from xytd_cam.core.drl_parser import DrlOperation, DrlParseError, DrlTool, parse_drl, read_drl
+from xytd_cam.modules.drl.basics import DrlOperation, DrlParseError, DrlTool, parse_drl, read_drl
 from tests.temp_paths import temp_dir
 
 

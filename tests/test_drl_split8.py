@@ -4,9 +4,9 @@ from decimal import Decimal
 import unittest
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.drl_machine_cycle import check_precise_order, verify_groups
-from xytd_cam.core.drl_review import check_xytd_tools
-from xytd_cam.core.drl_split import needs_split, split_groups
+from xytd_cam.modules.drl.machine_runtime import check_precise_order, verify_groups
+from xytd_cam.modules.drl.review import check_xytd_tools
+from xytd_cam.modules.drl.measured import needs_split, split_groups
 from xytd_cam.modules import output_drl_temp
 
 

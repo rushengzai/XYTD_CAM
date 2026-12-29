@@ -7,7 +7,7 @@ from collections import Counter
 from typing import Optional, Sequence
 
 from scripts.drl_hook_check import Fields, Report
-from xytd_cam.core.drl_parser import DrlFile
+from xytd_cam.modules.drl.basics import DrlFile
 
 
 # 仅适用同一份公制机台配置和同一版 GFX。清单中的摘要本身不能证明文件来源。

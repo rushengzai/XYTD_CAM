@@ -9,9 +9,9 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTableWidgetSelectionRange, QVBoxLayout,
 )
 
-from xytd_cam.core.makedwg_frame import CLEAR_BOX_BASE
-from xytd_cam.core.smt_bom import detect, notes_after, plan_table, select_bom
-from xytd_cam.core.smt_excel import address, column
+from xytd_cam.modules.makedwg.layout import CLEAR_BOX_BASE
+from xytd_cam.modules.makedwg.smt_bom import detect, notes_after, plan_table, select_bom
+from xytd_cam.modules.makedwg.smt_bom import address, column
 
 from .base_dialog import BaseToolDialog, StatusBanner, ToggleOptionRow, _ElidedStatusLabel, repolish
 from .dialog_layout import _HeaderCard

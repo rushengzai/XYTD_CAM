@@ -9,7 +9,7 @@ from pathlib import Path
 from scripts.drl_hook_check import Report
 from scripts.drl_nc_rows import read_nc_rows
 from scripts.drl_nc_trace import NcCommand, NcTrace
-from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.modules.drl.basics import parse_drl
 from tests.temp_paths import temp_dir
 
 

@@ -3,8 +3,8 @@
 from hashlib import sha256
 import unittest
 
-from xytd_cam.core.drl_machine import MACHINE, ordered_sizes, output, table
-from xytd_cam.core.drl_measured import measure, measured_table_digest, needs_measured_preflight
+from xytd_cam.modules.drl.drl_machine import MACHINE, ordered_sizes, output, table
+from xytd_cam.modules.drl.measured import measure, measured_table_digest, needs_measured_preflight
 
 if __package__:
     from .drl_lab_fixture import _f01_output, _f01_table, _panel

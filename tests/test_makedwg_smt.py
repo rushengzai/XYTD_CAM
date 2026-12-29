@@ -18,11 +18,11 @@ from PyQt5.QtWidgets import QMessageBox, QTableWidgetSelectionRange
 
 from test_makedwg import FakeGenesis, bounds
 from test_makedwg_frame import _pairs, _records, _section, _table, genesis_dxf
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     clear_box, compute_frame_placement, encode_dxf_unicode, inspect_makedwg_dxf,
 )
 from xytd_cam.modules.makedwg import MakeDwgService
-from xytd_cam.core.smt_excel import Sheet
+from xytd_cam.modules.makedwg.smt_bom import Sheet
 from xytd_cam.ui.smt_bom_dialog import SmtBomDialog
 from xytd_cam.contracts import (
     LayerMeta, MakeDwgContext, MakeDwgExportRequest, MakeDwgFrameConfig, MakeDwgRequest, SmtBom, TOOL_SPECS,
@@ -59,7 +59,7 @@ class MakeDwgSmtServiceTests(unittest.TestCase):
         self.scratch = Path(scratch.name).absolute()
         prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
                                         "TEMP": str(self.scratch)})
-        staging = patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.scratch)
+        staging = patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", self.scratch)
         for setting in (prefs, staging):
             setting.start()
             self.addCleanup(setting.stop)

@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from xytd_cam.core import drl_review_store as store
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_registration import DrillRegistration, DrillRepeat, _axis_ticks
-from xytd_cam.core.drl_review import check_fractional_origin, check_xytd_tools
-from xytd_cam.core.drl_verify import verify_drl
+from xytd_cam.modules.drl import review as store
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.registration import DrillRegistration, DrillRepeat, _axis_ticks
+from xytd_cam.modules.drl.review import check_fractional_origin, check_xytd_tools
+from xytd_cam.modules.drl.verify import verify_drl
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="30", gPROF_LIMITSymax="18")
 _REG = DrillRegistration.from_profile(_LIMITS, "1.00151", "1.0000", 0, False)
@@ -172,7 +172,7 @@ class PanelRepeatTests(unittest.TestCase):
     def test_fractional_text_uses_source_name_and_actual_pad_for_risk(self):
         proof, _, _ = self._converted()
         row = store.ReviewLayer("f01", "preflight", proof.local_mm, proof.local_inch)
-        with patch("xytd_cam.core.drl_review._text_points", return_value=()) as points:
+        with patch("xytd_cam.modules.drl.review._text_points", return_value=()) as points:
             check_fractional_origin(row, "jobx", _REG, "risk")
         self.assertEqual(points.call_args.args[3], "f01")
         self.assertIn("$$job $$layer -FK", points.call_args.args[0])

@@ -7,7 +7,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.genesis_instance import GenesisInstance, _kernel, _ProcessEntry, local_instance
+from xytd_cam.core.genesis_session import GenesisInstance, _kernel, _ProcessEntry, local_instance
 
 
 _HOST = "SIM-12345678901"

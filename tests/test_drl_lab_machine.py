@@ -5,7 +5,7 @@ import unittest
 from scripts.drl_hook_input import parse_hook_input
 from scripts.drl_lab_machine import input_sha256, output, table
 from scripts.drl_station_baseline import _PATHS, _digest
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 
 if __package__:
     from .drl_lab_fixture import (

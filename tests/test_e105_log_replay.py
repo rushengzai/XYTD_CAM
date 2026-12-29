@@ -6,12 +6,12 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from xytd_cam.core import genesis_context
+from xytd_cam.core import genesis_session as genesis_context
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.genesis_log import parse_group_timeline
-from xytd_cam.core.genesis_windows import EditorWindows
-from xytd_cam.core.runner_job import RunnerJob
+from xytd_cam.core.genesis_session import EditorWindows
+from xytd_cam.core.job_scope import RunnerJob
 
 
 LOGS = Path(__file__).parent / "fixtures" / "e105_logs"

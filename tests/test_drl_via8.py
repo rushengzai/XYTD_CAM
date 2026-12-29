@@ -3,9 +3,9 @@
 from decimal import Decimal
 import unittest
 
-from xytd_cam.core.drl_machine_cycle import verify_groups
-from xytd_cam.core.drl_review import check_xytd_tools
-from xytd_cam.core.drl_via import needs_via, via_groups
+from xytd_cam.modules.drl.machine_runtime import verify_groups
+from xytd_cam.modules.drl.review import check_xytd_tools
+from xytd_cam.modules.drl.measured import needs_via, via_groups
 
 
 _VIA = ";.geometry=VIA_RoundD449.9991H199.9996C550.0014,.drill=via"

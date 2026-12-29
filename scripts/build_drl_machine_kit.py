@@ -16,13 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "src"))
 
-from xytd_cam.core import drl_machine_site as site
+from xytd_cam.modules.drl import drl_machine_site as site
 
-CORE = Path("src/xytd_cam/core")
+DRL = Path("src/xytd_cam/modules/drl")
 FILES = (
     "scripts/drl_machine_install.py", "scripts/genesis_runner_compat.py",
-    "src/xytd_cam/__init__.py", "src/xytd_cam/core/__init__.py",
-    "src/xytd_cam/core/drl_machine_site.py", *((CORE / name).as_posix() for name in site.SCRIPTS),
+    "src/xytd_cam/__init__.py", "src/xytd_cam/modules/__init__.py", "src/xytd_cam/modules/drl/__init__.py",
+    "src/xytd_cam/modules/drl/drl_machine_site.py", *((DRL / name).as_posix() for name in site.SCRIPTS),
 )
 BINARIES = (
     "python.exe", "python312.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll",
@@ -71,7 +71,7 @@ def _probe(folder: Path) -> None:
         "s=m.site; exe=p(sys.executable);"
         "s.read(root/'machine.def',s.MACHINE_SHA256);"
         "s.manifest(exe,s.sources());"
-        "m._probe(exe,root/'src/xytd_cam/core/drl_machine_hook.py');print('OK')"
+        "m._probe(exe,root/'src/xytd_cam/modules/drl/drl_machine_hook.py');print('OK')"
     )
     result = subprocess.run([str(folder / "python/python.exe"), "-I", "-B", "-S", "-c", probe],
                             cwd=folder, capture_output=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)

@@ -4,12 +4,12 @@ from decimal import Decimal
 import unittest
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.drl_machine import MACHINE
-from xytd_cam.core.drl_machine_cycle import verify_groups
-from xytd_cam.core.drl_measured import measure, needs_measured
-from xytd_cam.core.drl_registration import DrillRegistration
-from xytd_cam.core.drl_review import _recheck, check_xytd_tools
-from xytd_cam.core.drl_review_store import ReviewLayer
+from xytd_cam.modules.drl.drl_machine import MACHINE
+from xytd_cam.modules.drl.machine_runtime import verify_groups
+from xytd_cam.modules.drl.measured import measure, needs_measured
+from xytd_cam.modules.drl.registration import DrillRegistration
+from xytd_cam.modules.drl.review import _recheck, check_xytd_tools
+from xytd_cam.modules.drl.review import ReviewLayer
 from xytd_cam.modules.output_drl_temp import _flat_tool_evidence
 
 

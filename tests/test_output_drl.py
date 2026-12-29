@@ -12,7 +12,7 @@ if __package__:
     from .fakes import FakeTransport, PanelFake, isolate_step_naming
 else:
     from fakes import FakeTransport, PanelFake, isolate_step_naming
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService, build_drill_filename, default_job_drill_dir
@@ -114,7 +114,7 @@ class OutputDrlTests(_DrlCannedTextCases, _DrlProfileCases, _DrlSourceCases, _Dr
     def test_bad_slot_logs_both_original_feature_lines_and_preserves_existing_output(self):
         request, previous = next(self._delivery_cases())
         self.genesis.features = _FEATURES.replace("#L 1 2 3 2 r201 P 0", "  #L 1 2 3 2 r201 P 0 extra ;.x=abc")
-        with self.assertLogs("xytd_cam.core.drl_verify", "ERROR") as captured:
+        with self.assertLogs("xytd_cam.modules.drl.verify", "ERROR") as captured:
             result = self.service.run(request)
         self._assert_no_delivery(result, request, previous)
         self.assertIn("FEATURES 第 3 行", result.message)

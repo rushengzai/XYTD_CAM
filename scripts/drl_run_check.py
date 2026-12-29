@@ -16,8 +16,8 @@ from scripts.drl_hook_check import Fields, Report, check_hook_log, check_output,
 from scripts.drl_hook_input import decode_hook_text, evidence_files, read_hook_input, unique_fields
 from scripts.drl_nc_rows import NcRows, REPORT_FILES, read_nc_rows
 from scripts.drl_nc_trace import NcTrace, check_nc_selection, compare_nc_conditions, format_nc_trace, read_nc_trace
-from xytd_cam.core.drl_compare import compare_drl
-from xytd_cam.core.drl_parser import DrlFile, parse_drl
+from xytd_cam.modules.drl.compare import compare_drl
+from xytd_cam.modules.drl.basics import DrlFile, parse_drl
 
 
 _INPUTS = ("run.json", "trace.log", "out_file.csh", "output.DRL", "blocks")

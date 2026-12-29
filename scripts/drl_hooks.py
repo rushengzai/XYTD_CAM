@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, Sequence, Tuple
 
-from xytd_cam.core.drl_layer import DrillLayer, DrillTool
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import DrillLayer, DrillTool
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 
 
 @dataclass(frozen=True)

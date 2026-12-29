@@ -13,12 +13,12 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "src"))
 
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.genesis_context import EditorGroup, ResolvedContext
-from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core.genesis_session import EditorGroup, ResolvedContext
+from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.job_scope import _READONLY_LOAD_TOOLS
 from xytd_cam.core.rpc_bridge import create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_request
-from xytd_cam.core.runner_job import bind_runner_job
+from xytd_cam.core.job_scope import bind_runner_job
 from xytd_cam.contracts import (
     TOOL_SPECS, DxfLayerOption, GerberLayerOption, LayerMeta, OriginRequest,
     OutputDxfRequest, OutputGerberRequest,
@@ -289,7 +289,7 @@ def run_offline_smoke():
     phases = []
     with (
         patch("xytd_cam.core.job_scope.resolve_context", board.context),
-        patch("xytd_cam.core.runner_job.runner_jobs", lambda client, session: board.context().jobs),
+        patch("xytd_cam.core.job_scope.runner_jobs", lambda client, session: board.context().jobs),
         patch("xytd_cam.core.step_naming.dock_prefs_path", side_effect=FileNotFoundError),
         patch("xytd_cam.core.step_naming.read_install_config", return_value={}),
     ):

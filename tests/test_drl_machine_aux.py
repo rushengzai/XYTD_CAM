@@ -11,8 +11,8 @@ if __package__:
 else:
     from test_output_drl_xytd import _DoubleSided, _JOB, isolate_step_naming
 
-from xytd_cam.core.drl_machine import MACHINE
-from xytd_cam.core.drl_selection import check_xytd_matrix
+from xytd_cam.modules.drl.drl_machine import MACHINE
+from xytd_cam.modules.drl.selection import check_xytd_matrix
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.contracts import LayerMeta, OutputDrlRequest
 from tests.temp_paths import temp_dir

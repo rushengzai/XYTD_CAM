@@ -11,8 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from xytd_cam.core.makedwg_layout import filter_smt_layers, smt_output_layers
-from xytd_cam.core.smt_excel import read_bom_file
+from xytd_cam.modules.makedwg.layout import filter_smt_layers, smt_output_layers
+from xytd_cam.modules.makedwg.smt_bom import read_bom_file
 
 from .base_dialog import SegmentedControl, _ElidedStatusLabel
 from xytd_cam.contracts import LayerMeta, MakeDwgContext, SmtBom

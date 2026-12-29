@@ -9,8 +9,8 @@ from PyQt5.QtWidgets import (
     QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QSizePolicy, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
-from xytd_cam.core.makedwg_frame import LAYOUT_GAP_MAX_MM
-from xytd_cam.core.makedwg_rules import Override
+from xytd_cam.modules.makedwg.layout import LAYOUT_GAP_MAX_MM
+from xytd_cam.modules.makedwg.rules import Override
 from .base_dialog import ToggleOptionRow
 from .makedwg_rules_dialog import table_theme
 from .tokens import COLORS, MOTION, SPACING

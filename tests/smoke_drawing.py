@@ -241,7 +241,7 @@ class _SmokeDrawing:
         service.export_dwg.assert_not_called()
 
     def test_makedwg_preserves_frame_and_distinguishes_pending_selection_from_output(self):
-        from xytd_cam.core.makedwg_frame import load_makedwg_frame_config, save_makedwg_frame_config
+        from xytd_cam.modules.makedwg.layout import load_makedwg_frame_config, save_makedwg_frame_config
 
         service = mock.Mock(wraps=_PreviewMockService())
         first = self._track(MakeDwgWindow(service))

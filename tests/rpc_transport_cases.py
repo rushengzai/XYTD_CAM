@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xytd_cam.core import rpc_bridge
 from xytd_cam.core.gateway_client import GatewayClient
-from xytd_cam.core.genesis_context import EditorGroup, ResolvedContext
+from xytd_cam.core.genesis_session import EditorGroup, ResolvedContext
 from xytd_cam.core.job_scope import JobScope
-from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.contracts import (

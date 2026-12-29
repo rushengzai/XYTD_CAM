@@ -8,11 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from xytd_cam.core.editor_binding import EditorChanged
+from xytd_cam.core.genesis_session import EditorChanged
 from xytd_cam.core.gateway_client import GatewayClient, read_install_config
 from xytd_cam.core.genesis_client import _temp_path
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from tests.temp_paths import temp_dir
 
 
@@ -216,7 +216,7 @@ class GatewayProbeTests(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, stdout, "")
 
         with patch.object(client, "_run", dispatch), patch(
-            "xytd_cam.core.editor_binding.editor_windows", side_effect=views
+            "xytd_cam.core.genesis_session.editor_windows", side_effect=views
         ):
             try:
                 return client.probe_editor(self.root, timeout=5, can_dispatch=can_dispatch, expected=expected)
@@ -226,7 +226,7 @@ class GatewayProbeTests(unittest.TestCase):
     def test_gateway_reads_page_without_transport_or_install_lookup(self):
         with (
             patch.dict(sys.modules, {"xytd_cam.core.genesis_transport": None}),
-            patch("xytd_cam.core.genesis_text.ENCODING", "cp936"),
+            patch("xytd_cam.core.genesis_transport.ENCODING", "cp936"),
             patch("xytd_cam.core.gateway_client.read_install_config", side_effect=AssertionError("配置重复读取")),
         ):
             for encoding in ("cp936", "utf-8-sig"):

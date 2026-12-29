@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 from xytd_cam import app_runner
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from xytd_cam.core.job_scope import _mode, _READONLY_LOAD_TOOLS
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
@@ -52,7 +52,7 @@ class StepSwitchContextTests(unittest.TestCase):
         gateway._run = self.gateway_command
         self.bridge = GenesisRpcBridge(gateway, lambda: self.root / "runner.exe", self.root)
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance", side_effect=lambda *_: self.instance))
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", side_effect=self.windows))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", side_effect=self.windows))
         self.enterContext(patch("xytd_cam.core.rpc_bridge._dev_src_dir", return_value=None))
         self.enterContext(patch.object(app_runner, "setup_logging"))
         self.enterContext(patch.object(GenesisClient, "_detect_active_step_from_logs",

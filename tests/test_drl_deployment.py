@@ -9,8 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from xytd_cam.core import drl_deployment as deployment
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies
+from xytd_cam.modules.drl import machine_runtime as deployment
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE, check_drl_dependencies
 from tests.temp_paths import temp_dir
 
 
@@ -169,7 +169,7 @@ class DrlDeploymentTests(unittest.TestCase):
     def test_each_environment_binding_is_mandatory_and_no_discovery_is_used(self):
         for key in self.env:
             with self.subTest(key=key), patch.dict(os.environ, {key: str(self.root.parent)}), \
-                    patch("xytd_cam.core.drl_preflight._genesis_root") as discovery:
+                    patch("xytd_cam.modules.drl.selection._genesis_root") as discovery:
                 with self.assertRaisesRegex(RuntimeError, key):
                     self.check()
                 discovery.assert_not_called()

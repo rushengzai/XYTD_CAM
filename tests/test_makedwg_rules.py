@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from test_makedwg import FakeGenesis, bounds
 from test_makedwg_frame import genesis_dxf, _pairs, _records, _section
-from xytd_cam.core.makedwg_frame import encode_dxf_unicode, inspect_makedwg_dxf
-from xytd_cam.core.makedwg_layout import relabel
-from xytd_cam.core.makedwg_rules import (
+from xytd_cam.modules.makedwg.layout import encode_dxf_unicode, inspect_makedwg_dxf
+from xytd_cam.modules.makedwg.layout import relabel
+from xytd_cam.modules.makedwg.rules import (
     RULE_FILE, Material, Override, Standard, compare_rules, default_rules, load_rules, merge_rules, read_rules,
     resolve_units, rules_path, save_rules, suggest_materials, write_rules,
 )
@@ -26,7 +26,7 @@ class RuleCase(unittest.TestCase):
         for p in (patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.root / "prefs.json"),
                                         "XYTD_EXPORT_STATE_PATH": str(self.root / "state.json"),
                                         "TEMP": str(self.root)}),
-                  patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.root)):
+                  patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", self.root)):
             p.start()
             self.addCleanup(p.stop)
         self.rules = default_rules()

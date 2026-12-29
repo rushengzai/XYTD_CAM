@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
-from xytd_cam.core import drl_delivery
-from xytd_cam.core.drl_delivery import (
+from xytd_cam.modules.drl import delivery as drl_delivery
+from xytd_cam.modules.drl.delivery import (
     deliver_drl_batch, DrlDeliveryError, recover_drl_batch, snapshot_drl_targets,
 )
 
@@ -19,7 +19,7 @@ class _DrlRecoveryCases:
 import hashlib, os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from xytd_cam.core import drl_delivery as delivery
+from xytd_cam.modules.drl import delivery
 phase, root, *names = sys.argv[2:]
 targets = list(map(Path, names))
 files = [(Path(root) / p.name, p) for p in targets]

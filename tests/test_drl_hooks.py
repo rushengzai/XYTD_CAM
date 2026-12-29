@@ -5,8 +5,8 @@ from dataclasses import replace
 from decimal import Decimal as D
 
 from scripts.drl_hooks import PROTOTYPE, NcTool, TableRow, out_file, set_table
-from xytd_cam.core.drl_layer import parse_layer
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import parse_layer
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 
 
 _TOOLS = ("TOOLS {\nNUM=17\nSHAPE=HOLE\nDRILL_SIZE=10.0004\nFINISH_SIZE=-1\nBIT=synthetic\n}\n"

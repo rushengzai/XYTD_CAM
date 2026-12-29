@@ -21,12 +21,12 @@ from scripts.check_drl import _report
 from scripts.drl_hook_input import evidence_files, unique_fields
 from scripts.drl_lab_nc import Trial, _check_rotation
 from scripts.drl_nc_trace import read_nc_trace
-from xytd_cam.core.drl_archive import DrillArchive, _check_path
-from xytd_cam.core.drl_compare import DrlIssue
-from xytd_cam.core.drl_layer import parse_layer
-from xytd_cam.core.drl_panel import _panel_features, _panel_holes, _parse_header, _round
-from xytd_cam.core.drl_parser import read_drl
-from xytd_cam.core.drl_source import SourceComparison, _location, compare_holes
+from xytd_cam.modules.drl.delivery import DrillArchive, _check_path
+from xytd_cam.modules.drl.compare import DrlIssue
+from xytd_cam.modules.drl.selection import parse_layer
+from xytd_cam.modules.drl.compare import _panel_features, _panel_holes, _parse_header, _round
+from xytd_cam.modules.drl.basics import read_drl
+from xytd_cam.modules.drl.selection import SourceComparison, _location, compare_holes
 
 
 @dataclass(frozen=True)

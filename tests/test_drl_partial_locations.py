@@ -3,8 +3,8 @@
 import unittest
 from unittest.mock import Mock
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.verify import DrillRegistration, verify_drl
 
 if __package__:
     from . import test_drl_findings as base

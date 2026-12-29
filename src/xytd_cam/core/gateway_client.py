@@ -12,8 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional, Tuple, Union
 
-from xytd_cam.core.editor_binding import EditorChanged, window_view
-from xytd_cam.core.genesis_instance import GenesisInstance, local_instance
+from xytd_cam.core import genesis_transport
+from xytd_cam.core.genesis_session import EditorChanged, GenesisInstance, local_instance, window_view
 
 DEFAULT_ROOT = Path("C:/genesis")
 DEFAULT_GATEWAY = DEFAULT_ROOT / "e105/misc/gateway.exe"
@@ -114,7 +114,6 @@ class GatewayClient:
         expected: Optional[tuple[str, str]] = None,
     ) -> tuple[str, str, str]:
         """仅新加载允许重新绑定唯一会话。执行与重试必须沿用原会话。"""
-        from xytd_cam.core.genesis_text import ENCODING, read_genesis_text
 
         cached, previous = self._session, self._instance
 
@@ -164,7 +163,7 @@ class GatewayClient:
                 raise RuntimeError("无法读取当前编辑页。")
             if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024 * 1024:
                 raise RuntimeError("未取得有效的当前页文件。")
-            job, step = self._parse_editor(read_genesis_text(path, ENCODING))
+            job, step = self._parse_editor(genesis_transport.read_genesis_text(path, genesis_transport.ENCODING))
             if view and any((job.casefold(), step.casefold()) == (j.casefold(), s.casefold())
                             for j, s in view.icon_pages):
                 raise RuntimeError("目标编辑页已最小化，请还原后刷新。")

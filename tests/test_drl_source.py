@@ -4,8 +4,8 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_source import compare_source
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.selection import compare_source
 from tests.temp_paths import temp_dir
 
 

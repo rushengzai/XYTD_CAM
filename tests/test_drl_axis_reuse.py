@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_registration import DrillRegistration
-from xytd_cam.core.drl_verify import verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.registration import DrillRegistration
+from xytd_cam.modules.drl.verify import verify_drl
 
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="8", gPROF_LIMITSymax="5")

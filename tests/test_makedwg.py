@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from test_makedwg_frame import genesis_dxf
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     build_reference_frame_segments, compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame,
     save_makedwg_frame_config,
 )
@@ -54,7 +54,7 @@ class MakeDwgTests(
         self.scratch = Path(scratch.name).absolute()
         prefs = patch.dict(os.environ, {"XYTD_THEME_PREFS_PATH": str(self.scratch / "dock_prefs.json"),
                                        "TEMP": str(self.scratch)})
-        staging = patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", self.scratch)
+        staging = patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", self.scratch)
         for setting in (prefs, staging):
             setting.start()
             self.addCleanup(setting.stop)
@@ -211,7 +211,7 @@ class MakeDwgTests(
         self.cam.cells = [bounds(504.5, 122) for _ in names]
         self.cam.output = None
         self.cam.import_suffixes = (".frame",)
-        with patch("xytd_cam.modules.makedwg.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
+        with patch("xytd_cam.modules.makedwg_service.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
             result = self.generate(*names, add_frame=True)
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
@@ -240,7 +240,7 @@ class MakeDwgTests(
     def test_imports_reference_frame_separately_displays_both_layers_and_cleans_temporary_resources(self):
         config = MakeDwgFrameConfig(drawer="存档绘图员", revision="B1")
         save_makedwg_frame_config(config)
-        with patch("xytd_cam.modules.makedwg.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
+        with patch("xytd_cam.modules.makedwg_service.build_reference_frame_segments", wraps=build_reference_frame_segments) as render:
             result = self.service.run(MakeDwgRequest("2s43600a0", "edit", ("a",)))
         self.assertTrue(result.ok, result.message)
         self.assertTrue(result.frame_applied)
@@ -315,7 +315,7 @@ class MakeDwgTests(
         self.cam.special_layers.add("edit-dwg-frame")
         self.cam.contents["edit-dwg-frame"] = ["#L 0 0 100 0 r10 P 0"]
         self.cam.calls.clear()
-        with patch("xytd_cam.modules.makedwg.load_makedwg_frame_config") as load:
+        with patch("xytd_cam.modules.makedwg_service.load_makedwg_frame_config") as load:
             result = self.generate("a", add_frame=False, frame_config=MakeDwgFrameConfig())
             load.assert_not_called()
         self.assertTrue(result.ok, result.message)
@@ -335,8 +335,8 @@ class MakeDwgTests(
         preferred.mkdir()
         self.cam.output = bounds(12, 8)
         config = MakeDwgFrameConfig(revision="C1", max_fill_ratio=0.86)
-        with patch("xytd_cam.modules.makedwg._GENESIS_TEMP_ROOT", preferred), patch(
-            "xytd_cam.modules.makedwg.tempfile.gettempdir", return_value=str(self.scratch),
+        with patch("xytd_cam.modules.makedwg_service._GENESIS_TEMP_ROOT", preferred), patch(
+            "xytd_cam.modules.makedwg_service.tempfile.gettempdir", return_value=str(self.scratch),
         ):
             result = self.generate("a", add_frame=True, frame_config=config)
         self.assertTrue(result.ok, result.message)

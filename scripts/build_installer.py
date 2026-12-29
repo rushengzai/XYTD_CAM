@@ -19,8 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from xytd_cam.core.drl_machine_site import SCRIPTS as DRL_SCRIPTS
-from xytd_cam.core.makedwg_rules import RULE_FILE, default_rules
+from xytd_cam.modules.drl.drl_machine_site import SCRIPTS as DRL_SCRIPTS
+from xytd_cam.modules.makedwg.rules import RULE_FILE, default_rules
 from xytd_cam.ui.tokens import APP_VERSION, RECORDER_VERSION
 
 BUILD = ROOT / "build"
@@ -66,7 +66,7 @@ def needed(entry):
 _SUITE_SPEC = _SHARED + """
 assets.append((str(root / 'assets/XYTD_DWG_Rules.json'), 'assets'))
 # 供站点按原字节核对，冻结程序仍从 PYZ 导入模块。
-assets.extend((str(src / 'xytd_cam/core' / name), 'xytd_cam/core')
+assets.extend((str(src / 'xytd_cam/modules/drl' / name), 'xytd_cam/modules/drl')
               for name in ('drl_machine_hook.py', 'drl_machine.py', 'drl_machine_input.py'))
 contracts = ('artwork', 'copper', 'drill', 'exports', 'tools')
 ui = (
@@ -95,13 +95,17 @@ ui = (
     'output_drl_selection', 'copper_script_window', 'char_edit_window',
 )
 modules = (
+    'drl.drl_machine_hook', 'drl.drl_machine', 'drl.drl_machine_input', 'drl.drl_machine_site',
+    'drl.machine_runtime', 'drl.basics', 'drl.registration', 'drl.selection', 'drl.measured',
+    'drl.compare', 'drl.verify', 'drl.verify_tools', 'drl.review', 'drl.delivery',
+    'makedwg.rules', 'makedwg.layout', 'makedwg.frame_geometry', 'makedwg.frame_inspection', 'makedwg.smt_bom',
     'add_mark_smt_plan', 'copper_rules', 'drill_tool_rules', 'endhole_plan',
     'export_format', 'output_drl_format', 'slot_add_one_plan',
     'char_arrange', 'char_boxes', 'char_features', 'char_groups', 'installer_bindings', 'origin_move', 'origin_pad_batch', 'origin_pad_cleanup',
     'origin_snapshots', 'spacing_edges', 'width_mesh', 'width_surfaces',
     'align_frame_plan', 'align_frame_guard', 'line_check_actions', 'line_measurements', 'line_ruler', 'stretch_plan',
     'makedwg_drawing', 'profile_path', 'step_context',
-    'dock', 'makedwg', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
+    'dock', 'makedwg_service', 'makedwg_publish', 'fengbian', 'endhole', 'output_tgz',
     'fengbian_params', 'fengbian_fill', 'fengbian_text',
            'output_dxf', 'output_gerber', 'output_drl', 'align_frame', '_align_frame_geometry',
            'add_mark_smt', 'stretch_edge', 'char_edit',
@@ -113,19 +117,10 @@ modules = (
            'origin_profile_temp',
            'origin_pad_analysis', 'line_geometry', 'line_analysis', 'line_width', 'line_spacing')
 core = (
-    'diagnostics', 'diagnostic_snapshot', 'diagnostic_trace',
-    'makedwg_groups',
-    'frame_entities', 'frame_geometry', 'frame_inspection', 'genesis_editor', 'genesis_instance', 'genesis_log',
-    'genesis_text', 'genesis_transport', 'genesis_windows', 'editor_binding', 'open_jobs', 'job_scope', 'runner_job',
-    'genesis_context',
-    'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec', 'rpc_bridge', 'rpc_proxy',
-    'step_naming', 'makedwg_frame', 'makedwg_layout',
-        'makedwg_rules', 'smt_bom', 'smt_excel', 'smt_xls',
-        'drl_archive', 'drl_compare', 'drl_delivery', 'drl_deployment', 'drl_layer', 'drl_numbers', 'drl_panel', 'drl_parser',
-        'drl_machine', 'drl_machine_input', 'drl_machine_hook', 'drl_machine_site', 'drl_machine_cycle',
-        'drl_preflight', 'drl_registration', 'drl_selection', 'drl_source', 'drl_text', 'drl_types', 'drl_verify',
-        'drl_findings', 'drl_numbered', 'drl_measured', 'drl_via', 'drl_split', 'drl_verify_tools', 'drl_review',
-        'drl_review_store')
+    'diagnostics', 'diagnostic_trace', 'genesis_editor', 'genesis_log', 'genesis_transport',
+    'genesis_session', 'job_scope', 'access_code', 'chklist_utils', 'export_sorter', 'rpc_codec',
+    'rpc_bridge', 'step_naming',
+)
 runner_ui = (
     'tokens', 'theme_palette',
     'stylesheet_inputs', 'stylesheet_actions',
@@ -265,8 +260,8 @@ def _smoke_runner(runner: Path, option: str = "--self-check") -> None:
 
 def _check_drl_sources(suite: Path) -> None:
     for name in DRL_SCRIPTS:
-        bundled = suite / "_internal/xytd_cam/core" / name
-        if not bundled.is_file() or bundled.read_bytes() != (ROOT / "src/xytd_cam/core" / name).read_bytes():
+        bundled = suite / "_internal/xytd_cam/modules/drl" / name
+        if not bundled.is_file() or bundled.read_bytes() != (ROOT / "src/xytd_cam/modules/drl" / name).read_bytes():
             raise RuntimeError(f"套件中独立钻带机台核验文件缺失或与源码不符：{name}")
 
 
@@ -316,7 +311,7 @@ def _standalone(target, dist=DIST):
     if not recorder:
         args += ["--add-data", f"{ROOT / 'assets' / RULE_FILE};assets"]
         for script in DRL_SCRIPTS:
-            args += ["--add-data", f"{ROOT / 'src/xytd_cam/core' / script};xytd_cam/core"]
+            args += ["--add-data", f"{ROOT / 'src/xytd_cam/modules/drl' / script};xytd_cam/modules/drl"]
     if runner:
         from xytd_cam.contracts import TOOL_SPECS
         args += ["--exclude-module", "PyQt5"]

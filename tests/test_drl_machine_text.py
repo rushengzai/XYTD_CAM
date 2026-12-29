@@ -4,8 +4,8 @@ from decimal import Decimal
 import unittest
 from unittest.mock import Mock
 
-from xytd_cam.core.drl_text import VERIFIED_TEXT_SIZES, _expand, expand_text, verified_text_size
-from xytd_cam.core.drl_verify import _text_origin, _text_points
+from xytd_cam.modules.drl.basics import VERIFIED_TEXT_SIZES, _expand, expand_text, verified_text_size
+from xytd_cam.modules.drl.verify import _text_origin, _text_points
 
 
 def _line(width: str, height: str) -> str:

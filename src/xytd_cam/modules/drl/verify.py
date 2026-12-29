@@ -9,19 +9,19 @@ from decimal import Decimal
 from itertools import islice, zip_longest
 from typing import Callable, Optional
 
-from .drl_findings import (
+from .compare import (
     DrillFinding, DrillReport, RequiredCenters, _operation_differences, feature_context, operation_findings,
     feature_group, record_equivalences, tail_findings, wrong_tails,
 )
-from .drl_measured import measure
-from .drl_parser import DrlFile
-from .drl_registration import (
+from .measured import measure
+from .basics import DrlFile
+from .registration import (
     AmbiguousPosition, DrillRegistration, DrillRepeat,
     _PER_INCH, _PER_MM, _axis_ticks, _check_mm_mil, _decimal, _lines, _lt_um,
     _is_canned_text_dot, _parse_scaled12, _um,
 )
-from .drl_text import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
-from .drl_verify_tools import (
+from .basics import _TEXT_FEATURE, _text_origin, expand_lt_text, paired_text_origins
+from .verify_tools import (
     _ALLOWED_NC_SHAPES, _ALLOWED_NC_TYPES, _ALLOWED_TOOL_TYPES, _ALLOWED_TOOL_TYPE2,
     HoleTools, _field_value, _slot_conversion, _source_rows, _tool_map, check_source_types,
 )

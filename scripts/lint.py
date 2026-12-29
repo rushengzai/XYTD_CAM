@@ -22,7 +22,7 @@ _STYLE_FUNC_EXEMPT = {
 }
 # P4 拆分后逐项移除，存量函数仍报告 W901。
 _LEGACY_LONG_FUNCS = {
-    ("src/xytd_cam/core/drl_verify.py", "verify_drl"),
+    ("src/xytd_cam/modules/drl/verify.py", "verify_drl"),
     ("src/xytd_cam/modules/char_edit.py", "run"),
     ("src/xytd_cam/ui/align_frame_diagram.py", "paintEvent"),
     ("src/xytd_cam/ui/align_frame_layout.py", "_build_summary_card"),

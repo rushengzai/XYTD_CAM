@@ -9,8 +9,8 @@ from decimal import Decimal
 from itertools import zip_longest
 from typing import Optional, Tuple
 
-from .drl_text import paired_text_origins
-from .drl_numbers import (
+from .basics import paired_text_origins
+from .basics import (
     _DECIMAL_RE as _DECIMAL_RE,
     _MIL_DIV as _MIL_DIV,
     _MIL_HALF as _MIL_HALF,

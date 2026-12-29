@@ -14,10 +14,9 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
 
-from .genesis_transport import Info
-
 if TYPE_CHECKING:
-    from .diagnostic_snapshot import GenesisLogCursor
+    from .diagnostic_trace import GenesisLogCursor
+    from .genesis_transport import Info
 
 
 _GENESIS_LOG_PREFIX_RE = re.compile(r"^(log-genflex[^.]*\.\d+)(?:\.\d{8}\.\d{4})?$")

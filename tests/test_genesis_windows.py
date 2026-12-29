@@ -7,8 +7,8 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import PureWindowsPath
 from unittest.mock import Mock, call, patch
 
-from xytd_cam.core import genesis_windows as windows
-from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core import genesis_session as windows
+from xytd_cam.core.genesis_session import GenesisInstance
 
 _INSTANCE = GenesisInstance("7@CAM-01.CAM-01", 3, "D:/Suite/e105/get/get.exe", 456, 123456)
 _HOST = PureWindowsPath("D:/Suite/sys/Xmanager/XMANAGER.EXE")

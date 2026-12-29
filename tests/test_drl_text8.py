@@ -3,8 +3,8 @@
 from decimal import Decimal as D
 import unittest
 
-from xytd_cam.core.drl_text import _expand, paired_text_origins
-from xytd_cam.core.drl_verify import _text_points
+from xytd_cam.modules.drl.basics import _expand, paired_text_origins
+from xytd_cam.modules.drl.verify import _text_points
 
 
 def _line(size: str, angle="90", suffix="-FK", *, inch=False):

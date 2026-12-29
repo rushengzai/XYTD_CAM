@@ -10,21 +10,21 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_findings import DrillFinding
-from xytd_cam.core.drl_machine import MACHINE
-from xytd_cam.core.drl_machine_cycle import verify_groups
-from xytd_cam.core.drl_measured import needs_measured_preflight
-from xytd_cam.core.drl_split import needs_split
-from xytd_cam.core.drl_via import needs_via
-from xytd_cam.core.drl_preflight import read_drill_font
-from xytd_cam.core.drl_review import (
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.compare import DrillFinding
+from xytd_cam.modules.drl.drl_machine import MACHINE
+from xytd_cam.modules.drl.machine_runtime import verify_groups
+from xytd_cam.modules.drl.measured import needs_measured_preflight
+from xytd_cam.modules.drl.measured import needs_split
+from xytd_cam.modules.drl.measured import needs_via
+from xytd_cam.modules.drl.selection import read_drill_font
+from xytd_cam.modules.drl.review import (
     check_fractional_origin, check_source_layer, check_xytd_output, registration_risk, report_failure,
 )
-from xytd_cam.core.drl_review_store import ReviewLayer
-from xytd_cam.core.drl_registration import _decimal, _feature_attr_tokens, _lines
-from xytd_cam.core.drl_selection import DUAL_UNIT_MACHINES, check_xytd_matrix, check_xytd_scope, is_empty_drill_layer
-from xytd_cam.core.drl_verify import (
+from xytd_cam.modules.drl.review import ReviewLayer
+from xytd_cam.modules.drl.registration import _decimal, _feature_attr_tokens, _lines
+from xytd_cam.modules.drl.selection import DUAL_UNIT_MACHINES, check_xytd_matrix, check_xytd_scope, is_empty_drill_layer
+from xytd_cam.modules.drl.verify import (
     DrillRegistration, _ROUND_SYMBOL_RE, _split_feature_body, has_drill_text, verify_drl,
 )
 from xytd_cam.core.genesis_client import GenesisClient, Info

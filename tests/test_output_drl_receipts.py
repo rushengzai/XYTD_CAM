@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from xytd_cam.core.drl_review_store import ReviewLayer
+from xytd_cam.modules.drl.review import ReviewLayer
 from xytd_cam.modules.output_drl_result import DrillCleanupStats
 
 if __package__:

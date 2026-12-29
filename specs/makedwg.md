@@ -1,8 +1,8 @@
 # 行为规格卡：生成单体图（MakeDwg）
 
-2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
+2026-12-28 核对[单体图服务](../src/xytd_cam/modules/makedwg_service.py)和[主窗口](../src/xytd_cam/ui/makedwg_window.py)。当前版本见[工具清单](../README.md#工具清单)。
 
-维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg_drawing.py)、[分组与受保护层](../src/xytd_cam/core/makedwg_groups.py)、[分类和排版](../src/xytd_cam/core/makedwg_layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)、[图框与 DXF 校验](../src/xytd_cam/core/makedwg_frame.py)（实体解析与校验拆至 [frame_entities.py](../src/xytd_cam/core/frame_entities.py)、[frame_inspection.py](../src/xytd_cam/core/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[makedwg_unit_editor.py](../src/xytd_cam/ui/makedwg_unit_editor.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
+维护入口见[绘图与外形](../src/xytd_cam/modules/makedwg_drawing.py)、[分组与受保护层](../src/xytd_cam/modules/makedwg/rules.py)、[分类和排版](../src/xytd_cam/modules/makedwg/layout.py)、[图层发布与回滚](../src/xytd_cam/modules/makedwg_publish.py)、[图框与 DXF 校验](../src/xytd_cam/modules/makedwg/layout.py)（实体解析与校验拆至 [frame_geometry.py](../src/xytd_cam/modules/makedwg/frame_geometry.py)、[frame_inspection.py](../src/xytd_cam/modules/makedwg/frame_inspection.py)），以及前端[预览窗口](../src/xytd_cam/ui/makedwg_preview.py)（含 [makedwg_panels.py](../src/xytd_cam/ui/makedwg_panels.py)、[makedwg_controls.py](../src/xytd_cam/ui/makedwg_controls.py)、[makedwg_preview_params.py](../src/xytd_cam/ui/makedwg_preview_params.py)、[makedwg_unit_editor.py](../src/xytd_cam/ui/makedwg_unit_editor.py)）。预览和生成共享分组和排版，每次操作各自读取现场。旧排版函数保留兼容入口。
 
 - **对标旧脚本**：`C:/Genesis/AutoCAM.LT/makedwg.LT.exe`（`autocam.db` `Id=218`, `ItemName=makedwg`）
 - **证据来源**：`C:\tmp\log-genflex186a1.15944.20261203.1955`（双面 `2s43446a0`）、`C:\tmp\log-genflex186a1.12644.20261201.1556`（单面 `1s43401a0`）、`C:\tmp\log-genflex186a1.15748.20261008.1856`（`solder_mask` 轮廓化分支）、`C:\tmp\log-genflex186a1.14112`（当前 `2s43462a0` 启动日志）
@@ -10,7 +10,7 @@
 
 ## 1. 启动前置检查与画布分组排序规则
 1. 工作台首次打开和刷新时按[当前页绑定规则](../docs/context/MAP.md#调用链)核对会话、料号和 Step。顶栏可手选同一料号的其他 Step，[窗口](../src/xytd_cam/ui/makedwg_progress.py)在本地记录选择。预览、生成和导出均核对本窗所选 Step。刷新失败后须重新加载成功才能继续。
-2. 常规加载时，单工单与[多工单](../docs/context/MAP.md#多工单核对)统一通过 `JobScope` 与 [runner_job.py](../src/xytd_cam/core/runner_job.py) 按显式目标切组并回读，Runner 解析的 `(JOB, STEP)` 和脚本内实时页须与工作台核对的目标一致，才执行 `COM delete_unused_sym,job=<JOB>`。恢复进度时忽略环境变量和历史日志，核对当前编辑页，跳过清理。2026-12-28 [离线回归](../tests/drawing_preview_cases.py)覆盖脚本两次读取均指向同一旧页、独立核对结果不符时不清理。
+2. 常规加载时，单工单与[多工单](../docs/context/MAP.md#多工单核对)统一通过 `JobScope` 与 [job_scope.py](../src/xytd_cam/core/job_scope.py) 按显式目标切组并回读，Runner 解析的 `(JOB, STEP)` 和脚本内实时页须与工作台核对的目标一致，才执行 `COM delete_unused_sym,job=<JOB>`。恢复进度时忽略环境变量和历史日志，核对当前编辑页，跳过清理。2026-12-28 [离线回归](../tests/drawing_preview_cases.py)覆盖脚本两次读取均指向同一旧页、独立核对结果不符时不清理。
 3. 通过 `DO_INFO -t matrix -e <JOB>/matrix -d ROW` 获取有效层。预览与生成复核名称、上下文、类型和面的矩阵列长度及重名，选中层类型为空时停止。无方向层允许空的面属性。生成必须有 `gko`。同一料号、Step 的既有画布可在原始外形层缺失时继续导出。
 4. **前端选层列表**按 Genesis Matrix 原始行序展示，提供搜索框与「线路 / 板层 / 清空」快捷选层。新任务默认 0 选中。主窗口提供「外形来源」切换（`PROFILE` / `GKO`，默认 `PROFILE`，不跨任务持久化记忆，贴片图保持现状不变）。[恢复进度](../README.md#误关页面后继续)时仅勾选仍存在的图层，同时恢复外形来源、排版、底层镜像、图框配置、导出目录及自动分拣开关。只有本次工作台生成成功且目标层仍在时才进入导出阶段。选层、外形来源、几何排版、有效面别、成员或顺序改变后须重新生成，重新生成失败后须再次生成成功才能导出。
 5. **旧接口分组和标准别名**。未传规则的旧调用保留以下十组逻辑。工作台单体图采用下方[图层规则设置](#图层规则设置)，贴片图继续使用[固定分组](makedwg_smt.md)。
@@ -27,7 +27,7 @@
 
 ### 图层规则设置
 
-2026-12-21 核对[匹配规则](../src/xytd_cam/core/makedwg_rules.py)与[模拟用例](../tests/test_makedwg_rules.py)。2026-12-22 核对[规则窗口](../src/xytd_cam/ui/makedwg_rules_dialog.py)与[界面用例](../tests/test_makedwg_rules_ui.py)。
+2026-12-21 核对[匹配规则](../src/xytd_cam/modules/makedwg/rules.py)与[模拟用例](../tests/test_makedwg_rules.py)。2026-12-22 核对[规则窗口](../src/xytd_cam/ui/makedwg_rules_dialog.py)与[界面用例](../tests/test_makedwg_rules_ui.py)。
 
 - 「标准图层」和「辅料设置」的列标题仅作说明，按下时保持静止。单击名称只标记当前单元格和行号，双击或按 F2 编辑。上移、下移和删除仍作用于当前行。
 - 2026-12-22 核对[安装包预置规则](../assets/XYTD_DWG_Rules.json)。无个人配置时首用及点击「恢复默认」均读取这份文件，含 16 条标准图层和 7 条辅料规则。`f01` 归入「钻孔+外形」，内层线路、`mk` 和 `outline` 未预置。升级保留已保存的个人规则，如需切换到安装包预置规则，点击「恢复默认」后再点「保存」。
@@ -61,7 +61,7 @@
 
 ## 3. 生成后导出单体图 DXF（V1.5 新增）
 - **图形名称**。Genesis 画布不写标题。无论图框开关，开启名称时按本次生成的坐标在独立 `XYTD_DWG_LABEL` 层写入宋体、颜色 7 的可编辑单行 `TEXT`。只改名称且原空间可容纳时可直接导出。导出前与输出后核对画布摘要，发生变化时不交付带名称的文件，允许返回重新生成或明确选择本次不带名称导出。程序不追踪手动移动的单图。
-- **固定工艺文字**。启用标准图框时，预览和 Genesis 参考框仅显示框线，导出 DXF 时再写入可逐行编辑的宋体 `TEXT`。顶部徽标之间的空档为横排 3 行白字（最小线宽/线距、补偿后线宽/线距、细手指菲林/蚀刻线宽）；标题栏下方（外框底边下方）新增 7 行阻抗与补强工艺说明（左 2 行 + 右 5 行）。左下角公差说明与标题栏之间为绿色钢片地阻和红色覆盖膜、周期说明。[模板原文](../src/xytd_cam/core/frame_geometry.py)固定，所有数值为占位值，导出前程序不按料号测量或筛选，交付生产前须在 CAD 中按实际工艺复核、修改。
+- **固定工艺文字**。启用标准图框时，预览和 Genesis 参考框仅显示框线，导出 DXF 时再写入可逐行编辑的宋体 `TEXT`。顶部徽标之间的空档为横排 3 行白字（最小线宽/线距、补偿后线宽/线距、细手指菲林/蚀刻线宽）；标题栏下方（外框底边下方）新增 7 行阻抗与补强工艺说明（左 2 行 + 右 5 行）。左下角公差说明与标题栏之间为绿色钢片地阻和红色覆盖膜、周期说明。[模板原文](../src/xytd_cam/modules/makedwg/frame_geometry.py)固定，所有数值为占位值，导出前程序不按料号测量或筛选，交付生产前须在 CAD 中按实际工艺复核、修改。
 - **自适应标注样式（仅单体图）**。无论是否启用图框或名称，单体图导出 DXF 时均按内容/图框宽幅映射到 A4 横向有效幅面（`286.5 × 199.5 mm`）计算全局标注比例 `DIMSCALE`（有框取外框宽幅，无框取画布宽幅，下限 `0.01`），在 `DIMSTYLE` 表新增 `XYTD_DIM`（`105` 句柄）并在 `HEADER` 设为当前默认样式（`$DIMSTYLE=XYTD_DIM`、`$DIMSCALE`、纸面基准字高与箭头 `2.5 mm`、超出线 `1.25 mm`、偏移与字距 `0.625 mm`、线性与角度均精确到小数点后两位且保留末尾零 `DIMDEC=2`/`DIMADEC=2`/`DIMZIN=0`/`DIMDSEP=46`）。贴片图保持原样不写入该样式。
 - **交互约定**：生成后窗口保留，主按钮切换为「导出为 DWG」。实际交付文件为 AutoCAD 2002 **DXF**。可先在 Genesis 微调画布。导出失败可重试，成功后清除该料号与 Step 的未完成进度。
 - **当前导出流程**（输出命令参考历史实机记录 `2s43517a0-s / edit`，`commands_clean.txt` 第 146–148 行）：
@@ -77,7 +77,7 @@
      COM output,job=<JOB>,step=<STEP>,format=DXF,dir_path=<STAGING_DIR>,prefix=,suffix=.dxf,break_sr=yes,break_symbols=yes,break_arc=yes,scale_mode=all,surface_mode=contour,min_brush=1,units=mm,x_anchor=0,y_anchor=0,x_offset=0,y_offset=0,line_units=inch,override_online=yes,pads_2circles=no,draft=no,contour_to_hatch=yes,pad_outline=no,output_files=multiple,file_ver=autocad2002
      ```
      按现场 Genesis「Output Parameters」对齐 `break_arc=yes`、`surface_mode=contour`、`contour_to_hatch=yes`。贴片图（`makedwg_smt`）沿用相同参数，仅将 `output_files` 改为 `single`。
-  4. 在本次新增或变化的 DXF 中优先按目标层名匹配，未命中时仅接受唯一候选。文件为空时中止。统一命名为 `<JOB>-单体图.dxf`（料号大写，对齐贴片图）。启用图框时，按导出时画布及名称的边界及当前配置[合成原生图框与文字](../src/xytd_cam/core/makedwg_frame.py)。参考框层只供对照，对该层的手工修改不会随画布导出。
+  4. 在本次新增或变化的 DXF 中优先按目标层名匹配，未命中时仅接受唯一候选。文件为空时中止。统一命名为 `<JOB>-单体图.dxf`（料号大写，对齐贴片图）。启用图框时，按导出时画布及名称的边界及当前配置[合成原生图框与文字](../src/xytd_cam/modules/makedwg/layout.py)。参考框层只供对照，对该层的手工修改不会随画布导出。
   5. 开启自动分拣时归档至版本目录下的 `DWG`，关闭时交付至所选目录。
   6. 导出成功后强制删除本任务新建的单体图画布层与参考框层，无清理开关，也不因微调或摘要变化保留（贴片图仍沿用摘要保护）。重新生成和恢复任务沿用新建层记录。原有矩阵层、未确认归属的层不删。
   7. 交付文件非空且已核实本次生成与导出记录时，先核对参考框，再核对画布。逐层检查活动料号与 Step、矩阵属性及其他 Step 的同层图元数，核实内容后执行 `delete_layer` 并回读矩阵。校验或删除失败时停止后续删除，提示核对残留层。已交付文件保留，已确认删除的层不重建。

@@ -11,7 +11,7 @@ from typing import FrozenSet, Optional, Sequence, Tuple
 from scripts.drl_hook_check import Fields, Report
 from scripts.drl_hook_input import evidence_files, unique_fields
 from scripts.drl_nc_report import check_nc_report
-from xytd_cam.core.drl_parser import DrlFile
+from xytd_cam.modules.drl.basics import DrlFile
 
 
 _PENDING = tuple(f"{i:03d}.pending" for i in range(1, 7))

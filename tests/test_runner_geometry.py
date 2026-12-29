@@ -104,10 +104,10 @@ class InstallerGeometryTests(unittest.TestCase):
             root = Path(temp).resolve()
             suite = root / "dist/XYTD_CAM_Suite"
             runner = suite / "XYTD_Runner.exe"
-            bundled = suite / "_internal/xytd_cam/core"
+            bundled = suite / "_internal/xytd_cam/modules/drl"
             bundled.mkdir(parents=True)
             for name in build_installer.DRL_SCRIPTS:
-                (bundled / name).write_bytes((build_installer.ROOT / "src/xytd_cam/core" / name).read_bytes())
+                (bundled / name).write_bytes((build_installer.ROOT / "src/xytd_cam/modules/drl" / name).read_bytes())
             with (
                 patch.multiple(
                     build_installer, BUILD=root / "build", DIST=root / "dist", SUITE=suite,

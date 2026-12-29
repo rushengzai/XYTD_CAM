@@ -6,9 +6,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.core.drl_machine import MACHINE, MEASURED_PAIRS, ordered_sizes, output, table
-from xytd_cam.core.drl_machine_cycle import bind_rounds, machine_cycle, pin_measured_receipts
-from xytd_cam.core.drl_machine_hook import _process, _source
+from xytd_cam.modules.drl.drl_machine import MACHINE, MEASURED_PAIRS, ordered_sizes, output, table
+from xytd_cam.modules.drl.machine_runtime import bind_rounds, machine_cycle, pin_measured_receipts
+from xytd_cam.modules.drl.drl_machine_hook import _process, _source
 from tests.temp_paths import temp_dir
 
 if __package__:
@@ -58,7 +58,7 @@ class MeasuredPairTests(unittest.TestCase):
         with temp_dir() as work:
             base = Path(work).resolve()
             (base / "test.DRL").write_bytes(header + end)
-            with patch("xytd_cam.core.drl_machine_cycle.temporary", return_value=base), \
+            with patch("xytd_cam.modules.drl.machine_runtime.temporary", return_value=base), \
                     machine_cycle(MACHINE, base, ("test.DRL",)):
                 bind_rounds("", precise=groups)
                 folder = next(base.glob("xytd_excellon_*"))

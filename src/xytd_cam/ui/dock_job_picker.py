@@ -9,7 +9,7 @@ from typing import Callable
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel, QSizePolicy, QVBoxLayout
 
-from xytd_cam.core.rpc_proxy import RpcServiceProxy
+from xytd_cam.core.rpc_bridge import RpcServiceProxy
 from .base_dialog import BaseToolDialog
 from xytd_cam.contracts import DockLaunchResult
 from .dock_launch import FENGBIAN_TOOLS

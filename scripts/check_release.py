@@ -28,7 +28,7 @@ if __package__:
     from .release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
-        contracts_dataclass_failures, layer_boundary_failures,
+        contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
     )
 else:
     import release_evidence, sync_docs
@@ -40,7 +40,7 @@ else:
     from release_guardrails import (
         _call_guardrail_failures, _E105_FIELDS, _info_args_text, _is_layer_scope, _ISOLATED_WRITE_COMMANDS,
         _ORIGIN_SOURCES, _protocol_failures, _walk_guardrail_nodes,
-        contracts_dataclass_failures, layer_boundary_failures,
+        contracts_dataclass_failures, core_allowlist_failures, layer_boundary_failures,
     )
 
 
@@ -130,6 +130,8 @@ def discover_import_pairs(root: Path) -> Tuple[Tuple[str, str], ...]:
     pairs = []
     for path in (package / "ui").glob(f"*{suffix}.py"):
         stem = path.stem[:-len(suffix)]
+        if not (package / "modules" / f"{stem}.py").is_file():
+            stem += "_service"
         if path.is_file() and (package / "modules" / f"{stem}.py").is_file():
             pairs.append((f"xytd_cam.ui.{path.stem}", f"xytd_cam.modules.{stem}"))
     return tuple(sorted(pairs))
@@ -300,6 +302,11 @@ if failures:
             f"请核对 Runner、RPC 代理与服务契约（退出码 {proc.returncode}）\n{detail}",
         )
     return CheckResult("rpc_contracts_sync", True, "Runner、RPC 代理与服务契约一致")
+
+
+def check_core_allowlist(root: Path) -> CheckResult:
+    failures = core_allowlist_failures(root)
+    return CheckResult("core_allowlist", not failures, "\n".join(failures) or "core 目录与基础设施清单一致")
 
 
 def check_layer_boundaries(root: Path) -> CheckResult:
@@ -544,7 +551,7 @@ def run_checks(root: Path, *, check_dist: bool = False, strict_git: bool = False
         return [check_forbidden_terms(root), check_version_sync(root), check_import_cycles(root),
                 check_runner_no_qt(root), check_hiddenimports_sync(root), check_readme_links(root),
                 check_rpc_contracts_sync(root), check_code_guardrails(root),
-                check_layer_boundaries(root), check_contracts_dataclass(root)]
+                check_core_allowlist(root), check_layer_boundaries(root), check_contracts_dataclass(root)]
 
     if fast and not skip_tests:
         # 日常检查允许只读静态扫描与普通单测重叠，结果仍按原顺序展示。

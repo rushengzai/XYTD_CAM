@@ -6,9 +6,9 @@ from dataclasses import replace
 from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
-from xytd_cam.core.makedwg_frame import save_makedwg_frame_config
-from xytd_cam.core.makedwg_layout import protected_drawing_layers
-from xytd_cam.core.makedwg_rules import resolve_units
+from xytd_cam.modules.makedwg.layout import save_makedwg_frame_config
+from xytd_cam.modules.makedwg.layout import protected_drawing_layers
+from xytd_cam.modules.makedwg.rules import resolve_units
 from .makedwg_rules_dialog import LayerRulesDialog
 from .base_dialog import (
     LayerSelectCard, repolish, SegmentedControl, StatusBanner, ToggleOptionRow, _ElidedStatusLabel,

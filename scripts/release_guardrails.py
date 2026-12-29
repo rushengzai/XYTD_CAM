@@ -13,6 +13,41 @@ else:
     from release_imports import _QT_BINDINGS, import_names
 
 
+_CORE_FILES = frozenset({
+    "__init__.py", "genesis_transport.py", "genesis_log.py", "genesis_editor.py", "genesis_client.py",
+    "genesis_session.py", "gateway_client.py", "job_scope.py", "rpc_bridge.py", "rpc_codec.py",
+    "diagnostics.py", "diagnostic_trace.py", "logging_utils.py", "step_naming.py", "export_sorter.py",
+    "access_code.py", "chklist_utils.py",
+})
+
+
+def core_allowlist_failures(root: Path) -> list[str]:
+    directory = root / "src/xytd_cam/core"
+    files = set()
+    extra = []
+    try:
+        for path in directory.iterdir():
+            if path.is_symlink() or path.is_junction():
+                extra.append(path.name)
+            elif path.is_file() and path.name in _CORE_FILES:
+                files.add(path.name)
+            elif path.name == "__pycache__" and path.is_dir():
+                # 仅忽略解释器生成的字节码，禁止借缓存目录放入源码或子包。
+                extra.extend(f"__pycache__/{item.name}" for item in path.iterdir()
+                             if item.is_symlink() or not item.is_file() or item.suffix != ".pyc")
+            else:
+                extra.append(path.name)
+    except OSError as exc:
+        return [f"无法核对 src/xytd_cam/core/：{exc}"]
+    failures = []
+    if extra:
+        failures.append("禁止向 src/xytd_cam/core/ 放入业务模块，请归入 src/xytd_cam/modules/ 或对应领域子包"
+                        f"。清单外项目：{', '.join(sorted(extra))}")
+    if missing := _CORE_FILES - files:
+        failures.append(f"src/xytd_cam/core/ 缺少基础设施文件：{', '.join(sorted(missing))}")
+    return failures
+
+
 def _scan_layers(root: Path, layers, inspect_file) -> list[str]:
     failures = []
     for layer in layers:

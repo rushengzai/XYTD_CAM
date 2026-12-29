@@ -3,7 +3,7 @@
 import unittest
 from decimal import Decimal
 
-from xytd_cam.core.drl_machine import MACHINE, output, table
+from xytd_cam.modules.drl.drl_machine import MACHINE, output, table
 
 if __package__:
     from .drl_lab_fixture import _f01_output, _f01_table, _panel

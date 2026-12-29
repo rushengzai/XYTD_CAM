@@ -158,7 +158,7 @@ class _DrlCannedTextCases:
         self.assertEqual(self.genesis.units, "inch")
 
     def test_canned_text_normalize_with_sr_ambiguity_resolves_cleanly(self):
-        from xytd_cam.core.drl_registration import DrillRepeat, _axis_ticks
+        from xytd_cam.modules.drl.registration import DrillRepeat, _axis_ticks
 
         mm_x, in_x = "0.256", "0.0100781"
         self.assertGreater(len(_axis_ticks(mm_x, in_x)), 1)

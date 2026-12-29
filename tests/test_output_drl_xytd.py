@@ -17,11 +17,11 @@ else:
     from drl_lab_fixture import _f01_output, _table
     from fakes import isolate_step_naming
 
-from xytd_cam.core.drl_machine import MACHINE
-from xytd_cam.core.drl_machine_hook import execute
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_review import check_xytd_output, check_xytd_tools, load_review, read_review, review_id
-from xytd_cam.core.drl_review_store import store_review
+from xytd_cam.modules.drl.drl_machine import MACHINE
+from xytd_cam.modules.drl.drl_machine_hook import execute
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.review import check_xytd_output, check_xytd_tools, load_review, read_review, review_id
+from xytd_cam.modules.drl.review import store_review
 from xytd_cam.modules.output_drl import OutputDrlService
 from xytd_cam.contracts import OutputDrlRequest
 from tests.temp_paths import temp_dir

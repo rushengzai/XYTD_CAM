@@ -3,7 +3,7 @@
 import unittest
 
 from scripts.drl_nc_report import check_nc_report
-from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.modules.drl.basics import parse_drl
 
 
 _META = dict(machine="xytd_excellon_proto", run_id="sample", genesis_version="V3.5(187654) (30Aug17)",

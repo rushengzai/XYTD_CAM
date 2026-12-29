@@ -4,8 +4,8 @@ import unittest
 from decimal import Decimal
 from unittest.mock import Mock
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.verify import DrillRegistration, DrillRepeat, verify_drl
 
 
 _SOURCE = "### Layer - f01 features data ###\n"

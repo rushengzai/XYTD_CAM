@@ -10,8 +10,8 @@ from pathlib import Path
 
 from scripts.drl_geometry import _grid, check_geometry, main
 from scripts.drl_lab_nc import Trial
-from xytd_cam.core.drl_archive import DrillArchive
-from xytd_cam.core.drl_panel import expand_panel
+from xytd_cam.modules.drl.delivery import DrillArchive
+from xytd_cam.modules.drl.compare import expand_panel
 from tests.temp_paths import temp_dir
 
 

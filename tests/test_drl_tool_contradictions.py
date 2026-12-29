@@ -2,9 +2,9 @@
 
 import unittest
 
-from xytd_cam.core.drl_review import _level, _recheck
-from xytd_cam.core.drl_review_store import ReviewLayer
-from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tools
+from xytd_cam.modules.drl.review import _level, _recheck
+from xytd_cam.modules.drl.review import ReviewLayer
+from xytd_cam.modules.drl.verify_tools import needs_flat_tools, needs_numbered_tools
 
 if __package__:
     from . import test_drl_numbered_tools as numbered

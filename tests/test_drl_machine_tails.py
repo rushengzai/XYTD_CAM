@@ -3,8 +3,8 @@
 from collections import Counter
 import unittest
 
-from xytd_cam.core.drl_findings import wrong_tails
-from xytd_cam.core.drl_parser import DrlFile, DrlOperation, DrlSection, DrlTool
+from xytd_cam.modules.drl.compare import wrong_tails
+from xytd_cam.modules.drl.basics import DrlFile, DrlOperation, DrlSection, DrlTool
 
 
 def _file(*parts):

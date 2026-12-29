@@ -11,7 +11,7 @@ if __package__:
     from .fakes import FakeTransport, PanelFake, isolate_step_naming
 else:
     from fakes import FakeTransport, PanelFake, isolate_step_naming
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import PRESET_CUSTOM, StepNamingConfig
 from xytd_cam.modules.output_drl import OutputDrlService

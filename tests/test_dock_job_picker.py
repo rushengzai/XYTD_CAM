@@ -13,7 +13,7 @@ from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtTest import QTest
 
 from xytd_cam.core.job_scope import JobChoiceRequired
-from xytd_cam.core.rpc_proxy import RpcServiceProxy
+from xytd_cam.core.rpc_bridge import RpcServiceProxy
 from xytd_cam.ui.dock_job_picker import JobPickerDialog
 from xytd_cam.ui.dock_window import DockWindow
 from xytd_cam.ui.preview import _PreviewDockService

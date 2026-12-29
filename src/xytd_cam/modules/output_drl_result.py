@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Sequence
 
-from xytd_cam.core.drl_registration import _lines
-from xytd_cam.core.drl_review_store import ReviewLayer
-from xytd_cam.core.drl_verify import _split_feature_body
+from xytd_cam.modules.drl.registration import _lines
+from xytd_cam.modules.drl.review import ReviewLayer
+from xytd_cam.modules.drl.verify import _split_feature_body
 
 
 def _geometry(name: str, features: str) -> dict[str, tuple[str, int]]:

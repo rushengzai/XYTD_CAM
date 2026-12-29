@@ -14,7 +14,7 @@ from xytd_cam.ui.tokens import build_app_stylesheet, get_active_theme, set_activ
 
 class _SmokeDrawingPreview:
     def test_makedwg_preview_apply_resume_and_automatic_layer_deletion(self):
-        from xytd_cam.core.makedwg_frame import load_makedwg_frame_config
+        from xytd_cam.modules.makedwg.layout import load_makedwg_frame_config
 
         service = mock.Mock(wraps=_PreviewMockService())
         progress = {}

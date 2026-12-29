@@ -17,8 +17,8 @@ if __package__:
 else:
     from perf_worker import isolated_benchmark
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_registration import (
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.registration import (
     AmbiguousPosition,
     DrillRegistration,
     _PER_INCH,
@@ -33,7 +33,7 @@ from xytd_cam.core.drl_registration import (
     _parse_scaled12,
     _um,
 )
-from xytd_cam.core.drl_verify import _feature, verify_drl
+from xytd_cam.modules.drl.verify import _feature, verify_drl
 
 _LIMITS = dict(
     gPROF_LIMITSxmin="0",

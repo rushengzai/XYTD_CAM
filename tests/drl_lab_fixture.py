@@ -2,7 +2,7 @@
 
 from scripts.drl_hook_input import parse_hook_input
 from scripts.drl_lab_machine import input_sha256
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
 
 
 def _table():

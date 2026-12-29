@@ -8,7 +8,7 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     DEFAULT_FILL_RATIO, FILL_RATIO_MAX, FILL_RATIO_MIN, LAYOUT_COLS_MAX, LAYOUT_GAP_MAX_MM,
     load_makedwg_frame_config,
 )

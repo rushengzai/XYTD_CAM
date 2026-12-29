@@ -14,12 +14,12 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     DEFAULT_FRAME_CONFIG,
     save_makedwg_layout_defaults,
 )
 
-from xytd_cam.core.makedwg_rules import default_rules, load_rules
+from xytd_cam.modules.makedwg.rules import default_rules, load_rules
 from .base_dialog import (
     show_confirm_dialog,
     BaseToolDialog,

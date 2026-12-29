@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from xytd_cam.core.drl_selection import board_drill_names
+from xytd_cam.modules.drl.selection import board_drill_names
 
 from xytd_cam.contracts import LayerMeta
 

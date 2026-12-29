@@ -8,8 +8,8 @@ import re
 from dataclasses import replace
 from typing import Dict, List, Mapping, Sequence, Tuple
 from xytd_cam.core.genesis_client import GenesisCommunicationError, Info
-from xytd_cam.core.makedwg_frame import layout_aspect
-from xytd_cam.core.makedwg_layout import (
+from xytd_cam.modules.makedwg.layout import layout_aspect
+from xytd_cam.modules.makedwg.layout import (
     _adaptive_plan, clip_smt_outside, drawing_plan, group_layers_for_makedwg, is_smt_group_mirrored,
     SMT_FIXED_LAYERS, SMT_PROCESS_KEYS, smt_cell_groups, smt_output_layers, smt_process_members,
 )
@@ -208,7 +208,7 @@ def _resolve_run_layers(client, request: MakeDwgRequest, variant: str):
     missing = [name for name in ("gko", *selected_names) if name not in layers]
     if missing:
         return None, f"Step {request.step} 缺少图层：{', '.join(missing)}"
-    from xytd_cam.core.makedwg_rules import resolve_units
+    from xytd_cam.modules.makedwg.rules import resolve_units
     drawing = resolve_units([layers[n] for n in selected_names], request.rules, request.overrides) if request.rules is not None else ()
     unit_names = tuple(u.members[0] for u in drawing) if drawing else selected_names
     return (selected_names, layers, (), drawing, unit_names), ""

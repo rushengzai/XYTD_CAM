@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from xytd_cam.core.makedwg_frame import CLEAR_BOX_BASE, _smt_right_notes, clear_box, compute_frame_placement
-from xytd_cam.core.makedwg_layout import build_layout_preview
+from xytd_cam.modules.makedwg.layout import CLEAR_BOX_BASE, _smt_right_notes, clear_box, compute_frame_placement
+from xytd_cam.modules.makedwg.layout import build_layout_preview
 from xytd_cam.core.rpc_codec import decode_value, encode_value
-from xytd_cam.core.smt_bom import detect, plan_table, select_bom
-from xytd_cam.core.smt_excel import Sheet, read_bom_file
-from xytd_cam.core.smt_xls import _Strings
+from xytd_cam.modules.makedwg.smt_bom import detect, plan_table, select_bom
+from xytd_cam.modules.makedwg.smt_bom import Sheet, read_bom_file
+from xytd_cam.modules.makedwg.smt_bom import _Strings
 from xytd_cam.contracts import LayerMeta, MakeDwgRequest, SmtBom
 from tests.temp_paths import temp_dir
 

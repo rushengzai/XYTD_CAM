@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import build_installer as build
-from xytd_cam.core import drl_machine_site
+from xytd_cam.modules.drl import drl_machine_site
 from tests.temp_paths import temp_dir
 
 
@@ -15,10 +15,10 @@ class DrlMachinePackTests(unittest.TestCase):
         self.assertEqual(set(drl_machine_site.SCRIPTS), names)
         namespace = {"SPECPATH": str(build.BUILD)}
         exec(build._SUITE_SPEC.split("a_dock = Analysis(", 1)[0], namespace)
-        expected = {(str(build.ROOT / "src/xytd_cam/core" / name), "xytd_cam/core") for name in names}
+        expected = {(str(build.ROOT / "src/xytd_cam/modules/drl" / name), "xytd_cam/modules/drl") for name in names}
         self.assertEqual({entry for entry in namespace["assets"] if entry[1] != "assets"}, expected)
-        self.assertTrue({"drl_machine", "drl_machine_hook", "drl_machine_input",
-                         "drl_machine_site", "drl_machine_cycle"} <= set(namespace["core"]))
+        self.assertTrue({"drl.drl_machine", "drl.drl_machine_hook", "drl.drl_machine_input",
+                         "drl.drl_machine_site", "drl.machine_runtime"} <= set(namespace["modules"]))
         with patch.object(build.subprocess, "run") as run, patch.object(build, "_smoke_runner"), \
                 patch.object(build, "_check_pe", return_value=b"asInvoker"):
             for target in ("runner", "dock", "recorder"):
@@ -31,10 +31,10 @@ class DrlMachinePackTests(unittest.TestCase):
     def test_frozen_site_reads_only_matching_files(self):
         with temp_dir() as name:
             suite = Path(name).resolve()
-            core = suite / "_internal/xytd_cam/core"
+            core = suite / "_internal/xytd_cam/modules/drl"
             core.mkdir(parents=True)
             with patch.object(build, "ROOT", suite):
-                src = suite / "src/xytd_cam/core"
+                src = suite / "src/xytd_cam/modules/drl"
                 src.mkdir(parents=True)
                 expected = {file: file.encode("ascii") + b"\r\n" for file in build.DRL_SCRIPTS}
                 for file, raw in expected.items():

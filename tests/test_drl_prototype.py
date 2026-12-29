@@ -9,9 +9,9 @@ from pathlib import Path
 
 from scripts.drl_hooks import PROTOTYPE, NcTool, TableRow
 from scripts.drl_prototype import Section, expand_lettering, sample_drl, simulate_nc
-from xytd_cam.core.drl_compare import compare_drl, duplicate_warnings
-from xytd_cam.core.drl_layer import parse_layer
-from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.modules.drl.compare import compare_drl, duplicate_warnings
+from xytd_cam.modules.drl.selection import parse_layer
+from xytd_cam.modules.drl.basics import parse_drl
 from tests.temp_paths import temp_dir
 
 if __package__:

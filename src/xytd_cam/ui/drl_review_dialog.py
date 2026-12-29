@@ -109,7 +109,7 @@ class DrlReviewDialog(BaseToolDialog):
         self.records.setToolTip("")
 
         def read_index():
-            from xytd_cam.core.drl_review import list_reviews, review_id
+            from xytd_cam.modules.drl.review import list_reviews, review_id
 
             return list_reviews(), review_id(message) if message else previous
 
@@ -153,7 +153,7 @@ class DrlReviewDialog(BaseToolDialog):
         self._reset("正在重新核验隔离件…" if recheck else "正在读取原始报告…")
 
         def read_report():
-            from xytd_cam.core.drl_review import load_review
+            from xytd_cam.modules.drl.review import load_review
 
             return load_review(key, recheck=recheck)
 
@@ -183,7 +183,7 @@ class DrlReviewDialog(BaseToolDialog):
     def _open_folder(self) -> None:
         if self._report is None:
             return
-        from xytd_cam.core.drl_review import review_directory
+        from xytd_cam.modules.drl.review import review_directory
 
         try:
             directory = review_directory(self.records.currentData())

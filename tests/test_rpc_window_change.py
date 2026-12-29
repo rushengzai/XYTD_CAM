@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core.gateway_client import GatewayClient
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules.origin_operations import OriginOperationsService
@@ -45,8 +45,8 @@ class RpcWindowChangeTests(unittest.TestCase):
         self.enterContext(patch.object(subprocess, "Popen", side_effect=AssertionError("禁止启动进程")))
         self.enterContext(patch("xytd_cam.core.rpc_bridge._dev_src_dir", return_value=None))
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance", lambda *_: self.instance))
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", self.read_windows))
-        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", lambda _: self.log))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", self.read_windows))
+        self.enterContext(patch("xytd_cam.core.genesis_session.read_instance_log", lambda _: self.log))
         gateway = GatewayClient(self.root / "gateway.exe")
         gateway._run = self.dispatch
         self.bridge = GenesisRpcBridge(gateway, lambda: self.root / "runner.exe", self.root)
@@ -210,7 +210,7 @@ class RpcWindowChangeTests(unittest.TestCase):
         window, request = self.load()
         for changed in (windows(), windows(1, 2), windows(2), windows(1, host=(1234, 5679, 10)), None):
             with self.subTest(view=changed), patch(
-                "xytd_cam.core.editor_binding.editor_windows", side_effect=(self.view, changed)
+                "xytd_cam.core.genesis_session.editor_windows", side_effect=(self.view, changed)
             ):
                 self.blocked(window.run, request)
                 self.assertTrue(window._job_scope.loaded)

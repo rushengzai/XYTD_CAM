@@ -10,7 +10,7 @@ from unittest.mock import patch
 from scripts.drl_geometry import _revision
 from scripts.drl_phase4_samples import catalog
 from scripts.drl_phase4_sources import archive_revision, audit_candidate
-from xytd_cam.core.drl_source import compare_holes
+from xytd_cam.modules.drl.selection import compare_holes
 from tests.temp_paths import temp_dir
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from xytd_cam.core.drl_archive import DrillArchive
+from xytd_cam.modules.drl.delivery import DrillArchive
 from tests.temp_paths import temp_dir
 
 

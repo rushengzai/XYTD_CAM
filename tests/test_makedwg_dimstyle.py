@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from tests.drawing_fake import FakeGenesis
 from tests.frame_fixture import _pairs, _section, _table, genesis_dxf
-from xytd_cam.core.frame_geometry import A4_FRAME_HEIGHT, A4_FRAME_WIDTH, compute_dim_scale, compute_frame_placement
-from xytd_cam.core.makedwg_frame import DEFAULT_FRAME_CONFIG, inject_native_dxf_frame, inspect_makedwg_dxf
+from xytd_cam.modules.makedwg.frame_geometry import A4_FRAME_HEIGHT, A4_FRAME_WIDTH, compute_dim_scale, compute_frame_placement
+from xytd_cam.modules.makedwg.layout import DEFAULT_FRAME_CONFIG, inject_native_dxf_frame, inspect_makedwg_dxf
 from xytd_cam.modules.makedwg import MakeDwgService
 from xytd_cam.contracts import MakeDwgExportRequest
 from tests.temp_paths import temp_dir

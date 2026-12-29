@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output
 from tests.temp_paths import temp_dir
 
 
@@ -32,10 +32,10 @@ class DrlPreflightTests(unittest.TestCase):
         env = patch.dict(os.environ, {"GENESIS_DIR": str(self.root), "GENESIS_EDIR": ""})
         self.addCleanup(env.stop)
         env.start()
-        install = patch("xytd_cam.core.drl_preflight.configured_genesis_dir", return_value="")
+        install = patch("xytd_cam.modules.drl.selection.configured_genesis_dir", return_value="")
         self.addCleanup(install.stop)
         self.configured = install.start()
-        roots = patch("xytd_cam.core.drl_preflight.GENESIS_ROOTS", (self.root, self.other))
+        roots = patch("xytd_cam.modules.drl.selection.GENESIS_ROOTS", (self.root, self.other))
         self.addCleanup(roots.stop)
         roots.start()
 
@@ -77,7 +77,7 @@ class DrlPreflightTests(unittest.TestCase):
 
     def test_offline_prototype_rejected_before_lookup_even_with_machine_file(self):
         (self.root / self.REQUIRED[0]).with_name(PROTOTYPE_MACHINE).write_bytes(b"fixture")
-        with patch("xytd_cam.core.drl_preflight._genesis_root", return_value=self.root) as lookup:
+        with patch("xytd_cam.modules.drl.selection._genesis_root", return_value=self.root) as lookup:
             for name in (PROTOTYPE_MACHINE, PROTOTYPE_MACHINE.upper(), " Xytd_Excellon_Proto "):
                 with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "离线原型.*set_table.*out_file"):
                     check_drl_dependencies(name)
@@ -116,7 +116,7 @@ class DrlPreflightTests(unittest.TestCase):
             (self.other / "sys").mkdir(parents=True)
             with self.assertRaisesRegex(RuntimeError, "GENESIS_DIR"):
                 check_drl_dependencies("lt_excellon")
-            with patch("xytd_cam.core.drl_preflight.GENESIS_ROOTS", ()):
+            with patch("xytd_cam.modules.drl.selection.GENESIS_ROOTS", ()):
                 with self.assertRaisesRegex(RuntimeError, "GENESIS_DIR"):
                     check_drl_dependencies("lt_excellon")
 

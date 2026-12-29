@@ -6,11 +6,11 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.core.drl_machine import MACHINE, hundredths, output, table
-from xytd_cam.core.drl_machine_cycle import (
+from xytd_cam.modules.drl.drl_machine import MACHINE, hundredths, output, table
+from xytd_cam.modules.drl.machine_runtime import (
     bind_rounds, check_precise_order, machine_cycle, precise_groups, verify_groups,
 )
-from xytd_cam.core.drl_machine_hook import LOCK, _source, execute
+from xytd_cam.modules.drl.drl_machine_hook import LOCK, _source, execute
 from tests.temp_paths import temp_dir
 
 if __package__:

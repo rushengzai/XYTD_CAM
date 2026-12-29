@@ -14,10 +14,10 @@ from typing import Iterable, Optional
 
 from scripts.drl_hook_input import evidence_files
 from scripts.drl_phase4_samples import _CONTROLS, _PART, _files, _history, _matrix, _plain, _stamp
-from xytd_cam.core.drl_archive import DrillArchive
-from xytd_cam.core.drl_layer import parse_layer
-from xytd_cam.core.drl_panel import _parse_header, expand_panel
-from xytd_cam.core.drl_source import compare_holes
+from xytd_cam.modules.drl.delivery import DrillArchive
+from xytd_cam.modules.drl.selection import parse_layer
+from xytd_cam.modules.drl.compare import _parse_header, expand_panel
+from xytd_cam.modules.drl.selection import compare_holes
 
 
 def archive_revision(path: Path) -> str:

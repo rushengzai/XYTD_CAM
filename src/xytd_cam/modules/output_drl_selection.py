@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from xytd_cam.core.drl_selection import board_drill_names
+from xytd_cam.modules.drl.selection import board_drill_names
 from xytd_cam.core.genesis_client import GenesisClient
 from xytd_cam.core.step_naming import load_step_naming_config
 from xytd_cam.modules.delete_dup_hole import require_drill_page

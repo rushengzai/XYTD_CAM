@@ -13,20 +13,20 @@ from typing import List
 
 from xytd_cam.core.export_sorter import _genesis_safe_path, run_staged_export, sort_exported_files, validate_export_names
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.frame_inspection import validate_smt_dxf_layers
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.frame_inspection import validate_smt_dxf_layers
+from xytd_cam.modules.makedwg.layout import (
     FILL_RATIO_MAX, FILL_RATIO_MIN, build_reference_frame_segments, clear_box_aspect,
     compute_dim_scale, compute_frame_placement, inject_native_dxf_frame, inspect_makedwg_dxf,
     load_makedwg_frame_config, validate_frame_variant, write_r12_dxf, label_bounds,
 )
 # 原有排版函数仍可从此模块导入，生产路径只传递一次分组结果。
-from xytd_cam.core.makedwg_layout import (
+from xytd_cam.modules.makedwg.layout import (
     SMT_PROCESS_KEYS, _layout_options, build_adaptive_layout_plan, build_layout_plan,
     build_layout_preview, classify_makedwg_layer, group_layers_for_makedwg, is_smt_group_mirrored,
     protected_drawing_layers, smt_cell_groups, smt_output_layers, sort_layers_for_makedwg,
     clip_smt_outside, resolve_outline_source,
 )
-from xytd_cam.core.makedwg_rules import resolve_units
+from xytd_cam.modules.makedwg.rules import resolve_units
 from xytd_cam.modules.makedwg_publish import DrawingPublisher, canvas_digest, drawing_digest
 from xytd_cam.contracts import (
     MakeDwgContext, MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest, MakeDwgResult,
@@ -40,7 +40,7 @@ from .makedwg_drawing import (
 )
 
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("xytd_cam.modules.makedwg")
 REFERENCE_FRAME_SYMBOL = "r10"
 _GENESIS_TEMP_ROOT = Path("C:/tmp")
 

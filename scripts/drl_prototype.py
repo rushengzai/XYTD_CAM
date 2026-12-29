@@ -14,11 +14,11 @@ if __name__ == "__main__":
     sys.path[:0] = [str(root / "src"), str(root)]
 
 from scripts.drl_hooks import PROTOTYPE, Machine, NcTool, TableRow, out_file, set_table
-from xytd_cam.core.drl_compare import compare_drl
-from xytd_cam.core.drl_layer import DrillLayer, parse_layer
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_preflight import PROTOTYPE_MACHINE
-from xytd_cam.core.drl_text import expand_text
+from xytd_cam.modules.drl.compare import compare_drl
+from xytd_cam.modules.drl.selection import DrillLayer, parse_layer
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.selection import PROTOTYPE_MACHINE
+from xytd_cam.modules.drl.basics import expand_text
 
 
 @dataclass(frozen=True)

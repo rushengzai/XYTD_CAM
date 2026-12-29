@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from test_makedwg_frame import genesis_dxf
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     compute_dim_scale, compute_frame_placement, encode_dxf_unicode, inject_native_dxf_frame,
     inspect_makedwg_dxf, save_makedwg_frame_config,
 )
@@ -155,7 +155,7 @@ class _DrawingExportCases:
         def truncate(path, **kwargs):
             path.write_bytes(path.read_bytes()[:-10])
 
-        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame", side_effect=truncate):
+        with patch("xytd_cam.modules.makedwg_service.inject_native_dxf_frame", side_effect=truncate):
             result = self.service.export_dwg(
                 MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False, add_frame=True))
         self.assertFalse(result.ok)
@@ -171,7 +171,7 @@ class _DrawingExportCases:
         explicit = MakeDwgFrameConfig(revision="B3", drawer="张工")
         target = self.scratch / "2S43600A0"
         with patch.dict(os.environ, {"TEMP": str(self.scratch)}), patch(
-            "xytd_cam.modules.makedwg.inject_native_dxf_frame", wraps=inject_native_dxf_frame,
+            "xytd_cam.modules.makedwg_service.inject_native_dxf_frame", wraps=inject_native_dxf_frame,
         ) as inject:
             result = self.service.export_dwg(
                 MakeDwgExportRequest("2S43600A0", "edit", "edit-dwg", str(target),
@@ -199,7 +199,7 @@ class _DrawingExportCases:
         self.cam.output = dict(gLIMITSxmin=0, gLIMITSymin=0, gLIMITSxmax=95, gLIMITSymax=55)
         original = genesis_dxf()
         self.cam.export_data = {"edit-dwg.dxf": original}
-        with patch("xytd_cam.modules.makedwg.inject_native_dxf_frame", wraps=inject_native_dxf_frame) as inject:
+        with patch("xytd_cam.modules.makedwg_service.inject_native_dxf_frame", wraps=inject_native_dxf_frame) as inject:
             result = self.service.export_dwg(
                 MakeDwgExportRequest("JobX", "edit", "edit-dwg", str(self.scratch), False, add_frame=False),
             )
@@ -214,7 +214,7 @@ class _DrawingExportCases:
 
     def test_export_dwg_rejects_missing_layer_and_step_before_staging(self):
         for step, message in (("edit", "缺少单体图层"), ("unknown", "不存在 Step")):
-            with self.subTest(step=step), patch("xytd_cam.modules.makedwg.run_staged_export") as staging:
+            with self.subTest(step=step), patch("xytd_cam.modules.makedwg_service.run_staged_export") as staging:
                 result = self.service.export_dwg(MakeDwgExportRequest("JobX", step, "edit-dwg", "output"))
                 self.assertFalse(result.ok)
                 self.assertIn(message, result.message)
@@ -225,7 +225,7 @@ class _DrawingExportCases:
     def test_export_checks_step_content_even_if_matrix_has_the_drawing(self):
         self.cam.special_layers.add("edit-dwg")
         self.cam.drawing_features = "0"
-        with patch("xytd_cam.modules.makedwg.run_staged_export") as staging:
+        with patch("xytd_cam.modules.makedwg_service.run_staged_export") as staging:
             result = self.service.export_dwg(MakeDwgExportRequest("JobX", "edit", "edit-dwg", "output"))
         self.assertFalse(result.ok)
         self.assertIn("为空", result.message)

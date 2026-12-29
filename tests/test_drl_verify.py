@@ -5,8 +5,8 @@ from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import patch
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat, preflight_drill_features, verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.verify import DrillRegistration, DrillRepeat, preflight_drill_features, verify_drl
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="250", gPROF_LIMITSymax="300")
 _HEADER = "### Layer - f01_ features data ###\n"
@@ -54,7 +54,8 @@ class DrillVerificationTests(unittest.TestCase):
                 self.check(table=_TABLE.replace("Plate", f"'{value}'"))
 
     def test_protocol_enum_contract(self):
-        from xytd_cam.core import drl_types, drl_verify
+        from xytd_cam.modules.drl import basics as drl_types
+        from xytd_cam.modules.drl import verify as drl_verify
         from xytd_cam.modules import delete_dup_hole, drill_table
 
         self.assertEqual(drl_verify._ALLOWED_NC_SHAPES, drl_types.NC_REPORT_SHAPES)
@@ -283,7 +284,7 @@ class DrillVerificationTests(unittest.TestCase):
                 self.check(f"#L {coords} r1002 P 0", table, raw)
 
     def test_oval_geometry_uses_short_side_and_registers_endpoints_before_rounding(self):
-        from xytd_cam.core.drl_verify import _feature
+        from xytd_cam.modules.drl.verify import _feature
 
         reg = DrillRegistration.from_profile(_LIMITS, "1", "1", 0, False)
         mm = "#P 25.4 50.8 oval1482.52x501.88 P 2 90 N"
@@ -334,7 +335,7 @@ class DrillVerificationTests(unittest.TestCase):
                     payload.replace("X25.300Y54.347G85X25.300", "X20.899Y54.332G85X20.899")):
             with self.subTest(data=bad), self.assertRaisesRegex(ValueError, "端点"):
                 verify(bad)
-        with self.assertLogs("xytd_cam.core.drl_verify", "ERROR") as logs, self.assertRaisesRegex(
+        with self.assertLogs("xytd_cam.modules.drl.verify", "ERROR") as logs, self.assertRaisesRegex(
                 ValueError, "FEATURES 第 49 行"):
             verify(payload, imperial=inch.replace("58.288", "58.289"))
         self.assertEqual(logs.records[0].drl_feature[2:], (mm.splitlines()[48],
@@ -342,7 +343,7 @@ class DrillVerificationTests(unittest.TestCase):
 
     def test_oval_cannot_hide_reversal_or_duplicate_of_directed_slot(self):
         from collections import Counter
-        from xytd_cam.core.drl_verify import _operation_differences
+        from xytd_cam.modules.drl.verify import _operation_differences
         a, b = (1000, 2000), (2000, 2000)
         forward, reverse = ("T01", a, b), ("T01", b, a)
         directed, ovals = Counter([forward]), Counter([forward])
@@ -459,7 +460,7 @@ class DrillVerificationTests(unittest.TestCase):
 
         dots = [(Decimal("0.1"), Decimal("0.1"), Decimal("15.748"))]
         preflight_drill_features("f01_", mm, report, allow_lt_features=True)
-        with patch("xytd_cam.core.drl_verify.expand_lt_text", return_value=dots):
+        with patch("xytd_cam.modules.drl.verify.expand_lt_text", return_value=dots):
             check()
             check(marker="T")
             for finish in (-1, 0, 399, "150.11", "unknown"):

@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from xytd_cam.core.makedwg_rules import (
+from xytd_cam.modules.makedwg.rules import (
     RULE_FILE, SIDES, Material, Rules, Standard, compare_rules, default_rules, merge_rules,
     names_of, read_rules, rules_path, save_rules, suggest_materials, validate_rules, write_rules,
 )

@@ -16,7 +16,7 @@ import tempfile
 if __name__ == "__main__":
     sys.path[:0] = [str(Path(__file__).parent.parent / "src"), str(Path(__file__).parent)]
 
-from xytd_cam.core import drl_machine_site as site
+from xytd_cam.modules.drl import drl_machine_site as site
 
 if __package__:
     from .genesis_runner_compat import _exclusive, _require_idle

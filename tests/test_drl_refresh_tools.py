@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.drl_review import load_review, review_id
-from xytd_cam.core.drl_review_store import read_review
-from xytd_cam.core.drl_verify_tools import checked_number_refresh
+from xytd_cam.modules.drl.review import load_review, review_id
+from xytd_cam.modules.drl.review import read_review
+from xytd_cam.modules.drl.verify_tools import checked_number_refresh
 from xytd_cam.modules import output_drl_temp as temp
 
 if __package__:

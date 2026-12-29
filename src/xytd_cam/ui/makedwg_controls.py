@@ -9,7 +9,7 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
-from xytd_cam.core.makedwg_frame import (
+from xytd_cam.modules.makedwg.layout import (
     DEFAULT_FRAME_CONFIG, load_makedwg_frame_config, save_makedwg_frame_config,
 )
 from .base_dialog import BaseToolDialog, LayerSelectRow, make_layer_type_badge

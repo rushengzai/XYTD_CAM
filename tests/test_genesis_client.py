@@ -57,13 +57,13 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                 self.assertEqual(_read_recent_genesis_log(root), "switched")
 
     def test_runner_started_between_archive_and_new_active_log_reads_new_page(self):
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor
 
         with temp_dir() as tmp:
             folder = Path(tmp)
             archive = folder / "log-genflex9.9.20261128.1616"
             archive.write_text(self._log_text("open_entity,job=job,type=step,name=pnl (-1)"), encoding="ascii")
-            with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((folder,), ())):
+            with patch("xytd_cam.core.diagnostic_trace._candidate_log_dir_tiers", return_value=((folder,), ())):
                 cursor = capture_genesis_log_cursor()
             self.assertEqual(cursor.path, archive)
             active = folder / "log-genflex9.9"
@@ -72,7 +72,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
 
     def test_archive_precedes_active_log_when_timestamps_match_in_either_scan_order(self):
         from contextlib import nullcontext
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor
 
         for archive_first in (False, True):
             with self.subTest(archive_first=archive_first), temp_dir() as tmp:
@@ -88,7 +88,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                     os.utime(path, ns=(stamp, stamp))
                 with os.scandir(folder) as entries:
                     ordered = sorted(entries, key=lambda e: e.name, reverse=archive_first)
-                with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((folder,), ())), \
+                with patch("xytd_cam.core.diagnostic_trace._candidate_log_dir_tiers", return_value=((folder,), ())), \
                      patch("os.scandir", return_value=nullcontext(ordered)):
                     cursor = capture_genesis_log_cursor()
                     self.assertEqual(cursor.path, active)
@@ -97,7 +97,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
                         self.assertIsNone(parse_active_step_from_log(text))
 
     def test_runner_uses_only_current_directory_and_respects_empty_or_closed_log(self):
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor
 
         with temp_dir() as tmp:
             folder = Path(tmp)
@@ -113,7 +113,7 @@ class GenesisTests(_GenesisEditorCases, _GenesisLogCases, unittest.TestCase):
             now = time.time()
             os.utime(archive, (now - 60, now - 60))
             os.utime(foreign, (now - 30, now - 30))
-            with patch("xytd_cam.core.diagnostic_snapshot._candidate_log_dir_tiers", return_value=((other, folder), ())):
+            with patch("xytd_cam.core.diagnostic_trace._candidate_log_dir_tiers", return_value=((other, folder), ())):
                 active.touch()
                 self.assertEqual(_read_recent_genesis_log(folder, cursor=capture_genesis_log_cursor()), "")
                 active.write_text(self._log_text("editor_page_close (4)"), encoding="ascii")

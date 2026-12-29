@@ -17,7 +17,7 @@ from scripts.drl_machine_check import compare_machines
 from scripts.drl_nc_trace import format_nc_trace, read_nc_trace
 from scripts.drl_run_check import check_runs
 from scripts.drl_table_replay import replay_table
-from xytd_cam.core.drl_parser import read_drl
+from xytd_cam.modules.drl.basics import read_drl
 
 
 def _trace(files, summary: bool) -> Report:

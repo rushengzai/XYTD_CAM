@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from xytd_cam.core.diagnostic_trace import note_exception, note_machine, note_stage
-from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
-from xytd_cam.core.drl_machine import MACHINE
-from xytd_cam.core.drl_machine_cycle import check_optimization, machine_cycle, pin_measured_receipts
-from xytd_cam.core.drl_preflight import (
+from xytd_cam.modules.drl.delivery import DrlDeliveryError, deliver_drl_batch, snapshot_drl_targets
+from xytd_cam.modules.drl.drl_machine import MACHINE
+from xytd_cam.modules.drl.machine_runtime import check_optimization, machine_cycle, pin_measured_receipts
+from xytd_cam.modules.drl.selection import (
     PROTOTYPE_MACHINE, check_drl_dependencies, check_drl_output, drl_output_paths,
 )
-from xytd_cam.core.drl_review_store import ReviewLayer, check_review_destination
-from xytd_cam.core.drl_verify import DrillRegistration, DrillRepeat
+from xytd_cam.modules.drl.review import ReviewLayer, check_review_destination
+from xytd_cam.modules.drl.verify import DrillRegistration, DrillRepeat
 from xytd_cam.core.export_sorter import (
     default_job_export_dir, genesis_export_tempdir, needs_genesis_staging, resolve_version_root,
 )

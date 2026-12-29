@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import drl_machine_install as installer
-from xytd_cam.core import drl_machine_site as site
+from xytd_cam.modules.drl import drl_machine_site as site
 from tests.temp_paths import temp_dir
 
 

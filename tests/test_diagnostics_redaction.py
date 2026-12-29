@@ -8,7 +8,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from xytd_cam.core import diagnostics
-from xytd_cam.core.diagnostic_snapshot import format_command_brief
+from xytd_cam.core.diagnostic_trace import format_command_brief
 from tests.temp_paths import temp_dir
 
 
@@ -103,6 +103,9 @@ class DiagnosticRedactionTests(unittest.TestCase):
             message, commands=["COM ncd_register[angle=90] status=0 1ms"],
             events=["Runner 123_abcd1234 ERROR xytd_cam.modules.output_drl:451 run | " + message[:80],
                     "Runner 123_abcd1234 ERROR xytd_cam.core.drl_verify:447 verify_drl | 钻带差集 SENSITIVE",
+                    "Runner 123_abcd1234 ERROR xytd_cam.core.drl_review:1 review | SENSITIVE",
+                    "Runner 123_abcd1234 ERROR xytd_cam.modules.drl.verify:1 verify_drl | SENSITIVE",
+                    "Runner 123_abcd1234 ERROR xytd_cam.modules.drl.review:1 review | SENSITIVE",
                     "Runner 123_abcd1234 钻带异常图元见日志末尾"],
             drl_feature=["f01_ FEATURES 第 4 行", "mm=#P 1 2 r300 P 1 0 N", "inch=#P .1 .2 r11.811 P 1 0 N"],
             drl_nc_table=["f01_ NC 刀表", "set ncrepSIZE=(300)"],

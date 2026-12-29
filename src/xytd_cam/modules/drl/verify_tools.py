@@ -6,11 +6,8 @@ import re
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 
-from .drl_findings import DrillReport, feature_context
-from .drl_numbered import check_split_numbers, numbered_holes
-from .drl_numbers import _decimal, _um
-from .drl_parser import DrlFile
-from .drl_types import NC_REPORT_SHAPES, NC_REPORT_TYPES, TOOL_TYPE2_VALUES, TOOL_TYPES
+from .basics import DrlFile, NC_REPORT_SHAPES, NC_REPORT_TYPES, TOOL_TYPE2_VALUES, TOOL_TYPES, _decimal, _um
+from .compare import DrillReport, feature_context
 
 
 _COLUMNS = ("TOOL", "SIZE", "HITS", "SHAPE", "STEP", "TYPE")
@@ -304,6 +301,8 @@ def _numbered_rows(text):
 
 def checked_number_refresh(initial, prior, fresh, source, numbered):
     """仅核对本次查询的原文，禁止补号或从 NC 和成品推测新号。"""
+    from .measured import check_split_numbers
+
     if fresh == prior:
         return {}
     return check_split_numbers(initial, prior, fresh, _source_rows(source), *map(_numbered_rows, numbered))
@@ -311,6 +310,8 @@ def checked_number_refresh(initial, prior, fresh, source, numbered):
 
 def _lt_hole_hits(source, table, raw, size, tool, numbered, features, first_number):
     """同一声明范围限同原径、同一把 NC 圆刀。按真实源编号逐个验证，不从成品反推。"""
+    from .measured import numbered_holes
+
     if not source:
         raise ValueError(f"{raw} µm 普通圆孔缺少同批展平 TOOL，无法确认 {tool} 的 {size} µm 配刀。")
     nominal = _um(raw)

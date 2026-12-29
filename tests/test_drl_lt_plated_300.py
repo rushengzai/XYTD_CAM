@@ -3,11 +3,11 @@
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_review import load_review, review_id
-from xytd_cam.core.drl_review_store import read_review
-from xytd_cam.core.drl_verify import verify_drl
-from xytd_cam.core.drl_verify_tools import needs_flat_tools, needs_numbered_tools
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.review import load_review, review_id
+from xytd_cam.modules.drl.review import read_review
+from xytd_cam.modules.drl.verify import verify_drl
+from xytd_cam.modules.drl.verify_tools import needs_flat_tools, needs_numbered_tools
 
 if __package__:
     from .test_drl_lt_equivalence import _HEADER, _REG, OutputDrlCase

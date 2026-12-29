@@ -48,7 +48,7 @@ class DrlReviewDialogTests(unittest.TestCase):
         self.enterContext(patch("xytd_cam.ui.base_dialog.bring_to_front"))
         self.enterContext(patch("xytd_cam.ui.base_dialog.apply_win10_window_chrome"))
         self.local = SimpleNamespace(**{
-            method: self.enterContext(patch("xytd_cam.core.drl_review." + method, autospec=True))
+            method: self.enterContext(patch("xytd_cam.modules.drl.review." + method, autospec=True))
             for method in ("list_reviews", "load_review", "review_directory")
         })
         self.local.list_reviews.return_value = (_NEW, _OLD)

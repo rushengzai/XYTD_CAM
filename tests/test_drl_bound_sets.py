@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
-from xytd_cam.core.drl_machine import MACHINE, ordered_sizes, output, proven_size, table
-from xytd_cam.core.drl_machine_hook import _source
+from xytd_cam.modules.drl.drl_machine import MACHINE, ordered_sizes, output, proven_size, table
+from xytd_cam.modules.drl.drl_machine_hook import _source
 from tests.temp_paths import temp_dir
 
 if __package__:

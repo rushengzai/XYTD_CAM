@@ -98,7 +98,7 @@ def _dispatch_rpc(request: Path, response: Path, trace) -> int:
             raise ValueError(f"工具 {tool_id} 不支持 RPC 动作：{action}")
         with closing(runtime.GenesisClient()) as client:
             if "_job_scope" in kwargs:
-                from xytd_cam.core.runner_job import bind_runner_job
+                from xytd_cam.core.job_scope import bind_runner_job
 
                 scope = kwargs.pop("_job_scope")
                 bind_runner_job(client, scope, action, args, kwargs, tool_id=tool_id)

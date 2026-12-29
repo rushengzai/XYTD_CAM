@@ -11,9 +11,9 @@ from typing import Sequence, Tuple
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from xytd_cam.core.drl_compare import DrlIssue, compare_drl, duplicate_warnings
-from xytd_cam.core.drl_parser import DrlFile, read_drl
-from xytd_cam.core.drl_source import compare_source
+from xytd_cam.modules.drl.compare import DrlIssue, compare_drl, duplicate_warnings
+from xytd_cam.modules.drl.basics import DrlFile, read_drl
+from xytd_cam.modules.drl.selection import compare_source
 
 
 def _summary(label: str, drl: DrlFile) -> None:

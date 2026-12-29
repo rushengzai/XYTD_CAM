@@ -16,11 +16,11 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from xytd_cam.core.drl_archive import DrillArchive
-from xytd_cam.core.drl_compare import duplicate_warnings
-from xytd_cam.core.drl_panel import expand_panel
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_source import compare_holes
+from xytd_cam.modules.drl.delivery import DrillArchive
+from xytd_cam.modules.drl.compare import duplicate_warnings
+from xytd_cam.modules.drl.compare import expand_panel
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.selection import compare_holes
 
 
 _PART = re.compile(r"(\d{1,2}S\d+(?:[-~]\d+)*)([A-Z]\d+)(-S)?", re.I | re.ASCII)

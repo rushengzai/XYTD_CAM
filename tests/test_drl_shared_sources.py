@@ -4,7 +4,7 @@ import unittest
 from collections import Counter
 from decimal import Decimal
 
-from xytd_cam.core.drl_verify_tools import needs_numbered_tools
+from xytd_cam.modules.drl.verify_tools import needs_numbered_tools
 
 if __package__:
     from .test_drl_numbered_tools import _check

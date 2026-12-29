@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Iterable, List, Mapping, Sequence, Tuple, Union
 
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, info_lines
-from xytd_cam.core.makedwg_groups import smt_output_layers
+from xytd_cam.modules.makedwg.rules import smt_output_layers
 from xytd_cam.contracts import MakeDwgExportRequest, MakeDwgExportResult, MakeDwgRequest
 
 logger = logging.getLogger(__name__)

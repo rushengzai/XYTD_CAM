@@ -344,7 +344,7 @@ class _GenesisLogCases:
             self.assertEqual(client._detect_active_step_from_logs(), ("job", "edit"))
 
     def test_capture_cursor_skips_temp_when_primary_hits_and_falls_back_when_empty(self):
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor, read_genesis_log_delta
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor, read_genesis_log_delta
 
         real_scandir = os.scandir
         c_tmp_key = os.path.normcase(os.path.normpath("C:/tmp"))
@@ -392,7 +392,7 @@ class _GenesisLogCases:
                 self.assertIn(os.path.normcase(os.path.normpath(str(fallback_temp))), scanned)
 
     def test_runner_context_survives_log_rotation_without_rescanning_or_exporting_history(self):
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor, read_genesis_log_delta
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor, read_genesis_log_delta
         from xytd_cam.core.diagnostic_trace import runner_trace
 
         with temp_dir() as tmp, patch.dict(
@@ -467,7 +467,7 @@ class _GenesisLogCases:
                     self.assertEqual(client._detect_active_step_from_logs(), ("job", "pnl"))
 
     def test_read_recent_genesis_log_reuses_hint_and_runner_cursor_without_rescan(self):
-        from xytd_cam.core.diagnostic_snapshot import capture_genesis_log_cursor
+        from xytd_cam.core.diagnostic_trace import capture_genesis_log_cursor
         from xytd_cam.core.diagnostic_trace import runner_trace
         from xytd_cam.core.genesis_log import _LOG_CACHE
 

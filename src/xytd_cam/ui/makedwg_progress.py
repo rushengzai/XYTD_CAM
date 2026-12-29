@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import FrozenSet, Optional, Tuple
 from xytd_cam.core.export_sorter import load_remembered_job_dir
-from xytd_cam.core.makedwg_frame import load_makedwg_frame_config, load_makedwg_layout_defaults
-from xytd_cam.core.makedwg_rules import Override, resolve_units, Unit
-from xytd_cam.core.makedwg_layout import relabel
+from xytd_cam.modules.makedwg.layout import load_makedwg_frame_config, load_makedwg_layout_defaults
+from xytd_cam.modules.makedwg.rules import Override, resolve_units, Unit
+from xytd_cam.modules.makedwg.layout import relabel
 from .base_dialog import progress_key, repolish
 from xytd_cam.contracts import MakeDwgContext, MakeDwgFrameConfig, MakeDwgLabel, SmtBom
 from .makedwg_preview import _LayoutOptions

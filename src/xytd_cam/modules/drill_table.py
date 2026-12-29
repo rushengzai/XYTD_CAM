@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from xytd_cam.core.drl_types import TOOLS_TAB_TYPE_PARAM
+from xytd_cam.modules.drl.basics import TOOLS_TAB_TYPE_PARAM
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError, StepService
 from xytd_cam.modules.drill_tool_rules import (
     SLOT_SHAPE, effective_drill_size, format_mm, verify_slot_table, verify_tool_table,

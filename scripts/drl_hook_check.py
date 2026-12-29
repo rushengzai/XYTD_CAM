@@ -11,8 +11,8 @@ from decimal import Decimal, ROUND_HALF_DOWN, ROUND_HALF_UP
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.drl_compare import duplicate_warnings
-from xytd_cam.core.drl_parser import DrlFile
+from xytd_cam.modules.drl.compare import duplicate_warnings
+from xytd_cam.modules.drl.basics import DrlFile
 
 if __package__:
     from .drl_hook_table import (

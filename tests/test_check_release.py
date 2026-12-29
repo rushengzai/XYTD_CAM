@@ -178,9 +178,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
 
     def test_ui_layout_gate_and_fast_mode(self):
         names = ("forbidden_terms version_sync import_cycles runner_no_qt hiddenimports_sync readme_links "
-                 "rpc_contracts_sync code_guardrails layer_boundaries contracts_dataclass unit_tests ui_layout").split()
-        with patch.multiple(check_release, **{"check_" + k: lambda root, n=k: n for k in names}):
-            for options, end in (({}, 12), ({"skip_ui": True}, 11), ({"skip_tests": True}, 10)):
+                 "rpc_contracts_sync code_guardrails core_allowlist layer_boundaries contracts_dataclass "
+                 "unit_tests ui_layout").split()
+        with patch.multiple(check_release, **{"check_" + k: lambda root, n=k, **kwargs: n for k in names}):
+            for options, end in (({}, 13), ({"skip_ui": True}, 12), ({"skip_tests": True}, 11), ({"fast": True}, 12)):
                 self.assertEqual(check_release.run_checks(ROOT, **options), tuple(names[:end]))
 
     def test_release_cli_requires_python312_x64_before_any_checks(self):
@@ -227,7 +228,7 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
     def test_static_checks_pass_on_real_repo(self):
         for check in (check_forbidden_terms, check_version_sync, check_runner_no_qt,
                       check_hiddenimports_sync, check_readme_links, check_release.check_layer_boundaries,
-                      check_release.check_contracts_dataclass):
+                      check_release.check_core_allowlist, check_release.check_contracts_dataclass):
             with self.subTest(check=check.__name__):
                 result = check(ROOT)
                 self.assertEqual(result.name, check.__name__.removeprefix("check_"))
@@ -315,10 +316,10 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
         window_stems = {path.stem.rsplit("_window", 1)[0] for path in (package / "ui").glob("*_window.py")}
         module_stems = {path.stem for path in (package / "modules").glob("*.py")}
         expected = tuple(sorted(
-            (f"xytd_cam.ui.{stem}_window", f"xytd_cam.modules.{stem}")
-            for stem in window_stems & module_stems
+            (f"xytd_cam.ui.{stem.removesuffix('_service')}_window", f"xytd_cam.modules.{stem}")
+            for stem in module_stems if stem.removesuffix("_service") in window_stems
         ))
-        self.assertIn(("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg"), expected)
+        self.assertIn(("xytd_cam.ui.makedwg_window", "xytd_cam.modules.makedwg_service"), expected)
         self.assertEqual(discover_import_pairs(ROOT), expected)
 
     def test_discover_import_pairs_excludes_unpaired_files_and_sorts_new_pairs(self):
@@ -381,6 +382,50 @@ class CheckReleaseTests(_ReleasePolicyCases, unittest.TestCase):
             detail = check_hiddenimports_sync(root).detail
             self.assertIn("contracts 缺失项：nested.new", detail)
             self.assertIn("contracts 多余项（无对应源码）：nested.dto", detail)
+            for group, module in (("drl", "verify"), ("makedwg", "layout")):
+                directory = package / "modules" / group
+                directory.mkdir()
+                (directory / "__init__.py").touch()
+                (directory / f"{module}.py").touch()
+            detail = check_hiddenimports_sync(root).detail
+            self.assertIn("modules 缺失项：drl.verify, makedwg.layout", detail)
+
+    def test_core_allowlist_accepts_only_infrastructure_and_bytecode(self):
+        with check_release.scratch_dir(ROOT) as root:
+            core = root / "src/xytd_cam/core"
+            cache = core / "__pycache__"
+            cache.mkdir(parents=True)
+            (cache / "rpc_codec.cpython-312.pyc").touch()
+            for name in ("__init__ genesis_transport genesis_log genesis_editor genesis_client genesis_session "
+                         "gateway_client job_scope rpc_bridge rpc_codec diagnostics diagnostic_trace logging_utils "
+                         "step_naming export_sorter access_code chklist_utils").split():
+                (core / f"{name}.py").touch()
+            result = check_release.check_core_allowlist(root)
+            self.assertTrue(result.ok, result.detail)
+            (core / "job_scope.py").unlink()
+            result = check_release.check_core_allowlist(root)
+            self.assertFalse(result.ok)
+            self.assertIn("job_scope.py", result.detail)
+
+    def test_core_allowlist_rejects_business_files_and_subdirectories(self):
+        with check_release.scratch_dir(ROOT) as root:
+            core = root / "src/xytd_cam/core"
+            core.mkdir(parents=True)
+            for path in (ROOT / "src/xytd_cam/core").glob("*.py"):
+                (core / path.name).touch()
+            (core / "__pycache__").mkdir()
+            for name in ("drl_parser.py", "extra", "notes.txt", "__pycache__/hidden.py"):
+                with self.subTest(name=name):
+                    path = core / name
+                    if path.suffix:
+                        path.touch()
+                    else:
+                        path.mkdir()
+                    result = check_release.check_core_allowlist(root)
+                    self.assertFalse(result.ok)
+                    self.assertIn(name, result.detail)
+                    self.assertIn("禁止向 src/xytd_cam/core/ 放入业务模块，请归入 src/xytd_cam/modules/ 或对应领域子包",
+                                  result.detail)
 
     def test_layer_boundaries_resolve_relative_and_nested_imports(self):
         with check_release.scratch_dir(ROOT) as root:

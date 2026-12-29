@@ -11,10 +11,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from xytd_cam.core import drl_machine_hook as hook
-from xytd_cam.core.drl_machine import MACHINE, output, table
-from xytd_cam.core.drl_machine_cycle import machine_cycle
-from xytd_cam.core.drl_machine_input import parse_fields
+from xytd_cam.modules.drl import drl_machine_hook as hook
+from xytd_cam.modules.drl.drl_machine import MACHINE, output, table
+from xytd_cam.modules.drl.machine_runtime import machine_cycle
+from xytd_cam.modules.drl.drl_machine_input import parse_fields
 from tests.temp_paths import temp_dir
 
 if __package__:

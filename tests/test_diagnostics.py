@@ -14,8 +14,8 @@ from xytd_cam import app_dock, app_runner
 from xytd_cam.core import diagnostics as diag
 from xytd_cam.core.diagnostic_trace import observe_task
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.genesis_context import ResolvedContext
-from xytd_cam.core.genesis_instance import GenesisInstance
+from xytd_cam.core.genesis_session import ResolvedContext
+from xytd_cam.core.genesis_session import GenesisInstance
 from xytd_cam.core.logging_utils import setup_logging
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import encode_response
@@ -87,7 +87,7 @@ class DiagnosticTests(unittest.TestCase):
             req, res = map(Path, params.split()[-2:])
             spec = app_runner.TOOL_SPECS["makedwg"]
             with patch.object(app_runner, "GenesisClient", return_value=client), \
-                    patch("xytd_cam.core.runner_job.runner_jobs", return_value=(request.job,)), \
+                    patch("xytd_cam.core.job_scope.runner_jobs", return_value=(request.job,)), \
                     patch.object(client, "list_steps", return_value=(request.step,)), \
                     patch.object(client, "open_step"), \
                     patch(f"{spec.module}.{spec.class_name}") as factory:
@@ -136,7 +136,7 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_drl_failure_exports_only_matching_raw_pair_with_redaction(self):
         from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
-        from xytd_cam.core.drl_verify import _log_feature
+        from xytd_cam.modules.drl.verify import _log_feature
 
         mm = "  #49 #L 1 2 3 4 r501.88 P 2 ;.comment=" + "原" * 230 + " private_job  "
         inch = "#49 #L .1 .2 .3 .4 r19.759 P 2 ;.comment=private_user"
@@ -202,7 +202,7 @@ class DiagnosticTests(unittest.TestCase):
         import logging
         from unittest.mock import patch
         from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
-        from xytd_cam.core.drl_registration import DrillRegistration
+        from xytd_cam.modules.drl.registration import DrillRegistration
         from xytd_cam.modules.output_drl_checks import _DrillEvidence, _validate_drl
 
         table = "set ncrepTOOL=('1')\nset ncrepSIZE=('201')\n"
@@ -236,7 +236,7 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_drl_raw_pair_marks_missing_and_truncated_lines(self):
         from xytd_cam.core.diagnostic_trace import runner_trace, runner_details
-        from xytd_cam.core.drl_verify import _log_feature
+        from xytd_cam.modules.drl.verify import _log_feature
 
         with runner_trace(Path("req_125_abc0def0.json")):
             _log_feature("f01_", 22, "x" * 5000, None, "字段错误")

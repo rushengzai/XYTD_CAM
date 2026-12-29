@@ -323,7 +323,7 @@ class OutputDrlWindow(_DrlLayout, _DrlSelection, BaseToolDialog):
             show_drl_review(self, self._review_message)
 
     def _report_failure(self, result: OutputDrlResult) -> None:
-        from xytd_cam.core.drl_review import review_id
+        from xytd_cam.modules.drl.review import review_id
 
         message = result.message or "钻带导出失败。"
         if self._board_layers and "重新选层" in message:
@@ -350,7 +350,7 @@ class OutputDrlWindow(_DrlLayout, _DrlSelection, BaseToolDialog):
     def show_error(self, title: str, message: str) -> int:
         if not message or message != self._review_message:
             return super().show_error(title, message)
-        from xytd_cam.core.drl_review import review_id
+        from xytd_cam.modules.drl.review import review_id
         from .drl_review_dialog import show_drl_review
 
         action = ("复核本批", lambda dialog: show_drl_review(dialog, message)) if review_id(message) else None

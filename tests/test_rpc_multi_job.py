@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 from xytd_cam import app_runner
 from xytd_cam.core.gateway_client import GatewayClient
 from xytd_cam.core.genesis_client import GenesisClient
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from xytd_cam.core.job_scope import JobChoiceRequired
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request
@@ -47,13 +47,13 @@ class MultiJobTests(unittest.TestCase):
         gateway._run = self.dispatch
         self.bridge = GenesisRpcBridge(gateway, lambda: self.root / "runner.exe", self.root)
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance", lambda *a: self.instance))
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", lambda _: self.view))
-        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", lambda _: self.log))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", lambda _: self.view))
+        self.enterContext(patch("xytd_cam.core.genesis_session.read_instance_log", lambda _: self.log))
         self.enterContext(patch("xytd_cam.core.genesis_client._temp_path", lambda name: self.root / name))
         self.enterContext(patch("xytd_cam.core.rpc_bridge._dev_src_dir", return_value=None))
         self.enterContext(patch.object(app_runner, "setup_logging"))
         self.enterContext(patch("logging.Logger.exception"))
-        self.enterContext(patch("xytd_cam.core.runner_job.runner_jobs", lambda *_: self.jobs))
+        self.enterContext(patch("xytd_cam.core.job_scope.runner_jobs", lambda *_: self.jobs))
         self.enterContext(patch("xytd_cam.modules.output_drl.OutputDrlService.run", side_effect=self.write))
 
     def write(self, request, **kwargs):

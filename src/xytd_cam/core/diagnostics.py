@@ -410,6 +410,12 @@ def _redacted(report):
     return clean(report)
 
 
+def _review_id(message: str) -> str:
+    label = "复核编号 "
+    matches = [line[len(label):] for line in message.splitlines() if line.startswith(label)]
+    return matches[0] if len(matches) == 1 and re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{12}", matches[0]) else ""
+
+
 def _drl_export_summary(report):
     """分级回执含本地复核明细。导出只重建类别与建议，不解析或替换各类坐标写法。"""
     message = report.get("message", "")
@@ -418,7 +424,6 @@ def _drl_export_summary(report):
         report.get("tool") == "导出钻带" or any(c.get("tool") == "output_drl" for c in report.get("calls", []))
     ):
         return report
-    from .drl_review_store import review_id
 
     grade = next(label for label in grades if message.startswith(label))
     issues = ("预检", "注册", "定位基准", "涨缩", "双单位", "极性", "图元", "孔位", "槽方向", "端点",
@@ -435,7 +440,7 @@ def _drl_export_summary(report):
         lines.append("预检未通过，未执行删除重孔。")
     if "隔离记录保存失败" in message:
         lines.append("隔离记录保存失败，请保留现场并核对磁盘与目录权限。")
-    elif identifier := review_id(message):
+    elif identifier := _review_id(message):
         lines.extend(("请在本机「钻带复核」查看同批明细。", f"复核编号 {identifier}"))
     excerpts = [label for key, label in (("drl_feature", "首组异常图元"), ("drl_nc_table", "NC 刀表"))
                 if report.get(key)]
@@ -445,7 +450,8 @@ def _drl_export_summary(report):
     events = []
     for event in report.get("events", []):
         if (any(label in event for label in grades) or "xytd_cam.core.drl_verify:" in event
-                or "xytd_cam.modules.output_drl:" in event or "xytd_cam.core.drl_review:" in event):
+                or "xytd_cam.modules.output_drl:" in event or "xytd_cam.core.drl_review:" in event
+                or "xytd_cam.modules.drl.verify:" in event or "xytd_cam.modules.drl.review:" in event):
             request = re.match(r"Runner [0-9]+_[0-9a-f]{8} ", event)
             note = (request[0] if request else "") + "钻带核验事件明细已省略。"
             if not events or events[-1] != note:

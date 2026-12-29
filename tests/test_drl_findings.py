@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_verify import DrillRegistration, preflight_drill_features, verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.verify import DrillRegistration, preflight_drill_features, verify_drl
 
 
 _LIMITS = dict(gPROF_LIMITSxmin="0", gPROF_LIMITSymin="0", gPROF_LIMITSxmax="8", gPROF_LIMITSymax="5")
@@ -156,7 +156,7 @@ class DrillFindingsTests(unittest.TestCase):
         count = 700
         mm = _HEADER + "".join(f"#P {i} 1 r300 P 1 0 N\n" for i in range(count)) + "#L 4 1 5 1 r400 P 2\n"
         raw = _DRL.replace("X1.000Y1.000\nX2.000Y1.000", "\n".join(f"X{i}.001Y1.000" for i in range(count)))
-        with self.assertLogs("xytd_cam.core.drl_verify", "ERROR"), self.assertRaisesRegex(
+        with self.assertLogs("xytd_cam.modules.drl.verify", "ERROR"), self.assertRaisesRegex(
                 ValueError, "缺 700 条，多 700 条"):
             self.check(raw=raw, mm=mm, nc=_NC.replace("HITS=(2 1)", "HITS=(700 1)"))
         self.assertEqual(len(self.findings), 501)
@@ -267,7 +267,7 @@ class DrillFindingsTests(unittest.TestCase):
                 return str(exc)
             return None
 
-        with self.assertLogs("xytd_cam.core.drl_verify", "ERROR"):
+        with self.assertLogs("xytd_cam.modules.drl.verify", "ERROR"):
             for raw in (_DRL, _DRL.replace("T01", "T03"), _DRL.replace("X1.000", "X1.001"),
                         _DRL.replace("0.300", "0.299"), _DRL.replace("X1.000Y1.000\n", "")):
                 drl = parse_drl(raw.encode())
@@ -282,7 +282,7 @@ class DrillFindingsTests(unittest.TestCase):
 
     def test_high_volume_reviews_do_not_hide_a_proven_shortage(self):
         mm = _MM + "#S\n" * 510
-        with self.assertLogs("xytd_cam.core.drl_verify"), self.assertRaisesRegex(ValueError, "FEATURES 第 5 行"):
+        with self.assertLogs("xytd_cam.modules.drl.verify"), self.assertRaisesRegex(ValueError, "FEATURES 第 5 行"):
             self.check(raw=_DRL.replace("X1.000Y1.000\n", ""), mm=mm, nc=_NC.replace("2 1", "1 1"))
         self.assertIn("10 项未展开", self.findings[-1].message)
         self.assertTrue(any(i.level == "error" and "缺圆孔" in i.message for i in self.findings))

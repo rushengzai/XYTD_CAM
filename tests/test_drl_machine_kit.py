@@ -57,7 +57,7 @@ class KitTests(unittest.TestCase):
         interpreter = str(self.dest / "python/python.exe")
         for args in (["scripts/drl_machine_install.py", "--help"],
                      ["-c", "import sys;sys.path[:0]=['src','scripts'];import drl_machine_install as m;"
-                      "p=m.Path(sys.executable);m._probe(p,m.Path('src/xytd_cam/core/drl_machine_hook.py'));"
+                      "p=m.Path(sys.executable);m._probe(p,m.Path('src/xytd_cam/modules/drl/drl_machine_hook.py'));"
                       "m.site.manifest(p,m.site.sources())"]):
             run = subprocess.run([interpreter, "-I", "-B", "-S", *args], cwd=self.dest,
                                  capture_output=True, timeout=35, creationflags=subprocess.CREATE_NO_WINDOW)

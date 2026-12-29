@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from decimal import Decimal as D
 
-from xytd_cam.core.drl_layer import parse_layer
+from xytd_cam.modules.drl.selection import parse_layer
 
 
 def _tool(number=7, shape="HOLE", drill="10.00045", finish="-2e-5"):

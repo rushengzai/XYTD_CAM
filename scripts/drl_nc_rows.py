@@ -12,7 +12,7 @@ from typing import Dict, Optional, Tuple
 from scripts.drl_hook_check import Fields, Report, _columns, _integer, _size, _table_rows
 from scripts.drl_hook_input import parse_tool_report, read_hook_text
 from scripts.drl_nc_trace import NcTrace, _valid_param
-from xytd_cam.core.drl_parser import DrlFile
+from xytd_cam.modules.drl.basics import DrlFile
 
 
 REPORT_FILES = ("tools-mm.txt", "table.txt", "features.txt")

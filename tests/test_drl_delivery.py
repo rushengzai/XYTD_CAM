@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xytd_cam.core import drl_delivery
-from xytd_cam.core.drl_delivery import DrlDeliveryError, deliver_drl_batch, recover_drl_batch, snapshot_drl_targets
+from xytd_cam.modules.drl import delivery as drl_delivery
+from xytd_cam.modules.drl.delivery import DrlDeliveryError, deliver_drl_batch, recover_drl_batch, snapshot_drl_targets
 from tests.temp_paths import temp_dir
 
 if __package__:

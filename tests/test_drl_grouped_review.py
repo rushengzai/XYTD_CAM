@@ -3,10 +3,10 @@
 from dataclasses import replace
 from unittest.mock import Mock
 
-from xytd_cam.core.drl_parser import parse_drl
-from xytd_cam.core.drl_review import check_source_layer, load_review, read_review, review_id
-from xytd_cam.core.drl_review_store import ReviewLayer
-from xytd_cam.core.drl_verify import DrillRegistration, verify_drl
+from xytd_cam.modules.drl.basics import parse_drl
+from xytd_cam.modules.drl.review import check_source_layer, load_review, read_review, review_id
+from xytd_cam.modules.drl.review import ReviewLayer
+from xytd_cam.modules.drl.verify import DrillRegistration, verify_drl
 from xytd_cam.modules.output_drl_checks import _preflight_layers
 
 if __package__:
@@ -50,7 +50,7 @@ class GroupedReviewTests(OutputDrlCase):
             raw = ("M48\nMETRIC,LZ\nVER,1\nFMAT,2\nT01C0.300\nDETECT,ON\nATC,ON\n%\nG93X0Y0\nT01\n"
                    + "X0.000Y0.000\n" * hits + "M30\n")
             row = ReviewLayer("drl", "verify")
-            with self.assertLogs("xytd_cam.core.drl_verify"), self.assertRaises(ValueError):
+            with self.assertLogs("xytd_cam.modules.drl.verify"), self.assertRaises(ValueError):
                 verify_drl(parse_drl(raw.encode()), "drl_", mm, table, reg, inch_features=inch, findings=row.findings)
             grouped = [issue for issue in row.findings if issue.level == "review"]
             self.assertEqual([issue.occurrences for issue in grouped], [count])
@@ -104,7 +104,7 @@ class GroupedReviewTests(OutputDrlCase):
                  "set ncrepHITS=(600 1)\nset ncrepTYPE=(Plate Plate)\nset ncrepSTEP=(.overlay .overlay)\n")
         reg = DrillRegistration.from_profile(self.genesis.profile, "1", "1", 0, False)
         row = ReviewLayer("f01", "verify")
-        with self.assertLogs("xytd_cam.core.drl_verify"), self.assertRaisesRegex(ValueError, "缺 601 条，多 601 条"):
+        with self.assertLogs("xytd_cam.modules.drl.verify"), self.assertRaisesRegex(ValueError, "缺 601 条，多 601 条"):
             verify_drl(parse_drl(raw.encode()), "f01_", mm, table, reg, findings=row.findings)
         self.assertEqual([(f.level, f.occurrences) for f in row.findings],
                          [("error", 600), ("error", 1), ("error", 600), ("error", 1)])

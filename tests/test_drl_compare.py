@@ -2,8 +2,8 @@
 
 import unittest
 
-from xytd_cam.core.drl_compare import compare_drl
-from xytd_cam.core.drl_parser import parse_drl
+from xytd_cam.modules.drl.compare import compare_drl
+from xytd_cam.modules.drl.basics import parse_drl
 
 
 A = "X-1.001Y2.000"

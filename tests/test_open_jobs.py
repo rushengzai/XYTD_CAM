@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from xytd_cam.core.open_jobs import gateway_jobs, gateway_steps, runner_jobs, validate_name
+from xytd_cam.core.genesis_session import gateway_jobs, gateway_steps, runner_jobs, validate_name
 from tests.temp_paths import temp_dir
 
 SESSION = "1@host.host"

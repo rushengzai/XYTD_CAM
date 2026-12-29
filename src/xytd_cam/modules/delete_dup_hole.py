@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from xytd_cam.core.drl_types import DFM_DRILL_PARAM
+from xytd_cam.modules.drl.basics import DFM_DRILL_PARAM
 from xytd_cam.core.genesis_client import GenesisClient, GenesisCommunicationError
 from xytd_cam.modules.step_context import load_step_context
 from xytd_cam.contracts import (

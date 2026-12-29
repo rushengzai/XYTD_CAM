@@ -7,11 +7,11 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from xytd_cam.core import genesis_context as resolver
-from xytd_cam.core.editor_binding import EditorChanged
+from xytd_cam.core import genesis_session as resolver
+from xytd_cam.core.genesis_session import EditorChanged
 from xytd_cam.core.genesis_log import parse_active_step_from_log, parse_group_timeline, read_instance_log
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from tests.temp_paths import temp_dir
 
 
@@ -40,7 +40,7 @@ class ActiveEditorTests(unittest.TestCase):
         self.gateway.probe_editor.return_value = self.instance.session, "beta", "pnl"
         self.jobs = ("alpha", "beta")
         self.steps = {"alpha": ("pnl",), "beta": ("orig", "pnl")}
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", side_effect=lambda _: self.view))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", side_effect=lambda _: self.view))
         self.enterContext(patch.object(resolver, "gateway_jobs", side_effect=lambda *a: self.jobs))
         self.enterContext(patch.object(resolver, "gateway_steps", side_effect=lambda *a: self.steps[a[-1]]))
 
@@ -255,7 +255,7 @@ class ActiveEditorTests(unittest.TestCase):
             self.resolve("")
 
     def test_instance_or_window_changes_during_resolution_block_dispatch(self):
-        with patch("xytd_cam.core.editor_binding.editor_windows",
+        with patch("xytd_cam.core.genesis_session.editor_windows",
                    side_effect=[self.view, replace(self.view, editors=frozenset({21}))]):
             with self.assertRaisesRegex(EditorChanged, "窗口"):
                 self.resolve(OPEN)

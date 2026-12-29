@@ -191,8 +191,8 @@ TOOL_SPECS = {
                       _ORIGIN_ACTIONS, {"action": name}) for name in OPERATION_TOOLS},
     "analyze_width_spacing": ToolSpec("xytd_cam.modules.line_check", "LineCheckService",
                                      (*_RUN_ACTIONS, "locate", "close_results", "clear_ruler"), {"origin": True}),
-    "makedwg": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg", "preview_layout")),
-    "makedwg_smt": ToolSpec("xytd_cam.modules.makedwg", "MakeDwgService",
+    "makedwg": ToolSpec("xytd_cam.modules.makedwg_service", "MakeDwgService", (*_RUN_ACTIONS, "export_dwg", "preview_layout")),
+    "makedwg_smt": ToolSpec("xytd_cam.modules.makedwg_service", "MakeDwgService",
                             (*_RUN_ACTIONS, "export_dwg", "preview_layout"), {"frame_variant": "smt"}),
     **{f"fengbian_{mode}": ToolSpec("xytd_cam.modules.fengbian", "FengbianService",
                                     (*_RUN_ACTIONS, "run_if_ready"), {"mode": mode})

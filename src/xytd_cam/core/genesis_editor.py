@@ -309,7 +309,7 @@ class _GenesisEditor:
     def open_step(self, job: str, step: str, *, require_group: bool = False) -> None:
         binding = getattr(self, "_runner_job", None)
         if binding is not None:
-            from .open_jobs import validate_name
+            from .genesis_session import validate_name
 
             binding.require_job(job)
             validate_name(step)

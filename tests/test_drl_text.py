@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from xytd_cam.core.drl_text import expand_text
+from xytd_cam.modules.drl.basics import expand_text
 
 
 TEXT = "T 1 -2 canned_57 P 0 0.119 0.166 1.31234 '$$job $$layer -FK' 1;0,1,2=1"

@@ -6,8 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from xytd_cam.core.gateway_client import GatewayClient
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.modules.dock import DockService
@@ -30,7 +30,7 @@ class DrillConfirmationTests(drl.OutputDrlCase):
         self.enterContext(patch("xytd_cam.core.gateway_client.local_instance",
                                 side_effect=lambda *args: self.instance))
         self.windows = EditorWindows((100, 101, 102), frozenset({1}), frozenset())
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", side_effect=lambda _: self.windows))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", side_effect=lambda _: self.windows))
         self.folder = self.target.parent
         gateway = GatewayClient(self.folder / "gateway.exe")
         gateway._run = self.dispatch
@@ -42,7 +42,7 @@ class DrillConfirmationTests(drl.OutputDrlCase):
         self.result = OutputDrlContext(*_PANEL, ("edit", "pnl", "set"), (LayerMeta("f01", "board", "drill"),))
         self.client = _PageFault()
         self.calls = []
-        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", side_effect=self.log))
+        self.enterContext(patch("xytd_cam.core.genesis_session.read_instance_log", side_effect=self.log))
         self.assertEqual(self.window._job_options(), ())
 
     def log(self, instance):

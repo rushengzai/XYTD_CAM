@@ -119,7 +119,7 @@ class RunnerTests(unittest.TestCase):
         self.setup_logging.assert_not_called()
 
     def test_self_check_reports_missing_service_method(self):
-        with patch("xytd_cam.modules.makedwg.MakeDwgService", object), redirect_stdout(
+        with patch("xytd_cam.modules.makedwg_service.MakeDwgService", object), redirect_stdout(
             io.StringIO(),
         ) as stdout, redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(app_runner.main(["--self-check"]), 1)

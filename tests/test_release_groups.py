@@ -92,7 +92,7 @@ class ReleaseGroupTests(unittest.TestCase):
         checks = ("check_forbidden_terms", "check_version_sync", "check_import_cycles",
                   "check_runner_no_qt", "check_hiddenimports_sync", "check_readme_links",
                   "check_rpc_contracts_sync", "check_code_guardrails",
-                  "check_layer_boundaries", "check_contracts_dataclass")
+                  "check_core_allowlist", "check_layer_boundaries", "check_contracts_dataclass")
         stubs = {name: lambda root, name=name: calls.append(name) for name in (*checks, "check_unit_tests")}
         with patch.multiple(check_release, **stubs):
             with patch.object(check_release, "check_ui_layout") as ui:

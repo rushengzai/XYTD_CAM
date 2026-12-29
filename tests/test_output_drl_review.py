@@ -19,13 +19,13 @@ else:
     import test_output_drl as drl
     import test_drl_registration_field as field
 
-from xytd_cam.core import drl_review_store as store
-from xytd_cam.core.drl_review import (
+from xytd_cam.modules.drl import review as store
+from xytd_cam.modules.drl.review import (
     check_fractional_origin, list_reviews, load_review, registration_risk, review_directory, review_id,
 )
 from xytd_cam.core.gateway_client import GatewayClient
-from xytd_cam.core.genesis_instance import GenesisInstance
-from xytd_cam.core.genesis_windows import EditorWindows
+from xytd_cam.core.genesis_session import GenesisInstance
+from xytd_cam.core.genesis_session import EditorWindows
 from xytd_cam.core.rpc_bridge import GenesisRpcBridge, RpcError, create_rpc_service
 from xytd_cam.core.rpc_codec import decode_request, encode_response
 from xytd_cam.contracts import LayerMeta, OutputDrlContext, OutputDrlRequest, OutputDrlResult
@@ -377,8 +377,8 @@ class DrillWindowIdentityTests(unittest.TestCase):
         self.dir = Path(self.enterContext(temp_dir())).resolve()
         gateway = GatewayClient(self.dir / "Gateway.exe")
         gateway._run = self.receive
-        self.enterContext(patch("xytd_cam.core.genesis_context.read_instance_log", return_value=""))
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", return_value=EditorWindows(
+        self.enterContext(patch("xytd_cam.core.genesis_session.read_instance_log", return_value=""))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", return_value=EditorWindows(
             (100, 101, 102), frozenset({1}), frozenset())))
         self.session, self.active = "1@SIM", ("test", "edit")
         self.context = OutputDrlContext("test", "edit", ("edit", "set", "pnl"),

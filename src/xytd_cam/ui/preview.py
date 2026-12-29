@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Tuple
 
-from xytd_cam.core.makedwg_layout import smt_output_layers
+from xytd_cam.modules.makedwg.layout import smt_output_layers
 from xytd_cam.modules.dock import GROUP_ORDER, TOOLS
 
 from xytd_cam.contracts import (
@@ -109,8 +109,8 @@ class _PreviewMockService:
 
     def preview_layout(self, request: MakeDwgRequest) -> MakeDwgLayoutPreview:
         from dataclasses import replace
-        from xytd_cam.core.makedwg_layout import build_layout_preview, clip_smt_outside, resolve_outline_source
-        from xytd_cam.core.makedwg_rules import resolve_units
+        from xytd_cam.modules.makedwg.layout import build_layout_preview, clip_smt_outside, resolve_outline_source
+        from xytd_cam.modules.makedwg.rules import resolve_units
 
         names = tuple(dict.fromkeys(request.selected_layers))
         if not names:

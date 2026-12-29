@@ -39,7 +39,7 @@ class RpcInstanceChangeTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(temp_dir())).resolve()
         isolate_step_naming(self, self.folder)
-        self.enterContext(patch("xytd_cam.core.editor_binding.editor_windows", return_value=None))
+        self.enterContext(patch("xytd_cam.core.genesis_session.editor_windows", return_value=None))
         self.logs = self.folder / "logs"
         self.logs.mkdir()
         self.enterContext(patch.dict(os.environ, {"XYTD_GENESIS_LOG_DIR": str(self.logs)}))
