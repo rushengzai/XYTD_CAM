@@ -106,21 +106,13 @@ class OutputTgzWindow(BaseToolDialog):
         title.setProperty("role", "sectionTitle")
         layout.addWidget(title)
 
-        self.opt_overwrite = ToggleOptionRow(
-            "覆盖同名 TGZ 文件",
-            checked=True,
-            tooltip="目标文件已存在时自动覆盖",
-            on_change=lambda _c: self.hide_result_banner(),
-            parent=card,
-        )
         self.opt_save_first = ToggleOptionRow(
             "导出前保存当前工单（关闭时可能遗漏修改）",
-            checked=False,
+            checked=True,
             tooltip="开启后先保存工单再导出。关闭时可能只导出磁盘版本，请核对归档中的 Step 和图元。",
             on_change=lambda _c: self.hide_result_banner(),
             parent=card,
         )
-        layout.addWidget(self.opt_overwrite)
         layout.addWidget(self.opt_save_first)
         return card
 
@@ -160,7 +152,6 @@ class OutputTgzWindow(BaseToolDialog):
         self.set_busy_controls(
             busy,
             self.dir_card,
-            self.opt_overwrite,
             self.opt_save_first,
             self.btn_refresh,
             self.btn_cancel,
@@ -195,7 +186,6 @@ class OutputTgzWindow(BaseToolDialog):
         req = OutputTgzRequest(
             job=self._context.job,
             output_dir=output_dir,
-            overwrite=self.opt_overwrite.is_checked(),
             save_before_export=self.opt_save_first.is_checked(),
             auto_sort=self.dir_card.auto_sort_enabled(),
         )

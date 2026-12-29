@@ -250,7 +250,7 @@ FengbianResult = _record("FengbianResult",
 
 OutputTgzContext = _record("OutputTgzContext", *_JOB_STEP, ("default_output_dir", str), ("archive_filename", str))
 OutputTgzRequest = _record("OutputTgzRequest",
-    ("job", str), ("output_dir", str), ("overwrite", bool, True), ("save_before_export", bool, False),
+    ("job", str), ("output_dir", str), ("save_before_export", bool, True),
     ("auto_sort", bool, False),
 )
 OutputTgzResult = _record("OutputTgzResult",

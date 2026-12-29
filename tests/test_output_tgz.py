@@ -36,9 +36,9 @@ class OutputTgzTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(scratch.cleanup)
         self.target = Path(scratch.name).resolve() / "nested" / "export"
-        temp = patch.dict(os.environ, {"TEMP": str(self.target.parent.parent)})
-        temp.start()
-        self.addCleanup(temp.stop)
+        self.enterContext(patch.dict(os.environ, {"TEMP": str(self.target.parent.parent)}))
+        # 防止 tempfile 缓存本用例结束后即被删除的 TEMP 路径。
+        self.enterContext(patch.object(tempfile, "tempdir", tempfile.tempdir))
         self.posix_dir = self.target.as_posix() + "/"
         self.transport = Mock()
         self.client = GenesisClient()
@@ -46,12 +46,12 @@ class OutputTgzTests(unittest.TestCase):
         self.client.get_active_context = self.transport.get_active_context
         self.service = OutputTgzService(self.client)
 
-    def export_call(self, overwrite="yes"):
+    def export_call(self):
         path = self.client.com.call_args.kwargs["path"]
         self.assertTrue(path.endswith("/"))
         self.assertNotEqual(path, self.posix_dir)
         self.assertFalse(Path(path).exists())
-        return call("export_job", submode="full", mode="tar_gzip", overwrite=overwrite,
+        return call("export_job", submode="full", mode="tar_gzip", overwrite="yes",
                     path=path, job="JobX")
 
     def test_default_output_root_order(self):
@@ -96,42 +96,46 @@ class OutputTgzTests(unittest.TestCase):
             return "0", ""
 
         self.client.com.side_effect = genesis_reply
-        result = self.service.run(OutputTgzRequest(" JobX ", f" {self.target} "))
+        result = self.service.run(OutputTgzRequest(" JobX ", f" {self.target} ", save_before_export=False))
         self.assertTrue(result.ok, result.message)
         self.assertEqual(result.output_dir, self.posix_dir)
         self.assertTrue(Path(result.output_file).samefile(archive))
         self.assertEqual(result.file_size_bytes, archive.stat().st_size)
-        self.assertIn("磁盘版本", result.message)
+        self.assertIn("归档可能仅含磁盘版本，请核对未保存的修改。", result.message)
         self.assertEqual(self.client.com.call_args_list, [self.export_call()])
 
-    def test_optional_save_and_overwrite_with_no_reported_archive(self):
+    def test_default_save_then_export_with_no_reported_archive(self):
         self.client.com.return_value = ("0", "")
-        result = self.service.run(OutputTgzRequest("JobX", str(self.target), overwrite=False, save_before_export=True))
+        request = OutputTgzRequest("JobX", str(self.target))
+        self.assertTrue(request.save_before_export)
+        self.assertFalse(request.auto_sort)
+        self.assertFalse(hasattr(request, "overwrite"))
+        result = self.service.run(request)
         self.assertFalse(result.ok)
         self.assertIn("JobX.tgz".lower(), result.message)
         self.assertEqual((result.output_file, result.file_size_bytes), ("", 0))
         self.assertEqual(self.client.com.call_args_list, [
-            call("save_job", job="JobX", override="no"), self.export_call(overwrite="no"),
+            call("save_job", job="JobX", override="no"), self.export_call(),
         ])
 
     def test_old_empty_and_wrong_archive_cannot_count_as_export(self):
-        self.target.mkdir(parents=True)
-        old = self.target / "jobx.tgz"
-        old.write_bytes(b"old")
-
         def reply(command, **params):
             if command == "export_job" and name:
                 (Path(params["path"]) / name).write_bytes(payload)
             return "0", ""
 
         self.client.com.side_effect = reply
-        for name, payload in (("", b""), ("JobX.tgz", b""), ("JobY.tgz", b"other")):
-            with self.subTest(name=name):
-                result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
-                self.assertFalse(result.ok)
-                self.assertEqual(old.read_bytes(), b"old")
+        for auto_sort, folder in ((False, self.target), (True, self.target / "A0" / "CAM")):
+            folder.mkdir(parents=True)
+            old = folder / "jobx.tgz"
+            old.write_bytes(b"old")
+            for name, payload in (("", b""), ("JobX.tgz", b""), ("JobY.tgz", b"other")):
+                with self.subTest(name=name, auto_sort=auto_sort):
+                    result = self.service.run(OutputTgzRequest("JobX", str(self.target), auto_sort=auto_sort))
+                    self.assertFalse(result.ok)
+                    self.assertEqual(old.read_bytes(), b"old")
 
-    def test_staged_tgz_reports_the_delivered_filename_and_size(self):
+    def test_staged_tgz_replaces_previous_direct_or_sorted_and_reports_filename_and_size(self):
         job = "2S43556A0"
         target = self.target / "中文料号" / job
         archive_name = f"{job.lower()}.tgz"
@@ -148,6 +152,8 @@ class OutputTgzTests(unittest.TestCase):
         with patch.dict(os.environ, {"TEMP": str(self.target.parent)}):
             for auto_sort, folder in ((True, target / "A0" / "CAM"), (False, target)):
                 with self.subTest(auto_sort=auto_sort):
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / archive_name).write_bytes(b"previous archive")
                     result = self.service.run(OutputTgzRequest(job, str(target), auto_sort=auto_sort))
                     self.assertTrue(result.ok, result.message)
                     self.assertEqual(result.output_dir, folder.as_posix())
@@ -157,14 +163,6 @@ class OutputTgzTests(unittest.TestCase):
                     self.assertEqual(Path(result.output_file).read_bytes(), _tgz())
                     self.assertEqual(staging_dirs[-1].parent, self.target.parent)
                     self.assertFalse(staging_dirs[-1].exists())
-            existing = target / "A0" / "CAM" / archive_name
-            existing.write_bytes(b"previous archive")
-            with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
-                result = self.service.run(OutputTgzRequest(job, str(target), overwrite=False, auto_sort=True))
-            self.assertFalse(result.ok)
-            self.assertIn("已存在同名 TGZ", result.message)
-            self.assertEqual(existing.read_bytes(), b"previous archive")
-            self.assertFalse(staging_dirs[-1].exists())
 
     def test_invalid_archive_never_replaces_previous_direct_or_sorted(self):
         raw = _tar(bytes(range(256)) * 16)
@@ -201,7 +199,9 @@ class OutputTgzTests(unittest.TestCase):
                 for label, payload in cases.items():
                     with self.subTest(case=label, auto_sort=auto_sort):
                         self.client.com.reset_mock()
-                        result = self.service.run(OutputTgzRequest("JobX", str(target), auto_sort=auto_sort))
+                        result = self.service.run(OutputTgzRequest(
+                            "JobX", str(target), save_before_export=False, auto_sort=auto_sort,
+                        ))
                         self.assertFalse(result.ok)
                         self.assertIn("归档损坏或不完整", result.message)
                         self.assertEqual((result.output_file, result.file_size_bytes, result.sorted_paths), ("", 0, ()))
@@ -220,7 +220,7 @@ class OutputTgzTests(unittest.TestCase):
             with self.subTest(fmt=fmt):
                 self.client.com.reset_mock()
                 payload = gzip.compress(_tar(b"a" * 131073, fmt=fmt, name="jobx/" + "f" * 130))
-                result = self.service.run(OutputTgzRequest("JobX", str(self.target), save_before_export=True))
+                result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
                 self.assertTrue(result.ok, result.message)
                 self.assertNotIn("未保存", result.message)
                 self.assertEqual(self.client.com.call_args_list, [
@@ -228,6 +228,20 @@ class OutputTgzTests(unittest.TestCase):
                 ])
                 self.assertEqual(Path(result.output_file).read_bytes(), payload)
                 self.assertEqual(list(self.target.iterdir()), [Path(result.output_file)])
+
+    def test_window_defaults_to_save_without_overwrite_switch(self):
+        from xytd_cam.ui.output_tgz_window import OutputTgzWindow
+
+        context = OutputTgzContext("JobX", "Edit", self.posix_dir, "JobX.tgz")
+        with patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"}):
+            dialog = OutputTgzWindow(Mock(), context=context)
+            self.addCleanup(dialog.close)
+            self.assertFalse(hasattr(dialog, "opt_overwrite"))
+            self.assertTrue(dialog.opt_save_first.is_checked())
+            dialog._set_busy(True)
+            self.assertFalse(dialog.opt_save_first.isEnabled())
+            dialog._set_busy(False)
+            self.assertTrue(dialog.opt_save_first.isEnabled())
 
     def test_success_banner_uses_submitted_save_choice(self):
         from xytd_cam.ui.output_tgz_window import OutputTgzWindow
@@ -238,7 +252,6 @@ class OutputTgzTests(unittest.TestCase):
                 dialog._context.job = "JobX"
                 dialog.dir_card.output_dir.return_value = self.posix_dir
                 dialog.dir_card.auto_sort_enabled.return_value = False
-                dialog.opt_overwrite.is_checked.return_value = True
                 dialog.opt_save_first.is_checked.return_value = save
                 path = self.posix_dir + "JobX.tgz"
                 dialog._service.run.return_value = OutputTgzResult(
@@ -251,7 +264,9 @@ class OutputTgzTests(unittest.TestCase):
                 self.assertEqual(set(callbacks), {"on_success", "on_error"})
                 dialog.opt_save_first.is_checked.return_value = not save
                 callbacks["on_success"](work())
-                self.assertEqual(dialog._service.run.call_args.args[0].save_before_export, save)
+                dialog._service.run.assert_called_once_with(OutputTgzRequest(
+                    "JobX", self.posix_dir, save_before_export=save, auto_sort=False,
+                ))
                 text, opened = dialog.show_result_banner.call_args.args
                 self.assertEqual("未保存" in text, not save)
                 self.assertIn(path, text)
@@ -261,7 +276,7 @@ class OutputTgzTests(unittest.TestCase):
     def test_export_failure_preserves_diagnostic(self):
         self.client.com.return_value = ("13", "archive locked")
         with self.assertLogs("xytd_cam.modules.output_tgz", "ERROR"):
-            result = self.service.run(OutputTgzRequest("JobX", str(self.target)))
+            result = self.service.run(OutputTgzRequest("JobX", str(self.target), save_before_export=False))
         self.assertFalse(result.ok)
         self.assertRegex(result.message, "导出 TGZ 失败.*13.*archive locked")
         self.assertEqual(self.client.com.call_args_list, [self.export_call()])

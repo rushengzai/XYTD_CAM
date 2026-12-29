@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from xytd_cam.core.export_sorter import (
-    default_job_export_dir, resolve_version_root, run_staged_export, sort_exported_files, validate_export_names,
+    default_job_export_dir, run_staged_export, sort_exported_files, validate_export_names,
 )
 from xytd_cam.core.genesis_client import ExportService
 from xytd_cam.ui.contracts import OutputTgzContext, OutputTgzRequest, OutputTgzResult
@@ -77,9 +77,6 @@ class OutputTgzService(ExportService):
             with run_staged_export(target_dir, ".tgz", auto_sort=request.auto_sort, isolate=True) as (
                 export_dir, staged, verified_files,
             ):
-                delivery_dir = resolve_version_root(target_dir, job) / "CAM" if request.auto_sort else target_dir
-                if not request.overwrite and (delivery_dir / expected).exists():
-                    raise FileExistsError(f"已存在同名 TGZ 归档：{delivery_dir / expected}")
                 if request.save_before_export:
                     try:
                         client.checked_com("save_job", job=job, override="no")
@@ -87,14 +84,14 @@ class OutputTgzService(ExportService):
                         raise RuntimeError(f"保存工单失败：{exc}") from exc
                 client.checked_com(
                     "export_job", submode="full", mode="tar_gzip",
-                    overwrite="yes" if request.overwrite else "no",
+                    overwrite="yes",
                     path=export_dir.as_posix().rstrip("/") + "/", job=job,
                 )
                 name, = verified_files((expected,))
                 found = export_dir / name
                 size = _verified_archive_size(found)
                 result = sort_exported_files((found,), job=job, selected_dir=target_dir,
-                                             kind="tgz", auto_sort=request.auto_sort, overwrite=request.overwrite)
+                                             kind="tgz", auto_sort=request.auto_sort)
                 message = "TGZ 导出完成"
                 if not request.save_before_export:
                     message += "。归档可能仅含磁盘版本，请核对未保存的修改。"
